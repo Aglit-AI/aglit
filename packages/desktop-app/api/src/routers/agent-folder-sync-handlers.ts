@@ -18,13 +18,13 @@ export async function admitNativeFolderSync(req: Request, storage: FileStorageMa
   const settings = container.resolve(SystemSettingsService);
   const deviceId = getLocalSessionDeviceId();
   await settings.admitLocalExecution();
-  const owner = await readComputerUseHistoryOwner(storage.userDataPath, deviceId, req.params.agentId);
+  const owner = await readComputerUseHistoryOwner(storage.userDataPath, deviceId, req.params.employeeId);
   if (!owner) throw Error('Original registered native owner required');
   const binding = JSON.stringify(owner);
   nativeOwners.set(req, async () => {
     await settings.admitLocalExecution();
     if (getLocalSessionDeviceId() !== deviceId ||
-        JSON.stringify(await readComputerUseHistoryOwner(storage.userDataPath, deviceId, req.params.agentId)) !== binding)
+        JSON.stringify(await readComputerUseHistoryOwner(storage.userDataPath, deviceId, req.params.employeeId)) !== binding)
       throw Error('Original native owner changed');
   });
 }
@@ -39,7 +39,7 @@ export function createAgentFolderSyncHandlers(storage: FileStorageManager, autho
     async (req, res) => {
       const assertCurrent = authorize(req) ?? nativeOwners.get(req);
       if (!assertCurrent) { res.status(403).json({ error: 'Original employee owner required' }); return; }
-      if (Object.keys(req.query).some(key => !['agentId', 'deviceId', 'workspaceId'].includes(key)) ||
+      if (Object.keys(req.query).some(key => !['employeeId', 'deviceId', 'workspaceId'].includes(key)) ||
           (operation ? !validators[operation](req.body) : req.body && Object.keys(req.body).length)) {
         res.status(400).json({ error: 'Invalid or unknown folder synchronization input' }); return;
       }
@@ -50,7 +50,7 @@ export function createAgentFolderSyncHandlers(storage: FileStorageManager, autho
         const service = folderSync(storage);
         const workspaceId = admitted && 'workspaceId' in admitted && typeof admitted.workspaceId === 'string' ? admitted.workspaceId : undefined;
         const deviceId = admitted && 'primaryLaptopDeviceId' in admitted && typeof admitted.primaryLaptopDeviceId === 'string' ? admitted.primaryLaptopDeviceId : getLocalSessionDeviceId();
-        const scope = await service.scope(req.params.agentId, deviceId, workspaceId);
+        const scope = await service.scope(req.params.employeeId, deviceId, workspaceId);
         const result = await action(service, scope, req.body);
         await assertCurrent(); res.setHeader('Cache-Control', 'no-store'); res.json(result);
       } catch (error) { res.status(409).json({ error: error instanceof Error ? error.message : 'Folder synchronization unavailable' }); }
@@ -82,12 +82,12 @@ export function createRemoteAgentFolderSyncRouter(storage: FileStorageManager): 
   const handlers = createAgentFolderSyncHandlers(storage, req => {
     const remote = req as RemoteAccessRequest;
     const owner = remote.authorizedAgentSettingsScope ?? remote.authorizedDeviceSettingsScope;
-    if (!owner || owner.agentId !== req.params.agentId) return null;
+    if (!owner || owner.employeeId !== req.params.employeeId) return null;
     return () => owner.assertCurrent();
   });
-  router.get('/:agentId/folder-sync', handlers.get);
-  router.put('/:agentId/folder-sync', handlers.configure);
-  router.post('/:agentId/folder-sync/run', handlers.run);
-  router.post('/:agentId/folder-sync/exchange', handlers.exchange);
+  router.get('/:employeeId/folder-sync', handlers.get);
+  router.put('/:employeeId/folder-sync', handlers.configure);
+  router.post('/:employeeId/folder-sync/run', handlers.run);
+  router.post('/:employeeId/folder-sync/exchange', handlers.exchange);
   return router;
 }

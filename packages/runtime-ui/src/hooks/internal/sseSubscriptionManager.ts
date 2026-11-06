@@ -124,7 +124,7 @@ export interface ActiveSession {
   /** Authenticated overview scope that owns absence reconciliation. */
   sourceScope?: string;
   streamId: string;
-  agentId: string;
+  employeeId: string;
   sessionId?: string;
   startTime: number;
   status?: 'active' | 'stopped' | 'ended';
@@ -194,7 +194,7 @@ class SSESubscriptionManager {
   private readonly RECENT_ENDED_TTL_MS = 5 * 60 * 1000;
   private recentlyEndedSessions: Map<string, number> = new Map();
   // Sessions that user has locally marked as stopped - persists until backend confirms or page refresh
-  private localStoppedSessions: Map<string, { agentId?: string; stoppedAt: number }> = new Map();
+  private localStoppedSessions: Map<string, { employeeId?: string; stoppedAt: number }> = new Map();
   private localPendingTurns = new Map<string, { startedAt: number; previous?: ActiveSession }>();
   private visibilityHandler: (() => void) | null = null;
   private pageHideHandler: (() => void) | null = null;
@@ -208,7 +208,7 @@ class SSESubscriptionManager {
   private toolExecutionIds: Map<string, Set<string>> = new Map();
   private toolExecutionAnonCounts: Map<string, number> = new Map();
   private clientActive = true;
-  private preferredAgentId: string | null = null;
+  private preferredEmployeeId: string | null = null;
 
   constructor() {
     this.isElectron = typeof window !== 'undefined' && typeof (window as any).electronAPI?.agentSessions?.streamActiveSessions === 'function';
@@ -549,15 +549,15 @@ class SSESubscriptionManager {
     }, 100);
   }
 
-  setPreferredAgentId(agentId?: string | null): void {
-    const nextAgentId =
-      typeof agentId === 'string' && agentId.trim().length > 0 ? agentId.trim() : null;
-    if (this.preferredAgentId === nextAgentId) {
+  setPreferredEmployeeId(employeeId?: string | null): void {
+    const nextEmployeeId =
+      typeof employeeId === 'string' && employeeId.trim().length > 0 ? employeeId.trim() : null;
+    if (this.preferredEmployeeId === nextEmployeeId) {
       return;
     }
-    this.preferredAgentId = nextAgentId;
-    if (nextAgentId) {
-      runtimeAPI.instance.setAgentId(nextAgentId);
+    this.preferredEmployeeId = nextEmployeeId;
+    if (nextEmployeeId) {
+      runtimeAPI.instance.setEmployeeId(nextEmployeeId);
     }
     if (this.listeners.size > 0) {
       this.disconnect();
@@ -569,8 +569,8 @@ class SSESubscriptionManager {
    * Subscribe to session updates. Returns unsubscribe function.
    * Automatically starts SSE connection when first subscriber attaches.
    */
-  subscribe(callback: (immediate?: boolean) => void, agentId?: string | null): () => void {
-    this.setPreferredAgentId(agentId ?? null);
+  subscribe(callback: (immediate?: boolean) => void, employeeId?: string | null): () => void {
+    this.setPreferredEmployeeId(employeeId ?? null);
     this.listeners.add(callback);
 
     // Start connection when first subscriber attaches
@@ -734,7 +734,7 @@ class SSESubscriptionManager {
     }
 
     this.localStoppedSessions.set(sessionId, {
-      agentId: session?.agentId,
+      employeeId: session?.employeeId,
       stoppedAt,
     });
     sessionEventsManager.unsubscribeFromSession(sessionId, { preserveRetained: true });
@@ -759,9 +759,9 @@ class SSESubscriptionManager {
   }
 
   /** An explicit send owns the optimistic transition until the runtime confirms the turn. */
-  beginLocalTurn(sessionId: string, agentId: string): () => void {
+  beginLocalTurn(sessionId: string, employeeId: string): () => void {
     const previous = this.sessions.get(sessionId);
-    if (previous?.agentId && previous.agentId !== agentId) return () => {};
+    if (previous?.employeeId && previous.employeeId !== employeeId) return () => {};
     if (
       previous?.status === 'active' &&
       previous.executionStatus !== 'completed' &&
@@ -781,7 +781,7 @@ class SSESubscriptionManager {
     this.sessions.set(sessionId, {
       ...previous,
       sessionId,
-      agentId,
+      employeeId,
       streamId: previous?.streamId ?? sessionId,
       startTime: previous?.startTime ?? pending.startedAt,
       lastActivity: pending.startedAt,
@@ -805,7 +805,7 @@ class SSESubscriptionManager {
       if (!pending.previous || pending.previous.status !== 'active') {
         this.markSessionEnded(sessionId);
         this.localStoppedSessions.set(sessionId, {
-          agentId,
+          employeeId,
           stoppedAt: pending.startedAt,
         });
       }
@@ -880,7 +880,7 @@ class SSESubscriptionManager {
         } else if (event.type === 'history_refresh') {
           this.requestRecentHistoryRefresh();
         } else if (event.type === 'session_event' && event.event) {
-          this.handleGlobalSessionEvent(event.sessionId, event.event, event.agentId);
+          this.handleGlobalSessionEvent(event.sessionId, event.event, event.employeeId);
         }
       } catch (error) {
         debugWarn('⚠️ [SSEManager] Failed to process Electron event:', error);
@@ -1056,7 +1056,7 @@ class SSESubscriptionManager {
               } else if (event.type === 'history_refresh') {
                 this.requestRecentHistoryRefresh();
               } else if (event.type === 'session_event' && event.event) {
-                this.handleGlobalSessionEvent(event.sessionId, event.event, event.agentId);
+                this.handleGlobalSessionEvent(event.sessionId, event.event, event.employeeId);
               }
             } catch (error) {
               debugWarn('⚠️ [SSEManager] Failed to parse SSE event:', error);
@@ -1095,7 +1095,7 @@ class SSESubscriptionManager {
   private handleGlobalSessionEvent(
     sessionId: string | undefined,
     event: any,
-    eventAgentId?: string
+    eventEmployeeId?: string
   ): void {
     if (!sessionId || !event?.type) {
       return;
@@ -1114,9 +1114,9 @@ class SSESubscriptionManager {
       // that redirects attention to a different session than the authorized event envelope.
       if (
         typeof window !== 'undefined' &&
-        eventAgentId &&
+        eventEmployeeId &&
         data?.sessionId === sessionId &&
-        data?.agentId === eventAgentId
+        data?.employeeId === eventEmployeeId
       ) {
         window.dispatchEvent(
           new CustomEvent('aglit:task-notification', {
@@ -1158,13 +1158,13 @@ class SSESubscriptionManager {
     // recreate an active invocation after a complete snapshot removed it.
     const startsActivity = eventType === 'message_start' || eventType === 'text_delta' ||
       eventType === 'tool_start' || eventType === 'follow_up_received';
-    if (!session && eventAgentId && startsActivity) {
+    if (!session && eventEmployeeId && startsActivity) {
       debugLog(
-        `🆕 [SSEManager] Auto-creating session from global event: ${sessionId} (agent=${eventAgentId})`
+        `🆕 [SSEManager] Auto-creating session from global event: ${sessionId} (agent=${eventEmployeeId})`
       );
       session = {
         streamId: sessionId,
-        agentId: eventAgentId,
+        employeeId: eventEmployeeId,
         sessionId,
         startTime: Date.now(),
         status: 'active',
@@ -1175,16 +1175,16 @@ class SSESubscriptionManager {
     }
 
     if (eventType === 'agent_learning_updated') {
-      const updatedAgentId =
-        typeof (event as any).agentId === 'string' ? (event as any).agentId : undefined;
+      const updatedEmployeeId =
+        typeof (event as any).employeeId === 'string' ? (event as any).employeeId : undefined;
       void useAgentStore.getState().refreshAgents({ force: true });
       if (typeof window !== 'undefined') {
         const queryClient = (window as any).__reactQueryClient;
         if (queryClient?.invalidateQueries) {
           queryClient.invalidateQueries({ queryKey: agentKeys.lists() });
-          if (updatedAgentId) {
+          if (updatedEmployeeId) {
             queryClient.invalidateQueries({
-              queryKey: agentKeys.detail(updatedAgentId),
+              queryKey: agentKeys.detail(updatedEmployeeId),
             });
           }
           queryClient.invalidateQueries({ queryKey: ['memories'] });
@@ -1311,18 +1311,18 @@ class SSESubscriptionManager {
     } => {
       const isHiddenToolEvent =
         false;
-      const normalizedEventAgentId =
-        typeof eventAgentId === 'string' && eventAgentId.trim().length > 0
-          ? eventAgentId.trim()
+      const normalizedEventEmployeeId =
+        typeof eventEmployeeId === 'string' && eventEmployeeId.trim().length > 0
+          ? eventEmployeeId.trim()
           : null;
-      const normalizedSessionAgentId =
-        session && typeof session.agentId === 'string' && session.agentId.trim().length > 0
-          ? session.agentId.trim()
+      const normalizedSessionEmployeeId =
+        session && typeof session.employeeId === 'string' && session.employeeId.trim().length > 0
+          ? session.employeeId.trim()
           : null;
       const isCrossAgentToolEvent =
-        normalizedEventAgentId != null &&
-        normalizedSessionAgentId != null &&
-        normalizedEventAgentId !== normalizedSessionAgentId;
+        normalizedEventEmployeeId != null &&
+        normalizedSessionEmployeeId != null &&
+        normalizedEventEmployeeId !== normalizedSessionEmployeeId;
       return {
         isHiddenToolEvent,
         isCrossAgentToolEvent,
@@ -1445,7 +1445,7 @@ class SSESubscriptionManager {
                 type: 'tool',
                 status: 'pending',
                 createdAt: new Date(),
-                agentId: session.agentId || eventAgentId || 'root-agent',
+                employeeId: session.employeeId || eventEmployeeId || 'root-agent',
                 sessionId,
                 tool: {
                   name: resolvedToolName,
@@ -1481,8 +1481,8 @@ class SSESubscriptionManager {
             session.messageStreamActive = true;
           }
         }
-        if (this.isElectron && session.agentId) {
-          void sessionEventsManager.subscribeToBackgroundSession(sessionId, session.agentId);
+        if (this.isElectron && session.employeeId) {
+          void sessionEventsManager.subscribeToBackgroundSession(sessionId, session.employeeId);
         }
         this.notifyListeners(true);
       }
@@ -1539,7 +1539,7 @@ class SSESubscriptionManager {
       return;
     }
 
-    if (eventType === 'follow_up_received' && session && session.agentId === eventAgentId) {
+    if (eventType === 'follow_up_received' && session && session.employeeId === eventEmployeeId) {
       this.localPendingTurns.delete(sessionId);
       this.localStoppedSessions.delete(sessionId);
       this.recentlyEndedSessions.delete(sessionId);
@@ -1549,8 +1549,8 @@ class SSESubscriptionManager {
       session.prewarm = false;
       session.awaitingUserMessage = false;
       session.lastActivity = Date.now();
-      if (this.isElectron && session.agentId) {
-        void sessionEventsManager.subscribeToBackgroundSession(sessionId, session.agentId);
+      if (this.isElectron && session.employeeId) {
+        void sessionEventsManager.subscribeToBackgroundSession(sessionId, session.employeeId);
       }
       sessionEventsManager.injectEvent(sessionId, normalizedEvent);
       this.notifyListeners(true);
@@ -1569,8 +1569,8 @@ class SSESubscriptionManager {
         this.clearToolExecutionState(sessionId);
         this.markSessionEnded(sessionId);
         debugLog(`🛑 [SSEManager] Session ${sessionId} stopped via global event`);
-        if (this.isElectron && !hasSessionSubscription && session.agentId) {
-          void sessionEventsManager.subscribeToBackgroundSession(sessionId, session.agentId);
+        if (this.isElectron && !hasSessionSubscription && session.employeeId) {
+          void sessionEventsManager.subscribeToBackgroundSession(sessionId, session.employeeId);
         }
       }
       if (!hasSessionSubscription) {
@@ -1591,8 +1591,8 @@ class SSESubscriptionManager {
         session.turnEnded = true;
         session.recentStopAt = undefined;
         this.clearToolExecutionState(sessionId);
-        if (this.isElectron && !hasSessionSubscription && session.agentId) {
-          void sessionEventsManager.subscribeToBackgroundSession(sessionId, session.agentId);
+        if (this.isElectron && !hasSessionSubscription && session.employeeId) {
+          void sessionEventsManager.subscribeToBackgroundSession(sessionId, session.employeeId);
         }
       }
       sessionEventsManager.injectEvent(sessionId, normalizedEvent);
@@ -1674,7 +1674,7 @@ class SSESubscriptionManager {
           normalizedStatus === 'active' &&
           snapshot.prewarm !== true &&
           snapshot.awaitingUserMessage !== true &&
-          snapshot.agentId === previous?.agentId &&
+          snapshot.employeeId === previous?.employeeId &&
           (snapshot.streamId !== previous?.streamId ||
             (snapshot.lastActivity ?? 0) >= pendingTurn.startedAt);
         if (!confirmsNewTurn) {
@@ -1690,9 +1690,9 @@ class SSESubscriptionManager {
         if (isSnapshotActive) {
           const localStop = this.localStoppedSessions.get(sessionId);
           const sameAgent =
-            !localStop?.agentId ||
-            !snapshot.agentId ||
-            localStop.agentId.trim() === snapshot.agentId.trim();
+            !localStop?.employeeId ||
+            !snapshot.employeeId ||
+            localStop.employeeId.trim() === snapshot.employeeId.trim();
 
           // A provider that ignored termination can keep advancing lastActivity. That is not a
           // resume signal: accepting it revives a user-stopped chat and lets output continue
@@ -1745,12 +1745,12 @@ class SSESubscriptionManager {
         }
         if (
           isSnapshotActive &&
-          previousSession.agentId &&
-          snapshot.agentId &&
-          previousSession.agentId !== snapshot.agentId
+          previousSession.employeeId &&
+          snapshot.employeeId &&
+          previousSession.employeeId !== snapshot.employeeId
         ) {
           debugLog(
-            `👻 [SSEManager] Ignoring cross-agent active snapshot for stopped session: ${sessionId} (${previousSession.agentId} -> ${snapshot.agentId})`
+            `👻 [SSEManager] Ignoring cross-agent active snapshot for stopped session: ${sessionId} (${previousSession.employeeId} -> ${snapshot.employeeId})`
           );
           continue;
         }
@@ -1782,7 +1782,7 @@ class SSESubscriptionManager {
       const session: ActiveSession = {
         sourceScope,
         streamId: snapshot.streamId,
-        agentId: snapshot.agentId,
+        employeeId: snapshot.employeeId,
         sessionId: snapshot.sessionId,
         startTime: snapshot.startTime,
         // Don't default to 'active' - only set as active if explicitly marked.
@@ -1831,10 +1831,10 @@ class SSESubscriptionManager {
       }
 
       // Handle new sessions - subscribe to events and trigger immediate UI update
-      if (!previousSession && snapshot.agentId) {
+      if (!previousSession && snapshot.employeeId) {
         debugLog(`🆕 [SSEManager] New session detected, subscribing to events:`, {
           sessionId,
-          agentId: snapshot.agentId,
+          employeeId: snapshot.employeeId,
           streamId: snapshot.streamId,
           status: snapshot.status,
         });
@@ -1843,7 +1843,7 @@ class SSESubscriptionManager {
         // chat own its dedicated session stream. Auto-subscribing every active task here creates
         // unbounded remote SSE fan-out and delays the selected conversation under task load.
         if (this.isElectron) {
-          void sessionEventsManager.subscribeToBackgroundSession(sessionId, snapshot.agentId);
+          void sessionEventsManager.subscribeToBackgroundSession(sessionId, snapshot.employeeId);
         }
         this.requestRecentHistoryRefresh();
         // Trigger immediate UI update so stop button shows up right away on Safari/iOS
@@ -1856,11 +1856,11 @@ class SSESubscriptionManager {
         if (
           (previousSession.status === 'ended' || previousSession.status === 'stopped') &&
           session.status === 'active' &&
-          snapshot.agentId &&
+          snapshot.employeeId &&
           this.isElectron
         ) {
           debugLog(`🔄 [SSEManager] Session restarted after ending, re-subscribing: ${sessionId}`);
-          void sessionEventsManager.subscribeToBackgroundSession(sessionId, snapshot.agentId);
+          void sessionEventsManager.subscribeToBackgroundSession(sessionId, snapshot.employeeId);
         }
         debugLog(
           `🔄 [SSEManager] Status transition detected for ${sessionId}: ${previousSession.status} → ${session.status}`
@@ -1966,7 +1966,7 @@ class SSESubscriptionManager {
       session.turnEnded = true;
       const stoppedAt = Date.now();
       this.localStoppedSessions.set(sessionId, {
-        agentId: session.agentId,
+        employeeId: session.employeeId,
         stoppedAt,
       });
       let changed = false;
@@ -1999,7 +1999,7 @@ class SSESubscriptionManager {
       session.turnEnded = true;
       const stoppedAt = Date.now();
       this.localStoppedSessions.set(sessionId, {
-        agentId: session.agentId,
+        employeeId: session.employeeId,
         stoppedAt,
       });
       // Session stopped - keep session available for follow-up updates

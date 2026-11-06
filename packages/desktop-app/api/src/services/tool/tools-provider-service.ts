@@ -260,7 +260,7 @@ export class ToolsProviderService extends ToolRegistry {
     return runWithLoggingContext(
       {
         sessionId: context ? (context.sessionId ?? '') : undefined,
-        agentId: context ? (context.agentId ?? '') : undefined,
+        employeeId: context ? (context.employeeId ?? '') : undefined,
         taskId: context ? (context.taskId ?? '') : undefined,
         userId: context ? (context.userId ?? '') : undefined,
       },
@@ -309,9 +309,9 @@ export class ToolsProviderService extends ToolRegistry {
       let maxToolResponseSize: number | null = DEFAULT_MAX_TOOL_RESPONSE_SIZE;
       let provider = context.provider;
 
-      if (context.agentId) {
+      if (context.employeeId) {
         try {
-          const agentConfig = await this.agentManagementService.getAgent(context.agentId);
+          const agentConfig = await this.agentManagementService.getAgent(context.employeeId);
           if (agentConfig?.maxToolResponseSize !== undefined) {
             maxToolResponseSize = agentConfig.maxToolResponseSize;
           }
@@ -566,8 +566,8 @@ export class ToolsProviderService extends ToolRegistry {
       ) {
         lifecycleActor = await resolveTaskLifecycleActor(
           enrichedContext,
-          async agentId =>
-            (await this.agentManagementService.getAgent(agentId).catch(() => null))?.name
+          async employeeId =>
+            (await this.agentManagementService.getAgent(employeeId).catch(() => null))?.name
         );
       }
       let result = await withTaskLifecycleActor(lifecycleActor, () =>
@@ -601,12 +601,12 @@ export class ToolsProviderService extends ToolRegistry {
       if (
         !result.isError &&
         typeof result._meta?.streamId === 'string' &&
-        enrichedContext?.agentId &&
+        enrichedContext?.employeeId &&
         enrichedContext.sessionId
       ) {
         try {
           const publishedResources = await this.streamStateRepository?.loadStateAsync(
-            enrichedContext.agentId,
+            enrichedContext.employeeId,
             enrichedContext.sessionId
           );
           const { RemoteAccessService } = await import('../remote/remote-access-service');
@@ -695,7 +695,7 @@ export class ToolsProviderService extends ToolRegistry {
       if (
         !isQueueMessageAction &&
         providerToolCall &&
-        enrichedContext?.agentId &&
+        enrichedContext?.employeeId &&
         enrichedContext.sessionId
       ) {
         const action = typeof args?.action === 'string' ? args.action.trim() : undefined;
@@ -704,7 +704,7 @@ export class ToolsProviderService extends ToolRegistry {
           action,
           hasUnresolvedTodos:
             this.sessionTodoService?.hasUnresolvedTodosSync(
-              enrichedContext.agentId,
+              enrichedContext.employeeId,
               enrichedContext.sessionId
             ) === true,
         });

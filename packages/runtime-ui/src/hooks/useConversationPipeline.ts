@@ -3,7 +3,7 @@ import { useMemo } from 'react';
 interface SendOptions {
   source?: string;
   sessionId?: string | null;
-  agentId?: string | null;
+  employeeId?: string | null;
 }
 
 interface UseConversationPipelineOptions {
@@ -17,7 +17,7 @@ interface ConversationPipelineDependencies {
   getSessionId: (sessionIdOverride?: string | null) => Promise<string | null>;
   sendText: (
     text: string,
-    context: { sessionId: string; agentId?: string | null }
+    context: { sessionId: string; employeeId?: string | null }
   ) => Promise<void> | void;
   logPrefix?: string;
 }
@@ -65,7 +65,7 @@ export function createConversationPipeline({
 
     try {
       await Promise.resolve(
-        sendText(text, { sessionId: resolvedSessionId, agentId: options.agentId ?? null })
+        sendText(text, { sessionId: resolvedSessionId, employeeId: options.employeeId ?? null })
       );
       console.log(`[${logPrefix}] Dispatched text`, {
         source: options.source,

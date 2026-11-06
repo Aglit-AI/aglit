@@ -104,11 +104,11 @@ interface SessionHistoryState {
   nextOffset: number;
   loadRecentConversations: (
     limit?: number,
-    agentId?: string,
+    employeeId?: string,
     offset?: number,
     options?: LoadRecentConversationsOptions
   ) => Promise<LoadRecentConversationsResult>;
-  loadConversation: (sessionId: string, agentId: string) => Promise<void>;
+  loadConversation: (sessionId: string, employeeId: string) => Promise<void>;
   refreshHistory: () => Promise<void>;
   clearCurrentConversation: () => void;
   loadPersistedRemoteRecents: (deviceId?: string | null) => boolean;
@@ -116,7 +116,7 @@ interface SessionHistoryState {
 
 type RemoteSummaryLike = {
   id?: string;
-  agentId?: string;
+  employeeId?: string;
   agentName?: string;
   title?: string;
   lastActivity?: string | number | Date;
@@ -345,7 +345,7 @@ const normalizeSummary = (summary: RemoteSummaryLike): P1ChatConversationSummary
 
   return {
     id,
-    agentId: typeof summary.agentId === 'string' ? summary.agentId : 'root-agent',
+    employeeId: typeof summary.employeeId === 'string' ? summary.employeeId : 'root-agent',
     agentName: typeof summary.agentName === 'string' ? summary.agentName : 'Assistant',
     title: resolveConversationDisplayTitle({
       title: typeof summary.title === 'string' ? summary.title : '',
@@ -398,7 +398,7 @@ const recentChatTargets = async () => {
 
 const loadRecentConversationSummaries = async (
   limit: number,
-  agentId?: string,
+  employeeId?: string,
   offset?: number,
   options?: LoadRecentConversationsOptions
 ): Promise<{
@@ -432,8 +432,8 @@ const loadRecentConversationSummaries = async (
   }
   const showHiddenChats = useProviderSettingsStore.getState().showHiddenChats;
   const normalizedOffset = Math.max(0, offset ?? 0);
-  const normalizedAgentId =
-    typeof agentId === 'string' && agentId.trim().length > 0 ? agentId.trim() : null;
+  const normalizedEmployeeId =
+    typeof employeeId === 'string' && employeeId.trim().length > 0 ? employeeId.trim() : null;
   const remoteAuthUserEmail = normalizeRemoteAuthUserEmailFilter(options?.remoteAuthUserEmail);
   if (isGlobalRecentChats()) {
     const targets = (await recentChatTargets()).filter(
@@ -452,7 +452,7 @@ const loadRecentConversationSummaries = async (
         deviceId: target.deviceId,
         limit: Math.min(100, normalizedOffset + limit),
         offset: 0,
-        ...(normalizedAgentId ? { agentId: normalizedAgentId } : {}),
+        ...(normalizedEmployeeId ? { employeeId: normalizedEmployeeId } : {}),
         ...(remoteAuthUserEmail ? { remoteAuthUserEmail } : {}),
         ...(showHiddenChats ? { includeHidden: true } : {}),
       };
@@ -585,7 +585,7 @@ const loadRecentConversationSummaries = async (
   const query = new URLSearchParams({
     limit: String(limit),
     offset: String(normalizedOffset),
-    ...(normalizedAgentId ? { agentId: normalizedAgentId } : {}),
+    ...(normalizedEmployeeId ? { employeeId: normalizedEmployeeId } : {}),
     ...(showHiddenChats ? { includeHidden: 'true' } : {}),
     ...(remoteAuthUserEmail ? { remoteAuthUserEmail } : {}),
   });
@@ -655,7 +655,7 @@ const loadRecentConversationSummaries = async (
 
 const buildRecentConversationRequestKey = (
   limit: number,
-  agentId?: string,
+  employeeId?: string,
   offset?: number,
   options?: LoadRecentConversationsOptions
 ): string => {
@@ -668,7 +668,7 @@ const buildRecentConversationRequestKey = (
     limit,
     employeeScope: options?.employeeScope ?? null,
     offset: offset ?? 0,
-    agentId: agentId ?? null,
+    employeeId: employeeId ?? null,
     showHiddenChats,
     deviceId: isGlobalRecentChats() ? null : (deviceId ?? null),
     remoteAuthUserEmail: normalizeRemoteAuthUserEmailFilter(options?.remoteAuthUserEmail) ?? null,
@@ -676,13 +676,13 @@ const buildRecentConversationRequestKey = (
 };
 
 const buildRecentConversationScopeKey = (
-  agentId?: string,
+  employeeId?: string,
   options?: LoadRecentConversationsOptions
 ): string => {
   const isRemote = isRemoteChatMode();
   return JSON.stringify({
     remote: isRemote,
-    agentId: agentId ?? null,
+    employeeId: employeeId ?? null,
     employeeScope: options?.employeeScope ?? null,
     account: useRemoteBootstrapStore.getState().remoteAccountLabel,
     global: isGlobalRecentChats(),
@@ -706,7 +706,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
 
   loadRecentConversations: async (
     limit = 10,
-    agentId?: string,
+    employeeId?: string,
     offset?: number,
     options?: LoadRecentConversationsOptions
   ) => {
@@ -755,8 +755,8 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
       }
     }
 
-    const requestKey = buildRecentConversationRequestKey(limit, agentId, normalizedOffset, options);
-    const scopeKey = buildRecentConversationScopeKey(agentId, options);
+    const requestKey = buildRecentConversationRequestKey(limit, employeeId, normalizedOffset, options);
+    const scopeKey = buildRecentConversationScopeKey(employeeId, options);
     const filterKey = JSON.stringify([
       normalizeRemoteAuthUserEmailFilter(options?.remoteAuthUserEmail) ?? null,
       useProviderSettingsStore.getState().showHiddenChats,
@@ -847,7 +847,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
     const requestGeneration = ++recentConversationsRequestGeneration;
     const isScopeCurrent = () =>
       cacheEpoch === recentConversationCacheEpoch &&
-      buildRecentConversationScopeKey(agentId, options) === scopeKey &&
+      buildRecentConversationScopeKey(employeeId, options) === scopeKey &&
       (normalizedOffset > 0 || recentConversationPages.get(requestKey) === cacheEntry);
     const isCurrentRequest = () =>
       recentConversationsLastRequestKey === requestKey &&
@@ -865,7 +865,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
       try {
         const data = await loadRecentConversationSummaries(
           limit,
-          agentId,
+          employeeId,
           normalizedOffset,
           options
         );
@@ -991,7 +991,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
           !scopeWasCurrent ||
           recentConversationsLastRequestKey !== requestKey ||
           cacheEpoch !== recentConversationCacheEpoch ||
-          buildRecentConversationScopeKey(agentId, options) !== scopeKey
+          buildRecentConversationScopeKey(employeeId, options) !== scopeKey
         ) {
           return { success: false, skipped: true };
         }
@@ -1049,11 +1049,11 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
     return recentConversationsLoadPromise;
   },
 
-  loadConversation: async (sessionId: string, agentId: string) => {
+  loadConversation: async (sessionId: string, employeeId: string) => {
     set({ loading: true });
 
     try {
-      const result = await getRuntimeAPI().getChat(sessionId, agentId, {
+      const result = await getRuntimeAPI().getChat(sessionId, employeeId, {
         includeMessages: true,
         includeToolExecutions: true,
         includeFullToolData: false,

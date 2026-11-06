@@ -5,8 +5,8 @@
  * This avoids relying on macOS URL scheme registration (which can be flaky in local dev).
  *
  * Usage:
- *   node scripts/open-chat-session.js --agentId root-agent --sessionId <uuid> --mode text
- *   node scripts/open-chat-session.js --deepLink "aglit-ai-dev://chats/<uuid>?mode=text&agentId=root-agent"
+ *   node scripts/open-chat-session.js --employeeId root-agent --sessionId <uuid> --mode text
+ *   node scripts/open-chat-session.js --deepLink "aglit-ai-dev://chats/<uuid>?mode=text&employeeId=root-agent"
  *
  * Optional:
  *   --bridgePort 49221
@@ -38,7 +38,7 @@ function parseDeepLink(deepLink) {
   const parsed = new URL(deepLink);
   const modeParam = (parsed.searchParams.get('mode') || '').trim().toLowerCase();
   const mode = modeParam === 'voice' ? 'voice' : 'text';
-  const agentId = (parsed.searchParams.get('agentId') || '').trim();
+  const employeeId = (parsed.searchParams.get('employeeId') || '').trim();
 
   const chatMatch =
     parsed.pathname.match(/^\/?chats\/([^/]+)\/?$/) ||
@@ -53,7 +53,7 @@ function parseDeepLink(deepLink) {
       : parsed.pathname.split('/').filter(Boolean)[1] || '';
 
   const sessionId = decodeURIComponent((rawSessionId || '').trim());
-  return { agentId, sessionId, mode };
+  return { employeeId, sessionId, mode };
 }
 
 async function main() {
@@ -61,20 +61,20 @@ async function main() {
   const host = typeof args.host === 'string' ? args.host : DEFAULT_HOST;
   const bridgePort = args.bridgePort ? Number.parseInt(String(args.bridgePort), 10) : DEFAULT_PORT;
 
-  let agentId = typeof args.agentId === 'string' ? args.agentId.trim() : '';
+  let employeeId = typeof args.employeeId === 'string' ? args.employeeId.trim() : '';
   let sessionId = typeof args.sessionId === 'string' ? args.sessionId.trim() : '';
   let mode = args.mode === 'voice' ? 'voice' : 'text';
   const skipIntroPhrase = String(args.skipIntroPhrase || '').trim() === '1';
 
   if (typeof args.deepLink === 'string' && args.deepLink.trim()) {
     const parsed = parseDeepLink(args.deepLink.trim());
-    agentId = parsed.agentId || agentId;
+    employeeId = parsed.employeeId || employeeId;
     sessionId = parsed.sessionId || sessionId;
     mode = parsed.mode || mode;
   }
 
-  if (!agentId || !sessionId) {
-    console.error('Missing --agentId and/or --sessionId (or provide --deepLink).');
+  if (!employeeId || !sessionId) {
+    console.error('Missing --employeeId and/or --sessionId (or provide --deepLink).');
     process.exit(2);
   }
 
@@ -114,7 +114,7 @@ async function main() {
   }
 
   const openChatPayload = {
-    agentId,
+    employeeId,
     sessionId,
     mode,
     skipIntroPhrase,
@@ -147,7 +147,7 @@ async function main() {
   const code = `
     const api = window.electronAPI;
     if (!api?.avatarMode?.enable) throw new Error('electronAPI.avatarMode.enable not available');
-    const result = await api.avatarMode.enable(${JSON.stringify(agentId)}, ${JSON.stringify(
+    const result = await api.avatarMode.enable(${JSON.stringify(employeeId)}, ${JSON.stringify(
       sessionId
     )}, ${JSON.stringify(mode)}, { skipMinimize: true });
     if (typeof api.focusApp === 'function') {

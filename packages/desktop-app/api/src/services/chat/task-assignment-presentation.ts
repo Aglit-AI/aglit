@@ -35,7 +35,7 @@ export function projectTaskAssignmentPresentation(
   if (!handoff.task_id) return roster;
   const employee = strings(employeeTask.employee, [
     "chatPath",
-    "agentId",
+    "employeeId",
     "deviceId",
     "sessionId",
   ]);
@@ -49,22 +49,22 @@ export function projectTaskAssignmentPresentation(
     legacySessionId &&
     employee.deviceId &&
     employee.chatPath ===
-      `/employees/${encodeURIComponent(employee.deviceId)}/chats/${encodeURIComponent(legacySessionId)}`
+      `/devices/${encodeURIComponent(employee.deviceId)}/chats/${encodeURIComponent(legacySessionId)}`
   ) {
     employee.sessionId = legacySessionId;
   }
   const navigation =
     employee.chatPath &&
     employee.sessionId &&
-    employee.agentId &&
+    employee.employeeId &&
     employee.deviceId &&
     employee.chatPath ===
-      `/employees/${encodeURIComponent(employee.deviceId)}/chats/${encodeURIComponent(employee.sessionId)}`
+      `/devices/${encodeURIComponent(employee.deviceId)}/chats/${encodeURIComponent(employee.sessionId)}`
       ? {
           kind: "chat" as const,
           path: employee.chatPath,
           sessionId: employee.sessionId,
-          agentId: employee.agentId,
+          employeeId: employee.employeeId,
           deviceId: employee.deviceId,
         }
       : undefined;
@@ -131,7 +131,7 @@ export async function readTaskAssignmentPresentation(options: {
       (messageAction &&
         [
           "session_id",
-          "agent_id",
+          "employee_id",
           "task_id",
           "taskId",
           "message",

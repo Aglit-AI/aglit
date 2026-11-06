@@ -112,3 +112,5 @@ handoff, a user-facing server selector, production container/HA qualification an
 physical-device access are not demonstrated by this browser-auth sample.
 
 See [the SPI and full environment contract](../../docs/development/enterprise-self-hosting.md).
+
+For a longer local manual QA session, set `AGLIT_SAMPLE_TOKEN_TTL_SECONDS=3600` when starting the sample issuer (default 300 seconds; bounded to 300–3600). This affects only the loopback demonstration issuer, never an enterprise identity provider or production authentication policy.

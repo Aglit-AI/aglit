@@ -20,7 +20,7 @@ test('signed-in app root recovers a retired device cookie without removing accou
  }
 });
 test('explicit device navigation, APIs and explicit session claims retain their authorization failure',async()=>{
- for(const pathname of ['/employees/retired-dev','/?deviceId=retired-dev','/remote-access/api/auth','/?remoteSession=retired-session']){
+ for(const pathname of ['/devices/retired-dev','/?deviceId=retired-dev','/remote-access/api/auth','/?remoteSession=retired-session']){
   const f=fixture(),response=await f.app.request('https://console.aglit.ai'+pathname,{headers:{accept:'text/html','sec-fetch-dest':'document',cookie:'aglit_session_id=account-session; aglit_chat_device_id=retired-dev'}});assert.equal(response.status,403);assert.deepEqual(await response.json(),{error:'device_forbidden'});assert.equal(response.headers.get('set-cookie'),null);assert.equal(f.dispatched,0);
  }
  const valid=fixture(),response=await valid.app.request('https://console.aglit.ai/',{headers:{accept:'text/html',cookie:'aglit_session_id=account-session; aglit_chat_device_id=current-device'}});assert.equal(response.status,200);assert.equal((await response.json()).deviceId,'current-device');assert.equal(response.headers.get('set-cookie'),null);

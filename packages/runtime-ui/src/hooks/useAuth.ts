@@ -1,3 +1,4 @@
+import {browserAccountServerOrigin,browserAccountServerHeaders,clearBrowserAccountServerSession,accountServerFetch} from '../config/browserAccountServer';
 import { resolvePublicAccountOrigin } from '../config/publicAccountOrigin';
 import { mobileNativeRuntimeBridge } from '../api/private-native-runtime';
 import { customerHostBridge } from '../api/customer-host-transport';
@@ -91,11 +92,10 @@ const resolvePublicApiBaseUrl = (): string => {
   return getProductionAppOrigin();
 };
 
-const browserPublicApiClient = createPublicApiClient({
-  baseUrl: resolvePublicApiBaseUrl(),
-  credentials: 'include',
-  resolveHeaders: () => getRemotePublicApiAuthHeaders(),
-});
+const browserPublicApiClient = () => {
+ const selected=browserAccountServerOrigin();
+ return createPublicApiClient({baseUrl:resolvePublicApiBaseUrl(),credentials:selected?'omit':'include',...(selected?{fetch:accountServerFetch(selected)}:{}),resolveHeaders:()=>selected?browserAccountServerHeaders(selected):getRemotePublicApiAuthHeaders()});
+};
 
 const writeCookie = (name: string, value: string, maxAgeSeconds?: number) => {
   if (typeof document === 'undefined' || typeof window === 'undefined') {
@@ -215,13 +215,15 @@ export function useAuth(): UseAuthResult {
 
   const callAuthApi = useCallback(
     async <T>(request: { method: 'GET' | 'POST'; path: string; body?: unknown }): Promise<T> => {
-      if (isBrowserHostedAppContext() || isRemoteBrowserContext() || customerHostBridge()) {
+      const accountBridge=mobileNativeRuntimeBridge();
+      if(request.path==='/oauth/user'&&accountBridge?.accountServer){const account=await accountBridge.accountServer({action:'get_account_server'}) as {custom?:boolean;user?:UserType|null};if(account.custom)return {user:account.user??null} as T;}
+      if (browserAccountServerOrigin() || isBrowserHostedAppContext() || isRemoteBrowserContext() || customerHostBridge()) {
         if (request.path === '/oauth/user') {
           // Remote and native-host account views use the same public principal.
           // Guest SDK authorization never authenticates a cloud account.
           // Returning null here clears the account while its handshake is running.
-          const remotePublicAuthHeaders = getRemotePublicApiAuthHeaders();
-          const response = (await browserPublicApiClient.invoke(
+          const remotePublicAuthHeaders = browserAccountServerOrigin()?undefined:getRemotePublicApiAuthHeaders();
+          const response = (await browserPublicApiClient().invoke(
             '/users/me',
             {},
             { headers: remotePublicAuthHeaders }
@@ -230,7 +232,8 @@ export function useAuth(): UseAuthResult {
         }
 
         if (request.path === '/oauth/logout') {
-          await browserPublicApiClient.invoke('/users/me/logout', {});
+          await browserPublicApiClient().invoke('/users/me/logout', {});
+          clearBrowserAccountServerSession();
           return { success: true } as T;
         }
       }
@@ -303,6 +306,8 @@ export function useAuth(): UseAuthResult {
       setIsAuthResolved(true);
     }
   }, [callAuthApi, setIsAuthResolved, setUser]);
+
+  useEffect(()=>{const refresh=()=>{void checkAuth();};window.addEventListener('aglit-account-server-authenticated',refresh);window.addEventListener('aglit-account-server-changed',refresh);return()=>{window.removeEventListener('aglit-account-server-authenticated',refresh);window.removeEventListener('aglit-account-server-changed',refresh);};},[checkAuth]);
 
   const signInWithProvider = useCallback(
     async (path: string, failureMessage: string) => {
@@ -402,7 +407,7 @@ export function useAuth(): UseAuthResult {
           }
 
           if (path === '/oauth/x/auth-url') {
-            const data = (await browserPublicApiClient.invoke('/users/oauth/x/request-token', {
+            const data = (await browserPublicApiClient().invoke('/users/oauth/x/request-token', {
               callbackUrl: getOAuthRedirectUri(),
             })) as PublicApiXRequestTokenResponse;
             const oauthToken = data.oauthToken?.trim();
@@ -417,7 +422,7 @@ export function useAuth(): UseAuthResult {
           }
 
           if (path === '/oauth/microsoft/auth-url') {
-            const data = (await browserPublicApiClient.invoke(
+            const data = (await browserPublicApiClient().invoke(
               '/users/oauth/microsoft/client-config',
               {}
             )) as PublicApiMicrosoftClientConfigResponse;
@@ -522,6 +527,7 @@ export function useAuth(): UseAuthResult {
   }, [setIsSigningIn, signInWithProvider]);
 
   const signOut = useCallback(async () => {
+    if(browserAccountServerOrigin()){try{await browserPublicApiClient().invoke('/users/me/logout',{});}finally{clearBrowserAccountServerSession();setUser(null);setIsAuthResolved(true);useRemoteScopeStore.getState().bumpCacheEpoch();clearSubscriptionData();clearActiveAccess();clearSelectedWorkspaceState();}return;}
     useRemoteScopeStore.getState().bumpCacheEpoch();
     try {
       // Clear authentication via backend

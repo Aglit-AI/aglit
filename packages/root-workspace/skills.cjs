@@ -201,3 +201,6 @@ exports.ROOT_GENERAL_SKILLS = [exports.ROOT_CUSTOM_MODEL_ENDPOINT_SKILL, exports
 
 exports.ROOT_DEVICE_CONTROL_SKILL = require('./device-control.cjs').ROOT_DEVICE_CONTROL_SKILL;
 exports.ROOT_GENERAL_SKILLS.push(exports.ROOT_DEVICE_CONTROL_SKILL);
+
+const { ROOT_STORYBOOK_AVATAR_SKILL } = require('./storybook-avatar.cjs');
+exports.ROOT_GENERAL_SKILLS.push(ROOT_STORYBOOK_AVATAR_SKILL);

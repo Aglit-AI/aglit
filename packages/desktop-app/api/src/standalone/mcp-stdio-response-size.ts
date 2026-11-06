@@ -158,7 +158,7 @@ const UI_ONLY_META_KEYS = [
   'reason',
   'terminal',
   'terminalSessionId',
-  'terminalAgentId',
+  'terminalEmployeeId',
   'data',
   'commandForExecution',
   'rawWorkingDirectory',
@@ -256,7 +256,7 @@ export const compactToolResultForModel = (
 };
 
 export type McpStdioResponseLimitContext = {
-  agentId?: string;
+  employeeId?: string;
   sessionId?: string;
   sessionPath?: string;
   toolId?: string;
@@ -556,7 +556,7 @@ export class McpStdioResponseSizeLimiter {
               storedAt: new Date().toISOString(),
               executionId,
               sessionId: context.sessionId,
-              agentId: context.agentId,
+              employeeId: context.employeeId,
               toolId: context.toolId,
               result: storedResult,
             },

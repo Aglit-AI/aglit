@@ -6,7 +6,7 @@ import sharp from 'sharp';
 /** Save a small immutable cover rather than pinning a mutable tool screenshot. */
 export const saveChatCoverImage = async (options: {
   sourceImagePath: string;
-  agentId: string;
+  employeeId: string;
   sessionId: string;
   sessionPath: string;
 }): Promise<string> => {
@@ -33,5 +33,5 @@ export const saveChatCoverImage = async (options: {
       throw new Error('An existing chat cover does not match its image.');
     }
   }
-  return `/session-assets/${encodeURIComponent(options.agentId)}/${encodeURIComponent(options.sessionId)}/artifacts/${fileName}`;
+  return `/session-assets/${encodeURIComponent(options.employeeId)}/${encodeURIComponent(options.sessionId)}/artifacts/${fileName}`;
 };

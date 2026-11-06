@@ -158,11 +158,11 @@ const patternRegistry: Record<SystemDeepLinkPatternId, SystemDeepLinkPatternDefi
     id: 'search_conversations',
     title: 'Search Conversations',
     description: 'Open chat history search with query parameters.',
-    template: `${AGLIT_DEEP_LINK_SCHEME}://sessions/search?q={query}&agentId={agentId?}&limit={limit?}`,
+    template: `${AGLIT_DEEP_LINK_SCHEME}://sessions/search?q={query}&employeeId={employeeId?}&limit={limit?}`,
     disallowsCreatingNewChat: true,
     params: [
       { name: 'query', required: true, description: 'Conversation search query.' },
-      { name: 'agentId', required: false, description: 'Optional agent filter.' },
+      { name: 'employeeId', required: false, description: 'Optional agent filter.' },
       { name: 'limit', required: false, description: 'Optional result limit (1-100).' },
     ],
   },
@@ -170,12 +170,12 @@ const patternRegistry: Record<SystemDeepLinkPatternId, SystemDeepLinkPatternDefi
     id: 'open_chat_session',
     title: 'Open Existing Chat Session',
     description: 'Open an existing session by ID. Does not create new sessions.',
-    template: `${AGLIT_DEEP_LINK_SCHEME}://sessions/{sessionId}?agentId={agentId?}&mode={mode?}&skipIntroPhrase={skipIntroPhrase?}`,
+    template: `${AGLIT_DEEP_LINK_SCHEME}://sessions/{sessionId}?employeeId={employeeId?}&mode={mode?}&skipIntroPhrase={skipIntroPhrase?}`,
     disallowsCreatingNewChat: true,
     params: [
       { name: 'sessionId', required: true, description: 'Existing session ID to open.' },
       {
-        name: 'agentId',
+        name: 'employeeId',
         required: false,
         description: 'Optional agent ID (auto-resolved if omitted).',
       },
@@ -263,9 +263,9 @@ export const buildSystemDeepLink = ({
       const url = new URL(`${normalizedScheme}://sessions/search`);
       url.searchParams.set('q', query);
 
-      const agentId = trimString(input.agentId ?? input.agent_id);
-      if (agentId) {
-        url.searchParams.set('agentId', agentId);
+      const employeeId = trimString(input.employeeId ?? input.employee_id);
+      if (employeeId) {
+        url.searchParams.set('employeeId', employeeId);
       }
 
       const limit = parseOptionalPositiveInteger(input.limit, { min: 1, max: 100 });
@@ -278,7 +278,7 @@ export const buildSystemDeepLink = ({
         url: url.toString(),
         normalizedParams: {
           query,
-          ...(agentId ? { agentId } : {}),
+          ...(employeeId ? { employeeId } : {}),
           ...(typeof limit === 'number' ? { limit } : {}),
         },
       };
@@ -290,9 +290,9 @@ export const buildSystemDeepLink = ({
       }
 
       const url = new URL(`${normalizedScheme}://sessions/${encodeURIComponent(sessionId)}`);
-      const agentId = trimString(input.agentId ?? input.agent_id);
-      if (agentId) {
-        url.searchParams.set('agentId', agentId);
+      const employeeId = trimString(input.employeeId ?? input.employee_id);
+      if (employeeId) {
+        url.searchParams.set('employeeId', employeeId);
       }
 
       const mode = parseMode(input.mode);
@@ -313,7 +313,7 @@ export const buildSystemDeepLink = ({
         normalizedParams: {
           sessionId,
           mode,
-          ...(agentId ? { agentId } : {}),
+          ...(employeeId ? { employeeId } : {}),
           ...(skipIntroPhrase === true ? { skipIntroPhrase } : {}),
         },
       };

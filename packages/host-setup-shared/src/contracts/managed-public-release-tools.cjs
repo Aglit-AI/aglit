@@ -76,7 +76,7 @@ async function verifyManagedPublicReleaseTools(input){
  // Observation never falls through to intent creation, even when the original
  // receipt disappeared. Its selector does not alter the retained receipt key.
  need(!input.observe,'Original retained verification receipt is missing; never create a replacement');
- const attempt={kind:'aglit-public-release-tools-v2',suite,checks:{},cleanup:{state:'attention'},attemptId:crypto.randomUUID(),state:'attention',package:input.package,channel:input.channel,receiptSha256:input.receiptSha256,publicBuild:input.publicBuild,deviceId:input.deviceId,deviceFingerprint:fingerprint,runtime:generation,startedAt:Date.now(),agentId:null,sessionId:null,taskId:null,sessionExecution:'not-dispatched',executions:[]};
+ const attempt={kind:'aglit-public-release-tools-v2',suite,checks:{},cleanup:{state:'attention'},attemptId:crypto.randomUUID(),state:'attention',package:input.package,channel:input.channel,receiptSha256:input.receiptSha256,publicBuild:input.publicBuild,deviceId:input.deviceId,deviceFingerprint:fingerprint,runtime:generation,startedAt:Date.now(),employeeId:null,sessionId:null,taskId:null,sessionExecution:'not-dispatched',executions:[]};
  if(windows)native({action:'create',file,contents:Buffer.from(JSON.stringify(attempt)+'\n').toString('base64')});else{const fd=fs.openSync(file,fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_NOFOLLOW,0o600);try{fs.writeFileSync(fd,JSON.stringify(attempt)+'\n');fs.fsyncSync(fd);}finally{fs.closeSync(fd);}}
  let sequence=0;
  function save(){privatePath(file);if(windows){need(++sequence<=2048,'Bounded original verification journal required');native({action:'create',file:file+'.'+attempt.attemptId+'.'+String(sequence).padStart(6,'0')+'.json',contents:Buffer.from(JSON.stringify(attempt)+'\n').toString('base64')});return;}const temp=file+'.'+crypto.randomUUID();const fd=fs.openSync(temp,fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_NOFOLLOW,0o600);try{fs.writeFileSync(fd,JSON.stringify(attempt)+'\n');fs.fsyncSync(fd);}finally{fs.closeSync(fd);}fs.renameSync(temp,file);}
@@ -86,13 +86,13 @@ async function verifyManagedPublicReleaseTools(input){
   const id=crypto.randomUUID(),arguments_={...args,x_aglit_ai_tool_reason:'Checking release tools',x_aglit_ai_risk_score:0};
   const body={jsonrpc:'2.0',id,method:'tools/call',params:{name,arguments:arguments_},_meta:{sessionId:attempt.sessionId,conversationSessionId:attempt.sessionId,requestedToolExecutionId:id,useDesktopApprovals:true}};
   const execution={id,tool:name,action:args.action,requestSha256:hash(JSON.stringify(body)),attemptedAt:Date.now(),state:'attention'};attempt.executions.push(execution);save();
-  await request('/agents/'+encodeURIComponent(attempt.agentId)+'/tools/execute',body,origin,Math.max(1,Math.min(30000,(cleanup?cleanupDeadline:deadline)-Date.now())));
+  await request('/agents/'+encodeURIComponent(attempt.employeeId)+'/tools/execute',body,origin,Math.max(1,Math.min(30000,(cleanup?cleanupDeadline:deadline)-Date.now())));
   // HTTP may acknowledge a deferred execution. Inspect only this exact real
   // canonical record until completion; never resend the mutation or trust 200.
   for(let probe=0;probe<30;probe++){
    need(Date.now()<(cleanup?cleanupDeadline:deadline),'Verification window expired; preserve exact execution');
    const candidates=[];
-   for(const session of [path.join(profile,'agents',attempt.agentId,'sessions',attempt.sessionId),path.join(profile,'sessions',attempt.sessionId)]){
+   for(const session of [path.join(profile,'agents',attempt.employeeId,'sessions',attempt.sessionId),path.join(profile,'sessions',attempt.sessionId)]){
     const dir=path.join(session,'tool-use');if(!fs.existsSync(dir))continue;need(!fs.lstatSync(session).isSymbolicLink()&&!fs.lstatSync(dir).isSymbolicLink(),'Canonical tool proof directory required');
     const names=fs.readdirSync(dir);need(names.length<=20000,'Bounded tool proof directory required');for(const name of names)if(name.endsWith('_'+id+'.json'))candidates.push(path.join(dir,name));
    }
@@ -100,7 +100,7 @@ async function verifyManagedPublicReleaseTools(input){
    if(candidates.length){
     const bytes=read(candidates[0],2*1024**2,false),record=JSON.parse(bytes),m=record.metadata;
     const responseId=record.response?._meta?.executionId;
-    need(record.deviceId===input.deviceId&&m?.agentId===attempt.agentId&&(m.toolExecutionId===id||responseId===id)&&(m.toolExecutionId===undefined||m.toolExecutionId===id)&&(responseId===undefined||responseId===id)&&(m.id===undefined||m.id===id)&&(m.sessionId===undefined||m.sessionId===attempt.sessionId)&&record.request?.toolName===name&&JSON.stringify(record.request.arguments)===JSON.stringify(arguments_)&&Date.parse(record.timestamp)>=execution.attemptedAt&&Date.parse(record.timestamp)<=Date.now()+5000,'Real tool execution identity differs: '+id);
+    need(record.deviceId===input.deviceId&&m?.employeeId===attempt.employeeId&&(m.toolExecutionId===id||responseId===id)&&(m.toolExecutionId===undefined||m.toolExecutionId===id)&&(responseId===undefined||responseId===id)&&(m.id===undefined||m.id===id)&&(m.sessionId===undefined||m.sessionId===attempt.sessionId)&&record.request?.toolName===name&&JSON.stringify(record.request.arguments)===JSON.stringify(arguments_)&&Date.parse(record.timestamp)>=execution.attemptedAt&&Date.parse(record.timestamp)<=Date.now()+5000,'Real tool execution identity differs: '+id);
     need(record.isError!==true&&record.response?.isError!==true&&!['pending','pending_approval','PENDING_APPROVAL','rejected'].includes(m.approvalStatus),'Tool failed or requires original approval; inspect '+id);
     if(m.isExecuting===false&&record.response){execution.state='completed';execution.proofSha256=hash(bytes);execution.completedAt=Date.now();save();return {...unpack(record.response),execution};}
    }
@@ -129,14 +129,14 @@ async function verifyManagedPublicReleaseTools(input){
  }
  try{
  const agents=await request('/agents'),list=Array.isArray(agents)?agents:agents.agents;
- need(Array.isArray(list)&&list.length>0&&list.length<=4096,'Bounded actual authorized agents required');const selected=windows?list.filter(agent=>agent?.id==='root-agent'):list;need(selected.length===1&&/^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(selected[0].id),'One actual authorized managed root required');attempt.agentId=selected[0].id;save();
+ need(Array.isArray(list)&&list.length>0&&list.length<=4096,'Bounded actual authorized agents required');const selected=windows?list.filter(agent=>agent?.id==='root-agent'):list;need(selected.length===1&&/^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(selected[0].id),'One actual authorized managed root required');attempt.employeeId=selected[0].id;save();
  // The server assigns the new canonical session ID and persists its device owner.
- const created=await request('/chats/init',{agentId:attempt.agentId,context:'public-release-verification',remotelyInitiated:true,focus:false});
- need(created.success===true&&created.agentId===attempt.agentId&&/^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(created.sessionId),'Actual new canonical verification chat required');attempt.sessionId=created.sessionId;save();
+ const created=await request('/chats/init',{employeeId:attempt.employeeId,context:'public-release-verification',remotelyInitiated:true,focus:false});
+ need(created.success===true&&created.employeeId===attempt.employeeId&&/^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(created.sessionId),'Actual new canonical verification chat required');attempt.sessionId=created.sessionId;save();
  const title=await tool('p1_system',{action:'set_chat_title',title:'Verify public release tools',createTask:true});
  need(title.result?.success===true&&typeof title.result.taskId==='string','Actual linked verification task required');attempt.taskId=title.result.taskId;save();
  const task=await tool('p1_task',{action:'get',taskId:attempt.taskId});
- need(task.result?.success===true&&task.result.task?.id===attempt.taskId&&task.result.task.chatTarget?.deviceId===input.deviceId&&task.result.task.chatTarget?.agentId===attempt.agentId&&task.result.task.chatTarget?.sessionId===attempt.sessionId&&!['paused','completed','failed','cancelled'].includes(task.result.task.status)&&!task.result.task.pauseUntil,'Actual linked task/device/chat differs');
+ need(task.result?.success===true&&task.result.task?.id===attempt.taskId&&task.result.task.chatTarget?.deviceId===input.deviceId&&task.result.task.chatTarget?.employeeId===attempt.employeeId&&task.result.task.chatTarget?.sessionId===attempt.sessionId&&!['paused','completed','failed','cancelled'].includes(task.result.task.status)&&!task.result.task.pauseUntil,'Actual linked task/device/chat differs');
  const nativeSchema=await tool('p1_system',{action:'view_action_input_schema',tool_name:'p1_codex_computer',tool_action:'execute'});
  need(nativeSchema.raw?.content?.some(c=>c.type==='text'&&typeof c.text==='string'&&c.text.length>20),'Actual native computer action schema unavailable');
  computerStarted=true;
@@ -158,7 +158,7 @@ async function verifyManagedPublicReleaseTools(input){
  need(opened.result?.windowId===terminalId,'Owned native terminal was not opened');
  // Terminal history can create an ownerless global shell beside the actual
  // transcript. Fresh scoped chats always use the deterministic agent path.
- const session=path.join(profile,'agents',attempt.agentId,'sessions',attempt.sessionId),sessionStat=fs.lstatSync(session);if(windows)privatePath(session,true);else need(sessionStat.isDirectory()&&!sessionStat.isSymbolicLink()&&sessionStat.uid===process.getuid()&&fs.realpathSync(session)===session,'Original canonical session custody required');
+ const session=path.join(profile,'agents',attempt.employeeId,'sessions',attempt.sessionId),sessionStat=fs.lstatSync(session);if(windows)privatePath(session,true);else need(sessionStat.isDirectory()&&!sessionStat.isSymbolicLink()&&sessionStat.uid===process.getuid()&&fs.realpathSync(session)===session,'Original canonical session custody required');
  const artifacts=path.join(session,'artifacts');makeDirectory(artifacts,true);
  const artifactStat=fs.lstatSync(artifacts);if(windows)privatePath(artifacts,true);else need(artifactStat.isDirectory()&&!artifactStat.isSymbolicLink()&&artifactStat.uid===process.getuid()&&fs.realpathSync(artifacts)===artifacts,'Canonical session artifact directory required');
  scope=path.join(artifacts,'public-release-'+attempt.attemptId);makeDirectory(scope);privatePath(scope,true);scopeIdentity=windows?native({action:'inspect',file:scope,directory:true}):fs.lstatSync(scope);
@@ -201,7 +201,7 @@ async function verifyManagedPublicReleaseTools(input){
  need(captured.result?.success===true&&captured.result?.tabId===attempt.browserTabId&&captured.result?.streamId===attempt.browserTabId&&typeof imageUri==='string','Original owned browser screenshot binding unavailable');
  // Canonical audit storage strips inline base64. Read only the backend-retained
  // original image in this exact native capture's agent/session/tab directory.
- const imagePrefix='/session-assets/'+encodeURIComponent(attempt.agentId)+'/'+encodeURIComponent(attempt.sessionId)+'/native-control/browser/'+encodeURIComponent(attempt.browserTabId)+'/';
+ const imagePrefix='/session-assets/'+encodeURIComponent(attempt.employeeId)+'/'+encodeURIComponent(attempt.sessionId)+'/native-control/browser/'+encodeURIComponent(attempt.browserTabId)+'/';
  need(imageUri.startsWith(imagePrefix)&&/^[a-f0-9]{64}\.(png|jpg)$/.test(imageUri.slice(imagePrefix.length)),'Canonical owned capture artifact required');
  const imageDirectory=path.join(session,'native-control','browser',attempt.browserTabId);
  for(const directory of [path.join(session,'native-control'),path.join(session,'native-control','browser'),imageDirectory])privatePath(directory,true);
@@ -249,7 +249,7 @@ async function verifyManagedPublicReleaseTools(input){
  deadline=Date.now()+60000;
  await schema('p1_task','update');
  const currentTask=await tool('p1_task',{action:'get',taskId:attempt.taskId}),current=currentTask.result?.task;
- need(currentTask.result?.success===true&&current?.id===attempt.taskId&&current.chatTarget?.deviceId===input.deviceId&&current.chatTarget?.agentId===attempt.agentId&&current.chatTarget?.sessionId===attempt.sessionId&&current.status==='active'&&!current.pauseUntil&&!current.latestRunId&&!current.latestRunExecution,'Original verification task changed or acquired a run; preserve it');
+ need(currentTask.result?.success===true&&current?.id===attempt.taskId&&current.chatTarget?.deviceId===input.deviceId&&current.chatTarget?.employeeId===attempt.employeeId&&current.chatTarget?.sessionId===attempt.sessionId&&current.status==='active'&&!current.pauseUntil&&!current.latestRunId&&!current.latestRunExecution,'Original verification task changed or acquired a run; preserve it');
  const completed=await tool('p1_task',{action:'update',taskId:attempt.taskId,status:'completed',resolution:'completed',resolutionNote:'Verified '+suite+' for '+input.package+' '+input.version+' at '+input.source+'; all required tool executions and owned-resource cleanup passed in session '+attempt.sessionId+'. No provider run was dispatched.'});
  need(completed.result?.success===true&&completed.result.task?.id===attempt.taskId&&completed.result.task?.status==='completed','Original verification task completion unconfirmed');
  const finalTask=await tool('p1_task',{action:'get',taskId:attempt.taskId});
@@ -285,7 +285,7 @@ function completeManagedPublicReleaseToolsProof(value,platform){
  const execution=(id,tool,action,hash)=>validHash(hash)&&value.executions.some(v=>v.id===id&&v.tool===tool&&v.action===action&&v.state==='completed'&&v.proofSha256===hash);
  if(!execution(value.taskCompletion.executionId,'p1_task','update',value.taskCompletion.proofSha256)||!execution(value.taskCompletion.readbackExecutionId,'p1_task','get',value.taskCompletion.readbackProofSha256))return false;
  if(!managedPublicReleaseChecks.every(name=>{const check=value.checks[name];return execution(check?.executionId,...checkTools[name],check?.proofSha256);}))return false;
- if(platform==='win32'&&(value.agentId!=='root-agent'||value.runtime?.nativeProcess?.pid!==value.runtime?.pid||!validHash(value.runtime?.nativeProcess?.birthDigest)||!validHash(value.runtime?.nativeProcess?.executableSha256)))return false;
+ if(platform==='win32'&&(value.employeeId!=='root-agent'||value.runtime?.nativeProcess?.pid!==value.runtime?.pid||!validHash(value.runtime?.nativeProcess?.birthDigest)||!validHash(value.runtime?.nativeProcess?.executableSha256)))return false;
  return true;
 }
 /** Only fixed authored source plus a closed public selector is serialized.

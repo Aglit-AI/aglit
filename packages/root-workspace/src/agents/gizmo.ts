@@ -16,10 +16,10 @@ const GIZMO_TOOL_IDS = [
   'p1_system',
 ] as AgentConfig['toolIds'];
 
-export const GIZMO_AGENT_ID = 'gizmo-agent';
+export const GIZMO_EMPLOYEE_ID = 'gizmo-agent';
 
 export const GIZMO_AGENT: AgentConfig = {
-  id: GIZMO_AGENT_ID,
+  id: GIZMO_EMPLOYEE_ID,
   name: 'Gizmo',
   version: 1,
   hidden: false,

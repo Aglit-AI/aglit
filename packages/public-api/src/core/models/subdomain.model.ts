@@ -79,7 +79,7 @@ export interface SubdomainRegistrationRequest {
   fingerprint: string;
 
   /** Agent ID for unique subdomain generation */
-  agentId: string;
+  employeeId: string;
 
   /** Optional list of allowed agents */
   allowedAgents?: string[];
@@ -114,7 +114,7 @@ export interface SubdomainUnregistrationRequest {
   fingerprint: string;
 
   /** Agent ID being unregistered */
-  agentId: string;
+  employeeId: string;
 
   /** Subdomain hash to unregister */
   subdomainHash: string;

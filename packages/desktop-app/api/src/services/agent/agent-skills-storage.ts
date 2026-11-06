@@ -16,33 +16,33 @@ export interface AgentSkillsData {
   sizeBytes: number;
 }
 
-function getAgentDir(agentId: string): string {
-  const agentDir = path.join(PathManager.getUserDataPath(), AGENT_DIR_NAME, agentId);
+function getAgentDir(employeeId: string): string {
+  const agentDir = path.join(PathManager.getUserDataPath(), AGENT_DIR_NAME, employeeId);
   try {
     if (!fs.existsSync(agentDir)) {
       fs.mkdirSync(agentDir, { recursive: true });
     }
   } catch (error) {
-    console.warn(`⚠️ [AgentSkillsStorage] Failed to ensure directory for ${agentId}:`, error);
+    console.warn(`⚠️ [AgentSkillsStorage] Failed to ensure directory for ${employeeId}:`, error);
   }
   return agentDir;
 }
 
-function getSkillsFilePath(agentId: string): string {
-  return path.join(getAgentDir(agentId), SKILLS_FILE_NAME);
+function getSkillsFilePath(employeeId: string): string {
+  return path.join(getAgentDir(employeeId), SKILLS_FILE_NAME);
 }
 
 export async function readAgentSkillsWithMetadata(
-  agentId: string
+  employeeId: string
 ): Promise<AgentSkillsData | null> {
   try {
-    const filePath = getSkillsFilePath(agentId);
+    const filePath = getSkillsFilePath(employeeId);
     let data: { text?: unknown; updatedAt?: unknown };
     try {
       data = JSON.parse(await fsPromises.readFile(filePath, 'utf-8'));
     } catch {
       const recovered = await restoreSkills<{ text?: unknown; updatedAt?: unknown }>(
-        `agent:${agentId}`
+        `agent:${employeeId}`
       );
       if (!recovered) return null;
       data = recovered;
@@ -55,12 +55,12 @@ export async function readAgentSkillsWithMetadata(
       sizeBytes: Buffer.byteLength(text ?? '', 'utf8'),
     };
   } catch (error) {
-    console.warn(`⚠️ [AgentSkillsStorage] Failed to read skills for ${agentId}:`, error);
+    console.warn(`⚠️ [AgentSkillsStorage] Failed to read skills for ${employeeId}:`, error);
     return null;
   }
 }
 
-export async function writeAgentSkills(agentId: string, text: string): Promise<void> {
+export async function writeAgentSkills(employeeId: string, text: string): Promise<void> {
   const bytes = Buffer.byteLength(text, 'utf8');
   if (bytes > SKILLS_BYTE_LIMIT) {
     throw new Error(`Skills must be no more than ${SKILLS_BYTE_LIMIT} bytes`);
@@ -71,27 +71,27 @@ export async function writeAgentSkills(agentId: string, text: string): Promise<v
     updatedAt: new Date().toISOString(),
   };
 
-  const filePath = getSkillsFilePath(agentId);
+  const filePath = getSkillsFilePath(employeeId);
   const temporary = `${filePath}.${randomUUID()}.tmp`;
   await fsPromises.writeFile(temporary, JSON.stringify(payload, null, 2), {
     mode: 0o600,
     flag: 'wx',
   });
   await fsPromises.rename(temporary, filePath);
-  await backupSkills(`agent:${agentId}`, payload).catch(error =>
+  await backupSkills(`agent:${employeeId}`, payload).catch(error =>
     console.warn('[AgentSkillsStorage] Backup failed:', error.message)
   );
 }
 
-export async function clearAgentSkills(agentId: string): Promise<void> {
+export async function clearAgentSkills(employeeId: string): Promise<void> {
   try {
-    const filePath = getSkillsFilePath(agentId);
+    const filePath = getSkillsFilePath(employeeId);
     // A tombstone prevents recovery from resurrecting explicitly cleared recipes.
-    await backupSkills(`agent:${agentId}`, { text: null, updatedAt: new Date().toISOString() });
+    await backupSkills(`agent:${employeeId}`, { text: null, updatedAt: new Date().toISOString() });
     if (fs.existsSync(filePath)) {
       await fsPromises.rm(filePath, { force: true });
     }
   } catch (error) {
-    console.warn(`⚠️ [AgentSkillsStorage] Failed to clear skills for ${agentId}:`, error);
+    console.warn(`⚠️ [AgentSkillsStorage] Failed to clear skills for ${employeeId}:`, error);
   }
 }

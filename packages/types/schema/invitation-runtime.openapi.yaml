@@ -60,7 +60,7 @@ components:
           teamId,
           recipientEmail,
           deviceId,
-          agentId,
+          employeeId,
           sessionId,
           invitationId,
           inviterEmail,
@@ -73,7 +73,7 @@ components:
         teamId: { type: string, minLength: 1, maxLength: 254 }
         recipientEmail: { type: string, format: email, maxLength: 254 }
         deviceId: { type: string, minLength: 1, maxLength: 254 }
-        agentId: { type: string, minLength: 1, maxLength: 254 }
+        employeeId: { type: string, minLength: 1, maxLength: 254 }
         sessionId: { type: string, format: uuid }
         invitationId: { type: string, format: uuid }
         inviterEmail: { type: string, format: email, maxLength: 254 }

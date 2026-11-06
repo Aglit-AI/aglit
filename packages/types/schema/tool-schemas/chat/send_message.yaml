@@ -58,7 +58,7 @@ $defs:
             type: string
             description: MIME type.
         additionalProperties: false
-      agent_id:
+      employee_id:
         type: string
         description: Agent id.
       task_id:

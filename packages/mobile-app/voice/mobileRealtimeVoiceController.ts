@@ -8,7 +8,7 @@ import {
 
 export type MobileVoiceScope = {
   deviceId: string;
-  agentId: string;
+  employeeId: string;
   sessionId: string;
 };
 
@@ -60,7 +60,7 @@ export class MobileRealtimeVoiceController {
   }
 
   private validateConversation(scope: MobileVoiceScope, conversation: SessionConversation): void {
-    if (conversation.id !== scope.sessionId || conversation.agentId !== scope.agentId) {
+    if (conversation.id !== scope.sessionId || conversation.employeeId !== scope.employeeId) {
       throw new VoiceOwnershipError(
         'Voice chat ownership changed. Open the chat again before starting Voice.'
       );
@@ -69,7 +69,7 @@ export class MobileRealtimeVoiceController {
 
   async start(input: MobileVoiceScope): Promise<void> {
     const scope = { ...input };
-    if (!scope.deviceId.trim() || !scope.sessionId.trim() || !scope.agentId.trim()) {
+    if (!scope.deviceId.trim() || !scope.sessionId.trim() || !scope.employeeId.trim()) {
       throw new Error('Select a chat before starting Voice.');
     }
     const epoch = ++this.epoch;

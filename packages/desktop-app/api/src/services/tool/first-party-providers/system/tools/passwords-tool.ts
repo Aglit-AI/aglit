@@ -199,7 +199,7 @@ const readManagedIosPasscode = async (
   requestedUsername: string,
   context?: ToolExecutionContext
 ): Promise<{ username: string; password: string; source: string } | null> => {
-  if (!context?.agentId || !context.sessionId) return null;
+  if (!context?.employeeId || !context.sessionId) return null;
   const storage = container.resolve(FileStorageManager);
   const scope = await resolveWorkspaceScope(storage, {}, context);
   // Default workspace selection is presentation convenience, not secret scope.
@@ -208,7 +208,7 @@ const readManagedIosPasscode = async (
   const assignments = await getManagedWorkspaceDeviceAssignments(storage, scope.workspaceId);
   const deviceScope = {
     workspaceId: scope.workspaceId,
-    agentId: context.agentId,
+    employeeId: context.employeeId,
     primaryLaptopDeviceId: hostDeviceId,
   };
   const inventory = resolveEmployeeDeviceInventory(
@@ -351,14 +351,14 @@ export const readManagedSystemCredential = async (
   requestedUsername: string | null,
   context?: ToolExecutionContext
 ): Promise<{ username: string; password: string; source: string } | null> => {
-  if (!context?.agentId || !context.sessionId) return null;
+  if (!context?.employeeId || !context.sessionId) return null;
   const storage = container.resolve(FileStorageManager);
   const scope = await resolveWorkspaceScope(storage, {}, context);
   if (scope.workspaceIdSource !== 'device' || !scope.workspaceId) return null;
   const deviceId = resolveDeviceId();
   const assignments = await getManagedWorkspaceDeviceAssignments(storage, scope.workspaceId);
   if (!assignments.some(assignment =>
-    assignment.agentId === context.agentId && assignment.primaryLaptopDeviceId === deviceId
+    assignment.employeeId === context.employeeId && assignment.primaryLaptopDeviceId === deviceId
   )) return null;
   const catalog = normalizeRegisteredDeviceCatalog(registeredDeviceCatalog);
   if (!catalog.devices.some(device => device.descriptor.deviceId === deviceId &&

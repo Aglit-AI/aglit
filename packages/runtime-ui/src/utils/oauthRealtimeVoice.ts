@@ -66,8 +66,8 @@ export class OAuthRealtimeVoice extends RealtimeVoiceSession {
           if (!native.voice || !callId) throw new Error('This installation needs a mobile update to connect Codex Voice.');
           if (signal.aborted) throw new Error('Voice start was cancelled.');
           signal.addEventListener('abort', stopNative, { once: true });
-          if (!scope?.agentId || !scope.sessionId) throw new Error('Select a chat before starting voice.');
-          return native.voice.answerOffer({ agentId: scope.agentId, sessionId: scope.sessionId, callId, sdp, voice });
+          if (!scope?.employeeId || !scope.sessionId) throw new Error('Select a chat before starting voice.');
+          return native.voice.answerOffer({ employeeId: scope.employeeId, sessionId: scope.sessionId, callId, sdp, voice });
         }
         if (transport) return transport.answerOffer(sdp, signal);
         const client = createPublicApiClient({

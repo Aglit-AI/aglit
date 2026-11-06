@@ -16,11 +16,11 @@ export class ProviderInvocationHttpError extends Error {
 }
 
 interface ProviderInvocationStreamOptions {
-  agentId: string;
+  employeeId: string;
   deviceId?: string | null;
   body: {
     query: string;
-    agentId?: string;
+    employeeId?: string;
     attachments?: Array<{
       name: string;
       mimeType: string;
@@ -60,7 +60,7 @@ function generateStreamId(prefix: string = 'stream'): string {
 export async function streamProviderInvocation(
   options: ProviderInvocationStreamOptions
 ): Promise<void> {
-  const { agentId, deviceId, body, onEvent, onStart, signal } = options;
+  const { employeeId, deviceId, body, onEvent, onStart, signal } = options;
 
   const notifyStart = (id: string) => {
     try {
@@ -115,7 +115,7 @@ export async function streamProviderInvocation(
     try {
       await electronAPI.agentSessions.executeOneShot({
         ...body,
-        agentId,
+        employeeId,
         streamId,
       });
     } finally {
@@ -149,7 +149,7 @@ export async function streamProviderInvocation(
 
   try {
     // Stream correlation belongs to the transport, not the closed public body.
-    let requestBody: any = { ...body, agentId };
+    let requestBody: any = { ...body, employeeId };
     const isRemoteSessionContext = runtimeAPI.getContext() === 'remote';
     const isUserRemote = isRemoteSessionContext;
     const publicAuthSessionId = isRemoteSessionContext ? null : getPublicChatAuthSessionId();
@@ -177,7 +177,7 @@ export async function streamProviderInvocation(
         try {
           requestBody = await encryptSymmetricBody(publicAuthSessionId, requestBody);
           if (requestBody && typeof requestBody === 'object' && !Array.isArray(requestBody)) {
-            requestBody.agentId = agentId;
+            requestBody.employeeId = employeeId;
           }
         } catch (encryptError) {
           console.warn(
@@ -188,12 +188,12 @@ export async function streamProviderInvocation(
       }
 
       const headers = await runtimeAPI.getRequestHeaders('POST', requestBody, {
-        agentId,
+        employeeId,
         sessionId: body.sessionId,
         path: '/chats/stream',
       });
       headers['Accept'] = 'text/event-stream';
-      response = await fetch(runtimeAPI.getProviderStreamUrl(agentId), {
+      response = await fetch(runtimeAPI.getProviderStreamUrl(employeeId), {
         method: 'POST',
         headers,
         body: JSON.stringify(requestBody),

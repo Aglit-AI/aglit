@@ -193,7 +193,7 @@ function stageGeneratedImageForSessionAssets(params) {
     return `/session-assets/sessions/${encodeURIComponent(params.sessionId)}/${encodedRelative}`;
 }
 function buildGeneratedImageAssistantResponse(context, sinceMs) {
-    const { agentId, sessionId, sessionPath } = context;
+    const { employeeId, sessionId, sessionPath } = context;
     const artifacts = collectGeneratedImageArtifacts(sessionPath, { sinceMs });
     if (artifacts.length === 0) {
         return null;
@@ -202,7 +202,7 @@ function buildGeneratedImageAssistantResponse(context, sinceMs) {
         .slice(0, 4)
         .map((filePath, index) => {
         const markdownUrl = stageGeneratedImageForSessionAssets({
-            agentId,
+            employeeId,
             sessionId,
             sessionPath,
             filePath,
@@ -228,7 +228,7 @@ function replaceGeneratedImageAttachmentLinks(content, context, sinceMs) {
             return match;
         }
         const markdownUrl = stageGeneratedImageForSessionAssets({
-            agentId: context.agentId,
+            employeeId: context.employeeId,
             sessionId: context.sessionId,
             sessionPath: context.sessionPath,
             filePath: artifact,
@@ -297,8 +297,8 @@ function createCodexSystemAdapter(bindings) {
             }
             return runtime;
         }
-        generateServerName(agentId) {
-            return `aglit-${agentId.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
+        generateServerName(employeeId) {
+            return `aglit-${employeeId.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
         }
         sanitizeArgs(providerArgs, prompt, options) {
             const sanitizedProviderArgs = [];
@@ -717,7 +717,7 @@ enabled = true
 # The authenticated Aglit SDK owns action approvals; avoid a second native prompt.
 default_tools_approval_mode = "approve"
 command = ${JSON.stringify(PathManager.getNodeExecutablePath())}
-args = ${JSON.stringify([params.commandPath, '--agent-id', params.agentId, '--session-id', params.sessionId, '--session-path', params.projectPath, '--use-desktop-approvals'])}
+args = ${JSON.stringify([params.commandPath, '--agent-id', params.employeeId, '--session-id', params.sessionId, '--session-path', params.projectPath, '--use-desktop-approvals'])}
 env_vars = ${JSON.stringify(['NODE_ENV', 'NODE_PATH', 'AGLIT_RUNTIME_ROOT', 'AGLIT_AI_PATH', 'AGLIT_SDK_IPC_CONFIG_PATH', 'AGLIT_USER_DATA_PATH', 'AGLIT_SESSION_ID', 'AGLIT_SESSION_PATH', 'AGLIT_SDK_HTTP_BASE_URL', 'AGLIT_SDK_IPC_DIR', 'AGLIT_SDK_TRANSPORT', 'AGLIT_SDK_BYPASS_XPC', 'AGLIT_SDK_ALLOW_SOCKET_FALLBACK', 'AGLIT_AGENT_CONFIG_FILE', 'SERVER_PORT', 'AGLIT_RUNTIME_SUPERVISOR_PORT'])}
 env = { AGLIT_CODEX_NATIVE_LIFECYCLE = "1", AGLIT_SDK_TRANSPORT = "ipc" }
 ` : '';
@@ -784,7 +784,7 @@ ${modelConnectionConfig}${nativeHistoryMcpConfig}`;
                 nativeHistoryModelProvider: params.nativeHistoryModelProvider,
                 nativeHistoryModelBaseUrl: params.nativeHistoryModelBaseUrl,
                 developerInstructions: params.developerInstructions,
-                agentId: params.agentId,
+                employeeId: params.employeeId,
                 sessionId: params.sessionId,
                 commandPath: params.mcpStandalonePath,
                 projectPath: params.sessionPath,
@@ -911,9 +911,9 @@ ${modelConnectionConfig}${nativeHistoryMcpConfig}`;
             }
             return env;
         }
-        async prepareSession(agentId, sessionId, _sessionPath, workingDirectory, context) {
+        async prepareSession(employeeId, sessionId, _sessionPath, workingDirectory, context) {
             PathManager.assertRuntimeOwnedSessionPath(_sessionPath);
-            console.log(`[CodexAdapter] Preparing session for agent ${agentId} (${sessionId}) at ${workingDirectory}`);
+            console.log(`[CodexAdapter] Preparing session for agent ${employeeId} (${sessionId}) at ${workingDirectory}`);
             // The CLI is always launched with --skip-git-repo-check. Creating synthetic repositories in
             // session and memory directories added process/file-system work without changing execution.
             // Prepare immutable provider assets once per API generation instead of on every chat turn.
@@ -945,7 +945,7 @@ ${modelConnectionConfig}${nativeHistoryMcpConfig}`;
                 }
             }
             if (fs.existsSync(preparationMarker) && context?.env?.AGLIT_CODEX_COMPUTER_USE_ENABLED !== '1') {
-                await refreshCodexAgentSkills(agentId, path.join(_sessionPath, '.codex-home', '.codex', 'skills'));
+                await refreshCodexAgentSkills(employeeId, path.join(_sessionPath, '.codex-home', '.codex', 'skills'));
                 return;
             }
             // Seed a minimal Codex home in the session workspace so the sandboxed process can authenticate
@@ -1027,7 +1027,7 @@ ${modelConnectionConfig}${nativeHistoryMcpConfig}`;
                     for (const dirName of seedDirectories) {
                         await seedDirectoryFromSources(dirName, seedSourceDirs, sessionCodexDir);
                     }
-                    await refreshCodexAgentSkills(agentId, path.join(sessionCodexDir, 'skills'));
+                    await refreshCodexAgentSkills(employeeId, path.join(sessionCodexDir, 'skills'));
                     // Codex expands the bundled marketplace into .tmp/plugins. That checkout is immutable
                     // runtime content (and includes its own Git object database), not session trace data.
                     // Ordinary Codex sessions expand this cache too, even with native control disabled.
@@ -1085,7 +1085,7 @@ ${modelConnectionConfig}${nativeHistoryMcpConfig}`;
                             const source = nativePluginSources.find(candidate => fs.existsSync(path.join(candidate, '.tmp/bundled-marketplaces/openai-bundled/plugins/unified-computer-use/.mcp.json')));
                             if (!source)
                                 throw new Error('Complete guest native plugin onboarding before starting this agent');
-                            await ensureNativeBrowserExtension(source, agentId).catch(() => {
+                            await ensureNativeBrowserExtension(source, employeeId).catch(() => {
                                 console.warn('[NativeBrowserSetup] Automatic extension setup is pending; existing browser state was preserved.');
                             });
                             const affinityId = `nb1_${Date.now()}_${crypto.randomUUID()}`;
@@ -1102,7 +1102,7 @@ ${modelConnectionConfig}${nativeHistoryMcpConfig}`;
                         const source = nativePluginSources.find(candidate => fs.existsSync(path.join(candidate, '.tmp/bundled-marketplaces/openai-bundled/plugins/unified-computer-use/.mcp.json')));
                         if (!source)
                             throw new Error('Provision the reviewed native browser plugin before starting this agent');
-                        await ensureNativeBrowserExtension(source, agentId).catch(() => {
+                        await ensureNativeBrowserExtension(source, employeeId).catch(() => {
                             console.warn('[NativeBrowserSetup] Automatic extension setup is pending; existing browser state was preserved.');
                         });
                         const prepared = prepareCodexBrowserLocalRuntime({ source, home: sessionCodexDir,

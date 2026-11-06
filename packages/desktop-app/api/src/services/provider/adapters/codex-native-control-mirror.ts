@@ -12,8 +12,8 @@ import type { AdapterInvocationContext } from '@aglit-ai/runtime-api/provider/co
 let service: CodexNativeControlService | undefined;
 const taskLabels = new Map<string, Promise<string | undefined>>();
 
-async function resolveTaskLabel(agentId: string, sessionId: string): Promise<string | undefined> {
-  const key = `${agentId}/${sessionId}`;
+async function resolveTaskLabel(employeeId: string, sessionId: string): Promise<string | undefined> {
+  const key = `${employeeId}/${sessionId}`;
   if (!taskLabels.has(key)) {
     if (taskLabels.size >= 128) taskLabels.delete(taskLabels.keys().next().value!);
     taskLabels.set(key, (async () => {
@@ -34,7 +34,7 @@ export function getCodexNativeControlService(): CodexNativeControlService {
     async publish(context, snapshot) {
       const controller = container.resolve(LiveStreamControllerService);
       if (snapshot.appName === snapshot.appId) snapshot.appName = getDefaultAppName(snapshot.appId);
-      const taskLabel = await resolveTaskLabel(context.agentId, context.sessionId);
+      const taskLabel = await resolveTaskLabel(context.employeeId, context.sessionId);
       // The session owns task grouping; a target thumbnail needs its captured title.
       const targetLabel = snapshot.tabName?.trim() || snapshot.windowName?.trim();
       if (targetLabel) snapshot.displayName = targetLabel;
@@ -44,7 +44,7 @@ export function getCodexNativeControlService(): CodexNativeControlService {
       // Persist before broadcasting so history/thumbnails already resolve the original asset.
       await controller.persistStreamSnapshot({ ...context, streamId: snapshot.streamId,
         streamType: snapshot.type === 'browser' ? 'browser' : 'app', snapshot });
-      await controller.publishEvent(context.agentId, context.sessionId, snapshot,
+      await controller.publishEvent(context.employeeId, context.sessionId, snapshot,
         { forceFrameBroadcast: true });
     },
     async record(context, projection) {
@@ -97,11 +97,11 @@ export function getCodexNativeControlService(): CodexNativeControlService {
 }
 
 export function nativeControlContext(context: Pick<AdapterInvocationContext,
-  'agentId' | 'sessionId' | 'sessionPath'>) {
-  const expected = path.join(PathManager.getUserDataPath(), 'agents', context.agentId, 'sessions', context.sessionId);
+  'employeeId' | 'sessionId' | 'sessionPath'>) {
+  const expected = path.join(PathManager.getUserDataPath(), 'agents', context.employeeId, 'sessions', context.sessionId);
   // Do not accept a model-authored or alternate session path for proof writes.
   if (path.resolve(context.sessionPath) !== path.resolve(expected)) {
     throw new Error('Native evidence requires the canonical invocation session path.');
   }
-  return { agentId: context.agentId, sessionId: context.sessionId, sessionPath: context.sessionPath };
+  return { employeeId: context.employeeId, sessionId: context.sessionId, sessionPath: context.sessionPath };
 }

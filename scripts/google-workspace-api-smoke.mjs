@@ -201,7 +201,7 @@ async function executeLocalTool(toolName, args) {
     throw new Error('SDK executeTool is unavailable for p1_codex_browser navigation.');
   }
   const sdkResponse = await sdk.executeNativeControl({
-    toolName, args, agentId:'root-agent',sessionId:'hidden',timeoutMs:BROWSER_TIMEOUT_MS,
+    toolName, args, employeeId:'root-agent',sessionId:'hidden',timeoutMs:BROWSER_TIMEOUT_MS,
     reason: typeof args?.x_aglit_ai_tool_reason === 'string' && args.x_aglit_ai_tool_reason
       ? args.x_aglit_ai_tool_reason : 'Open Google Workspace resource for visible native proof',
   });

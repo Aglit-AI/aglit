@@ -7,7 +7,7 @@ import type { RegisteredDeviceConnection } from '@aglit-ai/types/device-registra
 export type NativeDeviceIdentity = { hostDeviceId: string; transport: 'adb' | 'ios_bridge'; nativeId: string };
 
 export function nativeDeviceIdentity(connection: RegisteredDeviceConnection): NativeDeviceIdentity {
-  if (connection.transport === 'desktop') throw Error('Native phone custody requires a registered phone');
+  if (connection.transport === 'desktop' || connection.transport === 'app') throw Error('Native phone custody requires a registered phone');
   return { hostDeviceId: connection.hostDeviceId, transport: connection.transport,
     nativeId: connection.transport === 'adb' ? connection.serial : connection.udid };
 }

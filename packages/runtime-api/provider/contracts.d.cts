@@ -59,7 +59,7 @@ export interface ConfigParams {
   nativeHistoryModelBaseUrl?: string;
   /** Current runtime instructions delivered through the provider's developer channel. */
   developerInstructions?: string;
-  agentId: string;
+  employeeId: string;
   sessionId: string;
   commandPath: string;
   projectPath: string;
@@ -72,7 +72,7 @@ export interface HostConfigParams {
   nativeHistoryModelBaseUrl?: string;
   /** Current runtime instructions delivered through the provider's developer channel. */
   developerInstructions?: string;
-  agentId: string;
+  employeeId: string;
   sessionId: string;
   sessionPath: string;
   mcpStandalonePath: string;
@@ -101,7 +101,7 @@ export interface StreamEventContext {
 }
 
 export interface AdapterInvocationContext {
-  agentId: string;
+  employeeId: string;
   sessionId: string;
   sessionPath: string;
   /** Directory in which native provider commands execute. */
@@ -161,7 +161,7 @@ export interface StreamEventResult {
 export interface EnvironmentContext {
   sessionPath: string;
   sessionId: string;
-  agentId: string;
+  employeeId: string;
   workingDirectory: string;
 }
 
@@ -228,7 +228,7 @@ export interface HarnessAdapter {
    * Called before starting the provider invocation
    */
   prepareSession(
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     sessionPath: string,
     workingDirectory: string,
@@ -238,7 +238,7 @@ export interface HarnessAdapter {
   /**
    * Generate MCP server name for this agent
    */
-  generateServerName(agentId: string): string;
+  generateServerName(employeeId: string): string;
 
   /**
    * Optional hook to normalize provider-specific streaming events

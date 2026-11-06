@@ -36,7 +36,7 @@ export interface DesktopAppProfile {
    */
   importSource?: {
     /** Original resource ID from the source package/archive */
-    agentId: string;
+    employeeId: string;
     /** ISO timestamp when the profile was imported */
     importedAt: string;
     /** Optional source URL/identifier */

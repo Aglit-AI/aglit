@@ -1,9 +1,12 @@
 $ErrorActionPreference = 'Stop'
+if ([string]::IsNullOrWhiteSpace($env:AGLIT_MANAGED_WINDOWS_GUEST_PASSWORD)) {
+  throw 'Set AGLIT_MANAGED_WINDOWS_GUEST_PASSWORD for the original guest account.'
+}
 $ProgressPreference = 'SilentlyContinue'
 
 $cred = New-Object System.Management.Automation.PSCredential(
   'User',
-  (ConvertTo-SecureString 'REDACTED_GUEST_PASSWORD' -AsPlainText -Force)
+  (ConvertTo-SecureString $env:AGLIT_MANAGED_WINDOWS_GUEST_PASSWORD -AsPlainText -Force)
 )
 
 Invoke-Command -VMName 'Aglit-Windows-VM' -Credential $cred -ScriptBlock {
@@ -43,14 +46,14 @@ Invoke-Command -VMName 'Aglit-Windows-VM' -Credential $cred -ScriptBlock {
     displayId = 1
     streamTransport = 'webrtc'
     reason = 'Codex Iris local desktop start probe'
-    agentId = 'thrshld-ai-lucas-agent'
+    employeeId = 'thrshld-ai-lucas-agent'
   }
 
   [ordered]@{
     ok = $true
     timestamp = (Get-Date).ToUniversalTime().ToString('o')
     sessionId = $sessionId
-    remoteAccess = Post-Json "http://127.0.0.1:49118/remote-access/api/chats/$sessionId/live-streams/desktop/start?workspaceId=eb57420296775912feb0cb28e0d54daf&deviceId=7ff0961a4b103a28&agentId=thrshld-ai-lucas-agent" $body
-    localApi = Post-Json "http://127.0.0.1:49117/chats/$sessionId/live-streams/desktop/start?agentId=thrshld-ai-lucas-agent" $body
+    remoteAccess = Post-Json "http://127.0.0.1:49118/remote-access/api/chats/$sessionId/live-streams/desktop/start?workspaceId=eb57420296775912feb0cb28e0d54daf&deviceId=7ff0961a4b103a28&employeeId=thrshld-ai-lucas-agent" $body
+    localApi = Post-Json "http://127.0.0.1:49117/chats/$sessionId/live-streams/desktop/start?employeeId=thrshld-ai-lucas-agent" $body
   } | ConvertTo-Json -Depth 8
 }

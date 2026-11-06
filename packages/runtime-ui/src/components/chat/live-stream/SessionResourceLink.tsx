@@ -24,7 +24,7 @@ const TerminalMirroringDialog = lazy(() =>
 );
 
 export interface SessionResourceScope {
-  agentId: string;
+  employeeId: string;
   sessionId: string;
   deviceId?: string;
 }
@@ -55,7 +55,7 @@ export function SessionResourceLink({
     setStatus('Opening resource…');
     let targetScope = scope;
     if (
-      reference.agentId !== scope.agentId ||
+      reference.employeeId !== scope.employeeId ||
       reference.sessionId !== scope.sessionId ||
       (reference.deviceId !== undefined && reference.deviceId !== scope.deviceId)
     ) {
@@ -70,7 +70,7 @@ export function SessionResourceLink({
           {
             input: {
               sessionId: scope.sessionId,
-              agentId: scope.agentId,
+              employeeId: scope.employeeId,
               deviceId: scope.deviceId,
             },
             transport: 'http',
@@ -78,7 +78,7 @@ export function SessionResourceLink({
         );
         const participant = inventory.participants?.find(
           candidate =>
-            candidate.agentId === reference.agentId &&
+            candidate.employeeId === reference.employeeId &&
             candidate.sessionId === reference.sessionId &&
             (!reference.deviceId || candidate.deviceId === reference.deviceId)
         );
@@ -86,7 +86,7 @@ export function SessionResourceLink({
           throw new Error('Resource is outside this chat’s authorized participants');
         targetScope = {
           ...scope,
-          agentId: participant.agentId,
+          employeeId: participant.employeeId,
           sessionId: participant.sessionId,
           deviceId: participant.deviceId,
         };
@@ -106,25 +106,25 @@ export function SessionResourceLink({
       try {
         const snapshots = await getRuntimeAPI().getLiveStreamState(
           targetScope.sessionId,
-          targetScope.agentId,
+          targetScope.employeeId,
           targetScope.deviceId
         );
         const snapshot = snapshots?.[reference.streamId];
         if (
           snapshot &&
           snapshot.streamId === reference.streamId &&
-          (!snapshot.agentId || snapshot.agentId === targetScope.agentId) &&
+          (!snapshot.employeeId || snapshot.employeeId === targetScope.employeeId) &&
           (!snapshot.sessionId || snapshot.sessionId === targetScope.sessionId)
         ) {
           const restored = snapshotToLiveStreamEvent(
             snapshot,
             targetScope.sessionId,
-            targetScope.agentId
+            targetScope.employeeId
           );
           if (restored) {
             useLiveStreamStore
               .getState()
-              .hydrateStreams(targetScope.sessionId, [restored], targetScope.agentId);
+              .hydrateStreams(targetScope.sessionId, [restored], targetScope.employeeId);
             stream = restored;
           }
         }
@@ -136,7 +136,7 @@ export function SessionResourceLink({
     }
     if (
       !stream ||
-      stream.agentId !== targetScope.agentId ||
+      stream.employeeId !== targetScope.employeeId ||
       (stream.sessionId && stream.sessionId !== targetScope.sessionId)
     ) {
       busy.current = false;
@@ -157,7 +157,7 @@ export function SessionResourceLink({
       useParticipantDesktopSelectionStore
         .getState()
         .select(
-          JSON.stringify([scope.sessionId, scope.agentId, scope.deviceId]),
+          JSON.stringify([scope.sessionId, scope.employeeId, scope.deviceId]),
           targetScope.deviceId
         );
     }
@@ -219,7 +219,7 @@ export function SessionResourceLink({
             isOpen
             isPublicLayout={Boolean(terminalTarget.scope.deviceId)}
             targetSessionId={terminalTarget.scope.sessionId}
-            agentId={terminalTarget.scope.agentId}
+            employeeId={terminalTarget.scope.employeeId}
             deviceId={terminalTarget.scope.deviceId}
             allowSessionActions={false}
             showInfo={setStatus}
@@ -228,7 +228,7 @@ export function SessionResourceLink({
               sessionId: terminalTarget.scope.sessionId,
               streamId: terminalTarget.stream.streamId,
               terminalSessionId: terminalTarget.stream.windowId || terminalTarget.stream.streamId,
-              agentId: terminalTarget.scope.agentId,
+              employeeId: terminalTarget.scope.employeeId,
             }}
             availableTerminalStreams={[terminalTarget.stream]}
             onClose={() => setTerminalTarget(null)}

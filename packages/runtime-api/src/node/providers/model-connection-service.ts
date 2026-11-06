@@ -132,7 +132,8 @@ export class ModelConnectionService {
     const endpoint = { id: 'remote:' + input.device_id, name: input.name, device_id: input.device_id, identity_fingerprint: input.identity_fingerprint };
     // Prove the pinned encrypted owner channel and live serving opt-in before persisting.
     const response = await this.deps.remote(endpoint, 'catalog', {}, undefined, { challenge_id: input.challenge_id, code: input.code });
-    if (!response.ok) throw unavailable(); await this.readCatalog(response);
+    if (!response.ok) throw unavailable();
+    if (!(await this.readCatalog(response)).data.length) throw unavailable();
     await this.deps.assertOwner();
     await this.deps.state('register', { ownerId: this.deps.ownerId, endpoint, expected_revision: input.expected_revision });
     return this.snapshot();
@@ -179,9 +180,13 @@ export class ModelConnectionService {
     return state;
   }
   async catalog(): Promise<ModelEndpointCatalog> {
+    await this.assertPublished();
+    const local = await this.local();
+    // Account discovery may refresh asynchronously. Read publication after it so
+    // an opt-out while accounts load cannot leak a stale serving catalog.
     const state = await this.assertPublished();
     const data = new Map<string, ModelEndpointCatalog['data'][number]>();
-    for (const connection of await this.local()) if (connection.available) for (const model of connection.models)
+    for (const connection of local) if (connection.available) for (const model of connection.models)
       if (state.published_models.some(value => value.connection_id === connection.id && value.model_id === model.id)) data.set(model.id,{ ...model, transport: connection.readCredential ? 'provider-credential' : 'private-endpoint' });
     return { object:'list', data:[...data.values()] };
   }
@@ -198,20 +203,29 @@ export class ModelConnectionService {
     await this.deps.assertOwner(); if (signal.aborted) throw unavailable();
     const own = local.find(value => value.id === selection.connection_id);
     if (own) {
-      if (serving && own.readCredential) throw unavailable();
+      if (serving) {
+        if (own.readCredential) throw unavailable();
+        await this.assertPublished(body.model, own.id);
+      }
       return own.dispatch(request as ModelResponseRequest, signal);
     }
     const endpoint = state.endpoints.find(value => value.id === selection.connection_id); if (!endpoint) throw unavailable();
+    const assertRegistered = async () => {
+      const current = await this.state();
+      if (!current.endpoints.some(value => value.id === endpoint.id &&
+          value.device_id === endpoint.device_id && value.identity_fingerprint === endpoint.identity_fingerprint)) throw unavailable();
+    };
     const selectedModel = candidates.find(value => value.id === selection.connection_id)?.models.find(value => value.id === request.model);
     if (selectedModel?.transport === 'private-endpoint') {
+      await assertRegistered();
       const response = await this.deps.remote(endpoint, 'responses', request, signal);
-      try { await this.deps.assertOwner(); } catch (error) { await response.body?.cancel(); throw error; }
+      try { await assertRegistered(); } catch (error) { await response.body?.cancel(); throw error; }
       return { response, release: async () => { await response.body?.cancel().catch(() => undefined); } };
     }
     if (selectedModel?.transport !== 'provider-credential') throw unavailable();
     const credentialRequestId = randomUUID();
     return this.deps.dispatchCredential(async () => {
-      await this.deps.assertOwner();
+      await assertRegistered();
       const response = await this.deps.remote(endpoint, 'credentials', { model: request.model, request_id: credentialRequestId }, signal);
       if (!response.ok || Number(response.headers.get('content-length') ?? 0) > 262144) throw unavailable();
       const reader = response.body?.getReader(); if (!reader) throw unavailable();
@@ -219,7 +233,7 @@ export class ModelConnectionService {
       try { for (;;) { const next = await reader.read(); if (next.done) break;
         size += next.value.byteLength; if (size > 262144) throw unavailable(); chunks.push(next.value); }
         const credential = JSON.parse(Buffer.concat(chunks).toString('utf8')) as ModelAccessCredential;
-        await this.deps.assertOwner();
+        await assertRegistered();
         if (credential.ownerId !== this.deps.ownerId || !credential.accountId || !credential.apiKey ||
             !Array.isArray(credential.models) || !credential.models.some(value => value.id === request.model) ||
             credential.expiresAt !== undefined && (!Number.isFinite(credential.expiresAt) || credential.expiresAt <= Date.now())) throw unavailable();
@@ -232,6 +246,7 @@ export class ModelConnectionService {
     const publication = state.published_models.find(value => value.model_id === model);
     const connection = (await this.local()).find(value => value.id === publication?.connection_id);
     if (!connection?.available || !connection.readCredential || !connection.models.some(value => value.id === model)) throw unavailable();
+    await this.assertPublished(model, connection.id);
     const credential = await connection.readCredential(model, requestId);
     await this.assertPublished(model, connection.id);
     await this.deps.assertOwner();

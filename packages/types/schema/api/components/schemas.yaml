@@ -3,8 +3,8 @@ components:
   # PARAMETERS
   # --------------------------------------------------------------------------
   parameters:
-    AgentId:
-      name: agentId
+    EmployeeId:
+      name: employeeId
       in: path
       required: true
       schema:
@@ -290,7 +290,7 @@ components:
                   description: A concise, specific description of what this tool call will accomplish. Describe the actual action and purpose, not just "Using a tool". Examples - "Searching for Journal pages in Notion", "Navigating to news.yahoo.com to find today's headlines", "Reading the user's calendar events for today".
                 x_aglit_ai_tool_approval_image:
                   type: string
-                  description: Optional contextual image from an already available, recent, nonblank /session-assets/<agentId>/<sessionId>/... URI in the exact executing agent/session. Omit it when the exact URI is unavailable or uncertain; never invent, reconstruct, search for, or create one just for approval. Invalid optional images are discarded and never block the normal approval. When valid, the image is shown above the approval preview and attached to mobile approval notifications.
+                  description: Optional contextual image from an already available, recent, nonblank /session-assets/<employeeId>/<sessionId>/... URI in the exact executing agent/session. Omit it when the exact URI is unavailable or uncertain; never invent, reconstruct, search for, or create one just for approval. Invalid optional images are discarded and never block the normal approval. When valid, the image is shown above the approval preview and attached to mobile approval notifications.
         _meta:
           type: object
           description: Optional metadata for the request
@@ -328,7 +328,7 @@ components:
 
     LiveStream:
       type: object
-      required: [streamId, appId, appName, windowId, windowName, timestamp, sessionId, agentId]
+      required: [streamId, appId, appName, windowId, windowName, timestamp, sessionId, employeeId]
       properties:
         captureTransport:
           type: string
@@ -381,7 +381,7 @@ components:
           nullable: true
         sessionId:
           type: string
-        agentId:
+        employeeId:
           type: string
         type:
           type: string
@@ -702,12 +702,12 @@ components:
       type: object
       description: Tracks the source of an imported resource (agent, profile, tool).
       properties:
-        agentId:
+        employeeId:
           type: string
           description: Public or store-facing agent ID from the source.
-        externalAgentId:
+        externalEmployeeId:
           type: string
-          description: Original agent ID inside the source archive (if different from agentId).
+          description: Original agent ID inside the source archive (if different from employeeId).
         externalVersion:
           type: integer
           description: Agent version from the source archive.
@@ -1339,7 +1339,7 @@ components:
         - PublicChatInitInput (public chat - subdomain resolution)
         - UserChatInitInput (user chat - query param)
       properties:
-        agentId:
+        employeeId:
           type: string
           description: Agent ID to initialize the session for
         provider:
@@ -1373,7 +1373,7 @@ components:
           type: boolean
         sessionId:
           type: string
-        agentId:
+        employeeId:
           type: string
         provider:
           type: string
@@ -1408,7 +1408,7 @@ components:
         source:
           type: string
           enum: [agent-finalize, user-submitted]
-        agentId:
+        employeeId:
           type: string
         agentName:
           type: string
@@ -1427,14 +1427,14 @@ components:
 
     ConversationSummary:
       type: object
-      required: [id, agentId]
+      required: [id, employeeId]
       properties:
         id:
           type: string
         sessionId:
           type: string
           description: Alias for id
-        agentId:
+        employeeId:
           type: string
         agentName:
           type: string
@@ -1468,13 +1468,13 @@ components:
 
     SearchResult:
       type: object
-      required: [id, sessionId, agentId, title, snippet, lastActivity, score]
+      required: [id, sessionId, employeeId, title, snippet, lastActivity, score]
       properties:
         id:
           type: string
         sessionId:
           type: string
-        agentId:
+        employeeId:
           type: string
         title:
           type: string
@@ -1488,14 +1488,14 @@ components:
 
     Conversation:
       type: object
-      required: [id, agentId, messages]
+      required: [id, employeeId, messages]
       properties:
         id:
           type: string
         sessionId:
           type: string
           description: Alias for id
-        agentId:
+        employeeId:
           type: string
         agentName:
           type: string
@@ -2022,7 +2022,7 @@ components:
           type: string
         browserProfileId:
           type: string
-        agentId:
+        employeeId:
           type: string
         createdAt:
           type: string
@@ -2052,7 +2052,7 @@ components:
               type: string
             browserProfileId:
               type: string
-            agentId:
+            employeeId:
               type: string
             windowId:
               type: string
@@ -2097,7 +2097,7 @@ components:
     TaskImageAttachment:
       type: object
       additionalProperties: false
-      required: [imageAssetUri, name, mimeType, sizeBytes, agentId, sessionId]
+      required: [imageAssetUri, name, mimeType, sizeBytes, employeeId, sessionId]
       properties:
         imageAssetUri:
           type: string
@@ -2111,7 +2111,7 @@ components:
           type: integer
           minimum: 1
           maximum: 5242880
-        agentId:
+        employeeId:
           type: string
         sessionId:
           type: string
@@ -2124,10 +2124,10 @@ components:
           role,
           managerEmployeeId,
           managerDeviceId,
-          managerAgentId,
+
           employeeId,
           employeeDeviceId,
-          employeeAgentId,
+
           taskId,
           originSessionId,
         ]
@@ -2136,17 +2136,13 @@ components:
         role:
           type: string
           enum: [manager, employee]
-        managerEmployeeId:
-          type: string
         managerDeviceId:
           type: string
-        managerAgentId:
-          type: string
-        employeeId:
+        managerEmployeeId:
           type: string
         employeeDeviceId:
           type: string
-        employeeAgentId:
+        employeeId:
           type: string
         taskId:
           type: string
@@ -2167,14 +2163,14 @@ components:
     TaskChatTarget:
       type: object
       additionalProperties: false
-      required: [sessionId, deviceId, agentId]
+      required: [sessionId, deviceId, employeeId]
       description: Resolved task chat navigation. Response-only routing metadata, not authorization.
       properties:
         sessionId:
           type: string
         deviceId:
           type: string
-        agentId:
+        employeeId:
           type: string
     TaskRunExecution:
       type: object
@@ -2215,20 +2211,20 @@ components:
           uniqueItems: true
           items: { type: string, minLength: 1 }
         sessionId: { type: string }
-        agentId: { type: string }
+        employeeId: { type: string }
         scopeEvidenceId: { type: string }
-        capturedByAgentId: { type: string }
+        capturedByEmployeeId: { type: string }
     DelegatedAcceptanceEvidence:
       type: object
       additionalProperties: false
-      required: [teamId, taskId, agentId, deviceId, managerAgentId, sessionId, runId, observedAt, scope, items]
+      required: [teamId, taskId, employeeId, deviceId, managerEmployeeId, sessionId, runId, observedAt, scope, items]
       description: Response-only original acceptance evidence from an authenticated employee detail read. Immutable scope; never caller-authored progress or manager acceptance.
       properties:
         teamId: { type: string, minLength: 1, maxLength: 256 }
         taskId: { type: string, minLength: 1, maxLength: 256 }
-        agentId: { type: string, minLength: 1, maxLength: 256 }
+        employeeId: { type: string, minLength: 1, maxLength: 256 }
         deviceId: { type: string, minLength: 1, maxLength: 256 }
-        managerAgentId: { type: string, minLength: 1, maxLength: 256 }
+        managerEmployeeId: { type: string, minLength: 1, maxLength: 256 }
         sessionId: { type: string, minLength: 1, maxLength: 256 }
         runId: { type: string, minLength: 1, maxLength: 256 }
         observedAt: { type: string, format: date-time }
@@ -2248,10 +2244,10 @@ components:
     CanonicalDeliveryReview:
       type: object
       additionalProperties: false
-      required: [taskId, acceptedByAgentId, acceptedAt, evidenceId, decision]
+      required: [taskId, acceptedByEmployeeId, acceptedAt, evidenceId, decision]
       properties:
         taskId: { type: string, minLength: 1 }
-        acceptedByAgentId: { type: string, minLength: 1 }
+        acceptedByEmployeeId: { type: string, minLength: 1 }
         acceptedAt: { type: string, format: date-time }
         evidenceId: { type: string, minLength: 1 }
         decision:
@@ -2998,11 +2994,11 @@ components:
             config:
               type: object
               additionalProperties: false
-              required: [toolId, agentId]
+              required: [toolId, employeeId]
               properties:
                 toolId:
                   type: string
-                agentId:
+                employeeId:
                   type: string
                   description: Agent ID that owns and runs this task sequence.
                 arguments:
@@ -3123,7 +3119,7 @@ components:
           type: string
         sessionId:
           type: string
-        agentId:
+        employeeId:
           type: string
         evaluation:
           type: string
@@ -3463,11 +3459,11 @@ components:
     # Remote conversation summary (sanitized for remote access)
     RemoteConversationSummary:
       type: object
-      required: [id, agentId]
+      required: [id, employeeId]
       properties:
         id:
           type: string
-        agentId:
+        employeeId:
           type: string
         agentName:
           type: string
@@ -3544,11 +3540,11 @@ components:
     # Active session snapshot for streaming
     ActiveSessionSnapshot:
       type: object
-      required: [sessionId, agentId, startTime, status]
+      required: [sessionId, employeeId, startTime, status]
       properties:
         sessionId:
           type: string
-        agentId:
+        employeeId:
           type: string
         agentName:
           type: string
@@ -3566,18 +3562,18 @@ components:
           type: string
 
     # =========================================================================
-    # PUBLIC CHAT INPUTS (NO agentId - resolved from subdomain ONLY)
+    # PUBLIC CHAT INPUTS (NO employeeId - resolved from subdomain ONLY)
     # =========================================================================
     # SECURITY: These schemas are for PUBLIC chat routes where agent ID is
-    # resolved exclusively from the subdomain/domain. NO agentId parameter.
-    # DO NOT add agentId to any PublicChat* schema.
+    # resolved exclusively from the subdomain/domain. NO employeeId parameter.
+    # DO NOT add employeeId to any PublicChat* schema.
 
     PublicChatInitInput:
       type: object
       description: |
         Request body for initializing a public chat session.
         SECURITY: Agent ID is resolved from subdomain ONLY.
-        DO NOT add agentId field - public chat uses subdomain resolution.
+        DO NOT add employeeId field - public chat uses subdomain resolution.
       properties:
         provider:
           $ref: '#/components/schemas/Provider'
@@ -3598,7 +3594,7 @@ components:
           type: boolean
         sessionId:
           type: string
-        agentId:
+        employeeId:
           type: string
         provider:
           type: string
@@ -3610,17 +3606,17 @@ components:
           nullable: true
 
     # =========================================================================
-    # USER CHAT INPUTS (WITH agentId - query parameter for console.aglit.ai)
+    # USER CHAT INPUTS (WITH employeeId - query parameter for console.aglit.ai)
     # =========================================================================
     # These schemas are for USER chat routes accessed via console.aglit.ai where
     # the user must specify which agent they want to interact with.
-    # ALL UserChat* input schemas MUST include agentId as a required field.
+    # ALL UserChat* input schemas MUST include employeeId as a required field.
 
     UserChatInitInput:
       type: object
       description: |
         Request body for initializing a user chat session.
-        NOTE: agentId is passed as query parameter, not in body.
+        NOTE: employeeId is passed as query parameter, not in body.
         This is a SEPARATE schema from PublicChatInitInput for type safety.
       properties:
         provider:
@@ -3642,7 +3638,7 @@ components:
           type: boolean
         sessionId:
           type: string
-        agentId:
+        employeeId:
           type: string
         provider:
           type: string
@@ -3660,11 +3656,11 @@ components:
       type: object
       description: |
         Full input for user chat session initialization.
-        Includes agentId (query param) + body params.
-        SECURITY: agentId is REQUIRED for all user chat operations.
-      required: [agentId]
+        Includes employeeId (query param) + body params.
+        SECURITY: employeeId is REQUIRED for all user chat operations.
+      required: [employeeId]
       properties:
-        agentId:
+        employeeId:
           type: string
           description: Agent identifier (required query parameter for user chat routes)
         provider:
@@ -3678,11 +3674,11 @@ components:
       type: object
       description: |
         Full input for user chat session operations.
-        Includes agentId (query param) + sessionId (path param).
-        SECURITY: agentId is REQUIRED for all user chat operations.
-      required: [agentId, sessionId]
+        Includes employeeId (query param) + sessionId (path param).
+        SECURITY: employeeId is REQUIRED for all user chat operations.
+      required: [employeeId, sessionId]
       properties:
-        agentId:
+        employeeId:
           type: string
           description: Agent identifier (required query parameter for user chat routes)
         sessionId:
@@ -3693,11 +3689,11 @@ components:
       type: object
       description: |
         Full input for user chat authentication operations.
-        Includes agentId (query param) + optional resetChallenge.
-        SECURITY: agentId is REQUIRED for all user chat operations.
-      required: [agentId]
+        Includes employeeId (query param) + optional resetChallenge.
+        SECURITY: employeeId is REQUIRED for all user chat operations.
+      required: [employeeId]
       properties:
-        agentId:
+        employeeId:
           type: string
           description: Agent identifier (required query parameter for user chat routes)
         resetChallenge:
@@ -3709,11 +3705,11 @@ components:
       type: object
       description: |
         Full input for listing user chat sessions.
-        Includes agentId (query param) + optional limit.
-        SECURITY: agentId is REQUIRED for all user chat operations.
-      required: [agentId]
+        Includes employeeId (query param) + optional limit.
+        SECURITY: employeeId is REQUIRED for all user chat operations.
+      required: [employeeId]
       properties:
-        agentId:
+        employeeId:
           type: string
           description: Agent identifier (required query parameter for user chat routes)
         limit:
@@ -3727,11 +3723,11 @@ components:
       type: object
       description: |
         Full input for searching user chat sessions.
-        Includes agentId (query param) + search params.
-        SECURITY: agentId is REQUIRED for all user chat operations.
-      required: [agentId, q]
+        Includes employeeId (query param) + search params.
+        SECURITY: employeeId is REQUIRED for all user chat operations.
+      required: [employeeId, q]
       properties:
-        agentId:
+        employeeId:
           type: string
           description: Agent identifier (required query parameter for user chat routes)
         q:
@@ -3906,13 +3902,32 @@ components:
           type: boolean
 
     SubscriptionStatusResponse:
-      type: object
-      additionalProperties: false
-      description: Response from /subscriptions/status endpoint
-      required: [subscription]
-      properties:
-        subscription:
-          $ref: '#/components/schemas/UserSubscriptionData'
+      description: Subscription status, or explicitly disabled billing for a company server.
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [subscription]
+          properties:
+            success:
+              type: boolean
+            billingEnabled:
+              type: boolean
+              enum: [true]
+            subscription:
+              $ref: '#/components/schemas/UserSubscriptionData'
+        - type: object
+          additionalProperties: false
+          required: [subscription, billingEnabled]
+          properties:
+            success:
+              type: boolean
+            billingEnabled:
+              type: boolean
+              enum: [false]
+            subscription:
+              type: object
+              nullable: true
+              enum: [null]
 
     SubscriptionReceipt:
       type: object
@@ -4199,7 +4214,7 @@ components:
         response and streamed-file keys. The existing sender signature covers this
         complete envelope. File bytes use authenticated 64 KiB frames and a required
         authenticated terminal frame. Plaintext legacy requests are rejected.
-      required: [v, kind, sourceDeviceId, targetDeviceId, agentId, requestId, method, path, wrappedKey, iv, ciphertext, tag]
+      required: [v, kind, sourceDeviceId, targetDeviceId, employeeId, requestId, method, path, wrappedKey, iv, ciphertext, tag]
       properties:
         v:
           type: integer
@@ -4211,7 +4226,7 @@ components:
           type: string
         targetDeviceId:
           type: string
-        agentId:
+        employeeId:
           type: string
         requestId:
           type: string

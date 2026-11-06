@@ -4,7 +4,7 @@ import { resolveTaskChatTarget } from '../task/task-chat-target';
 type ChatTargetInput = {
   task_id?: string;
   session_id?: string;
-  agent_id?: string;
+  employee_id?: string;
   create_session_id?: string;
 };
 
@@ -25,7 +25,7 @@ export async function resolveChatTaskInput<T extends ChatTargetInput>(
     if (explicitTask) throw new Error('Task chat unavailable in the current workspace.');
     return input;
   }
-  const target = resolveTaskChatTarget(task, scope.deviceId, task.sequence?.tool?.config?.agentId);
+  const target = resolveTaskChatTarget(task, scope.deviceId, task.sequence?.tool?.config?.employeeId);
   if (!target || target.deviceId !== scope.deviceId)
     throw new Error('No existing task chat is available on this device.');
   if (input.create_session_id)
@@ -36,7 +36,7 @@ export async function resolveChatTaskInput<T extends ChatTargetInput>(
     ![target.sessionId, task.id, task.ticketId, explicitTask].includes(input.session_id.trim())
   )
     throw new Error('task_id and session_id refer to different chats.');
-  if (input.agent_id && input.agent_id.trim() !== target.agentId)
-    throw new Error('agent_id does not match the task chat owner.');
-  return { ...input, session_id: target.sessionId, agent_id: target.agentId };
+  if (input.employee_id && input.employee_id.trim() !== target.employeeId)
+    throw new Error('employee_id does not match the task chat owner.');
+  return { ...input, session_id: target.sessionId, employee_id: target.employeeId };
 }

@@ -26,7 +26,7 @@ verified blocks are reused after reconnects and process restarts. Fixed block
 boundaries mean insertions may change subsequent blocks. No automatic textual
 or binary merging is attempted.
 
-`POST /agents/{agentId}/folder-sync/exchange` carries bounded fragments of
+`POST /agents/{employeeId}/folder-sync/exchange` carries bounded fragments of
 Automerge messages through the existing signed, encrypted private-device HTTP
 client. The worker requires the existing private transport: HTTPS Tailscale in
 local development and Cloudflare private bindings in production. Public-route

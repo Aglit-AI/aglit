@@ -9,6 +9,7 @@ export function HostComputerOptions({ onClose }: { onClose(): void }) {
     async list() { return { computers: (await bridge.list()).map(computer => ({ id: computer.id, name: computer.name, canStop: computer.controls.canStop, canDelete: computer.canDelete })) }; },
     ...(bridge.create ? { create: () => bridge.create() } : {}),
     ...(bridge.delete ? { delete: (id: string) => bridge.delete(id) } : {}),
+    ...(bridge.edit ? {edit:(id:string)=>bridge.edit!(id)} : {}),
     select: id => bridge.select(id),
     stop: id => bridge.shutdown(id),
   } : null, [bridge]);

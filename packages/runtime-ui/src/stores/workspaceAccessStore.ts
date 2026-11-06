@@ -23,7 +23,7 @@ export interface ActiveWorkspaceAccess {
   remoteAccessAllowedEmailPatterns?: string[];
   websiteBranding?: AglitWebsiteBranding;
   runtimeConfig?: AglitWorkspaceRuntimeConfig;
-  primaryAssistantAgentId?: string;
+  primaryAssistantEmployeeId?: string;
   primaryAssistantName?: string;
   primaryAssistantShortDescription?: string;
   primaryAssistantExamplePhrases?: string[];
@@ -49,7 +49,7 @@ type WorkspaceAccessPayloadLike = Partial<{
   remoteAccessAllowedEmailPatterns: string[];
   websiteBranding: AglitWebsiteBranding;
   runtimeConfig: AglitWorkspaceRuntimeConfig;
-  primaryAssistantAgentId: string;
+  primaryAssistantEmployeeId: string;
   primaryAssistantName: string;
   primaryAssistantShortDescription: string;
   primaryAssistantExamplePhrases: string[];
@@ -176,7 +176,7 @@ export const applyWorkspaceAccessPayload = (value: unknown): ActiveWorkspaceAcce
     remoteAccessAllowedEmailPatterns: payload.remoteAccessAllowedEmailPatterns,
     websiteBranding: payload.websiteBranding,
     runtimeConfig: payload.runtimeConfig ?? preservedRuntimeConfig,
-    primaryAssistantAgentId: payload.primaryAssistantAgentId,
+    primaryAssistantEmployeeId: payload.primaryAssistantEmployeeId,
     primaryAssistantName: payload.primaryAssistantName,
     primaryAssistantShortDescription: payload.primaryAssistantShortDescription,
     primaryAssistantExamplePhrases: payload.primaryAssistantExamplePhrases,

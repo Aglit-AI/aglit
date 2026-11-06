@@ -72,6 +72,13 @@ if(values.helper){
 const app=path.join(root,'source-app');fs.mkdirSync(app,{recursive:true,mode:0o700});if(fs.realpathSync(app)!==app)throw Error('Canonical source app required');fs.writeFileSync(path.join(app,'package.json'),JSON.stringify({name:'aglit-computer-use-source',version:'5.0.0-local.1',main:entry}),{mode:0o600});
 process.stdout.write(JSON.stringify({root,profile,ports:receipt.ports,entry,runtimeRoot:runtime.runtimeRoot,resourcesRoot:runtime.resourcesRoot,cliEnvironment:{NODE_ENV:'development',AGLIT_DEV_SOURCE_ROOT:sourceRoot,AGLIT_DEV_COMPUTER_USE_ROOT:root}},null,2)+'\n');
 if(!values['prepare-only']){
+ if(process.platform==='win32'&&!env.AGLIT_WINDOWS_INPUT_HELPER_PATH){
+  // Source JS preparation does not install the native Windows input worker.
+  // Keep the viewer on its acknowledged native path rather than PowerShell.
+  require('node:child_process').execFileSync(process.execPath,[path.join(sourceRoot,'packages/desktop-app/scripts/build-windows-input-helper.js'),'--dev','--required'],{cwd:sourceRoot,env,stdio:'inherit',windowsHide:true,timeout:120000});
+  env.AGLIT_WINDOWS_INPUT_HELPER_PATH=path.join(sourceRoot,'packages/desktop-app/native/windows-input-helper/bin/Debug/net8.0/win-x64/publish/WindowsInputHelper.exe');
+  if(!fs.existsSync(env.AGLIT_WINDOWS_INPUT_HELPER_PATH))throw Error('Source Windows input helper build did not produce its native worker');
+ }
  // Launch Services keeps macOS privacy grants attached to Electron, rather
  // than attributing a source app launched over SSH to Node/sshd.
  const publicEnvironment=['PATH','NODE_PATH','NODE_ENV','AGLIT_DEV_SOURCE_ROOT','AGLIT_DEV_COMPUTER_USE_ROOT',
@@ -81,7 +88,7 @@ if(!values['prepare-only']){
   'AGLIT_PUBLIC_API_BASE_URL','AGLIT_LOCAL_PUBLIC_API_ORIGIN','AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN',
   'AGLIT_DEV_TAILSCALE_ORIGIN','AGLIT_REMOTE_ACCESS_ENABLED','AGLIT_REMOTE_TUNNELS_ENABLED','AGLIT_TUNNEL_PROVIDER','AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY','AGLIT_REMOTE_DOMAIN',
   'AGLIT_REMOTE_APP_HOST','VITE_DEV_SERVER_URL','VITE_DESKTOP_APP_PORT','AGLIT_VENV_DEST_PATH',
-  'AGLIT_LOG_FILE_LEVEL','AGLIT_MANAGED_CREATE_LOCAL_WINDOW'];
+  'AGLIT_LOG_FILE_LEVEL','AGLIT_LOG_CONSOLE_LEVEL','AGLIT_ACCOUNT_ALLOW_LOOPBACK_HTTP','MODEL_PROXY_PORT','AGLIT_MANAGED_CREATE_LOCAL_WINDOW'];
  const guiArgs=['-n','-W','-a',path.resolve(executable,'../../..')];
  if(env.AGLIT_DEV_CAPTURE_STARTUP==='1')guiArgs.push('--stdout',path.join(profile,'logs','source-stdout.log'),'--stderr',path.join(profile,'logs','source-stderr.log'));
  for(const key of publicEnvironment)if(env[key]!==undefined)guiArgs.push('--env',`${key}=${env[key]}`);

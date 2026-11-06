@@ -9,7 +9,7 @@ import {
 
 export type RecentChatScope = {
   deviceId?: string | null;
-  agentId?: string | null;
+  employeeId?: string | null;
 };
 export type RecentChatFilters = TaskFilterPreference & {
   employee: 'all' | 'selected';
@@ -78,7 +78,7 @@ export function matchesRecentChatScope(
   const context = record(summary.sessionContext);
   return (
     (!scope.deviceId || string(context.deviceId) === scope.deviceId) &&
-    (!scope.agentId || summary.agentId === scope.agentId)
+    (!scope.employeeId || summary.employeeId === scope.employeeId)
   );
 }
 

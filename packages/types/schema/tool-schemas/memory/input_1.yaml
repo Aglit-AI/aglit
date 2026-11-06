@@ -5,7 +5,7 @@ $defs:
     required:
       - action
       - type
-      - agentId
+      - employeeId
     properties:
       action:
         type: string
@@ -22,7 +22,7 @@ $defs:
           - app
           - website
         description: Memory type - app (bundle ID).
-      agentId:
+      employeeId:
         type: string
         description: ID of the agent.
       entityId:

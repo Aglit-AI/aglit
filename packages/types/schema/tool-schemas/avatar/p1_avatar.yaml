@@ -1,0 +1,220 @@
+{
+  "p1_avatar": {
+    "displayName": "Avatar",
+    "description": "Customize the current chat\u2019s live storybook avatar, voice, background and actions. Import local image/GIF/VRM assets, download public HTTPS assets, and export settings. The same scoped actions serve user controls and agents.",
+    "categories": [
+      "System",
+      "Avatar",
+      "Voice"
+    ],
+    "x_aglit_ai_autoexecute": [
+      "get"
+    ],
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "get",
+            "set_avatar",
+            "set_background",
+            "set_voice",
+            "create_action",
+            "play_action",
+            "import_asset",
+            "download_asset",
+            "export"
+          ]
+        },
+        "avatar": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "format": {
+              "enum": [
+                "image",
+                "gif",
+                "vrm"
+              ]
+            },
+            "url": {
+              "type": "string"
+            },
+            "talkingUrl": {
+              "type": "string"
+            },
+            "mouth": {
+              "type": "object",
+              "properties": {
+                "x": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100
+                },
+                "y": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100
+                },
+                "width": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100
+                },
+                "height": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100
+                }
+              },
+              "required": [
+                "x",
+                "y",
+                "width",
+                "height"
+              ],
+              "additionalProperties": false
+            },
+            "spriteSheet": {
+              "type": "object",
+              "properties": {
+                "columns": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 16
+                },
+                "rows": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 16
+                },
+                "idleFrame": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "blinkFrames": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "maxItems": 16
+                }
+              },
+              "required": [
+                "columns",
+                "rows",
+                "idleFrame",
+                "blinkFrames"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "name",
+            "format",
+            "url"
+          ],
+          "additionalProperties": false
+        },
+        "background": {
+          "type": "object",
+          "properties": {
+            "color": {
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "color"
+          ],
+          "additionalProperties": false
+        },
+        "voice": {
+          "type": "string"
+        },
+        "clip": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            },
+            "motion": {
+              "enum": [
+                "wave",
+                "nod",
+                "bounce",
+                "none"
+              ]
+            },
+            "durationMs": {
+              "type": "number",
+              "minimum": 200,
+              "maximum": 30000
+            }
+          },
+          "required": [
+            "name",
+            "motion",
+            "durationMs"
+          ],
+          "additionalProperties": false
+        },
+        "name": {
+          "type": "string"
+        },
+        "filePath": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "success": {
+          "type": "boolean"
+        },
+        "state": {
+          "type": "object"
+        },
+        "error": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "downloadUrl": {
+          "type": "string"
+        },
+        "filePath": {
+          "type": "string"
+        },
+        "format": {
+          "type": "string"
+        },
+        "byteCount": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "success"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

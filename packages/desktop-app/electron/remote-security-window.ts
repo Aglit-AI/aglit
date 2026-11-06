@@ -34,6 +34,9 @@ export function initializeRemoteSecurityWindow(sessions: RemoteSessionService) {
       return { ...selected, code: undefined };
     }
     if (action === 'get') return valid() ? { ...challenge, code: approvedChallengeId === challenge!.challengeId ? challenge!.code : undefined } : null;
+    if (['approve', 'copy', 'cancel'].includes(String(action)) && selectedId !== challenge?.challengeId) {
+      throw Error('Sign-in request changed');
+    }
     if (action === 'approve' && valid()) { approvedChallengeId = challenge!.challengeId; return challenge; }
     if (action === 'copy' && valid() && approvedChallengeId === challenge!.challengeId) { clipboard.writeText(challenge!.code || ''); return; }
     if (action === 'cancel' && valid()) { await sessions.cancelChallenge(challenge!.userEmail, challenge!.challengeId); return; }

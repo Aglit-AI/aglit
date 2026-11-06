@@ -291,7 +291,7 @@ export class CameraTool extends BaseTool {
       }
 
       case 'capture': {
-        if (!context?.agentId || !context?.sessionId) {
+        if (!context?.employeeId || !context?.sessionId) {
           return this.createErrorResult('Camera streams require an active session.', {
             windowId: 'system',
           });
@@ -300,7 +300,7 @@ export class CameraTool extends BaseTool {
         let started;
         try {
           started = await this.cameraService.startStream({
-            agentId: context.agentId,
+            employeeId: context.employeeId,
             sessionId: context.sessionId,
             deviceId: args.deviceId,
             fps: normalizeDesktopFps(args.fps),
@@ -453,7 +453,7 @@ export class CameraTool extends BaseTool {
       }
 
       case 'capture': {
-        if (!context?.agentId || !context?.sessionId) {
+        if (!context?.employeeId || !context?.sessionId) {
           return this.createErrorResult('Camera streams require an active session.', {
             windowId: 'system',
           });
@@ -461,7 +461,7 @@ export class CameraTool extends BaseTool {
 
         // Create a pending stream and emit event to client
         const stream = await this.remoteCameraService.createPendingStream({
-          agentId: context.agentId,
+          employeeId: context.employeeId,
           sessionId: context.sessionId,
           fps: clampRemoteFps(parseFps(args.fps)),
           width: args.width,

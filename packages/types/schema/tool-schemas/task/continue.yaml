@@ -110,7 +110,7 @@ $defs:
           taskId: { type: string }
           runId: { type: string }
           sessionId: { type: string }
-          agentId: { type: string }
+          employeeId: { type: string }
       relatedCompletedTasks:
         type: array
         description: Related completed tasks to use as scope guardrails, not continuation targets.
@@ -133,7 +133,7 @@ $defs:
             chatSessionId:
               type: string
               description: Related completed task chat session id when available.
-            agentId:
+            employeeId:
               type: string
               description: Agent id for the related task chat when known.
             name:
@@ -179,7 +179,7 @@ $defs:
             chatSessionId:
               type: string
               description: Candidate task chat session id when available.
-            agentId:
+            employeeId:
               type: string
               description: Agent id for the task chat when known.
             name:

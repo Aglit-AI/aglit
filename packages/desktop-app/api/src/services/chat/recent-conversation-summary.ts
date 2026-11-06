@@ -25,7 +25,7 @@ type SerializedActiveSessionState = {
 
 export interface RecentConversationSummaryPayload {
   id: string;
-  agentId: string;
+  employeeId: string;
   agentName: string;
   title: string;
   lastActivity: string | Date;
@@ -161,7 +161,7 @@ export const serializeRecentConversationSummary = (
 
   return {
     id: conversation.id,
-    agentId: conversation.agentId,
+    employeeId: conversation.employeeId,
     agentName: conversation.agentName,
     title: conversation.title,
     lastActivity: toIsoIfDate(conversation.lastActivity),
@@ -204,10 +204,10 @@ export const isCompletionProofVerifierSessionId = (
         sessionId === 'resume-helper')
   );
 
-export const isCompletionProofVerifierAgentId = (agentId: string | null | undefined): boolean =>
+export const isCompletionProofVerifierEmployeeId = (employeeId: string | null | undefined): boolean =>
   Boolean(
-    agentId &&
-      (agentId === 'completion-proof-verifier' || agentId.startsWith('completion-proof-verifier'))
+    employeeId &&
+      (employeeId === 'completion-proof-verifier' || employeeId.startsWith('completion-proof-verifier'))
   );
 
 export const serializeRecentConversationSummaries = (
@@ -218,7 +218,7 @@ export const serializeRecentConversationSummaries = (
     .filter(
       conversation =>
         !isCompletionProofVerifierSessionId(conversation.id) &&
-        !isCompletionProofVerifierAgentId(conversation.agentId)
+        !isCompletionProofVerifierEmployeeId(conversation.employeeId)
     )
     .map(conversation =>
       serializeRecentConversationSummary(conversation, activeSessionMap.get(conversation.id))

@@ -9,7 +9,7 @@ $defs:
         type: string
         const: list
         description: Action to perform.
-      agent_id:
+      employee_id:
         type: string
         description: Agent id filter.
       limit:

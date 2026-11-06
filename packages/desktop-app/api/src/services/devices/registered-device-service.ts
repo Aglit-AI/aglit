@@ -13,7 +13,7 @@ import { getObservedRegisteredDeviceAvailability } from './registered-device-ava
 
 export interface RegisteredDeviceScope {
   workspaceId: string;
-  agentId: string;
+  employeeId: string;
   primaryLaptopDeviceId: string;
 }
 
@@ -45,10 +45,10 @@ export function selectEmployeeInventoryAssignments(
   scope: RegisteredDeviceScope
 ): EmployeeDeviceAssignment[] {
   const matches = assignments.filter(
-    assignment => assignment.agentId === scope.agentId
+    assignment => assignment.employeeId === scope.employeeId
   );
-  if (matches.length !== 1 || matches[0].primaryLaptopDeviceId !== scope.primaryLaptopDeviceId) {
-    throw new Error('This employee has no unique code-owned laptop assignment');
+  if (matches.length !== 1 || matches[0].primaryLaptopDeviceId !== undefined && matches[0].primaryLaptopDeviceId !== scope.primaryLaptopDeviceId) {
+    throw new Error('This employee has no unique code-owned device assignment');
   }
   return selectEmployeeDirectoryAssignments(assignments, [matches[0].employeeId]);
 }
@@ -88,7 +88,7 @@ export function resolveEmployeeDeviceInventory(
   assignments: readonly EmployeeDeviceAssignment[],
   scope: RegisteredDeviceScope
 ): EmployeeDeviceInventory {
-  if (!scope.workspaceId || !scope.agentId || !scope.primaryLaptopDeviceId) {
+  if (!scope.workspaceId || !scope.employeeId || !scope.primaryLaptopDeviceId) {
     throw new Error('Explicit workspace, employee agent, and primary laptop scope are required');
   }
   const registry = normalizeRegisteredDeviceCatalog(rawRegistry);
@@ -105,17 +105,22 @@ export function resolveEmployeeDeviceInventory(
       };
     });
   validateEmployeeDeviceRegistrations(catalog, assignments, assignments.map(entry => entry.employeeId));
-  const assignment = assignments.find(candidate =>
-    candidate.agentId === scope.agentId &&
-    candidate.primaryLaptopDeviceId === scope.primaryLaptopDeviceId
-  );
-  if (!assignment) throw new Error('This employee has no matching code-owned laptop assignment');
+  const matches = assignments.filter(candidate => candidate.employeeId === scope.employeeId);
+  const assignment = matches.length === 1 ? matches[0] : undefined;
+  if (!assignment || assignment.primaryLaptopDeviceId !== undefined &&
+      assignment.primaryLaptopDeviceId !== scope.primaryLaptopDeviceId)
+    throw new Error('This employee has no matching code-owned device assignment');
+  // A peripheral-only employee has no implied computer ownership. Its private
+  // adapter registrations must independently belong to this authenticated host.
+  if (assignment.additionalDeviceIds.some(deviceId => registry.runtimeRegistrations
+      .find(row => row.deviceId === deviceId)?.connection.hostDeviceId !== scope.primaryLaptopDeviceId))
+    throw new Error('Assigned peripherals require their original control host');
   // Assignments are a public contract too; never forward extra stored/source fields.
   return {
     assignment: {
+
       employeeId: assignment.employeeId,
-      agentId: assignment.agentId,
-      primaryLaptopDeviceId: assignment.primaryLaptopDeviceId,
+      ...(assignment.primaryLaptopDeviceId ? {primaryLaptopDeviceId: assignment.primaryLaptopDeviceId} : {}),
       additionalDeviceIds: [...assignment.additionalDeviceIds],
     },
     devices: getEmployeeRegisteredDevices(catalog, assignment),

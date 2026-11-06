@@ -27,7 +27,7 @@ const runtimeFetch = await createAuthenticatedSiteRuntimeFetch({
 const surface = await mountEncryptedSite(document.querySelector('#site')!, {
   siteName: context.site.name,
   deviceId: context.site.deviceId,
-  agentId: context.site.agentId,
+  employeeId: context.site.employeeId,
   initialPath: new URLSearchParams(location.hash.slice(1)).get('path') ?? '/',
   runtimeFetch,
 });
@@ -87,7 +87,7 @@ OpenAPI-generated signaling routes and direct ICE/TURN media, with the same
 import { createAuthenticatedSiteRuntimeFetch, createDirectRemoteStreamTransport, mountAppStream } from '@aglit-ai/sdk/browser';
 
 // binding comes from your authorized backend's exact persisted game chat/window:
-// binding: { agentId, deviceId, sessionId, streamId,
+// binding: { employeeId, deviceId, sessionId, streamId,
 //   target: { streamType: 'app', appId, windowId } }
 const response = await fetch('/_sites/context', { credentials: 'same-origin', cache: 'no-store' });
 if (!response.ok) throw new Error('Sign in to this site’s team');
@@ -205,7 +205,7 @@ import { createDesktopClient, executeTool } from '@aglit-ai/sdk';
 
 const SERVER_PORT = process.env.SERVER_PORT ?? '49117';
 const baseUrl = `http://127.0.0.1:${SERVER_PORT}`;
-const agentId = 'root-agent';
+const employeeId = 'root-agent';
 
 const desktop = createDesktopClient({ baseUrl });
 
@@ -215,7 +215,7 @@ console.log(tasks.data?.tasks?.length);
 
 // Execute tools via IPC (requires x_aglit_ai_tool_reason)
 const response = await executeTool({
-  agentId,
+  employeeId,
   request: {
     jsonrpc: '2.0',
     id: 'sdk-run-terminal',
@@ -228,7 +228,7 @@ const response = await executeTool({
     },
     context: {
       sessionId: `sdk-terminal-${Date.now()}`,
-      agentId,
+      employeeId,
     },
   },
 });
@@ -242,7 +242,7 @@ const { executeTool } = require('@aglit-ai/sdk');
 
 (async () => {
   const response = await executeTool({
-    agentId: 'root-agent',
+    employeeId: 'root-agent',
     request: {
       jsonrpc: '2.0',
       id: 'sdk-ipc-example',
@@ -254,7 +254,7 @@ const { executeTool } = require('@aglit-ai/sdk');
         },
       },
       context: {
-        agentId: 'root-agent',
+        employeeId: 'root-agent',
         sessionId: 'sdk-ipc-session',
       },
     },
@@ -276,7 +276,7 @@ socket config.
 
 Always include `x_aglit_ai_tool_reason` and pass structured arguments rather than raw shell strings. The IPC broker
 also enforces the same tool policies you see in the UI, including approval flows and logging.
-Scripts started from an Aglit chat terminal inherit `AGLIT_AGENT_ID`, `AGLIT_SESSION_ID`, and
+Scripts started from an Aglit chat terminal inherit `AGLIT_EMPLOYEE_ID`, `AGLIT_SESSION_ID`, and
 `AGLIT_SDK_MODULE_PATH`. Load the bundled SDK with `require(process.env.AGLIT_SDK_MODULE_PATH)`
 to avoid an older workspace copy. `executeTool` uses the inherited session ID automatically; an
 explicit request `_meta.sessionId` takes precedence.
@@ -289,7 +289,7 @@ The SDK ships ready-to-run examples for common automation surfaces. Always inclu
 
 ```ts
 await executeTool({
-  agentId: 'root-agent',
+  employeeId: 'root-agent',
   request: {
     jsonrpc: '2.0',
     id: 'open-terminal',
@@ -300,12 +300,12 @@ await executeTool({
         x_aglit_ai_tool_reason: 'SDK example: open terminal',
       },
     },
-    context: { sessionId: 'sdk-shell', agentId: 'root-agent' },
+    context: { sessionId: 'sdk-shell', employeeId: 'root-agent' },
   },
 });
 
 await executeTool({
-  agentId: 'root-agent',
+  employeeId: 'root-agent',
   request: {
     jsonrpc: '2.0',
     id: 'type-ls',
@@ -319,7 +319,7 @@ await executeTool({
         x_aglit_ai_tool_reason: 'SDK example: list temp files',
       },
     },
-    context: { sessionId: 'sdk-shell', agentId: 'root-agent' },
+    context: { sessionId: 'sdk-shell', employeeId: 'root-agent' },
   },
 });
 ```
@@ -335,7 +335,7 @@ click/fill actions to change a page.
 import { executeNativeControl, unwrapNativeControlResult } from '@aglit-ai/sdk';
 
 const call = (args: Record<string, unknown>, reason: string) => executeNativeControl({
-  toolName: 'p1_codex_browser', agentId: 'root-agent', sessionId: 'sdk-browser', args, reason,
+  toolName: 'p1_codex_browser', employeeId: 'root-agent', sessionId: 'sdk-browser', args, reason,
 });
 const nav = unwrapNativeControlResult(await call(
   { action: 'navigate', url: 'https://example.com' }, 'Open example.com'
@@ -354,7 +354,7 @@ const desktop = createDesktopClient({ baseUrl });
 
 const chat = await desktop.POST('/chats', {
   body: {
-    agentId: 'root-agent',
+    employeeId: 'root-agent',
     initialText: 'Say hello from the SDK',
   },
 });
@@ -373,7 +373,7 @@ pnpm --filter @aglit-ai/sdk run test:examples
 Configure via environment:
 - `AGLIT_DESKTOP_BASE_URL` (overrides host/port)
 - `SERVER_PORT` or `PORT` (default 49117 prod; 49217 for local dev)
-- `AGLIT_AGENT_ID` (default `root-agent`)
+- `AGLIT_EMPLOYEE_ID` (default `root-agent`)
 
 ## OpenAPI Specs
 
@@ -385,7 +385,7 @@ The SDK resolves the current OpenAPI source files from `@aglit-ai/types`:
 
 ## Native control migration
 
-`executeNativeControl({toolName, args, reason, agentId, sessionId})` adapts structured
+`executeNativeControl({toolName, args, reason, employeeId, sessionId})` adapts structured
 custom-tool browser/app actions to `p1_codex_browser` and `p1_codex_computer`. Existing
 native execute/capture/stream/focus calls pass through. The retired IDs remain rejected.
 
@@ -395,7 +395,7 @@ const result = await executeNativeControl({
   toolName: 'p1_codex_browser',
   args: {action: 'navigate', url: 'https://example.com'},
   reason: 'Open the requested example page',
-  agentId, sessionId,
+  employeeId, sessionId,
 });
 ```
 

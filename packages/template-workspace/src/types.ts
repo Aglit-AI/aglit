@@ -26,7 +26,7 @@ export interface AglitRepoConventions {
 }
 
 export interface AglitAgentOverride {
-  agentId: string;
+  employeeId: string;
   systemPromptAppend: string;
 }
 
@@ -151,7 +151,7 @@ export interface AglitRepoPackageManifest {
   companyId: string;
   companyName: string;
   remoteAccessAllowedEmailPatterns?: string[];
-  primaryAssistantAgentId: string;
+  primaryAssistantEmployeeId: string;
   primaryAssistantName: string;
   primaryAssistantShortDescription?: string;
   primaryAssistantExamplePhrases?: string[];

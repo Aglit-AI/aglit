@@ -144,7 +144,7 @@ export class TerminalBacklogService {
   async getBacklogSnapshot(
     windowId: string,
     sessionId: string,
-    agentId?: string,
+    employeeId?: string,
     basePath?: string
   ): Promise<string> {
     // Try in-memory first

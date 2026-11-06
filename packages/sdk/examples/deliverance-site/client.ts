@@ -10,7 +10,7 @@ import type { GeneratedPublicApiRoutes } from '@aglit-ai/public-api-client/gener
 
 const SITE_NAME = 'deliverance';
 const DEVICE_ID = '6ff440cb793a8849';
-const AGENT_ID = 'aglit-milly-agent';
+const EMPLOYEE_ID = 'aglit-milly-agent';
 const HOSTING_CHAT = '1964fbb0-74a2-45a0-adf6-9a04537ef069';
 const SITE_ORIGIN = `https://${SITE_NAME}.${DEVICE_ID}.sites.aglit.ai`;
 // Window 9387 was enumerated on original Milly and accepted as the backend's
@@ -18,7 +18,7 @@ const SITE_ORIGIN = `https://${SITE_NAME}.${DEVICE_ID}.sites.aglit.ai`;
 // never substitute another window, the whole desktop, or a service-default chat.
 const BINDING: RemoteStreamBinding = {
   deviceId: DEVICE_ID,
-  agentId: AGENT_ID,
+  employeeId: EMPLOYEE_ID,
   sessionId: HOSTING_CHAT,
   streamId: '9387',
   target: { streamType: 'app', appId: 'com.sebsong.deliverance', windowId: '9387' },
@@ -74,7 +74,7 @@ async function start() {
     if (!response.ok) throw new Error('Sign in as a current Demo Team member to play.');
     const context = await response.json() as SiteContext;
     if (context.site?.name !== SITE_NAME || context.site.deviceId !== DEVICE_ID ||
-        context.site.agentId !== AGENT_ID || typeof context.user?.email !== 'string' || !context.user.email.trim()) {
+        context.site.employeeId !== EMPLOYEE_ID || typeof context.user?.email !== 'string' || !context.user.email.trim()) {
       throw new Error('The verified game site does not match Milly.');
     }
     const runtimeFetch = await createAuthenticatedSiteRuntimeFetch({

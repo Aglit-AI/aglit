@@ -7,7 +7,7 @@
       "required": [
         "action",
         "source_device_id",
-        "source_agent_id",
+        "source_employee_id",
         "source_session_id"
       ],
       "properties": {
@@ -20,7 +20,7 @@
           "maxLength": 128,
           "pattern": "^[A-Za-z0-9._:-]+$"
         },
-        "source_agent_id": {
+        "source_employee_id": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
@@ -40,7 +40,7 @@
       "required": [
         "action",
         "source_device_id",
-        "source_agent_id",
+        "source_employee_id",
         "source_session_id"
       ],
       "properties": {
@@ -53,7 +53,7 @@
           "maxLength": 128,
           "pattern": "^[A-Za-z0-9._:-]+$"
         },
-        "source_agent_id": {
+        "source_employee_id": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
@@ -110,7 +110,7 @@
       "required": [
         "action",
         "source_device_id",
-        "source_agent_id",
+        "source_employee_id",
         "source_session_id",
         "employee_id",
         "task_id"
@@ -125,7 +125,7 @@
           "maxLength": 128,
           "pattern": "^[A-Za-z0-9._:-]+$"
         },
-        "source_agent_id": {
+        "source_employee_id": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
@@ -157,7 +157,7 @@
       "required": [
         "action",
         "source_device_id",
-        "source_agent_id",
+        "source_employee_id",
         "source_session_id",
         "employee_id",
         "task_id",
@@ -173,7 +173,7 @@
           "maxLength": 128,
           "pattern": "^[A-Za-z0-9._:-]+$"
         },
-        "source_agent_id": {
+        "source_employee_id": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
@@ -211,7 +211,7 @@
       "required": [
         "action",
         "source_device_id",
-        "source_agent_id",
+        "source_employee_id",
         "source_session_id",
         "employee_id",
         "name",
@@ -228,7 +228,7 @@
           "maxLength": 128,
           "pattern": "^[A-Za-z0-9._:-]+$"
         },
-        "source_agent_id": {
+        "source_employee_id": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
@@ -291,7 +291,7 @@
       "required": [
         "action",
         "source_device_id",
-        "source_agent_id",
+        "source_employee_id",
         "source_session_id",
         "employee_id",
         "task_id",
@@ -308,7 +308,7 @@
           "maxLength": 128,
           "pattern": "^[A-Za-z0-9._:-]+$"
         },
-        "source_agent_id": {
+        "source_employee_id": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
@@ -367,7 +367,7 @@
       "required": [
         "action",
         "source_device_id",
-        "source_agent_id",
+        "source_employee_id",
         "source_session_id",
         "employee_id",
         "task_id"
@@ -382,7 +382,7 @@
           "maxLength": 128,
           "pattern": "^[A-Za-z0-9._:-]+$"
         },
-        "source_agent_id": {
+        "source_employee_id": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128,

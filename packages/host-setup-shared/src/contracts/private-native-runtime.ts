@@ -31,7 +31,7 @@ export type PrivateNativeRuntimeStreamEvent =
 
 /** Negotiation only; provider credentials never cross into the WebView. */
 export interface PrivateNativeVoiceGateway {
-  answerOffer(input: { agentId: string; sessionId: string; callId: string; sdp: string; voice: string }): Promise<{ sdp: string }>;
+  answerOffer(input: { employeeId: string; sessionId: string; callId: string; sdp: string; voice: string }): Promise<{ sdp: string }>;
   stop(callId: string): Promise<void>;
   /** Native audio teardown must not depend on a foreground WebView. */
   onFailure?(listener: (failure: { callId: string; message: string }) => void): () => void;
@@ -53,6 +53,8 @@ export interface PrivateNativeRuntimeBridge {
   openComputer?(): Promise<void>;
   /** Opens the app-owned account flow from the existing shared account control. */
   signIn?(): Promise<void>;
+  /** Protected account bootstrap; invokes the same canonical account-server controller as p1_system. */
+  accountServer?(input: import('../account-server/controller').AccountServerAction): Promise<unknown>;
   /** Starts the selected provider directly through native OAuth, without another picker. */
   signInWithProvider?(provider: MobileAccountAuthProvider): Promise<void>;
 }

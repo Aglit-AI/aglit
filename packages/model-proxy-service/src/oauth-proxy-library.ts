@@ -431,7 +431,7 @@ export async function startOAuthProxyLibrary(deps: {
             });
             return { url: browserLogin.url };
           }
-          const result = await json('/' + providers[deps.provider].route + (['claude', 'codex'].includes(deps.provider) ? '?is_webui=false' : '?is_webui=true'));
+          const result = await json('/' + providers[deps.provider].route + (['claude', 'codex', 'antigravity'].includes(deps.provider) ? '?is_webui=false' : '?is_webui=true'));
           if (typeof result.state !== 'string' || !/^[A-Za-z0-9_-]{1,256}$/.test(result.state) || typeof result.url !== 'string') throw failure();
           // Customer sign-in is browser OAuth only; never surface a device code.
           if (result.user_code !== undefined) throw failure();
@@ -443,10 +443,13 @@ export async function startOAuthProxyLibrary(deps: {
               url.searchParams.get('code_challenge_method') !== 'S256' ||
               !/^[A-Za-z0-9_-]{43}$/.test(url.searchParams.get('code_challenge') ?? ''))) throw failure();
           loginState = result.state;
-          if (deps.provider === 'codex') {
+          if (deps.provider === 'codex' || deps.provider === 'antigravity') {
             // Keep the registered browser redirect on loopback. The pinned
             // helper's web-UI forwarder otherwise listens on every interface.
-            if (url.searchParams.get('redirect_uri') !== 'http://localhost:1455/auth/callback') throw failure();
+            const port = deps.provider === 'codex' ? 1455 : 51121;
+            const callbackPath = deps.provider === 'codex' ? '/auth/callback' : '/oauth-callback';
+            if (url.searchParams.get('response_type') !== 'code' || url.searchParams.get('state') !== loginState ||
+                url.searchParams.get('redirect_uri') !== `http://localhost:${port}${callbackPath}`) throw failure();
             let submitted = false;
             callbackServer = createServer((request, response) => {
               response.setHeader('cache-control', 'no-store');
@@ -454,11 +457,11 @@ export async function startOAuthProxyLibrary(deps: {
               response.setHeader('content-type', 'text/plain; charset=utf-8');
               const send = (status: number, message: string) => { if (!response.destroyed && !response.writableEnded) { response.writeHead(status); response.end(message); } };
               let callback: URL;
-              try { callback = new URL(request.url ?? '/', 'http://localhost:1455'); }
+              try { callback = new URL(request.url ?? '/', `http://localhost:${port}`); }
               catch { send(400, 'Invalid OAuth callback'); return; }
               const code = callback.searchParams.get('code'), error = callback.searchParams.get('error');
-              if (!active || request.method !== 'GET' || callback.pathname !== '/auth/callback' ||
-                  (request.url?.length ?? 0) > 16384 || !['localhost:1455', '127.0.0.1:1455'].includes(request.headers.host ?? '') ||
+              if (!active || request.method !== 'GET' || callback.pathname !== callbackPath ||
+                  (request.url?.length ?? 0) > 16384 || ![`localhost:${port}`, `127.0.0.1:${port}`].includes(request.headers.host ?? '') ||
                   !loginState || callback.searchParams.getAll('state').length !== 1 || callback.searchParams.get('state') !== loginState ||
                   callback.searchParams.getAll('code').length > 1 || callback.searchParams.getAll('error').length > 1 ||
                   Boolean(code) === Boolean(error)) {
@@ -468,7 +471,7 @@ export async function startOAuthProxyLibrary(deps: {
               submitted = true;
               void (async () => {
                 const result = await json('/oauth-callback', { method: 'POST', body: JSON.stringify({
-                  provider: 'codex', state: loginState, ...(code ? { code } : { error }),
+                  provider: deps.provider, state: loginState, ...(code ? { code } : { error }),
                 }) });
                 if (result.status !== 'ok') throw failure();
                 send(200, error ? 'Sign-in was cancelled. Return to Aglit to try again.' : 'Sign-in received. You can return to Aglit.');
@@ -476,7 +479,7 @@ export async function startOAuthProxyLibrary(deps: {
             });
             await new Promise<void>((resolve, reject) => {
               callbackServer!.once('error', reject);
-              callbackServer!.listen(1455, '127.0.0.1', resolve);
+              callbackServer!.listen(port, '127.0.0.1', resolve);
             });
           }
           if (deps.provider === 'claude') {

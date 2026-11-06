@@ -172,7 +172,7 @@ export const ChatToolApprovalDialog = memo(function ChatToolApprovalDialog({
         items={grouped.map(approval => ({
           approval,
           sessionId,
-          agentId: ownerScope?.agentId ?? approval.agentId,
+          employeeId: ownerScope?.employeeId ?? approval.employeeId,
           deviceId: ownerScope?.deviceId,
           title: taskTitle,
           ticketId,

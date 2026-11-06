@@ -11,7 +11,7 @@ export const PACKAGE_MANIFEST: AglitRepoPackageManifest = {
   displayName: 'Template Aglit Package',
   companyId: 'example.com',
   companyName: 'Example Company',
-  primaryAssistantAgentId: 'template-cloudflare-security-agent',
+  primaryAssistantEmployeeId: 'template-cloudflare-security-agent',
   primaryAssistantName: 'Ethan',
   primaryAssistantShortDescription: TEMPLATE_CLOUDFLARE_SECURITY_AGENT.shortDescription,
   primaryAssistantExamplePhrases: TEMPLATE_CLOUDFLARE_SECURITY_AGENT.examplePhrases

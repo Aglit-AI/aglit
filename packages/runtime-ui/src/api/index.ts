@@ -15,7 +15,7 @@ export {
   createPublicRemoteRuntimeAPI,
   createUserRemoteRuntimeAPI,
   detectContext,
-  getExplicitAgentIdFromLocation,
+  getExplicitEmployeeIdFromLocation,
 } from './runtime-api';
 
 export type {

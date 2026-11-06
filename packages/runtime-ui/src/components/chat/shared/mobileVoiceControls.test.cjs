@@ -57,7 +57,7 @@ function fixture({ draft = '', running = false, voice = false, attachments = [] 
     ...(running ? { onAbort: () => actions.push(['abort']) } : {}) };
   const panel = load(path.join(__dirname, 'ChatInputPanel.tsx')).ChatInputPanel(props);
   const newChat = () => load(path.join(__dirname, '../new-chat/NewChatComposer.tsx')).NewChatComposer({
-    voiceAvailable: true, agentId: 'agent', agentDisplayName: 'Lucas', attachmentSessionId: 'chat', attachmentStorageKey: 'chat', draft,
+    voiceAvailable: true, employeeId: 'agent', agentDisplayName: 'Lucas', attachmentSessionId: 'chat', attachmentStorageKey: 'chat', draft,
     onDraftChange: noop, onSubmit: text => actions.push(['submit', text]), onStartVoice: noop,
     launchingText: false, launchingVoice: false, initializingSession: false, canSend: Boolean(draft),
   });

@@ -675,7 +675,7 @@ class AnalyticsService {
       model?: string;
       durationMs?: number;
       toolCategory?: string;
-      agentId?: string;
+      employeeId?: string;
       sessionId?: string;
       toolExecutionId?: string;
       requiresApproval?: boolean;
@@ -693,7 +693,7 @@ class AnalyticsService {
       model_name: options?.model,
       duration_ms: options?.durationMs,
       tool_category: options?.toolCategory,
-      agent_id: options?.agentId,
+      employee_id: options?.employeeId,
       session_id: options?.sessionId,
       tool_execution_id: options?.toolExecutionId,
       requires_approval: options?.requiresApproval ? 1 : 0,
@@ -712,7 +712,7 @@ class AnalyticsService {
     toolExecutionId?: string;
     provider?: string;
     model?: string;
-    agentId?: string;
+    employeeId?: string;
     sessionId?: string;
   }) {
     if (!this.isEnabled) return;
@@ -750,7 +750,7 @@ class AnalyticsService {
       tool_execution_id: options.toolExecutionId,
       provider_name: options.provider,
       model_name: options.model,
-      agent_id: options.agentId,
+      employee_id: options.employeeId,
       session_id: options.sessionId,
     });
   }
@@ -770,7 +770,7 @@ class AnalyticsService {
       errorStatus?: number;
       sessionId?: string;
       model?: string;
-      agentId?: string;
+      employeeId?: string;
       sessionDurationMs?: number;
       messageCount?: number;
     }
@@ -794,7 +794,7 @@ class AnalyticsService {
       error_status: options?.errorStatus,
       has_error_detail: truncatedDetail ? 1 : 0,
       has_error_code: errorCode ? 1 : 0,
-      agent_id: options?.agentId,
+      employee_id: options?.employeeId,
       session_id: options?.sessionId,
       session_duration_ms: options?.sessionDurationMs,
       message_count: options?.messageCount,
@@ -825,7 +825,7 @@ class AnalyticsService {
     options: {
       provider?: string;
       model?: string;
-      agentId?: string;
+      employeeId?: string;
       sessionId?: string;
       durationMs?: number;
       messageCount?: number;
@@ -838,7 +838,7 @@ class AnalyticsService {
     this.sendToGtag(eventType, {
       provider_name: options.provider,
       model_name: options.model,
-      agent_id: options.agentId,
+      employee_id: options.employeeId,
       session_id: options.sessionId,
       duration_ms: options.durationMs,
       message_count: options.messageCount,
@@ -855,7 +855,7 @@ class AnalyticsService {
     role: 'user' | 'assistant';
     provider?: string;
     model?: string;
-    agentId?: string;
+    employeeId?: string;
     messageLength?: number;
     hasAttachment?: boolean;
     attachmentType?: string;
@@ -867,7 +867,7 @@ class AnalyticsService {
       message_role: options.role,
       provider_name: options.provider,
       model_name: options.model,
-      agent_id: options.agentId,
+      employee_id: options.employeeId,
       message_length: options.messageLength,
       has_attachment: options.hasAttachment ? 1 : 0,
       attachment_type: options.attachmentType,
@@ -883,7 +883,7 @@ class AnalyticsService {
     success: boolean;
     provider?: string;
     model?: string;
-    agentId?: string;
+    employeeId?: string;
     sessionId?: string;
     toolExecutionId?: string;
     durationMs?: number;
@@ -895,7 +895,7 @@ class AnalyticsService {
       success: options.success ? 1 : 0,
       provider_name: options.provider,
       model_name: options.model,
-      agent_id: options.agentId,
+      employee_id: options.employeeId,
       session_id: options.sessionId,
       tool_execution_id: options.toolExecutionId?.slice(0, 120),
       duration_ms: options.durationMs,
@@ -908,7 +908,7 @@ class AnalyticsService {
    * Sends 'agent_usage' events to GA4.
    */
   trackAgentUsage(options: {
-    agentId: string;
+    employeeId: string;
     agentName?: string;
     provider?: string;
     model?: string;
@@ -919,7 +919,7 @@ class AnalyticsService {
     if (!this.isEnabled) return;
 
     this.sendToGtag('agent_usage', {
-      agent_id: options.agentId,
+      employee_id: options.employeeId,
       agent_name: options.agentName,
       provider_name: options.provider,
       model_name: options.model,
@@ -939,7 +939,7 @@ class AnalyticsService {
       action?: string;
       provider?: string;
       model?: string;
-      agentId?: string;
+      employeeId?: string;
       value?: number;
       label?: string;
     }
@@ -951,7 +951,7 @@ class AnalyticsService {
       action: options?.action,
       provider_name: options?.provider,
       model_name: options?.model,
-      agent_id: options?.agentId,
+      employee_id: options?.employeeId,
       value: options?.value,
       label: options?.label,
     });
@@ -966,7 +966,7 @@ class AnalyticsService {
     options?: {
       serverName?: string;
       toolCount?: number;
-      agentId?: string;
+      employeeId?: string;
       errorMessage?: string;
     }
   ) {
@@ -976,7 +976,7 @@ class AnalyticsService {
       action,
       server_name: options?.serverName,
       tool_count: options?.toolCount,
-      agent_id: options?.agentId,
+      employee_id: options?.employeeId,
       error_message: options?.errorMessage?.slice(0, 100),
     });
   }
@@ -989,7 +989,7 @@ class AnalyticsService {
     action: 'enabled' | 'disabled' | 'connected' | 'disconnected' | 'error',
     options?: {
       tunnelProvider?: string;
-      agentId?: string;
+      employeeId?: string;
       errorMessage?: string;
     }
   ) {
@@ -998,7 +998,7 @@ class AnalyticsService {
     this.sendToGtag('remote_access', {
       action,
       tunnel_provider: options?.tunnelProvider,
-      agent_id: options?.agentId,
+      employee_id: options?.employeeId,
       error_message: options?.errorMessage?.slice(0, 100),
     });
   }

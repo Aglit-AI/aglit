@@ -306,7 +306,7 @@ const getAssetDisplayName = (asset: ResolvedPreviewAsset): string => {
 
 const resolveStructuredPreview = (
   previewValue: unknown,
-  options?: { agentId?: string | null; sessionId?: string | null }
+  options?: { employeeId?: string | null; sessionId?: string | null }
 ): { messagePreview: string | null; assets: ResolvedPreviewAsset[] } | null => {
   const preview = toRecord(previewValue);
   if (!preview) {
@@ -347,8 +347,8 @@ const resolveStructuredPreview = (
   );
 
   const hostFileContext =
-    options?.agentId && options?.sessionId
-      ? { agentId: options.agentId, sessionId: options.sessionId }
+    options?.employeeId && options?.sessionId
+      ? { employeeId: options.employeeId, sessionId: options.sessionId }
       : undefined;
   const assets: ResolvedPreviewAsset[] = previewAssets.map(asset => ({
     ...asset,
@@ -484,8 +484,8 @@ export const CustomToolResponse = memo(({ args, result, isError, _meta }: ToolRe
 
   const action = typedResult?.action ?? (args.action as string | undefined);
   const success = !isError && typedResult?.success !== false;
-  const previewAgentId =
-    toNonEmptyString(_meta?.agentId) ?? toNonEmptyString((args as Record<string, unknown>).agentId);
+  const previewEmployeeId =
+    toNonEmptyString(_meta?.employeeId) ?? toNonEmptyString((args as Record<string, unknown>).employeeId);
   const previewSessionId =
     toNonEmptyString(_meta?.sessionId) ??
     toNonEmptyString((args as Record<string, unknown>).sessionId);
@@ -653,7 +653,7 @@ export const CustomToolResponse = memo(({ args, result, isError, _meta }: ToolRe
         _meta?.preview ??
         browserProofPreview(invokeDataRecord),
       {
-        agentId: previewAgentId,
+        employeeId: previewEmployeeId,
         sessionId: previewSessionId,
       }
     );
@@ -800,7 +800,7 @@ export const CustomToolResponse = memo(({ args, result, isError, _meta }: ToolRe
       _meta?.preview ??
       browserProofPreview(genericResultRecord),
     {
-      agentId: previewAgentId,
+      employeeId: previewEmployeeId,
       sessionId: previewSessionId,
     }
   );

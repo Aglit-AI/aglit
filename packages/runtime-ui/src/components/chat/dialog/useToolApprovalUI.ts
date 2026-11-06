@@ -635,7 +635,7 @@ export function useToolApprovalUI({
       metadata: {
         ...(pendingMetadata ?? {}),
         ...(previewPayload ? { previewPayload } : {}),
-        ...(effectivePendingApproval?.agentId ? { agentId: effectivePendingApproval.agentId } : {}),
+        ...(effectivePendingApproval?.employeeId ? { employeeId: effectivePendingApproval.employeeId } : {}),
         ...(pendingSessionId ? { sessionId: pendingSessionId } : {}),
         resolvedToolId: pendingTool?.presentation?.resolvedToolId ?? pendingTool?.name ?? toolId,
         ...(effectivePendingApproval?.appIcon ? { appIcon: effectivePendingApproval.appIcon } : {}),

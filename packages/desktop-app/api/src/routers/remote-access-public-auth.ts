@@ -12,7 +12,7 @@ import type { AglitReferenceAccess } from '../services/package/aglit-reference-a
 import { resolveAglitReferenceAccessByReferenceId } from '../services/package/aglit-reference-api-key-service';
 import {
   getManagedWorkspaceAgent,
-  resolveManagedWorkspacePrimaryAgentId,
+  resolveManagedWorkspacePrimaryEmployeeId,
 } from '../services/workspace/workspace-service';
 import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
 import { getAuthenticatedRemoteChannel } from '../middleware/remote-channel-principal';
@@ -30,7 +30,7 @@ import { createDesktopPublicApiClient } from '../utils/public-api-client';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { SystemSettingsService } from '../services/system-settings-service';
 import type { AgentManagementService } from '../services/agent/agent-management-service';
-import { ROOT_AGENT_ID } from '../services/agent/system/root-agent';
+import { ROOT_EMPLOYEE_ID } from '../services/agent/system/root-agent';
 import { resolveKeyBoundEmployeeScope } from '../services/devices/employee-device-scope';
 
 const EMAIL_CANDIDATE_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -105,10 +105,10 @@ const maskRemoteAuthEmailForLog = (email: string | null | undefined): string | n
   return `${normalized.slice(0, Math.min(2, atIndex))}***${normalized.slice(atIndex)}`;
 };
 
-const resolveWorkspaceAuthAgentId = async (req: RemoteAccessRequest): Promise<string | null> => {
-  const existingAgentId = typeof req.agentId === 'string' ? req.agentId.trim() : '';
-  if (existingAgentId) {
-    return existingAgentId;
+const resolveWorkspaceAuthEmployeeId = async (req: RemoteAccessRequest): Promise<string | null> => {
+  const existingEmployeeId = typeof req.employeeId === 'string' ? req.employeeId.trim() : '';
+  if (existingEmployeeId) {
+    return existingEmployeeId;
   }
 
   const workspaceId = extractExpectedAglitReferenceId(req);
@@ -122,25 +122,25 @@ const resolveWorkspaceAuthAgentId = async (req: RemoteAccessRequest): Promise<st
         .getSetting<string>('remoteAccessDeviceId');
       if (installed?.trim() === deviceId) {
         const agent = await container.resolve<AgentManagementService>('AgentManagementService')
-          .getAgent(ROOT_AGENT_ID, { skipProviderHydration: true });
-        if (agent?.id) { req.agentId = agent.id; return agent.id; }
+          .getAgent(ROOT_EMPLOYEE_ID, { skipProviderHydration: true });
+        if (agent?.id) { req.employeeId = agent.id; return agent.id; }
       }
     }
     // Cache only this request's authoritative device-bound assignment. A slow
     // lookup must not invent root-agent and return the wrong bootstrap identity.
-    if (scope?.agentId) req.agentId = scope.agentId;
-    return scope?.agentId ?? null;
+    if (scope?.employeeId) req.employeeId = scope.employeeId;
+    return scope?.employeeId ?? null;
   }
 
   try {
-    const resolvedAgentId = await resolveManagedWorkspacePrimaryAgentId(
+    const resolvedEmployeeId = await resolveManagedWorkspacePrimaryEmployeeId(
       getStorageManager(),
       workspaceId
     );
-    const normalizedAgentId = typeof resolvedAgentId === 'string' ? resolvedAgentId.trim() : '';
-    if (normalizedAgentId) {
-      req.agentId = normalizedAgentId;
-      return normalizedAgentId;
+    const normalizedEmployeeId = typeof resolvedEmployeeId === 'string' ? resolvedEmployeeId.trim() : '';
+    if (normalizedEmployeeId) {
+      req.employeeId = normalizedEmployeeId;
+      return normalizedEmployeeId;
     }
   } catch (error) {
     console.warn(
@@ -149,8 +149,8 @@ const resolveWorkspaceAuthAgentId = async (req: RemoteAccessRequest): Promise<st
     );
   }
 
-  req.agentId = 'root-agent';
-  return req.agentId;
+  req.employeeId = 'root-agent';
+  return req.employeeId;
 };
 
 interface ResolvedSession {
@@ -174,7 +174,7 @@ type RemoteResolvedContextPayload = {
   authenticatedEmail?: string;
   workspaceId?: string;
   deviceId?: string;
-  resolvedAgentId?: string;
+  resolvedEmployeeId?: string;
   resolvedAgentName?: string;
   resolvedAgentShortDescription?: string;
   resolvedAgentExamplePhrases?: string[];
@@ -318,8 +318,6 @@ const REMOTE_ACCESS_AGENT_OPTIONAL_PATHS = new Set([
   '/agents',
   '/chats',
   '/chats/active',
-  '/workspaces',
-  '/workspaces/sync-server',
   '/system/cli-auth-status',
   '/system/settings',
   '/system/user-settings',
@@ -382,13 +380,17 @@ const buildRemoteSessionAuthSuccessPayload = (
 
 const publicRemoteChallenge = (challenge: {
   challengeId: string; deviceLabel: string; userAgentSummary?: string | null;
-  createdAt: string; expiresAt: string;
-}) => ({
+  createdAt: string; expiresAt: string; issuerDeviceId?: unknown;
+}, issuerDeviceId: unknown = challenge.issuerDeviceId) => ({
   challengeId: challenge.challengeId,
   deviceLabel: challenge.deviceLabel,
   userAgentSummary: challenge.userAgentSummary ?? null,
   createdAt: challenge.createdAt,
   expiresAt: challenge.expiresAt,
+  // Discovery hint only: clients must authorize this inventory entry and prove
+  // its exact identity through pairing before selecting it.
+  ...(typeof issuerDeviceId === 'string' && /^[A-Za-z0-9._:-]{1,128}$/.test(issuerDeviceId)
+    ? { issuerDeviceId } : {}),
 });
 
 const publicRemoteAuthMetadata = (body: Record<string, unknown>): Record<string, unknown> => {
@@ -407,7 +409,7 @@ const publicRemoteAuthMetadata = (body: Record<string, unknown>): Record<string,
       typeof challenge.createdAt === 'string' && typeof challenge.expiresAt === 'string') {
     result.challenge = publicRemoteChallenge(challenge as {
       challengeId: string; deviceLabel: string; userAgentSummary?: string | null;
-      createdAt: string; expiresAt: string;
+      createdAt: string; expiresAt: string; issuerDeviceId?: unknown;
     });
   }
   const pairing = body.pairing as Record<string, unknown> | undefined;
@@ -442,12 +444,12 @@ const buildWorkspaceRemoteSessionBootstrapPayload = (
 const buildRemoteResolvedContextPayload = async ({
   authenticatedEmail,
   deviceId,
-  resolvedAgentId,
+  resolvedEmployeeId,
   referenceAccess,
 }: {
   authenticatedEmail?: string | null;
   deviceId?: string | null;
-  resolvedAgentId?: string | null;
+  resolvedEmployeeId?: string | null;
   referenceAccess?: AglitReferenceAccess | null;
 }): Promise<RemoteResolvedContextPayload> => {
   const payload: RemoteResolvedContextPayload = {};
@@ -457,9 +459,9 @@ const buildRemoteResolvedContextPayload = async ({
       : null;
   const normalizedDeviceId =
     typeof deviceId === 'string' && deviceId.trim().length > 0 ? deviceId.trim() : null;
-  const normalizedResolvedAgentId =
-    typeof resolvedAgentId === 'string' && resolvedAgentId.trim().length > 0
-      ? resolvedAgentId.trim()
+  const normalizedResolvedEmployeeId =
+    typeof resolvedEmployeeId === 'string' && resolvedEmployeeId.trim().length > 0
+      ? resolvedEmployeeId.trim()
       : null;
 
   if (normalizedEmail) {
@@ -468,8 +470,8 @@ const buildRemoteResolvedContextPayload = async ({
   if (normalizedDeviceId) {
     payload.deviceId = normalizedDeviceId;
   }
-  if (normalizedResolvedAgentId) {
-    payload.resolvedAgentId = normalizedResolvedAgentId;
+  if (normalizedResolvedEmployeeId) {
+    payload.resolvedEmployeeId = normalizedResolvedEmployeeId;
   }
   if (!referenceAccess) {
     return payload;
@@ -485,15 +487,15 @@ const buildRemoteResolvedContextPayload = async ({
   payload.remoteAccessAllowedEmailPatterns = referenceAccess.remoteAccessAllowedEmailPatterns;
   payload.websiteBranding = referenceAccess.websiteBranding;
   payload.runtimeConfig = referenceAccess.runtimeConfig;
-  payload.resolvedAgentId = normalizedResolvedAgentId ?? referenceAccess.primaryAssistantAgentId;
-  const resolvedProfile = payload.resolvedAgentId
+  payload.resolvedEmployeeId = normalizedResolvedEmployeeId ?? referenceAccess.primaryAssistantEmployeeId;
+  const resolvedProfile = payload.resolvedEmployeeId
     ? await getManagedWorkspaceAgent(
         getStorageManager(),
         referenceAccess.workspaceId,
-        payload.resolvedAgentId
+        payload.resolvedEmployeeId
       )
     : null;
-  const isPrimaryAssistant = payload.resolvedAgentId === referenceAccess.primaryAssistantAgentId;
+  const isPrimaryAssistant = payload.resolvedEmployeeId === referenceAccess.primaryAssistantEmployeeId;
   payload.resolvedAgentName =
     resolvedProfile?.name ??
     (isPrimaryAssistant ? referenceAccess.primaryAssistantName : undefined);
@@ -776,7 +778,7 @@ const handleDeviceRemoteRouteAuthState = async (
     return true;
   }
   const expectedDeviceId = extractExpectedDeviceId(req, null);
-  const resolvedAgentId = await resolveWorkspaceAuthAgentId(req);
+  const resolvedEmployeeId = await resolveWorkspaceAuthEmployeeId(req);
   if (requirePairing && (req.remoteUser?.email?.trim().toLowerCase() !== trustedOAuthEmail ||
       !(await getSystemSettingsService().isAnywhereAccessEnabled()))) {
     res.status(403).json({ authenticated: false, error: 'device_pairing_scope_denied' });
@@ -819,7 +821,7 @@ const handleDeviceRemoteRouteAuthState = async (
   logRemoteAccessInfo('[RemoteAccessAuth] Issued 2FA challenge for device route', {
     authenticatedEmail: trustedOAuthEmail,
     expectedDeviceId,
-    resolvedAgentId,
+    resolvedEmployeeId,
     challengeId: challenge.challengeId,
     challengeCreatedAt: challenge.createdAt,
     challengeExpiresAt: challenge.expiresAt,
@@ -831,7 +833,7 @@ const handleDeviceRemoteRouteAuthState = async (
     authenticated: false,
     requiresTwoFactor: true,
     reason: 'challenge_required',
-    challenge: publicRemoteChallenge(challenge),
+    challenge: publicRemoteChallenge(challenge, await getRemoteAccessService().getRegisteredDeviceId()),
   });
   return true;
 };
@@ -839,7 +841,7 @@ const handleDeviceRemoteRouteAuthState = async (
 /** Reuse account/ACL admission from the calling auth flow; PAKE never grants ownership. */
 const handleRemoteDevicePairing = async (
   req: RemoteAccessRequest, res: Response, body: PublicAuthRequestBody,
-  authenticatedEmail: string, resolvedAgentId: string | null,
+  authenticatedEmail: string, resolvedEmployeeId: string | null,
   referenceAccess: AglitReferenceAccess | null
 ): Promise<boolean> => {
   if (body.pairing === undefined) return false;
@@ -917,7 +919,7 @@ const handleRemoteDevicePairing = async (
     })().catch(() => null);
     const ownerSession = await resolveScopedOwnerSessionPayload(req);
     res.json({ ...buildRemoteSessionAuthSuccessPayload(result.session, result.sessionToken, ownerSession),
-      ...(await buildRemoteResolvedContextPayload({ authenticatedEmail, deviceId, resolvedAgentId, referenceAccess })),
+      ...(await buildRemoteResolvedContextPayload({ authenticatedEmail, deviceId, resolvedEmployeeId, referenceAccess })),
       aglitAccess: referenceAccess,
       serverEncryptionPublicKey: result.serverEncryptionPublicKey,
       signingKeyRegistered: result.signingKeyRegistered === true, encryptionKeyRegistered: result.encryptionKeyRegistered === true });
@@ -948,7 +950,7 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
   }
 
   if (body?.pairing !== undefined && await handleRemoteDevicePairing(req, res, body,
-    trustedOAuthEmail, await resolveWorkspaceAuthAgentId(req), await resolveReferenceAccessForRequest(req, body))) return true;
+    trustedOAuthEmail, await resolveWorkspaceAuthEmployeeId(req), await resolveReferenceAccessForRequest(req, body))) return true;
 
   if (body?.resume !== undefined) {
     let stage = 'scope';
@@ -997,7 +999,7 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
       res.json({ ...buildRemoteSessionAuthSuccessPayload(session, resume.sessionToken,
         await resolveScopedOwnerSessionPayload(req)),
         ...(await buildRemoteResolvedContextPayload({ authenticatedEmail: trustedOAuthEmail, deviceId,
-          resolvedAgentId: await resolveWorkspaceAuthAgentId(req), referenceAccess })), aglitAccess: referenceAccess });
+          resolvedEmployeeId: await resolveWorkspaceAuthEmployeeId(req), referenceAccess })), aglitAccess: referenceAccess });
     } catch {
       // Closed stage identifiers only: no accounts, tokens, keys or exception text.
       console.warn('[RemoteAccessAuth] session_resume_denied:' + stage);
@@ -1042,7 +1044,7 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
       res.json({ ...buildRemoteSessionAuthSuccessPayload(result.session, result.sessionToken,
         await resolveScopedOwnerSessionPayload(req)),
         ...(await buildRemoteResolvedContextPayload({ authenticatedEmail: trustedOAuthEmail, deviceId,
-          resolvedAgentId: await resolveWorkspaceAuthAgentId(req), referenceAccess })), aglitAccess: referenceAccess,
+          resolvedEmployeeId: await resolveWorkspaceAuthEmployeeId(req), referenceAccess })), aglitAccess: referenceAccess,
         serverEncryptionPublicKey: result.serverEncryptionPublicKey, clientEnrollment: certificate });
     } catch {
       res.status(401).json({ authenticated: false, requiresTwoFactor: true, reason: 'enrollment_pairing_required',
@@ -1103,7 +1105,7 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
       authenticated: false,
       requiresTwoFactor: true,
       reason: 'challenge_required',
-      challenge: publicRemoteChallenge(challenge),
+      challenge: publicRemoteChallenge(challenge, await getRemoteAccessService().getRegisteredDeviceId()),
     });
     return true;
   }
@@ -1116,7 +1118,7 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
   const code = typeof body?.code === 'string' ? body.code.trim() : '';
   const referenceAccess = await resolveReferenceAccessForRequest(req, body ?? null);
   const expectedDeviceId = extractExpectedDeviceId(req, body ?? null);
-  const resolvedAgentId = await resolveWorkspaceAuthAgentId(req);
+  const resolvedEmployeeId = await resolveWorkspaceAuthEmployeeId(req);
 
   const result = await remoteSessionService.verifyChallenge({
     challengeId,
@@ -1138,7 +1140,7 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
       ...(await buildRemoteResolvedContextPayload({
         authenticatedEmail: trustedOAuthEmail,
         deviceId: expectedDeviceId,
-        resolvedAgentId,
+        resolvedEmployeeId,
         referenceAccess,
       })),
       aglitAccess: referenceAccess,
@@ -1174,7 +1176,7 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
       ...(await buildRemoteResolvedContextPayload({
         authenticatedEmail: trustedOAuthEmail,
         deviceId: expectedDeviceId,
-        resolvedAgentId,
+        resolvedEmployeeId,
         referenceAccess,
       })),
       aglitAccess: referenceAccess,
@@ -1574,13 +1576,13 @@ const resolveScopedOwnerSessionPayload = async (
     return null;
   }
 
-  const agentId = await resolveWorkspaceAuthAgentId(req);
-  if (!agentId) {
+  const employeeId = await resolveWorkspaceAuthEmployeeId(req);
+  if (!employeeId) {
     return null;
   }
 
   const ownerToken = getRemoteAccessService().createPublicChatSessionOwner(
-    agentId,
+    employeeId,
     explicitSessionId
   );
   if (!ownerToken) {
@@ -1656,10 +1658,10 @@ const resolvePublicEmailAccess = async (
 
 const validatePublicRouteSession = (
   req: RemoteAccessRequest,
-  agentId: string,
+  employeeId: string,
   sessionId: string
 ): {
-  agentId: string;
+  employeeId: string;
   authMode: PublicChatAuthMode;
   apiKey: string | null;
   authenticatedEmail: string | null;
@@ -1670,10 +1672,10 @@ const validatePublicRouteSession = (
   aglitAccess?: AglitReferenceAccess | null;
 } | null => {
   const remoteAccessService = getRemoteAccessService();
-  const directSession = remoteAccessService.validatePublicChatSession(agentId, sessionId);
+  const directSession = remoteAccessService.validatePublicChatSession(employeeId, sessionId);
   if (directSession) {
     return {
-      agentId,
+      employeeId,
       ...directSession,
     };
   }
@@ -1685,7 +1687,7 @@ const validatePublicRouteSession = (
       sessionId
     );
     if (deviceSession) {
-      req.agentId = deviceSession.agentId;
+      req.employeeId = deviceSession.employeeId;
       return deviceSession;
     }
   }
@@ -1700,16 +1702,16 @@ const validatePublicRouteSession = (
     sessionId
   );
   if (workspaceSession) {
-    req.agentId = workspaceSession.agentId;
+    req.employeeId = workspaceSession.employeeId;
   }
   return workspaceSession;
 };
 
 const validatePublicChatSessionForAuthRequest = (
   req: RemoteAccessRequest,
-  agentId: string,
+  employeeId: string,
   sessionId: string
-) => validatePublicRouteSession(req, agentId, sessionId);
+) => validatePublicRouteSession(req, employeeId, sessionId);
 
 const getSingleAllowedEmailDomain = (patterns: string[]): string | null => {
   if (patterns.length !== 1) {
@@ -1727,7 +1729,7 @@ async function resolveSessionApiKey(
   res: Response
 ): Promise<ResolvedSession> {
   const remoteAccessService = getRemoteAccessService();
-  const agentId = req.agentId!;
+  const employeeId = req.employeeId!;
   let authMode: PublicChatAuthMode | null = null;
 
   let apiKey: string | null = readRequestApiKey(req);
@@ -1763,7 +1765,7 @@ async function resolveSessionApiKey(
   }
 
   if (cookieSessionId) {
-    const session = validatePublicRouteSession(req, agentId, cookieSessionId);
+    const session = validatePublicRouteSession(req, employeeId, cookieSessionId);
     if (session) {
       authMode = session.authMode;
       apiKey = session.authMode === 'api_key' ? session.apiKey : null;
@@ -1806,7 +1808,7 @@ async function resolveSessionApiKey(
 const tryRestorePublicEmailSessionFromLoginLink = async (
   req: RemoteAccessRequest,
   res: Response,
-  agentId: string,
+  employeeId: string,
   host: string | undefined,
   referenceAccess: AglitReferenceAccess | null
 ): Promise<{ sessionId: string; expiresAt: number; authenticatedEmail: string } | null> => {
@@ -1820,7 +1822,7 @@ const tryRestorePublicEmailSessionFromLoginLink = async (
   const requestedSessionId = getRequestedSessionId(req);
   const requestedDeviceId = extractExpectedDeviceId(req);
   const payload = getRemoteAccessService().consumePublicChatLoginLink(
-    agentId,
+    employeeId,
     loginToken,
     requestedSessionId ?? undefined
   );
@@ -1830,7 +1832,7 @@ const tryRestorePublicEmailSessionFromLoginLink = async (
 
   const remainingTtlMs = Math.max(1000, payload.expiresAt - Date.now());
   const restored = getRemoteAccessService().createPublicChatEmailSession(
-    agentId,
+    employeeId,
     payload.authenticatedEmail,
     {
       aglitAccess: referenceAccess,
@@ -1898,7 +1900,7 @@ export const resolvePublicRouteAuthState = async (
     aglitAccess: sessionAglitAccess,
   } = await resolveSessionApiKey(req, res);
   const normalizedSessionAglitAccess = normalizeAglitAccessForRequest(req, sessionAglitAccess);
-  const resolvedAgentId = req.agentId!;
+  const resolvedEmployeeId = req.employeeId!;
   const scopedReferenceIdForValidation =
     expectedReferenceId ??
     normalizedSessionAglitAccess?.workspaceId ??
@@ -1951,7 +1953,7 @@ export const resolvePublicRouteAuthState = async (
     const restoredLoginSession = await tryRestorePublicEmailSessionFromLoginLink(
       req,
       res,
-      resolvedAgentId,
+      resolvedEmployeeId,
       host,
       referenceAccess
     );
@@ -2019,7 +2021,7 @@ export const resolvePublicRouteAuthState = async (
       (await isCurrentEmailAllowed(req, trustedOAuthEmail, allowedEmailPatterns))
     ) {
       const created = getRemoteAccessService().createPublicChatEmailSession(
-        resolvedAgentId,
+        resolvedEmployeeId,
         trustedOAuthEmail,
         { aglitAccess: referenceAccess, deviceId: expectedDeviceId ?? null }
       );
@@ -2042,7 +2044,7 @@ export const resolvePublicRouteAuthState = async (
     const restoredLoginSession = await tryRestorePublicEmailSessionFromLoginLink(
       req,
       res,
-      resolvedAgentId,
+      resolvedEmployeeId,
       host,
       referenceAccess
     );
@@ -2065,7 +2067,7 @@ export const resolvePublicRouteAuthState = async (
 
     if (isRemoteScopedRequest) {
       if (sessionId) {
-        getRemoteAccessService().revokePublicChatSession(resolvedAgentId, sessionId);
+        getRemoteAccessService().revokePublicChatSession(resolvedEmployeeId, sessionId);
         RemoteAccessAssetsServer.clearPublicChatSessionCookie(res, host);
       }
       return {
@@ -2081,7 +2083,7 @@ export const resolvePublicRouteAuthState = async (
     }
 
     if (sessionId) {
-      getRemoteAccessService().revokePublicChatSession(resolvedAgentId, sessionId);
+      getRemoteAccessService().revokePublicChatSession(resolvedEmployeeId, sessionId);
       RemoteAccessAssetsServer.clearPublicChatSessionCookie(res, host);
     }
     return {
@@ -2144,7 +2146,7 @@ const createPublicRouteAuthSession = async (
   res: Response,
   chatConfig: RemoteAccessChatConfig | null | undefined,
   body: PublicAuthRequestBody | undefined,
-  resolvedAgentId: string
+  resolvedEmployeeId: string
 ): Promise<void> => {
   const host = req.get('Host') ?? undefined;
   const isRemoteScopedRequest = isRemoteScopedAuthRequest(req, body ?? null);
@@ -2172,7 +2174,7 @@ const createPublicRouteAuthSession = async (
     ) {
       if (!isRemoteScopedRequest) {
         const created = getRemoteAccessService().createPublicChatEmailSession(
-          resolvedAgentId,
+          resolvedEmployeeId,
           trustedOAuthEmail,
           { aglitAccess: referenceAccess, deviceId: expectedDeviceId ?? null }
         );
@@ -2191,7 +2193,7 @@ const createPublicRouteAuthSession = async (
       }
 
       if (body?.pairing !== undefined && await handleRemoteDevicePairing(req, res, body,
-        trustedOAuthEmail, resolvedAgentId, referenceAccess)) return;
+        trustedOAuthEmail, resolvedEmployeeId, referenceAccess)) return;
 
       const encryptionPublicKey =
         typeof body?.encryptionPublicKey === 'string' ? body.encryptionPublicKey.trim() : '';
@@ -2228,7 +2230,7 @@ const createPublicRouteAuthSession = async (
         ...(await buildRemoteResolvedContextPayload({
           authenticatedEmail: trustedOAuthEmail,
           deviceId: expectedDeviceId,
-          resolvedAgentId,
+          resolvedEmployeeId,
           referenceAccess,
         })),
         aglitAccess: referenceAccess,
@@ -2298,7 +2300,7 @@ const createPublicRouteAuthSession = async (
 
     if (!isRemoteScopedRequest) {
       const created = getRemoteAccessService().createPublicChatEmailSession(
-        resolvedAgentId,
+        resolvedEmployeeId,
         normalizedEmail,
         { aglitAccess: referenceAccess, deviceId: expectedDeviceId ?? null }
       );
@@ -2352,7 +2354,7 @@ const createPublicRouteAuthSession = async (
       ...(await buildRemoteResolvedContextPayload({
         authenticatedEmail: normalizedEmail,
         deviceId: expectedDeviceId,
-        resolvedAgentId,
+        resolvedEmployeeId,
         referenceAccess,
       })),
       aglitAccess: referenceAccess,
@@ -2485,16 +2487,16 @@ export const handleCreatePublicRouteAuthSession = async (
     if (await handleDeviceRemoteRouteAuthSessionCreate(req, res, body)) {
       return;
     }
-    const agentId = await resolveWorkspaceAuthAgentId(req);
-    if (!agentId) {
+    const employeeId = await resolveWorkspaceAuthEmployeeId(req);
+    if (!employeeId) {
       res.status(400).json({
         error: 'invalid_request',
         message: 'Unable to resolve agent for remote chat auth session creation',
       });
       return;
     }
-    const { chatConfig } = await RemoteAccessAssetsServer.loadChatResources(agentId);
-    await createPublicRouteAuthSession(req, res, chatConfig, body, agentId);
+    const { chatConfig } = await RemoteAccessAssetsServer.loadChatResources(employeeId);
+    await createPublicRouteAuthSession(req, res, chatConfig, body, employeeId);
   } catch (error) {
     console.error('❌ [RemoteAccessAuth] Failed to create session:', error);
     res.status(500).json({
@@ -2540,13 +2542,13 @@ export const handleGetEstablishedRemoteAuthSession = async (
       res.status(403).json({ authenticated: false, reason: 'email_not_allowed' });
       return;
     }
-    const resolvedAgentId = await resolveWorkspaceAuthAgentId(req);
+    const resolvedEmployeeId = await resolveWorkspaceAuthEmployeeId(req);
     const ownerSession = await resolveScopedOwnerSessionPayload(req);
     identityProofResponse(req, res);
     res.json({
       ...buildRemoteSessionAuthSuccessPayload(session, token, ownerSession),
       ...(await buildRemoteResolvedContextPayload({
-        authenticatedEmail, deviceId, resolvedAgentId, referenceAccess,
+        authenticatedEmail, deviceId, resolvedEmployeeId, referenceAccess,
       })),
       aglitAccess: referenceAccess,
     });
@@ -2574,15 +2576,15 @@ export const handleGetPublicRouteAuthState = async (
     if (await handleDeviceRemoteRouteAuthState(remoteReq, res)) {
       return;
     }
-    const agentId = await resolveWorkspaceAuthAgentId(remoteReq);
-    if (!agentId) {
+    const employeeId = await resolveWorkspaceAuthEmployeeId(remoteReq);
+    if (!employeeId) {
       res.status(400).json({
         error: 'invalid_request',
         message: 'Unable to resolve agent for remote chat auth state',
       });
       return;
     }
-    const { chatConfig } = await RemoteAccessAssetsServer.loadChatResources(agentId);
+    const { chatConfig } = await RemoteAccessAssetsServer.loadChatResources(employeeId);
     const { allowedEmailPatterns, referenceAccess } = await resolvePublicEmailAccess(
       remoteReq,
       chatConfig
@@ -2618,11 +2620,11 @@ export const handleGetPublicRouteAuthState = async (
 
     const session =
       authResult.sessionId != null
-        ? validatePublicChatSessionForAuthRequest(remoteReq, agentId, authResult.sessionId)
+        ? validatePublicChatSessionForAuthRequest(remoteReq, employeeId, authResult.sessionId)
         : null;
     const sessionOwnerToken =
       authResult.sessionId != null
-        ? getRemoteAccessService().createPublicChatSessionOwner(agentId, authResult.sessionId)
+        ? getRemoteAccessService().createPublicChatSessionOwner(employeeId, authResult.sessionId)
         : null;
 
     res.json({
@@ -2633,7 +2635,7 @@ export const handleGetPublicRouteAuthState = async (
       ...(await buildRemoteResolvedContextPayload({
         authenticatedEmail: authResult.authenticatedEmail,
         deviceId: extractExpectedDeviceId(remoteReq, null),
-        resolvedAgentId: agentId,
+        resolvedEmployeeId: employeeId,
         referenceAccess: authResult.aglitAccess ?? referenceAccess ?? null,
       })),
       ...(authResult.sessionId ? { sessionId: authResult.sessionId } : {}),
@@ -2669,7 +2671,7 @@ export const handleGetPublicRouteAuthState = async (
               errorMessage: error instanceof Error ? error.message : String(error),
               stack: error instanceof Error ? error.stack : null,
               host: remoteReq.get('host') ?? null,
-              agentId: remoteReq.agentId ?? null,
+              employeeId: remoteReq.employeeId ?? null,
               workspaceId: extractExpectedAglitReferenceId(remoteReq) ?? null,
               deviceId: extractExpectedDeviceId(remoteReq) ?? null,
               sessionId: getPublicChatSessionIdFromRequest(remoteReq),

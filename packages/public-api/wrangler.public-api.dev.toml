@@ -30,8 +30,8 @@ routes = [
   { pattern = "console.aglit.ai/companies/*", zone_name = "aglit.ai" },
   { pattern = "console.aglit.ai/session/*", zone_name = "aglit.ai" },
   # Anywhere Access chat routes
-  { pattern = "console.aglit.ai/employees", zone_name = "aglit.ai" },
-  { pattern = "console.aglit.ai/employees/*", zone_name = "aglit.ai" },
+  { pattern = "console.aglit.ai/devices", zone_name = "aglit.ai" },
+  { pattern = "console.aglit.ai/devices/*", zone_name = "aglit.ai" },
   { pattern = "console.aglit.ai/remote-access", zone_name = "aglit.ai" },
   { pattern = "console.aglit.ai/remote-access/*", zone_name = "aglit.ai" },
   { pattern = "console.aglit.ai/workspace-branding/*", zone_name = "aglit.ai" },

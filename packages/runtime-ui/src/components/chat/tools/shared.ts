@@ -9,7 +9,7 @@ export interface ToolRequestProps {
   result?: unknown;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   _meta?: Record<string, any>;
-  agentId?: string | null;
+  employeeId?: string | null;
   sessionId?: string | null;
 }
 
@@ -175,7 +175,7 @@ export function extractTypedOutput<T>(
             'toolReason',
             'provider',
             'riskScore',
-            'agentId',
+            'employeeId',
             'sessionId',
             'x_aglit_ai_hint',
             'x_aglit_ai_warning',

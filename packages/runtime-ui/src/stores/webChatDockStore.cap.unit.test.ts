@@ -15,7 +15,7 @@ const OTHER_ACCOUNT = "email:someone@aglit.ai";
 const dockKey = (account: string) => `aglit:web-chat-dock:v2:${account}`;
 const descriptor = (index: number): MiniChatDescriptor => ({
   sessionId: `session-${index}`,
-  agentId: index % 2 ? "aglit-miki-agent" : "aglit-agle-agent",
+  employeeId: index % 2 ? "aglit-miki-agent" : "aglit-agle-agent",
   deviceId: index % 2 ? "miki-device" : "agle-device",
   title: `Chat ${index}`,
   participants: [{ id: "requester", name: "Requester" }],
@@ -64,7 +64,7 @@ it("restores only the newest ten cross-device windows and keeps their exact owne
   );
   expect(restored.at(-1)).toMatchObject({
     sessionId: "session-13",
-    agentId: "aglit-miki-agent",
+    employeeId: "aglit-miki-agent",
     deviceId: "miki-device",
   });
   expect(

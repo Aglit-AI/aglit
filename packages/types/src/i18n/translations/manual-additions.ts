@@ -65,7 +65,7 @@ export const manualAdditions = {
           overview: {
             streamId: '流 ID',
             sessionId: '会话 ID',
-            agentId: '智能体 ID',
+            employeeId: '智能体 ID',
             appId: '应用 ID',
             appName: '应用名称',
             windowId: '窗口 ID',
@@ -256,7 +256,7 @@ export const manualAdditions = {
           overview: {
             streamId: 'ストリーム ID',
             sessionId: 'セッション ID',
-            agentId: 'エージェント ID',
+            employeeId: 'エージェント ID',
             appId: 'アプリ ID',
             appName: 'アプリ名',
             windowId: 'ウィンドウ ID',
@@ -451,7 +451,7 @@ export const manualAdditions = {
           overview: {
             streamId: '스트림 ID',
             sessionId: '세션 ID',
-            agentId: '에이전트 ID',
+            employeeId: '에이전트 ID',
             appId: '앱 ID',
             appName: '앱 이름',
             windowId: '창 ID',
@@ -649,7 +649,7 @@ export const manualAdditions = {
           overview: {
             streamId: 'स्ट्रीम ID',
             sessionId: 'सेशन ID',
-            agentId: 'एजेंट ID',
+            employeeId: 'एजेंट ID',
             appId: 'ऐप ID',
             appName: 'ऐप नाम',
             windowId: 'विंडो ID',
@@ -851,7 +851,7 @@ export const manualAdditions = {
           overview: {
             streamId: 'ID del stream',
             sessionId: 'ID de sesión',
-            agentId: 'ID de agente',
+            employeeId: 'ID de agente',
             appId: 'ID de app',
             appName: 'Nombre de app',
             windowId: 'ID de ventana',
@@ -1050,7 +1050,7 @@ export const manualAdditions = {
           overview: {
             streamId: 'ID du flux',
             sessionId: 'ID de session',
-            agentId: 'ID agent',
+            employeeId: 'ID agent',
             appId: 'ID app',
             appName: 'Nom de l’app',
             windowId: 'ID fenêtre',

@@ -100,9 +100,9 @@ export class OpenTerminalTool {
         console.log(
           `🔍 [OpenTerminalTool] Using requested working directory: ${resolvedWorkingDirectory}`
         );
-      } else if (context?.agentId && context?.sessionId) {
+      } else if (context?.employeeId && context?.sessionId) {
         try {
-          resolvedWorkingDirectory = resolveSessionPath(this.storageManager, { agentId: context.agentId, sessionId: context.sessionId, ensureDirectory: true });
+          resolvedWorkingDirectory = resolveSessionPath(this.storageManager, { employeeId: context.employeeId, sessionId: context.sessionId, ensureDirectory: true });
           console.log(
             `🔍 [OpenTerminalTool] Resolved working directory from session path: ${resolvedWorkingDirectory}`
           );
@@ -136,9 +136,9 @@ export class OpenTerminalTool {
           : terminalService.generateTerminalId();
       securityOptions.windowId = windowId;
 
-      if (!context?.agentId) {
+      if (!context?.employeeId) {
         console.warn(
-          `⚠️ [OpenTerminalTool] Missing agentId in context - terminal frames may not be broadcast. sessionId=${sessionId}`
+          `⚠️ [OpenTerminalTool] Missing employeeId in context - terminal frames may not be broadcast. sessionId=${sessionId}`
         );
       }
 
@@ -146,7 +146,7 @@ export class OpenTerminalTool {
       const session = await terminalService.getOrCreateSession(
         sessionId,
         securityOptions,
-        context?.agentId
+        context?.employeeId
       );
       console.log('⏱️ [OpenTerminalTool] getOrCreateSession complete', {
         sessionId,
@@ -261,12 +261,12 @@ Available terminal apps on this system: ${availableApps.join(', ')}
         baseResult,
         session.sessionId,
         session.windowId,
-        context?.agentId
+        context?.employeeId
       );
 
       const annotateStartMs = Date.now();
       await annotateTerminalToolResult({
-        agentId: context?.agentId ?? session.agentId,
+        employeeId: context?.employeeId ?? session.employeeId,
         sessionId: session.sessionId,
         windowId: session.windowId,
         toolResult: augmentedResult,

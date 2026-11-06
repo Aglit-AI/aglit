@@ -55,14 +55,14 @@ export interface RemoteCameraSubrouterOptions {
   /**
    * Function to extract agent ID from request (different in public vs user context)
    */
-  getAgentId: (req: RemoteAccessRequest) => string | undefined;
+  getEmployeeId: (req: RemoteAccessRequest) => string | undefined;
 }
 
 /**
  * Creates remote camera routes and adds them to the provided router
  */
 export function addRemoteCameraRoutes(router: Router, options: RemoteCameraSubrouterOptions): void {
-  const { securityMiddleware, cryptoMiddleware, validateSessionOwner, logPrefix, getAgentId } =
+  const { securityMiddleware, cryptoMiddleware, validateSessionOwner, logPrefix, getEmployeeId } =
     options;
 
   // Build middleware chain
@@ -89,9 +89,9 @@ export function addRemoteCameraRoutes(router: Router, options: RemoteCameraSubro
     async (req: RemoteAccessRequest, res: Response) => {
       try {
         const { sessionId } = req.params ?? {};
-        const agentId = getAgentId(req);
+        const employeeId = getEmployeeId(req);
 
-        if (!agentId) {
+        if (!employeeId) {
           return res.status(400).json({ success: false, error: 'Agent ID is required' });
         }
 
@@ -146,9 +146,9 @@ export function addRemoteCameraRoutes(router: Router, options: RemoteCameraSubro
     async (req: RemoteAccessRequest, res: Response) => {
       try {
         const { sessionId } = req.params ?? {};
-        const agentId = getAgentId(req);
+        const employeeId = getEmployeeId(req);
 
-        if (!agentId) {
+        if (!employeeId) {
           return res.status(400).json({ success: false, error: 'Agent ID is required' });
         }
 
@@ -234,9 +234,9 @@ export function addRemoteCameraRoutes(router: Router, options: RemoteCameraSubro
     async (req: RemoteAccessRequest, res: Response) => {
       try {
         const { sessionId } = req.params ?? {};
-        const agentId = getAgentId(req);
+        const employeeId = getEmployeeId(req);
 
-        if (!agentId) {
+        if (!employeeId) {
           return res.status(400).json({ success: false, error: 'Agent ID is required' });
         }
 

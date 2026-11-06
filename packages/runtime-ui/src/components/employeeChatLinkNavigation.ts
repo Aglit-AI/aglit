@@ -21,8 +21,8 @@ const openFullSizeEmployeeChat = (
     view: 'chat',
     sessionId,
     mode,
-    agentId: null,
-    sessionInitAgentId: null,
+    employeeId: null,
+    sessionInitEmployeeId: null,
   });
   return true;
 };
@@ -35,8 +35,8 @@ export const openWindowedChat = (chat: MiniChatDescriptor): void => {
       view: 'chat',
       sessionId: chat.sessionId,
       mode: 'text',
-      agentId: chat.agentId === 'root-agent' ? null : chat.agentId,
-      sessionInitAgentId: chat.agentId,
+      employeeId: chat.employeeId === 'root-agent' ? null : chat.employeeId,
+      sessionInitEmployeeId: chat.employeeId,
     });
     return;
   }
@@ -77,7 +77,7 @@ const openLinkedChat = async (
     sessionId,
     {
       deviceId,
-      agentId: null,
+      employeeId: null,
     },
     {
       readSession: async (identifier, scope) => {
@@ -94,7 +94,7 @@ const openLinkedChat = async (
           const conversation = result.conversation ?? result.chat;
           return (
             conversation?.id === identifier &&
-            (!scope.agentId || conversation.agentId === scope.agentId)
+            (!scope.employeeId || conversation.employeeId === scope.employeeId)
           );
         } catch (error) {
           if ((error as { status?: number }).status === 404) return false;
@@ -107,21 +107,21 @@ const openLinkedChat = async (
   if (!target || !result || (expectedSessionId && target.sessionId !== expectedSessionId))
     throw new Error('No matching existing task chat is available.');
   const conversation = result.conversation ?? result.chat;
-  const agentId = conversation?.agentId?.trim();
+  const employeeId = conversation?.employeeId?.trim();
   if (
     result.success === false ||
     !conversation ||
     conversation.id !== target.sessionId ||
-    !agentId ||
+    !employeeId ||
     useWebChatDockStore.getState().accountScopeKey !== accountScopeKey
   )
     throw new Error('This chat could not be opened with the current account.');
   openWindowedChat({
     sessionId: target.sessionId,
     deviceId: target.deviceId,
-    agentId,
+    employeeId,
     title: conversation.title,
-    participants: [{ id: agentId, name: 'Assistant' }],
+    participants: [{ id: employeeId, name: 'Assistant' }],
     returnView: useRemoteRouteStore.getState().view === 'tasks' ? 'tasks' : 'new-chat',
   });
 };

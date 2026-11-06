@@ -9,12 +9,12 @@ export class CryptoKeyService {
   /**
    * Generate subdomain hash from public key + agent ID for unique per-agent subdomains
    */
-  static deriveSubdomainHash(publicKey: string, agentId: string): string {
+  static deriveSubdomainHash(publicKey: string, employeeId: string): string {
     // Remove PEM headers and whitespace for consistent hashing
     const keyBody = publicKey.trim().split(/\r?\n/).slice(1, -1).join('\n');
 
     // Combine public key and agent ID for unique hash
-    const combinedData = `${keyBody}:${agentId}`;
+    const combinedData = `${keyBody}:${employeeId}`;
     const hash = crypto.createHash('sha256');
     hash.update(combinedData, 'utf8');
     return hash.digest('hex').substring(0, 40);

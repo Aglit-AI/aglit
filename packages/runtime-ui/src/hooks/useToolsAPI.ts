@@ -45,7 +45,7 @@ export interface ToolExecutionResult<T = unknown> {
   raw?: unknown;
 }
 
-const normalizeExecutionAgentId = (value: string | null | undefined): string | null => {
+const normalizeExecutionEmployeeId = (value: string | null | undefined): string | null => {
   const trimmed = typeof value === 'string' ? value.trim() : '';
   if (!trimmed) {
     return null;
@@ -96,7 +96,7 @@ export const isDeferredToolExecutionResult = (result: {
  */
 export interface ToolExecutionMetaOptions {
   /** Agent ID to execute the tool as (defaults to 'root-agent') */
-  agentId?: string;
+  employeeId?: string;
   /** Whether to hide this tool execution from the chat UI (defaults to true) */
   userHidden?: boolean;
   /** Optional session ID for log grouping */
@@ -149,7 +149,7 @@ interface ToolExecutionRequest<
   };
   context: {
     sessionId?: string;
-    agentId: string;
+    employeeId: string;
     userHidden?: boolean;
   };
   _meta: {
@@ -216,7 +216,7 @@ export async function executeTool<
   const {
     toolName,
     args,
-    agentId: providedAgentId,
+    employeeId: providedEmployeeId,
     userHidden = true,
     sessionId,
     deviceId,
@@ -236,14 +236,14 @@ export async function executeTool<
       const runtime = getRemoteRuntime();
       return runtime.enabled;
     })();
-  const normalizedProvidedAgentId = normalizeExecutionAgentId(providedAgentId);
-  const resolvedRemoteAgentId =
+  const normalizedProvidedEmployeeId = normalizeExecutionEmployeeId(providedEmployeeId);
+  const resolvedRemoteEmployeeId =
     isRemoteChatMode && typeof window !== 'undefined'
-      ? normalizeExecutionAgentId(useRemoteScopeStore.getState().activeContext?.resolvedAgentId)
+      ? normalizeExecutionEmployeeId(useRemoteScopeStore.getState().activeContext?.resolvedEmployeeId)
       : null;
-  const agentId = isMobileNativeRuntimeView() && (!normalizedProvidedAgentId || normalizedProvidedAgentId === 'root-agent')
-    ? await privateNativeRuntimeConfiguredAgent() : isCustomerHostGuestView() && (!normalizedProvidedAgentId || normalizedProvidedAgentId==='root-agent')
-    ? await customerHostConfiguredAgent() : normalizedProvidedAgentId ?? resolvedRemoteAgentId ?? 'root-agent';
+  const employeeId = isMobileNativeRuntimeView() && (!normalizedProvidedEmployeeId || normalizedProvidedEmployeeId === 'root-agent')
+    ? await privateNativeRuntimeConfiguredAgent() : isCustomerHostGuestView() && (!normalizedProvidedEmployeeId || normalizedProvidedEmployeeId==='root-agent')
+    ? await customerHostConfiguredAgent() : normalizedProvidedEmployeeId ?? resolvedRemoteEmployeeId ?? 'root-agent';
 
   const requestId = `tool:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
@@ -268,7 +268,7 @@ export async function executeTool<
     },
     context: {
       sessionId: effectiveSessionId,
-      agentId,
+      employeeId,
       userHidden,
     },
     _meta: {
@@ -285,23 +285,23 @@ export async function executeTool<
   try {
     if (isPrivateNativeRuntimeView() && toolName === 'p1_chat' && (args as Record<string, unknown> | undefined)?.action === 'get_config') {
       const input = args as Record<string, unknown>;
-      if (Object.keys(input).some(key => !['action', 'agent_id'].includes(key)) || input.agent_id !== agentId ||
+      if (Object.keys(input).some(key => !['action', 'employee_id'].includes(key)) || input.employee_id !== employeeId ||
           (isMobileNativeRuntimeView() && deviceId !== undefined && deviceId !== mobileNativeRuntimeDeviceId()) || profiles !== undefined || terminalSessionId !== undefined) {
         throw new Error('Native chat-config selectors or fields are invalid');
       }
-      const result = await getRuntimeAPI().getAgentChatConfig(agentId);
-      if (result?.success !== true || result.agentId !== agentId || !result.chatConfig || typeof result.chatConfig !== 'object') {
+      const result = await getRuntimeAPI().getAgentChatConfig(employeeId);
+      if (result?.success !== true || result.employeeId !== employeeId || !result.chatConfig || typeof result.chatConfig !== 'object') {
         throw new Error('Native chat configuration unavailable');
       }
       return { success: true, isError: false,
-        data: { ...result.chatConfig, action: 'get_config', success: true, agentId } as InferToolOutput<TToolId, TArgs> };
+        data: { ...result.chatConfig, action: 'get_config', success: true, employeeId } as InferToolOutput<TToolId, TArgs> };
     }
     // Use RuntimeAPI for remote contexts (handles encryption, signing, correct paths)
     // Use IPC for desktop context (REST endpoints are disabled)
     let response: ToolExecutionResponse<ToolOutput<TToolId>>;
 
     const remoteRuntimeEnabled = typeof window !== 'undefined' ? getRemoteRuntime().enabled : false;
-    const shouldUseRemoteRuntimeApi =
+    const shouldUseRemoteRuntimeApi = Boolean(deviceId?.trim()) ||
       typeof window !== 'undefined' &&
       shouldUseRemoteRuntimeForToolExecution({
         toolName,
@@ -318,28 +318,28 @@ export async function executeTool<
       // Hosted native surfaces keep UI tool reads on their original runtime.
       // The UI hostname must not redirect a phone's todos to the public tool route.
       response = (await getRuntimeAPI().executeTool(
-        request, agentId, deviceId
+        request, employeeId, deviceId
       )) as ToolExecutionResponse<ToolOutput<TToolId>>;
     } else if (shouldUseRemoteRuntimeApi) {
       const runtimeApi = isRemoteChatMode
         ? getRuntimeAPI()
-        : createPublicRemoteRuntimeAPI(normalizedProvidedAgentId ?? agentId);
+        : createPublicRemoteRuntimeAPI(normalizedProvidedEmployeeId ?? employeeId);
       response = (await runtimeApi.executeTool(
         request,
-        normalizedProvidedAgentId ?? undefined,
+        normalizedProvidedEmployeeId ?? undefined,
         deviceId
       )) as ToolExecutionResponse<ToolOutput<TToolId>>;
     } else if (typeof window !== 'undefined' && window.electronAPI?.invoke) {
       const ipcResponse = await window.electronAPI.invoke('api', {
         method: 'POST',
-        path: `/agents/${agentId}/tools/execute`,
+        path: `/agents/${employeeId}/tools/execute`,
         body: request,
       });
       response = ipcResponse as ToolExecutionResponse<ToolOutput<TToolId>>;
     } else {
       response = (await getRuntimeAPI().executeTool(
         request,
-        agentId,
+        employeeId,
         deviceId
       )) as ToolExecutionResponse<ToolOutput<TToolId>>;
     }

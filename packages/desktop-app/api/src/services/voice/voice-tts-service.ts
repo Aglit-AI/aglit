@@ -629,12 +629,12 @@ class VoiceTTSService {
    * Get filler phrases for an agent.
    * Falls back to root-agent default phrases when unset.
    */
-  async getFillerPhrases(agentId: string): Promise<string[]> {
+  async getFillerPhrases(employeeId: string): Promise<string[]> {
     try {
       const AgentManagementService = container.resolve('AgentManagementService') as {
         getAgent: (id: string) => Promise<{ fillerPhrases?: string[] } | null>;
       };
-      const agent = await AgentManagementService.getAgent(agentId);
+      const agent = await AgentManagementService.getAgent(employeeId);
       const configured = Array.isArray(agent?.fillerPhrases)
         ? agent.fillerPhrases
             .filter((phrase): phrase is string => typeof phrase === 'string')
@@ -652,8 +652,8 @@ class VoiceTTSService {
    * Speak a random filler phrase.
    * Does nothing if agent has no filler phrases configured.
    */
-  async speakFiller(chatSessionId: string, agentId: string, config: TTSConfig): Promise<void> {
-    const phrases = await this.getFillerPhrases(agentId);
+  async speakFiller(chatSessionId: string, employeeId: string, config: TTSConfig): Promise<void> {
+    const phrases = await this.getFillerPhrases(employeeId);
     if (phrases.length === 0) {
       ttsLog(`🗣️ [TTS] No filler phrases configured, skipping`);
       return;

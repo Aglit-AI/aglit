@@ -4,12 +4,12 @@
 async function probeProxyEvidence(input,authority,dispatch=false){
  const {check,context:scope}=input,{fs,path,crypto,ipcDir,readPrivate,generation,assertEndpointFresh,assertSocketOwner}=authority;
  const step=check.steps['proxy-response'],reason='Verify the existing Pipeline feature workflow';
- const base={executionId:step.executionId,toolName:'aglit_signed_model_proxy',action:'responses',agentId:scope.agentId,sessionId:scope.sessionId,state:'absent',approvalPending:false,output:'',exitCode:null,resultSuccess:false,matchCount:0,unknownRejected:false,toolReason:reason,rejectionProof:null};
+ const base={executionId:step.executionId,toolName:'aglit_signed_model_proxy',action:'responses',employeeId:scope.employeeId,sessionId:scope.sessionId,state:'absent',approvalPending:false,output:'',exitCode:null,resultSuccess:false,matchCount:0,unknownRejected:false,toolReason:reason,rejectionProof:null};
  const digest=value=>crypto.createHash('sha256').update(typeof value==='string'||Buffer.isBuffer(value)?value:JSON.stringify(value)).digest('hex');
  const marker='AGLIT_PIPELINE_PROXY_'+check.deploymentId+'_'+check.deviceId;
  if(typeof scope.proxyModel!=='string'||!/^[-A-Za-z0-9._:/]{1,128}$/.test(scope.proxyModel)||!Number.isSafeInteger(scope.proxyPort)||scope.proxyPort<1||scope.proxyPort>65535){if(!authority.observation.blockedSteps.includes('proxy-response'))authority.observation.blockedSteps.push('proxy-response');return base;}
  const local='http://127.0.0.1:'+scope.proxyPort,request={model:scope.proxyModel,stream:true,store:false,input:[{role:'user',content:[{type:'input_text',text:'Reply with exactly '+marker}]}]};
- const binding={kind:'aglit-feature-proxy-intent-v1',deploymentId:check.deploymentId,releaseId:check.releaseId,releaseReceiptDigest:check.releaseReceiptDigest,deviceId:check.deviceId,sourceCommit:check.sourceCommit,generationId:check.generationId,generationPid:generation.pid,executionId:step.executionId,agentId:scope.agentId,taskId:scope.taskId,sessionId:scope.sessionId,attemptedAt:step.attemptedAt,model:scope.proxyModel,port:scope.proxyPort,requestSha256:digest(request)};
+ const binding={kind:'aglit-feature-proxy-intent-v1',deploymentId:check.deploymentId,releaseId:check.releaseId,releaseReceiptDigest:check.releaseReceiptDigest,deviceId:check.deviceId,sourceCommit:check.sourceCommit,generationId:check.generationId,generationPid:generation.pid,executionId:step.executionId,employeeId:scope.employeeId,taskId:scope.taskId,sessionId:scope.sessionId,attemptedAt:step.attemptedAt,model:scope.proxyModel,port:scope.proxyPort,requestSha256:digest(request)};
  const receiptFile=path.join(ipcDir,'feature-proxy-'+step.executionId+'.json'),intentFile=receiptFile+'.intent';
  const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
  const receiptPrivacy=file=>{

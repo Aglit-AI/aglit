@@ -294,7 +294,7 @@ const loadOptionalSourceImage = async (sourcePath: string | null): Promise<strin
 
 const resolveScopedAssetPath = (input: {
   imageAssetUri?: string | null;
-  agentId: string;
+  employeeId: string;
   sessionId: string;
   sessionPath: string;
 }): string | null => {
@@ -306,7 +306,7 @@ const resolveScopedAssetPath = (input: {
     const sessionId = decodeURIComponent(match[2]);
     const segments = match[3].split('/').map(segment => decodeURIComponent(segment));
     if (
-      scope !== input.agentId ||
+      scope !== input.employeeId ||
       sessionId !== input.sessionId ||
       segments.some(segment => !segment || segment === '.' || segment === '..')
     ) {
@@ -323,7 +323,7 @@ const resolveScopedAssetPath = (input: {
 };
 
 export async function createApprovalNotificationPreview(input: {
-  agentId: string;
+  employeeId: string;
   sessionId: string;
   sessionPath: string;
   toolExecutionId: string;
@@ -337,7 +337,7 @@ export async function createApprovalNotificationPreview(input: {
       ? null
       : resolveScopedAssetPath({
           imageAssetUri: input.sourceImageAssetUri,
-          agentId: input.agentId,
+          employeeId: input.employeeId,
           sessionId: input.sessionId,
           sessionPath: input.sessionPath,
         });
@@ -382,7 +382,7 @@ export async function createApprovalNotificationPreview(input: {
       notificationPath
     );
     return ok
-      ? `/session-assets/${encodeURIComponent(input.agentId)}/${encodeURIComponent(input.sessionId)}/approval-notifications/${encodeURIComponent(fs.existsSync(notificationPath) ? notificationName : name)}`
+      ? `/session-assets/${encodeURIComponent(input.employeeId)}/${encodeURIComponent(input.sessionId)}/approval-notifications/${encodeURIComponent(fs.existsSync(notificationPath) ? notificationName : name)}`
       : null;
   } catch (error) {
     console.warn(
@@ -394,7 +394,7 @@ export async function createApprovalNotificationPreview(input: {
 }
 
 export type TodoNotificationPreviewInput = {
-  agentId: string;
+  employeeId: string;
   sessionId: string;
   sessionPath: string;
   todoId: string;
@@ -409,7 +409,7 @@ export async function createTodoNotificationPreview(
   try {
     const sourcePath = resolveScopedAssetPath({
       imageAssetUri: input.sourceImageAssetUri,
-      agentId: input.agentId,
+      employeeId: input.employeeId,
       sessionId: input.sessionId,
       sessionPath: input.sessionPath,
     });
@@ -449,7 +449,7 @@ export async function createTodoNotificationPreview(
       notificationPath
     );
     return captured
-      ? `/session-assets/${encodeURIComponent(input.agentId)}/${encodeURIComponent(input.sessionId)}/todo-notifications/${encodeURIComponent(fs.existsSync(notificationPath) ? notificationName : name)}`
+      ? `/session-assets/${encodeURIComponent(input.employeeId)}/${encodeURIComponent(input.sessionId)}/todo-notifications/${encodeURIComponent(fs.existsSync(notificationPath) ? notificationName : name)}`
       : null;
   } catch (error) {
     console.warn(
@@ -483,7 +483,7 @@ export async function captureTodoNotificationPreviewWithDeadline(
         // finishing the PNG. Decode it completely before returning its URL.
         await sharp(outputPath).raw().toBuffer();
         console.info('[tool-preview-capture] Recovered completed todo preview after deadline');
-        return `/session-assets/${encodeURIComponent(input.agentId)}/${encodeURIComponent(input.sessionId)}/todo-notifications/${encodeURIComponent(name)}`;
+        return `/session-assets/${encodeURIComponent(input.employeeId)}/${encodeURIComponent(input.sessionId)}/todo-notifications/${encodeURIComponent(name)}`;
       }
     } catch {
       // The capture may still be finishing; poll for a bounded interval.

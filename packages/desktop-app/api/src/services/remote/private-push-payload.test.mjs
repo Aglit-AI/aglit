@@ -20,7 +20,7 @@ test('push relay receives only generic presentation and routing', () => {
       data: {
         deviceId: 'device-1',
         sessionId: 'session-1',
-        agentId: 'root-agent',
+        employeeId: 'root-agent',
         eventId: 'event-1',
         deepLink: `https://evil.invalid/?token=${secret}`,
         taskName: secret,
@@ -37,7 +37,7 @@ test('push relay receives only generic presentation and routing', () => {
   assert.equal(outer.actionable, false);
   assert.equal(outer.imageUrl, undefined);
   assert.equal(outer.category, undefined);
-  assert.equal(outer.data.deepLink, 'aglit-ai://employees/device-1/chats/session-1');
+  assert.equal(outer.data.deepLink, 'aglit-ai://devices/device-1/chats/session-1');
   assert.deepEqual(outer.data.allowedNotificationRecipientEmails, ['recipient@example.invalid']);
   assert.equal(sensitive.title, secret);
   assert.equal(sensitive.toolArgs, secret);
@@ -53,7 +53,7 @@ test('callers without a separate sensitive payload cannot accidentally send pres
     body: 'Private detail',
     data: {
       sessionId: '../private path',
-      deepLink: 'aglit-ai://employees/x?token=secret',
+      deepLink: 'aglit-ai://devices/x?token=secret',
       unexpected: 'secret',
     },
   });

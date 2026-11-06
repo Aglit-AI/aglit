@@ -1,3 +1,6 @@
+import {getWindowsDevelopmentSourceCapability} from './customer-windows-development-capability';
+import {openVmmDevelopmentForwardProgram} from './customer-windows-openvmm-development-forward';
+import {customerWindowsPrivateFilePrelude} from './customer-windows-private-file';
 import fs from 'node:fs';
 import {customerWindowsGuestStdin} from './customer-windows-guest-stdin';
 import path from 'node:path';
@@ -191,6 +194,28 @@ export class CustomerWindowsOpenVmmCustody implements CustomerWindowsCustody {
   }finally{
    await this.runGuestProgram(user,args[4],String.raw`$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;if((Split-Path -Leaf $r.path) -cne ('openvmm-copy-'+$r.token+'.tmp')){throw 'Original transfer staging required'};if(Test-Path -LiteralPath $r.path){$f=Get-Item -LiteralPath $r.path -Force;$a=Get-Acl -LiteralPath $r.path;$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;if($f.PSIsContainer -or ($f.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $a.GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $sid -or !$a.AreAccessRulesProtected){throw 'Foreign transfer staging preserved'};foreach($rule in $a.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid,'S-1-5-18')){throw 'Foreign staging access preserved'}};Remove-Item -LiteralPath $r.path}`,{path:staged,token},scope,60000);
   }
+ }
+
+
+ async openDevelopmentRelay(user:CustomerWindowsGuestUser,passwordFile:string){
+  const capability=getWindowsDevelopmentSourceCapability();if(!capability)throw Error('Original native source capability required');
+  await this.native();const owner=await this.ownerRecord();if(user!==this.settings().user||await this.readControlState()!=='running')throw Error('Original running source guest required');
+  const program=openVmmDevelopmentForwardProgram(),sha256=createHash('sha256').update(program).digest('hex'),name='source-forward-'+sha256+'.ps1';
+  const remote=await this.runGuestProgram(user,passwordFile,customerWindowsPrivateFilePrelude+String.raw`
+$r=[Console]::In.ReadToEnd()|ConvertFrom-Json
+if((@($r.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'bytes,sha256,source' -or $r.bytes -lt 1 -or $r.bytes -gt 131072 -or $r.sha256 -cnotmatch '^[a-f0-9]{64}$'){throw 'Closed original source relay required'}
+$bytes=[Convert]::FromBase64String($r.source);$hash=[Security.Cryptography.SHA256]::Create();try{$actual=([BitConverter]::ToString($hash.ComputeHash($bytes))).Replace('-','').ToLowerInvariant()}finally{$hash.Dispose()}
+if($bytes.Length -ne $r.bytes -or $actual -cne $r.sha256){throw 'Fixed source relay changed'}
+$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$directory=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Aglit Customer Guest\profile\development';[AglitPrivateGuestFile]::CreatePrivateDirectory($directory,$sid)
+$file=Join-Path $directory ('source-forward-'+$r.sha256+'.ps1')
+if([AglitPrivateGuestFile]::Exists($file)){$existing=[AglitPrivateGuestFile]::ReadPrivate($file,$sid,131072);if([Convert]::ToBase64String($existing) -cne $r.source){throw 'Existing source relay differs; preserved'}}else{[AglitPrivateGuestFile]::WritePrivate($file,$sid,$bytes)}
+[Console]::Write($file)
+`,{bytes:Buffer.byteLength(program),sha256,source:Buffer.from(program).toString('base64')},{guestHardwareId:owner.vmId,guestSid:null},30000);
+  if(!path.win32.isAbsolute(remote)||!remote.endsWith('\\Aglit Customer Guest\\profile\\development\\'+name)||/["\r\n]/.test(remote))throw Error('Fixed original source relay required');
+  await this.native();if(getWindowsDevelopmentSourceCapability()!==capability||(await this.ownerRecord()).vmId!==owner.vmId||user!==this.settings().user||await this.readControlState()!=='running')throw Error('Original source relay ownership changed');
+  const relay=spawn(this.ssh,this.sshArgs(user,'powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "'+remote+'"'),{windowsHide:true,stdio:'pipe'});
+  relay.stderr.on('data',bytes=>{const text=bytes.toString('utf8');for(const match of text.matchAll(/OpenVmmSourceStage=(admitted|node-started|scope-ready)/g))console.log(JSON.stringify({kind:'aglit-openvmm-source-stage-v1',stage:match[1]}));for(const match of text.matchAll(/OpenVmmSourceFailure=([A-Za-z][A-Za-z0-9]{0,63}):([0-9]{1,6})/g))console.error(JSON.stringify({kind:'aglit-openvmm-source-failure-v1',nativeClass:match[1],line:Number(match[2])}));});return relay;
  }
 
  async openUiRelay(user:CustomerWindowsGuestUser,passwordFile:string){

@@ -26,7 +26,7 @@ export async function authenticateAccountFolderExchange(req:Request,res:Response
     const envelope=parseManagedDeviceEnvelope(req.body),storage=container.resolve<FileStorageManager>('StorageManager');
     stage='group';
     const service=folderSync(storage),{registry,record}=await service.account.admission(route[1]);
-    if(envelope.targetDeviceId!==record.scope.deviceId||envelope.agentId!=='folder-sync:'+route[1]||
+    if(envelope.targetDeviceId!==record.scope.deviceId||envelope.employeeId!=='folder-sync:'+route[1]||
       envelope.path!==(req.originalUrl||req.url)||envelope.method!=='POST')return deny();
     stage='envelope';
     const keys=new Map(registry.devices.map(d=>[d.device_id,d.public_key]));

@@ -2,7 +2,7 @@ import { createContext, useContext } from 'react';
 
 /** Supplied by the authenticated containing chat, never reconstructed from proof URLs. */
 export interface ToolPreviewScope {
-  agentId: string;
+  employeeId: string;
   sessionId: string;
   deviceId?: string | null;
 }

@@ -27,7 +27,7 @@ interface AudioCaptureResponse {
 
 interface AudioRecordingState {
   sessionId: string;
-  agentId?: string;
+  employeeId?: string;
   recordingId: string;
   startTime: number;
   outputPath: string;
@@ -42,7 +42,7 @@ interface AudioRecordingState {
 
 export interface StartAudioRecordingOptions {
   sessionId: string;
-  agentId?: string;
+  employeeId?: string;
   filename?: string;
   captureMicrophoneAudio?: boolean;
   captureSpeakerAudio?: boolean;
@@ -580,7 +580,7 @@ export class AudioRecordingService {
 
   async startRecording(options: StartAudioRecordingOptions): Promise<StartAudioRecordingResult> {
     const sessionId = options.sessionId;
-    const agentId = options.agentId;
+    const employeeId = options.employeeId;
     const captureMicrophoneAudio = options.captureMicrophoneAudio !== false;
     const captureSpeakerAudio = options.captureSpeakerAudio !== false;
 
@@ -592,7 +592,7 @@ export class AudioRecordingService {
       throw new Error('An audio recording is already in progress for this session');
     }
 
-    const outputPath = this.resolveOutputPath(sessionId, agentId, options.filename);
+    const outputPath = this.resolveOutputPath(sessionId, employeeId, options.filename);
     fs.mkdirSync(path.dirname(outputPath), { recursive: true });
     const recordingId = randomUUID().slice(0, 8);
 
@@ -602,7 +602,7 @@ export class AudioRecordingService {
 
     const state: AudioRecordingState = {
       sessionId,
-      agentId,
+      employeeId,
       recordingId,
       startTime: Date.now(),
       outputPath,
@@ -631,8 +631,8 @@ export class AudioRecordingService {
 
     this.recordings.set(sessionId, state);
 
-    const sessionAssetUri = agentId
-      ? this.desktopService.generateSessionAssetUri(sessionId, agentId, path.basename(outputPath))
+    const sessionAssetUri = employeeId
+      ? this.desktopService.generateSessionAssetUri(sessionId, employeeId, path.basename(outputPath))
       : undefined;
 
     return {
@@ -667,10 +667,10 @@ export class AudioRecordingService {
     this.recordings.delete(sessionId);
 
     const durationSeconds = Math.round((Date.now() - state.startTime) / 1000);
-    const sessionAssetUri = state.agentId
+    const sessionAssetUri = state.employeeId
       ? this.desktopService.generateSessionAssetUri(
           sessionId,
-          state.agentId,
+          state.employeeId,
           path.basename(state.outputPath)
         )
       : undefined;
@@ -688,13 +688,13 @@ export class AudioRecordingService {
     };
   }
 
-  private resolveOutputPath(sessionId: string, agentId?: string, filename?: string): string {
+  private resolveOutputPath(sessionId: string, employeeId?: string, filename?: string): string {
     const extension = 'wav';
     const resolvedFilename = filename
       ? `${filename}.${extension}`
       : this.generateTimestampedFilename('audio-recording', extension);
-    const sessionFolder = agentId
-      ? this.desktopService.getSessionFolderPath(sessionId, agentId)
+    const sessionFolder = employeeId
+      ? this.desktopService.getSessionFolderPath(sessionId, employeeId)
       : null;
     const baseFolder = sessionFolder ?? path.join(os.homedir(), 'Desktop');
     return path.join(baseFolder, resolvedFilename);

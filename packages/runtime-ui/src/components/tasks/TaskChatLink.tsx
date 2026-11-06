@@ -18,7 +18,7 @@ export function resolveTaskChatHref(task: Record<string, unknown>): string | nul
   const sessionId = text(target?.sessionId);
   if (!deviceId || !sessionId) return null;
   const path = buildRemoteBrowserRoutePath('deviceChatSession', {
-    employeeId: deviceId,
+    deviceId: deviceId,
     sessionId,
   });
   return path;

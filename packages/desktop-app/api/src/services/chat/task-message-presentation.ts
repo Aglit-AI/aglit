@@ -34,7 +34,7 @@ export function buildTaskMessagePresentation(
     !recipient ||
     !body ||
     !destination ||
-    (sender.id === destination.agentId &&
+    (sender.id === destination.employeeId &&
       origin.sessionId === destination.sessionId)
   )
     return {};
@@ -47,9 +47,9 @@ export function buildTaskMessagePresentation(
     } satisfies NonNullable<ToolResultMeta["taskMessage"]>,
     navigation: {
       kind: "chat",
-      path: `/employees/${encodeURIComponent(destination.deviceId)}/chats/${encodeURIComponent(destination.sessionId)}`,
+      path: `/devices/${encodeURIComponent(destination.deviceId)}/chats/${encodeURIComponent(destination.sessionId)}`,
       sessionId: destination.sessionId,
-      agentId: destination.agentId,
+      employeeId: destination.employeeId,
       deviceId: destination.deviceId,
     },
   };
@@ -59,7 +59,7 @@ export function buildTaskMessagePresentation(
 export function projectTaskMessageTimelineEntry(
   entry: ConversationLogEntry,
   sessionId: string,
-  agentId: string,
+  employeeId: string,
 ): SessionMessage | undefined {
   if (
     entry.role !== "tool" ||
@@ -72,7 +72,7 @@ export function projectTaskMessageTimelineEntry(
   if (!receipt.message || typeof entry.tool_use_id !== "string")
     return undefined;
   return {
-    id: `${sessionId}:${agentId}:task-message:${entry.tool_use_id}`,
+    id: `${sessionId}:${employeeId}:task-message:${entry.tool_use_id}`,
     sessionId,
     role: "system",
     content: `${receipt.senderName} says to ${receipt.destinationLabel}: ${receipt.message}`,
@@ -94,7 +94,7 @@ export function projectTaskMessagePresentation(
   const message = text(receipt.message);
   if (!senderName || !destinationLabel || !message) return {};
   const nav = record(source.navigation);
-  const fields = ["path", "sessionId", "agentId", "deviceId"] as const;
+  const fields = ["path", "sessionId", "employeeId", "deviceId"] as const;
   const navigation = Object.fromEntries(
     fields.map((key) => [key, text(nav[key], 1000)]),
   );
@@ -106,7 +106,7 @@ export function projectTaskMessagePresentation(
       navigation.path ===
         `/devices/${encodeURIComponent(navigation.deviceId!)}/workspaces/${encodeURIComponent(workspaceId)}/chats/${encodeURIComponent(navigation.sessionId!)}`) ||
       navigation.path ===
-        `/employees/${encodeURIComponent(navigation.deviceId!)}/chats/${encodeURIComponent(navigation.sessionId!)}`);
+        `/devices/${encodeURIComponent(navigation.deviceId!)}/chats/${encodeURIComponent(navigation.sessionId!)}`);
   return {
     taskMessage: { senderName, destinationLabel, message },
     ...(validNavigation

@@ -7,10 +7,10 @@ import { ApprovalOversightDialog } from './ApprovalOversightDialog';
 import { type OversightItem, oversightKey } from './approvalOversightModel';
 
 export function ApprovalOversightLauncher({
-  agentId,
+  employeeId,
   deviceId,
 }: {
-  agentId?: string | null;
+  employeeId?: string | null;
   deviceId?: string | null;
 }) {
   const [open, setOpen] = useState(false);
@@ -23,7 +23,7 @@ export function ApprovalOversightLauncher({
   const failedReads = useRef(0);
   const inFlight = useRef(false);
   const generation = useRef(0);
-  const scope = JSON.stringify([deviceId, agentId]);
+  const scope = JSON.stringify([deviceId, employeeId]);
   useEffect(() => {
     generation.current++;
     setOpen(false);
@@ -53,7 +53,7 @@ export function ApprovalOversightLauncher({
     setLoading(true);
     try {
       // One authorized page per interaction, independent of recent-chat filters/loading.
-      const page = await runtimeAPI.listApprovalOversightTargets(deviceId, offset, agentId);
+      const page = await runtimeAPI.listApprovalOversightTargets(deviceId, offset, employeeId);
       if (generation.current !== current) return;
       if (
         !page.success ||
@@ -61,14 +61,14 @@ export function ApprovalOversightLauncher({
         page.summaries.length > 50 ||
         typeof page.hasMore !== 'boolean' ||
         (page.hasMore && page.summaries.length === 0) ||
-        page.summaries.some(row => !row.id || !row.agentId || (agentId && row.agentId !== agentId))
+        page.summaries.some(row => !row.id || !row.employeeId || (employeeId && row.employeeId !== employeeId))
       )
         throw new Error('Authorized chat page unavailable');
       const targets = [
         ...new Map(
           page.summaries.map(row => [
-            JSON.stringify([row.agentId, row.id]),
-            { sessionId: row.id, agentId: row.agentId },
+            JSON.stringify([row.employeeId, row.id]),
+            { sessionId: row.id, employeeId: row.employeeId },
           ])
         ).values(),
       ];
@@ -77,7 +77,7 @@ export function ApprovalOversightLauncher({
         try {
           const response = await runtimeAPI.listApprovalOversight(
             target.sessionId,
-            target.agentId,
+            target.employeeId,
             {
               deviceId,
             }
@@ -89,7 +89,7 @@ export function ApprovalOversightLauncher({
                 row.deviceId !== deviceId ||
                 !row.workspaceId ||
                 row.sessionId !== target.sessionId ||
-                row.agentId !== target.agentId
+                row.employeeId !== target.employeeId
             )
           )
             throw new Error('Scope changed');

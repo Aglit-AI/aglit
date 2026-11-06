@@ -1,3 +1,4 @@
+import { localSimulatorAdapter } from './local-ios-simulators';
 import { createHash } from 'node:crypto';
 import { projectRegisteredDevice, type RegisteredDeviceCatalog } from '@aglit-ai/types/device-registration';
 import type { Attachment, DeviceSettingsScope } from './agent-device-settings';
@@ -5,12 +6,14 @@ import type { Attachment, DeviceSettingsScope } from './agent-device-settings';
 /** Read only the already admitted original-host bridge; caller URLs are never accepted. */
 export async function discoverIosSimulators(scope: DeviceSettingsScope, registry: RegisteredDeviceCatalog,
   origin: URL, headers: Record<string, string>): Promise<Attachment[]> {
-  const response = await fetch(new URL('/simulators', origin), { redirect: 'error', headers,
-    signal: AbortSignal.timeout(15000) });
-  // Older bridges still support their existing physical-device inventory.
-  if (response.status === 404) throw Error('Original host bridge needs simulator support; update its existing runtime when device ownership permits.');
-  if (!response.ok) throw Error('Simulator inventory unavailable');
-  const raw: unknown = await response.json();
+  const local = localSimulatorAdapter({ hostDeviceId: scope.primaryLaptopDeviceId, bridgeUrl: origin.origin });
+  const raw: unknown = local ? await local.list() : await (async () => {
+    const response = await fetch(new URL('/simulators', origin), { redirect: 'error', headers,
+      signal: AbortSignal.timeout(15000) });
+    if (response.status === 404) throw Error('Original host bridge needs simulator support; update its existing runtime when device ownership permits.');
+    if (!response.ok) throw Error('Simulator inventory unavailable');
+    return response.json();
+  })();
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw Error('Invalid simulator inventory');
       const payload = raw as { ok?: unknown; devices?: unknown };
   if (payload.ok !== true || !Array.isArray(payload.devices) || payload.devices.length > 128)
@@ -40,7 +43,7 @@ export async function discoverIosSimulators(scope: DeviceSettingsScope, registry
     const device = projectRegisteredDevice({ deviceId, displayName: `${value.name} (iOS simulator)`, kind: value.kind,
       platform: 'ios', capabilities: value.capabilities, runtime: { kind: 'ios_simulator', nativeId: value.udid,
         hostDeviceId: scope.primaryLaptopDeviceId, runtimeId: value.runtimeId } });
-    return { employeeId: '', agentId: scope.agentId, primaryLaptopDeviceId: scope.primaryLaptopDeviceId,
+    return {  employeeId: scope.employeeId, primaryLaptopDeviceId: scope.primaryLaptopDeviceId,
       device: { ...device, availability: value.state === 'Booted' ? 'online' as const : 'offline' as const }, connection };
   }).filter((value: Attachment | null): value is Attachment => value !== null);
 }

@@ -126,10 +126,10 @@ export async function observeCodexLifecycleHook(context: AdapterInvocationContex
       windowId: streamId, windowName: terminal.command?.slice(0, 120) || 'Terminal',
       type: 'terminal', status: 'ended', timestamp: now, updatedAt: now,
       frames: [{ type: 'terminal', format: 'ansi', timestamp: now,
-        path: `/session-assets/${encodeURIComponent(scope.agentId)}/${encodeURIComponent(scope.sessionId)}/${relative.join('/')}` }],
+        path: `/session-assets/${encodeURIComponent(scope.employeeId)}/${encodeURIComponent(scope.sessionId)}/${relative.join('/')}` }],
     };
     const controller = container.resolve(LiveStreamControllerService);
     await controller.persistStreamSnapshot({ ...scope, streamId, streamType: 'terminal', snapshot });
-    await controller.publishEvent(scope.agentId, scope.sessionId, snapshot, { forceFrameBroadcast: true });
+    await controller.publishEvent(scope.employeeId, scope.sessionId, snapshot, { forceFrameBroadcast: true });
   }
 }

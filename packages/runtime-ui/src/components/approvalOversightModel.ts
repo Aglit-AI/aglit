@@ -5,7 +5,7 @@ export type OversightApproval = RuntimeApi.ApprovalOversightApproval;
 export type OversightResult = RuntimeApi.ApprovalOversightDecisionResult;
 
 export const oversightKey = (row: OversightItem) =>
-  JSON.stringify([row.workspaceId, row.deviceId, row.agentId, row.sessionId, row.id]);
+  JSON.stringify([row.workspaceId, row.deviceId, row.employeeId, row.sessionId, row.id]);
 
 export function approvalPage(items: readonly OversightItem[], page: number, size: number) {
   const approvals = items.filter((item): item is OversightApproval => item.kind === 'approval');

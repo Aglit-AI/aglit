@@ -12,7 +12,7 @@ export type ManagedRegistryWorkspace = {
   companyId?: string;
   companyName?: string;
   companyLogoUrl?: string;
-  primaryAssistantAgentId?: string;
+  primaryAssistantEmployeeId?: string;
   primaryAssistantName?: string;
   primaryAssistantShortDescription?: string;
   primaryAssistantExamplePhrases?: string[];
@@ -86,7 +86,7 @@ export type ManagedDeviceRegistryEntry = {
   deviceName: string;
   notes?: string;
   agentEmailBoxes?: Array<{
-    agentId?: string;
+    employeeId?: string;
     actualEmail?: string;
     emailAlias?: string;
   }>;

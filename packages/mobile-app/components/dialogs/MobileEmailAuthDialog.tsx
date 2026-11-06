@@ -1,3 +1,5 @@
+import { useEffect } from 'react';
+import { holdPrivateMetroRefresh } from '../../voice/privateMetroRefresh';
 import {
   ActivityIndicator,
   Keyboard,
@@ -80,6 +82,7 @@ export function MobileEmailAuthDialog({
   onVerifyEmailCode,
   onRequestDemoAccess,
 }: MobileEmailAuthDialogProps): React.JSX.Element {
+  useEffect(() => visible ? holdPrivateMetroRefresh() : undefined, [visible]);
   const title = isEmailIneligible
     ? 'Request access'
     : isEmailCodeSent

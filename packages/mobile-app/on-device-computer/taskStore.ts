@@ -6,7 +6,7 @@ import { nextNativeTaskRun, validateNativeTaskTriggers } from './taskSchedule';
 
 export const NATIVE_TASK_ACTIONS = ['create', 'update', 'delete', 'list', 'get', 'run', 'cancel', 'list_runs', 'get_run', 'get_active_count', 'open_project_chat'] as const;
 export type NativeTask = TaskDef & { kind: 'task' | 'project'; ticketId: string; chatSessionId?: string; latestRunId?: string; latestRunStatus?: string; latestRunSummary?: string; latestRunChatSessionId?: string; latestRunStartedAt?: string; latestRunFinishedAt?: string; projectColor?: string; cycleStartDate?: string };
-export type NativeTaskRun = TaskRunDef & { sessionId: string; agentId: string; logs: unknown[] };
+export type NativeTaskRun = TaskRunDef & { sessionId: string; employeeId: string; logs: unknown[] };
 export type NativeTaskSnapshot = { version: 1; counter: number; tasks: NativeTask[]; runs: NativeTaskRun[] };
 export type NativeTaskPersistence = { load(): Promise<unknown>; save(value: NativeTaskSnapshot): Promise<void> };
 export type NativeTaskNotice = { task: NativeTask; run?: NativeTaskRun; kind: 'due' | 'succeeded' | 'failed'; body: string };
@@ -24,7 +24,7 @@ function bindRunChat(run: NativeTaskRun, task: NativeTask) {
   if (!node || typeof node !== 'object' || !('id' in node) || typeof node.id !== 'string') throw new Error('Saved local run action snapshot is invalid');
   run.actionSnapshot = { ...copy(sequence), workflowContext: {
     sessionId: run.sessionId,
-    nodes: { [node.id]: { metadata: { chatSessionId: run.sessionId, chatAgentId: run.agentId } } },
+    nodes: { [node.id]: { metadata: { chatSessionId: run.sessionId, chatEmployeeId: run.employeeId } } },
   } };
 }
 
@@ -59,11 +59,11 @@ export class NativeTaskStore {
       for (const task of value.tasks) {
         if (!task.id || ids.has(task.id) || !task.ticketId || !task.name || !['draft', 'active', 'paused', 'completed'].includes(task.status)) throw new Error('Saved task identity is invalid');
         ids.add(task.id); validateNativeTaskTriggers(task.trigger);
-        if (task.sequence.tool.config.agentId !== options.sessions.agentId) throw new Error('Saved task belongs to another agent');
+        if (task.sequence.tool.config.employeeId !== options.sessions.employeeId) throw new Error('Saved task belongs to another agent');
       }
       const runs = new Set<string>();
       for (const run of value.runs) {
-        if (!run.id || runs.has(run.id) || !ids.has(run.taskId) || run.agentId !== options.sessions.agentId || !['pending', 'running', 'succeeded', 'failed', 'cancelled'].includes(run.status)) throw new Error('Saved task run identity is invalid');
+        if (!run.id || runs.has(run.id) || !ids.has(run.taskId) || run.employeeId !== options.sessions.employeeId || !['pending', 'running', 'succeeded', 'failed', 'cancelled'].includes(run.status)) throw new Error('Saved task run identity is invalid');
         runs.add(run.id); options.sessions.conversation(run.sessionId);
         bindRunChat(run, value.tasks.find(task => task.id === run.taskId)!);
         // A process restart cannot prove that an old provider completed.
@@ -108,8 +108,8 @@ export class NativeTaskStore {
     const sequence = (input.sequence ?? previous?.sequence) as NativeTask['sequence'] | undefined;
     if (sequence) {
       const config = sequence.tool?.config, args = config?.arguments;
-      if (Object.keys(sequence).some(key => key !== 'tool') || Object.keys(config ?? {}).some(key => !['toolId', 'agentId', 'arguments'].includes(key))) throw new Error('Task workflow policies and sequence overrides are unavailable on this phone');
-      if (config?.agentId !== this.options.sessions.agentId || config.toolId !== 'p1_chat' || args?.action !== 'send_message' || typeof args.message !== 'string' || !args.message.trim() || args.message.length > 16000) throw new Error('Mobile tasks must send a message to this computer’s agent');
+      if (Object.keys(sequence).some(key => key !== 'tool') || Object.keys(config ?? {}).some(key => !['toolId', 'employeeId', 'arguments'].includes(key))) throw new Error('Task workflow policies and sequence overrides are unavailable on this phone');
+      if (config?.employeeId !== this.options.sessions.employeeId || config.toolId !== 'p1_chat' || args?.action !== 'send_message' || typeof args.message !== 'string' || !args.message.trim() || args.message.length > 16000) throw new Error('Mobile tasks must send a message to this computer’s agent');
       if (Object.keys(args).some(key => !['action', 'message', 'create_session_id'].includes(key))) throw new Error('Task attachments and execution overrides are unavailable on this phone');
     }
     if (input.nextRunAt !== undefined && input.nextRunAt !== null && (typeof input.nextRunAt !== 'string' || !Number.isFinite(Date.parse(input.nextRunAt)))) throw new Error('Invalid next run time');
@@ -161,7 +161,7 @@ export class NativeTaskStore {
         if (this.snapshot.tasks.length >= 200) throw new Error('This computer has reached its 200-task limit');
         const stamp = new Date(this.now()).toISOString();
         const localPrefix = (this.options.agentName?.() || 'TASK').replace(/[^a-z0-9]/gi,'').toUpperCase().slice(0,4) || 'TASK';
-        const task: NativeTask = { id, ticketId: globalTicket || `${localPrefix}-${++this.snapshot.counter}`, name: String(input.name).trim(), kind: input.kind === 'project' ? 'project' : 'task', status: input.status as NativeTask['status'] ?? 'draft', trigger: [], sequence: { tool: { id: this.options.uuid(), type: 'call-tool', config: { toolId: 'p1_chat', agentId: this.options.sessions.agentId, arguments: { action: 'send_message', message: String(input.description ?? input.name) } } } }, createdAt: stamp, updatedAt: stamp };
+        const task: NativeTask = { id, ticketId: globalTicket || `${localPrefix}-${++this.snapshot.counter}`, name: String(input.name).trim(), kind: input.kind === 'project' ? 'project' : 'task', status: input.status as NativeTask['status'] ?? 'draft', trigger: [], sequence: { tool: { id: this.options.uuid(), type: 'call-tool', config: { toolId: 'p1_chat', employeeId: this.options.sessions.employeeId, arguments: { action: 'send_message', message: String(input.description ?? input.name) } } } }, createdAt: stamp, updatedAt: stamp };
         for (const field of fields) if (input[field] !== undefined) (task as unknown as Record<string, unknown>)[field === 'completion_artifacts' ? 'completionArtifacts' : field === 'project_color' ? 'projectColor' : field === 'cycle_start_date' ? 'cycleStartDate' : field] = copy(input[field]);
         task.nextRunAt = input.nextRunAt as string | undefined ?? this.next(task) ?? undefined;
         this.snapshot.tasks.push(task); return copy(task);
@@ -169,7 +169,7 @@ export class NativeTaskStore {
       await this.reschedule(); this.wake(); return result({ taskId: task.id, task });
     }
     const task = this.task(input.taskId ?? input.task_id);
-    if (action === 'get') return result({ taskId: task.id, task, chatLink: task.chatSessionId ? `/employees/${encodeURIComponent(this.options.sessions.deviceId)}/chats/${encodeURIComponent(task.chatSessionId)}` : null });
+    if (action === 'get') return result({ taskId: task.id, task, chatLink: task.chatSessionId ? `/devices/${encodeURIComponent(this.options.sessions.deviceId)}/chats/${encodeURIComponent(task.chatSessionId)}` : null });
     if (action === 'list_runs') {
       const runs = this.snapshot.runs.filter(run => run.taskId === task.id).slice().reverse(), start = input.cursor ? runs.findIndex(run => run.id === input.cursor) + 1 : 0;
       if (input.cursor && !start) throw new Error('Run cursor is no longer available');
@@ -216,7 +216,7 @@ export class NativeTaskStore {
     if (task.status === 'paused' || task.status === 'completed') throw new Error('Activate the task before running it');
     for (const id of task.blockedByTaskIds ?? []) if (this.task(id).status !== 'completed') throw new Error('This task is waiting for its dependencies');
     const existing = this.snapshot.runs.find(run => run.taskId === task.id && ['pending', 'running'].includes(run.status));
-    if (existing) return { taskId: task.id, runId: existing.id, sessionId: existing.sessionId, agentId: existing.agentId, status: 'started', completionPending: true, run: copy(existing) };
+    if (existing) return { taskId: task.id, runId: existing.id, sessionId: existing.sessionId, employeeId: existing.employeeId, status: 'started', completionPending: true, run: copy(existing) };
     this.assertOpen();
     const session = await this.options.sessions.create();
     this.assertOpen();
@@ -226,12 +226,12 @@ export class NativeTaskStore {
       if (this.snapshot.runs.length >= 500) throw new Error('This computer has reached its 500-run history limit');
       // Serialize the admission check with the run receipt.
       if (this.snapshot.runs.some(row => row.taskId === task.id && ['pending', 'running'].includes(row.status))) throw new Error('The task already has a queued run');
-      const run: NativeTaskRun = { id: this.options.uuid(), taskId: task.id, sessionId: session.id, agentId: this.options.sessions.agentId, status: 'pending', startedAt: new Date(this.now()).toISOString(), logs: [] };
+      const run: NativeTaskRun = { id: this.options.uuid(), taskId: task.id, sessionId: session.id, employeeId: this.options.sessions.employeeId, status: 'pending', startedAt: new Date(this.now()).toISOString(), logs: [] };
       bindRunChat(run, this.task(task.id));
       this.snapshot.runs.push(run); const current = this.task(task.id); current.chatSessionId = session.id; current.latestRunChatSessionId = session.id; current.latestRunId = run.id; current.latestRunStatus = run.status; current.updatedAt = run.startedAt;
       return copy(run);
     });
-    this.wake(); return { taskId: task.id, runId: run.id, sessionId: session.id, agentId: run.agentId, status: 'started', completionPending: true, run };
+    this.wake(); return { taskId: task.id, runId: run.id, sessionId: session.id, employeeId: run.employeeId, status: 'started', completionPending: true, run };
   }
   private async cancel(taskId: string, pendingOnly = false) {
     const runs = this.snapshot.runs.filter(run => run.taskId === taskId && (pendingOnly ? run.status === 'pending' : ['pending', 'running'].includes(run.status)));

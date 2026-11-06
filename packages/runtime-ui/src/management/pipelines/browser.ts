@@ -122,7 +122,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       if (validDeviceId(taskDeviceId) &&
           typeof attempt.task.sessionId === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(attempt.task.sessionId)) {
         const link = element('a', 'Open agent task');
-        link.href = 'https://console.aglit.ai/employees/' + encodeURIComponent(taskDeviceId) + '/chats/' + encodeURIComponent(attempt.task.sessionId);
+        link.href = 'https://console.aglit.ai/devices/' + encodeURIComponent(taskDeviceId) + '/chats/' + encodeURIComponent(attempt.task.sessionId);
         link.target = '_blank'; link.rel = 'noopener noreferrer'; append(panel, link);
       }
     }
@@ -158,7 +158,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       const taskDeviceId = attempt.task?.deviceId ?? deviceId;
       if (validDeviceId(taskDeviceId) && attempt.task?.sessionId && /^[A-Za-z0-9_-]{1,128}$/.test(attempt.task.sessionId)) {
         const taskLink = element('a', 'Open original proof task');
-        taskLink.href = 'https://console.aglit.ai/employees/' + encodeURIComponent(taskDeviceId) + '/chats/' + encodeURIComponent(attempt.task.sessionId);
+        taskLink.href = 'https://console.aglit.ai/devices/' + encodeURIComponent(taskDeviceId) + '/chats/' + encodeURIComponent(attempt.task.sessionId);
         taskLink.target = '_blank'; taskLink.rel = 'noopener noreferrer'; append(proofBox, taskLink);
       }
       let previewQueued = false;
@@ -167,7 +167,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
         append(row, element('strong', item.id.replace(/-/g, ' ')), statusBadge(({passed:'Passed',failed:'Failed',blocked:'Blocked','not-verified':'Not verified'})[item.status]));
         for (const reference of item.evidence) {
           const evidence = element('div', undefined, 'proof-evidence'); append(evidence, element('small', reference, 'proof-reference'));
-          if (imageReference(reference, attempt.task?.sessionId, attempt.task?.agentId)) {
+          if (imageReference(reference, attempt.task?.sessionId, attempt.task?.employeeId)) {
             const button = element('button', 'Load screenshot'), feedback = element('small', '', 'muted'); button.type = 'button';
             button.onclick = async () => {
               button.disabled = true; feedback.textContent = 'Reading screenshot…';

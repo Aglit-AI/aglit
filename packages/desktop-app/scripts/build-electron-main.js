@@ -285,6 +285,9 @@ async function build() {
             build.onResolve({ filter: /^@aglit-ai\/crypto\/managed-device-request$/ }, () => ({
               path: path.resolve(packageDir, '../crypto/src/managed-device-request.ts'),
             }));
+            build.onResolve({ filter: /^@aglit-ai\/public-api-client$/ }, () => ({
+              path: path.resolve(packageDir, '../public-api-client/src/index.ts'),
+            }));
             build.onResolve({ filter: /^@aglit-ai\/types$/ }, () => ({
               path: path.resolve(packageDir, '../types/src/index.ts'),
             }));

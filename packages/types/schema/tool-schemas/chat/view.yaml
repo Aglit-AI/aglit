@@ -16,7 +16,7 @@ $defs:
         type: string
         minLength: 1
         description: Existing task UUID or full public ticket ID. Resolves its bound chat in the caller workspace; never creates or runs a task.
-      agent_id:
+      employee_id:
         type: string
         description: Existing chat owner. Optional when task_id resolves the owner.
       session_id:

@@ -2,10 +2,10 @@
 const record = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 const taskTicket = value => typeof value === 'string' && /^[A-Z][A-Z0-9]*-[1-9][0-9]*$/.test(value);
 const text = value => typeof value === 'string' && value.trim() ? value.trim() : undefined;
-function delegationMessage({senderName, recipientName, deviceId, agentId, sessionId, taskId, ticketId, message}) {
-  if (![senderName, recipientName, deviceId, agentId, sessionId, taskId, message].every(text)) return {};
+function delegationMessage({senderName, recipientName, deviceId, employeeId, sessionId, taskId, ticketId, message}) {
+  if (![senderName, recipientName, deviceId, employeeId, sessionId, taskId, message].every(text)) return {};
   return { taskMessage: {senderName, destinationLabel: `${recipientName}${taskTicket(ticketId) ? ` (${ticketId})` : ''}`, message},
-    navigation: {kind:'chat', path:`/employees/${encodeURIComponent(deviceId)}/chats/${encodeURIComponent(sessionId)}`, deviceId, agentId, sessionId} };
+    navigation: {kind:'chat', path:`/devices/${encodeURIComponent(deviceId)}/chats/${encodeURIComponent(sessionId)}`, deviceId, employeeId, sessionId} };
 }
 function delegationCompletion(binding, outcome) {
   const envelope = record(record(outcome).run);

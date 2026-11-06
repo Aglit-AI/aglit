@@ -303,8 +303,8 @@ test("low-access employee and chat navigation stop before bootstrap, assets or t
   });
   for (const method of ["GET", "HEAD"]) {
     for (const path of [
-      `/employees/${deviceId}`,
-      `/employees/${deviceId}/chats/11111111-1111-4111-8111-111111111111`,
+      `/devices/${deviceId}`,
+      `/devices/${deviceId}/chats/11111111-1111-4111-8111-111111111111`,
     ]) {
       const response = await publicApp.request(
         `https://console.aglit.ai${path}`,
@@ -332,7 +332,7 @@ test("low-access employee and chat navigation stop before bootstrap, assets or t
 test("anonymous employee navigation retains the metadata-free login redirect", async () => {
   const env = createEnv();
   const response = await publicApp.request(
-    `https://console.aglit.ai/employees/${deviceId}`,
+    `https://console.aglit.ai/devices/${deviceId}`,
     {
       headers: { Accept: "text/html", "Sec-Fetch-Dest": "document" },
     },
@@ -348,7 +348,7 @@ test("approved viewers still receive the employee bootstrap", async () => {
   const env = createEnv();
   const cookie = await cookieFor(env, approvedEmail);
   const response = await publicApp.request(
-    `https://console.aglit.ai/employees/${deviceId}`,
+    `https://console.aglit.ai/devices/${deviceId}`,
     {
       headers: { cookie, Accept: "text/html" },
     },
@@ -369,19 +369,19 @@ test("all conflicting path, query, composite-agent, cookie and resolution-header
     return new Response("unexpected upstream");
   });
   const cases = [
-    [`/employees/${otherDeviceId}?deviceId=${deviceId}`, {}],
+    [`/devices/${otherDeviceId}?deviceId=${deviceId}`, {}],
     [
-      `/remote-access/api/employees/${otherDeviceId}/chats/chat/remote-desktop/realtime/agents/agent/orchestration`,
+      `/remote-access/api/devices/${otherDeviceId}/chats/chat/remote-desktop/realtime/agents/agent/orchestration`,
       {},
     ],
     [
-      `/employees/${deviceId}?deviceId=${deviceId}&deviceId=${otherDeviceId}`,
+      `/devices/${deviceId}?deviceId=${deviceId}&deviceId=${otherDeviceId}`,
       {},
     ],
-    [`/employees/${deviceId}?agentId=agent%40${otherDeviceId}`, {}],
-    [`/employees/${deviceId}?device_id=${otherDeviceId}`, {}],
+    [`/devices/${deviceId}?employeeId=agent%40${otherDeviceId}`, {}],
+    [`/devices/${deviceId}?device_id=${otherDeviceId}`, {}],
     [
-      `/employees/${deviceId}`,
+      `/devices/${deviceId}`,
       {
         "x-aglit-resolved-device-id": otherDeviceId,
         "x-forwarded-host": "aglit.aglit.ai",
@@ -395,7 +395,7 @@ test("all conflicting path, query, composite-agent, cookie and resolution-header
       },
     ],
     [
-      `/employees/${deviceId}`,
+      `/devices/${deviceId}`,
       {
         "x-aglit-resolved-workspace-id": "unknown-workspace",
         "x-aglit-proxy-target-host": "aglit.aglit.ai",
@@ -476,13 +476,13 @@ test("workspace auth fallback uses the selected authorized employee metadata", a
   const payload = (await response.json()) as {
     selectedDeviceId?: string;
     aglitAccess?: {
-      primaryAssistantAgentId?: string;
+      primaryAssistantEmployeeId?: string;
       primaryAssistantName?: string;
     };
   };
   assert.equal(payload.selectedDeviceId, deviceId);
   assert.equal(
-    payload.aglitAccess?.primaryAssistantAgentId,
+    payload.aglitAccess?.primaryAssistantEmployeeId,
     "aglit-brian-agent",
   );
   assert.equal(payload.aglitAccess?.primaryAssistantName, "Brian");
@@ -509,7 +509,7 @@ test("unmanaged global records and invented identifiers do not grant access; own
   );
   for (const id of ["invented-device", "foreign-device"]) {
     const response = await app.request(
-      `https://console.aglit.ai/employees/${id}`,
+      `https://console.aglit.ai/devices/${id}`,
       { headers: { cookie } },
       env as never,
     );
@@ -527,7 +527,7 @@ test("unmanaged global records and invented identifiers do not grant access; own
   assert.equal(
     (
       await app.request(
-        "https://console.aglit.ai/employees/owned-device",
+        "https://console.aglit.ai/devices/owned-device",
         { headers: { cookie } },
         env as never,
       )
@@ -722,7 +722,7 @@ test("standalone remote worker uses the same pre-dispatch denial", async (t) => 
     return new Response("unexpected upstream");
   });
   const response = await remoteApp.request(
-    `https://console.aglit.ai/employees/${deviceId}`,
+    `https://console.aglit.ai/devices/${deviceId}`,
     { headers: { cookie } },
     env as never,
   );
@@ -741,7 +741,7 @@ test("standalone signed publishers authenticate before viewer authorization with
   identity.publicKey = String(
     keys.publicKey.export({ format: "pem", type: "spki" }),
   );
-  const path = `/remote-access/api/employees/${deviceId}/chats/chat/remote-desktop/realtime/agents/agent/orchestration`;
+  const path = `/remote-access/api/devices/${deviceId}/chats/chat/remote-desktop/realtime/agents/agent/orchestration`;
   const headersFor = (method: string, pathname: string, body = "") => {
     const timestamp = new Date().toISOString(),
       nonce = randomUUID();
@@ -818,7 +818,7 @@ test("standalone signed publishers authenticate before viewer authorization with
         ((await mismatch.json()) as { error: string }).error,
         "device_signature_mismatch",
       );
-      const publishPath = `/remote-access/api/employees/${deviceId}/chats/chat/remote-desktop/realtime/sessions`;
+      const publishPath = `/remote-access/api/devices/${deviceId}/chats/chat/remote-desktop/realtime/sessions`;
       const changedBody = await signedApp.request(
         `https://console.aglit.ai${publishPath}`,
         {
@@ -872,12 +872,12 @@ test("standalone signed publishers authenticate before viewer authorization with
 test("malformed and excessive scope hints fail before dispatch", async () => {
   assert.throws(() =>
     collectRemoteRequestScope(
-      new Request("https://console.aglit.ai/employees/%ZZ"),
+      new Request("https://console.aglit.ai/devices/%ZZ"),
     ),
   );
   assert.throws(() =>
     collectRemoteRequestScope(
-      new Request("https://console.aglit.ai/employees/device%2Fother"),
+      new Request("https://console.aglit.ai/devices/device%2Fother"),
     ),
   );
   const query = new URLSearchParams();
@@ -967,7 +967,7 @@ test("one frozen request context owns aliases, target and authorization for both
     return c.json({ selected: context.deviceId });
   });
   for (const path of [
-    `/employees/${deviceId}`,
+    `/devices/${deviceId}`,
     `/remote-access/api/devices/${deviceId}/health`,
     `/remote-access/api/agents/agent%40${deviceId}/health`,
   ]) {
@@ -1125,7 +1125,7 @@ test("verified attribution cannot be substituted for a human principal; authenti
     return c.json({ metadata: true });
   });
   const response = await app.request(
-    `https://console.aglit.ai/employees/${deviceId}`,
+    `https://console.aglit.ai/devices/${deviceId}`,
     { headers: { cookie: session.cookie } },
     env as never,
   );
@@ -1137,7 +1137,7 @@ test("verified attribution cannot be substituted for a human principal; authenti
       throw new Error("synthetic service outage");
     };
     const denied = await mounted.request(
-      `https://console.aglit.ai/employees/${deviceId}`,
+      `https://console.aglit.ai/devices/${deviceId}`,
       { headers: { cookie: session.cookie } },
       unavailable as never,
     );
@@ -1220,7 +1220,7 @@ test("current disabled or hidden registration overrides stale enabled unmanaged 
       return c.json({ metadata: true });
     });
     const denied = await app.request(
-      "https://console.aglit.ai/employees/owned-device",
+      "https://console.aglit.ai/devices/owned-device",
       { headers: { cookie } },
       env as never,
     );

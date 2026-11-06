@@ -23,7 +23,7 @@ export async function readCustomerGuestSessionJobState(
     includeMessages: false, includeToolExecutions: false, includeFullToolData: false,
   });
   const conversation = await readConversation();
-  if (!conversation || conversation.id !== sessionId || conversation.agentId !== receipt.agentId) throw denied();
+  if (!conversation || conversation.id !== sessionId || conversation.employeeId !== receipt.employeeId) throw denied();
   const taskId = conversation.taskId || (conversation.sessionContext as { taskId?: string })?.taskId;
   const task = taskId ? await deps.tasks.getTask(taskId) : null;
   if (taskId && (!task || task.id !== taskId)) throw denied();
@@ -31,10 +31,10 @@ export async function readCustomerGuestSessionJobState(
   const currentConversation = await readConversation();
   const currentTaskId = currentConversation?.taskId || (currentConversation?.sessionContext as { taskId?: string })?.taskId;
   const currentReceipt = await deps.storage.get('customer-local-guest-configuration-v1', 'agent');
-  if (!currentConversation || currentConversation.id !== sessionId || currentConversation.agentId !== receipt.agentId || currentTaskId !== taskId ||
+  if (!currentConversation || currentConversation.id !== sessionId || currentConversation.employeeId !== receipt.employeeId || currentTaskId !== taskId ||
       JSON.stringify(readCustomerGuestLocalOwner()) !== JSON.stringify(local) ||
       JSON.stringify(currentReceipt) !== JSON.stringify(receipt)) throw denied();
-  const terminal = readSessionTerminalReason(sessionId, currentConversation.agentId);
+  const terminal = readSessionTerminalReason(sessionId, currentConversation.employeeId);
   const state = wasSessionUserCancelled(sessionId) || terminal === 'cancelled' || terminal === 'stopped'
     ? 'cancelled' : terminal === 'completed' ? 'completed' : task && task.status !== 'active' ? 'held' : 'active';
   return { kind: 'customer-local-session-job-state-v1' as const,
@@ -58,8 +58,8 @@ export async function authorizeCustomerGuestSession(deps: {
     const conversation = await deps.chats.getConversationById(sessionId, null, {
       includeMessages: false, includeToolExecutions: false, includeFullToolData: false,
     });
-    if (!conversation || conversation.id !== sessionId || conversation.agentId !== receipt.agentId ||
-        wasSessionUserCancelled(sessionId) || readSessionTerminalReason(sessionId, conversation.agentId) !== null) throw denied();
+    if (!conversation || conversation.id !== sessionId || conversation.employeeId !== receipt.employeeId ||
+        wasSessionUserCancelled(sessionId) || readSessionTerminalReason(sessionId, conversation.employeeId) !== null) throw denied();
     const taskId = conversation.taskId || (conversation.sessionContext as { taskId?: string })?.taskId;
     if (taskId) {
       const task = await deps.tasks.getTask(taskId);
@@ -80,12 +80,12 @@ export async function authorizeCustomerGuestSession(deps: {
   const conversation = await deps.chats.getConversationById(sessionId, null, {
     includeMessages: false, includeToolExecutions: false, includeFullToolData: false,
   });
-  if (!conversation || conversation.id !== sessionId || !conversation.agentId) throw denied();
+  if (!conversation || conversation.id !== sessionId || !conversation.employeeId) throw denied();
   const taskId = conversation.taskId || (conversation.sessionContext as { taskId?: string })?.taskId;
   const task = taskId ? await deps.tasks.getTask(taskId) : null;
   if (!task || task.id !== taskId || task.status !== 'active' ||
       task.requestedByEmail?.toLowerCase() !== principal.ownerEmail ||
-      wasSessionUserCancelled(sessionId) || readSessionTerminalReason(sessionId, conversation.agentId) !== null)
+      wasSessionUserCancelled(sessionId) || readSessionTerminalReason(sessionId, conversation.employeeId) !== null)
     throw denied();
   await readCustomerHostOwner(deps.storage, principal);
   return { ownerId: principal.ownerId, sessionId };

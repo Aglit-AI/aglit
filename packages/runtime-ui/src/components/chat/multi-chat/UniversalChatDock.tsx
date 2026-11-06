@@ -32,7 +32,7 @@ export function UniversalChatDock({
   const remoteRouteSessionId = useRemoteRouteStore(state => state.sessionId);
   const routeView = useRemoteRouteStore(state => state.view);
   const routeDeviceId = useRemoteRouteStore(state => state.deviceId);
-  const routeAgentId = useRemoteRouteStore(state => state.agentId);
+  const routeEmployeeId = useRemoteRouteStore(state => state.employeeId);
   const account = useRemoteBootstrapStore(state => state.remoteAccountLabel);
   const { filters } = useRecentChatFilters(account);
   const expandedChat = dockChats.filter(
@@ -42,9 +42,9 @@ export function UniversalChatDock({
       (chat.deviceId === routeDeviceId ||
         (isCustomerHostGuestView() &&
           routeDeviceId === null &&
-          routeAgentId !== null &&
-          chat.agentId === routeAgentId &&
-          chat.deviceId === `agent:${routeAgentId}`))
+          routeEmployeeId !== null &&
+          chat.employeeId === routeEmployeeId &&
+          chat.deviceId === `agent:${routeEmployeeId}`))
   );
   const excludedIdentity = expandedChat.length === 1 ? expandedChat[0] : null;
   const { authorizedChatKeys, restoring } = useRestoredDockChatState(

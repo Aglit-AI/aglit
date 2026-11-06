@@ -1,4 +1,4 @@
-import { createAccountAuthRoutes } from '../auth/provider-routes';
+import { createAccountAuthRoutes, createNativeAccountAuthRoutes } from '../auth/provider-routes';
 import { deploymentPolicy, validateDeploymentEnvironment, isConfiguredInstallationHostname, type DeploymentEnv } from '../auth/deployment';
 import { getAppBaseUrl } from './remote-access/http-security';
 import { isLoopbackHostname, loadStaticChatTemplate } from './remote-access/static-shell';
@@ -263,6 +263,7 @@ const PARENT_PUBLIC_API_ROUTES = [
   // Metadata-free installation discovery and browser-bound first-factor bootstrap.
   buildRouteMatcher('GET', /^\/auth\/providers$/),
   buildRouteMatcher('GET', /^\/auth\/providers\/[a-z][a-z0-9-]{0,47}\/(?:start|callback)$/),
+  buildRouteMatcher('POST', /^\/auth\/native\/(?:start|exchange)$/),
   // Stripe authenticates this exact metadata-free callback with its raw-body HMAC.
   buildRouteMatcher('POST', /^\/api\/subscriptions\/webhook$/),
   // Exact metadata-free static document only, never a native/remote capability.
@@ -511,7 +512,7 @@ const isLocalViteAssetPath = (pathname: string): boolean =>
   DEV_REMOTE_SURFACE_ROOT_ASSET_PATHS.has(pathname);
 
 const isDevRemoteSurfaceApiPath = (pathname: string): boolean =>
-  pathname.startsWith('/remote-access/api/') || pathname.startsWith('/workspaces/');
+  pathname.startsWith('/remote-access/api/');
 
 const buildDevRemoteSurfaceProxyUrl = (url: URL, env: Env): URL | null => {
   if (isLocalViteAssetPath(url.pathname)) {
@@ -598,7 +599,7 @@ app.use('*', async (c, next) => isRetiredCloudPipelineRequest(c.req.raw)
 // Custom CORS middleware
 app.use('*', async (c, next) => {
   const origin = c.req.header('Origin');
-  const isAllowed = isAllowedCorsOrigin(origin, c.env);
+  const isAllowed = isAllowedCorsOrigin(origin, c.env)||Boolean(origin&&c.env.AGLIT_DEPLOYMENT_MODE==='self-hosted'&&deploymentPolicy(c.env).clientOrigins.includes(origin));
 
   // Handle preflight
   if (c.req.method === 'OPTIONS' && !RETIRED_SESSION_SYNC_PATHS.some(path =>
@@ -920,6 +921,8 @@ app.route('/', createPublicCustomerDownloadWorker());
 // Subscription callbacks verify Stripe signatures before the human-only catch-all.
 const accountAuthApp = createAccountAuthRoutes();
 app.route('/auth/providers', accountAuthApp);
+const nativeAccountAuthApp=createNativeAccountAuthRoutes();
+app.route('/auth/native',nativeAccountAuthApp);
 app.route('/api/subscriptions', subscriptionManagementApp);
 app.route('/', userManagementApp);
 app.route('/', pushNotificationManagementApp);
@@ -936,6 +939,7 @@ validatePublicApiRouteSpecCoverage({
   topLevelRouteKeys: [
     ...PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG.topLevelRouteKeys,
     ...accountAuthApp.routes.filter(route=>route.method!=='ALL').map(route=>`${route.method.toUpperCase()} /auth/providers${route.path==='/'?'':route.path}`),
+    ...nativeAccountAuthApp.routes.filter(route=>route.method!=='ALL').map(route=>`${route.method.toUpperCase()} /auth/native${route.path==='/'?'':route.path}`),
     // Host-scoped routes terminate in the consolidated sites middleware above.
     'GET /login', 'GET /_sites/auth/start', 'GET /_sites/auth/callback',
     'POST /_sites/logout', 'GET /_sites/context',

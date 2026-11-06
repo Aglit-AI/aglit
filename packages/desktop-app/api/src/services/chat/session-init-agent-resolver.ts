@@ -1,19 +1,19 @@
 import type { AgentManagementService } from '../agent/agent-management-service';
 import type { FileStorageManager } from '../core/file-storage-manager';
-import { resolveManagedWorkspacePrimaryAgentId } from '../workspace/workspace-service';
+import { resolveManagedWorkspacePrimaryEmployeeId } from '../workspace/workspace-service';
 
 /** Resolve the actual installed team primary; IDs do not authorize session creation. */
-export async function resolveInitSessionAgentId(
+export async function resolveInitSessionEmployeeId(
   agentManagementService: AgentManagementService, storageManager: FileStorageManager,
-  explicitAgentId: string | null, workspaceId: string | null
+  explicitEmployeeId: string | null, workspaceId: string | null
 ): Promise<string | null> {
-  const resolveInstalledAgentId = async (agentId: string): Promise<string | null> => {
-    const trimmedAgentId = agentId.trim();
-    if (!trimmedAgentId) {
+  const resolveInstalledEmployeeId = async (employeeId: string): Promise<string | null> => {
+    const trimmedEmployeeId = employeeId.trim();
+    if (!trimmedEmployeeId) {
       return null;
     }
 
-    const directAgent = await agentManagementService.getAgent(trimmedAgentId, {
+    const directAgent = await agentManagementService.getAgent(trimmedEmployeeId, {
       skipProviderHydration: true,
     });
     if (directAgent?.id) {
@@ -22,49 +22,49 @@ export async function resolveInitSessionAgentId(
 
     const allAgents = await agentManagementService.getAllAgents(true);
     const importMatch = allAgents.find(candidate => {
-      const importSourceAgentId =
-        typeof (candidate as { importSource?: { agentId?: unknown } }).importSource?.agentId ===
+      const importSourceEmployeeId =
+        typeof (candidate as { importSource?: { employeeId?: unknown } }).importSource?.employeeId ===
           'string' &&
-        (candidate as { importSource?: { agentId?: string } }).importSource!.agentId!.trim()
+        (candidate as { importSource?: { employeeId?: string } }).importSource!.employeeId!.trim()
           .length > 0
-          ? (candidate as { importSource?: { agentId?: string } }).importSource!.agentId!.trim()
+          ? (candidate as { importSource?: { employeeId?: string } }).importSource!.employeeId!.trim()
           : null;
-      return importSourceAgentId === trimmedAgentId;
+      return importSourceEmployeeId === trimmedEmployeeId;
     });
 
     return importMatch?.id ?? null;
   };
 
-  const isPlaceholderInitAgentId = (agentId: string): boolean => {
-    const normalized = agentId.trim().toLowerCase();
+  const isPlaceholderInitEmployeeId = (employeeId: string): boolean => {
+    const normalized = employeeId.trim().toLowerCase();
     return normalized === 'root-agent' || normalized === 'assistant';
   };
 
-    const trimmedExplicitAgentId = explicitAgentId?.trim() || '';
+    const trimmedExplicitEmployeeId = explicitEmployeeId?.trim() || '';
     const shouldUseWorkspacePrimary =
       Boolean(workspaceId?.trim()) &&
-      (!trimmedExplicitAgentId || isPlaceholderInitAgentId(trimmedExplicitAgentId));
+      (!trimmedExplicitEmployeeId || isPlaceholderInitEmployeeId(trimmedExplicitEmployeeId));
 
-    if (trimmedExplicitAgentId && !shouldUseWorkspacePrimary) {
-      return (await resolveInstalledAgentId(trimmedExplicitAgentId)) ?? trimmedExplicitAgentId;
+    if (trimmedExplicitEmployeeId && !shouldUseWorkspacePrimary) {
+      return (await resolveInstalledEmployeeId(trimmedExplicitEmployeeId)) ?? trimmedExplicitEmployeeId;
     }
 
     if (!workspaceId?.trim()) {
-      return trimmedExplicitAgentId
-        ? ((await resolveInstalledAgentId(trimmedExplicitAgentId)) ?? trimmedExplicitAgentId)
+      return trimmedExplicitEmployeeId
+        ? ((await resolveInstalledEmployeeId(trimmedExplicitEmployeeId)) ?? trimmedExplicitEmployeeId)
         : null;
     }
 
-    const workspacePrimaryAgentId = await resolveManagedWorkspacePrimaryAgentId(
+    const workspacePrimaryEmployeeId = await resolveManagedWorkspacePrimaryEmployeeId(
       storageManager,
       workspaceId
     );
-    if (!workspacePrimaryAgentId?.trim()) {
+    if (!workspacePrimaryEmployeeId?.trim()) {
       return null;
     }
 
     return (
-      (await resolveInstalledAgentId(workspacePrimaryAgentId)) ?? workspacePrimaryAgentId.trim()
+      (await resolveInstalledEmployeeId(workspacePrimaryEmployeeId)) ?? workspacePrimaryEmployeeId.trim()
     );
 
 }

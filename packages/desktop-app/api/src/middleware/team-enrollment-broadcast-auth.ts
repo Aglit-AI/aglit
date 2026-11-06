@@ -28,7 +28,7 @@ export async function authenticateTeamEnrollmentBroadcast(req: Request, res: Res
     if (!team || team.teamId !== route[1]) return deny(403);
     const body = JSON.stringify(req.body), envelope = parseManagedDeviceEnvelope(req.body);
     if (body.length > 1500000 || envelope.targetDeviceId !== deviceId || envelope.path !== (req.originalUrl || req.url) ||
-      envelope.method !== 'POST' || envelope.agentId !== `team:${team.teamId}:${deviceId}`) return deny(403);
+      envelope.method !== 'POST' || envelope.employeeId !== `team:${team.teamId}:${deviceId}`) return deny(403);
     const keys = new Map(team.computers.map(peer => [peer.deviceId, peer.publicKey]));
     const headers = new Headers();
     for (const [name, value] of Object.entries(req.headers)) if (typeof value === 'string') headers.set(name, value);

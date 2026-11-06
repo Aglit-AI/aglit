@@ -48,7 +48,7 @@ export function registerNativeChatReads(options: {
       throw new Error('Invalid local chat read request.');
     const path = (request as { path: string }).path;
     const target = new URL(path, 'http://aglit.invalid');
-    const allowed = new Set(['agentId', 'deviceId', 'includeMessages', 'includeToolExecutions', 'includeFullToolData', 'messageLimit', 'messageOffset', 'toolExecutionLimit', 'toolExecutionOffset']);
+    const allowed = new Set(['employeeId', 'deviceId', 'includeMessages', 'includeToolExecutions', 'includeFullToolData', 'messageLimit', 'messageOffset', 'toolExecutionLimit', 'toolExecutionOffset']);
     if (!path.startsWith('/') || path.length > 8192 || target.origin !== 'http://aglit.invalid' || target.hash ||
         matchRoute('GET', target.pathname)?.operationId !== 'getChat' ||
         [...target.searchParams.keys()].some(key => !allowed.has(key) || target.searchParams.getAll(key).length !== 1))
@@ -71,14 +71,14 @@ export function registerNativeChatReads(options: {
     const after = frame ? snapshot(event.sender, frame) : null;
     if (resolvedDevice !== deviceId || !after || after.namespace !== before.namespace || after.epoch !== before.epoch)
       throw new Error('Local chat transport changed during the read.');
-    const response = data as { success?: boolean; conversation?: { id?: string; agentId?: string; sessionContext?: { deviceId?: string } } } | null;
+    const response = data as { success?: boolean; conversation?: { id?: string; employeeId?: string; sessionContext?: { deviceId?: string } } } | null;
     const chat = response?.conversation;
-    const agent = target.searchParams.get('agentId');
+    const agent = target.searchParams.get('employeeId');
     let receipt: NativeChatReadReceipt | null = null;
-    if (response?.success !== false && chat?.id === sessionId && chat.agentId &&
-        (!agent || chat.agentId === agent) &&
+    if (response?.success !== false && chat?.id === sessionId && chat.employeeId &&
+        (!agent || chat.employeeId === agent) &&
         (!chat.sessionContext?.deviceId || chat.sessionContext.deviceId === deviceId)) {
-      receipt = { ...after, sessionId, agentId: chat.agentId, deviceId };
+      receipt = { ...after, sessionId, employeeId: chat.employeeId, deviceId };
     }
     return { data: receipt && response && chat
       ? { ...response, conversation: { ...chat, sessionContext: { ...chat.sessionContext, deviceId } } }

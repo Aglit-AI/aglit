@@ -9,7 +9,7 @@ import { isElectronDesktopContext } from './electron-desktop-context';
 
 declare const __AGLIT_SUBDOMAIN_PROXY_PORT__: string | undefined;
 
-export const REMOTE_DEVICE_PATH_PREFIX = '/employees';
+export const REMOTE_DEVICE_PATH_PREFIX = '/devices';
 
 const DEFAULT_REMOTE_DEV_PORT = '8788';
 
@@ -30,7 +30,6 @@ export type RemoteRouteMatch = {
   routeId: RemoteBrowserRouteId | null;
   page: RemoteRoutePage;
   sessionId: string | null;
-  employeeId: string | null;
   deviceId: string | null;
 };
 
@@ -51,13 +50,13 @@ export const extractRemoteDeviceRouteParams = (
 } | null => {
   const route = matchRemoteBrowserRoute(pathname);
   const params = route ? (route.params as Record<string, string | undefined>) : null;
-  const employeeId = decodeRouteParam(params?.employeeId);
-  if (!employeeId) {
+  const deviceId = decodeRouteParam(params?.deviceId);
+  if (!deviceId) {
     return null;
   }
 
   return {
-    deviceId: employeeId,
+    deviceId,
   };
 };
 
@@ -94,7 +93,7 @@ export const isRemoteDevHostLocation = (
 
 export const isRemoteDeviceRoutePath = (pathname: string): boolean => {
   const route = matchRemoteBrowserRoute(pathname);
-  return Boolean(route?.params?.employeeId);
+  return Boolean(route?.params?.deviceId);
 };
 
 export const isRemoteDeviceOnlySurfaceRoutePath = (pathname: string): boolean => {
@@ -115,19 +114,17 @@ export const matchRemoteRoute = (pathname: string): RemoteRouteMatch => {
       routeId: null,
       page: 'new-chat',
       sessionId: null,
-      employeeId: null,
       deviceId: null,
     };
   }
 
   const params = route.params as Record<string, string | undefined>;
-  const employeeId = decodeRouteParam(params.employeeId);
+  const deviceId = decodeRouteParam(params.deviceId);
   return {
     matched: true,
     routeId: route.routeId,
     page: route.page,
     sessionId: decodeRouteParam(params.sessionId),
-    employeeId,
-    deviceId: employeeId,
+    deviceId,
   };
 };

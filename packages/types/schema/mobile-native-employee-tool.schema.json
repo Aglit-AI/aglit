@@ -48,7 +48,7 @@
       "required": [
         "action",
         "employee_id",
-        "agentId",
+        "employeeId",
         "sessionId"
       ],
       "properties": {
@@ -61,7 +61,7 @@
           "maxLength": 128,
           "pattern": "^[A-Za-z0-9._:-]+$"
         },
-        "agentId": {
+        "employeeId": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
@@ -97,7 +97,7 @@
       "required": [
         "action",
         "employee_id",
-        "agentId",
+        "employeeId",
         "sessionId",
         "message"
       ],
@@ -111,7 +111,7 @@
           "maxLength": 128,
           "pattern": "^[A-Za-z0-9._:-]+$"
         },
-        "agentId": {
+        "employeeId": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
@@ -154,20 +154,14 @@
       "additionalProperties": false,
       "required": [
         "action",
-        "employee_id",
-        "agent_id"
+        "employee_id"
       ],
       "properties": {
         "action": {
           "const": "create_chat"
         },
+
         "employee_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[A-Za-z0-9._:-]+$"
-        },
-        "agent_id": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
@@ -219,7 +213,6 @@
       "required": [
         "action",
         "employee_id",
-        "agent_id",
         "session_id",
         "query"
       ],
@@ -227,13 +220,8 @@
         "action": {
           "const": "search_chat"
         },
+
         "employee_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[A-Za-z0-9._:-]+$"
-        },
-        "agent_id": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128,

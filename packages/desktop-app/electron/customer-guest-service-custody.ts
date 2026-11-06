@@ -106,7 +106,7 @@ export function customerGuestServiceCustody(signal: AbortSignal) {
       const receiptRow = query.get('customer-local-guest-configuration-v1', 'agent', 4096), agentsRow = query.get('agents', 'list', 4194304);
       const receipt = receiptRow && JSON.parse(receiptRow.value), agents = agentsRow && JSON.parse(agentsRow.value);
       if (!matchesCustomerGuestLocalConfigurationReceipt(receipt, owner) || !Array.isArray(agents) || agents.length > 4096) throw new Error('Actual configured guest agent receipt required');
-      const actual = agents.filter(agent => agent?.id === receipt.agentId && !agent.deletedAt);
+      const actual = agents.filter(agent => agent?.id === receipt.employeeId && !agent.deletedAt);
       // Mac model settings can select another model on the same copied account.
       // Each inference grant independently checks that account's live catalog.
       if (actual.length !== 1 || !((selected.provider === 'claude' ? ['codex', 'claude'] : [['grok', 'muse', 'antigravity'].includes(selected.provider) ? 'codex' : selected.provider]).includes(actual[0].providerSettings?.chatProvider)) ||
@@ -116,7 +116,7 @@ export function customerGuestServiceCustody(signal: AbortSignal) {
         throw new Error('Actual registered selected guest agent required');
       db.exec('COMMIT'); await assertOwner(); if (JSON.stringify(selection()) !== JSON.stringify(selected) || identity(prove(file, false)) !== identity(original)) throw new Error('Original canary scope changed');
       for (const side of sidecars) if (identity(fs.fstatSync(side.fd)) !== identity(side.st) || identity(prove(side.file, false)) !== identity(side.st)) throw new Error('Original database sidecar changed');
-      return receipt.agentId;
+      return receipt.employeeId;
     } catch { throw new Error('Actual original guest canary unavailable'); }
     finally { try { db?.close(); } finally { fs.closeSync(fd); for (const side of sidecars) fs.closeSync(side.fd); } }
   };

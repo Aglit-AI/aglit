@@ -39,7 +39,7 @@ export const parseHostGenerationTicket=(value:unknown)=>parse<HostGenerationTick
 export const parseHostGenerationCurrent=(value:unknown)=>parse<HostGenerationCurrent>(value,versioned(value,'current'));
 export const parseHostGenerationReady=(value:unknown)=>parse<HostGenerationReady>(value,versioned(value,'ready'));
 export const parseHostGenerationDecision=(value:unknown)=>parse<HostGenerationDecision>(value,versioned(value,'decision'));
-export interface VendorWarmIdentity {vmId:string;restoreId:string;enrollmentIdentitySha256:string;bootSessionUuid:string;guestStateSha256:string;rootAgentId:string;generation:{id:string;pid:number;sourceCommit:string;fingerprint:string};vm:{pid:number;birth:string;configurationSha256:string;plistSha256:string;tartSha256:string}}
+export interface VendorWarmIdentity {vmId:string;restoreId:string;enrollmentIdentitySha256:string;bootSessionUuid:string;guestStateSha256:string;rootEmployeeId:string;generation:{id:string;pid:number;sourceCommit:string;fingerprint:string};vm:{pid:number;birth:string;configurationSha256:string;plistSha256:string;tartSha256:string}}
 export interface VendorWarmRecord {kind:'aglit-vendor-host-warm-v2';requestId:string;sourceCommit:string;version:string;receiptSha256:string;previousPid:number;previousBirth:string;previousEnrollmentSha256:string;identity:VendorWarmIdentity;phase:'prepared'|'committed'|'active';candidatePid:number|null;proofSha256:string|null;activeEnrollmentSha256:string|null}
 export const parseVendorWarmRecord=(value:unknown)=>parse<VendorWarmRecord>(value,'vendorWarm');
 

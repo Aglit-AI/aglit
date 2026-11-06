@@ -10,7 +10,7 @@ export async function resolveDeviceMaintenanceOwner(
 ): Promise<DeviceMaintenanceOwner> {
   const scope = await resolveKeyBoundEmployeeScope(storage, deviceId);
   if (!scope) throw new Error('Unique enrolled device owner unavailable');
-  const agent = await getManagedWorkspaceAgent(storage, scope.workspaceId, scope.agentId);
+  const agent = await getManagedWorkspaceAgent(storage, scope.workspaceId, scope.employeeId);
   if (!agent?.name?.trim()) throw new Error('Canonical device agent profile unavailable');
   return { ...scope, agentName: agent.name.trim() };
 }

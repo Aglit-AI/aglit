@@ -145,7 +145,7 @@ export type SessionEventScope = { deviceId: string };
 interface SessionEventsStore {
   scope?: SessionEventScope;
   sessionId: string;
-  agentId: string;
+  employeeId: string;
   events: SessionEvent[];
   eventCursor: number;
   transportCursor?: string;
@@ -329,14 +329,14 @@ class SessionEventsManager {
   private retainedSessions = new Map<string, { count: number; preexisting: boolean }>();
 
   /** Shared views own a bounded lease; closing one view must not close another's stream. */
-  retainSession(sessionId: string, agentId: string, scope: SessionEventScope): () => void {
+  retainSession(sessionId: string, employeeId: string, scope: SessionEventScope): () => void {
     const lease = this.retainedSessions.get(sessionId) ?? {
       count: 0,
       preexisting: this.isSubscribed(sessionId),
     };
     lease.count += 1;
     this.retainedSessions.set(sessionId, lease);
-    void this.subscribeToSession(sessionId, agentId, scope).catch(error => {
+    void this.subscribeToSession(sessionId, employeeId, scope).catch(error => {
       sessionEventsDebugWarn('[SessionEventsManager] Participant subscription failed', error);
     });
     let released = false;
@@ -351,19 +351,19 @@ class SessionEventsManager {
   }
 
   /** Reacquire desktop background ownership even when a visible view kept the stream open. */
-  subscribeToBackgroundSession(sessionId: string, agentId: string): Promise<void> {
+  subscribeToBackgroundSession(sessionId: string, employeeId: string): Promise<void> {
     const lease = this.retainedSessions.get(sessionId);
     if (lease) lease.preexisting = true;
-    return this.subscribeToSession(sessionId, agentId);
+    return this.subscribeToSession(sessionId, employeeId);
   }
 
   /**
    * Force a session stream to reconnect while preserving the buffered event history.
    */
-  async forceReconnect(sessionId: string, agentId?: string): Promise<void> {
-    const resolvedAgentId = agentId?.trim() || this.sessions.get(sessionId)?.agentId?.trim() || '';
-    if (!resolvedAgentId) {
-      throw new Error(`agentId is required to reconnect session ${sessionId}`);
+  async forceReconnect(sessionId: string, employeeId?: string): Promise<void> {
+    const resolvedEmployeeId = employeeId?.trim() || this.sessions.get(sessionId)?.employeeId?.trim() || '';
+    if (!resolvedEmployeeId) {
+      throw new Error(`employeeId is required to reconnect session ${sessionId}`);
     }
 
     const existingRetryTimer = this.retryTimers.get(sessionId);
@@ -374,16 +374,16 @@ class SessionEventsManager {
 
     this.blockedHttpSessions.delete(sessionId);
     this.unsubscribeFromStream(sessionId);
-    await this.subscribeToSession(sessionId, resolvedAgentId);
+    await this.subscribeToSession(sessionId, resolvedEmployeeId);
   }
 
   forceReconnectAllForScopeChange(): void {
     for (const [sessionId, store] of Array.from(this.sessions.entries())) {
-      const agentId = store.agentId?.trim();
-      if (!agentId) {
+      const employeeId = store.employeeId?.trim();
+      if (!employeeId) {
         continue;
       }
-      void this.forceReconnect(sessionId, agentId).catch(error => {
+      void this.forceReconnect(sessionId, employeeId).catch(error => {
         sessionEventsDebugWarn(
           `⚠️ [SessionEventsManager] Failed to reconnect ${sessionId} after scope change:`,
           error
@@ -401,10 +401,10 @@ class SessionEventsManager {
     // Create store if it doesn't exist (session might not be subscribed yet)
     let store = this.sessions.get(sessionId);
     if (!store) {
-      // Create a minimal store - agentId will be updated when proper subscription happens
+      // Create a minimal store - employeeId will be updated when proper subscription happens
       store = {
         sessionId,
-        agentId: '',
+        employeeId: '',
         events: [],
         eventCursor: 0,
         lastEventTime: Date.now(),
@@ -455,14 +455,14 @@ class SessionEventsManager {
    */
   async subscribeToSession(
     sessionId: string,
-    agentId: string,
+    employeeId: string,
     scope?: SessionEventScope
   ): Promise<void> {
     const previousStore = this.sessions.get(sessionId);
     const previousScope = previousStore?.scope;
     if (
       scope &&
-      (previousStore?.agentId !== agentId || previousScope?.deviceId !== scope.deviceId)
+      (previousStore?.employeeId !== employeeId || previousScope?.deviceId !== scope.deviceId)
     ) {
       this.unsubscribeFromSession(sessionId);
     }
@@ -486,7 +486,7 @@ class SessionEventsManager {
     if (!existingStore) {
       this.sessions.set(sessionId, {
         sessionId,
-        agentId,
+        employeeId,
         scope,
         events: [],
         eventCursor: 0,
@@ -547,9 +547,9 @@ class SessionEventsManager {
       }
 
       if (this.isElectron && !this.sessions.get(sessionId)?.scope) {
-        this.subscribeElectron(sessionId, agentId);
+        this.subscribeElectron(sessionId, employeeId);
       } else {
-        this.subscribeHTTP(sessionId, agentId);
+        this.subscribeHTTP(sessionId, employeeId);
       }
     } finally {
       this.pendingSubscriptions.release(sessionId, subscriptionClaim);
@@ -559,13 +559,13 @@ class SessionEventsManager {
   /**
    * Subscribe via Electron IPC
    */
-  private subscribeElectron(sessionId: string, agentId: string): void {
+  private subscribeElectron(sessionId: string, employeeId: string): void {
     const electronAPI = (window as any).electronAPI;
     if (!electronAPI?.agentSessions?.streamSessionEvents) {
       sessionEventsDebugWarn(
         '⚠️ [SessionEventsManager] Electron IPC methods not available, falling back to HTTP'
       );
-      this.subscribeHTTP(sessionId, agentId);
+      this.subscribeHTTP(sessionId, employeeId);
       return;
     }
 
@@ -587,7 +587,7 @@ class SessionEventsManager {
             event
           );
           this.unsubscribeFromStream(sessionId);
-          this.scheduleReconnect(sessionId, agentId);
+          this.scheduleReconnect(sessionId, employeeId);
           return;
         }
         this.handleEvent(sessionId, event);
@@ -638,7 +638,7 @@ class SessionEventsManager {
   /**
    * Schedule reconnection with exponential backoff
    */
-  private scheduleReconnect(sessionId: string, agentId: string): void {
+  private scheduleReconnect(sessionId: string, employeeId: string): void {
     // Clear any existing retry timer
     const existingTimer = this.retryTimers.get(sessionId);
     if (existingTimer) {
@@ -713,9 +713,9 @@ class SessionEventsManager {
         return;
       }
       if (this.isElectron && !this.sessions.get(sessionId)?.scope) {
-        this.subscribeElectron(sessionId, agentId);
+        this.subscribeElectron(sessionId, employeeId);
       } else {
-        this.subscribeHTTP(sessionId, agentId);
+        this.subscribeHTTP(sessionId, employeeId);
       }
     }, delay);
 
@@ -725,7 +725,7 @@ class SessionEventsManager {
   /**
    * Subscribe via HTTP SSE
    */
-  private subscribeHTTP(sessionId: string, agentId: string): void {
+  private subscribeHTTP(sessionId: string, employeeId: string): void {
     const controller = new AbortController();
     this.subscriptions.set(sessionId, controller);
 
@@ -739,9 +739,9 @@ class SessionEventsManager {
       }
 
       try {
-        const resolvedAgentId = (() => {
-          if (agentId && agentId.trim().length > 0) {
-            return agentId.trim();
+        const resolvedEmployeeId = (() => {
+          if (employeeId && employeeId.trim().length > 0) {
+            return employeeId.trim();
           }
           return 'root-agent';
         })();
@@ -749,7 +749,7 @@ class SessionEventsManager {
         // Use RuntimeAPI for consistent URL generation across all contexts
         let url = runtimeAPI.getSessionEventsStreamUrl(
           sessionId,
-          resolvedAgentId ?? undefined,
+          resolvedEmployeeId ?? undefined,
           store?.scope
         );
         if (store?.transportCursor) {
@@ -796,7 +796,7 @@ class SessionEventsManager {
             credentials: 'include',
             headers: {
               ...(await runtimeAPI.getRequestHeaders('GET', undefined, {
-                agentId: resolvedAgentId || undefined,
+                employeeId: resolvedEmployeeId || undefined,
                 sessionId,
                 path: `/chats/${encodeURIComponent(sessionId)}/events/stream`,
               })),
@@ -835,7 +835,7 @@ class SessionEventsManager {
           store.retryAttempt = 0;
           store.lastStreamActivityTime = Date.now();
         }
-        this.startStreamWatchdog(sessionId, agentId);
+        this.startStreamWatchdog(sessionId, employeeId);
         this.updateConnectionState(sessionId, 'connected');
         sessionEventsDebugLog(`✅ [SessionEventsManager] Connected via HTTP SSE: ${sessionId}`);
 
@@ -857,7 +857,7 @@ class SessionEventsManager {
             );
             // Stream ended cleanly - schedule reconnect unless session completed
             this.subscriptions.delete(sessionId);
-            this.scheduleReconnect(sessionId, agentId);
+            this.scheduleReconnect(sessionId, employeeId);
             return;
           }
 
@@ -946,7 +946,7 @@ class SessionEventsManager {
           console.error(`❌ [SessionEventsManager] Stream error for session ${sessionId}:`, error);
         }
         // Schedule reconnect on error
-        this.scheduleReconnect(sessionId, agentId);
+        this.scheduleReconnect(sessionId, employeeId);
       }
     };
 
@@ -1091,11 +1091,11 @@ class SessionEventsManager {
           asBoolean(metadata?.requiresApproval) ??
           asBoolean(metadata?.requiresApprovalConfigured) ??
           asBoolean((event as Record<string, unknown>).requiresApproval);
-        const agentId =
-          asString(metadata?.agentId) ||
-          asString(eventData?.agentId) ||
-          asString((event as Record<string, unknown>).agentId) ||
-          store.agentId;
+        const employeeId =
+          asString(metadata?.employeeId) ||
+          asString(eventData?.employeeId) ||
+          asString((event as Record<string, unknown>).employeeId) ||
+          store.employeeId;
         const sessionIdFromEvent =
           asString((event as Record<string, unknown>).sessionId) ||
           asString(eventData?.sessionId) ||
@@ -1139,7 +1139,7 @@ class SessionEventsManager {
           model,
           durationMs,
           toolCategory,
-          agentId,
+          employeeId,
           sessionId: sessionIdFromEvent,
           toolExecutionId,
           requiresApproval,
@@ -1162,7 +1162,7 @@ class SessionEventsManager {
               success: shouldTrackRespondSuccess,
               provider,
               model,
-              agentId,
+              employeeId,
               sessionId: sessionIdFromEvent,
               toolExecutionId,
               durationMs,
@@ -1182,7 +1182,7 @@ class SessionEventsManager {
             toolExecutionId,
             provider,
             model,
-            agentId,
+            employeeId,
             sessionId: sessionIdFromEvent,
           });
         }
@@ -1209,11 +1209,11 @@ class SessionEventsManager {
         asString(eventData?.model) ||
         asString(metadata?.model) ||
         asString(metadata?.chatModel);
-      const agentId =
-        asString((event as Record<string, unknown>).agentId) ||
-        asString(eventData?.agentId) ||
-        asString(metadata?.agentId) ||
-        store.agentId;
+      const employeeId =
+        asString((event as Record<string, unknown>).employeeId) ||
+        asString(eventData?.employeeId) ||
+        asString(metadata?.employeeId) ||
+        store.employeeId;
       const sessionIdFromEvent =
         asString((event as Record<string, unknown>).sessionId) ||
         asString(eventData?.sessionId) ||
@@ -1294,7 +1294,7 @@ class SessionEventsManager {
           errorStatus,
           sessionId: sessionIdFromEvent,
           model,
-          agentId,
+          employeeId,
           sessionDurationMs,
           messageCount,
         });
@@ -1343,7 +1343,7 @@ class SessionEventsManager {
       analyticsService.trackSession('session_end', {
         provider,
         model,
-        agentId: store.agentId,
+        employeeId: store.employeeId,
         sessionId,
         durationMs,
         messageCount,
@@ -1376,7 +1376,7 @@ class SessionEventsManager {
           role,
           provider,
           model,
-          agentId: store.agentId,
+          employeeId: store.employeeId,
           messageLength: content?.length,
         });
       }
@@ -1632,7 +1632,7 @@ class SessionEventsManager {
     this.stopStreamWatchdog(sessionId);
   }
 
-  private startStreamWatchdog(sessionId: string, agentId: string): void {
+  private startStreamWatchdog(sessionId: string, employeeId: string): void {
     if (this.streamWatchdogTimers.has(sessionId)) {
       return;
     }
@@ -1679,7 +1679,7 @@ class SessionEventsManager {
 
       store.lastStreamActivityTime = Date.now();
       this.unsubscribeFromStream(sessionId);
-      this.scheduleReconnect(sessionId, agentId);
+      this.scheduleReconnect(sessionId, employeeId);
     }, STREAM_WATCHDOG_INTERVAL_MS);
 
     this.streamWatchdogTimers.set(sessionId, timer);

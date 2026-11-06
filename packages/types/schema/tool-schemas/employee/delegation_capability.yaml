@@ -2,25 +2,23 @@ $defs:
   P1EmployeeDelegationSource:
     type: object
     additionalProperties: false
-    required: [employeeId, agentId, deviceId, publicKeyFingerprint]
+    required: [employeeId,  deviceId, publicKeyFingerprint]
     properties:
       employeeId: { type: string, minLength: 1, maxLength: 256 }
-      agentId: { type: string, minLength: 1, maxLength: 256 }
       deviceId: { type: string, pattern: '^[a-f0-9]{16}$' }
       publicKeyFingerprint: { type: [string, 'null'], pattern: '^[a-f0-9]{64}$' }
   P1EmployeeDelegationPeer:
     type: object
     additionalProperties: false
-    required: [employeeId, agentId, deviceId, publicKeyFingerprint]
+    required: [employeeId,  deviceId, publicKeyFingerprint]
     properties:
       employeeId: { type: string, minLength: 1, maxLength: 256 }
-      agentId: { type: string, minLength: 1, maxLength: 256 }
       deviceId: { type: string, pattern: '^[a-f0-9]{16}$' }
       publicKeyFingerprint: { type: string, pattern: '^[a-f0-9]{64}$' }
   P1EmployeeDelegationCapability:
     type: object
     additionalProperties: false
-    required: [kind, state, reason, observedAt, workspaceId, agentId, sessionId, source, generationId, generationPid, rosterCount, rosterSha256, eligiblePeers, capabilitySha256]
+    required: [kind, state, reason, observedAt, workspaceId, employeeId, sessionId, source, generationId, generationPid, rosterCount, rosterSha256, eligiblePeers, capabilitySha256]
     description: Response-only current native capability from the authenticated code-owned squad and enrolled public keys. A no-peer result requires one valid enrolled source and no other member; malformed or incomplete enrollment is blocked. Reporting lines do not grant or restrict existing team operations.
     properties:
       kind: { type: string, const: aglit-employee-delegation-capability-v1 }
@@ -34,7 +32,7 @@ $defs:
         minLength: 1
         maxLength: 256
         description: Authenticated workspace/package context, not a subteam identifier. The actual squad is selected by the original registered source device and bound by rosterSha256 and enrolled public-key fingerprints.
-      agentId: { type: [string, 'null'], minLength: 1, maxLength: 256 }
+      employeeId: { type: [string, 'null'], minLength: 1, maxLength: 256 }
       sessionId: { type: [string, 'null'], minLength: 1, maxLength: 256 }
       source:
         oneOf:
@@ -55,14 +53,14 @@ $defs:
   P1EmployeeDelegationDenial:
     type: object
     additionalProperties: false
-    required: [kind, reason, observedAt, executionId, agentId, sessionId, targetEmployeeId, requestSha256, admission, capability]
+    required: [kind, reason, observedAt, executionId, employeeId, sessionId, targetEmployeeId, requestSha256, admission, capability]
     description: Actual normal create attempt rejected before delegated task dispatch or any task/run admission. Never an unsupported flag, caller-authored role claim, or skipped check.
     properties:
       kind: { type: string, const: aglit-employee-delegation-denial-v1 }
       reason: { type: string, const: no-enrolled-same-team-peer }
       observedAt: { type: integer, minimum: 1 }
       executionId: { type: string, minLength: 1, maxLength: 256 }
-      agentId: { type: string, minLength: 1, maxLength: 256 }
+      employeeId: { type: string, minLength: 1, maxLength: 256 }
       sessionId: { type: string, minLength: 1, maxLength: 256 }
       targetEmployeeId: { type: string, minLength: 1, maxLength: 256 }
       requestSha256:

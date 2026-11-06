@@ -10,9 +10,9 @@ export function AgentConfigDialogHost() {
   const isOpen = useAgentConfigStore(state => state.isOpen);
   const close = useAgentConfigStore(state => state.close);
   if (!target || !isOpen) return null;
-  return <DeferredSettingsDialog key={JSON.stringify([target.agentId, target.device?.deviceId])}
+  return <DeferredSettingsDialog key={JSON.stringify([target.employeeId, target.device?.deviceId])}
     onClose={close} load={loadAgentMemoryDialog} dialogProps={{
-      isOpen, onClose: close, agentId: target.agentId,
+      isOpen, onClose: close, employeeId: target.employeeId,
       targetDeviceId: target.device?.deviceId,
       agentName: target.agentName ?? undefined,
       initialAgentConfig: target.initialAgentConfig ?? null,

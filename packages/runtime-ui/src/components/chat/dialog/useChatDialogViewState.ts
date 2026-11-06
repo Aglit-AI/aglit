@@ -14,7 +14,7 @@ import type {
   SessionTodoItem,
   ToolExecutionRecord,
 } from '@aglit-ai/types';
-import { isHiddenAgentId, isHiddenSessionId } from '@aglit-ai/types';
+import { isHiddenEmployeeId, isHiddenSessionId } from '@aglit-ai/types';
 import { useProviderSettingsStore } from '../../../stores/providerSettingsStore';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import {
@@ -34,7 +34,7 @@ type UseChatDialogViewStateParams = {
   initialSession?: SessionConversation | null;
   forkSessionId?: string | null;
   sessionContext?: string | null;
-  agentId: string;
+  employeeId: string;
   autoApproveToolsOverride?: boolean;
   areEquivalentTextChatFillerPhrases: (
     current: string | null | undefined,
@@ -108,13 +108,13 @@ const getApprovalNotificationCache = (): Set<string> => {
 
 const resolveNotificationAgentLabel = (
   initialSession: SessionConversation | null | undefined,
-  agentId: string
+  employeeId: string
 ): string => {
   const sessionAgentName = initialSession?.agentName?.trim();
   if (sessionAgentName) {
     return sessionAgentName;
   }
-  return agentId;
+  return employeeId;
 };
 
 export const useChatDialogViewState = ({
@@ -124,7 +124,7 @@ export const useChatDialogViewState = ({
   initialSession,
   forkSessionId,
   sessionContext,
-  agentId,
+  employeeId,
   autoApproveToolsOverride,
   areEquivalentTextChatFillerPhrases,
 }: UseChatDialogViewStateParams) => {
@@ -487,7 +487,7 @@ export const useChatDialogViewState = ({
 
   const showToolApprovalNotification = useCallback(
     (approvalId: string, trackedSessionId: string) => {
-      if (isHiddenSessionId(trackedSessionId) || isHiddenAgentId(agentId)) {
+      if (isHiddenSessionId(trackedSessionId) || isHiddenEmployeeId(employeeId)) {
         return;
       }
       const cache = getApprovalNotificationCache();
@@ -497,7 +497,7 @@ export const useChatDialogViewState = ({
       }
       cache.add(notificationKey);
 
-      const agentLabel = resolveNotificationAgentLabel(initialSession, agentId);
+      const agentLabel = resolveNotificationAgentLabel(initialSession, employeeId);
       const notificationTitle = `${agentLabel} needs approval`;
       const notificationBody = 'A tool is asking for your approval';
 
@@ -515,7 +515,7 @@ export const useChatDialogViewState = ({
       }
 
       if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-        const chatUrl = buildAppChatUrl(agentId, trackedSessionId);
+        const chatUrl = buildAppChatUrl(employeeId, trackedSessionId);
         const notification = new Notification(notificationTitle, {
           body: notificationBody,
           icon: '/logo.png',
@@ -528,7 +528,7 @@ export const useChatDialogViewState = ({
         };
       }
     },
-    [agentId, initialSession]
+    [employeeId, initialSession]
   );
   const handleApproveToolRef = useRef<any>(undefined);
   const handleStreamRef = useRef<any>(null);

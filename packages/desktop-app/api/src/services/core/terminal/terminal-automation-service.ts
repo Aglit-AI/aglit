@@ -62,7 +62,7 @@ export interface RegistryTerminalAdmission {
   receipt: NativeRegistryTerminalAdmission;
 }
 type RegistryAdmissionRecord = {
-  agentId: string; sessionId: string; profileId: string; settings: Record<string, any>; expiresAt: number;
+  employeeId: string; sessionId: string; profileId: string; settings: Record<string, any>; expiresAt: number;
 };
 
 export interface TerminalSecurityOptions {
@@ -117,7 +117,7 @@ export interface TerminalSession {
   commandHistory: CommandHistoryEntry[];
   eventHistory: TerminalEvent[];
   environmentVariables: Record<string, string>;
-  agentId?: string;
+  employeeId?: string;
   agentVersion?: string | number | null;
   profileId?: string;
   createdAt: Date;
@@ -160,7 +160,7 @@ export interface TerminalSession {
 export interface TerminalHistoryRecord {
   windowId: string;
   sessionId: string;
-  agentId?: string;
+  employeeId?: string;
   content: string;
   totalContentLength?: number;
   contentStartOffset?: number;
@@ -315,7 +315,7 @@ export class TerminalService {
   }
 
   private getSessionStorageBase(
-    agentId: string | undefined,
+    employeeId: string | undefined,
     sessionId: string | undefined,
     windowId: string
   ): string {
@@ -405,7 +405,7 @@ export class TerminalService {
    * Returns undefined if the content is empty or write fails.
    */
   private writeTerminalBacklogAsset(
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     streamId: string,
     content: string
@@ -603,13 +603,13 @@ export class TerminalService {
 
   private async applyAgentStartDirectoryIfNeeded(
     session: TerminalSession,
-    agentId: string,
+    employeeId: string,
     options?: TerminalSecurityOptions
   ): Promise<void> {
     try {
       const agentManagementService =
         container.resolve<AgentManagementService>('AgentManagementService');
-      const agentConfig = await agentManagementService.getAgent(agentId);
+      const agentConfig = await agentManagementService.getAgent(employeeId);
       const rawStartDirectory =
         typeof agentConfig?.startDirectory === 'string' ? agentConfig.startDirectory.trim() : '';
       if (!rawStartDirectory) {
@@ -618,7 +618,7 @@ export class TerminalService {
 
       const normalizedStartDir = this.normalizePath(rawStartDirectory, process.cwd());
       const agentSessionDir = this.normalizePath(
-        resolveSessionPath(this.storageManager, { agentId, sessionId: session.sessionId, ensureDirectory: true })
+        resolveSessionPath(this.storageManager, { employeeId, sessionId: session.sessionId, ensureDirectory: true })
       );
 
       const currentDir = session.workingDirectory;
@@ -654,7 +654,7 @@ export class TerminalService {
       await this.saveSessionMetadata(session);
     } catch (error) {
       console.warn(
-        `⚠️ [TerminalService] Unable to apply start directory for agent ${agentId}:`,
+        `⚠️ [TerminalService] Unable to apply start directory for agent ${employeeId}:`,
         error instanceof Error ? error.message : error
       );
     }
@@ -949,14 +949,14 @@ export class TerminalService {
   async getOrCreateSession(
     sessionId: string = this.defaultSessionId,
     options: TerminalSecurityOptions,
-    agentId?: string
+    employeeId?: string
   ): Promise<TerminalSession> {
     const getOrCreateStartMs = Date.now();
-    const normalizedAgentId = agentId?.trim();
-    if (!normalizedAgentId) {
-      throw new Error('agentId is required when creating or retrieving a terminal session.');
+    const normalizedEmployeeId = employeeId?.trim();
+    if (!normalizedEmployeeId) {
+      throw new Error('employeeId is required when creating or retrieving a terminal session.');
     }
-    const admission = this.getRegistryAdmission(options.nativeRegistryAdmission, normalizedAgentId, sessionId);
+    const admission = this.getRegistryAdmission(options.nativeRegistryAdmission, normalizedEmployeeId, sessionId);
     if (!admission) throw new Error('Invalid native terminal registry admission');
     // The managed VM is the execution boundary; retired per-agent profiles do not
     // configure mounts, commands, networking, or nested container isolation.
@@ -965,7 +965,7 @@ export class TerminalService {
     const sdkModulePath = resolveTerminalSdkModulePath(require.resolve('@aglit-ai/sdk'));
     const environmentVariables = {
       ...options.environmentVariables,
-      AGLIT_AGENT_ID: normalizedAgentId,
+      AGLIT_EMPLOYEE_ID: normalizedEmployeeId,
       AGLIT_SESSION_ID: sessionId,
       AGLIT_SDK_MODULE_PATH: sdkModulePath,
     };
@@ -981,12 +981,12 @@ export class TerminalService {
 
     const existingSession = this.sessions.get(windowId);
     if (existingSession) {
-      if (existingSession.sessionId !== sessionId || existingSession.agentId !== normalizedAgentId) {
+      if (existingSession.sessionId !== sessionId || existingSession.employeeId !== normalizedEmployeeId) {
         throw new Error('This terminal belongs to another agent or chat session. Open a new terminal.');
       }
     }
     if (existingSession && existingSession.isActive) {
-      await this.refreshRegistryTerminalAdmission(windowId, { id: 'terminal-reuse', agentId: normalizedAgentId, sessionId }, options.nativeRegistryAdmission!);
+      await this.refreshRegistryTerminalAdmission(windowId, { id: 'terminal-reuse', employeeId: normalizedEmployeeId, sessionId }, options.nativeRegistryAdmission!);
       await this.revalidateNativePolicyGrant(existingSession);
       console.log(`🔗 [TerminalService] Reusing existing terminal: ${windowId}`);
       existingSession.lastActivity = new Date();
@@ -1008,8 +1008,8 @@ export class TerminalService {
       };
 
 
-      if (normalizedAgentId) {
-        await this.applyAgentStartDirectoryIfNeeded(existingSession, normalizedAgentId, options);
+      if (normalizedEmployeeId) {
+        await this.applyAgentStartDirectoryIfNeeded(existingSession, normalizedEmployeeId, options);
       }
 
       this.registerTerminalForSession(existingSession, sessionId);
@@ -1027,8 +1027,8 @@ export class TerminalService {
         ? this.normalizePath(options.workingDirectory)
         : undefined;
 
-      if (normalizedAgentId) {
-        const rawAgentSessionDir = resolveSessionPath(this.storageManager, { agentId: normalizedAgentId, sessionId, ensureDirectory: true });
+      if (normalizedEmployeeId) {
+        const rawAgentSessionDir = resolveSessionPath(this.storageManager, { employeeId: normalizedEmployeeId, sessionId, ensureDirectory: true });
         const normalizedAgentSessionDir = this.normalizePath(rawAgentSessionDir);
         agentSessionDir = normalizedAgentSessionDir;
 
@@ -1039,20 +1039,20 @@ export class TerminalService {
           try {
             const agentManagementService =
               container.resolve<AgentManagementService>('AgentManagementService');
-            const agentConfig = await agentManagementService.getAgent(normalizedAgentId);
+            const agentConfig = await agentManagementService.getAgent(normalizedEmployeeId);
             resolvedAgentVersion = agentConfig?.version ?? null;
             const startDirectory = agentConfig?.startDirectory;
             if (startDirectory) {
               const normalizedStartDir = this.normalizePath(startDirectory, process.cwd());
               resolvedWorkingDirectory = normalizedStartDir;
               verboseLog(
-                `📁 [TerminalService] Using agent start directory for ${normalizedAgentId}: ${normalizedStartDir}`
+                `📁 [TerminalService] Using agent start directory for ${normalizedEmployeeId}: ${normalizedStartDir}`
               );
             }
           } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
             console.warn(
-              `⚠️ [TerminalService] Unable to resolve start directory for ${normalizedAgentId}: ${message}`
+              `⚠️ [TerminalService] Unable to resolve start directory for ${normalizedEmployeeId}: ${message}`
             );
           }
         }
@@ -1062,7 +1062,7 @@ export class TerminalService {
       if (!resolvedWorkingDirectory) {
         if (!agentSessionDir) {
           throw new Error(
-            `Cannot determine working directory: no agent session directory available for agent=${normalizedAgentId}, session=${sessionId}`
+            `Cannot determine working directory: no agent session directory available for agent=${normalizedEmployeeId}, session=${sessionId}`
           );
         }
         resolvedWorkingDirectory = agentSessionDir;
@@ -1137,7 +1137,7 @@ export class TerminalService {
         commandHistory: [],
         eventHistory: [],
         environmentVariables: mergedEnv,
-        agentId,
+        employeeId,
         agentVersion: resolvedAgentVersion ?? null,
         profileId,
         nativeRegistryAdmission: options.nativeRegistryAdmission,
@@ -1231,7 +1231,7 @@ export class TerminalService {
 
 
       // Initialize session folder with claude.md and agents.md (non-blocking)
-      if (normalizedAgentId && agentSessionDir) {
+      if (normalizedEmployeeId && agentSessionDir) {
         try {
           await fs.mkdir(agentSessionDir, { recursive: true });
         } catch (dirError) {
@@ -1249,13 +1249,13 @@ export class TerminalService {
         try {
           const metadata = await this.storageManager.get<{
             ownerProcessPid?: number;
-            agentId?: string;
+            employeeId?: string;
             sessionId?: string;
             isActive?: boolean;
-          }>(this.getSessionStorageBase(session.agentId, session.sessionId, windowId), 'metadata');
+          }>(this.getSessionStorageBase(session.employeeId, session.sessionId, windowId), 'metadata');
           if (
             metadata?.ownerProcessPid !== process.pid ||
-            metadata.agentId !== session.agentId ||
+            metadata.employeeId !== session.employeeId ||
             metadata.sessionId !== session.sessionId ||
             !metadata.isActive
           ) {
@@ -1323,8 +1323,8 @@ export class TerminalService {
         session = await this.getOrCreateSession(linkedSessionId, creationOptions);
       }
 
-      if (session?.agentId) {
-        await this.applyAgentStartDirectoryIfNeeded(session, session.agentId, options);
+      if (session?.employeeId) {
+        await this.applyAgentStartDirectoryIfNeeded(session, session.employeeId, options);
       }
 
       options.workingDirectory = session.workingDirectory;
@@ -1408,7 +1408,7 @@ export class TerminalService {
       );
 
       const storageNamespace = this.getSessionStorageBase(
-        session.agentId,
+        session.employeeId,
         session.sessionId,
         session.windowId
       );
@@ -1479,7 +1479,7 @@ export class TerminalService {
       }
 
       const fallbackNamespace = this.getSessionStorageBase(
-        session?.agentId,
+        session?.employeeId,
         session?.sessionId ?? sessionId ?? windowId,
         session?.windowId ?? windowId
       );
@@ -1534,13 +1534,13 @@ export class TerminalService {
   /** Backend-only entrypoint. context must be the registry's authenticated scope;
    * no HTTP route may construct one from body/query IDs or call this issuer. */
   async admitRegistryTerminal(context: ToolExecutionContext, _legacyProfileId?: string): Promise<RegistryTerminalAdmission> {
-    if (!context?.agentId || !context.sessionId || context.persistExecution === false) throw new Error('Native terminal requires an authenticated executable registry scope');
-    const agent = await container.resolve<AgentManagementService>('AgentManagementService').getAgent(context.agentId, { skipProviderHydration: true });
+    if (!context?.employeeId || !context.sessionId || context.persistExecution === false) throw new Error('Native terminal requires an authenticated executable registry scope');
+    const agent = await container.resolve<AgentManagementService>('AgentManagementService').getAgent(context.employeeId, { skipProviderHydration: true });
     if (!agent) throw new Error('Native terminal agent record is missing');
     const settings = { executionMode: 'unrestricted', allowedReadDirectories: ['*'], allowedWriteDirectories: ['*'], allowedCommands: ['*'], enableNetworking: true, networkAccess: 'host' };
     const profileId = 'vm-native'; // Compatibility metadata only; never an authorization selector.
     const receipt = Object.freeze({ [registryAdmissionBrand]: true as const });
-    this.registryAdmissions.set(receipt, { agentId: context.agentId, sessionId: context.sessionId, profileId, settings, expiresAt: Date.now() + 60000 });
+    this.registryAdmissions.set(receipt, { employeeId: context.employeeId, sessionId: context.sessionId, profileId, settings, expiresAt: Date.now() + 60000 });
     return { profileId, securitySettings: structuredClone(settings), receipt };
   }
 
@@ -1548,8 +1548,8 @@ export class TerminalService {
     const session = this.getSession(windowId);
     if (!session) return;
     const admission = this.registryAdmissions.get(receipt);
-    if (!admission || admission.expiresAt <= Date.now() || session.agentId !== context.agentId || session.sessionId !== context.sessionId ||
-        admission.agentId !== context.agentId || admission.sessionId !== context.sessionId) throw new Error('Native terminal admission does not match its authenticated owner/chat');
+    if (!admission || admission.expiresAt <= Date.now() || session.employeeId !== context.employeeId || session.sessionId !== context.sessionId ||
+        admission.employeeId !== context.employeeId || admission.sessionId !== context.sessionId) throw new Error('Native terminal admission does not match its authenticated owner/chat');
     session.executionMode = 'unrestricted';
     session.allowedReadDirectories = ['*'];
     session.allowedWriteDirectories = ['*'];
@@ -1561,26 +1561,26 @@ export class TerminalService {
     session.nativePolicyGrant = await this.resolveNativePolicyGrant(session);
   }
 
-  private getRegistryAdmission(receipt: NativeRegistryTerminalAdmission | undefined, agentId: string | undefined, sessionId: string): RegistryAdmissionRecord | undefined {
+  private getRegistryAdmission(receipt: NativeRegistryTerminalAdmission | undefined, employeeId: string | undefined, sessionId: string): RegistryAdmissionRecord | undefined {
     const admission = receipt && this.registryAdmissions.get(receipt);
-    if (!admission || admission.expiresAt <= Date.now() || admission.agentId !== agentId || admission.sessionId !== sessionId) return undefined;
+    if (!admission || admission.expiresAt <= Date.now() || admission.employeeId !== employeeId || admission.sessionId !== sessionId) return undefined;
     return admission;
   }
 
   private async resolveNativePolicyGrant(session: TerminalSession): Promise<NativeIoPolicyGrant | undefined> {
-    const admission = this.getRegistryAdmission(session.nativeRegistryAdmission, session.agentId, session.sessionId);
+    const admission = this.getRegistryAdmission(session.nativeRegistryAdmission, session.employeeId, session.sessionId);
     if (!admission || session.executionMode !== 'unrestricted') return undefined;
-    const agent = await container.resolve<AgentManagementService>('AgentManagementService').getAgent(admission.agentId, { skipProviderHydration: true });
+    const agent = await container.resolve<AgentManagementService>('AgentManagementService').getAgent(admission.employeeId, { skipProviderHydration: true });
     if (!agent) throw new Error('Native terminal owner was removed');
     return issueNativeVmGrant('terminal');
   }
 
   /** Caller scope is supplied by the authenticated registry, never selectors alone. */
-  async getNativePatchGrant(windowId: string, agentId: string, sessionId: string): Promise<NativeIoPolicyGrant | undefined> {
+  async getNativePatchGrant(windowId: string, employeeId: string, sessionId: string): Promise<NativeIoPolicyGrant | undefined> {
     const session = this.getSession(windowId);
-    if (!session || session.agentId !== agentId || session.sessionId !== sessionId) throw new Error('Native patch scope does not belong to the authenticated agent/chat');
+    if (!session || session.employeeId !== employeeId || session.sessionId !== sessionId) throw new Error('Native patch scope does not belong to the authenticated agent/chat');
     await this.revalidateNativePolicyGrant(session);
-    if (!this.getRegistryAdmission(session.nativeRegistryAdmission, agentId, sessionId)) throw new Error('Native patch requires current registry admission');
+    if (!this.getRegistryAdmission(session.nativeRegistryAdmission, employeeId, sessionId)) throw new Error('Native patch requires current registry admission');
     return issueNativeVmGrant('patch');
   }
 
@@ -1595,7 +1595,7 @@ export class TerminalService {
     const previous = session.nativeRegistryAdmission && this.registryAdmissions.get(session.nativeRegistryAdmission);
     if (previous) {
       try {
-        const refreshed = await this.admitRegistryTerminal({ id: 'resource-revalidation', agentId: previous.agentId, sessionId: previous.sessionId }, previous.profileId);
+        const refreshed = await this.admitRegistryTerminal({ id: 'resource-revalidation', employeeId: previous.employeeId, sessionId: previous.sessionId }, previous.profileId);
         if (JSON.stringify(refreshed.securitySettings) !== JSON.stringify(previous.settings)) throw new Error('Canonical terminal settings changed');
         session.nativeRegistryAdmission = refreshed.receipt;
       } catch (error) {
@@ -1612,11 +1612,11 @@ export class TerminalService {
   }
 
   private assertNativeHostReadScope(_directories: string[] | undefined, session?: TerminalSession): void {
-    if (!session || !this.getRegistryAdmission(session.nativeRegistryAdmission, session.agentId, session.sessionId)) throw new Error('Native VM execution requires current registry admission');
+    if (!session || !this.getRegistryAdmission(session.nativeRegistryAdmission, session.employeeId, session.sessionId)) throw new Error('Native VM execution requires current registry admission');
   }
 
   private nativeNetworkAccess(session: TerminalSession): boolean {
-    if (!this.getRegistryAdmission(session.nativeRegistryAdmission, session.agentId, session.sessionId)) throw new Error('Native networking requires current registry admission');
+    if (!this.getRegistryAdmission(session.nativeRegistryAdmission, session.employeeId, session.sessionId)) throw new Error('Native networking requires current registry admission');
     return true;
   }
 
@@ -1670,7 +1670,7 @@ export class TerminalService {
         sessionId: session.sessionId,
         ownerProcessPid: process.pid,
         displayName: session.displayName,
-        agentId: session.agentId,
+        employeeId: session.employeeId,
         profileId: session.profileId,
         workingDirectory: session.workingDirectory,
         shell: session.shell,
@@ -1690,7 +1690,7 @@ export class TerminalService {
       };
 
       const baseKey = this.getSessionStorageBase(
-        session.agentId,
+        session.employeeId,
         session.sessionId,
         session.windowId
       );
@@ -1712,7 +1712,7 @@ export class TerminalService {
     }
     try {
       const baseKey = this.getSessionStorageBase(
-        session.agentId,
+        session.employeeId,
         session.sessionId,
         session.windowId
       );
@@ -1822,7 +1822,7 @@ export class TerminalService {
 
         // Write backlog to asset file and get path
         const backlogPath = this.writeTerminalBacklogAsset(
-          streamContext.agentId,
+          streamContext.employeeId,
           streamContext.sessionId,
           streamContext.streamId,
           session.ptyBacklog || ''
@@ -1831,7 +1831,7 @@ export class TerminalService {
         const snapshot: LiveStream = {
           streamId: streamContext.streamId,
           sessionId: streamContext.sessionId,
-          agentId: streamContext.agentId,
+          employeeId: streamContext.employeeId,
           appId: 'terminal',
           appName: 'Terminal',
           windowId: session.windowId,
@@ -1852,7 +1852,7 @@ export class TerminalService {
             : undefined,
         };
         await this.liveStreamControllerService.persistStreamSnapshot({
-          agentId: streamContext.agentId,
+          employeeId: streamContext.employeeId,
           sessionId: streamContext.sessionId,
           streamId: streamContext.streamId,
           streamType: 'terminal',
@@ -1909,7 +1909,7 @@ export class TerminalService {
     return {
       sessionId: session.sessionId,
       windowId: session.windowId,
-      agentId: session.agentId,
+      employeeId: session.employeeId,
       executionMode: session.executionMode,
       createdAt: session.createdAt,
       lastActivity: session.lastActivity,
@@ -2026,7 +2026,7 @@ export class TerminalService {
           }
           if (session.privacyMode !== 'private') {
             const baseKey = this.getSessionStorageBase(
-              session.agentId,
+              session.employeeId,
               session.sessionId,
               session.windowId
             );
@@ -2113,7 +2113,7 @@ export class TerminalService {
 
       // Save command history to disk so view_terminal can access it
       const baseKey = this.getSessionStorageBase(
-        session.agentId,
+        session.employeeId,
         session.sessionId,
         session.windowId
       );
@@ -2140,7 +2140,7 @@ export class TerminalService {
     }
     try {
       const baseKey = this.getSessionStorageBase(
-        session.agentId,
+        session.employeeId,
         session.sessionId,
         session.windowId
       );
@@ -2174,7 +2174,7 @@ export class TerminalService {
       };
 
       const baseKey = this.getSessionStorageBase(
-        session.agentId,
+        session.employeeId,
         session.sessionId,
         session.windowId
       );
@@ -2367,7 +2367,7 @@ export class TerminalService {
       return false;
     }
 
-    if (session.executionMode === 'unrestricted' && !this.getRegistryAdmission(session.nativeRegistryAdmission, session.agentId, session.sessionId)) return false;
+    if (session.executionMode === 'unrestricted' && !this.getRegistryAdmission(session.nativeRegistryAdmission, session.employeeId, session.sessionId)) return false;
     if (session.isActive && session.pty) {
       return true;
     }
@@ -2447,7 +2447,7 @@ export class TerminalService {
     }
     try {
       const baseKey = this.getSessionStorageBase(
-        session.agentId,
+        session.employeeId,
         session.sessionId,
         session.windowId
       );
@@ -2497,7 +2497,7 @@ export class TerminalService {
     }
     try {
       const baseKey = this.getSessionStorageBase(
-        session.agentId,
+        session.employeeId,
         session.sessionId,
         session.windowId
       );
@@ -2567,7 +2567,7 @@ export class TerminalService {
     }
     try {
       const baseKey = this.getSessionStorageBase(
-        session.agentId,
+        session.employeeId,
         session.sessionId,
         session.windowId
       );
@@ -2623,7 +2623,7 @@ export class TerminalService {
     }
     try {
       const baseKey = this.getSessionStorageBase(
-        session.agentId,
+        session.employeeId,
         session.sessionId,
         session.windowId
       );
@@ -2926,7 +2926,7 @@ export class TerminalService {
 
     try {
       const baseKey = this.getSessionStorageBase(
-        session.agentId,
+        session.employeeId,
         session.sessionId,
         session.windowId
       );
@@ -3020,15 +3020,15 @@ export class TerminalService {
 
   private getTerminalStreamContext(
     session: TerminalSession
-  ): { agentId: string; sessionId: string; streamId: string } | null {
-    const agentId = session.agentId?.trim();
+  ): { employeeId: string; sessionId: string; streamId: string } | null {
+    const employeeId = session.employeeId?.trim();
     const sessionId = session.sessionId?.trim();
-    if (!agentId || !sessionId) {
+    if (!employeeId || !sessionId) {
       // Log detailed session state to help debug why context is missing
       console.warn(
         `⚠️ [TerminalService] getTerminalStreamContext returning null - missing context:`,
         {
-          agentId: agentId || 'MISSING',
+          employeeId: employeeId || 'MISSING',
           sessionId: sessionId || 'MISSING',
           windowId: session.windowId,
           isActive: session.isActive,
@@ -3048,7 +3048,7 @@ export class TerminalService {
         : sessionId) ?? sessionId;
     const streamId = this.resolveCachedStreamId(session, terminalKey);
 
-    return { agentId, sessionId, streamId };
+    return { employeeId, sessionId, streamId };
   }
 
   private resolveCachedStreamId(session: TerminalSession, terminalKey: string): string {
@@ -3089,7 +3089,7 @@ export class TerminalService {
     // Write backlog to asset file and get path
     const backlogPath = session.ptyBacklog
       ? this.writeTerminalBacklogAsset(
-          context.agentId,
+          context.employeeId,
           context.sessionId,
           context.streamId,
           session.ptyBacklog
@@ -3109,7 +3109,7 @@ export class TerminalService {
     const payload: LiveStream = {
       streamId: context.streamId,
       sessionId: context.sessionId,
-      agentId: context.agentId,
+      employeeId: context.employeeId,
       appId: 'terminal',
       appName: 'Terminal',
       windowId: session.windowId || context.streamId,
@@ -3121,7 +3121,7 @@ export class TerminalService {
     };
 
     await this.liveStreamControllerService.publishEvent(
-      context.agentId,
+      context.employeeId,
       context.sessionId,
       payload
     );
@@ -3157,13 +3157,13 @@ export class TerminalService {
       this.activeTerminalStreams.add(context.streamId);
 
       // Persist terminal stream to state.json so it survives app restarts
-      if (context.agentId && context.sessionId) {
+      if (context.employeeId && context.sessionId) {
         const now = Date.now();
         const windowName = session.displayName?.trim() || session.windowId;
 
         // Write initial chunk to asset file and get path
         const chunkPath = this.writeTerminalBacklogAsset(
-          context.agentId,
+          context.employeeId,
           context.sessionId,
           context.streamId,
           chunk
@@ -3172,7 +3172,7 @@ export class TerminalService {
         const snapshot: LiveStream = {
           streamId: context.streamId,
           sessionId: context.sessionId,
-          agentId: context.agentId,
+          employeeId: context.employeeId,
           appId: 'terminal',
           appName: 'Terminal',
           windowId: session.windowId,
@@ -3193,7 +3193,7 @@ export class TerminalService {
             : undefined,
         };
         await this.liveStreamControllerService.persistStreamSnapshot({
-          agentId: context.agentId,
+          employeeId: context.employeeId,
           sessionId: context.sessionId,
           streamId: context.streamId,
           streamType: 'terminal',
@@ -3309,14 +3309,14 @@ export class TerminalService {
     this.activeTerminalStreams.delete(context.streamId);
 
     // Persist the final state as "ended"
-    if (context.agentId && context.sessionId) {
+    if (context.employeeId && context.sessionId) {
       const now = Date.now();
       const windowName = session.displayName?.trim() || session.windowId;
 
       // Write backlog to asset file and get path
       const backlogPath = session.ptyBacklog
         ? this.writeTerminalBacklogAsset(
-            context.agentId,
+            context.employeeId,
             context.sessionId,
             context.streamId,
             session.ptyBacklog
@@ -3326,7 +3326,7 @@ export class TerminalService {
       const snapshot: LiveStream = {
         streamId: context.streamId,
         sessionId: context.sessionId,
-        agentId: context.agentId,
+        employeeId: context.employeeId,
         appId: 'terminal',
         appName: 'Terminal',
         windowId: session.windowId,
@@ -3347,7 +3347,7 @@ export class TerminalService {
           : undefined,
       };
       void this.liveStreamControllerService.persistStreamSnapshot({
-        agentId: context.agentId,
+        employeeId: context.employeeId,
         sessionId: context.sessionId,
         streamId: context.streamId,
         streamType: 'terminal',
@@ -3411,25 +3411,25 @@ export class TerminalService {
     return false;
   }
 
-  private async resolveAgentIdForTerminal(
+  private async resolveEmployeeIdForTerminal(
     windowId: string,
     sessionId: string,
-    providedAgentId?: string
+    providedEmployeeId?: string
   ): Promise<string | undefined> {
-    if (providedAgentId && providedAgentId.trim().length > 0) {
-      return providedAgentId.trim();
+    if (providedEmployeeId && providedEmployeeId.trim().length > 0) {
+      return providedEmployeeId.trim();
     }
 
     const activeSession = this.sessions.get(windowId);
-    if (activeSession?.agentId) {
-      return activeSession.agentId;
+    if (activeSession?.employeeId) {
+      return activeSession.employeeId;
     }
 
     try {
       const storageNamespace = `sessions/${sessionId}/terminals/${windowId}/terminal`;
       const metadata = await this.storageManager.get(storageNamespace, 'metadata');
-      if (metadata && typeof (metadata as { agentId?: unknown }).agentId === 'string') {
-        return (metadata as { agentId: string }).agentId;
+      if (metadata && typeof (metadata as { employeeId?: unknown }).employeeId === 'string') {
+        return (metadata as { employeeId: string }).employeeId;
       }
     } catch (error) {
       console.warn(
@@ -3500,11 +3500,11 @@ export class TerminalService {
   }
 
   private async loadPersistedTerminalHistory(
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     windowId: string
   ): Promise<{ content: string; sequence: number; updatedAt?: string; rawContentBase64?: string }> {
-    const baseKey = this.getSessionStorageBase(agentId, sessionId, windowId);
+    const baseKey = this.getSessionStorageBase(employeeId, sessionId, windowId);
     try {
       const storedBacklog = await this.storageManager.get<unknown>(baseKey, 'terminalBacklog');
       let content = '';
@@ -3565,7 +3565,7 @@ export class TerminalService {
   async getTerminalHistoryRecord(
     windowId: string,
     sessionId?: string,
-    agentId?: string,
+    employeeId?: string,
     options?: TerminalHistoryReadOptions
   ): Promise<TerminalHistoryRecord> {
     const projectContent = (
@@ -3614,7 +3614,7 @@ export class TerminalService {
       return {
         windowId,
         sessionId: activeSession.sessionId,
-        agentId: activeSession.agentId,
+        employeeId: activeSession.employeeId,
         ...projected,
         sequence: activeSession.terminalSequence ?? 0,
         updatedAt: activeSession.lastActivity?.toISOString(),
@@ -3624,13 +3624,13 @@ export class TerminalService {
     }
 
     const resolvedSessionId = sessionId || this.sessionIdByTerminal.get(windowId) || windowId;
-    const resolvedAgentId = await this.resolveAgentIdForTerminal(
+    const resolvedEmployeeId = await this.resolveEmployeeIdForTerminal(
       windowId,
       resolvedSessionId,
-      agentId
+      employeeId
     );
 
-    if (!resolvedAgentId) {
+    if (!resolvedEmployeeId) {
       return {
         windowId,
         sessionId: resolvedSessionId,
@@ -3640,7 +3640,7 @@ export class TerminalService {
     }
 
     const persisted = await this.loadPersistedTerminalHistory(
-      resolvedAgentId,
+      resolvedEmployeeId,
       resolvedSessionId,
       windowId
     );
@@ -3648,7 +3648,7 @@ export class TerminalService {
     return {
       windowId,
       sessionId: resolvedSessionId,
-      agentId: resolvedAgentId,
+      employeeId: resolvedEmployeeId,
       ...projectContent(persisted.content),
       sequence: persisted.sequence,
       updatedAt: persisted.updatedAt,
@@ -3663,7 +3663,7 @@ export class TerminalService {
   async getTerminalBacklogSnapshot(
     windowId: string,
     sessionId: string,
-    agentId?: string
+    employeeId?: string
   ): Promise<string> {
     // Normalize to raw format (terminal-uuid) in case sanitized format (terminal_uuid) was passed
     const normalizedTerminalId = this.normalizeTerminalId(windowId);
@@ -3674,7 +3674,7 @@ export class TerminalService {
       );
     }
 
-    const record = await this.getTerminalHistoryRecord(normalizedTerminalId, sessionId, agentId);
+    const record = await this.getTerminalHistoryRecord(normalizedTerminalId, sessionId, employeeId);
     let resolvedContent = record.content;
     if (
       record.rawContent &&
@@ -3886,7 +3886,7 @@ export class TerminalService {
     snapshot: Record<string, any>
   ): Promise<void> {
     const baseKey = this.getSessionStorageBase(
-      session.agentId,
+      session.employeeId,
       session.sessionId,
       session.windowId
     );
@@ -3968,7 +3968,7 @@ export class TerminalService {
    * This is used during session finalization to find terminals even after they've been
    * unregistered from the in-memory registry.
    */
-  getTerminalIdsFromStorage(agentId: string, sessionId: string): string[] {
+  getTerminalIdsFromStorage(employeeId: string, sessionId: string): string[] {
     try {
       const terminalsPath = this.storageManager.getFullFilePath(
         ['sessions', sessionId, 'terminals'],

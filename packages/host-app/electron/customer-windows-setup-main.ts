@@ -156,7 +156,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       assertWindow(); if (result.response !== 1) throw new Error('Account copy cancelled');
     },
   });
-  const oauthAccounts=createCustomerWindowsOAuthAccounts({profile,resources:process.resourcesPath,storage:localStorage,assertRuntime,
+  const oauthAccounts=createCustomerWindowsOAuthAccounts({profile,resources:process.resourcesPath,storage:localStorage,assertRuntime,oauthWindow:()=>assertWindow(),
     openOAuthUrl:async url=>{assertWindow();await shell.openExternal(url);}});
   const recordModelAccount=(view:CustomerModelAccountView)=>{
     modelAccounts=[...modelAccounts.filter(account=>account.provider!==view.provider),view];
@@ -566,9 +566,9 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
   });
   const readDownloadObservation = async (since:number,producerSourceCommit:string,viewer?:object) => {
       assertRuntime();const draft=await choices.read(),state=await setup.getState(),connection=await setup.getConnection();
-      if(!draft?.primaryProvider||!draft.model||state.vm.runtime?.state!=='ready'||!state.vm.configuration?.agentId)throw Error('Actual configured Windows guest required');
+      if(!draft?.primaryProvider||!draft.model||state.vm.runtime?.state!=='ready'||!state.vm.configuration?.employeeId)throw Error('Actual configured Windows guest required');
       const result=await connection.readDownloadObservation({provider:draft.primaryProvider,model:draft.model,employeeName:draft.employeeName,systemPrompt:draft.systemPrompt,producerSourceCommit,since,...(viewer?{viewer}:{})});
-      if(result.runtime.agentId!==state.vm.configuration.agentId||acceptanceContract.canonical(draft)!==acceptanceContract.canonical(await choices.read()))throw Error('Original Windows configuration changed');
+      if(result.runtime.employeeId!==state.vm.configuration.employeeId||acceptanceContract.canonical(draft)!==acceptanceContract.canonical(await choices.read()))throw Error('Original Windows configuration changed');
       const buildIdentity=result.buildIdentity;if(!buildIdentity||! /^[a-f0-9]{40}$/.test(buildIdentity.sourceCommit)||! /^[a-f0-9]{64}$/.test(buildIdentity.fingerprint))throw Error('Original observed Windows build required');
       return{configuration:{draftSha256:acceptanceContract.hash(acceptanceContract.canonical(draft)),nameSha256:acceptanceContract.hash(draft.employeeName),instructionsSha256:acceptanceContract.hash(draft.systemPrompt),provider:draft.primaryProvider,model:draft.model},
         guest:{vmId:connection.enrollment.vmId,enrollmentSha256:acceptanceContract.hash(acceptanceContract.canonical(connection.enrollment)),guestOwnerSha256:result.ownerSha256,guestIdentitySha256:result.guestIdentitySha256,providerIdentitySha256:result.providerIdentitySha256,guestSourceCommit:buildIdentity.sourceCommit,guestFingerprint:buildIdentity.fingerprint,modelSelectionSha256:result.selectionSha256,providerAccountSha256:result.accountSha256,configurationSha256:result.configurationSha256,factoryArchiveSha256:null,factoryCheckpointSha256:null},runtime:{...result.runtime,hostReadStartedAt:result.hostReadStartedAt,hostReadCompletedAt:result.hostReadCompletedAt,guestReadStartedAt:result.guestReadStartedAt,guestReadCompletedAt:result.guestReadCompletedAt},...(result.input?{input:{...result.input,hostReadStartedAt:result.hostReadStartedAt,hostReadCompletedAt:result.hostReadCompletedAt,guestReadStartedAt:result.guestReadStartedAt,guestReadCompletedAt:result.guestReadCompletedAt}}:{})};
@@ -610,7 +610,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
         if(action==='stop-vm'){
           if(!Object.values(qualification.progress()).every(Boolean))throw Error('Complete original public proof before stopping its guest');
           const state=await setup.getState(),draft=await choices.readReady(),vmId=state.vm.vmId;
-          if(state.vm.state!=='enrolled'||!vmId||!state.vm.configuration?.agentId)throw Error('Original configured qualification guest required');
+          if(state.vm.state!=='enrolled'||!vmId||!state.vm.configuration?.employeeId)throw Error('Original configured qualification guest required');
           await setup.assertEnrolledVm(vmId);await qualification.assert();
           const connection=await setup.getConnection();
           for(;;){
@@ -625,7 +625,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
               // Unknown work, transport failures and revoked custody still deny.
               await new Promise<void>(resolve=>setTimeout(resolve,1000));continue;
             }
-            if(observed.runtime?.agentId!==state.vm.configuration.agentId||observed.runtime.sessionState!=='completed'||!observed.runtime.nativeToolChecks)throw Error('Original completed qualification work required');
+            if(observed.runtime?.employeeId!==state.vm.configuration.employeeId||observed.runtime.sessionState!=='completed'||!observed.runtime.nativeToolChecks)throw Error('Original completed qualification work required');
             break;
           }
           await setup.assertEnrolledVm(vmId);await qualification.assert();
@@ -652,10 +652,10 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     closeOriginalVm:async(intent:CustomerHostVmCloseIntent)=>{const previous=closingRequests;let saved=false;closingRequests=true;try{await joinOwnedSetup();await setup.closeOriginalVm(intent);saved=true;}finally{if((!saved||intent!=='host-close')&&!previous)closingRequests=false;}},
     verifyPublicRelease:async(data:{selector:CustomerPublicReleaseCheck;requestId:string;buildFingerprint?:string;observe?:true})=>{
       assertRuntime();assertNoQualificationOwner();const state=await setup.getState(),draft=await choices.read();
-      if(state.vm.runtime?.state!=='ready'||!state.vm.configuration?.agentId||!draft)throw Error('Original configured Windows guest required');
-      const connection=await setup.getConnection(),result=await connection.verifyPublicRelease({...data,agentId:state.vm.configuration.agentId});
-      if(result.agentId!==state.vm.configuration.agentId||result.vmId!==connection.enrollment.vmId||result.provider!==draft.primaryProvider||result.model!==draft.model||acceptanceContract.canonical(draft)!==acceptanceContract.canonical(await choices.read()))throw Error('Original release verification configuration changed');
-      assertRuntime();assertNoQualificationOwner();if((await setup.getState()).vm.configuration?.agentId!==result.agentId)throw Error('Original configured agent changed');return result;
+      if(state.vm.runtime?.state!=='ready'||!state.vm.configuration?.employeeId||!draft)throw Error('Original configured Windows guest required');
+      const connection=await setup.getConnection(),result=await connection.verifyPublicRelease({...data,employeeId:state.vm.configuration.employeeId});
+      if(result.employeeId!==state.vm.configuration.employeeId||result.vmId!==connection.enrollment.vmId||result.provider!==draft.primaryProvider||result.model!==draft.model||acceptanceContract.canonical(draft)!==acceptanceContract.canonical(await choices.read()))throw Error('Original release verification configuration changed');
+      assertRuntime();assertNoQualificationOwner();if((await setup.getState()).vm.configuration?.employeeId!==result.employeeId)throw Error('Original configured agent changed');return result;
     },
     readDownloadObservation,
     refreshDevelopmentProductUi:async(connection:CustomerHostProductConnection)=>{if(!deps.developmentApplication||app.isPackaged)throw Error('Original development application required');if(!await setup.refreshDevelopmentApplication(()=>connection.detach()))return connection;return (await setup.getConnection()).openProductUi();},
@@ -666,7 +666,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     readHostUpdateIdentity:async()=>{assertRuntime();assertNoQualificationOwner();const preservation=await setup.inspectCurrentCustomerUpdate();if(preservation.powerState!=='running')throw Error('Original running customer guest required');const connection=await setup.getConnection();return{preservation,guest:connection.enrollment};},
     prepareCurrentCustomerUpdate:(producerSourceCommit:string,detach:() => Promise<void>) => { assertNoQualificationOwner();return setup.prepareCurrentCustomerUpdate(async () => {
       const observed = await readDownloadObservation(0, producerSourceCommit);
-      return acceptanceContract.hash(acceptanceContract.canonical({configuration:observed.configuration, guest:observed.guest, agentId:observed.runtime.agentId}));
+      return acceptanceContract.hash(acceptanceContract.canonical({configuration:observed.configuration, guest:observed.guest, employeeId:observed.runtime.employeeId}));
     }, detach); },
     assertDownloadCleanup:async()=>{
       // UI guestPower groups non-running states. Only the native resource

@@ -2659,7 +2659,7 @@ def check_auth():
     for auth_path in auth_paths:
         url = (
             f"http://127.0.0.1:{effective_remote_port}{auth_path}"
-            "?workspaceId=probe&deviceId=probe-device&mode=chat&agentId=root-agent"
+            "?workspaceId=probe&deviceId=probe-device&mode=chat&employeeId=root-agent"
         )
         req = urllib.request.Request(url, headers={"Accept": "application/json"})
         try:
@@ -5451,7 +5451,7 @@ def preserve_guest_private_workspaces(vm_name, guest, expected_active_id):
         'deviceId': guest['deviceId'],
         'deviceIdentity': own[0]['deviceIdentity'],
         'workspaces': [{key: entry.get(key) for key in
-                        ('workspaceId', 'slug', 'primaryAssistantAgentId')}
+                        ('workspaceId', 'slug', 'primaryAssistantEmployeeId')}
                        for entry in own[0].get('workspaces', [])],
     }
     source = base64.b64decode(guest['privateWorkspacePreservationScriptBase64'], validate=True)
@@ -8037,7 +8037,7 @@ def check_auth():
     for auth_path in auth_paths:
         url = (
             f"http://127.0.0.1:{effective_remote_port}{auth_path}"
-            "?workspaceId=probe&deviceId=probe-device&mode=chat&agentId=root-agent"
+            "?workspaceId=probe&deviceId=probe-device&mode=chat&employeeId=root-agent"
         )
         req = urllib.request.Request(url, headers={"Accept": "application/json"})
         try:
@@ -10808,7 +10808,7 @@ def preserve_guest_private_workspaces(vm_name, guest, expected_active_id):
         'deviceId': guest['deviceId'],
         'deviceIdentity': own[0]['deviceIdentity'],
         'workspaces': [{key: entry.get(key) for key in
-                        ('workspaceId', 'slug', 'primaryAssistantAgentId')}
+                        ('workspaceId', 'slug', 'primaryAssistantEmployeeId')}
                        for entry in own[0].get('workspaces', [])],
     }
     source = base64.b64decode(guest['privateWorkspacePreservationScriptBase64'], validate=True)

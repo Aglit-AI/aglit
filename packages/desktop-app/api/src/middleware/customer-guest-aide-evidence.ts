@@ -6,7 +6,7 @@ import {
   aideTaskGoal,
   type AideControllerJournal,
 } from '../services/task/aide-controller-service';
-import { getTaskDefinitionAgentId } from '../services/task/task-definition-contract';
+import { getTaskDefinitionEmployeeId } from '../services/task/task-definition-contract';
 import { assertCanonicalChatScope } from './canonical-chat-scope';
 
 export type CustomerGuestAideEvidence = Readonly<{
@@ -23,27 +23,27 @@ export type CustomerGuestAideEvidence = Readonly<{
 export async function readCustomerGuestAideEvidence(input: {
   storage: FileStorageManager;
   task: Task;
-  agentId: string;
+  employeeId: string;
   deviceId: string;
   requestedRunId?: string;
   readRoot(taskId: string): Promise<Task | null>;
   canReadRoot(task: Task): boolean;
 }): Promise<CustomerGuestAideEvidence | null> {
-  const { storage, task, agentId, deviceId } = input;
+  const { storage, task, employeeId, deviceId } = input;
   const sessionId = (task as unknown as Record<string, unknown>).chatSessionId;
-  if (task.source !== 'aide-experiment' || getTaskDefinitionAgentId(task) !== agentId ||
+  if (task.source !== 'aide-experiment' || getTaskDefinitionEmployeeId(task) !== employeeId ||
       !task.parentTaskId || typeof sessionId !== 'string') return null;
   const binding = await storage.get<{
     kind: string; taskId: string; runId: string; sessionId: string;
-    agentId: string; rootRunId: string;
+    employeeId: string; rootRunId: string;
   }>('task-aide-controller', `leaf:${task.id}`);
   if (!binding || !['experiment', 'review'].includes(binding.kind) || binding.taskId !== task.id ||
-      binding.agentId !== agentId || binding.sessionId !== sessionId ||
+      binding.employeeId !== employeeId || binding.sessionId !== sessionId ||
       !binding.runId || !binding.rootRunId ||
       input.requestedRunId !== undefined && input.requestedRunId !== binding.runId) return null;
   const controller = new AideControllerService(storage);
   const ownsJournal = (journal: AideControllerJournal | null): journal is AideControllerJournal =>
-    !!journal && journal.root?.taskId === journal.rootTaskId && journal.root.agentId === agentId &&
+    !!journal && journal.root?.taskId === journal.rootTaskId && journal.root.employeeId === employeeId &&
     journal.root.runId === binding.rootRunId && Array.isArray(journal.records);
   const hasRecordedOccurrence = (journal: AideControllerJournal): boolean =>
     binding.kind === 'experiment'
@@ -51,12 +51,12 @@ export async function readCustomerGuestAideEvidence(input: {
           record.taskId === task.id && record.runId === binding.runId && record.sessionId === binding.sessionId)
       : journal.records.some(record => record.taskId === task.parentTaskId) &&
         journal.reviewer?.taskId === task.id && journal.reviewer.runId === binding.runId &&
-        journal.reviewer.sessionId === binding.sessionId && journal.reviewer.agentId === agentId;
+        journal.reviewer.sessionId === binding.sessionId && journal.reviewer.employeeId === employeeId;
   const hasPendingIntent = (journal: AideControllerJournal, child: Task): boolean => {
     const intent = journal.intent;
     if (journal.terminal || journal.hold || !intent || intent.kind !== binding.kind ||
         intent.taskId !== task.id || intent.runId !== binding.runId ||
-        intent.sessionId !== binding.sessionId || intent.agentId !== agentId ||
+        intent.sessionId !== binding.sessionId || intent.employeeId !== employeeId ||
         !intent.prompt || aideTaskGoal(child) !== intent.prompt ||
         journal.stoppedChild?.runId === binding.runId ||
         journal.failedChild?.runId === binding.runId) return false;
@@ -94,7 +94,7 @@ export async function readCustomerGuestAideEvidence(input: {
         currentRoot.source === 'aide-experiment' || !input.canReadRoot(currentRoot) ||
         !currentChild || currentChild.id !== task.id || currentChild.status !== 'active' ||
         currentChild.source !== 'aide-experiment' || currentChild.parentTaskId !== task.parentTaskId ||
-        getTaskDefinitionAgentId(currentChild) !== agentId ||
+        getTaskDefinitionEmployeeId(currentChild) !== employeeId ||
         (currentChild as unknown as Record<string, unknown>).chatSessionId !== sessionId ||
         !ownsJournal(currentJournal) || currentJournal.terminal || currentJournal.hold ||
         currentJournal.stoppedChild?.runId === binding.runId ||
@@ -108,10 +108,10 @@ export async function readCustomerGuestAideEvidence(input: {
     const producer = journal.records.find(record => record.taskId === task.parentTaskId);
     const parent = await input.readRoot(task.parentTaskId);
     if (!producer?.sessionId || !parent || parent.source !== 'aide-experiment' ||
-        parent.parentTaskId !== journal.rootTaskId || getTaskDefinitionAgentId(parent) !== agentId ||
+        parent.parentTaskId !== journal.rootTaskId || getTaskDefinitionEmployeeId(parent) !== employeeId ||
         (parent as unknown as Record<string, unknown>).chatSessionId !== producer.sessionId) return null;
     assertCanonicalChatScope({ userDataPath: storage.userDataPath, sessionId: producer.sessionId,
-      authorizedAgentId: agentId, authorizedDeviceId: deviceId,
+      authorizedEmployeeId: employeeId, authorizedDeviceId: deviceId,
       requiredTaskId: parent.id, requirePersistedScope: true });
   }
   for (const scope of [
@@ -119,7 +119,7 @@ export async function readCustomerGuestAideEvidence(input: {
     { sessionId: binding.sessionId, taskId: binding.taskId },
   ]) {
     assertCanonicalChatScope({ userDataPath: storage.userDataPath, sessionId: scope.sessionId,
-      authorizedAgentId: agentId, authorizedDeviceId: deviceId,
+      authorizedEmployeeId: employeeId, authorizedDeviceId: deviceId,
       requiredTaskId: scope.taskId, requirePersistedScope: true });
   }
   return { taskId: task.id, parentTaskId: task.parentTaskId,

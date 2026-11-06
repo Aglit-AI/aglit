@@ -20,32 +20,32 @@ const text = (value: unknown): string => typeof value === 'string' ? value.trim(
 export function assertCanonicalChatScope(input: {
   userDataPath: string;
   sessionId: string;
-  authorizedAgentId: string;
+  authorizedEmployeeId: string;
   requirePersistedScope?: boolean;
   authorizedDeviceId?: string;
   requiredTaskId?: string;
   requiredPurpose?: 'setup-terminal';
 }): void {
-  const { userDataPath, sessionId, authorizedAgentId } = input;
-  if (!safeId(sessionId) || !safeId(authorizedAgentId)) throw new Error('Invalid session scope');
+  const { userDataPath, sessionId, authorizedEmployeeId } = input;
+  if (!safeId(sessionId) || !safeId(authorizedEmployeeId)) throw new Error('Invalid session scope');
   const canonical = readConfig(path.join(userDataPath, 'sessions', sessionId));
   if (canonical?.nativeHistorySourceSessionId !== undefined) {
     const sourceId = text(canonical.nativeHistorySourceSessionId);
     if (!safeId(sourceId) || sourceId === sessionId) throw new Error('Invalid native source scope');
     const sourceCanonical = readConfig(path.join(userDataPath, 'sessions', sourceId));
-    const sourceOwned = readConfig(path.join(userDataPath, 'agents', authorizedAgentId, 'sessions', sourceId));
+    const sourceOwned = readConfig(path.join(userDataPath, 'agents', authorizedEmployeeId, 'sessions', sourceId));
     if (sourceCanonical?.nativeHistorySourceSessionId || sourceOwned?.nativeHistorySourceSessionId)
       throw new Error('Chained native source scope denied');
     assertCanonicalChatScope({ ...input, sessionId: sourceId, requirePersistedScope: true });
   }
-  const canonicalOwner = text(canonical?.agentId);
-  const owner = canonicalOwner || authorizedAgentId;
+  const canonicalOwner = text(canonical?.employeeId);
+  const owner = canonicalOwner || authorizedEmployeeId;
   if (!safeId(owner)) throw new Error('Invalid canonical session owner');
   const owned = readConfig(path.join(userDataPath, 'agents', owner, 'sessions', sessionId));
   if (input.requirePersistedScope && !canonical && !owned) {
     throw new Error('Persisted session scope is unavailable');
   }
-  if (input.requirePersistedScope && !canonicalOwner && text(owned?.agentId) !== authorizedAgentId) {
+  if (input.requirePersistedScope && !canonicalOwner && text(owned?.employeeId) !== authorizedEmployeeId) {
     throw new Error('Persisted session owner is unavailable');
   }
   if (input.authorizedDeviceId) {
@@ -61,6 +61,6 @@ export function assertCanonicalChatScope(input: {
     }
   }
   if (input.requiredPurpose && (!owned || owned.purpose !== input.requiredPurpose || (canonical && canonical.purpose !== input.requiredPurpose))) throw new Error('Canonical chat purpose access denied');
-  if (owner !== authorizedAgentId) throw new Error('Canonical owner access denied');
-  if (text(owned?.agentId) && text(owned?.agentId) !== owner) throw new Error('Conflicting session owner');
+  if (owner !== authorizedEmployeeId) throw new Error('Canonical owner access denied');
+  if (text(owned?.employeeId) && text(owned?.employeeId) !== owner) throw new Error('Conflicting session owner');
 }

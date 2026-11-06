@@ -23,14 +23,14 @@ export async function admitNativeAgentDeviceSettings(req: Parameters<RequestHand
   const deviceId = getLocalSessionDeviceId();
   const employee = await resolveKeyBoundEmployeeScope(storage, deviceId);
   if (!employee) {
-    const personal = await customerPhoneScope(storage, req.params.agentId);
+    const personal = await customerPhoneScope(storage, req.params.employeeId);
     if (!personal) throw Error('Original native device owner required');
     nativeScopes.set(req, Object.freeze({ ...personal.scope, assertCurrent: async () => {
       await settings.admitLocalExecution(); await personal.scope.assertCurrent();
     } }));
     return;
   }
-  if (employee.agentId !== req.params.agentId) throw Error('Original native employee required');
+  if (employee.employeeId !== req.params.employeeId) throw Error('Original native employee required');
   const binding = JSON.stringify(employee);
   nativeScopes.set(req, Object.freeze({ ...employee, primaryLaptopDeviceId: deviceId,
     assertCurrent: async () => {
@@ -48,7 +48,7 @@ async function deviceSettingsScope(req: Parameters<RequestHandler>[0]) {
   const personal = (req as RemoteAccessRequest).authorizedAgentSettingsScope;
   if (personal) {
     await personal.assertCurrent();
-    const local = await customerPhoneScope(container.resolve<StorageManager>('StorageManager'), personal.agentId);
+    const local = await customerPhoneScope(container.resolve<StorageManager>('StorageManager'), personal.employeeId);
     if (!local || local.scope.primaryLaptopDeviceId !== personal.primaryLaptopDeviceId) return undefined;
     return { ...local.scope, assertCurrent: async () => {
       await personal.assertCurrent(); await local.scope.assertCurrent();
@@ -59,7 +59,7 @@ async function deviceSettingsScope(req: Parameters<RequestHandler>[0]) {
     // Source SDK authority alone is insufficient: require the same mounted,
     // signed-in native owner capability as the private tunnel.
     try {
-      return (await customerPhoneScope(manager, req.params.agentId))?.scope;
+      return (await customerPhoneScope(manager, req.params.employeeId))?.scope;
     } catch (error) {
       if ((error as { status?: number })?.status === 403) return undefined;
       throw error;
@@ -70,10 +70,10 @@ async function deviceSettingsScope(req: Parameters<RequestHandler>[0]) {
   const native = customerGuestConsoleReceipt(req);
   if (native && !native.workspaceId) {
     await native.assertCurrent();
-    return (await customerPhoneScope(container.resolve<StorageManager>('StorageManager'), native.agentId))?.scope;
+    return (await customerPhoneScope(container.resolve<StorageManager>('StorageManager'), native.employeeId))?.scope;
   }
   if (!native?.workspaceId) return undefined;
-  return { workspaceId: native.workspaceId, agentId: native.agentId,
+  return { workspaceId: native.workspaceId, employeeId: native.employeeId,
     primaryLaptopDeviceId: native.deviceId, assertCurrent: native.assertCurrent };
 }
 
@@ -84,24 +84,24 @@ export function createAgentDeviceSettingsHandlers(storage: () => FileStorageMana
   return {
     get: async (req, res) => {
       const scope = await deviceSettingsScope(req);
-      if (!scope || scope.agentId !== req.params.agentId) {
+      if (!scope || scope.employeeId !== req.params.employeeId) {
         res.status(403).json({ error: 'Authenticated device owner required' }); return;
       }
       try {
         const manager = storage();
-        const local = await customerPhoneScope(manager, scope.agentId);
+        const local = await customerPhoneScope(manager, scope.employeeId);
         const assignments = local?.assignments ?? await getManagedWorkspaceDeviceAssignments(manager, scope.workspaceId);
         res.json(await getAgentDeviceSettings(manager, scope, assignments, local?.registry));
       } catch (error) { res.status(503).json({ error: error instanceof Error ? error.message : 'Phone bridge unavailable' }); }
     },
     attach: async (req, res) => {
       const scope = await deviceSettingsScope(req);
-      if (!scope || scope.agentId !== req.params.agentId) {
+      if (!scope || scope.employeeId !== req.params.employeeId) {
         res.status(403).json({ error: 'Authenticated device owner required' }); return;
       }
       try {
         const manager = storage();
-        const local = await customerPhoneScope(manager, scope.agentId);
+        const local = await customerPhoneScope(manager, scope.employeeId);
         res.json(await attachAgentDevice(manager, scope,
           local?.loadAssignments ?? (() => getManagedWorkspaceDeviceAssignments(manager, scope.workspaceId)), req.body, local?.registry));
       } catch (error) { res.status(error instanceof DeviceSettingsError ? error.status : 503)

@@ -22,7 +22,15 @@ export function createDesktopCaptureSourceQuery<Options, Result>(
       );
     }
     if (!pending) {
+      const startedAt = Date.now();
+      const trace = (stage: string) => {
+        if (process.env.AGLIT_DEV_CAPTURE_STARTUP === '1') {
+          process.stderr.write(JSON.stringify({ kind: 'desktop-capture-source-query', stage, elapsedMs: Date.now() - startedAt }) + '\n');
+        }
+      };
+      trace('start');
       const promise = Promise.resolve().then(() => enumerate(options));
+      void promise.then(() => trace('ready'), () => trace('failed'));
       const request = { key, promise };
       pending = request;
       const clear = () => {

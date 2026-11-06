@@ -93,7 +93,7 @@ export function createMobileVoiceRuntimeTransport(dependencies: Dependencies) {
     createVoiceCall(scope: MobileVoiceScope, voice: OpenAiCodexRealtimeVoice, callId: string) {
       const target = { ...scope };
       const client = requester(target, dependencies.getAccountId() ?? '');
-      const input = { agentId: target.agentId, callId };
+      const input = { employeeId: target.employeeId, callId };
       const query = { deviceId: target.deviceId };
       const abort = new AbortController();
       let offered = false;
@@ -153,7 +153,7 @@ export function createMobileVoiceRuntimeTransport(dependencies: Dependencies) {
         RuntimeApiEndpoint.GET_CHAT,
         { sessionId: scope.sessionId },
         {
-          agentId: scope.agentId,
+          employeeId: scope.employeeId,
           deviceId: scope.deviceId,
           includeMessages: true,
           includeToolExecutions: true,
@@ -175,7 +175,7 @@ export function createMobileVoiceRuntimeTransport(dependencies: Dependencies) {
       if (
         !data?.success ||
         data.conversation?.id !== scope.sessionId ||
-        data.conversation.agentId !== scope.agentId
+        data.conversation.employeeId !== scope.employeeId
       )
         throw failure('Voice chat ownership changed.', 403);
       return data.conversation;
@@ -186,7 +186,7 @@ export function createMobileVoiceRuntimeTransport(dependencies: Dependencies) {
       // /chats/stream JSON mode currently returns before persistence and cannot be a durable receipt.
       const args: ToolInput<'p1_chat'> & Record<string, unknown> = {
         action: 'queue_message',
-        agent_id: scope.agentId,
+        employee_id: scope.employeeId,
         session_id: scope.sessionId,
         message: turn.text,
         client_message_id: turn.clientMessageId,
@@ -203,7 +203,7 @@ export function createMobileVoiceRuntimeTransport(dependencies: Dependencies) {
         id: 'queue:' + scope.sessionId + ':' + turn.clientMessageId,
         context: {
           sessionId: scope.sessionId,
-          agentId: scope.agentId,
+          employeeId: scope.employeeId,
           userHidden: true,
         },
         _meta: {
@@ -218,7 +218,7 @@ export function createMobileVoiceRuntimeTransport(dependencies: Dependencies) {
         RuntimeApiEndpoint.EXECUTE_TOOL_PUBLIC,
         {},
         {
-          agentId: scope.agentId,
+          employeeId: scope.employeeId,
           deviceId: scope.deviceId,
         }
       );

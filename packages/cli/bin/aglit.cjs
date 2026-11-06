@@ -25,6 +25,7 @@ const help = `Aglit Computer Use
   aglit ssh status|list
   aglit ssh DEVICE_ID --fingerprint VERIFIED_SHA256 [--command COMMAND]
   aglit status [--json]
+  aglit account-server [--server HTTPS_ORIGIN] [--auth-provider PROVIDER_ID] [--json]
   aglit rename --name "Computer name"
   aglit console
   aglit update [--check] [--channel latest|canary|embedded] [--json]
@@ -75,6 +76,7 @@ async function finishUninstall(receipt) {
 async function main() {
   const delegated = installation.development ? null : updates.delegate(__filename); if (delegated !== null) { process.exitCode = delegated; return; }
   const { values, positionals } = parseArgs({ options: {
+    server:{type:'string'}, 'auth-provider':{type:'string'},
     'codes-file': { type: 'string' }, 'allow-ssh': { type: 'string' }, command: { type: 'string' }, 'two-factor': { type: 'string' }, connections: { type: 'string' }, attempt: { type: 'string' }, reauth: {type:'boolean'},
     harness: { type: 'boolean' }, 'accept-unsigned-windows': {type: 'boolean'}, application: {type: 'string'},
     device: { type: 'string' }, fingerprint: { type: 'string' }, challenge: { type: 'string' }, code: { type: 'string' }, connection: { type: 'string' }, model: { type: 'string' }, name: { type: 'string' }, provider: { type: 'string' }, account: { type: 'string' },
@@ -86,6 +88,7 @@ async function main() {
   if (installation.miniComputer && !['install','status','update','updates'].includes(command))
     throw Error('Use the native mini computer entry; its enrollment and setup remain owned by the Host');
   const options = {
+    'account-server':['server','auth-provider','json'],
     models: ['home','device','fingerprint','name','json','challenge','code','connection','connections','model','harness','attempt','reauth'],
     install: ['json', 'channel', 'accept-unsigned-windows'], init: ['name', 'provider', 'account', 'json', 'channel', 'accept-unsigned-windows', 'allow-ssh'],
     ssh: ['fingerprint', 'command', 'json'], ui: ['json', 'channel'], status: ['json'], update: ['check', 'channel', 'json', 'application'], updates: ['json'], enable: ['two-factor'], disable: [], rename: ['name', 'json'], console: ['json'], teams: ['json'], 'team-enroll': ['team','codes-file','json'], team: ['name', 'team', 'workspace', 'json'], pipelines: ['json'], 'pipelines-list': ['json'], 'pipelines-init': ['repo','branch','held','json'], 'models-accounts': ['json'], browser: ['json'], invite: ['team'], uninstall: [],
@@ -96,7 +99,7 @@ async function main() {
   if (command === 'ssh' && (!email || (['on','off','status','list'].includes(email) ? values.fingerprint || values.command : !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(email) || !/^[a-f0-9]{64}$/.test(values.fingerprint ?? '') || values.json))) throw Error('Use aglit ssh status|list or aglit ssh DEVICE_ID --fingerprint VERIFIED_SHA256 [--command COMMAND].');
   if (values['two-factor'] !== undefined && values['two-factor'] !== 'on')
     throw Error('Security codes are required and cannot be disabled.');
-  if (installation.development && !['ssh','models','status','init','models-accounts','enable','disable','ui','browser','teams','team','team-enroll','invite','console','pipelines','pipelines-list','pipelines-init'].includes(command)) throw Error('Source profile supports model/setup, teams, access and window commands; installed runtime management is separate');
+  if (installation.development && !['account-server','ssh','models','status','init','models-accounts','enable','disable','ui','browser','teams','team','team-enroll','invite','console','pipelines','pipelines-list','pipelines-init'].includes(command)) throw Error('Source profile supports model/setup, teams, access and window commands; installed runtime management is separate');
   if (command === 'browser' && !['setup','status'].includes(email)) throw Error('Use aglit browser setup|status');
   if (command === 'updates' && !['on', 'off', 'status'].includes(email)) throw Error('Use aglit updates on|off|status');
   if (values.channel !== undefined && !['latest', 'canary', 'embedded'].includes(values.channel)) throw Error('Update channel must be latest, canary or embedded');
@@ -251,6 +254,13 @@ async function main() {
     state = { ...state, ...window };
     ui.result(state); ui.finish(mode === 'headed' ? 'Desktop window opened' : 'Running in the background'); return;
   }
+  if (command === 'account-server') {
+    let result;
+    if(values.server!==undefined)result=await control('account-server',{operation:'set',server_url:values.server});
+    if(values['auth-provider'])result=await control('account-server',{operation:'sign-in',provider_id:values['auth-provider']});
+    result??=await control('account-server',{operation:'get'});
+    ui.result(result);ui.finish(values['auth-provider']?'Complete company sign-in in your browser':'Account server');return;
+  }
   if (command === 'init') {
     assertSetupRuntime(state);
     state = await require('../src/setup-account.cjs').setupAccount(control, ui, state, { interactive, expectedEmail: values.account });
@@ -285,7 +295,7 @@ async function main() {
     const browser = await require('../src/browser-setup.cjs').setupOptionalBrowser(control, ui, interactive);
     state = { ...state, ...await control('window', { mode }) };
     state = { ...state, ...(ssh ? {ssh} : {}), browser, ...(useAnywhereAccess ?
-      {employeeUrl: new URL(`/employees/${encodeURIComponent(state.deviceId)}`, state.consoleUrl).href} : {}) };
+      {employeeUrl: new URL(`/devices/${encodeURIComponent(state.deviceId)}`, state.consoleUrl).href} : {}) };
     ui.result(state); ui.finish(useAnywhereAccess ? 'Anywhere Access enabled' : 'Ready for local use'); return;
   }
   if (command === 'invite') { const result = await control('invite', { teamId: values.team, email }); ui.result(result); ui.finish(result?.invitationWarning || 'Invitation sent'); return; }

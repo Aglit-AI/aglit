@@ -10,16 +10,16 @@ import { useToast } from './useToast';
 export function useTaskProjectChat({
   project,
   deviceId,
-  agentId,
+  employeeId,
 }: {
   project?: PersistedTaskPresentationMetadata['project'];
   deviceId?: string | null;
-  agentId: string;
+  employeeId: string;
 }) {
   const remote = getRemoteRuntime().enabled;
-  const ready = Boolean(project && agentId && (!remote || deviceId));
-  const scope = deviceId ? { deviceId, agentId } : undefined;
-  const scopeKey = JSON.stringify([project?.id, deviceId, agentId]);
+  const ready = Boolean(project && employeeId && (!remote || deviceId));
+  const scope = deviceId ? { deviceId, employeeId } : undefined;
+  const scopeKey = JSON.stringify([project?.id, deviceId, employeeId]);
   const currentScope = useRef(scopeKey);
   currentScope.current = scopeKey;
   const mutation = useOpenProjectChat(scope, ready);
@@ -36,19 +36,19 @@ export function useTaskProjectChat({
                 if (currentScope.current !== scopeKey) return;
                 const target = normalizeTaskChatTarget(task, {
                   deviceId: deviceId ?? undefined,
-                  agentId,
+                  employeeId,
                 }).chatTarget;
                 if (
                   !target?.sessionId ||
                   !target.deviceId ||
-                  !target.agentId
+                  !target.employeeId
                 ) {
                   throw new Error('Project chat target is unavailable.');
                 }
                 openChat({
                   sessionId: target.sessionId,
                   deviceId: target.deviceId,
-                  agentId: target.agentId,
+                  employeeId: target.employeeId,
                   title: task.name,
                   taskId: task.id,
                   ticketLabel: task.ticketId,

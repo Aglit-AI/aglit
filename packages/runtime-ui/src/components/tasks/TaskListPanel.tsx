@@ -139,7 +139,7 @@ const getTaskPreviewFrameSrc = (summary: P1ChatConversationSummary): string | nu
   return (
     resolveSessionAssetSrc([framePath], {
       hostFileContext: {
-        agentId: summary.agentId,
+        employeeId: summary.employeeId,
         sessionId: getTaskChatSessionId(summary),
       },
     }) ?? framePath

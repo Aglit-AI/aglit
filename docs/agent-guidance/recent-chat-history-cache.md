@@ -2,7 +2,7 @@
 
 The hosted chat used by web and the mobile WebView shares one history-loading path. A concrete chat route must pass a fresh authenticated `getChat` read before any transcript is mounted. Cached IDs, prior success, or a saved employee selector do not establish permission.
 
-On a cold open, the route permission read requests the newest 40 messages and 8 tool previews. Its authorized response supplies the initial transcript, so the page does not make a second sequential history request. Owner discovery still passes `agentId: null`; the response must match the requested session and device and provide a canonical agent.
+On a cold open, the route permission read requests the newest 40 messages and 8 tool previews. Its authorized response supplies the initial transcript, so the page does not make a second sequential history request. Owner discovery still passes `employeeId: null`; the response must match the requested session and device and provide a canonical agent.
 
 On a repeat open, an exact account/device/agent/session snapshot allows a metadata-only permission read. Only after that read succeeds does the page display the cached window and refresh history in the background. Current response metadata and approval state take precedence over the snapshot. Audit views continue to fetch their requested full-data window. Credential/scope changes invalidate the route authorization result, including pending responses.
 

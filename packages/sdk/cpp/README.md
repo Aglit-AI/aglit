@@ -29,7 +29,7 @@ int main() {
     auto api = std::make_shared<ChatsApi>(cfg);
 
     auto body = std::make_shared<CreateChatRequest>();
-    body->setAgentId(U("root-agent"));
+    body->setEmployeeId(U("root-agent"));
     body->setInitialText(U("Hello from @aglit-ai/sdk-cpp"));
 
     auto resp = api->createChat(body).get();

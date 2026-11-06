@@ -84,7 +84,7 @@ export function getTaskRunSessionIdFromRunResponse(response: unknown): string | 
   return getTaskRunSessionId(response);
 }
 
-const getAgentIdFromToolResult = (value: unknown): string | null => {
+const getEmployeeIdFromToolResult = (value: unknown): string | null => {
   const resultRecord = asRecord(value);
   if (!resultRecord) {
     return null;
@@ -93,10 +93,10 @@ const getAgentIdFromToolResult = (value: unknown): string | null => {
   if (!meta) {
     return null;
   }
-  return asNonEmptyString(meta.agentId) ?? asNonEmptyString(meta.agent_id);
+  return asNonEmptyString(meta.employeeId) ?? asNonEmptyString(meta.employee_id);
 };
 
-export function getTaskRunAgentId(run: unknown): string | null {
+export function getTaskRunEmployeeId(run: unknown): string | null {
   const runRecord = asRecord(run);
   if (!runRecord) {
     return null;
@@ -112,12 +112,12 @@ export function getTaskRunAgentId(run: unknown): string | null {
   if (nodes) {
     for (const nodeValue of Object.values(nodes)) {
       const metadata = asRecord(asRecord(nodeValue)?.metadata);
-      const nodeAgentId =
-        asNonEmptyString(metadata?.chatAgentId) ??
-        asNonEmptyString(metadata?.agentId) ??
-        asNonEmptyString(metadata?.agent_id);
-      if (nodeAgentId) {
-        return nodeAgentId;
+      const nodeEmployeeId =
+        asNonEmptyString(metadata?.chatEmployeeId) ??
+        asNonEmptyString(metadata?.employeeId) ??
+        asNonEmptyString(metadata?.employee_id);
+      if (nodeEmployeeId) {
+        return nodeEmployeeId;
       }
     }
   }
@@ -125,9 +125,9 @@ export function getTaskRunAgentId(run: unknown): string | null {
   const results = asRecord(workflowContext.results);
   if (results) {
     for (const resultValue of Object.values(results)) {
-      const agentId = getAgentIdFromToolResult(resultValue);
-      if (agentId) {
-        return agentId;
+      const employeeId = getEmployeeIdFromToolResult(resultValue);
+      if (employeeId) {
+        return employeeId;
       }
     }
   }
@@ -135,22 +135,22 @@ export function getTaskRunAgentId(run: unknown): string | null {
   return null;
 }
 
-export function getTaskRunAgentIdFromRunResponse(response: unknown): string | null {
+export function getTaskRunEmployeeIdFromRunResponse(response: unknown): string | null {
   const responseRecord = asRecord(response);
   if (!responseRecord) {
     return null;
   }
 
-  const explicitAgentId =
-    asNonEmptyString(responseRecord.agentId) ?? asNonEmptyString(responseRecord.agent_id);
-  if (explicitAgentId) {
-    return explicitAgentId;
+  const explicitEmployeeId =
+    asNonEmptyString(responseRecord.employeeId) ?? asNonEmptyString(responseRecord.employee_id);
+  if (explicitEmployeeId) {
+    return explicitEmployeeId;
   }
 
   const run = responseRecord.run;
   if (run) {
-    return getTaskRunAgentId(run);
+    return getTaskRunEmployeeId(run);
   }
 
-  return getTaskRunAgentId(response);
+  return getTaskRunEmployeeId(response);
 }

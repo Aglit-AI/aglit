@@ -1,4 +1,4 @@
-export const ROOT_AGENT_ID = 'root-agent';
+export const ROOT_EMPLOYEE_ID = 'root-agent';
 
 export type RootAgentContextId =
   | 'agent_builder'
@@ -28,7 +28,7 @@ export interface RootAgentContextDefinition {
 const join = (sections: string[]): string => sections.filter(Boolean).join('\n\n');
 
 export interface RootAgentSessionConfig {
-  agentId: string;
+  employeeId: string;
   sessionContext: string | null;
   defaultInitialMessage: string | null;
   definition?: RootAgentContextDefinition | null;
@@ -184,7 +184,7 @@ export const buildRootAgentSession = (
   const sessionContext = contextSegments.length > 0 ? contextSegments.join('\n\n---\n\n') : null;
 
   return {
-    agentId: ROOT_AGENT_ID,
+    employeeId: ROOT_EMPLOYEE_ID,
     sessionContext,
     defaultInitialMessage: definition?.defaultInitialMessage ?? null,
     definition,

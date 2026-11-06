@@ -20,12 +20,12 @@ export function parseOpenedChats(value: unknown): Chat[] | null {
     if (
       Object.keys(chat).some(
         key =>
-          !['sessionId', 'agentId', 'deviceId', 'title', 'minimized'].includes(key)
+          !['sessionId', 'employeeId', 'deviceId', 'title', 'minimized'].includes(key)
       )
     )
       return null;
     if (
-      ['sessionId', 'agentId', 'deviceId'].some(
+      ['sessionId', 'employeeId', 'deviceId'].some(
         key =>
           typeof chat[key] !== 'string' ||
           !(chat[key] as string).trim() ||
@@ -39,7 +39,7 @@ export function parseOpenedChats(value: unknown): Chat[] | null {
       typeof chat.minimized !== 'boolean'
     )
       return null;
-    const key = JSON.stringify([chat.deviceId, chat.agentId, chat.sessionId]);
+    const key = JSON.stringify([chat.deviceId, chat.employeeId, chat.sessionId]);
     if (keys.has(key)) return null;
     keys.add(key);
     chats.push(chat as Chat);

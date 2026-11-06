@@ -518,7 +518,7 @@ def parse(path: Path) -> ParsedCopilotSession:
         data = record["data"]
         timestamp = record["timestamp"]
         provenance = Provenance(index, record_type, record["id"])
-        if string(record.get("agentId")):
+        if string(record.get("employeeId")):
             opaque(index, record_type, "copilot_subagent_scoped_event", timestamp)
             continue
         if record_type == "user.message":
@@ -842,9 +842,9 @@ def _validate_source_records(records: list[dict[str, Any]], *, path: Path) -> No
                 raise SessionMigrateError("Copilot session contains multiple session.start events")
         if record.get("ephemeral") is True:
             raise SessionMigrateError("Copilot persisted session contains an ephemeral event")
-        agent_id = record.get("agentId")
-        if agent_id is not None and not string(agent_id):
-            raise SessionMigrateError("Copilot event agentId is invalid")
+        employee_id = record.get("employeeId")
+        if employee_id is not None and not string(employee_id):
+            raise SessionMigrateError("Copilot event employeeId is invalid")
         event_id = string(record.get("id"))
         if not event_id or not _is_uuid4(event_id) or event_id in seen_ids:
             raise SessionMigrateError("Copilot event IDs must be unique UUIDv4 values")

@@ -7,11 +7,11 @@ import { userModelConnections } from './user-model-connections';
 import { readCustomerModelCatalog } from './customer-model-catalog';
 import { validateModelOperation } from '../../routers/model-connections-router';
 
-export async function readAgentModelCatalog(storageManager: FileStorageManager,agentId:string,options:{useModelProxy?:boolean;connectionId?:string|null},assertCurrent:()=>Promise<unknown>) {
+export async function readAgentModelCatalog(storageManager: FileStorageManager,employeeId:string,options:{useModelProxy?:boolean;connectionId?:string|null},assertCurrent:()=>Promise<unknown>) {
   await assertCurrent();
   const query = {useModelProxy:options.useModelProxy === undefined ? undefined : String(options.useModelProxy),connectionId:options.connectionId};
   const agentManagementService = container.resolve(AgentManagementService);
-  const agent = await agentManagementService.getAgent(agentId,{skipProviderHydration:true});
+  const agent = await agentManagementService.getAgent(employeeId,{skipProviderHydration:true});
   if (!agent) throw Error('Agent unavailable');
   const settings = agent.providerSettings;
   const useModelProxy = query.useModelProxy===undefined ? settings?.useModelProxy===true : query.useModelProxy==='true';
@@ -38,11 +38,11 @@ export async function readAgentModelCatalog(storageManager: FileStorageManager,a
   await assertCurrent();
   return ({success:true,catalog,proxyingEnabled,...(accounts ? {accounts} : {}),settings:{provider,model:settings?.chatModel??null,useModelProxy,connectionId:selectedConnectionId}});
 }
-export async function saveAgentModelSelection(storageManager:FileStorageManager,agentId:string,input:any,assertCurrent:()=>Promise<unknown>,nativeScope:boolean) {
+export async function saveAgentModelSelection(storageManager:FileStorageManager,employeeId:string,input:any,assertCurrent:()=>Promise<unknown>,nativeScope:boolean) {
   validateModelOperation('updateAgentModelSelection',input);
   await assertCurrent();
   const agentManagementService = container.resolve(AgentManagementService);
-  const agent = await agentManagementService.getAgent(agentId, { skipProviderHydration: true });
+  const agent = await agentManagementService.getAgent(employeeId, { skipProviderHydration: true });
   if (!agent) throw Error('Agent unavailable');
   const saved = agent.providerSettings;
   const requestedConnection = input.connectionId === null ? undefined : input.connectionId ?? (saved?.chatProvider === input.provider ? saved?.chatEndpointId : undefined);
@@ -54,12 +54,12 @@ export async function saveAgentModelSelection(storageManager:FileStorageManager,
   if (!catalog && nativeScope) throw Error('Connected account model required');
   await assertCurrent();
   const selection = { chatProvider: input.provider, chatModel: input.model, useModelProxy: input.useModelProxy===true, chatEndpointId: connectionId ?? requestedConnection ?? '' };
-  await agentManagementService.updateAgent(agentId, {
+  await agentManagementService.updateAgent(employeeId, {
     providerSettings: { ...agent.providerSettings, ...selection },
   });
   await assertCurrent();
 
-  const confirmed = await agentManagementService.getAgent(agentId,{skipProviderHydration:true});
+  const confirmed = await agentManagementService.getAgent(employeeId,{skipProviderHydration:true});
   await assertCurrent();
   if (Object.entries(selection).some(([key,value]) => (confirmed?.providerSettings as Record<string,unknown> | undefined)?.[key] !== value))
     throw Error('Model selection persistence could not be verified');

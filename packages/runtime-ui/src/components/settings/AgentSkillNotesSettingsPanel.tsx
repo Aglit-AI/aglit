@@ -1,10 +1,11 @@
-import { agentSettingsAction } from './agent-settings-action';
+import { useAgentSettingsAction } from './agent-settings-action';
 import { useEffect, useRef, useState } from 'react';
 import { customerSetupPrimaryButton } from '../../../../host-setup-shared/src/ui/CustomerSetupFields';
 
-export function AgentSkillNotesSettingsPanel({ agentId, text, onSaved }: {
-  agentId: string; text?: string; onSaved(text: string): void;
+export function AgentSkillNotesSettingsPanel({ employeeId, text, onSaved }: {
+  employeeId: string; text?: string; onSaved(text: string): void;
 }) {
+  const agentSettingsAction = useAgentSettingsAction();
   const [draft, setDraft] = useState(text ?? '');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -16,10 +17,10 @@ export function AgentSkillNotesSettingsPanel({ agentId, text, onSaved }: {
     const controller = new AbortController(); pending.current = controller;
     setSaving(true); setError(null); setSaved(false);
     try {
-      await agentSettingsAction('skills',agentId,{text:draft});
-      const {skills,agentId:savedAgentId}=await agentSettingsAction('skills',agentId);
+      await agentSettingsAction('skills',employeeId,{text:draft});
+      const {skills,employeeId:savedEmployeeId}=await agentSettingsAction('skills',employeeId);
       if (controller.signal.aborted) return;
-      if (savedAgentId !== agentId || skills.text !== draft) throw new Error('Saved skill instructions could not be verified. Reopen settings to check it.');
+      if (savedEmployeeId !== employeeId || skills.text !== draft) throw new Error('Saved skill instructions could not be verified. Reopen settings to check it.');
       onSaved(draft); setSaved(true);
     } catch (failure) {
       if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : 'Couldn’t save skill instructions.');

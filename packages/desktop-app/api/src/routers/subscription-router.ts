@@ -1,3 +1,4 @@
+import {selectedAccountServerOrigin} from '../services/user/account-server-state';
 /**
  * Subscription Router - Handles subscription management endpoints
  *
@@ -268,6 +269,8 @@ export function createSubscriptionRouter(
       } catch (error) {
         if (error instanceof PublicApiClientError) {
           const payload = (error.payload ?? {}) as { error?: string };
+          if (selectedAccountServerOrigin() && error.status === 404 && payload.error === 'billing_disabled')
+            return res.json({success:true,subscription:null,billingEnabled:false});
           if (!isExpectedSubscriptionAuthError(error.status, payload?.error)) {
             console.error(
               '❌ [SubscriptionRouter] Status check failed:',

@@ -1,3 +1,4 @@
+import {AccountServerSettings} from './AccountServerSettings';
 import { RemoteAccessDevices } from './RemoteAccessDevices';
 import { PasskeySettings } from './PasskeySettings';
 import { AnywhereAccessSettings } from './AnywhereAccessSettings';
@@ -761,12 +762,9 @@ export const SettingsDialog = memo(function SettingsDialog({
   const [isDeletingAccount, setIsDeletingAccount] = useState(false);
   const [isActivatingEmergencyKillSwitch, setIsActivatingEmergencyKillSwitch] = useState(false);
   const [isLoginDialogOpen, setIsLoginDialogOpen] = useState(false);
-  useEffect(() => {
-    if (isOpen && isAuthResolved && !hasEffectiveAccount &&
-        resolveSettingsTab(defaultTab) === 'account-management') {
-      setIsLoginDialogOpen(true);
-    }
-  }, [defaultTab, hasEffectiveAccount, isAuthResolved, isOpen, resolveSettingsTab]);
+  const [companyServerCustom,setCompanyServerCustom]=useState(false);
+  const [companyBillingEnabled,setCompanyBillingEnabled]=useState(true);
+  // Keep server selection accessible before sign-in; hosted login is an explicit action.
 
   // Language preference state
   const [languagePreference, setLanguagePref] = useState<LanguagePreference>(SYSTEM_LANGUAGE);
@@ -1289,13 +1287,9 @@ export const SettingsDialog = memo(function SettingsDialog({
             description: 'Stop active Aglit computers, sessions, and remote access.',
             Icon: AlertOctagon,
           },
-          {
-            id: 'billing-overview',
-            label: 'Billing',
-            description: 'Your plan and subscription.',
-            Icon: CreditCard,
-            status: undefined,
-          },
+          ...(!companyServerCustom||companyBillingEnabled?[{
+            id: 'billing-overview',label:'Billing',description:'Your plan and subscription.',Icon:CreditCard,status:undefined,
+          }]:[]),
         ];
       case 'emergency':
         return [
@@ -2135,7 +2129,7 @@ export const SettingsDialog = memo(function SettingsDialog({
                 >
                   Sign out
                 </button>
-              ) : (
+              ) : companyServerCustom ? null : (
                 <button
                   type="button"
                   onClick={() => setIsLoginDialogOpen(true)}
@@ -2147,7 +2141,7 @@ export const SettingsDialog = memo(function SettingsDialog({
               )}
             </div>
 
-            {hasEffectiveAccount && <PasskeySettings openExternal={isCustomerHostGuestView() || typeof window.electronAPI?.invoke === 'function' ? handleOpenExternalUrl : undefined} />}
+            {hasEffectiveAccount && !companyServerCustom && <PasskeySettings openExternal={isCustomerHostGuestView() || typeof window.electronAPI?.invoke === 'function' ? handleOpenExternalUrl : undefined} />}
             <div className="rounded-xl border border-red-200 bg-white p-4 shadow-sm">
               <div className="flex items-start gap-3">
                 <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-red-200 bg-white">
@@ -2169,6 +2163,7 @@ export const SettingsDialog = memo(function SettingsDialog({
                 {isDeletingAccount ? t('common.status.deleting') : t('settings.deleteAccount')}
               </button>
             </div>
+            <AccountServerSettings onCustomChange={setCompanyServerCustom} onBillingChange={setCompanyBillingEnabled} signedIn={hasEffectiveAccount} onSignOut={async()=>{if(normalizedRemoteAccountLabel&&onRemoteAccountLogout)await onRemoteAccountLogout();else await signOut();}}/>
           </div>
         );
       case 'account-notifications':

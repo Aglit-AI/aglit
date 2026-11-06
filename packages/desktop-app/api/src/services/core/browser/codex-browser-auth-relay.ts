@@ -214,7 +214,7 @@ function verifyInlineLifecycleHooks(manifest: Record<string, any>): void {
     const input = object(hook.input, 'lifecycle input');
     if (Object.keys(input).some(key => !['hook_event_name', 'session_id', 'turn_id'].includes(key)) ||
       input.hook_event_name !== '${hook_event_name}' || input.turn_id !== '${turn_id}' ||
-      !['${session_id}', '${agent_id}'].includes(input.session_id)) {
+      !['${session_id}', '${employee_id}'].includes(input.session_id)) {
       throw new Error('Unsupported native lifecycle input.');
     }
   }

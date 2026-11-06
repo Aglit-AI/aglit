@@ -6,7 +6,7 @@ $defs:
       imageAssetUri:
         type: string
         maxLength: 2048
-        description: Existing image in the current agent/session scope, using /session-assets/<agentId>/<sessionId>/....
+        description: Existing image in the current agent/session scope, using /session-assets/<employeeId>/<sessionId>/....
       dataUrl:
         type: string
         maxLength: 6990635

@@ -276,7 +276,7 @@ async function requestScopedRemote<T>(
     cache?: RequestCache;
     rawResponse?: boolean;
     verifiedConnectionOnly?: boolean;
-    protectedChatRead?: { sessionId: string; agentId: string | null };
+    protectedChatRead?: { sessionId: string; employeeId: string | null };
   },
   authRecoveryAttempted = false
 ): Promise<T> {
@@ -338,10 +338,10 @@ async function requestScopedRemote<T>(
         crypto.getRandomValues(new Uint8Array(length))
       )
     : undefined;
-  const agentId =
-    (body as { context?: { agentId?: string }; agentId?: string } | undefined)?.context?.agentId ||
-    (body as { agentId?: string } | undefined)?.agentId;
-  if (payload && agentId) Object.assign(payload, { agentId });
+  const employeeId =
+    (body as { context?: { employeeId?: string }; employeeId?: string } | undefined)?.context?.employeeId ||
+    (body as { employeeId?: string } | undefined)?.employeeId;
+  if (payload && employeeId) Object.assign(payload, { employeeId });
   const nonce = crypto.randomUUID();
   const timestamp = String(Date.now());
   const headers = buildRemoteSessionHeaders({
@@ -432,7 +432,7 @@ async function requestScopedRemote<T>(
     new URL(buildRuntimeApiPath(RuntimeApiEndpoint.GET_CHAT, { sessionId: chatRead.sessionId }, 'remote'), window.location.origin).pathname;
   if (method === 'GET' && exactChatPath && chatRead && result?.success !== false && conversation &&
       conversation.id === chatRead.sessionId &&
-      (!chatRead.agentId || conversation.agentId === chatRead.agentId)) {
+      (!chatRead.employeeId || conversation.employeeId === chatRead.employeeId)) {
     rememberWarmChatRead(account, scope.deviceId, conversation, () =>
       sessions.get(key) === pending && sessionAccount === account &&
       getRemoteUserEmail()?.trim().toLowerCase() === account &&

@@ -91,13 +91,13 @@ $defs:
                   type: string
                 sessionAssetUrl:
                   type: string
-                agentId:
+                employeeId:
                   type: string
                 sessionId:
                   type: string
                 deviceId:
                   type: string
-              required: [filePath, byteCount, sha256, sessionAssetUrl, agentId, sessionId, deviceId]
+              required: [filePath, byteCount, sha256, sessionAssetUrl, employeeId, sessionId, deviceId]
               additionalProperties: true
             error:
               type: string

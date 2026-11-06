@@ -135,7 +135,7 @@ function normalizeToolResult(response: ToolExecutionResponse | null | undefined)
  */
 function setupMCPHandlers(
   server: Server,
-  agentId: string,
+  employeeId: string,
   sessionId: string,
   toolsProviderService: ToolsProviderService,
   agentManagementService: AgentManagementService
@@ -143,13 +143,13 @@ function setupMCPHandlers(
   const toolRequiresApprovalMap = new Map<string, boolean>();
 
   server.setRequestHandler(asMcpRequestSchema(ListToolsRequestSchema), async () => {
-    console.log(`[MCP-SSE] ListTools for agent: ${agentId}, session: ${sessionId}`);
+    console.log(`[MCP-SSE] ListTools for agent: ${employeeId}, session: ${sessionId}`);
 
     try {
       // Get agent configuration
-      const agent = await agentManagementService.getAgent(agentId);
+      const agent = await agentManagementService.getAgent(employeeId);
       if (!agent) {
-        throw new Error(`Agent not found: ${agentId}`);
+        throw new Error(`Agent not found: ${employeeId}`);
       }
 
       // Get tool IDs from agent config
@@ -325,7 +325,7 @@ function setupMCPHandlers(
 
       // Execute tool via the SDK
       const { data: response } = await executeTool({
-        agentId,
+        employeeId,
         timeoutMs: 2147483647,
         request: {
           jsonrpc: '2.0',
@@ -341,7 +341,7 @@ function setupMCPHandlers(
           },
           context: {
             sessionId,
-            agentId,
+            employeeId,
           },
           _meta: {
             userId: '3p-integration',
@@ -375,13 +375,13 @@ function setupMCPHandlers(
 /**
  * GET /mcp/sse - Establish SSE connection
  * Query params:
- *   - agentId: The agent ID to use
+ *   - employeeId: The agent ID to use
  *   - sessionId: Optional session ID (generated if not provided)
  */
 router.get('/sse', async (req: Request, res: Response) => {
-  const agentId = (req.query.agentId as string) || 'root-agent';
+  const employeeId = (req.query.employeeId as string) || 'root-agent';
 
-  console.log(`[MCP-SSE] New SSE connection for agent: ${agentId}`);
+  console.log(`[MCP-SSE] New SSE connection for agent: ${employeeId}`);
 
   try {
     // Create SSE transport - it generates its own sessionId
@@ -394,7 +394,7 @@ router.get('/sse', async (req: Request, res: Response) => {
     // Create MCP server
     const server = new Server(
       {
-        name: `aglit-mcp-sse-${agentId}`,
+        name: `aglit-mcp-sse-${employeeId}`,
         version: '1.0.0',
       },
       {
@@ -410,7 +410,7 @@ router.get('/sse', async (req: Request, res: Response) => {
     const agentManagementService = container.resolve(AgentManagementService);
 
     // Setup handlers
-    setupMCPHandlers(server, agentId, sessionId, toolsProviderService, agentManagementService);
+    setupMCPHandlers(server, employeeId, sessionId, toolsProviderService, agentManagementService);
 
     // Connect server to transport
     await server.connect(transport);

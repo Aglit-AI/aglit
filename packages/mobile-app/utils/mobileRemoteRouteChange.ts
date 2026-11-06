@@ -43,8 +43,8 @@ export const parseMobileEmployeeRouteTarget = (
     !REMOTE_ROUTE_VIEWS.has(route.view as RemoteRouteView) ||
     (route.mode !== 'text' && route.mode !== 'voice') ||
     !nullableString(route.sessionId) ||
-    !nullableString(route.agentId) ||
-    !nullableString(route.sessionInitAgentId)
+    !nullableString(route.employeeId) ||
+    !nullableString(route.sessionInitEmployeeId)
   ) {
     return null;
   }
@@ -53,8 +53,8 @@ export const parseMobileEmployeeRouteTarget = (
     view: route.view as RemoteRouteView,
     sessionId: route.sessionId?.trim() || null,
     mode: route.mode,
-    agentId: route.agentId?.trim() || null,
-    sessionInitAgentId: route.sessionInitAgentId?.trim() || null,
+    employeeId: route.employeeId?.trim() || null,
+    sessionInitEmployeeId: route.sessionInitEmployeeId?.trim() || null,
   };
 };
 
@@ -77,17 +77,17 @@ export const isMobileEmployeeRouteTargetChange = (
   current.deviceId?.trim() !== route.deviceId;
 
 /** A stale initialization hint or previous employee must not replace the route owner. */
-export function resolveMobileEmployeeRouteAgentId(
+export function resolveMobileEmployeeRouteEmployeeId(
   route: MobileEmployeeRouteTarget,
   previous: {
-    agentId?: string | null;
+    employeeId?: string | null;
     deviceId?: string | null;
   } | null,
 ): string {
-  const explicitAgentId =
-    route.agentId?.trim() || route.sessionInitAgentId?.trim();
-  if (explicitAgentId) return explicitAgentId;
+  const explicitEmployeeId =
+    route.employeeId?.trim() || route.sessionInitEmployeeId?.trim();
+  if (explicitEmployeeId) return explicitEmployeeId;
   return previous && !isMobileEmployeeRouteTargetChange(route, previous)
-    ? previous.agentId?.trim() || ""
+    ? previous.employeeId?.trim() || ""
     : "";
 }

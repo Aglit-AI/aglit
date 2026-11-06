@@ -128,7 +128,7 @@ export const buildExecutionFromPendingApprovalModel = (
     metadata: {
       ...pendingMetadata,
       ...(pendingSessionId ? { sessionId: pendingSessionId } : {}),
-      agentId: pendingApproval.agentId,
+      employeeId: pendingApproval.employeeId,
     },
     timestamp: pendingApproval.createdAt,
     approvalStatus: pendingApproval.status,

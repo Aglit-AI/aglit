@@ -125,8 +125,8 @@ export async function finishCustomerHostComputerSetup(adapter: CustomerHostPlatf
   let setup = await adapter.getSetupState(computerId, signal);
   signal.throwIfAborted();
   const configuration=setup.vm.configuration;
-  const checkpoint:CustomerHostStartupCheckpoint=adapter.getStartupCheckpoint?await adapter.getStartupCheckpoint(computerId,signal):configuration?.agentId&&['installed','ready'].includes(configuration.state)
-    ?{state:'configured',agentId:configuration.agentId}
+  const checkpoint:CustomerHostStartupCheckpoint=adapter.getStartupCheckpoint?await adapter.getStartupCheckpoint(computerId,signal):configuration?.employeeId&&['installed','ready'].includes(configuration.state)
+    ?{state:'configured',employeeId:configuration.employeeId}
     // Legacy Windows error markers can mean an unknown saved installation.
     // Only the Mac's known unfinished attempt may use the error retry fallback.
     :adapter.platform==='windows'&&configuration?.state==='error'?{state:'uncertain'}
@@ -137,7 +137,7 @@ export async function finishCustomerHostComputerSetup(adapter: CustomerHostPlatf
       await adapter.startComputer(computerId,signal);
       signal.throwIfAborted();setup=await adapter.getSetupState(computerId,signal);signal.throwIfAborted();
     }
-    if(checkpoint.state!=='configured'||setup.vm.configuration?.agentId!==checkpoint.agentId||!canOpenCustomerHostProduct(setup))
+    if(checkpoint.state!=='configured'||setup.vm.configuration?.employeeId!==checkpoint.employeeId||!canOpenCustomerHostProduct(setup))
       throw Error('The original mini computer could not reconnect; its apps, accounts and history were preserved');
   } else if (!ready(setup) && !canOpenCustomerHostProduct(setup)) {
     await bootstrapCustomerHostComputer(adapter, computerId, signal, progress);

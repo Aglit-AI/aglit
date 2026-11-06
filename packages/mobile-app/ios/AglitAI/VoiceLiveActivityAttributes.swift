@@ -15,5 +15,5 @@ struct VoiceLiveActivityAttributes: ActivityAttributes {
 
     var title: String
     var sessionId: String
-    var agentId: String
+    var employeeId: String
 }

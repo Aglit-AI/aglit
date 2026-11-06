@@ -62,7 +62,7 @@ export type PublicApiSecurityBootstrapPayload = {
   aglitAccess?: unknown;
   workspaceId?: unknown;
   deviceId?: unknown;
-  resolvedAgentId?: unknown;
+  resolvedEmployeeId?: unknown;
   resolvedAgentName?: unknown;
   resolvedAgentShortDescription?: unknown;
   resolvedAgentExamplePhrases?: unknown;

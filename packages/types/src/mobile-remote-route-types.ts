@@ -18,8 +18,8 @@ export type RemoteRouteIdentity = {
   view: RemoteRouteView;
   sessionId: string | null;
   mode: ChatUIMode;
-  agentId: string | null;
-  sessionInitAgentId: string | null;
+  employeeId: string | null;
+  sessionInitEmployeeId: string | null;
 };
 
 export type RemoteRouteChangedEventDetail = {

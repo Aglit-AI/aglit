@@ -75,8 +75,8 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
       // This reduces payload from ~185KB to ~140KB by stripping metadata fields
       const minimalSchema = req.query.minimalSchema === 'true';
 
-      // Optional agentId: allows tailoring minimal schemas per agent (e.g., hiding legacy actions).
-      const agentId = typeof req.query.agentId === 'string' ? req.query.agentId.trim() : '';
+      // Optional employeeId: allows tailoring minimal schemas per agent (e.g., hiding legacy actions).
+      const employeeId = typeof req.query.employeeId === 'string' ? req.query.employeeId.trim() : '';
 
       const isFiltered = requestedToolIds !== null && requestedToolIds.size > 0;
       if (isFiltered) {

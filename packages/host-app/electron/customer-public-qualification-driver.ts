@@ -34,7 +34,7 @@ export async function runCustomerPublicQualification(deps:{
    else await invoke('create-vm');
   }
   state=await wait(async()=>{const value=await invoke('state');if(value.vm?.state==='creating'||value.vm?.state==='setup'&&value.vm?.phase==='installing-windows')return;return value;});
-  if(state.vm?.configuration?.agentId||state.draft)throw Error('Entirely fresh customer setup required');
+  if(state.vm?.configuration?.employeeId||state.draft)throw Error('Entirely fresh customer setup required');
   await invoke('detect-accounts');state=await invoke('state');
   if(!state.detectedAccounts?.some((account:any)=>account.provider==='codex'&&account.status==='available'))throw Error('Existing protected Codex login required for public qualification');
   const model=getDefaultModel('codex')?.id;if(!model)throw Error('Supported Codex model required');
@@ -42,7 +42,7 @@ export async function runCustomerPublicQualification(deps:{
   await invoke('activate-vm');
  }else{
   const state=await invoke('state');
-  if(!state.draft||!state.vm?.configuration?.agentId)throw Error('Original cold-reopen configuration required');
+  if(!state.draft||!state.vm?.configuration?.employeeId)throw Error('Original cold-reopen configuration required');
   if(state.vm?.runtime?.state!=='ready')await invoke('activate-vm');
  }
  await wait(async()=>new URL((await assert()).webContents.getURL()).origin===CUSTOMER_HOST_CONSOLE_ORIGIN?true:undefined);

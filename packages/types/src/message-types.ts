@@ -1,4 +1,4 @@
-export type AgentId = string & { readonly __brand: unique symbol };
+export type EmployeeId = string & { readonly __brand: unique symbol };
 
 export interface Participant {
   name: string;
@@ -39,7 +39,7 @@ export interface Chat {
   createdAt: Date;
   updatedAt: Date;
   userId: string;
-  agentId?: string;
+  employeeId?: string;
   browserViewId?: string;
   isBrowserActive?: boolean;
   isStreaming?: boolean;

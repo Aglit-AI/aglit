@@ -351,7 +351,7 @@ export class CustomerWindowsGuestRuntime {
  async readDevelopmentRuntimeDiagnostics(identityOnly=false,inspectObserver=false,repairSdkPublication=false,inspectSdkDenials=false,detail:'complete'|'transfer'|'runtime-fast'|'native-controls'|'native-tabs'='complete'):Promise<object>{
   const transferOnly=detail==='transfer';
   this.deps.assertRuntime();if(!this.deps.developmentApplication||process.env.NODE_ENV!=='development')throw Error('Original development runtime required');
-  const v=await this.load(),checkpoint=await this.activationCheckpoint();if(!v?.enrollment||!checkpoint?.agentId)throw Error('Original configured guest required');
+  const v=await this.load(),checkpoint=await this.activationCheckpoint();if(!v?.enrollment||!checkpoint?.employeeId)throw Error('Original configured guest required');
   const hostPower=await this.deps.custody.readControlState();
   if(hostPower!=='running')return {kind:'aglit-development-runtime-diagnostic-v1',hostPower};
   await this.assertEnrolledVm(v.vmId);
@@ -375,8 +375,8 @@ foreach($entry in $candidates){
 }
 
 $receipts=@();$directories=@()
-if($r.agentId -cmatch '^[a-f0-9-]{36}$'){
- foreach($sessions in @((Join-Path $profile 'sessions'),(Join-Path $profile ('agents\'+$r.agentId+'\sessions')))){
+if($r.employeeId -cmatch '^[a-f0-9-]{36}$'){
+ foreach($sessions in @((Join-Path $profile 'sessions'),(Join-Path $profile ('agents\'+$r.employeeId+'\sessions')))){
   $exists=Test-Path -LiteralPath $sessions -PathType Container;$directories+=@{kind=if($sessions -like '*agents*'){'agent'}else{'top'};exists=$exists};if(!$exists){continue}
   foreach($session in @(Get-ChildItem -LiteralPath $sessions -Directory|Where-Object {$_.Name -cmatch '^[a-f0-9-]{36}$'}|Sort-Object CreationTimeUtc -Descending|Select-Object -First 2)){
    $tools=Join-Path $session.FullName 'tool-use';$toolsExist=Test-Path -LiteralPath $tools -PathType Container;$directories+=@{session=$session.Name;toolsExist=$toolsExist;files=if($toolsExist){@(Get-ChildItem -LiteralPath $tools -File|Select-Object -First 20).Count}else{0}};if(!$toolsExist){continue}
@@ -384,7 +384,7 @@ if($r.agentId -cmatch '^[a-f0-9-]{36}$'){
     if(($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $file.Length -gt 2097152){continue}
     $record=Get-Content -LiteralPath $file.FullName -Raw|ConvertFrom-Json
     $execution=[regex]::Match($file.Name,'_([a-f0-9-]{36})\.json$').Groups[1].Value
-    $receipts+=@{session=$session.Name;execution=$execution;devicePresent=($null -ne $record.deviceId);agentMatches=($record.metadata.agentId -ceq $r.agentId);isExecutingType=($record.metadata.isExecuting -is [bool]);fileNameMatches=($record.metadata.toolUseFileName -ceq $file.Name);filePathMatches=($record.metadata.toolUseFilePath -ieq $file.FullName);responseExecutionMatches=(!$record.response._meta.executionId -or $record.response._meta.executionId -ceq $execution);workspacePresent=($null -ne $record.workspaceId -or $null -ne $record.metadata.workspaceId)}
+    $receipts+=@{session=$session.Name;execution=$execution;devicePresent=($null -ne $record.deviceId);agentMatches=($record.metadata.employeeId -ceq $r.employeeId);isExecutingType=($record.metadata.isExecuting -is [bool]);fileNameMatches=($record.metadata.toolUseFileName -ceq $file.Name);filePathMatches=($record.metadata.toolUseFilePath -ieq $file.FullName);responseExecutionMatches=(!$record.response._meta.executionId -or $record.response._meta.executionId -ceq $execution);workspacePresent=($null -ne $record.workspaceId -or $null -ne $record.metadata.workspaceId)}
    }
   }
  }
@@ -392,7 +392,7 @@ if($r.agentId -cmatch '^[a-f0-9-]{36}$'){
 $chromePreferences=Test-Path -LiteralPath (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Google\Chrome\User Data\Default\Preferences') -PathType Leaf
 
 
-$pathProbe=@();$target=Join-Path $profile ('agents\'+$r.agentId+'\sessions\'+[guid]::NewGuid().ToString()+'\tool-use\2026-10-23T15-34-25Z_'+[guid]::NewGuid().ToString()+'.json');$nonce=[guid]::NewGuid().ToString()
+$pathProbe=@();$target=Join-Path $profile ('agents\'+$r.employeeId+'\sessions\'+[guid]::NewGuid().ToString()+'\tool-use\2026-10-23T15-34-25Z_'+[guid]::NewGuid().ToString()+'.json');$nonce=[guid]::NewGuid().ToString()
 foreach($sample in @(@{kind='target';path=$target},@{kind='current-stage';path=(Join-Path (Split-Path -Parent $target) ('.'+[IO.Path]::GetFileName($target)+'.'+$nonce+'.before.tmp'))},@{kind='compact-stage';path=(Join-Path (Split-Path -Parent $target) ('.json-0123456789ab.'+$nonce+'.before.tmp'))})){
  try{[void][IO.Path]::GetFullPath($sample.path);$pathProbe+=@{kind=$sample.kind;length=$sample.path.Length;accepted=$true}}catch{$pathProbe+=@{kind=$sample.kind;length=$sample.path.Length;accepted=$false;nativeClass=$_.Exception.GetType().Name;innerClass=$_.Exception.InnerException.GetType().Name}}
 }
@@ -401,11 +401,11 @@ $nativeAssetFailures=@(Get-ChildItem -LiteralPath $profile -File -Filter 'native
  [AglitPrivateGuestFile]::Verify($_.FullName,$sid,$false);if($_.Length -gt 256){throw 'Bounded native asset failure required'};$v=Get-Content -LiteralPath $_.FullName -Raw|ConvertFrom-Json
  if($v.kind -cne 'aglit-native-assets-failure-v1' -or $v.stage -lt 0 -or $v.stage -gt 14 -or $v.guard -lt -1 -or $v.guard -gt 200){throw 'Closed native asset failure required'};@{stage=$v.stage;guard=$v.guard}
 })
-@{kind='aglit-development-sdk-denials-v1';nativeAssetFailures=$nativeAssetFailures;pathProbe=$pathProbe;chromePreferences=$chromePreferences;configuredAgent=$r.agentId;directories=$directories;receipts=$receipts;filesRead=$read;markers=$markers;codes=@($codes|Select-Object -Unique)}|ConvertTo-Json -Compress -Depth 5
+@{kind='aglit-development-sdk-denials-v1';nativeAssetFailures=$nativeAssetFailures;pathProbe=$pathProbe;chromePreferences=$chromePreferences;configuredAgent=$r.employeeId;directories=$directories;receipts=$receipts;filesRead=$read;markers=$markers;codes=@($codes|Select-Object -Unique)}|ConvertTo-Json -Compress -Depth 5
 `;
-   return JSON.parse(await this.run(probe,{owner:v.enrollment,agentId:checkpoint.agentId},undefined,45000));
+   return JSON.parse(await this.run(probe,{owner:v.enrollment,employeeId:checkpoint.employeeId},undefined,45000));
   }
-  if(identityOnly)return {kind:'aglit-development-chat-identity-v1',disk:JSON.parse(await this.run(customerWindowsDiskHeadroom,{owner:v.enrollment,expand:false},new AbortController().signal,45000)),models:JSON.parse(await this.run(customerWindowsModelDiagnostics,{owner:v.enrollment,agentId:checkpoint.agentId,nodeSha256:this.applicationSource().baseline.files.find(file=>file.path==='resources/app.asar.unpacked/dist-electron/runtime/node.exe')?.sha256,canaryProbe:this.deps.developmentApplication.canaryDiagnostic?.(),inspectObserver,repairSdkPublication},new AbortController().signal,120000)),chatIdentity:await this.readChatIdentity().catch(()=>({unavailable:true}))};
+  if(identityOnly)return {kind:'aglit-development-chat-identity-v1',disk:JSON.parse(await this.run(customerWindowsDiskHeadroom,{owner:v.enrollment,expand:false},new AbortController().signal,45000)),models:JSON.parse(await this.run(customerWindowsModelDiagnostics,{owner:v.enrollment,employeeId:checkpoint.employeeId,nodeSha256:this.applicationSource().baseline.files.find(file=>file.path==='resources/app.asar.unpacked/dist-electron/runtime/node.exe')?.sha256,canaryProbe:this.deps.developmentApplication.canaryDiagnostic?.(),inspectObserver,repairSdkPublication},new AbortController().signal,120000)),chatIdentity:await this.readChatIdentity().catch(()=>({unavailable:true}))};
   const source=customerWindowsPrivateFilePrelude+String.raw`
 $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
 $r=[Console]::In.ReadToEnd()|ConvertFrom-Json;$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
@@ -497,7 +497,7 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
 @{kind='aglit-development-runtime-diagnostic-v1';installation=$installation;directories=$directories;sdkAdmitted=$true;get=$get;captureNotes=$captureNotes;captureLogPresent=$captureLogPresent;runtimeState=$runtimeState;apiListeners=$listener;generationLogFilesRead=$logFilesRead;generationCounts=$generationCounts;deniedStages=@($deniedStages|Select-Object -Unique);nodeBefore=$before;nodeAfter=@(Get-Process node -ErrorAction SilentlyContinue|Select-Object -ExpandProperty Id);logCounts=$counts}|ConvertTo-Json -Compress -Depth 5
 `;
   const baseline=this.applicationSource().baseline;
-  const output=await this.run(source,{agentId:checkpoint.agentId,installationId:v.enrollment.installationId,expectedArchiveSha:baseline.sha256,expectedArchiveBytes:baseline.bytes,transferOnly,expectedFiles:detail==='complete'?baseline.files.map(({path,sha256})=>({path,sha256})):[]},undefined,140000);
+  const output=await this.run(source,{employeeId:checkpoint.employeeId,installationId:v.enrollment.installationId,expectedArchiveSha:baseline.sha256,expectedArchiveBytes:baseline.bytes,transferOnly,expectedFiles:detail==='complete'?baseline.files.map(({path,sha256})=>({path,sha256})):[]},undefined,140000);
   if(transferOnly){await this.assertEnrolledVm(v.vmId);return JSON.parse(output);}
   const startup=JSON.parse(await this.run(customerWindowsDevelopmentStartupObservation,{owner:v.enrollment},undefined,45000));
   if(startup.kind!=='aglit-development-windows-startup-v1'||startup.guestHardwareId!==v.enrollment.guestHardwareId||startup.guestSid!==v.enrollment.guestSid)throw Error('Original startup observation required');
@@ -997,7 +997,7 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
   const v=await this.load();if(!v||!v.enrollment||v.state!=='enrolled')throw new Error('Actual enrolled Windows VM required');await this.assertEnrolledVm(v.vmId);
   const enrollment=Object.freeze({...v.enrollment});
   return Object.freeze({enrollment,
-   verifyPublicRelease:async(data:{selector:CustomerPublicReleaseCheck;requestId:string;buildFingerprint?:string;observe?:true;agentId:string})=>{
+   verifyPublicRelease:async(data:{selector:CustomerPublicReleaseCheck;requestId:string;buildFingerprint?:string;observe?:true;employeeId:string})=>{
     await this.assertEnrolledVm(v.vmId);await this.ensureHostTransport(v);
     const program=windowsReleaseGuestProgram();
     const output=await this.run(WINDOWS_RELEASE_GUEST_NATIVE,{owner:enrollment,nodeSha256:customerWindowsHostTransport.sha256,program:Buffer.from(program).toString('base64'),data:{...data,owner:enrollment}},undefined,440000);
@@ -1086,9 +1086,9 @@ try{if(!$child.Start()){throw 'Original native observation child required'};$chi
  }
  /** Denial/retry metadata only; never a guest SDK, model or browser grant. */
  async activationCheckpoint():Promise<Readonly<ActivationCheckpoint>|undefined>{const v=await this.load();return v?.activation?Object.freeze({...v.activation}):v?.state==='enrolled'&&v.activationTracking!==1?Object.freeze({state:'error'}):undefined;}
- async hasRecordedUnfinishedActivationFailure():Promise<boolean>{const v=await this.load();return Boolean(v?.state==='enrolled'&&v.enrollment&&v.activationTracking===1&&v.activation?.state==='error'&&v.activation.agentId===undefined);}
- async recordActivation(state:ActivationCheckpoint['state'],agentId?:string){
-  const checkpoint=parseCustomerWindowsActivation({state,...(agentId!==undefined?{agentId}:{})});
+ async hasRecordedUnfinishedActivationFailure():Promise<boolean>{const v=await this.load();return Boolean(v?.state==='enrolled'&&v.enrollment&&v.activationTracking===1&&v.activation?.state==='error'&&v.activation.employeeId===undefined);}
+ async recordActivation(state:ActivationCheckpoint['state'],employeeId?:string){
+  const checkpoint=parseCustomerWindowsActivation({state,...(employeeId!==undefined?{employeeId}:{})});
   const v=await this.load();if(!v?.enrollment||v.state!=='enrolled')throw new Error('Actual enrolled activation required');
   await this.assertEnrolledVm(v.vmId);
   v.activationTracking=1;v.activation=checkpoint;await this.save(v);

@@ -10,7 +10,7 @@ export async function readChatRouteTasks(
     toolName: 'p1_task',
     args: { action: 'get', taskId: identifier },
     deviceId: scope.deviceId,
-    ...(scope.agentId ? { agentId: scope.agentId } : {}),
+    ...(scope.employeeId ? { employeeId: scope.employeeId } : {}),
     persistExecution: false,
     x_aglit_ai_tool_reason: 'UI: Resolve task chat',
     x_aglit_ai_risk_score: 10,

@@ -3,7 +3,7 @@ import { request } from 'http';
 import type { FileStorageManager } from '../file-storage-manager';
 
 type TerminalMetadata = {
-  agentId?: string;
+  employeeId?: string;
   sessionId?: string;
   isActive?: boolean;
   ownerProcessPid?: number;
@@ -28,9 +28,9 @@ export async function forwardTerminalRequestToOwner(
   req: Request,
   res: Response,
   storage: FileStorageManager,
-  scope: { agentId: string; sessionId?: string; toolId: string; args: Record<string, unknown> }
+  scope: { employeeId: string; sessionId?: string; toolId: string; args: Record<string, unknown> }
 ): Promise<boolean> {
-  const { agentId, sessionId, toolId, args } = scope;
+  const { employeeId, sessionId, toolId, args } = scope;
   const windowId = args.windowId;
   if (
     toolId !== 'p1_terminal' ||
@@ -43,7 +43,7 @@ export async function forwardTerminalRequestToOwner(
     return false;
 
   // Storage namespaces are internal routing context, never arbitrary paths.
-  if (![agentId, sessionId, windowId].every(value => /^[a-zA-Z0-9_-]+$/.test(value))) {
+  if (![employeeId, sessionId, windowId].every(value => /^[a-zA-Z0-9_-]+$/.test(value))) {
     throw new Error('Invalid terminal owner scope');
   }
   const metadata = await storage.get<TerminalMetadata>(
@@ -51,7 +51,7 @@ export async function forwardTerminalRequestToOwner(
     'metadata'
   );
   if (!metadata) return false;
-  if (metadata.agentId !== agentId || metadata.sessionId !== sessionId) {
+  if (metadata.employeeId !== employeeId || metadata.sessionId !== sessionId) {
     throw new Error('Terminal owner scope does not match the requested agent and session');
   }
   if (!metadata.isActive || !metadata.ownerProcessPid || metadata.ownerProcessPid === process.pid) {

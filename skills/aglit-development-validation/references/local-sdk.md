@@ -1,7 +1,7 @@
 # Local desktop SDK execution
 
 - For local desktop tool execution, seeding, and smoke checks, use the typed SDK over localhost HTTP. The stable supervisor endpoint is preferred; use the token from `<userData>/ipc/sdk-ipc.json` only as the localhost HTTP authorization credential, not as a reason to select IPC transport.
-- In desktop dev, `/agents/:agentId/tools/execute` is localhost-HTTP-first. IPC is a compatibility fallback only when explicitly requested with `AGLIT_SDK_TRANSPORT=ipc`; do not silently fall back to IPC after an HTTP failure.
+- In desktop dev, `/agents/:employeeId/tools/execute` is localhost-HTTP-first. IPC is a compatibility fallback only when explicitly requested with `AGLIT_SDK_TRANSPORT=ipc`; do not silently fall back to IPC after an HTTP failure.
 - An ended provider stream does not prove the native job is terminal. A bounded inspection can cancel its stream, and an error response can precede background recovery. Preserve that result and freshly observe the exact original session's job state before stopping its VM or replacing its app. Unknown/active work retains custody; do not infer completion from a timer or a released registry file alone.
 
 ## Missing Dev tray and unanswered WebRTC offers
@@ -169,29 +169,14 @@ changed action after reload; a fresh renderer file alone does not establish that
 its imported provider is current. Do not keep rebuilding native code to repair a
 renderer dependency cache.
 
-## Existing app in a local Dev browser
+## Browser UI validation
 
-Use the normal Desktop Vite app, not a separate tool-console UI. Source Computer
-Use Dev reads its verified installation receipt and binds the app's browser
-transport to that exact profile. Open the existing app URL printed by Vite; its
-one-time fragment creates an HttpOnly SameSite=Strict session and is removed
-before normal app startup. The original SDK credential stays server-side.
-An existing native SDK owner may obtain a fresh URL from
-`GET /__aglit/dev-browser/link` without restarting Vite; use its private SDK
-header only in the local native client, never in page JavaScript or a shared URL.
-
-The browser's canonical API bridge deliberately uses the same native SDK IPC
-path as Electron, with an explicit profile path and no fallback to a packaged
-profile. Streaming/asset requests retain the existing authenticated HTTP gate.
-Native SDK process-management controls are excluded from this browser bridge.
-Windows source-owner checks use the existing native ACL verifier; Unix UID
-checks cannot establish Windows ownership. An already-running compiled backend
-needs its normal owned generation update before that backend change is live.
-
-Verify the actual app identity, inventory, live remote stream and one harmless
-remote input action through the app's existing viewer. Page load or a standalone
-SDK command does not establish this path. Preserve other sessions and approvals;
-never accept or bypass a security prompt to make a demonstration appear to pass.
+Open https://aglit.app in the built-in browser and follow the normal Console
+and sign-in flow. Test the actual authorized employee UI. Do not substitute a
+localhost Vite browser bridge, isolated Computer Use profile or component preview
+for product acceptance. Preserve authentication and device authorization.
+If the development origin or sign-in is unavailable, report that blocker rather
+than creating another endpoint or copying credentials.
 
 ## Windows Chrome launch failure before extension connection
 

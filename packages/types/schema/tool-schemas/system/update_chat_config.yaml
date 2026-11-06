@@ -9,7 +9,7 @@ $defs:
         type: string
         const: update_chat_config
         description: Update remote chat configuration.
-      agentId:
+      employeeId:
         type: string
         description: Agent ID (defaults to current agent context).
       preferences:
@@ -50,7 +50,7 @@ $defs:
       success:
         type: boolean
         description: Success.
-      agentId:
+      employeeId:
         type: string
         description: Agent ID.
     required:

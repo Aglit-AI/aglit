@@ -187,8 +187,8 @@ export function createAuthenticatedSiteRuntimeFetch(options: SiteRuntimeFetchOpt
           original = JSON.parse(text);
         }
         const envelope = await snapshot.encrypt(original);
-        const agentId = asRecord(original).agentId;
-        payload = typeof agentId === 'string' ? { ...envelope, agentId } : envelope;
+        const employeeId = asRecord(original).employeeId;
+        payload = typeof employeeId === 'string' ? { ...envelope, employeeId } : envelope;
         headers.set('X-Aglit-Encrypted', '1');
       }
       const proof = await security.getSigningHeaders(payload ?? {}, {

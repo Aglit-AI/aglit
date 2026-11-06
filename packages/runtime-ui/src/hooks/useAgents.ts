@@ -44,8 +44,8 @@ export function useUpdateAgent() {
   const cacheScope = useAgentCacheScope();
   const upsertAgentFromConfig = useAgentStore(state => state.upsertAgentFromConfig);
 
-  return useMutation<ApiAgent, Error, { agentId: string; updates: { name?: string; systemPrompt?: string } }>({
-    mutationFn: async ({ agentId, updates }): Promise<ApiAgent> => {
+  return useMutation<ApiAgent, Error, { employeeId: string; updates: { name?: string; systemPrompt?: string } }>({
+    mutationFn: async ({ employeeId, updates }): Promise<ApiAgent> => {
       if (shouldRequireTouchId()) {
         const result = await requireTouchId('Save agent');
         if (!result.success) {
@@ -56,23 +56,23 @@ export function useUpdateAgent() {
       if (unexpected.length) throw new Error('Only name and system prompt can be edited here');
       const api = getRuntimeAPI();
       if (updates.name !== undefined) {
-        await agentSettingsAction('name',agentId,{name:updates.name});
+        await agentSettingsAction('name',employeeId,{name:updates.name});
       }
       if (updates.systemPrompt !== undefined) {
-        await agentSettingsAction('prompt',agentId,{system_prompt:updates.systemPrompt});
+        await agentSettingsAction('prompt',employeeId,{system_prompt:updates.systemPrompt});
       }
-      const agent = await api.getAgent(agentId);
+      const agent = await api.getAgent(employeeId);
       if (!agent) throw new Error('Employee settings could not be read back');
       return agent;
 
     },
-    onSuccess: (data, { agentId }) => {
+    onSuccess: (data, { employeeId }) => {
       if (cacheScope[0] === 'local') {
         upsertAgentFromConfig(data);
       }
 
       // Update the specific agent cache
-      queryClient.setQueryData(agentKeys.scopedDetail(agentId, cacheScope), data);
+      queryClient.setQueryData(agentKeys.scopedDetail(employeeId, cacheScope), data);
 
       // Invalidate the agent list if it exists
       queryClient.invalidateQueries({ queryKey: agentKeys.lists() });

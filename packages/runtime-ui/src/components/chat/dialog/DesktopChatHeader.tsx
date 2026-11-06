@@ -614,7 +614,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
 });
 
 type DesktopChatHeaderProps = Omit<DesktopChatHeaderBarProps, 'showDeveloperControls'> & {
-  agentId: string;
+  employeeId: string;
   sessionId?: string | null;
   deviceId?: string | null;
   isVoiceMode?: boolean;
@@ -630,7 +630,7 @@ type DesktopChatHeaderProps = Omit<DesktopChatHeaderBarProps, 'showDeveloperCont
 
 export function DesktopChatHeader({
   agent,
-  agentId,
+  employeeId,
   resolvedAgentName = null,
   allowSessionActions,
   metadataTooltip,
@@ -677,13 +677,13 @@ export function DesktopChatHeader({
   const setToolApprovalMode = useProviderSettingsStore(state => state.setToolApprovalMode);
   const storedAgent = useAgentStore(
     state =>
-      state.agents.find(candidate => candidate.id === agentId) ??
-      findManagedAgentByIdentity(state.agents, agentId)
+      state.agents.find(candidate => candidate.id === employeeId) ??
+      findManagedAgentByIdentity(state.agents, employeeId)
   );
   const agentForDialogs: LocalAgent =
     storedAgent ??
     ({
-      id: agentId,
+      id: employeeId,
       name: resolvedAgentName?.trim() || 'Assistant',
       description: agent?.description,
       shortDescription: agent?.shortDescription,
@@ -721,12 +721,12 @@ export function DesktopChatHeader({
             ? 'desktop_windowed'
             : 'desktop',
       chat_mode: isVoiceMode ? 'voice' : 'text',
-      agent_id: agentId || undefined,
+      employee_id: employeeId || undefined,
       session_id: sessionId || undefined,
       settings_session_id: sessionId,
     });
     openSettings(sessionId);
-  }, [agentId, allowSessionActions, isVoiceMode, openSettings, sessionId, variant]);
+  }, [employeeId, allowSessionActions, isVoiceMode, openSettings, sessionId, variant]);
 
   const handleOpenSettings = externalOpenSettings ?? internalOpenSettings;
   const handleCloseWindow = useCallback(() => {
@@ -739,11 +739,11 @@ export function DesktopChatHeader({
             ? 'desktop_windowed'
             : 'desktop',
       chat_mode: isVoiceMode ? 'voice' : 'text',
-      agent_id: agentId || undefined,
+      employee_id: employeeId || undefined,
       session_id: sessionId || undefined,
     });
     onCloseWindow?.();
-  }, [agentId, isVoiceMode, onCloseWindow, sessionId, variant]);
+  }, [employeeId, isVoiceMode, onCloseWindow, sessionId, variant]);
 
   const handleOpenMemory = useCallback(() => {
     setMemoryDialogOpen(true);
@@ -758,14 +758,14 @@ export function DesktopChatHeader({
               ? 'desktop_windowed'
               : 'desktop',
         chat_mode: isVoiceMode ? 'voice' : 'text',
-        agent_id: agentId || undefined,
+        employee_id: employeeId || undefined,
         session_id: sessionId || undefined,
         approval_mode: mode,
       });
       onAutopilotToggle?.(false);
       void setToolApprovalMode(mode);
     },
-    [agentId, isVoiceMode, onAutopilotToggle, sessionId, setToolApprovalMode, variant]
+    [employeeId, isVoiceMode, onAutopilotToggle, sessionId, setToolApprovalMode, variant]
   );
 
   const showLiveStreamControlsInHeader = Boolean(onOpenComputer || onOpenTerminal);
@@ -774,10 +774,10 @@ export function DesktopChatHeader({
     <>
       <DesktopChatHeaderBar
         headerStar={variant === 'windowed' ? <ChatHeaderStar title={chatTitle || 'chat'}
-          deviceId={deviceId} agentId={agentId} sessionId={sessionId}
+          deviceId={deviceId} employeeId={employeeId} sessionId={sessionId}
           defaultStarred={(currentSession?.sessionContext ?? initialSession?.sessionContext)?.defaultStarred === true} /> : undefined}
         agent={agent}
-        resolvedAgentName={resolvedAgentName ?? agent?.name ?? agentId}
+        resolvedAgentName={resolvedAgentName ?? agent?.name ?? employeeId}
         allowSessionActions={allowSessionActions}
         onAgentClick={onAgentClick}
         logoHref={logoHref}
@@ -820,7 +820,7 @@ export function DesktopChatHeader({
       {memoryDialogOpen ? <Suspense fallback={<AgentSettingsLoadingDialog onClose={() => setMemoryDialogOpen(false)} />}><AgentMemoryDialog
         isOpen={memoryDialogOpen}
         onClose={() => setMemoryDialogOpen(false)}
-        agentId={agentId}
+        employeeId={employeeId}
         agentName={resolvedAgentName?.trim() || 'Assistant'}
         initialAgentConfig={agentForDialogs}
       /></Suspense> : null}

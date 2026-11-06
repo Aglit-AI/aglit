@@ -137,7 +137,7 @@ curl -sS -X POST "${API}/agents/root-agent/tools/execute" \
     },
     "context": {
       "sessionId": "shell-docs-session",
-      "agentId": "root-agent"
+      "employeeId": "root-agent"
     },
     "_meta": {
       "sessionId": "shell-docs-session",
@@ -156,7 +156,7 @@ Environment variables are automatically available inside `main.sh`:
 
 | Variable | Description |
 | --- | --- |
-| `AGLIT_AGENT_ID` | The agent executing the tool (e.g., `root-agent`) |
+| `AGLIT_EMPLOYEE_ID` | The agent executing the tool (e.g., `root-agent`) |
 | `AGLIT_SESSION_ID` | Current session identifier for grouping logs |
 | `AGLIT_SERVER_PORT` | Express server port (e.g., `49117`) |
 | `AGLIT_API_URL` | Full API base URL (e.g., `http://127.0.0.1:49117`) |
@@ -170,7 +170,7 @@ Environment variables are automatically available inside `main.sh`:
 set -euo pipefail
 
 # Navigate to a URL using the browser session tool
-RESPONSE=$(curl -sS -X POST "${AGLIT_API_URL}/agents/${AGLIT_AGENT_ID}/tools/execute" \
+RESPONSE=$(curl -sS -X POST "${AGLIT_API_URL}/agents/${AGLIT_EMPLOYEE_ID}/tools/execute" \
   -H "Content-Type: application/json" \
   -d '{
     "jsonrpc": "2.0",
@@ -185,7 +185,7 @@ RESPONSE=$(curl -sS -X POST "${AGLIT_API_URL}/agents/${AGLIT_AGENT_ID}/tools/exe
     },
     "context": {
       "sessionId": "'"${AGLIT_SESSION_ID}"'",
-      "agentId": "'"${AGLIT_AGENT_ID}"'"
+      "employeeId": "'"${AGLIT_EMPLOYEE_ID}"'"
     },
     "_meta": {
       "sessionId": "'"${AGLIT_SESSION_ID}"'"

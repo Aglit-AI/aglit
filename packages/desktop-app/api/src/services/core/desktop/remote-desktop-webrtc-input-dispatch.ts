@@ -24,7 +24,7 @@ const pendingUserActionBatches = new Map<
   string,
   {
     sessionId: string;
-    agentId: string;
+    employeeId: string;
     entries: PersistedWebRtcUserAction[];
     timer: NodeJS.Timeout | null;
   }
@@ -340,7 +340,7 @@ const flushQueuedWebRtcUserActions = async (userActionsPath: string): Promise<vo
       if (errorCode !== 'ENOENT') {
         console.warn(
           '[remote-desktop-webrtc-input] Failed to parse existing user-actions.json, resetting file',
-          { sessionId: batch.sessionId, agentId: batch.agentId, error }
+          { sessionId: batch.sessionId, employeeId: batch.employeeId, error }
         );
       }
     }
@@ -349,7 +349,7 @@ const flushQueuedWebRtcUserActions = async (userActionsPath: string): Promise<vo
     const actions = [...existingActions, ...entries].slice(-USER_ACTION_MAX_PERSISTED_ENTRIES);
     const payload = {
       sessionId: batch.sessionId,
-      agentId: batch.agentId,
+      employeeId: batch.employeeId,
       timestamp:
         typeof parsed.timestamp === 'string' && parsed.timestamp.trim().length > 0
           ? parsed.timestamp
@@ -378,13 +378,13 @@ const flushQueuedWebRtcUserActions = async (userActionsPath: string): Promise<vo
 };
 
 const queueWebRtcUserAction = (
-  agentId: string | null | undefined,
+  employeeId: string | null | undefined,
   sessionId: string,
   message: WebRtcInputMessage,
   options: { directDesktop: boolean }
 ): void => {
-  const normalizedAgentId = typeof agentId === 'string' ? agentId.trim() : '';
-  if (!normalizedAgentId || !shouldPersistWebRtcUserAction(message)) {
+  const normalizedEmployeeId = typeof employeeId === 'string' ? employeeId.trim() : '';
+  if (!normalizedEmployeeId || !shouldPersistWebRtcUserAction(message)) {
     return;
   }
 
@@ -394,7 +394,7 @@ const queueWebRtcUserAction = (
 
   const batch = pendingUserActionBatches.get(userActionsPath) ?? {
     sessionId,
-    agentId: normalizedAgentId,
+    employeeId: normalizedEmployeeId,
     entries: [],
     timer: null,
   };
@@ -409,7 +409,7 @@ const queueWebRtcUserAction = (
     void flushQueuedWebRtcUserActions(userActionsPath).catch(error => {
       console.warn('[remote-desktop-webrtc-input] Failed to flush buffered user actions', {
         sessionId,
-        agentId: normalizedAgentId,
+        employeeId: normalizedEmployeeId,
         error,
       });
     });
@@ -422,7 +422,7 @@ const queueWebRtcUserAction = (
       void flushQueuedWebRtcUserActions(userActionsPath).catch(error => {
         console.warn('[remote-desktop-webrtc-input] Failed to flush buffered user actions', {
           sessionId,
-          agentId: normalizedAgentId,
+          employeeId: normalizedEmployeeId,
           error,
         });
       });
@@ -431,17 +431,17 @@ const queueWebRtcUserAction = (
 };
 
 const persistWebRtcUserActionBestEffort = (
-  agentId: string | null | undefined,
+  employeeId: string | null | undefined,
   sessionId: string,
   message: WebRtcInputMessage,
   options: { directDesktop: boolean }
 ): void => {
   try {
-    queueWebRtcUserAction(agentId, sessionId, message, options);
+    queueWebRtcUserAction(employeeId, sessionId, message, options);
   } catch (error) {
     console.warn('[remote-desktop-webrtc-input] Failed to persist user action', {
       sessionId,
-      agentId,
+      employeeId,
       messageType: message.type,
       error,
     });
@@ -715,7 +715,7 @@ export const readRemoteClipboardText = async (): Promise<string> => {
 };
 
 const dispatchWebRtcInputOnceUnarbitrated = async (
-  agentId: string | null | undefined,
+  employeeId: string | null | undefined,
   sessionId: string,
   message: WebRtcInputMessage
 ): Promise<void> => {
@@ -784,7 +784,7 @@ const dispatchWebRtcInputOnceUnarbitrated = async (
       // mouseUp was dropped, but the OS still has the button down. Finish the
       // old drag at its last known point, never at the new click/hover — that
       // would shrink a completed resize into the next click.
-      await dispatchWebRtcInputOnceUnarbitratedBody(agentId, sessionId, {
+      await dispatchWebRtcInputOnceUnarbitratedBody(employeeId, sessionId, {
         type: 'mouseUp',
         target: message.target,
         x: existingLatch.x,
@@ -817,7 +817,7 @@ const dispatchWebRtcInputOnceUnarbitrated = async (
       };
     }
 
-    await dispatchWebRtcInputOnceUnarbitratedBody(agentId, sessionId, toDispatch);
+    await dispatchWebRtcInputOnceUnarbitratedBody(employeeId, sessionId, toDispatch);
   } finally {
     if (message.type === 'mouseUp' || message.type === 'click' || message.type === 'drag') {
       pointerButtonLatches.delete(pointerButtonKey);
@@ -826,12 +826,12 @@ const dispatchWebRtcInputOnceUnarbitrated = async (
 };
 
 const dispatchWebRtcInputOnceUnarbitratedBody = async (
-  agentId: string | null | undefined,
+  employeeId: string | null | undefined,
   sessionId: string,
   message: WebRtcInputMessage
 ): Promise<void> => {
-  if (await dispatchRegisteredDeviceInput(agentId, sessionId, message)) {
-    persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
+  if (await dispatchRegisteredDeviceInput(employeeId, sessionId, message)) {
+    persistWebRtcUserActionBestEffort(employeeId, sessionId, message, {
       directDesktop: false,
     });
     return;
@@ -844,14 +844,14 @@ const dispatchWebRtcInputOnceUnarbitratedBody = async (
       allowCriticalInput: true,
     })
   ) {
-    persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
+    persistWebRtcUserActionBestEffort(employeeId, sessionId, message, {
       directDesktop: true,
     });
     return;
   }
 
   if (message.target.streamType === 'browser') {
-    if (!agentId || !Number.isSafeInteger(message.target.tabId) ||
+    if (!employeeId || !Number.isSafeInteger(message.target.tabId) ||
         !message.target.streamId || !sessionId) throw new Error('Browser input requires an authenticated native stream target.');
     if ('coordinateSystem' in message && message.coordinateSystem && message.coordinateSystem !== 'viewport') {
       throw new Error('Native browser input requires viewport coordinates.');
@@ -899,8 +899,8 @@ const dispatchWebRtcInputOnceUnarbitratedBody = async (
     return operation;
     };
     await getNativeBrowserService().input(message.target.streamId, message.target.tabId!, buildOperation,
-      {id:randomUUID(),agentId,sessionId});
-    persistWebRtcUserActionBestEffort(agentId, sessionId, message, {directDesktop:false});
+      {id:randomUUID(),employeeId,sessionId});
+    persistWebRtcUserActionBestEffort(employeeId, sessionId, message, {directDesktop:false});
     return;
   }
 
@@ -947,7 +947,7 @@ const dispatchWebRtcInputOnceUnarbitratedBody = async (
     if (message.target.streamType === 'desktop') {
       validateDesktopInputSession(sessionId, message.target);
     }
-    persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
+    persistWebRtcUserActionBestEffort(employeeId, sessionId, message, {
       directDesktop: false,
     });
     return;
@@ -958,7 +958,7 @@ const dispatchWebRtcInputOnceUnarbitratedBody = async (
     // Avoid hot-path logging for input dispatch.
     await desktopService.mouseDown(point.x, point.y, message.clickType ?? 'left');
     validateDesktopInputSession(sessionId, message.target);
-    persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
+    persistWebRtcUserActionBestEffort(employeeId, sessionId, message, {
       directDesktop: false,
     });
     return;
@@ -989,7 +989,7 @@ const dispatchWebRtcInputOnceUnarbitratedBody = async (
       });
     }
     await desktopService.mouseUp(point.x, point.y, message.clickType ?? 'left');
-    persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
+    persistWebRtcUserActionBestEffort(employeeId, sessionId, message, {
       directDesktop: false,
     });
     return;
@@ -1027,7 +1027,7 @@ const dispatchWebRtcInputOnceUnarbitratedBody = async (
       });
     }
     await desktopService.drag(startPoint.x, startPoint.y, endPoint.x, endPoint.y);
-    persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
+    persistWebRtcUserActionBestEffort(employeeId, sessionId, message, {
       directDesktop: false,
     });
     return;
@@ -1067,7 +1067,7 @@ const dispatchWebRtcInputOnceUnarbitratedBody = async (
           action: 'press',
         });
       }
-      persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
+      persistWebRtcUserActionBestEffort(employeeId, sessionId, message, {
         directDesktop: false,
       });
       return;
@@ -1082,7 +1082,7 @@ const dispatchWebRtcInputOnceUnarbitratedBody = async (
           ? 'right'
           : 'left'
     );
-    persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
+    persistWebRtcUserActionBestEffort(employeeId, sessionId, message, {
       directDesktop: false,
     });
     return;
@@ -1108,7 +1108,7 @@ const dispatchWebRtcInputOnceUnarbitratedBody = async (
         action: 'press',
       });
     }
-    persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
+    persistWebRtcUserActionBestEffort(employeeId, sessionId, message, {
       directDesktop: false,
     });
     return;
@@ -1135,7 +1135,7 @@ const dispatchWebRtcInputOnceUnarbitratedBody = async (
       const quoted = destPath.includes(' ') ? `"${destPath}"` : destPath;
       await desktopService.type(quoted);
 
-      persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
+      persistWebRtcUserActionBestEffort(employeeId, sessionId, message, {
         directDesktop: false,
       });
     } catch (err) {
@@ -1177,7 +1177,7 @@ const dispatchWebRtcInputOnceUnarbitratedBody = async (
         await desktopService.type(message.text);
       }
     }
-    persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
+    persistWebRtcUserActionBestEffort(employeeId, sessionId, message, {
       directDesktop: false,
     });
     return;
@@ -1185,7 +1185,7 @@ const dispatchWebRtcInputOnceUnarbitratedBody = async (
 
   if (message.type === 'clipboard') {
     await writeRemoteClipboardText(message.text);
-    persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
+    persistWebRtcUserActionBestEffort(employeeId, sessionId, message, {
       directDesktop: false,
     });
     return;
@@ -1250,7 +1250,7 @@ const dispatchWebRtcInputOnceUnarbitratedBody = async (
         }
       }
     }
-    persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
+    persistWebRtcUserActionBestEffort(employeeId, sessionId, message, {
       directDesktop: false,
     });
   }
@@ -1268,12 +1268,12 @@ const GLOBAL_POINTER_ACTIONS = new Set<GlobalPointerAction>([
 ]);
 
 const dispatchWebRtcInputOnce = async (
-  agentId: string | null | undefined,
+  employeeId: string | null | undefined,
   sessionId: string,
   message: WebRtcInputMessage
 ): Promise<void> => {
   if (process.platform === 'darwin' && message.target.streamType === 'app' && !message.target.registeredDeviceId) {
-    const owner = macAppInputOwner(agentId, sessionId, message.target);
+    const owner = macAppInputOwner(employeeId, sessionId, message.target);
     if (message.type === 'key' && (message.keyEvent === 'down' || message.keyEvent === 'up')) {
       if (!owner || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(message.keyHoldId ?? '') ||
           !/^[a-z0-9]{1,24}$/i.test(message.key) || message.repeat !== undefined && message.repeat !== 1) {
@@ -1286,18 +1286,18 @@ const dispatchWebRtcInputOnce = async (
           keyHoldId: message.keyHoldId, heldAppKeyOwner: owner }, undefined, MAC_KEY_DISPATCH_OPTIONS);
         return;
       }
-      assertLiveMacAppInputLease(agentId, sessionId, message.target);
+      assertLiveMacAppInputLease(employeeId, sessionId, message.target);
       assertFreshMacAppKeyDown(message);
       const target = await resolveDesktopInputTarget(message.target);
       if (target.windowId === null || target.processId === null) throw new Error('Held keys require an exact live app window and process');
       // A queued native lookup must not carry input across lease revocation.
-      assertLiveMacAppInputLease(agentId, sessionId, message.target);
+      assertLiveMacAppInputLease(employeeId, sessionId, message.target);
       assertFreshMacAppKeyDown(message);
       await dispatchMacWebRtcInput({ type: 'key', key: message.key.toLowerCase(), keyEvent: 'down',
         keyHoldId: message.keyHoldId, heldAppKeyOwner: owner, pid: target.processId, windowNumber: target.windowId,
         keyHoldRenew: message.keyHoldRenew, keyHoldDeadlineEpochMs: appHeldInputReceivedAt.get(message)! + 750,
         modifiers: message.modifiers }, undefined, { ...MAC_KEY_DISPATCH_OPTIONS, beforeOwnedKeyDown: () => {
-          assertLiveMacAppInputLease(agentId, sessionId, message.target);
+          assertLiveMacAppInputLease(employeeId, sessionId, message.target);
           assertFreshMacAppKeyDown(message);
         } });
       return;
@@ -1305,10 +1305,10 @@ const dispatchWebRtcInputOnce = async (
     // The native helper uses this verified owner for all app gestures while a
     // keyboard hold is active. Legacy/local paths stay unowned and cannot
     // interrupt another viewer's held app keys.
-    if (owner && liveMacAppInputLease(agentId, sessionId, message.target)) {
+    if (owner && liveMacAppInputLease(employeeId, sessionId, message.target)) {
       const windowNumber = toNumericWindowId(message.target.windowId);
       if (windowNumber !== null) return withMacWebRtcAppInputOwner(owner, windowNumber,
-        () => dispatchWebRtcInputOnceUnarbitrated(agentId, sessionId, message));
+        () => dispatchWebRtcInputOnceUnarbitrated(employeeId, sessionId, message));
     }
   }
   if (
@@ -1316,28 +1316,28 @@ const dispatchWebRtcInputOnce = async (
     GLOBAL_POINTER_ACTIONS.has(message.type as GlobalPointerAction)
   ) {
     return withGlobalPointerLease(message.target, message.type as GlobalPointerAction, () =>
-      dispatchWebRtcInputOnceUnarbitrated(agentId, sessionId, message)
+      dispatchWebRtcInputOnceUnarbitrated(employeeId, sessionId, message)
     );
   }
-  return dispatchWebRtcInputOnceUnarbitrated(agentId, sessionId, message);
+  return dispatchWebRtcInputOnceUnarbitrated(employeeId, sessionId, message);
 };
 
-const macAppInputOwner = (agentId: string | null | undefined, sessionId: string, target: WebRtcInputTarget): string | null => {
-  if (!agentId?.trim() || target.chatSessionId !== sessionId || !target.streamId?.trim() || !target.webrtcSessionId?.trim() ||
+const macAppInputOwner = (employeeId: string | null | undefined, sessionId: string, target: WebRtcInputTarget): string | null => {
+  if (!employeeId?.trim() || target.chatSessionId !== sessionId || !target.streamId?.trim() || !target.webrtcSessionId?.trim() ||
       !target.appId?.trim() || !target.windowId?.trim()) return null;
-  return createHash('sha256').update(JSON.stringify([agentId, sessionId, target.streamId, target.webrtcSessionId,
+  return createHash('sha256').update(JSON.stringify([employeeId, sessionId, target.streamId, target.webrtcSessionId,
     target.appId, target.windowId])).digest('hex');
 };
 
-const liveMacAppInputLease = (agentId: string | null | undefined, sessionId: string, target: WebRtcInputTarget): boolean => {
+const liveMacAppInputLease = (employeeId: string | null | undefined, sessionId: string, target: WebRtcInputTarget): boolean => {
   const lease = container.resolve(RemoteDesktopWebRtcService).getSession(target.webrtcSessionId);
-  return !!lease && lease.agentId === agentId && lease.chatSessionId === sessionId && target.chatSessionId === sessionId &&
+  return !!lease && lease.employeeId === employeeId && lease.chatSessionId === sessionId && target.chatSessionId === sessionId &&
     lease.streamId === target.streamId && lease.target?.streamType === 'app' && !lease.target.registeredDeviceId &&
     lease.target.appId === target.appId && lease.target.windowId === target.windowId;
 };
 
-const assertLiveMacAppInputLease = (agentId: string | null | undefined, sessionId: string, target: WebRtcInputTarget): void => {
-  if (!liveMacAppInputLease(agentId, sessionId, target)) throw new Error('App held-key signaling lease is no longer authorized');
+const assertLiveMacAppInputLease = (employeeId: string | null | undefined, sessionId: string, target: WebRtcInputTarget): void => {
+  if (!liveMacAppInputLease(employeeId, sessionId, target)) throw new Error('App held-key signaling lease is no longer authorized');
 };
 
 const appHeldInputRates = new Map<string, { start: number; count: number; seen: number }>();
@@ -1346,10 +1346,10 @@ const assertFreshMacAppKeyDown = (message: WebRtcInputMessage): void => {
   const receivedAt = appHeldInputReceivedAt.get(message);
   if (receivedAt === undefined || Date.now() - receivedAt >= 750) throw new Error('App held-key input expired in the native queue');
 };
-const validateAppHeldInput = (agentId: string | null | undefined, sessionId: string, message: WebRtcInputMessage): void => {
+const validateAppHeldInput = (employeeId: string | null | undefined, sessionId: string, message: WebRtcInputMessage): void => {
   if (message.type !== 'key' || message.keyHoldId === undefined && message.keyHoldRenew === undefined && !['down', 'up'].includes(message.keyEvent ?? 'press')) return;
-  const owner = macAppInputOwner(agentId, sessionId, message.target);
-  const fields = ['type', 'target', 'key', 'keyEvent', 'keyHoldId', 'keyHoldRenew', 'modifiers', 'repeat', 'seq', 'sentAt', 'clientSentAtEpochMs', 'inputDebugId', 'agentId'];
+  const owner = macAppInputOwner(employeeId, sessionId, message.target);
+  const fields = ['type', 'target', 'key', 'keyEvent', 'keyHoldId', 'keyHoldRenew', 'modifiers', 'repeat', 'seq', 'sentAt', 'clientSentAtEpochMs', 'inputDebugId', 'employeeId'];
   const targetFields = ['streamType', 'appId', 'windowId', 'chatSessionId', 'streamId', 'webrtcSessionId', 'deviceId'];
   if (process.platform !== 'darwin' || message.target.streamType !== 'app' || !owner ||
       Object.keys(message).some(field => !fields.includes(field)) || Object.keys(message.target).some(field => !targetFields.includes(field)) ||
@@ -1382,7 +1382,7 @@ const UNORDERED_WEBRTC_INPUT_TYPES = new Set<WebRtcInputMessage['type']>([
 type UnorderedInputCoalesceLane = {
   inFlight: boolean;
   pending: {
-    agentId: string | null | undefined;
+    employeeId: string | null | undefined;
     sessionId: string;
     message: WebRtcInputMessage;
   } | null;
@@ -1419,7 +1419,7 @@ const getUnorderedInputCoalesceKey = (sessionId: string, message: WebRtcInputMes
   `${getOrderedInputDispatchKey(sessionId, message.target)}\u0000${message.type}`;
 
 const enqueueUnorderedWebRtcInput = (
-  agentId: string | null | undefined,
+  employeeId: string | null | undefined,
   sessionId: string,
   message: WebRtcInputMessage
 ): Promise<void> => {
@@ -1430,11 +1430,11 @@ const enqueueUnorderedWebRtcInput = (
     unorderedInputCoalesceLanes.set(key, lane);
   }
   if (lane.inFlight) {
-    lane.pending = { agentId, sessionId, message };
+    lane.pending = { employeeId, sessionId, message };
     return lane.tail;
   }
   lane.inFlight = true;
-  const dispatch = dispatchWebRtcInputOnce(agentId, sessionId, message);
+  const dispatch = dispatchWebRtcInputOnce(employeeId, sessionId, message);
   const tail = dispatch
     .catch(() => {
       // Keep the coalesced tail fulfilled while returning the original rejection.
@@ -1449,19 +1449,19 @@ const enqueueUnorderedWebRtcInput = (
         }
         return;
       }
-      return enqueueUnorderedWebRtcInput(pending.agentId, pending.sessionId, pending.message);
+      return enqueueUnorderedWebRtcInput(pending.employeeId, pending.sessionId, pending.message);
     });
   lane.tail = tail;
   return dispatch;
 };
 
 const dispatchWebRtcInputSerialized = (
-  agentId: string | null | undefined,
+  employeeId: string | null | undefined,
   sessionId: string,
   message: WebRtcInputMessage
 ): Promise<void> => {
   if (UNORDERED_WEBRTC_INPUT_TYPES.has(message.type)) {
-    return enqueueUnorderedWebRtcInput(agentId, sessionId, message);
+    return enqueueUnorderedWebRtcInput(employeeId, sessionId, message);
   }
 
   // Pointer and keyboard events share one reliable lane per stream. A viewer commonly sends
@@ -1489,7 +1489,7 @@ const dispatchWebRtcInputSerialized = (
     .catch(() => {
       // A failed action must not poison later input for this target.
     })
-    .then(() => dispatchWebRtcInputOnce(agentId, sessionId, message));
+    .then(() => dispatchWebRtcInputOnce(employeeId, sessionId, message));
   const queueTail = dispatch.catch(() => {
     // Keep the serialized tail fulfilled while returning the original rejection
     // to this caller below.
@@ -1543,15 +1543,15 @@ const pruneRecentInputDispatches = (now: number): void => {
 };
 
 export const dispatchWebRtcInput = (
-  agentId: string | null | undefined,
+  employeeId: string | null | undefined,
   sessionId: string,
   message: WebRtcInputMessage
 ): Promise<void> => {
-  try { validateAppHeldInput(agentId, sessionId, message); }
+  try { validateAppHeldInput(employeeId, sessionId, message); }
   catch (error) { return Promise.reject(error); }
   const dedupKey = getInputDispatchDedupKey(sessionId, message);
   if (!dedupKey) {
-    return dispatchWebRtcInputSerialized(agentId, sessionId, message);
+    return dispatchWebRtcInputSerialized(employeeId, sessionId, message);
   }
 
   const now = Date.now();
@@ -1568,14 +1568,14 @@ export const dispatchWebRtcInput = (
     promise: Promise.resolve(),
     completedAt: null,
   };
-  entry.promise = dispatchWebRtcInputSerialized(agentId, sessionId, message).then(
+  entry.promise = dispatchWebRtcInputSerialized(employeeId, sessionId, message).then(
     () => {
       entry.completedAt = Date.now();
     },
     error => {
       // A native timeout may follow a completed mutation. Preserve its failed
-      // receipt so the HTTP fallback cannot replay this exact browser action.
-      if (message.target.streamType === 'browser') entry.completedAt = Date.now();
+      // receipt so HTTP fallback cannot replay this exact browser/device action.
+      if (message.target.streamType === 'browser' || message.target.registeredDeviceId) entry.completedAt = Date.now();
       else if (recentInputDispatches.get(dedupKey) === entry) recentInputDispatches.delete(dedupKey);
       throw error;
     }

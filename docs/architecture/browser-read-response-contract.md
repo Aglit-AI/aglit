@@ -70,7 +70,7 @@ the current session, agent, workspace, and device scope. It does not invoke the 
   `sessionAssetUri` values on `result.windows` / `result.windowPreviews`.
 - `list_tabs` uses a tab-strip crop (top of each browser window) as the primary `imageAssetUri`,
   plus `tabStripSessionAssetUri` on `result.windowPreviews`.
-These URIs stay session-scoped (`/session-assets/<agentId>/<sessionId>/browser/listings/...`).
+These URIs stay session-scoped (`/session-assets/<employeeId>/<sessionId>/browser/listings/...`).
 Local filesystem paths are not returned in the model-facing payload.
 
 Errors are passed through unchanged so the original diagnostic message and backend error context remain

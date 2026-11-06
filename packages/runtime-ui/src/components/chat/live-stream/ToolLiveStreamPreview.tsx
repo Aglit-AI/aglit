@@ -398,7 +398,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
       ...entry,
       ...(normalizedSessionId ? { sessionId: normalizedSessionId } : {}),
       ...(normalizedWindowId ? { windowId: normalizedWindowId } : {}),
-      ...(entry.agentId ? { agentId: entry.agentId } : {}),
+      ...(entry.employeeId ? { employeeId: entry.employeeId } : {}),
     };
   }, [explicitTerminalSessionId, liveStreamEntry, preferredSessionId, resolveStreamById, streamId]);
 

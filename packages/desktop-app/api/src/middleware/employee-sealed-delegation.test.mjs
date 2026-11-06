@@ -27,11 +27,11 @@ const signature = loadSource('../../../../public-api/src/worker/third-party-api/
 }, ['verifyThirdPartyDeviceRequest','buildCanonicalThirdPartyDeviceRequest']);
 const keys = () => crypto.generateKeyPairSync('rsa', {modulusLength:2048,publicKeyEncoding:{type:'spki',format:'pem'},privateKeyEncoding:{type:'pkcs8',format:'pem'}});
 const sourceKeys = keys(), targetKeys = keys();
-const sourceId='source-device', targetId='target-device', agentId='employee-agent';
-const assignments=[{employeeId:'manager',agentId:'manager-agent',primaryLaptopDeviceId:sourceId,primaryLaptopPublicKey:sourceKeys.publicKey},{employeeId:'employee',agentId,primaryLaptopDeviceId:targetId,primaryLaptopPublicKey:targetKeys.publicKey}];
-const baseScope={version:1,managerEmployeeId:'manager',employeeId:'employee',sourceDeviceId:sourceId,targetDeviceId:targetId,agentId,requestId:'private-request'};
+const sourceId='source-device', targetId='target-device', employeeId='employee-agent';
+const assignments=[{employeeId:'manager-agent',primaryLaptopDeviceId:sourceId,primaryLaptopPublicKey:sourceKeys.publicKey},{employeeId,primaryLaptopDeviceId:targetId,primaryLaptopPublicKey:targetKeys.publicKey}];
+const baseScope={version:1,managerEmployeeId:'manager',sourceDeviceId:sourceId,targetDeviceId:targetId,employeeId,requestId:'private-request'};
 const capacity=()=>({method:'employee/capacity',delegation:{...baseScope}});
-const postPath=`/remote-access/api/agents/${agentId}/tools/execute`;
+const postPath=`/remote-access/api/agents/${employeeId}/tools/execute`;
 const hash=value=>crypto.createHash('sha256').update(value).digest('hex');
 function response(){return {statusCode:200,headersSent:false,writableEnded:false,destroyed:false,body:null,headers:{},status(code){this.statusCode=code;return this;},setHeader(name,value){this.headers[name]=value;},json(value){this.body=value;this.headersSent=true;this.writableEnded=true;return this;},send(value){return this.json(value);},write(){return true;},end(){this.writableEnded=true;return this;},getHeader(name){return this.headers[name];},removeHeader(name){delete this.headers[name];},destroy(){this.destroyed=true;}};}
 function fixture({responseFails=false}={}){
@@ -57,7 +57,7 @@ function fixture({responseFails=false}={}){
   return {authenticate,authenticated,keyReads:()=>keyReads,published:()=>published,upload:createEmployeeSessionAssetUploadHandler(storage)};
 }
 function request(payload, {method='POST',route=postPath,envelopeOverrides={},rawBody,wire=[]}={}){
-  const client=sealed.sealManagedDeviceEnvelope(payload,targetKeys.publicKey,{sourceDeviceId:sourceId,targetDeviceId:targetId,agentId,method,path:route,...envelopeOverrides});
+  const client=sealed.sealManagedDeviceEnvelope(payload,targetKeys.publicKey,{sourceDeviceId:sourceId,targetDeviceId:targetId,employeeId,method,path:route,...envelopeOverrides});
   const raw=rawBody??JSON.stringify(client.envelope),timestamp=new Date().toISOString(),nonce=crypto.randomUUID();
   const canonical=signature.buildCanonicalThirdPartyDeviceRequest({method,path:route,timestamp,nonce,deviceId:sourceId,bodySha256:hash(raw)});
   const req=Readable.from(wire);Object.assign(req,{method,originalUrl:route,url:route,body:method==='PUT'?undefined:JSON.parse(raw),headers:{'x-aglit-device-id':sourceId,'x-aglit-request-timestamp':timestamp,'x-aglit-request-nonce':nonce,'x-aglit-signed-path':route,'x-aglit-body-sha256':hash(raw),'x-aglit-request-signature':crypto.sign('sha256',Buffer.from(canonical),sourceKeys.privateKey).toString('base64'),'x-aglit-signature-version':method==='PUT'?'asset-v1':'v1'},params:{}});
@@ -91,10 +91,10 @@ test('continuation encrypts its immediate answer; failed encryption never advanc
 });
 test('file receiver binds opaque route and publishes only authenticated decrypted bytes',async()=>{
   const bytes=Buffer.from('private employee file'),requestId='file-request';
-  const manifest={version:1,delegation:{...baseScope,originSessionId:'origin',employeeTaskId:'task',requestId},direction:'to_employee',sourceSessionId:'source-session',targetAgentId:agentId,targetSessionId:'target-session',targetTaskId:'task',assetPath:`transfers/${requestId}/private.txt`,byteCount:bytes.length,sha256:hash(bytes)};
-  const route=`/remote-access/api/session-assets/${agentId}/target-session/e2ee/${crypto.randomUUID()}`;
+  const manifest={version:1,delegation:{...baseScope,originSessionId:'origin',employeeTaskId:'task',requestId},direction:'to_employee',sourceSessionId:'source-session',targetEmployeeId:employeeId,targetSessionId:'target-session',targetTaskId:'task',assetPath:`transfers/${requestId}/private.txt`,byteCount:bytes.length,sha256:hash(bytes)};
+  const route=`/remote-access/api/session-assets/${employeeId}/target-session/e2ee/${crypto.randomUUID()}`;
   const {req,client}=request(manifest,{method:'PUT',route});const encrypted=[];for await(const chunk of client.encryptStream(Readable.from([bytes]),bytes.length))encrypted.push(chunk);
-  const encryptedReq=Readable.from(encrypted);Object.assign(encryptedReq,{method:req.method,originalUrl:req.originalUrl,url:req.url,body:req.body,headers:req.headers,params:{agentId,sessionId:'target-session',assetPath:route.split('/').slice(-2)}});
+  const encryptedReq=Readable.from(encrypted);Object.assign(encryptedReq,{method:req.method,originalUrl:req.originalUrl,url:req.url,body:req.body,headers:req.headers,params:{employeeId,sessionId:'target-session',assetPath:route.split('/').slice(-2)}});
   encryptedReq.headers['content-length']=String(Buffer.concat(encrypted).length);
   assert.equal(Number(encryptedReq.headers['content-length']),sealed.managedDeviceEncryptedByteCount(bytes.length));
   assert.ok(!JSON.stringify(encryptedReq.headers).includes('private.txt'));
@@ -104,18 +104,18 @@ test('file receiver binds opaque route and publishes only authenticated decrypte
 
 test('tampered encrypted file never publishes and returns authenticated failure',async()=>{
   const bytes=Buffer.from('private employee file'),requestId='tamper-request';
-  const manifest={version:1,delegation:{...baseScope,originSessionId:'origin',employeeTaskId:'task',requestId},direction:'to_employee',sourceSessionId:'source-session',targetAgentId:agentId,targetSessionId:'target-session',targetTaskId:'task',assetPath:`transfers/${requestId}/private.txt`,byteCount:bytes.length,sha256:hash(bytes)};
-  const route=`/remote-access/api/session-assets/${agentId}/target-session/e2ee/${crypto.randomUUID()}`;
+  const manifest={version:1,delegation:{...baseScope,originSessionId:'origin',employeeTaskId:'task',requestId},direction:'to_employee',sourceSessionId:'source-session',targetEmployeeId:employeeId,targetSessionId:'target-session',targetTaskId:'task',assetPath:`transfers/${requestId}/private.txt`,byteCount:bytes.length,sha256:hash(bytes)};
+  const route=`/remote-access/api/session-assets/${employeeId}/target-session/e2ee/${crypto.randomUUID()}`;
   const {req,client}=request(manifest,{method:'PUT',route}),chunks=[];
   for await(const chunk of client.encryptStream(Readable.from([bytes]),bytes.length))chunks.push(chunk);
   chunks[0][5]^=1;
-  const stream=Readable.from(chunks);Object.assign(stream,{method:req.method,originalUrl:req.originalUrl,url:req.url,body:req.body,headers:req.headers,params:{agentId,sessionId:'target-session',assetPath:route.split('/').slice(-2)}});
+  const stream=Readable.from(chunks);Object.assign(stream,{method:req.method,originalUrl:req.originalUrl,url:req.url,body:req.body,headers:req.headers,params:{employeeId,sessionId:'target-session',assetPath:route.split('/').slice(-2)}});
   const f=fixture(),res=response();await f.authenticate(stream,res);assert.equal(f.authenticated.has(stream),true);await f.upload(stream,res);
   assert.equal(f.published(),null);assert.equal(res.statusCode,400);assert.match(client.openResponse(res.body,400).error,/no asset published/);
 });
 test('wrong opaque target session is rejected before receiving file bytes',async()=>{
-  const bytes=Buffer.from('x'),manifest={version:1,delegation:{...baseScope,originSessionId:'origin',employeeTaskId:'task'},direction:'to_employee',sourceSessionId:'source-session',targetAgentId:agentId,targetSessionId:'target-session',targetTaskId:'task',assetPath:`transfers/${baseScope.requestId}/secret.txt`,byteCount:1,sha256:hash(bytes)};
-  const route=`/remote-access/api/session-assets/${agentId}/other-session/e2ee/${crypto.randomUUID()}`;
+  const bytes=Buffer.from('x'),manifest={version:1,delegation:{...baseScope,originSessionId:'origin',employeeTaskId:'task'},direction:'to_employee',sourceSessionId:'source-session',targetEmployeeId:employeeId,targetSessionId:'target-session',targetTaskId:'task',assetPath:`transfers/${baseScope.requestId}/secret.txt`,byteCount:1,sha256:hash(bytes)};
+  const route=`/remote-access/api/session-assets/${employeeId}/other-session/e2ee/${crypto.randomUUID()}`;
   const {req,client}=request(manifest,{method:'PUT',route}),f=fixture(),res=response();await f.authenticate(req,res);
   assert.equal(f.authenticated.has(req),false);assert.equal(res.statusCode,403);assert.match(client.openResponse(res.body,403).error,/file scope/);
 });

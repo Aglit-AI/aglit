@@ -4,7 +4,7 @@ import type { Task } from '@aglit-ai/types';
 import type { components } from '@aglit-ai/types/generated/desktop-api-types';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { getConfiguredTeamId } from '../tool/first-party-providers/system/tools/workspace-scope';
-import { getTaskDefinitionAgentId } from './task-definition-contract';
+import { getTaskDefinitionEmployeeId } from './task-definition-contract';
 import { receivedEvidenceKey, validateAcceptanceEvidence, type AcceptanceEvidence } from './delegated-acceptance-evidence';
 
 export type ProgressMeasure = components['schemas']['ProgressMeasure'];
@@ -185,8 +185,8 @@ export function projectAcceptedDeliverables(
   for (const entry of acceptance) {
     if (
       !ids.has(entry.taskId) ||
-      !entry.acceptedByAgentId ||
-      entry.acceptedByAgentId !== getTaskDefinitionAgentId(project) ||
+      !entry.acceptedByEmployeeId ||
+      entry.acceptedByEmployeeId !== getTaskDefinitionEmployeeId(project) ||
       !entry.evidenceId ||
       !validDate(entry.acceptedAt) ||
       !['pending', 'accepted', 'rejected'].includes(entry.decision)
@@ -311,7 +311,7 @@ export type ProjectProgressMutation = {
 export async function recordProjectProgress(
   storage: FileStorageManager,
   project: Task,
-  authenticatedManagerAgentId: string,
+  authenticatedManagerEmployeeId: string,
   mutation: ProjectProgressMutation,
   getScopedTask: (id: string) => Promise<Task | null>,
   now = new Date().toISOString()
@@ -319,8 +319,8 @@ export async function recordProjectProgress(
   if (
     project.kind !== 'project' ||
     project.delegatedExecution?.role === 'employee' ||
-    !authenticatedManagerAgentId ||
-    getTaskDefinitionAgentId(project) !== authenticatedManagerAgentId
+    !authenticatedManagerEmployeeId ||
+    getTaskDefinitionEmployeeId(project) !== authenticatedManagerEmployeeId
   ) {
     throw new Error('Canonical project owner authorization is required');
   }
@@ -369,7 +369,7 @@ export async function recordProjectProgress(
           JSON.stringify(['acceptance', project.id, id]),
           {
             taskId: id,
-            acceptedByAgentId: authenticatedManagerAgentId,
+            acceptedByEmployeeId: authenticatedManagerEmployeeId,
             acceptedAt: now,
             evidenceId: mutation.evidenceId,
             decision: 'pending',
@@ -383,7 +383,7 @@ export async function recordProjectProgress(
         basis: 'accepted_canonical_deliverables',
         itemIds: ids,
         scopeEvidenceId: mutation.evidenceId,
-        capturedByAgentId: authenticatedManagerAgentId,
+        capturedByEmployeeId: authenticatedManagerEmployeeId,
       } satisfies OriginalProgressScope);
       return;
     }
@@ -422,7 +422,7 @@ export async function recordProjectProgress(
       }
       await storage.put(DATABASE, recordKey, {
         taskId: child.id,
-        acceptedByAgentId: authenticatedManagerAgentId,
+        acceptedByEmployeeId: authenticatedManagerEmployeeId,
         acceptedAt: now,
         evidenceId: mutation.evidenceId,
         decision: mutation.decision!,
@@ -481,14 +481,14 @@ export async function captureOriginalAcceptanceScope(
   storage: FileStorageManager,
   task: Task,
   sessionId: string,
-  agentId: string,
+  employeeId: string,
   sessionPath: string
 ): Promise<void> {
   if (task.kind === 'project' || task.delegatedExecution?.role === 'manager')
     return;
   await serialized(
     storage,
-    JSON.stringify(['capture', agentId, sessionId]),
+    JSON.stringify(['capture', employeeId, sessionId]),
     async () => {
       const read = progressLedger(storage);
       const existing = await read<OriginalProgressScope>([task.id]);
@@ -502,8 +502,8 @@ export async function captureOriginalAcceptanceScope(
         Date.parse(baseline.capturedAt) < Date.parse(task.createdAt)
       )
         return;
-      const sessionKey = JSON.stringify(['session-owner', agentId, sessionId]);
-      const claimedTaskId = await read<string>(['session-owner', agentId, sessionId], 1);
+      const sessionKey = JSON.stringify(['session-owner', employeeId, sessionId]);
+      const claimedTaskId = await read<string>(['session-owner', employeeId, sessionId], 1);
       if (claimedTaskId && claimedTaskId !== task.id) return;
       const scope: OriginalProgressScope = {
         taskId: task.id,
@@ -512,7 +512,7 @@ export async function captureOriginalAcceptanceScope(
         basis: 'original_acceptance_todos',
         itemIds: baseline.itemIds,
         sessionId,
-        agentId,
+        employeeId,
       };
       if (validScope(task, scope)) {
         await storage.put(DATABASE, sessionKey, task.id);
@@ -526,7 +526,7 @@ export async function captureOriginalAcceptanceScope(
 export async function attachCanonicalProgress(
   storage: FileStorageManager,
   tasks: Task[],
-  resolveSession: (sessionId: string, agentId: string) => string,
+  resolveSession: (sessionId: string, employeeId: string) => string,
   getScopedTask: (taskId: string) => Promise<Task | null>,
   asOf = new Date().toISOString(),
   evidenceRun?: { id: string; chatSessionId?: string }
@@ -572,22 +572,22 @@ export async function attachCanonicalProgress(
           }
           progress = projectAcceptedDeliverables(task, scope, children, evidence, asOf);
         }
-      } else if (scope.basis === 'original_acceptance_todos' && scope.sessionId && scope.agentId) {
-        const file = await readTodoFile(resolveSession(scope.sessionId, scope.agentId));
+      } else if (scope.basis === 'original_acceptance_todos' && scope.sessionId && scope.employeeId) {
+        const file = await readTodoFile(resolveSession(scope.sessionId, scope.employeeId));
         progress = file
           ? projectAcceptanceTodos(task, scope, file.items, asOf)
           : unavailableProgress(task, asOf, 'original_acceptance_evidence_unavailable');
         const execution = task.delegatedExecution;
         const teamId = evidenceRun && await getConfiguredTeamId(storage);
         if (file && teamId && execution?.role === 'employee' &&
-            getTaskDefinitionAgentId(task) === execution.employeeAgentId &&
-            scope.agentId === execution.employeeAgentId &&
+            getTaskDefinitionEmployeeId(task) === execution.employeeId &&
+            scope.employeeId === execution.employeeId &&
             evidenceRun?.chatSessionId === scope.sessionId &&
             (progress.reason === null || progress.reason === 'empty_original_scope')) {
           const ids = new Set(scope.itemIds);
           const candidate = {
-            teamId, taskId: task.id, agentId: execution.employeeAgentId,
-            deviceId: execution.employeeDeviceId, managerAgentId: execution.managerAgentId,
+            teamId, taskId: task.id, employeeId: execution.employeeId,
+            deviceId: execution.employeeDeviceId, managerEmployeeId: execution.managerEmployeeId,
             sessionId: scope.sessionId, runId: evidenceRun.id, observedAt: asOf,
             scope,
             items: file.items.filter(item => item.id && ids.has(item.id)).map(item => ({
@@ -599,7 +599,7 @@ export async function attachCanonicalProgress(
             acceptanceEvidence = validateAcceptanceEvidence(candidate, {
               ...task,
               sequence: { ...task.sequence, tool: { ...task.sequence.tool,
-                config: { ...task.sequence.tool.config, agentId: execution.managerAgentId } } },
+                config: { ...task.sequence.tool.config, employeeId: execution.managerEmployeeId } } },
               delegatedExecution: { ...execution, role: 'manager',
                 runId: evidenceRun.id, sessionId: scope.sessionId },
             }, teamId, evidenceRun.id, scope.sessionId);

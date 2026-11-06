@@ -36,7 +36,7 @@ export async function requestPrivateDevice(deps: {
   const original = new URL(deps.origin);
   if (original.protocol !== 'https:' && !(process.env.NODE_ENV === 'development' && original.protocol === 'http:' && original.hostname === '127.0.0.1')) throw Error('Secure Aglit origin required');
   const url = (route: string) => { const result = new URL('/remote-access/api' + route, original.origin); result.searchParams.set('deviceId', deps.endpoint.device_id); return result; };
-  const consoleUrl = new URL('/employees/' + encodeURIComponent(deps.endpoint.device_id), deps.consoleOrigin ?? original.origin).href;
+  const consoleUrl = new URL('/devices/' + encodeURIComponent(deps.endpoint.device_id), deps.consoleOrigin ?? original.origin).href;
   const scope = JSON.stringify([owner.ownerId,owner.email,owner.sessionId ?? '']);
   if (currentScope !== scope) { clients.clear(); currentScope = scope; }
   const cacheKey = JSON.stringify([original.origin,deps.endpoint.device_id,deps.endpoint.identity_fingerprint]);
@@ -125,7 +125,7 @@ export async function requestPrivateDevice(deps: {
   const target = url(buildRuntimeApiPath(operation, deps.routeParameters ?? {}));
   // These are routing context only; the destination's consolidated middleware
   // independently authenticates the original employee and workspace owner.
-  for (const key of ['agentId', 'workspaceId']) {
+  for (const key of ['employeeId', 'workspaceId']) {
     const value = deps.routeParameters?.[key];
     if (value) target.searchParams.set(key, value);
   }

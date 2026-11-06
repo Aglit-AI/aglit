@@ -8,7 +8,7 @@ export declare const ROOT_PR_REVIEW_GUIDANCE: string;
 export declare const ROOT_MANAGER_ROLE_PROMPT: string;
 export declare const ROOT_MANAGER_DELIVERY_GUIDANCE: string;
 export interface RootRole { orgRole: 'ic' | 'manager'; extendedSystemPrompt: string; }
-export interface RootSkill { id: string; name: string; description: string; kind: 'general'; tags: string[]; content: string; actions?: { id: string; name: string; description: string; tags: string[]; content: string }[]; agentIds?: string[]; }
+export interface RootSkill { id: string; name: string; description: string; kind: 'general'; tags: string[]; content: string; actions?: { id: string; name: string; description: string; tags: string[]; content: string }[]; employeeIds?: string[]; }
 export declare const ROOT_IC_ROLE: RootRole;
 export declare const ROOT_MANAGER_ROLE: RootRole;
 export declare function extendRootRole<T extends object>(base: RootRole, augmentation: T): T & RootRole;
@@ -32,9 +32,9 @@ export interface CodeManagedRootSkill extends RootSkill {
   readOnly: true;
   createdAt: string;
   updatedAt: string;
-  agentIds: string[];
+  employeeIds: string[];
 }
-export declare function getCodeManagedRootSkills(agentId?: string): CodeManagedRootSkill[];
+export declare function getCodeManagedRootSkills(employeeId?: string): CodeManagedRootSkill[];
 export declare function isCodeManagedRootSkillId(id: unknown): boolean;
 /** Known reserved root IDs are refreshed from code; differing bare-ID custom skills are preserved. */
 export declare function withRootWorkspaceSkills<T extends { id?: string }>(custom?: readonly T[]): Array<T | RootSkill>;

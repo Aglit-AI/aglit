@@ -5,7 +5,7 @@ import type {
   DesktopWindow,
 } from "../../tool/first-party-providers/desktop/types";
 
-export type SystemPromptScope = { agentId: string; sessionId: string };
+export type SystemPromptScope = { employeeId: string; sessionId: string };
 export type SystemPromptCredential = { username: string; password: string };
 export type SystemPromptResult = {
   status: string;
@@ -77,7 +77,7 @@ export class DesktopSystemPromptController {
     >,
   ) {}
   private key(scope: SystemPromptScope) {
-    return JSON.stringify([scope.agentId, scope.sessionId]);
+    return JSON.stringify([scope.employeeId, scope.sessionId]);
   }
   close(scope?: SystemPromptScope): void {
     if (

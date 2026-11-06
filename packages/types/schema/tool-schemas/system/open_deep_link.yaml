@@ -30,7 +30,7 @@ $defs:
       sessionId:
         type: string
         description: Convenience alias for params.sessionId on open_chat_session.
-      agentId:
+      employeeId:
         type: string
         description: Optional agent filter or chat agent ID.
       mode:

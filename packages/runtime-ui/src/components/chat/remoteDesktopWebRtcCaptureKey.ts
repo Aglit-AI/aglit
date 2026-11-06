@@ -32,6 +32,7 @@ export const buildWebRtcCaptureTargetKey = (request: {
       'registered-device',
       request.primaryLaptopDeviceId,
       request.registeredDeviceId,
+      ...(streamType === 'app' ? [streamType, appId, windowId, speakerAudio, viewerMic] : []),
     ]);
   }
 

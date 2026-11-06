@@ -15,16 +15,16 @@ function originalHandler(overrides = {}) {
   }).outputText;
   const request = { threadId: 'native-thread', turnId: 'native-turn', itemId: 'native-item', isBlocking: false,
     questions: [{ id: 'choice', header: 'Choice', question: 'Choose' }] };
-  const entry = { id: 'original', agentId: 'agent', sessionId: 'chat', requestedAt: 'original-time', status: 'pending', userInputRequest: request };
+  const entry = { id: 'original', employeeId: 'agent', sessionId: 'chat', requestedAt: 'original-time', status: 'pending', userInputRequest: request };
   const state = { sdk: true, token: true, operator: true, owner: true, stopped: false,
     pending: entry, delivered: 0, taskReads: 0, ...overrides };
   const response = { statusCode: 200, status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; return this; } };
   const req = { headers: {}, params: { toolExecutionId: 'original' }, socket: { remoteAddress: '127.0.0.1' },
-    body: { agentId: 'agent', targetSessionId: 'chat', userInputAnswers: { choice: { answers: ['First'] } } } };
+    body: { employeeId: 'agent', targetSessionId: 'chat', userInputAnswers: { choice: { answers: ['First'] } } } };
   const storage = { userDataPath: 'original-private-profile' };
   const paused = { ensureStorageLoaded: async () => {}, getPendingApproval: () => state.pending,
     hasExecutionOwner: () => state.owner };
-  const management = { async approvePendingTool(agentId, id, manual, options, guard, answers) {
+  const management = { async approvePendingTool(employeeId, id, manual, options, guard, answers) {
     if (state.rotateToken) state.token = false;
     if (state.rotateEntry) state.pending = { ...entry };
     await options.beforeDecision(entry); await guard();
@@ -63,7 +63,7 @@ test('source question adapter admits only the existing authenticated operator', 
 });
 
 test('source question adapter rejects foreign, stale, stopped and non-question requests', async () => {
-  const cases = [h => { h.req.body.agentId = 'foreign'; }, h => { h.req.body.targetSessionId = 'foreign'; },
+  const cases = [h => { h.req.body.employeeId = 'foreign'; }, h => { h.req.body.targetSessionId = 'foreign'; },
     h => { h.state.owner = false; }, h => { h.state.stopped = true; }, h => { h.state.terminal = true; },
     h => { h.req.body.unexpected = true; }, h => { h.state.pending = { ...h.state.pending, userInputRequest: undefined }; },
     h => { h.state.rotateToken = true; }, h => { h.state.rotateEntry = true; },

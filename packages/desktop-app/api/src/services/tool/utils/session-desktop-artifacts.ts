@@ -47,7 +47,7 @@ export const resolveSessionDirectories = (
 
   const sessionPath = resolveSessionPath(storageManager, {
     sessionId,
-    agentId: context?.agentId,
+    employeeId: context?.employeeId,
     ensureDirectory: true,
   });
   const appsDir = path.join(sessionPath, 'apps');

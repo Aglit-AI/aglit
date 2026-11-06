@@ -7,7 +7,7 @@ import type { FollowUpDispatcher } from '../chat/follow-up-dispatcher';
 
 /** The HTTP/SSE active-provider path must preserve the same turn on tunnel retries. */
 export async function queueProviderFollowUp(options: {
-  agentId: string;
+  employeeId: string;
   sessionId: string;
   sessionPath: string;
   messageId: string;
@@ -18,9 +18,9 @@ export async function queueProviderFollowUp(options: {
   deliver: (message: string) => void;
   dispatcher: FollowUpDispatcher;
 }): Promise<void> {
-  const { agentId, sessionId, sessionPath, messageId, message } = options;
+  const { employeeId, sessionId, sessionPath, messageId, message } = options;
   await runIdempotentQueuedChatMessage(
-    `provider:${agentId}:${sessionId}:${messageId}`,
+    `provider:${employeeId}:${sessionId}:${messageId}`,
     async () => {
       // The persisted timeline covers retries after a process restart or cache expiry.
       const existing = readFirstSessionTimelineMatches(sessionPath, {
@@ -33,7 +33,7 @@ export async function queueProviderFollowUp(options: {
 
       const { attachments } = await persistRequestAttachments({
         attachments: options.attachments,
-        agentId,
+        employeeId,
         sessionId,
         sessionPath,
       });
@@ -48,7 +48,7 @@ export async function queueProviderFollowUp(options: {
       // Queue before the timeline acknowledgement. The mailbox deduplicates the same ID
       // if logging fails; never acknowledge text while silently dropping its attachments.
       const intent = await options.dispatcher.prepare({
-        agentId,
+        employeeId,
         sessionId,
         sessionPath,
         messageId,

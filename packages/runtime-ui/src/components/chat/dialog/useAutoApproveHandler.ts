@@ -10,7 +10,7 @@ import {
 } from '../../../utils/chatApprovalRequests';
 
 interface AutoApproveHandlerOptions {
-  agentId?: string | null;
+  employeeId?: string | null;
   sessionId?: string | null;
   fallbackSessionId?: string | null;
   autoApproveTools: boolean;
@@ -30,7 +30,7 @@ interface AutoApproveSyncOptions {
   autoApproveOverrideRef: React.MutableRefObject<{ value: boolean; timestamp: number } | null>;
   currentSessionId: string | null;
   currentSessionAutoApproveTools?: boolean | null;
-  agentId?: string | null;
+  employeeId?: string | null;
   updateLocalSessionContext: (
     sessionId: string,
     patch: Partial<SessionConversation['sessionContext']>
@@ -57,7 +57,7 @@ const isStalePendingApprovalError = (value: unknown): boolean => {
 };
 
 export const useAutoApproveHandler = ({
-  agentId,
+  employeeId,
   sessionId,
   fallbackSessionId,
   autoApproveTools,
@@ -77,7 +77,7 @@ export const useAutoApproveHandler = ({
       try {
         const approveResult = await approvePendingToolRequest({
           toolExecutionId: pendingToolApproval.id,
-          agentId: pendingToolApproval.agentId,
+          employeeId: pendingToolApproval.employeeId,
           sessionId: targetSessionId,
         });
 
@@ -115,7 +115,7 @@ export const useAutoApproveHandler = ({
       const targetSessionId =
         pendingToolApproval?.sessionId ?? sessionId ?? fallbackSessionId ?? null;
       const previous = autoApproveTools;
-      const normalizedAgentId = pendingToolApproval?.agentId ?? agentId ?? null;
+      const normalizedEmployeeId = pendingToolApproval?.employeeId ?? employeeId ?? null;
 
       if (enabled && requireApproval) {
         const allowed = await requireApproval('Enable autopilot');
@@ -131,7 +131,7 @@ export const useAutoApproveHandler = ({
         // No session yet, just update local state (will be synced when session starts)
         return;
       }
-      if (!normalizedAgentId) {
+      if (!normalizedEmployeeId) {
         return;
       }
 
@@ -139,13 +139,13 @@ export const useAutoApproveHandler = ({
         const setAgentModeArgs: SetAgentModeInput = {
           action: 'set_agent_mode',
           session_id: targetSessionId,
-          agent_id: normalizedAgentId,
+          employee_id: normalizedEmployeeId,
           auto_approve_tools: enabled,
         };
         const result = await executeTool({
           toolName: 'p1_chat',
           args: setAgentModeArgs,
-          agentId: 'root-agent',
+          employeeId: 'root-agent',
           sessionId: targetSessionId,
           x_aglit_ai_tool_reason: 'UI: Update autopilot',
         });
@@ -160,7 +160,7 @@ export const useAutoApproveHandler = ({
           await approveVisiblePendingTool(targetSessionId);
           const approveResult = await approveAllPendingToolsRequest({
             sessionId: targetSessionId,
-            agentId: normalizedAgentId,
+            employeeId: normalizedEmployeeId,
             skipTouchId: true,
           });
 
@@ -181,7 +181,7 @@ export const useAutoApproveHandler = ({
       }
     },
     [
-      agentId,
+      employeeId,
       autoApproveOverrideRef,
       approveVisiblePendingTool,
       autoApproveTools,
@@ -213,8 +213,8 @@ export const useAutoApproveHandler = ({
     if (!targetSessionId) {
       return;
     }
-    const approvalAgentId = pendingToolApproval?.agentId ?? agentId;
-    if (!approvalAgentId) {
+    const approvalEmployeeId = pendingToolApproval?.employeeId ?? employeeId;
+    if (!approvalEmployeeId) {
       return;
     }
 
@@ -224,13 +224,13 @@ export const useAutoApproveHandler = ({
       const setAgentModeArgs: SetAgentModeInput = {
         action: 'set_agent_mode',
         session_id: targetSessionId,
-        agent_id: approvalAgentId,
+        employee_id: approvalEmployeeId,
         auto_approve_tools: true,
       };
       const modeResult = await executeTool({
         toolName: 'p1_chat',
         args: setAgentModeArgs,
-        agentId: 'root-agent',
+        employeeId: 'root-agent',
         sessionId: targetSessionId,
         x_aglit_ai_tool_reason: 'UI: Enable autopilot for approve all',
       });
@@ -243,7 +243,7 @@ export const useAutoApproveHandler = ({
       await approveVisiblePendingTool(targetSessionId);
       const result = await approveAllPendingToolsRequest({
         sessionId: targetSessionId,
-        agentId: approvalAgentId,
+        employeeId: approvalEmployeeId,
         ...(shouldSkipTouchId ? { skipTouchId: true } : {}),
       });
       if (!result.success) {
@@ -258,7 +258,7 @@ export const useAutoApproveHandler = ({
       console.error('[AutoApprove] Failed to approve all tools:', error);
     }
   }, [
-    agentId,
+    employeeId,
     autoApproveOverrideRef,
     approveVisiblePendingTool,
     fallbackSessionId,
@@ -283,7 +283,7 @@ export const useAutoApproveSync = ({
   autoApproveOverrideRef,
   currentSessionId,
   currentSessionAutoApproveTools,
-  agentId,
+  employeeId,
   updateLocalSessionContext,
 }: AutoApproveSyncOptions) => {
   const initialAutopilotAppliedRef = useRef(false);
@@ -365,7 +365,7 @@ export const useAutoApproveSync = ({
   useEffect(() => {
     const activeSessionId = currentSessionId;
     const override = autoApproveOverrideRef.current;
-    if (!activeSessionId || !override || !agentId) {
+    if (!activeSessionId || !override || !employeeId) {
       return;
     }
     if (currentSessionAutoApproveTools === override.value) {
@@ -380,13 +380,13 @@ export const useAutoApproveSync = ({
     const setAgentModeArgs: SetAgentModeInput = {
       action: 'set_agent_mode',
       session_id: activeSessionId,
-      agent_id: agentId,
+      employee_id: employeeId,
       auto_approve_tools: override.value,
     };
     void executeTool({
       toolName: 'p1_chat',
       args: setAgentModeArgs,
-      agentId: 'root-agent',
+      employeeId: 'root-agent',
       sessionId: activeSessionId,
       x_aglit_ai_tool_reason: 'UI: Sync autopilot after session init',
     }).then(result => {
@@ -395,7 +395,7 @@ export const useAutoApproveSync = ({
       }
     });
   }, [
-    agentId,
+    employeeId,
     autoApproveOverrideRef,
     autoApproveTools,
     currentSessionAutoApproveTools,

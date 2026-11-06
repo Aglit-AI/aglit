@@ -4,11 +4,11 @@ import { createHash, randomBytes } from 'crypto';
 export const INTERNAL_PROVIDER_DISPATCH_HEADER = 'x-aglit-internal-provider-dispatch';
 const TTL_MS = 30_000;
 const MAX_PENDING = 256;
-type DispatchScope = { agentId: string; sessionId?: string; body: unknown };
+type DispatchScope = { employeeId: string; sessionId?: string; body: unknown };
 const pending = new Map<string, { scope: string; expiresAt: number }>();
-const scopeKey = ({ agentId, sessionId, body }: DispatchScope): string =>
+const scopeKey = ({ employeeId, sessionId, body }: DispatchScope): string =>
   createHash('sha256')
-    .update(JSON.stringify([agentId, sessionId ?? '', body]))
+    .update(JSON.stringify([employeeId, sessionId ?? '', body]))
     .digest('hex');
 
 /** Retain only at the process-owned dispatch boundary, after its ordinary guards. */

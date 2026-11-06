@@ -2,7 +2,7 @@ import type { CodexRequest } from './codex-adapter.cjs';
 export type CodexHistoryBinding = {
   version: 1;
   originalDeviceId: string;
-  agentId: string;
+  employeeId: string;
   accountNamespace: string;
   threadId: string;
   originalCodexHome: string;
@@ -16,7 +16,7 @@ export type CodexHistoryOwner = Omit<CodexHistoryBinding, 'version' | 'threadId'
 };
 export type CodexHistoryPage = { cursor?: string | null; limit?: number; archived?: boolean };
 export function validateCodexHistoryBinding(binding: unknown, scope: Pick<CodexHistoryBinding,
-  'originalDeviceId' | 'agentId' | 'accountNamespace' | 'originalCodexHome'>): Readonly<CodexHistoryBinding>;
+  'originalDeviceId' | 'employeeId' | 'accountNamespace' | 'originalCodexHome'>): Readonly<CodexHistoryBinding>;
 export class CodexHistory {
   constructor(owner: CodexHistoryOwner);
   list(options?: CodexHistoryPage & { searchTerm?: string }): Promise<{

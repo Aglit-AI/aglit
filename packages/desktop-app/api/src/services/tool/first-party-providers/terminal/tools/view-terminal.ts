@@ -135,7 +135,7 @@ export class ViewTerminalTool {
           session = await terminalService.getOrCreateSession(
             resolvedSessionId,
             { ...admission.securitySettings, windowId, profileId: admission.profileId, nativeRegistryAdmission: admission.receipt },
-            context?.agentId
+            context?.employeeId
           );
         } catch (recoveryError) {
           console.warn(
@@ -268,7 +268,7 @@ No terminal sessions are currently running.
         const statusIcon = session.isActive ? '🟢' : '🔴';
         const statusText = session.isActive ? 'Active' : 'Inactive (Last state)';
         const modeIcon = '👤';
-        const agentInfo = session.agentId ? ` (Agent: ${session.agentId})` : '';
+        const agentInfo = session.employeeId ? ` (Agent: ${session.employeeId})` : '';
 
         return `${index + 1}. ${statusIcon} **Session:** \`${session.sessionId}\` ${agentInfo}
    - Terminal ID: \`${session.windowId}\`
@@ -312,7 +312,7 @@ Use \`p1_terminal\` with \`{"action":"view","windowId":"<terminal-id>"}\` to pul
           sessionId: s.sessionId,
           windowId: s.windowId,
           isActive: s.isActive,
-          agentId: s.agentId,
+          employeeId: s.employeeId,
           headless: s.headless,
         })),
         reason,
@@ -360,7 +360,7 @@ The headless stream remains the source of truth. Please recreate the session wit
         baseResult,
         sessionId,
         session.windowId,
-        session.agentId,
+        session.employeeId,
         reason,
         context
       );
@@ -384,7 +384,7 @@ The headless stream remains the source of truth. Please recreate the session wit
         return await terminalService.getTerminalBacklogSnapshot(
           session.windowId,
           session.sessionId,
-          session.agentId
+          session.employeeId
         );
       } catch (snapshotError) {
         console.warn(
@@ -497,7 +497,7 @@ _Source: persisted backlog_${trimmedBacklog.truncated ? '\n_Output truncated; us
           backlogResult,
           sessionId,
           session.windowId,
-          session.agentId,
+          session.employeeId,
           reason,
           context
         );
@@ -534,7 +534,7 @@ Use \`p1_terminal\` with \`{"action":"type"}\` to send input (include \\n for En
         baseResult,
         sessionId,
         session.windowId,
-        session.agentId,
+        session.employeeId,
         reason,
         context
       );
@@ -593,7 +593,7 @@ Run another command or wait for more output before calling \`p1_terminal\` with 
         baseResult,
         sessionId,
         session.windowId,
-        session.agentId,
+        session.employeeId,
         reason,
         context
       );
@@ -724,7 +724,7 @@ Run another command or wait for more output before calling \`p1_terminal\` with 
       baseResult,
       sessionId,
       session.windowId,
-      session.agentId,
+      session.employeeId,
       reason,
       context
     );
@@ -736,7 +736,7 @@ Run another command or wait for more output before calling \`p1_terminal\` with 
     baseResult: CallToolResult,
     sessionId: string,
     windowId: string,
-    sessionAgentId: string | undefined,
+    sessionEmployeeId: string | undefined,
     reason: string,
     context?: ToolExecutionContext,
     action = 'view'
@@ -750,11 +750,11 @@ Run another command or wait for more output before calling \`p1_terminal\` with 
       baseResult,
       sessionId,
       windowId,
-      sessionAgentId
+      sessionEmployeeId
     );
 
     await annotateTerminalToolResult({
-      agentId: context?.agentId ?? sessionAgentId,
+      employeeId: context?.employeeId ?? sessionEmployeeId,
       sessionId,
       windowId,
       toolResult: augmentedResult,

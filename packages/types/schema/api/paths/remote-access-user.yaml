@@ -3,7 +3,7 @@
 # These routes are exposed for authenticated user chat with two-factor authentication
 #
 # SECURITY: Agent ID Resolution
-# User chat routes are the ONLY routes that accept agentId as a query parameter.
+# User chat routes are the ONLY routes that accept employeeId as a query parameter.
 # This is because user chat is accessed via console.aglit.ai (not agent subdomains)
 # and requires the user to specify which agent they want to interact with.
 #
@@ -23,7 +23,7 @@
       Requires encryption and signing public keys for secure communication.
     tags: [Remote Access - User Chat]
     parameters:
-      - name: agentId
+      - name: employeeId
         in: query
         required: true
         schema:
@@ -69,7 +69,7 @@
       challenge flow. Returns challenge details for unauthenticated users.
     tags: [Remote Access - User Chat]
     parameters:
-      - name: agentId
+      - name: employeeId
         in: query
         required: true
         schema:
@@ -108,10 +108,10 @@
     description: |
       Creates a new chat session. Requires valid two-factor authenticated session.
       Proxies to the main server's session initialization endpoint.
-      SECURITY: agentId query parameter is REQUIRED for user chat routes.
+      SECURITY: employeeId query parameter is REQUIRED for user chat routes.
     tags: [Remote Access - User Chat]
     parameters:
-      - name: agentId
+      - name: employeeId
         in: query
         required: true
         schema:
@@ -159,7 +159,7 @@
       Requires valid two-factor authenticated session.
     tags: [Remote Access - User Chat]
     parameters:
-      - name: agentId
+      - name: employeeId
         in: query
         required: true
         schema:
@@ -237,7 +237,7 @@
       Full-text search across conversation history for the authenticated user's agent.
     tags: [Remote Access - User Chat]
     parameters:
-      - name: agentId
+      - name: employeeId
         in: query
         required: true
         schema:
@@ -307,7 +307,7 @@
       Broadcasts session state changes and history refresh notifications.
     tags: [Remote Access - User Chat]
     parameters:
-      - name: agentId
+      - name: employeeId
         in: query
         schema:
           type: string
@@ -332,7 +332,7 @@
     tags: [Remote Access - User Chat]
     parameters:
       - $ref: '#/components/parameters/SessionId'
-      - name: agentId
+      - name: employeeId
         in: query
         required: true
         schema:
@@ -381,7 +381,7 @@
     tags: [Remote Access - User Chat]
     parameters:
       - $ref: '#/components/parameters/SessionId'
-      - name: agentId
+      - name: employeeId
         in: query
         required: true
         schema:
@@ -423,7 +423,7 @@
     tags: [Remote Access - User Chat]
     parameters:
       - $ref: '#/components/parameters/SessionId'
-      - name: agentId
+      - name: employeeId
         in: query
         required: true
         schema:
@@ -471,7 +471,7 @@
     tags: [Remote Access - User Chat]
     parameters:
       - $ref: '#/components/parameters/SessionId'
-      - name: agentId
+      - name: employeeId
         in: query
         required: true
         schema:

@@ -1,7 +1,7 @@
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { PendingUserMessageService } from '../services/chat/pending-user-message-service';
 import { initializeAgentSession } from '../services/chat/session-init-service';
-import { resolveInitSessionAgentId } from '../services/chat/session-init-agent-resolver';
+import { resolveInitSessionEmployeeId } from '../services/chat/session-init-agent-resolver';
 import { getConfiguredTeamId } from '../services/tool/first-party-providers/system/tools/workspace-scope';
 import { isAuthenticatedLocalSdkRequest } from '../services/sdk/local-sdk-authorization';
 import { requireTerminalOperation } from '../middleware/terminal-operation-admission';
@@ -606,9 +606,9 @@ async function startSetupTerminalSession(params: {
   const agentManagementService = container.resolve<any>('AgentManagementService');
   const teamId = await getConfiguredTeamId(storageManager);
   if (!teamId) throw new Error('Configured team is required for a setup terminal');
-  const agentId = await resolveInitSessionAgentId(agentManagementService, storageManager, null, teamId);
-  if (!agentId || !(await agentManagementService.getAgent(agentId, { skipProviderHydration: true }))) throw new Error('Installed team primary agent is required for setup');
-  const initialized = await initializeAgentSession({ agentId, purpose: 'setup-terminal',
+  const employeeId = await resolveInitSessionEmployeeId(agentManagementService, storageManager, null, teamId);
+  if (!employeeId || !(await agentManagementService.getAgent(employeeId, { skipProviderHydration: true }))) throw new Error('Installed team primary agent is required for setup');
+  const initialized = await initializeAgentSession({ employeeId, purpose: 'setup-terminal',
     context: 'setup-terminal', userInitiated: true }, {
     agentManagementService, storageManager,
     systemSettingsService: container.resolve<any>('SystemSettingsService'),
@@ -620,7 +620,7 @@ async function startSetupTerminalSession(params: {
     throw new Error('Failed to persist owned setup chat');
   }
   const sessionId = initialized.body.sessionId;
-  const context = { id: 'setup-terminal', agentId, sessionId, persistExecution: true,
+  const context = { id: 'setup-terminal', employeeId, sessionId, persistExecution: true,
     source: 'setup_ui', metadata: { userInitiated: true, localSdkOperator: true } };
   const admission = await activeTerminalService.admitRegistryTerminal(context);
   const windowId = activeTerminalService.generateTerminalId();
@@ -630,7 +630,7 @@ async function startSetupTerminalSession(params: {
     environmentVariables: env, shell: shellBinary, directShellBinary: shellBinary,
     ...(shellArgs ? { shellArgs } : {}), autoRunCommand: command,
     displayName: 'Setup terminal', privacyMode: 'private', headless: true,
-  }, agentId);
+  }, employeeId);
   const streamId = windowId;
 
   if (Array.isArray(prefaceLines) && prefaceLines.length > 0) {
@@ -1147,7 +1147,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
       const record = await activeTerminalService.getTerminalHistoryRecord(
         windowId,
         receipt.sessionId,
-        receipt.agentId,
+        receipt.employeeId,
         {
           tailBytes: parsePositiveIntQuery(req.query.tailBytes, 2_000_000),
           maxLines: parsePositiveIntQuery(req.query.maxLines, 20_000),

@@ -11,7 +11,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
  * admission. Names, prefixes and caller-provided schemas never grant access. */
 export async function assertManagedCustomToolScope(input: {
   storage: FileStorageManager;
-  agentId: string;
+  employeeId: string;
   deviceId: string;
   workspaceId: string;
   sessionId: string;
@@ -19,13 +19,13 @@ export async function assertManagedCustomToolScope(input: {
   args: Record<string, unknown>;
 }): Promise<void> {
   assertCanonicalChatScope({userDataPath:input.storage.userDataPath,sessionId:input.sessionId,
-    authorizedAgentId:input.agentId,authorizedDeviceId:input.deviceId,requirePersistedScope:true});
+    authorizedEmployeeId:input.employeeId,authorizedDeviceId:input.deviceId,requirePersistedScope:true});
   // Resolve current code-owned configuration, including its normal inheritance.
   // Catalog selection does not grant execution authority; current workspace identity does.
   const { AgentManagementService } = await import('../services/agent/agent-management-service');
   const agent = await container.resolve(AgentManagementService).getManagedAgentForWorkspace(
-    input.workspaceId, input.agentId, { skipProviderHydration: true });
-  if (!agent || agent.id !== input.agentId)
+    input.workspaceId, input.employeeId, { skipProviderHydration: true });
+  if (!agent || agent.id !== input.employeeId)
     throw Error('Current managed workspace agent required');
   const tool = await container.resolve(ToolsProviderService).getTool(input.toolId);
   if (!tool || tool.id !== input.toolId || tool.name !== input.toolId || tool.providerType !== 'local')

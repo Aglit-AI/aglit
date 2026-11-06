@@ -62,7 +62,7 @@ type CompanyDeviceRegistrationRecord = {
   deviceId: string;
   deviceName: string;
   agentEmailBoxes?: Array<{
-    agentId?: string;
+    employeeId?: string;
     actualEmail?: string;
     emailAlias?: string;
   }>;
@@ -89,39 +89,6 @@ type DeviceRegistrationsForScopeResponse = {
   success?: boolean;
   registrations?: CompanyDeviceRegistrationRecord[];
   error?: string;
-};
-
-type PackageReferenceRecord = {
-  id: string;
-  slug?: string;
-  displayName?: string;
-  companyId?: string;
-  companyName?: string;
-  scopeType?: RemoteDeviceScopeType;
-  scopeId?: string;
-  organizationId?: string;
-  teamId?: string;
-  packageRoot?: string;
-  sourcePath?: string;
-};
-
-type PackageReferencesResponse = {
-  success?: boolean;
-  references?: PackageReferenceRecord[];
-  error?: string;
-};
-
-type PublishReferenceResponse = {
-  success?: boolean;
-  error?: string;
-  reference?: PackageReferenceRecord;
-  publishedReference?: {
-    id?: string;
-    scopeType?: RemoteDeviceScopeType;
-    scopeId?: string;
-    slug?: string;
-    displayName?: string;
-  };
 };
 
 type AvailableScopeDescriptor = {
@@ -570,14 +537,6 @@ function CompanyDevicesPageContent({
   const [deviceNameDraft, setDeviceNameDraft] = useState('');
   const [ownerEmailDraft, setOwnerEmailDraft] = useState('');
   const [registerScopeKey, setRegisterScopeKey] = useState('');
-  const [publishWorkspaceDialogOpen, setPublishWorkspaceDialogOpen] = useState(false);
-  const [publishWorkspaceBusy, setPublishWorkspaceBusy] = useState(false);
-  const [publishWorkspaceError, setPublishWorkspaceError] = useState<string | null>(null);
-  const [publishWorkspaceResult, setPublishWorkspaceResult] = useState<string | null>(null);
-  const [publishWorkspaceId, setPublishWorkspaceId] = useState('');
-  const [availableWorkspaceReferences, setAvailableWorkspaceReferences] = useState<
-    PackageReferenceRecord[]
-  >([]);
 
   const visibleCompanyIds = useMemo(
     () =>
@@ -979,104 +938,6 @@ function CompanyDevicesPageContent({
     [canManageAnyScope, refreshAllData, t]
   );
 
-  const loadAvailableWorkspaceReferences = useCallback(async () => {
-    const response = await typedApi.call<PackageReferencesResponse>({
-      method: 'GET',
-      path: '/workspaces',
-    });
-    if (!response?.success) {
-      throw new Error(response?.error || t('security.companyDevices.workspacePublishLoadFailed'));
-    }
-    const references = Array.isArray(response.references) ? response.references : [];
-    return references
-      .filter(reference => typeof reference.id === 'string' && reference.id.trim().length > 0)
-      .sort((left, right) => {
-        const leftLabel = (left.displayName || left.slug || left.id).toLowerCase();
-        const rightLabel = (right.displayName || right.slug || right.id).toLowerCase();
-        return leftLabel.localeCompare(rightLabel);
-      });
-  }, [t]);
-
-  const handleOpenPublishWorkspaceDialog = useCallback(async () => {
-    setPublishWorkspaceError(null);
-    setPublishWorkspaceResult(null);
-    setPublishWorkspaceBusy(true);
-    try {
-      const references = await loadAvailableWorkspaceReferences();
-      setAvailableWorkspaceReferences(references);
-      const meridianReference =
-        references.find(reference => reference.companyId?.trim().toLowerCase() === 'meridian.ai') ??
-        references.find(
-          reference => reference.slug?.trim().toLowerCase() === 'meridian-ai-aglit'
-        ) ??
-        references[0] ??
-        null;
-      setPublishWorkspaceId(meridianReference?.id ?? '');
-      setPublishWorkspaceDialogOpen(true);
-    } catch (err) {
-      setPublishWorkspaceError(
-        err instanceof Error ? err.message : t('security.companyDevices.workspacePublishLoadFailed')
-      );
-    } finally {
-      setPublishWorkspaceBusy(false);
-    }
-  }, [loadAvailableWorkspaceReferences, t]);
-
-  const handlePublishWorkspaceReference = useCallback(async () => {
-    const referenceId = publishWorkspaceId.trim();
-    if (!referenceId) {
-      setPublishWorkspaceError(t('security.companyDevices.workspacePublishReferenceRequired'));
-      return;
-    }
-
-    const selectedReference =
-      availableWorkspaceReferences.find(reference => reference.id === referenceId) ?? null;
-    const companyId =
-      trimToUndefined(selectedReference?.companyId) ||
-      trimToUndefined(selectedReference?.scopeId) ||
-      trimToUndefined(selectedReference?.companyName) ||
-      '';
-
-    if (!companyId) {
-      setPublishWorkspaceError(t('security.companyDevices.workspacePublishCompanyRequired'));
-      return;
-    }
-
-    setPublishWorkspaceBusy(true);
-    setPublishWorkspaceError(null);
-    try {
-      const response = await typedApi.call<PublishReferenceResponse>({
-        method: 'POST',
-        path: `/workspaces/${encodeURIComponent(referenceId)}/publish`,
-        body: {
-          scopeType: 'company',
-          scopeId: companyId,
-          companyId,
-          companyName: selectedReference?.companyName,
-        },
-      });
-      if (!response?.success) {
-        throw new Error(response?.error || t('security.companyDevices.workspacePublishFailed'));
-      }
-      setPublishWorkspaceResult(
-        t('security.companyDevices.workspacePublishSuccess', {
-          workspace:
-            selectedReference?.displayName ||
-            selectedReference?.slug ||
-            selectedReference?.id ||
-            referenceId,
-          companyId,
-        })
-      );
-      await refreshAllData();
-    } catch (err) {
-      setPublishWorkspaceError(
-        err instanceof Error ? err.message : t('security.companyDevices.workspacePublishFailed')
-      );
-    } finally {
-      setPublishWorkspaceBusy(false);
-    }
-  }, [availableWorkspaceReferences, publishWorkspaceId, refreshAllData, t]);
 
   const filters = useMemo<FilterPill[]>(
     () => [
@@ -1235,17 +1096,7 @@ function CompanyDevicesPageContent({
                   <span>{t('security.companyDevices.registerOverride')}</span>
                 </button>
               ) : null}
-              {mode === 'admin-console' ? (
-                <button
-                  type="button"
-                  onClick={() => void handleOpenPublishWorkspaceDialog()}
-                  disabled={publishWorkspaceBusy}
-                  className="inline-flex items-center gap-2 rounded-lg border border-sky-400/30 bg-sky-500/20 px-4 py-2 text-sm font-semibold text-sky-100 transition hover:border-sky-400/50 hover:bg-sky-500/30 focus:outline-none focus:ring-2 focus:ring-sky-400/50 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  <Plus className="h-4 w-4" />
-                  <span>{t('security.companyDevices.workspacePublishAction')}</span>
-                </button>
-              ) : null}
+
             </div>
           }
         />
@@ -1393,85 +1244,7 @@ function CompanyDevicesPageContent({
         </Dialog>
       )}
 
-      {publishWorkspaceDialogOpen && mode === 'admin-console' ? (
-        <Dialog
-          isOpen={publishWorkspaceDialogOpen}
-          onClose={() => {
-            if (!publishWorkspaceBusy) {
-              setPublishWorkspaceDialogOpen(false);
-            }
-          }}
-          maxWidth="xl"
-        >
-          <div className="space-y-6 p-6 text-sm text-slate-200">
-            <div>
-              <h2 className="text-xl font-semibold text-white">
-                {t('security.companyDevices.workspacePublishDialogTitle')}
-              </h2>
-              <p className="mt-1 text-slate-400">
-                {t('security.companyDevices.workspacePublishDialogDescription')}
-              </p>
-            </div>
 
-            <label className="space-y-2">
-              <span className="block text-xs uppercase tracking-[0.25em] text-slate-500">
-                {t('security.companyDevices.workspacePublishReference')}
-              </span>
-              <select
-                value={publishWorkspaceId}
-                onChange={event => setPublishWorkspaceId(event.target.value)}
-                className={inputClassName}
-              >
-                <option value="">{t('security.companyDevices.workspacePublishSelect')}</option>
-                {availableWorkspaceReferences.map(reference => {
-                  const label = reference.displayName || reference.slug || reference.id;
-                  const suffix = reference.companyId ? ` · ${reference.companyId}` : '';
-                  return (
-                    <option key={reference.id} value={reference.id}>
-                      {`${label}${suffix}`}
-                    </option>
-                  );
-                })}
-              </select>
-            </label>
-
-            {publishWorkspaceResult ? (
-              <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-emerald-100">
-                {publishWorkspaceResult}
-              </div>
-            ) : null}
-
-            {publishWorkspaceError ? (
-              <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-rose-100">
-                {publishWorkspaceError}
-              </div>
-            ) : null}
-
-            <div className="flex items-center justify-end gap-3">
-              <button
-                type="button"
-                onClick={() => setPublishWorkspaceDialogOpen(false)}
-                className="rounded-full border border-slate-700 px-4 py-2 text-sm font-medium text-slate-200 transition hover:border-slate-500 hover:text-white"
-              >
-                {t('common.action.cancel')}
-              </button>
-              <button
-                type="button"
-                onClick={() => void handlePublishWorkspaceReference()}
-                disabled={publishWorkspaceBusy}
-                className="inline-flex items-center gap-2 rounded-full border border-sky-400/40 px-4 py-2 text-sm font-medium text-sky-100 transition hover:border-sky-300 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <Lock className="h-4 w-4" />
-                <span>
-                  {publishWorkspaceBusy
-                    ? t('security.companyDevices.workspacePublishing')
-                    : t('security.companyDevices.workspacePublish')}
-                </span>
-              </button>
-            </div>
-          </div>
-        </Dialog>
-      ) : null}
     </div>
   );
 }

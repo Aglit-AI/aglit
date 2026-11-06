@@ -36,8 +36,8 @@ interface DocsExamplesProps {
 }
 
 type DocsExampleContext = {
-  agentId: string;
-  createdAgentId?: string;
+  employeeId: string;
+  createdEmployeeId?: string;
   sessionId?: string;
   profileId?: string;
   browserProfileId?: string;
@@ -48,7 +48,7 @@ type DocsExampleContext = {
 };
 
 const DEFAULT_CONTEXT: DocsExampleContext = {
-  agentId: 'root-agent',
+  employeeId: 'root-agent',
 };
 
 const isJsonValue = (value: unknown): value is JsonValue => {
@@ -79,10 +79,10 @@ const generateToolArgs = (
 
   args.reason = 'Docs example execution';
   const normalizedToolId = toolId?.toLowerCase() ?? '';
-  const preferredAgentId =
+  const preferredEmployeeId =
     normalizedToolId.includes('create_chat') || normalizedToolId.includes('send_follow_up_chat')
-      ? context.agentId
-      : context.createdAgentId || context.agentId;
+      ? context.employeeId
+      : context.createdEmployeeId || context.employeeId;
 
   if (schema?.properties) {
     const props = schema.properties as Record<string, ExtendedJSONSchemaProperty>;
@@ -136,8 +136,8 @@ const generateToolArgs = (
   }
 
   const keyMap: Array<{ match: RegExp; value?: string }> = [
-    { match: /^agentId$/i, value: preferredAgentId },
-    { match: /^agent_id$/i, value: preferredAgentId },
+    { match: /^employeeId$/i, value: preferredEmployeeId },
+    { match: /^employee_id$/i, value: preferredEmployeeId },
     { match: /^sessionId$/i, value: context.sessionId },
     { match: /^session_id$/i, value: context.sessionId },
     { match: /browserProfileId/i, value: context.browserProfileId },
@@ -203,7 +203,7 @@ const buildToolRequest = (
       },
       context: {
         sessionId: 'docs-session',
-        agentId: context.agentId,
+        employeeId: context.employeeId,
       },
       _meta: {
         sessionId: 'docs-session',
@@ -276,9 +276,9 @@ const extractContext = (
     updates.sessionId = sessionId;
   }
 
-  const agentId = meta?.agentId || result?.agentId || result?.agent_id;
-  if (typeof agentId === 'string' && agentId.trim().length > 0) {
-    updates.agentId = agentId;
+  const employeeId = meta?.employeeId || result?.employeeId || result?.employee_id;
+  if (typeof employeeId === 'string' && employeeId.trim().length > 0) {
+    updates.employeeId = employeeId;
   }
 
   const desktopProfileId = meta?.desktopProfileId || result?.desktopProfileId;
@@ -306,9 +306,9 @@ const extractContext = (
   }
 
   if (toolId && /agent/i.test(toolId)) {
-    const createdAgentId = result?.agentId || result?.agent_id;
-    if (typeof createdAgentId === 'string' && createdAgentId.trim().length > 0) {
-      updates.createdAgentId = createdAgentId;
+    const createdEmployeeId = result?.employeeId || result?.employee_id;
+    if (typeof createdEmployeeId === 'string' && createdEmployeeId.trim().length > 0) {
+      updates.createdEmployeeId = createdEmployeeId;
     }
   }
 

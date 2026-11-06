@@ -26,7 +26,7 @@ export function createDirectRemoteStreamTransport(
   source: RemoteStreamBinding,
   options: DirectRemoteStreamOptions
 ): RemoteStreamTransport {
-  for (const value of [source.agentId, source.deviceId, source.sessionId, source.streamId]) {
+  for (const value of [source.employeeId, source.deviceId, source.sessionId, source.streamId]) {
     if (typeof value !== 'string' || !value.trim()) throw new Error('An exact authorized stream binding is required');
   }
   const targetKeys = source.target.streamType === 'app' ? ['streamType', 'appId', 'windowId'] : ['streamType', 'displayId'];
@@ -47,7 +47,7 @@ export function createDirectRemoteStreamTransport(
       let volatile: RTCDataChannel | null = null;
       let webrtcSessionId: string | null = null;
       let chatSessionId = binding.sessionId;
-      let agentId = binding.agentId;
+      let employeeId = binding.employeeId;
       let closed = false;
       let control = false;
       let sequence = 0;
@@ -108,7 +108,7 @@ export function createDirectRemoteStreamTransport(
           lifetime.signal.removeEventListener('abort', cancel);
         }
       };
-      const sessionInput = () => ({ sessionId: chatSessionId, webrtcSessionId: webrtcSessionId!, agentId });
+      const sessionInput = () => ({ sessionId: chatSessionId, webrtcSessionId: webrtcSessionId!, employeeId });
       const close = (): Promise<void> => {
         if (closePromise) return closePromise;
         let resolveClose: () => void = () => undefined;
@@ -172,7 +172,7 @@ export function createDirectRemoteStreamTransport(
         // remain pending before any signaling poll has started.
         handshakeTimer = setTimeout(() => fail(new Error('Remote stream handshake timed out')), 60_000);
         const created = await request(RuntimeApiEndpoint.CREATE_REMOTE_DESKTOP_WEB_RTC_SESSION, {
-          sessionId: binding.sessionId, agentId: binding.agentId, deviceId: binding.deviceId,
+          sessionId: binding.sessionId, employeeId: binding.employeeId, deviceId: binding.deviceId,
           streamId: binding.streamId, ...binding.target,
           captureSpeakerAudio: options.captureSpeakerAudio === true,
           sendViewerMicrophoneAudio: false,
@@ -180,8 +180,8 @@ export function createDirectRemoteStreamTransport(
         if (typeof created.sessionId !== 'string' || !created.sessionId.trim()) throw new Error('Remote stream returned no viewer session');
         webrtcSessionId = created.sessionId;
         if (typeof created.chatSessionId === 'string' && created.chatSessionId.trim()) chatSessionId = created.chatSessionId;
-        if (typeof created.agentId === 'string' && created.agentId.trim()) agentId = created.agentId;
-        if (chatSessionId !== binding.sessionId || agentId !== binding.agentId) {
+        if (typeof created.employeeId === 'string' && created.employeeId.trim()) employeeId = created.employeeId;
+        if (chatSessionId !== binding.sessionId || employeeId !== binding.employeeId) {
           throw new Error('Remote stream returned a different owner binding');
         }
         if (closed) {

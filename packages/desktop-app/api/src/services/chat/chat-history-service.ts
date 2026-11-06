@@ -13,7 +13,7 @@ import {
   AgentConfig,
   ConversationLogEntry,
   HIDDEN_SESSION_ID,
-  isHiddenAgentId,
+  isHiddenEmployeeId,
   isNativeApprovalPausedAction,
   ProviderModelSettings,
   SessionBugReport,
@@ -74,7 +74,7 @@ import {
   readRecentSessionTimelineEntriesAsync,
   type SessionTimelineLogEntry,
 } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
-import { readSessionAgentIdFromPath, resolveSessionPath } from './session-path-resolver';
+import { readSessionEmployeeIdFromPath, resolveSessionPath } from './session-path-resolver';
 import {
   emitEventToSession,
   isSessionActive,
@@ -84,7 +84,7 @@ import { isSuccessfulTerminalSystemToolResult } from './provider-finalization-po
 import { projectToolExecutionsForChat } from './tool-execution-projection';
 import { resolveTaskIdentityFromToolExecutions } from './chat-task-identity';
 import {
-  isCompletionProofVerifierAgentId,
+  isCompletionProofVerifierEmployeeId,
   isCompletionProofVerifierSessionId,
 } from './recent-conversation-summary';
 
@@ -431,12 +431,12 @@ const resolveSessionPathBaseRoot = (sessionPath: string): string | undefined => 
 
 const resolveSessionIdentityFromSessionPath = (
   sessionPath: string
-): { agentId: string; sessionId: string } | null => {
+): { employeeId: string; sessionId: string } | null => {
   const normalized = path.resolve(sessionPath).split(path.sep).join('/');
   const legacyMatch = normalized.match(/\/agents\/([^/]+)\/sessions\/([^/]+)$/);
   if (legacyMatch?.[1] && legacyMatch?.[2]) {
     return {
-      agentId: decodeUriComponentSafe(legacyMatch[1]),
+      employeeId: decodeUriComponentSafe(legacyMatch[1]),
       sessionId: decodeUriComponentSafe(legacyMatch[2]),
     };
   }
@@ -446,29 +446,29 @@ const resolveSessionIdentityFromSessionPath = (
   if (!sessionId) {
     return null;
   }
-  const agentId = readSessionAgentIdFromPath(sessionPath);
-  return agentId ? { agentId, sessionId } : null;
+  const employeeId = readSessionEmployeeIdFromPath(sessionPath);
+  return employeeId ? { employeeId, sessionId } : null;
 };
 
-const ensureSessionConfigAgentId = (sessionPath: string, agentId: string): void => {
-  const normalizedAgentId = agentId.trim();
-  if (!normalizedAgentId) {
+const ensureSessionConfigEmployeeId = (sessionPath: string, employeeId: string): void => {
+  const normalizedEmployeeId = employeeId.trim();
+  if (!normalizedEmployeeId) {
     return;
   }
   const configPath = path.join(sessionPath, 'session-config.json');
   const config = readSessionConfig(sessionPath) ?? {};
-  if (typeof config.agentId === 'string' && config.agentId.trim().length > 0) {
+  if (typeof config.employeeId === 'string' && config.employeeId.trim().length > 0) {
     return;
   }
   try {
     fs.mkdirSync(sessionPath, { recursive: true });
     fs.writeFileSync(
       configPath,
-      JSON.stringify({ ...config, agentId: normalizedAgentId }, null, 2),
+      JSON.stringify({ ...config, employeeId: normalizedEmployeeId }, null, 2),
       'utf-8'
     );
   } catch (error) {
-    console.warn('[SessionHistoryService] Failed to persist session agentId:', sessionPath, error);
+    console.warn('[SessionHistoryService] Failed to persist session employeeId:', sessionPath, error);
   }
 };
 
@@ -514,7 +514,7 @@ const resolvePreviewCandidateToLocalPath = (
     if (!sessionAssetsMatch) {
       return undefined;
     }
-    const [, encodedAgentId, encodedSessionId, encodedRest] = sessionAssetsMatch;
+    const [, encodedEmployeeId, encodedSessionId, encodedRest] = sessionAssetsMatch;
     const baseRoot = resolveSessionPathBaseRoot(sessionPath);
     if (!baseRoot) {
       return undefined;
@@ -526,7 +526,7 @@ const resolvePreviewCandidateToLocalPath = (
     return path.join(
       baseRoot,
       'agents',
-      decodeUriComponentSafe(encodedAgentId),
+      decodeUriComponentSafe(encodedEmployeeId),
       'sessions',
       decodeUriComponentSafe(encodedSessionId),
       ...restSegments
@@ -560,7 +560,7 @@ const resolvePreviewCandidateToLocalPath = (
     if (!uriMatch) {
       return undefined;
     }
-    const [, encodedAgentId, encodedSessionId, encodedRest] = uriMatch;
+    const [, encodedEmployeeId, encodedSessionId, encodedRest] = uriMatch;
     const baseRoot = resolveSessionPathBaseRoot(sessionPath);
     if (!baseRoot) {
       return undefined;
@@ -572,7 +572,7 @@ const resolvePreviewCandidateToLocalPath = (
     return path.join(
       baseRoot,
       'agents',
-      decodeUriComponentSafe(encodedAgentId),
+      decodeUriComponentSafe(encodedEmployeeId),
       'sessions',
       decodeUriComponentSafe(encodedSessionId),
       ...restSegments
@@ -716,12 +716,12 @@ const toNonNegativeInt = (value: unknown, fallback = 0): number => {
   return normalized >= 0 ? normalized : fallback;
 };
 
-const buildScopedSessionKey = (agentId: string, sessionId: string): string =>
-  `${agentId}:${sessionId}`;
+const buildScopedSessionKey = (employeeId: string, sessionId: string): string =>
+  `${employeeId}:${sessionId}`;
 
 const buildRecentConversationCacheKey = (query: SessionHistoryQuery = {}): string =>
   JSON.stringify({
-    agentId: query.agentId ?? null,
+    employeeId: query.employeeId ?? null,
     limit: query.limit ?? 20,
     offset: query.offset ?? 0,
     sortBy: query.sortBy ?? 'lastActivity',
@@ -752,7 +752,7 @@ const logRecentChatHistoryDebug = (message: string, payload?: Record<string, unk
   }
 };
 
-const ROOT_AGENT_ID = 'root-agent';
+const ROOT_EMPLOYEE_ID = 'root-agent';
 
 const messageIdentityKey = (message: SessionMessage): string => {
   if (typeof message.id === 'string' && message.id.trim().length > 0) {
@@ -1064,7 +1064,7 @@ export class ChatHistoryService {
           (await this.performanceMetrics?.time(
             'ChatHistoryService.getRecentConversations',
             async () => this._getRecentConversationsImpl(query),
-            { agentId: query.agentId, limit: query.limit }
+            { employeeId: query.employeeId, limit: query.limit }
           )) ?? (await this._getRecentConversationsImpl(query));
         const elapsedMs = Date.now() - startedAt;
         if (cacheGeneration === this.recentConversationCacheGeneration) {
@@ -1255,7 +1255,7 @@ export class ChatHistoryService {
         } as SessionContext;
         const snapshots = await this.loadLiveStreamSnapshots(
           conversation.sessionPath,
-          conversation.agentId,
+          conversation.employeeId,
           conversation.id
         );
         const recentPreviewFramePath =
@@ -1373,7 +1373,7 @@ export class ChatHistoryService {
   ): Promise<SessionHistoryResponse> {
     const startTotal = Date.now();
     const {
-      agentId,
+      employeeId,
       limit = 20,
       offset = 0,
       sortBy = 'lastActivity',
@@ -1404,7 +1404,7 @@ export class ChatHistoryService {
       Math.max(100, (Math.max(0, toNonNegativeInt(offset, 0)) + Math.max(1, limit) + 1) * 5)
     );
     const metadataGroupsMatchingFilters = (
-      await this.collectRecentSessionMetadataGroups(agentId, includeHidden, recentCandidateLimit)
+      await this.collectRecentSessionMetadataGroups(employeeId, includeHidden, recentCandidateLimit)
     ).filter(metadataGroup =>
       this.matchesRecentMetadataFilters(metadataGroup, {
         apiKeyFilter: normalizedRemoteAuthApiKey,
@@ -1429,8 +1429,8 @@ export class ChatHistoryService {
         )
     );
     const orderedMetadataGroups = recentMetadataGroups.sort((leftGroup, rightGroup) => {
-      const left = this.pickPrimaryMetadataForRecentGroup(leftGroup, agentId);
-      const right = this.pickPrimaryMetadataForRecentGroup(rightGroup, agentId);
+      const left = this.pickPrimaryMetadataForRecentGroup(leftGroup, employeeId);
+      const right = this.pickPrimaryMetadataForRecentGroup(rightGroup, employeeId);
       const aValue = sortBy === 'startTime' ? left.createdAt : left.lastActivity;
       const bValue = sortBy === 'startTime' ? right.createdAt : right.lastActivity;
       const comparison = aValue.getTime() - bValue.getTime();
@@ -1453,11 +1453,11 @@ export class ChatHistoryService {
       const batch = orderedMetadataGroups.slice(i, i + PARALLEL_BATCH_SIZE);
       const batchResults = await Promise.all(
         batch.map(async metadataGroup => {
-          const preferredAgentId = (
-            agentId ?? this.pickPrimaryMetadataForRecentGroup(metadataGroup, agentId).agentId
+          const preferredEmployeeId = (
+            employeeId ?? this.pickPrimaryMetadataForRecentGroup(metadataGroup, employeeId).employeeId
           ).trim();
           try {
-            return await this.reconstructConversationGroup(metadataGroup, preferredAgentId, {
+            return await this.reconstructConversationGroup(metadataGroup, preferredEmployeeId, {
               includeMessages,
               includeToolExecutions,
               includeFullToolData: false,
@@ -1491,8 +1491,8 @@ export class ChatHistoryService {
             conversation.sessionContext && typeof conversation.sessionContext === 'object'
               ? (conversation.sessionContext as Record<string, unknown>)
               : undefined;
-          const participantAgentIds = Array.isArray(sessionContext?.participantAgentIds)
-            ? sessionContext.participantAgentIds.filter(
+          const participantEmployeeIds = Array.isArray(sessionContext?.participantEmployeeIds)
+            ? sessionContext.participantEmployeeIds.filter(
                 value => typeof value === 'string' && value.trim().length > 0
               )
             : [];
@@ -1500,11 +1500,11 @@ export class ChatHistoryService {
             typeof sessionContext?.recentPreviewFramePath === 'string'
               ? sessionContext.recentPreviewFramePath.trim()
               : '';
-          if (participantAgentIds.length > 1 || recentPreviewFramePath.length > 0) {
+          if (participantEmployeeIds.length > 1 || recentPreviewFramePath.length > 0) {
             logRecentChatHistoryDebug('recent conversation filtered after merge', {
               sessionId: conversation.id,
-              agentId: conversation.agentId,
-              participantAgentIds,
+              employeeId: conversation.employeeId,
+              participantEmployeeIds,
               recentPreviewFramePath: recentPreviewFramePath || null,
               totalMessages:
                 typeof sessionContext?.totalMessages === 'number'
@@ -1547,7 +1547,7 @@ export class ChatHistoryService {
       try {
         const conversation = await this.reconstructConversationGroup(
           group,
-          agentId ?? group[0].agentId,
+          employeeId ?? group[0].employeeId,
           {
             includeMessages,
             includeToolExecutions,
@@ -1600,28 +1600,28 @@ export class ChatHistoryService {
 
   private pickPrimaryMetadataForRecentGroup(
     metadataGroup: RecentSessionMetadata[],
-    requestedAgentId?: string
+    requestedEmployeeId?: string
   ): RecentSessionMetadata {
-    const normalizedRequestedAgentId = requestedAgentId?.trim();
-    if (normalizedRequestedAgentId) {
+    const normalizedRequestedEmployeeId = requestedEmployeeId?.trim();
+    if (normalizedRequestedEmployeeId) {
       const requestedMatch = metadataGroup.find(
-        metadata => metadata.agentId === normalizedRequestedAgentId
+        metadata => metadata.employeeId === normalizedRequestedEmployeeId
       );
-      if (requestedMatch && normalizedRequestedAgentId !== ROOT_AGENT_ID) {
+      if (requestedMatch && normalizedRequestedEmployeeId !== ROOT_EMPLOYEE_ID) {
         return requestedMatch;
       }
     }
 
     const sortedNonRoot = metadataGroup
-      .filter(metadata => metadata.agentId !== ROOT_AGENT_ID)
+      .filter(metadata => metadata.employeeId !== ROOT_EMPLOYEE_ID)
       .sort((left, right) => right.lastActivity.getTime() - left.lastActivity.getTime());
     if (sortedNonRoot.length > 0) {
       return sortedNonRoot[0]!;
     }
 
-    if (normalizedRequestedAgentId) {
+    if (normalizedRequestedEmployeeId) {
       const requestedMatch = metadataGroup.find(
-        metadata => metadata.agentId === normalizedRequestedAgentId
+        metadata => metadata.employeeId === normalizedRequestedEmployeeId
       );
       if (requestedMatch) {
         return requestedMatch;
@@ -1637,20 +1637,20 @@ export class ChatHistoryService {
   }
 
   private async collectRecentSessionMetadataGroups(
-    requestedAgentId?: string,
+    requestedEmployeeId?: string,
     includeHidden: boolean = false,
     candidateLimit?: number
   ): Promise<RecentSessionMetadata[][]> {
-    const baseMetadata = await this.scanAllSessions(requestedAgentId, includeHidden, {
+    const baseMetadata = await this.scanAllSessions(requestedEmployeeId, includeHidden, {
       lightweight: true,
       candidateLimit,
     });
     const metadataGroups = new Map<string, RecentSessionMetadata[]>();
 
     const addMetadata = (metadata: RecentSessionMetadata) => {
-      const identity = buildScopedSessionKey(metadata.agentId, metadata.sessionId);
+      const identity = buildScopedSessionKey(metadata.employeeId, metadata.sessionId);
       const existing = metadataGroups.get(identity) ?? [];
-      const existingIndex = existing.findIndex(item => item.agentId === metadata.agentId);
+      const existingIndex = existing.findIndex(item => item.employeeId === metadata.employeeId);
       if (existingIndex >= 0) {
         existing[existingIndex] = metadata;
       } else {
@@ -1947,7 +1947,7 @@ export class ChatHistoryService {
   private isHiddenSessionConversation(conversation: SessionConversation): boolean {
     if (
       isCompletionProofVerifierSessionId(conversation.id) ||
-      isCompletionProofVerifierAgentId(conversation.agentId)
+      isCompletionProofVerifierEmployeeId(conversation.employeeId)
     ) {
       return false;
     }
@@ -1986,11 +1986,11 @@ export class ChatHistoryService {
 
   private async reconstructConversationGroup(
     metadataGroup: SessionMetadata[],
-    requestedAgentId: string,
+    requestedEmployeeId: string,
     options: ConversationHydrationOptions
   ): Promise<SessionConversation | null> {
     const owner =
-      metadataGroup.find(metadata => metadata.agentId === requestedAgentId) ??
+      metadataGroup.find(metadata => metadata.employeeId === requestedEmployeeId) ??
       (metadataGroup.length === 1 ? metadataGroup[0] : undefined);
     return owner ? this.reconstructConversation(owner, options) : null;
   }
@@ -2000,7 +2000,7 @@ export class ChatHistoryService {
    */
   async getConversationById(
     sessionId: string,
-    agentId?: string | null,
+    employeeId?: string | null,
     options: Partial<ConversationHydrationOptions> = {},
     timingTraceId?: string
   ): Promise<SessionConversation | null> {
@@ -2011,7 +2011,7 @@ export class ChatHistoryService {
     const key = JSON.stringify([
       this.recentConversationCacheGeneration,
       sessionId,
-      agentId?.trim() || null,
+      employeeId?.trim() || null,
       options.allowOwnedEmptySession === true,
       options.includeMessages ?? true,
       options.includeToolExecutions ?? true,
@@ -2025,7 +2025,7 @@ export class ChatHistoryService {
     const coalesced = Boolean(request);
     if (!request) {
       const pending = Promise.resolve()
-        .then(() => this.loadConversationById(sessionId, agentId, options))
+        .then(() => this.loadConversationById(sessionId, employeeId, options))
         .finally(() => {
           if (this.conversationDetailInFlight.get(key) === pending) {
             this.conversationDetailInFlight.delete(key);
@@ -2049,7 +2049,7 @@ export class ChatHistoryService {
 
   private async loadConversationById(
     sessionId: string,
-    agentId?: string | null,
+    employeeId?: string | null,
     options: Partial<ConversationHydrationOptions> = {}
   ): Promise<SessionConversation | null> {
     const includeToolExecutions = options.includeToolExecutions ?? true;
@@ -2071,32 +2071,32 @@ export class ChatHistoryService {
       toolExecutionLimit,
       toolExecutionOffset: options.toolExecutionOffset,
     };
-    const requestedAgentId = agentId?.trim() || null;
+    const requestedEmployeeId = employeeId?.trim() || null;
     const canonicalSessionPath = this.storageManager.getFullFilePath(['sessions', sessionId], {
       ensureParent: false,
     });
-    const canonicalAgentId = fs.existsSync(canonicalSessionPath)
-      ? readSessionAgentIdFromPath(canonicalSessionPath)
+    const canonicalEmployeeId = fs.existsSync(canonicalSessionPath)
+      ? readSessionEmployeeIdFromPath(canonicalSessionPath)
       : null;
     // A stale workspace default can leave an empty directory under another agent.
     // That lookup hint must not replace the owner recorded by the canonical session.
-    const ownerAgentId = canonicalAgentId ?? requestedAgentId;
+    const ownerEmployeeId = canonicalEmployeeId ?? requestedEmployeeId;
     let sessionPath = resolveSessionPath(this.storageManager, {
       sessionId,
-      ...(ownerAgentId ? { agentId: ownerAgentId } : {}),
+      ...(ownerEmployeeId ? { employeeId: ownerEmployeeId } : {}),
     });
-    if (!fs.existsSync(sessionPath) && canonicalAgentId) {
+    if (!fs.existsSync(sessionPath) && canonicalEmployeeId) {
       // An agent id is only a lookup hint. Migrated/canonical sessions remain addressable by
       // their stable session id even when a stale caller supplies the wrong agent scope.
       sessionPath = canonicalSessionPath;
     }
-    const resolvedAgentId =
-      canonicalAgentId ?? readSessionAgentIdFromPath(sessionPath) ?? requestedAgentId;
+    const resolvedEmployeeId =
+      canonicalEmployeeId ?? readSessionEmployeeIdFromPath(sessionPath) ?? requestedEmployeeId;
 
     logRecentChatHistoryDebug('getConversationById request', {
       sessionId,
-      agentId: requestedAgentId,
-      resolvedAgentId,
+      employeeId: requestedEmployeeId,
+      resolvedEmployeeId,
       sessionPath,
       includeMessages: hydrationOptions.includeMessages,
       includeToolExecutions: hydrationOptions.includeToolExecutions,
@@ -2107,12 +2107,12 @@ export class ChatHistoryService {
       toolExecutionOffset: hydrationOptions.toolExecutionOffset ?? 0,
     });
 
-    if (!fs.existsSync(sessionPath) || !resolvedAgentId) {
+    if (!fs.existsSync(sessionPath) || !resolvedEmployeeId) {
       console.warn('[SessionHistoryService] Session not found:', sessionPath);
       return null;
     }
 
-    const metadata = await this.parseSessionMetadataAsync(sessionPath, resolvedAgentId, sessionId);
+    const metadata = await this.parseSessionMetadataAsync(sessionPath, resolvedEmployeeId, sessionId);
     const conversation = await this.reconstructConversation(metadata, hydrationOptions);
 
     if (conversation) {
@@ -2123,7 +2123,7 @@ export class ChatHistoryService {
             this.conversationCache.delete(firstKey);
           }
         }
-        this.conversationCache.set(buildScopedSessionKey(conversation.agentId, sessionId), {
+        this.conversationCache.set(buildScopedSessionKey(conversation.employeeId, sessionId), {
           conversation,
           mtime: this.getSessionLastModified(conversation.sessionPath),
           version: ChatHistoryService.CONVERSATION_CACHE_VERSION,
@@ -2134,7 +2134,7 @@ export class ChatHistoryService {
       }
       logRecentChatHistoryDebug('getConversationById response', {
         sessionId,
-        agentId: conversation.agentId,
+        employeeId: conversation.employeeId,
         messageCount: conversation.messages?.length ?? 0,
         toolExecutionCount: conversation.toolExecutions?.length ?? 0,
         loadedMessages: conversation.sessionContext?.loadedMessageCount ?? null,
@@ -2149,18 +2149,18 @@ export class ChatHistoryService {
 
     logRecentChatHistoryDebug('getConversationById response null', {
       sessionId,
-      agentId: requestedAgentId,
-      resolvedAgentId,
+      employeeId: requestedEmployeeId,
+      resolvedEmployeeId,
     });
     return null;
   }
 
   /**
    * Scan canonical session directories under userData/sessions.
-   * Recents must not walk leftover agents/<agentId>/sessions archives.
+   * Recents must not walk leftover agents/<employeeId>/sessions archives.
    */
   private async scanAllSessions(
-    agentId?: string,
+    employeeId?: string,
     includeHidden: boolean = false,
     options?: { lightweight?: boolean; candidateLimit?: number }
   ): Promise<SessionMetadata[]> {
@@ -2171,10 +2171,10 @@ export class ChatHistoryService {
         ? Math.max(1, Math.floor(options.candidateLimit))
         : undefined;
 
-    if (!candidateLimit && agentId) {
+    if (!candidateLimit && employeeId) {
       const cached = lightweight
-        ? this.sessionMetadataCache.byAgentLightweight.get(agentId)
-        : this.sessionMetadataCache.byAgent.get(agentId);
+        ? this.sessionMetadataCache.byAgentLightweight.get(employeeId)
+        : this.sessionMetadataCache.byAgent.get(employeeId);
       if (cached && now - cached.timestamp < ChatHistoryService.SESSION_CACHE_TTL_MS) {
         return cached.data;
       }
@@ -2208,24 +2208,24 @@ export class ChatHistoryService {
     const parseSessionDir = async (
       sessionPath: string,
       sessionDir: string,
-      fallbackAgentId?: string
+      fallbackEmployeeId?: string
     ): Promise<SessionMetadata | null> => {
       try {
         const sessionConfig = await readSessionConfigAsync(sessionPath);
-        const resolvedAgentId =
-          typeof sessionConfig?.agentId === 'string' && sessionConfig.agentId.trim().length > 0
-            ? sessionConfig.agentId.trim()
-            : fallbackAgentId?.trim() || '';
-        if (!resolvedAgentId || (agentId && resolvedAgentId !== agentId)) {
+        const resolvedEmployeeId =
+          typeof sessionConfig?.employeeId === 'string' && sessionConfig.employeeId.trim().length > 0
+            ? sessionConfig.employeeId.trim()
+            : fallbackEmployeeId?.trim() || '';
+        if (!resolvedEmployeeId || (employeeId && resolvedEmployeeId !== employeeId)) {
           return null;
         }
         if (
           !includeHidden &&
-          isHiddenAgentId(resolvedAgentId)
+          isHiddenEmployeeId(resolvedEmployeeId)
         ) {
           return null;
         }
-        return await this.parseSessionMetadataAsync(sessionPath, resolvedAgentId, sessionDir, {
+        return await this.parseSessionMetadataAsync(sessionPath, resolvedEmployeeId, sessionDir, {
           lightweight,
           sessionConfig,
         });
@@ -2272,18 +2272,18 @@ export class ChatHistoryService {
     // Enumerate registered owners, not arbitrary agents/* archive directories. An
     // unfiltered history request must include canonical agent-owned sessions too.
     const registeredAgents =
-      !agentId && container.isRegistered('AgentManagementService')
+      !employeeId && container.isRegistered('AgentManagementService')
         ? await container
             .resolve<{
               getAllAgents(includeHidden: boolean): Promise<AgentConfig[]>;
             }>('AgentManagementService')
             .getAllAgents(includeHidden)
         : DefaultAgentService.getAllAgents();
-    const ownerIds = agentId
-      ? [agentId]
-      : [...new Set([ROOT_AGENT_ID, ...registeredAgents.map(agent => agent.id)])];
+    const ownerIds = employeeId
+      ? [employeeId]
+      : [...new Set([ROOT_EMPLOYEE_ID, ...registeredAgents.map(agent => agent.id)])];
     for (const ownerId of ownerIds) {
-      if (!includeHidden && isHiddenAgentId(ownerId))
+      if (!includeHidden && isHiddenEmployeeId(ownerId))
         continue;
       const ownedSessionsPath = this.storageManager.getFullFilePath(
         ['agents', ownerId, 'sessions'],
@@ -2314,15 +2314,15 @@ export class ChatHistoryService {
       if (!session) {
         continue;
       }
-      metadataByIdentity.set(`${session.agentId}\u0000${session.sessionId}`, session);
+      metadataByIdentity.set(`${session.employeeId}\u0000${session.sessionId}`, session);
     }
     const result = [...metadataByIdentity.values()];
 
-    if (!candidateLimit && agentId) {
+    if (!candidateLimit && employeeId) {
       if (lightweight) {
-        this.sessionMetadataCache.byAgentLightweight.set(agentId, { data: result, timestamp: now });
+        this.sessionMetadataCache.byAgentLightweight.set(employeeId, { data: result, timestamp: now });
       } else {
-        this.sessionMetadataCache.byAgent.set(agentId, { data: result, timestamp: now });
+        this.sessionMetadataCache.byAgent.set(employeeId, { data: result, timestamp: now });
       }
     } else if (!candidateLimit) {
       if (lightweight) {
@@ -2422,7 +2422,7 @@ export class ChatHistoryService {
    */
   private async parseSessionMetadataAsync(
     sessionPath: string,
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     options?: { lightweight?: boolean; sessionConfig?: SessionConfigPayload | null }
   ): Promise<RecentSessionMetadata> {
@@ -2467,7 +2467,7 @@ export class ChatHistoryService {
 
       return {
         sessionId,
-        agentId,
+        employeeId,
         sessionPath,
         createdAt: sessionStat.birthtime,
         lastActivity: inferredLastActivity,
@@ -2514,7 +2514,7 @@ export class ChatHistoryService {
 
     return {
       sessionId,
-      agentId,
+      employeeId,
       sessionPath,
       createdAt: sessionStat.birthtime,
       lastActivity: inferredLastActivity,
@@ -2683,7 +2683,7 @@ export class ChatHistoryService {
     };
     const {
       sessionId,
-      agentId,
+      employeeId,
       sessionPath,
       createdAt,
       hasToolUseData,
@@ -2701,7 +2701,7 @@ export class ChatHistoryService {
       !options.includeMessages && !options.includeToolExecutions
         ? await this.getSessionLastModifiedAsync(sessionPath)
         : 0;
-    const cacheKey = buildScopedSessionKey(agentId, sessionId);
+    const cacheKey = buildScopedSessionKey(employeeId, sessionId);
     const cached = this.conversationCache.get(cacheKey);
     if (
       cached &&
@@ -2782,14 +2782,14 @@ export class ChatHistoryService {
         fallbackTitleFromFirstUserMessage ||
         `Session ${sessionId.split('-').pop()}`;
       recordPhase('projection');
-      const agentName = await this.loadAgentName(sessionPath, agentId);
+      const agentName = await this.loadAgentName(sessionPath, employeeId);
       const awaitingUserMessage = extractedInfo.awaitingUserMessage === true;
       const hiddenUntilUserMessage =
         !logScan.firstUserMessage &&
         (extractedInfo.hiddenUntilUserMessage === true || awaitingUserMessage);
       const liveStreamSnapshots = await this.loadLiveStreamSnapshots(
         sessionPath,
-        agentId,
+        employeeId,
         sessionId
       );
       const recentPreviewFramePath =
@@ -2804,7 +2804,7 @@ export class ChatHistoryService {
       ) {
         logRecentChatHistoryDebug('lightweight recent preview resolution', {
           sessionId,
-          agentId,
+          employeeId,
           liveStreamCount: Object.keys(liveStreamSnapshots).length,
           recentPreviewFramePath: recentPreviewFramePath ?? null,
           sampleStreamIds: Object.keys(liveStreamSnapshots).slice(0, 4),
@@ -2883,7 +2883,7 @@ export class ChatHistoryService {
       const preview = logScan.recentPreviewLatestMessage ?? logScan.firstUserMessage ?? undefined;
       return this.withCurrentNativeQuestion({
         id: sessionId,
-        agentId,
+        employeeId,
         agentName,
         sessionPath,
         startTime: createdAt,
@@ -3077,7 +3077,7 @@ export class ChatHistoryService {
         assertCanonicalChatScope({
           userDataPath: this.storageManager.userDataPath,
           sessionId,
-          authorizedAgentId: agentId,
+          authorizedEmployeeId: employeeId,
           requirePersistedScope: true,
           authorizedDeviceId: getLocalSessionDeviceId(),
         });
@@ -3332,7 +3332,7 @@ export class ChatHistoryService {
     // Native questions stay manual inputs; they never become tool approvals.
     const liveQuestion = livePausedAction?.type === 'manual' && Boolean(livePausedAction.userInputRequest);
     if ((isNativeApprovalPausedAction(livePausedAction) || liveQuestion) &&
-        livePausedAction && livePausedAction.agentId === agentId &&
+        livePausedAction && livePausedAction.employeeId === employeeId &&
         livePausedAction.sessionId === sessionId &&
         this.pausedToolService.hasExecutionOwner(livePausedAction.id) && !livePausedActionIsStale) {
       pausedAction = livePausedAction;
@@ -3353,7 +3353,7 @@ export class ChatHistoryService {
           .getSessionPendingApprovals(sessionId)
           .filter(
             approval =>
-              approval.agentId === agentId &&
+              approval.employeeId === employeeId &&
               !resolvedApprovalTargetIds.has(approval.id) &&
               !supersededPendingApprovalIds.has(approval.id)
           );
@@ -3438,7 +3438,7 @@ export class ChatHistoryService {
 
     recordPhase('approval-state');
     if (allMessages.length > 0 && allToolExecutions.length > 0) {
-      await this.attachSubtasksToMessages(agentId, sessionId, allMessages, allToolExecutions);
+      await this.attachSubtasksToMessages(employeeId, sessionId, allMessages, allToolExecutions);
     }
 
     recordPhase('subtasks');
@@ -3591,13 +3591,13 @@ ${toolsList}
 
     // Load agent name
     recordPhase('projection');
-    const agentName = await this.loadAgentName(sessionPath, agentId);
+    const agentName = await this.loadAgentName(sessionPath, employeeId);
     // Preserve the speaker before shared-session histories are merged across agents.
     for (const message of allMessages) {
       if (message.role === 'assistant' && !message.metadata?.author) {
         message.metadata = {
           ...message.metadata,
-          author: { kind: 'agent', id: agentId, displayName: agentName },
+          author: { kind: 'agent', id: employeeId, displayName: agentName },
         };
       }
     }
@@ -3631,7 +3631,7 @@ ${toolsList}
       extractedInfo.channel ?? deriveChannelFromContext(extractedInfo.contextText ?? null);
     const derivedSource = extractedInfo.source ?? (voiceMode ? 'voice' : undefined);
     recordPhase('agent-metadata');
-    const liveStreamSnapshots = await this.loadLiveStreamSnapshots(sessionPath, agentId, sessionId);
+    const liveStreamSnapshots = await this.loadLiveStreamSnapshots(sessionPath, employeeId, sessionId);
     recordPhase('streams');
     const recentPreviewFramePath =
       extractedInfo.coverImageAssetUri ??
@@ -3706,7 +3706,7 @@ ${toolsList}
 
     const conversation: SessionConversation = {
       id: sessionId,
-      agentId,
+      employeeId,
       agentName,
       sessionPath,
       startTime: createdAt,
@@ -3754,7 +3754,7 @@ ${toolsList}
   private withCurrentNativeQuestion(conversation: SessionConversation): SessionConversation {
     const live = this.pausedToolService.getSessionPausedAction(conversation.id);
     const question = live?.type === 'manual' && live.userInputRequest &&
-      live.agentId === conversation.agentId && live.sessionId === conversation.id &&
+      live.employeeId === conversation.employeeId && live.sessionId === conversation.id &&
       this.pausedToolService.hasExecutionOwner(live.id) && !wasSessionFinalized(conversation.id)
       ? live : null;
     if (!question && !conversation.pausedAction?.userInputRequest) return conversation;
@@ -4079,11 +4079,11 @@ ${toolsList}
   }
   private async loadLiveStreamSnapshots(
     sessionPath: string,
-    agentId: string,
+    employeeId: string,
     sessionId: string
   ): Promise<Record<string, LiveStream>> {
     const result: Record<string, LiveStream> = {};
-    const managedDeviceNameOverride = await this.loadAgentName(sessionPath, agentId);
+    const managedDeviceNameOverride = await this.loadAgentName(sessionPath, employeeId);
     const addEntries = (entries: Record<string, unknown> | null | undefined): void => {
       if (!entries || typeof entries !== 'object') {
         return;
@@ -4112,18 +4112,18 @@ ${toolsList}
     };
 
     const loadSnapshotsForAgent = async (
-      candidateAgentId: string,
+      candidateEmployeeId: string,
       candidateSessionPath?: string
     ): Promise<void> => {
       try {
         const parsed = await this.liveStreamController.getStreamStateAsync(
-          candidateAgentId,
+          candidateEmployeeId,
           sessionId
         );
         addEntries(parsed as Record<string, unknown>);
       } catch (error) {
         console.warn(
-          `⚠️  [SessionHistoryService] Failed to load live stream snapshots for session ${sessionId} (${candidateAgentId}):`,
+          `⚠️  [SessionHistoryService] Failed to load live stream snapshots for session ${sessionId} (${candidateEmployeeId}):`,
           error
         );
       }
@@ -4142,7 +4142,7 @@ ${toolsList}
       }
     };
 
-    await loadSnapshotsForAgent(agentId, sessionPath);
+    await loadSnapshotsForAgent(employeeId, sessionPath);
 
     return result;
   }
@@ -4383,8 +4383,8 @@ ${toolsList}
   ): Promise<SessionMessage[]> {
     const messages: SessionMessage[] = [];
     const sessionId = path.basename(sessionPath);
-    const agentId =
-      readSessionAgentIdFromPath(sessionPath) ||
+    const employeeId =
+      readSessionEmployeeIdFromPath(sessionPath) ||
       path.basename(path.dirname(path.dirname(sessionPath))) ||
       'unknown-agent';
     const timelineRoleCounts = await getSessionTimelineRoleCountsAsync(sessionPath);
@@ -4402,7 +4402,7 @@ ${toolsList}
         return true;
       }
       if (entry.role === 'tool') {
-        return Boolean(projectTaskMessageTimelineEntry(messageEntry(entry), sessionId, agentId));
+        return Boolean(projectTaskMessageTimelineEntry(messageEntry(entry), sessionId, employeeId));
       }
       if (entry.role === 'assistant') {
         return sanitizeRecoveryScaffoldContent(entry.content ?? '').trim().length > 0;
@@ -4414,7 +4414,7 @@ ${toolsList}
     };
     const isPrimaryTimelineLogEntry = (entry: ConversationLogEntry): boolean => {
       if (
-        projectTaskMessageTimelineEntry(messageEntry(entry), sessionId, agentId)
+        projectTaskMessageTimelineEntry(messageEntry(entry), sessionId, employeeId)
       ) {
         return true;
       }
@@ -4482,7 +4482,7 @@ ${toolsList}
 
     for (const entry of timelineEntries) {
       try {
-        const taskMessage = projectTaskMessageTimelineEntry(messageEntry(entry), sessionId, agentId);
+        const taskMessage = projectTaskMessageTimelineEntry(messageEntry(entry), sessionId, employeeId);
         if (taskMessage) {
           messages.push(taskMessage);
           continue;
@@ -4503,7 +4503,7 @@ ${toolsList}
               ? Math.trunc((entry as ConversationLogEntry & { sequence: number }).sequence)
               : null;
           messages.push({
-            id: `${sessionId}:${agentId}:speak:${toolUseId ?? entry.timestamp}`,
+            id: `${sessionId}:${employeeId}:speak:${toolUseId ?? entry.timestamp}`,
             sessionId,
             role: 'assistant',
             content: speakContent,
@@ -4639,7 +4639,7 @@ ${toolsList}
           preservedMetadata.timelineSequence = timelineSequence;
         }
         const message: SessionMessage = {
-          id: this.buildMessageId(sessionId, agentId, entry),
+          id: this.buildMessageId(sessionId, employeeId, entry),
           sessionId,
           role: entry.role,
           content,
@@ -4716,7 +4716,7 @@ ${toolsList}
     return { bugs };
   }
 
-  private buildMessageId(sessionId: string, agentId: string, entry: ConversationLogEntry): string {
+  private buildMessageId(sessionId: string, employeeId: string, entry: ConversationLogEntry): string {
     const entryRecord = entry as unknown as { id?: unknown; sequence?: unknown };
     const explicitId =
       typeof entryRecord.id === 'string'
@@ -4732,22 +4732,22 @@ ${toolsList}
         ? Math.trunc(entryRecord.sequence)
         : null;
     if (sequence !== null) {
-      return `${sessionId}:${agentId}:message:${sequence}`;
+      return `${sessionId}:${employeeId}:message:${sequence}`;
     }
     const timestamp = typeof entry.timestamp === 'string' ? entry.timestamp : '';
     const role = typeof entry.role === 'string' ? entry.role : 'message';
-    return `${sessionId}:${agentId}:message:${role}:${timestamp}`;
+    return `${sessionId}:${employeeId}:message:${role}:${timestamp}`;
   }
 
   private extractSubsessionLink(
-    parentAgentId: string,
+    parentEmployeeId: string,
     parentSessionId: string,
     tool: ToolExecutionRecord
   ): {
-    parentAgentId: string;
+    parentEmployeeId: string;
     parentSessionId: string;
     parentToolExecutionId: string;
-    childAgentId: string;
+    childEmployeeId: string;
     childSessionId: string;
   } | null {
     if (tool.toolName !== 'p1_chat') {
@@ -4777,21 +4777,21 @@ ${toolsList}
     if (!childSessionId || childSessionId === parentSessionId) {
       return null;
     }
-    const childAgentId =
-      typeof metadata.childAgentId === 'string' && metadata.childAgentId.trim().length > 0
-        ? metadata.childAgentId.trim()
-        : typeof spawned.childAgentId === 'string' && spawned.childAgentId.trim().length > 0
-          ? spawned.childAgentId.trim()
-          : typeof args.agent_id === 'string' && args.agent_id.trim().length > 0
-            ? args.agent_id.trim()
-            : typeof args.agentId === 'string' && args.agentId.trim().length > 0
-              ? args.agentId.trim()
-              : parentAgentId;
+    const childEmployeeId =
+      typeof metadata.childEmployeeId === 'string' && metadata.childEmployeeId.trim().length > 0
+        ? metadata.childEmployeeId.trim()
+        : typeof spawned.childEmployeeId === 'string' && spawned.childEmployeeId.trim().length > 0
+          ? spawned.childEmployeeId.trim()
+          : typeof args.employee_id === 'string' && args.employee_id.trim().length > 0
+            ? args.employee_id.trim()
+            : typeof args.employeeId === 'string' && args.employeeId.trim().length > 0
+              ? args.employeeId.trim()
+              : parentEmployeeId;
     return {
-      parentAgentId:
-        typeof metadata.parentAgentId === 'string' && metadata.parentAgentId.trim().length > 0
-          ? metadata.parentAgentId.trim()
-          : parentAgentId,
+      parentEmployeeId:
+        typeof metadata.parentEmployeeId === 'string' && metadata.parentEmployeeId.trim().length > 0
+          ? metadata.parentEmployeeId.trim()
+          : parentEmployeeId,
       parentSessionId:
         typeof metadata.parentSessionId === 'string' && metadata.parentSessionId.trim().length > 0
           ? metadata.parentSessionId.trim()
@@ -4801,31 +4801,31 @@ ${toolsList}
         metadata.parentToolExecutionId.trim().length > 0
           ? metadata.parentToolExecutionId.trim()
           : tool.id,
-      childAgentId,
+      childEmployeeId,
       childSessionId,
     };
   }
 
   private resolveSubsessionPath(
-    childAgentId: string,
+    childEmployeeId: string,
     childSessionId: string
-  ): { agentId: string; sessionPath: string } | null {
+  ): { employeeId: string; sessionPath: string } | null {
     const canonicalPath = this.storageManager.getFullFilePath(['sessions', childSessionId]);
     if (fs.existsSync(canonicalPath)) {
       return {
-        agentId: readSessionAgentIdFromPath(canonicalPath) ?? childAgentId,
+        employeeId: readSessionEmployeeIdFromPath(canonicalPath) ?? childEmployeeId,
         sessionPath: canonicalPath,
       };
     }
 
     const directPath = this.storageManager.getFullFilePath([
       'agents',
-      childAgentId,
+      childEmployeeId,
       'sessions',
       childSessionId,
     ]);
     if (fs.existsSync(directPath)) {
-      return { agentId: childAgentId, sessionPath: directPath };
+      return { employeeId: childEmployeeId, sessionPath: directPath };
     }
 
     return null;
@@ -4836,7 +4836,7 @@ ${toolsList}
     parentMessageId?: string;
     parentToolExecutionId: string;
     toolPresentation?: ToolExecutionRecord['presentation'] | null;
-    childAgentId: string;
+    childEmployeeId: string;
     childSessionId: string;
   }): Promise<SubsessionSummary | null> {
     const toolPresentation = params.toolPresentation
@@ -4849,7 +4849,7 @@ ${toolsList}
           appId: params.toolPresentation.appId,
         })
       : undefined;
-    const resolved = this.resolveSubsessionPath(params.childAgentId, params.childSessionId);
+    const resolved = this.resolveSubsessionPath(params.childEmployeeId, params.childSessionId);
     if (!resolved) {
       const now = new Date().toISOString();
       return {
@@ -4858,7 +4858,7 @@ ${toolsList}
         parentToolExecutionId: params.parentToolExecutionId,
         ...(toolPresentation ? { toolPresentation } : {}),
         childSessionId: params.childSessionId,
-        childAgentId: params.childAgentId,
+        childEmployeeId: params.childEmployeeId,
         title: `Session ${params.childSessionId.split('-').pop()}`,
         status: 'queued',
         createdAt: now,
@@ -4870,7 +4870,7 @@ ${toolsList}
 
     const metadata = await this.parseSessionMetadataAsync(
       resolved.sessionPath,
-      resolved.agentId,
+      resolved.employeeId,
       params.childSessionId,
       { lightweight: true }
     );
@@ -4880,7 +4880,7 @@ ${toolsList}
       typeof sessionConfig?.title === 'string' && sessionConfig.title.trim().length > 0
         ? sessionConfig.title.trim()
         : null;
-    const agentName = await this.loadAgentName(resolved.sessionPath, resolved.agentId);
+    const agentName = await this.loadAgentName(resolved.sessionPath, resolved.employeeId);
     const preview = scan.recentPreviewLatestMessage ?? scan.firstUserMessage ?? undefined;
     const recentPreviewFramePath = await this.resolveRecentPreviewFramePathFromToolUse(
       resolved.sessionPath
@@ -4904,7 +4904,7 @@ ${toolsList}
       parentToolExecutionId: params.parentToolExecutionId,
       ...(toolPresentation ? { toolPresentation } : {}),
       childSessionId: params.childSessionId,
-      childAgentId: resolved.agentId,
+      childEmployeeId: resolved.employeeId,
       title,
       status,
       createdAt: metadata.createdAt.toISOString(),
@@ -4917,7 +4917,7 @@ ${toolsList}
   }
 
   private async attachSubtasksToMessages(
-    parentAgentId: string,
+    parentEmployeeId: string,
     parentSessionId: string,
     messages: SessionMessage[],
     tools: ToolExecutionRecord[]
@@ -4938,7 +4938,7 @@ ${toolsList}
     });
 
     for (const tool of sortedTools) {
-      const link = this.extractSubsessionLink(parentAgentId, parentSessionId, tool);
+      const link = this.extractSubsessionLink(parentEmployeeId, parentSessionId, tool);
       if (!link) {
         continue;
       }
@@ -4958,7 +4958,7 @@ ${toolsList}
         ...(parentMessageId ? { parentMessageId } : {}),
         parentToolExecutionId: link.parentToolExecutionId,
         toolPresentation: tool.presentation,
-        childAgentId: link.childAgentId,
+        childEmployeeId: link.childEmployeeId,
         childSessionId: link.childSessionId,
       });
       if (!summary || !targetMessage) {
@@ -5417,9 +5417,9 @@ ${toolsList}
   }
 
   /** Names are current employee profile data, never session snapshots. */
-  private async loadAgentName(_sessionPath: string, agentId: string): Promise<string> {
+  private async loadAgentName(_sessionPath: string, employeeId: string): Promise<string> {
     const service = container.resolve<{ getAgent(id: string, options: { skipProviderHydration: boolean }): Promise<AgentConfig | null> }>('AgentManagementService');
-    const agent = await service.getAgent(agentId, { skipProviderHydration: true });
+    const agent = await service.getAgent(employeeId, { skipProviderHydration: true });
     if (!agent?.name?.trim()) throw new Error('Employee profile name unavailable');
     return agent.name.trim();
   }
@@ -5825,11 +5825,11 @@ ${toolsList}
   /**
    * Refresh a specific session conversation
    */
-  async refreshSession(agentId: string, sessionId: string): Promise<void> {
+  async refreshSession(employeeId: string, sessionId: string): Promise<void> {
     await this.invalidateRecentConversationResponses();
     this.clearCache();
     verboseLog('🔄 [SessionHistoryService] Invalidated session history caches', {
-      agentId,
+      employeeId,
       sessionId,
     });
   }
@@ -5837,9 +5837,9 @@ ${toolsList}
   /**
    * Delete a specific session for an agent
    */
-  async deleteSession(agentId: string, sessionId: string): Promise<{ deleted: boolean }> {
-    if (!agentId || !sessionId) {
-      throw new Error('agentId and sessionId are required to delete a session');
+  async deleteSession(employeeId: string, sessionId: string): Promise<{ deleted: boolean }> {
+    if (!employeeId || !sessionId) {
+      throw new Error('employeeId and sessionId are required to delete a session');
     }
 
     const sessionPath = resolveSessionPath(this.storageManager, { sessionId });
@@ -5851,7 +5851,7 @@ ${toolsList}
 
     try {
       const config = readSessionConfig(sessionPath);
-      if (config?.agentId !== agentId) {
+      if (config?.employeeId !== employeeId) {
         throw new Error('Session owner does not match the requested agent');
       }
       await container.resolve(TerminalService).closeSession(sessionId);
@@ -5861,7 +5861,7 @@ ${toolsList}
       return { deleted: true };
     } catch (error) {
       console.error(
-        `❌ [SessionHistoryService] Failed to delete session ${agentId}/${sessionId}:`,
+        `❌ [SessionHistoryService] Failed to delete session ${employeeId}/${sessionId}:`,
         error
       );
       return { deleted: false };
@@ -5871,7 +5871,7 @@ ${toolsList}
   /**
    * Update the display title for a session by persisting it to session-config.json
    */
-  async updateSessionTitle(agentId: string, sessionId: string, title: string): Promise<string> {
+  async updateSessionTitle(employeeId: string, sessionId: string, title: string): Promise<string> {
     const trimmedTitle = typeof title === 'string' ? stripPastedTags(title).trim() : '';
     if (!trimmedTitle) {
       throw new Error('Title must be a non-empty string');
@@ -5880,7 +5880,7 @@ ${toolsList}
     const sessionPath = resolveSessionPath(this.storageManager, { sessionId });
 
     if (!fs.existsSync(sessionPath)) {
-      throw new Error(`Session not found: ${agentId}/${sessionId}`);
+      throw new Error(`Session not found: ${employeeId}/${sessionId}`);
     }
 
     const now = new Date().toISOString();
@@ -5897,10 +5897,10 @@ ${toolsList}
 
     config.title = trimmedTitle;
     config.titleSource = 'user';
-    config.agentId =
-      typeof config.agentId === 'string' && config.agentId.trim().length > 0
-        ? config.agentId.trim()
-        : agentId;
+    config.employeeId =
+      typeof config.employeeId === 'string' && config.employeeId.trim().length > 0
+        ? config.employeeId.trim()
+        : employeeId;
     config.updatedAt = now;
     if (!config.createdAt) {
       config.createdAt = now;
@@ -5915,19 +5915,19 @@ ${toolsList}
       .catch(error => {
         console.warn('[SessionHistoryService] Failed to sync chat task title:', error);
       });
-    verboseLog(`✏️  [SessionHistoryService] Updated session title for ${agentId}/${sessionId}`);
+    verboseLog(`✏️  [SessionHistoryService] Updated session title for ${employeeId}/${sessionId}`);
     return trimmedTitle;
   }
 
   async updateSessionParticipantEmails(
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     emails: string[]
   ): Promise<string[]> {
     const participantEmails = normalizeParticipantEmails(emails);
     const sessionPath = resolveSessionPath(this.storageManager, { sessionId });
     if (!fs.existsSync(sessionPath)) {
-      throw new Error(`Session not found: ${agentId}/${sessionId}`);
+      throw new Error(`Session not found: ${employeeId}/${sessionId}`);
     }
 
     const now = new Date().toISOString();
@@ -5941,10 +5941,10 @@ ${toolsList}
     }
 
     config.participantEmails = participantEmails;
-    config.agentId =
-      typeof config.agentId === 'string' && config.agentId.trim().length > 0
-        ? config.agentId.trim()
-        : agentId;
+    config.employeeId =
+      typeof config.employeeId === 'string' && config.employeeId.trim().length > 0
+        ? config.employeeId.trim()
+        : employeeId;
     config.updatedAt = now;
     if (!config.createdAt) {
       config.createdAt = now;
@@ -5958,17 +5958,17 @@ ${toolsList}
   }
 
   async addSessionParticipantEmail(
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     email: string
   ): Promise<string[]> {
     const sessionPath = resolveSessionPath(this.storageManager, { sessionId });
     const existing = normalizeParticipantEmails(readSessionConfig(sessionPath)?.participantEmails);
-    return this.updateSessionParticipantEmails(agentId, sessionId, [...existing, email]);
+    return this.updateSessionParticipantEmails(employeeId, sessionId, [...existing, email]);
   }
 
   async removeSessionParticipantEmail(
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     email: string
   ): Promise<string[]> {
@@ -5976,7 +5976,7 @@ ${toolsList}
     const normalized = normalizeParticipantEmails([email])[0];
     const existing = normalizeParticipantEmails(readSessionConfig(sessionPath)?.participantEmails);
     return this.updateSessionParticipantEmails(
-      agentId,
+      employeeId,
       sessionId,
       existing.filter(value => value !== normalized)
     );
@@ -6003,15 +6003,15 @@ ${toolsList}
       }
     }
     if (fs.existsSync(legacyAgentsPath)) {
-      for (const agentId of fs.readdirSync(legacyAgentsPath)) {
-        const legacySessionsPath = path.join(legacyAgentsPath, agentId, 'sessions');
+      for (const employeeId of fs.readdirSync(legacyAgentsPath)) {
+        const legacySessionsPath = path.join(legacyAgentsPath, employeeId, 'sessions');
         if (!fs.existsSync(legacySessionsPath)) {
           continue;
         }
         for (const name of fs.readdirSync(legacySessionsPath)) {
           const sessionPath = path.join(legacySessionsPath, name);
           if (fs.statSync(sessionPath).isDirectory()) {
-            sessionPaths.push({ id: `${agentId}/${name}`, path: sessionPath });
+            sessionPaths.push({ id: `${employeeId}/${name}`, path: sessionPath });
           }
         }
       }
@@ -6093,10 +6093,10 @@ ${toolsList}
    * Used when external MCP servers send logUserAction/logUserMessage
    * before a session was created locally.
    */
-  async ensureSessionExists(agentId: string, sessionId: string): Promise<void> {
+  async ensureSessionExists(employeeId: string, sessionId: string): Promise<void> {
     const sessionPath = resolveSessionPath(this.storageManager, {
       sessionId,
-      agentId,
+      employeeId,
       ensureDirectory: true,
     });
 
@@ -6104,7 +6104,7 @@ ${toolsList}
       fs.mkdirSync(sessionPath, { recursive: true });
     }
 
-    ensureSessionConfigAgentId(sessionPath, agentId);
+    ensureSessionConfigEmployeeId(sessionPath, employeeId);
     ensureSessionTimeline(sessionPath);
   }
 
@@ -6115,7 +6115,7 @@ ${toolsList}
    */
   async logUserAction(
     sessionId: string,
-    agentId: string,
+    employeeId: string,
     action: {
       action: string;
       arguments: Record<string, unknown>;
@@ -6125,11 +6125,11 @@ ${toolsList}
   ): Promise<void> {
     const sessionPath = resolveSessionPath(this.storageManager, {
       sessionId,
-      agentId,
+      employeeId,
       ensureDirectory: true,
     });
 
-    ensureSessionConfigAgentId(sessionPath, agentId);
+    ensureSessionConfigEmployeeId(sessionPath, employeeId);
 
     const entry: ConversationLogEntry = {
       role: 'tool',
@@ -6144,7 +6144,7 @@ ${toolsList}
       metadata: {
         provider: 'mcp',
         mode: 'user_action',
-        agentId,
+        employeeId,
         sessionId,
       },
     };
@@ -6162,7 +6162,7 @@ ${toolsList}
    */
   async logUserMessage(
     sessionId: string,
-    agentId: string,
+    employeeId: string,
     message: {
       content: string;
       timestamp: Date;
@@ -6171,11 +6171,11 @@ ${toolsList}
   ): Promise<ReturnType<typeof appendSessionTimelineEntry>> {
     const sessionPath = resolveSessionPath(this.storageManager, {
       sessionId,
-      agentId,
+      employeeId,
       ensureDirectory: true,
     });
 
-    ensureSessionConfigAgentId(sessionPath, agentId);
+    ensureSessionConfigEmployeeId(sessionPath, employeeId);
 
     // Create a user message for the interaction
     const baseMetadata =
@@ -6221,7 +6221,7 @@ ${toolsList}
     emitEventToSession(sessionId, {
         type: 'message_added',
         sessionId,
-        agentId,
+        employeeId,
         message: {
           ...persistedMessage,
           metadata: {

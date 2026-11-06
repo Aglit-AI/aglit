@@ -11,14 +11,14 @@ const isDirectory = async (candidate: string): Promise<boolean> => {
 
 export const resolveMcpStdioSessionPath = async (options: {
   userDataPath: string;
-  agentId: string;
+  employeeId: string;
   sessionId: string;
   explicitSessionPath?: string | null;
 }): Promise<string> => {
   const canonicalPath = path.join(
     options.userDataPath,
     'agents',
-    options.agentId,
+    options.employeeId,
     'sessions',
     options.sessionId
   );

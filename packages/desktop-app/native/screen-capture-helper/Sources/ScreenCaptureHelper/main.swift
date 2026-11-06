@@ -3193,22 +3193,39 @@ struct ScreenCaptureHelperMain {
                 // This process never receives or validates the user's password.
                 _ = NSApplication.shared
                 NSApp.setActivationPolicy(.accessory)
+                // This helper is exec'd by Electron, not launched by Launch Services.
+                // Finish AppKit launch and activate before asking the OS to present UI.
+                NSApp.finishLaunching()
+                NSApp.activate(ignoringOtherApps: true)
+                let reportFailure = { (stage: String, failure: NSError?) in
+                    let record: [String: Any] = ["kind": "owner-authentication-error",
+                        "stage": stage, "domain": failure?.domain ?? "unknown", "code": failure?.code ?? 0]
+                    if let data = try? JSONSerialization.data(withJSONObject: record) {
+                        FileHandle.standardError.write(data + Data([10]))
+                    }
+                }
                 let context = LAContext()
                 context.touchIDAuthenticationAllowableReuseDuration = 0
                 var error: NSError?
-                guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else { exit(1) }
+                guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
+                    reportFailure("availability", error)
+                    exit(1)
+                }
                 let deadline = DispatchSource.makeTimerSource(queue: .main)
                 deadline.schedule(deadline: .now() + 55)
                 deadline.setEventHandler { context.invalidate(); exit(1) }
                 deadline.resume()
-                context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: arguments[2]) { verified, _ in
-                    DispatchQueue.main.async {
-                        deadline.cancel()
-                        if verified { print("verified") }
-                        exit(verified ? 0 : 1)
+                DispatchQueue.main.async {
+                    context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: arguments[2]) { verified, failure in
+                        DispatchQueue.main.async {
+                            deadline.cancel()
+                            if verified { print("verified") }
+                            else { reportFailure("verification", failure as NSError?) }
+                            exit(verified ? 0 : 1)
+                        }
                     }
                 }
-                RunLoop.main.run()
+                NSApp.run()
                 exit(1)
             }
             if CommandLine.arguments.contains("--check-accessibility") {

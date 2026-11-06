@@ -12,7 +12,7 @@ export class TaskEmailApprovalNotifier implements PendingApprovalNotifier {
       entry.sessionId!,
       {
         id: entry.id,
-        agentId: entry.agentId,
+        employeeId: entry.employeeId,
         toolName: entry.toolName,
         presentation: entry.presentation,
         ...(entry.userInputRequest ? { userInputRequest: entry.userInputRequest } : {}),

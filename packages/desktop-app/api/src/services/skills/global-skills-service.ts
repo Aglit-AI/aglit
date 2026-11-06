@@ -44,7 +44,7 @@ export interface GlobalSkillRecord {
   tags: string[];
   content: string;
   actions: GlobalSkillActionRecord[];
-  agentIds: string[];
+  employeeIds: string[];
   createdAt: string;
   updatedAt: string;
   readOnly?: boolean;
@@ -61,7 +61,7 @@ export interface UpdateGlobalSkillInput {
   tags?: string[];
   content?: string;
   actions?: GlobalSkillActionInput[];
-  agentIds?: string[];
+  employeeIds?: string[];
 }
 
 interface SkillsStoreFile {
@@ -80,7 +80,7 @@ const MAX_ACTIONS_PER_SKILL = 64;
 const MAX_ACTION_NAME_LENGTH = 120;
 const MAX_ACTION_DESCRIPTION_LENGTH = 400;
 const MAX_ACTION_CONTENT_BYTES = 32 * 1024;
-const ROOT_AGENT_ID = 'root-agent';
+const ROOT_EMPLOYEE_ID = 'root-agent';
 const ALLOWED_KINDS = new Set<GlobalSkillKind>(['website', 'app', 'general']);
 
 const APP_DISPLAY_NAME_OVERRIDES: Record<string, string> = {
@@ -162,10 +162,10 @@ const normalizeUniqueIds = (value: unknown): string[] => {
   return ids;
 };
 
-const normalizeAgentIds = (value: unknown): string[] => {
+const normalizeEmployeeIds = (value: unknown): string[] => {
   const ids = normalizeUniqueIds(value);
-  if (!ids.includes(ROOT_AGENT_ID)) {
-    ids.unshift(ROOT_AGENT_ID);
+  if (!ids.includes(ROOT_EMPLOYEE_ID)) {
+    ids.unshift(ROOT_EMPLOYEE_ID);
   }
   return ids;
 };
@@ -350,7 +350,7 @@ const parseSkillRecord = (value: unknown): GlobalSkillRecord | null => {
   const tags = normalizeTags(raw.tags);
   const content = typeof raw.content === 'string' ? raw.content : '';
   const actions = parseStoredSkillActions(raw.actions);
-  const agentIds = normalizeAgentIds(raw.agentIds);
+  const employeeIds = normalizeEmployeeIds(raw.employeeIds);
   const createdAt = normalizeString(raw.createdAt) || new Date().toISOString();
   const updatedAt = normalizeString(raw.updatedAt) || createdAt;
 
@@ -364,7 +364,7 @@ const parseSkillRecord = (value: unknown): GlobalSkillRecord | null => {
     tags,
     content,
     actions,
-    agentIds,
+    employeeIds,
     createdAt,
     updatedAt,
   };
@@ -574,7 +574,7 @@ const toGlobalSkillRecordFromPreset = (
         tags: normalizeTags(action.tags),
       }))
       .filter(action => action.id && action.name),
-    agentIds: [ROOT_AGENT_ID],
+    employeeIds: [ROOT_EMPLOYEE_ID],
     createdAt: now,
     updatedAt: now,
   };
@@ -733,8 +733,8 @@ const serializeWrite = async <T>(writer: () => Promise<T>): Promise<T> => {
 };
 
 /** Built-in procedures are initial defaults; saved edits take precedence. */
-function inheritCodeManagedRootSkills(skills: GlobalSkillRecord[], agentId?: string): GlobalSkillRecord[] {
-  const merged = new Map(getCodeManagedRootSkills(agentId).map(skill => [skill.id,
+function inheritCodeManagedRootSkills(skills: GlobalSkillRecord[], employeeId?: string): GlobalSkillRecord[] {
+  const merged = new Map(getCodeManagedRootSkills(employeeId).map(skill => [skill.id,
     enrichSkillDisplay({ ...skill, actions: skill.actions ?? [], readOnly: false })]));
   for (const skill of skills) merged.set(skill.id, { ...skill, readOnly: false });
   return [...merged.values()].sort((a, b) => a.name.localeCompare(b.name));
@@ -818,8 +818,8 @@ export async function updateGlobalSkill(
       updates.actions !== undefined
         ? normalizeSkillActionsInput(updates.actions)
         : existing.actions;
-    const nextAgentIds =
-      updates.agentIds !== undefined ? normalizeAgentIds(updates.agentIds) : existing.agentIds;
+    const nextEmployeeIds =
+      updates.employeeIds !== undefined ? normalizeEmployeeIds(updates.employeeIds) : existing.employeeIds;
 
     const updated: GlobalSkillRecord = {
       ...existing,
@@ -832,7 +832,7 @@ export async function updateGlobalSkill(
       tags: nextTags,
       content: nextContent,
       actions: nextActions,
-      agentIds: nextAgentIds,
+      employeeIds: nextEmployeeIds,
       updatedAt: new Date().toISOString(),
     };
 
@@ -844,17 +844,17 @@ export async function updateGlobalSkill(
   });
 }
 
-export async function listGlobalSkillsForAgent(agentId: string): Promise<GlobalSkillRecord[]> {
-  const normalizedAgentId = normalizeString(agentId);
-  if (!normalizedAgentId) {
+export async function listGlobalSkillsForAgent(employeeId: string): Promise<GlobalSkillRecord[]> {
+  const normalizedEmployeeId = normalizeString(employeeId);
+  if (!normalizedEmployeeId) {
     return [];
   }
-  if (normalizedAgentId === ROOT_AGENT_ID) {
+  if (normalizedEmployeeId === ROOT_EMPLOYEE_ID) {
     return listGlobalSkills();
   }
   const skills = await listGlobalSkills();
   return inheritCodeManagedRootSkills(
-    skills.filter(skill => isCodeManagedRootSkillId(skill.id) || skill.agentIds.includes(normalizedAgentId)),
-    normalizedAgentId
+    skills.filter(skill => isCodeManagedRootSkillId(skill.id) || skill.employeeIds.includes(normalizedEmployeeId)),
+    normalizedEmployeeId
   );
 }

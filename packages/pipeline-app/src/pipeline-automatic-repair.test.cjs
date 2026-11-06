@@ -81,7 +81,7 @@ test('actual notification adapter targets only the authenticated local owner and
  let method=source.slice(source.indexOf('    async notifyRepair('),source.indexOf('    async poll('));
  method=method.replace("await import('../remote/push-notification-service')",'await loadPush()');
  const js=require('esbuild').transformSync('const adapter={'+method+'};this.notify=adapter.notifyRepair;', {loader:'ts'}).code;
- const owner={deviceId:'original-device',agentId:'agent',workspaceId:'workspace',ownerEmail:'owner@example.test'},sent=[];
+ const owner={deviceId:'original-device',employeeId:'agent',workspaceId:'workspace',ownerEmail:'owner@example.test'},sent=[];
  const scope={localOwner:async()=>owner,loadPush:async()=>({PushNotificationService:'push'}),dependencies:{resolve:()=>({sendToUser:async(...args)=>{sent.push(args);return [{success:true}];}})},APP_SCHEME:'aglit',URLSearchParams};
  vm.runInNewContext(js,scope);
  assert.equal((await scope.notify({event:'started',pipelineId:'p',runId:'r',commandId:'c',task:{...owner,taskId:'task'},summary:'SECRET diagnostic'})).delivered,true);
@@ -92,11 +92,11 @@ test('actual Pipeline admission takes current device model settings instead of e
  const filename=path.resolve(__dirname,'../../desktop-app/api/src/services/core/device-pipeline-agent-adapter.ts'),source=fs.readFileSync(filename,'utf8');
  const method=source.slice(source.indexOf('    async start('),source.indexOf('    async notifyRepair('));
  const js=require('esbuild').transformSync('const adapter={'+method+'};this.start=adapter.start;', {loader:'ts'}).code;
- const owner={deviceId:'original-device',agentId:'employee-agent',workspaceId:'workspace',ownerEmail:'owner@example.test'},created=[],queued=[];
+ const owner={deviceId:'original-device',employeeId:'employee-agent',workspaceId:'workspace',ownerEmail:'owner@example.test'},created=[],queued=[];
  let configured={chatProvider:'grok',chatModel:'device-model',reasoningEffort:'high'};
  const scope={storage:{},localOwner:async()=>owner,systemSettings:{getSettings:async()=>({providerSettings:configured})},
-  getManagedWorkspaceAgent:async()=>({id:owner.agentId,providerSettings:{chatProvider:'codex',chatModel:'employee-model'}}),
-  getManagedWorkspaceDeviceAssignments:async()=>[{employeeId:'original-worker',primaryLaptopDeviceId:owner.deviceId,agentId:owner.agentId}],
+  getManagedWorkspaceAgent:async()=>({id:owner.employeeId,providerSettings:{chatProvider:'codex',chatModel:'employee-model'}}),
+  getManagedWorkspaceDeviceAssignments:async()=>[{primaryLaptopDeviceId:owner.deviceId,employeeId:owner.employeeId}],
   normalizeProviderInput:value=>value||null,normalizeProviderReasoningEffort:value=>value,PROVIDER_DEFAULT_MODEL_SELECTION:'default',randomUUID:crypto.randomUUID,
   tasks:{createTask:async input=>{created.push(input);return {id:'task-'+created.length};}},
   enqueue:{enqueue:async input=>{queued.push(input);return {run:{id:'run-'+queued.length,state:'queued'}};}}};
@@ -104,7 +104,7 @@ test('actual Pipeline admission takes current device model settings instead of e
  await scope.start({...context,instruction:'Run the original workflow',admissionKey:'first'});
  let args=created[0].sequence.tool.config.arguments;
  assert.equal(args.provider,'grok');assert.equal(args.chat_model,'device-model');assert.equal(args.reasoning_effort,'high');assert.equal(args.model_connection_source,'device');
- assert.equal(created[0].sequence.tool.config.agentId,owner.agentId);assert.equal(queued[0].trigger.payload.sourceCommit,context.sourceCommit);
+ assert.equal(created[0].sequence.tool.config.employeeId,owner.employeeId);assert.equal(queued[0].trigger.payload.sourceCommit,context.sourceCommit);
  configured={chatProvider:'codex'};
  await scope.start({...context,instruction:'Repair this workflow',admissionKey:'second',repair:true});
  args=created[1].sequence.tool.config.arguments;

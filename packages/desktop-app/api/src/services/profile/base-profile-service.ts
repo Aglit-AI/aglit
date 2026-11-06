@@ -22,7 +22,7 @@ export interface ProfileResource {
   /** The unique resource identifier (windowId, windowId, windowId, etc.) */
   resourceId: string;
   /** The agent that owns this resource */
-  agentId: string;
+  employeeId: string;
   /** Live stream ID for UI display */
   streamId?: string;
   /** When this resource was registered */
@@ -390,13 +390,13 @@ export abstract class BaseProfileService<T extends ProfileResource> {
   /**
    * Get active resources for a specific agent across all profiles.
    */
-  public getResourcesForAgent(agentId: string): T[] {
+  public getResourcesForAgent(employeeId: string): T[] {
     const results: T[] = [];
 
     for (const profileId of this.activeResources.keys()) {
       const resources = this.getActiveResources(profileId);
       for (const resource of resources) {
-        if (resource.agentId === agentId) {
+        if (resource.employeeId === employeeId) {
           results.push(resource);
         }
       }
@@ -411,7 +411,7 @@ export abstract class BaseProfileService<T extends ProfileResource> {
   public updateResource(
     profileId: string,
     resourceId: string,
-    updates: Partial<Omit<T, 'resourceId' | 'sessionId' | 'agentId' | 'registeredAt'>>
+    updates: Partial<Omit<T, 'resourceId' | 'sessionId' | 'employeeId' | 'registeredAt'>>
   ): void {
     const profileResources = this.activeResources.get(profileId);
     if (!profileResources) {

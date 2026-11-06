@@ -34,7 +34,7 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
   private issued?:{record:Readonly<MacStoreGuestRecord>;enrollment:Readonly<NativeCustomerGuestEnrollment>};
   private readonly subscriptions=new Set<{enrollment:Readonly<NativeCustomerGuestEnrollment>;revoke:()=>void}>();
   private readonly transports=new Map<string,{close():Promise<void>}>();
-  private readonly configurations=new Map<string,{state:'installed'|'bootstrapping'|'waiting-for-login'|'ready'|'error';agentId?:string}>();
+  private readonly configurations=new Map<string,{state:'installed'|'bootstrapping'|'waiting-for-login'|'ready'|'error';employeeId?:string}>();
   private progress?:{vmId:string;phase:string;downloadedBytes?:number};private creating=false;
   private issuing?:Promise<Readonly<NativeCustomerGuestEnrollment>>;
   private developmentGuest?:OriginalDesktopSourceGuest;private selectingDevelopment?:Promise<OriginalDesktopSourceGuest>;
@@ -309,7 +309,7 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
     try{await this.assertLive(enrollment);if(signal.aborted)throw denied();await this.transports.get(enrollment.revision)?.close();this.transports.set(enrollment.revision,transport);
       this.configurations.set(enrollment.revision,{state:'bootstrapping'});
       await transport.configuration.then(async result=>{await this.assertLive(enrollment);if(this.transports.get(enrollment.revision)!==transport)throw denied();
-        this.configurations.set(enrollment.revision,{state:result.readiness==='installed'?'installed':'ready',...(result.agentId?{agentId:result.agentId}:{})});
+        this.configurations.set(enrollment.revision,{state:result.readiness==='installed'?'installed':'ready',...(result.employeeId?{employeeId:result.employeeId}:{})});
       }).catch(error=>{if(this.transports.get(enrollment.revision)===transport)this.configurations.set(enrollment.revision,{state:'error'});throw error});
     }catch(error){await transport.close();throw error}
   }

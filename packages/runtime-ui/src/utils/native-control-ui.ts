@@ -66,7 +66,7 @@ const operate = async (browser: boolean, args: Args, reason: string, context: Co
     }
     const result = await runtimeAPI.requestEndpoint(RuntimeApiEndpoint.START_DESKTOP_LIVE_STREAM, {
       input: { sessionId: context.sessionId, displayId, streamTransport: 'webrtc', reason,
-        ...(typeof context.agentId === 'string' ? {agentId:context.agentId} : {}),
+        ...(typeof context.employeeId === 'string' ? {employeeId:context.employeeId} : {}),
         ...(typeof context.deviceId === 'string' ? {deviceId:context.deviceId} : {}) },
       query: { ...(typeof context.deviceId === 'string' ? {deviceId:context.deviceId} : {}) },
     });

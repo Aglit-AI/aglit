@@ -12,7 +12,7 @@ When validating a change, distinguish native sign-in, device enrollment, private
 
 ## Personal Team and registered computer access
 
-Personal computers appear in the default Personal Team grouping without requiring an installed team workspace. That label does not create shared-team membership or authorize another account. For a registered computer with no assigned team, the signed-device email-access check permits only its current enrolled owner's email, using the owner principal established by consolidated device-signature verification. If a computer has an assigned team, current accepted team membership remains authoritative. Ambiguous assignments and unavailable registry or policy storage fail closed; they must never become personal-owner fallback access.
+Computer registration persists each unassigned enrolled computer in its owner's stable default Personal Team. The account-team directory supplies the computer catalog and one current team assignment; the owner-device KV list is enrollment bookkeeping, not a second roster to merge. Personal teams carry an explicit kind, independent of their display name. Registration preserves explicit managed-team assignments; multiple assignments fail instead of choosing the first. Personal Team needs no installed manager workspace. Inviting someone uses email acceptance; changing to an agent still requires its normal device verification and key exchange. Team discovery never replaces pairing or current accepted membership. Existing accounts receive a versioned, one-time backfill of freshly verified enrolled owner registrations before their first directory-only catalog read; later reads do not merge the retired owner-list roster. Explicit managed-team assignments survive backfill.
 
 ## Prompt injection trust boundary
 
@@ -212,7 +212,7 @@ sequenceDiagram
     Scheduler->>Chat: Dispatch first turn in the allocated session
 ```
 
-Browser notification taps translate `aglit-ai://employees/<device>/chats/<session>`
+Browser notification taps translate `aglit-ai://devices/<device>/chats/<session>`
 links to the exact scoped web chat route, preserving the session ID and task query
 context. They must not substitute the caller's chat or a generic new-chat route.
 
@@ -356,3 +356,11 @@ Proactive Autopilot and Agent Learning have been removed, including their settin
 and automatic recording paths. Provider requests do not automatically collect
 frontmost application or screen context. Explicit desktop tool actions retain their
 existing authorization and behavior.
+
+## Removed workspace package catalogue
+
+The deprecated workspace/package-reference catalogue is removed: do not register
+`p1_workspaces`, mount `/workspaces` catalogue APIs, sync references after sign-in,
+or run their background refresh job. Local chat uses local agents; remote chat
+uses the authenticated computer bootstrap. Project directories, code-owned
+resource loading, and device/team authorization scopes remain separate.

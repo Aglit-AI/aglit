@@ -31,7 +31,7 @@ void (async()=>{
   }catch(error){const message=(error as Error)?.message;modelAccount.error=["Private native Windows guest ownership unavailable","Invalid native Windows guest facts","Private native Windows model ownership unavailable","Canonical Windows guest model path required"].includes(message)?message:"native-account-denied";}
  try{
   const custody=customerGuestServiceCustody(new AbortController().signal);
-  const agentId=await custody.resolveCanaryAgent();canary=true;phase='process-list';
+  const employeeId=await custody.resolveCanaryAgent();canary=true;phase='process-list';
   const processes=await readProcessList();phase='runtime-state';
   const sdk=JSON.parse(fs.readFileSync(path.join(custody.profile,'ipc','sdk-ipc.json'),'utf8'));
   const headers={'x-aglit-sdk-authorization':sdk.token};
@@ -56,10 +56,10 @@ void (async()=>{
   }
   if(durableJsonProbes.every(item=>item.passed)&&fs.realpathSync(probeRoot)===probeRoot&&probeRoot.startsWith(path.join(custody.profile,'runtime')+path.sep))fs.rmSync(probeRoot,{recursive:true});
   phase='registered-jobs';const records=await readProviderInvocationRegistry(path.join(custody.profile,'runtime','active-provider-invocations'));
-  const own=records.filter(({record})=>record.agentId===agentId&&typeof record.sessionId==='string');
+  const own=records.filter(({record})=>record.employeeId===employeeId&&typeof record.sessionId==='string');
   const observations=[];
   for(const {record} of own.slice(0,4)){
-   const observed=observeCustomerRuntimeJob(records,agentId,record.sessionId as string,generations,isPidAlive);
+   const observed=observeCustomerRuntimeJob(records,employeeId,record.sessionId as string,generations,isPidAlive);
    const scopeResponse=await fetch('http://127.0.0.1:49117/customer-guest/session-job-state',{method:'POST',headers:{...headers,'content-type':'application/json'},body:JSON.stringify({sessionId:record.sessionId}),signal:AbortSignal.timeout(3000)});
    const scope=scopeResponse.ok?await scopeResponse.json():null;
    observations.push({state:observed.state,scopeStatus:scopeResponse.status,scopeState:(scope as any)?.state});

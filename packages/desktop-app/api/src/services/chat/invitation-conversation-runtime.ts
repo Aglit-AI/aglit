@@ -22,7 +22,7 @@ const scopeKeys = [
   'teamId',
   'recipientEmail',
   'deviceId',
-  'agentId',
+  'employeeId',
   'sessionId',
   'invitationId',
 ] as const;
@@ -93,7 +93,7 @@ function assertBinding(config: Record<string, unknown>, input: InvitationRuntime
   if (
     !binding ||
     scopeKeys.some(key => binding[key] !== input[key]) ||
-    config.agentId !== input.agentId ||
+    config.employeeId !== input.employeeId ||
     config.deviceId !== input.deviceId
   )
     throw new InvitationRuntimeError('Conflicting persisted invitation scope');
@@ -118,7 +118,7 @@ export async function readInvitationConversation(
   input: InvitationRuntimeInput,
   deps: Dependencies
 ): Promise<PersistedInvitationChat | null> {
-  const sessionPath = getAgentSessionPath(deps.storage, input.agentId, input.sessionId);
+  const sessionPath = getAgentSessionPath(deps.storage, input.employeeId, input.sessionId);
   const config = readConfig(path.join(sessionPath, 'session-config.json'));
   if (!config) return null;
   assertBinding(config, input);
@@ -146,7 +146,7 @@ export async function readInvitationConversation(
     teamId: input.teamId,
     recipientEmail: input.recipientEmail,
     deviceId: input.deviceId,
-    agentId: input.agentId,
+    employeeId: input.employeeId,
     sessionId: input.sessionId,
     taskId: task.id,
     ticketId: task.ticketId,
@@ -162,7 +162,7 @@ export async function deliverInvitationConversation(
   deps: Dependencies,
   send: () => Promise<InvitationDeliveryResult>
 ): Promise<InvitationDeliveryResult> {
-  const key = getAgentSessionPath(deps.storage, input.agentId, input.sessionId);
+  const key = getAgentSessionPath(deps.storage, input.employeeId, input.sessionId);
   const previous = deliveries.get(key) ?? Promise.resolve();
   const next = previous
     .catch(() => undefined)
@@ -213,7 +213,7 @@ export async function prepareInvitationConversation(
   actorEmail: string,
   deps: Dependencies
 ) {
-  const key = getAgentSessionPath(deps.storage, input.agentId, input.sessionId);
+  const key = getAgentSessionPath(deps.storage, input.employeeId, input.sessionId);
   const previous = preparations.get(key) ?? Promise.resolve();
   const next = previous
     .catch(() => undefined)
@@ -232,13 +232,13 @@ async function prepareInvitationConversationSerial(
 ) {
   if (!createAuthenticatedUserAuthor(actorEmail))
     throw new InvitationRuntimeError('Authenticated approver required', 403);
-  const sessionPath = getAgentSessionPath(deps.storage, input.agentId, input.sessionId);
+  const sessionPath = getAgentSessionPath(deps.storage, input.employeeId, input.sessionId);
   const configPath = path.join(sessionPath, 'session-config.json');
   const timestamp = new Date().toISOString();
   await ensureSessionConfigFile(
     configPath,
     {
-      agentId: input.agentId,
+      employeeId: input.employeeId,
       deviceId: input.deviceId,
       sessionId: input.sessionId,
       title: 'Meet ' + teamDefinition(input.teamId)!.managerName,
@@ -268,7 +268,7 @@ async function prepareInvitationConversationSerial(
       ? { taskId: linked.id, ticketId: linked.ticketId, ticketNumber: linked.ticketNumber }
       : await deps.tasks.ensureTaskForChatSession({
           sessionId: input.sessionId,
-          agentId: input.agentId,
+          employeeId: input.employeeId,
           title: 'Meet ' + teamDefinition(input.teamId)!.managerName,
           // A linked task may contain deliberate requester edits. Repair only its
           // missing ticket/config link; seed a new task from the preserved config.

@@ -23,7 +23,7 @@ test('desktop honors native blocking and resolution without manufacturing answer
   }
   vm.runInNewContext(source, { require: load, exports, module: { exports }, AbortController,
     performance, setInterval, clearInterval, setTimeout, console, process, Buffer });
-  const conversation = new exports.CodexNativeConversation({ agentId: 'agent', sessionId: 'chat',
+  const conversation = new exports.CodexNativeConversation({ employeeId: 'agent', sessionId: 'chat',
     input: { prompt: '' }, mailbox: { peekNativeUserEntries: () => [] }, tools: {},
     write: message => writes.push(message), emit() {}, finish() {} });
   conversation.threadId = 'thread'; conversation.turnId = 'turn';

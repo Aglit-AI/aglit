@@ -1,3 +1,4 @@
+import { isNativeRemoteSessionContext } from '@aglit-ai/public-api-client/browser-native-bootstrap';
 export const PUBLIC_CHAT_AUTH_CHANGED_EVENT = 'aglit:public-chat-auth-changed';
 let publicChatAuthGeneration = 0;
 const publicAuthValues = new Map<string, string | null>();
@@ -273,9 +274,9 @@ const getPublicChatStorageScope = (): string | null => {
     if (deviceId) {
       return `device:${deviceId}`;
     }
-    const agentId = sanitizeToken(readMetaContent('aglit-remote-agent-id'));
-    if (agentId) {
-      return `agent:${agentId}`;
+    const employeeId = sanitizeToken(readMetaContent('aglit-remote-agent-id'));
+    if (employeeId) {
+      return `agent:${employeeId}`;
     }
   } catch {
     /* ignore */
@@ -1164,7 +1165,11 @@ export const getRemoteSessionClientId = (): string => {
     console.warn('⚠️ Failed to read remote session client ID from storage:', error);
   }
 
-  const normalized = sanitizeToken(stored) ?? cached ?? generateClientInstanceId();
+  // Native owns the client identity used by its keys, challenge and session.
+  // Shared WebView storage can still contain an earlier browser client ID.
+  const normalized = isNativeRemoteSessionContext()
+    ? cached ?? sanitizeToken(stored) ?? generateClientInstanceId()
+    : sanitizeToken(stored) ?? cached ?? generateClientInstanceId();
 
   (window as any).__AGLIT_REMOTE_CLIENT_ID__ = normalized;
   if (cached && cached !== normalized) {

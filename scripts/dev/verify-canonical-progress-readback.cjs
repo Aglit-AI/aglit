@@ -9,16 +9,16 @@ const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
 assert(config.httpBaseUrl, 'Development runtime must publish its own HTTP endpoint');
 const origin = new URL(config.httpBaseUrl).origin;
 assert(['127.0.0.1', 'localhost', '[::1]'].includes(new URL(origin).hostname), 'Local runtime only');
-const agentId = process.env.AGLIT_AGENT_ID;
-assert(agentId, 'Use the authenticated session agent');
-const evidence = { observedAt: new Date().toISOString(), runtimeOrigin: origin, agentId };
+const employeeId = process.env.AGLIT_EMPLOYEE_ID;
+assert(employeeId, 'Use the authenticated session agent');
+const evidence = { observedAt: new Date().toISOString(), runtimeOrigin: origin, employeeId };
 const pinnedFetch = async (url, options) => {
   assert.equal(new URL(url).origin, origin, 'Refusing runtime fallback');
   return fetch(url, options);
 };
 async function tool(name, args) {
   const response = await callLocalSdkHttp({
-    method: 'POST', path: '/agents/' + encodeURIComponent(agentId) + '/tools/execute',
+    method: 'POST', path: '/agents/' + encodeURIComponent(employeeId) + '/tools/execute',
     body: { jsonrpc: '2.0', id: 'canonical-progress-' + Date.now(), method: 'tools/call',
       params: { name, arguments: { ...args, x_aglit_ai_tool_reason: 'Verify canonical progress', x_aglit_ai_risk_score: 0 } },
       _meta: { sessionId: process.env.AGLIT_SESSION_ID, conversationSessionId: process.env.AGLIT_SESSION_ID } },

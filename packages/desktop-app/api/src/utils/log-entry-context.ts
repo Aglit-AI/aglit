@@ -9,7 +9,7 @@ export function parseLogContext(line: string): LoggingContext {
     try {
       const parsed = JSON.parse(match[1]);
       const context: LoggingContext = {};
-      for (const key of ['sessionId', 'taskId', 'agentId', 'userId'] as const) {
+      for (const key of ['sessionId', 'taskId', 'employeeId', 'userId'] as const) {
         if (typeof parsed[key] === 'string') context[key] = parsed[key];
       }
       return context;
@@ -22,7 +22,7 @@ export function parseLogContext(line: string): LoggingContext {
 }
 
 export function matchesLogContext(entry: LoggingContext, filters: LoggingContext): boolean {
-  return (['sessionId', 'taskId', 'agentId', 'userId'] as const).every(
+  return (['sessionId', 'taskId', 'employeeId', 'userId'] as const).every(
     key => filters[key] === undefined || entry[key] === filters[key]
   );
 }

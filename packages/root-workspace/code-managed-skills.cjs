@@ -12,16 +12,16 @@ function isCodeManagedRootSkillId(id) {
 
 function definition(id, skill) {
   const result = { ...clone(skill), id };
-  delete result.agentIds;
+  delete result.employeeIds;
   return result;
 }
 
-function getCodeManagedRootSkills(agentId) {
-  const target = typeof agentId === 'string' ? agentId.trim() : '';
-  const agentIds = [...new Set(['root-agent', ...(target ? [target] : [])])];
+function getCodeManagedRootSkills(employeeId) {
+  const target = typeof employeeId === 'string' ? employeeId.trim() : '';
+  const employeeIds = [...new Set(['root-agent', ...(target ? [target] : [])])];
   return [...canonicalById].map(([id, skill]) => ({
     ...definition(id, skill), readOnly: true,
-    createdAt: TIMESTAMP, updatedAt: TIMESTAMP, agentIds: [...agentIds],
+    createdAt: TIMESTAMP, updatedAt: TIMESTAMP, employeeIds: [...employeeIds],
   }));
 }
 
@@ -32,7 +32,7 @@ function withRootWorkspaceSkills(custom = []) {
   const comparable = skill => {
     const value = { ...skill };
     // These fields describe persistence/display, not the skill's procedures.
-    for (const key of ['id', 'agentIds', 'createdAt', 'updatedAt', 'readOnly',
+    for (const key of ['id', 'employeeIds', 'createdAt', 'updatedAt', 'readOnly',
       'managedSource', 'managedSourceUrl']) delete value[key];
     if (value.actions === undefined) value.actions = [];
     if (Array.isArray(value.actions)) value.actions = value.actions.map(action => {

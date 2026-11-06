@@ -16,7 +16,7 @@ $defs:
           Queue an inbound continuation for another existing session. This does not
           deliver an assistant reply. Answer the current user in the native assistant response; never queue your answer back
           into your own session or resume work after a user Stop.
-      agent_id:
+      employee_id:
         type: string
         description: Canonical agent id owning an existing session on this device, not an employee id. Defaults to the current agent; this action does not route to another device or create a chat.
       task_id:

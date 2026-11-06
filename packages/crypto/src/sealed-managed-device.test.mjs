@@ -32,7 +32,7 @@ const keys = pair(),
 const route = {
   sourceDeviceId: 'manager',
   targetDeviceId: 'employee',
-  agentId: 'agent',
+  employeeId: 'agent',
   method: 'POST',
   path: '/remote-access/api/agents/agent/tools/execute',
 };
@@ -70,7 +70,7 @@ test('cross-request response replay, ciphertext and routing tampering fail close
   for (const field of [
     'sourceDeviceId',
     'targetDeviceId',
-    'agentId',
+    'employeeId',
     'requestId',
     'path',
     'wrappedKey',

@@ -65,24 +65,24 @@ const extensionFromMimeType = (mimeType: string | undefined): string | null => {
   return null;
 };
 
-const buildSessionAssetUri = (agentId: string, sessionId: string, relativePath: string): string => {
-  const encodedAgentId = encodeURIComponent(agentId);
+const buildSessionAssetUri = (employeeId: string, sessionId: string, relativePath: string): string => {
+  const encodedEmployeeId = encodeURIComponent(employeeId);
   const encodedSessionId = encodeURIComponent(sessionId);
   const encodedRelativePath = relativePath
     .split(/[\\/]+/)
     .filter(Boolean)
     .map(segment => encodeURIComponent(segment))
     .join('/');
-  return `/session-assets/${encodedAgentId}/${encodedSessionId}/${encodedRelativePath}`;
+  return `/session-assets/${encodedEmployeeId}/${encodedSessionId}/${encodedRelativePath}`;
 };
 
 export const persistRequestAttachments = async (params: {
   attachments: unknown;
-  agentId: string;
+  employeeId: string;
   sessionId: string;
   sessionPath: string;
 }): Promise<PersistedRequestAttachments> => {
-  const { attachments, agentId, sessionId, sessionPath } = params;
+  const { attachments, employeeId, sessionId, sessionPath } = params;
   if (!Array.isArray(attachments) || attachments.length === 0) {
     return { attachments: [] };
   }
@@ -136,7 +136,7 @@ export const persistRequestAttachments = async (params: {
     await fs.promises.writeFile(absolutePath, buffer);
 
     const relativePath = path.relative(sessionPath, absolutePath).split(path.sep).join('/');
-    const sessionAssetUri = buildSessionAssetUri(agentId, sessionId, relativePath);
+    const sessionAssetUri = buildSessionAssetUri(employeeId, sessionId, relativePath);
     const persistedAttachment: SessionMessageAttachment = {
       name: sanitizedName,
       mimeType,

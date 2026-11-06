@@ -22,7 +22,7 @@ export const useToolStateEvents = (params: UseToolStateEventsParams) => {
     awaitingUserMessageRef,
     sessionEndedRef,
     resolvedAgent,
-    agentId,
+    employeeId,
     updateLastDialogContent,
     updateLocalSessionContext,
     updateAwaitingUserMessageState,
@@ -178,7 +178,7 @@ export const useToolStateEvents = (params: UseToolStateEventsParams) => {
                 metadata: toolMeta,
               },
               eventTimestamp: parseEventTimestamp(event.timestamp ?? Date.now()),
-              agentId: resolvedAgent?.id ?? agentId,
+              employeeId: resolvedAgent?.id ?? employeeId,
               sessionId: trackedSessionId,
             });
             if (sessionEndedRef.current) {
@@ -364,7 +364,7 @@ export const useToolStateEvents = (params: UseToolStateEventsParams) => {
     [
       SYSTEM_TOOL_NAME,
       activateStopLatch,
-      agentId,
+      employeeId,
       awaitingUserMessageRef,
       clearPausedAction,
       currentSession?.lastActivity,

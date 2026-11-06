@@ -103,7 +103,7 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
     const startedAt = Date.now();
     this.logger.log(
       `spawning connector binary=${binaryPath} hostname=${tunnelHostname} origin=${targetUrl} protocol=${protocol} ${
-        options.agentId ? `(agent ${options.agentId})` : ''
+        options.employeeId ? `(agent ${options.employeeId})` : ''
       }`
     );
 
@@ -139,7 +139,7 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
     child.stdout?.setEncoding('utf-8');
     child.stderr?.setEncoding('utf-8');
 
-    const label = options.agentId ? `cf-named:${options.agentId}` : 'cf-named:user-remote';
+    const label = options.employeeId ? `cf-named:${options.employeeId}` : 'cf-named:user-remote';
     let suppressedClientAbortLines = 0;
     let lastClientAbortSummaryAt = Date.now();
     const forward = (
@@ -225,7 +225,7 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
     return `https://${domain}`;
   }
 
-  public buildPublicChatUrl(_tunnelUrl: string, _agentId: string, domain?: string): string {
+  public buildPublicChatUrl(_tunnelUrl: string, _employeeId: string, domain?: string): string {
     // Cloudflare uses subdomain-based routing with a stable domain
     // Format: https://subdomain.aglit.app/chats
     if (domain) {

@@ -21,7 +21,7 @@ export type TaskImageAttachment = {
   name: string;
   mimeType: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif';
   sizeBytes: number;
-  agentId: string;
+  employeeId: string;
   sessionId: string;
 };
 
@@ -113,22 +113,22 @@ const parseScopedAssetUri = (
 const resolveExistingImage = (input: {
   storageManager: FileStorageManager;
   image: TaskImageInput;
-  contextAgentId?: string;
+  contextEmployeeId?: string;
   contextSessionId?: string;
 }): TaskImageAttachment => {
   const imageAssetUri = readString(input.image.imageAssetUri);
   const parsed = imageAssetUri ? parseScopedAssetUri(imageAssetUri) : null;
-  if (!imageAssetUri || !parsed || !input.contextAgentId || !input.contextSessionId) {
+  if (!imageAssetUri || !parsed || !input.contextEmployeeId || !input.contextSessionId) {
     throw new Error('Task imageAssetUri must reference the current authenticated agent session.');
   }
   if (
-    (parsed.scope !== input.contextAgentId && parsed.scope !== 'sessions') ||
+    (parsed.scope !== input.contextEmployeeId && parsed.scope !== 'sessions') ||
     parsed.sessionId !== input.contextSessionId
   ) {
     throw new Error('Task imageAssetUri is outside the current authenticated agent session.');
   }
   const sessionPath = resolveSessionPath(input.storageManager, {
-    agentId: parsed.scope === 'sessions' ? undefined : parsed.scope,
+    employeeId: parsed.scope === 'sessions' ? undefined : parsed.scope,
     sessionId: parsed.sessionId,
   });
   const candidate = path.resolve(sessionPath, ...parsed.segments);
@@ -148,7 +148,7 @@ const resolveExistingImage = (input: {
     ),
     mimeType,
     sizeBytes: buffer.length,
-    agentId: parsed.scope === 'sessions' ? input.contextAgentId : parsed.scope,
+    employeeId: parsed.scope === 'sessions' ? input.contextEmployeeId : parsed.scope,
     sessionId: parsed.sessionId,
   };
 };
@@ -156,7 +156,7 @@ const resolveExistingImage = (input: {
 const materializeDataUrlImage = (input: {
   storageManager: FileStorageManager;
   image: TaskImageInput;
-  agentId: string;
+  employeeId: string;
   sessionId: string;
 }): TaskImageAttachment => {
   const dataUrl = readString(input.image.dataUrl);
@@ -173,7 +173,7 @@ const materializeDataUrlImage = (input: {
   const mimeType = validateImageBuffer(buffer, match[1]);
   const extension = SUPPORTED_IMAGE_TYPES.get(mimeType)!;
   const sessionPath = resolveSessionPath(input.storageManager, {
-    agentId: input.agentId,
+    employeeId: input.employeeId,
     sessionId: input.sessionId,
     ensureDirectory: true,
   });
@@ -182,13 +182,13 @@ const materializeDataUrlImage = (input: {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   fs.writeFileSync(filePath, buffer, { flag: 'wx' });
   return {
-    imageAssetUri: `/session-assets/${encodeURIComponent(input.agentId)}/${encodeURIComponent(
+    imageAssetUri: `/session-assets/${encodeURIComponent(input.employeeId)}/${encodeURIComponent(
       input.sessionId
     )}/${relativePath.split(path.sep).map(encodeURIComponent).join('/')}`,
     name: sanitizeName(input.image.name, extension),
     mimeType,
     sizeBytes: buffer.length,
-    agentId: input.agentId,
+    employeeId: input.employeeId,
     sessionId: input.sessionId,
   };
 };
@@ -196,14 +196,14 @@ const materializeDataUrlImage = (input: {
 export const resolveTaskImageAttachments = (input: {
   images: unknown;
   storageManager: FileStorageManager;
-  contextAgentId?: string;
+  contextEmployeeId?: string;
   contextSessionId?: string;
 }): TaskImageAttachment[] => {
   if (input.images === undefined) return [];
   if (!Array.isArray(input.images) || input.images.length > MAX_TASK_IMAGE_ATTACHMENTS) {
     throw new Error(`images must contain at most ${MAX_TASK_IMAGE_ATTACHMENTS} task images.`);
   }
-  const generatedAgentId = input.contextAgentId?.trim() || 'root-agent';
+  const generatedEmployeeId = input.contextEmployeeId?.trim() || 'root-agent';
   const generatedSessionId = input.contextSessionId?.trim() || `task-media-${randomUUID()}`;
   return input.images.map(value => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) {
@@ -219,13 +219,13 @@ export const resolveTaskImageAttachments = (input: {
       ? resolveExistingImage({
           storageManager: input.storageManager,
           image,
-          contextAgentId: input.contextAgentId,
+          contextEmployeeId: input.contextEmployeeId,
           contextSessionId: input.contextSessionId,
         })
       : materializeDataUrlImage({
           storageManager: input.storageManager,
           image,
-          agentId: generatedAgentId,
+          employeeId: generatedEmployeeId,
           sessionId: generatedSessionId,
         });
   });

@@ -32,7 +32,7 @@ the chat. Reloading the canonical session route preserves original history.
 
 This change does not add an unscoped `/chats/:id` route to the generated browser
 contract: the supported public convention is the existing scoped route
-`/employees/:deviceId/chats/:identifier?workspaceId=:workspaceId`.
+`/devices/:deviceId/chats/:identifier?workspaceId=:workspaceId`.
 
 Markdown primary clicks resolve task UUIDs and complete ticket IDs before opening
 the existing web/mobile chat dock. A `taskId` query is also accepted when its bound

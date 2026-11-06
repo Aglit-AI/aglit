@@ -1,7 +1,7 @@
 import { randomUUID } from 'crypto';
 
 export interface FollowUpIntent {
-  agentId: string;
+  employeeId: string;
   sessionId: string;
   sessionPath: string;
   messageId: string;

@@ -155,7 +155,7 @@ const mergeHydrationEvents = (existingEvents: any[], incomingEvents: any[]): any
 
 export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
   const {
-    agentId,
+    employeeId,
     deviceId,
     sessionId,
     currentSession,
@@ -201,7 +201,7 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
   const pendingTerminalHydrationsRef = useRef<Set<string>>(new Set());
   useEffect(() => () => {
     pendingTerminalHydrationsRef.current.clear();
-  }, [agentId, deviceId]);
+  }, [employeeId, deviceId]);
   const currentSessionRef = useRef<SessionConversation | null>(currentSession);
   currentSessionRef.current = currentSession;
 
@@ -210,7 +210,7 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
       const normalized = sanitizeConversationUserMessages(
         dedupeSessionToolExecutions(conversation)
       );
-      if (!matchesSessionConversationScope(normalized, deviceId, agentId)) {
+      if (!matchesSessionConversationScope(normalized, deviceId, employeeId)) {
         // Employee switches can briefly retain an older snapshot. Reject it before
         // mutating history without throwing out of a React effect and crashing the app.
         return;
@@ -219,7 +219,7 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
 
       sessionContextRef.current[normalized.id] = {
         sessionId: normalized.id,
-        agentId: normalized.agentId,
+        employeeId: normalized.employeeId,
         agentName: normalized.agentName,
         sessionPath: normalized.sessionPath,
         startTime: normalized.startTime,
@@ -295,7 +295,7 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
       conversationForState =
         useSessionConversationStore
           .getState()
-          .getConversation(normalized.id, deviceId ? { deviceId, agentId } : undefined) ??
+          .getConversation(normalized.id, deviceId ? { deviceId, employeeId } : undefined) ??
         conversationForState;
 
       const authoritativeActivity = useSessionStreamingStore
@@ -377,7 +377,7 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
       );
       delete liveProcessedEventBufferRef.current[normalized.id];
       delete lastLiveEventSignatureRef.current[normalized.id];
-      applySnapshotsToLiveStreamStore(normalized.id, normalized.agentId, normalizedSnapshots, {
+      applySnapshotsToLiveStreamStore(normalized.id, normalized.employeeId, normalizedSnapshots, {
         assumeFinalized: true,
       });
       if (normalizedSnapshots && sessionContextRef.current[normalized.id]) {
@@ -396,12 +396,12 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
       updateAwaitingUserMessageState,
       windowed,
       deviceId,
-      agentId,
+      employeeId,
     ]
   );
   const hydrateRecentToolWindow = useCallback(
-    async (targetSessionId: string, targetAgentId: string, { force }: { force?: boolean } = {}) => {
-      if (!targetSessionId || !targetAgentId) {
+    async (targetSessionId: string, targetEmployeeId: string, { force }: { force?: boolean } = {}) => {
+      if (!targetSessionId || !targetEmployeeId) {
         return;
       }
       const storeState = useSessionConversationStore.getState();
@@ -411,7 +411,7 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
           ? activeCurrentSession
           : storeState.getConversation(
               targetSessionId,
-              deviceId ? { deviceId, agentId } : undefined
+              deviceId ? { deviceId, employeeId } : undefined
             )
       ) as SessionConversation | null;
       if (
@@ -433,12 +433,12 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
       try {
         logRecentChatDebug('hydrating recent tool history', {
           targetSessionId,
-          targetAgentId,
+          targetEmployeeId,
           force: force === true,
         });
         const toolResult = await getRuntimeAPI().getChat(
               targetSessionId,
-              targetAgentId,
+              targetEmployeeId,
               {
                 includeMessages: false,
                 includeToolExecutions: true,
@@ -555,21 +555,21 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
       const conversationStore = useSessionConversationStore.getState();
       const existingConversation = conversationStore.getConversation(
         targetSessionId,
-        deviceId ? { deviceId, agentId } : undefined
+        deviceId ? { deviceId, employeeId } : undefined
       );
       const cachedMessageCount = existingConversation?.messages?.length ?? 0;
       const lastStoreHydratedAt = conversationStore.hydratedAtBySessionId[targetSessionId] ?? 0;
-      const targetAgentId =
-        existingConversation?.agentId ||
-        currentSession?.agentId ||
-        initialSession?.agentId ||
-        sessionContextRef.current[targetSessionId]?.agentId ||
+      const targetEmployeeId =
+        existingConversation?.employeeId ||
+        currentSession?.employeeId ||
+        initialSession?.employeeId ||
+        sessionContextRef.current[targetSessionId]?.employeeId ||
         resolvedAgent?.id ||
-        agentId;
-      if (!targetAgentId) {
+        employeeId;
+      if (!targetEmployeeId) {
         return;
       }
-      const terminalHydrationKey = JSON.stringify([deviceId ?? null, targetAgentId, targetSessionId]);
+      const terminalHydrationKey = JSON.stringify([deviceId ?? null, targetEmployeeId, targetSessionId]);
       if (terminal && hydrationInflightRef.current[targetSessionId]) {
         // A terminal event invalidates the snapshot already being read. Retain one
         // trailing read rather than dropping the persisted answer with that event.
@@ -580,7 +580,7 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
       const matchingInitialSession =
         initialSession?.id === targetSessionId &&
         (initialSession.messages?.length ?? 0) > 0 &&
-        matchesSessionConversationScope(initialSession, deviceId, agentId)
+        matchesSessionConversationScope(initialSession, deviceId, employeeId)
           ? initialSession
           : null;
       if (!force && !terminal && matchingInitialSession && !hydratedSessionsRef.current.has(targetSessionId)) {
@@ -596,7 +596,7 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
           recentToolHydratedSessionsRef.current.add(targetSessionId);
           recentToolHydrationCompletedAtRef.current[targetSessionId] = Date.now();
         } else {
-          void hydrateRecentToolWindow(targetSessionId, targetAgentId);
+          void hydrateRecentToolWindow(targetSessionId, targetEmployeeId);
         }
         return;
       }
@@ -652,11 +652,11 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
       // Calling activateStopLatch() here caused a momentary flash of the stop button when
       logRecentChatDebug('hydrating session history', {
         sessionId: targetSessionId,
-        targetAgentId,
+        targetEmployeeId,
         includeMessages: true,
         includeToolExecutions: !shouldHydrateToolsInBackground,
         force: force === true,
-        executionAgentId: 'root-agent',
+        executionEmployeeId: 'root-agent',
       });
       // reopening any session (including historical ones).
 
@@ -673,7 +673,7 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
         }
         const result = await getRuntimeAPI().getChat(
               targetSessionId,
-              targetAgentId,
+              targetEmployeeId,
               {
                 includeMessages: true,
                 includeToolExecutions: !shouldHydrateToolsInBackground,
@@ -719,15 +719,15 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
                 prev[targetSessionId] ?? defaultHistoryPaginationState()
               ),
             }));
-            const streamsAgentId = conversation.agentId ?? targetAgentId;
-            if (streamsAgentId) {
-              void hydrateSessionLiveStreams(streamsAgentId, targetSessionId);
+            const streamsEmployeeId = conversation.employeeId ?? targetEmployeeId;
+            if (streamsEmployeeId) {
+              void hydrateSessionLiveStreams(streamsEmployeeId, targetSessionId);
             }
             if ((conversation.toolExecutions?.length ?? 0) > 0) {
               recentToolHydratedSessionsRef.current.add(targetSessionId);
               recentToolHydrationCompletedAtRef.current[targetSessionId] = Date.now();
-            } else if (streamsAgentId) {
-              void hydrateRecentToolWindow(targetSessionId, streamsAgentId);
+            } else if (streamsEmployeeId) {
+              void hydrateRecentToolWindow(targetSessionId, streamsEmployeeId);
             }
           } else {
             const resultRecord = ((result as unknown as Record<string, unknown>) ?? {});
@@ -788,14 +788,14 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
       }
     },
     [
-      agentId,
+      employeeId,
       deviceId,
-      currentSession?.agentId,
+      currentSession?.employeeId,
       deriveHistoryPaginationState,
       hydrateRecentToolWindow,
       hydrateSessionLiveStreams,
       initialSession,
-      initialSession?.agentId,
+      initialSession?.employeeId,
       initializeSessionFromConversation,
       resolvedAgent?.id,
 
@@ -822,25 +822,25 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
         streamingBufferRef.current = '';
       }
 
-      const targetAgentId = currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null;
-      if (targetAgentId && !sessionEventsManager.isSubscribed(trimmed)) {
-        sessionEventsManager.subscribeToSession(trimmed, targetAgentId).catch(error => {
+      const targetEmployeeId = currentSession?.employeeId ?? employeeId ?? resolvedAgent?.id ?? null;
+      if (targetEmployeeId && !sessionEventsManager.isSubscribed(trimmed)) {
+        sessionEventsManager.subscribeToSession(trimmed, targetEmployeeId).catch(error => {
           console.warn('[ChatDialogController] Failed to subscribe after voice session_created', {
             trimmed,
-            targetAgentId,
+            targetEmployeeId,
             error,
           });
         });
       }
 
       void hydrateSession(trimmed, { force: true });
-      if (targetAgentId) {
-        void hydrateSessionLiveStreams(targetAgentId, trimmed, { force: false });
+      if (targetEmployeeId) {
+        void hydrateSessionLiveStreams(targetEmployeeId, trimmed, { force: false });
       }
     },
     [
-      agentId,
-      currentSession?.agentId,
+      employeeId,
+      currentSession?.employeeId,
       hydrateSession,
       hydrateSessionLiveStreams,
       normalizeSessionId,
@@ -865,24 +865,24 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
         if (!sessionId) {
           setSessionId(existing);
         }
-        const targetAgentId = currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null;
-        if (targetAgentId && !sessionEventsManager.isSubscribed(existing)) {
-          sessionEventsManager.subscribeToSession(existing, targetAgentId).catch(error => {
+        const targetEmployeeId = currentSession?.employeeId ?? employeeId ?? resolvedAgent?.id ?? null;
+        if (targetEmployeeId && !sessionEventsManager.isSubscribed(existing)) {
+          sessionEventsManager.subscribeToSession(existing, targetEmployeeId).catch(error => {
             console.warn('[ensureSessionForVoice] Failed to subscribe to existing session', {
               trimmedExisting: existing,
-              targetAgentId,
+              targetEmployeeId,
               error,
             });
           });
         }
         void hydrateSession(existing, { force: true });
-        if (targetAgentId) {
-          void hydrateSessionLiveStreams(targetAgentId, existing, { force: false });
+        if (targetEmployeeId) {
+          void hydrateSessionLiveStreams(targetEmployeeId, existing, { force: false });
         }
       }
       return existing;
     }
-    if (!agentId) {
+    if (!employeeId) {
       return null;
     }
 
@@ -892,7 +892,7 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
 
       if (isPrivateNativeRuntimeView()) {
         init = await getRuntimeAPI().initSession({
-          agentId,
+          employeeId,
           ...(normalizedSessionContext ? { context: normalizedSessionContext } : {}),
           userInitiated: true,
           focus: false,
@@ -901,7 +901,7 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
         const sessionProvider =
           normalizeProviderInput(resolvedAgent?.providerSettings?.chatProvider) ?? 'claude';
         const sessionModel = resolvedAgent?.providerSettings?.chatModel;
-        const initPath = sessionApiConfig?.buildInitSessionPath?.(agentId, sessionProvider);
+        const initPath = sessionApiConfig?.buildInitSessionPath?.(employeeId, sessionProvider);
         if (!initPath) {
           return null;
         }
@@ -909,7 +909,7 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
           method: 'POST',
           path: initPath,
           body: {
-            agentId,
+            employeeId,
             provider: sessionProvider,
             ...(sessionModel ? { model: sessionModel } : {}),
             ...(normalizedSessionContext ? { context: normalizedSessionContext } : {}),
@@ -921,8 +921,8 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
         init = await typedApi.post(
           '/sessions/init',
           normalizedSessionContext
-            ? { agentId, context: normalizedSessionContext, userInitiated: true }
-            : { agentId, userInitiated: true }
+            ? { employeeId, context: normalizedSessionContext, userInitiated: true }
+            : { employeeId, userInitiated: true }
         );
       }
 
@@ -942,9 +942,9 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
       // Register prewarmed sessions without forcing streaming.
       // Streaming/loading should only start once we see real message/tool activity.
       markSessionActive(newSessionId, {
-        agentId,
-        agentName: resolvedAgent?.name ?? agentId,
-        title: resolvedAgent?.name || agentId,
+        employeeId,
+        agentName: resolvedAgent?.name ?? employeeId,
+        title: resolvedAgent?.name || employeeId,
         provider:
           normalizeProviderInput(resolvedAgent?.providerSettings?.chatProvider) ?? undefined,
         lastActivity: Date.now(),
@@ -958,8 +958,8 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
 
       const baseSession: SessionConversation = {
         id: newSessionId,
-        agentId,
-        agentName: resolvedAgent?.name ?? agentId,
+        employeeId,
+        agentName: resolvedAgent?.name ?? employeeId,
         sessionPath: '',
         startTime: new Date(),
         lastActivity: new Date(),
@@ -983,16 +983,16 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
 
       // Subscribe and hydrate streams for the new session
       if (!sessionEventsManager.isSubscribed(newSessionId)) {
-        sessionEventsManager.subscribeToSession(newSessionId, agentId).catch(error => {
+        sessionEventsManager.subscribeToSession(newSessionId, employeeId).catch(error => {
           console.warn('[ensureSessionForVoice] Failed to subscribe to session events', {
             newSessionId,
-            agentId,
+            employeeId,
             error,
           });
         });
       }
       void hydrateSession(newSessionId, { force: true });
-      void hydrateSessionLiveStreams(agentId, newSessionId, { force: false });
+      void hydrateSessionLiveStreams(employeeId, newSessionId, { force: false });
 
       return newSessionId;
     } catch (error) {
@@ -1007,7 +1007,7 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
       return null;
     }
   }, [
-    agentId,
+    employeeId,
     currentSession?.id,
     hydrateSessionLiveStreams,
     initialSession?.id,

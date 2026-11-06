@@ -1,4 +1,5 @@
-import { modelProxyAction } from '../setup/model-proxy-action';
+import { useAgentSettingsDeviceId } from './agent-settings-action';
+import { modelProxyAction as executeModelProxyAction } from '../setup/model-proxy-action';
 import { CustomerProviderModelSelection } from '../../../../host-setup-shared/src/ui/CustomerProviderModelSelection';
 import { ExistingModelsLoginLink } from './ExistingModelsLoginLink';
 import { useEffect, useRef, useState } from 'react';
@@ -6,15 +7,17 @@ import { RuntimeApiEndpoint, type RuntimeApi } from '@aglit-ai/types';
 import { GlassSelectMenu } from '../shared/GlassSelectMenu';
 import { ProviderIcon } from './ProviderIcon';
 import { getRuntimeAPI } from '../../api/runtime-api';
-import { mobileNativeRuntimeAgentId, mobileNativeRuntimeBridge, isMobileNativeRuntimeView } from '../../api/private-native-runtime';
+import { mobileNativeRuntimeEmployeeId, mobileNativeRuntimeBridge, isMobileNativeRuntimeView } from '../../api/private-native-runtime';
 import { mobileOAuthProviders, parseMobileAgentSetupState, type MobileAgentSetupState, type MobileOAuthProvider } from '../../../../host-setup-shared/src/contracts/mobile-agent-setup';
 import { customerProviderLabels, customerSetupButton, customerSetupPrimaryButton } from '../../../../host-setup-shared/src/ui/CustomerSetupFields';
 
 type ModelCatalog = RuntimeApi.GetAgentModelCatalogOutput;
 
 /** The native adapter owns account custody; credentials never enter this form. */
-export function MobileProviderAccountSettings({ agentId }: { agentId: string }) {
-  const adapter = isMobileNativeRuntimeView() && mobileNativeRuntimeAgentId() === agentId ? mobileNativeRuntimeBridge()?.setup : undefined;
+export function MobileProviderAccountSettings({ employeeId }: { employeeId: string }) {
+  const deviceId = useAgentSettingsDeviceId();
+  const modelProxyAction = (args: Parameters<typeof executeModelProxyAction>[0]) => executeModelProxyAction(args,deviceId);
+  const adapter = isMobileNativeRuntimeView() && mobileNativeRuntimeEmployeeId() === employeeId ? mobileNativeRuntimeBridge()?.setup : undefined;
   const [state, setState] = useState<MobileAgentSetupState>();
   const [saved, setSaved] = useState<ModelCatalog['settings']>();
   const [catalog, setCatalog] = useState<ModelCatalog>();
@@ -33,7 +36,7 @@ export function MobileProviderAccountSettings({ agentId }: { agentId: string }) 
     finally { pending.current = false; if (alive.current) setBusy(false); }
   };
   const readCatalog = async (shared?:boolean,id?:string|null) => (await modelProxyAction({
-    model_action:'catalog',agent_id:agentId,...(shared===undefined?{}:{use_model_proxy:shared}),...(shared&&id?{connection_id:id}:{}),
+    model_action:'catalog',employee_id:employeeId,...(shared===undefined?{}:{use_model_proxy:shared}),...(shared&&id?{connection_id:id}:{}),
   })).catalog_result;
   const loadLocal = async (provider?: MobileOAuthProvider, savedShared = saved?.useModelProxy === true) => {
     // Setup follows the saved source; do not present shared status as local OAuth.
@@ -46,7 +49,7 @@ export function MobileProviderAccountSettings({ agentId }: { agentId: string }) 
   };
   const loadSaved = async () => {
     // Keep source recovery available even if the saved connection is unavailable.
-    const agent = await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.GET_AGENT, { input: { agentId }, cache: 'no-store', signal: AbortSignal.timeout(15000) });
+    const agent = await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.GET_AGENT, { input: { employeeId }, cache: 'no-store', signal: AbortSignal.timeout(15000) });
     const settings = agent.agent.providerSettings;
     if (!agent.success || !settings?.chatProvider) throw new Error('Couldn’t load model settings.');
     if (!alive.current) return;
@@ -63,7 +66,7 @@ export function MobileProviderAccountSettings({ agentId }: { agentId: string }) 
     alive.current = true;
     void run(loadSaved);
     return () => { alive.current = false; void adapter?.resetProviderSelection?.().catch(() => {}); };
-  }, [adapter, agentId]);
+  }, [adapter, employeeId]);
   if (!adapter) return <p role="status" className="text-sm text-neutral-500">Open this mini computer in the mobile app to manage its provider accounts.</p>;
   const accounts = (catalog?.accounts ?? []).filter(account => account.kind === 'remote');
   const connection = accounts.find(account => account.id === connectionId);
@@ -134,7 +137,7 @@ export function MobileProviderAccountSettings({ agentId }: { agentId: string }) 
       })}>{busy ? 'Opening sign-in…' : connected ? 'Switch account' : 'Log in'}</button>}
     <button type="button" className={customerSetupPrimaryButton} disabled={busy || !valid} onClick={() => void run(async () => {
       const provider = useModelProxy ? 'codex' : localProvider as MobileOAuthProvider;
-      await modelProxyAction({model_action:'select',agent_id:agentId,provider,model_id:model,use_model_proxy:useModelProxy,connection_id:useModelProxy?connectionId:null});
+      await modelProxyAction({model_action:'select',employee_id:employeeId,provider,model_id:model,use_model_proxy:useModelProxy,connection_id:useModelProxy?connectionId:null});
       const value = await readCatalog();
       if (value.settings.provider !== provider || value.settings.model !== model || (value.settings.useModelProxy === true) !== useModelProxy ||
           (value.settings.connectionId ?? null) !== (useModelProxy ? connectionId : null)) throw new Error('Model settings could not be confirmed. Reopen settings to check the saved selection.');

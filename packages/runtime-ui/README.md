@@ -22,7 +22,7 @@ remain. It does not establish native mobile UI parity or remove those platform
 boundaries.
 
 New-chat links can include `desktopFullscreen=1` (for example,
-`/employees/<device-id>/chats?desktopFullscreen=1`) to open the existing desktop
+`/devices/<device-id>/chats?desktopFullscreen=1`) to open the existing desktop
 stream in full screen when it becomes available. This is a one-time launch
 preference: closing full screen does not reopen it, and ordinary links keep the
 current layout. Existing device authorization and stream setup still apply.

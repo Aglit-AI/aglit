@@ -1,6 +1,6 @@
 p1_android:
   displayName: Android
-  description: Control an ADB-connected Android phone over USB or Wi-Fi debugging, not the Mac webcam. Call action=status before asking the user to reconnect USB or grant Camera. Camera TCC and p1_camera are unrelated. Zero adb devices means USB debugging is disconnected or unauthorized, not a Camera prompt. Screenshot proof URIs are /session-assets/<agentId>/<sessionId>/android/....
+  description: Control an ADB-connected Android phone over USB or Wi-Fi debugging, not the Mac webcam. Call action=status before asking the user to reconnect USB or grant Camera. Camera TCC and p1_camera are unrelated. Zero adb devices means USB debugging is disconnected or unauthorized, not a Camera prompt. Screenshot proof URIs are /session-assets/<employeeId>/<sessionId>/android/....
   x_aglit_ai_autoexecute:
     - status
     - list
@@ -68,7 +68,7 @@ $defs:
             const: screenshot
           outputPath:
             type: string
-            description: Optional PNG destination. Defaults to agents/<agentId>/sessions/<sessionId>/android/ with a matching /session-assets/<agentId>/<sessionId>/android/... URI. Do not write global sessions/<sessionId>/ paths.
+            description: Optional PNG destination. Defaults to agents/<employeeId>/sessions/<sessionId>/android/ with a matching /session-assets/<employeeId>/<sessionId>/android/... URI. Do not write global sessions/<sessionId>/ paths.
         required: [action]
   P1AndroidStreamInput:
     allOf:
@@ -218,7 +218,7 @@ $defs:
       outputPath: { type: string }
       sessionAssetUri:
         type: string
-        description: Agent/session-scoped /session-assets/<agentId>/<sessionId>/android/... URI for completion and speak proof.
+        description: Agent/session-scoped /session-assets/<employeeId>/<sessionId>/android/... URI for completion and speak proof.
       source: { type: string }
       streamType: { type: string }
       processId: { type: integer }

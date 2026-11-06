@@ -44,7 +44,7 @@ export async function inspectNativeObserver(profile:string,processes:any[],gener
     }
     if(!frame)return;
     for(const id of data.hitBreakpoints??[]){const stage=breakpoints.get(id);if(!stage)continue;
-     const expressions:Record<string,string>={entry:'({closing:this.isClosing,standby:this.isStandby,sdkPort:this.options.stableMainPort})',response:'({status:response.status,body:!!response.body})',scope:'({keys:Object.keys(scope3),kind:scope3.kind,state:scope3.state,sessionMatches:scope3.sessionId===sessionId})',records:'({records:records.length,matching:records.filter(r=>r.record.agentId===agentId&&r.record.sessionId===sessionId).length})',final:'({state:observeCustomerRuntimeJob(records,agentId,sessionId,generations,isPidAlive).state,generations:generations.length})'};
+     const expressions:Record<string,string>={entry:'({closing:this.isClosing,standby:this.isStandby,sdkPort:this.options.stableMainPort})',response:'({status:response.status,body:!!response.body})',scope:'({keys:Object.keys(scope3),kind:scope3.kind,state:scope3.state,sessionMatches:scope3.sessionId===sessionId})',records:'({records:records.length,matching:records.filter(r=>r.record.employeeId===employeeId&&r.record.sessionId===sessionId).length})',final:'({state:observeCustomerRuntimeJob(records,employeeId,sessionId,generations,isPidAlive).state,generations:generations.length})'};
      const result=await call('Debugger.evaluateOnCallFrame',{callFrameId:frame.callFrameId,expression:expressions[stage],returnByValue:true});notes.push({stage,value:result.result?.value,error:!!result.exceptionDetails});
     }
    }finally{await call('Debugger.resume').catch(()=>{});}

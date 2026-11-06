@@ -1,13 +1,10 @@
 export const customerOAuthProviders = ['grok', 'muse', 'antigravity', 'claude'] as const;
 export type CustomerOAuthProvider = typeof customerOAuthProviders[number];
-// Pinned CLIProxyAPI 8.0.39 Meta auth-url route starts a device flow:
-// https://github.com/router-for-me/CLIProxyAPI/blob/ceb045a129d43f805e93a5e4aef3a59b108f34f7/internal/api/handlers/management/auth_files_provider_oauth.go#L630
-// Keep existing accounts usable without offering a fresh device connection.
-// Grok instead uses its official browser authorization-code + PKCE flow.
-export const customerOAuthDeviceOnlyProviders = ['muse'] as const;
-// Consumer Antigravity logins cannot be used by third-party agents:
-// https://antigravity.google/docs/faq/#why-cant-i-use-third-party-software-such-as-claude-code-openclaw-or-opencode-with-my-antigravity-login
-export const customerOAuthUnsupportedProviders = ['antigravity'] as const;
+// Both providers use the pinned native helper's real OAuth flow. Muse uses
+// Meta's browser verification grant; Antigravity uses Google's code callback.
+// Provider readiness still requires a verified connected account and catalog.
+export const customerOAuthDeviceOnlyProviders: readonly CustomerOAuthProvider[] = [];
+export const customerOAuthUnsupportedProviders: readonly CustomerOAuthProvider[] = [];
 export type CustomerOAuthAccountRequest = { provider: CustomerOAuthProvider; mode: 'connect' | 'refresh' };
 export type CustomerOAuthCodeRequest = {provider:'grok';code:string};
 export const customerOAuthCodeRequestSchema={type:'object',additionalProperties:false,required:['provider','code'],properties:{provider:{const:'grok'},code:{type:'string',minLength:1,maxLength:8192,pattern:'^[A-Za-z0-9_-]+$'}}} as const;

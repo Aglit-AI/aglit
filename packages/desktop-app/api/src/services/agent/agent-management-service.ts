@@ -63,7 +63,7 @@ import {
 import {
   getManagedResourcesSnapshot,
   getManagedWorkspaceAgent,
-  isManagedAgentId,
+  isManagedEmployeeId,
 } from '../workspace/workspace-service';
 import type {
   PersistedStreamSnapshot,
@@ -100,13 +100,13 @@ import {
   captureApprovalNotificationWithDeadline,
   createApprovalNotificationPreview,
 } from './approval-notification-preview';
-import { ROOT_AGENT_ID } from './system/root-agent';
+import { ROOT_EMPLOYEE_ID } from './system/root-agent';
 import {
   consumerToolApprovalMode,
   consumerToolRequiresApproval,
   shouldRequireRuntimeToolApproval,
 } from '@aglit-ai/runtime-api/provider/approval-policy';
-import { getEffectiveScopedToolExecutionAgentId } from '../../routers/remote-access-scoped-tool-execution';
+import { getEffectiveScopedToolExecutionEmployeeId } from '../../routers/remote-access-scoped-tool-execution';
 import {
   buildApprovalRejectionFollowUpResult,
 } from './tool-rejection-followup';
@@ -215,7 +215,7 @@ const normalizeOptionalString = (value: unknown): string | null => {
 
 const extractAgentSessionFromPath = (
   candidatePath: string
-): { agentId: string; sessionId: string; sessionRoot: string } | null => {
+): { employeeId: string; sessionId: string; sessionRoot: string } | null => {
   const trimmed = candidatePath.trim();
   if (!trimmed) {
     return null;
@@ -228,9 +228,9 @@ const extractAgentSessionFromPath = (
   if (agentsIndex < 0) {
     return null;
   }
-  const agentId = parts[agentsIndex + 1];
+  const employeeId = parts[agentsIndex + 1];
   const sessionId = parts[agentsIndex + 3];
-  if (!agentId || !sessionId) {
+  if (!employeeId || !sessionId) {
     return null;
   }
   const sessionRootParts = parts.slice(0, agentsIndex + 4);
@@ -246,7 +246,7 @@ const extractAgentSessionFromPath = (
   }
 
   return {
-    agentId,
+    employeeId,
     sessionId,
     sessionRoot: path.resolve(sessionRoot),
   };
@@ -482,7 +482,7 @@ const toolListIncludesIdentifier = (
 
 const inferCustomToolIdFromBrowserTarget = (
   args: Record<string, any> | undefined,
-  agentId: string,
+  employeeId: string,
   sessionId: string | undefined
 ): string => {
   if (!args || !sessionId) {
@@ -501,7 +501,7 @@ const inferCustomToolIdFromBrowserTarget = (
   }
   const runMarkerIndex = target.indexOf('--run-');
   const normalizedTarget = runMarkerIndex >= 0 ? target.slice(0, runMarkerIndex) : target;
-  const normalizedAgent = agentId.trim().toLowerCase();
+  const normalizedAgent = employeeId.trim().toLowerCase();
   const normalizedSession = sessionId.trim().toLowerCase();
   const sessionSuffix = `-${normalizedAgent}-${normalizedSession}`;
   if (!normalizedTarget.endsWith(sessionSuffix)) {
@@ -654,10 +654,10 @@ const getManagedOriginKeyFromAgent = (agent: AgentConfig | null | undefined): st
   }
 
   const importSource = (agent as any)?.importSource as Record<string, unknown> | undefined;
-  const importAgentId =
-    typeof importSource?.agentId === 'string' ? importSource.agentId.trim() : '';
+  const importEmployeeId =
+    typeof importSource?.employeeId === 'string' ? importSource.employeeId.trim() : '';
   const importSlug = deriveManagedSlugFromImportSource(importSource?.sourceUrl);
-  return buildManagedOriginKey(importSlug, importAgentId);
+  return buildManagedOriginKey(importSlug, importEmployeeId);
 };
 
 const getManagedOriginKeyFromManagedEntry = (entry: {
@@ -666,9 +666,9 @@ const getManagedOriginKeyFromManagedEntry = (entry: {
   source?: { slug?: string | null };
 }): string | null => {
   const importSource = (entry.agent as any)?.importSource as Record<string, unknown> | undefined;
-  const originalAgentId = typeof importSource?.agentId === 'string' ? importSource.agentId : '';
+  const originalEmployeeId = typeof importSource?.employeeId === 'string' ? importSource.employeeId : '';
   return (
-    buildManagedOriginKey(entry.source?.slug, originalAgentId) ||
+    buildManagedOriginKey(entry.source?.slug, originalEmployeeId) ||
     buildManagedOriginKey(entry.source?.slug, entry.id) ||
     getManagedOriginKeyFromAgent(entry.agent)
   );
@@ -688,9 +688,9 @@ const canonicalizeManagedAgentLookupId = (value: unknown): string | null => {
 
 const managedAgentMatchesLookupId = (
   entry: { id: string; agent: AgentConfig },
-  requestedAgentId: string
+  requestedEmployeeId: string
 ): boolean => {
-  const requestedCanonical = canonicalizeManagedAgentLookupId(requestedAgentId);
+  const requestedCanonical = canonicalizeManagedAgentLookupId(requestedEmployeeId);
   if (!requestedCanonical) {
     return false;
   }
@@ -700,7 +700,7 @@ const managedAgentMatchesLookupId = (
   const candidates = [
     entry.id,
     entry.agent.id,
-    typeof importSource?.agentId === 'string' ? importSource.agentId : null,
+    typeof importSource?.employeeId === 'string' ? importSource.employeeId : null,
     typeof managedSource?.resourceId === 'string' ? managedSource.resourceId : null,
   ];
 
@@ -1018,17 +1018,17 @@ export class AgentManagementService {
   }
 
   private resolveNotificationSessionScope(
-    agentId: string,
+    employeeId: string,
     sessionId: string
   ): NotificationSessionScope {
-    return resolveNotificationSessionScope(this.storageManager, agentId, sessionId);
+    return resolveNotificationSessionScope(this.storageManager, employeeId, sessionId);
   }
 
   private async resolveNotificationRecipientEmails(
-    agentId: string,
+    employeeId: string,
     sessionId: string
   ): Promise<string[]> {
-    const scope = this.resolveNotificationSessionScope(agentId, sessionId);
+    const scope = this.resolveNotificationSessionScope(employeeId, sessionId);
     if (
       Array.isArray(scope.allowedNotificationRecipientEmails) &&
       scope.allowedNotificationRecipientEmails.length > 0
@@ -1043,8 +1043,8 @@ export class AgentManagementService {
     return currentUserEmail ? [currentUserEmail] : [];
   }
 
-  private async resolveNotificationAgentName(agentId: string): Promise<string> {
-    const agent = await this.getAgent(agentId, { skipProviderHydration: true });
+  private async resolveNotificationAgentName(employeeId: string): Promise<string> {
+    const agent = await this.getAgent(employeeId, { skipProviderHydration: true });
     if (!agent?.name?.trim()) throw new Error('Employee profile name unavailable');
     return agent.name.trim();
   }
@@ -1053,16 +1053,16 @@ export class AgentManagementService {
     taskId?: string;
     taskName?: string;
     taskTicketId?: string;
-    assignedAgentId?: string;
+    assignedEmployeeId?: string;
     isRecurring?: boolean;
   }> {
     try {
       const task = await container.resolve(TaskService).resolveTaskBySessionId(sessionId);
       if (!task) return {};
       const taskRecord = task as typeof task & { ticketId?: string };
-      const assignedAgentId =
-        typeof task.sequence?.tool?.config?.agentId === 'string'
-          ? task.sequence.tool.config.agentId.trim() || undefined
+      const assignedEmployeeId =
+        typeof task.sequence?.tool?.config?.employeeId === 'string'
+          ? task.sequence.tool.config.employeeId.trim() || undefined
           : undefined;
       const isRecurring = Array.isArray(task.trigger)
         ? task.trigger.some(trigger => {
@@ -1077,7 +1077,7 @@ export class AgentManagementService {
           typeof taskRecord.ticketId === 'string'
             ? taskRecord.ticketId.trim() || undefined
             : undefined,
-        assignedAgentId,
+        assignedEmployeeId,
         isRecurring,
       };
     } catch (error) {
@@ -1087,7 +1087,7 @@ export class AgentManagementService {
   }
 
   private resolveNotificationSessionOwner(sessionId: string): {
-    agentId?: string;
+    employeeId?: string;
     agentName?: string;
   } {
     try {
@@ -1105,9 +1105,9 @@ export class AgentManagementService {
       const sessionConfig = readObject('session-config.json');
       const agentSnapshot = readObject('agent.json');
       return {
-        agentId:
-          normalizeOptionalString(sessionConfig.agentId) ??
-          normalizeOptionalString(agentSnapshot.agentId) ??
+        employeeId:
+          normalizeOptionalString(sessionConfig.employeeId) ??
+          normalizeOptionalString(agentSnapshot.employeeId) ??
           normalizeOptionalString(agentSnapshot.id) ??
           undefined,
         agentName:
@@ -1502,20 +1502,20 @@ export class AgentManagementService {
   }
 
   private resolveRootAgent(saved?: AgentConfig | null): AgentConfig | null {
-    const packaged = DefaultAgentService.getAgentById(ROOT_AGENT_ID);
+    const packaged = DefaultAgentService.getAgentById(ROOT_EMPLOYEE_ID);
     return packaged ? resolveCanonicalRootAgent(packaged, saved) : null;
   }
 
-  private getDefaultAgent(agentId: string) {
-    return DefaultAgentService.getAgentById(agentId);
+  private getDefaultAgent(employeeId: string) {
+    return DefaultAgentService.getAgentById(employeeId);
   }
 
   /**
    * The root agent keeps its identity; saved configuration overrides defaults.
    * All other agents (including other default agents) are fully modifiable.
    */
-  private isRootAgent(agentId: string): boolean {
-    return agentId === ROOT_AGENT_ID;
+  private isRootAgent(employeeId: string): boolean {
+    return employeeId === ROOT_EMPLOYEE_ID;
   }
 
   private normalizeAgentToolContext(agent: AgentConfig): AgentConfig {
@@ -1526,26 +1526,26 @@ export class AgentManagementService {
   }
 
   private async getRawAgentById(
-    agentId: string,
+    employeeId: string,
     options?: { skipReload?: boolean }
   ): Promise<AgentConfig | null> {
-    if (agentId === ROOT_AGENT_ID) {
-      return this.resolveRootAgent(this.userCreatedAgents.get(ROOT_AGENT_ID));
+    if (employeeId === ROOT_EMPLOYEE_ID) {
+      return this.resolveRootAgent(this.userCreatedAgents.get(ROOT_EMPLOYEE_ID));
     }
-    const ephemeral = this.getEphemeralAgent(agentId);
+    const ephemeral = this.getEphemeralAgent(employeeId);
     if (ephemeral) {
       return this.normalizeAgentToolContext(ephemeral);
     }
 
-    const persistedAgent = this.userCreatedAgents.get(agentId);
+    const persistedAgent = this.userCreatedAgents.get(employeeId);
     if (persistedAgent) {
       if (persistedAgent.deletedAt) {
         return null;
       }
-      if (agentId !== ROOT_AGENT_ID) {
-        const managedSnapshot = await this.getManagedSnapshotSafely(`getRawAgentById:${agentId}`);
+      if (employeeId !== ROOT_EMPLOYEE_ID) {
+        const managedSnapshot = await this.getManagedSnapshotSafely(`getRawAgentById:${employeeId}`);
         const managedAgent = managedSnapshot.agents.find(entry =>
-          managedAgentMatchesLookupId(entry, agentId)
+          managedAgentMatchesLookupId(entry, employeeId)
         );
         if (managedAgent) {
           return this.normalizeAgentToolContext(
@@ -1556,24 +1556,24 @@ export class AgentManagementService {
       return this.normalizeAgentToolContext(persistedAgent);
     }
 
-    if (agentId !== ROOT_AGENT_ID) {
-      const managedSnapshot = await this.getManagedSnapshotSafely(`getRawAgentById:${agentId}`);
+    if (employeeId !== ROOT_EMPLOYEE_ID) {
+      const managedSnapshot = await this.getManagedSnapshotSafely(`getRawAgentById:${employeeId}`);
       const managedAgent = managedSnapshot.agents.find(entry =>
-        managedAgentMatchesLookupId(entry, agentId)
+        managedAgentMatchesLookupId(entry, employeeId)
       );
       if (managedAgent) {
         return this.normalizeAgentToolContext(managedAgent.agent);
       }
     }
 
-    const defaultAgent = this.getDefaultAgent(agentId);
+    const defaultAgent = this.getDefaultAgent(employeeId);
     if (defaultAgent) {
       return this.normalizeAgentToolContext(defaultAgent);
     }
 
     if (!options?.skipReload) {
-      await this.reloadAgentsFromDiskIfStale(`getRawAgentById:${agentId}`);
-      return this.getRawAgentById(agentId, { skipReload: true });
+      await this.reloadAgentsFromDiskIfStale(`getRawAgentById:${employeeId}`);
+      return this.getRawAgentById(employeeId, { skipReload: true });
     }
 
     return null;
@@ -1622,11 +1622,11 @@ export class AgentManagementService {
       }
     });
 
-    const managedOriginToAgentId = new Map<string, string>();
-    for (const [agentId, agent] of agentMap.entries()) {
+    const managedOriginToEmployeeId = new Map<string, string>();
+    for (const [employeeId, agent] of agentMap.entries()) {
       const managedOriginKey = getManagedOriginKeyFromAgent(agent);
       if (managedOriginKey) {
-        managedOriginToAgentId.set(managedOriginKey, agentId);
+        managedOriginToEmployeeId.set(managedOriginKey, employeeId);
       }
     }
 
@@ -1639,18 +1639,18 @@ export class AgentManagementService {
 
       const originKey = getManagedOriginKeyFromManagedEntry(managedAgent);
       if (originKey) {
-        const existingAgentId = managedOriginToAgentId.get(originKey);
-        if (existingAgentId) {
-          const existingAgent = agentMap.get(existingAgentId);
+        const existingEmployeeId = managedOriginToEmployeeId.get(originKey);
+        if (existingEmployeeId) {
+          const existingAgent = agentMap.get(existingEmployeeId);
           if (existingAgent) {
-            if (existingAgentId !== managedConfig.id) {
-              agentMap.delete(existingAgentId);
+            if (existingEmployeeId !== managedConfig.id) {
+              agentMap.delete(existingEmployeeId);
             }
             agentMap.set(
               managedConfig.id,
               mergeManagedAgentWithPersistedState(managedConfig, existingAgent)
             );
-            managedOriginToAgentId.set(originKey, managedConfig.id);
+            managedOriginToEmployeeId.set(originKey, managedConfig.id);
           }
           continue;
         }
@@ -1663,19 +1663,19 @@ export class AgentManagementService {
           mergeManagedAgentWithPersistedState(managedConfig, existingById)
         );
         if (originKey) {
-          managedOriginToAgentId.set(originKey, managedConfig.id);
+          managedOriginToEmployeeId.set(originKey, managedConfig.id);
         }
         continue;
       }
 
       agentMap.set(managedConfig.id, managedConfig);
       if (originKey) {
-        managedOriginToAgentId.set(originKey, managedConfig.id);
+        managedOriginToEmployeeId.set(originKey, managedConfig.id);
       }
     }
 
-    const canonicalRoot = this.resolveRootAgent(this.userCreatedAgents.get(ROOT_AGENT_ID));
-    if (canonicalRoot) agentMap.set(ROOT_AGENT_ID, canonicalRoot);
+    const canonicalRoot = this.resolveRootAgent(this.userCreatedAgents.get(ROOT_EMPLOYEE_ID));
+    if (canonicalRoot) agentMap.set(ROOT_EMPLOYEE_ID, canonicalRoot);
     const mergedAgents = Array.from(agentMap.values()).filter(agent => !agent.deletedAt);
     if (process.env.AGLIT_AGENT_DEBUG === '1') {
       console.debug(`📋 [AgentManagement] After merge: ${mergedAgents.length} total agents`);
@@ -1695,7 +1695,7 @@ export class AgentManagementService {
     }
 
     const rootAgentIndex = filteredAgents.findIndex(
-      (agent: AgentConfig) => agent.id === ROOT_AGENT_ID
+      (agent: AgentConfig) => agent.id === ROOT_EMPLOYEE_ID
     );
     if (rootAgentIndex > 0) {
       const [rootAgent] = filteredAgents.splice(rootAgentIndex, 1);
@@ -1711,20 +1711,20 @@ export class AgentManagementService {
   // Get agent data (includes hidden agents)
   /** The installed employee profile owns the device's product name. */
   async getInstalledEmployee(): Promise<AgentConfig> {
-    let id: string = ROOT_AGENT_ID;
+    let id: string = ROOT_EMPLOYEE_ID;
     if (!isSourceDevelopmentSdkRuntime()) {
       const localOwner = readCustomerGuestLocalOwner(this.storageManager.userDataPath);
       if (localOwner) {
-        const configured = await this.storageManager.get<{ agentId: string }>('customer-local-guest-configuration-v1', 'agent');
+        const configured = await this.storageManager.get<{ employeeId: string }>('customer-local-guest-configuration-v1', 'agent');
         if (!matchesCustomerGuestLocalConfigurationReceipt(configured, localOwner))
           throw new Error('Installed employee assignment unavailable');
-        id = configured!.agentId;
+        id = configured!.employeeId;
       } else {
         const deviceId = getLocalSessionDeviceId();
         if (managedRuntimeRegistry.length > 0) {
           const installed = await resolveKeyBoundEmployeeScope(this.storageManager, deviceId);
           if (!installed) throw new Error('Installed employee assignment unavailable');
-          id = installed.agentId;
+          id = installed.employeeId;
         }
       }
     }
@@ -1734,7 +1734,7 @@ export class AgentManagementService {
   }
 
   async getAgent(
-    agentId: string,
+    employeeId: string,
     options?: { skipReload?: boolean; skipProviderHydration?: boolean }
   ): Promise<AgentConfig | null> {
 
@@ -1742,12 +1742,12 @@ export class AgentManagementService {
     const now = Date.now();
     const cache = resolvedAgentCache;
     const useCache = !options?.skipProviderHydration;
-    const cached = useCache ? cache.get(agentId) : undefined;
+    const cached = useCache ? cache.get(employeeId) : undefined;
     if (cached && now - cached.cachedAt < AGENT_CONFIG_CACHE_TTL_MS) {
       return cached.config;
     }
 
-    const rawAgent = await this.getRawAgentById(agentId, { skipReload: true });
+    const rawAgent = await this.getRawAgentById(employeeId, { skipReload: true });
     if (rawAgent) {
       const profile = rawAgent;
       const hydrated = await this.applyReasonRequirementToSystemPrompt(
@@ -1757,14 +1757,14 @@ export class AgentManagementService {
       );
       const result = this.ensureAlwaysEnabledTools(hydrated);
       if (useCache && cache === resolvedAgentCache) {
-        cache.set(agentId, { config: result, cachedAt: now });
+        cache.set(employeeId, { config: result, cachedAt: now });
       }
       return result;
     }
 
     if (!options?.skipReload) {
-      await this.reloadAgentsFromDiskIfStale(`getAgent:${agentId}`);
-      return this.getAgent(agentId, {
+      await this.reloadAgentsFromDiskIfStale(`getAgent:${employeeId}`);
+      return this.getAgent(employeeId, {
         skipReload: true,
         skipProviderHydration: options?.skipProviderHydration,
       });
@@ -1775,10 +1775,10 @@ export class AgentManagementService {
 
   async getManagedAgentForWorkspace(
     workspaceId: string,
-    agentId: string,
+    employeeId: string,
     options?: { skipProviderHydration?: boolean }
   ): Promise<AgentConfig | null> {
-    const managed = await getManagedWorkspaceAgent(this.storageManager, workspaceId, agentId);
+    const managed = await getManagedWorkspaceAgent(this.storageManager, workspaceId, employeeId);
     if (!managed) {
       return null;
     }
@@ -1807,29 +1807,29 @@ export class AgentManagementService {
 
     this.ephemeralAgents.set(normalized.id, { agent: normalized, expiresAt });
     verboseLog('📦 [AgentManagement] Registered ephemeral agent', {
-      agentId: normalized.id,
+      employeeId: normalized.id,
       ttlMs: ttl || null,
     });
     return normalized;
   }
 
-  unregisterEphemeralAgent(agentId: string): boolean {
-    const removed = this.ephemeralAgents.delete(agentId);
+  unregisterEphemeralAgent(employeeId: string): boolean {
+    const removed = this.ephemeralAgents.delete(employeeId);
     if (removed) {
-      verboseLog('🧹 [AgentManagement] Removed ephemeral agent', { agentId });
+      verboseLog('🧹 [AgentManagement] Removed ephemeral agent', { employeeId });
     }
     return removed;
   }
 
-  private getEphemeralAgent(agentId: string): AgentConfig | undefined {
-    const entry = this.ephemeralAgents.get(agentId);
+  private getEphemeralAgent(employeeId: string): AgentConfig | undefined {
+    const entry = this.ephemeralAgents.get(employeeId);
     if (!entry) {
       return undefined;
     }
 
     if (entry.expiresAt && entry.expiresAt <= Date.now()) {
-      this.ephemeralAgents.delete(agentId);
-      verboseLog('⌛ [AgentManagement] Ephemeral agent expired', { agentId });
+      this.ephemeralAgents.delete(employeeId);
+      verboseLog('⌛ [AgentManagement] Ephemeral agent expired', { employeeId });
       return undefined;
     }
 
@@ -1844,7 +1844,7 @@ export class AgentManagementService {
       ? agent
       : await this.ensureAgentProvider(agent);
     const agentWithDefaults = await this.applySystemModel(agentWithProvider);
-    if (agentWithDefaults.id !== ROOT_AGENT_ID) {
+    if (agentWithDefaults.id !== ROOT_EMPLOYEE_ID) {
       return agentWithDefaults;
     }
 
@@ -2033,7 +2033,7 @@ export class AgentManagementService {
    */
   private async generateUniqueName(name: string, ignoreCodeManagedRootName = false): Promise<string> {
     const allAgents = await this.getAllAgents(true); // Include hidden agents
-    const existingNames = new Set(allAgents.filter(a => !ignoreCodeManagedRootName || a.id !== ROOT_AGENT_ID).map(a => a.name?.toLowerCase()));
+    const existingNames = new Set(allAgents.filter(a => !ignoreCodeManagedRootName || a.id !== ROOT_EMPLOYEE_ID).map(a => a.name?.toLowerCase()));
 
     // If name is unique, use it
     if (!existingNames.has(name.toLowerCase())) {
@@ -2060,7 +2060,7 @@ export class AgentManagementService {
   async createAgent(agentConfig: Omit<AgentConfig, 'id'> & { id?: string }, options?: { ignoreCodeManagedRootName?: boolean }): Promise<AgentConfig> {
     if (agentConfig.providerSettings?.chatProvider !== undefined || agentConfig.providerSettings?.chatModel !== undefined)
       await assertCustomerModelSelection(agentConfig.providerSettings?.chatProvider, agentConfig.providerSettings?.chatModel, agentConfig.providerSettings?.useModelProxy, agentConfig.providerSettings?.chatEndpointId);
-    if (agentConfig.id === ROOT_AGENT_ID) {
+    if (agentConfig.id === ROOT_EMPLOYEE_ID) {
       throw new Error('The root agent is code-managed; use its supported settings update instead.');
     }
     // Validate required name field
@@ -2072,7 +2072,7 @@ export class AgentManagementService {
     const uniqueName = await this.generateUniqueName(agentConfig.name, options?.ignoreCodeManagedRootName);
 
     // Generate ID from name if not provided
-    const agentId = agentConfig.id || (await this.generateUniqueIdFromName(uniqueName));
+    const employeeId = agentConfig.id || (await this.generateUniqueIdFromName(uniqueName));
     const now = new Date().toISOString();
     const normalizedAssets = normalizeEmployeeAssets(agentConfig.assets);
 
@@ -2092,7 +2092,7 @@ export class AgentManagementService {
 
     const newAgent: AgentConfig = {
       ...agentConfig,
-      id: agentId,
+      id: employeeId,
       name: uniqueName,
       toolIds: normalizedToolIds,
       toolIdToAgentSpecificToolContext: agentConfig.toolIdToAgentSpecificToolContext || {},
@@ -2115,17 +2115,17 @@ export class AgentManagementService {
 
     // Save to user-created agents map (overwriting any tombstone)
     await this.profiles.save(sanitizedAgent);
-    verboseLog('🔧 [AGENT-MANAGEMENT] Created agent:', { agentId, name: newAgent.name });
+    verboseLog('🔧 [AGENT-MANAGEMENT] Created agent:', { employeeId, name: newAgent.name });
 
 
     return newAgent;
   }
 
   // Update an existing agent configuration
-  async updateAgent(agentId: string, updates: Partial<AgentConfig>, options?: { ignoreCodeManagedRootName?: boolean }): Promise<AgentConfig> {
-    const existingAgent = await this.getRawAgentById(agentId);
+  async updateAgent(employeeId: string, updates: Partial<AgentConfig>, options?: { ignoreCodeManagedRootName?: boolean }): Promise<AgentConfig> {
+    const existingAgent = await this.getRawAgentById(employeeId);
     if (!existingAgent) {
-      throw new Error(`Agent not found: ${agentId}`);
+      throw new Error(`Agent not found: ${employeeId}`);
     }
 
     if (updates.providerSettings?.chatProvider !== undefined || updates.providerSettings?.chatModel !== undefined)
@@ -2138,7 +2138,7 @@ export class AgentManagementService {
     if (updates.name && updates.name.toLowerCase() !== existingAgent.name?.toLowerCase()) {
       const allAgents = await this.getAllAgents(true); // Include hidden agents
       const duplicateName = allAgents.find(
-        a => a.id !== agentId && (!options?.ignoreCodeManagedRootName || a.id !== ROOT_AGENT_ID) && a.name?.toLowerCase() === updates.name?.toLowerCase()
+        a => a.id !== employeeId && (!options?.ignoreCodeManagedRootName || a.id !== ROOT_EMPLOYEE_ID) && a.name?.toLowerCase() === updates.name?.toLowerCase()
       );
 
       if (duplicateName) {
@@ -2162,7 +2162,7 @@ export class AgentManagementService {
     const updatedAgent: AgentConfig = {
       ...existingAgent,
       ...updates,
-      id: agentId, // Always preserve the original ID
+      id: employeeId, // Always preserve the original ID
       updatedAt: now,
       toolIds: normalizedToolIds,
       toolIdToAgentSpecificToolContext:
@@ -2202,14 +2202,14 @@ export class AgentManagementService {
 
     await this.profiles.save(normalizedAgent);
 
-    resolvedAgentCache.delete(agentId);
+    resolvedAgentCache.delete(employeeId);
     if (updates.name !== undefined && this.remoteAccessService) {
       const installed = await this.getInstalledEmployee();
-      if (installed.id === agentId) await this.remoteAccessService.refreshEmployeeRegistration();
+      if (installed.id === employeeId) await this.remoteAccessService.refreshEmployeeRegistration();
     }
-    verboseLog(`🔧 [AGENT-MANAGEMENT] Agent ${agentId} updated and persisted to disk`);
+    verboseLog(`🔧 [AGENT-MANAGEMENT] Agent ${employeeId} updated and persisted to disk`);
     verboseLog('🔧 [AGENT-MANAGEMENT] Updated agent:', {
-      agentId,
+      employeeId,
       updates: Object.keys(updates),
     });
 
@@ -2217,21 +2217,21 @@ export class AgentManagementService {
   }
 
   // Delete an agent configuration
-  async deleteAgent(agentId: string): Promise<boolean> {
-    if (await isManagedAgentId(this.storageManager, agentId)) {
+  async deleteAgent(employeeId: string): Promise<boolean> {
+    if (await isManagedEmployeeId(this.storageManager, employeeId)) {
       throw new Error(
-        `Agent "${agentId}" is managed by an Aglit pointer reference and cannot be deleted locally.`
+        `Agent "${employeeId}" is managed by an Aglit pointer reference and cannot be deleted locally.`
       );
     }
 
     // root-agent cannot be deleted
-    if (this.isRootAgent(agentId)) {
+    if (this.isRootAgent(employeeId)) {
       throw new Error('Cannot delete root-agent');
     }
 
-    const deleted = await this.profiles.remove(agentId, this.getDefaultAgent(agentId) ?? undefined);
-    if (!deleted) throw new Error(`Cannot delete agent: ${agentId} not found`);
-    resolvedAgentCache.delete(agentId);
+    const deleted = await this.profiles.remove(employeeId, this.getDefaultAgent(employeeId) ?? undefined);
+    if (!deleted) throw new Error(`Cannot delete agent: ${employeeId} not found`);
+    resolvedAgentCache.delete(employeeId);
     return true;
   }
   private validateAgentConfig(agentConfig: AgentConfig) {
@@ -2277,8 +2277,8 @@ export class AgentManagementService {
         ) => void)
       | null = null;
     let baseMetadataForNonStreaming: Record<string, unknown> | null = null;
-    const agentId =
-      getEffectiveScopedToolExecutionAgentId(req.params?.agentId, req.body) ?? req.params?.agentId;
+    const employeeId =
+      getEffectiveScopedToolExecutionEmployeeId(req.params?.employeeId, req.body) ?? req.params?.employeeId;
     let toolName!: string;
     let args: Record<string, any> = {};
     let requestSessionId: string | undefined;
@@ -2382,7 +2382,7 @@ export class AgentManagementService {
       //     paramsContextSessionId: sessionIdFromParamsContext,
       //     bodyContextSessionId: sessionIdFromBodyContext,
       //   },
-      //   agentId,
+      //   employeeId,
       // });
 
       if (typeof rawToolName !== 'string' || rawToolName.trim().length === 0) {
@@ -2412,14 +2412,14 @@ export class AgentManagementService {
         }
       }
 
-      let agentConfig = await this.getAgent(agentId);
+      let agentConfig = await this.getAgent(employeeId);
 
       if (!agentConfig) {
         console.warn(
-          `⚠️ [AgentManagementService] Agent not found in cache: ${agentId}. Reloading from disk.`
+          `⚠️ [AgentManagementService] Agent not found in cache: ${employeeId}. Reloading from disk.`
         );
-        await this.reloadAgentsFromDiskIfStale(`executeAgentTool:${agentId}`);
-        agentConfig = await this.getAgent(agentId);
+        await this.reloadAgentsFromDiskIfStale(`executeAgentTool:${employeeId}`);
+        agentConfig = await this.getAgent(employeeId);
       }
 
       if (!agentConfig && requestSessionId) {
@@ -2427,7 +2427,7 @@ export class AgentManagementService {
           requestSessionPathHint ||
           resolveSessionPath(this.storageManager, {
             sessionId: requestSessionId,
-            agentId,
+            employeeId,
           });
         const sessionConfig = readSessionConfig(agentRecoverySessionPath);
         const workspaceId =
@@ -2436,7 +2436,7 @@ export class AgentManagementService {
           const managedAgent = await getManagedWorkspaceAgent(
             this.storageManager,
             workspaceId,
-            agentId
+            employeeId
           );
           if (managedAgent) {
             const profile = managedAgent;
@@ -2464,7 +2464,7 @@ export class AgentManagementService {
               const snapshot = JSON.parse(
                 fs.readFileSync(canonicalAgentSnapshotPath, 'utf8')
               ) as AgentConfig;
-              if (snapshot.id === agentId && !snapshot.deletedAt) {
+              if (snapshot.id === employeeId && !snapshot.deletedAt) {
                 const profile = snapshot;
                 agentConfig = this.ensureAlwaysEnabledTools(
                   await this.applyReasonRequirementToSystemPrompt(
@@ -2474,7 +2474,7 @@ export class AgentManagementService {
               }
             } catch (error) {
               console.warn(
-                `⚠️ [AgentManagementService] Session agent snapshot recovery failed for ${agentId}:`,
+                `⚠️ [AgentManagementService] Session agent snapshot recovery failed for ${employeeId}:`,
                 error instanceof Error ? error.message : error
               );
             }
@@ -2493,12 +2493,12 @@ export class AgentManagementService {
             // context when both live and persisted agent registries are temporarily
             // unavailable during an HMR generation handoff.
             agentConfig = this.ensureAlwaysEnabledTools({
-              id: agentId,
+              id: employeeId,
               name:
                 typeof sessionConfig?.agentName === 'string' &&
                 sessionConfig.agentName.trim().length > 0
                   ? sessionConfig.agentName.trim()
-                  : agentId,
+                  : employeeId,
               systemPrompt: '',
               toolIds: sessionToolIds as ToolId[],
               toolIdToAgentSpecificToolContext: {},
@@ -2509,13 +2509,13 @@ export class AgentManagementService {
         }
       }
 
-      if (!agentConfig && agentId !== ROOT_AGENT_ID) {
+      if (!agentConfig && employeeId !== ROOT_EMPLOYEE_ID) {
         try {
           const refreshedManagedSnapshot = await getManagedResourcesSnapshot(this.storageManager, {
             bustCache: true,
           });
           const managedAgent = refreshedManagedSnapshot.agents.find(entry =>
-            managedAgentMatchesLookupId(entry, agentId)
+            managedAgentMatchesLookupId(entry, employeeId)
           );
           if (managedAgent) {
             const profile = managedAgent.agent;
@@ -2527,7 +2527,7 @@ export class AgentManagementService {
           }
         } catch (error) {
           console.warn(
-            `⚠️ [AgentManagementService] Managed-agent cache refresh failed for ${agentId}:`,
+            `⚠️ [AgentManagementService] Managed-agent cache refresh failed for ${employeeId}:`,
             error instanceof Error ? error.message : error
           );
         }
@@ -2554,7 +2554,7 @@ export class AgentManagementService {
               const sessionPath = path.join(
                 PathManager.getUserDataPath(),
                 'agents',
-                agentId,
+                employeeId,
                 'sessions',
                 requestSessionId.trim()
               );
@@ -2566,7 +2566,7 @@ export class AgentManagementService {
       tool = await toolsProviderService.findTool(toolName);
 
       if (!tool) {
-        console.warn(`[AgentManagementService] Tool not found: ${toolName} (agent=${agentId})`, {
+        console.warn(`[AgentManagementService] Tool not found: ${toolName} (agent=${employeeId})`, {
           args: safeStringifyForToolLog(args),
           meta: safeStringifyForToolLog(_meta),
           params: safeStringifyForToolLog(req.body?.params),
@@ -2589,7 +2589,7 @@ export class AgentManagementService {
         typeof _meta?.internalCustomToolId === 'string' ? _meta.internalCustomToolId.trim() : '';
       const inferredBrowserParentCustomToolId =
         stableId === 'p1_browser'
-          ? inferCustomToolIdFromBrowserTarget(args, agentId, requestSessionId)
+          ? inferCustomToolIdFromBrowserTarget(args, employeeId, requestSessionId)
           : '';
       const approvedParentCustomToolId = internalCustomToolId || inferredBrowserParentCustomToolId;
       const hasApprovedParentCustomTool =
@@ -2650,7 +2650,7 @@ export class AgentManagementService {
 
       if (
         await forwardTerminalRequestToOwner(req, res, this.storageManager, {
-          agentId,
+          employeeId,
           sessionId: requestSessionId,
           toolId: stableId,
           args,
@@ -2799,7 +2799,7 @@ export class AgentManagementService {
       const approvalSessionPath =
         requestSessionPathHint ||
         (requestSessionId
-          ? resolveSessionPath(this.storageManager, { sessionId: requestSessionId, agentId })
+          ? resolveSessionPath(this.storageManager, { sessionId: requestSessionId, employeeId })
           : null);
       const consumerMode = consumerToolApprovalMode(
         approvalSessionPath ? readSessionConfig(approvalSessionPath)?.toolApprovalMode : null
@@ -2813,14 +2813,14 @@ export class AgentManagementService {
       const autoApproveSessionScopedFileRead = this.shouldAutoApproveSessionScopedFileRead({
         requestedToolName: toolName || tool.id || tool.name || '',
         args,
-        agentId,
+        employeeId,
         requestSessionId,
       });
       // Check both static agent config AND dynamic args for approval requirement
       const staticRequiresApproval = autoApproveSessionScopedFileRead
         ? false
         : this.toolRequiresApproval(agentConfig, tool, toolName, toolApprovalMode, args, {
-            agentId,
+            employeeId,
             requestSessionId,
           });
       const operation = this.getToolOperation(args)?.toLowerCase();
@@ -2835,7 +2835,7 @@ export class AgentManagementService {
           this.isConsumerExecuteToolsApprovalExempt({
             toolName,
             args,
-            agentId,
+            employeeId,
             requestSessionId,
           }));
       const intelligentPolicyRequiresApproval =
@@ -2890,7 +2890,7 @@ export class AgentManagementService {
         // Use storageManager to get correct base path (handles dev/prod environments)
         sessionPath = resolveSessionPath(this.storageManager, {
           sessionId: requestSessionId,
-          agentId,
+          employeeId,
         });
       }
 
@@ -2907,7 +2907,7 @@ export class AgentManagementService {
         typeof params.context === 'object' && params.context !== null
           ? (params.context as Record<string, any>)
           : {};
-      effectiveContext.agentId = agentId;
+      effectiveContext.employeeId = employeeId;
       if (requestSessionId) {
         effectiveContext.sessionId = requestSessionId;
       }
@@ -2915,7 +2915,7 @@ export class AgentManagementService {
       if (requestSessionId) {
         (requestToolContext as any).sessionId = requestSessionId;
       }
-      (requestToolContext as any).agentId = agentId;
+      (requestToolContext as any).employeeId = employeeId;
 
       const agentSecurity =
         (agentConfig.securityConfig &&
@@ -3012,7 +3012,7 @@ export class AgentManagementService {
       const executeToolsChildCall = _meta.executeToolsChildCall === true;
       if (forceDesktopApprovalsForExecuteTools && !executeToolsChildCall) {
         args = await this.enrichExecuteToolsBatchPreviewArgs({
-          agentId,
+          employeeId,
           sessionId: requestSessionId,
           agentConfig,
           toolApprovalMode,
@@ -3171,7 +3171,7 @@ export class AgentManagementService {
         const approvalPromptAutoGenerated = !approvalPromptFromModel;
         args.x_aglit_ai_approval_request = approvalRequest;
         const streamIdentityHints = await this.resolvePendingApprovalStreamIdentity({
-          agentId,
+          employeeId,
           sessionId: requestSessionId,
           toolName,
           resolvedToolId,
@@ -3189,7 +3189,7 @@ export class AgentManagementService {
             ? null
             : await resolveSessionScopedApprovalImage({
                 imageAssetUri: args.x_aglit_ai_tool_approval_image,
-                agentId,
+                employeeId,
                 sessionId: requestSessionId,
                 sessionPath,
               });
@@ -3206,7 +3206,7 @@ export class AgentManagementService {
             {
               toolName,
               resolvedToolId,
-              agentId,
+              employeeId,
               sessionId: requestSessionId,
               approvalImageRecommendation: 'optional_user_context',
               hasCanonicalVisualContext,
@@ -3221,7 +3221,7 @@ export class AgentManagementService {
         verboseLog('🔐 [AgentManagementService] Tool approval prompt prepared', {
           toolName,
           resolvedToolId,
-          agentId,
+          employeeId,
           sessionId: requestSessionId,
           approvalPromptFromModel,
           approvalPromptAutoGenerated,
@@ -3270,14 +3270,14 @@ export class AgentManagementService {
           }
         }
         argsWithPreview = await this.enrichPendingApprovalPreviewArgs({
-          agentId,
+          employeeId,
           sessionId: requestSessionId,
           resolvedToolId,
           args,
           previewArgs: argsWithPreview,
         });
         pendingToolPreviewPayload = await this.enrichPendingApprovalPreviewPayload({
-          agentId,
+          employeeId,
           sessionId: requestSessionId,
           resolvedToolId,
           args,
@@ -3291,7 +3291,7 @@ export class AgentManagementService {
           // Persist ownership with the initial pending record, before notification can expose it.
           executionOwnerPid: process.pid,
           id: effectiveRequestedToolExecutionId ?? crypto.randomUUID(),
-          agentId,
+          employeeId,
           toolName,
           presentation: createToolPresentation({
             toolName,
@@ -3339,7 +3339,7 @@ export class AgentManagementService {
               const latestFrame = await captureApprovalNotificationWithDeadline(
                 async () =>
                   (await this.getLiveStreamController()?.getLatestVisualFrameForIdentity({
-                    agentId,
+                    employeeId,
                     sessionId: requestSessionId!,
                     streamId: streamIdentityHints.streamId,
                     appId: streamIdentityHints.appId,
@@ -3352,7 +3352,7 @@ export class AgentManagementService {
               );
               notificationPreviewSourceImage = await resolveSessionScopedApprovalImage({
                 imageAssetUri: latestFrame?.frame?.path,
-                agentId,
+                employeeId,
                 sessionId: requestSessionId,
                 sessionPath,
               });
@@ -3364,7 +3364,7 @@ export class AgentManagementService {
             }
           }
           return createApprovalNotificationPreview({
-            agentId,
+            employeeId,
             sessionId: requestSessionId,
             sessionPath,
             toolExecutionId: pendingEntry.id,
@@ -3400,7 +3400,7 @@ export class AgentManagementService {
           throw new Error('Cannot request tool approval without a durable session path.');
         }
         await this.logPendingApproval(
-          agentId,
+          employeeId,
           toolName,
           argsWithPreview,
           pendingEntry,
@@ -3416,9 +3416,9 @@ export class AgentManagementService {
           // Cancel only this original request. A disconnected caller must never
           // leave an executable approval behind after Codex has received an error.
           const pending = this.toolApprovalService.getPendingApproval(pendingEntry.id);
-          if (!pending || pending.status !== 'pending' || pending.agentId !== agentId ||
+          if (!pending || pending.status !== 'pending' || pending.employeeId !== employeeId ||
               pending.sessionId !== requestSessionId || pending.requestedAt !== pendingEntry.requestedAt) return;
-          void this.rejectPendingTool(agentId, pendingEntry.id,
+          void this.rejectPendingTool(employeeId, pendingEntry.id,
             'The original tool request disconnected before approval.',
             { hideReasonFromConversation: true }
           ).catch(() => {
@@ -3438,7 +3438,7 @@ export class AgentManagementService {
           const pendingToolStartTimestamp = new Date().toISOString();
           const pendingStartMetadata: Record<string, unknown> = {
             provider: 'mcp',
-            agentId,
+            employeeId,
             sessionId: requestSessionId ?? null,
             source: _meta?.source === 'user' ? 'user' : 'automation',
             displayName: toolDisplayName,
@@ -3472,10 +3472,10 @@ export class AgentManagementService {
               metadata: pendingStartMetadata,
             },
           };
-          emitEventToSession(requestSessionId, pendingToolStartEvent, agentId);
+          emitEventToSession(requestSessionId, pendingToolStartEvent, employeeId);
           pendingToolStartEmitted = true;
           await this.annotateLiveStreamToolStart({
-            agentId,
+            employeeId,
             sessionId: requestSessionId,
             toolName,
             resolvedToolId,
@@ -3537,7 +3537,7 @@ export class AgentManagementService {
                 captureNotificationApprovalImage
               );
               await this.sendToolApprovalPushNotification(
-                agentId,
+                employeeId,
                 agentConfig.name || 'Agent',
                 requestSessionId,
                 pendingEntry.id,
@@ -3557,7 +3557,7 @@ export class AgentManagementService {
 
         verboseLog('⏸️ [AgentManagementService] Tool execution paused pending approval:', {
           toolName,
-          agentId,
+          employeeId,
           sessionId: requestSessionId,
           toolExecutionId: pendingEntry.id,
         });
@@ -3739,7 +3739,7 @@ export class AgentManagementService {
       toolDesktopAppleBundleId = toolPresentation.desktopAppleBundleId;
       const baseMetadata: Record<string, unknown> = {
         provider: 'mcp',
-        agentId,
+        employeeId,
         sessionId: requestSessionId ?? null,
         isExecuting: true,
         source: toolSource,
@@ -3810,7 +3810,7 @@ export class AgentManagementService {
           provider: llmProvider,
           model: llmModel,
           data: args.sensitive_text === true ? sanitizeToolResponseForStorage(data) : data,
-        }, agentId);
+        }, employeeId);
         // Don't warn for 'hidden' sessions - this is expected behavior
         if (!emitted && requestSessionId !== 'hidden') {
           console.warn(
@@ -3833,7 +3833,7 @@ export class AgentManagementService {
       }
       if (persistToolExecution) {
         await this.annotateLiveStreamToolStart({
-          agentId,
+          employeeId,
           sessionId: requestSessionId,
           toolName,
           resolvedToolId: resolvedToolIdForMetadata,
@@ -3846,7 +3846,7 @@ export class AgentManagementService {
 
       // Publish one timeline transition for history and reconnect.
       if (sessionPath && persistToolExecution) {
-        await this.logToolExecutionStart(agentId, toolName, args, sessionPath, {
+        await this.logToolExecutionStart(employeeId, toolName, args, sessionPath, {
           toolExecutionId,
           timestamp: toolStartIso,
           displayName: toolDisplayName,
@@ -3936,7 +3936,7 @@ export class AgentManagementService {
           employeeTaskDelegation: getAuthenticatedEmployeeTaskDelegation(req),
           id: toolExecutionId ?? crypto.randomUUID(),
           persistExecution: persistToolExecutionRequested,
-          agentId,
+          employeeId,
           toolContext: requestToolContext,
           sessionId: requestSessionId,
           taskId: cachedSessionConfig?.taskId,
@@ -3978,7 +3978,7 @@ export class AgentManagementService {
         if (toolName === 'p1_chat' || toolName === 'p1_task') {
           appendAglitProxyDebugLog('agent_management_execute_tool', {
             toolName,
-            agentId,
+            employeeId,
             requestSessionId,
             resolvedChatProvider,
             hasUserToken: Boolean(requestScopedUserToken),
@@ -4033,7 +4033,7 @@ export class AgentManagementService {
               type: 'session_title_updated',
               title: appliedTitle,
               timestamp: new Date().toISOString(),
-            }, agentId);
+            }, employeeId);
           }
         });
       }
@@ -4068,7 +4068,7 @@ export class AgentManagementService {
       if (persistToolExecution) {
         verboseLog(`🔄 [AgentManagementService] Syncing remote snapshots for: ${toolName}`);
         const snapshotSyncStart = Date.now();
-        void this.syncRemoteSnapshotsAfterTool(agentId, requestSessionId, toolName, result)
+        void this.syncRemoteSnapshotsAfterTool(employeeId, requestSessionId, toolName, result)
           .then(() => {
             const syncMs = Date.now() - snapshotSyncStart;
             if (syncMs > 250) {
@@ -4096,7 +4096,7 @@ export class AgentManagementService {
       if (sessionPath && persistToolExecution) {
         const logStart = Date.now();
         const toolLogPromise = this.logToolExecution(
-          agentId,
+          employeeId,
           toolName,
           args,
           mcpResult,
@@ -4126,7 +4126,7 @@ export class AgentManagementService {
         console.warn(
           '⚠️ [AgentManagementService] Missing session path for tool logging (non-streaming).',
           {
-            agentId,
+            employeeId,
             toolName,
             sessionId: requestSessionId,
           }
@@ -4202,7 +4202,7 @@ export class AgentManagementService {
       ) {
         const errorMetadata: Record<string, unknown> = {
           provider: 'mcp',
-          agentId,
+          employeeId,
           sessionId: requestSessionId,
           toolExecutionId,
           isExecuting: false,
@@ -4249,7 +4249,7 @@ export class AgentManagementService {
             },
           ],
         };
-        await this.logToolExecution(agentId, toolName, args, errorResult, sessionPath, {
+        await this.logToolExecution(employeeId, toolName, args, errorResult, sessionPath, {
           toolExecutionId: toolExecutionIdForNonStreaming,
           message: errorMessage,
           displayName:
@@ -4282,7 +4282,7 @@ export class AgentManagementService {
 
   /** Internal provider result observer: records what already executed, never executes a tool. */
   async recordProviderNativeToolResult(params: {
-    agentId: string;
+    employeeId: string;
     sessionId: string;
     sessionPath: string;
     executionId: string;
@@ -4304,7 +4304,7 @@ export class AgentManagementService {
       nativeToolName: params.metadata.nativeToolName,
     });
     const metadata = { ...params.metadata, ...presentation, presentation };
-    await this.logToolExecution(params.agentId, params.toolName, params.arguments,
+    await this.logToolExecution(params.employeeId, params.toolName, params.arguments,
       params.result, params.sessionPath, {
         toolExecutionId: executionId,
         displayName: presentation.displayName,
@@ -4317,7 +4317,7 @@ export class AgentManagementService {
         arguments: params.arguments, result: params.result,
         timestamp: new Date().toISOString(), metadata, presentation,
       },
-    }, params.agentId);
+    }, params.employeeId);
   }
 
   private registerActiveToolExecution(
@@ -4775,13 +4775,13 @@ export class AgentManagementService {
   }
 
   private async enrichPendingApprovalPreviewArgs(params: {
-    agentId: string;
+    employeeId: string;
     sessionId?: string;
     resolvedToolId: string;
     args: Record<string, any>;
     previewArgs: Record<string, any>;
   }): Promise<Record<string, any>> {
-    const { agentId, sessionId, resolvedToolId, args, previewArgs } = params;
+    const { employeeId, sessionId, resolvedToolId, args, previewArgs } = params;
     if (resolvedToolId !== 'p1_file' || args.action !== 'view' || !sessionId) {
       return previewArgs;
     }
@@ -4807,7 +4807,7 @@ export class AgentManagementService {
       try {
         const sessionRead = await ensureSessionReadLink({
           sourcePath: rawFilePath,
-          agentId,
+          employeeId,
           sessionId,
         });
         nextPreviewArgs.sessionReadPath = sessionRead.sessionReadPath;
@@ -4826,7 +4826,7 @@ export class AgentManagementService {
       try {
         const previewAsset = await persistFilePreviewAsset({
           sourcePath: rawFilePath,
-          agentId,
+          employeeId,
           sessionId,
           subdirectory: 'file-previews',
         });
@@ -4843,7 +4843,7 @@ export class AgentManagementService {
   }
 
   private async enrichPendingApprovalPreviewPayload(params: {
-    agentId: string;
+    employeeId: string;
     sessionId?: string;
     resolvedToolId: string;
     args: Record<string, any>;
@@ -4970,7 +4970,7 @@ export class AgentManagementService {
   }
 
   private async enrichExecuteToolsBatchPreviewArgs(params: {
-    agentId: string;
+    employeeId: string;
     sessionId?: string;
     agentConfig: AgentConfig;
     toolApprovalMode: ToolApprovalMode;
@@ -4978,7 +4978,7 @@ export class AgentManagementService {
     includePreview?: boolean;
   }): Promise<Record<string, any>> {
     const {
-      agentId,
+      employeeId,
       sessionId,
       agentConfig,
       toolApprovalMode,
@@ -5141,7 +5141,7 @@ export class AgentManagementService {
           toolApprovalMode,
           argumentsRecord,
           {
-            agentId: agentConfig.id,
+            employeeId: agentConfig.id,
             requestSessionId: sessionId,
           }
         );
@@ -5213,14 +5213,14 @@ export class AgentManagementService {
         }
         if (includePreview) {
           childArguments = await this.enrichPendingApprovalPreviewArgs({
-            agentId,
+            employeeId,
             sessionId,
             resolvedToolId: childResolvedToolId,
             args: argumentsRecord,
             previewArgs: childArguments,
           });
           childPreviewPayload = await this.enrichPendingApprovalPreviewPayload({
-            agentId,
+            employeeId,
             sessionId,
             resolvedToolId: childResolvedToolId,
             args: argumentsRecord,
@@ -5536,7 +5536,7 @@ export class AgentManagementService {
   private isConsumerExecuteToolsApprovalExempt(params: {
     toolName: string;
     args?: Record<string, any>;
-    agentId: string;
+    employeeId: string;
     requestSessionId?: string;
   }): boolean {
     if (!this.isExecuteToolsWrapperAction({
@@ -5559,7 +5559,7 @@ export class AgentManagementService {
       this.shouldAutoApproveSessionScopedFileRead({
         requestedToolName: child.toolName,
         args: child.parameters,
-        agentId: params.agentId,
+        employeeId: params.employeeId,
         requestSessionId: params.requestSessionId,
       }) ||
       this.isConsumerExecuteToolsApprovalExempt({
@@ -5633,7 +5633,7 @@ export class AgentManagementService {
   private shouldAutoApproveSessionScopedFileRead(params: {
     requestedToolName: string;
     args?: Record<string, any>;
-    agentId: string;
+    employeeId: string;
     requestSessionId?: string;
   }): boolean {
     const normalizedToolId = normalizeToolIdentifier(params.requestedToolName).toLowerCase();
@@ -5664,7 +5664,7 @@ export class AgentManagementService {
 
     const expectedSessionPath = resolveSessionPath(this.storageManager, {
       sessionId: requestSessionId,
-      agentId: params.agentId,
+      employeeId: params.employeeId,
     });
     const absoluteSessionPath = path.resolve(expectedSessionPath);
     const approvedSessionRoots = new Set<string>([absoluteSessionPath]);
@@ -5690,7 +5690,7 @@ export class AgentManagementService {
 
       const parsedSessionPath = extractAgentSessionFromPath(resolvedCandidatePath);
       if (
-        parsedSessionPath?.agentId === params.agentId &&
+        parsedSessionPath?.employeeId === params.employeeId &&
         parsedSessionPath.sessionId === requestSessionId
       ) {
         approvedSessionRoots.add(parsedSessionPath.sessionRoot);
@@ -5766,7 +5766,7 @@ export class AgentManagementService {
     agentConfig: AgentConfig;
     toolApprovalMode: ToolApprovalMode;
     args?: Record<string, any>;
-    agentId: string;
+    employeeId: string;
     requestSessionId?: string;
   }): boolean {
     const childCalls = this.getExecuteToolsChildCalls(params.args);
@@ -5810,7 +5810,7 @@ export class AgentManagementService {
       const childAutoApprovedSessionScopedRead = this.shouldAutoApproveSessionScopedFileRead({
         requestedToolName: child.toolName,
         args: child.parameters,
-        agentId: params.agentId,
+        employeeId: params.employeeId,
         requestSessionId: params.requestSessionId,
       });
       if (childAutoApprovedSessionScopedRead) {
@@ -5830,7 +5830,7 @@ export class AgentManagementService {
           params.toolApprovalMode,
           child.parameters,
           {
-            agentId: params.agentId,
+            employeeId: params.employeeId,
             requestSessionId: params.requestSessionId,
           }
         )
@@ -5843,15 +5843,15 @@ export class AgentManagementService {
   }
 
   public async executeToolsChildRequiresApproval(params: {
-    agentId: string;
+    employeeId: string;
     sessionId?: string;
     toolName: string;
     args?: Record<string, any>;
   }): Promise<boolean> {
-    const { agentId, toolName } = params;
+    const { employeeId, toolName } = params;
     const childArgs = params.args && typeof params.args === 'object' ? params.args : {};
     const childSessionPath = params.sessionId
-      ? resolveSessionPath(this.storageManager, { sessionId: params.sessionId, agentId })
+      ? resolveSessionPath(this.storageManager, { sessionId: params.sessionId, employeeId })
       : null;
     const consumerMode = consumerToolApprovalMode(
       childSessionPath ? readSessionConfig(childSessionPath)?.toolApprovalMode : null
@@ -5877,7 +5877,7 @@ export class AgentManagementService {
       }
     }
 
-    const agentConfig = await this.getAgent(agentId);
+    const agentConfig = await this.getAgent(employeeId);
     if (!agentConfig) {
       return true;
     }
@@ -5910,13 +5910,13 @@ export class AgentManagementService {
         this.shouldAutoApproveSessionScopedFileRead({
           requestedToolName: toolName,
           args: childArgs,
-          agentId,
+          employeeId,
           requestSessionId: params.sessionId,
         }) ||
         this.isConsumerExecuteToolsApprovalExempt({
           toolName,
           args: childArgs,
-          agentId,
+          employeeId,
           requestSessionId: params.sessionId,
         })
       ) {
@@ -5944,7 +5944,7 @@ export class AgentManagementService {
       });
     }
     return this.toolRequiresApproval(agentConfig, tool, toolName, toolApprovalMode, childArgs, {
-      agentId,
+      employeeId,
       requestSessionId: params.sessionId,
     });
   }
@@ -5956,7 +5956,7 @@ export class AgentManagementService {
     toolApprovalMode: ToolApprovalMode,
     args?: Record<string, any>,
     context?: {
-      agentId?: string;
+      employeeId?: string;
       requestSessionId?: string;
     }
   ): boolean {
@@ -5991,7 +5991,7 @@ export class AgentManagementService {
         agentConfig,
         toolApprovalMode,
         args,
-        agentId: context?.agentId ?? agentConfig.id,
+        employeeId: context?.employeeId ?? agentConfig.id,
         requestSessionId: context?.requestSessionId,
       });
     }
@@ -6097,7 +6097,7 @@ export class AgentManagementService {
       return { required: defaultResult.required, hint: defaultResult.hint };
     }
 
-    if (agentConfig.id === ROOT_AGENT_ID) {
+    if (agentConfig.id === ROOT_EMPLOYEE_ID) {
       return { required: true };
     }
 
@@ -6153,7 +6153,7 @@ export class AgentManagementService {
    * Log tool execution to filesystem for session history reconstruction
    */
   private async syncRemoteSnapshotsAfterTool(
-    agentId: string,
+    employeeId: string,
     sessionId: string | undefined,
     toolName: string,
     result: CallToolResult | null | undefined
@@ -6257,7 +6257,7 @@ export class AgentManagementService {
       const snapshot: PersistedStreamSnapshot = {
         streamId: context.streamId,
         sessionId,
-        agentId,
+        employeeId,
         appId: 'terminal',
         appName: 'Terminal',
         windowId: context.streamId,
@@ -6283,7 +6283,7 @@ export class AgentManagementService {
         },
       };
 
-      await remoteAccess.updateStreamSnapshots(agentId, updates);
+      await remoteAccess.updateStreamSnapshots(employeeId, updates);
     } catch (error) {
       console.warn(
         '⚠️ [AgentManagementService] Failed to sync remote snapshots for tool result:',
@@ -6293,7 +6293,7 @@ export class AgentManagementService {
   }
 
   private async logToolExecutionStart(
-    agentId: string, toolName: string, args: any, sessionPath: string,
+    employeeId: string, toolName: string, args: any, sessionPath: string,
     options: { toolExecutionId: string; timestamp: string; displayName?: string; metadata?: Record<string, unknown> }
   ): Promise<void> {
     if (!sessionPath || sessionPath.endsWith('/hidden') || sessionPath.includes('/hidden/')) return;
@@ -6301,13 +6301,13 @@ export class AgentManagementService {
       role: 'tool', tool_name: toolName, tool_use_id: options.toolExecutionId,
       content: 'PENDING_EXECUTION', arguments: sanitizeToolResponseForStorage(args),
       is_error: false, timestamp: options.timestamp,
-      metadata: { provider: 'mcp', agentId, ...options.metadata,
+      metadata: { provider: 'mcp', employeeId, ...options.metadata,
         displayName: options.displayName, isExecuting: true },
     });
   }
 
   private async logToolExecution(
-    agentId: string, toolName: string, args: any, result: any, sessionPath: string,
+    employeeId: string, toolName: string, args: any, result: any, sessionPath: string,
     options?: { toolExecutionId?: string; approvalStatus?: 'approved' | 'rejected'; message?: string;
       displayName?: string; metadata?: Record<string, unknown>; throwOnError?: boolean }
   ): Promise<void> {
@@ -6317,20 +6317,20 @@ export class AgentManagementService {
       const response = sanitizeToolResponseForStorage(result ?? null);
       const responseMeta = response?._meta;
       const pendingInteraction = this.toolApprovalService.getPendingApproval(toolUseId);
-      const pending = pendingInteraction?.status === 'pending' && pendingInteraction.agentId === agentId &&
+      const pending = pendingInteraction?.status === 'pending' && pendingInteraction.employeeId === employeeId &&
         pendingInteraction.sessionId === path.basename(sessionPath);
       const parentSessionId = path.basename(sessionPath);
       const childSessionId = toolName === 'p1_chat' && args?.action === 'send_message' &&
         typeof responseMeta?.sessionId === 'string' ? responseMeta.sessionId : null;
-      const childAgentId = typeof responseMeta?.agentId === 'string' ? responseMeta.agentId : null;
-      const childChat = childSessionId && childAgentId && childSessionId !== parentSessionId
-        ? { childSessionId, childAgentId, parentSessionId, parentAgentId: agentId, parentToolExecutionId: toolUseId } : null;
+      const childEmployeeId = typeof responseMeta?.employeeId === 'string' ? responseMeta.employeeId : null;
+      const childChat = childSessionId && childEmployeeId && childSessionId !== parentSessionId
+        ? { childSessionId, childEmployeeId, parentSessionId, parentEmployeeId: employeeId, parentToolExecutionId: toolUseId } : null;
       const completedAt = new Date().toISOString();
       appendSessionTimelineEntry(sessionPath, {
         role: 'tool', tool_name: toolName, tool_use_id: toolUseId,
         content: response, arguments: sanitizeToolResponseForStorage(args),
         is_error: response?.isError === true, timestamp: completedAt,
-        metadata: { provider: 'mcp', agentId, ...options?.metadata,
+        metadata: { provider: 'mcp', employeeId, ...options?.metadata,
           toolUseFilePath: null, toolUseFileName: null,
           ...(childChat ? { ...childChat, spawnedSubsession: childChat } : {}),
           ...projectTaskAssignmentPresentation(responseMeta),
@@ -6354,7 +6354,7 @@ export class AgentManagementService {
   }
 
   private async logApprovedToolExecutionStart(
-    agentId: string,
+    employeeId: string,
     entry: PendingApprovalEntry
   ): Promise<void> {
     let sessionPath = entry.sessionPath ?? null;
@@ -6382,7 +6382,7 @@ export class AgentManagementService {
         timestamp: resolvedAt,
         metadata: {
           provider: 'mcp',
-          agentId,
+          employeeId,
           approvalStatus: 'approved',
           isExecuting: true,
           displayName: entry.presentation.displayName,
@@ -6395,7 +6395,7 @@ export class AgentManagementService {
   }
 
   private async logPendingApproval(
-    agentId: string,
+    employeeId: string,
     toolName: string,
     args: any,
     pendingEntry: PendingApprovalEntry,
@@ -6423,7 +6423,7 @@ export class AgentManagementService {
         timestamp: pendingEntry.requestedAt,
         metadata: {
           provider: 'mcp',
-          agentId,
+          employeeId,
           mode: 'one-shot',
           approvalStatus: pendingEntry.status,
           ...(typeof pendingEntry.riskScore === 'number'
@@ -6504,7 +6504,7 @@ export class AgentManagementService {
         pendingEntry.sessionId,
         {
           id: pendingEntry.id,
-          agentId: pendingEntry.agentId,
+          employeeId: pendingEntry.employeeId,
           toolName: pendingEntry.toolName,
           presentation: pendingEntry.presentation,
           ...(pendingEntry.approvalRequest
@@ -6560,7 +6560,7 @@ export class AgentManagementService {
    * Does NOT send notifications for:
    * - User-cancelled sessions (manually stopped by the user)
    *
-   * @param agentId - Agent identifier
+   * @param employeeId - Agent identifier
    * @param agentName - Agent display name
    * @param sessionId - Session identifier
    * @param finalMessage - The canonical native final message (notification body)
@@ -6568,7 +6568,7 @@ export class AgentManagementService {
    * @param imageUrl - Optional URL to an image to display in the notification (visual proof)
    */
   public async sendSessionCompletedPushNotification(
-    agentId: string,
+    employeeId: string,
     agentName: string,
     sessionId: string,
     finalMessage: string,
@@ -6577,7 +6577,7 @@ export class AgentManagementService {
     attentionKind: 'reply' | 'speak' = 'reply'
   ): Promise<void> {
     console.log(
-      `🔔 [AgentManagementService] sendSessionCompletedPushNotification called: agent=${agentId}, session=${sessionId}, hasFinalMessage=${!!finalMessage}, hasImageUrl=${!!imageUrl}`
+      `🔔 [AgentManagementService] sendSessionCompletedPushNotification called: agent=${employeeId}, session=${sessionId}, hasFinalMessage=${!!finalMessage}, hasImageUrl=${!!imageUrl}`
     );
     if (imageUrl) {
       console.log(`🔔 [AgentManagementService] Image URL for notification: ${imageUrl}`);
@@ -6611,9 +6611,9 @@ export class AgentManagementService {
       // completion. A task may still point at the parent/orchestrating agent
       // after launching a delegated session, so task assignment is fallback
       // routing context only and must not override the session identity.
-      const notificationAgentId = sessionOwner.agentId || taskContext.assignedAgentId || agentId;
+      const notificationEmployeeId = sessionOwner.employeeId || taskContext.assignedEmployeeId || employeeId;
       const notificationRecipientEmails = await this.resolveNotificationRecipientEmails(
-        notificationAgentId,
+        notificationEmployeeId,
         sessionId
       );
       if (taskContext.taskId && attentionKind === 'reply') {
@@ -6629,10 +6629,10 @@ export class AgentManagementService {
       }
       const results = await this.pushNotificationService.sendSessionCompletedNotification(
         accessToken,
-        notificationAgentId,
+        notificationEmployeeId,
         sessionId,
         {
-          agentName: await this.resolveNotificationAgentName(notificationAgentId),
+          agentName: await this.resolveNotificationAgentName(notificationEmployeeId),
           finalMessage,
           imageUrl,
           attentionKind,
@@ -6640,7 +6640,7 @@ export class AgentManagementService {
           taskName: taskContext.taskName,
           taskTicketId: taskContext.taskTicketId,
           isRecurring: taskContext.isRecurring,
-          ...this.resolveNotificationSessionScope(notificationAgentId, sessionId),
+          ...this.resolveNotificationSessionScope(notificationEmployeeId, sessionId),
         }
       );
 
@@ -6659,7 +6659,7 @@ export class AgentManagementService {
   }
 
   public async sendTaskClarificationRequiredPushNotification(
-    agentId: string,
+    employeeId: string,
     agentName: string,
     sessionId: string,
     summary: string,
@@ -6668,7 +6668,7 @@ export class AgentManagementService {
   ): Promise<'manager' | 'manager_failed' | undefined> {
     try {
       const { sendEmployeeAttentionReport } = await import('../devices/employee-attention-report');
-      if (await sendEmployeeAttentionReport(agentId, sessionId, summary, imageUrl, 'needs_input', sourceEventId)) return 'manager';
+      if (await sendEmployeeAttentionReport(employeeId, sessionId, summary, imageUrl, 'needs_input', sourceEventId)) return 'manager';
     } catch (error) {
       console.warn('[AgentManagementService] Assigned-manager attention delivery failed:', error);
       // Fail closed: an assigned IC must never bypass its liaison after a delivery failure.
@@ -6681,15 +6681,15 @@ export class AgentManagementService {
       // The request_clarification caller passes the executing provider's agent identity.
       // Persisted session/task metadata may still describe the parent that launched it, so
       // it is fallback presentation context only and must never override the live agent.
-      const notificationAgentId = agentId;
+      const notificationEmployeeId = employeeId;
       const notificationRecipientEmails = await this.resolveNotificationRecipientEmails(
-        notificationAgentId,
+        notificationEmployeeId,
         sessionId
       );
-      const notificationAgentName = await this.resolveNotificationAgentName(notificationAgentId);
+      const notificationAgentName = await this.resolveNotificationAgentName(notificationEmployeeId);
       await this.pushNotificationService.sendTaskClarificationRequiredNotification(
         accessToken,
-        notificationAgentId,
+        notificationEmployeeId,
         sessionId,
         summary,
         {
@@ -6697,7 +6697,7 @@ export class AgentManagementService {
           ...taskContext,
           imageUrl,
           allowedNotificationRecipientEmails: notificationRecipientEmails,
-          ...this.resolveNotificationSessionScope(notificationAgentId, sessionId),
+          ...this.resolveNotificationSessionScope(notificationEmployeeId, sessionId),
         }
       );
     } catch (error) {
@@ -6706,7 +6706,7 @@ export class AgentManagementService {
   }
 
   public async sendTodoCompletedPushNotification(
-    agentId: string,
+    employeeId: string,
     agentName: string,
     sessionId: string,
     todoId: string,
@@ -6716,7 +6716,7 @@ export class AgentManagementService {
     evidence?: { toolExecutionId?: string; toolName?: string }
   ): Promise<void> {
     console.log(
-      `🔔 [AgentManagementService] sendTodoCompletedPushNotification called: agent=${agentId}, session=${sessionId}, hasImageUrl=${!!imageUrl}`
+      `🔔 [AgentManagementService] sendTodoCompletedPushNotification called: agent=${employeeId}, session=${sessionId}, hasImageUrl=${!!imageUrl}`
     );
 
     if (!this.pushNotificationService) {
@@ -6736,22 +6736,22 @@ export class AgentManagementService {
       const taskContext = await this.resolveNotificationTaskContext(sessionId);
       // The executing agent owns the todo evidence. Delegated tasks can retain
       // their manager's assignment; that must not change the proof's asset scope.
-      const notificationAgentId = agentId;
+      const notificationEmployeeId = employeeId;
       // Todos also belong to ordinary chats and migrated manager sessions. A task
       // ticket enriches the title; it is not a notification authorization boundary.
       // Recipient authorization still comes from the authenticated session scope.
       const notificationRecipientEmails = await this.resolveNotificationRecipientEmails(
-        notificationAgentId,
+        notificationEmployeeId,
         sessionId
       );
-      const notificationAgentName = await this.resolveNotificationAgentName(notificationAgentId);
+      const notificationAgentName = await this.resolveNotificationAgentName(notificationEmployeeId);
       const notificationScope = this.resolveNotificationSessionScope(
-        notificationAgentId,
+        notificationEmployeeId,
         sessionId
       );
       const results = await this.pushNotificationService.sendTodoCompletedNotification(
         accessToken,
-        notificationAgentId,
+        notificationEmployeeId,
         sessionId,
         {
           agentName: notificationAgentName,
@@ -6784,7 +6784,7 @@ export class AgentManagementService {
   }
 
   public async sendAgentMessagePushNotification(
-    agentId: string,
+    employeeId: string,
     recipientName: string,
     sessionId: string,
     senderName: string,
@@ -6794,21 +6794,21 @@ export class AgentManagementService {
     const accessToken = await this.getCurrentUserAccessToken();
     if (!accessToken && !this.pushNotificationService.canUseManagedDeviceIdentity()) return;
     try {
-      const scope = this.resolveNotificationSessionScope(agentId, sessionId);
+      const scope = this.resolveNotificationSessionScope(employeeId, sessionId);
       const task = await this.resolveNotificationTaskContext(sessionId).catch(() => null);
       await this.pushNotificationService.sendAgentMessageNotification(
         accessToken,
-        agentId,
+        employeeId,
         sessionId,
         {
           senderName,
           recipientName:
-            (await this.resolveNotificationAgentName(agentId)),
+            (await this.resolveNotificationAgentName(employeeId)),
           message,
           ticketId: task?.taskTicketId,
           deviceId: scope.deviceId,
           allowedNotificationRecipientEmails: await this.resolveNotificationRecipientEmails(
-            agentId,
+            employeeId,
             sessionId
           ),
         }
@@ -6819,7 +6819,7 @@ export class AgentManagementService {
   }
 
   public async sendTaskCreatedPushNotification(
-    agentId: string,
+    employeeId: string,
     agentName: string,
     taskId: string,
     taskName: string,
@@ -6834,7 +6834,7 @@ export class AgentManagementService {
     }
   ): Promise<void> {
     console.log(
-      `🔔 [AgentManagementService] sendTaskCreatedPushNotification called: agent=${agentId}, task=${taskId}`
+      `🔔 [AgentManagementService] sendTaskCreatedPushNotification called: agent=${employeeId}, task=${taskId}`
     );
 
     if (!this.pushNotificationService) {
@@ -6852,12 +6852,12 @@ export class AgentManagementService {
 
     try {
       const sessionScope = options?.sessionId
-        ? this.resolveNotificationSessionScope(agentId, options.sessionId)
+        ? this.resolveNotificationSessionScope(employeeId, options.sessionId)
         : {};
-      const notificationAgentName = await this.resolveNotificationAgentName(agentId);
+      const notificationAgentName = await this.resolveNotificationAgentName(employeeId);
       const results = await this.pushNotificationService.sendTaskCreatedNotification(
         accessToken,
-        agentId,
+        employeeId,
         taskId,
         {
           agentName: notificationAgentName,
@@ -6888,7 +6888,7 @@ export class AgentManagementService {
   }
 
   public async sendTaskUpdatedPushNotification(
-    agentId: string,
+    employeeId: string,
     agentName: string,
     taskId: string,
     taskName: string,
@@ -6908,7 +6908,7 @@ export class AgentManagementService {
     if (options?.sessionId && ['needs_input', 'blocked', 'failed', 'errored'].includes(options.status ?? '')) {
       try {
         const { sendEmployeeAttentionReport } = await import('../devices/employee-attention-report');
-        const deliveredToManager = await sendEmployeeAttentionReport(agentId, options.sessionId,
+        const deliveredToManager = await sendEmployeeAttentionReport(employeeId, options.sessionId,
           options.progressMessage || `${taskName}: ${options.status}`, options.imageUrl,
           options.status === 'needs_input' ? 'needs_input' : options.status === 'blocked' ? 'blocked' : 'errored');
         if (deliveredToManager) return true;
@@ -6925,12 +6925,12 @@ export class AgentManagementService {
     }
     try {
       const sessionScope = options?.sessionId
-        ? this.resolveNotificationSessionScope(agentId, options.sessionId)
+        ? this.resolveNotificationSessionScope(employeeId, options.sessionId)
         : {};
-      const notificationAgentName = await this.resolveNotificationAgentName(agentId);
+      const notificationAgentName = await this.resolveNotificationAgentName(employeeId);
       const results = await this.pushNotificationService.sendTaskUpdatedNotification(
         accessToken,
-        agentId,
+        employeeId,
         taskId,
         {
           agentName: notificationAgentName,
@@ -6955,7 +6955,7 @@ export class AgentManagementService {
   }
 
   public async sendTodoCancelledPushNotification(
-    agentId: string,
+    employeeId: string,
     agentName: string,
     sessionId: string,
     todoId: string,
@@ -6964,7 +6964,7 @@ export class AgentManagementService {
     cancelledType?: string
   ): Promise<void> {
     console.log(
-      `🔔 [AgentManagementService] sendTodoCancelledPushNotification called: agent=${agentId}, session=${sessionId}, cancelledType=${cancelledType ?? 'none'}`
+      `🔔 [AgentManagementService] sendTodoCancelledPushNotification called: agent=${employeeId}, session=${sessionId}, cancelledType=${cancelledType ?? 'none'}`
     );
 
     if (!this.pushNotificationService) {
@@ -6982,21 +6982,21 @@ export class AgentManagementService {
 
     try {
       const notificationRecipientEmails = await this.resolveNotificationRecipientEmails(
-        agentId,
+        employeeId,
         sessionId
       );
       const results = await this.pushNotificationService.sendTodoCancelledNotification(
         accessToken,
-        agentId,
+        employeeId,
         sessionId,
         {
-          agentName: await this.resolveNotificationAgentName(agentId),
+          agentName: await this.resolveNotificationAgentName(employeeId),
           todoId,
           todoContent,
           cancelledReason,
           cancelledType,
           allowedNotificationRecipientEmails: notificationRecipientEmails,
-          ...this.resolveNotificationSessionScope(agentId, sessionId),
+          ...this.resolveNotificationSessionScope(employeeId, sessionId),
         }
       );
 
@@ -7019,7 +7019,7 @@ export class AgentManagementService {
    * Send a push notification when a tool requires approval
    */
   private async sendToolApprovalPushNotification(
-    agentId: string,
+    employeeId: string,
     agentName: string,
     sessionId: string,
     toolExecutionId: string,
@@ -7039,16 +7039,16 @@ export class AgentManagementService {
     try {
       // Relay credentials are optional for publishing authorized in-app attention.
       const accessToken = await this.getCurrentUserAccessToken();
-      const notificationAgentName = await this.resolveNotificationAgentName(agentId);
+      const notificationAgentName = await this.resolveNotificationAgentName(employeeId);
       const taskContext = await this.resolveNotificationTaskContext(sessionId);
       const isStillPending = () => {
         const entry = this.toolApprovalService.getPendingApproval(toolExecutionId);
-        return entry?.status === 'pending' && entry.agentId === agentId && entry.sessionId === sessionId;
+        return entry?.status === 'pending' && entry.employeeId === employeeId && entry.sessionId === sessionId;
       };
       if (!isStillPending()) return;
       const results = await this.pushNotificationService.sendToolApprovalNotification(
         accessToken,
-        agentId,
+        employeeId,
         sessionId,
         toolExecutionId,
         {
@@ -7061,7 +7061,7 @@ export class AgentManagementService {
           toolArgs,
           approvalImage,
           ...taskContext,
-          ...this.resolveNotificationSessionScope(agentId, sessionId),
+          ...this.resolveNotificationSessionScope(employeeId, sessionId),
           isStillPending,
         }
       );
@@ -7102,7 +7102,7 @@ export class AgentManagementService {
     context: ToolExecutionContext | undefined,
     preferences?: Record<string, boolean>
   ) {
-    if (!context?.agentId || !context.sessionId || context.employeeTaskDelegation) {
+    if (!context?.employeeId || !context.sessionId || context.employeeTaskDelegation) {
       throw new Error('Notification settings require the authenticated local user context');
     }
     // Remote callers must never inherit a different local account when their token is absent.
@@ -7152,7 +7152,7 @@ export class AgentManagementService {
   }
 
   async approvePendingTool(
-    agentId: string,
+    employeeId: string,
     toolExecutionId: string,
     manualActionId?: string,
     decisionOptions?: {
@@ -7170,7 +7170,7 @@ export class AgentManagementService {
     await approvals.ensureStorageLoaded();
     if (decisionGuard) await decisionGuard();
     const pending = approvals.getPendingApproval(toolExecutionId);
-    if (!pending || pending.agentId !== agentId) throw new Error('Original pending approval is unavailable');
+    if (!pending || pending.employeeId !== employeeId) throw new Error('Original pending approval is unavailable');
     if (decisionOptions) {
       await decisionOptions.beforeDecision(pending);
       if (approvals.getPendingApproval(toolExecutionId) !== pending) throw new Error('Approval changed');
@@ -7218,7 +7218,7 @@ export class AgentManagementService {
    * This records the rejection and resolves the original waiting tool call.
    */
   async rejectPendingTool(
-    agentId: string,
+    employeeId: string,
     toolExecutionId: string,
     reason?: string,
     options?: {
@@ -7240,7 +7240,7 @@ export class AgentManagementService {
     const hideReasonFromConversation = options?.hideReasonFromConversation === true;
     if (options?.decisionActor) {
       const pending = toolApprovalService.getPendingApproval(toolExecutionId);
-      if (!pending || pending.agentId !== agentId || !options.validate || !options.beforeDecision)
+      if (!pending || pending.employeeId !== employeeId || !options.validate || !options.beforeDecision)
         throw new Error('The exact pending approval is unavailable.');
       await options.beforeDecision(pending);
       const current = toolApprovalService.getPendingApproval(toolExecutionId);
@@ -7251,7 +7251,7 @@ export class AgentManagementService {
     const rejectionReason = reason?.trim();
     if (options?.decisionGuard) await options.decisionGuard();
     const authoritativeEntry = toolApprovalService.getPendingApproval(toolExecutionId);
-    if (authoritativeEntry && authoritativeEntry.agentId !== agentId) {
+    if (authoritativeEntry && authoritativeEntry.employeeId !== employeeId) {
       throw new Error('Pending approval agent mismatch');
     }
     const entry = toolApprovalService.consumePendingApproval(toolExecutionId, {
@@ -7261,14 +7261,14 @@ export class AgentManagementService {
       ...(options?.decisionActor ? { decisionActor: options.decisionActor } : {}),
     });
 
-    if (!entry || entry.agentId !== agentId) throw new Error('Original pending approval is unavailable');
+    if (!entry || entry.employeeId !== employeeId) throw new Error('Original pending approval is unavailable');
 
     const { arguments: toolArgs, sessionId, sessionPath, requestedAt } = entry;
     const resolvedToolId = entry.presentation.resolvedToolId || entry.toolName;
 
     if (sessionPath) {
       await this.logToolRejection(
-        agentId,
+        employeeId,
         resolvedToolId,
         toolArgs,
         {
@@ -7297,7 +7297,7 @@ export class AgentManagementService {
         timestamp: new Date().toISOString(),
         metadata: {
           provider: 'mcp',
-          agentId,
+          employeeId,
           sessionId: sessionId ?? null,
           source: 'automation',
           isExecuting: false,
@@ -7316,14 +7316,14 @@ export class AgentManagementService {
 
     verboseLog('🛑 [AgentManagementService] Paused action rejected:', {
       toolExecutionId,
-      agentId,
+      employeeId,
       sessionId,
       toolName: resolvedToolId,
       reason: reason || 'User rejected the request.',
     });
 
     if (sessionId) {
-      emitEventToSession(sessionId, rejectionEvent, agentId);
+      emitEventToSession(sessionId, rejectionEvent, employeeId);
     }
   }
 
@@ -7349,7 +7349,7 @@ export class AgentManagementService {
 
     for (const entry of pendingApprovals) {
       try {
-        await this.rejectPendingTool(entry.agentId, entry.id, reason, {
+        await this.rejectPendingTool(entry.employeeId, entry.id, reason, {
           hideReasonFromConversation: true,
         });
       } catch (error) {
@@ -7448,7 +7448,7 @@ export class AgentManagementService {
           error: 'Waiting interaction disappeared before the reply was delivered.',
         };
       }
-      await this.logApprovedToolExecutionStart(latest.agentId, resolvedEntry);
+      await this.logApprovedToolExecutionStart(latest.employeeId, resolvedEntry);
       this.reactivateChatTaskAfterApproval(fallbackSessionId);
       return {
         // A live execution owner receives the reply directly as its unresolved tool result.
@@ -7487,7 +7487,7 @@ export class AgentManagementService {
           latest.presentation.displayName.trim().length > 0
             ? latest.presentation.displayName.trim()
             : fallbackToolName) || 'tool execution';
-        const approvalSessionKey = fallbackSessionId || `${latest.agentId}:${latest.id}`;
+        const approvalSessionKey = fallbackSessionId || `${latest.employeeId}:${latest.id}`;
         const authResult = await requireBiometricToolApproval({
           cacheKey: approvalSessionKey,
           reason: `Approve ${approvalLabel}`,
@@ -7507,7 +7507,7 @@ export class AgentManagementService {
       }
 
       try {
-        const result = await this.approvePendingTool(latest.agentId, latest.id);
+        const result = await this.approvePendingTool(latest.employeeId, latest.id);
         return {
           handled: true,
           success: !result.isError,
@@ -7532,7 +7532,7 @@ export class AgentManagementService {
     if (normalizedDirectIntent === 'reject' || normalizedDirectIntent === 'rejected') {
       const reason = message || 'Rejected by user message';
       try {
-        await this.rejectPendingTool(latest.agentId, latest.id, reason, {
+        await this.rejectPendingTool(latest.employeeId, latest.id, reason, {
         });
         return {
           handled: true,
@@ -7574,7 +7574,7 @@ export class AgentManagementService {
 
       const fallbackReason = message || intentClassification.reason || 'Rejected by user message';
       try {
-        await this.rejectPendingTool(latest.agentId, latest.id, fallbackReason, {
+        await this.rejectPendingTool(latest.employeeId, latest.id, fallbackReason, {
         });
         if (DEBUG_REJECTION_REASON) {
           console.log('🔎 [RejectionReason] Rejected pending tool from unknown intent fallback', {
@@ -7633,7 +7633,7 @@ export class AgentManagementService {
           latest.presentation.displayName.trim().length > 0
             ? latest.presentation.displayName.trim()
             : fallbackToolName) || 'tool execution';
-        const approvalSessionKey = fallbackSessionId || `${latest.agentId}:${latest.id}`;
+        const approvalSessionKey = fallbackSessionId || `${latest.employeeId}:${latest.id}`;
         const authResult = await requireBiometricToolApproval({
           cacheKey: approvalSessionKey,
           reason: `Approve ${approvalLabel}`,
@@ -7653,7 +7653,7 @@ export class AgentManagementService {
       }
 
       try {
-        const result = await this.approvePendingTool(latest.agentId, latest.id);
+        const result = await this.approvePendingTool(latest.employeeId, latest.id);
         return {
           handled: true,
           success: !result.isError,
@@ -7677,7 +7677,7 @@ export class AgentManagementService {
 
     const reason = intentClassification.reason || message || 'Rejected by user message';
     try {
-      await this.rejectPendingTool(latest.agentId, latest.id, reason, {
+      await this.rejectPendingTool(latest.employeeId, latest.id, reason, {
       });
       if (DEBUG_REJECTION_REASON) {
         console.log('🔎 [RejectionReason] Rejected pending tool from user message', {
@@ -7709,7 +7709,7 @@ export class AgentManagementService {
   }
 
   private async logToolRejection(
-    agentId: string,
+    employeeId: string,
     toolName: string,
     args: any,
     rejection: {
@@ -7744,7 +7744,7 @@ export class AgentManagementService {
         role: 'tool', tool_name: toolName, tool_use_id: rejection.toolExecutionId,
         content: { isError: true, content: [{ type: 'text', text: rejectionReason || 'User rejected the request.' }] },
         arguments: sanitizeToolResponseForStorage(args), is_error: true, timestamp: rejection.rejectedAt,
-        metadata: { agentId, displayName: rejection.displayName, resolvedToolId: rejection.resolvedToolId,
+        metadata: { employeeId, displayName: rejection.displayName, resolvedToolId: rejection.resolvedToolId,
           approvalStatus: 'rejected', isExecuting: false },
       });
     } catch (error) {
@@ -7891,7 +7891,7 @@ export class AgentManagementService {
   }
 
   private async annotateLiveStreamToolStart(params: {
-    agentId: string;
+    employeeId: string;
     sessionId?: string;
     toolName: string;
     resolvedToolId?: string;
@@ -7900,8 +7900,8 @@ export class AgentManagementService {
     toolDisplayName: string;
     baseMetadata: Record<string, unknown>;
   }): Promise<void> {
-    const { agentId, sessionId, toolName, resolvedToolId, args, toolExecutionId } = params;
-    if (!agentId || !sessionId) {
+    const { employeeId, sessionId, toolName, resolvedToolId, args, toolExecutionId } = params;
+    if (!employeeId || !sessionId) {
       return;
     }
 
@@ -7911,7 +7911,7 @@ export class AgentManagementService {
     }
 
     const streamIdentity = await this.resolvePendingApprovalStreamIdentity({
-      agentId,
+      employeeId,
       sessionId,
       toolName,
       resolvedToolId,
@@ -7956,7 +7956,7 @@ export class AgentManagementService {
 
     try {
       await liveStreamController.annotateStreamAction({
-        agentId,
+        employeeId,
         sessionId,
         streamId,
         streamType: 'app',
@@ -7974,13 +7974,13 @@ export class AgentManagementService {
   }
 
   private async resolvePendingApprovalStreamIdentity(params: {
-    agentId: string;
+    employeeId: string;
     sessionId?: string;
     toolName?: string;
     resolvedToolId?: string;
     args: Record<string, any>;
   }): Promise<Partial<PendingApprovalEntry>> {
-    const { agentId, sessionId, toolName, resolvedToolId } = params;
+    const { employeeId, sessionId, toolName, resolvedToolId } = params;
     const args = params.args ?? {};
     const identity: Partial<PendingApprovalEntry> = {};
 
@@ -8031,13 +8031,13 @@ export class AgentManagementService {
       identity.appName = args.appName.trim();
     }
 
-    if (!agentId || !sessionId || !liveStreamController) {
+    if (!employeeId || !sessionId || !liveStreamController) {
       return identity;
     }
 
     const normalizedToolId = this.normalizeToolIdentifier(resolvedToolId ?? toolName);
     const matchedStream = await liveStreamController.findStreamForToolContext({
-      agentId,
+      employeeId,
       sessionId,
       normalizedToolId,
       hints,

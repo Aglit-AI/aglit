@@ -14,8 +14,8 @@ export function validAccountFolderGroup(v: unknown): v is AccountFolderGroupInpu
     !id(v.employee_id)||typeof v.enabled!=='boolean'||typeof v.deleted!=='boolean'||!Array.isArray(v.excludes)||v.excludes.length>64||
     v.excludes.some((p:unknown)=>typeof p!=='string'||!p||p.length>200||p.includes('\\')||p.split('/').includes('..')))return false;
   const s=v.source;
-  return exact(s,['device_id','agent_id','folder_id','identity_fingerprint','workspace_id'])&&
-    typeof s.device_id==='string'&&/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(s.device_id)&&id(s.agent_id)&&id(s.folder_id)&&
+  return exact(s,['device_id','employee_id','folder_id','identity_fingerprint','workspace_id'])&&
+    typeof s.device_id==='string'&&/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(s.device_id)&&id(s.employee_id)&&id(s.folder_id)&&
     typeof s.identity_fingerprint==='string'&&/^[a-f0-9]{64}$/.test(s.identity_fingerprint)&&
     (s.workspace_id===undefined||id(s.workspace_id));
 }

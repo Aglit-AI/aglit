@@ -17,7 +17,7 @@ Options:
   --guest-user <user>             Guest user for PowerShell Direct
                                   Default: aglit
   --guest-password <password>     Guest password for PowerShell Direct
-                                  Default: AGLIT_MANAGED_WINDOWS_GUEST_PASSWORD or REDACTED_GUEST_PASSWORD
+                                  Required: AGLIT_MANAGED_WINDOWS_GUEST_PASSWORD or --guest-password
   --development-toolchain-only   Prepare isolated Node/Git/pnpm tools; preserve VM/app/tunnel settings
   --install-candidate-dependencies  Install/build candidate API dependencies in development mode
   --start-candidate-api          Start isolated API as the interactive guest user (requires --device-id)
@@ -45,7 +45,7 @@ REMOTE_BOOTSTRAP_SCRIPT="$ROOT_DIR/scripts/deploy/bootstrap-managed-windows-gues
 HOST_ID=""
 TARGET_DEVICE_ID=""
 GUEST_USER="${AGLIT_MANAGED_WINDOWS_GUEST_USER:-aglit}"
-GUEST_PASSWORD="${AGLIT_MANAGED_WINDOWS_GUEST_PASSWORD:-REDACTED_GUEST_PASSWORD}"
+GUEST_PASSWORD="${AGLIT_MANAGED_WINDOWS_GUEST_PASSWORD:-}"
 TARGET_DISK_SIZE_GB="${AGLIT_MANAGED_WINDOWS_DISK_SIZE_GB:-200}"
 DEVELOPMENT_TOOLCHAIN_ONLY=0
 INSTALL_CANDIDATE_DEPENDENCIES=0
@@ -138,6 +138,11 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+
+if [[ -z "$GUEST_PASSWORD" ]]; then
+  echo "Set AGLIT_MANAGED_WINDOWS_GUEST_PASSWORD or supply --guest-password for the original guest account" >&2
+  exit 1
+fi
 
 if [[ -z "$HOST_ID" && -z "$TARGET_DEVICE_ID" ]]; then
   echo "Either --host-id or --device-id is required" >&2

@@ -7,7 +7,7 @@ import path from 'node:path';
 import { app, safeStorage, shell } from 'electron';
 import { PROVIDER_MODELS } from '@aglit-ai/types';
 import { LocalAccountVault, type LocalAccountProvider } from '../../host-setup-shared/src/native/local-account-vault';
-import { LocalAccountKeyStore } from './local-account-key-store';
+import { LocalAccountKeyStore, ProtectedLocalAccountStorageError, protectedLocalAccountStoragePhases } from './local-account-key-store';
 import { loginCustomerCodex } from './customer-codex-login';
 import { resolveCustomerCodexLoginCommand } from './customer-codex-command';
 import { createCustomerLocalOsOwner, sameLocalOsIdentity, type CustomerLocalOsPrincipal } from './customer-local-os-owner';
@@ -16,7 +16,7 @@ import {projectCustomerCodexOAuthCredential} from './customer-codex-oauth-projec
 import type { CustomerOAuthProvider } from '../../host-setup-shared/src/contracts/customer-oauth-account';
 
 /** Account access is bound to the original local OS principal. */
-export function mountCustomerControllerAccounts(assertRuntime: () => void, options: { oauthLibraryPath?: string; profile?: string } = {}) {
+export function mountCustomerControllerAccounts(assertRuntime: () => void, options: { oauthLibraryPath?: string; profile?: string; oauthWindow?(): import('electron').BrowserWindow | null } = {}) {
   // Source-held context selection; a renderer never supplies this profile.
   const profile = options.profile ?? app.getPath('userData');
   if (!path.isAbsolute(profile) || path.resolve(profile) !== profile) throw new Error('Original absolute account profile required');
@@ -28,17 +28,19 @@ export function mountCustomerControllerAccounts(assertRuntime: () => void, optio
     if (closed || disposing || !app.isReady() || process.platform !== 'darwin') throw new Error('Protected account import unavailable');
     if (vault) return vault;
     const root = path.join(profile, 'protected-local-accounts');
-    let fresh = false;
-    try { fs.mkdirSync(root, { mode: 0o700 }); fresh = true; } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
     const store = new LocalAccountKeyStore(root, safeStorage);
     try {
-      key = fresh ? store.create() : store.load();
+      key = store.initialize();
       vault = new LocalAccountVault(path.join(root, 'accounts'), key, {
         codex: PROVIDER_MODELS.codex.map(v => v.id), claude: PROVIDER_MODELS.claude.map(v => v.id),
         grok: PROVIDER_MODELS.grok.map(v => v.id),
       });
       return vault;
-    } catch { key?.fill(0); key = undefined; throw new Error('Original protected account vault required'); }
+    } catch (error) {
+      const phase = error instanceof ProtectedLocalAccountStorageError && protectedLocalAccountStoragePhases.includes(error.phase) ? error.phase : 'unknown';
+      try { console.error(JSON.stringify({kind:'aglit-protected-account-vault-failed-v1',phase})); } catch { /* Diagnostics cannot change custody or renderer errors. */ }
+      key?.fill(0); key = undefined; throw new Error('Original protected account vault required');
+    }
   };
   const credentialOwner = (owner: CustomerLocalOsPrincipal) => async () => {
     // UI cancellation cannot revoke custody of an already rotated credential.
@@ -129,7 +131,7 @@ export function mountCustomerControllerAccounts(assertRuntime: () => void, optio
         return await trackCredentialOperation(customerOAuthAccount({ provider, mode, ownerId: owner.installationId, vault: ensure(), signal,
           executable: options.oauthLibraryPath ?? path.join(process.resourcesPath, 'cli-proxy-api', 'cli-proxy-api'),
           profileRoot: path.join(profile, 'protected-local-accounts', 'oauth-profiles'),
-          assertOwner: live, assertCredentialOwner: credentialOwner(owner),
+          assertOwner: live, assertCredentialOwner: credentialOwner(owner), oauthWindow: options.oauthWindow,
           async openOAuthUrl(url) {
             await live(); await shell.openExternal(url);
           },

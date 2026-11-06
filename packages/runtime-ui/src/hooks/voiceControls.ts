@@ -5,7 +5,7 @@ type RecordingState = 'idle' | 'connecting' | 'recording' | 'processing' | 'erro
 
 export interface UseVoiceServiceOptions {
   /** Agent ID for this voice session */
-  agentId: string;
+  employeeId: string;
   /** Chat session ID */
   sessionId: string;
   /** Agent name for context */

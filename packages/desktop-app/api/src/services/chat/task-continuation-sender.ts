@@ -31,17 +31,17 @@ export async function resolveTaskContinuationSender(
       },
     };
   }
-  const sourceAgentId = context?.agentId?.trim();
-  if (!sourceAgentId) {
+  const sourceEmployeeId = context?.employeeId?.trim();
+  if (!sourceEmployeeId) {
     return { author: { kind: 'agent', id: 'task-runtime', displayName: 'Task runtime' } };
   }
-  const profile = await getAgent(sourceAgentId);
+  const profile = await getAgent(sourceEmployeeId);
   const origin = await getOrigin?.(context);
   return {
     author: {
       kind: 'agent',
-      id: sourceAgentId,
-      displayName: profile?.name?.trim() || sourceAgentId,
+      id: sourceEmployeeId,
+      displayName: profile?.name?.trim() || sourceEmployeeId,
       ...(origin ? { origin } : {}),
     },
   };

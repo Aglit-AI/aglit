@@ -62,14 +62,14 @@ export function isHiddenSessionId(sessionId: string | null | undefined): boolean
 /**
  * Check if an agent ID represents a hidden/ephemeral agent.
  */
-export function isHiddenAgentId(agentId: string | null | undefined): boolean {
-  if (!agentId) return false;
+export function isHiddenEmployeeId(employeeId: string | null | undefined): boolean {
+  if (!employeeId) return false;
   return (
-    agentId.startsWith(INTENT_CLASSIFIER_AGENT_PREFIX) ||
-    agentId.startsWith(APPROVAL_CLASSIFIER_AGENT_PREFIX) ||
-    agentId.startsWith(AGENT_LEARNING_AGENT_PREFIX) ||
-    agentId === 'completion-proof-verifier' ||
-    agentId.startsWith('completion-proof-verifier')
+    employeeId.startsWith(INTENT_CLASSIFIER_AGENT_PREFIX) ||
+    employeeId.startsWith(APPROVAL_CLASSIFIER_AGENT_PREFIX) ||
+    employeeId.startsWith(AGENT_LEARNING_AGENT_PREFIX) ||
+    employeeId === 'completion-proof-verifier' ||
+    employeeId.startsWith('completion-proof-verifier')
   );
 }
 
@@ -138,7 +138,7 @@ export function isValidChatModeParam(value: unknown): value is ChatModeParam {
  */
 export interface ActiveSessionSnapshot {
   streamId: string;
-  agentId: string;
+  employeeId: string;
   sessionId?: string;
   startTime: number;
   status?: 'starting' | 'active' | 'stopped' | 'ended';
@@ -205,7 +205,7 @@ export interface ToolPreviewNavigation {
   kind: 'chat';
   path: string;
   sessionId: string;
-  agentId: string;
+  employeeId: string;
   deviceId: string;
 }
 
@@ -218,7 +218,7 @@ export interface SessionPausedAction extends AttachmentIdentity {
   status: 'pending' | 'approved' | 'rejected'; // Current status for the paused action lifecycle
   createdAt: Date; // When the action was paused awaiting user input
   updatedAt?: Date; // When the action was resolved (approved/rejected)
-  agentId: string; // Agent owning the paused action
+  employeeId: string; // Agent owning the paused action
   sessionId?: string; // Session that contains the paused action (may be absent for detached flows)
   tool?: {
     name: string; // Requested tool name (as emitted by the provider)
@@ -349,7 +349,7 @@ export interface SessionContext {
   /** Whether the latest preview snippet should be rendered as reasoning (italic). */
   recentPreviewLatestIsReasoning?: boolean;
   /** All agents that contributed entries to this shared session. */
-  participantAgentIds?: string[];
+  participantEmployeeIds?: string[];
   /** Display names for the agents that contributed entries to this shared session. */
   participantAgentNames?: string[];
   /** Emails invited to send messages in this chat. */
@@ -418,7 +418,7 @@ export interface AggregatedBugReport {
   bug: SessionBugReport;
   recordedAt: string;
   source: BugReportSource;
-  agentId?: string;
+  employeeId?: string;
   agentName?: string;
   sessionId?: string;
   sessionTitle?: string;
@@ -433,7 +433,7 @@ export interface AggregatedBugReport {
  */
 export interface SessionConversation {
   id: string; // session-id (e.g., "session-1759295727504-a9963ewue")
-  agentId: string; // Agent this session belongs to
+  employeeId: string; // Agent this session belongs to
   agentName: string; // Display name of the agent
   sessionPath: string; // Full path to session directory
   startTime: Date; // When the session was created
@@ -531,7 +531,7 @@ export interface SubsessionSummary {
   parentToolExecutionId: string;
   toolPresentation?: ToolPresentation;
   childSessionId: string;
-  childAgentId: string;
+  childEmployeeId: string;
   title: string;
   status: 'queued' | 'active' | 'paused' | 'completed' | 'error';
   createdAt: string;
@@ -724,7 +724,7 @@ export interface SanitizedSessionContext {
   recentPreviewLatestMessage?: string;
   recentPreviewLatestKind?: string;
   recentPreviewLatestIsReasoning?: boolean;
-  participantAgentIds?: string[];
+  participantEmployeeIds?: string[];
   participantAgentNames?: string[];
 }
 
@@ -733,7 +733,7 @@ export interface SanitizedSessionContext {
  */
 export interface RemoteConversationSummary {
   id: string;
-  agentId: string;
+  employeeId: string;
   agentName: string;
   title: string;
   lastActivity: Date;
@@ -753,7 +753,7 @@ export interface RemoteConversationSummary {
  */
 export interface ConversationSummary {
   id: string;
-  agentId: string;
+  employeeId: string;
   agentName: string;
   title: string;
   lastActivity: Date;
@@ -779,7 +779,7 @@ export interface ConversationSummary {
  */
 export interface SessionMetadata {
   sessionId: string;
-  agentId: string;
+  employeeId: string;
   sessionPath: string;
   createdAt: Date;
   lastActivity: Date;
@@ -824,7 +824,7 @@ export interface ConversationLogEntry {
     /** Exclude internal bookkeeping entries from user-visible conversation history. */
     toolUse?: string; // Tool name if this message triggered tool use
     sessionId?: string;
-    agentId?: string;
+    employeeId?: string;
     provider?: string; // LLM provider (claude, codex, etc.)
     model?: string; // Model name
     mode?: string; // Execution mode (one-shot, interactive, etc.)
@@ -863,7 +863,7 @@ export interface SystemFinalizeArguments {
  * Options for querying session history
  */
 export interface SessionHistoryQuery {
-  agentId?: string; // Filter by specific agent
+  employeeId?: string; // Filter by specific agent
   limit?: number; // Max number of conversations to return
   offset?: number; // Number of newest matching conversations to skip
   sortBy?: 'startTime' | 'lastActivity' | 'title';
@@ -894,7 +894,7 @@ export interface SessionHistoryResponse {
  */
 export interface ConversationSearchResult {
   sessionId: string;
-  agentId: string;
+  employeeId: string;
   agentName?: string;
   title: string;
   snippet: string; // Text snippet with match highlighted

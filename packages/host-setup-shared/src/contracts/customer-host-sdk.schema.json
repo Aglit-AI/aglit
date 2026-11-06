@@ -200,10 +200,10 @@
           "type": "object",
           "additionalProperties": false,
           "required": [
-            "agentId"
+            "employeeId"
           ],
           "properties": {
-            "agentId": {
+            "employeeId": {
               "type": "string",
               "minLength": 1,
               "maxLength": 256,
@@ -323,7 +323,7 @@
         "namespace",
         "epoch",
         "deviceId",
-        "agentId",
+        "employeeId",
         "sessionId",
         "workspaceId"
       ],
@@ -343,7 +343,7 @@
           "type": "string",
           "minLength": 1
         },
-        "agentId": {
+        "employeeId": {
           "type": "string",
           "minLength": 1
         },

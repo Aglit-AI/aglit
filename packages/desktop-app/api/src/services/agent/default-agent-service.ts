@@ -2,7 +2,7 @@ import type { AgentConfig } from '@aglit-ai/types';
 
 import { DefaultConfigurationService } from '../default-configuration-service';
 
-import { ROOT_AGENT, ROOT_AGENT_ID } from './system/root-agent';
+import { ROOT_AGENT, ROOT_EMPLOYEE_ID } from './system/root-agent';
 
 export class DefaultAgentService {
   static getAllAgents(): AgentConfig[] {
@@ -20,11 +20,11 @@ export class DefaultAgentService {
     return Array.from(merged.values());
   }
 
-  static getAgentById(agentId: string): AgentConfig | null {
-    if (agentId === ROOT_AGENT_ID) {
+  static getAgentById(employeeId: string): AgentConfig | null {
+    if (employeeId === ROOT_EMPLOYEE_ID) {
       return ROOT_AGENT;
     }
 
-    return DefaultConfigurationService.getDefaultById('agents', agentId);
+    return DefaultConfigurationService.getDefaultById('agents', employeeId);
   }
 }

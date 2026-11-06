@@ -8,7 +8,9 @@ import { deploymentPolicy, type DeploymentEnv } from './deployment';
 import { AuthProviderError, type AccountAuthIdentity } from './provider-spi';
 
 export type FederatedLoginEnv = DeploymentEnv & PasskeyEnv & {
+  AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY?:string;
   __aglitReportLogin?: (email: string) => Promise<void>;
+  AGLIT_ARTIFACTS?: import('@cloudflare/workers-types').R2Bucket;
   USER_REGISTRY: KVNamespace; USER_SESSIONS: KVNamespace; EMAIL_TO_USER_ID?: KVNamespace;
 };
 /** The issuer/subject pair owns the account. Email never links an OIDC identity

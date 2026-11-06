@@ -1,7 +1,7 @@
 const {
   createChat,
   baseUrl,
-  agentId,
+  employeeId,
   makeSessionId,
   enableAutoApproveTools,
   unwrapResult,
@@ -14,8 +14,8 @@ async function runChatExample() {
   try {
     const response = await createChat({
       baseUrl,
-      executorAgentId: agentId,
-      targetAgentId: agentId,
+      executorEmployeeId: employeeId,
+      targetEmployeeId: employeeId,
       initialText: 'Say hello from the SDK examples.',
       sessionId,
       x_aglit_ai_tool_reason: 'SDK examples: create chat',

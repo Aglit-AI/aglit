@@ -238,7 +238,7 @@ try{
 `;
 
 export type CustomerWindowsNativeAssetsReceipt = Readonly<{
-  kind:'aglit-customer-windows-native-assets-receipt-v4';operationId:string;agentId:string;sessionId:string;
+  kind:'aglit-customer-windows-native-assets-receipt-v4';operationId:string;employeeId:string;sessionId:string;
   ownerSha256:string;workerSha256:string;launchHelperSha256:string;initialInstallerSha256:string;
   vendor?:Readonly<{version:string;pluginVersion:string;packageFullName:string;manifestSha256:string;componentsSha256:string}>;
   initialInstall:'not-needed'|'requested'|'registered'|'existing-registration';
@@ -280,10 +280,10 @@ function powerShell(script:string,input:unknown,signal:AbortSignal,maximumMs:num
 
 /** Registry authorization must precede this call. IDs select an already-owned
  * configured agent/session; native SID/hardware/profile and SDK prove custody. */
-async function ensureOriginalScope(scope:{agentId:string;sessionId:string;signal?:AbortSignal}):Promise<CustomerWindowsNativeAssetsReceipt>{
+async function ensureOriginalScope(scope:{employeeId:string;sessionId:string;signal?:AbortSignal}):Promise<CustomerWindowsNativeAssetsReceipt>{
   if(!scope||typeof scope!=='object'||Array.isArray(scope)||process.platform!=='win32'||process.arch!=='x64'||process.env.AGLIT_LOCAL_GUEST!=='1'||
-    Object.keys(scope).some(key=>!['agentId','sessionId','signal'].includes(key))||
-    !/^[A-Za-z0-9_-]{1,128}$/.test(scope.agentId)||!/^[A-Za-z0-9_-]{1,128}$/.test(scope.sessionId))
+    Object.keys(scope).some(key=>!['employeeId','sessionId','signal'].includes(key))||
+    !/^[A-Za-z0-9_-]{1,128}$/.test(scope.employeeId)||!/^[A-Za-z0-9_-]{1,128}$/.test(scope.sessionId))
     throw new CustomerWindowsNativeAssetMigrationError('owner-or-session-unavailable');
   const profile=PathManager.getUserDataPath(),owner=readCustomerGuestLocalOwner(profile);
   if(owner?.kind!=='customer-windows-local-guest-owner-v1')throw new CustomerWindowsNativeAssetMigrationError('owner-or-session-unavailable');
@@ -295,12 +295,12 @@ async function ensureOriginalScope(scope:{agentId:string;sessionId:string;signal
   const assertScope=async()=>{
     signal.throwIfAborted();custody.assertOwner();custody.prove(profile,true);
     const receipt=await container.resolve(FileStorageManager).get<unknown>('customer-local-guest-configuration-v1','agent');
-    if(!matchesCustomerGuestLocalConfigurationReceipt(receipt,owner)||receipt.agentId!==scope.agentId)throw new CustomerWindowsNativeAssetMigrationError('owner-or-session-unavailable');
-    const session=path.win32.join(profile,'agents',scope.agentId,'sessions',scope.sessionId);PathManager.assertRuntimeOwnedSessionPath(session);
+    if(!matchesCustomerGuestLocalConfigurationReceipt(receipt,owner)||receipt.employeeId!==scope.employeeId)throw new CustomerWindowsNativeAssetMigrationError('owner-or-session-unavailable');
+    const session=path.win32.join(profile,'agents',scope.employeeId,'sessions',scope.sessionId);PathManager.assertRuntimeOwnedSessionPath(session);
     await assertCustomerNativeBrowserSession(profile,scope.sessionId,signal);custody.assertOwner();signal.throwIfAborted();
   };
   await assertScope();
-  const key=JSON.stringify([profile,ownerSha256,scope.agentId,scope.sessionId]);
+  const key=JSON.stringify([profile,ownerSha256,scope.employeeId,scope.sessionId]);
   if(pending){if(pending.key!==key)throw Error('Native public asset preparation is busy');const result=await pending.promise;await assertScope();return result;}
   const operation=Promise.resolve().then(async()=>{
     await assertScope();
@@ -315,7 +315,7 @@ async function ensureOriginalScope(scope:{agentId:string;sessionId:string;signal
     let registered:Vendor|undefined,initialInstall:CustomerWindowsNativeAssetsReceipt['initialInstall']='not-needed';
     const record=(state:CustomerWindowsNativeAssetsReceipt['state'],facts:{stage?:number;guard?:number;failure?:NativeAssetsFailure}={})=>{
       const value:CustomerWindowsNativeAssetsReceipt=Object.freeze({kind:'aglit-customer-windows-native-assets-receipt-v4',operationId,
-        agentId:scope.agentId,sessionId:scope.sessionId,ownerSha256,workerSha256:customerWindowsNativePublicAssetWorkerSha256,
+        employeeId:scope.employeeId,sessionId:scope.sessionId,ownerSha256,workerSha256:customerWindowsNativePublicAssetWorkerSha256,
         launchHelperSha256:customerWindowsNativeAppLaunchSha256,initialInstallerSha256:customerWindowsInitialCodexInstallSha256,initialInstall,
         ...(registered?{vendor:Object.freeze({version:registered.version,pluginVersion:registered.pluginVersion,packageFullName:registered.packageFullName,manifestSha256:registered.manifestSha256,componentsSha256:digest(JSON.stringify(registered.files))})}:{}),
         state,toolVerification:'not-performed',nativeRuntimeHandoff:nativeConnectionVerified?'live-verified':'unverified',

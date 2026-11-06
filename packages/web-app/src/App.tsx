@@ -155,7 +155,7 @@ const resolveRemoteDocumentRedirectUrl = (to: string): string => {
     return nextUrl.toString();
   }
   if (
-    nextUrl.pathname.startsWith('/employees/') ||
+    nextUrl.pathname.startsWith('/devices/') ||
     nextUrl.pathname.startsWith('/remote-access/') ||
     nextUrl.pathname.startsWith('/agents/')
   ) {
@@ -519,7 +519,7 @@ function App() {
   const nativeHost=typeof window!=='undefined'&&window.location.origin===APP_ORIGIN&&
     getCustomerLocalSetupBridge()&&!new URLSearchParams(window.location.search).has('cloud')&&
     new URLSearchParams(window.location.search).get('login')!=='1'&&
-    !window.location.pathname.startsWith('/employees/')&&!window.location.pathname.startsWith('/remote-access/');
+    !window.location.pathname.startsWith('/devices/')&&!window.location.pathname.startsWith('/remote-access/');
   if(nativeHost&&window.location.pathname!=='/setup/local-employee')return <HardDocumentRedirect to="/setup/local-employee"/>;
   if(typeof window!=='undefined'&&window.location.pathname==='/setup/local-employee')return <Suspense fallback={APP_ROUTE_FALLBACK}><CustomerHostConsolePage/></Suspense>;
   return (
@@ -549,7 +549,7 @@ function App() {
               }
             />
             <Route
-              path="/employees/*"
+              path="/devices/*"
               element={
                 <HardDocumentRedirect to={location.pathname + location.search + location.hash} />
               }

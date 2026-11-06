@@ -12,7 +12,7 @@ import { resolveWorkspaceScope } from '../services/tool/first-party-providers/sy
 import { resolveLocalAttentionOwner } from '../services/remote/notification-session-scope';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { prepareRemoteChannelResponse, admitPreparedRemoteChannel } from './remote-channel-principal';
-import { resolveOwnerPipelineEndpoints, ownerPipelineAgentId } from '../services/core/native-pipeline-owner-scope';
+import { resolveOwnerPipelineEndpoints, ownerPipelineEmployeeId } from '../services/core/native-pipeline-owner-scope';
 
 const { verifyThirdPartyDeviceRequest } = require('../../../../public-api/src/worker/third-party-api/device-signature-auth') as {
   verifyThirdPartyDeviceRequest(input: Record<string, unknown>): Promise<any>;
@@ -39,7 +39,7 @@ export async function resolveNativePipelinePeer(storage: FileStorageManager, sou
     return { sourceDeviceId, targetDeviceId, scopeKind: 'owner-account' as const, ownerId: owner.ownerId,
       workspaceId: undefined, targetKeyFingerprint: createHash('sha256').update(createPublicKey(owner.keys.get(targetDeviceId)!).export({ type: 'spki', format: 'der' })).digest('hex'), keys: owner.keys, privateKey, targetOwnerEmail: owner.email,
       sourceKeyFingerprint: createHash('sha256').update(createPublicKey(owner.keys.get(sourceDeviceId)!).export({ type: 'spki', format: 'der' })).digest('hex'),
-      targetAgentId: ownerPipelineAgentId(targetDeviceId) };
+      targetEmployeeId: ownerPipelineEmployeeId(targetDeviceId) };
   }
   const scope = await resolveWorkspaceScope(storage, {});
   if (!scope.workspaceId || !/^[A-Za-z0-9_-]{1,256}$/.test(scope.workspaceId) ||
@@ -58,7 +58,7 @@ export async function resolveNativePipelinePeer(storage: FileStorageManager, sou
     throw Error('Native pipeline target identity denied');
   return { sourceDeviceId, targetDeviceId, workspaceId: scope.workspaceId,
     sourceKeyFingerprint: createHash('sha256').update(createPublicKey(sourceKey).export({ type: 'spki', format: 'der' })).digest('hex'),
-    keys, privateKey, targetOwnerEmail, targetAgentId: targets[0].agentId };
+    keys, privateKey, targetOwnerEmail, targetEmployeeId: targets[0].employeeId };
 }
 
 export async function authenticateNativePipelineChannel(req: Request, res: Response): Promise<boolean> {
@@ -74,8 +74,8 @@ export async function authenticateNativePipelineChannel(req: Request, res: Respo
     if (JSON.stringify(envelope) !== rawBody || envelope.method !== 'POST' || envelope.path !== routePath)
       return deny(403, 'Sealed native pipeline route mismatch');
     const peer = await resolveNativePipelinePeer(container.resolve<FileStorageManager>('StorageManager'), envelope.sourceDeviceId,
-      envelope.agentId === ownerPipelineAgentId(envelope.targetDeviceId) ? 'owner-account' : undefined);
-    if (peer.targetDeviceId !== envelope.targetDeviceId || peer.targetAgentId !== envelope.agentId)
+      envelope.employeeId === ownerPipelineEmployeeId(envelope.targetDeviceId) ? 'owner-account' : undefined);
+    if (peer.targetDeviceId !== envelope.targetDeviceId || peer.targetEmployeeId !== envelope.employeeId)
       return deny(403, 'Sealed native pipeline destination mismatch');
     const headers = new Headers();
     for (const [key, value] of Object.entries(req.headers)) if (typeof value === 'string') headers.set(key, value);

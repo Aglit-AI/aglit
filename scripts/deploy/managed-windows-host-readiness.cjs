@@ -48,12 +48,12 @@ function configuration(registry, workspaces, deviceId, catalog) {
     if (fingerprint(entry.primaryLaptopPublicKey) !== fingerprint(registered.deviceIdentity.publicKey))
       fail('invalid_roster', 'Workspace employee key does not match the reviewed device registry.');
     one((workspace.employeeTeams ?? []).filter(x => [x.managerDeviceId, ...x.icDeviceIds].includes(id)), 'member team');
-    return { deviceId: id, employeeId: entry.employeeId, agentId: entry.agentId, publicKeyFingerprint: fingerprint(entry.primaryLaptopPublicKey) };
+    return { deviceId: id,  employeeId: entry.employeeId, publicKeyFingerprint: fingerprint(entry.primaryLaptopPublicKey) };
   });
   const self = members.find(x => x.deviceId === deviceId);
-  if (self.agentId !== reference.primaryAssistantAgentId) fail('invalid_roster', 'Registered assistant does not match the team assignment.');
+  if (self.employeeId !== reference.primaryAssistantEmployeeId) fail('invalid_roster', 'Registered assistant does not match the team assignment.');
   return { deviceId, deviceName: device.deviceName, workspaceId: workspace.workspaceId, slug: reference.slug,
-    agentId: self.agentId, teamId: team.id, teamName: team.name, taskIdPrefix: team.taskIdPrefix,
+    employeeId: self.employeeId, teamId: team.id, teamName: team.name, taskIdPrefix: team.taskIdPrefix,
     members,
     runtimeResources: read(path.join(__dirname, '../../packages/root-workspace/package.json')).files.filter(file => /^skills\/[^/]+\/(?:[^/]+\/)*[^/]+\.md$/.test(file)) };
 }
@@ -84,11 +84,11 @@ function payload(resourcesRoot, config, baselineRoot) {
   if (team.name !== config.teamName || JSON.stringify([team.managerDeviceId, ...team.icDeviceIds]) !== JSON.stringify(config.members.map(x => x.deviceId)))
     fail('team_mismatch', 'Payload team differs from the reviewed team roster; rebuild the workspace artifacts.');
   const assignments = config.members.map(member => {
-    const assignment = one((metadata.deviceAssignments ?? []).filter(x => x.employeeId === member.employeeId && x.agentId === member.agentId && x.primaryLaptopDeviceId === member.deviceId), 'payload employee assignment');
+    const assignment = one((metadata.deviceAssignments ?? []).filter(x => x.employeeId === member.employeeId && x.employeeId === member.employeeId && x.primaryLaptopDeviceId === member.deviceId), 'payload employee assignment');
     if (fingerprint(assignment.primaryLaptopPublicKey) !== member.publicKeyFingerprint)
       fail('identity_mismatch', 'Payload employee signing key does not match the registered identity.');
     if (!(metadata.employeeIds ?? []).includes(member.employeeId)) fail('invalid_roster', 'Payload employee is missing from its roster.');
-    one(agents.filter(x => x.id === member.agentId), 'payload assistant');
+    one(agents.filter(x => x.id === member.employeeId), 'payload assistant');
     return assignment;
   });
   return { metadataPath, agentsPath, metadata, agents, team, assignments };
@@ -104,7 +104,7 @@ function configure(resourcesRoot, config) {
   const p = payload(resourcesRoot, config);
   // The loader restores this canonical bundled location on every refresh. An imported
   // pointer elsewhere cannot permanently override its default assistant/team.
-  const metadata = { ...p.metadata, primaryAssistantAgentId: config.agentId, primaryAssistantName: config.deviceName,
+  const metadata = { ...p.metadata, primaryAssistantEmployeeId: config.employeeId, primaryAssistantName: config.deviceName,
     teamId: config.teamId, teamName: config.teamName, taskIdPrefix: config.taskIdPrefix,
     employeeTeams: [p.team],
     employeeIds: p.assignments.map(x => x.employeeId), deviceAssignments: p.assignments };
@@ -112,7 +112,7 @@ function configure(resourcesRoot, config) {
   delete metadata.remoteAccessAllowedEmailPatternsOverride;
   const backups = path.join(resourcesRoot, 'workspaces', '.bootstrap-backups', `${Date.now()}-${process.pid}`);
   fs.mkdirSync(backups, { recursive: true });
-  for (const [file, value] of [[p.metadataPath, metadata], [p.agentsPath, p.agents.filter(x => config.members.some(m => m.agentId === x.id))]]) {
+  for (const [file, value] of [[p.metadataPath, metadata], [p.agentsPath, p.agents.filter(x => config.members.some(m => m.employeeId === x.id))]]) {
     fs.copyFileSync(file, path.join(backups, path.basename(file)));
     const temporary = `${file}.bootstrap-${process.pid}`;
     fs.writeFileSync(temporary, JSON.stringify(value, null, 2)); fs.renameSync(temporary, file);
@@ -188,13 +188,13 @@ async function runtime(resourcesRoot, config) {
   await check('device-signing-key', async () => installedIdentity(config, true));
   await check('workspace-team', async () => {
     const p = payload(resourcesRoot, config);
-    if (p.metadata.teamId !== config.teamId || p.metadata.teamName !== config.teamName || p.metadata.primaryAssistantAgentId !== config.agentId)
+    if (p.metadata.teamId !== config.teamId || p.metadata.teamName !== config.teamName || p.metadata.primaryAssistantEmployeeId !== config.employeeId)
       fail('workspace_not_configured', 'Canonical bundled workspace has not adopted the assigned team/assistant.');
     const sdk = require(path.join(resourcesRoot, 'app.asar.unpacked', 'node_modules', '@aglit-ai', 'sdk'));
     const result = await sdk.callLocalSdkIpc({ method: 'GET', path: '/workspaces?includeInternal=true' }, { timeoutMs: 10000 });
     const reference = one((result.references ?? []).filter(x => x.id === config.workspaceId), 'installed workspace reference');
     if (reference.teamId !== config.teamId || reference.teamName !== config.teamName ||
-        reference.primaryAssistantAgentId !== config.agentId || reference.primaryAssistantName !== config.deviceName)
+        reference.primaryAssistantEmployeeId !== config.employeeId || reference.primaryAssistantName !== config.deviceName)
       fail('workspace_not_adopted', 'Running app has not adopted the registered team and assistant.');
   });
   await check('local-runtime', async () => {

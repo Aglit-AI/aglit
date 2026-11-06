@@ -7,7 +7,7 @@ media belongs to the todo, agent, session, or a completed product action.
 
 1. Create the todo before producing its completion proof.
 2. Produce fresh media through a completed audited tool execution in the same agent and session.
-3. Use the exact `/session-assets/<agentId>/<sessionId>/...` URI returned by that execution.
+3. Use the exact `/session-assets/<employeeId>/<sessionId>/...` URI returned by that execution.
 4. Resolve the media without shared-storage fallback and derive its timestamp from the completed
    producer execution.
 5. Reject stale media and media already used to complete another todo.

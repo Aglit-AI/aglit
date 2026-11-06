@@ -1,3 +1,6 @@
+import {selectedAccountServerOrigin} from '../services/user/account-server-state';
+import {accountServerController} from '../services/user/account-server-service';
+import {requireLocalSdkHttpAuthorization} from '../middleware/local-sdk-http-authorization';
 /**
  * User OAuth Router - OAuth authentication for user management.
  */
@@ -1005,6 +1008,8 @@ export class UserOAuthRouter {
         return createBearerAuthHeaders(spoof.spoofToken);
       }
     }
+    if(session.publicApiSession?.origin&&session.publicApiSession.origin!==new URL(getAppBaseUrl()).origin)throw Error('Account server mismatch');
+    if(session.tokens.accessToken.startsWith('aglit-session-v1.'))return createBearerAuthHeaders(session.tokens.accessToken);
     const publicApiSessionId = session.publicApiSession?.sessionId?.trim();
     if (publicApiSessionId) {
       const headers: Record<string, string> = {
@@ -2086,6 +2091,7 @@ export class UserOAuthRouter {
    */
   private async getCurrentUser(req: Request, res: Response) {
     try {
+      if(selectedAccountServerOrigin())await this.loadUnifiedStorage();
       if (!this.unifiedStorage) {
         await this.loadUnifiedStorage();
       }
@@ -2221,6 +2227,7 @@ export class UserOAuthRouter {
   }
 
   private async getCurrentActiveSession(): Promise<UserOAuthSession | null> {
+    if(selectedAccountServerOrigin())await this.loadUnifiedStorage();
     if (!this.unifiedStorage) {
       await this.loadUnifiedStorage();
     }
@@ -2371,39 +2378,11 @@ export class UserOAuthRouter {
 
   private async getRemoteDevices(_req: Request, res: Response) {
     try {
-      let response:
-        | { ok: true; status: number; payload: any }
-        | { ok: false; status: number; payload: any };
-
-      try {
-        response = await this.requestAuthenticatedPublicApi('/users/me/devices', {}, {});
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error ?? '');
-        const unsupportedTypedRoute =
-          message.includes("reading 'method'") || message.includes('getRouteSpec');
-        if (!unsupportedTypedRoute) {
-          throw error;
-        }
-
-        const devices: Array<Record<string, unknown>> = [];
-        const registrations: Array<Record<string, unknown>> = [];
-
-        return res.json({
-          success: true,
-          devices,
-          registrations,
-          totalDevices: devices.length,
-          totalRegistrations: registrations.length,
-          degraded: true,
-        });
-      }
+      const response = await this.requestAuthenticatedPublicApi('/users/me/devices', {}, {});
 
       const payload =
         response.payload && typeof response.payload === 'object' ? response.payload : {};
-      return res.status(response.status).json({
-        ...(payload as object),
-        success: true,
-      });
+      return res.status(response.status).json(payload);
     } catch (error) {
       return res.status(500).json({
         error: 'Failed to load remote devices',
@@ -2884,9 +2863,7 @@ export class UserOAuthRouter {
    */
   private async logoutUser(req: Request, res: Response) {
     try {
-      if (!this.unifiedStorage) {
-        await this.loadUnifiedStorage();
-      }
+      await this.loadUnifiedStorage();
 
       const sessionId = req.cookies?.session_id;
       let userSession: UserOAuthSession | null = null;
@@ -2902,8 +2879,13 @@ export class UserOAuthRouter {
       }
 
       if (userSession && this.unifiedStorage) {
+        if(userSession.user.provider==='oidc'){
+          const {container}=await import('tsyringe');
+          const {RemoteAccessService}=await import('../services/remote/remote-access-service');
+          await container.resolve(RemoteAccessService).prepareAccountServerChange();
+        }
         // Optionally revoke the refresh token from Google
-        if (userSession.tokens.refreshToken) {
+        if (userSession.user.provider === 'google' && userSession.tokens.refreshToken) {
           try {
             await fetch(
               `https://oauth2.googleapis.com/revoke?token=${userSession.tokens.refreshToken}`,
@@ -3112,6 +3094,13 @@ export class UserOAuthRouter {
       }
 
       const accessToken = session.tokens.accessToken;
+      // Company application sessions are origin-bound credentials, never Google tokens.
+      if (session.user.provider === 'oidc') {
+        const origin = selectedAccountServerOrigin();
+        const expiresAt = Math.min(Date.parse(session.tokens.expiresAt), Date.parse(session.session.expiresAt));
+        return origin && session.publicApiSession?.origin === origin && session.session.isActive &&
+          Number.isFinite(expiresAt) && expiresAt > Date.now() ? accessToken : null;
+      }
       const provider = normalizePublicApiRefreshProvider(session.user.provider) || 'google';
 
       // Check cache first to avoid repeated Google API calls
@@ -3678,6 +3667,22 @@ export function createUserOAuthRouter(
   const userOAuthRouter = new UserOAuthRouter(storageManager);
 
   baseRouter.registerRoutes([
+    // Protected native account bootstrap for the CLI and local SDK. This is the
+    // same controller used by the owned Electron frame and approved agent tool.
+    {
+      path: '/account-server', method: 'POST',
+      handler: async (req: Request, res: Response) => {
+        requireLocalSdkHttpAuthorization(req,res,async error=>{
+          if(error){res.status(401).json({error:'local_sdk_unauthorized'});return;}
+          try{
+            if(Object.keys(req.query).length||!req.body||typeof req.body!=='object'||Array.isArray(req.body)||req.body.open_browser!==undefined&&typeof req.body.open_browser!=='boolean')throw Error('Invalid bootstrap input');
+            const {open_browser,...action}=req.body;
+            res.json(await accountServerController(storageManager).run(action,{openBrowser:open_browser}));
+          }
+          catch{if(!res.headersSent)res.status(400).json({error:'Account server setup could not be completed.'});}
+        });
+      },
+    },
     // Google OAuth routes
     {
       path: '/google/auth-url',

@@ -152,7 +152,7 @@ const isBlankTabUrl = (url: string | undefined): boolean => {
 
 const listTabs = async (
   harness: BrowserToolHarness,
-  agentId: string,
+  employeeId: string,
   sessionId: string | undefined,
   windowId: string
 ): Promise<BrowserTabSnapshot[]> => {
@@ -160,7 +160,7 @@ const listTabs = async (
     const result = await harness.executeTool(
       'p1_codex_browser',
       { action: 'list_tabs', windowId },
-      agentId,
+      employeeId,
       {
         timeout: 15_000,
         sessionId,
@@ -175,7 +175,7 @@ const listTabs = async (
 
 const closeTab = async (
   harness: BrowserToolHarness,
-  agentId: string,
+  employeeId: string,
   sessionId: string | undefined,
   windowId: string | undefined,
   tab: BrowserTabSnapshot
@@ -197,7 +197,7 @@ const closeTab = async (
   if (!closeArgs) return;
 
   try {
-    await harness.executeTool('p1_codex_browser', closeArgs, agentId, {
+    await harness.executeTool('p1_codex_browser', closeArgs, employeeId, {
       timeout: 8_000,
       sessionId,
       reason: `Close e2e browser tab (${windowId || `tabId:${tab.tabId ?? 'unknown'}`})`,
@@ -210,14 +210,14 @@ const closeTab = async (
 export const cleanupTrackedBrowserTabs = async (params: {
   harness: BrowserToolHarness;
   tracker: BrowserTabCleanupTracker;
-  agentId: string;
+  employeeId: string;
   sessionId?: string;
 }): Promise<void> => {
-  const { harness, tracker, agentId, sessionId } = params;
+  const { harness, tracker, employeeId, sessionId } = params;
   const closedTabIds = new Set<number>();
 
   for (const windowId of tracker.touchedWindowIds) {
-    const tabs = await listTabs(harness, agentId, sessionId, windowId);
+    const tabs = await listTabs(harness, employeeId, sessionId, windowId);
     const observedTabIds = tracker.touchedTabIdsByWindowId.get(windowId);
     let tabsToClose: BrowserTabSnapshot[] = [];
     if (tabs.length > 0 && observedTabIds && observedTabIds.size) {
@@ -252,7 +252,7 @@ export const cleanupTrackedBrowserTabs = async (params: {
         continue;
       }
       seenCloseKeys.add(closeKey);
-      await closeTab(harness, agentId, sessionId, windowId, tab);
+      await closeTab(harness, employeeId, sessionId, windowId, tab);
       if (typeof tab.tabId === 'number') {
         closedTabIds.add(tab.tabId);
       }
@@ -261,6 +261,6 @@ export const cleanupTrackedBrowserTabs = async (params: {
 
   for (const tabId of tracker.touchedTabIds) {
     if (closedTabIds.has(tabId)) continue;
-    await closeTab(harness, agentId, sessionId, undefined, { tabId });
+    await closeTab(harness, employeeId, sessionId, undefined, { tabId });
   }
 };

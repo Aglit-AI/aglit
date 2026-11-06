@@ -168,10 +168,10 @@ export class FileWriteTool {
             operation: 'Destructive overwrite',
           });
         }
-        const agentId = context?.agentId ?? 'default';
+        const employeeId = context?.employeeId ?? 'default';
         backupPath = await createSessionFileBackup({
           sourcePath: absolutePath,
-          agentId,
+          employeeId,
           sessionId,
         });
         if (!backupPath) throw new Error('Cannot preserve a backup before overwrite.');

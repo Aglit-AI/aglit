@@ -6,7 +6,7 @@ import { MobileVoiceSessionModule } from '../config/mobileAppConstants';
 import { activateNativeVoiceAudio } from '../voice/nativeVoiceAudioSession';
 
 type NativeVoiceSessionInput = {
-  agentId: string;
+  employeeId: string;
   sessionId: string;
   title?: string | null;
   deviceId?: string | null;
@@ -60,7 +60,7 @@ export function useMobileNativeVoiceSession(options: MobileNativeVoiceSessionOpt
 
       try {
         const result = await MobileVoiceSessionModule.startVoiceSession({
-          agentId: input.agentId,
+          employeeId: input.employeeId,
           sessionId: input.sessionId,
           title: input.title ?? null,
           deviceId: input.deviceId ?? null,
@@ -69,7 +69,7 @@ export function useMobileNativeVoiceSession(options: MobileNativeVoiceSessionOpt
           source: input.source,
           platform: result.platform ?? Platform.OS,
           session_id: input.sessionId,
-          agent_id: input.agentId,
+          employee_id: input.employeeId,
           native_active: result.active === true,
         });
       } catch (error) {
@@ -78,7 +78,7 @@ export function useMobileNativeVoiceSession(options: MobileNativeVoiceSessionOpt
           source: input.source,
           platform: Platform.OS,
           session_id: input.sessionId,
-          agent_id: input.agentId,
+          employee_id: input.employeeId,
           error: error instanceof Error ? error.message : String(error),
         });
       }

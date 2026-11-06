@@ -37,14 +37,14 @@ export interface MimicSubrouterOptions {
   /**
    * Function to extract agent ID from request
    */
-  getAgentId: (req: RemoteAccessRequest) => string | undefined;
+  getEmployeeId: (req: RemoteAccessRequest) => string | undefined;
 }
 
 /**
  * Creates mimic routes and adds them to the provided router
  */
 export function addMimicRoutes(router: Router, options: MimicSubrouterOptions): void {
-  const { securityMiddleware, cryptoMiddleware, logPrefix, getAgentId } = options;
+  const { securityMiddleware, cryptoMiddleware, logPrefix, getEmployeeId } = options;
 
   // Build middleware chain
   const baseMiddleware: RequestHandler[] = Array.isArray(securityMiddleware)
@@ -64,10 +64,10 @@ export function addMimicRoutes(router: Router, options: MimicSubrouterOptions): 
     async (req: RemoteAccessRequest, res: Response) => {
       try {
         const { sessionId } = req.params ?? {};
-        const agentId = getAgentId(req);
+        const employeeId = getEmployeeId(req);
 
-        if (!agentId || !sessionId) {
-          return res.status(400).json({ success: false, error: 'agentId and sessionId required' });
+        if (!employeeId || !sessionId) {
+          return res.status(400).json({ success: false, error: 'employeeId and sessionId required' });
         }
 
         const { streamId, frame, recordingId } = req.body ?? {};
@@ -118,17 +118,17 @@ export function addMimicRoutes(router: Router, options: MimicSubrouterOptions): 
     async (req: RemoteAccessRequest, res: Response) => {
       try {
         const { sessionId } = req.params ?? {};
-        const agentId = getAgentId(req);
+        const employeeId = getEmployeeId(req);
 
-        if (!agentId || !sessionId) {
-          return res.status(400).json({ success: false, error: 'agentId and sessionId required' });
+        if (!employeeId || !sessionId) {
+          return res.status(400).json({ success: false, error: 'employeeId and sessionId required' });
         }
 
         const { recordingId, name, fps, trackFace, trackPose, trackHands } = req.body ?? {};
 
         const recordingService = getMotionRecordingService();
         const result = recordingService.startRecording({
-          agentId,
+          employeeId,
           recordingId,
           name,
           fps: fps ?? 30,
@@ -165,10 +165,10 @@ export function addMimicRoutes(router: Router, options: MimicSubrouterOptions): 
     async (req: RemoteAccessRequest, res: Response) => {
       try {
         const { sessionId } = req.params ?? {};
-        const agentId = getAgentId(req);
+        const employeeId = getEmployeeId(req);
 
-        if (!agentId || !sessionId) {
-          return res.status(400).json({ success: false, error: 'agentId and sessionId required' });
+        if (!employeeId || !sessionId) {
+          return res.status(400).json({ success: false, error: 'employeeId and sessionId required' });
         }
 
         const { recordingId } = req.body ?? {};
@@ -211,10 +211,10 @@ export function addMimicRoutes(router: Router, options: MimicSubrouterOptions): 
     async (req: RemoteAccessRequest, res: Response) => {
       try {
         const { sessionId } = req.params ?? {};
-        const agentId = getAgentId(req);
+        const employeeId = getEmployeeId(req);
 
-        if (!agentId || !sessionId) {
-          return res.status(400).json({ success: false, error: 'agentId and sessionId required' });
+        if (!employeeId || !sessionId) {
+          return res.status(400).json({ success: false, error: 'employeeId and sessionId required' });
         }
 
         const { recordingId } = req.body ?? {};

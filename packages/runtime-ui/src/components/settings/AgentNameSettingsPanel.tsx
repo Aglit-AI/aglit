@@ -1,13 +1,15 @@
-import { agentSettingsAction } from './agent-settings-action';
+import { useAgentSettingsAction, useAgentSettingsDeviceId } from './agent-settings-action';
 import { useEffect, useRef, useState } from 'react';
 import { isPrivateNativeRuntimeView } from '../../api/private-native-runtime';
 import { getRemoteRuntime } from '../../config/remote-runtime';
 import { useAgentStore } from '../../stores/agentStore';
 import { customerSetupPrimaryButton } from '../../../../host-setup-shared/src/ui/CustomerSetupFields';
 
-export function AgentNameSettingsPanel({ agentId, name, onSaved }: {
-  agentId: string; name: string; onSaved(name: string): void;
+export function AgentNameSettingsPanel({ employeeId, name, onSaved }: {
+  employeeId: string; name: string; onSaved(name: string): void;
 }) {
+  const agentSettingsAction = useAgentSettingsAction();
+  const targetDeviceId = useAgentSettingsDeviceId();
   const [draft, setDraft] = useState(name);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -19,10 +21,10 @@ export function AgentNameSettingsPanel({ agentId, name, onSaved }: {
     const controller = new AbortController(); pending.current = controller;
     setSaving(true); setError(null); setSaved(false);
     try {
-      const result = await agentSettingsAction('name',agentId,{name:draft.trim()});
+      const result = await agentSettingsAction('name',employeeId,{name:draft.trim()});
       if (controller.signal.aborted) return;
       onSaved(result.name);
-      if (isPrivateNativeRuntimeView() || !getRemoteRuntime().enabled) useAgentStore.getState().renameAgent(agentId, result.name);
+      if (!targetDeviceId && (isPrivateNativeRuntimeView() || !getRemoteRuntime().enabled)) useAgentStore.getState().renameAgent(employeeId, result.name);
       setDraft(result.name); setSaved(true);
     } catch (failure) {
       if (controller.signal.aborted) return;

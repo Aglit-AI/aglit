@@ -6,7 +6,7 @@
 const A = require('@automerge/automerge');
 const crypto = require('node:crypto');
 const digest = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
-const key = name => Buffer.from(name).toString('base64url');
+const key = name => Buffer.from(name).toString('base64').replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
 const encode = value => new Uint8Array(Buffer.from(JSON.stringify(value)));
 function decode(value) {
   if(!(value instanceof Uint8Array))throw Error('Invalid synchronized file version');
@@ -47,7 +47,7 @@ class FolderDocument {
       for(const {entry,bytes}of changes){if(bytes)for(let offset=0;offset<bytes.length;offset+=65536){const block=bytes.subarray(offset,offset+65536),id=digest(block);if(!doc.blocks[id])doc.blocks[id]=new Uint8Array(block);}
         doc.files[key(entry.path)]=encode(entry);
       }
-      if(member){const id=key(JSON.stringify([member.device_id,member.agent_id,member.folder_id]));const encoded=encode(member);
+      if(member){const id=key(JSON.stringify([member.device_id,member.employee_id,member.folder_id]));const encoded=encode(member);
         if(!doc.members[id]||!Buffer.from(doc.members[id]).equals(Buffer.from(encoded)))doc.members[id]=encoded;
       }
     });

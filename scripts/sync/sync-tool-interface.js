@@ -931,7 +931,7 @@ const generateToolSchemas = () => {
     '  };',
     '  context?: {',
     '    sessionId?: string;',
-    '    agentId?: string;',
+    '    employeeId?: string;',
     '    userHidden?: boolean;',
     '  };',
     '  _meta?: Record<string, unknown>;',
@@ -1141,7 +1141,7 @@ const generateToolClient = allTools => {
     toolEntries.push(`  /**
    * ${toolDef.displayName || toolId}
    * @param ${hasInput ? 'args - Tool arguments\n   * @param ' : ''}x_aglit_ai_tool_reason - Required reason for this tool execution
-   * @param options - Additional execution options (agentId, sessionId, etc.)
+   * @param options - Additional execution options (employeeId, sessionId, etc.)
    */
   ${toolId}: (${params}): Promise<ToolExecutionResult<${outputType}>> =>
     executeTool({

@@ -18,9 +18,9 @@ function readObject(filePath: string): Record<string, unknown> {
 }
 /** No normal list/get/hydration path: neither migration, pruning nor error-as-empty is allowed. */
 export function inspectDurableRecoveryApprovals(
-  store: RecoveryApprovalStore, sessionId: string, agentId: string
+  store: RecoveryApprovalStore, sessionId: string, employeeId: string
 ): NativeMcpRecoveryGate {
-  if (!sessionId || !agentId || store.uncommitted) return 'unknown';
+  if (!sessionId || !employeeId || store.uncommitted) return 'unknown';
   let database: any;
   try {
     let entries: Array<[string, unknown]>;
@@ -43,11 +43,11 @@ export function inspectDurableRecoveryApprovals(
     if (entries.length > MAX_RECORDS) return 'unknown';
     let pending = false;
     for (const [key, value] of entries) {
-      if (!object(value) || value.id !== key || typeof value.agentId !== 'string' ||
+      if (!object(value) || value.id !== key || typeof value.employeeId !== 'string' ||
           typeof value.sessionId !== 'string' || !value.sessionId ||
           !['pending', 'approved', 'rejected'].includes(String(value.status))) return 'unknown';
       if (value.sessionId !== sessionId) continue;
-      if (value.agentId !== agentId) return 'unknown';
+      if (value.employeeId !== employeeId) return 'unknown';
       if (value.status === 'pending') pending = true;
     }
     return pending ? 'pending' : 'clear';
@@ -55,15 +55,15 @@ export function inspectDurableRecoveryApprovals(
   finally { if (database) { try { database.close(); } catch {} } }
 }
 /** Inspect only the authenticated session; absent/corrupt state cannot establish clear. */
-export function inspectRecoverySession(sessionPath: string, agentId: string): NativeMcpRecoveryGate {
+export function inspectRecoverySession(sessionPath: string, employeeId: string): NativeMcpRecoveryGate {
   try {
     const config = readObject(path.join(sessionPath, 'session-config.json'));
-    if (config.agentId !== agentId || config.pausedByUser === true ||
+    if (config.employeeId !== employeeId || config.pausedByUser === true ||
         config.terminalReason === 'stopped' || config.terminalReason === 'cancelled' ||
         (config.terminalReason !== undefined && config.terminalReason !== null &&
          config.terminalReason !== 'completed')) return 'unknown';
     // A small/empty history is not coverage authority. All supported manual
     // reconciliation requires the same positive projection as legacy abandonment.
-    return inspectApprovalProjection(sessionPath,agentId,ownsApprovalCoverageFence(sessionPath)).status;
+    return inspectApprovalProjection(sessionPath,employeeId,ownsApprovalCoverageFence(sessionPath)).status;
   } catch { return 'unknown'; }
 }

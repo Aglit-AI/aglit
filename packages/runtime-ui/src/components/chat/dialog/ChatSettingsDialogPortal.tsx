@@ -19,7 +19,7 @@ import { DEFAULT_SESSION_CONFIG_SUMMARY, useChatSettingsStore } from './chatSett
 
 interface ChatSettingsDialogPortalProps {
   sessionId?: string | null;
-  agentId?: string | null;
+  employeeId?: string | null;
   allowSessionActions?: boolean;
   sessionIsActive?: boolean;
   onCloseResources?: () => void;
@@ -47,7 +47,7 @@ interface ChatSettingsDialogPortalProps {
     chatSurface?: string;
     chatMode?: 'text' | 'voice';
     sessionId?: string | null;
-    agentId?: string | null;
+    employeeId?: string | null;
   };
   participants?: readonly ChatSettingsParticipant[];
   auditStreams?: readonly LiveStream[];
@@ -75,7 +75,7 @@ const normalizeModelValue = (value?: string | null): string | undefined => {
 
 export function ChatSettingsDialogPortal({
   sessionId,
-  agentId,
+  employeeId,
   allowSessionActions,
   sessionIsActive,
   onCloseResources,
@@ -280,8 +280,8 @@ export function ChatSettingsDialogPortal({
       if (sessionIsActive) {
         throw new Error('Stop the session before changing providers.');
       }
-      const normalizedAgentId = currentSession?.agentId ?? agentId;
-      if (!normalizedAgentId) {
+      const normalizedEmployeeId = currentSession?.employeeId ?? employeeId;
+      if (!normalizedEmployeeId) {
         throw new Error('Agent ID is required to update provider settings.');
       }
       const cleanedSettings: ProviderModelSettings = {
@@ -299,13 +299,13 @@ export function ChatSettingsDialogPortal({
       const setProviderSettingsArgs: SetProviderSettingsInput = {
         action: 'set_provider_settings',
         session_id: resolvedSessionId,
-        agent_id: normalizedAgentId,
+        employee_id: normalizedEmployeeId,
         provider_settings: cleanedSettings,
       };
       const result = await executeTool({
         toolName: 'p1_chat',
         args: setProviderSettingsArgs,
-        agentId: 'root-agent',
+        employeeId: 'root-agent',
         x_aglit_ai_tool_reason: 'UI: Update session providers',
       });
       if (!result.success) {
@@ -333,7 +333,7 @@ export function ChatSettingsDialogPortal({
 
       if (changed) {
         analyticsService.trackEvent('session_provider_settings_changed', {
-          agent_id: normalizedAgentId,
+          employee_id: normalizedEmployeeId,
           session_id: resolvedSessionId,
           previous_chat_provider: previousSettings.chatProvider ?? undefined,
           previous_chat_model: previousSettings.chatModel ?? undefined,
@@ -347,7 +347,7 @@ export function ChatSettingsDialogPortal({
       }
     },
     [
-      agentId,
+      employeeId,
       currentSession,
       effectiveSessionProviderSettings.chatModel,
       effectiveSessionProviderSettings.chatProvider,

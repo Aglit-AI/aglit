@@ -134,3 +134,22 @@ The archive's exact member allowlist and credential/privacy scan must pass befor
 - [OIDC Core](https://openid.net/specs/openid-connect-core-1_0.html)
 - [jose JWT verification](https://github.com/panva/jose/blob/main/docs/jwt/verify/functions/jwtVerify.md)
 - [Path-scoped backend HMR](backend-hot-reload.md)
+
+
+### Native setup and stream qualification
+
+Account-server bootstrap must be usable before a chat exists. Desktop exposes the shared account-server controller through an IPC handler restricted to its original local product main frame; agent calls retain the normal `p1_system` approval boundary. Mobile uses its app-owned bootstrap bridge. A public company endpoint is an account origin, not a trusted native device-control renderer.
+
+The host readiness endpoint now reflects the native renderer boot receipt instead of hard-coded API availability. Media qualification still requires an actual host answer, connected peer, advancing decoded video and a harmless scoped input action.
+
+The updated Desktop builds the public API client from source, pins the company worker's public signing key to the selected HTTPS origin, and keeps OIDC application sessions out of Google's token validation/refresh paths. The server advertises only the public worker key. Switching servers stops the prior relay, clears the local Anywhere Access grant and invalidates prior enrollment receipts; company logout also stops its relay. A changed worker key requires explicit server reselection.
+
+The standalone CLI connector and native Desktop use the same bounded relay channel and signer interface. Desktop signs on its original device without exporting its private key. It starts the company relay only after normal enrollment and the existing local OS-authenticated Anywhere Access approval. `aglit account-server --server HTTPS_ORIGIN` and `aglit account-server --auth-provider PROVIDER_ID` share the same account controller as Account Management; provider IDs are independent of AI model providers.
+
+Source qualification on November 5–6: native company discovery/key pinning, real sample OIDC/PKCE session adoption and normal local device registration passed. A native WebRTC SDK probe connected and received 126 RTP packets / 11 frames over 7.9 seconds; the browser viewer decoded 1920x1080 video with an advancing playback timeline. Fresh pixels and native Account/Anywhere Access panel clicks were subsequently observed in the isolated native app through the local SDK viewer. A later matching API/viewer build decoded 1920×1080 video with playback advancing from 25.855 to 103.488 seconds. These are local native transport checks, not the complete company relay journey. The task's isolated source profile still needs its local OS-authenticated Anywhere Access approval before company relay E2E. Mobile renderer delivery and actual native Mobile acceptance remain unqualified. No Cloudflare resource was provisioned and no real company credentials were used.
+
+The retained older screen helper lacked `--authenticate-owner`. Native settings now reject that incompatible signed helper promptly with an update instruction instead of waiting for its unsupported command. An existing command-capable helper with the required Aglit team signature was independently verified and reused for QA. OS owner verification has not completed; Anywhere Access remained off and no native company relay E2E pass is claimed. Shared-display input stopped when another active hardware-control session occupied the display. No OS-authentication or frame-ownership gate was bypassed.
+
+The source Desktop was also restarted without the company API environment override; the persisted selected company origin still authenticated the demo account and returned billing-disabled status. Loopback HTTP remained an explicit development-only test allowance. Existing released binaries still need an update containing the new account-server functionality.
+
+Mobile keeps the configured trusted renderer origin when an account server is selected. Both ordinary and production remote-access API traffic use the selected company origin before hosted defaults or legacy API overrides. Configuration checks covered iOS/Android in development/production, including explicit UI overrides; native Mobile E2E remains unverified. The server package contains no renderer assets, so a fully disconnected Mobile UI deployment still requires separate qualification.

@@ -3,7 +3,7 @@ export type RemoteDesktopDevice = {
   deviceName: string;
   employeeTeam?: { id: string; name: string; role: 'Manager' | 'IC' };
   agentEmailBoxes?: Array<{
-    agentId?: string;
+    employeeId?: string;
     actualEmail?: string;
     emailAlias?: string;
   }>;

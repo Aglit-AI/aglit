@@ -4,7 +4,7 @@ export const DEFAULT_WORKSPACE_MODEL = 'gpt-6.1-sol';
 
 export const resolveWorkspaceModelPolicy = (
   config: WorkspaceModelConfig | undefined,
-  agentId: string,
+  employeeId: string,
   orgRole?: string | null,
   agentPolicy?: ModelPolicy,
   explicitPolicy?: ModelPolicy
@@ -17,6 +17,6 @@ export const resolveWorkspaceModelPolicy = (
   ...config?.defaults,
   ...(orgRole === 'manager' ? config?.roleDefaults?.manager : config?.roleDefaults?.ic),
   ...agentPolicy,
-  ...config?.agentOverrides?.[agentId],
+  ...config?.agentOverrides?.[employeeId],
   ...explicitPolicy,
 });

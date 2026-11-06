@@ -73,7 +73,7 @@ curl -sS -X POST "${API}/tasks" \
         "config": {
           "toolId": "p1_system_chat",
           "arguments": {
-            "agentId": "root-agent",
+            "employeeId": "root-agent",
             "message": "Summarise my open Linear tickets with owners and blockers."
           }
         }
@@ -87,12 +87,12 @@ curl -sS -X POST "${API}/tasks" \
 ## Visual Task Context
 
 The generated `p1_task` create contract accepts up to four images. Agent callers should pass an
-existing `/session-assets/<agentId>/<sessionId>/...` URI from their current authenticated session.
+existing `/session-assets/<employeeId>/<sessionId>/...` URI from their current authenticated session.
 The Tasks UI may send a base64 PNG, JPEG, WebP, or GIF; the backend verifies the bytes, limits each
 image to 5 MiB, and materializes it into a dedicated agent/session asset directory before the task
 record is written.
 
-The persisted `imageAttachments` array retains `agentId`, `sessionId`, MIME type, byte size, and
+The persisted `imageAttachments` array retains `employeeId`, `sessionId`, MIME type, byte size, and
 the original scoped URI. The first image becomes the task thumbnail and task-created notification
 media, while every image is forwarded to the launched task chat as visual context.
 
@@ -167,7 +167,7 @@ curl -sS -X POST "${API}/tasks/${TASK_ID}/runs" \
       "tool": {
         "toolId": "p1_system_chat",
         "arguments": {
-          "agentId": "root-agent",
+          "employeeId": "root-agent",
           "message": "Summarise my open Linear tickets."
         }
       }

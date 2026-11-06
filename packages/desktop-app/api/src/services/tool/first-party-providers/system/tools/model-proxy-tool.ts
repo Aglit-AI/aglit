@@ -10,8 +10,8 @@ import { getAppBaseUrl } from '../../../../../config/remote-config';
 import { prepareSelectedUserModelConnection } from '../../../../provider/model-connection-broker';
 
 const fields: Record<string, string[]> = {
-  catalog: ['agent_id','use_model_proxy','connection_id'],
-  select: ['agent_id','provider','model_id','use_model_proxy','connection_id'],
+  catalog: ['employee_id','use_model_proxy','connection_id'],
+  select: ['employee_id','provider','model_id','use_model_proxy','connection_id'],
   list: [], discover: ['endpoint_url'], save: ['endpoint_url','model_id','endpoint_id','name','select_model'],
   delete: ['connection_id','model_id','expected_revision'],
   configure: ['enabled','connection_id','expected_revision'],
@@ -61,12 +61,12 @@ async function performModelProxy(args: Record<string, any>) {
   };
   const settings = container.resolve(SystemSettingsService);
   if (operation === 'catalog' || operation === 'select') {
-    if (typeof args.agent_id !== 'string' || !args.agent_id) throw Error('Agent required');
-    if (operation === 'catalog') return {action:'model_proxy',catalog_result:await readAgentModelCatalog(storage,args.agent_id,{
+    if (typeof args.employee_id !== 'string' || !args.employee_id) throw Error('Agent required');
+    if (operation === 'catalog') return {action:'model_proxy',catalog_result:await readAgentModelCatalog(storage,args.employee_id,{
       useModelProxy:args.use_model_proxy,connectionId:args.connection_id,
     },assertOwner)};
     const input = {provider:args.provider,model:args.model_id,useModelProxy:args.use_model_proxy,connectionId:args.connection_id};
-    await saveAgentModelSelection(storage,args.agent_id,input,assertOwner,true);
+    await saveAgentModelSelection(storage,args.employee_id,input,assertOwner,true);
     return {action:'model_proxy',success:true};
   }
   if (operation === 'discover') {
@@ -82,7 +82,7 @@ async function performModelProxy(args: Record<string, any>) {
     return {action:'model_proxy',snapshot:await service.snapshot(),anywhere_access:{
       enabled:config.enableAnywhereAccess === true,connected:config.enableAnywhereAccess === true && access.enabled && Boolean(access.tunnelUrl),
       require_two_factor:await settings.isAnywhereAccessTwoFactorRequired(),
-      console_url:new URL('/employees/'+encodeURIComponent(config.remoteAccessDeviceId || ''),getAppBaseUrl()).href,
+      console_url:new URL('/devices/'+encodeURIComponent(config.remoteAccessDeviceId || ''),getAppBaseUrl()).href,
     }};
   }
   if (operation === 'configure') {

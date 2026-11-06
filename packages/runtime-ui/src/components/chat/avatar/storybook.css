@@ -1,0 +1,34 @@
+/* PersonaShell composition: uninterrupted scene and one paper dialogue surface. */
+.storybook-surface{border:0!important;border-radius:0!important;box-shadow:none!important}
+.storybook-chat{position:relative;isolation:isolate;background:#101419;color:#f2f0e6}
+.storybook-mode-bar{position:absolute;z-index:4;top:12px;left:14px;display:flex;align-items:center}
+.storybook-mode-bar button,.storybook-customize-trigger{display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;border:0;border-radius:50%;background:#f2f0e612;color:#f2f0e6;cursor:pointer;transition:background .15s}
+.storybook-mode-bar button:hover,.storybook-customize-trigger:hover{background:#f2f0e626}
+.storybook-mode-bar button:focus-visible,.storybook-customize-trigger:focus-visible{outline:2px solid #f2f0e6;outline-offset:3px}
+.storybook-stage{position:relative;isolation:isolate;flex:1 1 auto;min-height:170px;max-height:none;overflow:hidden;border:0;border-radius:0;margin:0;box-shadow:none;color:#f2f0e6}
+.storybook-stage::before{content:"";position:absolute;inset:0;background:radial-gradient(ellipse at 50% 85%,#8da3bd24,transparent 65%);pointer-events:none}
+.storybook-background{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.storybook-character{position:absolute;inset:38px 7% -2px;transform-origin:50% 88%}
+.storybook-image-avatar,.storybook-vrm-avatar{position:relative;width:100%;height:100%;display:flex;align-items:flex-end;justify-content:center}
+.storybook-image-frame{position:relative;flex:none}.storybook-image-frame img{display:block;width:100%;height:100%;object-fit:fill}
+.storybook-static-frame{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+.storybook-mouth{position:absolute;z-index:1;background:#4f2830;border-radius:45%;transform:translate(-50%,-50%);pointer-events:none}
+.storybook-vrm-avatar canvas,.storybook-sprite-avatar canvas{display:block;width:100%;height:100%}.storybook-sprite-avatar{position:relative;width:100%;height:100%}
+.storybook-sprite-avatar [role=alert],.storybook-vrm-avatar [role=alert]{position:absolute;inset:20%;font:13px/1.5 system-ui}
+.storybook-customize-trigger{position:absolute;z-index:4;top:12px;right:14px}
+.storybook-chat>.storybook-conversation{flex:0 1 200px;min-height:92px;max-height:32%;margin:0 18px;padding:12px 5px 0;background:#f2f0e6;box-shadow:4px 5px 0 #454545;color:#161616}
+.storybook-dialogue{display:flex;flex:1;min-height:0;flex-direction:column;background:transparent;border:0;border-radius:0;box-shadow:none;overflow:hidden;color:#161616}
+.storybook-chat>footer{flex:0 0 auto;margin:0 18px 18px;padding:10px 16px 16px!important;background:#f2f0e6!important;border:0!important;border-radius:0!important;box-shadow:4px 5px 0 #454545;color:#161616}
+.storybook-dialogue :is(.chat-message-user-bubble,.chat-message-assistant-plain){background:transparent!important;border:0!important;border-radius:0!important;box-shadow:none!important;padding:8px 10px!important;color:#161616!important;max-width:none}
+.storybook-dialogue :is([data-chat-card-kind=user],[data-chat-card-kind=reply],[data-chat-card-kind=speech])>.relative>.mb-2{display:none}
+.storybook-dialogue :is(.chat-message-user-text,.prose,p){color:#161616!important;font-size:16px;line-height:1.55}
+.storybook-chat>footer [contenteditable=true]{background:#e4e3df!important;border:0!important;border-radius:8px!important;color:#161616!important}
+.storybook-customize{position:absolute;z-index:5;inset:8px;border:1px solid #393939;background:#121212f8;padding:16px;overflow:auto;font:12px/1.5 system-ui;color:#f2f0e6}
+.storybook-customize header,.storybook-customize nav{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px}.storybook-customize header strong{font:500 23px Georgia,serif}.storybook-customize nav button{padding:5px 8px;text-transform:capitalize}.storybook-customize nav button[aria-pressed=true]{background:#f2f0e6;color:#111}
+.storybook-customize form{display:flex;flex-wrap:wrap;gap:10px;align-items:end}.storybook-customize label{display:flex;flex:1 1 140px;flex-direction:column;gap:4px}.storybook-customize input,.storybook-customize select{width:100%;padding:8px;background:#242424;border:1px solid #454545;border-radius:6px;color:#f2f0e6}.storybook-customize button,.storybook-customize a{display:inline-flex;align-items:center;gap:5px}.storybook-customize form>button,.storybook-customize a,.storybook-presets button,.storybook-file-buttons button{border:1px solid #454545;padding:7px 10px;border-radius:4px}.storybook-customize button:disabled{opacity:.5}.storybook-customize .storybook-save{background:#f2f0e6;color:#111}.storybook-customize [role=alert]{color:#ffb5a5;margin-top:8px}.storybook-presets,.storybook-file-buttons{display:flex;gap:7px;flex-wrap:wrap;margin:10px 0}.storybook-presets button[aria-pressed=true]{background:#f2f0e6;color:#111}.storybook-mouth-fields{display:flex;gap:6px}.storybook-mouth-fields label{min-width:50px}.storybook-customize details{flex-basis:100%}.storybook-customize input[type=checkbox]{width:auto}
+.storybook-character[data-motion=wave]{animation-name:storybook-wave}.storybook-character[data-motion=nod]{animation-name:storybook-nod}.storybook-character[data-motion=bounce]{animation-name:storybook-bounce}@keyframes storybook-wave{20%,60%{transform:rotate(-4deg)}40%,80%{transform:rotate(4deg)}}@keyframes storybook-nod{30%,70%{transform:translateY(8px) scaleY(.97)}}@keyframes storybook-bounce{30%,70%{transform:translateY(-15px)}50%,90%{transform:translateY(0)}}
+@media(max-width:480px){.storybook-character{inset:32px 0 -2px}.storybook-chat>.storybook-conversation{margin:0 14px;max-height:30%;flex-basis:180px}.storybook-chat>footer{margin:0 14px 14px;padding:10px 12px 12px!important}.storybook-customize nav{gap:2px}}
+@media(max-height:500px){.storybook-stage{min-height:100px}.storybook-character{inset:12px 15% 0}.storybook-chat>.storybook-conversation{flex-basis:80px;min-height:50px;max-height:22%}.storybook-chat>footer{margin-bottom:10px}}
+@media(prefers-reduced-motion:reduce){.storybook-character{animation:none!important}}
+
+.storybook-mode-bar-plain{position:static;align-self:flex-end;padding:4px 12px}.storybook-mode-bar-plain button{color:inherit;background:transparent}

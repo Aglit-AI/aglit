@@ -56,20 +56,20 @@ export function createRemoteAccessManagementRouter(
 
   const configureRemoteAccess = async (req: Request, res: Response) => {
     try {
-      const { agentId, accessToken, type } = req.body as {
-        agentId: string;
+      const { employeeId, accessToken, type } = req.body as {
+        employeeId: string;
         accessToken?: string;
         type?: 'mcp' | 'chat' | 'public-chat';
       };
 
       console.log(
-        `\n🚀 [RemoteAccess] Configure request received - agentId: ${agentId}, type: ${type}`
+        `\n🚀 [RemoteAccess] Configure request received - employeeId: ${employeeId}, type: ${type}`
       );
 
-      if (!agentId) {
+      if (!employeeId) {
         return res.status(400).json({
           success: false,
-          error: 'agentId is required',
+          error: 'employeeId is required',
         });
       }
 
@@ -81,19 +81,19 @@ export function createRemoteAccessManagementRouter(
         });
       }
 
-      console.log(`🔧 [RemoteAccess] Enabling ${normalizedType} for agent ${agentId}...`);
+      console.log(`🔧 [RemoteAccess] Enabling ${normalizedType} for agent ${employeeId}...`);
       const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
       let mapping;
       if (normalizedType === 'mcp') {
-        mapping = await remoteAccessService.enableRemoteMCP(agentId, accessToken);
+        mapping = await remoteAccessService.enableRemoteMCP(employeeId, accessToken);
       } else {
-        mapping = await remoteAccessService.enableRemotePublicChat(agentId, accessToken);
+        mapping = await remoteAccessService.enableRemotePublicChat(employeeId, accessToken);
       }
       console.log(
         `✅ [RemoteAccess] Successfully enabled ${normalizedType} - subdomain: ${mapping.subdomainHash}`
       );
 
-      clearAgentConfigCache(agentId);
+      clearAgentConfigCache(employeeId);
 
       const appPublicKey = await remoteAccessService.getAppPublicKey();
       res.json({
@@ -134,7 +134,7 @@ export function createRemoteAccessManagementRouter(
           success: false,
           error: 'tunnel_failed',
           message: error.message,
-          agentId: error.agentId,
+          employeeId: error.employeeId,
           userMessage:
             'Tunnel setup failed. The agent may still be published but not accessible externally.',
         });
@@ -154,16 +154,16 @@ export function createRemoteAccessManagementRouter(
 
   const getChatConfig = async (req: Request, res: Response) => {
     try {
-      const { agentId } = req.params;
-      if (!agentId) {
+      const { employeeId } = req.params;
+      if (!employeeId) {
         return res.status(400).json({
           success: false,
-          error: 'agentId is required',
+          error: 'employeeId is required',
         });
       }
 
       const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
-      const config = await remoteAccessService.getChatConfig(agentId);
+      const config = await remoteAccessService.getChatConfig(employeeId);
 
       res.json({
         success: true,
@@ -178,15 +178,15 @@ export function createRemoteAccessManagementRouter(
     }
   };
 
-  registerRoute('/agent/:agentId/chat-config', 'GET', getChatConfig);
+  registerRoute('/agent/:employeeId/chat-config', 'GET', getChatConfig);
 
   const updateChatConfig = async (req: Request, res: Response) => {
     try {
-      const { agentId } = req.params;
-      if (!agentId) {
+      const { employeeId } = req.params;
+      if (!employeeId) {
         return res.status(400).json({
           success: false,
-          error: 'agentId is required',
+          error: 'employeeId is required',
         });
       }
 
@@ -226,7 +226,7 @@ export function createRemoteAccessManagementRouter(
       const customThemeCssUpdate =
         typeof req.body?.customThemeCss === 'string' ? req.body.customThemeCss : undefined;
 
-      const config = await remoteAccessService.updateChatSettings(agentId, {
+      const config = await remoteAccessService.updateChatSettings(employeeId, {
         preferences: hasPreferences ? preferenceUpdates : undefined,
         requireApiKey: requireApiKeyUpdate,
         authMode: authModeUpdate,
@@ -253,15 +253,15 @@ export function createRemoteAccessManagementRouter(
     }
   };
 
-  registerRoute('/agent/:agentId/chat-config', 'PUT', updateChatConfig);
+  registerRoute('/agent/:employeeId/chat-config', 'PUT', updateChatConfig);
 
   const updateSnapshots = async (req: Request, res: Response) => {
     try {
-      const { agentId } = req.params;
-      if (!agentId) {
+      const { employeeId } = req.params;
+      if (!employeeId) {
         return res.status(400).json({
           success: false,
-          error: 'agentId is required',
+          error: 'employeeId is required',
         });
       }
 
@@ -298,7 +298,7 @@ export function createRemoteAccessManagementRouter(
         updates.terminalSnapshots = rawTerminalSnapshots;
       }
 
-      const config = await remoteAccessService.updateStreamSnapshots(agentId, updates);
+      const config = await remoteAccessService.updateStreamSnapshots(employeeId, updates);
       res.json({ success: true, config });
     } catch (error) {
       console.error('❌ [RemoteAccess] Failed to update chat snapshots:', error);
@@ -309,7 +309,7 @@ export function createRemoteAccessManagementRouter(
     }
   };
 
-  registerRoute('/agent/:agentId/snapshots', 'POST', updateSnapshots);
+  registerRoute('/agent/:employeeId/snapshots', 'POST', updateSnapshots);
 
   const getRemoteSnapshot = async (req: Request, res: Response) => {
     try {
@@ -384,16 +384,16 @@ export function createRemoteAccessManagementRouter(
   const unpublishRemoteAccess = async (req: Request, res: Response) => {
     console.log('Unpublish');
     try {
-      const { agentId, accessToken, type } = req.body as {
-        agentId: string;
+      const { employeeId, accessToken, type } = req.body as {
+        employeeId: string;
         accessToken?: string;
         type?: 'mcp' | 'public-chat' | 'chat';
       };
 
-      if (!agentId) {
+      if (!employeeId) {
         return res.status(400).json({
           success: false,
-          error: 'agentId is required',
+          error: 'employeeId is required',
         });
       }
 
@@ -408,20 +408,20 @@ export function createRemoteAccessManagementRouter(
       const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
       console.log('Normlaized type: ' + normalizedType);
       if (normalizedType === 'public-chat') {
-        await remoteAccessService.disableRemotePublicChat(agentId);
-        clearAgentConfigCache(agentId);
+        await remoteAccessService.disableRemotePublicChat(employeeId);
+        clearAgentConfigCache(employeeId);
         return res.json({
           success: true,
-          agentId,
+          employeeId,
           message: 'Remote remote chat disabled successfully.',
         });
       }
-      const mapping = await remoteAccessService.getRemoteAccessMapping(agentId);
+      const mapping = await remoteAccessService.getRemoteAccessMapping(employeeId);
       const subdomainHash = mapping?.subdomainHash;
 
-      await remoteAccessService.disableRemoteAccess(agentId, false, accessToken);
+      await remoteAccessService.disableRemoteAccess(employeeId, false, accessToken);
       console.log('Destroying?!?!?');
-      clearAgentConfigCache(agentId);
+      clearAgentConfigCache(employeeId);
 
       if (subdomainHash) {
         try {
@@ -446,7 +446,7 @@ export function createRemoteAccessManagementRouter(
 
       res.json({
         success: true,
-        agentId,
+        employeeId,
         message: 'Remote MCP access disabled successfully.',
       });
     } catch (error) {
@@ -465,19 +465,19 @@ export function createRemoteAccessManagementRouter(
 
   const getTempUrl = async (req: Request, res: Response) => {
     try {
-      const { agentId } = req.params;
-      if (!agentId) {
+      const { employeeId } = req.params;
+      if (!employeeId) {
         return res.status(400).json({
           success: false,
-          error: 'agentId is required',
+          error: 'employeeId is required',
         });
       }
 
       const now = Date.now();
-      const lastRequest = lastCloudflareRequest.get(agentId) || 0;
+      const lastRequest = lastCloudflareRequest.get(employeeId) || 0;
       if (now - lastRequest < CLOUDFLARE_REQUEST_COOLDOWN) {
         const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
-        const mapping = await remoteAccessService.getRemoteAccessMapping(agentId);
+        const mapping = await remoteAccessService.getRemoteAccessMapping(employeeId);
         return res.json({
           success: true,
           mapping: mapping || null,
@@ -485,9 +485,9 @@ export function createRemoteAccessManagementRouter(
         });
       }
 
-      lastCloudflareRequest.set(agentId, now);
+      lastCloudflareRequest.set(employeeId, now);
       const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
-      const mapping = await remoteAccessService.getRemoteAccessMapping(agentId);
+      const mapping = await remoteAccessService.getRemoteAccessMapping(employeeId);
       if (!mapping) {
         return res.status(404).json({
           success: false,
@@ -497,7 +497,7 @@ export function createRemoteAccessManagementRouter(
 
       res.json({
         success: true,
-        agentId,
+        employeeId,
         tunnelUrl: mapping.tunnelUrl || null,
         isActive: mapping.isActive || false,
         tunnelStatus: mapping.tunnelStatus || null,
@@ -512,7 +512,7 @@ export function createRemoteAccessManagementRouter(
     }
   };
 
-  registerRoute('/agent/:agentId/temp-url', 'GET', getTempUrl);
+  registerRoute('/agent/:employeeId/temp-url', 'GET', getTempUrl);
 
   router.use(baseRouter.getRawRouter());
   return router;

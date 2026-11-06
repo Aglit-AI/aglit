@@ -48,7 +48,7 @@ export interface UserOAuthSession {
     email: string;
     firstName: string;
     lastName: string;
-    provider: 'google' | 'apple' | 'facebook' | 'x' | 'microsoft' | 'github'; // Future extensibility
+    provider: 'google' | 'apple' | 'facebook' | 'x' | 'microsoft' | 'github' | 'oidc'; // First-factor SPI identities
     providerId: string;
   };
   tokens: {
@@ -65,6 +65,7 @@ export interface UserOAuthSession {
    * especially for non-Google providers where Bearer auth is not supported.
    */
   publicApiSession?: {
+    origin?: string;
     sessionId: string;
     csrfToken?: string;
   };

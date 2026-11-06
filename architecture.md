@@ -216,10 +216,10 @@ sequenceDiagram
   participant Auth as Model proxy token resolver
   participant Proxy as Public model proxy
 
-  UI->>Agent: get(agentId)
+  UI->>Agent: get(employeeId)
   Agent-->>UI: agent config
   par Optional one-shot capacity read
-    UI->>Agent: get(agentId, includeTeamEnergy=true)
+    UI->>Agent: get(employeeId, includeTeamEnergy=true)
     Agent->>Auth: resolve existing device/user token
     Auth-->>Agent: scoped token or bounded error
     Agent->>Proxy: GET /status

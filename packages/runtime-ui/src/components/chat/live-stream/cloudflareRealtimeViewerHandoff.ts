@@ -6,7 +6,7 @@ const EMPLOYEE_SWITCH_GRACE_MS = 30_000;
 const MAX_PARKED_VIEWERS = 2;
 
 type ViewerHandoffScope = {
-  agentId: string;
+  employeeId: string;
   deviceId: string;
   streamId: string;
 };
@@ -63,7 +63,7 @@ export const consumeCloudflareRealtimeViewerHandoffRequest = (key: string): bool
 };
 
 export const buildCloudflareRealtimeViewerHandoffKey = (scope: ViewerHandoffScope): string =>
-  [getRemoteUserEmail() ?? '', scope.agentId, scope.deviceId, scope.streamId]
+  [getRemoteUserEmail() ?? '', scope.employeeId, scope.deviceId, scope.streamId]
     .map(value => value.trim())
     .filter(Boolean)
     .join(':');

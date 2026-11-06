@@ -301,8 +301,8 @@ Requirements:
 Configuration (env vars):
 
 - `AGLIT_API_URL` (optional): default is `http://127.0.0.1:${SERVER_PORT:-49217}`
-- `AGLIT_DEPLOY_AGENT_ID` (optional): executor agent for tool calls (default `root-agent`)
-- `AGLIT_DEPLOY_TARGET_AGENT_ID` (optional): agent that the new chat runs as (defaults to executor)
+- `AGLIT_DEPLOY_EMPLOYEE_ID` (optional): executor agent for tool calls (default `root-agent`)
+- `AGLIT_DEPLOY_TARGET_EMPLOYEE_ID` (optional): agent that the new chat runs as (defaults to executor)
 - `IOS_WHATS_NEW` or `IOS_WHATS_NEW_FILE`: release notes text for the "What's New" field
 - `AGLIT_AGENTIC_SUBMIT_TIMEOUT_MS` (optional): how long to wait for confirmation (default 30 minutes)
 - `AGLIT_AGENTIC_SUBMIT_POLL_MS` (optional): polling interval for status checks (default 15 seconds)

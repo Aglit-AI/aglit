@@ -486,7 +486,7 @@ export type ToolRunRequest = {
   toolName: string;
   args: Record<string, unknown>;
   reason: string;
-  agentId?: string;
+  employeeId?: string;
   sessionId?: string;
   timeoutMs?: number;
   skipDeferredPolling?: boolean;
@@ -532,7 +532,7 @@ export type PersistedWebToolRecoveryContext = {
   kind: 'web-tool-recovery';
   platform: 'web';
   customToolId: string;
-  agentId: string;
+  employeeId: string;
   sessionId: string;
   windowId?: string;
   tabId?: string;
@@ -754,12 +754,12 @@ const resolveSessionRootPath = (): string | undefined => {
     toNonEmptyString(process.env.AGLIT_SESSION_ID) ||
     toNonEmptyString(process.env.SESSION_ID) ||
     toNonEmptyString(process.env.SESSION);
-  const agentId =
-    toNonEmptyString(process.env.AGLIT_AGENT_ID) ||
-    toNonEmptyString(process.env.AGENT_ID) ||
+  const employeeId =
+    toNonEmptyString(process.env.AGLIT_EMPLOYEE_ID) ||
+    toNonEmptyString(process.env.EMPLOYEE_ID) ||
     'root-agent';
   if (!userDataPath || !sessionId) return undefined;
-  return path.join(userDataPath, 'agents', agentId, 'sessions', sessionId);
+  return path.join(userDataPath, 'agents', employeeId, 'sessions', sessionId);
 };
 
 const resolveBrowserSelectFilePath = (filePath: string): string => {
@@ -1266,7 +1266,7 @@ const buildRecoveryContext = (
     kind: 'web-tool-recovery',
     platform: 'web',
     customToolId: resolveCustomToolId(),
-    agentId: resolveAgentId(),
+    employeeId: resolveEmployeeId(),
     sessionId: resolveSessionId('web-app-tool'),
     ...(resolvedWindowId ? { windowId: resolvedWindowId } : {}),
     ...(resolvedTabId ? { tabId: resolvedTabId } : {}),
@@ -1286,8 +1286,8 @@ const persistRecoveryContext = (
     process.env.AGLIT_SESSION_ID?.trim() ||
     process.env.SESSION_ID?.trim() ||
     process.env.SESSION?.trim();
-  const agentId =
-    process.env.AGLIT_AGENT_ID?.trim() || process.env.AGENT_ID?.trim() || 'root-agent';
+  const employeeId =
+    process.env.AGLIT_EMPLOYEE_ID?.trim() || process.env.EMPLOYEE_ID?.trim() || 'root-agent';
 
   if (!userDataPath || !sessionId) {
     return undefined;
@@ -1298,7 +1298,7 @@ const persistRecoveryContext = (
   const absolutePath = path.join(
     userDataPath,
     'agents',
-    agentId,
+    employeeId,
     'sessions',
     sessionId,
     relativePath
@@ -1308,7 +1308,7 @@ const persistRecoveryContext = (
     fs.mkdirSync(path.dirname(absolutePath), { recursive: true });
     fs.writeFileSync(absolutePath, `${JSON.stringify(context, null, 2)}\n`, 'utf8');
     return {
-      sessionPath: toPosixPath(path.join('agents', agentId, 'sessions', sessionId, relativePath)),
+      sessionPath: toPosixPath(path.join('agents', employeeId, 'sessions', sessionId, relativePath)),
       absolutePath,
     };
   } catch {
@@ -1324,8 +1324,8 @@ const persistFullToolOutput = (
     process.env.AGLIT_SESSION_ID?.trim() ||
     process.env.SESSION_ID?.trim() ||
     process.env.SESSION?.trim();
-  const agentId =
-    process.env.AGLIT_AGENT_ID?.trim() || process.env.AGENT_ID?.trim() || 'root-agent';
+  const employeeId =
+    process.env.AGLIT_EMPLOYEE_ID?.trim() || process.env.EMPLOYEE_ID?.trim() || 'root-agent';
 
   if (!userDataPath || !sessionId) {
     return undefined;
@@ -1336,7 +1336,7 @@ const persistFullToolOutput = (
   const absolutePath = path.join(
     userDataPath,
     'agents',
-    agentId,
+    employeeId,
     'sessions',
     sessionId,
     relativePath
@@ -1346,7 +1346,7 @@ const persistFullToolOutput = (
     fs.mkdirSync(path.dirname(absolutePath), { recursive: true });
     fs.writeFileSync(absolutePath, `${JSON.stringify(output, null, 2)}\n`, 'utf8');
     return {
-      sessionPath: toPosixPath(path.join('agents', agentId, 'sessions', sessionId, relativePath)),
+      sessionPath: toPosixPath(path.join('agents', employeeId, 'sessions', sessionId, relativePath)),
       absolutePath,
     };
   } catch {
@@ -1641,10 +1641,10 @@ export const finalizeWebToolOutput = <T extends object>(
   };
 };
 
-export const resolveAgentId = (): string => {
+export const resolveEmployeeId = (): string => {
   return (
-    toNonEmptyString(process.env.AGLIT_AGENT_ID) ||
-    toNonEmptyString(process.env.AGENT_ID) ||
+    toNonEmptyString(process.env.AGLIT_EMPLOYEE_ID) ||
+    toNonEmptyString(process.env.EMPLOYEE_ID) ||
     'root-agent'
   );
 };
@@ -1860,7 +1860,7 @@ export function assertToolResultSucceeded(value: unknown): void {
 const waitForDeferredToolResult = async (params: {
   toolName: string;
   executionId: string;
-  agentId: string;
+  employeeId: string;
   sessionId: string;
   maxWaitMs: number;
 }): Promise<{ jsonrpc: '2.0'; id: string; result: unknown } | null> => {
@@ -1884,7 +1884,7 @@ const waitForDeferredToolResult = async (params: {
           toolExecutionId: params.executionId,
         } satisfies P1SystemViewToolResultInput,
         reason: `Poll deferred ${params.toolName} execution result`,
-        agentId: params.agentId,
+        employeeId: params.employeeId,
         sessionId: params.sessionId,
         timeoutMs: DEFERRED_POLL_TIMEOUT_MS,
         skipDeferredPolling: true,
@@ -1906,7 +1906,7 @@ const waitForDeferredToolResult = async (params: {
 };
 
 export async function runTool(request: ToolRunRequest): Promise<unknown> {
-  return adaptNativeControl({ ...request, agentId: request.agentId || resolveAgentId(), sessionId: request.sessionId || resolveSessionId('web-app-tool') }, runRegistryTool, unwrapToolResult);
+  return adaptNativeControl({ ...request, employeeId: request.employeeId || resolveEmployeeId(), sessionId: request.sessionId || resolveSessionId('web-app-tool') }, runRegistryTool, unwrapToolResult);
 }
 
 async function runRegistryTool(request: ToolRunRequest): Promise<unknown> {
@@ -1917,7 +1917,7 @@ async function runRegistryTool(request: ToolRunRequest): Promise<unknown> {
     toNonEmptyString(process.env.AGLIT_TOOL_ID);
   // Execute child-tool calls in the caller's agent/session when available.
   // Backend authorization still flows through internalCustomToolId for approved custom tools.
-  const agentId = request.agentId || resolveAgentId();
+  const employeeId = request.employeeId || resolveEmployeeId();
   const sessionId = request.sessionId || resolveSessionId('web-app-tool');
   const parentReason = resolveParentToolReason();
   const requestArgs: Record<string, unknown> = { ...request.args };
@@ -2024,7 +2024,7 @@ async function runRegistryTool(request: ToolRunRequest): Promise<unknown> {
       name: request.toolName,
       arguments: toolArgs,
     },
-    context: { agentId, sessionId },
+    context: { employeeId, sessionId },
     // AgentManagementService reads hidden/internal child-call flags from _meta.
     ...(Object.keys(requestMeta).length > 0 ? { _meta: requestMeta } : {}),
   };
@@ -2062,7 +2062,7 @@ async function runRegistryTool(request: ToolRunRequest): Promise<unknown> {
         let result = await callLocalSdkIpc(
           {
             method: 'POST',
-            path: `/agents/${encodeURIComponent(agentId)}/tools/execute`,
+            path: `/agents/${encodeURIComponent(employeeId)}/tools/execute`,
             body,
             headers: apiKey ? { 'x-api-key': apiKey } : undefined,
           },
@@ -2081,7 +2081,7 @@ async function runRegistryTool(request: ToolRunRequest): Promise<unknown> {
             const resolvedResult = await waitForDeferredToolResult({
               toolName: request.toolName,
               executionId,
-              agentId,
+              employeeId,
               sessionId,
               maxWaitMs: maxDeferredWaitMs,
             });

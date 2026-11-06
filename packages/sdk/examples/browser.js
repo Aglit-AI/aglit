@@ -1,10 +1,10 @@
 const { executeNativeControl, unwrapNativeControlResult } = require('@aglit-ai/sdk');
-const { agentId, makeSessionId } = require('./shared');
+const { employeeId, makeSessionId } = require('./shared');
 
 async function runBrowserExample() {
   const sessionId = makeSessionId('browser');
   const call = (args, reason) => executeNativeControl({
-    toolName: 'p1_codex_browser', args, reason, agentId, sessionId,
+    toolName: 'p1_codex_browser', args, reason, employeeId, sessionId,
   });
   const nav = unwrapNativeControlResult(await call(
     { action: 'navigate', url: 'https://example.com', browserType: 'chrome' },

@@ -48,7 +48,7 @@ export class BackgroundExecutionManager extends EventEmitter {
     executeFunction: () => Promise<CallToolResult>,
     options: ToolExecutionOptions & {
       sessionId?: string;
-      agentId?: string;
+      employeeId?: string;
     }
   ): Promise<BackgroundToolExecution> {
     // Check concurrent execution limit
@@ -72,7 +72,7 @@ export class BackgroundExecutionManager extends EventEmitter {
       output: [],
       userId: 'system', // Simplified - all executions use system user
       sessionId: options.sessionId,
-      agentId: options.agentId
+      employeeId: options.employeeId
     };
 
     this.executions.set(executionId, execution);

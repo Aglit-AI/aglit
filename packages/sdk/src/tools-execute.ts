@@ -57,7 +57,7 @@ export type ExecuteToolInput = {
    * Deprecated (HTTP transport removed). Retained for backward compatibility.
    */
   baseUrl?: string;
-  agentId: string;
+  employeeId: string;
   request: ToolExecutionRequestInput;
   /**
    * Deprecated (HTTP transport removed). Retained for backward compatibility.
@@ -117,7 +117,7 @@ export async function executeTool(params: ExecuteToolInput): Promise<{
   const result = await callLocalSdk(
     {
       method: 'POST',
-      path: `/agents/${encodeURIComponent(params.agentId)}/tools/execute`,
+      path: `/agents/${encodeURIComponent(params.employeeId)}/tools/execute`,
       body: request,
       headers: params.headers,
       signal: params.signal,

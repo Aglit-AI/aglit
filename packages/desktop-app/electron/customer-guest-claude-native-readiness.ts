@@ -5,11 +5,11 @@ import { customerGuestNativeOnboardingSteps, type CustomerGuestNativeReadiness }
 /** Ports are held native composition, never renderer-supplied receipts. The dispatcher
  * must consume the original tool result from this live Claude CLI conversation. */
 export async function checkCustomerGuestClaudeNativeReadiness(deps: {
-  agentId: string; sessionId: string;
+  employeeId: string; sessionId: string;
   assertAuthorized(): Promise<void>;
   assertClaudeInvocation(): Promise<string>;
   dispatchBrowserProof?(challenge: string): Promise<{
-    claudeInvocationId: string; agentId: string; sessionId: string;
+    claudeInvocationId: string; employeeId: string; sessionId: string;
     registryInvocationId: string; server: 'cua_repl'; tool: 'js';
     browserFamily: 'chrome'; tabId: string; challenge: string;
     observedValue: string; success: boolean;
@@ -23,15 +23,15 @@ export async function checkCustomerGuestClaudeNativeReadiness(deps: {
   await deps.assertAuthorized();
   const claude = await deps.assertClaudeInvocation();
   if (!claude || !deps.dispatchBrowserProof) return waiting('browser-action-needed');
-  const prior: CustomerRegistryNativeObservation | undefined = await inspectExecutedCustomerNativeRuntime(deps.agentId, deps.sessionId, deps.assertAuthorized);
+  const prior: CustomerRegistryNativeObservation | undefined = await inspectExecutedCustomerNativeRuntime(deps.employeeId, deps.sessionId, deps.assertAuthorized);
   const challenge = 'aglit-native-proof-' + randomUUID(), startedAt = Date.now();
   const proof = await deps.dispatchBrowserProof(challenge);
-  const current = await inspectExecutedCustomerNativeRuntime(deps.agentId, deps.sessionId, deps.assertAuthorized);
+  const current = await inspectExecutedCustomerNativeRuntime(deps.employeeId, deps.sessionId, deps.assertAuthorized);
   if (await deps.assertClaudeInvocation() !== claude || (prior && current &&
       (prior.threadId !== current.threadId || prior.nativeSessionId !== current.nativeSessionId)))
     return waiting('native-invocation-changed');
   if (!current || current.completedAt < startedAt || !proof || !proof.success ||
-      proof.claudeInvocationId !== claude || proof.agentId !== deps.agentId || proof.sessionId !== deps.sessionId ||
+      proof.claudeInvocationId !== claude || proof.employeeId !== deps.employeeId || proof.sessionId !== deps.sessionId ||
       proof.registryInvocationId !== current.invocationId || proof.server !== 'cua_repl' || proof.tool !== 'js' ||
       proof.browserFamily !== 'chrome' || !/^[1-9][0-9]{0,15}$/.test(proof.tabId) ||
       proof.challenge !== challenge || proof.observedValue !== challenge)

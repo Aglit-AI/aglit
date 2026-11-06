@@ -1,14 +1,15 @@
-import { agentSettingsAction } from './agent-settings-action';
+import { useAgentSettingsAction } from './agent-settings-action';
 import { useEffect, useRef, useState } from 'react';
 import { customerSetupPrimaryButton } from '../../../../host-setup-shared/src/ui/CustomerSetupFields';
 
 type ApprovalSettings = { enableAutopilotByDefault: boolean; riskInstructions: string };
 
-export function AgentApprovalSettingsPanel({ agentId, settings, onSaved }: {
-  agentId: string;
+export function AgentApprovalSettingsPanel({ employeeId, settings, onSaved }: {
+  employeeId: string;
   settings: ApprovalSettings;
   onSaved: (settings: ApprovalSettings) => void;
 }) {
+  const agentSettingsAction = useAgentSettingsAction();
   const [draft, setDraft] = useState(settings);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -25,7 +26,7 @@ export function AgentApprovalSettingsPanel({ agentId, settings, onSaved }: {
     setError(null);
     setSaved(false);
     try {
-      const result = await agentSettingsAction('approvals',agentId,{enable_autopilot_by_default:draft.enableAutopilotByDefault,risk_instructions:draft.riskInstructions});
+      const result = await agentSettingsAction('approvals',employeeId,{enable_autopilot_by_default:draft.enableAutopilotByDefault,risk_instructions:draft.riskInstructions});
       if (controller.signal.aborted) return;
       if (!result.success) throw new Error('Couldn’t save approval settings.');
       onSaved(result.settings);

@@ -40,7 +40,7 @@ const canonicalDirectory = (directory: string) => {
 
 export type NativeSessionHistoryScope = {
   profileRoot: string; employeeRoot: string; sourceSessionId: string; sessionPath: string;
-  originalDeviceId: string; agentId: string; agentName: string; accountNamespace: string; originalCodexHome: string;
+  originalDeviceId: string; employeeId: string; agentName: string; accountNamespace: string; originalCodexHome: string;
   deviceNative?: boolean;
   nativeExecution?: boolean;
   nativeModelProvider?: string;
@@ -49,20 +49,29 @@ export type NativeSessionHistoryScope = {
 
 const DEVICE_NATIVE_SOURCE = 'device-native-codex';
 const deviceNativeResumeSupported = process.platform === 'darwin' && process.arch === 'arm64';
-const sameBinding = (a: any, b: any) => ['version', 'originalDeviceId', 'agentId', 'accountNamespace', 'threadId', 'originalCodexHome', 'rolloutPath'].every(key => a?.[key] === b?.[key]);
-async function nativeHistoryOwner(storage: FileStorageManager, agentId: string,
+const sameBinding = (a: any, b: any) => ['version', 'originalDeviceId', 'employeeId', 'accountNamespace', 'threadId', 'originalCodexHome', 'rolloutPath'].every(key => a?.[key] === b?.[key]);
+async function nativeHistoryOwner(storage: FileStorageManager, employeeId: string,
   profileRoot: string, originalDeviceId: string, config: Record<string, any> = {}) {
   const local = readCustomerGuestLocalOwner(profileRoot);
   if (local) {
     const configured = await storage.get('customer-local-guest-configuration-v1', 'agent');
-    if (!matchesCustomerGuestLocalConfigurationReceipt(configured, local) || configured.agentId !== agentId) throw scopeDenied('Native history installation owner changed');
+    if (!matchesCustomerGuestLocalConfigurationReceipt(configured, local) || configured.employeeId !== employeeId) throw scopeDenied('Native history installation owner changed');
     return { namespace: `installation:${local.installationId}`, evidence: JSON.stringify(local) };
   }
-  const computerUse = await readComputerUseHistoryOwner(profileRoot, originalDeviceId, agentId);
-  if (computerUse) return {
-    namespace: `computer-use:${digest(JSON.stringify([profileRoot, originalDeviceId, computerUse.ownerId]))}`,
-    evidence: JSON.stringify(computerUse),
-  };
+  const computerUse = await readComputerUseHistoryOwner(profileRoot, originalDeviceId, employeeId);
+  if (computerUse) {
+    const namespace = `computer-use:${digest(JSON.stringify([profileRoot, originalDeviceId, computerUse.ownerId]))}`;
+    // Enrollment adds a live owner capability; it must not orphan the same
+    // original source profile's already-bound native history. Accept only its
+    // exact derived legacy namespace, after both native owner checks succeed.
+    const sourceNamespace = `source:${digest(profileRoot + ':' + originalDeviceId)}`;
+    const savedNamespace = config.nativeHistoryAccountNamespace ?? config.nativeCodexHistory?.accountNamespace;
+    if (isSourceDevelopmentSdkRuntime() && savedNamespace === sourceNamespace) {
+      assertSourceDevelopmentSdkOwner();
+      return { namespace: sourceNamespace, evidence: JSON.stringify(computerUse) };
+    }
+    return { namespace, evidence: JSON.stringify(computerUse) };
+  }
   // A source Computer Use app still requires its enrolled native owner. Never
   // create a catalogue under the temporary pre-enrollment device identity.
   if (process.argv.includes('--computer-use')) throw scopeDenied('Native history Computer Use owner unavailable');
@@ -71,49 +80,50 @@ async function nativeHistoryOwner(storage: FileStorageManager, agentId: string,
     return { namespace: `source:${digest(profileRoot + ':' + originalDeviceId)}`, evidence: profileRoot };
   }
   const managed = await resolveKeyBoundEmployeeScope(storage, originalDeviceId);
-  if (!managed || managed.agentId !== agentId || config.workspaceId && config.workspaceId !== managed.workspaceId)
+  if (!managed || managed.employeeId !== employeeId || config.workspaceId && config.workspaceId !== managed.workspaceId)
     throw scopeDenied('Native history employee assignment unavailable');
   return { namespace: `workspace:${managed.workspaceId}`, evidence: JSON.stringify(managed) };
 }
 
 /** The backend OS user, never a query or saved path, selects this device's Codex
  * app home. It is a read-only catalogue, not a new Aglit provider execution home. */
-async function admitDeviceNativeHistory(storage: FileStorageManager, agentId: string): Promise<NativeSessionHistoryScope> {
+async function admitDeviceNativeHistory(storage: FileStorageManager, employeeId: string): Promise<NativeSessionHistoryScope> {
   const profileRoot = canonicalDirectory(storage.userDataPath);
   if (profileRoot !== fs.realpathSync(PathManager.getUserDataPath())) throw scopeDenied('Original runtime profile required');
   const originalDeviceId = getLocalSessionDeviceId();
-  const admitted = await nativeHistoryOwner(storage, agentId, profileRoot, originalDeviceId);
+  const catalogueConfig = () => readConfig(path.join(profileRoot, 'agents', employeeId, 'sessions', DEVICE_NATIVE_SOURCE, 'session-config.json')) ?? {};
+  const admitted = await nativeHistoryOwner(storage, employeeId, profileRoot, originalDeviceId, catalogueConfig());
   // Standalone source profiles have one backend root assistant. A query cannot
   // attach the physical user's catalogue to an arbitrary custom agent.
-  if (isSourceDevelopmentSdkRuntime() && agentId !== 'root-agent') throw scopeDenied('Original source employee required');
+  if (isSourceDevelopmentSdkRuntime() && employeeId !== 'root-agent') throw scopeDenied('Original source employee required');
   const userHome = canonicalDirectory(os.homedir());
   const originalCodexHome = canonicalDirectory(path.join(userHome, '.codex'));
   const nativeStat = fs.lstatSync(originalCodexHome), homeStat = fs.lstatSync(userHome);
   const uid = process.getuid?.();
   if (uid !== undefined && (nativeStat.uid !== uid || homeStat.uid !== uid)) throw scopeDenied('Original OS user history required');
-  const employeeRoot = canonicalDirectory(storage.getFullFilePath(['agents', agentId], { ensureParent: false }));
+  const employeeRoot = canonicalDirectory(storage.getFullFilePath(['agents', employeeId], { ensureParent: false }));
   const sourceSessionId = DEVICE_NATIVE_SOURCE;
   const sessionPath = path.join(employeeRoot, 'sessions', sourceSessionId);
   fs.mkdirSync(sessionPath, { recursive: true });
   canonicalDirectory(sessionPath);
   const configFile = path.join(sessionPath, 'session-config.json');
-  await ensureSessionConfigFile(configFile, { agentId, deviceId: originalDeviceId, sessionId: sourceSessionId,
+  await ensureSessionConfigFile(configFile, { employeeId, deviceId: originalDeviceId, sessionId: sourceSessionId,
     nativeDeviceCodexHistory: true, nativeHistoryAccountNamespace: admitted.namespace }, current => {
-    if (current.agentId !== agentId || current.deviceId !== originalDeviceId || current.nativeDeviceCodexHistory !== true ||
+    if (current.employeeId !== employeeId || current.deviceId !== originalDeviceId || current.nativeDeviceCodexHistory !== true ||
         current.nativeHistoryAccountNamespace !== admitted.namespace) throw scopeDenied('Device catalogue owner changed');
     return {};
   });
   const scope: NativeSessionHistoryScope = { profileRoot, employeeRoot, sourceSessionId, sessionPath,
-    originalDeviceId, agentId, agentName: 'Assistant', accountNamespace: admitted.namespace,
+    originalDeviceId, employeeId, agentName: 'Assistant', accountNamespace: admitted.namespace,
     originalCodexHome, deviceNative: true,
     assertCurrent: async () => {
-      const current = await nativeHistoryOwner(storage, agentId, profileRoot, originalDeviceId);
+      const current = await nativeHistoryOwner(storage, employeeId, profileRoot, originalDeviceId, catalogueConfig());
       const metadata = readConfig(configFile), now = fs.lstatSync(originalCodexHome);
       if (current.namespace !== admitted.namespace || current.evidence !== admitted.evidence ||
           getLocalSessionDeviceId() !== originalDeviceId || canonicalDirectory(storage.userDataPath) !== profileRoot ||
           canonicalDirectory(os.homedir()) !== userHome || canonicalDirectory(originalCodexHome) !== originalCodexHome ||
           now.dev !== nativeStat.dev || now.ino !== nativeStat.ino || uid !== undefined && now.uid !== uid ||
-          canonicalDirectory(sessionPath) !== sessionPath || metadata?.agentId !== agentId || metadata?.deviceId !== originalDeviceId ||
+          canonicalDirectory(sessionPath) !== sessionPath || metadata?.employeeId !== employeeId || metadata?.deviceId !== originalDeviceId ||
           metadata?.nativeDeviceCodexHistory !== true || metadata?.nativeHistoryAccountNamespace !== admitted.namespace)
         throw scopeDenied('Original device native history authority changed');
     } };
@@ -123,12 +133,12 @@ async function admitDeviceNativeHistory(storage: FileStorageManager, agentId: st
 
 /** Metadata and delivery state are per native thread. The rollout stays in the
  * OS user's original home; no transcript or provider configuration is copied. */
-async function admitDeviceNativeExecution(storage: FileStorageManager, agentId: string, threadId: string): Promise<NativeSessionHistoryScope> {
+async function admitDeviceNativeExecution(storage: FileStorageManager, employeeId: string, threadId: string): Promise<NativeSessionHistoryScope> {
   if (!deviceNativeResumeSupported) throw scopeDenied('Native resume is not qualified on this platform');
-  const parent = await admitDeviceNativeHistory(storage, agentId);
+  const parent = await admitDeviceNativeHistory(storage, employeeId);
   const pointerFile = storage.getFullFilePath(['sessions', threadId, 'session-config.json'], { ensureParent: false });
   const pointer = readConfig(pointerFile);
-  if (pointer?.agentId !== agentId || pointer?.deviceId !== parent.originalDeviceId ||
+  if (pointer?.employeeId !== employeeId || pointer?.deviceId !== parent.originalDeviceId ||
       pointer?.nativeHistorySourceSessionId !== DEVICE_NATIVE_SOURCE) throw scopeDenied('Original native thread pointer required');
   let binding = validateCodexHistoryBinding(pointer.nativeCodexHistory, parent);
   if (binding.threadId !== threadId) throw scopeDenied('Original native thread required');
@@ -141,11 +151,11 @@ async function admitDeviceNativeExecution(storage: FileStorageManager, agentId: 
   const sessionPath = path.join(parent.employeeRoot, 'sessions', threadId);
   fs.mkdirSync(sessionPath, { recursive: true }); canonicalDirectory(sessionPath);
   const file = path.join(sessionPath, 'session-config.json');
-  const expected = { agentId, deviceId: parent.originalDeviceId, sessionId: threadId,
+  const expected = { employeeId, deviceId: parent.originalDeviceId, sessionId: threadId,
     nativeHistoryExecutionSourceSessionId: DEVICE_NATIVE_SOURCE, nativeHistoryAccountNamespace: parent.accountNamespace,
     nativeCodexHistory: binding, modelConnectionSource: 'device' };
   await ensureSessionConfigFile(file, expected, current => {
-    if (current.agentId !== agentId || current.deviceId !== parent.originalDeviceId ||
+    if (current.employeeId !== employeeId || current.deviceId !== parent.originalDeviceId ||
         current.nativeHistoryExecutionSourceSessionId !== DEVICE_NATIVE_SOURCE ||
         !sameBinding(current.nativeCodexHistory, binding)) throw scopeDenied('Native delivery owner changed');
     // Native chats without an Aglit model choice inherit the installed device's
@@ -157,9 +167,9 @@ async function admitDeviceNativeExecution(storage: FileStorageManager, agentId: 
     sourceSessionId: threadId, sessionPath, nativeModelProvider: original.thread.modelProvider, assertCurrent: async () => {
       await parent.assertCurrent();
       const saved = readConfig(file), pointer = readConfig(pointerFile);
-      if (canonicalDirectory(sessionPath) !== sessionPath || saved?.agentId !== agentId || saved?.deviceId !== parent.originalDeviceId ||
+      if (canonicalDirectory(sessionPath) !== sessionPath || saved?.employeeId !== employeeId || saved?.deviceId !== parent.originalDeviceId ||
           saved?.nativeHistoryExecutionSourceSessionId !== DEVICE_NATIVE_SOURCE || saved?.nativeHistoryAccountNamespace !== parent.accountNamespace ||
-          pointer?.nativeHistorySourceSessionId !== DEVICE_NATIVE_SOURCE || pointer?.agentId !== agentId || pointer?.deviceId !== parent.originalDeviceId ||
+          pointer?.nativeHistorySourceSessionId !== DEVICE_NATIVE_SOURCE || pointer?.employeeId !== employeeId || pointer?.deviceId !== parent.originalDeviceId ||
           !sameBinding(saved?.nativeCodexHistory, binding) || !sameBinding(pointer?.nativeCodexHistory, binding))
         throw scopeDenied('Original native delivery authority changed');
       const stat = fs.lstatSync(binding.rolloutPath!);
@@ -202,16 +212,16 @@ export async function prepareNativeHistoryExecutionHome(scope: NativeSessionHist
 
 /** Backend enrollment/roster or the configured private source operator owns this scope.
  * A request account ID, role, home path or saved pointer can never issue it. */
-export async function admitNativeSessionHistory(storage: FileStorageManager, agentId: string, sourceSessionId: string): Promise<NativeSessionHistoryScope> {
-  if (!safeId(agentId) || !safeId(sourceSessionId)) throw Error('Invalid original native history selector');
-  if (sourceSessionId === DEVICE_NATIVE_SOURCE) return admitDeviceNativeHistory(storage, agentId);
+export async function admitNativeSessionHistory(storage: FileStorageManager, employeeId: string, sourceSessionId: string): Promise<NativeSessionHistoryScope> {
+  if (!safeId(employeeId) || !safeId(sourceSessionId)) throw Error('Invalid original native history selector');
+  if (sourceSessionId === DEVICE_NATIVE_SOURCE) return admitDeviceNativeHistory(storage, employeeId);
   const pointer = readConfig(storage.getFullFilePath(['sessions', sourceSessionId, 'session-config.json'], { ensureParent: false }));
-  if (pointer?.nativeHistorySourceSessionId === DEVICE_NATIVE_SOURCE) return admitDeviceNativeExecution(storage, agentId, sourceSessionId);
+  if (pointer?.nativeHistorySourceSessionId === DEVICE_NATIVE_SOURCE) return admitDeviceNativeExecution(storage, employeeId, sourceSessionId);
   const profileRoot = canonicalDirectory(storage.userDataPath);
   if (profileRoot !== fs.realpathSync(PathManager.getUserDataPath())) throw Error('Original runtime profile required');
   const originalDeviceId = getLocalSessionDeviceId();
-  const sessionPath = canonicalDirectory(resolveSessionPath(storage, { agentId, sessionId: sourceSessionId }));
-  const employeeRoot = canonicalDirectory(storage.getFullFilePath(['agents', agentId], { ensureParent: false }));
+  const sessionPath = canonicalDirectory(resolveSessionPath(storage, { employeeId, sessionId: sourceSessionId }));
+  const employeeRoot = canonicalDirectory(storage.getFullFilePath(['agents', employeeId], { ensureParent: false }));
   if (!sessionPath.startsWith(employeeRoot + path.sep)) throw Error('Original employee history root required');
   const configFile = path.join(sessionPath, 'session-config.json');
   const principal = async () => {
@@ -222,11 +232,11 @@ export async function admitNativeSessionHistory(storage: FileStorageManager, age
     const canonical = readConfig(storage.getFullFilePath(['sessions', sourceSessionId, 'session-config.json'], { ensureParent: false }));
     const devices = [config.deviceId, canonical?.deviceId].filter(value => typeof value === 'string' && value);
     if (devices.some(value => value !== originalDeviceId)) throw scopeDenied('Original native device changed');
-    assertCanonicalChatScope({ userDataPath: profileRoot, sessionId: sourceSessionId, authorizedAgentId: agentId,
+    assertCanonicalChatScope({ userDataPath: profileRoot, sessionId: sourceSessionId, authorizedEmployeeId: employeeId,
       ...(devices.length ? { authorizedDeviceId: originalDeviceId } : {}),
       requirePersistedScope: !hasNativeHistory });
     if (config.nativeHistorySourceSessionId) throw scopeDenied('Original source chat required');
-    return nativeHistoryOwner(storage, agentId, profileRoot, originalDeviceId, config);
+    return nativeHistoryOwner(storage, employeeId, profileRoot, originalDeviceId, config);
   };
   const assertNamespace = (namespace: string) => {
     const metadata = readConfig(configFile);
@@ -236,7 +246,7 @@ export async function admitNativeSessionHistory(storage: FileStorageManager, age
   const admitted = await principal();
   assertNamespace(admitted.namespace);
   const scope: NativeSessionHistoryScope = {
-    profileRoot, employeeRoot, sourceSessionId, sessionPath, originalDeviceId, agentId,
+    profileRoot, employeeRoot, sourceSessionId, sessionPath, originalDeviceId, employeeId,
     agentName: String(readConfig(configFile)?.agentName || 'Assistant'), accountNamespace: admitted.namespace,
     originalCodexHome: path.join(sessionPath, '.codex-home', '.codex'),
     assertCurrent: async () => {
@@ -245,7 +255,7 @@ export async function admitNativeSessionHistory(storage: FileStorageManager, age
       if (fs.existsSync(scope.originalCodexHome)) canonicalDirectory(scope.originalCodexHome);
       if (current.namespace !== admitted.namespace || current.evidence !== admitted.evidence ||
           canonicalDirectory(storage.userDataPath) !== profileRoot || getLocalSessionDeviceId() !== originalDeviceId ||
-          canonicalDirectory(resolveSessionPath(storage, { agentId, sessionId: sourceSessionId })) !== sessionPath)
+          canonicalDirectory(resolveSessionPath(storage, { employeeId, sessionId: sourceSessionId })) !== sessionPath)
         throw scopeDenied('Native history authority changed');
     },
   };
@@ -292,7 +302,7 @@ export async function withNativeSessionHistory<T>(scope: NativeSessionHistorySco
     let owner: CodexHistoryOwner;
     let cold: ColdHistoryOwner | undefined;
     let releaseSlot: (() => void) | undefined;
-    if (hasOwnedCodexHistoryOwner(scope.sourceSessionId, scope.agentId, scope.originalCodexHome)) {
+    if (hasOwnedCodexHistoryOwner(scope.sourceSessionId, scope.employeeId, scope.originalCodexHome)) {
       await closeReader(scope.originalCodexHome);
       owner = await acquireOwnedCodexHistoryLease({ sessionId: scope.sourceSessionId, authorize: async () => { await scope.assertCurrent(); return scope; } });
     } else {
@@ -346,7 +356,7 @@ export async function persistNativeSessionHistory(storage: FileStorageManager, s
       // A just-started live native thread can publish its path before the first
       // rollout flush. Only that original process may establish this binding.
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT' ||
-          !hasOwnedCodexHistoryOwner(scope.sourceSessionId, scope.agentId, scope.originalCodexHome)) throw error;
+          !hasOwnedCodexHistoryOwner(scope.sourceSessionId, scope.employeeId, scope.originalCodexHome)) throw error;
       let parent = path.dirname(verified.rolloutPath);
       while (!fs.existsSync(parent) && path.dirname(parent) !== parent) parent = path.dirname(parent);
       const real = fs.realpathSync(parent);
@@ -356,16 +366,16 @@ export async function persistNativeSessionHistory(storage: FileStorageManager, s
   }
   const sourceFile = path.join(scope.sessionPath, 'session-config.json');
   await ensureSessionConfigFile(sourceFile, {
-    agentId: scope.agentId, deviceId: scope.originalDeviceId, sessionId: scope.sourceSessionId,
+    employeeId: scope.employeeId, deviceId: scope.originalDeviceId, sessionId: scope.sourceSessionId,
   }, current => {
-    if (current.agentId && current.agentId !== scope.agentId ||
+    if (current.employeeId && current.employeeId !== scope.employeeId ||
         current.deviceId && current.deviceId !== scope.originalDeviceId ||
         current.nativeHistoryAccountNamespace && current.nativeHistoryAccountNamespace !== scope.accountNamespace)
       throw scopeDenied('Original native metadata owner changed');
-    return { agentId: scope.agentId, deviceId: scope.originalDeviceId, nativeHistoryAccountNamespace: scope.accountNamespace };
+    return { employeeId: scope.employeeId, deviceId: scope.originalDeviceId, nativeHistoryAccountNamespace: scope.accountNamespace };
   });
   if (selected) await patchSessionConfigFile(sourceFile, current => {
-    if (current.agentId !== scope.agentId || current.deviceId !== scope.originalDeviceId) throw Error('Native source chat owner changed');
+    if (current.employeeId !== scope.employeeId || current.deviceId !== scope.originalDeviceId) throw Error('Native source chat owner changed');
     if (current.nativeCodexHistory?.threadId && current.nativeCodexHistory.threadId !== verified.threadId)
       throw scopeDenied('Another native thread owns this delivery alias');
     return sameBinding(current.nativeCodexHistory, verified) && (!scope.nativeExecution || current.nativeHistoryExecutionStarted === true)
@@ -376,12 +386,12 @@ export async function persistNativeSessionHistory(storage: FileStorageManager, s
   const sourceMetadata = readConfig(sourceFile)!;
   const pointerFile = storage.getFullFilePath(['sessions', verified.threadId, 'session-config.json']);
   await ensureSessionConfigFile(pointerFile, {
-    agentId: scope.agentId, deviceId: scope.originalDeviceId, sessionId: verified.threadId,
+    employeeId: scope.employeeId, deviceId: scope.originalDeviceId, sessionId: verified.threadId,
     nativeHistorySourceSessionId: scope.sourceSessionId, nativeCodexHistory: verified,
     ...(typeof sourceMetadata.taskId === 'string' ? { taskId: sourceMetadata.taskId } : {}),
     ...(typeof sourceMetadata.purpose === 'string' ? { purpose: sourceMetadata.purpose } : {}),
   }, current => {
-    if (current.agentId !== scope.agentId || current.deviceId !== scope.originalDeviceId ||
+    if (current.employeeId !== scope.employeeId || current.deviceId !== scope.originalDeviceId ||
         current.nativeHistorySourceSessionId !== scope.sourceSessionId ||
         !current.nativeCodexHistory || typeof current.nativeCodexHistory !== 'object' ||
         (current.nativeCodexHistory as Record<string, unknown>).threadId !== verified.threadId)
@@ -397,22 +407,22 @@ export function isNativeHistoryDeliveryTarget(scope: NativeSessionHistoryScope, 
   return !scope.deviceNative && readConfig(path.join(scope.sessionPath, 'session-config.json'))?.nativeCodexHistory?.threadId === binding.threadId;
 }
 
-export async function resolveNativeSessionHistory(storage: FileStorageManager, sessionId: string, agentId?: string): Promise<{ scope: NativeSessionHistoryScope; binding: CodexHistoryBinding } | null> {
+export async function resolveNativeSessionHistory(storage: FileStorageManager, sessionId: string, employeeId?: string): Promise<{ scope: NativeSessionHistoryScope; binding: CodexHistoryBinding } | null> {
   if (!safeId(sessionId)) return null;
   const pointer = readConfig(storage.getFullFilePath(['sessions', sessionId, 'session-config.json'], { ensureParent: false }));
   if (!pointer?.nativeHistorySourceSessionId) return null;
-  if (typeof pointer.agentId !== 'string' || agentId && pointer.agentId !== agentId ||
+  if (typeof pointer.employeeId !== 'string' || employeeId && pointer.employeeId !== employeeId ||
       typeof pointer.nativeHistorySourceSessionId !== 'string') throw Error('Native thread employee scope denied');
   const scope = pointer.nativeHistorySourceSessionId === DEVICE_NATIVE_SOURCE && deviceNativeResumeSupported
-    ? await admitDeviceNativeExecution(storage, pointer.agentId, sessionId)
-    : await admitNativeSessionHistory(storage, pointer.agentId, pointer.nativeHistorySourceSessionId);
+    ? await admitDeviceNativeExecution(storage, pointer.employeeId, sessionId)
+    : await admitNativeSessionHistory(storage, pointer.employeeId, pointer.nativeHistorySourceSessionId);
   const binding = validateCodexHistoryBinding(pointer.nativeCodexHistory, scope);
   if (binding.threadId !== sessionId) throw Error('Native thread identity changed');
   return { scope, binding };
 }
 
 const nativeThreadBinding = (scope: NativeSessionHistoryScope, id: string, rolloutPath?: string): CodexHistoryBinding => ({
-  version: 1, originalDeviceId: scope.originalDeviceId, agentId: scope.agentId,
+  version: 1, originalDeviceId: scope.originalDeviceId, employeeId: scope.employeeId,
   accountNamespace: scope.accountNamespace, threadId: id, originalCodexHome: scope.originalCodexHome,
   ...(rolloutPath ? { rolloutPath } : {}),
 });
@@ -471,7 +481,7 @@ async function importLegacyGrok(storage: FileStorageManager, scope: NativeSessio
   const python = path.join(pythonHome, process.platform === 'win32' ? 'python.exe' : 'bin/python3.11');
   const config = readConfig(path.join(scope.sessionPath, 'session-config.json'))!;
   const plan = { kind: 'aglit-offline-codex-import-plan-v1', owner: {
-    deviceId: scope.originalDeviceId, agentId: scope.agentId, accountNamespace: scope.accountNamespace,
+    deviceId: scope.originalDeviceId, employeeId: scope.employeeId, accountNamespace: scope.accountNamespace,
     profileRoot: scope.profileRoot, employeeRoot: scope.employeeRoot,
   }, entries: [{ sourcePath: source, sourceFormat: 'grok', sourceSha256: digest(Buffer.concat([parts[0], Buffer.from([0]), parts[1]])),
     targetHome: scope.originalCodexHome, cwd: scope.employeeRoot,
@@ -484,7 +494,7 @@ async function importLegacyGrok(storage: FileStorageManager, scope: NativeSessio
   await fenceToolUseWrite(planPath, () => replaceJsonFileDurably(planPath, JSON.stringify(plan, null, 2)));
   return withColdCodexHistoryHome(scope.originalCodexHome, async () => {
     await scope.assertCurrent();
-    if (hasOwnedCodexHistoryOwner(scope.sourceSessionId, scope.agentId, scope.originalCodexHome)) throw Error('Original native chat is already active');
+    if (hasOwnedCodexHistoryOwner(scope.sourceSessionId, scope.employeeId, scope.originalCodexHome)) throw Error('Original native chat is already active');
     await closeReader(scope.originalCodexHome);
     const converterRoot = PathManager.getRuntimePath('dist-electron', 'desktop-app', 'scripts', 'history-import');
     const result = await installOwnerPlan({ planPath, python, codex: nativeHistoryExecutable(),
@@ -503,12 +513,12 @@ async function importLegacyGrok(storage: FileStorageManager, scope: NativeSessio
 }
 
 /** The existing dispatch path calls this before choosing resume/start. */
-export async function prepareNativeSessionHistory(storage: FileStorageManager, agentId: string, sessionId: string, selectedThreadId?: string | null): Promise<{ scope: NativeSessionHistoryScope; binding: CodexHistoryBinding | null }> {
-  const scope = await admitNativeSessionHistory(storage, agentId, sessionId);
+export async function prepareNativeSessionHistory(storage: FileStorageManager, employeeId: string, sessionId: string, selectedThreadId?: string | null): Promise<{ scope: NativeSessionHistoryScope; binding: CodexHistoryBinding | null }> {
+  const scope = await admitNativeSessionHistory(storage, employeeId, sessionId);
   if (scope.deviceNative) throw scopeDenied('Device-native chats are read-only');
   const config = readConfig(path.join(scope.sessionPath, 'session-config.json'))!;
   if (selectedThreadId) {
-    const pointer = await resolveNativeSessionHistory(storage, selectedThreadId, agentId);
+    const pointer = await resolveNativeSessionHistory(storage, selectedThreadId, employeeId);
     if (pointer) {
       if (pointer.scope.sourceSessionId !== sessionId) throw Error('Native resume thread has not been admitted');
       if (!isNativeHistoryDeliveryTarget(scope, pointer.binding))
@@ -536,12 +546,12 @@ export async function prepareNativeSessionHistory(storage: FileStorageManager, a
 /** Native Codex is the catalogue. Session metadata only admits the original
  * homes and enriches labels; absence from Aglit's transcript cache never filters
  * a native thread. Each employee endpoint is already independently authorized. */
-export async function listNativeEmployeeConversations(storage: FileStorageManager, agentId: string,
-  options: { limit: number; offset: number; signal?: AbortSignal; searchTerm?: string; canReadSession?: (sessionId: string, agentId: string) => boolean }): Promise<{ conversations: any[]; totalCount: number; totalCountExact: boolean; hasMore: boolean; lastScanTime: Date }> {
-  if (!safeId(agentId) || !Number.isInteger(options.offset) || options.offset < 0 ||
+export async function listNativeEmployeeConversations(storage: FileStorageManager, employeeId: string,
+  options: { limit: number; offset: number; signal?: AbortSignal; searchTerm?: string; canReadSession?: (sessionId: string, employeeId: string) => boolean }): Promise<{ conversations: any[]; totalCount: number; totalCountExact: boolean; hasMore: boolean; lastScanTime: Date }> {
+  if (!safeId(employeeId) || !Number.isInteger(options.offset) || options.offset < 0 ||
       !Number.isInteger(options.limit) || options.limit < 1 || options.limit > 100)
     throw Error('Invalid native recent chat page');
-  const root = storage.getFullFilePath(['agents', agentId, 'sessions'], { ensureParent: false });
+  const root = storage.getFullFilePath(['agents', employeeId, 'sessions'], { ensureParent: false });
   let entries: fs.Dirent[];
   try { entries = await fs.promises.readdir(root, { withFileTypes: true }); }
   catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') entries = []; else throw error; }
@@ -554,7 +564,7 @@ export async function listNativeEmployeeConversations(storage: FileStorageManage
   // host substitution, transcript copy, or request-selected filesystem path.
   const deviceHome = path.join(os.homedir(), '.codex');
   const sourceNames = sources.map(entry => entry.name);
-  if ((!isSourceDevelopmentSdkRuntime() || agentId === 'root-agent') &&
+  if ((!isSourceDevelopmentSdkRuntime() || employeeId === 'root-agent') &&
       (fs.existsSync(path.join(deviceHome, 'sessions')) || fs.existsSync(path.join(deviceHome, 'state_5.sqlite'))))
     sourceNames.push(DEVICE_NATIVE_SOURCE);
   const output: any[][] = new Array(sourceNames.length);
@@ -564,7 +574,7 @@ export async function listNativeEmployeeConversations(storage: FileStorageManage
     while (next < sourceNames.length) {
       options.signal?.throwIfAborted();
       const index = next++;
-      const admitted = await admitNativeSessionHistory(storage, agentId, sourceNames[index]);
+      const admitted = await admitNativeSessionHistory(storage, employeeId, sourceNames[index]);
       const scope: NativeSessionHistoryScope = { ...admitted, assertCurrent: async () => {
         options.signal?.throwIfAborted(); await admitted.assertCurrent(); options.signal?.throwIfAborted();
       } };
@@ -580,7 +590,7 @@ export async function listNativeEmployeeConversations(storage: FileStorageManage
           // Admission must precede pagination, otherwise hidden rows consume visible offsets.
           summaries.push(...page.summaries.filter((summary: Record<string, unknown>) => {
             if (typeof summary.id !== 'string') throw Error('Native chat identity is unavailable');
-            return !options.canReadSession || options.canReadSession(summary.id, agentId);
+            return !options.canReadSession || options.canReadSession(summary.id, employeeId);
           }));
           if (!page.hasMore) { exhausted = true; break; }
           if (summaries.length >= desired) { nativeHasMore = true; break; }
@@ -620,12 +630,12 @@ export async function listNativeEmployeeConversations(storage: FileStorageManage
 
 export async function hydrateNativeConversation(storage: FileStorageManager, conversation: any, selected: { scope: NativeSessionHistoryScope; binding: CodexHistoryBinding } | undefined,
   options: { includeMessages: boolean; messageLimit: number; messageOffset?: number; messageCursor?: string }): Promise<any> {
-  const prepared = selected ?? await prepareNativeSessionHistory(storage, conversation.agentId, conversation.id);
+  const prepared = selected ?? await prepareNativeSessionHistory(storage, conversation.employeeId, conversation.id);
   if (!prepared.binding) return conversation;
   const { scope, binding } = prepared;
   const readOnly = !isNativeHistoryDeliveryTarget(scope, binding);
   // A fork does not own the source alias's pending approvals, tools or activity.
-  if (readOnly) conversation = { id: conversation.id, agentId: conversation.agentId,
+  if (readOnly) conversation = { id: conversation.id, employeeId: conversation.employeeId,
     agentName: conversation.agentName, title: conversation.title, messages: [], toolExecutions: [],
     sessionContext: { deviceId: scope.originalDeviceId } };
   return withNativeSessionHistory(scope, async (history, owner) => {

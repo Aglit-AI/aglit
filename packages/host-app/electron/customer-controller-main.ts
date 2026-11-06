@@ -558,7 +558,7 @@ async function startController() {
     await prepareCustomerControllerStorage(app.getPath('userData'), assertRuntime, window);
     startupPhase='customer-storage-admission';
     const storage = createCustomerControllerStorage(app.getPath('userData'), assertRuntime);
-    accounts = mountCustomerControllerAccounts(assertRuntime);
+    accounts = mountCustomerControllerAccounts(assertRuntime, { oauthWindow: () => window.isDestroyed() ? null : window });
     setup = mountCustomerSetup({ storage, accounts,...(macStoreRuntime?{macStoreRuntime}:{}),
       ...(getMacDevelopmentSourceCapability()&&process.env.AGLIT_HOST_DEV_CLI_SETUP!=='1'?{sourceDevelopment:{start:async(enrollment,_ssh,_destination,signal)=>{
         if(!macSourceReceiver)throw Error('The original Desktop source receiver is unavailable');
@@ -587,6 +587,11 @@ async function startController() {
         shutdown: () => stopGuest('user-stop').then(() => undefined), dispose: async () => {} };
       computers = createCustomerHostComputers({ profile: app.getPath('userData'), storage, original, assertOwner: assertHostOwner,
         selected: () => { invalidateChat(); nativeSdk.revoke(); },
+        edit: async context => {
+          if(!context.connection()?.isLive?.())throw Error('Start this employee to review its agent settings');
+          await showPrimary(false);
+          await window.webContents.executeJavaScript("window.__aglitAgentSettingsRequest=Date.now();window.dispatchEvent(new CustomEvent('aglit-agent-settings-request'));true;");
+        },
         open: async profile => { let context: CustomerMacComputerContext; context = openCustomerMacComputerContext({ profile, origin, accounts: accounts!, ...(macStoreRuntime ? { macStoreRuntime } : {}), window: () => window,
           assertRuntime, active: () => !updating&&!closing&&!quitting&&(!standby||standby.active()),
           show: async setupPage => { if (computers?.current() === context) await showPrimary(setupPage); }, changed: () => { invalidateChat(); nativeSdk.invalidateChat(); } }); return context; },
@@ -614,6 +619,7 @@ async function startController() {
       if (request.action === 'list') return computers!.list();
       if (request.action === 'create') return computers!.create();
       if (request.action === 'delete') return computers!.delete(request.computerId);
+      if (request.action === 'edit') return computers!.edit(request.computerId);
       if (request.action === 'select') return computers!.select(request.computerId);
       if (request.action === 'shutdown') return computers!.shutdown(request.computerId);
       throw Error('Unknown mini computer action');

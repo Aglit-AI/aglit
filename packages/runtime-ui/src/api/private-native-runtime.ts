@@ -9,7 +9,7 @@ let selected: PrivateNativeRuntimeBridge | null = null;
 let ready = false;
 let voiceAvailable = false;
 let deviceId: string | null = null;
-let agentId: string | null = null;
+let employeeId: string | null = null;
 let generation = 0;
 let unsubscribe: (() => void) | undefined;
 const invalidations = new Set<() => void>();
@@ -17,7 +17,7 @@ const invalidations = new Set<() => void>();
 function invalidate() {
   ready = false;
   voiceAvailable = false;
-  deviceId = null; agentId = null;
+  deviceId = null; employeeId = null;
   generation++;
   for (const listener of invalidations) {
     try { listener(); } catch { /* One consumer cannot suppress native revocation. */ }
@@ -49,7 +49,7 @@ export function mobileNativeAccountSignIn(): (() => Promise<void>) | undefined {
 export const isMobileNativeRuntimeView = () => ready && selected !== null && selected === mobileNativeRuntimeBridge();
 export const mobileNativeRuntimeVoiceAvailable = () => isMobileNativeRuntimeView() ? voiceAvailable : undefined;
 export const isPrivateNativeRuntimeView = () => isMobileNativeRuntimeView() || isCustomerHostGuestView();
-export const mobileNativeRuntimeAgentId = () => isMobileNativeRuntimeView() ? agentId : null;
+export const mobileNativeRuntimeEmployeeId = () => isMobileNativeRuntimeView() ? employeeId : null;
 export const mobileNativeRuntimeDeviceId = () => isMobileNativeRuntimeView() ? deviceId : null;
 export const privateNativeRuntimeBridge = () => mobileNativeRuntimeBridge() ?? customerHostBridge();
 export const subscribePrivateNativeRuntimeInvalidation = (listener: () => void) => {
@@ -81,7 +81,7 @@ export async function readPrivateNativeRuntimeState() {
   ready = state.state === 'ready';
   voiceAvailable = ready && state.voiceAvailable === true;
   deviceId = ready ? state.deviceId! : null;
-  if (ready && !agentId) { const id = await privateNativeRuntimeConfiguredAgent(); if (epoch !== generation || selected !== bridge) throw Error("Native runtime changed"); agentId = id; }
+  if (ready && !employeeId) { const id = await privateNativeRuntimeConfiguredAgent(); if (epoch !== generation || selected !== bridge) throw Error("Native runtime changed"); employeeId = id; }
   return state.state;
 }
 
@@ -171,7 +171,7 @@ export async function privateNativeRuntimeResponse(method: string, path: string,
 
 export async function privateNativeRuntimeConfiguredAgent(): Promise<string> {
   if (!isMobileNativeRuntimeView()) return customerHostConfiguredAgent();
-  if (agentId) return agentId;
+  if (employeeId) return employeeId;
   const response = await privateNativeRuntimeResponse('GET', '/agents', undefined);
   if (!response.ok) throw Error('Native agent unavailable');
   const data = await response.json() as { agents?: Array<{ id?: unknown }> };

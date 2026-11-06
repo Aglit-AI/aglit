@@ -13,7 +13,7 @@ export interface TerminalSessionDescriptor {
   sessionId: string;
   streamId: string;
   terminalSessionId?: string | null;
-  agentId?: string | null;
+  employeeId?: string | null;
 }
 
 interface InteractiveTerminalProps {
@@ -30,7 +30,7 @@ interface InteractiveTerminalProps {
   footer?: ReactNode;
   metadata?: Record<string, unknown>;
   inline?: boolean;
-  agentId?: string | null;
+  employeeId?: string | null;
   showControls?: boolean; // Whether to show the header controls (title, refresh button)
   showWrapper?: boolean; // Whether to show the outer wrapper container
   onBack?: () => void;
@@ -55,7 +55,7 @@ export const InteractiveTerminal = memo(function InteractiveTerminal({
   footer,
   metadata,
   inline = false,
-  agentId: explicitAgentId,
+  employeeId: explicitEmployeeId,
   showControls = true, // Show controls by default for backward compatibility
   showWrapper = true, // Show wrapper by default for backward compatibility
   onBack,
@@ -129,16 +129,16 @@ export const InteractiveTerminal = memo(function InteractiveTerminal({
   const resolvedMetadata = useMemo<Record<string, unknown> | null>(() => {
     const base: Record<string, unknown> =
       metadata && typeof metadata === 'object' ? { ...metadata } : {};
-    if (session?.agentId && typeof base.agentId !== 'string') {
-      base.agentId = session.agentId;
-    } else if (explicitAgentId && typeof base.agentId !== 'string') {
-      base.agentId = explicitAgentId;
+    if (session?.employeeId && typeof base.employeeId !== 'string') {
+      base.employeeId = session.employeeId;
+    } else if (explicitEmployeeId && typeof base.employeeId !== 'string') {
+      base.employeeId = explicitEmployeeId;
     }
     return Object.keys(base).length > 0 ? base : null;
-  }, [metadata, session?.agentId, explicitAgentId]);
+  }, [metadata, session?.employeeId, explicitEmployeeId]);
 
   // Detect if this is a standalone terminal (no agent ID)
-  const isStandalone = !session?.agentId && !explicitAgentId;
+  const isStandalone = !session?.employeeId && !explicitEmployeeId;
 
   // Use standalone stream for terminals without agent tracking
   const standaloneState = useStandaloneTerminalStream({
@@ -148,14 +148,14 @@ export const InteractiveTerminal = memo(function InteractiveTerminal({
   });
 
   // Use regular stream for agent-tracked terminals
-  const resolvedAgentId = session?.agentId ?? explicitAgentId ?? 'root-agent';
+  const resolvedEmployeeId = session?.employeeId ?? explicitEmployeeId ?? 'root-agent';
   const regularState = useTerminalStream({
     sessionId,
     streamId,
     terminalSessionId: windowId,
     metadata: resolvedMetadata ?? undefined,
     enabled: !isStandalone && Boolean(session),
-    agentId: resolvedAgentId,
+    employeeId: resolvedEmployeeId,
   });
 
   // Select the appropriate state based on terminal type

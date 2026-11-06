@@ -40,11 +40,11 @@ export const mergeCanonicalDeviceOptions = (
     const agentEmailBoxes = [...(existing.agentEmailBoxes ?? [])];
     const emailBoxKeys = new Set(
       agentEmailBoxes.map(
-        box => box.agentId?.trim() || box.actualEmail?.trim() || box.emailAlias?.trim() || ''
+        box => box.employeeId?.trim() || box.actualEmail?.trim() || box.emailAlias?.trim() || ''
       )
     );
     for (const box of device.agentEmailBoxes ?? []) {
-      const boxKey = box.agentId?.trim() || box.actualEmail?.trim() || box.emailAlias?.trim() || '';
+      const boxKey = box.employeeId?.trim() || box.actualEmail?.trim() || box.emailAlias?.trim() || '';
       if (!boxKey || emailBoxKeys.has(boxKey)) {
         continue;
       }
@@ -284,26 +284,14 @@ export const getDeviceEmployeeEmail = (
   return null;
 };
 
-export const getDeviceEmployeeAgentId = (
+export const getDeviceEmployeeEmployeeId = (
   device: RemoteHeaderDeviceOption,
   preferredLocalPart?: string | null
 ): string | null => {
   const boxes = Array.isArray(device.agentEmailBoxes) ? device.agentEmailBoxes : [];
   const normalizedPreferredLocalPart = preferredLocalPart?.trim().toLowerCase() || '';
-  const preferredAgentId = normalizedPreferredLocalPart
-    ? boxes.find(
-        box => box.emailAlias?.trim().toLowerCase() === `${normalizedPreferredLocalPart}@aglit.ai`
-      )?.agentId
-    : null;
-  if (preferredAgentId?.trim()) {
-    return preferredAgentId.trim();
-  }
-  for (const box of boxes) {
-    const agentId = box.agentId?.trim();
-    if (agentId) {
-      return agentId;
-    }
-  }
+  const candidates = Array.from(new Set(boxes.map(box=>box.employeeId?.trim()).filter((id):id is string=>Boolean(id))));
+  if (candidates.length === 1) return candidates[0];
   return null;
 };
 
@@ -343,8 +331,8 @@ export const getDeviceTooltip = (
     .join('\n');
 };
 
-export const canDeleteDevice = (device: RemoteHeaderDeviceOption): boolean =>
-  device.registrationType === 'personal' || (!device.registrationType && device.shared !== true);
+// Availability is decided by the canonical owner-authorized tool, never a registration label.
+export const canDeleteDevice = (_device: RemoteHeaderDeviceOption): boolean => true;
 
 export const getManagedWorkspaceEntry = (
   device: RemoteHeaderDeviceOption | undefined,

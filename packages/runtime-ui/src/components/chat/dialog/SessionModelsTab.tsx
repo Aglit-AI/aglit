@@ -5,7 +5,7 @@ import type { Provider, ProviderModelSettings } from '@aglit-ai/types';
 import { ProviderModelSelector } from '../../settings/ProviderModelSelector';
 
 interface SessionModelsTabProps {
-  agentId: string;
+  employeeId: string;
   settings?: ProviderModelSettings | null;
   onChange?: (settings: ProviderModelSettings) => Promise<void>;
   disabled?: boolean;
@@ -13,7 +13,7 @@ interface SessionModelsTabProps {
 }
 
 export function SessionModelsTab({
-  agentId,
+  employeeId,
   settings,
   onChange,
   disabled = false,
@@ -65,7 +65,7 @@ export function SessionModelsTab({
         </p>
       </div>
       <ProviderModelSelector
-        agentId={agentId}
+        employeeId={employeeId}
         provider={provider}
         model={model}
         connectionId={connectionId}

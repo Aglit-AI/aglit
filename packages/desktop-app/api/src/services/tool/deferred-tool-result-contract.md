@@ -19,7 +19,7 @@ A soft-timeout returns one compact JSON receipt in the MCP text content:
     "action": "wait",
     "tool_execution_id": "exec-123"
   },
-  "sessionAssetPath": "/session-assets/<agentId>/<sessionId>/tool-use/..."
+  "sessionAssetPath": "/session-assets/<employeeId>/<sessionId>/tool-use/..."
 }
 ```
 

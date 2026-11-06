@@ -42,7 +42,7 @@ export const buildIntroPhraseAssetRelativePath = (
 };
 
 export const buildIntroPhraseAssetPath = (
-  _agentId: string,
+  _employeeId: string,
   phrase: string,
   voiceId?: string,
   speed?: number

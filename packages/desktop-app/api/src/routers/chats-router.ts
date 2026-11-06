@@ -5,7 +5,7 @@ import { customerPhoneScope } from '../services/devices/customer-phone-scope';
 import { isSourceDevelopmentSdkOperator, isSourceDevelopmentSdkRuntime } from '../../source-development-sdk-operator';
 import { isAuthenticatedLocalSdkRequest } from '../services/sdk/local-sdk-authorization';
 import { customerGuestConsoleReceipt } from '../middleware/customer-guest-console-authorization';
-import { resolveInitSessionAgentId } from '../services/chat/session-init-agent-resolver';
+import { resolveInitSessionEmployeeId } from '../services/chat/session-init-agent-resolver';
 import { createChatViewedUpdateHandler } from './chat-viewed-update-handler';
 import { createApprovalOversightHandlers } from './approval-oversight-handler';
 import { createCodexNativeVoiceHandler } from './codex-native-voice-handler';
@@ -88,7 +88,7 @@ import { initializeAgentSession } from '../services/chat/session-init-service';
 import { readAuthenticatedInitRemoteAuth } from './session-init-auth';
 import {
   getAgentSessionPath,
-  readSessionAgentIdFromPath,
+  readSessionEmployeeIdFromPath,
 } from '../services/chat/session-path-resolver';
 import { getConfiguredTeamId } from '../services/tool/first-party-providers/system/tools/workspace-scope';
 import { RemoteSessionService } from '../services/remote/remote-session-service';
@@ -422,29 +422,29 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     (sessions: any[], reason: ActiveSessionsChangeReason) => void
   >();
 
-  const resolveAgentIdForSession = (
+  const resolveEmployeeIdForSession = (
     sessionId: string,
-    explicitAgentId: string | undefined,
+    explicitEmployeeId: string | undefined,
     storageMgr: FileStorageManager | undefined
   ): string | null => {
-    if (explicitAgentId && explicitAgentId.trim().length > 0) {
-      const scopedAgentId = explicitAgentId.trim();
+    if (explicitEmployeeId && explicitEmployeeId.trim().length > 0) {
+      const scopedEmployeeId = explicitEmployeeId.trim();
       if (!storageMgr) {
         return null;
       }
       try {
-        const scopedSessionPath = getAgentSessionPath(storageMgr, scopedAgentId, sessionId, {
+        const scopedSessionPath = getAgentSessionPath(storageMgr, scopedEmployeeId, sessionId, {
           ensureParent: false,
         });
         if (!fs.existsSync(scopedSessionPath)) {
           return null;
         }
-        return readSessionAgentIdFromPath(scopedSessionPath) === scopedAgentId
-          ? scopedAgentId
+        return readSessionEmployeeIdFromPath(scopedSessionPath) === scopedEmployeeId
+          ? scopedEmployeeId
           : null;
       } catch (error) {
         console.warn(
-          `⚠️ [ChatsRouter] Failed to verify scoped session ${sessionId} for agent ${scopedAgentId}:`,
+          `⚠️ [ChatsRouter] Failed to verify scoped session ${sessionId} for agent ${scopedEmployeeId}:`,
           error
         );
         return null;
@@ -452,11 +452,11 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     }
 
     const active = getActiveProviderInvocations().find(
-      snapshot => snapshot.sessionId === sessionId && typeof snapshot.agentId === 'string'
+      snapshot => snapshot.sessionId === sessionId && typeof snapshot.employeeId === 'string'
     );
 
-    if (active?.agentId) {
-      return active.agentId;
+    if (active?.employeeId) {
+      return active.employeeId;
     }
 
     if (!storageMgr) {
@@ -470,7 +470,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       if (!fs.existsSync(sessionPath)) {
         return null;
       }
-      return readSessionAgentIdFromPath(sessionPath);
+      return readSessionEmployeeIdFromPath(sessionPath);
     } catch (error) {
       console.warn(`⚠️ [ChatsRouter] Failed to infer agent for session ${sessionId}:`, error);
     }
@@ -525,15 +525,15 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
 
       const canDeliverSession = (
         sessionId: string | undefined,
-        agentId: string | undefined
+        employeeId: string | undefined
       ): boolean => {
         if (!sessionId) return false;
         const localScope=customerGuestConsoleReceipt(req);
-        if(localScope)return Boolean(agentId&&localScope.canReadSession(sessionId,agentId));
+        if(localScope)return Boolean(employeeId&&localScope.canReadSession(sessionId,employeeId));
         const scope = remoteReq.authorizedSessionEventScope;
         if (!scope) return !remoteReq.remoteUser && !remoteReq.remoteSession;
         return (
-          !!agentId && !!scope.canAccessAttention?.({ agentId, sessionId, recipientEmails: [] })
+          !!employeeId && !!scope.canAccessAttention?.({ employeeId, sessionId, recipientEmails: [] })
         );
       };
 
@@ -541,7 +541,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       // remote scoped chats can involve legacy, scoped, and primary assistant
       // agent IDs while still referring to the same live session surface.
       const initialSessions = getActiveProviderInvocations().filter(session =>
-        canDeliverSession(session.sessionId, session.agentId)
+        canDeliverSession(session.sessionId, session.employeeId)
       );
       writeRemoteSseData(remoteReq, res, { type: 'sessions', sessions: initialSessions });
 
@@ -586,7 +586,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           !writeRemoteSseData(remoteReq, res, {
             type: 'sessions',
             sessions: sessions.filter(session =>
-              canDeliverSession(session.sessionId, session.agentId)
+              canDeliverSession(session.sessionId, session.employeeId)
             ),
           })
         ) {
@@ -619,7 +619,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
             !scope ||
             !data ||
             !aid ||
-            data.agentId !== aid ||
+            data.employeeId !== aid ||
             data.sessionId !== sid ||
             data.deviceId !== scope.deviceId
           )
@@ -630,7 +630,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
               !Array.isArray(audience?.recipientEmails) ||
               !audience.recipientEmails.every((email: unknown) => typeof email === 'string') ||
               !scope.canAccessAttention?.({
-                agentId: aid,
+                employeeId: aid,
                 sessionId: sid,
                 recipientEmails: audience.recipientEmails,
               })
@@ -657,7 +657,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           !writeRemoteSseData(remoteReq, res, {
             type: 'session_event',
             sessionId: sid,
-            agentId: aid,
+            employeeId: aid,
             event: isOwnerSessionEventRelay(req) ? evt : clientEvent,
           })
         ) {
@@ -681,7 +681,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
             let subscription = ownerSubscriptions.get(owner.pid);
             if (!subscription) {
               const sessions = new Map(
-                owner.sessions.map(session => [session.sessionId, session.agentId])
+                owner.sessions.map(session => [session.sessionId, session.employeeId])
               );
               const port =
                 req.socket.localPort === Number(process.env.SERVER_PORT)
@@ -700,8 +700,8 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
                 const envelope = decoded as Record<string, unknown>;
                 if (envelope.type !== 'session_event' || typeof envelope.sessionId !== 'string')
                   return;
-                const agentId = sessions.get(envelope.sessionId);
-                if (!agentId || (envelope.agentId !== undefined && envelope.agentId !== agentId))
+                const employeeId = sessions.get(envelope.sessionId);
+                if (!employeeId || (envelope.employeeId !== undefined && envelope.employeeId !== employeeId))
                   return;
                 if (
                   !envelope.event ||
@@ -709,7 +709,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
                   Array.isArray(envelope.event)
                 )
                   return;
-                globalSub?.(envelope.sessionId, agentId, envelope.event as Record<string, unknown>);
+                globalSub?.(envelope.sessionId, employeeId, envelope.event as Record<string, unknown>);
               });
               subscription = { close, sessions };
               ownerSubscriptions.set(owner.pid, subscription);
@@ -717,7 +717,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
             // Retain known scopes through finalization: durable owner removal can
             // race the final SSE frame. Only an authenticated owner stream supplies it.
             for (const session of owner.sessions)
-              subscription.sessions.set(session.sessionId, session.agentId);
+              subscription.sessions.set(session.sessionId, session.employeeId);
           }
         } catch (error) {
           console.warn('[ActiveSessionsStream] Retained owner discovery failed:', error);
@@ -758,7 +758,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         try {
           for (const { data, recipientEmails } of await readRecentChatAttention(since)) {
             if (cleanedUp) break;
-            globalSub(data.sessionId, data.agentId, {
+            globalSub(data.sessionId, data.employeeId, {
               type: 'chat_attention',
               sessionId: data.sessionId,
               data,
@@ -778,9 +778,9 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
               if (cleanedUp) break;
               afterSequence = event.sequence;
               const data = event.payload;
-              if (!data || typeof data.sessionId !== 'string' || typeof data.agentId !== 'string')
+              if (!data || typeof data.sessionId !== 'string' || typeof data.employeeId !== 'string')
                 continue;
-              globalSub(data.sessionId, data.agentId, {
+              globalSub(data.sessionId, data.employeeId, {
                 type: 'task_chat_ready',
                 sessionId: data.sessionId,
                 data,
@@ -806,15 +806,15 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   const sessionEventsStreamHandler = createTypedHandler<'/chats/{sessionId}/events/stream', 'get'>(
     async (req, res) => {
       const { sessionId } = req.params;
-      const explicitAgentId =
-        typeof req.query.agentId === 'string' ? req.query.agentId.trim() : undefined;
+      const explicitEmployeeId =
+        typeof req.query.employeeId === 'string' ? req.query.employeeId.trim() : undefined;
       const remoteReq = req as RemoteAccessRequest;
 
       // Consolidated route authentication/scoping has already run. The provider may
       // still belong to a draining Electron process whose subscriptions are local.
       // Only this read stream follows that verified owner; new work stays active.
-      if (sessionId && explicitAgentId && isHttpSessionEventRequest(req)) {
-        const owner = await getSessionEventOwnerPorts(explicitAgentId, sessionId);
+      if (sessionId && explicitEmployeeId && isHttpSessionEventRequest(req)) {
+        const owner = await getSessionEventOwnerPorts(explicitEmployeeId, sessionId);
         if (owner) {
           const port =
             req.socket.localPort === Number(process.env.SERVER_PORT)
@@ -832,7 +832,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         res.end();
         return;
       }
-      if (!explicitAgentId) {
+      if (!explicitEmployeeId) {
         writeRemoteSseData(remoteReq, res, {
           type: 'error',
           error: 'Agent ID is required',
@@ -865,11 +865,11 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       req.once('close', disconnect); req.once('aborted', disconnect); res.once('close', disconnect);
       writeRemoteSseComment(remoteReq, res, 'connected');
       lifecycle.writeEvent({ type: 'connected', sessionId,
-        historyResetRequired: sessionEventReplayState(sessionId, cursor, explicitAgentId).resetRequired });
-      release = subscribeSessionEvents(sessionId, event => { lifecycle.writeEvent(event); }, cursor, explicitAgentId).unsubscribe;
+        historyResetRequired: sessionEventReplayState(sessionId, cursor, explicitEmployeeId).resetRequired });
+      release = subscribeSessionEvents(sessionId, event => { lifecycle.writeEvent(event); }, cursor, explicitEmployeeId).unsubscribe;
       if (lifecycle.isDisconnected()) { release(); return; }
       keepAlive = setInterval(() => lifecycle.writeKeepAlive(), 30000);
-      const active = getActiveProviderInvocations().find(item => item.sessionId === sessionId && item.agentId === explicitAgentId);
+      const active = getActiveProviderInvocations().find(item => item.sessionId === sessionId && item.employeeId === explicitEmployeeId);
       if (active) lifecycle.writeEvent({ type: 'session_activity', sessionId, snapshot: active } satisfies SessionActivitySnapshotEvent);
       try {
         for (const stream of remoteCameraService.listStreams().filter(stream => stream.sessionId === sessionId && stream.status === 'pending')) {
@@ -880,11 +880,11 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         }
         if (liveStreamStateService) {
           const sendSnapshots = (snapshots: Record<string, any>) => {
-            if (snapshots && Object.keys(snapshots).length) lifecycle.writeEvent({ type: 'live_stream_snapshot', sessionId, agentId: explicitAgentId, snapshots });
+            if (snapshots && Object.keys(snapshots).length) lifecycle.writeEvent({ type: 'live_stream_snapshot', sessionId, employeeId: explicitEmployeeId, snapshots });
           };
           // Subscribe before the read so a concurrent committed frame cannot fall into a gap.
-          releaseSnapshots = liveStreamStateService.subscribe(explicitAgentId, sessionId, sendSnapshots);
-          sendSnapshots(await liveStreamStateService.loadStateWithFramesAsync(explicitAgentId, sessionId));
+          releaseSnapshots = liveStreamStateService.subscribe(explicitEmployeeId, sessionId, sendSnapshots);
+          sendSnapshots(await liveStreamStateService.loadStateWithFramesAsync(explicitEmployeeId, sessionId));
         }
       } catch (error) {
         console.warn('[SessionEventsStream] Snapshot unavailable:', error instanceof Error ? error.message : 'Unknown error');
@@ -911,9 +911,9 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         return;
       }
 
-      const agentIdParam = req.query.agentId?.trim();
+      const employeeIdParam = req.query.employeeId?.trim();
 
-      const resolvedAgentId = resolveAgentIdForSession(sessionId, agentIdParam, storageManager);
+      const resolvedEmployeeId = resolveEmployeeIdForSession(sessionId, employeeIdParam, storageManager);
 
       const stoppedInvocationIds = new Set(
         getActiveProviderInvocations(true)
@@ -928,12 +928,12 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
 
       markSessionAsUserCancelled(sessionId);
       await persistSessionTerminalState(sessionId, 'stopped', {
-        agentId: resolvedAgentId,
+        employeeId: resolvedEmployeeId,
         stopAudit: {
           routeToolOrigin: 'chat_stop_route',
           requestedTarget: {
             sessionId,
-            agentId: resolvedAgentId ?? null,
+            employeeId: resolvedEmployeeId ?? null,
           },
           explicitUserActionSource,
         },
@@ -976,7 +976,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         entry => entry.sessionId === sessionId
       );
       if (
-        resolvedAgentId &&
+        resolvedEmployeeId &&
         activeProvider?.provider === 'codex'
       ) {
         const { waitForCodexToolBoundary } =
@@ -988,7 +988,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       }
       // A concurrent new user message can supersede Stop even before its HTTP response.
       if (!isCurrentStop()) {
-        res.json({ success: true, wasRunning: false, agentId: resolvedAgentId ?? undefined });
+        res.json({ success: true, wasRunning: false, employeeId: resolvedEmployeeId ?? undefined });
         return;
       }
       const coldStoppedProviders = coldStopPersistedProviderInvocationsForSession(sessionId);
@@ -1028,21 +1028,21 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       res.json({
         success: true,
         wasRunning: killed || coldStoppedProviders > 0 || coldStoppedResidentTrees > 0,
-        agentId: resolvedAgentId ?? undefined,
+        employeeId: resolvedEmployeeId ?? undefined,
       });
 
       setImmediate(async () => {
         await waitForExitPromise;
         if (!isCurrentStop()) return;
         const stopTimestamp = Date.now();
-        const resolvedStopAgentId = resolvedAgentId ?? agentIdParam ?? undefined;
+        const resolvedStopEmployeeId = resolvedEmployeeId ?? employeeIdParam ?? undefined;
 
         emitEventToSession(sessionId, {
           type: 'session_stop',
           status: killed ? 'stopped' : 'not_running',
           reason: killed ? 'cancelled' : 'not_running',
           timestamp: new Date(stopTimestamp).toISOString(),
-          agentId: resolvedStopAgentId ?? null,
+          employeeId: resolvedStopEmployeeId ?? null,
           sessionId,
         });
 
@@ -1067,17 +1067,17 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   // Update voice mode for a session
   const updateVoiceModeHandler = async (req: Request, res: Response) => {
     const sessionId = toTrimmedString(req.params.sessionId);
-    const explicitAgentId =
-      toTrimmedString(req.body?.agentId) ??
-      toTrimmedString(req.params.agentId) ??
-      toTrimmedString(req.query?.agentId);
-    const agentId =
-      explicitAgentId ??
-      (sessionId ? resolveAgentIdForSession(sessionId, undefined, storageManager) : null);
+    const explicitEmployeeId =
+      toTrimmedString(req.body?.employeeId) ??
+      toTrimmedString(req.params.employeeId) ??
+      toTrimmedString(req.query?.employeeId);
+    const employeeId =
+      explicitEmployeeId ??
+      (sessionId ? resolveEmployeeIdForSession(sessionId, undefined, storageManager) : null);
     const { voiceMode } = req.body ?? {};
 
-    if (!agentId || !sessionId) {
-      return res.status(400).json({ error: 'Missing agentId or sessionId' });
+    if (!employeeId || !sessionId) {
+      return res.status(400).json({ error: 'Missing employeeId or sessionId' });
     }
 
     if (typeof voiceMode !== 'boolean') {
@@ -1087,7 +1087,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     try {
       const sessionPath = storageManager.getFullFilePath([
         'agents',
-        agentId,
+        employeeId,
         'sessions',
         sessionId,
       ]);
@@ -1103,7 +1103,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   // The message will be injected into the next tool call response as x_aglit_user_msg
   const queuePendingUserMessageHandler = createPendingChatMessageHandler({
     decrypt: decryptRemoteAccessBodyIfNeeded,
-    resolveAgentId: (sessionId, agentId) => resolveAgentIdForSession(sessionId, agentId, storageManager),
+    resolveEmployeeId: (sessionId, employeeId) => resolveEmployeeIdForSession(sessionId, employeeId, storageManager),
     executeTool: (toolId, args, context) => {
       if (!toolsProviderService) throw new Error('Chat tools are unavailable');
       return toolsProviderService.executeTool(toolId, args, context);
@@ -1117,24 +1117,24 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       return;
     }
 
-    const agentIdQuery = req.query?.agentId;
-    const queryAgentId = Array.isArray(agentIdQuery) ? agentIdQuery[0] : agentIdQuery;
-    const bodyAgentId =
-      req.body && typeof req.body.agentId === 'string' && req.body.agentId.trim().length > 0
-        ? req.body.agentId
+    const employeeIdQuery = req.query?.employeeId;
+    const queryEmployeeId = Array.isArray(employeeIdQuery) ? employeeIdQuery[0] : employeeIdQuery;
+    const bodyEmployeeId =
+      req.body && typeof req.body.employeeId === 'string' && req.body.employeeId.trim().length > 0
+        ? req.body.employeeId
         : null;
-    const middlewareAgentId =
-      typeof remoteReq.agentId === 'string' && remoteReq.agentId.trim().length > 0
-        ? remoteReq.agentId
+    const middlewareEmployeeId =
+      typeof remoteReq.employeeId === 'string' && remoteReq.employeeId.trim().length > 0
+        ? remoteReq.employeeId
         : null;
-    const agentId = bodyAgentId ?? middlewareAgentId ?? queryAgentId;
-    if (!agentId || typeof agentId !== 'string' || !agentId.trim()) {
-      res.status(400).json({ error: 'agentId is required' });
+    const employeeId = bodyEmployeeId ?? middlewareEmployeeId ?? queryEmployeeId;
+    if (!employeeId || typeof employeeId !== 'string' || !employeeId.trim()) {
+      res.status(400).json({ error: 'employeeId is required' });
       return;
     }
-    const normalizedAgentId = agentId.trim();
+    const normalizedEmployeeId = employeeId.trim();
     if (req.body && typeof req.body === 'object' && !Array.isArray(req.body)) {
-      req.body.agentId = normalizedAgentId;
+      req.body.employeeId = normalizedEmployeeId;
     }
 
     const acceptHeaderRaw = req.headers.accept;
@@ -1145,7 +1145,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         ? req.body.sessionId.trim()
         : null;
 
-    req.params.agentId = normalizedAgentId;
+    req.params.employeeId = normalizedEmployeeId;
     if (typeof req.body.query !== 'string' && typeof req.body.message === 'string')
       req.body.query = req.body.message;
     if (!wantsSse && sessionIdFromBody) {
@@ -1154,7 +1154,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       const output = BaseRouter.createStaticMockResponse(null, false);
       const fail = () => emitEventToSession(sessionIdFromBody, {
         type: 'session_stop', status: 'error', reason: 'error',
-        sessionId: sessionIdFromBody, agentId: normalizedAgentId,
+        sessionId: sessionIdFromBody, employeeId: normalizedEmployeeId,
         timestamp: new Date().toISOString(),
       });
       const write = output.write;
@@ -1165,7 +1165,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           try {
             const event = JSON.parse(data.slice(6));
             if (event.type === 'error') {
-              emitEventToSession(sessionIdFromBody, { ...event, sessionId: sessionIdFromBody, agentId: normalizedAgentId });
+              emitEventToSession(sessionIdFromBody, { ...event, sessionId: sessionIdFromBody, employeeId: normalizedEmployeeId });
               fail();
             }
           } catch { /* Preserve the provider's original stream writer. */ }
@@ -1184,7 +1184,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
 
     applyRemoteSseHeaders(remoteReq, res);
     wrapRemoteSseWrite(remoteReq, res);
-    req.params.agentId = normalizedAgentId;
+    req.params.employeeId = normalizedEmployeeId;
     await executeInvocationHandler(req as any, res as any);
   };
 
@@ -1213,18 +1213,18 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       const localScope = customerGuestConsoleReceipt(req);
       await localScope?.assertCurrent();
       const authenticatedRequest = req as RemoteAccessRequest;
-      const agentId = localScope?.agentId ?? authenticatedRequest.agentId ??
+      const employeeId = localScope?.employeeId ?? authenticatedRequest.employeeId ??
         (await agentManagementService.getInstalledEmployee()).id;
-      await assertNativeHistoryRequestAccess(req, storageManager, { agentId });
+      await assertNativeHistoryRequestAccess(req, storageManager, { employeeId });
       const searchService = container.resolve(ConversationSearchService);
-      const results = await searchService.searchForAgent(query, limit, agentId);
+      const results = await searchService.searchForAgent(query, limit, employeeId);
       console.log('🔍 [ChatsRouter] Search results:', results.length);
 
       res.json({
         success: true,
         results: results.map(r => ({
           sessionId: r.sessionId,
-          agentId: r.agentId,
+          employeeId: r.employeeId,
           agentName: r.agentName,
           title: r.title,
           snippet: r.snippet,
@@ -1260,21 +1260,21 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       await localScope?.assertCurrent();
       // An omitted UI filter still selects only the independently enrolled guest.
       // Explicit foreign filters are rejected by native admission before this handler.
-      const agentId = localScope?.agentId ?? (
-        typeof req.query.agentId === 'string' && req.query.agentId.trim().length > 0
-          ? req.query.agentId.trim()
+      const employeeId = localScope?.employeeId ?? (
+        typeof req.query.employeeId === 'string' && req.query.employeeId.trim().length > 0
+          ? req.query.employeeId.trim()
           : undefined);
       const authenticatedRequest = req as RemoteAccessRequest;
-      const nativeAgentId = localScope?.agentId ?? authenticatedRequest.agentId ?? agentId ??
+      const nativeEmployeeId = localScope?.employeeId ?? authenticatedRequest.employeeId ?? employeeId ??
         (await agentManagementService.getInstalledEmployee()).id;
-      if (!nativeAgentId) throw new NativeHistoryAccessError('The installed employee is unavailable for native history');
-      await assertNativeHistoryRequestAccess(req, storageManager, { agentId: nativeAgentId });
-      const result = await listNativeEmployeeConversations(storageManager, nativeAgentId, {
+      if (!nativeEmployeeId) throw new NativeHistoryAccessError('The installed employee is unavailable for native history');
+      await assertNativeHistoryRequestAccess(req, storageManager, { employeeId: nativeEmployeeId });
+      const result = await listNativeEmployeeConversations(storageManager, nativeEmployeeId, {
         limit, offset, signal: cancellation.signal,
-        ...(localScope ? { canReadSession: (sessionId: string, agentId: string) => localScope.canReadSession(sessionId, agentId) } : {}),
+        ...(localScope ? { canReadSession: (sessionId: string, employeeId: string) => localScope.canReadSession(sessionId, employeeId) } : {}),
       });
 
-      const employee = await agentManagementService.getAgent(nativeAgentId, { skipProviderHydration: true });
+      const employee = await agentManagementService.getAgent(nativeEmployeeId, { skipProviderHydration: true });
       if (employee?.name) for (const conversation of result.conversations) conversation.agentName = employee.name;
       const durableRuns = await container.resolve(DurableTaskRuntimeStore).list(500);
       const activeSessionMap = buildActiveSessionStateMap(
@@ -1299,7 +1299,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         summaries,
         totalCount: result.totalCount,
         totalCountExact: result.totalCountExact,
-        defaultSummaries: serializeRecentConversationSummaries([], activeSessionMap).filter(entry=>!localScope||localScope.canReadSession(entry.id,entry.agentId)),
+        defaultSummaries: serializeRecentConversationSummaries([], activeSessionMap).filter(entry=>!localScope||localScope.canReadSession(entry.id,entry.employeeId)),
         lastScanTime: result.lastScanTime?.toISOString(),
         hasMore: result.hasMore,
       });
@@ -1323,7 +1323,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     try {
       // Nested remote routers match URL params after surface admission. Resolve
       // the native pointer here too, before looking up its Aglit metadata alias.
-      await normalizeNativeHistorySelectors(req, storageManager, (req as RemoteAccessRequest).agentId, 'getChat');
+      await normalizeNativeHistorySelectors(req, storageManager, (req as RemoteAccessRequest).employeeId, 'getChat');
       projectNativeHistoryResponse(req, res);
       const sessionId = req.params.sessionId?.trim();
       if (!sessionId) {
@@ -1335,9 +1335,9 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
 
       const startedAtMs = Date.now();
 
-      const explicitAgentId =
-        typeof req.query.agentId === 'string' && req.query.agentId.trim().length > 0
-          ? req.query.agentId.trim()
+      const explicitEmployeeId =
+        typeof req.query.employeeId === 'string' && req.query.employeeId.trim().length > 0
+          ? req.query.employeeId.trim()
           : undefined;
 
       const parseBooleanQuery = (name: string, defaultValue: boolean): boolean => {
@@ -1360,10 +1360,10 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       const selectedNative = nativeHistoryRequestBinding(req, sessionId);
       let conversation = await chatHistoryService.getConversationById(
         sessionId,
-        explicitAgentId,
+        explicitEmployeeId,
         {
           allowOwnedEmptySession: Boolean(selectedNative) || nativeScope?.canReadSession(
-            sessionId, explicitAgentId ?? nativeScope.agentId
+            sessionId, explicitEmployeeId ?? nativeScope.employeeId
           ) === true,
           includeMessages: selectedNative ? false : parseBooleanQuery('includeMessages', true),
           includeToolExecutions: parseBooleanQuery('includeToolExecutions', true),
@@ -1400,23 +1400,23 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   };
 
   const initSessionHandler = async (req: Request, res: Response) => {
-    const agentIdQuery = req.query?.agentId;
-    const bodyAgentId = toTrimmedString(req.body?.agentId);
-    const queryAgentId = toTrimmedString(
-      Array.isArray(agentIdQuery) ? agentIdQuery[0] : agentIdQuery
+    const employeeIdQuery = req.query?.employeeId;
+    const bodyEmployeeId = toTrimmedString(req.body?.employeeId);
+    const queryEmployeeId = toTrimmedString(
+      Array.isArray(employeeIdQuery) ? employeeIdQuery[0] : employeeIdQuery
     );
-    const explicitAgentId = bodyAgentId ?? queryAgentId;
+    const explicitEmployeeId = bodyEmployeeId ?? queryEmployeeId;
     const teamConfigurationId = isSourceDevelopmentSdkRuntime() ? undefined : await getConfiguredTeamId(storageManager);
-    const normalizedAgentId = await resolveInitSessionAgentId(agentManagementService, storageManager, explicitAgentId, teamConfigurationId ?? null);
+    const normalizedEmployeeId = await resolveInitSessionEmployeeId(agentManagementService, storageManager, explicitEmployeeId, teamConfigurationId ?? null);
     console.log('[ChatsRouter] initSession', {
-      explicitAgentId: explicitAgentId ?? null,
-      normalizedAgentId: normalizedAgentId ?? null,
+      explicitEmployeeId: explicitEmployeeId ?? null,
+      normalizedEmployeeId: normalizedEmployeeId ?? null,
       path: req.path,
       originalUrl: req.originalUrl,
       query: req.query,
       body: req.body,
     });
-    if (!normalizedAgentId) {
+    if (!normalizedEmployeeId) {
       return res.status(400).json({ error: 'An assigned agent is required' });
     }
     const {
@@ -1433,7 +1433,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     const authenticatedRemoteAuth = readAuthenticatedInitRemoteAuth(req);
     const result = await initializeAgentSession(
       {
-        agentId: normalizedAgentId,
+        employeeId: normalizedEmployeeId,
         provider,
         model,
         context,
@@ -1473,13 +1473,13 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
             }
           : await openChatSessionDeepLink({
               desktopService,
-              agentId: normalizedAgentId,
+              employeeId: normalizedEmployeeId,
               sessionId: result.body.sessionId.trim(),
               focusRequested,
             });
       if (focusRequested && !focusResult.opened) {
         console.warn('⚠️ [ChatsRouter] Requested session focus but deep link open failed:', {
-          agentId: normalizedAgentId,
+          employeeId: normalizedEmployeeId,
           sessionId: result.body.sessionId.trim(),
           deepLinkUrl: focusResult.deepLinkUrl,
           error: focusResult.error ?? 'unknown',
@@ -1492,26 +1492,26 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
 
   const readOversight = async (scope: NonNullable<RemoteAccessRequest['authorizedApprovalOversight']>) => {
       await toolApprovalService.ensureStorageLoaded();
-      const conversation = await chatHistoryService.getConversationById(scope.sessionId, scope.agentId, {
+      const conversation = await chatHistoryService.getConversationById(scope.sessionId, scope.employeeId, {
         includeMessages: false, includeToolExecutions: false, includeFullToolData: false,
       });
-      if (!conversation || conversation.agentId !== scope.agentId) throw new Error('Original chat unavailable');
+      if (!conversation || conversation.employeeId !== scope.employeeId) throw new Error('Original chat unavailable');
       const taskId = conversation.taskId || (conversation.sessionContext as { taskId?: string })?.taskId;
       const task = taskId ? await taskService.getTask(taskId) : null;
       if (taskId && !task) throw new Error('Original task unavailable');
       if (task && task.source !== `workspace:${scope.workspaceId}`) throw new Error('Original task workspace changed');
       const entries = toolApprovalService.listPendingApprovalsForSession(scope.sessionId)
-        .filter(entry => entry.agentId === scope.agentId);
+        .filter(entry => entry.employeeId === scope.employeeId);
       return {
         context: {
-          agentId: scope.agentId, sessionId: scope.sessionId, deviceId: scope.deviceId,
+          employeeId: scope.employeeId, sessionId: scope.sessionId, deviceId: scope.deviceId,
           workspaceId: scope.workspaceId,
-          chatPath: `/employees/${encodeURIComponent(scope.deviceId)}/chats/${encodeURIComponent(scope.sessionId)}`,
+          chatPath: `/devices/${encodeURIComponent(scope.deviceId)}/chats/${encodeURIComponent(scope.sessionId)}`,
           ...(task ? { taskId: task.id, ...(task.ticketId ? { ticketId: task.ticketId } : {}), taskName: task.name } : {}),
         },
         actions: entries.map(entry => ({
           id: entry.id, type: entry.pausedType === 'manual' ? 'manual' as const : 'tool' as const,
-          status: entry.status, agentId: entry.agentId, sessionId: entry.sessionId,
+          status: entry.status, employeeId: entry.employeeId, sessionId: entry.sessionId,
           createdAt: new Date(entry.requestedAt), message: entry.message,
           riskScore: entry.riskScore,
           approvalRequest: typeof entry.arguments.x_aglit_ai_tool_reason === 'string'
@@ -1528,7 +1528,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   const oversight = createApprovalOversightHandlers({
     read: readOversight,
     audit: async (scope, id, action) => {
-      await chatHistoryService.logUserMessage(scope.sessionId, scope.agentId, {
+      await chatHistoryService.logUserMessage(scope.sessionId, scope.employeeId, {
         content: `Requested ${action} for pending tool.`, timestamp: new Date(),
         metadata: { source: 'approval_oversight_decision', toolExecutionId: id,
           decision: action, actorEmail: scope.actorEmail, workspaceId: scope.workspaceId,
@@ -1538,7 +1538,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     confirm: async (scope, id, action) => {
       if (action === 'reject') return true;
       const entry = toolApprovalService.getPendingApproval(id);
-      if (!entry || entry.agentId !== scope.agentId || entry.sessionId !== scope.sessionId) return false;
+      if (!entry || entry.employeeId !== scope.employeeId || entry.sessionId !== scope.sessionId) return false;
       const result = await requireBiometricToolApproval({
         cacheKey: `${scope.sessionId}:${id}`, cacheTtlMs: 0,
         reason: entry.approvalRequest || `Approve ${entry.presentation.displayName}`,
@@ -1552,19 +1552,19 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         const original = toolApprovalService.getPendingApproval(id);
         if (snapshot.hold || snapshot.requesterEmail?.toLowerCase() !== scope.actorEmail ||
             wasSessionUserCancelled(scope.sessionId) || !original ||
-            original.agentId !== scope.agentId || original.sessionId !== scope.sessionId ||
+            original.employeeId !== scope.employeeId || original.sessionId !== scope.sessionId ||
             original.pausedType === 'manual') throw new Error('Original decision is held or denied');
       };
       // Reuse the original authoritative native resolver. No fallback arguments,
       // manual action, skipTouchId, autoapproval or blanket endpoint is provided.
       const entry = toolApprovalService.getPendingApproval(id);
-      if (!entry || entry.agentId !== scope.agentId || entry.sessionId !== scope.sessionId ||
+      if (!entry || entry.employeeId !== scope.employeeId || entry.sessionId !== scope.sessionId ||
           entry.pausedType === 'manual' || wasSessionUserCancelled(scope.sessionId)) return false;
       if (action === 'approve') {
-        const result = await agentManagementService.approvePendingTool(scope.agentId, id, undefined, undefined, decisionGuard);
+        const result = await agentManagementService.approvePendingTool(scope.employeeId, id, undefined, undefined, decisionGuard);
         if (result.isError) return false;
       } else {
-        await agentManagementService.rejectPendingTool(scope.agentId, id, 'Rejected from approval oversight.', { decisionGuard });
+        await agentManagementService.rejectPendingTool(scope.employeeId, id, 'Rejected from approval oversight.', { decisionGuard });
       }
       return !toolApprovalService.getPendingApproval(id);
     },
@@ -1624,7 +1624,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     },
     // Provider invocation stream (SSE for starting sessions)
     {
-      path: '/:agentId/stream',
+      path: '/:employeeId/stream',
       method: 'POST',
       handler: executeInvocationHandler,
     },
@@ -1669,7 +1669,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   const startRemoteCameraHandler = async (req: Request, res: Response) => {
     try {
       const { sessionId } = req.params;
-      const agentId = req.query.agentId as string | undefined;
+      const employeeId = req.query.employeeId as string | undefined;
 
       if (!sessionId) {
         return res.status(400).json({ success: false, error: 'Session ID is required' });
@@ -1812,15 +1812,15 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         typeof req.body?.reason === 'string' && req.body.reason.trim().length > 0
           ? req.body.reason.trim()
           : undefined;
-      const requestedAgentId =
-        typeof req.body?.agentId === 'string' && req.body.agentId.trim().length > 0
-          ? req.body.agentId.trim()
+      const requestedEmployeeId =
+        typeof req.body?.employeeId === 'string' && req.body.employeeId.trim().length > 0
+          ? req.body.employeeId.trim()
           : '';
 
-      if (!sessionId || !streamId || !requestedAgentId) {
+      if (!sessionId || !streamId || !requestedEmployeeId) {
         return res.status(400).json({
           success: false,
-          error: 'sessionId, streamId, and agentId are required',
+          error: 'sessionId, streamId, and employeeId are required',
         });
       }
       if (!desktopService) {
@@ -1830,7 +1830,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         });
       }
 
-      await desktopService.stopDesktopStream(requestedAgentId, sessionId, streamId, reason);
+      await desktopService.stopDesktopStream(requestedEmployeeId, sessionId, streamId, reason);
       return res.json({ success: true });
     } catch (error: any) {
       console.error('❌ [DesktopChat] Failed to stop desktop live stream:', error);
@@ -1842,16 +1842,16 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   };
 
   const listEmployeeStreamDevicesHandler = async (req: Request, res: Response) => {
-    const agentId = typeof req.query.agentId === 'string' ? req.query.agentId.trim() : '';
+    const employeeId = typeof req.query.employeeId === 'string' ? req.query.employeeId.trim() : '';
     const primaryLaptopDeviceId = customerGuestConsoleReceipt(req)?.deviceId ?? (
       typeof req.query.deviceId === 'string' ? req.query.deviceId.trim() : '');
-    if (!agentId || !primaryLaptopDeviceId) {
-      return res.status(400).json({ error: 'Explicit agentId and deviceId are required' });
+    if (!employeeId || !primaryLaptopDeviceId) {
+      return res.status(400).json({ error: 'Explicit employeeId and deviceId are required' });
     }
     const native = customerGuestConsoleReceipt(req);
     if (native && !native.workspaceId) {
       await native.assertCurrent();
-      const local = await customerPhoneScope(storageManager, agentId);
+      const local = await customerPhoneScope(storageManager, employeeId);
       if (!local || primaryLaptopDeviceId !== native.deviceId)
         return res.status(403).json({ error: 'Original native employee required' });
       return res.json({ ...resolveEmployeeDeviceInventory(local.registry, local.assignments, local.scope), participants: [] });
@@ -1868,7 +1868,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           (!originalOperator && admittedDevice !== primaryLaptopDeviceId)) {
         return res.status(403).json({ error: 'Authenticated original installation required' });
       }
-      const local = await customerPhoneScope(storageManager, agentId);
+      const local = await customerPhoneScope(storageManager, employeeId);
       if (local?.personalOwner) {
         if (!originalOperator && (req as RemoteAccessRequest).remoteUser?.email?.trim().toLowerCase() !==
             local.personalOwner.email.trim().toLowerCase())
@@ -1907,7 +1907,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     try {
       const deviceScope = {
         workspaceId,
-        agentId,
+        employeeId,
         primaryLaptopDeviceId,
       };
       const inventory = resolveEmployeeDeviceInventory(
@@ -1921,12 +1921,12 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         assignments,
         {
           workspaceId,
-          agentId,
+          employeeId,
           primaryLaptopDeviceId,
           sessionId: req.params.sessionId,
         },
         assignments.some(
-          assignment => assignment.agentId === agentId && assignment.managerEmployeeId
+          assignment => assignment.employeeId === employeeId && assignment.managerEmployeeId
         )
           ? await taskService.resolveTaskBySessionId(req.params.sessionId)
           : null
@@ -1945,16 +1945,16 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         return;
       }
       const { sessionId } = req.params;
-      const requestedAgentId =
-        typeof req.body?.agentId === 'string' && req.body.agentId.trim().length > 0
-          ? req.body.agentId.trim()
+      const requestedEmployeeId =
+        typeof req.body?.employeeId === 'string' && req.body.employeeId.trim().length > 0
+          ? req.body.employeeId.trim()
           : '';
-      const requestScopedAgentId =
-        typeof (req as Request & { agentId?: unknown }).agentId === 'string' &&
-        (req as Request & { agentId?: string }).agentId!.trim().length > 0
-          ? (req as Request & { agentId?: string }).agentId!.trim()
+      const requestScopedEmployeeId =
+        typeof (req as Request & { employeeId?: unknown }).employeeId === 'string' &&
+        (req as Request & { employeeId?: string }).employeeId!.trim().length > 0
+          ? (req as Request & { employeeId?: string }).employeeId!.trim()
           : '';
-      const resolvedAgentId = customerGuestConsoleReceipt(req)?.agentId || requestedAgentId || requestScopedAgentId || 'root-agent';
+      const resolvedEmployeeId = customerGuestConsoleReceipt(req)?.employeeId || requestedEmployeeId || requestScopedEmployeeId || 'root-agent';
       const displayId =
         typeof req.body?.displayId === 'number' && Number.isFinite(req.body.displayId)
           ? req.body.displayId
@@ -1994,7 +1994,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
 
       if (streamTransport !== 'webrtc') {
         await desktopService.ensureDesktopStreamStarted({
-          agentId: resolvedAgentId,
+          employeeId: resolvedEmployeeId,
           sessionId,
           streamId,
           label,
@@ -2007,7 +2007,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       const interactiveStartedAt = Date.now();
       const interactiveResult = await withDesktopStartTimeout<DesktopStartInteractiveResult>(
         desktopService.startInteractiveCapture({
-          agentId: resolvedAgentId,
+          employeeId: resolvedEmployeeId,
           sessionId,
           streamId,
           streamType: 'desktop',
@@ -2022,7 +2022,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           console.warn('[DesktopChat] Desktop live stream start still pending', {
             sessionId,
             streamId,
-            resolvedAgentId,
+            resolvedEmployeeId,
             displayId: resolvedDisplayId,
             streamTransport,
             elapsedMs: Date.now() - interactiveStartedAt,
@@ -2041,7 +2041,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           ? null
           : await withDesktopStartTimeout(
               desktopService.seedInteractiveStreamFrame({
-                agentId: resolvedAgentId,
+                employeeId: resolvedEmployeeId,
                 sessionId,
                 streamId,
                 streamType: 'desktop',
@@ -2060,7 +2060,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
                 console.warn('[DesktopChat] Timed out seeding desktop stream first frame', {
                   sessionId,
                   streamId,
-                  resolvedAgentId,
+                  resolvedEmployeeId,
                   displayId: resolvedDisplayId,
                   streamTransport,
                 })

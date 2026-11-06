@@ -55,18 +55,18 @@ export class SessionWriteTool {
     try {
       this.validateArgs(args);
 
-      const agentId = context?.agentId;
+      const employeeId = context?.employeeId;
       const sessionId = context?.sessionId;
 
-      if (!agentId || !sessionId) {
+      if (!employeeId || !sessionId) {
         throw new Error(
-          'session_write requires both agentId and sessionId in context. ' +
+          'session_write requires both employeeId and sessionId in context. ' +
             'This tool can only be used within an active chat session.'
         );
       }
 
       // Build the session directory path
-      const sessionDir = buildSessionPath(agentId, sessionId);
+      const sessionDir = buildSessionPath(employeeId, sessionId);
 
       // Reject absolute paths — file_path must be relative to the session folder
       const filePath = args.file_path.trim();

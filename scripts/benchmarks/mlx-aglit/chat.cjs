@@ -2,7 +2,7 @@
 const fs=require('node:fs');const path=require('node:path');
 const args=process.argv.slice(2);const option=name=>{const i=args.indexOf(name);return i<0?null:args[i+1]};
 const profile=option('--profile'),repo=option('--repository'),output=option('--output'),message=option('--message-file');
-const agentId=option('--agent')||'root-agent';
+const employeeId=option('--agent')||'root-agent';
 if(!profile||!repo||!output)throw Error('profile, repository and output are required');
 const privateProfile=path.resolve(profile),stat=fs.lstatSync(privateProfile);
 const sourceReceipt=require(path.join(repo,'packages/desktop-app/shared/computer-use-development.cjs')).readComputerUseDevelopment();
@@ -11,8 +11,8 @@ process.env.AGLIT_USER_DATA_PATH=privateProfile;process.env.AGLIT_SDK_TRANSPORT=
 const configPath=path.join(privateProfile,'ipc/sdk-ipc.json');
 const sdk=require(path.join(repo,'packages/sdk'));fs.mkdirSync(output,{recursive:true});
 function nativeOutcome(session){
- if(![session.agentId,session.sessionId].every(value=>/^[a-zA-Z0-9_-]{1,160}$/.test(value)))throw Error('Invalid native session identity');
- const root=path.join(privateProfile,'agents',session.agentId,'sessions',session.sessionId,'.codex-home','.codex','sessions');
+ if(![session.employeeId,session.sessionId].every(value=>/^[a-zA-Z0-9_-]{1,160}$/.test(value)))throw Error('Invalid native session identity');
+ const root=path.join(privateProfile,'agents',session.employeeId,'sessions',session.sessionId,'.codex-home','.codex','sessions');
  const events=[];let bytes=0,entries=0,files=0,partialTail=false;
  function visit(directory,depth=0){
   if(depth>4)throw Error('Native history depth exceeds observation budget');
@@ -47,20 +47,20 @@ function nativeOutcome(session){
  if(fs.existsSync(sessionFile))session=JSON.parse(fs.readFileSync(sessionFile,'utf8'));
  else{
   const agents=await sdk.callLocalSdk({method:'GET',path:'/agents'},{configPath,timeoutMs:15000});
-  const agent=agents.agents?.find(value=>value.id===agentId);if(!agent)throw Error('Requested source agent unavailable');
+  const agent=agents.agents?.find(value=>value.id===employeeId);if(!agent)throw Error('Requested source agent unavailable');
   const selection=args.includes('--profile-default-model')?{}:{provider:'custom',model:'mlx-community/Qwen3.5-9B-4bit'};
-  session=await sdk.callLocalSdk({method:'POST',path:'/chats/init',body:{agentId:agent.id,...selection,focus:false}},{configPath,timeoutMs:30000});
+  session=await sdk.callLocalSdk({method:'POST',path:'/chats/init',body:{employeeId:agent.id,...selection,focus:false}},{configPath,timeoutMs:30000});
   if(!session.success||!session.sessionId)throw Error('Session initialization failed');
   fs.writeFileSync(sessionFile,JSON.stringify(session,null,2));
  }
- if(session.agentId!==agentId||session.provider!=='custom'||session.model!=='mlx-community/Qwen3.5-9B-4bit')throw Error('Session did not select the requested agent and admitted local model; no message was sent');
- const catalog=await sdk.callLocalSdk({method:'GET',path:`/agents/${encodeURIComponent(session.agentId)}/model-catalog`},{configPath,timeoutMs:15000});
+ if(session.employeeId!==employeeId||session.provider!=='custom'||session.model!=='mlx-community/Qwen3.5-9B-4bit')throw Error('Session did not select the requested agent and admitted local model; no message was sent');
+ const catalog=await sdk.callLocalSdk({method:'GET',path:`/agents/${encodeURIComponent(session.employeeId)}/model-catalog`},{configPath,timeoutMs:15000});
  if(!catalog.catalog?.models?.some(model=>model.id===session.model&&model.provider==='custom'))throw Error('Local model is not in the admitted source catalog; no message was sent');
  if(message){
-  const accepted=await sdk.callLocalSdk({method:'POST',path:'/chats/stream',body:{agentId:session.agentId,sessionId:session.sessionId,query:fs.readFileSync(message,'utf8')}},{configPath,timeoutMs:30000});
+  const accepted=await sdk.callLocalSdk({method:'POST',path:'/chats/stream',body:{employeeId:session.employeeId,sessionId:session.sessionId,query:fs.readFileSync(message,'utf8')}},{configPath,timeoutMs:30000});
   console.log('Message accepted',accepted.success,'in actual Aglit session',session.sessionId);
  }
- const result=await sdk.callLocalSdk({method:'GET',path:`/chats/${encodeURIComponent(session.sessionId)}?agentId=${encodeURIComponent(session.agentId)}&includeFullToolData=false&messageLimit=8&toolExecutionLimit=8`},{configPath,timeoutMs:15000});
+ const result=await sdk.callLocalSdk({method:'GET',path:`/chats/${encodeURIComponent(session.sessionId)}?employeeId=${encodeURIComponent(session.employeeId)}&includeFullToolData=false&messageLimit=8&toolExecutionLimit=8`},{configPath,timeoutMs:15000});
  const chat=result.conversation||result;
  const native=nativeOutcome(session);
  const snapshot={sessionId:session.sessionId,engine:session.provider,model:session.model,status:chat.status,messages:chat.messages,toolExecutions:chat.toolExecutions,native};

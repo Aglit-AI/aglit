@@ -1,3 +1,4 @@
+import { mobileFolderSyncPlugin } from '../../scripts/mobile/folder-sync-vite-plugin.cjs';
 import react from '@vitejs/plugin-react-swc';
 import { buildProvenancePlugin } from './scripts/build-provenance-plugin';
 import { outputDirectory, viteCacheDirectory } from './scripts/web-output-paths.cjs';
@@ -102,7 +103,7 @@ function appHtmlPlugin(): Plugin {
           url.startsWith('/remote-access') &&
           url.indexOf('client=mobile') !== -1
         ) {
-          req.url = '/employees/6274c588cc041450/chats?client=mobile&embed=mobile';
+          req.url = '/devices/6274c588cc041450/chats?client=mobile&embed=mobile';
         } else if (
           !isRemoteAccessApi &&
           url.startsWith('/remote-access') &&
@@ -117,7 +118,7 @@ function appHtmlPlugin(): Plugin {
           url.startsWith('/api') ||
           url.startsWith('/__aglit-prod') ||
           url.startsWith('/auth') ||
-          url.startsWith('/employees') ||
+          url.startsWith('/devices') ||
           url.startsWith('/devices') ||
           url.startsWith('/workspaces') ||
           url.startsWith('/remote-access/api') ||
@@ -166,7 +167,7 @@ function appHtmlPlugin(): Plugin {
             include: ['/*'],
             exclude: [
               '/agents/*',
-              '/employees/*',
+              '/devices/*',
               '/devices/*',
               '/remote-access',
               '/remote-access/*',
@@ -209,7 +210,7 @@ export default defineConfig(({ mode, command }) => {
   return {
   ...worktreeViteConfig,
   cacheDir: viteCacheDirectory('app'),
-  plugins: [...(operatorEnvPlugin ? [operatorEnvPlugin] : []),buildProvenancePlugin('app', __dirname), appHtmlPlugin(), micromarkUtilSymbolAlias(), react()],
+  plugins: [mobileFolderSyncPlugin(), ...(operatorEnvPlugin ? [operatorEnvPlugin] : []),buildProvenancePlugin('app', __dirname), appHtmlPlugin(), micromarkUtilSymbolAlias(), react()],
   base: '/',
   server: {
     host: localAppBindHost,
@@ -286,7 +287,7 @@ export default defineConfig(({ mode, command }) => {
         ws: true,
         cookieDomainRewrite: { '*': '' },
       },
-      '/employees': withDevRemoteHtmlProxyFix({
+      '/devices': withDevRemoteHtmlProxyFix({
         target: localPublicApiTarget,
         changeOrigin: true,
         secure: false,

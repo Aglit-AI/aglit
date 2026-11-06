@@ -21,11 +21,10 @@ import { useMobileChatViewport } from '../shared/useMobileChatViewport';
 import { VoiceWaveButton } from '../voice/VoiceWaveButton';
 import { NewChatAttachmentChip } from './NewChatAttachmentChip';
 import { shouldShowNewChatSpeakAction } from './newChatComposerState';
-import { isElectronDesktopContext } from '../../../config/app-execution-context';
 import { isMobileNativeRuntimeView } from '../../../api/private-native-runtime';
 
 interface NewChatComposerProps {
-  agentId: string;
+  employeeId: string;
   agentDisplayName: string;
   placeholderText?: string;
   attachmentSessionId: string;
@@ -45,7 +44,7 @@ interface NewChatComposerProps {
 }
 
 export const NewChatComposer = React.memo(function NewChatComposer({
-  agentId,
+  employeeId,
   agentDisplayName,
   placeholderText,
   attachmentSessionId,
@@ -74,7 +73,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
   const captureGenerationRef = React.useRef(0);
   const acceptingTranscriptRef = React.useRef(false);
   const recorder: ReturnType<typeof useRealtimeVoiceTranscription> = useRealtimeVoiceTranscription({
-    agentId,
+    employeeId,
     agentName: agentDisplayName,
     onTranscription: text => {
       const transcript = text.trim();
@@ -99,7 +98,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
     setListening(false);
   }, [recorder.cancelRecording]);
   const toggleListening = async () => {
-    if (!voiceAvailable) return;
+    if (!voiceAvailable) { showError('Voice is unavailable for the selected account. Choose a connected account with voice support in Settings.'); return; }
     if (isMobileNativeRuntimeView()) {
       if (launchingVoice || initializingSession || connectionPending) return;
       inputRef.current?.blur();
@@ -152,7 +151,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
       captureGenerationRef.current += 1;
       recorderRef.current.cancelRecording();
     };
-  }, [agentId]);
+  }, [employeeId]);
   const isDev = typeof process !== 'undefined' ? process.env.NODE_ENV !== 'production' : false;
   const [liveDraftValue, setLiveDraftValue] = React.useState(draft);
   const pendingAttachments = useAttachmentStore(state =>
@@ -765,7 +764,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
           />
         </div>
 
-        {(voiceAvailable && !isElectronDesktopContext()) || listening ? (
+        {(
           <VoiceWaveButton
             onClick={() => {
               void toggleListening();
@@ -796,7 +795,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
             className="aglit-new-chat-speak-action shrink-0"
             captureConfirmed={listening && recorder.recordingState === 'recording'}
           />
-        ) : null}
+        )}
         {!shouldShowSpeakAction && !listening ? (
           <button
             type="button"

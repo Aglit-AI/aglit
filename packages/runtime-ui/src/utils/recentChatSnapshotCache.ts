@@ -10,7 +10,7 @@ const MAX_ENTRIES = 32;
 const MAX_BYTES = 256 * 1024;
 const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
-type SnapshotIdentity = { account: string; deviceId: string; agentId: string; sessionId: string };
+type SnapshotIdentity = { account: string; deviceId: string; employeeId: string; sessionId: string };
 type EncryptedSnapshot = {
   id: string;
   account: string;
@@ -20,7 +20,7 @@ type EncryptedSnapshot = {
 };
 
 const identityKey = (identity: SnapshotIdentity) =>
-  JSON.stringify([identity.account, identity.deviceId, identity.agentId, identity.sessionId]);
+  JSON.stringify([identity.account, identity.deviceId, identity.employeeId, identity.sessionId]);
 
 const requestResult = <T>(request: IDBRequest<T>): Promise<T> =>
   new Promise((resolve, reject) => {
@@ -134,7 +134,7 @@ function restoreSnapshot(value: unknown, identity: SnapshotIdentity): SessionCon
     const conversation = value as SessionConversation;
     if (
       conversation.id !== identity.sessionId ||
-      conversation.agentId !== identity.agentId ||
+      conversation.employeeId !== identity.employeeId ||
       conversation.sessionContext?.deviceId !== identity.deviceId
     )
       return null;
@@ -234,14 +234,14 @@ export function persistRecentChatSnapshots(
       if (
         typeof deviceId !== 'string' ||
         !deviceId ||
-        !conversation.agentId ||
+        !conversation.employeeId ||
         conversation.sessionContext?.__aglitPlaceholderSnapshot
       )
         continue;
       const id = identityKey({
         account,
         deviceId,
-        agentId: conversation.agentId,
+        employeeId: conversation.employeeId,
         sessionId: conversation.id,
       });
       if (writtenConversations.get(conversation) !== account) unique.set(id, conversation);

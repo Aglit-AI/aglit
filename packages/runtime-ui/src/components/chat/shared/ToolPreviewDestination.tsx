@@ -14,13 +14,13 @@ export function resolveToolPreviewNavigation(value: unknown): ToolPreviewNavigat
   const candidate = value as Record<string, unknown>;
   const path = readString(candidate.path);
   const sessionId = readString(candidate.sessionId);
-  const agentId = readString(candidate.agentId);
+  const employeeId = readString(candidate.employeeId);
   const deviceId = readString(candidate.deviceId);
   if (
     candidate.kind !== 'chat' ||
     !path ||
     !sessionId ||
-    !agentId ||
+    !employeeId ||
     !deviceId
   ) {
     return null;
@@ -32,7 +32,7 @@ export function resolveToolPreviewNavigation(value: unknown): ToolPreviewNavigat
     legacy[2] === encodeURIComponent(deviceId) && legacy[3] === 'workspaces' &&
     Boolean(legacy[4]) && legacy[5] === 'chats' && legacy[6] === encodeURIComponent(sessionId);
   if (path !== canonicalPath && !isLegacyPath) return null;
-  return { kind: 'chat', path: canonicalPath, sessionId, agentId, deviceId };
+  return { kind: 'chat', path: canonicalPath, sessionId, employeeId, deviceId };
 }
 
 export function ToolPreviewDestination({

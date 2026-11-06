@@ -1,19 +1,16 @@
+import { PhoneFolderSyncSettings } from './PhoneFolderSyncSettings';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { RuntimeApiEndpoint, type RuntimeApi } from '@aglit-ai/types';
 import { getRuntimeAPI } from '../../api/runtime-api';
+import { folderSyncConfiguration as configuration, folderSyncStatusLabels as labels } from './folderSyncSettings';
 
 type Folder = RuntimeApi.FolderSyncFolder;
 type View = RuntimeApi.FolderSyncSettings;
 const field = 'block w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm text-neutral-950 disabled:opacity-50';
 const button = 'rounded-xl border border-neutral-200 px-3 py-2 text-xs disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2';
-const labels = { sharing: 'Connected', pending: 'Waiting for first sync', syncing: 'Syncing', current: 'Current', paused: 'Paused', conflict: 'Concurrent edits need resolution', limited: 'Transfer limit reached', blocked: 'Needs attention' };
-const configuration = (folder: RuntimeApi.FolderSyncFolderView): Folder => ({
-  id: folder.id, name: folder.name, role: folder.role, enabled: folder.enabled, excludes: folder.excludes,
-  ...(folder.account_group_id ? { account_group_id: folder.account_group_id } : {}),
-  ...(folder.role === 'share' ? { path: folder.path } : { source: folder.source }),
-});
 
-export function AgentFolderSyncSettings({ agentId }: { agentId: string }) {
+
+export function AgentFolderSyncSettings({ employeeId }: { employeeId: string }) {
   const [view, setView] = useState<View>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -25,10 +22,10 @@ export function AgentFolderSyncSettings({ agentId }: { agentId: string }) {
   const [sourceCodes, setSourceCodes] = useState<Record<string, string>>({});
   const pending = useRef<AbortController | null>(null);
   const load = useCallback(async (signal?: AbortSignal) => {
-    const result = await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.GET_AGENT_FOLDER_SYNC, { input: { agentId }, signal });
+    const result = await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.GET_AGENT_FOLDER_SYNC, { input: { employeeId }, signal });
     if (!signal?.aborted) setView(result);
     return result;
-  }, [agentId]);
+  }, [employeeId]);
   useEffect(() => {
     setView(undefined); setError(undefined); setNotice(undefined); setFolderExclusions({}); setSourceCodes({});
     const controller = new AbortController(); pending.current = controller;
@@ -47,7 +44,7 @@ export function AgentFolderSyncSettings({ agentId }: { agentId: string }) {
     finally { if (!controller.signal.aborted) setBusy(false); }
   };
   const save = async (folders: Folder[], signal: AbortSignal) => {
-    await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.CONFIGURE_AGENT_FOLDER_SYNC, { input: { agentId, folders }, signal });
+    await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.CONFIGURE_AGENT_FOLDER_SYNC, { input: { employeeId, folders }, signal });
     const saved = await load(signal);
     if (!signal.aborted && JSON.stringify(saved.folders.map(configuration)) !== JSON.stringify(folders)) throw Error('Saved folders did not match. Refresh and try again.');
   };
@@ -92,14 +89,14 @@ export function AgentFolderSyncSettings({ agentId }: { agentId: string }) {
             const code = sourceCodes[folder.id]?.trim();
             if (code && !/^[0-9]{4,12}$/.test(code)) throw Error('Enter the numeric security code shown on the source computer.');
             try {
-              await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.RUN_AGENT_FOLDER_SYNC, { input: { agentId, folder_id: folder.id,
+              await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.RUN_AGENT_FOLDER_SYNC, { input: { employeeId, folder_id: folder.id,
                 ...(code && folder.auth_challenge_id ? { source_authentication: { challenge_id: folder.auth_challenge_id, code } } : {}),
               }, signal });
               await load(signal);
             } finally { if (!signal.aborted) setSourceCodes(value => ({ ...value, [folder.id]: '' })); }
           })}>Sync now</button>}
           {!!folder.conflict_paths?.length && <button type="button" className={button} disabled={busy || !folder.enabled} onClick={() => void perform(async signal => {
-            await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.RUN_AGENT_FOLDER_SYNC, { input: { agentId, folder_id: folder.id, resolve_paths: folder.conflict_paths!.slice(0, 128) }, signal });
+            await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.RUN_AGENT_FOLDER_SYNC, { input: { employeeId, folder_id: folder.id, resolve_paths: folder.conflict_paths!.slice(0, 128) }, signal });
             await load(signal);
           })}>Resolve using this computer’s files ({Math.min(128, folder.conflict_paths.length)})</button>}
           <button type="button" className={button} disabled={busy} onClick={() => void perform(async signal => {
@@ -121,6 +118,7 @@ export function AgentFolderSyncSettings({ agentId }: { agentId: string }) {
 
       </li>)}
     </ul>}
+    {view && <PhoneFolderSyncSettings employeeId={employeeId} folders={view.folders} />}
     {view && view.folders.length < 16 && <form className="space-y-4 border-t border-neutral-200 pt-5" onSubmit={event => { event.preventDefault(); void add(); }}>
       <h4 className="text-sm font-semibold">Add folder</h4>
       <p className="text-xs leading-5 text-neutral-600">Choose the source folder once. All enrolled computers on this account automatically receive a writable copy, including computers added later.</p>

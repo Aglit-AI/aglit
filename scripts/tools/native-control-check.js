@@ -8,11 +8,11 @@ const option = name => { const index = args.indexOf(name); return index < 0 ? un
 const appId = option('--app');
 const windowId = option('--window');
 const sessionId = option('--session') || process.env.AGLIT_SESSION_ID;
-const agentId = process.env.AGLIT_AGENT_ID || 'root-agent';
+const employeeId = process.env.AGLIT_EMPLOYEE_ID || 'root-agent';
 async function main() {
   if (!sessionId || !appId || !windowId || !/^\d+$/.test(windowId)) throw new Error('Pass an owned acceptance chat session and its exact approved app/window from native inventory.');
   const call = async (operation, reason) => unwrapNativeControlResult(await executeNativeControl({
-    toolName:'p1_codex_computer',agentId,sessionId,args:{...operation,appId,windowId},reason,timeoutMs:60000,
+    toolName:'p1_codex_computer',employeeId,sessionId,args:{...operation,appId,windowId},reason,timeoutMs:60000,
   }));
   const before = await call({action:'view'},'Observe the exact approved native acceptance window');
   const marker = option('--type');

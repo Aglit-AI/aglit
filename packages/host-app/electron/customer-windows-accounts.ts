@@ -57,7 +57,7 @@ function normalize(provider:Provider,input:Buffer):Buffer {
   }
   if(provider==='muse'||provider==='antigravity')throw Error('Provider OAuth login required');
   if(provider==='codex'){
-    if((v.auth_mode!=null&&v.auth_mode!=='chatgpt')||v.OPENAI_API_KEY||v.agent_identity||v.personal_access_token||v.bedrock_api_key||v.bedrock_access_keys||
+    if((v.auth_mode!=null&&v.auth_mode!=='chatgpt')||v.OPENAI_API_KEY||v.employee_identity||v.personal_access_token||v.bedrock_api_key||v.bedrock_access_keys||
       !token(v.tokens?.access_token)||!token(v.tokens?.refresh_token)||!token(v.tokens?.id_token)||
       (v.tokens.account_id!=null&&(!token(v.tokens.account_id)||v.tokens.account_id.length>256)))throw new Error('Provider account unavailable');
     return Buffer.from(JSON.stringify({auth_mode:'chatgpt',tokens:{access_token:v.tokens.access_token,refresh_token:v.tokens.refresh_token,id_token:v.tokens.id_token,

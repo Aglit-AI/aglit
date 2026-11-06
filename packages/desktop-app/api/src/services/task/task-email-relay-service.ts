@@ -196,7 +196,7 @@ export interface EmailAuditLink {
   expiresAt: string;
   recipientEmail: string;
   sessionId: string;
-  agentId: string;
+  employeeId: string;
   loginToken: string;
 }
 
@@ -234,7 +234,7 @@ export interface EmailPostResult {
 export interface ToolApprovalEmailRequest {
   userInputRequest?: NativeUserInputRequest;
   id: string;
-  agentId: string;
+  employeeId: string;
   toolName: string;
   presentation: ToolPresentation;
   approvalRequest?: string;
@@ -279,7 +279,7 @@ type GmailSendResponseBody = {
   threadId?: string;
 };
 type AuditRefreshTokenPayload = {
-  agentId: string;
+  employeeId: string;
   sessionId: string;
   recipientEmail: string;
   expiresAt: number;
@@ -613,7 +613,7 @@ function buildTeamLink(
   const subdomain = deriveWorkspaceSubdomain(slug, companyId);
   const targetPath =
     options?.runtimePath && trimmedDeviceId
-      ? buildRemoteBrowserRoutePath('deviceChat', { employeeId: trimmedDeviceId })
+      ? buildRemoteBrowserRoutePath('deviceChat', { deviceId: trimmedDeviceId })
       : '/remote-access';
   if (subdomain) {
     return `https://${subdomain}.${getRemoteInfraConfig().domainRoot}${targetPath}?${query}`;
@@ -634,7 +634,7 @@ function readUrlContext(value: string | null | undefined): {
     const employeeRoute = matchRemoteBrowserRoute(url.pathname);
     const devicesIndex = pathParts.indexOf('devices');
     const deviceId =
-      toNonEmptyString(employeeRoute?.params.employeeId) ??
+      toNonEmptyString(employeeRoute?.params.deviceId) ??
       toNonEmptyString(url.searchParams.get('deviceId')) ??
       (devicesIndex >= 0 ? toNonEmptyString(pathParts[devicesIndex + 1]) : null);
     return { deviceId };
@@ -689,23 +689,23 @@ function buildMobileAuditLinkUrl(
   return toNonEmptyString(auditFallbackUrl) ?? auditUrl;
 }
 
-function buildAuditSessionUrl(baseUrl: string, agentId: string, sessionId: string): URL {
+function buildAuditSessionUrl(baseUrl: string, employeeId: string, sessionId: string): URL {
   const url = new URL(baseUrl);
   const context = readUrlContext(url.toString());
 
   if (context.deviceId) {
     url.pathname = buildRemoteBrowserRoutePath('deviceChatSession', {
-      employeeId: context.deviceId,
+      deviceId: context.deviceId,
       sessionId,
     });
-    url.searchParams.set('agentId', agentId);
+    url.searchParams.set('employeeId', employeeId);
     url.searchParams.delete('deviceId');
     url.searchParams.delete('workspaceId');
     url.searchParams.delete('sessionId');
     return url;
   }
 
-  url.pathname = `/agents/${encodeURIComponent(agentId)}/chats/${encodeURIComponent(sessionId)}`;
+  url.pathname = `/agents/${encodeURIComponent(employeeId)}/chats/${encodeURIComponent(sessionId)}`;
   url.searchParams.delete('sessionId');
   return url;
 }
@@ -2025,7 +2025,7 @@ export class TaskEmailRelayService {
     const accept = (route: EmailRoute<EmailSessionRelayTarget>): boolean => {
       this.sessionTargets.set(route.sessionId, route.target);
       return !this.isInboundOriginalMessageForSession(route.sessionId, inbound) &&
-        this.isIntroReplySenderAllowed(route.sessionId, inbound, route.agentId);
+        this.isIntroReplySenderAllowed(route.sessionId, inbound, route.employeeId);
     };
     // Eligibility is checked before accepting a terminal batch. Continue by indexed
     // keyset cursor when sender/original-message guards reject an entire batch.
@@ -2056,10 +2056,10 @@ export class TaskEmailRelayService {
   private isIntroReplySenderAllowed(
     sessionId: string,
     inbound: Partial<EmailInboundMessage>,
-    agentId?: string
+    employeeId?: string
   ): boolean {
-    const sessionDir = agentId
-      ? path.join(this.storageManager.userDataPath, 'agents', agentId, 'sessions', sessionId)
+    const sessionDir = employeeId
+      ? path.join(this.storageManager.userDataPath, 'agents', employeeId, 'sessions', sessionId)
       : this.findSessionDirectory(sessionId, false);
     if (!sessionDir) return true;
     const receiptPath = path.join(sessionDir, 'intro-email-receipt.json');
@@ -2268,7 +2268,7 @@ export class TaskEmailRelayService {
     }
   }
 
-  public resolveAgentIdForSession(sessionId: string): string | null {
+  public resolveEmployeeIdForSession(sessionId: string): string | null {
     const sessionDir = this.findSessionDirectory(sessionId, false);
     if (!sessionDir) {
       return null;
@@ -2487,48 +2487,48 @@ export class TaskEmailRelayService {
     );
   }
 
-  public async resolvePreferredAgentIdForInbound(
+  public async resolvePreferredEmployeeIdForInbound(
     inbound: Pick<EmailInboundMessage, 'fromEmail'>,
-    fallbackAgentId?: string | null
+    fallbackEmployeeId?: string | null
   ): Promise<string | null> {
     const normalizedFromEmail = normalizeEmailAddress(inbound.fromEmail);
     const normalizedFromDomain = getEmailDomain(inbound.fromEmail);
-    const trimmedFallbackAgentId = toNonEmptyString(fallbackAgentId) ?? null;
+    const trimmedFallbackEmployeeId = toNonEmptyString(fallbackEmployeeId) ?? null;
     if (!normalizedFromEmail || !normalizedFromDomain) {
-      return trimmedFallbackAgentId;
+      return trimmedFallbackEmployeeId;
     }
 
     try {
       const snapshot = await getManagedResourcesSnapshot(this.storageManager);
 
       for (const reference of snapshot.references) {
-        const primaryAssistantAgentId = toNonEmptyString(reference.primaryAssistantAgentId);
-        if (!primaryAssistantAgentId) {
+        const primaryAssistantEmployeeId = toNonEmptyString(reference.primaryAssistantEmployeeId);
+        if (!primaryAssistantEmployeeId) {
           continue;
         }
         const allowedPatterns = normalizeEmailPatternList(
           reference.remoteAccessAllowedEmailPatterns
         );
         if (allowedPatterns.some(pattern => matchesEmailPattern(normalizedFromEmail, pattern))) {
-          return primaryAssistantAgentId;
+          return primaryAssistantEmployeeId;
         }
       }
 
       for (const reference of snapshot.references) {
-        const primaryAssistantAgentId = toNonEmptyString(reference.primaryAssistantAgentId);
+        const primaryAssistantEmployeeId = toNonEmptyString(reference.primaryAssistantEmployeeId);
         const companyId = toNonEmptyString(reference.companyId);
-        if (!primaryAssistantAgentId || !companyId) {
+        if (!primaryAssistantEmployeeId || !companyId) {
           continue;
         }
         if (matchesCompanyDomain(normalizedFromDomain, companyId)) {
-          return primaryAssistantAgentId;
+          return primaryAssistantEmployeeId;
         }
       }
     } catch {
-      return trimmedFallbackAgentId;
+      return trimmedFallbackEmployeeId;
     }
 
-    return trimmedFallbackAgentId;
+    return trimmedFallbackEmployeeId;
   }
 
   public buildChatPromptForInbound(
@@ -2672,12 +2672,12 @@ export class TaskEmailRelayService {
       return { sent: false, reason: 'no_target' };
     }
 
-    const trimmedAgentId = toNonEmptyString(request.agentId);
-    const workspaceLink = trimmedAgentId
-      ? await this.createWorkspaceLink(trimmedAgentId, { runtimePath: true }).catch(() => null)
+    const trimmedEmployeeId = toNonEmptyString(request.employeeId);
+    const workspaceLink = trimmedEmployeeId
+      ? await this.createWorkspaceLink(trimmedEmployeeId, { runtimePath: true }).catch(() => null)
       : null;
-    const auditLink = trimmedAgentId
-      ? await this.createAuditLink(trimmedAgentId, sessionId, {
+    const auditLink = trimmedEmployeeId
+      ? await this.createAuditLink(trimmedEmployeeId, sessionId, {
           workspaceUrl: workspaceLink,
         }).catch(() => null)
       : null;
@@ -2686,8 +2686,8 @@ export class TaskEmailRelayService {
       auditLink,
       auditLinkLabel: request.userInputRequest ? 'Answer in conversation' : 'Approve',
       workspaceLink,
-      agentName: trimmedAgentId
-        ? (await container.resolve(AgentManagementService).getAgent(trimmedAgentId, { skipProviderHydration: true }))?.name
+      agentName: trimmedEmployeeId
+        ? (await container.resolve(AgentManagementService).getAgent(trimmedEmployeeId, { skipProviderHydration: true }))?.name
         : undefined,
     });
     if (result.sent) {
@@ -3035,7 +3035,7 @@ export class TaskEmailRelayService {
   }
 
   public async sendIntroEmail(input: {
-    agentId: string;
+    employeeId: string;
     sessionId: string;
     recipientEmail: string;
     mailboxEmail: string;
@@ -3047,7 +3047,7 @@ export class TaskEmailRelayService {
     const mailboxEmail = normalizeEmailAddress(input.mailboxEmail);
     const replyAlias = normalizeEmailAddress(input.replyAlias);
     const sessionDir = this.findSessionDirectory(input.sessionId, false);
-    if (!sessionDir || this.resolveAgentIdForSession(input.sessionId) !== input.agentId) {
+    if (!sessionDir || this.resolveEmployeeIdForSession(input.sessionId) !== input.employeeId) {
       return {
         sent: false,
         reason: 'no_target',
@@ -3117,7 +3117,7 @@ export class TaskEmailRelayService {
     };
     try {
       const auditLink = await this.createRecipientAuditLink(
-        input.agentId,
+        input.employeeId,
         input.sessionId,
         recipientEmail
       );
@@ -3195,23 +3195,23 @@ export class TaskEmailRelayService {
   }
 
   public async createAuditLink(
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     options?: {
       workspaceUrl?: string | null;
     }
   ): Promise<EmailAuditLink | null> {
-    const trimmedAgentId = toNonEmptyString(agentId);
+    const trimmedEmployeeId = toNonEmptyString(employeeId);
     const trimmedSessionId = toNonEmptyString(sessionId);
     const target = trimmedSessionId ? this.getSessionRelayTarget(trimmedSessionId) : null;
-    if (!trimmedAgentId || !trimmedSessionId || !target) {
+    if (!trimmedEmployeeId || !trimmedSessionId || !target) {
       return null;
     }
-    return this.createRecipientAuditLink(trimmedAgentId, trimmedSessionId, target.toEmail, options);
+    return this.createRecipientAuditLink(trimmedEmployeeId, trimmedSessionId, target.toEmail, options);
   }
 
   private async createRecipientAuditLink(
-    trimmedAgentId: string,
+    trimmedEmployeeId: string,
     trimmedSessionId: string,
     recipientEmail: string,
     options?: { workspaceUrl?: string | null }
@@ -3225,24 +3225,24 @@ export class TaskEmailRelayService {
 
     const workspaceUrl =
       toNonEmptyString(options?.workspaceUrl) ??
-      (await this.createWorkspaceLink(trimmedAgentId, { runtimePath: true }).catch(() => null));
-    const chatConfig = await remoteAccessService.getChatConfig(trimmedAgentId).catch(() => null);
+      (await this.createWorkspaceLink(trimmedEmployeeId, { runtimePath: true }).catch(() => null));
+    const chatConfig = await remoteAccessService.getChatConfig(trimmedEmployeeId).catch(() => null);
     const publicChatUrl =
       chatConfig && typeof chatConfig.remotePublicChatUrl === 'string'
         ? chatConfig.remotePublicChatUrl.trim()
         : '';
-    const fallbackPublicChatUrl = `${appBaseUrl()}/agents/${encodeURIComponent(trimmedAgentId)}/chats/${encodeURIComponent(trimmedSessionId)}`;
+    const fallbackPublicChatUrl = `${appBaseUrl()}/agents/${encodeURIComponent(trimmedEmployeeId)}/chats/${encodeURIComponent(trimmedSessionId)}`;
     const effectivePublicChatUrl = workspaceUrl || publicChatUrl || fallbackPublicChatUrl;
 
     const { token: loginToken, expiresAt: expiresAtMs } =
       remoteAccessService.createPublicChatLoginLink(
-        trimmedAgentId,
+        trimmedEmployeeId,
         trimmedSessionId,
         recipientEmail,
         { ttlMs: PUBLIC_CHAT_SESSION_TTL_MS }
       );
 
-    const url = buildAuditSessionUrl(effectivePublicChatUrl, trimmedAgentId, trimmedSessionId);
+    const url = buildAuditSessionUrl(effectivePublicChatUrl, trimmedEmployeeId, trimmedSessionId);
     url.searchParams.set('audit', '1');
     url.searchParams.set(LOGIN_LINK_QUERY_PARAM, loginToken);
 
@@ -3251,14 +3251,14 @@ export class TaskEmailRelayService {
       expiresAt: new Date(expiresAtMs).toISOString(),
       recipientEmail,
       sessionId: trimmedSessionId,
-      agentId: trimmedAgentId,
+      employeeId: trimmedEmployeeId,
       loginToken,
     };
   }
 
-  private async resolveAgentEmailReplyMailbox(agentId: string): Promise<string | null> {
-    const trimmedAgentId = toNonEmptyString(agentId);
-    if (!trimmedAgentId) {
+  private async resolveAgentEmailReplyMailbox(employeeId: string): Promise<string | null> {
+    const trimmedEmployeeId = toNonEmptyString(employeeId);
+    if (!trimmedEmployeeId) {
       return null;
     }
 
@@ -3273,7 +3273,7 @@ export class TaskEmailRelayService {
         const sequence = task.sequence as Record<string, unknown> | undefined;
         const tool = sequence?.tool as Record<string, unknown> | undefined;
         const config = tool?.config as Record<string, unknown> | undefined;
-        if (toNonEmptyString(config?.agentId) !== trimmedAgentId) {
+        if (toNonEmptyString(config?.employeeId) !== trimmedEmployeeId) {
           continue;
         }
 
@@ -3307,8 +3307,8 @@ export class TaskEmailRelayService {
       return target;
     }
 
-    const agentId = this.resolveAgentIdForSession(sessionId);
-    const replyMailboxEmail = agentId ? await this.resolveAgentEmailReplyMailbox(agentId) : null;
+    const employeeId = this.resolveEmployeeIdForSession(sessionId);
+    const replyMailboxEmail = employeeId ? await this.resolveAgentEmailReplyMailbox(employeeId) : null;
     if (!replyMailboxEmail) {
       return target;
     }
@@ -3320,17 +3320,17 @@ export class TaskEmailRelayService {
   }
 
   public async createWorkspaceLink(
-    agentId: string,
+    employeeId: string,
     options?: { runtimePath?: boolean }
   ): Promise<string | null> {
-    const trimmedAgentId = toNonEmptyString(agentId);
-    if (!trimmedAgentId) {
+    const trimmedEmployeeId = toNonEmptyString(employeeId);
+    if (!trimmedEmployeeId) {
       return null;
     }
     try {
       const deviceId = await container.resolve(RemoteAccessService).getRegisteredDeviceId();
       const snapshot = await getManagedResourcesSnapshot(this.storageManager);
-      const managedAgent = snapshot.agents.find(entry => entry.id === trimmedAgentId);
+      const managedAgent = snapshot.agents.find(entry => entry.id === trimmedEmployeeId);
       if (managedAgent?.source) {
         return buildTeamLink(
           managedAgent.source.slug,
@@ -3343,14 +3343,14 @@ export class TaskEmailRelayService {
       }
 
       const reference = snapshot.references.find(
-        entry => toNonEmptyString(entry.primaryAssistantAgentId) === trimmedAgentId
+        entry => toNonEmptyString(entry.primaryAssistantEmployeeId) === trimmedEmployeeId
       );
       if (reference?.id) {
         let fallbackSlug: string | undefined;
         let fallbackCompanyId: string | undefined;
         try {
           const agentManagementService = container.resolve(AgentManagementService);
-          const liveAgent = await agentManagementService.getAgent(trimmedAgentId, {
+          const liveAgent = await agentManagementService.getAgent(trimmedEmployeeId, {
             skipProviderHydration: true,
           });
           const liveAgentRecord =
@@ -3412,21 +3412,21 @@ export class TaskEmailRelayService {
       const payload = JSON.parse(
         fromBase64Url(encodedPayload).toString('utf8')
       ) as Partial<AuditRefreshTokenPayload>;
-      const agentId = toNonEmptyString(payload.agentId);
+      const employeeId = toNonEmptyString(payload.employeeId);
       const sessionId = toNonEmptyString(payload.sessionId);
       const recipientEmail = normalizeEmailAddress(payload.recipientEmail);
       const expiresAt =
         typeof payload.expiresAt === 'number' && Number.isFinite(payload.expiresAt)
           ? payload.expiresAt
           : NaN;
-      if (!agentId || !sessionId || !recipientEmail || !Number.isFinite(expiresAt)) {
+      if (!employeeId || !sessionId || !recipientEmail || !Number.isFinite(expiresAt)) {
         return null;
       }
       if (expiresAt <= Date.now()) {
         return null;
       }
       return {
-        agentId,
+        employeeId,
         sessionId,
         recipientEmail,
         expiresAt,
@@ -3437,18 +3437,18 @@ export class TaskEmailRelayService {
   }
 
   public async sendFreshAuditLink(
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     token: string
   ): Promise<boolean> {
     const payload = this.validateAuditRefreshToken(token);
-    const trimmedAgentId = toNonEmptyString(agentId);
+    const trimmedEmployeeId = toNonEmptyString(employeeId);
     const trimmedSessionId = toNonEmptyString(sessionId);
     if (
       !payload ||
-      !trimmedAgentId ||
+      !trimmedEmployeeId ||
       !trimmedSessionId ||
-      payload.agentId !== trimmedAgentId ||
+      payload.employeeId !== trimmedEmployeeId ||
       payload.sessionId !== trimmedSessionId
     ) {
       return false;
@@ -3459,7 +3459,7 @@ export class TaskEmailRelayService {
       return false;
     }
 
-    const auditLink = await this.createAuditLink(trimmedAgentId, trimmedSessionId);
+    const auditLink = await this.createAuditLink(trimmedEmployeeId, trimmedSessionId);
     if (!auditLink) {
       return false;
     }
@@ -3560,8 +3560,8 @@ export class TaskEmailRelayService {
       return;
     }
 
-    const agentId = path.basename(path.dirname(path.dirname(path.dirname(filePath))));
-    void this.emailRouting.upsert(sessionId, agentId, { ...target }).catch(error => {
+    const employeeId = path.basename(path.dirname(path.dirname(path.dirname(filePath))));
+    void this.emailRouting.upsert(sessionId, employeeId, { ...target }).catch(error => {
       console.error('[TaskEmailRelay] Failed to persist SQL email route:', error);
     });
     try {

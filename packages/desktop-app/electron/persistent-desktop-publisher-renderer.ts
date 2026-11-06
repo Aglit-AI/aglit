@@ -65,7 +65,7 @@ const EXACT_VIEWER_STATUS_INTERVAL_MS = 5_000;
 const publisherSourceKey = (value: PersistentDesktopPublisherOrchestration): string =>
   [value.deviceId, value.streamId].join('\u001f');
 const orchestrationScopeKey = (value: PersistentDesktopPublisherOrchestration): string =>
-  [value.deviceId, value.sessionId, value.agentId, value.streamId].join(
+  [value.deviceId, value.sessionId, value.employeeId, value.streamId].join(
     '\u001f'
   );
 const captureKey = (value: PersistentDesktopPublisherOrchestration): string =>
@@ -97,7 +97,7 @@ const logPublisherEvent = (
 };
 
 const publisherScopeDetails = (request: PersistentDesktopPublisherOrchestration) => ({
-  agentId: request.agentId,
+  employeeId: request.employeeId,
   deviceId: request.deviceId,
   publisherSessionId,
   scopeKey: publisherSourceKey(request),
@@ -478,7 +478,7 @@ const pollOrchestration = async () => {
       const state = await window.persistentDesktopPublisher.discoverOrchestration(request);
       const discoveryDetails = {
         publisherSessionId,
-        agentId: request.agentId,
+        employeeId: request.employeeId,
         deviceId: request.deviceId,
         sessionId: request.sessionId,
         streamId: request.streamId,

@@ -451,9 +451,9 @@ export const buildDefaultRemoteBackTarget = (): string => {
   if (typeof window === 'undefined') {
     return '/';
   }
-  const employeeMatch = /^\/employees\/([^/]+)(?:\/|$)/.exec(window.location.pathname);
+  const employeeMatch = /^\/devices\/([^/]+)(?:\/|$)/.exec(window.location.pathname);
   if (employeeMatch) {
-    return `/employees/${employeeMatch[1]}/chats`;
+    return `/devices/${employeeMatch[1]}/chats`;
   }
   return '/';
 };

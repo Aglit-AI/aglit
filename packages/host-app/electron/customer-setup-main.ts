@@ -64,7 +64,7 @@ export function mountCustomerSetup(deps: {
   accounts: Pick<ReturnType<typeof mountCustomerControllerAccounts>, 'listExisting' | 'credential' | 'signInCodex' | 'codexModels' | 'oauthAccount'>;
   guestModels: (input: { enrollment: NativeCustomerGuestEnrollment; sshArgs: readonly string[]; destination: string; signal: AbortSignal;
     assertLive(): Promise<void>; assertOwner(): Promise<unknown>; provider: 'codex' | 'grok' | 'claude' | 'muse' | 'antigravity';
-    selectedAccountId: string; browserAccountId?: string; existingAgentId?: string; employeeName: string; systemPrompt: string; model: string }) => Promise<{ close(): Promise<void>; configuration: Promise<{ agentId: string }> }>;
+    selectedAccountId: string; browserAccountId?: string; existingEmployeeId?: string; employeeName: string; systemPrompt: string; model: string }) => Promise<{ close(): Promise<void>; configuration: Promise<{ employeeId: string }> }>;
   window: () => BrowserWindow | null;
   origin: string;
   active?():boolean;
@@ -220,9 +220,9 @@ export function mountCustomerSetup(deps: {
           throw Error('Mini computer enrollment receipt does not match its original identity');
       };
       progress('existing-guest-configuration');
-      const adoptedAgentId = storedCompletion ? null : await readCustomerGuestCompletedConfiguration({ enrollment, sshArgs, destination, signal, assertLive });
-      const completed = storedCompletion ?? (adoptedAgentId ? { agentId: adoptedAgentId } : null);
-      const initialSetup=customerHostStartupAction(completed?{state:'configured',agentId:completed.agentId}:{state:'new'})==='setup';
+      const adoptedEmployeeId = storedCompletion ? null : await readCustomerGuestCompletedConfiguration({ enrollment, sshArgs, destination, signal, assertLive });
+      const completed = storedCompletion ?? (adoptedEmployeeId ? { employeeId: adoptedEmployeeId } : null);
+      const initialSetup=customerHostStartupAction(completed?{state:'configured',employeeId:completed.employeeId}:{state:'new'})==='setup';
       bootstrapPhase = completed ? 'Connecting your mini computer…' : undefined;
       if (initialSetup) await installCustomerGuestLocalOwner({ enrollment, sshArgs, destination, signal, assertLive });
       progress('phone-bridge');
@@ -336,7 +336,7 @@ export function mountCustomerSetup(deps: {
       if (!selectedAccountId) throw new Error('Selected AI account unavailable');
       const transport = await deps.guestModels({ enrollment, sshArgs, destination, signal, assertLive,
         assertOwner: () => assertScope(owner), provider: setup.primaryProvider, selectedAccountId,
-        ...(copiedAccountId ? {browserAccountId: copiedAccountId} : {}), ...(completed ? {existingAgentId: completed.agentId} : {}),
+        ...(copiedAccountId ? {browserAccountId: copiedAccountId} : {}), ...(completed ? {existingEmployeeId: completed.employeeId} : {}),
         employeeName: setup.employeeName, systemPrompt: setup.systemPrompt, model: setup.model });
       const validation = { enrollment,observation:async(since:number,producerSourceCommit:string,viewer?:object)=>readCustomerMacDownloadObservation({sshArgs,destination,signal,assertLive},
         {owner:{kind:'customer-local-guest-owner-v1',installationId:owner.installationId,hostBinding:owner.hostBinding,vmId:enrollment.options.vmId,enrollmentRevision:enrollment.revision},provider:setup.primaryProvider,model:setup.model,employeeName:setup.employeeName,systemPrompt:setup.systemPrompt,...(enrollment.artifact.cliBootstrap?{}:{baseline:{sourceCommit:installedCustomerGuestBaseline().sourceCommit,fingerprint:installedCustomerGuestBaseline().baselineFingerprint}}),producerSourceCommit,since,...(viewer?{viewer}:{})}),
@@ -352,16 +352,16 @@ export function mountCustomerSetup(deps: {
         await assertSavedSetup();
         if (signal.aborted) throw new Error('Native setup cancelled');
         if (!storedCompletion) {
-          if (completed && result.agentId !== completed.agentId)
+          if (completed && result.employeeId !== completed.employeeId)
             throw Error('Mini computer enrollment receipt does not match its original identity');
           const receipt = parseCustomerLocalNativeSetupComplete({ kind: 'customer-local-native-setup-complete-v1',
             uid: owner.uid, installationId: owner.installationId, hostBinding: owner.hostBinding,
-            vmId: enrollment.options.vmId, enrollmentRevision: enrollment.revision, agentId: result.agentId });
+            vmId: enrollment.options.vmId, enrollmentRevision: enrollment.revision, employeeId: result.employeeId });
           await assertLive();
           await deps.storage.put(completionNamespace, completionKey(enrollment), receipt);
           expectedCompletion = JSON.stringify(receipt);
           await assertSavedSetup();
-        } else if (result.agentId !== completed.agentId) {
+        } else if (result.employeeId !== completed.employeeId) {
           throw Error('Mini computer enrollment receipt does not match its original identity');
         }
         nativeValidation.set(enrollment.options.vmId, validation);
@@ -612,7 +612,7 @@ export function mountCustomerSetup(deps: {
       const current = await custody.current();
       const validation = current.vmId ? nativeValidation.get(current.vmId) : undefined;
       await assertOwner();
-      if (current.state !== 'enrolled' || !current.configuration?.agentId || !validation)
+      if (current.state !== 'enrolled' || !current.configuration?.employeeId || !validation)
         throw new Error('Start your AI inside the connected mini computer first');
       const result = await validation.request('start');
       const latest = await custody.current();
@@ -699,7 +699,7 @@ export function mountCustomerSetup(deps: {
               throw Error('Mini computer enrollment receipt does not match its original identity');
             // Full native enrollment revision/account/health admission happens
             // again inside startGuest; this durable record grants no VM access.
-            return{state:'configured' as const,agentId:receipt.agentId};
+            return{state:'configured' as const,employeeId:receipt.employeeId};
           },
           resumeComputer:async(id,signal)=>{await assertComputer(id);const options=await custody.options();signal.throwIfAborted();return deps.startGuest(options);},
           hasCodexLogin: async id => {
@@ -812,9 +812,9 @@ export function mountCustomerSetup(deps: {
     async readDownloadObservation(since:number,producerSourceCommit:string,viewer?:object){
       assertRuntime();const draft=await configuration.read(),current=await custody.current();
       const held=current.vmId?nativeValidation.get(current.vmId):undefined;
-      if(!draft?.primaryProvider||!draft.model||!held||deps.status().state!=='ready'||current.configuration?.agentId===undefined)throw Error('Original configured customer runtime required');
+      if(!draft?.primaryProvider||!draft.model||!held||deps.status().state!=='ready'||current.configuration?.employeeId===undefined)throw Error('Original configured customer runtime required');
       await custody.assertLive(held.enrollment);const result=await held.observation(since,producerSourceCommit,viewer);
-      if(result.runtime.agentId!==current.configuration.agentId||nativeValidation.get(current.vmId!)!==held||acceptanceContract.canonical(draft)!==acceptanceContract.canonical(await configuration.read()))throw Error('Original customer configuration changed');
+      if(result.runtime.employeeId!==current.configuration.employeeId||nativeValidation.get(current.vmId!)!==held||acceptanceContract.canonical(draft)!==acceptanceContract.canonical(await configuration.read()))throw Error('Original customer configuration changed');
       const buildIdentity=result.buildIdentity;if(!buildIdentity||! /^[a-f0-9]{40}$/.test(buildIdentity.sourceCommit)||! /^[a-f0-9]{64}$/.test(buildIdentity.fingerprint))throw Error('Original observed guest build required');
       const provenance=held.enrollment.factoryProvenance,vendor=held.enrollment.vendorProvenance;
       const source=vendor?{setupSource:'official-vendor-image',vendorProvenance:vendor,bootstrapReceiptJson:await custody.readVendorDownloadBootstrap(held.enrollment)}:

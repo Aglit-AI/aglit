@@ -52,17 +52,26 @@ export function NativeRuntimeConsolePage(){
  const [connectFailed,setConnectFailed]=useState(false);
  const [,setVoiceAvailable]=useState(false);
  const handledSettingsRequest=useRef(0);
+ const requestedSettingsOpen=useRef(false);
  useEffect(()=>{
   const openRequestedSettings=()=>{
    const request=(window as Window & {__aglitAgentSettingsRequest?:number}).__aglitAgentSettingsRequest;
    if(!nativeAgent||connectionState!=='ready'||typeof request!=='number'||!Number.isSafeInteger(request)||request<=handledSettingsRequest.current)return;
    handledSettingsRequest.current=request;
-   useAgentConfigStore.getState().openForTarget({agentId:nativeAgent.id,agentName:nativeAgent.name,initialAgentConfig:nativeAgent as unknown as Record<string,unknown>});
+   requestedSettingsOpen.current=true;
+   useAgentConfigStore.getState().openForTarget({employeeId:nativeAgent.id,agentName:nativeAgent.name,initialAgentConfig:nativeAgent as unknown as Record<string,unknown>});
   };
   window.addEventListener('aglit-agent-settings-request',openRequestedSettings);
   openRequestedSettings();
   return()=>window.removeEventListener('aglit-agent-settings-request',openRequestedSettings);
  },[nativeAgent,connectionState]);
+ useEffect(()=>{
+  if(!requestedSettingsOpen.current||useAgentConfigStore.getState().isOpen)return;
+  requestedSettingsOpen.current=false;
+  // Return only native-requested Settings to its originating native surface.
+  (window as Window & {ReactNativeWebView?:{postMessage(message:string):void}}).ReactNativeWebView?.postMessage(JSON.stringify({type:'mobileBackTapped'}));
+ },[agentSettingsOpen]);
+
 
  const connect=()=>{
   if(!host?.connect||connecting)return;
@@ -92,10 +101,10 @@ export function NativeRuntimeConsolePage(){
      // Load the shared renderer alongside metadata, after native capability admission.
      void loadProduct().catch(()=>{});
      clearRemoteRuntimeWindowState();
-     const agentId=await privateNativeRuntimeConfiguredAgent();
-     const agent=await runtimeAPI.getAgent(agentId);
+     const employeeId=await privateNativeRuntimeConfiguredAgent();
+     const agent=await runtimeAPI.getAgent(employeeId);
      if(cancelled)return;
-     if(!agent||agent.id!==agentId)throw Error('Original mini computer employee unavailable');
+     if(!agent||agent.id!==employeeId)throw Error('Original mini computer employee unavailable');
      setNativeAgent(agent);
      reportStartupTiming('Mini computer metadata ready',started);
     }else if(state!=='ready')setNativeAgent(null);
@@ -124,7 +133,7 @@ export function NativeRuntimeConsolePage(){
  if(connectionState==='setup'&&mobileNativeRuntimeBridge()?.setup)return <CustomerMobileAgentSetup adapter={mobileNativeRuntimeBridge()!.setup!} existingModelsLogin={<ExistingModelsLoginLink />}/>;
  if(connectionState==='setup'&&setup&&agentSettingsOpen&&agentSettingsTarget)return <QueryClientProvider client={queryClient}>
   <Suspense fallback={<div className="flex min-h-screen items-center justify-center"><div className="aglit-remote-loading-mark" aria-label="Loading Aglit" /></div>}><AgentMemoryDialog isOpen localVmSettingsOnly onClose={closeAgentSettings}
-   agentId={agentSettingsTarget.agentId} agentName={agentSettingsTarget.agentName??undefined}/></Suspense>
+   employeeId={agentSettingsTarget.employeeId} agentName={agentSettingsTarget.agentName??undefined}/></Suspense>
  </QueryClientProvider>;
  if(connectionState==='setup'&&setup)return <CustomerSetupEntry/>;
  if(connectionState!=='ready'||!nativeAgent)return <CustomerHostConnectionRecovery disconnected={connectionState==='disconnected'} connecting={connecting} connectFailed={connectFailed} onConnect={host?.connect?connect:undefined}/>;

@@ -18,19 +18,19 @@ export const nativeHistoryRequestBinding = (request: object, sourceSessionId: st
 
 /** A user-only legacy history grant does not grant the whole employee catalogue. */
 export async function assertNativeHistoryRequestAccess(req: Request, storage: FileStorageManager,
-  scope?: { agentId: string; sourceSessionId?: string }): Promise<void> {
-  const admitted = req as Request & { registeredDeviceTarget?: unknown; agentId?: string };
+  scope?: { employeeId: string; sourceSessionId?: string }): Promise<void> {
+  const admitted = req as Request & { registeredDeviceTarget?: unknown; employeeId?: string };
   const local = customerGuestConsoleReceipt(req);
   await local?.assertCurrent();
-  if (local || nativeIpcRequests.has(req) || admitted.registeredDeviceTarget && admitted.agentId ||
+  if (local || nativeIpcRequests.has(req) || admitted.registeredDeviceTarget && admitted.employeeId ||
       req.socket && isSourceDevelopmentSdkOperator(req, storage.userDataPath)) return;
   const remote = req as RemoteAccessRequest;
   const admittedScope = remote.authorizedSessionEventScope;
   if (scope && admittedScope?.deviceId === getLocalSessionDeviceId()) {
-    const owner = await readComputerUseHistoryOwner(storage.userDataPath, admittedScope.deviceId, scope.agentId);
+    const owner = await readComputerUseHistoryOwner(storage.userDataPath, admittedScope.deviceId, scope.employeeId);
     if (remote.authorizedSessionEventScope !== admittedScope) throw new NativeHistoryAccessError('Remote history authority changed');
     if (owner && owner.email === remote.remoteUser?.email?.trim().toLowerCase()) return;
-    if (scope.sourceSessionId && admittedScope.canAccessAttention?.({ agentId: scope.agentId,
+    if (scope.sourceSessionId && admittedScope.canAccessAttention?.({ employeeId: scope.employeeId,
         sessionId: scope.sourceSessionId, recipientEmails: [] })) return;
   }
   throw new NativeHistoryAccessError('Authorized native employee history access required');
@@ -38,7 +38,7 @@ export async function assertNativeHistoryRequestAccess(req: Request, storage: Fi
 
 /** Called only inside/after consolidated admission. The pointer is a lookup, not
  * permission: the original installation, employee, account and chat are rechecked. */
-export async function normalizeNativeHistorySelectors(req: Request, storage: FileStorageManager, authorizedAgentId?: string, operationId?: string): Promise<void> {
+export async function normalizeNativeHistorySelectors(req: Request, storage: FileStorageManager, authorizedEmployeeId?: string, operationId?: string): Promise<void> {
   let bindings = requests.get(req);
   if (!bindings) { bindings = new Map(); requests.set(req, bindings); }
   const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : null;
@@ -47,7 +47,7 @@ export async function normalizeNativeHistorySelectors(req: Request, storage: Fil
     for (const key of ['sessionId', 'session_id', 'targetSessionId', 'chatSessionId', 'conversationSessionId']) {
       const id = source[key];
       if (typeof id !== 'string') continue;
-      const native = await resolveNativeSessionHistory(storage, id, authorizedAgentId);
+      const native = await resolveNativeSessionHistory(storage, id, authorizedEmployeeId);
       if (!native) continue;
       await assertNativeHistoryRequestAccess(req, storage, native.scope);
       await native.scope.assertCurrent();

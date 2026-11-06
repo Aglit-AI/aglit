@@ -179,7 +179,7 @@ test('team broadcast uses sealed employee transport, excludes outsiders and tole
     const envelope = JSON.parse(init.body);
     destinations.push(envelope.targetDeviceId);
     assert.equal(url.pathname, '/remote-access/api/teams/team-a/enrollment-broadcast');
-    assert.equal(envelope.agentId, `team:team-a:${envelope.targetDeviceId}`);
+    assert.equal(envelope.employeeId, `team:team-a:${envelope.targetDeviceId}`);
     assert.equal(init.body.includes(certificate.account), false);
     assert.equal(init.body.includes(certificate.signingPublicKey), false);
     if (envelope.targetDeviceId === offline.binding.deviceId) throw Error('Peer is offline');
@@ -231,7 +231,7 @@ test('team relay rejects cross-team routing and removed recipients before forwar
     '../computer-identity': {},
   });
   let currentTeam = { team: { teamId: 'team-a' }, keys: new Map([a, b].map(f =>
-    [f.binding.deviceId, publicKey(f.storage.userDataPath)])), agentId: () => undefined };
+    [f.binding.deviceId, publicKey(f.storage.userDataPath)])), employeeId: () => undefined };
   const { authenticateEmployeeRequest } = source('packages/public-api/src/worker/remote-access/employee-task-delegation-auth.ts', {
     '@aglit-ai/crypto/sealed-managed-device': transport,
     '../enrolled-team': { enrolledTeamForDevice: async () => currentTeam },
@@ -243,7 +243,7 @@ test('team relay rejects cross-team routing and removed recipients before forwar
     const signedPath = `/remote-access/api/teams/${teamId}/enrollment-broadcast`;
     const sealed = transport.sealManagedDeviceEnvelope({ type: 'client_enrollment' }, publicKey(b.storage.userDataPath), {
       sourceDeviceId: a.binding.deviceId, targetDeviceId: b.binding.deviceId,
-      agentId: `team:${teamId}:${b.binding.deviceId}`, method: 'POST', path: signedPath });
+      employeeId: `team:${teamId}:${b.binding.deviceId}`, method: 'POST', path: signedPath });
     const body = JSON.stringify(sealed.envelope);
     return new Request(`https://relay.invalid${signedPath}`, { method: 'POST', body, headers:
       transport.createManagedDeviceRequestHeaders({ method: 'POST', signedPath, deviceId: a.binding.deviceId,

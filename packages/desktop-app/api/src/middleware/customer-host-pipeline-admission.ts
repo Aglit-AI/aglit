@@ -11,7 +11,7 @@ import {hasValidLocalSdkHttpAuthorization,isAuthenticatedLocalSdkRequest} from '
 import {getDevicePipelineRuntime} from '../services/core/device-pipeline-runtime';
 import type {CustomerHostPipelineOwner} from '../../../../types/src/generated/runtime-api-types';
 
-type Scope=Readonly<{deviceId:string;workspaceId:string;agentId:string;actorEmail:string;
+type Scope=Readonly<{deviceId:string;workspaceId:string;employeeId:string;actorEmail:string;
   guestPublicKeyFingerprint:string;physicalHostDns:string;vmName:string}>;
 type Principal=Readonly<{owner:CustomerHostPipelineOwner;scope:Scope;revalidate():Promise<void>}>;
 const requests=new WeakMap<Request,Principal>();

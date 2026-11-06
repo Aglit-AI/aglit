@@ -1,8 +1,22 @@
 // The TestFlight Dev shell can load development JS without native DevSettings
 // initializing/enabling Fast Refresh. Reuse RN's one HMR client in that case.
-import { Alert, AppState, NativeModules, Platform } from 'react-native';
+import { Alert, AppState, Keyboard, NativeModules, Platform } from 'react-native';
 import { reloadAppAsync } from 'expo';
 import { reportMobileDevVoice } from './devVoiceDiagnostics';
+
+const holdKey = '__aglitPrivateMetroRefreshHolds';
+const refreshHolds = () => globalThis[holdKey] ??= { tokens: new Set(), check: null };
+
+// Keep in-progress authentication on its current module graph. RN queues HMR
+// updates while disabled and applies them normally once the interaction ends.
+export function holdPrivateMetroRefresh() {
+  if (!__DEV__) return () => {};
+  const state = refreshHolds();
+  const token = {};
+  state.tokens.add(token);
+  state.check?.();
+  return () => { state.tokens.delete(token); state.check?.(); };
+}
 
 export function connectPrivateMetroRefresh() {
   if (!__DEV__) return;
@@ -17,6 +31,9 @@ export function connectPrivateMetroRefresh() {
   const originalReload = DevSettings.reload;
   const originalRefresh = DevSettings.onFastRefresh;
   const originalSetup = HMRClient.setup;
+  const holds = refreshHolds();
+  const isPaused = () => holds.tokens.size > 0 || Keyboard.isVisible?.() === true;
+  const setRefreshState = () => isPaused() ? HMRClient.disable() : HMRClient.enable();
   const reload = reason => {
     void reloadAppAsync(reason).catch(() => {
       reportMobileDevVoice('hmr-reload-failed');
@@ -32,10 +49,10 @@ export function connectPrivateMetroRefresh() {
   };
   // A late native setup must reuse the client initialized by the JS fallback.
   HMRClient.setup = (...args) => {
-    try { HMRClient.enable(); }
+    try { setRefreshState(); }
     catch (error) {
       if (!String(error?.message).includes('Expected HMRClient.setup() call at startup.')) throw error;
-      args[4] = true;
+      args[4] = !isPaused();
       originalSetup.apply(HMRClient, args);
     }
   };
@@ -43,12 +60,12 @@ export function connectPrivateMetroRefresh() {
   const check = () => {
     if (AppState.currentState !== 'active') return;
     try {
-      try { HMRClient.enable(); }
+      try { setRefreshState(); }
       catch (error) {
         // Native initialization runs after the entry module. The delayed check
         // only supplies setup if RN explicitly reports that it never ran.
         if (!String(error?.message).includes('Expected HMRClient.setup() call at startup.')) throw error;
-        HMRClient.setup(Platform.OS, source.pathname.slice(1), source.hostname, source.port || null, true, 'https');
+        HMRClient.setup(Platform.OS, source.pathname.slice(1), source.hostname, source.port || null, !isPaused(), 'https');
         reportMobileDevVoice('hmr-initialized');
       }
       if (!ready) reportMobileDevVoice('hmr-enabled');
@@ -66,11 +83,16 @@ export function connectPrivateMetroRefresh() {
       ]);
     }
   };
+  holds.check = check;
+  const keyboardShown = Keyboard.addListener('keyboardDidShow', check);
+  const keyboardHidden = Keyboard.addListener('keyboardDidHide', check);
   const timer = setTimeout(check, 1000);
   const interval = setInterval(check, 15000);
   const subscription = AppState.addEventListener('change', check);
   globalThis[key] = () => {
     clearTimeout(timer); clearInterval(interval); subscription.remove();
+    keyboardShown.remove(); keyboardHidden.remove();
+    if (holds.check === check) holds.check = null;
     DevSettings.reload = originalReload;
     DevSettings.onFastRefresh = originalRefresh;
     HMRClient.setup = originalSetup;

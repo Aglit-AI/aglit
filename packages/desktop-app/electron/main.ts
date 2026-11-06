@@ -1,6 +1,8 @@
 import {miniComputerCliRuntime} from './mini-computer-environment';
 import './computer-use-environment';
 import 'reflect-metadata';
+import { RemoteDesktopHostService } from '../api/src/services/core/desktop/remote-desktop-host-service';
+
 import {initializeMiniComputerCli} from './mini-computer-cli';
 import { initializeRemoteSecurityWindow } from './remote-security-window';
 import { createLocalModelConnectionsRouter } from '../api/src/routers/local-model-connections-router';
@@ -2996,7 +2998,6 @@ import {
   createChatsRouter,
   createDesktopSessionRouter,
   createCanonicalUserApiRouter,
-  createWorkspaceRouter,
   createPerformanceMetricsRouter,
   createPublicApiRouter,
   createPushNotificationRouter,
@@ -4342,7 +4343,7 @@ const beginCustomerDisplayMediaConsent = async (event: any, payload: {
   const deviceId = getLocalSessionDeviceId();
   const service = container.resolve(RemoteDesktopWebRtcService);
   const rtc = service.getSession(payload.webrtcSessionId);
-  if (!rtc || rtc.sessionId !== payload.webrtcSessionId || rtc.agentId !== receipt.agentId || rtc.streamId !== payload.streamId ||
+  if (!rtc || rtc.sessionId !== payload.webrtcSessionId || rtc.employeeId !== receipt.employeeId || rtc.streamId !== payload.streamId ||
       rtc.target?.streamType !== payload.streamType ||
       rtc.target?.registeredDeviceId && rtc.target.registeredDeviceId !== deviceId ||
       rtc.target?.primaryLaptopDeviceId && rtc.target.primaryLaptopDeviceId !== deviceId)
@@ -4351,7 +4352,7 @@ const beginCustomerDisplayMediaConsent = async (event: any, payload: {
     if ((payload[key] ?? (key === 'captureSpeakerAudio' ? false : null)) !==
         (rtc.target?.[key] ?? (key === 'captureSpeakerAudio' ? false : null)))
       throw Error('Original native capture target required');
-  const rtcTarget = JSON.stringify([rtc.sessionId, rtc.chatSessionId, rtc.agentId, rtc.streamId, rtc.target]);
+  const rtcTarget = JSON.stringify([rtc.sessionId, rtc.chatSessionId, rtc.employeeId, rtc.streamId, rtc.target]);
   const assertCurrent = async () => {
     if ((app as any).isQuitting || !isOriginalCaptureHostFrame(sender, frame) ||
         JSON.stringify(readCustomerGuestLocalOwner()) !== JSON.stringify(owner) ||
@@ -4359,7 +4360,7 @@ const beginCustomerDisplayMediaConsent = async (event: any, payload: {
         JSON.stringify(await storage.get('customer-local-guest-configuration-v1', 'agent')) !== JSON.stringify(receipt))
       throw Error('Original native capture owner changed');
     const current = service.getSession(payload.webrtcSessionId!);
-    if (!current || JSON.stringify([current.sessionId,current.chatSessionId,current.agentId,current.streamId,current.target]) !== rtcTarget)
+    if (!current || JSON.stringify([current.sessionId,current.chatSessionId,current.employeeId,current.streamId,current.target]) !== rtcTarget)
       throw Error('Original native signaling target changed');
     if (!isOriginalCaptureHostFrame(sender, frame) || JSON.stringify(readCustomerGuestLocalOwner()) !== JSON.stringify(owner))
       throw Error('Original native capture frame changed');
@@ -4409,7 +4410,15 @@ const installRemoteDesktopHostRendererRecovery = (
     window: host, documentUrl, isCurrent,
     isQuitting: () => Boolean((app as any).isQuitting || beforeQuitCleanupPromise ||
       beforeQuitCleanupCompleted || gracefulQuitRequestedFromSignal || quitForUpdateInProgress),
-    onReloaded: () => remoteDesktopWebRtcRequestForwarder.flush(),
+    onReloaded: () => {
+      void waitForRemoteDesktopHostRendererBoot(host).then(() => {
+        if(!isCurrent()||host.isDestroyed())return;
+        container.resolve(RemoteDesktopHostService).setRendererReady(true);
+        remoteDesktopWebRtcRequestForwarder.flush();
+      }).catch(() => {
+        if(isCurrent())container.resolve(RemoteDesktopHostService).setRendererReady(false);
+      });
+    },
     onError: error => console.warn('[RemoteDesktopWebRtc] Hidden host renderer reload failed:', error),
   });
   remoteDesktopHostRendererRecoveries.set(host, recovery);
@@ -4501,8 +4510,13 @@ const waitForRemoteDesktopHostRendererBoot = async (
   hostWindow: NonNullable<typeof remoteDesktopHostWindow>
 ): Promise<RemoteDesktopHostRendererBootProbe> => {
   const contents = hostWindow.webContents;
+  void contents.executeJavaScript(`JSON.stringify({stage:window.__AGLIT_MAIN_STAGE__??null,readyState:document.readyState,hasElectronInvoke:Boolean(window.electronAPI?.invoke),hostMounted:Boolean(document.getElementById('aglit-remote-desktop-host-debug'))})`).then(
+    snapshot=>console.info('[RemoteDesktopWebRtc] Initial host boot state',snapshot),
+    ()=>console.warn('[RemoteDesktopWebRtc] Initial host boot state unavailable'));
   const result = await new Promise<Partial<RemoteDesktopHostRendererBootProbe> | null>((resolve, reject) => {
+    const timer = setTimeout(() => fail('Isolated WebRTC host renderer did not become ready within 35 seconds'), 35000);
     const cleanup = () => {
+      clearTimeout(timer);
       hostWindow.removeListener('closed', onClosed);
       contents.removeListener('render-process-gone', onRendererGone);
       contents.removeListener('did-fail-load', onLoadFailed);
@@ -4526,6 +4540,7 @@ const waitForRemoteDesktopHostRendererBoot = async (
     // React host and its pending-session poll establish renderer readiness.
     void Promise.resolve().then(() => contents.executeJavaScript(
     `(() => new Promise(resolve => {
+      const deadline = Date.now() + 30000;
       const readProbe = () => {
         const node = document.getElementById('aglit-remote-desktop-host-debug');
         let state = null;
@@ -4540,7 +4555,7 @@ const waitForRemoteDesktopHostRendererBoot = async (
           hostEligible: state?.hostEligible === true,
           pendingPollScheduled: state?.pendingPollScheduled === true,
         };
-        if (probe.hostEligible && probe.pendingPollScheduled) {
+        if ((probe.hostEligible && probe.pendingPollScheduled) || Date.now() >= deadline) {
           resolve(probe);
           return;
         }
@@ -4554,6 +4569,9 @@ const waitForRemoteDesktopHostRendererBoot = async (
       cleanup(); resolve(probe);
     }, (error: unknown) => { cleanup(); reject(error); });
   });
+
+  if (!result?.hostEligible || !result?.pendingPollScheduled)
+    throw new Error('Isolated WebRTC host renderer unavailable: ' + JSON.stringify(result));
 
   return {
     pathname: typeof result?.pathname === 'string' ? result.pathname : '',
@@ -4569,9 +4587,11 @@ const waitForRemoteDesktopHostRendererBoot = async (
  * with the main window hidden or absent, so the normal App provider is not a
  * reliable host boundary. Keep one isolated, unthrottled host renderer alive.
  */
+let remoteDesktopHostWindowStartPromise: Promise<void> | null = null;
 const ensureRemoteDesktopHostWindow = async (baseUrl: string): Promise<void> => {
   if (!BrowserWindow) return;
   if (remoteDesktopHostWindow && !remoteDesktopHostWindow.isDestroyed?.()) {
+    await remoteDesktopHostWindowStartPromise;
     remoteDesktopWebRtcRequestForwarder.flush();
     return;
   }
@@ -4595,7 +4615,12 @@ const ensureRemoteDesktopHostWindow = async (baseUrl: string): Promise<void> => 
     event.preventDefault();
     remoteDesktopHostWindow?.setTitle('Aglit Mini Computer — Remote Desktop Host');
   });
+  remoteDesktopHostWindow.webContents.on('did-start-navigation', (_event:any,_url:string,inPlace:boolean,mainFrame:boolean) => {
+    if(mainFrame&&!inPlace)container.resolve(RemoteDesktopHostService).setRendererReady(false);
+  });
+  remoteDesktopHostWindow.webContents.on('render-process-gone', () => container.resolve(RemoteDesktopHostService).setRendererReady(false));
   remoteDesktopHostWindow.on('closed', () => {
+    container.resolve(RemoteDesktopHostService).setRendererReady(false);
     remoteDesktopHostWindow = null;
   });
   try {
@@ -4607,6 +4632,7 @@ const ensureRemoteDesktopHostWindow = async (baseUrl: string): Promise<void> => 
   const hostUrl = buildRemoteDesktopHostUrl(baseUrl);
   remoteDesktopHostDocumentUrl = new URL(hostUrl).href;
   const hostWindow = remoteDesktopHostWindow;
+  const startup = (async () => {
   try {
     console.log('[RemoteDesktopWebRtc] Loading isolated host renderer', { hostUrl });
     await hostWindow.loadURL(hostUrl);
@@ -4614,6 +4640,7 @@ const ensureRemoteDesktopHostWindow = async (baseUrl: string): Promise<void> => 
     if (remoteDesktopHostWindow !== hostWindow || hostWindow.isDestroyed())
       throw new Error('Original isolated WebRTC host window changed');
     console.log('[RemoteDesktopWebRtc] Isolated host renderer ready', probe);
+    container.resolve(RemoteDesktopHostService).setRendererReady(true);
     installRemoteDesktopHostRendererRecovery(hostWindow, remoteDesktopHostDocumentUrl,
       () => remoteDesktopHostWindow === hostWindow);
     remoteDesktopWebRtcRequestForwarder.flush();
@@ -4621,6 +4648,12 @@ const ensureRemoteDesktopHostWindow = async (baseUrl: string): Promise<void> => 
     if (!hostWindow.isDestroyed()) hostWindow.destroy();
     if (remoteDesktopHostWindow === hostWindow) remoteDesktopHostWindow = null;
     throw error;
+  }
+  })();
+  remoteDesktopHostWindowStartPromise = startup;
+  try { await startup; }
+  finally {
+    if (remoteDesktopHostWindowStartPromise === startup) remoteDesktopHostWindowStartPromise = null;
   }
 };
 
@@ -4632,7 +4665,7 @@ const MAX_TRAY_SESSION_MENU_ITEMS = 6;
 const TRAY_VISIBLE_AGENT_CACHE_TTL_MS = 30000;
 const ESC_FORCE_QUIT_PRESS_COUNT = 10;
 const ESC_FORCE_QUIT_RESET_MS = 10000;
-const ROOT_AGENT_ID = 'root-agent';
+const ROOT_EMPLOYEE_ID = 'root-agent';
 let trayVisibleAgentCache: {
   fetchedAt: number;
   agents: Array<{ id: string; name: string }>;
@@ -4892,7 +4925,7 @@ const buildTraySessionLabel = (session: ActiveSessionSnapshot, index: number): s
     typeof session.title === 'string' && session.title.trim().length > 0
       ? session.title.trim()
       : `Session ${session.sessionId?.slice?.(-6) ?? index + 1}`;
-  const agentLabel = session.agentName || session.agentId || 'Agent';
+  const agentLabel = session.agentName || session.employeeId || 'Agent';
   return `${index + 1}. ${sessionTitle} • ${agentLabel}`;
 };
 
@@ -4917,7 +4950,7 @@ const getVisibleAgentsForTray = async (): Promise<Array<{ id: string; name: stri
         if (agent.hidden === true || agent.disabled === true) {
           return false;
         }
-        if (agent.id !== ROOT_AGENT_ID && Array.isArray(agent.categories)) {
+        if (agent.id !== ROOT_EMPLOYEE_ID && Array.isArray(agent.categories)) {
           return !agent.categories.includes('System');
         }
         return true;
@@ -4960,7 +4993,7 @@ const openNewChatFromTray = async (
       throw new Error('Main window unavailable');
     }
 
-    mainWindow.webContents.send('deep-link-navigate', { view: 'chat', agentId: agent.id });
+    mainWindow.webContents.send('deep-link-navigate', { view: 'chat', employeeId: agent.id });
     focusMainApplicationWindow({ forceReveal: true });
 } catch (error) {
     console.error(`❌ [Tray] Failed to open ${mode} chat for ${agent.id}:`, error);
@@ -4983,8 +5016,8 @@ const openActiveSessionFromTray = async (session: ActiveSessionSnapshot): Promis
   }
 
   const params = new URLSearchParams();
-  if (typeof session.agentId === 'string' && session.agentId.trim().length > 0) {
-    params.set('agentId', session.agentId.trim());
+  if (typeof session.employeeId === 'string' && session.employeeId.trim().length > 0) {
+    params.set('employeeId', session.employeeId.trim());
   }
   params.set('mode', 'text');
   const query = params.toString();
@@ -6480,14 +6513,14 @@ const registerAppLevelIpcHandlers = () => {
     async (
       _event: IpcMainInvokeEvent,
       payload?: {
-        agentId?: string;
+        employeeId?: string;
         sessionId?: string;
         streamId?: string;
         webrtcSessionId?: string;
         message?: WebRtcInputMessage;
       }
     ) => {
-      const agentId = typeof payload?.agentId === 'string' ? payload.agentId.trim() : '';
+      const employeeId = typeof payload?.employeeId === 'string' ? payload.employeeId.trim() : '';
       const sessionId = typeof payload?.sessionId === 'string' ? payload.sessionId.trim() : '';
       const streamId = typeof payload?.streamId === 'string' ? payload.streamId.trim() : '';
       const webrtcSessionId =
@@ -6515,12 +6548,12 @@ const registerAppLevelIpcHandlers = () => {
             sessionId,
             streamId,
             webrtcSessionId,
-            agentId: agentId || null,
+            employeeId: employeeId || null,
             type: payload.message.type,
             target: payload.message.target,
           });
         }
-        await dispatchWebRtcInput(agentId || null, sessionId, payload.message);
+        await dispatchWebRtcInput(employeeId || null, sessionId, payload.message);
         if (shouldLogInputDispatch) {
           console.log('[remote-desktop:dispatch-webrtc-input] handled by dispatch path', {
             sessionId,
@@ -6779,6 +6812,7 @@ const registerAppLevelIpcHandlers = () => {
       const webrtcSessionId =
         typeof payload?.webrtcSessionId === 'string' ? payload.webrtcSessionId.trim() : '';
       const success = payload?.success !== false;
+      if (webrtcSessionId && success) container.resolve(RemoteDesktopHostService).setRendererReady(true);
       if (webrtcSessionId) {
         const pendingMap = (globalThis as any).pendingWebrtcHostReady;
         const p = pendingMap?.get(webrtcSessionId);
@@ -8151,15 +8185,15 @@ async function initializeServices() {
           res.on('finish', async () => {
             const duration = Date.now() - startTime;
             const reqBody = req.body ? JSON.stringify(req.body) : '';
-            const agentId = req.resolvedAgent?.agentId;
+            const employeeId = req.resolvedAgent?.employeeId;
 
             // Build full URL - prefer stable subdomain URL over tunnel URL
             let fullUrl = originalPath;
 
-            if (agentId && remoteAccessSvc) {
+            if (employeeId && remoteAccessSvc) {
               try {
                 // Get the agent's mapping to find the stable subdomain hash
-                const mapping = await remoteAccessSvc.getRemoteAccessMapping(agentId);
+                const mapping = await remoteAccessSvc.getRemoteAccessMapping(employeeId);
                 if (mapping?.subdomainHash) {
                   // Use the stable aglit.ai subdomain instead of tunnel URL
                   fullUrl = `https://${mapping.subdomainHash}.aglit.ai${originalPath}`;
@@ -8182,7 +8216,7 @@ async function initializeServices() {
             }
 
             // Add agent context if available
-            const agentContext = agentId ? ` | AGENT: ${agentId}` : '';
+            const agentContext = employeeId ? ` | AGENT: ${employeeId}` : '';
 
             console.log(
               `📋 [FULL] ${req.method} ${fullUrl} ${res.statusCode} ${duration}ms${agentContext} | REQ_BODY: ${reqBody} | RES_BODY: ${responseBody}`
@@ -8475,7 +8509,6 @@ async function initializeServices() {
 
       // Create and mount the system router
       const systemRouter = createSystemRouter({ storageManager });
-      const workspaceRouter = createWorkspaceRouter({ storageManager }, { prefix: 'workspaces' });
 
       // Create and mount the performance metrics router
       console.log('🔧 Creating performance metrics router...');
@@ -8787,27 +8820,27 @@ async function initializeServices() {
       // Add batch agent status endpoint for efficient polling
       expressApp.post('/api/agent-status/batch', async (req: any, res: any) => {
         try {
-          const { agentIds } = req.body;
-          if (!Array.isArray(agentIds)) {
-            return res.status(400).json({ error: 'agentIds must be an array' });
+          const { employeeIds } = req.body;
+          if (!Array.isArray(employeeIds)) {
+            return res.status(400).json({ error: 'employeeIds must be an array' });
           }
 
           const statusMap: Record<string, any> = {};
 
-          for (const agentId of agentIds) {
-            const status = await remoteAccessService.ensureAgentStatus(agentId);
+          for (const employeeId of employeeIds) {
+            const status = await remoteAccessService.ensureAgentStatus(employeeId);
 
-            statusMap[agentId] = status
+            statusMap[employeeId] = status
               ? {
                   isOnline: status.isOnline,
                   lastHeartbeat: status.lastHeartbeat,
-                  agentId: status.agentId,
+                  employeeId: status.employeeId,
                   subdomainHash: status.subdomainHash,
                 }
               : {
                   isOnline: false,
                   lastHeartbeat: null,
-                  agentId,
+                  employeeId,
                   subdomainHash: null,
                 };
           }
@@ -8820,17 +8853,17 @@ async function initializeServices() {
       });
 
       // Add agent status endpoint for OnlineStatusIndicator (single agent compatibility)
-      expressApp.get('/api/agent-status/:agentId', async (req: any, res: any) => {
+      expressApp.get('/api/agent-status/:employeeId', async (req: any, res: any) => {
         try {
-          const { agentId } = req.params;
+          const { employeeId } = req.params;
           // Reduced log verbosity - only log for single agent requests
-          // console.log(`📊 [AGENT_STATUS] Getting status for agent: ${agentId}`);
+          // console.log(`📊 [AGENT_STATUS] Getting status for agent: ${employeeId}`);
 
-          const status = await remoteAccessService.ensureAgentStatus(agentId);
+          const status = await remoteAccessService.ensureAgentStatus(employeeId);
 
           if (!status) {
             console.log(
-              `📊 [AGENT_STATUS] Agent ${agentId} not registered for remote access, returning offline`
+              `📊 [AGENT_STATUS] Agent ${employeeId} not registered for remote access, returning offline`
             );
             res.json({
               isOnline: false,
@@ -8839,7 +8872,7 @@ async function initializeServices() {
             return;
           }
 
-          console.log(`📊 [AGENT_STATUS] Agent ${agentId} status:`, {
+          console.log(`📊 [AGENT_STATUS] Agent ${employeeId} status:`, {
             isOnline: status.isOnline,
             lastHeartbeat: status.lastHeartbeat.toISOString(),
           });
@@ -8850,7 +8883,7 @@ async function initializeServices() {
           });
         } catch (error) {
           console.error(
-            `❌ [AGENT_STATUS] Failed to get agent status for ${req.params.agentId}:`,
+            `❌ [AGENT_STATUS] Failed to get agent status for ${req.params.employeeId}:`,
             error
           );
           res.status(500).json({
@@ -8868,19 +8901,19 @@ async function initializeServices() {
       // OAuth endpoints are handled by RemoteAccessService per-agent Express apps
 
       // Mount MCP router with versioned URL structure: /agent-id/versions/version-id/mcp/*
-      // expressApp.use('/:agentId/versions/:versionId/mcp', (req: any, res: any, next: any) => {
-      //   // Skip if agentId matches reserved static route names
-      //   const { agentId, versionId } = req.params;
+      // expressApp.use('/:employeeId/versions/:versionId/mcp', (req: any, res: any, next: any) => {
+      //   // Skip if employeeId matches reserved static route names
+      //   const { employeeId, versionId } = req.params;
       //   const reservedNames = ['mcp', 'agents', 'users', 'chats', 'models', 'proxy', 'health'];
 
-      //   if (reservedNames.includes(agentId)) {
+      //   if (reservedNames.includes(employeeId)) {
       //     return next('route');
       //   }
 
       //   // Add agent and version info to request for MCP router to use
-      //   req.agentId = agentId;
+      //   req.employeeId = employeeId;
       //   req.agentVersion = versionId;
-      //   console.log(`🔍 [MCP Route] Matched versioned agent route with agentId: ${agentId}, version: ${versionId}`);
+      //   console.log(`🔍 [MCP Route] Matched versioned agent route with employeeId: ${employeeId}, version: ${versionId}`);
       //   next();
       // }, mcpRouterInstance);
 
@@ -8930,7 +8963,6 @@ async function initializeServices() {
       // /system/setup paths aren't swallowed by the generic handler.
       validateAndMountRouter('/system/setup', setupRouter, 'Setup');
       validateAndMountRouter('/setup', setupRouter, 'Setup (Legacy)');
-      validateAndMountRouter('/workspaces', workspaceRouter, 'Workspaces');
       validateAndMountRouter('/system', systemRouter, 'System');
       validateAndMountRouter('/models', createLocalModelConnectionsRouter(storageManager), 'Local Model Settings');
       validateAndMountRouter('/remote-access', remoteAccessRouter, 'Remote Access');
@@ -9024,9 +9056,9 @@ async function initializeServices() {
               const errors: Array<{ sessionId: string; error: string }> = [];
 
               for (const session of activeSessions) {
-                if (!session.sessionId || !session.agentId) {
+                if (!session.sessionId || !session.employeeId) {
                   console.warn(
-                    '⚠️ [Main] Skipping session with missing sessionId or agentId:',
+                    '⚠️ [Main] Skipping session with missing sessionId or employeeId:',
                     session
                   );
                   continue;
@@ -9034,7 +9066,7 @@ async function initializeServices() {
 
                 try {
                   console.log(
-                    `🧹 [Main] Finalizing session ${session.sessionId} for agent ${session.agentId}`
+                    `🧹 [Main] Finalizing session ${session.sessionId} for agent ${session.employeeId}`
                   );
 
                   const gracefullyFinished = await waitForSessionCompletion(
@@ -9055,7 +9087,7 @@ async function initializeServices() {
                   // Finalize session replay
                   await liveStreamControllerService.finalizeSessionBeforeCancel({
                     sessionId: session.sessionId,
-                    agentId: session.agentId,
+                    employeeId: session.employeeId,
                     desktopService,
                     desktopCapturerService,
                     terminalService,
@@ -9074,11 +9106,11 @@ async function initializeServices() {
                     status: 'ended',
                     timestamp: stopTimestamp,
                     sessionId: session.sessionId,
-                    agentId: session.agentId,
+                    employeeId: session.employeeId,
                   };
 
                   await liveStreamEventStore.appendEvent(
-                    session.agentId,
+                    session.employeeId,
                     session.sessionId,
                     stopEvent
                   );
@@ -9089,7 +9121,7 @@ async function initializeServices() {
                     status: 'stopped',
                     reason: 'cleanup',
                     timestamp: new Date(stopTimestamp).toISOString(),
-                    agentId: session.agentId,
+                    employeeId: session.employeeId,
                     sessionId: session.sessionId,
                   });
 
@@ -9129,6 +9161,15 @@ async function initializeServices() {
       BaseRouter.registerGlobalIPCHandler(isOwnedLocalProductFrame);
       const localChatSettings = container.resolve(SystemSettingsService);
       await localChatSettings.admitLocalExecution().catch(() => {});
+      // Account bootstrap is available before a chat/session exists, only to the
+      // same owned product frame admitted for native local presentation.
+      ipcMain.removeHandler('account-server:manage');
+      ipcMain.handle('account-server:manage', async (event: IpcMainInvokeEvent, input: unknown) => {
+        if (!event.senderFrame || !isOwnedLocalProductFrame(event.sender, event.senderFrame))
+          throw new Error('Account server setup requires the local Aglit window.');
+        const { accountServerController } = await import('../api/src/services/user/account-server-service');
+        return accountServerController(container.resolve(FileStorageManager)).run(input as import('../../host-setup-shared/src/account-server/controller').AccountServerAction);
+      });
       registerNativeChatReads({
         ipcMain,
         ownsFrame: isOwnedLocalProductFrame,
@@ -9356,7 +9397,7 @@ async function initializeServices() {
             console.log(`🌐 Proxy endpoints: http://${host}:${port}/proxy/*`);
             console.log(`⚙️  System endpoints: http://${host}:${port}/system/*`);
             console.log(`🔑 Domain verification: http://${host}:${port}/domains/*`);
-            console.log(`📊 Agent status: http://${host}:${port}/api/agent-status/:agentId`);
+            console.log(`📊 Agent status: http://${host}:${port}/api/agent-status/:employeeId`);
             console.log(`🎤 Voice WebSocket: ws://${host}:${port}/voice/ws`);
             console.log(`⚠️  This server is for LOCAL UI only - not exposed to internet`);
 
@@ -9583,7 +9624,7 @@ async function initializeServices() {
               async (
                 ipcEvent: any,
                 args: {
-                  agentId?: string;
+                  employeeId?: string;
                   query?: string;
                   attachments?: Array<{
                     name: string;
@@ -9604,7 +9645,7 @@ async function initializeServices() {
                   throw new Error('Native chat requires the original owned product frame');
                 }
                 const {
-                  agentId,
+                  employeeId,
                   query,
                   attachments,
                   sessionId,
@@ -9617,10 +9658,10 @@ async function initializeServices() {
                 } = args || {};
 
                 // If reconnect is true with sessionId, skip query validation
-                if (reconnect && sessionId && agentId) {
+                if (reconnect && sessionId && employeeId) {
                   // Allow reconnection without query
-                } else if (!agentId || !query) {
-                  throw new Error('agentId and query are required');
+                } else if (!employeeId || !query) {
+                  throw new Error('employeeId and query are required');
                 }
 
                 const routePath = '/chats/stream';
@@ -9797,7 +9838,7 @@ async function initializeServices() {
                   method: 'POST',
                   path: routePath,
                   headers: {},
-                  query: { agentId },
+                  query: { employeeId },
                 });
 
                 const res: any = Object.assign(responseEmitter, {
@@ -9911,12 +9952,12 @@ async function initializeServices() {
               assertTerminalStreamRenderer(event);
               if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('Invalid terminal stream request');
               const input = args as Record<string, unknown>;
-              if (Object.keys(input).some(key => !['streamId', 'terminalId', 'agentId', 'sessionId', 'deviceId', 'routeKind'].includes(key))) throw new Error('Unknown terminal stream input');
+              if (Object.keys(input).some(key => !['streamId', 'terminalId', 'employeeId', 'sessionId', 'deviceId', 'routeKind'].includes(key))) throw new Error('Unknown terminal stream input');
               if (typeof input.streamId !== 'string' || !/^[a-f0-9-]{36}$/i.test(input.streamId)) throw new Error('Invalid stream receipt');
               const routeKind = input.routeKind ?? 'terminal';
               if (!['terminal', 'setup', 'system_setup', 'task_changes'].includes(routeKind as string)) throw new Error('Invalid terminal stream route kind');
-              if (routeKind === 'task_changes' && ['terminalId', 'agentId', 'sessionId', 'deviceId'].some(key => input[key] !== undefined)) throw new Error('Task changes require the original local runtime scope');
-              for (const key of ['terminalId', 'agentId', 'sessionId']) {
+              if (routeKind === 'task_changes' && ['terminalId', 'employeeId', 'sessionId', 'deviceId'].some(key => input[key] !== undefined)) throw new Error('Task changes require the original local runtime scope');
+              for (const key of ['terminalId', 'employeeId', 'sessionId']) {
                 if (routeKind === 'task_changes') continue;
                 if (routeKind !== 'terminal' && key !== 'terminalId' && input[key] === undefined) continue;
                 if (typeof input[key] !== 'string' || !(input[key] as string).trim() || (input[key] as string).length > 256 || /[\x00-\x1f]/.test(input[key] as string)) throw new Error('Invalid terminal stream scope');
@@ -9955,7 +9996,7 @@ async function initializeServices() {
                 : `${routeKind === 'system_setup' ? '/system' : ''}/setup/terminal/${encodeURIComponent(input.terminalId as string)}/stream`;
               const url = new URL(routePath, `http://127.0.0.1:${port}`);
               if (routeKind === 'task_changes') url.searchParams.set('tasksOnly', 'true');
-              if (input.agentId) url.searchParams.set('agentId', input.agentId as string);
+              if (input.employeeId) url.searchParams.set('employeeId', input.employeeId as string);
               if (input.sessionId) url.searchParams.set('sessionId', input.sessionId as string);
               if (input.deviceId) url.searchParams.set('deviceId', input.deviceId as string);
               const connectTimeout = setTimeout(cancel, 15000);
@@ -10810,6 +10851,8 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
   attachWebContentsConsoleLogging(mainWindow.webContents, 'main-window');
 
   const applyAppTitle = (rawTitle?: string) => {
+    // The shared renderer title must not rename the standalone Desktop product.
+    if (isComputerUse()) return windowTitle;
     const baseTitle = (rawTitle && rawTitle.trim().length > 0 ? rawTitle : 'Aglit Mini Computer')
       .replace(/^Aglit(?: AI)?(?! Mini Computer)(?=$|[\s—–:-])/, 'Aglit Mini Computer');
     if (!isDev || baseTitle.includes('(Dev)')) return baseTitle;
@@ -11001,6 +11044,14 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
       managedDesktopHostDocumentUrl = new URL(devURL).href;
     }
     const devFallbackUrl = `http://127.0.0.1:${serverPort}`;
+    if (process.platform === 'win32' && mode === 'local' &&
+        !managedHostOnlyWindow && !isCustomerVmOnlyHost()) {
+      // Load the isolated host alongside the visible Dev UI, rather than
+      // serializing two cold module graphs before it can answer an offer.
+      void ensureRemoteDesktopHostWindow(new URL(devAppURL).origin).catch(error => {
+        console.warn('[RemoteDesktopWebRtc] Early Windows Dev host startup failed:', error);
+      });
+    }
 
     // Wait for frontend server to be available
     const waitForFrontend = async (url: string, maxRetries = 30, retryDelay = 1000) => {
@@ -11368,7 +11419,7 @@ if (shouldRunRuntimeSupervisor) {
             if (!message?.type || !message.target) {
               throw new Error('Cloudflare Realtime input packet is missing type or target');
             }
-            await dispatchWebRtcInput(request.agentId, request.sessionId, message);
+            await dispatchWebRtcInput(request.employeeId, request.sessionId, message);
           },
         });
       }
@@ -11746,7 +11797,7 @@ if (shouldRunRuntimeSupervisor) {
               if (!message?.type || !message.target) {
                 throw new Error('Cloudflare Realtime input packet is missing type or target');
               }
-              await dispatchWebRtcInput(request.agentId, request.sessionId, message);
+              await dispatchWebRtcInput(request.employeeId, request.sessionId, message);
             },
           });
           const buildInfo = getDesktopBuildInfo();
@@ -11890,20 +11941,20 @@ if (shouldRunRuntimeSupervisor) {
             },
             openChatSession: async ({
               sessionId,
-              agentId,
+              employeeId,
               mode,
               skipIntroPhrase,
               focus,
             }: {
               sessionId: string;
-              agentId?: string;
+              employeeId?: string;
               mode?: 'text' | 'voice';
               skipIntroPhrase?: boolean;
               focus?: boolean;
             }) => {
               const params = new URLSearchParams();
-              if (agentId && agentId.trim()) {
-                params.set('agentId', agentId.trim());
+              if (employeeId && employeeId.trim()) {
+                params.set('employeeId', employeeId.trim());
               }
               params.set('mode', mode === 'text' ? 'text' : 'voice');
               if (skipIntroPhrase) {
@@ -12043,7 +12094,7 @@ async function handleDeepLink(url: string): Promise<void> {
       send();
     };
 
-    const resolveAgentIdForSessionId = (sessionId: string): string | null => {
+    const resolveEmployeeIdForSessionId = (sessionId: string): string | null => {
       if (!userDataDirForDeepLink) {
         return null;
       }
@@ -12055,10 +12106,10 @@ async function handleDeepLink(url: string): Promise<void> {
         const entries = fs.readdirSync(agentsDir, { withFileTypes: true });
         for (const entry of entries) {
           if (!entry.isDirectory()) continue;
-          const agentId = entry.name;
-          const sessionPath = path.join(agentsDir, agentId, 'sessions', sessionId);
+          const employeeId = entry.name;
+          const sessionPath = path.join(agentsDir, employeeId, 'sessions', sessionId);
           if (fs.existsSync(sessionPath)) {
-            return agentId;
+            return employeeId;
           }
         }
       } catch (error) {
@@ -12152,7 +12203,7 @@ async function handleDeepLink(url: string): Promise<void> {
       view: 'home' | 'aglits' | 'agents' | 'tasks' | 'chat' | 'container' | 'browser';
       sourceUrl?: string;
       searchQuery?: string;
-      agentId?: string;
+      employeeId?: string;
       taskId?: string;
       containerProfileId?: string;
       browserProfileId?: string;
@@ -12170,8 +12221,8 @@ async function handleDeepLink(url: string): Promise<void> {
         return;
       }
 
-      const explicitAgentId = parsed.searchParams.get('agentId')?.trim() || null;
-      const agentId = explicitAgentId || resolveAgentIdForSessionId(sessionId);
+      const explicitEmployeeId = parsed.searchParams.get('employeeId')?.trim() || null;
+      const employeeId = explicitEmployeeId || resolveEmployeeIdForSessionId(sessionId);
       const modeParam = parsed.searchParams.get('mode')?.trim().toLowerCase();
       const mode = modeParam === 'voice' ? 'voice' : 'text';
       const focusRequested =
@@ -12185,19 +12236,19 @@ async function handleDeepLink(url: string): Promise<void> {
 
       if (!focusRequested) {
         console.log(
-          `💬 [DeepLink] Background session launch requested - sessionId: ${sessionId}, agentId: ${agentId ?? ''}`
+          `💬 [DeepLink] Background session launch requested - sessionId: ${sessionId}, employeeId: ${employeeId ?? ''}`
         );
         return;
       }
 
-      if (!agentId) {
-        console.warn('⚠️ [DeepLink] Session deep link could not resolve agentId:', {
+      if (!employeeId) {
+        console.warn('⚠️ [DeepLink] Session deep link could not resolve employeeId:', {
           sessionId,
           url,
         });
         await focusWindowAndSend('deep-link-open-chat', {
           sessionId,
-          agentId: '',
+          employeeId: '',
           mode,
           skipIntroPhrase,
           focus: true,
@@ -12206,11 +12257,11 @@ async function handleDeepLink(url: string): Promise<void> {
       }
 
       console.log(
-        `💬 [DeepLink] Open session requested - sessionId: ${sessionId}, agentId: ${agentId}`
+        `💬 [DeepLink] Open session requested - sessionId: ${sessionId}, employeeId: ${employeeId}`
       );
       await focusWindowAndSend('deep-link-open-chat', {
         sessionId,
-        agentId,
+        employeeId,
         mode,
         skipIntroPhrase,
         focus: true,
@@ -12244,7 +12295,7 @@ async function handleDeepLink(url: string): Promise<void> {
           view: 'chat',
           sourceUrl: url,
           searchQuery: query || undefined,
-          agentId: parsed.searchParams.get('agentId')?.trim() || undefined,
+          employeeId: parsed.searchParams.get('employeeId')?.trim() || undefined,
         });
         return;
       }
@@ -12267,7 +12318,7 @@ async function handleDeepLink(url: string): Promise<void> {
           view: 'chat',
           sourceUrl: url,
           searchQuery: query || undefined,
-          agentId: parsed.searchParams.get('agentId')?.trim() || undefined,
+          employeeId: parsed.searchParams.get('employeeId')?.trim() || undefined,
         });
         return;
       }
@@ -12327,7 +12378,7 @@ async function handleDeepLink(url: string): Promise<void> {
           ...(viewSegment === 'chat'
             ? {
                 searchQuery: parsed.searchParams.get('q')?.trim() || undefined,
-                agentId: parsed.searchParams.get('agentId')?.trim() || undefined,
+                employeeId: parsed.searchParams.get('employeeId')?.trim() || undefined,
               }
             : {}),
         });
@@ -12366,14 +12417,14 @@ async function handleDeepLink(url: string): Promise<void> {
     }
 
     // Handle agent deep links.
-    // - aglit-ai://agents/{agentId} => import flow
+    // - aglit-ai://agents/{employeeId} => import flow
     // - aglit-ai://agents or aglit-ai:///agents => navigate to Agents page
     const agentSegments = matchResourcePath('agents');
     if (agentSegments) {
-      const agentId = agentSegments[0]?.trim() ? decodeSegment(agentSegments[0].trim()) : null;
-      if (agentId) {
-        console.log(`🤖 [DeepLink] Agent import requested - agentId: ${agentId}`);
-        await focusWindowAndSend('deep-link-agent-import', { agentId });
+      const employeeId = agentSegments[0]?.trim() ? decodeSegment(agentSegments[0].trim()) : null;
+      if (employeeId) {
+        console.log(`🤖 [DeepLink] Agent import requested - employeeId: ${employeeId}`);
+        await focusWindowAndSend('deep-link-agent-import', { employeeId });
         return;
       }
       await navigateToView({ view: 'agents', sourceUrl: url });

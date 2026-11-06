@@ -21,19 +21,19 @@ import { waitForSharedPublisherPresence } from './publisherPresenceSocket';
 
 const ROUTES = {
   create:
-    '/remote-access/api/employees/:employeeId/chats/:sessionId/remote-desktop/realtime/sessions',
+    '/remote-access/api/devices/:deviceId/chats/:sessionId/remote-desktop/realtime/sessions',
   session:
-    '/remote-access/api/employees/:employeeId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId',
+    '/remote-access/api/devices/:deviceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId',
   tracks:
-    '/remote-access/api/employees/:employeeId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/tracks',
+    '/remote-access/api/devices/:deviceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/tracks',
   renegotiate:
-    '/remote-access/api/employees/:employeeId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/renegotiate',
+    '/remote-access/api/devices/:deviceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/renegotiate',
   establishData:
-    '/remote-access/api/employees/:employeeId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/datachannels/establish',
+    '/remote-access/api/devices/:deviceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/datachannels/establish',
   dataChannels:
-    '/remote-access/api/employees/:employeeId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/datachannels',
+    '/remote-access/api/devices/:deviceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/datachannels',
   updateDataChannels:
-    '/remote-access/api/employees/:employeeId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/datachannels/update',
+    '/remote-access/api/devices/:deviceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/datachannels/update',
 } as const;
 
 const dispatchPublicSessionAuthRequired = (reason: 'csrf_invalid' | 'public_session_expired') => {
@@ -249,7 +249,7 @@ export const createCloudflareRealtimeViewerInvoker =
         // preflight can sit behind chat requests and delay warming the device publisher.
         const input = {
           ...scopedSession,
-          agentId: request.agentId,
+          employeeId: request.employeeId,
           participantRole: request.role,
           streamId: request.streamId,
         } satisfies PublicApiRouteInput<typeof ROUTES.create>;

@@ -40,12 +40,12 @@ export function readPipelineProof(message: string, truncated: boolean): Pipeline
 }
 
 /** Restrict preview reads to ordinary image assets in this exact workflow task. */
-export function proofImageReference(reference: string, sessionId?: string, agentId?: string): boolean {
+export function proofImageReference(reference: string, sessionId?: string, employeeId?: string): boolean {
   try {
     if (typeof reference !== 'string' || reference.length > 16384 || !reference.startsWith('/session-assets/') || /[?#]/.test(reference)) return false;
     const [owner, session, ...parts] = reference.slice('/session-assets/'.length).split('/').map(decodeURIComponent);
-    return Boolean(sessionId && session === sessionId && agentId && /^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(agentId) &&
-      (owner === agentId || owner === 'sessions') &&
+    return Boolean(sessionId && session === sessionId && employeeId && /^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(employeeId) &&
+      (owner === employeeId || owner === 'sessions') &&
       parts.length && parts.every(part => part && part !== '.' && part !== '..' && part !== 'host-file' && !/[\\/\u0000]/.test(part)) &&
       /\.(png|jpe?g|webp|gif|avif)$/i.test(parts.at(-1)!));
   } catch { return false; }

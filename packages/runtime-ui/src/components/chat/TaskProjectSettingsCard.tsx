@@ -8,7 +8,7 @@ import { TASK_HEADER_ICONS } from './shared/TaskHeaderIcon';
 type Props = {
   taskId: string;
   sessionId: string;
-  agentId: string;
+  employeeId: string;
   deviceId?: string | null;
 };
 
@@ -41,18 +41,18 @@ const color = (value: unknown): string | null => {
   return /^#[0-9a-fA-F]{6}$/.test(candidate) ? candidate : null;
 };
 
-export function TaskProjectSettingsCard({ taskId, agentId, deviceId, }: Props) {
+export function TaskProjectSettingsCard({ taskId, employeeId, deviceId, }: Props) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const tasksQuery = useTasks({ deviceId, agentId, enabled: Boolean(taskId) });
+  const tasksQuery = useTasks({ deviceId, employeeId, enabled: Boolean(taskId) });
   const projectsQuery = useTasks({
     kind: 'project',
     deviceId,
-    agentId,
+    employeeId,
     enabled: Boolean(taskId),
   });
   const updateTask = useUpdateTask(
-    deviceId ? { deviceId, agentId } : undefined
+    deviceId ? { deviceId, employeeId } : undefined
   );
   const taskRecord = (tasksQuery.data ?? []).map(record).find(task => string(task.id) === taskId);
   const task: TaskDetails | undefined = taskRecord

@@ -16,7 +16,7 @@ const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(va
 export const isChatControlTurn = (message: string, hasAttachments = false): boolean =>
   !hasAttachments && /^(?:stop|pause|cancel|resume|continue)[.!?\s]*$/iu.test(message.trim());
 export interface AcceptedChatRequest {
-  agentId: string;
+  employeeId: string;
   sessionId: string;
   messageId: string;
   message: string;
@@ -31,7 +31,7 @@ interface ChatRequest extends AcceptedChatRequest {
 }
 interface Admission {
   version: 1;
-  agentId: string;
+  employeeId: string;
   sessionId: string;
   taskId?: string;
   initialGoal?: string;
@@ -53,8 +53,8 @@ export interface ChatAideReceipt {
 export class ChatAideAdmissionService {
   private readonly locks = new Map<string, Promise<unknown>>();
   constructor(@inject('StorageManager') private readonly storage: FileStorageManager) {}
-  private key(agentId: string, sessionId: string): string {
-    return `session:${digest([agentId, sessionId])}`;
+  private key(employeeId: string, sessionId: string): string {
+    return `session:${digest([employeeId, sessionId])}`;
   }
   private async locked<T>(key: string, operation: () => Promise<T>): Promise<T> {
     const prior = this.locks.get(key) ?? Promise.resolve();
@@ -72,12 +72,12 @@ export class ChatAideAdmissionService {
    * Fresh conversation reaches the configured agent, which decides whether a
    * direct answer suffices or substantial work needs normal task admission.
    */
-  async willControl(agentId: string, sessionId?: string): Promise<boolean> {
+  async willControl(employeeId: string, sessionId?: string): Promise<boolean> {
     if (!sessionId) return false;
     const admission = await this.storage.taskRuntime<Admission | null>('chat-aide.get', {
-      key: this.key(agentId, sessionId),
+      key: this.key(employeeId, sessionId),
     });
-    if (admission && (admission.agentId !== agentId || admission.sessionId !== sessionId))
+    if (admission && (admission.employeeId !== employeeId || admission.sessionId !== sessionId))
       throw new Error('Original chat admission binding changed');
     if (admission?.requests.some(request => request.state !== 'accepted')) return true;
     const runtime = container.resolve(DurableTaskRuntimeStore);
@@ -86,7 +86,7 @@ export class ChatAideAdmissionService {
     if (!occurrence) return false;
     const journal = await new AideControllerService(this.storage).read(occurrence.id, occurrence.taskId);
     if (!journal) return false;
-    if (journal.root.agentId !== agentId || journal.root.sessionId !== sessionId ||
+    if (journal.root.employeeId !== employeeId || journal.root.sessionId !== sessionId ||
         journal.root.taskId !== occurrence.taskId || journal.root.runId !== occurrence.id)
       throw new Error('Original chat controller binding changed');
     return journal.terminal !== 'accepted' || occurrence.state !== 'succeeded';
@@ -96,13 +96,13 @@ export class ChatAideAdmissionService {
     if (!sender?.id || !(sender.kind === 'user' && input.requestedByEmail === sender.id ||
         sender.kind === 'agent' && sender.id === 'local-sdk-operator' && sender.role === 'operator'))
       throw new Error('Controlled chat admission requires its authenticated user or local SDK operator principal');
-    if (!input.agentId || !input.sessionId || !input.messageId || !input.message.trim())
+    if (!input.employeeId || !input.sessionId || !input.messageId || !input.message.trim())
       throw new Error('AIDE chat admission requires the original accepted user turn');
     const controller = new AideControllerService(this.storage);
-    const key = this.key(input.agentId, input.sessionId);
+    const key = this.key(input.employeeId, input.sessionId);
     return this.locked(key, async () => {
       const existing = await this.storage.taskRuntime<Admission | null>('chat-aide.get', { key });
-      if (existing && (existing.agentId !== input.agentId || existing.sessionId !== input.sessionId))
+      if (existing && (existing.employeeId !== input.employeeId || existing.sessionId !== input.sessionId))
         throw new Error('Original chat admission binding changed');
       const runtime = container.resolve(DurableTaskRuntimeStore);
       const occurrence = existing?.taskId ? null : await runtime.getActiveBySessionId(input.sessionId) ??
@@ -152,7 +152,7 @@ export class ChatAideAdmissionService {
       const originalController = task ? await controller.active(task.id) : null;
       const originalOccurrence = originalController ? await container.resolve(DurableTaskRuntimeStore).get(originalController.root.runId) : null;
       const continueOriginal = originalController && (!originalController.terminal || originalOccurrence?.state !== 'succeeded');
-      if (continueOriginal && (originalController.root.sessionId !== input.sessionId || originalController.root.agentId !== input.agentId))
+      if (continueOriginal && (originalController.root.sessionId !== input.sessionId || originalController.root.employeeId !== input.employeeId))
         throw new Error('Original chat controller binding changed');
       const admission = await this.storage.taskRuntime<Admission>('chat-aide.accept', {
         key, request: structuredClone(input), acceptedAt: new Date().toISOString(),
@@ -178,7 +178,7 @@ export class ChatAideAdmissionService {
     const tasks = container.resolve(TaskService);
     if (!admission.taskId) {
       const linked = await tasks.ensureTaskForChatSession({ sessionId: admission.sessionId,
-        agentId: admission.agentId, startedByUserTurn: true,
+        employeeId: admission.employeeId, startedByUserTurn: true,
         title: admission.requests[0].message.split('\n')[0].slice(0, 100),
         requestedByEmail: admission.requests[0].requestedByEmail });
       if (!linked) throw new Error('Original chat task could not be persisted');
@@ -201,7 +201,7 @@ export class ChatAideAdmissionService {
     const projectGoal = async () => tasks.updateTask(task.id, {
       status: 'active', source: 'aide-chat-request', description: goal, chatSessionId: admission.sessionId,
       sequence: { tool: { ...task.sequence.tool, config: { ...task.sequence.tool.config,
-        agentId: admission.agentId, toolId: 'p1_chat', arguments: { action: 'send_message',
+        employeeId: admission.employeeId, toolId: 'p1_chat', arguments: { action: 'send_message',
           message: goal, create_session_id: admission.sessionId, await_final_message: true } } } },
     });
     const activeOccurrence = active ? await runtime.get(active.root.runId) : null;
@@ -221,7 +221,7 @@ export class ChatAideAdmissionService {
           if (entry.runId === request.runId) entry.state = 'admitted';
         await this.save(key, admission);
       }
-      this.attachStream(this.receipt(admission, request), admission.agentId);
+      this.attachStream(this.receipt(admission, request), admission.employeeId);
       return;
     }
     if (hasProviderInvocationOwnerForSession(admission.sessionId)) {
@@ -236,7 +236,7 @@ export class ChatAideAdmissionService {
         admission.hold = `Original occurrence is ${durable.state}; reconcile or explicitly resume its native task`;
       } else {
         request.state = 'admitted';
-        this.attachStream(this.receipt(admission, request), admission.agentId);
+        this.attachStream(this.receipt(admission, request), admission.employeeId);
       }
       await this.save(key, admission); return;
     }
@@ -245,7 +245,7 @@ export class ChatAideAdmissionService {
       await this.save(key, admission); return;
     }
     await projectGoal();
-    const sessionPath = resolveSessionPath(this.storage, { agentId: admission.agentId, sessionId: admission.sessionId });
+    const sessionPath = resolveSessionPath(this.storage, { employeeId: admission.employeeId, sessionId: admission.sessionId });
     await writeSessionConfigFile(path.join(sessionPath, 'session-config.json'), {
       ...readSessionConfig(sessionPath), taskId: task.id, aideChatAdmission: true,
     });
@@ -257,7 +257,7 @@ export class ChatAideAdmissionService {
         triggerSource: 'scenario', runtime: { runId: request.runId, sessionId: admission.sessionId },
       });
       for (const entry of admission.requests) if (entry.runId === request.runId) entry.state = 'admitted';
-      this.attachStream(this.receipt(admission, request), admission.agentId);
+      this.attachStream(this.receipt(admission, request), admission.employeeId);
     } catch (error) {
       admission.hold = error instanceof Error ? error.message : 'Original controller admission is unresolved';
     }
@@ -282,11 +282,11 @@ export class ChatAideAdmissionService {
       }
     }
   }
-  attachStream(receipt: ChatAideReceipt, agentId: string, writeEvent?: (event: Record<string, unknown>) => void, streamId = receipt.sessionId): void {
+  attachStream(receipt: ChatAideReceipt, employeeId: string, writeEvent?: (event: Record<string, unknown>) => void, streamId = receipt.sessionId): void {
     if (!receipt.taskId || receipt.status !== 'admitted') return;
     const existing = getActiveProviderInvocations(true).find(entry => entry.sessionId === receipt.sessionId && entry.provider === 'task');
     if (existing && !writeEvent) return;
-    registerProviderInvocation(streamId, { agentId, sessionId: receipt.sessionId,
+    registerProviderInvocation(streamId, { employeeId, sessionId: receipt.sessionId,
       taskId: receipt.taskId, startTime: Date.now(), provider: 'task', status: 'active',
       title: 'Working on your request', ...(writeEvent ? { writeEvent } : {}) }, { persist: false });
   }
@@ -309,7 +309,7 @@ export class ChatAideAdmissionService {
             durable.state !== 'succeeded' || originalRun?.chatSessionId !== producer.sessionId || !originalRun.finishedAt)
           throw new Error('Reviewed producer occurrence is unavailable for final reply delivery');
         const history = await container.resolve(ChatHistoryService).getConversationById(producer.sessionId,
-          journal.root.agentId, { includeMessages: true, includeToolExecutions: false, includeFullToolData: false, messageLimit: 100 });
+          journal.root.employeeId, { includeMessages: true, includeToolExecutions: false, includeFullToolData: false, messageLimit: 100 });
         const start = Date.parse(originalRun.startedAt), end = Date.parse(originalRun.finishedAt);
         const reply = history?.messages.filter(message => message.role === 'assistant' && !message.hidden &&
           (message.messageType === 'message' || message.finalized === true) &&
@@ -322,7 +322,7 @@ export class ChatAideAdmissionService {
       }
       const messageId = `aide-${digest([runId, content])}`;
       if (admission.lastProgressId !== messageId) {
-        const sessionPath = resolveSessionPath(this.storage, { agentId: admission.agentId, sessionId: admission.sessionId });
+        const sessionPath = resolveSessionPath(this.storage, { employeeId: admission.employeeId, sessionId: admission.sessionId });
         const metadata = { messageId, taskId, taskRunId: runId, source: 'aide-controller',
           messageType: 'message', chatDelivery: accepted ? 'reply' : 'progress' };
         const entry = readRecentSessionTimelineEntries(sessionPath, { limit: 100 })

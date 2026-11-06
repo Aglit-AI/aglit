@@ -1,10 +1,11 @@
-import { agentSettingsAction } from './agent-settings-action';
+import { useAgentSettingsAction } from './agent-settings-action';
 import { useEffect, useRef, useState } from 'react';
 import { customerSetupPrimaryButton } from '../../../../host-setup-shared/src/ui/CustomerSetupFields';
 
-export function CodexMemoryDocumentEditor({ agentId, name, text, onSaved }: {
-  agentId: string; name: string; text: string; onSaved(): void;
+export function CodexMemoryDocumentEditor({ employeeId, name, text, onSaved }: {
+  employeeId: string; name: string; text: string; onSaved(): void;
 }) {
+  const agentSettingsAction = useAgentSettingsAction();
   const [draft, setDraft] = useState(text);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -15,8 +16,8 @@ export function CodexMemoryDocumentEditor({ agentId, name, text, onSaved }: {
     const controller = new AbortController(); pending.current = controller;
     setSaving(true); setError('');
     try {
-      await agentSettingsAction('memories',agentId,{name,text:draft,expected_text:text});
-      const result=await agentSettingsAction('memories',agentId);
+      await agentSettingsAction('memories',employeeId,{name,text:draft,expected_text:text});
+      const result=await agentSettingsAction('memories',employeeId);
       const actual = result.documents.find(document => document.name === name);
       if (actual?.text !== draft && !(draft.trim() === '' && !actual)) throw new Error('Saved memory could not be verified. Refresh before retrying.');
       if (!controller.signal.aborted) onSaved();

@@ -42,10 +42,10 @@ export async function publishChatAttention(
   )
     return null;
 
-  const agentId = readString(source.agentId);
+  const employeeId = readString(source.employeeId);
   const sessionId = readString(source.sessionId);
   const deviceId = readString(source.deviceId);
-  if (!agentId || !sessionId || !deviceId) return null;
+  if (!employeeId || !sessionId || !deviceId) return null;
 
   const originalCreatedAt = readString(source.createdAt);
   const data: ChatAttentionData = {
@@ -55,7 +55,7 @@ export async function publishChatAttention(
       : new Date().toISOString(),
     notificationType,
     attentionKind,
-    agentId,
+    employeeId,
     sessionId,
     deviceId,
     title: readString(sensitivePayload?.title) || payload.title,
@@ -75,7 +75,7 @@ export async function publishChatAttention(
   if (image) {
     try {
       const url = new URL(image, 'https://session.invalid');
-      const prefix = `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(sessionId)}/`;
+      const prefix = `/session-assets/${encodeURIComponent(employeeId)}/${encodeURIComponent(sessionId)}/`;
       if (url.pathname.startsWith(prefix)) data.imageAssetUri = url.pathname;
     } catch {
       /* Non-URL proof is not exposed on the remote stream. */
@@ -86,14 +86,14 @@ export async function publishChatAttention(
   // Reconnect uses this exact identity and timestamp, including ordinary chats.
   await persist(data);
   await new ParticipantViewedUpdates(container.resolve(FileStorageManager)).recordUpdate(
-    { deviceId, agentId, sessionId },
+    { deviceId, employeeId, sessionId },
     { id: data.eventId, occurredAt: data.createdAt }
   );
 
   // Avoid a module-initialization cycle through the notification service and
   // orchestrator's agent-management dependencies.
   const { broadcastSessionEventGlobally } = await import('../chat/chat-orchestrator-service');
-  broadcastSessionEventGlobally(sessionId, agentId, {
+  broadcastSessionEventGlobally(sessionId, employeeId, {
     type: 'chat_attention',
     sessionId,
     data,
@@ -104,7 +104,7 @@ export async function publishChatAttention(
     eventId: data.eventId,
     attentionKind,
     sessionId,
-    agentId,
+    employeeId,
     deviceId,
     createdAt: data.createdAt,
   });
@@ -143,7 +143,7 @@ export async function readRecentChatAttention(since: number): Promise<
           record.mode !== 'in_app' ||
           !data ||
           typeof data.eventId !== 'string' ||
-          typeof data.agentId !== 'string' ||
+          typeof data.employeeId !== 'string' ||
           typeof data.sessionId !== 'string' ||
           !Number.isFinite(Date.parse(data.createdAt)) ||
           Date.parse(data.createdAt) < since

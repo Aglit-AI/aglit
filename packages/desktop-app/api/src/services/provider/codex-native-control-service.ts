@@ -17,7 +17,7 @@ const nativeControlPresentationIcon = (browser: boolean): string =>
     : process.platform === 'win32' ? COMPUTER_APP_ICONS.windows : COMPUTER_TOOL_ICONS.desktop;
 
 export interface NativeControlContext {
-  agentId: string;
+  employeeId: string;
   sessionId: string;
   sessionPath: string;
   /** Provider turn identity: Codex CLI item IDs are reused across invocations. */
@@ -65,13 +65,13 @@ export class CodexNativeControlService {
 
   private state(context: NativeControlContext): SessionState {
     // Context comes from the authenticated provider invocation, never MCP arguments.
-    for (const id of [context.agentId, context.sessionId]) {
+    for (const id of [context.employeeId, context.sessionId]) {
       if (!id || id === '.' || id === '..' || !/^[a-zA-Z0-9_-]+$/.test(id)) {
         throw new Error('Invalid native-control invocation scope.');
       }
     }
     if (!path.isAbsolute(context.sessionPath)) throw new Error('Missing native session path.');
-    const key = `${context.agentId}/${context.sessionId}`;
+    const key = `${context.employeeId}/${context.sessionId}`;
     let state = this.sessions.get(key);
     if (!state) {
       state = { targets: new Map(), queue: Promise.resolve(), pending: 0, completed: new Set() };
@@ -124,12 +124,12 @@ export class CodexNativeControlService {
   }
 
   async flush(context: NativeControlContext): Promise<void> {
-    const state = this.sessions.get(`${context.agentId}/${context.sessionId}`);
+    const state = this.sessions.get(`${context.employeeId}/${context.sessionId}`);
     if (!state) return;
     await state.queue;
     // Closed-tab/app-only invocations have no native focus bindings to retain.
     if (!state.pending && ![...state.targets.values()].some(target => target.tabId)) {
-      this.sessions.delete(`${context.agentId}/${context.sessionId}`);
+      this.sessions.delete(`${context.employeeId}/${context.sessionId}`);
     }
   }
 
@@ -270,14 +270,14 @@ export class CodexNativeControlService {
       await fs.promises.writeFile(temporary, bytes, { mode: 0o600, flag: 'wx' });
       await fs.promises.rename(temporary, destination);
     } finally { await fs.promises.rm(temporary, { force: true }); }
-    return `/session-assets/${encodeURIComponent(context.agentId)}/${encodeURIComponent(context.sessionId)}/` +
+    return `/session-assets/${encodeURIComponent(context.employeeId)}/${encodeURIComponent(context.sessionId)}/` +
       relative.map(encodeURIComponent).join('/');
   }
 
   private snapshot(context: NativeControlContext, target: CodexNativeTarget,
     timestamp: number, proof?: string, ended = false): LiveStream {
     return {
-      agentId: context.agentId, sessionId: context.sessionId,
+      employeeId: context.employeeId, sessionId: context.sessionId,
       streamId: target.streamId, appId: target.appId, appName: target.appName,
       appIcon: nativeControlPresentationIcon(target.streamType === 'browser'),
       ...(context.nativeCaptureTransport ? { captureTransport: 'native-screenshot-frames' as const } : {}),

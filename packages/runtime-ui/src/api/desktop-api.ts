@@ -9,8 +9,8 @@
  *   const { agents } = await typedApi.get('/agents');
  *
  *   // Path params are type-checked
- *   const agent = await typedApi.get('/agents/{agentId}', {
- *     params: { agentId: 'abc123' }
+ *   const agent = await typedApi.get('/agents/{employeeId}', {
+ *     params: { employeeId: 'abc123' }
  *   });
  *
  *   // Request body type is enforced

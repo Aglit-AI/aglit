@@ -23,7 +23,7 @@ import { propagateChatTitle } from '../../../utils/chatTitlePropagation';
 
 interface UseChatTitleRenameOptions {
   /** Agent ID for the session */
-  agentId: string | null;
+  employeeId: string | null;
   deviceId?: string | null;
   /** Current session ID (from controller or props) */
   sessionId: string | null;
@@ -63,7 +63,7 @@ interface UseChatTitleRenameResult {
 }
 
 export function useChatTitleRename({
-  agentId,
+  employeeId,
   deviceId: explicitDeviceId,
   sessionId,
   sessionTitle,
@@ -82,7 +82,7 @@ export function useChatTitleRename({
     state.chats.find(
       chat =>
         chat.sessionId === sessionId &&
-        chat.agentId === agentId &&
+        chat.employeeId === employeeId &&
         (!explicitDeviceId || chat.deviceId === explicitDeviceId)
     )
   );
@@ -91,7 +91,7 @@ export function useChatTitleRename({
       ? explicitDeviceId
         ? selectScopedConversation(state.conversations, sessionId, {
             deviceId: explicitDeviceId,
-            agentId,
+            employeeId,
           })
         : state.conversations[sessionId]
       : undefined
@@ -104,7 +104,7 @@ export function useChatTitleRename({
     descriptor?.deviceId ??
     (typeof context?.deviceId === 'string' ? context.deviceId : undefined);
   const updateTask = useUpdateTask(
-    deviceId ? { deviceId, agentId: agentId ?? undefined } : undefined
+    deviceId ? { deviceId, employeeId: employeeId ?? undefined } : undefined
   );
   const [optimisticSessionTitle, setOptimisticSessionTitle] = useState<string | null>(null);
   const displaySessionTitle = optimisticSessionTitle ?? sessionTitle;
@@ -158,10 +158,10 @@ export function useChatTitleRename({
             args: {
               action: 'rename',
               session_id: targetSessionId,
-              agent_id: agentId ?? '',
+              employee_id: employeeId ?? '',
               title: trimmedTitle,
             },
-            agentId: agentId ?? 'root-agent',
+            employeeId: employeeId ?? 'root-agent',
             deviceId: deviceId ?? undefined,
             x_aglit_ai_tool_reason: 'UI: Rename chat session',
           });
@@ -169,11 +169,11 @@ export function useChatTitleRename({
             throw new Error(result.error || 'Failed to rename chat');
           }
         }
-        if (agentId)
-          propagateChatTitle(targetSessionId, agentId, trimmedTitle, taskId, {
+        if (employeeId)
+          propagateChatTitle(targetSessionId, employeeId, trimmedTitle, taskId, {
             deviceId,
           });
-        void refreshSessionHistory(undefined, agentId ?? undefined, undefined, {
+        void refreshSessionHistory(undefined, employeeId ?? undefined, undefined, {
           force: true,
         }).catch(() => {});
       } catch (error) {
@@ -186,7 +186,7 @@ export function useChatTitleRename({
       }
     },
     [
-      agentId,
+      employeeId,
       deviceId,
       taskId,
       updateTask,

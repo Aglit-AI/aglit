@@ -306,7 +306,7 @@ export const buildConversationFromEvents = (
 
   return {
     id: context.sessionId,
-    agentId: context.agentId,
+    employeeId: context.employeeId,
     agentName: context.agentName,
     sessionPath: context.sessionPath,
     startTime: context.startTime,

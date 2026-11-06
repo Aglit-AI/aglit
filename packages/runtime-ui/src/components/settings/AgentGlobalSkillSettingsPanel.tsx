@@ -1,13 +1,14 @@
-import { agentSettingsAction } from './agent-settings-action';
+import { useAgentSettingsAction } from './agent-settings-action';
 import { useEffect, useRef, useState } from 'react';
 import { type RuntimeApi } from '@aglit-ai/types';
 import { customerSetupPrimaryButton } from '../../../../host-setup-shared/src/ui/CustomerSetupFields';
 
 type Skill = RuntimeApi.GetAgentSkillOverviewOutput['skills']['globalSkills'][number];
 const field = 'block w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-base text-neutral-950';
-export function AgentGlobalSkillSettingsPanel({ agentId, skill, onSaved }: {
-  agentId: string; skill: Skill; onSaved(skill: Skill): void;
+export function AgentGlobalSkillSettingsPanel({ employeeId, skill, onSaved }: {
+  employeeId: string; skill: Skill; onSaved(skill: Skill): void;
 }) {
+  const agentSettingsAction = useAgentSettingsAction();
   const [draft, setDraft] = useState(() => ({ name: skill.name, description: skill.description ?? '', content: skill.content ?? '',
     actions: (skill.actions ?? []).map(action => ({ id: action.id, name: action.name, description: action.description ?? '', content: action.content ?? '', tags: action.tags ?? [] })) }));
   const [saving, setSaving] = useState(false);
@@ -20,8 +21,8 @@ export function AgentGlobalSkillSettingsPanel({ agentId, skill, onSaved }: {
     const controller = new AbortController(); pending.current = controller;
     setSaving(true); setError(''); setSaved(false);
     try {
-      await agentSettingsAction('skill',agentId,{skill_id:skill.id,...draft});
-      const result=await agentSettingsAction('skills',agentId);
+      await agentSettingsAction('skill',employeeId,{skill_id:skill.id,...draft});
+      const result=await agentSettingsAction('skills',employeeId);
       const actual = result.skills.globalSkills.find(value => value.id === skill.id);
       if (!actual || actual.content !== draft.content || actual.name !== draft.name.trim() || actual.description !== draft.description.trim() || JSON.stringify((actual.actions ?? []).map(action => ({ id: action.id, name: action.name, description: action.description ?? '', content: action.content ?? '', tags: action.tags ?? [] }))) !== JSON.stringify(draft.actions.map(action => ({ ...action, name: action.name.trim(), description: action.description.trim() })))) throw new Error('Saved skill could not be verified. Reopen settings to check it.');
       if (!controller.signal.aborted) { onSaved(actual); setSaved(true); }

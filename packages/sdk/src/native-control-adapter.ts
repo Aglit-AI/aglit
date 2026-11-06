@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import * as path from 'node:path';
 
-type Request = { toolName: string; args: Record<string, unknown>; reason: string; agentId?: string; sessionId?: string; timeoutMs?: number; skipDeferredPolling?: boolean };
+type Request = { toolName: string; args: Record<string, unknown>; reason: string; employeeId?: string; sessionId?: string; timeoutMs?: number; skipDeferredPolling?: boolean };
 type Invoke = (request: any) => Promise<unknown>;
 type Unwrap = (response: unknown) => Record<string, any> | null;
 const directActions = new Set(['execute', 'capture', 'start_stream', 'stop_stream', 'focus', 'close']);
@@ -128,7 +128,7 @@ export async function adaptNativeControl(request: Request, invoke: Invoke, unwra
     const result = unwrap(response);
     const image = result?.content?.find((item: any) => item.type === 'image' && typeof item.data === 'string');
     const root = process.env.AGLIT_USER_DATA_PATH;
-    const agent = identifier(request.agentId ?? process.env.AGLIT_AGENT_ID);
+    const agent = identifier(request.employeeId ?? process.env.AGLIT_EMPLOYEE_ID);
     const session = identifier(request.sessionId ?? process.env.AGLIT_SESSION_ID);
     if (!image || !root || !agent || !session) return undefined;
     if (![agent, session].every(id => /^[a-zA-Z0-9_-]+$/.test(id))) throw new Error('Invalid native proof session path.');

@@ -58,7 +58,7 @@
 - Before an iOS release, reconcile local package/app.json/Info.plist/Xcode metadata with Apple's latest upload. Query `/v1/builds` with `filter[app]`, `sort=-uploadedDate`, and a bounded limit; `/apps/{appId}/builds` rejects `sort`, and sorting a limited unsorted relationship page locally cannot establish the latest build. Increase release metadata consistently before upload. Apple processing state `VALID` is upload evidence, not proof that the installed app works.
 - Cross-platform shell builders must use platform-aware quoting; do not hardcode POSIX single-quote escaping for Windows.
 - Windows setup/login command strings must be PowerShell-safe (`& "exe" "arg"` form when tokenized).
-- For user-facing demos/validation, provide a viewable scenario session and auto-open when possible (`aglit-ai-dev://chats/<sessionId>?agentId=<agentId>&mode=voice`).
+- For user-facing demos/validation, provide a viewable scenario session and auto-open when possible (`aglit-ai-dev://chats/<sessionId>?employeeId=<employeeId>&mode=voice`).
 - Browser/custom web tools should run in background unless explicitly requested to focus.
 - Concurrent browser tasks must each own a dedicated background tab in the existing authenticated
   browser profile, retain its returned `tabId`, and pass that `tabId` on every later action. Never

@@ -4,7 +4,7 @@ import type { ApprovalOwnerScope } from '../api/sessionRequestScope';
 
 export type ApprovalChatTarget = {
   sessionId: string;
-  agentId: string;
+  employeeId: string;
   deviceId?: string;
   title?: string;
   ticketId?: string;
@@ -12,10 +12,10 @@ export type ApprovalChatTarget = {
 };
 export type PendingApprovalItem = ApprovalChatTarget & { approval: SessionPausedAction };
 export const approvalItemKey = (item: PendingApprovalItem): string =>
-  JSON.stringify([item.deviceId, item.agentId, item.sessionId, item.approval.id]);
+  JSON.stringify([item.deviceId, item.employeeId, item.sessionId, item.approval.id]);
 export const approvalOwnerScope = (target: ApprovalChatTarget): ApprovalOwnerScope | undefined =>
-  target.deviceId && target.agentId
-    ? { deviceId: target.deviceId, agentId: target.agentId }
+  target.deviceId && target.employeeId
+    ? { deviceId: target.deviceId, employeeId: target.employeeId }
     : undefined;
 
 export function pendingApprovalItems(
@@ -24,7 +24,7 @@ export function pendingApprovalItems(
 ): PendingApprovalItem[] {
   if (
     conversation.id !== target.sessionId ||
-    conversation.agentId !== target.agentId ||
+    conversation.employeeId !== target.employeeId ||
     (target.deviceId && conversation.sessionContext?.deviceId !== target.deviceId)
   ) {
     throw new Error('Approval chat owner changed. Refresh the list.');
@@ -37,7 +37,7 @@ export function pendingApprovalItems(
       !isNativeApprovalPausedAction(approval) ||
       approval.status !== 'pending' ||
       (approval.sessionId && approval.sessionId !== target.sessionId) ||
-      (approval.agentId && approval.agentId !== target.agentId)
+      (approval.employeeId && approval.employeeId !== target.employeeId)
     )
       continue;
     const item = { ...target, approval };

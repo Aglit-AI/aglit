@@ -48,7 +48,7 @@ export function usePendingApprovalGroups(
     const uniqueTargets = [
       ...new Map(
         snapshot.targets.map(target => [
-          JSON.stringify([target.deviceId, target.agentId, target.sessionId]),
+          JSON.stringify([target.deviceId, target.employeeId, target.sessionId]),
           target,
         ])
       ).values(),
@@ -58,7 +58,7 @@ export function usePendingApprovalGroups(
       try {
         const response = await runtimeAPI.instance.getChat(
           target.sessionId,
-          target.agentId,
+          target.employeeId,
           { includeMessages: false, includeToolExecutions: false },
           target.deviceId,
           { revalidateAuthorization: true }

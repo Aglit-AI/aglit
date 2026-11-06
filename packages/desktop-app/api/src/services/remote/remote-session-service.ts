@@ -206,8 +206,9 @@ export class RemoteSessionService {
   private sessions = new Map<string, StoredSession>();
   private challenges = new Map<string, StoredChallenge>();
   // PAKE state is one-use and memory-only. Restart requires a fresh exchange.
+  // Broadcast probes can share a challenge; each transcript owns its exchange ID.
   private pairingExchanges = new Map<string, {
-    exchangeId: string; context: string; expiresAt: number;
+    exchangeId: string; challengeId: string; context: string; expiresAt: number;
     finish?: (message: string) => string;
   }>();
   private initialized = false;
@@ -1028,13 +1029,13 @@ export class RemoteSessionService {
     challenge.attempts += 1;
     challenge.lastAttemptAt = this.now();
     challenge.pairingOnly = true;
-    const exchange = { exchangeId: randomUUID(), context, expiresAt,
+    const exchange = { exchangeId: randomUUID(), challengeId: binding.challengeId, context, expiresAt,
       finish: undefined as ((message: string) => string) | undefined };
-    this.pairingExchanges.set(binding.challengeId, exchange);
+    this.pairingExchanges.set(exchange.exchangeId, exchange);
     this.markDirty();
     await this.persistState();
     const protocol = await startDevicePairingServer(challenge.code, binding, message);
-    if (this.pairingExchanges.get(binding.challengeId) !== exchange || challenge.status !== 'pending' ||
+    if (this.pairingExchanges.get(exchange.exchangeId) !== exchange || challenge.status !== 'pending' ||
         exchange.expiresAt <= Date.now()) throw new Error('Device pairing exchange expired or superseded.');
     exchange.finish = protocol.finish;
     return { version: 1 as const, exchangeId: exchange.exchangeId, message: protocol.message };
@@ -1043,11 +1044,11 @@ export class RemoteSessionService {
   async finishDevicePairing(binding: DevicePairingBinding, exchangeId: string, message: string,
     context: { userAgent?: string | null; ipAddress?: string | null; signingKeyAlgorithm?: SigningKeyAlgorithm | null }) {
     await this.ensureInitialized();
-    const exchange = this.pairingExchanges.get(binding.challengeId);
+    const exchange = this.pairingExchanges.get(exchangeId);
     const challenge = this.challenges.get(binding.challengeId);
-    if (!exchange || exchange.exchangeId !== exchangeId) throw new Error('Device pairing exchange unavailable.');
+    if (!exchange || exchange.challengeId !== binding.challengeId) throw new Error('Device pairing exchange unavailable.');
     // Consume before verification/minting, including failed proofs and races.
-    this.pairingExchanges.delete(binding.challengeId);
+    this.pairingExchanges.delete(exchangeId);
     if (!exchange.finish || exchange.context !== devicePairingContext(binding) || exchange.expiresAt <= Date.now() ||
         !challenge || challenge.status !== 'pending' || !challenge.code ||
         challenge.userEmail !== binding.authenticatedEmail ||
@@ -1291,9 +1292,9 @@ export class RemoteSessionService {
       this.clearNoncesForSession(candidate.sessionId);
       this.clearEncryptionKeyForSession(candidate.sessionId);
     }
-    for (const [challengeId, exchange] of this.pairingExchanges) {
+    for (const exchange of this.pairingExchanges.values()) {
       const binding = JSON.parse(exchange.context) as string[];
-      const challenge = this.challenges.get(challengeId);
+      const challenge = this.challenges.get(exchange.challengeId);
       if (binding[2] === email && binding[5] === signingPublicKey && challenge &&
           (fresh || Date.parse(challenge.createdAt) <= receivedAt)) fingerprints.add(challenge.deviceFingerprint);
     }
@@ -1305,7 +1306,9 @@ export class RemoteSessionService {
       challenge.status = 'revoked';
       challenge.revokedAt = new Date(receivedAt).toISOString();
       challenge.code = null;
-      this.pairingExchanges.delete(challenge.challengeId);
+      for (const [id, exchange] of this.pairingExchanges) {
+        if (exchange.challengeId === challenge.challengeId) this.pairingExchanges.delete(id);
+      }
     }
     if (modified) {
       this.markDirty();

@@ -38,12 +38,13 @@ export type WebRtcInputSessionBinding = {
   viewerStateKey: string | null;
   webrtcSessionId: string;
   chatSessionId: string;
+  registeredAppTarget?: { registeredDeviceId: string; streamType: 'app'; appId: string; windowId: string };
 };
 
 export type WebRtcAudioWarningKind = 'speaker' | 'microphone';
 
 export type UseWebRtcLiveStreamViewerOptions = {
-  agentId?: string | null;
+  employeeId?: string | null;
   appId?: string | null;
   appName?: string | null;
   browserInteractionWindowId?: string | null;
@@ -97,25 +98,25 @@ export type UseWebRtcLiveStreamViewerOptions = {
   windowName?: string | null;
 };
 
-export const appendScopedAgentIdToPath = (path: string, scopedAgentId: string): string => {
+export const appendScopedEmployeeIdToPath = (path: string, scopedEmployeeId: string): string => {
   if (typeof window === 'undefined') {
     return path;
   }
 
-  const normalizedAgentId = scopedAgentId.trim();
-  if (!normalizedAgentId) {
+  const normalizedEmployeeId = scopedEmployeeId.trim();
+  if (!normalizedEmployeeId) {
     return path;
   }
 
   const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
-  if (!pathname.startsWith('/employees/')) {
+  if (!pathname.startsWith('/devices/')) {
     return path;
   }
 
   try {
     const url = new URL(path, 'http://localhost');
-    if (!url.searchParams.has('agentId')) {
-      url.searchParams.set('agentId', normalizedAgentId);
+    if (!url.searchParams.has('employeeId')) {
+      url.searchParams.set('employeeId', normalizedEmployeeId);
     }
     return `${url.pathname}${url.search}`;
   } catch {
@@ -261,7 +262,7 @@ export const shouldPrimeRemoteSessionAuth = ({
 }): boolean => isScopedRemoteChat && primedSessionId !== sessionId;
 
 export const buildWebRtcViewerTargetKey = ({
-  agentId,
+  employeeId,
   browserInteractionWindowId,
   browserTabId,
   deviceId,
@@ -275,7 +276,7 @@ export const buildWebRtcViewerTargetKey = ({
   streamType,
   windowId,
 }: {
-  agentId?: string | null;
+  employeeId?: string | null;
   browserInteractionWindowId?: string | null;
   browserTabId?: string | number | null;
   deviceId?: string | null;
@@ -303,7 +304,7 @@ export const buildWebRtcViewerTargetKey = ({
   return [
     isDeviceScopedRemoteDesktopStream({ deviceId, sessionId, streamType })
       ? ''
-      : (agentId ?? ''),
+      : (employeeId ?? ''),
     deviceId ?? '',
     registeredDeviceId && registeredDeviceId !== deviceId ? registeredDeviceId : '',
     sessionId,
@@ -321,6 +322,6 @@ export const buildWebRtcViewerBindingKey = (
 ): string | null => {
   const targetKey = buildWebRtcViewerTargetKey(scope);
   return targetKey
-    ? JSON.stringify([targetKey, scope.agentId?.trim() || null, scope.webAuthnEnabled === true, scope.webAuthnEnabled ? scope.webAuthnGeneration ?? 0 : 0])
+    ? JSON.stringify([targetKey, scope.employeeId?.trim() || null, scope.webAuthnEnabled === true, scope.webAuthnEnabled ? scope.webAuthnGeneration ?? 0 : 0])
     : null;
 };

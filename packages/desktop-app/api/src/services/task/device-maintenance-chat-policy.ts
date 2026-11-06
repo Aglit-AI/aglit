@@ -13,7 +13,7 @@ export function assertMaintenanceChatArguments(
     !isDeviceMaintenanceTask(task) ||
     task.systemTaskKey !== `daily-device-maintenance:${owner.deviceId}` ||
     task.workspaceId !== owner.workspaceId ||
-    task.sequence?.tool?.config?.agentId !== owner.agentId ||
+    task.sequence?.tool?.config?.employeeId !== owner.employeeId ||
     typeof canonical !== 'string' ||
     !canonical.trim() ||
     canonical === 'hidden' ||
@@ -26,8 +26,8 @@ export function assertMaintenanceChatArguments(
       throw new Error('Maintenance dispatch target conflicts with its canonical chat');
     }
   }
-  for (const field of ['agentId', 'agent_id']) {
-    if (Object.hasOwn(args, field) && args[field] !== owner.agentId) {
+  for (const field of ['employeeId', 'employee_id']) {
+    if (Object.hasOwn(args, field) && args[field] !== owner.employeeId) {
       throw new Error('Maintenance dispatch agent conflicts with its enrolled owner');
     }
   }

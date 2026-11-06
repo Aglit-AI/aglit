@@ -6,21 +6,21 @@ const nonEmpty = (value: string | null | undefined): string | undefined =>
 /** Adapt responses from runtimes predating Task.chatTarget during a rolling deploy. */
 export function normalizeTaskChatTarget(
   task: Task,
-  scope?: { deviceId?: string; agentId?: string | null }
+  scope?: { deviceId?: string; employeeId?: string | null }
 ): Task {
   const { workspaceId: _legacyWorkspaceId, ...normalized } = task;
   if (normalized.chatTarget) {
-    const { sessionId, deviceId, agentId } = normalized.chatTarget;
-    const chatTarget = { sessionId, deviceId, agentId };
+    const { sessionId, deviceId, employeeId } = normalized.chatTarget;
+    const chatTarget = { sessionId, deviceId, employeeId };
     return { ...normalized, chatTarget };
   }
   const delegation = normalized.delegatedExecution;
   const sessionId = nonEmpty(delegation?.sessionId) ?? nonEmpty(normalized.chatSessionId);
   const deviceId = nonEmpty(delegation?.employeeDeviceId) ?? nonEmpty(scope?.deviceId);
-  const agentId = nonEmpty(delegation?.employeeAgentId) ?? nonEmpty(scope?.agentId);
-  if (!sessionId || !deviceId || !agentId) return normalized;
+  const employeeId = nonEmpty(delegation?.employeeId) ?? nonEmpty(scope?.employeeId);
+  if (!sessionId || !deviceId || !employeeId) return normalized;
   return {
     ...normalized,
-    chatTarget: { sessionId, deviceId, agentId },
+    chatTarget: { sessionId, deviceId, employeeId },
   };
 }

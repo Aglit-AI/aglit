@@ -51,13 +51,13 @@ async function run(): Promise<void> {
 
   const { resources } = PACKAGE_MANIFEST;
   const primaryAssistant = resources.agents.find(
-    agent => agent.id === PACKAGE_MANIFEST.primaryAssistantAgentId
+    agent => agent.id === PACKAGE_MANIFEST.primaryAssistantEmployeeId
   );
   await assertExportSanity({
     packageRoot: path.resolve(__dirname, '..'),
     packageName: PACKAGE_MANIFEST.slug,
     companyLogoUrl: PACKAGE_MANIFEST.companyLogoUrl,
-    primaryAssistantAgentId: PACKAGE_MANIFEST.primaryAssistantAgentId,
+    primaryAssistantEmployeeId: PACKAGE_MANIFEST.primaryAssistantEmployeeId,
     primaryAssistantName: PACKAGE_MANIFEST.primaryAssistantName,
     resources,
   });
@@ -73,7 +73,7 @@ async function run(): Promise<void> {
       PACKAGE_MANIFEST.remoteAccessAllowedEmailPatterns,
       PACKAGE_MANIFEST.companyId
     ),
-    primaryAssistantAgentId: PACKAGE_MANIFEST.primaryAssistantAgentId,
+    primaryAssistantEmployeeId: PACKAGE_MANIFEST.primaryAssistantEmployeeId,
     primaryAssistantName: PACKAGE_MANIFEST.primaryAssistantName,
     ...(typeof PACKAGE_MANIFEST.primaryAssistantShortDescription === 'string' &&
     PACKAGE_MANIFEST.primaryAssistantShortDescription.trim().length > 0

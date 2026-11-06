@@ -18,26 +18,26 @@ export const firstNonEmptyString = (...values: Array<unknown>): string | undefin
   return undefined;
 };
 
-export const parseCompositeAgentId = (
+export const parseCompositeEmployeeId = (
   compositeId: string
-): { agentId: string; deviceId: string | undefined } => {
+): { employeeId: string; deviceId: string | undefined } => {
   const trimmed = compositeId.trim();
   const atIndex = trimmed.lastIndexOf('@');
   if (atIndex <= 0 || atIndex === trimmed.length - 1) {
-    return { agentId: trimmed, deviceId: undefined };
+    return { employeeId: trimmed, deviceId: undefined };
   }
   return {
-    agentId: trimmed.slice(0, atIndex),
+    employeeId: trimmed.slice(0, atIndex),
     deviceId: trimmed.slice(atIndex + 1),
   };
 };
 
-export const resolveAgentTarget = (agentId: string, fallbackDeviceId: string | null) => {
-  const parsed = parseCompositeAgentId(agentId);
+export const resolveAgentTarget = (employeeId: string, fallbackDeviceId: string | null) => {
+  const parsed = parseCompositeEmployeeId(employeeId);
   const resolvedDeviceId = toTrimmedString(parsed.deviceId) ?? toTrimmedString(fallbackDeviceId) ?? null;
   return {
-    agentId: parsed.agentId,
-    baseAgentId: parsed.agentId,
+    employeeId: parsed.employeeId,
+    baseEmployeeId: parsed.employeeId,
     deviceId: resolvedDeviceId,
   };
 };

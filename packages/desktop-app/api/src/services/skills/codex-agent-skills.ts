@@ -86,12 +86,12 @@ export function splitSavedSkillRecipes(text: string): Array<{ title: string; bod
 
 /** Derived, session-local Codex packages. The existing skill service remains authoritative. */
 export async function materializeCodexAgentSkills({
-  agentId,
+  employeeId,
   stored,
   globalSkills,
   codexSkillsDirectory,
 }: {
-  agentId: string;
+  employeeId: string;
   stored: AgentSkillsData | null;
   globalSkills: GlobalSkillRecord[];
   codexSkillsDirectory: string;
@@ -109,7 +109,7 @@ export async function materializeCodexAgentSkills({
   };
   for (const [index, recipe] of splitSavedSkillRecipes(stored?.text || '').entries()) {
     add(
-      `${agentId}:stored:${index}:${recipe.title}`,
+      `${employeeId}:stored:${index}:${recipe.title}`,
       recipe.title,
       recipe.body.split(/\n\s*\n/)[0],
       recipe.body
@@ -118,9 +118,9 @@ export async function materializeCodexAgentSkills({
   for (const skill of withRootWorkspaceSkills(globalSkills)) {
     // Callers use listGlobalSkillsForAgent; retain its assignment boundary defensively.
     if (
-      agentId !== 'root-agent' &&
+      employeeId !== 'root-agent' &&
       !isCodeManagedRootSkillId(skill.id) &&
-      !('agentIds' in skill && Array.isArray(skill.agentIds) && skill.agentIds.includes(agentId))
+      !('employeeIds' in skill && Array.isArray(skill.employeeIds) && skill.employeeIds.includes(employeeId))
     ) continue;
     const actions = skill.actions || [];
     const body = [

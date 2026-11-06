@@ -165,7 +165,7 @@ export const createAuthorizedRemoteMiddleware =
             (body as Record<string, unknown>).error === "device_forbidden") {
           const headers = new Headers({ location: inputs.rawPathname + url.search, "cache-control": "no-store" });
           const secure = url.protocol === "https:" ? " Secure;" : "";
-          for (const name of ["aglit_chat_device_id", "aglit_chat_agent_id", ...REMOTE_SESSION_COOKIE_NAMES]) {
+          for (const name of ["aglit_chat_device_id", "aglit_chat_employee_id", ...REMOTE_SESSION_COOKIE_NAMES]) {
             for (const path of REMOTE_SESSION_COOKIE_NAMES.has(name) ? ["/", "/remote-access"] : ["/"])
               headers.append("set-cookie", `${name}=; Path=${path}; HttpOnly;${secure} SameSite=Strict; Max-Age=0`);
           }

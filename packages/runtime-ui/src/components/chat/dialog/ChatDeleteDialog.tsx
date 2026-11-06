@@ -18,7 +18,7 @@ export interface ChatDeleteDialogProps {
   onClose: () => void;
   /** Session ID to delete; dialog guards against null */
   sessionId: string | null;
-  agentId?: string;
+  employeeId?: string;
   onDeleted?: () => void;
   /** Optional hook to run before deletion (e.g., abort streaming) */
   beforeDelete?: () => Promise<void> | void;
@@ -30,7 +30,7 @@ export const ChatDeleteDialog = memo(function ChatDeleteDialog({
   isOpen,
   onClose,
   sessionId,
-  agentId,
+  employeeId,
   onDeleted,
   beforeDelete,
   sessionTitle,
@@ -58,19 +58,19 @@ export const ChatDeleteDialog = memo(function ChatDeleteDialog({
       if (beforeDelete) {
         await beforeDelete();
       }
-      const args: any = agentId
-        ? { action: 'delete', sessionId: targetSessionId, agentId }
+      const args: any = employeeId
+        ? { action: 'delete', sessionId: targetSessionId, employeeId }
         : { action: 'delete', sessionId: targetSessionId };
       const result = await executeTool({
         toolName: 'p1_chat',
         args,
-        agentId,
+        employeeId,
         x_aglit_ai_tool_reason: 'UI: Delete chat session',
       });
       if (!result.success) {
         throw new Error(result.error || t('chat.deleteDialog.errors.failedDeleteChat'));
       }
-      await refreshHistory(undefined, agentId).catch(() => {});
+      await refreshHistory(undefined, employeeId).catch(() => {});
       showSuccess(t('chat.deleteDialog.success.chatDeleted'));
       onClose();
       onDeleted?.();
@@ -81,7 +81,7 @@ export const ChatDeleteDialog = memo(function ChatDeleteDialog({
       setSubmitting(false);
     }
   }, [
-    agentId,
+    employeeId,
     beforeDelete,
     onClose,
     onDeleted,

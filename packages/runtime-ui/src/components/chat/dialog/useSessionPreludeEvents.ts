@@ -34,7 +34,7 @@ type SessionPreludeEvent = {
 
 type UseSessionPreludeEventsParams = {
   deviceId?: string | null;
-  agentId: string | null | undefined;
+  employeeId: string | null | undefined;
   sessionId: string | null;
   currentSession: SessionConversation | null;
   followUpReceivedAtRef: MutableRefObject<Record<string, number>>;
@@ -65,7 +65,7 @@ type UseSessionPreludeEventsParams = {
 export const useSessionPreludeEvents = (params: UseSessionPreludeEventsParams) => {
   const {
     deviceId,
-    agentId,
+    employeeId,
     sessionId,
     currentSession,
     followUpReceivedAtRef,
@@ -95,7 +95,7 @@ export const useSessionPreludeEvents = (params: UseSessionPreludeEventsParams) =
         if (
           event.sessionId === trackedSessionId &&
           snapshot?.sessionId === trackedSessionId &&
-          snapshot.agentId === agentId
+          snapshot.employeeId === employeeId
         ) {
           useSessionStreamingStore
             .getState()
@@ -242,7 +242,7 @@ export const useSessionPreludeEvents = (params: UseSessionPreludeEventsParams) =
         }
 
         if (items) {
-          const cacheKey = `${agentId ?? 'unknown'}:${trackedSessionId}`;
+          const cacheKey = `${employeeId ?? 'unknown'}:${trackedSessionId}`;
           queuedTodoRefreshCache.set(cacheKey, {
             items,
             pendingCount:
@@ -252,7 +252,7 @@ export const useSessionPreludeEvents = (params: UseSessionPreludeEventsParams) =
             fetchedAt: Date.now(),
           });
         } else {
-          const cacheKey = `${agentId ?? 'unknown'}:${trackedSessionId}`;
+          const cacheKey = `${employeeId ?? 'unknown'}:${trackedSessionId}`;
           const cached = queuedTodoRefreshCache.get(cacheKey);
           if (cached && typeof nextPendingCount === 'number') {
             queuedTodoRefreshCache.set(cacheKey, {
@@ -283,7 +283,7 @@ export const useSessionPreludeEvents = (params: UseSessionPreludeEventsParams) =
       return false;
     },
     [
-      agentId,
+      employeeId,
       deviceId,
       currentSession?.id,
       sessionId,

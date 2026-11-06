@@ -19,7 +19,7 @@ Object.assign(globalThis, {
 
 const REVIEW_DATABASE = 'workspace-task-review-artifacts';
 const WORKSPACE_ID = 'review-recursion-process-harness';
-const PRIMARY_AGENT_ID = 'review-recursion-primary-agent';
+const PRIMARY_EMPLOYEE_ID = 'review-recursion-primary-agent';
 const REVIEW_TEXT = [
   '# Evidence quality',
   'The canonical inventory and latest-run evidence are sufficient for this deterministic review.',
@@ -83,7 +83,7 @@ export const runWorkspaceTaskQualityReviewProcessHarness = async (): Promise<
         const linkedTask = await (chatTool as any).ensureTaskForNewChatSession({
           sessionId: String(args.create_session_id),
           sessionPath: path.join(tempRoot, 'review-session'),
-          agentId: PRIMARY_AGENT_ID,
+          employeeId: PRIMARY_EMPLOYEE_ID,
           workspaceId: WORKSPACE_ID,
           context,
         });
@@ -104,7 +104,7 @@ export const runWorkspaceTaskQualityReviewProcessHarness = async (): Promise<
     await storage.put('workspaces', `reference:${WORKSPACE_ID}`, {
       id: WORKSPACE_ID,
       enabled: true,
-      primaryAssistantAgentId: PRIMARY_AGENT_ID,
+      primaryAssistantEmployeeId: PRIMARY_EMPLOYEE_ID,
     });
     await taskService.createTask({
       name: 'Exercise task review recursion guard',
@@ -133,7 +133,7 @@ export const runWorkspaceTaskQualityReviewProcessHarness = async (): Promise<
 
       const result = await taskTool.execute(
         { action: 'summarize_workspace', workspaceId: WORKSPACE_ID } as never,
-        { agentId: PRIMARY_AGENT_ID, sessionId: `review-refresh-${index}` } as never
+        { employeeId: PRIMARY_EMPLOYEE_ID, sessionId: `review-refresh-${index}` } as never
       );
       assert.equal(result.isError, false);
       const expectedInvocationCount = index < 2 ? 1 : 2;

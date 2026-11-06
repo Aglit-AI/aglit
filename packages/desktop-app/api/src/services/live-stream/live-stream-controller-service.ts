@@ -26,7 +26,7 @@ import {
   getProviderInvocationEntry,
   notifyActiveSessionsChanged,
 } from '../chat/chat-orchestrator-service';
-import { readSessionAgentIdFromPath } from '../chat/session-path-resolver';
+import { readSessionEmployeeIdFromPath } from '../chat/session-path-resolver';
 import { isBrowserAppIcon } from '../core/browser/browser-app-icons';
 import type { WindowRecordingService } from '../core/window/window-recording-service';
 import { DesktopService } from '../core/desktop-automation-service';
@@ -134,7 +134,7 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
 
 export interface FinalizeSessionBeforeCancelOptions {
   sessionId: string;
-  agentId?: string;
+  employeeId?: string;
   desktopService?: DesktopService;
   desktopCapturerService?: WindowRecordingService;
   terminalService?: TerminalService;
@@ -142,7 +142,7 @@ export interface FinalizeSessionBeforeCancelOptions {
 }
 
 export interface StreamControllerContext {
-  agentId: string;
+  employeeId: string;
   sessionId: string;
   streamId: string;
   streamType: ManagedStreamType;
@@ -194,7 +194,7 @@ abstract class BaseStreamController implements StreamController {
     const normalizedPayload = this.buildEvent(context, payload);
 
     await this.stateService.persistLiveStreamSnapshot(
-      context.agentId,
+      context.employeeId,
       context.sessionId,
       context.streamId,
       normalizedPayload
@@ -245,7 +245,7 @@ export class LiveStreamControllerService implements LiveStreamController {
   private readonly lastFrameBroadcastTime = new Map<string, number>();
   private static readonly FRAME_BROADCAST_MIN_MS = 250; // Default: Broadcast visual frames at most every 0.25s
   private static readonly FRAME_BROADCAST_MIN_MS_INTERACTIVE = 150; // Interactive mode: 150ms for faster feedback
-  // Per-stream override for throttle interval (key: agentId/sessionId/streamId, value: intervalMs)
+  // Per-stream override for throttle interval (key: employeeId/sessionId/streamId, value: intervalMs)
   private readonly frameBroadcastIntervalOverride = new Map<string, number>();
   private readonly windowIdentityCache = new Map<
     string,
@@ -322,18 +322,18 @@ export class LiveStreamControllerService implements LiveStreamController {
   /**
    * Set the frame broadcast interval for a specific stream.
    * Use shorter intervals for interactive mode to get faster visual feedback.
-   * @param agentId - Agent ID
+   * @param employeeId - Agent ID
    * @param sessionId - Session ID
    * @param streamId - Stream ID
    * @param intervalMs - Interval in milliseconds (use null to reset to default)
    */
   setFrameBroadcastInterval(
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     streamId: string,
     intervalMs: number | null
   ): void {
-    const key = `${agentId}/${sessionId}/${streamId}`;
+    const key = `${employeeId}/${sessionId}/${streamId}`;
     if (intervalMs === null) {
       this.frameBroadcastIntervalOverride.delete(key);
     } else {
@@ -349,9 +349,9 @@ export class LiveStreamControllerService implements LiveStreamController {
    * Enable or disable interactive mode for a stream.
    * Interactive mode uses faster frame broadcasts (300ms vs 1800ms default).
    */
-  setInteractiveMode(agentId: string, sessionId: string, streamId: string, enabled: boolean): void {
+  setInteractiveMode(employeeId: string, sessionId: string, streamId: string, enabled: boolean): void {
     this.setFrameBroadcastInterval(
-      agentId,
+      employeeId,
       sessionId,
       streamId,
       enabled ? LiveStreamControllerService.FRAME_BROADCAST_MIN_MS_INTERACTIVE : null
@@ -525,14 +525,14 @@ export class LiveStreamControllerService implements LiveStreamController {
   }
 
   async publishEvent(
-    agentId?: string | null,
+    employeeId?: string | null,
     sessionId?: string | null,
     event?: LiveStreamPublishPayload,
     options: PublishEventOptions = {}
   ): Promise<void> {
-    if (!agentId || !sessionId || !event) {
+    if (!employeeId || !sessionId || !event) {
       console.warn('[LiveStreamControllerService] Missing identifiers for publish', {
-        hasAgentId: !!agentId,
+        hasEmployeeId: !!employeeId,
         hasSessionId: !!sessionId,
         hasEvent: !!event,
       });
@@ -545,7 +545,7 @@ export class LiveStreamControllerService implements LiveStreamController {
         : null;
     const normalizedEvent: LiveStreamPublishPayload = { ...event };
     normalizedEvent.sessionId = sessionId;
-    normalizedEvent.agentId = agentId;
+    normalizedEvent.employeeId = employeeId;
     await this.populateEventIdentity(normalizedEvent);
 
     if (
@@ -567,7 +567,7 @@ export class LiveStreamControllerService implements LiveStreamController {
     );
     if (!resolvedStreamId) {
       console.warn('[LiveStreamControllerService] Missing streamId after normalization', {
-        agentId,
+        employeeId,
         sessionId,
         event: normalizedEvent,
       });
@@ -575,7 +575,7 @@ export class LiveStreamControllerService implements LiveStreamController {
     }
     normalizedEvent.streamId = resolvedStreamId;
 
-    const existingEntry = this.streamStateRepository.loadState(agentId, sessionId)[
+    const existingEntry = this.streamStateRepository.loadState(employeeId, sessionId)[
       resolvedStreamId
     ];
     if (
@@ -596,7 +596,7 @@ export class LiveStreamControllerService implements LiveStreamController {
       normalizedEvent.createdAt = existingCreatedAt ?? normalizedEvent.timestamp ?? Date.now();
     }
 
-    const key = `${agentId}:${sessionId}:${resolvedStreamId}`;
+    const key = `${employeeId}:${sessionId}:${resolvedStreamId}`;
     const timestamp =
       typeof normalizedEvent.timestamp === 'number' && Number.isFinite(normalizedEvent.timestamp)
         ? normalizedEvent.timestamp
@@ -623,7 +623,7 @@ export class LiveStreamControllerService implements LiveStreamController {
       Array.isArray(finalEvent.frames) &&
       finalEvent.frames.length > 0 &&
       finalEvent.frames[0]?.type === 'visual';
-    const streamKey = `${agentId}/${sessionId}/${finalEvent.streamId}`;
+    const streamKey = `${employeeId}/${sessionId}/${finalEvent.streamId}`;
     const broadcastIntervalMs =
       this.frameBroadcastIntervalOverride.get(streamKey) ??
       LiveStreamControllerService.FRAME_BROADCAST_MIN_MS;
@@ -669,14 +669,14 @@ export class LiveStreamControllerService implements LiveStreamController {
     }
 
     try {
-      await this.liveStreamEventStore.appendEvent(agentId, sessionId, finalEvent);
+      await this.liveStreamEventStore.appendEvent(employeeId, sessionId, finalEvent);
       if (finalEvent.status === 'ended' || finalEvent.status === 'error') {
         this.streamCreatedAt.delete(key);
         this.lastFrameBroadcastTime.delete(key);
       }
     } catch (error) {
       console.warn(
-        `⚠️ [LiveStreamControllerService] Failed to append event for ${agentId}/${sessionId}:`,
+        `⚠️ [LiveStreamControllerService] Failed to append event for ${employeeId}/${sessionId}:`,
         error
       );
     }
@@ -699,9 +699,9 @@ export class LiveStreamControllerService implements LiveStreamController {
           Array.isArray(finalEvent.frames) &&
           finalEvent.frames.some(f => f.type === 'terminal' && f.path);
         if (!hasTerminalFrames) {
-          await this.persistTerminalBacklogContinuously(agentId, sessionId, finalEvent.streamId);
+          await this.persistTerminalBacklogContinuously(employeeId, sessionId, finalEvent.streamId);
         }
-        this.ensureSessionStateManifest(agentId, sessionId);
+        this.ensureSessionStateManifest(employeeId, sessionId);
       }
     }
 
@@ -713,7 +713,7 @@ export class LiveStreamControllerService implements LiveStreamController {
 
     try {
       if (canBroadcastFrame && isVisualFrameEvent && finalEvent.streamId) {
-        await this.waitForVisualFrameWrites(agentId, sessionId, finalEvent.streamId);
+        await this.waitForVisualFrameWrites(employeeId, sessionId, finalEvent.streamId);
       }
 
       const activeSessions = getActiveProviderInvocations(true);
@@ -734,7 +734,7 @@ export class LiveStreamControllerService implements LiveStreamController {
         const eventPayload = {
           type: 'live_stream_event' as const,
           sessionId,
-          agentId,
+          employeeId,
           event: finalEvent,
         };
 
@@ -785,20 +785,20 @@ export class LiveStreamControllerService implements LiveStreamController {
       }
     } catch (error) {
       console.warn(
-        `⚠️ [LiveStreamControllerService] Failed to broadcast event for ${agentId}/${sessionId}:`,
+        `⚠️ [LiveStreamControllerService] Failed to broadcast event for ${employeeId}/${sessionId}:`,
         error
       );
     }
   }
 
   private async waitForVisualFrameWrites(
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     streamId: string
   ): Promise<void> {
     try {
       await Promise.race([
-        this.streamStateRepository.waitForPendingFrameWrites(agentId, sessionId, streamId),
+        this.streamStateRepository.waitForPendingFrameWrites(employeeId, sessionId, streamId),
         new Promise(resolve => setTimeout(resolve, 2000)),
       ]);
     } catch {
@@ -807,8 +807,8 @@ export class LiveStreamControllerService implements LiveStreamController {
   }
 
   async annotateStreamAction(params: AnnotateParams): Promise<void> {
-    const { agentId, sessionId, streamId, streamType, toolResult } = params;
-    if (!agentId || !sessionId || !streamId) {
+    const { employeeId, sessionId, streamId, streamType, toolResult } = params;
+    if (!employeeId || !sessionId || !streamId) {
       // Missing identifiers is expected in some cases - not worth warning
       return;
     }
@@ -826,7 +826,7 @@ export class LiveStreamControllerService implements LiveStreamController {
       ((toolResult as any)._meta as Record<string, unknown>).streamId = streamId;
     }
 
-    await this.annotateLiveStreamWithAction(agentId, sessionId, streamId, toolResult, streamType);
+    await this.annotateLiveStreamWithAction(employeeId, sessionId, streamId, toolResult, streamType);
   }
 
   private normalizeReason(value: unknown): string | null {
@@ -867,8 +867,8 @@ export class LiveStreamControllerService implements LiveStreamController {
   }
 
   async persistStreamSnapshot(params: PersistParams): Promise<void> {
-    const { agentId, sessionId, streamId, streamType, snapshot } = params;
-    if (!agentId || !sessionId || !streamId) {
+    const { employeeId, sessionId, streamId, streamType, snapshot } = params;
+    if (!employeeId || !sessionId || !streamId) {
       console.warn(
         '[LiveStreamControllerService] Missing identifiers for snapshot persistence',
         params
@@ -878,13 +878,13 @@ export class LiveStreamControllerService implements LiveStreamController {
 
     const normalizedSnapshot: LiveStreamSnapshotPayload = { ...snapshot };
     normalizedSnapshot.sessionId = sessionId;
-    normalizedSnapshot.agentId = agentId;
+    normalizedSnapshot.employeeId = employeeId;
     await this.populateEventIdentity(normalizedSnapshot);
 
     const resolvedStreamId = this.resolvePublishedStreamId(streamId, normalizedSnapshot);
     if (!resolvedStreamId) {
       console.warn('[LiveStreamControllerService] Missing streamId for snapshot persistence', {
-        agentId,
+        employeeId,
         sessionId,
         streamId,
         snapshot: normalizedSnapshot,
@@ -933,13 +933,13 @@ export class LiveStreamControllerService implements LiveStreamController {
     }
 
     await controller.persistSnapshot(
-      { agentId, sessionId, streamId: resolvedStreamId, streamType },
+      { employeeId, sessionId, streamId: resolvedStreamId, streamType },
       finalSnapshot
     );
   }
 
-  async clearStreamAnnotation(agentId: string, sessionId: string, streamId: string): Promise<void> {
-    const state = this.streamStateRepository.loadState(agentId, sessionId);
+  async clearStreamAnnotation(employeeId: string, sessionId: string, streamId: string): Promise<void> {
+    const state = this.streamStateRepository.loadState(employeeId, sessionId);
     const currentStream = state[streamId];
 
     if (!currentStream || !currentStream.appId) {
@@ -950,10 +950,10 @@ export class LiveStreamControllerService implements LiveStreamController {
     }
 
     const now = Date.now();
-    await this.streamStateRepository.persistLiveStreamSnapshot(agentId, sessionId, streamId, {
+    await this.streamStateRepository.persistLiveStreamSnapshot(employeeId, sessionId, streamId, {
       streamId,
       sessionId,
-      agentId,
+      employeeId,
       appId: currentStream.appId,
       appName: currentStream.appName ?? 'Stream',
       windowId: currentStream.windowId ?? streamId,
@@ -971,19 +971,19 @@ export class LiveStreamControllerService implements LiveStreamController {
    * This returns the in-memory state, ensuring up-to-date data even before disk flush.
    * For historical sessions, also discovers frame files from disk for visual streams.
    */
-  getStreamStateAsync(agentId: string, sessionId: string): Promise<Record<string, any>> {
-    return this.streamStateRepository.loadStateWithFramesAsync(agentId, sessionId);
+  getStreamStateAsync(employeeId: string, sessionId: string): Promise<Record<string, any>> {
+    return this.streamStateRepository.loadStateWithFramesAsync(employeeId, sessionId);
   }
 
-  getStreamState(agentId: string, sessionId: string): Record<string, any> {
-    return this.streamStateRepository.loadStateWithFrames(agentId, sessionId);
+  getStreamState(employeeId: string, sessionId: string): Record<string, any> {
+    return this.streamStateRepository.loadStateWithFrames(employeeId, sessionId);
   }
 
   /**
    * Resolve the canonical browser frame source path.
    */
   private resolveBrowserFrameSourcePath(
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     streamId: string
   ): string | null {
@@ -992,7 +992,7 @@ export class LiveStreamControllerService implements LiveStreamController {
     return this.storageManager.getFullFilePath(
       [
         'agents',
-        agentId,
+        employeeId,
         'sessions',
         sessionId,
         'browsers',
@@ -1011,19 +1011,19 @@ export class LiveStreamControllerService implements LiveStreamController {
    * Uses session-level lock to prevent race conditions on state.json writes.
    */
   private async persistTerminalBacklogContinuously(
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     streamId: string
   ): Promise<void> {
     // Session-level lock to prevent concurrent state.json writes
-    const sessionKey = `${agentId}:${sessionId}`;
+    const sessionKey = `${employeeId}:${sessionId}`;
 
     // Wait for any in-progress persistence operations on this session
     const previousLock = this.persistLocks.get(sessionKey) ?? Promise.resolve();
 
     // Create new lock by chaining to previous
     const currentLock = previousLock.then(() =>
-      this._persistTerminalBacklogContinuouslyImpl(agentId, sessionId, streamId)
+      this._persistTerminalBacklogContinuouslyImpl(employeeId, sessionId, streamId)
     );
 
     // Update lock map
@@ -1045,7 +1045,7 @@ export class LiveStreamControllerService implements LiveStreamController {
    * Called by persistTerminalBacklogContinuously with session lock held.
    */
   private async _persistTerminalBacklogContinuouslyImpl(
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     streamId: string
   ): Promise<void> {
@@ -1054,7 +1054,7 @@ export class LiveStreamControllerService implements LiveStreamController {
 
       // Extract raw terminal ID from stream state
       // streamId is sanitized (terminal_uuid), but storage expects raw format (terminal-uuid)
-      const state = this.streamStateRepository.loadState(agentId, sessionId);
+      const state = this.streamStateRepository.loadState(employeeId, sessionId);
       const currentStream = state[streamId];
       const rawTerminalId =
         currentStream?.windowId || // windowId stores the terminal ID
@@ -1072,7 +1072,7 @@ export class LiveStreamControllerService implements LiveStreamController {
         backlog = await terminalService.getTerminalBacklogSnapshot(
           terminalLookupId ?? streamId,
           sessionId,
-          agentId
+          employeeId
         );
       }
 
@@ -1096,7 +1096,7 @@ export class LiveStreamControllerService implements LiveStreamController {
       this.maybePruneTimestampedTerminalBacklogs(terminalAssetsDir, streamId);
 
       // Update stream state with backlog as a terminal frame
-      const updatedState = this.streamStateRepository.loadState(agentId, sessionId);
+      const updatedState = this.streamStateRepository.loadState(employeeId, sessionId);
       const streamToUpdate = updatedState[streamId];
 
       if (streamToUpdate) {
@@ -1110,15 +1110,15 @@ export class LiveStreamControllerService implements LiveStreamController {
         // Create terminal frame pointing to the asset file (with timestamp for unique frames)
         const terminalFrame: TerminalFrame = {
           type: 'terminal',
-          path: this.buildTerminalBacklogPath(agentId, sessionId, streamId),
+          path: this.buildTerminalBacklogPath(employeeId, sessionId, streamId),
           format: 'ansi',
           timestamp: now,
         };
 
-        await this.streamStateRepository.persistLiveStreamSnapshot(agentId, sessionId, streamId, {
+        await this.streamStateRepository.persistLiveStreamSnapshot(employeeId, sessionId, streamId, {
           streamId,
           sessionId,
-          agentId,
+          employeeId,
           appId: streamToUpdate.appId,
           appName: streamToUpdate.appName ?? 'Terminal',
           windowId: streamToUpdate.windowId ?? streamId,
@@ -1130,7 +1130,7 @@ export class LiveStreamControllerService implements LiveStreamController {
           frames: [terminalFrame],
         });
 
-        this.ensureSessionStateManifest(agentId, sessionId);
+        this.ensureSessionStateManifest(employeeId, sessionId);
       }
     } catch (error) {
       console.warn(
@@ -1140,7 +1140,7 @@ export class LiveStreamControllerService implements LiveStreamController {
     }
   }
 
-  private buildTerminalBacklogPath(agentId: string, sessionId: string, streamId: string): string {
+  private buildTerminalBacklogPath(employeeId: string, sessionId: string, streamId: string): string {
     const filename = `${streamId}.ansi`;
     return `/session-assets/sessions/${sessionId}/terminal-assets/${filename}`;
   }
@@ -1209,8 +1209,8 @@ export class LiveStreamControllerService implements LiveStreamController {
     }
   }
 
-  private ensureSessionStateManifest(agentId: string, sessionId: string): void {
-    const key = `${agentId}:${sessionId}`;
+  private ensureSessionStateManifest(employeeId: string, sessionId: string): void {
+    const key = `${employeeId}:${sessionId}`;
     if (this.ensuredStateManifest.has(key)) {
       return;
     }
@@ -1226,11 +1226,11 @@ export class LiveStreamControllerService implements LiveStreamController {
         fs.writeFileSync(statePath, '{}');
       } catch (error) {
         console.warn(
-          `⚠️ [LiveStreamControllerService] Failed to create initial state manifest for ${agentId}/${sessionId}:`,
+          `⚠️ [LiveStreamControllerService] Failed to create initial state manifest for ${employeeId}/${sessionId}:`,
           error
         );
       }
-      this.streamStateRepository.flushPendingStateWrites(agentId, sessionId);
+      this.streamStateRepository.flushPendingStateWrites(employeeId, sessionId);
     }
 
     if (fs.existsSync(statePath)) {
@@ -1239,7 +1239,7 @@ export class LiveStreamControllerService implements LiveStreamController {
   }
 
   private async annotateLiveStreamWithAction(
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     streamId: string,
     toolResult: { _meta?: Record<string, unknown> },
@@ -1345,7 +1345,7 @@ export class LiveStreamControllerService implements LiveStreamController {
       return;
     }
 
-    const state = this.streamStateRepository.loadState(agentId, sessionId);
+    const state = this.streamStateRepository.loadState(employeeId, sessionId);
     let resolvedStreamId = streamId;
     let currentStream = state[resolvedStreamId];
 
@@ -1439,7 +1439,7 @@ export class LiveStreamControllerService implements LiveStreamController {
         annotations: [],
       };
       // Persist the new stream immediately
-      this.streamStateRepository.updateStream(agentId, sessionId, resolvedStreamId, currentStream);
+      this.streamStateRepository.updateStream(employeeId, sessionId, resolvedStreamId, currentStream);
     }
 
     const currentDisplayName = pickFirstNonEmptyString(
@@ -1547,7 +1547,7 @@ export class LiveStreamControllerService implements LiveStreamController {
         ) {
           if (hasMetadataUpdates) {
             this.streamStateRepository.updateStream(
-              agentId,
+              employeeId,
               sessionId,
               resolvedStreamId,
               updatePayload
@@ -1586,7 +1586,7 @@ export class LiveStreamControllerService implements LiveStreamController {
     }
 
     // Update stream state with new annotation
-    this.streamStateRepository.updateStream(agentId, sessionId, resolvedStreamId, updatePayload);
+    this.streamStateRepository.updateStream(employeeId, sessionId, resolvedStreamId, updatePayload);
 
     if (!streamExisted) {
       return;
@@ -1600,7 +1600,7 @@ export class LiveStreamControllerService implements LiveStreamController {
         (currentStream.appId ? getStreamTypeFromAppId(currentStream.appId) : null) ||
         fallbackStreamType;
       await this.broadcastAnnotationEvent(
-        agentId,
+        employeeId,
         sessionId,
         resolvedStreamId,
         resolvedStreamType,
@@ -1842,7 +1842,7 @@ export class LiveStreamControllerService implements LiveStreamController {
   }
 
   private async broadcastAnnotationEvent(
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     streamId: string,
     streamType: string,
@@ -1862,7 +1862,7 @@ export class LiveStreamControllerService implements LiveStreamController {
       const event: LiveStream = {
         streamId,
         sessionId,
-        agentId,
+        employeeId,
         appId: streamSnapshot?.appId ?? identity.appId,
         appName: streamSnapshot?.appName ?? identity.appName,
         windowId: streamSnapshot?.windowId ?? identity.windowId,
@@ -1885,7 +1885,7 @@ export class LiveStreamControllerService implements LiveStreamController {
             ? (payload.annotations[payload.annotations.length - 1]?.timestamp ?? Date.now())
             : (streamSnapshot?.latestAnnotationTimestamp ?? null),
       };
-      await this.publishEvent(agentId, sessionId, event);
+      await this.publishEvent(employeeId, sessionId, event);
     } catch (error) {
       console.warn(
         '[LiveStreamControllerService] Failed to broadcast live stream annotation event:',
@@ -1971,19 +1971,19 @@ export class LiveStreamControllerService implements LiveStreamController {
   }
 
   async findStreamForToolContext(params: {
-    agentId: string;
+    employeeId: string;
     sessionId: string;
     normalizedToolId?: string;
     hints?: StreamIdentityHints;
   }): Promise<LiveStream | null> {
-    const { agentId, sessionId } = params;
-    if (!agentId || !sessionId) {
+    const { employeeId, sessionId } = params;
+    if (!employeeId || !sessionId) {
       return null;
     }
 
     let streams: LiveStream[] = [];
     try {
-      const state = this.streamStateRepository.loadStateWithFrames(agentId, sessionId);
+      const state = this.streamStateRepository.loadStateWithFrames(employeeId, sessionId);
       streams = Object.values(state)
         .map(entry => (this.isValidLiveStreamEntry(entry) ? (entry as LiveStream) : null))
         .filter((entry): entry is LiveStream => Boolean(entry));
@@ -2009,7 +2009,7 @@ export class LiveStreamControllerService implements LiveStreamController {
   }
 
   async getLatestVisualFrameForIdentity(params: {
-    agentId: string;
+    employeeId: string;
     sessionId: string;
     streamId?: string | null;
     appId?: string | null;
@@ -2019,14 +2019,14 @@ export class LiveStreamControllerService implements LiveStreamController {
     windowName?: string | null;
     streamType?: LiveStreamType | string | null;
   }): Promise<{ frame: VisualFrame | null; stream: LiveStream | null; streamId: string | null }> {
-    const { agentId, sessionId } = params;
-    if (!agentId || !sessionId) {
+    const { employeeId, sessionId } = params;
+    if (!employeeId || !sessionId) {
       return { frame: null, stream: null, streamId: params.streamId ?? null };
     }
 
     let streams: LiveStream[] = [];
     try {
-      const state = this.streamStateRepository.loadStateWithFrames(agentId, sessionId);
+      const state = this.streamStateRepository.loadStateWithFrames(employeeId, sessionId);
       streams = Object.values(state)
         .map(entry => (this.isValidLiveStreamEntry(entry) ? (entry as LiveStream) : null))
         .filter((entry): entry is LiveStream => Boolean(entry));
@@ -2308,16 +2308,16 @@ export class LiveStreamControllerService implements LiveStreamController {
   async finalizeSessionBeforeCancel(options: FinalizeSessionBeforeCancelOptions): Promise<void> {
     const {
       sessionId,
-      agentId,
+      employeeId,
       desktopService,
       desktopCapturerService,
       terminalService,
       storageManager,
     } = options;
 
-    const resolvedAgentId = this.resolveAgentIdForSession(sessionId, agentId, storageManager);
+    const resolvedEmployeeId = this.resolveEmployeeIdForSession(sessionId, employeeId, storageManager);
 
-    if (!resolvedAgentId) {
+    if (!resolvedEmployeeId) {
       console.warn(
         `⚠️ [LiveStreamControllerService] Unable to resolve agent for session ${sessionId}; skipping finalization`
       );
@@ -2327,7 +2327,7 @@ export class LiveStreamControllerService implements LiveStreamController {
     // Run finalization synchronously to ensure it completes before terminal/browser sessions are closed
     await this.performFullSessionFinalization({
       sessionId,
-      agentId: resolvedAgentId,
+      employeeId: resolvedEmployeeId,
       desktopService,
       desktopCapturerService,
       terminalService,
@@ -2349,9 +2349,9 @@ export class LiveStreamControllerService implements LiveStreamController {
   }
 
   private async performFullSessionFinalization(
-    options: FinalizeSessionBeforeCancelOptions & { agentId: string }
+    options: FinalizeSessionBeforeCancelOptions & { employeeId: string }
   ): Promise<void> {
-    const { sessionId, agentId, desktopService, desktopCapturerService, terminalService } = options;
+    const { sessionId, employeeId, desktopService, desktopCapturerService, terminalService } = options;
 
     // Skip if already finalized
     if (this.finalizedSessions.has(sessionId) || this.backgroundFinalizationJobs.has(sessionId)) {
@@ -2370,7 +2370,7 @@ export class LiveStreamControllerService implements LiveStreamController {
     await this.streamStateRepository.flushAllPendingWrites();
     verboseLog(`✅ [LiveStreamControllerService] All writes flushed for ${sessionId}`);
 
-    await this.promoteBrowserStreamsToReplay(agentId, sessionId).catch(error => {
+    await this.promoteBrowserStreamsToReplay(employeeId, sessionId).catch(error => {
       console.warn(
         `⚠️ [LiveStreamControllerService] Failed to finalize browser session ${sessionId}:`,
         error
@@ -2390,7 +2390,7 @@ export class LiveStreamControllerService implements LiveStreamController {
     }
 
     // Finalize all remaining streams (terminals, desktop, app, etc.)
-    await this.finalizeResidualStreams(agentId, sessionId, terminalService, desktopService);
+    await this.finalizeResidualStreams(employeeId, sessionId, terminalService, desktopService);
 
     // Flush all pending state writes to ensure persistence before session ends
     verboseLog(`🔄 [LiveStreamControllerService] Flushing pending writes for ${sessionId}...`);
@@ -2408,14 +2408,14 @@ export class LiveStreamControllerService implements LiveStreamController {
 
 
   private async finalizeBrowserFrames(
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     streamId: string,
     _entry: any
   ): Promise<{ frameCount: number; framePaths: string[]; localPaths: string[] } | null> {
     try {
       const sanitizedStreamId = this.sanitizeBrowserStreamIdForPath(streamId);
-      const sourcePath = this.resolveBrowserFrameSourcePath(agentId, sessionId, streamId);
+      const sourcePath = this.resolveBrowserFrameSourcePath(employeeId, sessionId, streamId);
       if (!sourcePath) {
         console.warn(
           `⚠️ [LiveStreamControllerService] No browser frame source found for ${streamId}`
@@ -2505,8 +2505,8 @@ export class LiveStreamControllerService implements LiveStreamController {
     }
   }
 
-  private async promoteBrowserStreamsToReplay(agentId: string, sessionId: string): Promise<void> {
-    const state = this.streamStateRepository.loadState(agentId, sessionId);
+  private async promoteBrowserStreamsToReplay(employeeId: string, sessionId: string): Promise<void> {
+    const state = this.streamStateRepository.loadState(employeeId, sessionId);
     // Derive streamType from appId if not present
     const entries = Object.entries(state).filter(([, entry]) => {
       const streamType =
@@ -2537,23 +2537,23 @@ export class LiveStreamControllerService implements LiveStreamController {
 
       // Copy browser frames to numbered sequence for playback
       // Frames are continuously persisted, just organize them for replay
-      await this.finalizeBrowserFrames(agentId, sessionId, streamId, entry);
+      await this.finalizeBrowserFrames(employeeId, sessionId, streamId, entry);
     }
   }
 
   private async finalizeResidualStreams(
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     terminalService?: TerminalService,
     desktopService?: DesktopService
   ): Promise<void> {
-    const state = this.streamStateRepository.loadState(agentId, sessionId);
+    const state = this.streamStateRepository.loadState(employeeId, sessionId);
 
     // Get all terminal IDs that need backlog finalization
     const terminalBacklogs = new Map<string, string>();
     if (terminalService) {
       try {
-        const terminalIds = terminalService.getTerminalIdsFromStorage(agentId, sessionId);
+        const terminalIds = terminalService.getTerminalIdsFromStorage(employeeId, sessionId);
         verboseLog(
           `🔍 [LiveStreamControllerService] Found ${terminalIds.length} terminal(s) in storage for session ${sessionId}`
         );
@@ -2562,7 +2562,7 @@ export class LiveStreamControllerService implements LiveStreamController {
             const backlog = await terminalService.getTerminalBacklogSnapshot(
               windowId,
               sessionId,
-              agentId
+              employeeId
             );
             verboseLog(`🔍 [LiveStreamControllerService] Got backlog for ${windowId}:`, {
               backlogLength: backlog?.length ?? 0,
@@ -2612,7 +2612,7 @@ export class LiveStreamControllerService implements LiveStreamController {
           : undefined;
 
       if (entry.appId === WELL_KNOWN_APP_IDS.CHAT) {
-        this.streamStateRepository.updateStream(agentId, sessionId, streamId, {
+        this.streamStateRepository.updateStream(employeeId, sessionId, streamId, {
           status: 'ended',
           updatedAt: Date.now(),
         });
@@ -2640,7 +2640,7 @@ export class LiveStreamControllerService implements LiveStreamController {
           verboseLog(
             `👻 [LiveStreamControllerService] treating ${streamId} as ghost terminal (empty) - marking ended without snapshot`
           );
-          this.streamStateRepository.updateStream(agentId, sessionId, streamId, {
+          this.streamStateRepository.updateStream(employeeId, sessionId, streamId, {
             status: 'ended',
             updatedAt: Date.now(),
           });
@@ -2648,7 +2648,7 @@ export class LiveStreamControllerService implements LiveStreamController {
         }
 
         const backlog = windowId ? terminalBacklogs.get(windowId) : undefined;
-        await this.finalizeTerminalStream(agentId, sessionId, streamId, entry, backlog);
+        await this.finalizeTerminalStream(employeeId, sessionId, streamId, entry, backlog);
         continue;
       }
 
@@ -2657,7 +2657,7 @@ export class LiveStreamControllerService implements LiveStreamController {
         if (desktopService) {
           try {
             await desktopService.stopDesktopStream(
-              agentId,
+              employeeId,
               sessionId,
               streamId,
               'cancelled',
@@ -2674,7 +2674,7 @@ export class LiveStreamControllerService implements LiveStreamController {
       }
 
       // Frames are continuously persisted - just update status to 'ended'
-      this.streamStateRepository.updateStream(agentId, sessionId, streamId, {
+      this.streamStateRepository.updateStream(employeeId, sessionId, streamId, {
         status: 'ended',
         updatedAt: Date.now(),
       });
@@ -2682,7 +2682,7 @@ export class LiveStreamControllerService implements LiveStreamController {
   }
 
   private async finalizeTerminalStream(
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     streamId: string,
     _entry: any,
@@ -2692,11 +2692,11 @@ export class LiveStreamControllerService implements LiveStreamController {
     // (frames with terminal text are already continuously persisted during streaming)
     const normalizedBacklog = backlog && backlog.trim().length > 0 ? backlog : undefined;
     if (normalizedBacklog) {
-      await this.persistTerminalBacklogAsset(agentId, sessionId, streamId, normalizedBacklog);
+      await this.persistTerminalBacklogAsset(employeeId, sessionId, streamId, normalizedBacklog);
     }
 
     // Frames are continuously persisted - just update status to 'ended'
-    this.streamStateRepository.updateStream(agentId, sessionId, streamId, {
+    this.streamStateRepository.updateStream(employeeId, sessionId, streamId, {
       status: 'ended',
       updatedAt: Date.now(),
     });
@@ -2713,7 +2713,7 @@ export class LiveStreamControllerService implements LiveStreamController {
   }
 
   private async persistTerminalBacklogAsset(
-    agentId: string,
+    employeeId: string,
     sessionId: string,
     streamId: string,
     backlog: string
@@ -2748,7 +2748,7 @@ export class LiveStreamControllerService implements LiveStreamController {
 
       await fs.promises.writeFile(filePath, backlog, 'utf-8');
 
-      const assetUri = this.buildSessionAssetUri(agentId, sessionId, ['terminal-assets', fileName]);
+      const assetUri = this.buildSessionAssetUri(employeeId, sessionId, ['terminal-assets', fileName]);
       return { assetUri };
     } catch (error) {
       console.warn(
@@ -2759,8 +2759,8 @@ export class LiveStreamControllerService implements LiveStreamController {
     }
   }
 
-  private buildSessionAssetUri(agentId: string, sessionId: string, segments: string[]): string {
-    const encodedAgent = encodeURIComponent(agentId);
+  private buildSessionAssetUri(employeeId: string, sessionId: string, segments: string[]): string {
+    const encodedAgent = encodeURIComponent(employeeId);
     const encodedSession = encodeURIComponent(sessionId);
     const encodedSegments = segments.map(segment =>
       encodeURIComponent(segment).replace(/%2F/gi, '/')
@@ -2770,13 +2770,13 @@ export class LiveStreamControllerService implements LiveStreamController {
 
 
 
-  private resolveAgentIdForSession(
+  private resolveEmployeeIdForSession(
     sessionId: string,
-    providedAgentId: string | undefined,
+    providedEmployeeId: string | undefined,
     storageManager: FileStorageManager
   ): string | null {
-    if (providedAgentId && providedAgentId.trim().length > 0) {
-      return providedAgentId.trim();
+    if (providedEmployeeId && providedEmployeeId.trim().length > 0) {
+      return providedEmployeeId.trim();
     }
 
     try {
@@ -2786,7 +2786,7 @@ export class LiveStreamControllerService implements LiveStreamController {
       if (!fs.existsSync(sessionPath)) {
         return null;
       }
-      return readSessionAgentIdFromPath(sessionPath);
+      return readSessionEmployeeIdFromPath(sessionPath);
     } catch (error) {
       console.warn(
         `⚠️ [LiveStreamControllerService] Failed to infer agent for session ${sessionId}:`,

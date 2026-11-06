@@ -3,7 +3,7 @@ import { create } from 'zustand';
 import type { RemoteHeaderDeviceOption } from '../components/aglit/RemoteDeviceSelector';
 
 interface AgentConfigTarget {
-  agentId: string;
+  employeeId: string;
   agentName?: string | null;
   initialAgentConfig?: Record<string, unknown> | null;
   device?: RemoteHeaderDeviceOption | null;
@@ -19,13 +19,13 @@ interface AgentConfigState {
 }
 
 const normalizeTarget = (target: AgentConfigTarget | null): AgentConfigTarget | null => {
-  const agentId = target?.agentId?.trim();
-  if (!agentId) {
+  const employeeId = target?.employeeId?.trim();
+  if (!employeeId) {
     return null;
   }
   const agentName = target?.agentName?.trim() || null;
   return {
-    agentId,
+    employeeId,
     agentName,
     ...(target?.device ? { device: target.device } : {}),
     ...(target?.initialAgentConfig &&

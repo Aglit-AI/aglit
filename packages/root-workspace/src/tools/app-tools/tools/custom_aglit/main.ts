@@ -33,7 +33,7 @@ type AglitAction = 'view' | 'launch_agent' | 'execute_js' | 'view_logs' | 'click
 type AglitInput = {
   action: AglitAction;
   agentName?: string;
-  agentId?: string;
+  employeeId?: string;
   code?: string;
   logSource?: string;
   logLines?: number;
@@ -108,7 +108,7 @@ const normalizeInput = (raw: Record<string, unknown>): AglitInput => {
   return {
     action,
     agentName: parseString(raw.agentName),
-    agentId: parseString(raw.agentId),
+    employeeId: parseString(raw.employeeId),
     code: parseString(raw.code),
     logSource: parseString(raw.logSource),
     logLines: parseNumber(raw.logLines),
@@ -261,8 +261,8 @@ const viewApp = async (input: AglitInput): Promise<ViewResult> => {
 const launchAgent = async (
   input: AglitInput
 ): Promise<{ name?: string; id?: string; success: boolean; error?: string }> => {
-  if (!input.agentName && !input.agentId) {
-    return { success: false, error: 'Either agentName or agentId is required' };
+  if (!input.agentName && !input.employeeId) {
+    return { success: false, error: 'Either agentName or employeeId is required' };
   }
 
   // Get the current view to find the agent
@@ -305,29 +305,29 @@ const launchAgent = async (
   }
 
   // Launch by agent ID using JavaScript injection
-  if (input.agentId) {
+  if (input.employeeId) {
     const jsCode = `
       // Try to navigate to agent
-      const agentId = '${input.agentId}';
+      const employeeId = '${input.employeeId}';
       if (window.location.pathname.includes('/agents/')) {
-        window.location.href = '/agents/' + agentId;
+        window.location.href = '/agents/' + employeeId;
       } else {
         // Try to find and use router
         const pushState = window.history.pushState;
-        window.history.pushState({}, '', '/agents/' + agentId);
+        window.history.pushState({}, '', '/agents/' + employeeId);
         window.dispatchEvent(new PopStateEvent('popstate'));
       }
-      return { navigated: true, agentId };
+      return { navigated: true, employeeId };
     `;
 
     const jsResponse = await runTool({
       toolName: 'p1_system_execute_app_js',
       args: { code: jsCode, timeout: 5000 },
-      reason: `Navigate to agent: ${input.agentId}`,
+      reason: `Navigate to agent: ${input.employeeId}`,
     });
 
     const jsResult = unwrapToolResult(jsResponse);
-    return { success: !jsResult?.isError, id: input.agentId };
+    return { success: !jsResult?.isError, id: input.employeeId };
   }
 
   return { success: false, error: 'No agent identifier provided' };

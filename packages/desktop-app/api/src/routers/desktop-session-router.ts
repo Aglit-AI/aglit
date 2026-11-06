@@ -28,14 +28,14 @@ export function createDesktopSessionRouter(
     prefix: 'desktop-sessions',
   });
 
-  // List all desktop sessions, optionally filtered by agentId
+  // List all desktop sessions, optionally filtered by employeeId
   const listSessionsHandler = async (req: Request, res: Response) => {
     try {
-      const { agentId } = req.query;
+      const { employeeId } = req.query;
 
       let sessions;
-      if (agentId && typeof agentId === 'string') {
-        sessions = deps.desktopService.getAgentSessions(agentId);
+      if (employeeId && typeof employeeId === 'string') {
+        sessions = deps.desktopService.getAgentSessions(employeeId);
       } else {
         sessions = deps.desktopService.getAllSessions();
       }
@@ -51,13 +51,13 @@ export function createDesktopSessionRouter(
   const getSessionHandler = async (req: Request, res: Response) => {
     try {
       const { sessionId } = req.params;
-      const { agentId } = req.query;
+      const { employeeId } = req.query;
 
-      if (!agentId || typeof agentId !== 'string') {
-        return res.status(400).json({ error: 'agentId query parameter is required' });
+      if (!employeeId || typeof employeeId !== 'string') {
+        return res.status(400).json({ error: 'employeeId query parameter is required' });
       }
 
-      const session = deps.desktopService.getSession(sessionId, agentId);
+      const session = deps.desktopService.getSession(sessionId, employeeId);
 
       if (!session) {
         return res.status(404).json({ error: 'Session not found' });

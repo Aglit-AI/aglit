@@ -996,7 +996,7 @@ export const mobileAppStyles = StyleSheet.create({
     fontWeight: '600',
     fontSize: 13,
   },
-  shortcutAgentId: {
+  shortcutEmployeeId: {
     color: '#94a3b8',
     fontSize: 11,
   },

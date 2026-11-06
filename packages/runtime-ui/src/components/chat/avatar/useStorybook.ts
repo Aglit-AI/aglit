@@ -1,0 +1,54 @@
+import type { P1AvatarInput } from '@aglit-ai/types';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { executeTool } from '../../../hooks/useToolsAPI';
+import { DEFAULT_STORYBOOK, type StorybookSettings } from './avatarPresentation';
+export type StorybookArguments = Record<string, unknown> & { action: P1AvatarInput['action'] };
+export type StorybookScope = { employeeId: string; sessionId: string; deviceId?: string | null };
+export type StorybookResult = { success: boolean; state: StorybookSettings; error?: string; url?: string; format?: 'image' | 'gif' | 'vrm'; downloadUrl?: string };
+export function useStorybook(scope: StorybookScope | null, enabled: boolean) {
+  const scopeKey = JSON.stringify([scope?.employeeId, scope?.sessionId, scope?.deviceId]);
+  const activeScope = useRef(scopeKey); activeScope.current = scopeKey;
+  const stateScope = useRef(scopeKey);
+  const [settings, setSettings] = useState<StorybookSettings>(DEFAULT_STORYBOOK);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const generation = useRef(0);
+  const revision = useRef(0);
+  const mutating = useRef(false);
+  const latest = useRef(settings); latest.current = settings;
+  const run = useCallback(async (args: StorybookArguments): Promise<StorybookResult> => {
+    if (!scope) throw Error('Open a chat before changing its avatar.');
+    const owned = generation.current;
+    const mutation = args.action !== 'get';
+    if (mutating.current) {
+      if (!mutation) return { success: true, state: latest.current };
+      throw Error('Wait for the current avatar change to finish.');
+    }
+    if (mutation) { revision.current++; mutating.current = true; setBusy(true); }
+    const startedRevision = revision.current;
+    try {
+      const response = await executeTool({ toolName: 'p1_avatar', args: args as P1AvatarInput, employeeId: scope.employeeId, sessionId: scope.sessionId, deviceId: scope.deviceId ?? undefined, userHidden: true, persistExecution: args.action !== 'get', x_aglit_ai_tool_reason: `UI: ${String(args.action).replace(/_/g, ' ')} for this voice-mode storybook` });
+      if (!response.success) throw Error(response.error ?? 'The storybook tool is unavailable in this runtime.');
+      let data = response.data as StorybookResult | undefined;
+      if (!data?.state) {
+        for (const block of (response.raw as { content?: { type: string; text?: string }[] } | undefined)?.content ?? []) if (block.type === 'text' && block.text) { try { const parsed = JSON.parse(block.text); if (parsed.state || parsed.error) data = parsed; } catch {} }
+      }
+      if (!data?.success || !data.state) throw Error(data?.error ?? 'The storybook tool is unavailable in this runtime.');
+      if (activeScope.current === scopeKey && owned === generation.current && startedRevision === revision.current) { latest.current = data.state; setSettings(data.state); setError(null); }
+      return data;
+    } catch (failure) { if (activeScope.current === scopeKey && owned === generation.current) setError(failure instanceof Error ? failure.message : 'Unable to update avatar.'); throw failure; }
+    finally { if (mutation && owned === generation.current) { mutating.current = false; setBusy(false); } }
+  }, [scope?.employeeId, scope?.sessionId, scope?.deviceId]);
+  useEffect(() => { generation.current++; revision.current++; stateScope.current = scopeKey; mutating.current = false; latest.current = DEFAULT_STORYBOOK; setSettings(DEFAULT_STORYBOOK); setError(null); setBusy(false); return () => { generation.current++; }; }, [scope?.employeeId, scope?.sessionId, scope?.deviceId]);
+  useEffect(() => {
+    if (!enabled || !scope) return;
+    let disposed = false, reading = false;
+    const read = async () => { if (reading || disposed || document.visibilityState === 'hidden') return; reading = true; try { await run({ action: 'get' }); } catch {} finally { reading = false; } };
+    void read();
+    // Agents and UI share the same persisted snapshot; only poll while the avatar is visible.
+    const timer = setInterval(() => void read(), 4000);
+    return () => { disposed = true; clearInterval(timer); };
+  }, [run, enabled]);
+  const current = stateScope.current === scopeKey;
+  return { settings: current ? settings : DEFAULT_STORYBOOK, run, busy: current && busy, error: current ? error : null };
+}

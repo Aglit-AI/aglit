@@ -1,5 +1,6 @@
 import React
 import UIKit
+import Darwin
 
 @objc(MobileComputerExecutionModule)
 final class MobileComputerExecutionModule: RCTEventEmitter {
@@ -15,6 +16,40 @@ final class MobileComputerExecutionModule: RCTEventEmitter {
   private var executionController: MobileComputerExecutionController?
   private var observing = false
   private var invalidated = false
+
+  private let syncFileQueue = DispatchQueue(label: "ai.aglit.folder-sync.files")
+  /** Same-directory POSIX replacement, confined to app-owned sync storage. */
+  @objc func replaceSyncFile(_ source: String, target: String, resolver resolve: @escaping RCTPromiseResolveBlock,
+                            rejecter reject: @escaping RCTPromiseRejectBlock) {
+    syncFileQueue.async {
+      do {
+        let originalDocuments = try FileManager.default.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: false).standardizedFileURL
+        let documents = originalDocuments.resolvingSymlinksInPath().standardizedFileURL
+        func checked(_ value: String, existing: Bool) throws -> URL {
+          guard let url = URL(string: value), url.isFileURL else { throw NSError(domain: "FolderSync", code: 1) }
+          let input = url.standardizedFileURL
+          let prefix = input.path.hasPrefix(originalDocuments.path + "/") ? originalDocuments.path + "/" : documents.path + "/"
+          guard input.path.hasPrefix(prefix) else { throw NSError(domain: "FolderSync", code: 2) }
+          let relative = String(input.path.dropFirst(prefix.count))
+          let file = documents.appendingPathComponent(relative).standardizedFileURL
+          guard relative.range(of: "^on-device-computer/folder-sync/.+|^on-device-computers/[a-f0-9]{64}/(?:legacy|[a-f0-9-]{36})/folder-sync/.+", options: .regularExpression) != nil,
+                file.deletingLastPathComponent().resolvingSymlinksInPath().path == file.deletingLastPathComponent().path else { throw NSError(domain: "FolderSync", code: 3) }
+          if existing || FileManager.default.fileExists(atPath: file.path) {
+            let properties = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+            guard properties.isRegularFile == true, properties.isSymbolicLink != true else { throw NSError(domain: "FolderSync", code: 4) }
+          }
+          return file
+        }
+        let from = try checked(source, existing: true), to = try checked(target, existing: false)
+        guard from.deletingLastPathComponent() == to.deletingLastPathComponent(), from != to else { throw NSError(domain: "FolderSync", code: 5) }
+        let descriptor = Darwin.open(from.path, O_RDONLY | O_NOFOLLOW)
+        guard descriptor >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+        defer { Darwin.close(descriptor) }
+        guard Darwin.fsync(descriptor) == 0, Darwin.rename(from.path, to.path) == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+        resolve(nil)
+      } catch { reject("folder_sync_replace", "Could not safely replace the synced file: " + error.localizedDescription, error) }
+    }
+  }
 
   override static func requiresMainQueueSetup() -> Bool { true }
   override func supportedEvents() -> [String]! { ["MobileComputerExecutionExpired", "MobileComputerExecutionState"] }

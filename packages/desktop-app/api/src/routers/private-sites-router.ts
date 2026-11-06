@@ -74,8 +74,8 @@ export function createPrivateSitesRouter(): Router {
     }
     const name = req.params.site_name;
     const deviceId = getLocalSessionDeviceId();
-    if (Object.keys(req.query).some(key => !['deviceId', 'agentId'].includes(key)) ||
-        req.query.deviceId !== deviceId || typeof req.query.agentId !== 'string' || !req.query.agentId) {
+    if (Object.keys(req.query).some(key => !['deviceId', 'employeeId'].includes(key)) ||
+        req.query.deviceId !== deviceId || typeof req.query.employeeId !== 'string' || !req.query.employeeId) {
       return res.status(400).json({ error: 'Invalid or unknown site routing inputs' });
     }
     const admittedDeviceId = remote.authorizedSessionEventScope?.deviceId;
@@ -84,9 +84,9 @@ export function createPrivateSitesRouter(): Router {
     }
     try {
       const assignment = await resolveKeyBoundEmployeeScope(container.resolve(FileStorageManager), deviceId);
-      const selectedAgent = remote.agentId;
+      const selectedAgent = remote.employeeId;
       if (!assignment || assignment.deviceId !== deviceId || getLocalSessionDeviceId() !== deviceId ||
-          selectedAgent !== assignment.agentId || req.query.agentId !== assignment.agentId) {
+          selectedAgent !== assignment.employeeId || req.query.employeeId !== assignment.employeeId) {
         return res.status(403).json({ error: 'Assigned site workspace scope required' });
       }
     } catch {

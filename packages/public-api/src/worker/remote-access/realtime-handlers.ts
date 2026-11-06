@@ -1,7 +1,7 @@
 import type { Context, Hono } from "hono";
 
 export const REMOTE_DESKTOP_REALTIME_BASE_PATH =
-  "/remote-access/api/employees/:employeeId/chats/:sessionId/remote-desktop/realtime";
+  "/remote-access/api/devices/:deviceId/chats/:sessionId/remote-desktop/realtime";
 export const REMOTE_DESKTOP_REALTIME_SESSIONS_PATH = `${REMOTE_DESKTOP_REALTIME_BASE_PATH}/sessions`;
 export const REMOTE_DESKTOP_REALTIME_SESSION_PATH = `${REMOTE_DESKTOP_REALTIME_SESSIONS_PATH}/:realtimeSessionId`;
 
@@ -72,7 +72,7 @@ const routes: ReadonlyArray<{
   },
   {
     method: "GET",
-    path: `${REMOTE_DESKTOP_REALTIME_BASE_PATH}/agents/:agentId/orchestration`,
+    path: `${REMOTE_DESKTOP_REALTIME_BASE_PATH}/agents/:employeeId/orchestration`,
     handler: "getOrchestration",
   },
 ];
@@ -84,7 +84,7 @@ const matchers = routes.map((route) => ({
 export const matchManagedDeviceRealtimeAuthRoute = (
   method: string,
   pathname: string,
-): { deviceId: string; sessionId: string; agentId: string | null } | null => {
+): { deviceId: string; sessionId: string; employeeId: string | null } | null => {
   for (const route of matchers) {
     if (route.method !== method.toUpperCase()) continue;
     const match = route.pattern.exec(pathname);
@@ -95,7 +95,7 @@ export const matchManagedDeviceRealtimeAuthRoute = (
         ? {
             deviceId,
             sessionId: decodeURIComponent(match[2]),
-            agentId:
+            employeeId:
               route.handler === "getOrchestration"
                 ? decodeURIComponent(match[3])
                 : null,

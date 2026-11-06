@@ -32,7 +32,7 @@ export function createCustomerHostSessionRouter(
         const request = parseCustomerHostRequest(req.body);
         const result =
           request.action === 'approve'
-            ? await service.approve(principal, request.agent_id, request.session_id)
+            ? await service.approve(principal, request.employee_id, request.session_id)
             : await service.execute(principal, request.lease_id, request.request);
         return res.json(result);
       } catch (error) {

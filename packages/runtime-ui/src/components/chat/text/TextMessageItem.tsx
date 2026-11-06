@@ -1246,7 +1246,7 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
                     content={renderedContent}
                     sessionResourceScope={{
                       deviceId: deviceId ?? undefined,
-                      agentId: session.agentId,
+                      employeeId: session.employeeId,
                       sessionId: session.id,
                     }}
                     inlineMediaExclusions={completedTodoProofItems
@@ -1508,7 +1508,7 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
               <span className="flex shrink-0 -space-x-1.5" aria-hidden="true">
                 {subtasks.slice(0, 3).map((subtask, index) => (
                   <span
-                    key={`${subtask.childAgentId}:${subtask.childSessionId}:${index}`}
+                    key={`${subtask.childEmployeeId}:${subtask.childSessionId}:${index}`}
                     className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-slate-950 bg-slate-800 text-sky-200 shadow-sm"
                   >
                     <ToolIcon

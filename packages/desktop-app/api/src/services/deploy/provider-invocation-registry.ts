@@ -5,7 +5,7 @@ export type ProviderInvocationRecord = {
   filename: string;
   record: {
     streamId?: unknown;
-    agentId?: unknown;
+    employeeId?: unknown;
     sessionId?: unknown;
     startTime?: unknown;
     pid?: unknown;

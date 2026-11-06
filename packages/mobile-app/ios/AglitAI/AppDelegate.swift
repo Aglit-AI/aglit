@@ -416,7 +416,7 @@ final class AglitForegroundNotificationPresenter: NSObject {
     let device = notificationText(payload["deviceId"])
     let hasProof = notificationText(payload["proofImageUrl"]) != nil || notificationText(payload["imageUrl"]) != nil
     let audit = hasProof && notificationText(payload["type"]) != "tool_approval_required"
-    let allowed = Set(["agentId", "deviceId", "taskId", "sessionId", "mode", "audit", "loginToken", "followup"])
+    let allowed = Set(["employeeId", "deviceId", "taskId", "sessionId", "mode", "audit", "loginToken", "followup"])
     var components: URLComponents
     var isExplicit = false
     if let explicit = notificationText(payload["deepLink"]),
@@ -430,10 +430,10 @@ final class AglitForegroundNotificationPresenter: NSObject {
       components = URLComponents()
       components.scheme = "aglit-ai"
       if let device {
-        components.host = "employees"
+        components.host = "devices"
         components.percentEncodedPath = "/\(routeComponent(device))/chats/\(routeComponent(session))"
       } else {
-        var agent = notificationText(payload["agentId"])
+        var agent = notificationText(payload["employeeId"])
         if agent == nil, let image = notificationText(payload["proofImageUrl"]) ?? notificationText(payload["imageUrl"]),
            image.hasPrefix("/session-assets/") {
           let parts = image.split(separator: "/")
@@ -448,7 +448,7 @@ final class AglitForegroundNotificationPresenter: NSObject {
     if let device, components.host == "session" {
       let parts = components.path.split(separator: "/")
       if let session = notificationText(payload["sessionId"]) ?? (parts.count >= 2 ? String(parts[1]) : nil) {
-        components.host = "employees"
+        components.host = "devices"
         components.percentEncodedPath = "/\(routeComponent(device))/chats/\(routeComponent(session))"
         components.queryItems = (components.queryItems ?? []).filter { $0.name != "deviceId" }
       }

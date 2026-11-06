@@ -6,7 +6,7 @@ type EmailRoutingStorage = {
 };
 
 type Target = { threadId: string; toEmail: string; subject: string; references: string[] };
-export type EmailRoute<T> = { sessionId: string; agentId: string; target: T; pending: boolean; updatedAt: number };
+export type EmailRoute<T> = { sessionId: string; employeeId: string; target: T; pending: boolean; updatedAt: number };
 
 /** SQL is canonical; legacy route metadata is imported once, with durable resumable checkpoints. */
 export class EmailRoutingStore<T extends Target> {
@@ -18,9 +18,9 @@ export class EmailRoutingStore<T extends Target> {
     private readonly normalizeSubject: (subject: string | undefined) => string
   ) {}
 
-  upsert(sessionId: string, agentId: string, target: T, updatedAt = Date.now()): Promise<void> {
+  upsert(sessionId: string, employeeId: string, target: T, updatedAt = Date.now()): Promise<void> {
     this.writes = this.writes.catch(() => undefined).then(() => this.storage.emailRouting<void>('upsert', {
-      sessionId, agentId, target, subject: this.normalizeSubject(target.subject), updatedAt,
+      sessionId, employeeId, target, subject: this.normalizeSubject(target.subject), updatedAt,
     }));
     return this.writes;
   }
@@ -69,7 +69,7 @@ export class EmailRoutingStore<T extends Target> {
               typeof target.threadId === 'string' && target.threadId &&
               typeof target.toEmail === 'string' && target.toEmail) {
             entries.push({
-              sessionId: session.name, agentId: agent.name,
+              sessionId: session.name, employeeId: agent.name,
               target: { ...target, references: Array.isArray(target.references) ? target.references : [] },
               subject: this.normalizeSubject(typeof target.subject === 'string' ? target.subject : ''), updatedAt: stat.mtimeMs,
             });

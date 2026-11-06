@@ -14,7 +14,7 @@ import { ChatAideAdmissionService, isChatControlTurn } from '../task/chat-aide-a
  * - Server sends: JSON messages for events
  *
  * Message types (JSON):
- * - { type: 'config', sampleRate: 16000, language: 'en', sessionId: '...', agentId: '...' }
+ * - { type: 'config', sampleRate: 16000, language: 'en', sessionId: '...', employeeId: '...' }
  * - { type: 'vad_start' } - Speech detected
  * - { type: 'vad_end' } - Speech ended
  * - { type: 'transcription_partial', text: '...' } - Partial transcription while speaking
@@ -37,7 +37,7 @@ import { createEndpointVoiceChannel, requireRemoteVoiceEncryption } from './voic
 import { IncomingMessage } from 'http';
 import {
   WELL_KNOWN_APP_IDS,
-  isHiddenAgentId,
+  isHiddenEmployeeId,
   type LiveStream,
   type VisualFrame,
 } from '@aglit-ai/types';
@@ -321,11 +321,11 @@ export interface VoiceWebSocketConfig {
   transcriptionOnly?: boolean;
   /** Chat session ID - required unless requesting server-side init */
   sessionId?: string;
-  agentId?: string; // Optional - for context only, not used for LLM
+  employeeId?: string; // Optional - for context only, not used for LLM
   /** Active session to route wake-word invocations to */
   activeSessionId?: string;
   /** Active agent to route wake-word invocations to */
-  activeAgentId?: string;
+  activeEmployeeId?: string;
   /**
    * When true, persist captured user utterance clips to session assets.
    * Used by remote chat voice mode so later requests can reference the audio.
@@ -389,7 +389,7 @@ const VOICE_CAPTURE_RETENTION_MS = Math.max(0, VOICE_CAPTURE_RETENTION_DAYS) * 2
 const VOICE_CAPTURE_MAX_FILES = Number(process.env.AGLIT_VOICE_CAPTURE_MAX_FILES) || 2000;
 const VOICE_CAPTURE_PRUNE_INTERVAL_MS = 5 * 60 * 1000;
 
-interface AcceptedAudioInput { agentId: string; sessionId: string; path: string; author?: AcceptedChatRequest['sender']; localSdkOperator?: boolean; expiresAt: number }
+interface AcceptedAudioInput { employeeId: string; sessionId: string; path: string; author?: AcceptedChatRequest['sender']; localSdkOperator?: boolean; expiresAt: number }
 
 interface VoiceSession {
   id: string;
@@ -398,7 +398,7 @@ interface VoiceSession {
   authenticatedSenderEmail?: string;
   authenticatedLocalSdkOperator?: boolean;
   acceptedAudioInput?: AcceptedAudioInput;
-  lastUserAudioAttachment?: { path: string; agentId: string; sessionId: string; capturedAt: number; transcription?: string };
+  lastUserAudioAttachment?: { path: string; employeeId: string; sessionId: string; capturedAt: number; transcription?: string };
   /** Request-scoped public auth token used to route remote voice turns through the model proxy. */
   requestScopedPublicApiToken?: string | null;
   /** True after a valid config message is processed for this websocket session. */
@@ -986,7 +986,7 @@ class VoiceWebSocketService {
       isConfigured: false,
       config: {
         sessionId: '',
-        agentId: '',
+        employeeId: '',
         language: undefined, // Allow Whisper to auto-detect language
         sampleRate: SAMPLE_RATE,
         diarize: false, // Disabled by default for faster response
@@ -1170,8 +1170,8 @@ class VoiceWebSocketService {
           // This connection has no chat identity. Silence/cancel must never initialize
           // a chat, prewarm a provider, subscribe to another chat, or resolve approvals.
           if (
-            typeof msg.agentId !== 'string' ||
-            !msg.agentId.trim() ||
+            typeof msg.employeeId !== 'string' ||
+            !msg.employeeId.trim() ||
             msg.sessionId ||
             msg.activeSessionId ||
             msg.serverLoop === true
@@ -1191,7 +1191,7 @@ class VoiceWebSocketService {
           }
           session.config = {
             transcriptionOnly: true,
-            agentId: msg.agentId,
+            employeeId: msg.employeeId,
             sampleRate: msg.sampleRate || SAMPLE_RATE,
             language: msg.language,
             serverLoop: false,
@@ -1212,11 +1212,11 @@ class VoiceWebSocketService {
         const isHiddenSessionId = newSessionId.toLowerCase() === 'hidden';
         let createdSessionWasPrewarmed = false;
         if (!newSessionId || isHiddenSessionId) {
-          if (!msg.agentId) {
-            console.warn(`⚠️ [VoiceWS] Rejecting config: agentId is required without sessionId`);
+          if (!msg.employeeId) {
+            console.warn(`⚠️ [VoiceWS] Rejecting config: employeeId is required without sessionId`);
             this.sendJson(session.ws, {
               type: 'error',
-              message: 'agentId is required to initialize a voice session',
+              message: 'employeeId is required to initialize a voice session',
             });
             return;
           }
@@ -1226,7 +1226,7 @@ class VoiceWebSocketService {
             const storageManager = container.resolve<FileStorageManager>('StorageManager');
             const pendingUserMessageService = container.resolve(PendingUserMessageService);
             const initResult = await initializeAgentSession(
-              { agentId: msg.agentId, userInitiated: true },
+              { employeeId: msg.employeeId, userInitiated: true },
               {
                 agentManagementService,
                 systemSettingsService,
@@ -1324,12 +1324,12 @@ class VoiceWebSocketService {
         let ttsSpeed = msg.ttsSpeed;
         if (
           (!ttsVoice || !ttsSpeed) &&
-          msg.agentId &&
-          msg.agentId !== 'wake-word-summon-listener'
+          msg.employeeId &&
+          msg.employeeId !== 'wake-word-summon-listener'
         ) {
           try {
             const agentService = container.resolve(AgentManagementService);
-            const agent = await agentService.getAgent(msg.agentId);
+            const agent = await agentService.getAgent(msg.employeeId);
             if (agent?.providerSettings) {
               ttsVoice = ttsVoice || agent.providerSettings.ttsVoice;
               ttsSpeed = ttsSpeed ?? agent.providerSettings.ttsSpeed;
@@ -1341,7 +1341,7 @@ class VoiceWebSocketService {
         }
 
         const previousSessionId = session.config.sessionId;
-        const previousAgentId = session.config.agentId;
+        const previousEmployeeId = session.config.employeeId;
         const previousServerLoop = session.config.serverLoop === true;
         const previousSummon =
           session.config.sessionId === newSessionId && session.config.summonedViaWakeWord === true;
@@ -1355,14 +1355,14 @@ class VoiceWebSocketService {
 
         session.config = {
           sessionId: newSessionId,
-          agentId: msg.agentId || session.config.agentId,
+          employeeId: msg.employeeId || session.config.employeeId,
           // Use explicit check so null can clear the value (|| would preserve old value)
           activeSessionId:
             msg.activeSessionId !== undefined
               ? msg.activeSessionId
               : session.config.activeSessionId,
-          activeAgentId:
-            msg.activeAgentId !== undefined ? msg.activeAgentId : session.config.activeAgentId,
+          activeEmployeeId:
+            msg.activeEmployeeId !== undefined ? msg.activeEmployeeId : session.config.activeEmployeeId,
           saveUserAudioClips: msg.saveUserAudioClips === true,
           agentName: msg.agentName || session.config.agentName,
           language: msg.language, // Allow Whisper to auto-detect if not specified
@@ -1392,7 +1392,7 @@ class VoiceWebSocketService {
           this.sendJson(session.ws, {
             type: 'session_created',
             sessionId: newSessionId,
-            agentId: msg.agentId || session.config.agentId,
+            employeeId: msg.employeeId || session.config.employeeId,
             timestamp: Date.now(),
             ...(createdSessionWasPrewarmed ? { prewarmed: true } : {}),
           });
@@ -1402,7 +1402,7 @@ class VoiceWebSocketService {
         voiceLog('🎤 [VoiceWS] Config updated:', {
           sessionId: session.config.sessionId,
           activeSessionId: session.config.activeSessionId,
-          activeAgentId: session.config.activeAgentId,
+          activeEmployeeId: session.config.activeEmployeeId,
           serverLoop: session.config.serverLoop,
           msgActiveSessionId: msg.activeSessionId,
           ttsVoice: session.config.ttsVoice,
@@ -1417,7 +1417,7 @@ class VoiceWebSocketService {
           this.sendJson(session.ws, {
             type: 'session_created',
             sessionId: newSessionId,
-            agentId: msg.agentId,
+            employeeId: msg.employeeId,
             timestamp: Date.now(),
             prewarmed: true,
           });
@@ -1453,7 +1453,7 @@ class VoiceWebSocketService {
           : [];
 
         // ─── Wake Word Mode (always on for voice unless disabled) ──────────────
-        const isSummonListener = session.config.agentId === 'wake-word-summon-listener';
+        const isSummonListener = session.config.employeeId === 'wake-word-summon-listener';
         const noWakeWordsForServerLoop =
           session.config.serverLoop === true && !isSummonListener && newWakeWords.length === 0;
         const disableWakeWord = msg.disableWakeWord === true || noWakeWordsForServerLoop;
@@ -1477,7 +1477,7 @@ class VoiceWebSocketService {
           const wakeWordContextChanged =
             previousSessionId !== session.config.sessionId ||
             previousServerLoop !== (session.config.serverLoop === true) ||
-            previousAgentId !== session.config.agentId;
+            previousEmployeeId !== session.config.employeeId;
           const shouldResetWakeWordState =
             !session.wakeWordEnabled || wakeWordsChanged || wakeWordContextChanged;
           voiceLog(
@@ -1616,7 +1616,7 @@ class VoiceWebSocketService {
         };
         session.globalSessionSubscriber = (
           eventSessionId: string,
-          _agentId: string | undefined,
+          _employeeId: string | undefined,
           event: Record<string, unknown>
         ) => {
           if (!matchesSessionRoute(eventSessionId)) return;
@@ -2056,7 +2056,7 @@ class VoiceWebSocketService {
 
         // Check if this is a prewarmed session awaiting user message
         // If so, notify the frontend to show the pause state (play button)
-        if (session.config.sessionId && session.config.agentId) {
+        if (session.config.sessionId && session.config.employeeId) {
           void this.checkPrewarmedSessionState(session);
         }
 
@@ -2168,7 +2168,7 @@ class VoiceWebSocketService {
       case 'text_message': {
         console.log('🎤 [VoiceWS] Received text_message:', {
           text: msg.text?.slice?.(0, 50),
-          agentId: msg.agentId,
+          employeeId: msg.employeeId,
           sessionId: msg.sessionId,
         });
         const text = typeof msg.text === 'string' ? msg.text.trim() : '';
@@ -2183,7 +2183,7 @@ class VoiceWebSocketService {
         // or overlay IPC forwarding, causing duplicate messages.
         const route = this.resolveInvocationRoute(session, {
           suggestedSessionId: typeof msg.sessionId === 'string' ? msg.sessionId : undefined,
-          suggestedAgentId: typeof msg.agentId === 'string' ? msg.agentId : undefined,
+          suggestedEmployeeId: typeof msg.employeeId === 'string' ? msg.employeeId : undefined,
         });
         console.log('🎤 [VoiceWS] text_message route:', route);
         // Force server loop for explicit text messages to ensure filler phrases are spoken
@@ -2732,8 +2732,8 @@ class VoiceWebSocketService {
       // sessions can still target active chat sessions (e.g. pending approvals).
       const resolvedRoute = this.resolveInvocationRoute(session);
       const chatSessionId = resolvedRoute?.sessionId;
-      const agentId =
-        resolvedRoute?.agentId || session.config.activeAgentId || session.config.agentId;
+      const employeeId =
+        resolvedRoute?.employeeId || session.config.activeEmployeeId || session.config.employeeId;
       if (chatSessionId) {
         if (session.activeChatSessionId && session.activeChatSessionId !== chatSessionId) session.lastUserAudioAttachment = undefined;
     session.activeChatSessionId = chatSessionId;
@@ -2748,11 +2748,11 @@ class VoiceWebSocketService {
       }
       const normalizedTranscription = this.normalizeWakeWordText(session, trimmed);
       voiceConsoleLog(
-        `🎤 [VoiceWS:STT] Utterance received session=${chatSessionId ?? 'unknown'} agent=${agentId ?? 'unknown'} reason=${reason} len=${trimmed.length} awaitingWakeWord=${session.awaitingWakeWord} ttsPlaying=${session.ttsPlaying} text="${trimmed.slice(0, 120)}"`
+        `🎤 [VoiceWS:STT] Utterance received session=${chatSessionId ?? 'unknown'} agent=${employeeId ?? 'unknown'} reason=${reason} len=${trimmed.length} awaitingWakeWord=${session.awaitingWakeWord} ttsPlaying=${session.ttsPlaying} text="${trimmed.slice(0, 120)}"`
       );
       if (resolvedRoute) {
         voiceConsoleLog(
-          `🎤 [VoiceWS:STT] Route resolved session=${resolvedRoute.sessionId} agent=${resolvedRoute.agentId ?? 'unknown'}`
+          `🎤 [VoiceWS:STT] Route resolved session=${resolvedRoute.sessionId} agent=${resolvedRoute.employeeId ?? 'unknown'}`
         );
       }
       voiceLog(
@@ -2848,7 +2848,7 @@ class VoiceWebSocketService {
       if (chatSessionId && hasPendingApprovals) {
         await this.clearPrewarmAwaitingState(
           chatSessionId,
-          agentId || session.config.activeAgentId || session.config.agentId,
+          employeeId || session.config.activeEmployeeId || session.config.employeeId,
           'transcription_pending_approval'
         );
         const handledPendingApproval = await this.handlePendingApprovalUtterance(
@@ -2908,16 +2908,16 @@ class VoiceWebSocketService {
 
       // If enabled, invoke the chat session server-side to avoid client round-trip.
       voiceConsoleLog(
-        `🔄 [VoiceWS] Server loop check: serverLoop=${session.config.serverLoop}, chatSessionId=${chatSessionId}, agentId=${agentId}`
+        `🔄 [VoiceWS] Server loop check: serverLoop=${session.config.serverLoop}, chatSessionId=${chatSessionId}, employeeId=${employeeId}`
       );
-      if (session.config.serverLoop && chatSessionId && agentId) {
+      if (session.config.serverLoop && chatSessionId && employeeId) {
         voiceConsoleLog(
           `🔄 [VoiceWS] Starting server-side invocation for: "${effectiveTranscription}"`
         );
         void this.startServerSideInvocation(
           session,
           effectiveTranscription,
-          agentId,
+          employeeId,
           chatSessionId
         );
       }
@@ -3012,10 +3012,10 @@ class VoiceWebSocketService {
       // - If session clip saving is enabled, use that as the canonical file path.
       // - Otherwise (dev-only debugging), fall back to voice-debug.
       const captureRoute = this.resolveInvocationRoute(session);
-      const captureAgentId = captureRoute?.agentId || session.config.activeAgentId || session.config.agentId;
+      const captureEmployeeId = captureRoute?.employeeId || session.config.activeEmployeeId || session.config.employeeId;
       const sessionAudioPath = this.saveSessionAudioClip(session, trimmedAudio);
-      session.lastUserAudioAttachment = sessionAudioPath && captureAgentId && captureRoute?.sessionId
-        ? { path: sessionAudioPath, agentId: captureAgentId, sessionId: captureRoute.sessionId, capturedAt: Date.now() } : undefined;
+      session.lastUserAudioAttachment = sessionAudioPath && captureEmployeeId && captureRoute?.sessionId
+        ? { path: sessionAudioPath, employeeId: captureEmployeeId, sessionId: captureRoute.sessionId, capturedAt: Date.now() } : undefined;
       const debugAudioPath = sessionAudioPath ?? this.saveDebugAudioClip(session, trimmedAudio);
 
       // Transcribe with configured STT provider.
@@ -3532,12 +3532,12 @@ class VoiceWebSocketService {
    * Get filler phrases for an agent.
    * Falls back to root-agent default phrases when unset.
    */
-  private async getFillerPhrases(agentId: string): Promise<string[]> {
+  private async getFillerPhrases(employeeId: string): Promise<string[]> {
     try {
       const AgentManagementService = container.resolve('AgentManagementService') as {
         getAgent: (id: string) => Promise<{ fillerPhrases?: string[] } | null>;
       };
-      const agent = await AgentManagementService.getAgent(agentId);
+      const agent = await AgentManagementService.getAgent(employeeId);
       const configured = Array.isArray(agent?.fillerPhrases)
         ? agent.fillerPhrases
             .filter((phrase): phrase is string => typeof phrase === 'string')
@@ -3552,7 +3552,7 @@ class VoiceWebSocketService {
   }
 
   private async resolveSessionChatProvider(
-    agentId: string,
+    employeeId: string,
     chatSessionId: string
   ): Promise<string | null> {
     try {
@@ -3582,8 +3582,8 @@ class VoiceWebSocketService {
     }
   }
 
-  private async shouldUseVoiceFiller(agentId: string, chatSessionId: string): Promise<boolean> {
-    const provider = await this.resolveSessionChatProvider(agentId, chatSessionId);
+  private async shouldUseVoiceFiller(employeeId: string, chatSessionId: string): Promise<boolean> {
+    const provider = await this.resolveSessionChatProvider(employeeId, chatSessionId);
     if (provider?.includes('gemini')) {
       return false;
     }
@@ -3875,7 +3875,7 @@ class VoiceWebSocketService {
 
   private resolveSessionAssetPath(
     assetPath: string,
-    agentId: string,
+    employeeId: string,
     sessionId: string
   ): string | null {
     const trimmed = assetPath.trim();
@@ -3887,11 +3887,11 @@ class VoiceWebSocketService {
       if (stripped) {
         const match = stripped.match(/^agents\/([^/]+)\/sessions\/([^/]+)\/(.+)$/);
         if (match) {
-          const [, resolvedAgentId, resolvedSessionId, rest] = match;
+          const [, resolvedEmployeeId, resolvedSessionId, rest] = match;
           return path.join(
             PathManager.getUserDataPath(),
             'agents',
-            resolvedAgentId,
+            resolvedEmployeeId,
             'sessions',
             resolvedSessionId,
             rest
@@ -3906,7 +3906,7 @@ class VoiceWebSocketService {
       return path.join(
         PathManager.getUserDataPath(),
         'agents',
-        agentId,
+        employeeId,
         'sessions',
         sessionId,
         rest
@@ -3921,7 +3921,7 @@ class VoiceWebSocketService {
   }
 
   private resolveLatestVisualAttachment(
-    agentId: string,
+    employeeId: string,
     sessionId: string
   ): { path: string; mimeType: string } | null {
     let liveStreamController: LiveStreamControllerService;
@@ -3931,7 +3931,7 @@ class VoiceWebSocketService {
       return null;
     }
 
-    const streamState = liveStreamController.getStreamState(agentId, sessionId);
+    const streamState = liveStreamController.getStreamState(employeeId, sessionId);
     let latest: { path: string; timestamp: number } | null = null;
 
     for (const entry of Object.values(streamState)) {
@@ -3960,7 +3960,7 @@ class VoiceWebSocketService {
       return null;
     }
 
-    const localPath = this.resolveSessionAssetPath(latest.path, agentId, sessionId);
+    const localPath = this.resolveSessionAssetPath(latest.path, employeeId, sessionId);
     if (!localPath || !fs.existsSync(localPath)) {
       return null;
     }
@@ -4018,34 +4018,34 @@ class VoiceWebSocketService {
     );
   }
 
-  private async admitVoiceRequest(session: VoiceSession, text: string, agentId: string | undefined, chatSessionId: string): Promise<boolean> {
-    if (!agentId) return false;
+  private async admitVoiceRequest(session: VoiceSession, text: string, employeeId: string | undefined, chatSessionId: string): Promise<boolean> {
+    if (!employeeId) return false;
     const input = session.acceptedAudioInput;
-    if (input && (input.agentId !== agentId || input.sessionId !== chatSessionId))
+    if (input && (input.employeeId !== employeeId || input.sessionId !== chatSessionId))
       throw new Error('Authorized audio input route changed');
     // A tool's signed agent sender does not become a human through the voice bridge.
     if (input?.author?.kind === 'agent' && !(input.localSdkOperator === true && input.author.id === 'local-sdk-operator')) return false;
     const sender = input?.author ?? createAuthenticatedUserAuthor(session.authenticatedSenderEmail) ??
       (session.authenticatedLocalSdkOperator ? { kind: 'agent' as const, id: 'local-sdk-operator', role: 'operator', displayName: 'Local SDK operator' } : { kind: 'unknown' as const });
     const spokenRequest = voiceWakeWordService.stripWakeWordPrefix(text, session.wakeWords) || text;
-    if (isReplayRequest(spokenRequest) || !await container.resolve(ChatAideAdmissionService).willControl(agentId, chatSessionId)) return false;
+    if (isReplayRequest(spokenRequest) || !await container.resolve(ChatAideAdmissionService).willControl(employeeId, chatSessionId)) return false;
     const messageId = `voice:${session.id}:${randomUUID()}`;
     const clip = session.lastUserAudioAttachment;
-    const scopedClip = clip && clip.agentId === agentId && clip.sessionId === chatSessionId &&
+    const scopedClip = clip && clip.employeeId === employeeId && clip.sessionId === chatSessionId &&
       Date.now() - clip.capturedAt < 30000 && this.normalizeWakeWordText(session, text) === clip.transcription;
     // A clip is consumed by its own accepted utterance, never by a later route.
     session.lastUserAudioAttachment = undefined;
     const admission = await container.resolve(ChatAideAdmissionService).accept({
-      agentId, sessionId: chatSessionId, messageId, message: spokenRequest,
+      employeeId, sessionId: chatSessionId, messageId, message: spokenRequest,
       attachments: isChatControlTurn(spokenRequest) ? [] : input ? [{ type: 'audio', path: input.path }]
         : scopedClip ? [{ type: 'audio', path: clip.path }] : [],
       sender, ...(sender.kind === 'user' && sender.id ? { requestedByEmail: sender.id } : {}),
     });
     if (!admission) return false;
-    await container.resolve(ChatHistoryService).logUserMessage(chatSessionId, agentId, {
+    await container.resolve(ChatHistoryService).logUserMessage(chatSessionId, employeeId, {
       content: text, timestamp: new Date(), metadata: { messageId, source: 'voice_user_message', author: sender.kind === 'unknown' ? undefined : sender },
     });
-    container.resolve(ChatAideAdmissionService).attachStream(admission, agentId);
+    container.resolve(ChatAideAdmissionService).attachStream(admission, employeeId);
     this.ensureTtsRouting(session, chatSessionId);
     this.sendJson(session.ws, { type: 'llm_start', timestamp: Date.now() });
     this.sendJson(session.ws, { type: 'llm_chunk', text: admission.message, timestamp: Date.now() });
@@ -4055,7 +4055,7 @@ class VoiceWebSocketService {
   private async startServerSideInvocation(
     session: VoiceSession,
     text: string,
-    agentId: string,
+    employeeId: string,
     chatSessionId: string
   ): Promise<boolean> {
     const invocationStartTime = Date.now();
@@ -4065,7 +4065,7 @@ class VoiceWebSocketService {
       return false;
     }
 
-    if (await this.admitVoiceRequest(session, text, agentId, chatSessionId)) return true;
+    if (await this.admitVoiceRequest(session, text, employeeId, chatSessionId)) return true;
 
     const invocationQuery = this.buildVoiceInvocationQuery(text);
 
@@ -4088,7 +4088,7 @@ class VoiceWebSocketService {
         if (deliveredToWaiter) {
           await this.clearPrewarmAwaitingState(
             chatSessionId,
-            agentId,
+            employeeId,
             'start_server_side_invocation_waiter_delivery'
           );
           setSessionHiddenUntilUserMessage(chatSessionId, false);
@@ -4103,7 +4103,7 @@ class VoiceWebSocketService {
           pendingService.queue(chatSessionId, invocationQuery);
           await this.clearPrewarmAwaitingState(
             chatSessionId,
-            agentId,
+            employeeId,
             'start_server_side_invocation_prewarm_queue'
           );
           setSessionHiddenUntilUserMessage(chatSessionId, false);
@@ -4143,15 +4143,15 @@ class VoiceWebSocketService {
       return false;
     }
 
-    await this.clearPrewarmAwaitingState(chatSessionId, agentId, 'start_server_side_invocation');
+    await this.clearPrewarmAwaitingState(chatSessionId, employeeId, 'start_server_side_invocation');
     this.invocationInFlight.add(chatSessionId);
     this.ensureTtsRouting(session, chatSessionId);
 
     try {
       // Optionally send a filler phrase to reduce perceived latency (if agent has filler phrases configured)
       // The filler is both shown in dialog (llm_chunk) and spoken (TTS)
-      const canUseFiller = await this.shouldUseVoiceFiller(agentId, chatSessionId);
-      const fillerPhrases = canUseFiller ? await this.getFillerPhrases(agentId) : [];
+      const canUseFiller = await this.shouldUseVoiceFiller(employeeId, chatSessionId);
+      const fillerPhrases = canUseFiller ? await this.getFillerPhrases(employeeId) : [];
       if (fillerPhrases.length > 0) {
         const filler = fillerPhrases[Math.floor(Math.random() * fillerPhrases.length)];
         voiceConsoleLog(
@@ -4231,7 +4231,7 @@ class VoiceWebSocketService {
         if (type === 'live_stream_event') {
           const liveStreamPayload = event as {
             sessionId?: string;
-            agentId?: string;
+            employeeId?: string;
             event?: unknown;
           };
           if (liveStreamPayload.event) {
@@ -4242,11 +4242,11 @@ class VoiceWebSocketService {
                 liveStreamPayload.sessionId.trim().length > 0
                   ? liveStreamPayload.sessionId
                   : chatSessionId,
-              agentId:
-                typeof liveStreamPayload.agentId === 'string' &&
-                liveStreamPayload.agentId.trim().length > 0
-                  ? liveStreamPayload.agentId
-                  : agentId,
+              employeeId:
+                typeof liveStreamPayload.employeeId === 'string' &&
+                liveStreamPayload.employeeId.trim().length > 0
+                  ? liveStreamPayload.employeeId
+                  : employeeId,
               event: liveStreamPayload.event,
               timestamp: Date.now(),
             });
@@ -4611,7 +4611,7 @@ class VoiceWebSocketService {
       const attachVisualContext =
         session.config.summonedViaWakeWord === true && session.summonVisualContextUsed !== true;
       const imageAttachment = attachVisualContext
-        ? this.resolveLatestVisualAttachment(agentId, chatSessionId)
+        ? this.resolveLatestVisualAttachment(employeeId, chatSessionId)
         : null;
       if (attachVisualContext) {
         session.summonVisualContextUsed = true;
@@ -4623,7 +4623,7 @@ class VoiceWebSocketService {
       voiceLog(`⏱️ [VoiceWS] Calling invokeSession... (+${Date.now() - invocationStartTime}ms)`);
       const invokeStart = Date.now();
       const invocationPromise = invokeSession({
-        agentId,
+        employeeId,
         sessionId: chatSessionId,
         query: invocationQuery,
         voiceMode: true, // Enable voice mode so LLM uses speak tool for responses
@@ -5108,8 +5108,8 @@ class VoiceWebSocketService {
    * If so, keep voice-side state aligned for greeting/replay behavior.
    */
   private async checkPrewarmedSessionState(session: VoiceSession): Promise<void> {
-    const { sessionId, agentId } = session.config;
-    if (!sessionId || !agentId) {
+    const { sessionId, employeeId } = session.config;
+    if (!sessionId || !employeeId) {
       return;
     }
 
@@ -5515,14 +5515,14 @@ class VoiceWebSocketService {
 
     // Resolve the session/agent the UI is actually interacting with (overlay can change these).
     const chatSessionId = session.config.activeSessionId?.trim() || session.config.sessionId;
-    const agentId = session.config.activeAgentId || session.config.agentId;
-    if (!chatSessionId || !agentId || agentId === 'wake-word-summon-listener') {
+    const employeeId = session.config.activeEmployeeId || session.config.employeeId;
+    if (!chatSessionId || !employeeId || employeeId === 'wake-word-summon-listener') {
       const localPath = this.savePassiveAudioClip(session, audio);
       if (localPath && session.ws.readyState === WebSocket.OPEN) {
         this.sendJson(session.ws, {
           type: 'voice_clip_saved',
           sessionId: chatSessionId || session.config.sessionId,
-          agentId: agentId || session.config.agentId,
+          employeeId: employeeId || session.config.employeeId,
           path: localPath,
           scope: 'local',
           timestamp: Date.now(),
@@ -5587,7 +5587,7 @@ class VoiceWebSocketService {
         this.sendJson(session.ws, {
           type: 'voice_clip_saved',
           sessionId: chatSessionId,
-          agentId,
+          employeeId,
           path: sessionAssetPath,
           timestamp: Date.now(),
         });
@@ -5759,8 +5759,8 @@ class VoiceWebSocketService {
 
   private isWakeWordSummonListenerSession(session: VoiceSession): boolean {
     const sessionId = (session.config.sessionId || '').trim().toLowerCase();
-    const agentId = (session.config.agentId || '').trim().toLowerCase();
-    return sessionId === 'wake-word-summon-listener' || agentId === 'wake-word-summon-listener';
+    const employeeId = (session.config.employeeId || '').trim().toLowerCase();
+    return sessionId === 'wake-word-summon-listener' || employeeId === 'wake-word-summon-listener';
   }
 
   private emitWakeWordDetected(
@@ -5781,7 +5781,7 @@ class VoiceWebSocketService {
       wakeWord: matchedWord,
       text: fullText,
       sessionId: session.config.sessionId,
-      agentId: session.config.agentId,
+      employeeId: session.config.employeeId,
       timestamp: now,
     });
     return true;
@@ -5804,25 +5804,25 @@ class VoiceWebSocketService {
     session: VoiceSession,
     opts?: {
       suggestedSessionId?: string;
-      suggestedAgentId?: string;
+      suggestedEmployeeId?: string;
     }
-  ): { sessionId: string; agentId?: string } | null {
+  ): { sessionId: string; employeeId?: string } | null {
     const isWakeWordSummonListener = this.isWakeWordSummonListenerSession(session);
 
     // Wake-word summon listener must claim an awaiting prewarmed session.
     // Do not trust client-suggested session IDs for this path.
     if (isWakeWordSummonListener) {
       const summonPrewarmRoute = this.resolveAwaitingPrewarmRoute(session, {
-        preferredAgentId: opts?.suggestedAgentId,
+        preferredEmployeeId: opts?.suggestedEmployeeId,
       });
       if (summonPrewarmRoute) {
         return summonPrewarmRoute;
       }
       voiceLog(
         `[WakeWord] No awaiting prewarm route available for summon-listener (agent=${
-          opts?.suggestedAgentId ||
-          session.config.activeAgentId ||
-          session.config.agentId ||
+          opts?.suggestedEmployeeId ||
+          session.config.activeEmployeeId ||
+          session.config.employeeId ||
           'unknown'
         })`
       );
@@ -5844,7 +5844,7 @@ class VoiceWebSocketService {
     if (suggestedSessionId) {
       return {
         sessionId: suggestedSessionId,
-        agentId: opts?.suggestedAgentId || session.config.activeAgentId || session.config.agentId,
+        employeeId: opts?.suggestedEmployeeId || session.config.activeEmployeeId || session.config.employeeId,
       };
     }
 
@@ -5852,13 +5852,13 @@ class VoiceWebSocketService {
     if (activeSessionId) {
       return {
         sessionId: activeSessionId,
-        agentId: session.config.activeAgentId || session.config.agentId,
+        employeeId: session.config.activeEmployeeId || session.config.employeeId,
       };
     }
 
     const fallbackSessionId = sanitizeSessionId(session.config.sessionId);
     if (fallbackSessionId) {
-      return { sessionId: fallbackSessionId, agentId: session.config.agentId };
+      return { sessionId: fallbackSessionId, employeeId: session.config.employeeId };
     }
 
     const prewarmFallbackRoute = this.resolveAwaitingPrewarmRoute(session);
@@ -5876,9 +5876,9 @@ class VoiceWebSocketService {
 
   private resolveAwaitingPrewarmRoute(
     session: VoiceSession,
-    opts?: { preferredAgentId?: string }
-  ): { sessionId: string; agentId?: string } | null {
-    const sanitizeAgentId = (value?: string | null): string | null => {
+    opts?: { preferredEmployeeId?: string }
+  ): { sessionId: string; employeeId?: string } | null {
+    const sanitizeEmployeeId = (value?: string | null): string | null => {
       const trimmed = typeof value === 'string' ? value.trim() : '';
       if (!trimmed) {
         return null;
@@ -5890,21 +5890,21 @@ class VoiceWebSocketService {
       return trimmed;
     };
 
-    const preferredAgentId =
-      sanitizeAgentId(opts?.preferredAgentId) ||
-      sanitizeAgentId(session.config.activeAgentId) ||
-      sanitizeAgentId(session.config.agentId);
+    const preferredEmployeeId =
+      sanitizeEmployeeId(opts?.preferredEmployeeId) ||
+      sanitizeEmployeeId(session.config.activeEmployeeId) ||
+      sanitizeEmployeeId(session.config.employeeId);
 
     try {
       const storageManager = container.resolve<FileStorageManager>('FileStorageManager');
       const candidates: Array<{
-        agentId: string;
+        employeeId: string;
         sessionId: string;
         claimedAtMs: number;
         updatedAtMs: number;
       }> = [];
 
-      const scanAgentSessions = (agentId: string): void => {
+      const scanAgentSessions = (employeeId: string): void => {
         const sessionsRoot = storageManager.getFullFilePath(['sessions'], {
           ensureParent: false,
         });
@@ -5942,7 +5942,7 @@ class VoiceWebSocketService {
             const claimedAtMs = Date.parse(parsedConfig.prewarmClaimedAt || '');
             const updatedAtMs = Date.parse(parsedConfig.updatedAt || '');
             candidates.push({
-              agentId,
+              employeeId,
               sessionId,
               claimedAtMs: Number.isNaN(claimedAtMs) ? 0 : claimedAtMs,
               updatedAtMs: Number.isNaN(updatedAtMs) ? 0 : updatedAtMs,
@@ -5953,8 +5953,8 @@ class VoiceWebSocketService {
         }
       };
 
-      if (preferredAgentId) {
-        scanAgentSessions(preferredAgentId);
+      if (preferredEmployeeId) {
+        scanAgentSessions(preferredEmployeeId);
       } else {
         const agentsRoot = storageManager.getFullFilePath(['agents'], { ensureParent: false });
         if (fs.existsSync(agentsRoot)) {
@@ -5962,11 +5962,11 @@ class VoiceWebSocketService {
             if (!agentEntry.isDirectory()) {
               continue;
             }
-            const agentId = sanitizeAgentId(agentEntry.name);
-            if (!agentId || isHiddenAgentId(agentId)) {
+            const employeeId = sanitizeEmployeeId(agentEntry.name);
+            if (!employeeId || isHiddenEmployeeId(employeeId)) {
               continue;
             }
-            scanAgentSessions(agentId);
+            scanAgentSessions(employeeId);
           }
         }
       }
@@ -5984,11 +5984,11 @@ class VoiceWebSocketService {
 
       const selected = candidates[0];
       voiceLog(
-        `[WakeWord] Using awaiting-prewarm fallback route for ${selected.agentId}: ${selected.sessionId}`
+        `[WakeWord] Using awaiting-prewarm fallback route for ${selected.employeeId}: ${selected.sessionId}`
       );
       return {
         sessionId: selected.sessionId,
-        agentId: selected.agentId,
+        employeeId: selected.employeeId,
       };
     } catch (error) {
       voiceLog(`[WakeWord] Failed to resolve awaiting-prewarm route:`, error);
@@ -5998,7 +5998,7 @@ class VoiceWebSocketService {
 
   private resolvePendingApprovalRoute(
     session: VoiceSession
-  ): { sessionId: string; agentId?: string } | null {
+  ): { sessionId: string; employeeId?: string } | null {
     const sanitizeSessionId = (value?: string | null): string | null => {
       const trimmed = typeof value === 'string' ? value.trim() : '';
       if (!trimmed) {
@@ -6010,7 +6010,7 @@ class VoiceWebSocketService {
       }
       return trimmed;
     };
-    const sanitizeAgentId = (value?: string | null): string | null => {
+    const sanitizeEmployeeId = (value?: string | null): string | null => {
       const trimmed = typeof value === 'string' ? value.trim() : '';
       if (!trimmed) {
         return null;
@@ -6028,7 +6028,7 @@ class VoiceWebSocketService {
       const allPending: Array<{
         id?: string;
         sessionId?: string;
-        agentId?: string;
+        employeeId?: string;
         requestedAt?: string;
       }> = pausedToolService.listAllPendingApprovals?.() || [];
       if (!Array.isArray(allPending) || allPending.length === 0) {
@@ -6051,27 +6051,27 @@ class VoiceWebSocketService {
           if (sessionId) {
             return {
               sessionId,
-              agentId:
-                sanitizeAgentId(exactMatch.agentId) ||
-                sanitizeAgentId(session.config.activeAgentId) ||
-                sanitizeAgentId(session.config.agentId) ||
+              employeeId:
+                sanitizeEmployeeId(exactMatch.employeeId) ||
+                sanitizeEmployeeId(session.config.activeEmployeeId) ||
+                sanitizeEmployeeId(session.config.employeeId) ||
                 undefined,
             };
           }
         }
       }
 
-      const preferredAgentId =
-        sanitizeAgentId(session.config.activeAgentId) || sanitizeAgentId(session.config.agentId);
+      const preferredEmployeeId =
+        sanitizeEmployeeId(session.config.activeEmployeeId) || sanitizeEmployeeId(session.config.employeeId);
       const candidates = allPending.filter(entry => {
         const sessionId = sanitizeSessionId(entry?.sessionId);
         if (!sessionId) {
           return false;
         }
-        if (!preferredAgentId) {
+        if (!preferredEmployeeId) {
           return true;
         }
-        return typeof entry?.agentId === 'string' && entry.agentId.trim() === preferredAgentId;
+        return typeof entry?.employeeId === 'string' && entry.employeeId.trim() === preferredEmployeeId;
       });
       if (candidates.length === 0) {
         return null;
@@ -6102,7 +6102,7 @@ class VoiceWebSocketService {
           (
             value
           ): value is {
-            entry: { agentId?: string };
+            entry: { employeeId?: string };
             sessionId: string;
             preferredSession: boolean;
             requestedAtMs: number;
@@ -6122,7 +6122,7 @@ class VoiceWebSocketService {
       const target = scoredCandidates[0];
       return {
         sessionId: target.sessionId,
-        agentId: sanitizeAgentId(target.entry.agentId) || preferredAgentId || undefined,
+        employeeId: sanitizeEmployeeId(target.entry.employeeId) || preferredEmployeeId || undefined,
       };
     } catch (error) {
       voiceLog('⚠️ [WakeWord] Failed to resolve pending-approval fallback route:', error);
@@ -6132,10 +6132,10 @@ class VoiceWebSocketService {
 
   private async clearPrewarmAwaitingState(
     chatSessionId: string,
-    agentId: string | undefined,
+    employeeId: string | undefined,
     reason: string
   ): Promise<void> {
-    if (!chatSessionId || !agentId) {
+    if (!chatSessionId || !employeeId) {
       return;
     }
 
@@ -6220,7 +6220,7 @@ class VoiceWebSocketService {
   private async processWakeWordUtterance(
     session: VoiceSession,
     text: string,
-    route?: { sessionId: string; agentId?: string },
+    route?: { sessionId: string; employeeId?: string },
     options?: { forceServerLoop?: boolean }
   ): Promise<void> {
     const effectiveServerLoop = options?.forceServerLoop || session.config.serverLoop;
@@ -6281,7 +6281,7 @@ class VoiceWebSocketService {
         if (pendingApprovals.length > 0) {
           await this.clearPrewarmAwaitingState(
             chatSessionId,
-            resolvedRoute?.agentId || session.config.activeAgentId || session.config.agentId,
+            resolvedRoute?.employeeId || session.config.activeEmployeeId || session.config.employeeId,
             'pending_approval_utterance'
           );
           voiceLog(
@@ -6340,7 +6340,7 @@ class VoiceWebSocketService {
     }
 
     if (chatSessionId && await this.admitVoiceRequest(session, cleanText,
-      resolvedRoute?.agentId || session.config.activeAgentId || session.config.agentId, chatSessionId)) return;
+      resolvedRoute?.employeeId || session.config.activeEmployeeId || session.config.employeeId, chatSessionId)) return;
 
     // Early guard: if invocation is already in flight for this session, queue as follow-up text.
     if (chatSessionId) {
@@ -6375,10 +6375,10 @@ class VoiceWebSocketService {
             setSessionHiddenUntilUserMessage(chatSessionId, false);
           }
 
-          const agentId = resolvedRoute?.agentId || session.config.agentId || 'root-agent';
+          const employeeId = resolvedRoute?.employeeId || session.config.employeeId || 'root-agent';
           try {
             const chatHistoryService = container.resolve(ChatHistoryService);
-            await chatHistoryService.logUserMessage(chatSessionId, agentId, {
+            await chatHistoryService.logUserMessage(chatSessionId, employeeId, {
               content: displayText,
               timestamp: new Date(),
               metadata: {
@@ -6477,7 +6477,7 @@ class VoiceWebSocketService {
 
       await this.clearPrewarmAwaitingState(
         target.sessionId,
-        target.agentId || session.config.activeAgentId || session.config.agentId,
+        target.employeeId || session.config.activeEmployeeId || session.config.employeeId,
         'wake_word_utterance'
       );
       this.ensureTtsRouting(session, target.sessionId);
@@ -6504,11 +6504,11 @@ class VoiceWebSocketService {
         serverLoop: session.config.serverLoop,
         effectiveServerLoop,
         targetSessionId: target?.sessionId,
-        targetAgentId: target?.agentId,
+        targetEmployeeId: target?.employeeId,
       });
       if (effectiveServerLoop) {
         try {
-          const agentId = target.agentId || 'root-agent';
+          const employeeId = target.employeeId || 'root-agent';
           const chatSessionId = target.sessionId;
           console.log(
             '🎤 [VoiceWS:processWakeWordUtterance] Server loop enabled, checking for existing invocations'
@@ -6536,7 +6536,7 @@ class VoiceWebSocketService {
                 voiceLog(`🧩 [WakeWord] Queued barge-in message for next tool response`);
                 try {
                   const chatHistoryService = container.resolve(ChatHistoryService);
-                  await chatHistoryService.logUserMessage(chatSessionId, agentId, {
+                  await chatHistoryService.logUserMessage(chatSessionId, employeeId, {
                     content: displayText,
                     timestamp: new Date(),
                     metadata: {
@@ -6620,12 +6620,12 @@ class VoiceWebSocketService {
           }
 
           console.log('🎤 [VoiceWS:processWakeWordUtterance] Starting server-side invocation:', {
-            agentId,
+            employeeId,
             chatSessionId,
             textPreview: normalizedText?.slice(0, 50),
           });
           try {
-            await this.startServerSideInvocation(session, normalizedText, agentId, chatSessionId);
+            await this.startServerSideInvocation(session, normalizedText, employeeId, chatSessionId);
           } finally {
             if (reservedInvocation) {
               this.invocationStarting.delete(chatSessionId);
@@ -6692,7 +6692,7 @@ class VoiceWebSocketService {
       this.sendJson(session.ws, {
         type: 'voice_approval_result',
         sessionId: chatSessionId,
-        agentId: session.config.activeAgentId || session.config.agentId || undefined,
+        employeeId: session.config.activeEmployeeId || session.config.employeeId || undefined,
         action: 'reject',
         success: false,
         errorMessage,
@@ -6788,7 +6788,7 @@ class VoiceWebSocketService {
       this.sendJson(session.ws, {
         type: 'voice_approval_result',
         sessionId: chatSessionId,
-        agentId: session.config.activeAgentId || session.config.agentId || undefined,
+        employeeId: session.config.activeEmployeeId || session.config.employeeId || undefined,
         action,
         success: operationSucceeded,
         ...(resolution.toolExecutionId ? { toolExecutionId: resolution.toolExecutionId } : {}),

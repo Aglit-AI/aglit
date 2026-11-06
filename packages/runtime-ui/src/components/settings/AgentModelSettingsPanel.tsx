@@ -1,4 +1,5 @@
-import { modelProxyAction } from '../setup/model-proxy-action';
+import { useAgentSettingsDeviceId } from './agent-settings-action';
+import { modelProxyAction as executeModelProxyAction } from '../setup/model-proxy-action';
 import { ExistingModelsLoginLink } from './ExistingModelsLoginLink';
 import { AdvancedApiKeySettings } from '../setup/AdvancedApiKeySettings';
 import { ProviderSetupDialog } from '../setup/ProviderSetupDialog';
@@ -12,13 +13,15 @@ import { useEffect, useState } from 'react';
 import { type Provider } from '@aglit-ai/types';
 import { ProviderModelSelector } from './ProviderModelSelector';
 
-function DesktopAgentModelsSettings({ agentId, providerSettings }: {
-  agentId: string;
+function DesktopAgentModelsSettings({ employeeId, providerSettings }: {
+  employeeId: string;
   providerSettings?: ApiAgent['providerSettings'];
 }) {
+  const deviceId = useAgentSettingsDeviceId();
+  const modelProxyAction = (args: Parameters<typeof executeModelProxyAction>[0]) => executeModelProxyAction(args,deviceId);
   const [accountRevision, setAccountRevision] = useState(0);
   const [accountsOpen, setAccountsOpen] = useState(false);
-  const localDesktop = !getRemoteRuntime().enabled && typeof window !== 'undefined' && typeof (window as unknown as { electronAPI?: { invoke?: unknown } }).electronAPI?.invoke === 'function';
+  const localDesktop = !deviceId && !getRemoteRuntime().enabled && typeof window !== 'undefined' && typeof (window as unknown as { electronAPI?: { invoke?: unknown } }).electronAPI?.invoke === 'function';
   const [provider, setProvider] = useState<Provider | null>(providerSettings?.chatProvider ?? null);
   const [useModelProxy,setUseModelProxy]=useState(providerSettings?.useModelProxy===true);
   const [connectionId, setConnectionId] = useState<string | null>(providerSettings?.chatEndpointId || null);
@@ -40,7 +43,7 @@ function DesktopAgentModelsSettings({ agentId, providerSettings }: {
     setReady(false);
     setValid(false);
     setError(null);
-    void modelProxyAction({model_action:'catalog',agent_id:agentId}).then(({catalog_result:result}) => {
+    void modelProxyAction({model_action:'catalog',employee_id:employeeId}).then(({catalog_result:result}) => {
       if (!current) return;
       const savedModelProviders = [...new Set(result.catalog?.models.filter(value => value.id === result.settings.model).map(value => value.provider) ?? [])];
       setProvider((result.settings.provider ?? (savedModelProviders.length === 1 ? savedModelProviders[0] : null)) as Provider | null);
@@ -53,7 +56,7 @@ function DesktopAgentModelsSettings({ agentId, providerSettings }: {
     }).catch(() => { if (current) setError('Couldn’t load model settings. Try again.'); })
       .finally(() => clearTimeout(timeout));
     return () => { current = false; clearTimeout(timeout); controller.abort(); };
-  }, [agentId, attempt]);
+  }, [employeeId, attempt]);
 
   const save = async () => {
     if (!ready || !valid || !provider || !model || saving) return;
@@ -61,10 +64,10 @@ function DesktopAgentModelsSettings({ agentId, providerSettings }: {
     setError(null);
     setMessage(null);
     try {
-      const result = await modelProxyAction({model_action:'select',agent_id:agentId,provider,model_id:model,
+      const result = await modelProxyAction({model_action:'select',employee_id:employeeId,provider,model_id:model,
         ...(proxySettingsSupported?{use_model_proxy:useModelProxy}:{}),...(accountSelectionSupported?{connection_id:connectionId}:{})});
       if (!result.success) throw new Error('Couldn’t save model settings.');
-      const { catalog_result: confirmed } = await modelProxyAction({model_action:'catalog',agent_id:agentId});
+      const { catalog_result: confirmed } = await modelProxyAction({model_action:'catalog',employee_id:employeeId});
       if (!confirmed?.success || confirmed.settings.provider !== provider || confirmed.settings.model !== model ||
           proxySettingsSupported && (confirmed.settings.useModelProxy === true) !== useModelProxy ||
           accountSelectionSupported && (confirmed.settings.connectionId ?? null) !== (connectionId ?? null)) {
@@ -80,7 +83,7 @@ function DesktopAgentModelsSettings({ agentId, providerSettings }: {
 
   return <div className="space-y-5">
     <p className="text-sm text-neutral-500">Choose the provider and model for chats. <ExistingModelsLoginLink />.</p>
-    <ProviderModelSelector key={accountRevision} agentId={agentId} provider={provider} model={model}
+    <ProviderModelSelector key={accountRevision} employeeId={employeeId} provider={provider} model={model}
       connectionId={connectionId} onConnectionChange={setConnectionId}
       showAccountControls={false} appearance="light" useModelProxy={useModelProxy} onModelProxyChange={setUseModelProxy} disabled={!ready || saving} onValidityChange={setValid} onChange={(nextProvider, nextModel) => {
         setProvider(nextProvider); setModel(nextModel); setMessage(null);
@@ -99,8 +102,8 @@ function DesktopAgentModelsSettings({ agentId, providerSettings }: {
   </div>;
 }
 
-export function AgentModelsSettings(props: { agentId: string; providerSettings?: ApiAgent['providerSettings'] }) {
+export function AgentModelsSettings(props: { employeeId: string; providerSettings?: ApiAgent['providerSettings'] }) {
   return isMobileNativeRuntimeView()
-    ? <MobileProviderAccountSettings agentId={props.agentId} />
+    ? <MobileProviderAccountSettings employeeId={props.employeeId} />
     : <DesktopAgentModelsSettings {...props} />;
 }

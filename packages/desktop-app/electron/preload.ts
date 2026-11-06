@@ -24,7 +24,7 @@ interface Message {
   role: 'user' | 'assistant' | 'system';
   content: string;
   timestamp: Date;
-  agentId?: string;
+  employeeId?: string;
 }
 
 const serverHost = resolveRuntimeEnvValue('SERVER_HOST', 'localhost') ?? 'localhost';
@@ -70,10 +70,10 @@ const disableCloudflareAnalytics = parseDebugFlag(
 (window as any).__AGLIT_DISABLE_GOOGLE_ANALYTICS__ = disableGoogleAnalytics;
 (window as any).__AGLIT_DISABLE_CLOUDFLARE_ANALYTICS__ = disableCloudflareAnalytics;
 
-type DeepLinkAgentImportPayload = { agentId: string };
+type DeepLinkAgentImportPayload = { employeeId: string };
 type DeepLinkOpenChatPayload = {
   sessionId: string;
-  agentId: string;
+  employeeId: string;
   mode?: 'text' | 'voice';
   skipIntroPhrase?: boolean;
   hideLiveStreams?: boolean;
@@ -83,7 +83,7 @@ type DeepLinkNavigatePayload = {
   view: 'home' | 'aglits' | 'agents' | 'tasks' | 'chat' | 'container' | 'browser';
   sourceUrl?: string;
   searchQuery?: string;
-  agentId?: string;
+  employeeId?: string;
   taskId?: string;
   containerProfileId?: string;
   browserProfileId?: string;
@@ -332,6 +332,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     stopVm: () => ipcRenderer.invoke('customer-first-party-setup', { action: 'stop-vm' }),
   }),
 
+  accountServer: (input: import('../../host-setup-shared/src/account-server/controller').AccountServerAction) =>
+    ipcRenderer.invoke('account-server:manage', input),
+
   // Generic IPC invoke method for UnifiedAPIService
   invoke: invokeElectronApi,
   nativeChatRead: Object.freeze({
@@ -355,11 +358,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
       options: any;
       system: string;
     };
-    agentId?: string;
+    employeeId?: string;
     userId?: string;
     chatId?: string;
   }) => ipcRenderer.invoke('sendChatMessage', args),
-  cancelChatStream: (args: { agentId: string; chatId: string }) =>
+  cancelChatStream: (args: { employeeId: string; chatId: string }) =>
     ipcRenderer.invoke('cancelChatStream', args),
   chat: (args: { messages: Message[]; model?: string }) => ipcRenderer.invoke('chat:send', args),
   // Chat persistence API
@@ -462,7 +465,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
 
   runtimeStreams: {
-    start: (args: { streamId: string; terminalId?: string; agentId?: string; sessionId?: string; deviceId?: string; routeKind?: 'terminal' | 'setup' | 'system_setup' | 'task_changes' }) =>
+    start: (args: { streamId: string; terminalId?: string; employeeId?: string; sessionId?: string; deviceId?: string; routeKind?: 'terminal' | 'setup' | 'system_setup' | 'task_changes' }) =>
       ipcRenderer.invoke('runtime-stream:start', args),
     onData: (streamId: string, callback: (payload: unknown) => void) => {
       const channel = `runtime-stream:data:${streamId}`;
@@ -476,7 +479,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   agentSessions: {
     executeOneShot: (args: {
-      agentId: string;
+      employeeId: string;
       provider: string;
       query: string;
       attachments?: Array<{
@@ -642,8 +645,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return () => ipcRenderer.removeListener('oauth-error', listener);
   },
 
-  // Agent import deep link callback (aglit-ai://agents/{agentId})
-  onAgentImport: (callback: (data: { agentId: string }) => void): (() => void) => {
+  // Agent import deep link callback (aglit-ai://agents/{employeeId})
+  onAgentImport: (callback: (data: { employeeId: string }) => void): (() => void) => {
     agentImportListeners.add(callback);
     if (pendingAgentImport) {
       const data = pendingAgentImport;
@@ -657,7 +660,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   onOpenChat: (
     callback: (data: {
       sessionId: string;
-      agentId: string;
+      employeeId: string;
       mode?: 'text' | 'voice';
       skipIntroPhrase?: boolean;
       hideLiveStreams?: boolean;

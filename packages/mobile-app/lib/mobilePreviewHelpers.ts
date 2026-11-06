@@ -88,14 +88,14 @@ export const buildProtectedAssetAudioSource = (
     : resolvedUrl;
 };
 
-export const resolveSessionAssetAgentIdFromUrl = (value: string | null | undefined): string | null => {
+export const resolveSessionAssetEmployeeIdFromUrl = (value: string | null | undefined): string | null => {
   const absolute = toAbsoluteUrl(value);
   if (!absolute) {
     return null;
   }
   try {
     const url = new URL(absolute);
-    return url.searchParams.get('agentId');
+    return url.searchParams.get('employeeId');
   } catch {
     return null;
   }

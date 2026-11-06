@@ -9,16 +9,16 @@ import type { TeamAccessEnv } from './team-access-state';
 type Env = TeamAccessEnv & ComputerIdentityEnv & { USER_TUNNELS?: KVNamespace };
 const id = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9._:-]{1,128}$/.test(value);
 type Computer = { deviceId: string; deviceName: string; enabled?: boolean;
-  agentEmailBoxes?: Array<{ agentId?: string; emailAlias?: string; actualEmail?: string }> };
+  agentEmailBoxes?: Array<{ employeeId?: string; emailAlias?: string; actualEmail?: string }> };
 
 /** Called only with a consolidated human principal. All body values are untrusted selectors. */
 export async function setupAccountTeam(env: Env, actor: TeamDirectoryActor, input: unknown): Promise<TeamDefinition> {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new TeamPolicyError('Invalid team setup', 400);
   const body = input as Record<string, unknown>;
-  if (Object.keys(body).some(key => !['requestId', 'teamId', 'companyId', 'teamName', 'workspaceId', 'managerDeviceId', 'managerAgentId', 'deviceIds'].includes(key)) ||
+  if (Object.keys(body).some(key => !['requestId', 'teamId', 'companyId', 'teamName', 'workspaceId', 'managerDeviceId', 'managerEmployeeId', 'deviceIds'].includes(key)) ||
       typeof body.requestId !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(body.requestId) ||
       typeof body.teamName !== 'string' || !body.teamName.trim() || body.teamName.length > 120 || /[\x00-\x1f\x7f]/.test(body.teamName) ||
-      !id(body.workspaceId) || !id(body.managerAgentId) || !id(body.managerDeviceId) ||
+      !id(body.workspaceId) || !id(body.managerEmployeeId) || !id(body.managerDeviceId) ||
       (body.teamId !== undefined && !id(body.teamId)) || (body.companyId !== undefined && (!body.teamId || !id(body.companyId))) ||
       !Array.isArray(body.deviceIds) || !body.deviceIds.length || body.deviceIds.length > 50 ||
       body.deviceIds.some(value => !id(value)) || new Set(body.deviceIds).size !== body.deviceIds.length || !body.deviceIds.includes(body.managerDeviceId))
@@ -36,9 +36,11 @@ export async function setupAccountTeam(env: Env, actor: TeamDirectoryActor, inpu
     if (identity?.ownerUserId !== actor.userId) throw new TeamPolicyError('Current computer owner enrollment required');
   }
   const manager = computers.find(device => device.deviceId === body.managerDeviceId)!;
-  const agentId = body.managerAgentId;
-  if (!agentId || !manager.deviceName) throw new TeamPolicyError('Registered team manager identity unavailable', 409);
+  const employeeId = body.managerEmployeeId;
+  if (!employeeId || !manager.deviceName) throw new TeamPolicyError('Registered team manager identity unavailable', 409);
   const existing = body.teamId ? await teamDefinition(env, body.teamId as string) : undefined;
+  if (existing?.kind === 'personal') throw new TeamPolicyError('Personal Team is assigned by computer registration', 409);
+  if (!existing && body.teamName.trim().toLowerCase() === 'personal team') throw new TeamPolicyError('Personal Team is reserved for the account default', 409);
   if (existing && existing.workspaceId !== body.workspaceId) throw new TeamPolicyError('Install the team workspace on this computer before joining it', 409);
   let existingPolicy: TeamPolicy | undefined;
   const companyId = existing?.companyId ?? (body.companyId as string | undefined) ?? `account:${actor.userId}`;
@@ -53,13 +55,13 @@ export async function setupAccountTeam(env: Env, actor: TeamDirectoryActor, inpu
   }
   if (new Set([...(existing?.deviceIds ?? []), ...body.deviceIds as string[]]).size > 50) throw new TeamPolicyError('Team computer limit reached', 409);
   const team: TeamDefinition = {
-    ownerUserId: actor.userId, teamId: (body.teamId as string | undefined) ?? body.requestId,
+    kind: 'managed', ownerUserId: actor.userId, teamId: (body.teamId as string | undefined) ?? body.requestId,
     teamName: body.teamName.trim(), companyId, workspaceId: body.workspaceId, workspaceName: body.teamName.trim(),
-    managerDeviceId: existing?.managerDeviceId ?? manager.deviceId, managerAgentId: existing?.managerAgentId ?? agentId, managerName: existing?.managerName ?? manager.deviceName,
+    managerDeviceId: existing?.managerDeviceId ?? manager.deviceId, managerEmployeeId: existing?.managerEmployeeId ?? employeeId, managerName: existing?.managerName ?? manager.deviceName,
     managerEmail: existing?.managerEmail ?? manager.agentEmailBoxes?.[0]?.emailAlias ?? actor.email,
     ...((existing?.managerMailboxEmail ?? manager.agentEmailBoxes?.[0]?.actualEmail) ? { managerMailboxEmail: existing?.managerMailboxEmail ?? manager.agentEmailBoxes?.[0]?.actualEmail } : {}),
     deviceIds: [...new Set([...(existing?.deviceIds ?? []), ...body.deviceIds as string[]])], deviceNames: { ...existing?.deviceNames, ...Object.fromEntries(computers.map(device => [device.deviceId, device.deviceName])) },
-    deviceAgentIds: { ...existing?.deviceAgentIds, [manager.deviceId]: agentId },
+    deviceEmployeeIds: { ...existing?.deviceEmployeeIds, [manager.deviceId]: employeeId },
     initialAdmins: existing?.initialAdmins ?? existingPolicy?.members.filter(member => member.status === 'accepted' && member.role === 'team_admin').map(member => member.email) ?? [actor.email],
   };
   try { await accountTeamDirectory(env, { action: 'save', actor, requestId: body.requestId, team }); }

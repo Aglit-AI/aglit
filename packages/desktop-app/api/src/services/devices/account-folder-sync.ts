@@ -77,7 +77,7 @@ export class AccountFolderSync {
           if(folder.role!=='share')throw Error('Start an account group from its original folder');
           const identity=await readRemoteDeviceIdentity(this.storage.userDataPath);
           group={id,name:folder.name,employee_id:scope.employeeId,enabled:folder.enabled,deleted:false,excludes:folder.excludes,
-            source:{device_id:scope.deviceId,agent_id:scope.agentId,folder_id:folder.id,identity_fingerprint:identity.fingerprint,
+            source:{device_id:scope.deviceId,employee_id:scope.employeeId,folder_id:folder.id,identity_fingerprint:identity.fingerprint,
               ...(scope.workspaceId?{workspace_id:scope.workspaceId}:{})}};
         }
         const {id:unused,updated_at:unusedDate,...body}=group as Group;
@@ -104,16 +104,16 @@ export class AccountFolderSync {
         if(group.source.device_id===own.deviceId&&!existing)continue; // Never invent a source path.
         if(group.deleted&&!existing)continue;
         const scope=existing?.scope??{...own,employeeId:group.employee_id};
-        const key=scope.employeeId+'\0'+scope.agentId;
+        const key=scope.employeeId+'\0'+scope.employeeId;
         let batch=batches.get(key);
-        if(!batch){batch={scope,folders:records.filter(r=>r.scope.ownerId===scope.ownerId&&r.employeeId===scope.employeeId&&r.scope.agentId===scope.agentId).map(r=>config(r.folder))};batches.set(key,batch);}
+        if(!batch){batch={scope,folders:records.filter(r=>r.scope.ownerId===scope.ownerId&&r.employeeId===scope.employeeId&&r.scope.employeeId===scope.employeeId).map(r=>config(r.folder))};batches.set(key,batch);}
         const folder:Folder=existing?{...config(existing.folder),name:group.name,enabled:group.enabled&&!group.deleted,excludes:group.excludes}:
           {id:group.id+'.'+own.deviceId,name:group.name,role:'follow',enabled:group.enabled&&!group.deleted,excludes:group.excludes,
             source:group.source,account_group_id:group.id};
         const i=batch.folders.findIndex(f=>f.id===folder.id);if(i<0)batch.folders.push(folder);else batch.folders[i]=folder;
       }
       for(const batch of batches.values()){
-        const prior=records.filter(r=>r.scope.ownerId===batch.scope.ownerId&&r.employeeId===batch.scope.employeeId&&r.scope.agentId===batch.scope.agentId).map(r=>config(r.folder));
+        const prior=records.filter(r=>r.scope.ownerId===batch.scope.ownerId&&r.employeeId===batch.scope.employeeId&&r.scope.employeeId===batch.scope.employeeId).map(r=>config(r.folder));
         if(JSON.stringify(prior)!==JSON.stringify(batch.folders))await this.engine.configure(batch.scope,batch.folders);
       }
       this.error=undefined;

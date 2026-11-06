@@ -18,7 +18,7 @@
           isRemoteDevicePath ||
           path.indexOf('/remote-access') !== -1 ||
           path.indexOf('/public-') !== -1 ||
-          search.indexOf('agentId=') !== -1 ||
+          search.indexOf('employeeId=') !== -1 ||
           /^\/agents\/[^/]+\/chats/.test(path);
         var workspaceSurface = (params.get('surface') || '').trim().toLowerCase();
         var isRemoteWorkspace = isRemoteDevicePath || workspaceSurface === 'home';
@@ -672,7 +672,7 @@
           path.indexOf('/devices/') === 0 ||
           path.indexOf('/remote-access') !== -1 ||
           window.location.pathname.indexOf('/public-') !== -1 ||
-          window.location.search.indexOf('agentId=') !== -1 ||
+          window.location.search.indexOf('employeeId=') !== -1 ||
           /^\/agents\/[^/]+\/chats/.test(window.location.pathname);
         var workspaceSurface = (params.get('surface') || '').trim().toLowerCase();
         var isRemoteWorkspace = path.indexOf('/devices/') === 0 || workspaceSurface === 'home';

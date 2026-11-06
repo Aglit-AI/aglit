@@ -6,10 +6,10 @@ export const MANAGER_ROLE_PROMPT = ROOT_MANAGER_ROLE_PROMPT;
 
 export function withManagerRolePrompt(
   prompt: unknown,
-  agentId: string,
+  employeeId: string,
   assignments: readonly EmployeeDeviceAssignment[]
 ): unknown {
-  const self = assignments.filter(entry => entry.agentId === agentId);
+  const self = assignments.filter(entry => entry.employeeId === employeeId);
   if (
     self.length !== 1 ||
     !assignments.some(entry => entry.managerEmployeeId === self[0].employeeId)

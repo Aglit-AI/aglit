@@ -1,3 +1,5 @@
+import { AgentManagementService } from '../../../../agent/agent-management-service';
+import { RemoteAccessService } from '../../../../remote/remote-access-service';
 import { employeeDeviceSettings } from '../../../../devices/employee-device-settings';
 import { omitRetiredWorkspaceSelectors } from './workspace-scope';
 import type { CallToolResult } from '@aglit-ai/types';
@@ -105,7 +107,17 @@ export class EmployeeTool extends BaseTool {
     args: Record<string, unknown>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    if (['discover_devices', 'attach_device', 'detach_device'].includes(String(args.action))) {
+    if (args.action === 'remove_registration') {
+      if (!validateGeneratedToolInput('p1_employee', args).ok || !context?.employeeId ||
+          context.employeeId !== args.employee_id || context.employeeTaskDelegation)
+        return this.createErrorResult('An explicit original employee agent and device are required.');
+      if ((await container.resolve(AgentManagementService).getInstalledEmployee()).id !== args.employee_id)
+        return this.createErrorResult('Selected agent does not own this employee registration');
+      await container.resolve(RemoteAccessService).removeEmployeeRegistration(args.device_id as string);
+      return this.createSuccessResult({action:args.action,success:true,employee_id:context.employeeId,
+        device_id:args.device_id,removed:true,data_deleted:false});
+    }
+    if (['discover_devices', 'attach_device', 'detach_device', 'list_device_interfaces', 'register_device'].includes(String(args.action))) {
       if (!validateGeneratedToolInput('p1_employee', args).ok)
         return this.createErrorResult('Invalid employee device input.');
       return this.createSuccessResult(await employeeDeviceSettings(args, context));
@@ -162,7 +174,7 @@ export class EmployeeTool extends BaseTool {
         ? entries.filter(entry => entry.employee_id === args.employee_id) : entries;
       if (args.employee_id && selected.length !== 1) return this.createErrorResult('Employee is not in the authenticated roster.');
       return this.createSuccessResult({ success: true, action, employees: selected.map(entry => ({
-        employee_id: entry.employee_id, agent_id: entry.agent_id, device_id: entry.device_id, name: entry.name,
+         employee_id: entry.employee_id, device_id: entry.device_id, name: entry.name,
         devices: Array.isArray(entry.registered_devices) ? entry.registered_devices : [],
       })) });
     }
@@ -242,7 +254,7 @@ export class EmployeeTool extends BaseTool {
     if (!reference && action === 'continue' && !result.isError) {
       return result;
     }
-    if (!reference || !context?.agentId) {
+    if (!reference || !context?.employeeId) {
       throw new Error('Delegated task receipt is missing');
     }
     if (reference.peerCoordination) {
@@ -258,6 +270,6 @@ export class EmployeeTool extends BaseTool {
       if (action === 'create' && createDisposition === 'existing') return result;
       throw new Error('Canonical manager task is unavailable');
     }
-    return scopeEmployeeTaskResult(result, reference, managerTask, context.agentId);
+    return scopeEmployeeTaskResult(result, reference, managerTask, context.employeeId);
   }
 }

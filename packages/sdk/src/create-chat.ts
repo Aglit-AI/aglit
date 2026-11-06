@@ -16,11 +16,11 @@ export type CreateChatInput = {
   /**
    * Agent that executes the `p1_chat` tool (usually `root-agent`).
    */
-  executorAgentId: string;
+  executorEmployeeId: string;
   /**
-   * Agent that the new chat session runs as. Defaults to `executorAgentId`.
+   * Agent that the new chat session runs as. Defaults to `executorEmployeeId`.
    */
-  targetAgentId?: string;
+  targetEmployeeId?: string;
   initialText: string;
   context?: string;
   provider?: 'claude' | 'codex' | 'grok' | 'qwen' | 'copilot' | string;
@@ -41,13 +41,13 @@ export async function createChat(params: CreateChatInput): Promise<{
 }> {
   const requestId = `create-chat-${Date.now()}`;
   const sessionIdForLogs = params.sessionId ?? `sdk-${requestId}`;
-  const targetAgentId = params.targetAgentId ?? params.executorAgentId;
+  const targetEmployeeId = params.targetEmployeeId ?? params.executorEmployeeId;
   const enableAgentModeDefault =
-    params.executorAgentId === 'root-agent' && targetAgentId === 'root-agent';
+    params.executorEmployeeId === 'root-agent' && targetEmployeeId === 'root-agent';
   const enableAgentMode = params.enableAgentMode ?? enableAgentModeDefault;
 
   const result = await executeTool({
-    agentId: params.executorAgentId,
+    employeeId: params.executorEmployeeId,
     request: {
       jsonrpc: '2.0',
       id: requestId,
@@ -57,7 +57,7 @@ export async function createChat(params: CreateChatInput): Promise<{
         arguments: {
           action: 'send_message',
           message: params.initialText,
-          agent_id: targetAgentId,
+          employee_id: targetEmployeeId,
           provider: params.provider,
           context: params.context,
           enable_agent_mode: enableAgentMode,
@@ -65,7 +65,7 @@ export async function createChat(params: CreateChatInput): Promise<{
           x_aglit_ai_tool_reason: params.x_aglit_ai_tool_reason ?? 'SDK: createChat',
         },
       },
-      context: { sessionId: sessionIdForLogs, agentId: params.executorAgentId },
+      context: { sessionId: sessionIdForLogs, employeeId: params.executorEmployeeId },
     },
   });
 

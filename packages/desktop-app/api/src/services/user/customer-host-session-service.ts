@@ -27,8 +27,8 @@ export interface CustomerHostSessionAdapters {
   // Native binding and canonical storage only; none of these are caller request fields.
   binding(): Promise<CustomerHostBinding>;
   liveOwner(principal: CustomerHostPrincipal): Promise<void>;
-  session(agentId: string, sessionId: string): Promise<CustomerHostSessionSnapshot>;
-  confirm(scope: Readonly<HostControllerSessionScope>, agentId: string): Promise<boolean>;
+  session(employeeId: string, sessionId: string): Promise<CustomerHostSessionSnapshot>;
+  confirm(scope: Readonly<HostControllerSessionScope>, employeeId: string): Promise<boolean>;
   createTarget(
     principal: CustomerHostPrincipal,
     authorize: () => Promise<void>
@@ -36,7 +36,7 @@ export interface CustomerHostSessionAdapters {
 }
 type Lease = {
   id: string;
-  agentId: string;
+  employeeId: string;
   principal: Readonly<CustomerHostPrincipal>;
   scope: Readonly<HostControllerSessionScope>;
   receiver: LocalHostShellTargetReceiver;
@@ -54,13 +54,13 @@ export function parseCustomerHostRequest(input: unknown): RuntimeApi.CustomerHos
   const keys = Object.keys(fields).sort().join(',');
   if (
     fields.action === 'approve' &&
-    keys === 'action,agent_id,session_id' &&
-    typeof fields.agent_id === 'string' &&
-    id.test(fields.agent_id) &&
+    keys === 'action,employee_id,session_id' &&
+    typeof fields.employee_id === 'string' &&
+    id.test(fields.employee_id) &&
     typeof fields.session_id === 'string' &&
     id.test(fields.session_id)
   )
-    return { action: 'approve', agent_id: fields.agent_id, session_id: fields.session_id };
+    return { action: 'approve', employee_id: fields.employee_id, session_id: fields.session_id };
   if (
     fields.action === 'execute' &&
     keys === 'action,lease_id,request' &&
@@ -87,12 +87,12 @@ export class CustomerHostSessionService {
     private readonly adapters: CustomerHostSessionAdapters,
     private readonly clock = Date.now
   ) {}
-  private key(agentId: string, sessionId: string) {
-    return agentId + ':' + sessionId;
+  private key(employeeId: string, sessionId: string) {
+    return employeeId + ':' + sessionId;
   }
-  private async checkSession(principal: CustomerHostPrincipal, agentId: string, sessionId: string) {
+  private async checkSession(principal: CustomerHostPrincipal, employeeId: string, sessionId: string) {
     await this.adapters.liveOwner(principal);
-    const snapshot = await this.adapters.session(agentId, sessionId);
+    const snapshot = await this.adapters.session(employeeId, sessionId);
     await this.adapters.liveOwner(principal);
     if (
       !snapshot.taskId ||
@@ -116,13 +116,13 @@ export class CustomerHostSessionService {
         throw new LocalHostTargetError(403, 'customer_host_lease_revoked');
       const snapshot = await this.checkSession(
         lease.principal,
-        lease.agentId,
+        lease.employeeId,
         lease.scope.session_id
       );
       const binding = await this.adapters.binding();
       const refreshed = await this.checkSession(
         lease.principal,
-        lease.agentId,
+        lease.employeeId,
         lease.scope.session_id
       );
       if (
@@ -151,34 +151,34 @@ export class CustomerHostSessionService {
       this.cleanup.delete(cleanup);
     });
   }
-  revokeSession(sessionId: string, agentId?: string | null) {
+  revokeSession(sessionId: string, employeeId?: string | null) {
     // Also invalidate in-flight confirmation when there is no lease yet.
     if (
       this.pending &&
-      (agentId
-        ? this.pending.key === this.key(agentId, sessionId)
+      (employeeId
+        ? this.pending.key === this.key(employeeId, sessionId)
         : this.pending.key.endsWith(':' + sessionId))
     )
       this.pending.revoked = true;
     for (const lease of this.leases.values())
-      if (lease.scope.session_id === sessionId && (!agentId || lease.agentId === agentId))
+      if (lease.scope.session_id === sessionId && (!employeeId || lease.employeeId === employeeId))
         this.revoke(lease);
   }
   async approve(
     principal: CustomerHostPrincipal,
-    agentId: string,
+    employeeId: string,
     sessionId: string
   ): Promise<RuntimeApi.CustomerHostSessionLease> {
-    if (!id.test(agentId) || !id.test(sessionId))
+    if (!id.test(employeeId) || !id.test(sessionId))
       throw new LocalHostTargetError(400, 'invalid_customer_session');
     if (this.confirming || this.leases.size >= 8)
       throw new LocalHostTargetError(409, 'customer_host_confirmation_pending');
     this.confirming = true;
-    const key = this.key(agentId, sessionId);
+    const key = this.key(employeeId, sessionId);
     const pending = { key, revoked: false };
     this.pending = pending;
     try {
-      const original = await this.checkSession(principal, agentId, sessionId);
+      const original = await this.checkSession(principal, employeeId, sessionId);
       const binding = await this.adapters.binding();
       if (
         !/^[0-9a-f]{64}$/.test(binding.buildSha256) ||
@@ -201,10 +201,10 @@ export class CustomerHostSessionService {
         issued_at: now,
         expires_at: now + 300000,
       });
-      if (!(await this.adapters.confirm(scope, agentId)))
+      if (!(await this.adapters.confirm(scope, employeeId)))
         throw new LocalHostTargetError(403, 'customer_host_confirmation_denied');
       const latestBinding = await this.adapters.binding();
-      const current = await this.checkSession(principal, agentId, sessionId);
+      const current = await this.checkSession(principal, employeeId, sessionId);
       if (
         pending.revoked ||
         this.clock() >= scope.expires_at ||
@@ -213,7 +213,7 @@ export class CustomerHostSessionService {
       )
         throw new LocalHostTargetError(403, 'customer_host_confirmation_revoked');
       for (const existing of this.leases.values())
-        if (existing.agentId === agentId && existing.scope.session_id === sessionId)
+        if (existing.employeeId === employeeId && existing.scope.session_id === sessionId)
           this.revoke(existing);
       const owner = Object.freeze({ ...principal });
       const leaseId = randomUUID();
@@ -231,12 +231,12 @@ export class CustomerHostSessionService {
           });
       }, 1000);
       timer.unref();
-      lease = { id: leaseId, agentId, principal: owner, scope, receiver, timer, checking: false };
+      lease = { id: leaseId, employeeId, principal: owner, scope, receiver, timer, checking: false };
       this.leases.set(leaseId, lease);
       return {
         lease_id: leaseId,
         expires_at: scope.expires_at,
-        agent_id: agentId,
+        employee_id: employeeId,
         scope: { ...scope },
       };
     } finally {

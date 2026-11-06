@@ -4,7 +4,7 @@ import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 
 import { readCustomerWindowsGuestLocalOwner, type CustomerWindowsGuestLocalOwner } from './customer-windows-guest-local-owner';
-import type {customerWindowsPreservedRootAgentId} from '../../../../../host-setup-shared/src/contracts/customer-windows-configured-agent';
+import type {customerWindowsPreservedRootEmployeeId} from '../../../../../host-setup-shared/src/contracts/customer-windows-configured-agent';
 
 export interface CustomerMacGuestLocalOwner {
   kind: 'customer-local-guest-owner-v1';
@@ -18,7 +18,7 @@ export type CustomerGuestLocalOwner = CustomerMacGuestLocalOwner | CustomerWindo
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 // Type-join the native contract without introducing a shared runtime dependency
 // into the separately transpiled desktop API layout.
-const preservedWindowsRootId: typeof customerWindowsPreservedRootAgentId = 'root-agent';
+const preservedWindowsRootId: typeof customerWindowsPreservedRootEmployeeId = 'root-agent';
 
 /** Private native enrollment, never a request field, claimed email or backend role. */
 export function readCustomerGuestLocalOwner(expectedProfile?: string): Readonly<CustomerGuestLocalOwner> | null {
@@ -60,11 +60,11 @@ export function readCustomerGuestLocalOwner(expectedProfile?: string): Readonly<
 
 /** Exact locally configured agent receipt; native scope never grants a backend role. */
 export type CustomerGuestLocalConfigurationReceipt = {
-  version: 1; installationId: string; hostBinding: string; vmId: string; agentId: string;
+  version: 1; installationId: string; hostBinding: string; vmId: string; employeeId: string;
 } & ({ kind: 'local-os'; guestUid: number } | { kind: 'local-windows-os'; guestSid: string; guestHardwareId: string });
 
-export function customerGuestLocalConfigurationReceipt(owner: Readonly<CustomerGuestLocalOwner>, agentId: string): CustomerGuestLocalConfigurationReceipt {
-  const common = { version: 1 as const, installationId: owner.installationId, hostBinding: owner.hostBinding, vmId: owner.vmId, agentId };
+export function customerGuestLocalConfigurationReceipt(owner: Readonly<CustomerGuestLocalOwner>, employeeId: string): CustomerGuestLocalConfigurationReceipt {
+  const common = { version: 1 as const, installationId: owner.installationId, hostBinding: owner.hostBinding, vmId: owner.vmId, employeeId };
   return owner.kind === 'customer-local-guest-owner-v1'
     ? { ...common, kind: 'local-os', guestUid: owner.guestUid }
     : { ...common, kind: 'local-windows-os', guestSid: owner.guestSid, guestHardwareId: owner.guestHardwareId };
@@ -73,9 +73,9 @@ export function customerGuestLocalConfigurationReceipt(owner: Readonly<CustomerG
 export function matchesCustomerGuestLocalConfigurationReceipt(value: unknown, owner: Readonly<CustomerGuestLocalOwner>): value is CustomerGuestLocalConfigurationReceipt {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const receipt = value as Record<string, unknown>;
-  if (typeof receipt.agentId !== 'string' || !(uuid.test(receipt.agentId) ||
-      owner.kind === 'customer-windows-local-guest-owner-v1' && receipt.agentId === preservedWindowsRootId)) return false;
-  const expected = customerGuestLocalConfigurationReceipt(owner, receipt.agentId);
+  if (typeof receipt.employeeId !== 'string' || !(uuid.test(receipt.employeeId) ||
+      owner.kind === 'customer-windows-local-guest-owner-v1' && receipt.employeeId === preservedWindowsRootId)) return false;
+  const expected = customerGuestLocalConfigurationReceipt(owner, receipt.employeeId);
   return Object.keys(receipt).sort().join(',') === Object.keys(expected).sort().join(',') &&
     Object.entries(expected).every(([key, field]) => receipt[key] === field);
 }

@@ -27,12 +27,12 @@ const MAIN_SERVER_URL = `http://127.0.0.1:${MAIN_SERVER_PORT}`;
 const getSystemSettingsService = () =>
   container.resolve<SystemSettingsService>(SystemSettingsService);
 
-async function fetchAgentFromMainServer(agentId: string): Promise<any | null> {
+async function fetchAgentFromMainServer(employeeId: string): Promise<any | null> {
   try {
-    const response = await fetch(`${MAIN_SERVER_URL}/api/agents/${encodeURIComponent(agentId)}`);
+    const response = await fetch(`${MAIN_SERVER_URL}/api/agents/${encodeURIComponent(employeeId)}`);
     if (!response.ok) {
       console.warn(
-        `⚠️ [RemoteAccessAssetsServer] Fallback agent fetch failed for ${agentId}: ${response.status}`
+        `⚠️ [RemoteAccessAssetsServer] Fallback agent fetch failed for ${employeeId}: ${response.status}`
       );
       return null;
     }
@@ -40,22 +40,22 @@ async function fetchAgentFromMainServer(agentId: string): Promise<any | null> {
     return (payload as any)?.agent ?? payload ?? null;
   } catch (error) {
     console.error(
-      `❌ [RemoteAccessAssetsServer] Error fetching agent ${agentId} from main API:`,
+      `❌ [RemoteAccessAssetsServer] Error fetching agent ${employeeId} from main API:`,
       error
     );
     return null;
   }
 }
 
-async function resolveInstalledAgent(agentId: string): Promise<any | null> {
-  const trimmedAgentId = typeof agentId === 'string' ? agentId.trim() : '';
-  if (!trimmedAgentId) {
+async function resolveInstalledAgent(employeeId: string): Promise<any | null> {
+  const trimmedEmployeeId = typeof employeeId === 'string' ? employeeId.trim() : '';
+  if (!trimmedEmployeeId) {
     return null;
   }
 
   try {
     const agentService = container.resolve<AgentManagementService>('AgentManagementService');
-    const directAgent = await agentService.getAgent(trimmedAgentId, {
+    const directAgent = await agentService.getAgent(trimmedEmployeeId, {
       skipProviderHydration: true,
     });
     if (directAgent) {
@@ -64,14 +64,14 @@ async function resolveInstalledAgent(agentId: string): Promise<any | null> {
 
     const allAgents = await agentService.getAllAgents(true);
     const importMatch = allAgents.find(candidate => {
-      const importSourceAgentId =
-        typeof (candidate as { importSource?: { agentId?: unknown } }).importSource?.agentId ===
+      const importSourceEmployeeId =
+        typeof (candidate as { importSource?: { employeeId?: unknown } }).importSource?.employeeId ===
           'string' &&
-        (candidate as { importSource?: { agentId?: string } }).importSource!.agentId!.trim()
+        (candidate as { importSource?: { employeeId?: string } }).importSource!.employeeId!.trim()
           .length > 0
-          ? (candidate as { importSource?: { agentId?: string } }).importSource!.agentId!.trim()
+          ? (candidate as { importSource?: { employeeId?: string } }).importSource!.employeeId!.trim()
           : null;
-      return importSourceAgentId === trimmedAgentId;
+      return importSourceEmployeeId === trimmedEmployeeId;
     });
     if (importMatch) {
       return importMatch;
@@ -82,12 +82,12 @@ async function resolveInstalledAgent(agentId: string): Promise<any | null> {
         return false;
       }
       const normalizedId = candidate.id.trim();
-      return normalizedId.length > 0 && normalizedId.endsWith(`-${trimmedAgentId}`);
+      return normalizedId.length > 0 && normalizedId.endsWith(`-${trimmedEmployeeId}`);
     });
     return suffixMatch ?? null;
   } catch (error) {
     console.warn(
-      `⚠️ [RemoteAccessAssetsServer] Failed to resolve installed agent alias for ${agentId}:`,
+      `⚠️ [RemoteAccessAssetsServer] Failed to resolve installed agent alias for ${employeeId}:`,
       error
     );
     return null;
@@ -261,13 +261,13 @@ export const sanitizeChatConfigForClient = (
   };
 };
 
-async function loadChatResourcesUncached(agentId: string): Promise<ChatResources> {
+async function loadChatResourcesUncached(employeeId: string): Promise<ChatResources> {
   const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
   const agentService = container.resolve<AgentManagementService>('AgentManagementService');
 
   const fallbackAgentConfig = {
-    id: agentId,
-    name: agentId,
+    id: employeeId,
+    name: employeeId,
     remotePublicChatEnabled: true,
   };
 
@@ -279,7 +279,7 @@ async function loadChatResourcesUncached(agentId: string): Promise<ChatResources
     });
 
     try {
-      const agent = await Promise.race([agentService.getAgent(agentId), timeoutPromise]);
+      const agent = await Promise.race([agentService.getAgent(employeeId), timeoutPromise]);
       if (agent) {
         return agent;
       }
@@ -288,19 +288,19 @@ async function loadChatResourcesUncached(agentId: string): Promise<ChatResources
     }
 
     try {
-      const installedAgent = await resolveInstalledAgent(agentId);
+      const installedAgent = await resolveInstalledAgent(employeeId);
       if (installedAgent) {
         return installedAgent;
       }
 
-      return await fetchAgentFromMainServer(agentId);
+      return await fetchAgentFromMainServer(employeeId);
     } catch {
       return fallbackAgentConfig;
     }
   };
 
   const [chatConfigRaw, fullAgentConfig] = await Promise.all([
-    remoteAccessService.getChatConfig(agentId),
+    remoteAccessService.getChatConfig(employeeId),
     resolveAgentWithTimeout(),
   ]);
 
@@ -310,15 +310,15 @@ async function loadChatResourcesUncached(agentId: string): Promise<ChatResources
   return { chatConfig, fullAgentConfig: agentWithDefaults };
 }
 
-export async function loadChatResources(agentId: string): Promise<ChatResources> {
-  const cacheKey = agentId.trim();
+export async function loadChatResources(employeeId: string): Promise<ChatResources> {
+  const cacheKey = employeeId.trim();
   return chatResourcesLoadCoordinator.load(cacheKey, () => loadChatResourcesUncached(cacheKey));
 }
 
 export type RemoteChatScope = 'public' | 'user' | 'workspace';
 
 export interface RenderChatPageOptions {
-  agentId: string;
+  employeeId: string;
   agent: any;
   chatConfig: any;
   res: Response;
@@ -326,17 +326,6 @@ export interface RenderChatPageOptions {
   aglitAccess?: AglitReferenceAccess | null;
   preferBundledIndexHtml?: boolean;
 }
-
-type BootstrappedWorkspaceResources = {
-  agents?: unknown[];
-  tasks?: unknown[];
-  customTools?: unknown[];
-  skills?: unknown[];
-  widgets?: unknown[];
-  browserProfiles?: unknown[];
-  containerProfiles?: unknown[];
-  desktopAppProfiles?: unknown[];
-};
 
 const VITE_DEV_PORT = process.env.VITE_DESKTOP_APP_PORT || '5174';
 
@@ -512,59 +501,8 @@ const loadRemoteChatIndexHtml = async (
   }
 };
 
-const loadBootstrappedWorkspaceResources = async (
-  aglitAccess: AglitReferenceAccess | null | undefined
-): Promise<BootstrappedWorkspaceResources | null> => {
-  const workspaceId =
-    typeof aglitAccess?.workspaceId === 'string' ? aglitAccess.workspaceId.trim() : '';
-  if (!workspaceId) {
-    return null;
-  }
-
-  const searchParams = new URLSearchParams();
-  if (typeof aglitAccess?.companyId === 'string' && aglitAccess.companyId.trim().length > 0) {
-    searchParams.set('companyId', aglitAccess.companyId.trim());
-  }
-  if (
-    typeof aglitAccess?.organizationId === 'string' &&
-    aglitAccess.organizationId.trim().length > 0
-  ) {
-    searchParams.set('organizationId', aglitAccess.organizationId.trim());
-  }
-  if (typeof aglitAccess?.teamId === 'string' && aglitAccess.teamId.trim().length > 0) {
-    searchParams.set('teamId', aglitAccess.teamId.trim());
-  }
-
-  const query = searchParams.toString();
-  const targetUrl = `${MAIN_SERVER_URL}/workspaces/${encodeURIComponent(workspaceId)}/resources${
-    query ? `?${query}` : ''
-  }`;
-
-  try {
-    const response = await fetch(targetUrl, {
-      method: 'GET',
-      headers: {
-        Accept: 'application/json',
-      },
-    });
-    if (!response.ok) {
-      return null;
-    }
-    const payload = (await response.json().catch(() => null)) as {
-      success?: boolean;
-      resources?: BootstrappedWorkspaceResources;
-    } | null;
-    if (!payload?.success || !payload.resources || typeof payload.resources !== 'object') {
-      return null;
-    }
-    return payload.resources;
-  } catch {
-    return null;
-  }
-};
-
 export async function renderChatPage({
-  agentId,
+  employeeId,
   agent,
   chatConfig: _chatConfig,
   res,
@@ -574,7 +512,6 @@ export async function renderChatPage({
 }: RenderChatPageOptions): Promise<void> {
   const resolvedAgent = await hydrateAgentWithSystemDefaults(agent);
   const isDemoComputer = await getSystemSettingsService().isDemoComputer();
-  const bootstrapResources = await loadBootstrappedWorkspaceResources(aglitAccess);
 
   let html = await loadRemoteChatIndexHtml('ChatPage', 'Failed to load chat interface', {
     preferBundledIndexHtml,
@@ -639,12 +576,11 @@ export async function renderChatPage({
             ? { remoteAccessAllowedEmailPatterns: aglitAccess.remoteAccessAllowedEmailPatterns }
             : {}),
           ...(aglitAccess.websiteBranding ? { websiteBranding: aglitAccess.websiteBranding } : {}),
-          ...(aglitAccess.primaryAssistantAgentId
-            ? { primaryAssistantAgentId: aglitAccess.primaryAssistantAgentId }
+          ...(aglitAccess.primaryAssistantEmployeeId
+            ? { primaryAssistantEmployeeId: aglitAccess.primaryAssistantEmployeeId }
             : {}),
           ...(aglitAccess.apiKeyId ? { apiKeyId: aglitAccess.apiKeyId } : {}),
           ...(aglitAccess.apiKeyName ? { apiKeyName: aglitAccess.apiKeyName } : {}),
-          ...(bootstrapResources ? { bootstrapResources } : {}),
         }
       : null
   );

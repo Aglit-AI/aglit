@@ -37,14 +37,11 @@ $defs:
         required:
           - employee_id
           - name
-          - agent_id
           - device_id
         properties:
-          employee_id:
-            type: string
           name:
             type: string
-          agent_id:
+          employee_id:
             type: string
           device_id:
             type: string

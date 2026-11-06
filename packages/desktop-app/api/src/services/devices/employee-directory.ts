@@ -1,3 +1,4 @@
+import { hasEmployeeTaskHost } from '@aglit-ai/types/employee-task-delegation';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { AgentManagementService } from '../agent/agent-management-service';
 import { promises as fs } from 'node:fs';
@@ -29,19 +30,23 @@ type ManagedWorkspaceDeviceAssignment = Awaited<
   ReturnType<typeof getManagedWorkspaceDeviceAssignments>
 >[number];
 
+type EmployeeTaskHostAssignment = ManagedWorkspaceDeviceAssignment & { primaryLaptopDeviceId: string };
+
 export function resolveEmployeeActor(
   assignments: ManagedWorkspaceDeviceAssignment[],
-  agentId: string,
+  employeeId: string,
   sourceDeviceId: string
-): ManagedWorkspaceDeviceAssignment | undefined {
-  const exact = assignments.filter(
-    entry => entry.agentId === agentId && entry.primaryLaptopDeviceId === sourceDeviceId
+): EmployeeTaskHostAssignment | undefined {
+  if (!sourceDeviceId) return undefined;
+  const hosts = assignments.filter(hasEmployeeTaskHost);
+  const exact = hosts.filter(
+    entry => entry.employeeId === employeeId && entry.primaryLaptopDeviceId === sourceDeviceId
   );
   if (exact.length === 1) return exact[0];
 
-  const agentAssignments = assignments.filter(entry => entry.agentId === agentId);
-  if (agentAssignments.length !== 1) return undefined;
-  const localEmployee = assignments.find(entry => entry.primaryLaptopDeviceId === sourceDeviceId);
+  const agentAssignments = assignments.filter(entry => entry.employeeId === employeeId);
+  if (agentAssignments.length !== 1 || !hasEmployeeTaskHost(agentAssignments[0])) return undefined;
+  const localEmployee = hosts.find(entry => entry.primaryLaptopDeviceId === sourceDeviceId);
   // A manager chat may be routed through a direct report's signed laptop. In that case the
   // device owner, not the remote agent persona, is the authorized sender. This preserves the
   // device-bound audit identity and lets same-team peers coordinate without impersonating the
@@ -54,22 +59,22 @@ export async function listManagedEmployees(
   context?: ToolExecutionContext,
   includeCapacity = false
 ): Promise<Record<string, unknown>> {
-  if (!context?.agentId) throw new Error('Employee discovery requires an agent session');
+  if (!context?.employeeId) throw new Error('Employee discovery requires an agent session');
   const storage = container.resolve(FileStorageManager);
   const workspace = await resolveWorkspaceScope(storage, {}, context);
   const localRoster = async (): Promise<Record<string, unknown>> => {
     if (context.employeeTaskDelegation) throw new Error('Delegated employee discovery requires a company pack');
-    const agent = await container.resolve(AgentManagementService).getAgent(context.agentId, { skipProviderHydration: true });
+    const agent = await container.resolve(AgentManagementService).getAgent(context.employeeId, { skipProviderHydration: true });
     const deviceId = getLocalSessionDeviceId();
-    if (!agent?.name || agent.id !== context.agentId || !deviceId) {
+    if (!agent?.name || agent.id !== context.employeeId || !deviceId) {
       throw new Error('The configured local task owner is unavailable');
     }
-    const localDevices = await customerPhoneScope(storage, context.agentId);
+    const localDevices = await customerPhoneScope(storage, context.employeeId);
     const inventory = localDevices ? resolveEmployeeDeviceInventory(localDevices.registry,
       localDevices.assignments, localDevices.scope).devices : [];
     return {
       success: true, action: 'list',
-      self: { employee_id: agent.id, agent_id: agent.id, device_id: deviceId,
+      self: {  employee_id: agent.id, device_id: deviceId,
         name: agent.name, description: agent.description ?? agent.shortDescription ?? '', registered_devices: inventory },
       employees: [], teammates: [],
     };
@@ -84,11 +89,11 @@ export async function listManagedEmployees(
   if (assignments.length === 0) {
     // An installed package with no employee assignments must not hide this
     // original native owner's private registry. Delegated/team scopes stay exact.
-    if (!context.employeeTaskDelegation && (await customerPhoneScope(storage, context.agentId))?.personalOwner)
+    if (!context.employeeTaskDelegation && (await customerPhoneScope(storage, context.employeeId))?.personalOwner)
       return localRoster();
     return { success: true, action: 'list', self: null, employees: [], teammates: [] };
   }
-  const self = resolveEmployeeActor(assignments, context.agentId, sourceDeviceId);
+  const self = resolveEmployeeActor(assignments, context.employeeId, sourceDeviceId);
   if (!self) throw new Error('The current agent is not assigned to this employee laptop');
   const teammates = assignments.filter(
     entry => entry.employeeId !== self.employeeId
@@ -101,24 +106,24 @@ export async function listManagedEmployees(
     const profile = await getManagedWorkspaceAgent(
       storage,
       workspace.workspaceId!,
-      employee.agentId
+      employee.employeeId
     );
     if (!profile?.name) throw new Error('The code-owned employee profile is unavailable');
     return {
-      employee_id: employee.employeeId,
+
       name: profile.name,
       description: profile.description ?? profile.shortDescription ?? '',
-      agent_id: employee.agentId,
+      employee_id: employee.employeeId,
       device_id: employee.primaryLaptopDeviceId,
       registered_devices: resolveEmployeeDeviceInventory(registeredDevices, directoryAssignments, {
         workspaceId: workspace.workspaceId!,
-        agentId: employee.agentId,
+        employeeId: employee.employeeId,
         primaryLaptopDeviceId: employee.primaryLaptopDeviceId,
       }).devices,
     };
   };
   const references: EmployeeTaskReference[] = [];
-  const directory = path.dirname(referencePath(storage, self.agentId, 'et-' + '0'.repeat(40)));
+  const directory = path.dirname(referencePath(storage, self.employeeId, 'et-' + '0'.repeat(40)));
   let filenames: string[] = [];
   // Fresh capacity is authoritative for current work; do not also load historical receipts.
   if (!includeCapacity) {
@@ -132,7 +137,7 @@ export async function listManagedEmployees(
     try {
       const reference = await readEmployeeTaskReference(
         storage,
-        self.agentId,
+        self.employeeId,
         filename.slice(0, -5)
       );
       if (
@@ -143,7 +148,7 @@ export async function listManagedEmployees(
       const assigned = teammates.find(
         report =>
           report.employeeId === reference.delegation.employeeId &&
-          report.agentId === reference.delegation.agentId &&
+          report.employeeId === reference.delegation.employeeId &&
           report.primaryLaptopDeviceId === reference.delegation.targetDeviceId
       );
       if (!assigned) continue;
@@ -158,7 +163,7 @@ export async function listManagedEmployees(
   }
   // One bounded fan-out, never a recurring UI poll or a provider launch.
   const selfCapacity = includeCapacity
-    ? await readLocalEmployeeCapacity(self.agentId).catch(() => ({
+    ? await readLocalEmployeeCapacity(self.employeeId).catch(() => ({
         status: 'unavailable',
         observed_at: new Date().toISOString(),
         advisory: 'Local capacity is unknown because a fresh native metrics snapshot was unavailable.',
@@ -169,7 +174,7 @@ export async function listManagedEmployees(
         teammates.map(report =>
           fetchEmployeeCapacity(
             workspace.workspaceId!,
-            self.agentId,
+            self.employeeId,
             sourceDeviceId,
             report.employeeId,
             context
@@ -225,7 +230,7 @@ export async function getManagedEmployeeComputerLoad(
   employeeId: string,
   context?: ToolExecutionContext
 ): Promise<Record<string, unknown>> {
-  if (!context?.agentId || !safeId(employeeId))
+  if (!context?.employeeId || !safeId(employeeId))
     throw new Error('Employee load requires a manager agent session and employee_id');
   const storage = container.resolve(FileStorageManager);
   const workspace = await resolveWorkspaceScope(storage, {}, context);
@@ -236,18 +241,20 @@ export async function getManagedEmployeeComputerLoad(
     workspace.workspaceId,
     sourceDeviceId
   );
-  const self = resolveEmployeeActor(assignments, context.agentId, sourceDeviceId);
+  const self = resolveEmployeeActor(assignments, context.employeeId, sourceDeviceId);
   if (!self) throw new Error('The current agent is not assigned to this employee laptop');
   const employee = assignments.find(
     entry => entry.employeeId === employeeId && entry.employeeId !== self.employeeId
   );
   if (!employee)
     throw new Error('The requested employee is not another assigned workspace employee');
-  const profile = await getManagedWorkspaceAgent(storage, workspace.workspaceId, employee.agentId);
+  if (!hasEmployeeTaskHost(employee))
+    throw new Error('This employee has no assigned task computer');
+  const profile = await getManagedWorkspaceAgent(storage, workspace.workspaceId, employee.employeeId);
   if (!profile?.name) throw new Error('The code-owned employee profile is unavailable');
   const capacity = await fetchEmployeeCapacity(
     workspace.workspaceId,
-    self.agentId,
+    self.employeeId,
     sourceDeviceId,
     employee.employeeId,
     context
@@ -256,9 +263,9 @@ export async function getManagedEmployeeComputerLoad(
     success: true,
     action: 'computer_load',
     employee: {
-      employee_id: employee.employeeId,
+
       name: profile.name,
-      agent_id: employee.agentId,
+      employee_id: employee.employeeId,
       device_id: employee.primaryLaptopDeviceId,
     },
     capacity,

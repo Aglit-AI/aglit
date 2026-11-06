@@ -3,7 +3,7 @@ import type { PrivateNativeRuntimeBridge } from '../../host-setup-shared/src/con
 import { MobileCodexRealtimeVoice } from './mobileCodexRealtimeVoice';
 import type { NativeWebRTCModule } from './nativeRealtimeVoiceEnvironment';
 
-type Scope = { agentId: string; sessionId: string; voice: string };
+type Scope = { employeeId: string; sessionId: string; voice: string };
 type Audio = {
   start(input: Scope & { deviceId: string; source: string; requireActive: true }): Promise<void>;
   stop(): Promise<void>;
@@ -19,8 +19,8 @@ export class LocalCodexNativeVoice {
     private emit: (ownerId: string, event: RealtimeVoiceEvent) => void) {}
 
   async start(ownerId: string, scope: Scope): Promise<void> {
-    if (!/^[a-zA-Z0-9-]{1,80}$/.test(ownerId) || !scope.agentId || !scope.sessionId ||
-        scope.agentId.length > 512 || scope.sessionId.length > 512 ||
+    if (!/^[a-zA-Z0-9-]{1,80}$/.test(ownerId) || !scope.employeeId || !scope.sessionId ||
+        scope.employeeId.length > 512 || scope.sessionId.length > 512 ||
         !OPENAI_CODEX_REALTIME_VOICES.some(voice => voice === scope.voice)) throw new Error('Invalid native voice scope.');
     if (this.active) throw new Error('Stop the current voice call before starting another.');
     const call: Call = { ownerId, scope, starting: Promise.resolve() };
@@ -40,7 +40,7 @@ export class LocalCodexNativeVoice {
       throw new Error('Open your voice-capable connected computer before starting Voice.');
     // Authorize the actual local chat before acquiring the microphone.
     const chat = await this.runtime.request({ version: 1, operationId: 'getChat',
-      pathParams: { sessionId: call.scope.sessionId }, query: { agentId: call.scope.agentId, includeMessages: 'false' } });
+      pathParams: { sessionId: call.scope.sessionId }, query: { employeeId: call.scope.employeeId, includeMessages: 'false' } });
     if (chat.status !== 200) throw new Error('Open the original local chat before starting Voice.');
     if (!this.current(call)) throw new Error('Voice start was cancelled.');
     call.unsubscribe = gateway.onFailure?.(failure => {

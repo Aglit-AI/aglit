@@ -1,8 +1,14 @@
 import type { DurableObjectState } from '@cloudflare/workers-types';
 import type { TeamDefinition } from './team-access-catalog-shared';
+import { PERSONAL_TEAM_NAME } from '@aglit-ai/runtime-api/provider/employee-profiles';
+import { createHash } from 'node:crypto';
+
+export const personalTeamId = (ownerUserId: string) => `personal:${createHash('sha256').update(ownerUserId).digest('hex')}`;
 
 export type TeamDirectoryActor = { userId: string; email: string };
 export type TeamDirectoryOperation =
+  | { action: 'migrate_personal'; actor: TeamDirectoryActor; devices: { deviceId: string; deviceName: string }[] }
+  | { action: 'register_personal'; actor: TeamDirectoryActor; device: { deviceId: string; deviceName: string } }
   | { action: 'get'; teamId: string }
   | { action: 'device'; deviceId: string }
   | { action: 'list'; actor: TeamDirectoryActor }
@@ -27,7 +33,7 @@ export class AccountTeamDirectory {
   }
   async run(operation: TeamDirectoryOperation): Promise<TeamDefinition[]> {
     const fields: Record<TeamDirectoryOperation['action'], string[]> = {
-      get: ['teamId'], device: ['deviceId'], email: ['email'], list: ['actor'],
+      migrate_personal: ['actor', 'devices'], register_personal: ['actor', 'device'], get: ['teamId'], device: ['deviceId'], email: ['email'], list: ['actor'],
       save: ['actor', 'requestId', 'team'], index_members: ['teamId', 'emails'],
     };
     if (!operation || typeof operation !== 'object' || !Object.hasOwn(fields, operation.action) ||
@@ -38,6 +44,41 @@ export class AccountTeamDirectory {
     const read = (query: string, ...args: string[]) => [...sql.exec<{ definition: string }>(query, ...args)]
       .map(row => JSON.parse(row.definition) as TeamDefinition);
     switch (operation.action) {
+      case 'register_personal':
+      case 'migrate_personal': {
+        const { actor } = operation;
+        const migrating = operation.action === 'migrate_personal';
+        const devices = operation.action === 'migrate_personal' ? operation.devices : [operation.device];
+        if (!actor.userId || !actor.email || !Array.isArray(devices) || devices.length > 1000 ||
+            devices.some(device => !device.deviceId || !device.deviceName))
+          throw Error('Verified computer registration required');
+        return this.ctx.storage.transactionSync(() => {
+          const teamId = personalTeamId(actor.userId);
+          const existing = read('SELECT definition FROM account_teams WHERE team_id = ?', teamId)[0];
+          if (existing && (existing.ownerUserId !== actor.userId || existing.kind !== 'personal'))
+            throw Error('Personal Team identity conflict');
+          const team: TeamDefinition = existing ?? {
+            kind: 'personal', ownerUserId: actor.userId, teamId, teamName: PERSONAL_TEAM_NAME,
+            companyId: `account:${actor.userId}`, workspaceId: teamId, workspaceName: PERSONAL_TEAM_NAME,
+            managerName: PERSONAL_TEAM_NAME, managerEmail: actor.email.trim().toLowerCase(),
+            deviceIds: [], initialAdmins: [actor.email.trim().toLowerCase()],
+          };
+          if (migrating && team.ownerRegistrationVersion === 1) return [team];
+          for (const device of devices) {
+            const assigned = read('SELECT t.definition FROM account_teams t JOIN account_team_devices d ON d.team_id = t.team_id WHERE d.device_id = ?', device.deviceId);
+            if (assigned.length > 1) throw Error('Computer has multiple team assignments');
+            if (assigned.some(previous => previous.ownerUserId !== actor.userId)) throw Error('Computer team owner differs');
+            if (assigned.length && assigned[0].teamId !== teamId) continue;
+            if (!team.deviceIds.includes(device.deviceId)) team.deviceIds.push(device.deviceId);
+            team.deviceNames = { ...team.deviceNames, [device.deviceId]: device.deviceName };
+            sql.exec('INSERT OR IGNORE INTO account_team_devices(team_id,device_id) VALUES (?,?)', teamId, device.deviceId);
+          }
+          if (migrating) team.ownerRegistrationVersion = 1;
+          sql.exec('INSERT INTO account_teams(team_id,owner_user_id,definition,request_id) VALUES (?,?,?,?) ON CONFLICT(team_id) DO UPDATE SET definition=excluded.definition', teamId, actor.userId, JSON.stringify(team), teamId);
+          for (const email of team.initialAdmins) sql.exec('INSERT OR IGNORE INTO account_team_people(team_id,email) VALUES (?,?)', teamId, email);
+          return [team];
+        });
+      }
       case 'get': return read('SELECT definition FROM account_teams WHERE team_id = ?', operation.teamId);
       case 'device': return read('SELECT t.definition FROM account_teams t JOIN account_team_devices d ON d.team_id = t.team_id WHERE d.device_id = ? ORDER BY t.team_id LIMIT 101', operation.deviceId);
       case 'email': return read('SELECT t.definition FROM account_teams t JOIN account_team_people p ON p.team_id = t.team_id WHERE p.email = ? ORDER BY t.team_id LIMIT 101', operation.email.trim().toLowerCase());
@@ -79,6 +120,10 @@ export class AccountTeamDirectory {
           // A computer has one current team. Moving it removes the old directory
           // index and roster in the same transaction; it never erases client pins.
           const moving = new Set(team.deviceIds);
+          for (const deviceId of moving) {
+            const assigned = read('SELECT t.definition FROM account_teams t JOIN account_team_devices d ON d.team_id = t.team_id WHERE d.device_id = ?', deviceId);
+            if (assigned.some(previous => previous.ownerUserId !== actor.userId)) throw Error('Computer team owner differs');
+          }
           for (const sibling of siblings) {
             const previous = JSON.parse(sibling.definition) as TeamDefinition;
             const remaining = previous.deviceIds.filter(deviceId => !moving.has(deviceId));
@@ -86,7 +131,7 @@ export class AccountTeamDirectory {
             const keep = new Set(remaining);
             const next = { ...previous, deviceIds: remaining,
               deviceNames: Object.fromEntries(Object.entries(previous.deviceNames ?? {}).filter(([id]) => keep.has(id))),
-              deviceAgentIds: Object.fromEntries(Object.entries(previous.deviceAgentIds ?? {}).filter(([id]) => keep.has(id))) };
+              deviceEmployeeIds: Object.fromEntries(Object.entries(previous.deviceEmployeeIds ?? {}).filter(([id]) => keep.has(id))) };
             sql.exec('UPDATE account_teams SET definition = ? WHERE team_id = ?', JSON.stringify(next), sibling.team_id);
             sql.exec('DELETE FROM account_team_devices WHERE team_id = ?', sibling.team_id);
             for (const deviceId of remaining) sql.exec('INSERT INTO account_team_devices(team_id,device_id) VALUES (?,?)', sibling.team_id, deviceId);

@@ -2,11 +2,11 @@ const pendingApprovalMissingMessage = (toolExecutionId: string): string =>
   `Pending approval entry not found for toolExecutionId ${toolExecutionId}`;
 
 export const isApprovalInRequestedScope = (
-  approval: { agentId: string; sessionId?: string },
-  agentId: string,
+  approval: { employeeId: string; sessionId?: string },
+  employeeId: string,
   sessionId: string
 ): boolean =>
-  Boolean(sessionId && approval.sessionId === sessionId && approval.agentId === agentId);
+  Boolean(sessionId && approval.sessionId === sessionId && approval.employeeId === employeeId);
 
 export const resolvePendingApprovalIdempotently = async ({
   toolExecutionId,

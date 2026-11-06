@@ -19,7 +19,7 @@ import {
 } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 
 interface SessionBootstrapOptions {
-  agentId: string;
+  employeeId: string;
   sessionId: string;
   agentName?: string;
   agentDescription?: string;
@@ -43,12 +43,12 @@ export class RemoteMcpSessionService {
   }
 
   private async ensureIntroMessages(options: {
-    agentId: string;
+    employeeId: string;
     agentName?: string;
     sessionId: string;
     sessionPath: string;
   }): Promise<void> {
-    const { agentId, sessionId, sessionPath } = options;
+    const { employeeId, sessionId, sessionPath } = options;
 
     if (hasSessionTimelineEntries(sessionPath)) {
       return;
@@ -62,7 +62,7 @@ export class RemoteMcpSessionService {
       metadata: {
         provider: RemoteMcpSessionService.PROVIDER_ID,
         mode: 'remote-mcp',
-        agentId,
+        employeeId,
         sessionId,
       },
     };
@@ -132,13 +132,13 @@ export class RemoteMcpSessionService {
   }
 
   async ensureSessionInitialized(options: SessionBootstrapOptions): Promise<string> {
-    await this.sessionsService.ensureSessionExists(options.agentId, options.sessionId);
-    const sessionPath = getAgentSessionPath(this.storageManager, options.agentId, options.sessionId, { ensureDirectory: true });
+    await this.sessionsService.ensureSessionExists(options.employeeId, options.sessionId);
+    const sessionPath = getAgentSessionPath(this.storageManager, options.employeeId, options.sessionId, { ensureDirectory: true });
 
     await this.ensureSessionTimeline(sessionPath);
     await this.ensureSessionConfig(sessionPath, { agentVersion: options.agentVersion });
     await this.ensureIntroMessages({
-      agentId: options.agentId,
+      employeeId: options.employeeId,
       agentName: options.agentName,
       sessionId: options.sessionId,
       sessionPath,
@@ -153,7 +153,7 @@ export class RemoteMcpSessionService {
     const now = Date.now();
 
     registerProviderInvocation(options.sessionId, {
-      agentId: options.agentId,
+      employeeId: options.employeeId,
       agentName: options.agentName,
       sessionId: options.sessionId,
       startTime: existing?.startTime ?? now,
@@ -164,13 +164,13 @@ export class RemoteMcpSessionService {
     });
   }
 
-  markSessionActivity(agentId: string, sessionId: string): void {
+  markSessionActivity(employeeId: string, sessionId: string): void {
     const existing = getProviderInvocationEntry(sessionId);
     const now = Date.now();
 
     if (!existing) {
       registerProviderInvocation(sessionId, {
-        agentId,
+        employeeId,
         sessionId,
         startTime: now,
         lastActivity: now,
@@ -183,7 +183,7 @@ export class RemoteMcpSessionService {
     registerProviderInvocation(
       sessionId,
       {
-        agentId: existing.agentId ?? agentId,
+        employeeId: existing.employeeId ?? employeeId,
         sessionId,
         startTime: existing.startTime ?? now,
         lastActivity: now,
@@ -196,11 +196,11 @@ export class RemoteMcpSessionService {
     );
   }
 
-  async finalizeSession(agentId: string, sessionId: string): Promise<void> {
+  async finalizeSession(employeeId: string, sessionId: string): Promise<void> {
     try {
       await this.liveStreamController.finalizeSessionBeforeCancel({
         sessionId,
-        agentId,
+        employeeId,
         storageManager: this.storageManager,
       });
     } catch (error) {

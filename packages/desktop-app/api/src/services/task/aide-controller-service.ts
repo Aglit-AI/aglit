@@ -13,7 +13,7 @@ const key = (runId: string) => `run:${runId}`;
 const roleKey = (taskId: string) => `leaf:${taskId}`;
 const activeKey = (taskId: string) => `active:${taskId}`;
 
-type Occurrence = { taskId: string; runId: string; sessionId: string; agentId: string };
+type Occurrence = { taskId: string; runId: string; sessionId: string; employeeId: string };
 type Intent = Occurrence & { kind: 'experiment' | 'review'; recordId: string; prompt: string; name: string };
 type LeafBinding = Occurrence & { rootRunId: string; kind: Intent['kind'] };
 export interface AideControllerJournal extends AideTaskJournal {
@@ -105,7 +105,7 @@ export class AideControllerService {
     const binding = await this.storage.get<LeafBinding>(DATABASE, roleKey(task.id));
     if (!binding) return false;
     if (binding.taskId !== task.id || binding.sessionId !== task.chatSessionId ||
-        binding.agentId !== task.sequence.tool.config.agentId)
+        binding.employeeId !== task.sequence.tool.config.employeeId)
       throw new Error('AIDE leaf ownership changed; reconcile instead of starting a nested controller');
     return true;
   }
@@ -160,7 +160,7 @@ export class AideControllerService {
         let leaf = await host.task(intent.taskId);
         if (!leaf) {
           const node = structuredClone(rootTask.sequence.tool);
-          node.config.agentId = intent.agentId;
+          node.config.employeeId = intent.employeeId;
           node.config.arguments = { ...node.config.arguments, message: intent.prompt };
           for (const field of ['session_id', 'sessionId', 'create_session_id', 'createSessionId'])
             delete node.config.arguments[field];
@@ -181,7 +181,7 @@ export class AideControllerService {
         const expectedParent = intent.kind === 'review'
           ? journal.records.find(record => record.id === intent.recordId)!.taskId : rootTask.id;
         if (leaf.parentTaskId !== expectedParent || leaf.chatSessionId !== intent.sessionId ||
-            leaf.sequence.tool.config.agentId !== intent.agentId || aideTaskGoal(leaf) !== intent.prompt)
+            leaf.sequence.tool.config.employeeId !== intent.employeeId || aideTaskGoal(leaf) !== intent.prompt)
           throw new Error('AIDE admission identity/definition mismatch; reconcile original intent');
         const persistedRun = await host.run(intent.taskId, intent.runId);
         const durable = await host.occurrence(intent.runId);
@@ -202,7 +202,7 @@ export class AideControllerService {
           taskId: intent.taskId, runId: intent.runId, sessionId: intent.sessionId, startedAt: run.startedAt,
         });
         else journal.reviewer = {
-          taskId: intent.taskId, runId: intent.runId, sessionId: intent.sessionId, agentId: intent.agentId,
+          taskId: intent.taskId, runId: intent.runId, sessionId: intent.sessionId, employeeId: intent.employeeId,
         };
         delete journal.intent;
         return save();
@@ -300,7 +300,7 @@ export class AideControllerService {
           (!acceptedManagedGoal.trim() || !managedSource || typeof managedSource !== 'object' || Array.isArray(managedSource)))
         throw new Error('Accepted managed chat goal requires its canonical package task');
       if (!journal || acceptedManagedGoal === undefined && task.source !== 'aide-chat-request' || task.status !== 'active' ||
-          journal.root.sessionId !== task.chatSessionId || journal.root.agentId !== task.sequence.tool.config.agentId)
+          journal.root.sessionId !== task.chatSessionId || journal.root.employeeId !== task.sequence.tool.config.employeeId)
         throw new Error('Chat goal amendment lost its canonical controller binding');
       if (journal.definitionSha256 === definitionHash(task) &&
           (acceptedManagedGoal === undefined || journal.goal === acceptedManagedGoal)) return true;
@@ -356,7 +356,7 @@ export class AideControllerService {
     kind: Intent['kind'], prompt: string): Intent {
     const taskId = randomUUID(), runId = randomUUID(), sessionId = randomUUID();
     return { kind, recordId: record.id, taskId, runId, sessionId,
-      agentId: journal.root.agentId,
+      employeeId: journal.root.employeeId,
       prompt: `Your current execution task/run/session: ${taskId}/${runId}/${sessionId}.\n\n` +
         'Rename or finish only your current execution task. The original controller and producer identities below are references, not your task.\n\n' + prompt,
       name: `[AIDE ${kind === 'review' ? 'QA' : record.mode} ${journal.records.indexOf(record) + 1}] ${task.name}`.slice(0, 200) };
@@ -367,7 +367,7 @@ export class AideControllerService {
     // preallocated occurrence. Role records are backend-owned, never source tags.
     await this.save(journal);
     await this.storage.put(DATABASE, roleKey(intent.taskId), {
-      taskId: intent.taskId, runId: intent.runId, sessionId: intent.sessionId, agentId: intent.agentId,
+      taskId: intent.taskId, runId: intent.runId, sessionId: intent.sessionId, employeeId: intent.employeeId,
       rootRunId: journal.root.runId, kind: intent.kind,
     } satisfies LeafBinding);
   }

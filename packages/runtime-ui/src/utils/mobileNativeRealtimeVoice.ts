@@ -4,10 +4,10 @@ import { useVoiceSessionStore } from '../stores/voiceSessionStore';
 export type NativeRealtimeVoiceBridge = {
   start(
     ownerId: string,
-    scope: { agentId: string; sessionId: string; deviceId?: string | null; voice?: string }
+    scope: { employeeId: string; sessionId: string; deviceId?: string | null; voice?: string }
   ): Promise<void>;
   stop(ownerId: string): void;
-  preview?(ownerId: string, scope: { agentId: string; sessionId: string }, jpeg: string): void;
+  preview?(ownerId: string, scope: { employeeId: string; sessionId: string }, jpeg: string): void;
 };
 declare global {
   interface Window {
@@ -35,7 +35,7 @@ export class MobileNativeRealtimeVoice {
     if (!this.stopped && detail?.ownerId === this.ownerId && detail.event) this.emit(detail.event);
   };
   async start(scope: {
-    agentId: string;
+    employeeId: string;
     sessionId: string;
     deviceId?: string | null;
     voice?: string;
@@ -53,7 +53,7 @@ export class MobileNativeRealtimeVoice {
         ).find(
           candidate =>
             candidate.dataset.aglitVoiceSession === scope.sessionId &&
-            candidate.dataset.aglitVoiceAgent === scope.agentId &&
+            candidate.dataset.aglitVoiceAgent === scope.employeeId &&
             candidate.readyState >= 2 &&
             candidate.videoWidth > 0
         );

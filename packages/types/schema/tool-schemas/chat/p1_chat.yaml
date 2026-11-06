@@ -141,7 +141,7 @@ $defs:
       - type
       - status
       - createdAt
-      - agentId
+      - employeeId
     properties:
       id:
         type: string
@@ -162,7 +162,7 @@ $defs:
       updatedAt:
         type: string
         description: Updated at.
-      agentId:
+      employeeId:
         type: string
         description: Agent ID.
       sessionId:
@@ -179,7 +179,7 @@ $defs:
     additionalProperties: false
     required:
       - id
-      - agentId
+      - employeeId
       - agentName
       - title
       - lastActivity
@@ -198,7 +198,7 @@ $defs:
       id:
         type: string
         description: ID.
-      agentId:
+      employeeId:
         type: string
         description: Agent ID.
       agentName:
@@ -383,7 +383,7 @@ $defs:
     additionalProperties: false
     required:
       - id
-      - agentId
+      - employeeId
       - agentName
       - sessionPath
       - startTime
@@ -396,7 +396,7 @@ $defs:
       id:
         type: string
         description: ID.
-      agentId:
+      employeeId:
         type: string
         description: Agent ID.
       agentName:
@@ -459,7 +459,7 @@ $defs:
     additionalProperties: false
     required:
       - id
-      - agentId
+      - employeeId
       - title
       - snippet
       - lastActivity
@@ -468,7 +468,7 @@ $defs:
       id:
         type: string
         description: ID.
-      agentId:
+      employeeId:
         type: string
         description: Agent ID.
       title:

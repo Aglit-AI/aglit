@@ -21,10 +21,10 @@ interface Admission {
 }
 export interface CustomerTartLifetimeContext {
   kind:'aglit-customer-tart-lifetime-context-v1'; catalogPath:string; catalogSha256:string;
-  originalBundle:string; tartExecutable:string; endpoint:string; sessionId:string; bootSessionUuid:string; enrollmentSha256:string; guestStateSha256:string; rootAgentId:string;
+  originalBundle:string; tartExecutable:string; endpoint:string; sessionId:string; bootSessionUuid:string; enrollmentSha256:string; guestStateSha256:string; rootEmployeeId:string;
 }
 export interface CustomerTartUpdateTarget {sourceCommit:string;version:string}
-export interface CustomerTartUpdatePreservation {bootSessionUuid:string;enrollmentSha256:string;guestStateSha256:string;rootAgentId:string}
+export interface CustomerTartUpdatePreservation {bootSessionUuid:string;enrollmentSha256:string;guestStateSha256:string;rootEmployeeId:string}
 export interface CustomerTartWarmTarget extends CustomerTartUpdateTarget {requestId:string;receiptSha256:string}
 export interface CustomerTartWarmStatus {kind:'aglit-customer-tart-lifetime-warm-status-v1';nonce:string;requestId:string;sessionId:string;phase:'prepared'|'standby'|'committed'|'active'|'aborted';receiptSha256:string;candidatePid:number|null;candidateSeconds:number|null;candidateMicros:number|null}
 export type CustomerTartLifetimeObservation = Readonly<Pick<Admission,'guardianPid'|'tartPid'|'tartStartSeconds'|'tartStartMicros'>>;

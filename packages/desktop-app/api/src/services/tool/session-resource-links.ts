@@ -1,11 +1,11 @@
 import type { CallToolResult } from '@aglit-ai/types';
 
-type PublishedResource = { agentId?: string; sessionId?: string; status?: string };
+type PublishedResource = { employeeId?: string; sessionId?: string; status?: string };
 
 /** Runs after publication; metadata alone must never invent a usable resource. */
 export function attachSessionResourceLink(
   result: CallToolResult,
-  context?: { agentId?: string; sessionId?: string; deviceId?: string },
+  context?: { employeeId?: string; sessionId?: string; deviceId?: string },
   publishedResources?: Record<string, PublishedResource | undefined>
 ): CallToolResult {
   const streamId = result._meta?.streamId;
@@ -13,12 +13,12 @@ export function attachSessionResourceLink(
   if (
     result.isError ||
     result._meta?.agentToolError === true ||
-    !context?.agentId ||
+    !context?.employeeId ||
     !context.sessionId ||
     typeof streamId !== 'string' ||
     !streamId.trim() ||
     !resource ||
-    (resource.agentId && resource.agentId !== context.agentId) ||
+    (resource.employeeId && resource.employeeId !== context.employeeId) ||
     (resource.sessionId && resource.sessionId !== context.sessionId) ||
     (result._meta?.sessionId && result._meta.sessionId !== context.sessionId) ||
     resource.status === 'ended' ||
@@ -28,7 +28,7 @@ export function attachSessionResourceLink(
   const deviceQuery = context.deviceId?.trim()
     ? `?deviceId=${encodeURIComponent(context.deviceId.trim())}`
     : '';
-  const uri = `/session-resources/${encodeURIComponent(context.agentId)}/${encodeURIComponent(context.sessionId)}/${encodeURIComponent(streamId)}${deviceQuery}`;
+  const uri = `/session-resources/${encodeURIComponent(context.employeeId)}/${encodeURIComponent(context.sessionId)}/${encodeURIComponent(streamId)}${deviceQuery}`;
   const markdown = `[Open resource](${uri})`;
   const content = Array.isArray(result.content) ? result.content : [];
   const alreadyLinked = content.some(
