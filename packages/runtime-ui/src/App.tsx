@@ -1471,8 +1471,12 @@ function AppShell({
     }
   }, [isDesktop, isNativeHostWindow, remoteScoped]);
 
+  const challengeSummaryRevisionRef = useRef(0);
   const processChallengeSummary = useCallback(async (summary: RemoteSessionSummary) => {
-    const pending = (summary?.challenges ?? []).filter(challenge => challenge.status === 'pending');
+    const revision = ++challengeSummaryRevisionRef.current;
+    const pending = (summary?.challenges ?? []).filter(
+      challenge => challenge.status === 'pending' && Date.parse(challenge.expiresAt) > Date.now()
+    );
     const pendingIds = new Set(pending.map(challenge => challenge.challengeId));
 
     knownChallengeIdsRef.current.forEach(id => {
@@ -1512,6 +1516,7 @@ function AppShell({
     try {
       const response = await typedApi.get('/system/security/remote-sessions');
 
+      if (revision !== challengeSummaryRevisionRef.current) return;
       if (!response?.success || !response.summary?.challenges) {
         pendingIds.forEach(id => knownChallengeIdsRef.current.add(id));
         return;
@@ -1527,6 +1532,7 @@ function AppShell({
         if (
           detailed &&
           detailed.status === 'pending' &&
+          Date.parse(detailed.expiresAt) > Date.now() &&
           typeof detailed.code === 'string' &&
           detailed.code.trim().length > 0
         ) {
@@ -1646,24 +1652,23 @@ function AppShell({
       return;
     }
 
-    // Always show the newest challenge (last in queue since sorted by createdAt ascending)
-    const newestChallenge = challengeQueue[challengeQueue.length - 1];
+    // Keep actions bound to the displayed request while other requests arrive.
+    const newestChallenge = challengeQueue.find(
+      challenge => challenge.challengeId === activeChallengeIdRef.current
+    ) ?? challengeQueue[challengeQueue.length - 1];
     if (!activeChallenge || activeChallenge.challengeId !== newestChallenge.challengeId) {
       setActiveChallenge(newestChallenge);
       activeChallengeIdRef.current = newestChallenge.challengeId;
     }
   }, [challengeQueue, activeChallenge]);
 
-  const handleDismissChallenge = useCallback(() => {
-    if (!activeChallenge) {
-      return;
-    }
-    snoozedChallengeIdsRef.current.add(activeChallenge.challengeId);
-    setChallengeQueue(prev =>
-      prev.filter(challenge => challenge.challengeId !== activeChallenge.challengeId)
-    );
-    setActiveChallenge(null);
-    activeChallengeIdRef.current = null;
+  useEffect(() => {
+    if (!activeChallenge) return;
+    const expiresAt = Date.parse(activeChallenge.expiresAt);
+    const timer = window.setTimeout(() => {
+      setChallengeQueue(prev => prev.filter(challenge => Date.parse(challenge.expiresAt) > Date.now()));
+    }, Math.max(0, expiresAt - Date.now()));
+    return () => window.clearTimeout(timer);
   }, [activeChallenge]);
 
   const handleCancelChallenge = useCallback(async () => {
@@ -1671,20 +1676,16 @@ function AppShell({
       return;
     }
     try {
-      await typedApi.delete('/system/security/remote-challenges/{challengeId}', {
+      const response = await typedApi.delete('/system/security/remote-challenges/{challengeId}', {
         params: { challengeId: activeChallenge.challengeId },
       });
+      if (response?.success && response.summary) {
+        await processChallengeSummary(response.summary as unknown as RemoteSessionSummary);
+      }
     } catch (error) {
       console.error('❌ [App] Failed to cancel remote challenge:', error);
-    } finally {
-      snoozedChallengeIdsRef.current.delete(activeChallenge.challengeId);
-      setChallengeQueue(prev =>
-        prev.filter(challenge => challenge.challengeId !== activeChallenge.challengeId)
-      );
-      setActiveChallenge(null);
-      activeChallengeIdRef.current = null;
     }
-  }, [activeChallenge]);
+  }, [activeChallenge, processChallengeSummary]);
 
   const handleCopyChallengeCode = useCallback(() => {
     const code = activeChallenge?.code?.trim();
@@ -2009,10 +2010,10 @@ function AppShell({
 
       <RemoteSecurityCodeDialog
         isOpen={Boolean(activeChallenge && activeChallenge.code)}
-        onClose={handleDismissChallenge}
+        onClose={handleCancelChallenge}
       >
         {activeChallenge ? (
-          <RemoteSecurityCodeContent key={activeChallenge.challengeId} challenge={activeChallenge} onCopy={handleCopyChallengeCode} onHide={handleDismissChallenge} onCancel={handleCancelChallenge} />
+          <RemoteSecurityCodeContent key={activeChallenge.challengeId} challenge={activeChallenge} onCopy={handleCopyChallengeCode} onCancel={handleCancelChallenge} />
         ) : null}
       </RemoteSecurityCodeDialog>
 
