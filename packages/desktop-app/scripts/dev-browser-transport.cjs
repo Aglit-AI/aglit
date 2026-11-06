@@ -30,8 +30,9 @@ function devBrowserTransport(env = process.env) {
     binding ??= currentHash;
     return currentHash === binding;
   };
+  const cookieName = () => 'aglit_dev_browser_' + new URL(origin).port;
   const validSession = req => Date.now() < sessionUntil && validOwner() &&
-    String(req.headers.cookie || '').split(/;\s*/).includes(`aglit_dev_browser=${session}`);
+    String(req.headers.cookie || '').split(/;\s*/).includes(`${cookieName()}=${session}`);
   const localRequest = req => ['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress) &&
     req.headers.host === new URL(origin).host;
   const nativePath = value => {
@@ -94,7 +95,7 @@ function devBrowserTransport(env = process.env) {
             if (redeemed || Date.now() > ticketUntil || !validOwner() || typeof input.ticket !== 'string' || !/^[a-f0-9]{64}$/.test(input.ticket) ||
                 !crypto.timingSafeEqual(Buffer.from(ticket), Buffer.from(input.ticket))) return json(res,401,{error:'fresh_dev_browser_link_required'});
             redeemed = true; sessionUntil = Date.now() + 60 * 60 * 1000;
-            res.setHeader('set-cookie',`aglit_dev_browser=${session}; HttpOnly; SameSite=Strict; Path=/; Max-Age=3600`);
+            res.setHeader('set-cookie',`${cookieName()}=${session}; HttpOnly; SameSite=Strict; Path=/; Max-Age=3600`);
             return json(res,200,{connected:true});
           }
           if (!validSession(req)) return bridge ? json(res,401,{error:'dev_browser_session_required'}) : next();
