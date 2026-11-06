@@ -50,8 +50,13 @@ async function inspect(options){
   try{process.kill(-c.pid,0);throw Error('Original native command group remains live');}catch(e){if(e.code!=='ESRCH')throw e;}
  }
  need(!custody.read(o.stateFile),'Selected receipt now exists; preserve both candidates');
- canonicalDirectory(o.outputDirectory);
- need(fs.readdirSync(o.outputDirectory).length===0,'Release staging contains output; no replacement permitted');
+ if(fs.existsSync(o.outputDirectory)){
+  canonicalDirectory(o.outputDirectory);
+  need(fs.readdirSync(o.outputDirectory).length===0,'Release staging contains output; no replacement permitted');
+ }else{
+  need(!fs.lstatSync(o.outputDirectory,{throwIfNoEntry:false}),'Release staging link is unavailable');
+  canonicalDirectory(path.dirname(o.outputDirectory));
+ }
  need(await custody.digestArtifact(artifact)===sha256,'Retained signed artifact hash differs');
  const identity=require(path.join(root,'packages/mobile-app/scripts/android-package-identity.cjs')).readAndroidIdentity(artifact);
  need(identity.version===version,'Signed artifact differs from original admitted version');
@@ -72,6 +77,8 @@ async function recover(options){
  const evidence=path.join(path.dirname(op.evidence),'staging-recovery.json');
  fs.writeFileSync(evidence,JSON.stringify({...plan,planSha256:again.planSha256,recoveredAt:new Date().toISOString(),nativeCompilationPerformed:false,originalNativeOperationRetained:true}),{flag:'wx',mode:0o600});
  try{
+  if(!fs.existsSync(o.outputDirectory))fs.mkdirSync(o.outputDirectory,{mode:0o700});
+  canonicalDirectory(o.outputDirectory);
   // APFS clone avoids a second allocation of the large signed bundle.
   fs.copyFileSync(options.artifact,o.artifact,fs.constants.COPYFILE_EXCL|fs.constants.COPYFILE_FICLONE_FORCE);
   fs.chmodSync(o.artifact,0o600);
