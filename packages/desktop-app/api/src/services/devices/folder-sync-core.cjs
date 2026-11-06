@@ -237,27 +237,37 @@ class FolderSyncCore {
   }
   async capture(record,context,resolvePaths=[]) {
     const {document,receipt,root}=context;
+    receipt.executables??={};
     const member=this.connection?await this.connection(record.scope,record.folder.id):undefined;
     if(receipt.initializing&&receipt.seeded){document.update([],member);await this.persist(context);return;}
     const entries=document.entries(),known=new Map(entries.map(item=>[item.entry.path,item])),changes=[];
     const scan=await this.scan({...record,folder:{...record.folder,path:root}},[...known.keys(),...Object.keys(receipt.files)]),present=new Set();
-    const resolution=new Set(resolvePaths);for(const name of resolution){relative(name);if(!known.get(name)?.versions.length)throw Error('Path has no unresolved conflict: '+name);}
+    const resolution=new Set(resolvePaths);for(const name of resolution){relative(name);if(!known.has(name)||(!known.get(name).versions.length&&!receipt.conflict_paths?.includes(name)))throw Error('Path has no unresolved conflict: '+name);}
     for(const item of scan.files){present.add(item.path);const prior=known.get(item.path);
       // Windows cannot observe Unix executable bits; retain the replicated value.
       if(process.platform==='win32'&&prior)item.executable=prior.entry.executable;
+      const baselineMode=receipt.executables[item.path];
+      const modeChanged=process.platform!=='win32'&&baselineMode!==undefined&&baselineMode!==item.executable;
+      if(baselineMode===undefined)receipt.executables[item.path]=item.executable;
       if(!receipt.initializing){
         if(prior?.versions.length&&!resolution.has(item.path))continue;
-        if(!resolution.has(item.path)&&receipt.files[item.path]===item.hash&&prior&&(prior.entry.deleted||prior.entry.executable===item.executable))continue;
+        if(!resolution.has(item.path)&&receipt.files[item.path]===item.hash&&prior&&(prior.entry.deleted||!modeChanged))continue;
+        // A pending remote replacement has not reached disk yet. A local chmod
+        // changes only its metadata; it must not republish the old file bytes.
+        if(!resolution.has(item.path)&&receipt.files[item.path]===item.hash&&prior&&!prior.entry.deleted&&modeChanged&&prior.entry.hash!==item.hash){
+          changes.push({entry:{...prior.entry,executable:item.executable},bytes:null});
+          receipt.executables[item.path]=item.executable;continue;
+        }
         if(!resolution.has(item.path)&&!Object.hasOwn(receipt.files,item.path)&&prior&&!prior.versions.length&&prior.entry.hash===item.hash){receipt.files[item.path]=item.hash;continue;}
       }
       const {bytes}=await readRegular(await sourceFile(root,item.path,record.folder.excludes));if(hash(bytes)!==item.hash)throw Error('Local file changed while capturing: '+item.path);
       for(let offset=0;offset<bytes.length;offset+=BLOCK)await this.storeBlock(context,bytes.subarray(offset,offset+BLOCK));
-      if(!receipt.initializing)changes.push({entry:{...item,deleted:false},bytes:null});receipt.files[item.path]=item.hash;
+      if(!receipt.initializing)changes.push({entry:{...item,deleted:false},bytes:null});receipt.files[item.path]=item.hash;receipt.executables[item.path]=item.executable;
     }
     if(!receipt.initializing)for(const name of new Set([...Object.keys(receipt.files),...resolution])){
       if(present.has(name)||ignored(name,record.folder.excludes))continue;const prior=known.get(name);
       if(prior?.versions.length&&!resolution.has(name))continue;
-      changes.push({entry:{path:name,size:0,hash:'',blocks:[],executable:false,deleted:true},bytes:null});delete receipt.files[name];
+      changes.push({entry:{path:name,size:0,hash:'',blocks:[],executable:false,deleted:true},bytes:null});delete receipt.files[name];delete receipt.executables[name];
     }
     if(receipt.initializing)receipt.seeded=true;
     document.update(changes,member);await this.persist(context);
@@ -361,6 +371,7 @@ class FolderSyncCore {
     await atomic(target,bytes);
   }
   async apply(record,context,initial=false) {
+    context.receipt.executables??={};
     if(context.receipt.initializing&&!initial){
       context.receipt.status='pending';context.receipt.message='Receiving the initial source snapshot.';await this.persist(context);return;
     }
@@ -380,7 +391,7 @@ class FolderSyncCore {
     for(const {entry,versions}of entries){const name=entry.path;relative(name);if(ignored(name,record.folder.excludes))continue;
       if(versions.length){for(const version of versions)await this.recover(context,name,await this.fileBytes(context,version));conflicts.push(name);continue;}
       const alias=folded.get(name.normalize('NFC').toLowerCase());
-      if(entry.deleted&&alias&&alias!==name){delete receipt.files[name];continue;}
+      if(entry.deleted&&alias&&alias!==name){delete receipt.files[name];delete receipt.executables[name];continue;}
       // A source checkout keeps its internal links. Replicas materialize their
       // contents, but remote edits must never replace a link or write its target.
       if(record.folder.role==='share'){
@@ -415,18 +426,18 @@ class FolderSyncCore {
       if(actual!==expected){conflicts.push(name);continue;} // Preserve a writer racing the scan.
       if(entry.deleted){if(old!==null){if(JSON.stringify(await this.shared(record.scope,record.folder.id))!==JSON.stringify(record))throw Error('Folder configuration changed');await this.recover(context,name,old);
         if(hash((await readRegular(await safeFile(root,name))).bytes)!==actual){conflicts.push(name);continue;}
-        await fs.unlink(file);}delete receipt.files[name];continue;}
+        await fs.unlink(file);}delete receipt.files[name];delete receipt.executables[name];continue;}
       if(actual!==entry.hash){const bytes=await this.fileBytes(context,entry);const capacity=await fs.statfs(root);if(capacity.bavail*capacity.bsize<bytes.length*2+256*1024*1024)throw Error('Insufficient disk headroom');
         if(JSON.stringify(await this.shared(record.scope,record.folder.id))!==JSON.stringify(record))throw Error('Folder configuration changed');await this.recover(context,name,old);
         let current=null;try{current=hash((await readRegular(await safeFile(root,name))).bytes);}catch(error){if(error.code!=='ENOENT')throw error;}
         if(current!==actual){conflicts.push(name);continue;}
         await atomic(file,bytes);
       }
-      if(renameFrom){await fs.rename(renameFrom,file);delete receipt.files[prior.name];}
+      if(renameFrom){await fs.rename(renameFrom,file);delete receipt.files[prior.name];delete receipt.executables[prior.name];}
       if(process.platform!=='win32'){const mode=(await fs.stat(file)).mode;
         if(((mode&0o111)!==0)!==entry.executable)await fs.chmod(file,entry.executable?(mode&0o777)|0o100:(mode&0o777)&~0o111);
       }
-      receipt.files[name]=entry.hash;
+      receipt.files[name]=entry.hash;receipt.executables[name]=entry.executable;
     }
     if(initial){delete receipt.initializing;delete receipt.seeded;}
     receipt.conflict_paths=[...new Set(conflicts)];receipt.status=conflicts.length?'conflict':'current';
