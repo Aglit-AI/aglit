@@ -369,7 +369,11 @@ export default defineConfig(({ mode, command }) => {
         replacement: '/src',
       },
       {
-        find: '@aglit-ai/types',
+        find: '@aglit-ai/types/device-control',
+        replacement: resolve(__dirname, '../types/src/device-control.ts'),
+      },
+      {
+        find: /^@aglit-ai\/types$/,
         replacement: resolve(__dirname, '../types/src/index.ts'),
       },
       {

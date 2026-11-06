@@ -40,7 +40,7 @@ import {randomUUID,createHash} from 'node:crypto';
 import type {CustomerWindowsGuestLocalOwner} from '../../host-setup-shared/src/contracts/customer-windows-guest-local-owner';
 import {customerWindowsCodexLoginState,customerWindowsSharedAppBootstrap,customerWindowsDevelopmentAppBootstrap,customerWindowsProviderCopy,customerWindowsApplicationCopyPlan} from './customer-windows-guest-bootstrap';
 import type {CustomerWindowsAccountReference} from './customer-windows-accounts';
-import {type CustomerWindowsCustody,runCustomerWindowsVerification} from './customer-windows-guest-custody';
+import {type CustomerWindowsCustody,runCustomerWindowsVerification,ensureCustomerWindowsPrivateDirectory} from './customer-windows-guest-custody';
 import {readCustomerWindowsNativeReadiness} from './customer-windows-readiness';
 import {CUSTOMER_DOWNLOAD_GUEST_OBSERVATION} from './customer-download-guest-observation';
 import {openCustomerWindowsGuestUiLease} from './customer-windows-guest-ui-native';
