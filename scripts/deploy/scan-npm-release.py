@@ -19,11 +19,12 @@ scanner = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(scanner)
 MEMBERS = {'package/' + name for name in (
     'package.json', 'README.md', 'bin/aglit.cjs', 'bin/aglit-mini-computer.cjs', 'src/mini-computer-installation.cjs', 'src/application-updates.cjs', 'src/browser-setup.cjs', 'src/control.cjs',
-    'src/command-groups.cjs', 'src/setup-account.cjs', 'src/ssh.cjs', 'src/ssh-proxy.cjs', 'src/extract.cjs', 'src/installation.cjs', 'src/launcher.cjs', 'src/model-connections.cjs', 'src/mac-audio.cjs', 'src/runtime-download.cjs', 'src/ui.cjs',
+    'src/command-groups.cjs', 'src/setup-account.cjs', 'src/ssh.cjs', 'src/ssh-proxy.cjs', 'src/staging-directory.cjs', 'src/extract.cjs', 'src/installation.cjs', 'src/launcher.cjs', 'src/model-connections.cjs', 'src/mac-audio.cjs', 'src/runtime-download.cjs', 'src/ui.cjs',
     'src/update-worker.cjs', 'src/updates.cjs')}
 # Public company publisher predicate in the recovered, checked 0.1.4 wrapper.
 # This grants only its exact email span, never an email/domain-wide exemption.
 PUBLIC_UPDATER_SHA256 = {
+    'c4ee3dcb139f1c65232aaa6bbfaf168f6d79f31dc2f07955b4e09b1efdb188bd',
     '495d7eb37f6de6a53f60a58ff91a62209de2f6ab1997b55d08776d4c9a49c8fb',
     'd40ab74c055dcaca490737f2f789e6e7708eea91fae18239861c551ff0107c64',
     '18ac64b10652858a3cc06ef4a23aace828b77600edcc499d63e2de95cf0a78d0',
