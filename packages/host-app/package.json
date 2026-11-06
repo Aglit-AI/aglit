@@ -41,7 +41,8 @@
     "deploy:managed": "node scripts/managed-package.cjs deploy",
     "deploy:managed-local": "node scripts/managed-package.cjs deploy-local",
     "build:windows:store": "node scripts/package-windows-store.cjs",
-    "prepare:windows-store-submission": "node scripts/prepare-windows-store-submission.cjs"
+    "prepare:windows-store-submission": "node scripts/prepare-windows-store-submission.cjs",
+    "check:managed-viewer-policy": "node scripts/check-managed-viewer-policy.cjs"
   },
   "dependencies": {
     "ws": "8.21.0"
