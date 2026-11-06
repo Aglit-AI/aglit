@@ -1,3 +1,4 @@
+import { employeeDeviceSettings } from '../../../../devices/employee-device-settings';
 import { omitRetiredWorkspaceSelectors } from './workspace-scope';
 import type { CallToolResult } from '@aglit-ai/types';
 import { BaseTool } from '../../base-tool';
@@ -104,6 +105,11 @@ export class EmployeeTool extends BaseTool {
     args: Record<string, unknown>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
+    if (['discover_devices', 'attach_device', 'detach_device'].includes(String(args.action))) {
+      if (!validateGeneratedToolInput('p1_employee', args).ok)
+        return this.createErrorResult('Invalid employee device input.');
+      return this.createSuccessResult(await employeeDeviceSettings(args, context));
+    }
     if (args.action === 'list_runs' && !validateGeneratedToolInput('p1_employee', args).ok)
       return this.createErrorResult('Invalid employee run list input.');
     if (args.action === 'restart_vm') {

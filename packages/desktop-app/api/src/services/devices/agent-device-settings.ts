@@ -124,3 +124,42 @@ export function attachAgentDevice(storage: FileStorageManager, scope: DeviceSett
   mutation = operation;
   return operation;
 }
+
+/** Forget only an explicitly attached peripheral. This does not delete the
+ * native device, revoke account trust, or change the primary computer. */
+export function detachAgentDevice(storage: FileStorageManager, scope: DeviceSettingsScope,
+  loadAssignments: () => Promise<EmployeeDeviceAssignment[]>, deviceId: string,
+  registry: RegisteredDeviceCatalog = catalog) {
+  if (typeof deviceId !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(deviceId))
+    throw new DeviceSettingsError('Invalid device registration', 400);
+  const operation = mutation.catch(() => {}).then(async () => {
+    await scope.assertCurrent();
+    const assignments = await loadAssignments();
+    const { assignment } = resolveEmployeeDeviceInventory(registry, assignments, scope);
+    if (deviceId === assignment.primaryLaptopDeviceId)
+      throw new DeviceSettingsError('The primary computer cannot be removed here.', 409);
+    const phones = await read(storage, scope.workspaceId);
+    const phone = phones.find(entry => entry.device.deviceId === deviceId);
+    if (phone && (phone.employeeId !== assignment.employeeId || phone.agentId !== scope.agentId ||
+        phone.primaryLaptopDeviceId !== scope.primaryLaptopDeviceId))
+      throw new DeviceSettingsError('Original peripheral owner required.', 409);
+    if (!phone && assignment.additionalDeviceIds.includes(deviceId))
+      throw new DeviceSettingsError('This device is managed by its original assignment.', 409);
+    if (phone) {
+      await scope.assertCurrent();
+      await storage.put<Stored>(namespace, scope.workspaceId,
+        { version: 1, phones: phones.filter(entry => entry !== phone) });
+      // Revoke the private catalogue projection too, so a removed attachment
+      // cannot remain dispatchable through an already loaded registry object.
+      const definition = registry.devices.find(entry => entry.descriptor.deviceId === deviceId);
+      if (definition?.workspaceIds.length === 1 && definition.workspaceIds[0] === scope.workspaceId) {
+        registry.devices.splice(registry.devices.indexOf(definition), 1);
+        const runtime = registry.runtimeRegistrations.findIndex(entry => entry.deviceId === deviceId);
+        if (runtime >= 0) registry.runtimeRegistrations.splice(runtime, 1);
+      }
+    }
+    return getAgentDeviceSettings(storage, scope, await loadAssignments(), registry);
+  });
+  mutation = operation;
+  return operation;
+}
