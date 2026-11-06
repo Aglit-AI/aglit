@@ -50,3 +50,34 @@ test('machine-local Host profiles and worker secrets never enter folder sync', (
   assert.ok(ignored('packages/public-api/.dev.vars.production'));
   assert.equal(ignored('packages/host-app/src/dev-helper.ts'), false);
 });
+
+test('a transient migration failure can recover in the same runtime', async t => {
+  const { legacy, root } = await fixture(t);
+  const { FolderSyncCore } = require('./folder-sync-core.cjs');
+  const engine = new FolderSyncCore({ root, profile: 'migration-retry', authorize: async () => {}, request: async () => {} });
+  engine.legacyRoot = legacy;
+  const rename = fs.rename; let blocked = true;
+  fs.rename = async (...args) => {
+    if (args[0] === legacy && blocked) { blocked = false; throw Object.assign(Error('Temporary open directory'), { code: 'EPERM' }); }
+    return rename(...args);
+  };
+  t.after(() => { fs.rename = rename; });
+  await assert.rejects(engine.records(), { code: 'EPERM' });
+  assert.deepEqual(await engine.records(), []);
+  assert.ok((await fs.stat(root)).isDirectory());
+});
+test('a profile completing migration during another profile ownership check is accepted', async t => {
+  const { legacy, root } = await fixture(t);
+  const lstat = fs.lstat; let checks = 0, completedByPeer = false;
+  fs.lstat = async (...args) => {
+    if (args[0] === legacy && !completedByPeer && ++checks === 3) {
+      completedByPeer = true;
+      await migrateFolderSyncStorage(root, legacy);
+    }
+    return lstat(...args);
+  };
+  t.after(() => { fs.lstat = lstat; });
+  await migrateFolderSyncStorage(root, legacy);
+  assert.ok(completedByPeer);
+  assert.ok((await fs.stat(root)).isDirectory());
+});
