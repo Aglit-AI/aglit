@@ -604,7 +604,7 @@ app.use('*', async (c, next) => {
   // Handle preflight
   if (c.req.method === 'OPTIONS' && !RETIRED_SESSION_SYNC_PATHS.some(path =>
     c.req.path === path || c.req.path.startsWith(`${path}/`))) {
-    if (isAllowed) {
+    if (origin && isAllowed) {
       return new Response(null, {
         status: 204,
         headers: {
@@ -624,7 +624,7 @@ app.use('*', async (c, next) => {
   // Upgrade responses retain the Durable Object socket and immutable headers.
   if(c.res.status===101)return;
   // Add CORS headers to response
-  if (isAllowed) {
+  if (origin && isAllowed) {
     ensureMutableResponse(c);
     c.res.headers.set('Access-Control-Allow-Origin', origin);
     c.res.headers.set('Access-Control-Allow-Credentials', 'true');
