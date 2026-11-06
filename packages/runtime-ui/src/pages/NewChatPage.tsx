@@ -97,6 +97,8 @@ import { RecentConversationsPanel } from '../components/RecentConversationsPanel
 import { deriveQueuedTodoPendingCount } from '../components/chat/dialog/todoPendingCount';
 import { chatPresentationTransitionName } from '../components/chat/multi-chat/chatPresentationTransition';
 import { NewChatComposer } from '../components/chat/new-chat/NewChatComposer';
+import { NewChatProjectCard } from '../components/chat/new-chat/NewChatProjectCard';
+import { useNewChatProjectDirectory } from '../components/chat/new-chat/useNewChatProjectDirectory';
 import {
   NewChatSubmissionPreview,
   NewChatSubmissionWindow,
@@ -2911,6 +2913,17 @@ export const NewChatPage = React.memo(function NewChatPage() {
     activeRouteSessionId ?? draftSessionId ?? PENDING_NEW_CHAT_SESSION_KEY;
   const attachmentKey = useAttachmentStorageKey(attachmentSessionId, effectiveRemoteDeviceId);
   const pendingDraftAttachmentKey = useAttachmentStorageKey(PENDING_NEW_CHAT_SESSION_KEY, effectiveRemoteDeviceId);
+  const projectScopeKey = JSON.stringify([submissionAccount, effectiveRemoteDeviceId ?? 'local', workspaceLaunchAgentId || sessionLaunchAgentId || agentId, selectedWorkspace.id]);
+  const [projectDirectoryPreference, selectProjectDirectory, registeredProjects] = useNewChatProjectDirectory(projectScopeKey);
+  const [projectAvailability, setProjectAvailability] = React.useState({ scope: '', available: false });
+  const reportProjectAvailability = React.useCallback((available: boolean) => {
+    setProjectAvailability({ scope: projectScopeKey, available });
+  }, [projectScopeKey]);
+  const selectedProjectDirectory = projectAvailability.scope === projectScopeKey && projectAvailability.available
+    ? projectDirectoryPreference : null;
+  const [projectPickerOpen, setProjectPickerOpen] = React.useState(false);
+  const createdSessionDirectoriesRef = React.useRef<Record<string, string | null>>({});
+  const draftProjectDirectoryRef = React.useRef<string | null>(null);
   const draftAttachmentScopeKey = JSON.stringify([pendingDraftAttachmentKey, selectedWorkspace.id]);
   const draftAttachmentScopeRef = React.useRef({ key: draftAttachmentScopeKey, generation: 0 });
   if (draftAttachmentScopeRef.current.key !== draftAttachmentScopeKey) {
@@ -4454,6 +4467,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         agentId: resolvedInitAgentId,
         userInitiated: true as const,
         autoApproveTools: resolvedAutoApproveTools,
+        ...(selectedProjectDirectory ? { workingDirectory: selectedProjectDirectory } : {}),
         // Presentation belongs to the caller; initialization must not open a full-screen chat.
         focus: options?.focus ?? false,
         ...(options?.provider ? { provider: options.provider } : {}),
@@ -4479,6 +4493,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         throw new Error(result.error || 'Failed to initialize chat session');
       }
       const normalizedSessionId = result.sessionId.trim();
+      createdSessionDirectoriesRef.current[normalizedSessionId] = selectedProjectDirectory;
       const resolvedSessionAgentId = normalizeSessionAgentId(result.agentId) ?? resolvedInitAgentId;
       if (resolvedSessionAgentId) {
         createdSessionAgentIdsRef.current[normalizedSessionId] = resolvedSessionAgentId;
@@ -4491,6 +4506,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       effectiveRemoteWorkspaceTaskScopeId,
       isDefaultSelectedWorkspace,
       selectedWorkspace,
+      selectedProjectDirectory,
       sessionLaunchAgentId,
       workspaceLaunchAgentId,
       writeDevNewChatDebug,
@@ -4516,26 +4532,28 @@ export const NewChatPage = React.memo(function NewChatPage() {
   );
 
   const ensureDraftSession = React.useCallback(async (): Promise<string | null> => {
-    if (draftSessionId) {
+    if (draftSessionId && createdSessionDirectoriesRef.current[draftSessionId] === selectedProjectDirectory) {
       return draftSessionId;
     }
-    if (draftSessionPromiseRef.current) {
+    if (draftSessionPromiseRef.current && draftProjectDirectoryRef.current === selectedProjectDirectory) {
       return draftSessionPromiseRef.current;
     }
 
+    draftProjectDirectoryRef.current = selectedProjectDirectory;
     const generation = draftAttachmentScopeRef.current.generation;
     const promise: Promise<string | null> = (async () => {
       setInitializingSession(true);
       try {
         const nextSessionId = await createSession();
-        if (draftAttachmentScopeRef.current.generation !== generation) return null;
+        if (draftAttachmentScopeRef.current.generation !== generation || draftProjectDirectoryRef.current !== selectedProjectDirectory) return null;
         const attachmentStore = useAttachmentStore.getState();
-        const pendingAttachmentState = attachmentStore.getPendingAttachments(
-          pendingDraftAttachmentKey
-        );
+        const sourceAttachmentKey = draftSessionId
+          ? buildAttachmentStorageKey(draftSessionId, submissionAccount, effectiveRemoteDeviceId)
+          : pendingDraftAttachmentKey;
+        const pendingAttachmentState = attachmentStore.getPendingAttachments(sourceAttachmentKey);
         if (pendingAttachmentState.length > 0) {
           attachmentStore.transferPendingAttachments(
-            pendingDraftAttachmentKey,
+            sourceAttachmentKey,
             buildAttachmentStorageKey(nextSessionId, submissionAccount, effectiveRemoteDeviceId),
             pendingAttachmentState
           );
@@ -4543,12 +4561,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
         setDraftSessionId(nextSessionId);
         return nextSessionId;
       } catch (error) {
-        if (draftAttachmentScopeRef.current.generation !== generation) return null;
+        if (draftAttachmentScopeRef.current.generation !== generation || draftProjectDirectoryRef.current !== selectedProjectDirectory) return null;
         console.error('[NewChatPage] Failed to create draft session:', error);
         showError('Failed to start a new chat session.');
         return null;
       } finally {
-        if (draftAttachmentScopeRef.current.generation === generation) {
+        if (draftAttachmentScopeRef.current.generation === generation && draftProjectDirectoryRef.current === selectedProjectDirectory) {
           setInitializingSession(false);
           draftSessionPromiseRef.current = null;
         }
@@ -4557,7 +4575,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
 
     draftSessionPromiseRef.current = promise;
     return promise;
-  }, [createSession, draftSessionId, showError, pendingDraftAttachmentKey, submissionAccount, effectiveRemoteDeviceId]);
+  }, [createSession, draftSessionId, selectedProjectDirectory, showError, pendingDraftAttachmentKey, submissionAccount, effectiveRemoteDeviceId]);
 
   React.useEffect(() => {
     const shouldAutostartDesktopStream =
@@ -6392,7 +6410,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
           const trimmedDraft = effectiveDraft.trim();
           // Session initialization and local file reads are independent. Start both now.
           const [resolvedSessionId, initialAttachments] = await Promise.all([
-            draftSessionId ? Promise.resolve(draftSessionId) : createSession(),
+            draftSessionId && createdSessionDirectoriesRef.current[draftSessionId] === selectedProjectDirectory ? Promise.resolve(draftSessionId) : createSession(),
             pendingAttachments.length > 0
               ? Promise.all(pendingAttachments.map(buildAttachmentPayloadFromPending))
               : Promise.resolve(undefined),
@@ -6506,6 +6524,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       draft,
       buildAttachmentPayloadFromPending,
       createSession,
+      selectedProjectDirectory,
       ensureDraftSession,
       getCreatedSessionAgentId,
       agentId,
@@ -7589,6 +7608,18 @@ export const NewChatPage = React.memo(function NewChatPage() {
                     </p>
                   ) : null}
                   <div className="aglit-new-chat-composer-surface pointer-events-auto mx-auto w-full max-w-[960px]">
+                    <NewChatProjectCard
+                      key={projectScopeKey}
+                      agentId={workspaceLaunchAgentId || sessionLaunchAgentId || agentId}
+                      workspaceId={effectiveRemoteWorkspaceTaskScopeId || undefined}
+                      teamName={selectedWorkspace.label}
+                      value={projectDirectoryPreference}
+                      projects={registeredProjects}
+                      onAvailabilityChange={reportProjectAvailability}
+                      disabled={launchingText || launchingVoice || initializingSession || employeeConnectionPending}
+                      onSelect={selectProjectDirectory}
+                      onOpenChange={setProjectPickerOpen}
+                    />
                     <NewChatComposer
                       agentId={sessionLaunchAgentId || agentId}
                       agentDisplayName={agentDisplayName}
@@ -7610,7 +7641,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                       activeSessionLaunch={draftSessionRunActive}
                       canSend={canSend}
                       voiceAvailable={composerVoiceAvailable}
-                      autoFocus={isChatPageActive && !chatsDrawerOpen && !rightChatPanelOpen}
+                      autoFocus={isChatPageActive && !chatsDrawerOpen && !rightChatPanelOpen && !projectPickerOpen}
                     />
                   </div>
                 </div>

@@ -10,6 +10,7 @@ import { customerGuestConsoleReceipt } from '../middleware/customer-guest-consol
 import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
 import type { FileStorageManager } from '../services/core/file-storage-manager';
 import { folderSync } from '../services/devices/folder-sync-service';
+import { managementRecords } from '../services/devices/folder-sync-management.cjs';
 
 const nativeOwners = new WeakMap<object, () => Promise<void>>();
 /** Only the original native IPC dispatcher may bind this private owner capability. */
@@ -62,7 +63,16 @@ export function createAgentFolderSyncHandlers(storage: FileStorageManager, autho
     run: handler('runAgentFolderSync', async (service, scope, body: RuntimeApi.RunAgentFolderSyncInput) => {
       await service.engine.run(scope, body.folder_id, body.source_authentication, body.resolve_paths); return service.list(scope);
     }),
-    exchange: handler('exchangeFolderSync', (service, scope, body: RuntimeApi.FolderSyncExchangeInput) => service.engine.exchange(scope, body)),
+    exchange: handler('exchangeFolderSync', async (service, scope, body: RuntimeApi.FolderSyncExchangeInput) => {
+      // Account groups can retain their original employee ID on this replica.
+      // Resolve only folders already visible to this original owner/agent/device;
+      // the public folder ID never supplies authority to select another scope.
+      const records = managementRecords(await service.engine.records(), scope).filter(record =>
+        record.folder.id === body.folder_id && record.folder.enabled);
+      if (records.length !== 1) throw Error('Source folder is unavailable or ambiguous');
+      await service.authorize(records[0].scope);
+      return service.engine.exchange(records[0].scope, body);
+    }),
   };
 }
 

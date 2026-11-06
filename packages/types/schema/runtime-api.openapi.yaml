@@ -1736,6 +1736,11 @@ components:
     InitSessionRequest:
       type: object
       properties:
+        workingDirectory:
+          type: string
+          minLength: 1
+          maxLength: 4096
+          description: Existing absolute project folder on the authorized computer for this session only.
         agentId:
           $ref: '#/components/schemas/AgentId'
         provider:

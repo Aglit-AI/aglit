@@ -1,0 +1,38 @@
+$defs:
+  P1FileBrowseInput:
+    type: object
+    additionalProperties: false
+    required: [action]
+    properties:
+      action:
+        type: string
+        const: browse
+        x_aglit_ai_action_presentation:
+          browse:
+            actionLabel: Browse Project Folders
+            resolvedToolId: p1_file
+            appIcon: 📁
+      path:
+        type: string
+        minLength: 1
+        maxLength: 4096
+        description: Absolute folder path on the authorized computer. Omit to use the agent’s start directory or the current coding workspace. Lists immediate non-hidden subfolders only, bounded to 200 entries.
+  P1FileBrowseOutput:
+    type: object
+    additionalProperties: false
+    required: [action, path, parent, directories, truncated]
+    properties:
+      action: { type: string, const: browse }
+      path: { type: string }
+      parent: { type: string }
+      directories:
+        type: array
+        maxItems: 200
+        items:
+          type: object
+          additionalProperties: false
+          required: [name, path]
+          properties:
+            name: { type: string }
+            path: { type: string }
+      truncated: { type: boolean }

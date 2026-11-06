@@ -26,6 +26,7 @@ import { getAgentSessionPath } from './session-path-resolver';
 import { perfLog } from '../../utils/perf-log';
 import { normalizeCodexCompatibleModel } from '../provider/codex-model-compat';
 import { readCustomerModelCatalog } from '../provider/customer-model-catalog';
+import { resolveProjectDirectory } from './project-directory';
 
 export interface InitSessionDeps {
   agentManagementService: AgentManagementService;
@@ -43,6 +44,7 @@ export interface InitSessionParams {
   provider?: string;
   model?: string;
   context?: string | null;
+  workingDirectory?: string;
   userInitiated?: boolean;
   remotelyInitiated?: boolean;
   autoApproveTools?: boolean;
@@ -293,6 +295,11 @@ export async function initializeAgentSession(
           ? true
           : undefined;
 
+    let requestedDirectory: string | undefined;
+    if (params.workingDirectory !== undefined) {
+      try { requestedDirectory = await resolveProjectDirectory(params.workingDirectory); }
+      catch (error) { return { status: 400, body: { error: error instanceof Error ? error.message : 'Project folder unavailable' } }; }
+    }
     const sessionId = crypto.randomUUID();
     // A session has one durable owner from creation onward. Provider execution, scoped history,
     // approvals, and native resume all resolve this same agent-owned path.
@@ -306,7 +313,7 @@ export async function initializeAgentSession(
       ? await persistSessionAgentSnapshot(sessionPath, resolvedAgentConfig)
       : null;
 
-    const resolvedStartDirectory = resolveStartDirectory(resolvedAgentConfig?.startDirectory);
+    const resolvedStartDirectory = requestedDirectory ?? resolveStartDirectory(resolvedAgentConfig?.startDirectory);
 
     const sessionConfigPath = path.join(sessionPath, 'session-config.json');
     const now = new Date().toISOString();
@@ -324,6 +331,7 @@ export async function initializeAgentSession(
       updatedAt: now,
       context: sessionContext,
       ...(params.purpose ? { purpose: params.purpose } : {}),
+      ...(requestedDirectory ? { workingDirectorySource: 'user' } : {}),
       ...(agentFilePath ? { agentFilePath } : {}),
       ...(resolvedAgentName ? { agentName: resolvedAgentName } : {}),
       hiddenUntilUserMessage: true,

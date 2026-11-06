@@ -3491,6 +3491,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       let sessionModelConnectionSource: 'device' | undefined;
       let sessionConfigProviderTransport: 'local' | 'public-model-proxy' | undefined;
       let sessionConfigWorkingDirectory: string | undefined;
+      let sessionWorkingDirectoryIsExplicit = false;
       let sessionAglitReferenceId: string | undefined;
       let sessionConfigTaskId: string | undefined;
       let sessionConfigTaskRunId: string | undefined;
@@ -3513,6 +3514,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             providerTransport?: string;
             project?: string;
             workingDirectory?: string;
+            workingDirectorySource?: string;
             workspaceId?: string;
             taskId?: string;
             parentTaskId?: string;
@@ -3560,6 +3562,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               );
             } else if (fs.existsSync(resolvedWorkingDirectory)) {
               sessionConfigWorkingDirectory = resolvedWorkingDirectory;
+              sessionWorkingDirectoryIsExplicit = parsed.workingDirectorySource === 'user';
             }
           }
           if (typeof parsed.workspaceId === 'string' && parsed.workspaceId.trim().length > 0) {
@@ -4302,7 +4305,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           if (sessionAutoApproveTools !== undefined) {
             updatedConfig.autoApproveTools = sessionAutoApproveTools;
           }
-          if (sessionAutoApproveTools === true) {
+          if (sessionAutoApproveTools === true && !sessionWorkingDirectoryIsExplicit) {
             const workspaceRoot = resolveCodingWorkspace();
             if (workspaceRoot) {
               updatedConfig.project = workspaceRoot;

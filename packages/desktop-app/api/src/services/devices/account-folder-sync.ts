@@ -1,4 +1,5 @@
 import { createHash, createPublicKey } from 'node:crypto';
+import { configurationBatches } from './folder-sync-management.cjs';
 import type { RuntimeApi } from '@aglit-ai/types';
 import type { PublicApiSchemaResponseBody } from '@aglit-ai/types/generated/public-api-types';
 import { signedManagedDeviceRequest } from '@aglit-ai/crypto/managed-device-request';
@@ -58,18 +59,15 @@ export class AccountFolderSync {
   }
   async configure(scope:FolderSyncScope,folders:Folder[]){
     return this.serialize(async()=>{
-      const before=(await this.engine.records()).filter(r=>r.scope.ownerId===scope.ownerId&&r.scope.agentId===scope.agentId&&(r.employeeId===scope.employeeId||r.folder.account_group_id));
+      const records=await this.engine.records();
+      const {before,batches}=configurationBatches(records,scope,folders,config);
       const managed=[...before.map(r=>r.folder),...folders].some(f=>f.account_group_id);
       const registry=managed?await this.snapshot(true):undefined;
-      const batches=new Map<string,{scope:FolderSyncScope;folders:Folder[]}>();
-      batches.set(scope.employeeId,{scope,folders:[]});
-      for(const record of before)if(!batches.has(record.employeeId))batches.set(record.employeeId,{scope:record.scope,folders:[]});
-      for(const folder of folders){const original=before.find(r=>r.folder.id===folder.id&&r.folder.account_group_id===folder.account_group_id);
-        const target=original?.scope??scope;
-        if(!batches.has(target.employeeId))batches.set(target.employeeId,{scope:target,folders:[]});
-        batches.get(target.employeeId)!.folders.push(folder);
+      for(const folder of folders.filter(folder=>folder.account_group_id)){
+        const group=registry!.groups.find(group=>group.id===folder.account_group_id);
+        if(group&&group.source.workspace_id!==scope.workspaceId)throw Error('Project belongs to another team');
       }
-      for(const batch of batches.values())await this.engine.configure(batch.scope,batch.folders);
+      for(const batch of batches)await this.engine.configure(batch.scope,batch.folders);
       if(!registry)return;
       for(const folder of folders.filter(f=>f.account_group_id)){
         const id=folder.account_group_id!,previous=registry.groups.find(g=>g.id===id);

@@ -2,12 +2,14 @@ p1_file:
   displayName: File
   description: Unified file operations tool. Use action="view" for known files, action="search_paths" for filename/path discovery, or action="search_content" for content search.
   x_aglit_ai_autoexecute:
+    - browse
     - view
     - search_paths
     - search_content
     - session_write
   inputSchema:
     oneOf:
+      - $ref: ./browse.yaml#/$defs/P1FileBrowseInput
       - $ref: ./transfer.yaml#/$defs/P1FileTransferInput
       - $ref: ./view.yaml#/$defs/P1FileViewInput
       - $ref: ./write.yaml#/$defs/P1FileWriteInput
@@ -22,6 +24,7 @@ p1_file:
     discriminator:
       propertyName: action
       mapping:
+        browse: ./browse.yaml#/$defs/P1FileBrowseInput
         transfer: ./transfer.yaml#/$defs/P1FileTransferInput
         view: ./view.yaml#/$defs/P1FileViewInput
         write: ./write.yaml#/$defs/P1FileWriteInput
@@ -35,6 +38,7 @@ p1_file:
         revert: ./revert.yaml#/$defs/P1FileRevertInput
   outputSchema:
     oneOf:
+      - $ref: ./browse.yaml#/$defs/P1FileBrowseOutput
       - $ref: ./transfer.yaml#/$defs/P1FileTransferOutput
       - $ref: ./view.yaml#/$defs/P1FileViewOutput
       - $ref: ./write.yaml#/$defs/P1FileWriteOutput
@@ -50,6 +54,7 @@ p1_file:
     discriminator:
       propertyName: action
       mapping:
+        browse: ./browse.yaml#/$defs/P1FileBrowseOutput
         transfer: ./transfer.yaml#/$defs/P1FileTransferOutput
         view: ./view.yaml#/$defs/P1FileViewOutput
         write: ./write.yaml#/$defs/P1FileWriteOutput

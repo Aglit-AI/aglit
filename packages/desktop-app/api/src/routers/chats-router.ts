@@ -1427,6 +1427,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       remotelyInitiated,
       focus,
       autoApproveTools,
+      workingDirectory,
     } = req.body ?? {};
     const focusRequested = parseSessionFocusFlag(focus);
     const authenticatedRemoteAuth = readAuthenticatedInitRemoteAuth(req);
@@ -1439,6 +1440,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         userInitiated,
         remotelyInitiated,
         autoApproveTools,
+        workingDirectory,
         remoteAuth: authenticatedRemoteAuth,
       },
       {
