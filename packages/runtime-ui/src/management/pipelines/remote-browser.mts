@@ -387,7 +387,7 @@ async function api(name: string, body?: unknown, query = '', parameters: Record<
     const log = await read<Json>(owner.device, '/' + encodeURIComponent(owner.pipeline.id) + '/runs/' +
       encodeURIComponent(owner.run.id) + '/commands/' + encodeURIComponent(owner.command.key) + '/logs',
       '&attemptId=' + encodeURIComponent(parameters.attemptId));
-    const proof = log.result && readPipelineProof(log.result.message, log.result.truncated);
+    const proof = log.result ? readPipelineProof(log.result.message, log.result.truncated) : null;
     if (proof?.sourceCommit !== owner.run.sourceCommit || !proof?.cases.some(item => item.evidence.includes(reference)))
       throw Error('Evidence is absent from this run’s saved report.');
     assertScope(owner.device.deviceId, requestEpoch);
@@ -409,7 +409,7 @@ async function api(name: string, body?: unknown, query = '', parameters: Record<
       await response.body?.cancel(); throw Error('Screenshot exceeds preview size.');
     }
     if (!response.body) throw Error('Screenshot body is unavailable.');
-    const reader = response.body.getReader(), chunks: Uint8Array[] = []; let bytes = 0;
+    const reader = response.body.getReader(), chunks: ArrayBuffer[] = []; let bytes = 0;
     try {
       while (true) {
         assertScope(assetDeviceId, requestEpoch);
@@ -418,7 +418,7 @@ async function api(name: string, body?: unknown, query = '', parameters: Record<
         if (chunk.done) break;
         bytes += chunk.value.byteLength;
         if (bytes > limit) throw Error('Screenshot exceeds preview size.');
-        chunks.push(chunk.value);
+        chunks.push(new Uint8Array(chunk.value).buffer);
       }
     } catch (error) { await reader.cancel().catch(() => undefined); throw error; }
     finally { reader.releaseLock(); }

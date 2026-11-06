@@ -177,7 +177,7 @@ export function warmChatHistorySnapshot(
   account: string | null, deviceId: string | null | undefined, employeeId: string | null | undefined,
   sessionId: string | null | undefined, conversation: SessionConversation | null | undefined
 ): AuthorizedChatHistorySnapshot | null {
-  return conversation?.id === sessionId && conversation.employeeId === employeeId &&
+  return conversation != null && conversation.id === sessionId && conversation.employeeId === employeeId &&
     hasWarmChatRead(account, deviceId, conversation)
       ? { conversation, freshHistory: false } : null;
 }
