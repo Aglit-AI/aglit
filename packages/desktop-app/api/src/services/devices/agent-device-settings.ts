@@ -44,7 +44,7 @@ export async function extendAttachedDeviceAssignments(storage: FileStorageManage
   const current = normalizeRegisteredDeviceCatalog(registry);
   const merged = assignments.map(entry => ({ ...entry, additionalDeviceIds: [...entry.additionalDeviceIds] }));
   for (const phone of phones) {
-    const employee = merged.find(entry => entry.employeeId === phone.employeeId && entry.employeeId === phone.employeeId &&
+    const employee = merged.find(entry => entry.employeeId === phone.employeeId &&
       (entry.primaryLaptopDeviceId === undefined || entry.primaryLaptopDeviceId === phone.primaryLaptopDeviceId));
     if (!employee || !['ios_bridge', 'adb', 'app'].includes(phone.connection?.transport) ||
         phone.connection.hostDeviceId !== phone.primaryLaptopDeviceId ||

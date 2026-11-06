@@ -178,6 +178,13 @@ for product acceptance. Preserve authentication and device authorization.
 If the development origin or sign-in is unavailable, report that blocker rather
 than creating another endpoint or copying credentials.
 
+## Browser development and control
+
+Open https://aglit.app and use normal sign-in and the Console. Verify the actual
+selected computer and a harmless observed action through its existing viewer.
+Keep native SDK credentials and protected Electron operations in their original
+transports.
+
 ## Windows Chrome launch failure before extension connection
 
 For `p1_codex_browser` returning `launch_failed`, distinguish the Windows app

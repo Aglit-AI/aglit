@@ -12,6 +12,10 @@ for product acceptance. Preserve authentication and device authorization.
 If the development origin or sign-in is unavailable, report that blocker rather
 than creating another endpoint or copying credentials.
 
+## Browser development and control
+
+- Use https://aglit.app with normal sign-in and the Console for browser-based development and device control. Preserve the selected device, account and existing approval boundaries.
+
 ## Shared UI operations use tools
 
 - Shared UI is a presentation layer. Product operations must invoke the same canonical `p1_*` tool actions available to agents, using the shared tool-execution client. Tools own validation, authorization, persistence and platform dispatch; OS implementations sit behind that boundary.
