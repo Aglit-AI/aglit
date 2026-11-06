@@ -26,3 +26,16 @@ for(const [name,mutate] of [
 ]){
  test('refuses '+name,()=>{const o=original();mutate(o);assert.throws(()=>validateOriginal(o,context));});
 }
+
+const {copyRetainedBundle}=require('./recover-android-package-staging.cjs');
+function mockCopy(code,{exists=false,free=4000000000n}={}){
+ const calls=[];const io={constants:{COPYFILE_EXCL:1,COPYFILE_FICLONE_FORCE:4},
+ copyFileSync(a,b,flags){calls.push(flags);if(calls.length===1&&code)throw Object.assign(Error(code),{code});},
+ lstatSync(){return exists?{}:undefined;},statSync(){return {size:800000000n};},statfsSync(){return {bavail:free,bsize:1n};}};
+ return {io,calls};
+}
+test('uses supported clone without a second copy',()=>{const m=mockCopy();copyRetainedBundle('/a','/b',m.io);assert.deepEqual(m.calls,[5]);});
+test('falls back from unsupported clone to exclusive copy with capacity',()=>{const m=mockCopy('ENOSYS');copyRetainedBundle('/a','/b',m.io);assert.deepEqual(m.calls,[5,1]);});
+test('never retries a disk exhaustion mutation',()=>{const m=mockCopy('ENOSPC');assert.throws(()=>copyRetainedBundle('/a','/b',m.io),/ENOSPC/);assert.deepEqual(m.calls,[5]);});
+test('preserves output left by a failed clone',()=>{const m=mockCopy('ENOSYS',{exists:true});assert.throws(()=>copyRetainedBundle('/a','/b',m.io),/left output/);assert.deepEqual(m.calls,[5]);});
+test('refuses fallback without copy headroom',()=>{const m=mockCopy('ENOSYS',{free:1000000000n});assert.throws(()=>copyRetainedBundle('/a','/b',m.io),/Insufficient space/);assert.deepEqual(m.calls,[5]);});

@@ -61,7 +61,30 @@ async function inspect(options){
  const identity=require(path.join(root,'packages/mobile-app/scripts/android-package-identity.cjs')).readAndroidIdentity(artifact);
  need(identity.version===version,'Signed artifact differs from original admitted version');
  const plan={kind:'aglit-android-staging-recovery-v1',source,version,build:identity.build,artifactSha256:sha256,originalOperation:operation,originalOperationSha256:held.sha256,retainedArtifact:artifact,outputDirectory:o.outputDirectory,outputArtifact:o.artifact,stateFile:o.stateFile};
+ if(options.resumeRecovery){
+  const prior=options.resumeRecovery;
+  need(path.dirname(path.dirname(prior))===opRoot&&path.basename(prior)==='operation.json','Exact prior recovery operation required');
+  const previous=custody.read(prior),proof=custody.read(path.join(path.dirname(prior),'staging-recovery.json'));
+  const lock=custody.read(path.join(path.dirname(operation),'staging-recovery.lock'));
+  need(previous&&proof&&lock,'Prior recovery evidence and lock required');
+  const record=JSON.parse(previous.bytes),recovery=JSON.parse(proof.bytes),owner=JSON.parse(lock.bytes);
+  need(record.action==='build'&&record.platform==='android'&&record.state==='build-attention'&&record.selectedReceiptPublished===false&&record.previousReceiptSha256===null&&record.nativeChildren?.length===0,'Only a failed staging-only recovery may resume');
+  need(record.sourceRoot===root&&record.source===source&&record.marketingVersion===version&&record.artifact===o.artifact&&record.stateFile===o.stateFile&&record.bundleNativeOwner?.uid===process.getuid(),'Prior recovery identity differs');
+  need(recovery.planSha256===hash(JSON.stringify(plan))&&recovery.nativeCompilationPerformed===false&&recovery.originalOperationRetained===true&&recovery.originalOperation===operation&&recovery.originalOperationSha256===held.sha256&&owner.planSha256===recovery.planSha256&&owner.pid===record.owner?.pid,'Prior recovery plan or lock differs');
+  absent(record.owner.pid);
+  plan.previousRecovery={operation:prior,operationSha256:previous.sha256,proofSha256:proof.sha256,lockSha256:lock.sha256};
+ }
  return {plan,planSha256:hash(JSON.stringify(plan)),custody,original:o,held,git};
+}
+function copyRetainedBundle(artifact,destination,io=fs){
+  try{io.copyFileSync(artifact,destination,io.constants.COPYFILE_EXCL|io.constants.COPYFILE_FICLONE_FORCE);}
+  catch(error){
+   if(!['ENOSYS','ENOTSUP','EOPNOTSUPP'].includes(error.code))throw error;
+   need(!io.lstatSync(destination,{throwIfNoEntry:false}),'Failed clone left output; preserve it');
+   const space=io.statfsSync(path.dirname(destination),{bigint:true}),size=io.statSync(artifact,{bigint:true}).size;
+   need(space.bavail*space.bsize>size+512n*1024n*1024n,'Insufficient space for verified ordinary staging copy');
+   io.copyFileSync(artifact,destination,io.constants.COPYFILE_EXCL);
+  }
 }
 async function recover(options){
  const before=await inspect(options);
@@ -69,18 +92,27 @@ async function recover(options){
  need(options.expectedPlan===before.planSha256,'Exact reviewed recovery plan required');
  // Exclusive recovery lock; an interrupted recovery is never silently replayed.
  const lock=path.join(path.dirname(options.operation),'staging-recovery.lock');
+ if(options.resumeRecovery){
+  const previous=before.plan.previousRecovery,held=before.custody.read(lock);
+  need(held&&held.sha256===previous.lockSha256,'Original recovery lock changed');
+  const archived=lock+'.retired-'+path.basename(path.dirname(options.resumeRecovery))+'.json';
+  need(!fs.lstatSync(archived,{throwIfNoEntry:false}),'Prior lock archive already exists');
+  fs.renameSync(lock,archived);
+ }
  const fd=fs.openSync(lock,fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_WRONLY,0o600);
  fs.writeFileSync(fd,JSON.stringify({pid:process.pid,planSha256:before.planSha256}));fs.fsyncSync(fd);fs.closeSync(fd);
- const again=await inspect(options);need(again.planSha256===before.planSha256,'Recovery inputs changed');
+ const again=before;need(again.git('rev-parse','HEAD')===again.plan.source&&!again.git('status','--porcelain','--untracked-files=no'),'Recovery source changed');
  const {custody,plan,original:o}=again;
  const op=await custody.begin({action:'build',platform:'android',sourceRoot:options.root,source:plan.source,version:plan.version,outputDirectory:o.outputDirectory,artifact:o.artifact,stateFile:o.stateFile});
+ const created=custody.read(op.evidence);
+ need(created&&JSON.parse(created.bytes).previousReceiptSha256===null,'A selected receipt appeared; preserve the new operation');
  const evidence=path.join(path.dirname(op.evidence),'staging-recovery.json');
  fs.writeFileSync(evidence,JSON.stringify({...plan,planSha256:again.planSha256,recoveredAt:new Date().toISOString(),nativeCompilationPerformed:false,originalNativeOperationRetained:true}),{flag:'wx',mode:0o600});
  try{
   if(!fs.existsSync(o.outputDirectory))fs.mkdirSync(o.outputDirectory,{mode:0o700});
   canonicalDirectory(o.outputDirectory);
   // APFS clone avoids a second allocation of the large signed bundle.
-  fs.copyFileSync(options.artifact,o.artifact,fs.constants.COPYFILE_EXCL|fs.constants.COPYFILE_FICLONE_FORCE);
+  copyRetainedBundle(options.artifact,o.artifact);
   fs.chmodSync(o.artifact,0o600);
   need(await custody.digestArtifact(o.artifact)===plan.artifactSha256,'Staged artifact differs');
   const original=custody.read(options.operation);
@@ -94,9 +126,9 @@ async function recover(options){
 }
 async function main(){
  const args=process.argv.slice(2),options={};
- while(args.length){const a=args.shift();if(a==='--apply'){options.apply=true;continue;}const keys={'--source-root':'root','--operation':'operation','--artifact':'artifact','--sha256':'sha256','--expected-plan':'expectedPlan'};need(keys[a]&&args.length,'Explicit recovery arguments required');need(options[keys[a]]===undefined,'Duplicate recovery argument');options[keys[a]]=args.shift();}
+ while(args.length){const a=args.shift();if(a==='--apply'){options.apply=true;continue;}const keys={'--source-root':'root','--operation':'operation','--artifact':'artifact','--sha256':'sha256','--expected-plan':'expectedPlan','--resume-recovery':'resumeRecovery'};need(keys[a]&&args.length,'Explicit recovery arguments required');need(options[keys[a]]===undefined,'Duplicate recovery argument');options[keys[a]]=args.shift();}
  for(const k of ['root','operation','artifact','sha256'])need(typeof options[k]==='string','Missing recovery '+k);
  console.log(JSON.stringify(await recover(options)));
 }
 if(require.main===module)main().catch(e=>{console.error(e.message);process.exitCode=1;});
-module.exports={validateOriginal,recover};
+module.exports={validateOriginal,recover,copyRetainedBundle};
