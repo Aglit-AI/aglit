@@ -66,3 +66,21 @@ test('CD rejects denied automatic release and preserves existing manual hold',as
 test('publication verification rejects a substituted build',async()=>{
  const f=fixture();await assert.rejects(verifyPublication({...f,buildId:'other-build'}),/Exact processed Host/);
 });
+
+test('unassigned empty drafts are preserved while the exact Mac version proceeds',async()=>{
+ const f=fixture(),drafts=['empty-1','empty-2','empty-3','empty-4'].map(id=>({id,attributes:{platform:null,state:'READY_FOR_REVIEW',submittedDate:null}}));
+ const request=async(route,init)=>{
+  if(!init&&route.includes('/reviewSubmissions?'))return {data:[...drafts,...(await f.request(route)).data]};
+  if(!init&&/^\/v1\/reviewSubmissions\/empty-[1-4]\/items\?/.test(route))return {data:[]};
+  return f.request(route,init);
+ };
+ const result=await review({...f,request});assert.equal(result.submittedForReview,true);
+ assert(!f.writes.some(x=>drafts.some(d=>x.p.includes(d.id))));
+});
+test('nonempty or paginated unassigned drafts retain the review guard',async()=>{
+ for(const items of [{data:[{id:'unknown-item'}]},{data:[],links:{next:'more'}}]){
+  const f=fixture(),draft={id:'unassigned',attributes:{platform:null,state:'READY_FOR_REVIEW',submittedDate:null}};
+  const request=async(route,init)=>!init&&route.includes('/reviewSubmissions?')?{data:[draft]}:!init&&route.includes('/unassigned/items?')?items:f.request(route,init);
+  await assert.rejects(review({...f,request}),/incomplete Host review|Complete unassigned review/);assert.equal(f.writes.length,0);
+ }
+});
