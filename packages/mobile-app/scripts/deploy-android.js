@@ -1060,11 +1060,16 @@ async function submitToGooglePlay(artifactPath, track, options = {}) {
   }
 
   log(sendForReview ? 'Committing edit and sending for review...' : 'Committing edit...');
+  // Preserve existing reviews unless this invocation explicitly owns Console review replacement.
+  const reviewBehavior = shouldAutomateConsoleReview ? '' : 'changesInReviewBehavior=ERROR_IF_IN_REVIEW';
+  const commitUrl = (deferReview = false) => baseUrl + '/edits/' + editId + ':commit' +
+    ([deferReview ? 'changesNotSentForReview=true' : '', reviewBehavior].filter(Boolean).length ?
+      '?' + [deferReview ? 'changesNotSentForReview=true' : '', reviewBehavior].filter(Boolean).join('&') : '');
   let committedPendingConsoleReview = false;
   let submittedViaConsoleReview = false;
   if (sendForReview) {
     try {
-      await googlePlayRequest(`${baseUrl}/edits/${editId}:commit`, accessToken, {
+      await googlePlayRequest(commitUrl(), accessToken, {
         method: 'POST',
       });
     } catch (commitError) {
@@ -1095,7 +1100,7 @@ async function submitToGooglePlay(artifactPath, track, options = {}) {
         'Play requires review submission from the Console UI; committing edit with changesNotSentForReview=true...'
       );
       await googlePlayRequest(
-        `${baseUrl}/edits/${editId}:commit?changesNotSentForReview=true`,
+        commitUrl(true),
         accessToken,
         {
           method: 'POST',
@@ -1107,7 +1112,7 @@ async function submitToGooglePlay(artifactPath, track, options = {}) {
     try {
       // Some Play Console states require this flag so commits don't auto-send for review.
       await googlePlayRequest(
-        `${baseUrl}/edits/${editId}:commit?changesNotSentForReview=true`,
+        commitUrl(true),
         accessToken,
         {
           method: 'POST',
@@ -1138,7 +1143,7 @@ async function submitToGooglePlay(artifactPath, track, options = {}) {
         throw commitError;
       }
       log('Play rejected changesNotSentForReview flag; retrying commit without it...');
-      await googlePlayRequest(`${baseUrl}/edits/${editId}:commit`, accessToken, {
+      await googlePlayRequest(commitUrl(), accessToken, {
         method: 'POST',
       });
     }
