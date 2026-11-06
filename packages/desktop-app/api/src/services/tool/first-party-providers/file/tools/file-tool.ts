@@ -1,3 +1,8 @@
+import { container } from 'tsyringe';
+import { AgentManagementService } from '../../../../agent/agent-management-service';
+import { browseProjectDirectory, resolveProjectDirectory } from '../../../../chat/project-directory';
+import { assertPathAllowedForRead, ensureTerminalSessionForFileOps } from '../file-tool-service';
+import { resolveAglitWorkspaceRoot, resolveProviderWorkingDirectory } from '../../../../../utils/workspace-root';
 import { FileTransferTool } from './file-transfer-tool';
 import { CallToolResult, getToolSchema, ExtendedJSONSchema, Provider } from '@aglit-ai/types';
 import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
@@ -16,6 +21,7 @@ import { SessionWriteTool } from './session-write-tool';
 import { ViewFileTool } from './view-file';
 
 type CanonicalFileAction =
+  | 'browse'
   | 'transfer'
   | 'view'
   | 'write'
@@ -38,6 +44,7 @@ const INTERNAL_ARGUMENTS = new Set([
 ]);
 
 const ACTION_ARGUMENTS: Record<CanonicalFileAction, ReadonlySet<string>> = {
+  browse: new Set(['action', 'path']),
   transfer: new Set([
     'action',
     'employee_id',
@@ -201,6 +208,17 @@ export class FileTool implements FileToolInterface {
 
     try {
       switch (action) {
+        case 'browse': {
+          if (!context?.agentId) throw new Error('An authenticated agent context is required.');
+          const agent = await container.resolve(AgentManagementService).getAgent(context.agentId, { skipProviderHydration: true });
+          if (!agent) throw new Error('Agent unavailable');
+          const { windowId } = await ensureTerminalSessionForFileOps(terminalService, context);
+          const target = await resolveProjectDirectory(args.path ?? agent.startDirectory ?? resolveAglitWorkspaceRoot() ?? resolveProviderWorkingDirectory());
+          assertPathAllowedForRead(terminalService, windowId, target);
+          const directory = await browseProjectDirectory(target);
+          const result = { action: 'browse' as const, ...directory };
+          return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result, _meta: { result }, isError: false };
+        }
         case 'transfer':
           return await this.transferTool.execute(terminalService, normalizedArgs, context);
         case 'view':
@@ -264,6 +282,7 @@ export class FileTool implements FileToolInterface {
 
     // Delegate to the appropriate tool's preview if available
     switch (action) {
+      case 'browse': return { action, path: args.path };
       case 'transfer':
         return {
           action: 'transfer',
@@ -312,6 +331,7 @@ export class FileTool implements FileToolInterface {
       return undefined;
     }
     const allowed: CanonicalFileAction[] = [
+      'browse',
       'transfer',
       'view',
       'write',

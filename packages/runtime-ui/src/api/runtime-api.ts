@@ -445,6 +445,7 @@ export interface RuntimeAPIConfig {
 }
 
 interface InitSessionParamsBase {
+  workingDirectory?: string;
   provider?: string;
   model?: string;
   forkSessionId?: string;
@@ -3370,6 +3371,7 @@ export class RuntimeAPI {
       remotelyInitiated,
       focus,
       autoApproveTools,
+      workingDirectory,
     } = params;
 
     const isScopedRemoteAccessRoute = hasRemoteAccessContext();
@@ -3389,6 +3391,7 @@ export class RuntimeAPI {
     if (model) body.model = model;
     if (forkSessionId) body.forkSessionId = forkSessionId;
     if (context) body.context = context;
+    if (workingDirectory !== undefined) body.workingDirectory = workingDirectory;
     const path = (() => {
       if (isScopedRemoteAccessRoute) {
         const scopedBasePath = withRemoteDeviceContext(basePath, { deviceId });

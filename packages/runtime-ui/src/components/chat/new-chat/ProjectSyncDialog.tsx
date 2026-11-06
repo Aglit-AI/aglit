@@ -1,0 +1,77 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { RuntimeApiEndpoint, type RuntimeApi } from '@aglit-ai/types';
+import { isMobileNativeRuntimeView } from '../../../api/private-native-runtime';
+import { getRuntimeAPI } from '../../../api/runtime-api';
+import { Dialog } from '../../Dialog';
+import { folderSyncConfiguration, folderSyncStatusLabels } from '../../settings/folderSyncSettings';
+import { projectName } from './projectDirectory';
+
+const button = 'rounded-lg border border-neutral-200 px-3 py-2 text-xs text-neutral-900 disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-neutral-500';
+type Props = { agentId: string; workspaceId?: string; teamName?: string; path: string; onClose(): void; onSaved(enabled: boolean): void };
+export function ProjectSyncDialog(props: Props) {
+  if (isMobileNativeRuntimeView()) return <Dialog isOpen onClose={props.onClose} title={`Sync ${projectName(props.path)}`} maxWidth="lg"
+    description="Projects created inside this phone’s mini computer can be used for local chats. Sharing these local folders across devices isn’t supported yet.">
+    <p className="text-sm leading-6 text-neutral-600">Connect to a computer to manage this team’s project sync. Local phone projects remain on this phone.</p>
+  </Dialog>;
+  return <ConnectedProjectSyncDialog {...props} />;
+}
+function ConnectedProjectSyncDialog({ agentId, workspaceId, teamName, path, onClose, onSaved }: Props) {
+  const [settings, setSettings] = useState<RuntimeApi.FolderSyncSettings>();
+  const [busy, setBusy] = useState(false), [error, setError] = useState('');
+  const lifetime = useRef(new AbortController());
+  const load = useCallback(async (signal: AbortSignal) => {
+    const result = await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.GET_AGENT_FOLDER_SYNC, { input: { agentId }, ...(workspaceId ? { query: { workspaceId } } : {}), signal });
+    if (!signal.aborted) setSettings(result);
+    return result;
+  }, [agentId, workspaceId]);
+  useEffect(() => {
+    const controller = new AbortController(); lifetime.current = controller;
+    setBusy(true);
+    void load(controller.signal).catch(() => { if (!controller.signal.aborted) setError('Couldn’t load project sync settings. Try again.'); })
+      .finally(() => { if (!controller.signal.aborted) setBusy(false); });
+    return () => controller.abort();
+  }, [load]);
+  const folder = settings?.folders.find(value => value.local_path === path);
+  const configure = async (enabled: boolean) => {
+    if (busy) return;
+    const signal = lifetime.current.signal;
+    setBusy(true); setError('');
+    try {
+      const latest = await load(signal);
+      if (signal.aborted) return;
+      if (latest.account_error) throw Error(latest.account_error);
+      const existing = latest.folders.find(value => value.local_path === path);
+      const folders = latest.folders.map(folderSyncConfiguration);
+      if (existing) {
+        const index = folders.findIndex(value => value.id === existing.id);
+        folders[index] = { ...folders[index], enabled,
+          ...(enabled && !existing.account_group_id ? { account_group_id: crypto.randomUUID() } : {}) };
+      } else {
+        if (!enabled) return;
+        const id = crypto.randomUUID();
+        folders.push({ id, account_group_id: id, name: projectName(path).slice(0, 100), role: 'share', path, enabled: true, excludes: [] });
+      }
+      await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.CONFIGURE_AGENT_FOLDER_SYNC, { input: { agentId, folders }, ...(workspaceId ? { query: { workspaceId } } : {}), signal });
+      const saved = await load(signal);
+      if (signal.aborted) return;
+      const verified = saved.folders.find(value => value.local_path === path);
+      if (saved.account_error || verified?.enabled !== enabled || enabled && !verified.account_group_id)
+        throw Error(saved.account_error || 'Couldn’t verify the saved sync settings. Refresh and try again.');
+      onSaved(enabled);
+    } catch (failure) { if (!signal.aborted) setError(failure instanceof Error ? failure.message : 'Couldn’t update project sync.'); }
+    finally { if (!signal.aborted) setBusy(false); }
+  };
+  return <Dialog isOpen onClose={() => { if (!busy) onClose(); }} title={`Sync ${projectName(path)} for ${teamName || 'this team'}`} maxWidth="lg"
+    description="Keep this team’s project up to date across its devices. File additions, edits and deletions sync both ways while your devices are connected and Aglit is running.">
+    <div className="space-y-4 text-neutral-900" aria-busy={busy}>
+      <p className="break-all text-xs text-neutral-600">{path}</p>
+      <p className="text-xs leading-5 text-neutral-600">Sync settings apply to this project’s team. Dependencies, Git metadata, credentials and build outputs stay local.</p>
+      {folder && <p role="status" className="text-sm">{folderSyncStatusLabels[folder.status]}{folder.message ? `: ${folder.message}` : ''}</p>}
+      {(error || settings?.account_error) && <p role="alert" className="text-xs text-red-700">{error || settings?.account_error}</p>}
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className={`${button} ${folder?.enabled ? '' : 'bg-black text-white'}`} disabled={busy || !settings || !!settings.account_error} onClick={() => void configure(!folder?.enabled)}>{busy ? 'Saving…' : folder?.enabled ? 'Pause sync for this team' : folder ? 'Resume sync for this team' : 'Enable sync for this team'}</button>
+        <button type="button" className={button} disabled={busy} onClick={() => { setBusy(true); setError(''); const signal = lifetime.current.signal; void load(signal).catch(() => { if (!signal.aborted) setError('Couldn’t refresh sync settings.'); }).finally(() => { if (!signal.aborted) setBusy(false); }); }}>Refresh status</button>
+      </div>
+    </div>
+  </Dialog>;
+}

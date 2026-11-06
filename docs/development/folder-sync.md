@@ -1,6 +1,8 @@
-# Embedded employee folder synchronization
+# Team project synchronization
 
-Agent Settings → Synced folders connects writable folders across computers.
+Use the project chip above the chat input to choose a project for the selected
+team, then open Sync to manage that team’s project across computers. There is
+no separate Synced folders panel in agent settings.
 Every participant can create, edit and delete files; there is no authoritative
 source or read-only follower. The existing persisted role names `share` and
 `follow` select an existing path versus a new managed path, not a direction.
@@ -48,9 +50,11 @@ There is no fixed participant limit. Account groups admit enabled original
 computers owned by the account, including its owned-team registrations. Merely
 viewing a computer or joining another owner’s team does not grant folder access.
 
-## Settings and storage
+## Project chip and storage
 
-1. Add an existing project folder in Synced folders once. The authenticated
+1. Select the team, choose an existing folder from the project chip above the
+   chat input, then use Sync → Enable sync for the team. Already accessible
+   synced projects appear in the picker without browser directory registration. The authenticated
    account registry stores its group ID, pinned source identity and settings;
    it never stores absolute filesystem paths or file contents.
 2. Other compatible signed-in runtimes on the account discover the group and
@@ -58,8 +62,9 @@ viewing a computer or joining another owner’s team does not grant folder acces
    copied connection JSON is needed. Offline devices join when they return.
 3. Native filesystem events wake synchronization after a short debounce; a
    periodic 30–35 second pass covers missed events. Sync now requests a pass.
-4. Pause, resume or stop an account group from any participating computer’s
-   settings. The change applies across the group; local files and recovery
+4. Pause or resume the team’s project from its project chip → Sync dialog.
+   Management stays within the selected team; other teams’ project records are
+   preserved. The change applies across the group; local files and recovery
    history remain in place. Older manually paired groups remain supported.
 
 Account exchange uses `/folder-sync/groups/{groupId}/exchange` through the same

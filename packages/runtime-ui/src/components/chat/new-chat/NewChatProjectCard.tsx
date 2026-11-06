@@ -1,0 +1,61 @@
+import { useEffect, useRef, useState } from 'react';
+import { Check, ChevronDown, Cloud, Folder } from 'lucide-react';
+import { p1_systemTools } from '../../../generated/tool-client';
+import { ProjectDirectoryPicker } from './ProjectDirectoryPicker';
+import { ProjectSyncDialog } from './ProjectSyncDialog';
+import { projectName } from './projectDirectory';
+
+type Props = {
+  agentId: string;
+  workspaceId?: string;
+  teamName?: string;
+  value: string | null;
+  projects?: string[];
+  disabled: boolean;
+  onSelect: (path: string) => void;
+  onOpenChange: (open: boolean) => void;
+  onAvailabilityChange?: (available: boolean) => void;
+};
+const chip = 'inline-flex h-8 max-w-full items-center gap-1.5 rounded-full border border-neutral-200 bg-white px-3 text-left text-neutral-700 transition-colors hover:bg-neutral-100 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500';
+
+export function NewChatProjectCard({ agentId, workspaceId, teamName, value, projects = [], disabled, onSelect, onOpenChange, onAvailabilityChange }: Props) {
+  const [available, setAvailable] = useState(false);
+  const [mode, setMode] = useState<'project' | 'sync' | null>(null);
+  const [synced, setSynced] = useState({ path: '', enabled: false });
+  const report = useRef(onAvailabilityChange);
+  useEffect(() => {
+    let current = true;
+    const publish = (supported: boolean) => {
+      if (!current) return;
+      setAvailable(supported); report.current?.(supported);
+    };
+    publish(false);
+    {
+      void p1_systemTools.system({ action: 'view_action_input_schema', tool_name: 'p1_file' },
+        'UI: Check project folder support', { agentId, userInitiated: true, source: 'user', userHidden: true, persistExecution: false }
+      ).then(result => {
+        const data = result.data;
+        publish(result.success && !!data && 'availableActions' in data && Array.isArray(data.availableActions) && data.availableActions.includes('browse'));
+      }).catch(() => publish(false));
+    }
+    return () => { current = false; };
+  }, [agentId]);
+  useEffect(() => () => onOpenChange(false), [onOpenChange]);
+  const open = (next: 'project' | 'sync') => { setMode(next); onOpenChange(true); };
+  const close = () => { setMode(null); onOpenChange(false); };
+  return <>
+    <div className="mb-2 inline-flex max-w-full items-center gap-2">
+      <button type="button" disabled={disabled} onClick={() => open('project')} className={chip} title={value ?? 'Choose a project folder'} aria-label="Select project folder" aria-haspopup="dialog" aria-expanded={mode === 'project'}>
+        <Folder className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        <span className="max-w-[220px] truncate text-xs font-medium">{value ? projectName(value) : 'Select project'}</span>
+        <ChevronDown className="h-3 w-3 shrink-0 text-neutral-500" aria-hidden="true" />
+      </button>
+      {value && <button type="button" className={chip} disabled={disabled || !available} onClick={() => open('sync')} aria-label="Manage team project sync" aria-haspopup="dialog" aria-expanded={mode === 'sync'}>
+        {synced.path === value && synced.enabled ? <Check className="h-3.5 w-3.5" aria-hidden="true" /> : <Cloud className="h-3.5 w-3.5" aria-hidden="true" />}
+        <span className="text-xs font-medium">Sync</span>
+      </button>}
+    </div>
+    {mode === 'project' && <ProjectDirectoryPicker agentId={agentId} workspaceId={workspaceId} value={value} projects={projects} supported={available} onSelect={onSelect} onClose={close} />}
+    {mode === 'sync' && value && <ProjectSyncDialog agentId={agentId} workspaceId={workspaceId} teamName={teamName} path={value} onClose={close} onSaved={enabled => setSynced({ path: value, enabled })} />}
+  </>;
+}

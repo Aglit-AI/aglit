@@ -1,3 +1,4 @@
+import { managementRecords, folderWorkspace } from './folder-sync-management.cjs';
 import { AccountFolderSync } from './account-folder-sync';
 import { container } from 'tsyringe';
 import type { RuntimeApi } from '@aglit-ai/types';
@@ -18,7 +19,7 @@ const registryKey = Symbol.for('aglit.folder-sync.supervisors.v1');
 const registry = globalThis as typeof globalThis & { [registryKey]?: Map<string, FolderSyncService> };
 
 export class FolderSyncService {
-  readonly engineVersion = 'automerge-account-disk-v8';
+  readonly engineVersion = 'automerge-account-disk-v9';
   readonly engine: FolderSyncCore;
   readonly account: AccountFolderSync;
   private inventory?: { ownerId: string; sessionId: string; expires: number; devices: Set<string> };
@@ -104,24 +105,33 @@ export class FolderSyncService {
     await this.account.configure(scope,folders);
   }
   async list(scope: FolderSyncScope): Promise<RuntimeApi.FolderSyncSettings> {
-    const folders = await this.engine.list(scope);
-    const foreign = (await this.engine.records()).filter(r => r.scope.ownerId === scope.ownerId && r.scope.agentId === scope.agentId &&
-      r.employeeId !== scope.employeeId && r.folder.account_group_id);
+    const records = managementRecords(await this.engine.records(), scope);
+    const folders: RuntimeApi.FolderSyncFolderView[] = [];
     const seen = new Set<string>();
-    for(const record of foreign)if(!seen.has(record.employeeId)){seen.add(record.employeeId);folders.push(...await this.engine.list(record.scope));}
+    for (const record of records) {
+      const key = JSON.stringify(record.scope);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const listed = await this.engine.list(record.scope);
+      folders.push(...listed.filter(folder => records.some(candidate => candidate.folder.id === folder.id &&
+        (candidate.folder.role === 'share' ? candidate.folder.path : this.engine.locations(candidate.employeeId, candidate.folder.id).source) === folder.local_path)));
+    }
     const fingerprint = folders.length > 0 ? (await readRemoteDeviceIdentity(this.storage.userDataPath)).fingerprint : undefined;
-    return { employee_id: scope.employeeId, ...(this.account.error ? { account_error: this.account.error.slice(0,512) } : {}), folders: folders.map(folder => ({ ...folder,
-      ...(fingerprint ? { connection: { device_id: scope.deviceId, agent_id: scope.agentId, folder_id: folder.id, identity_fingerprint: fingerprint,
-        ...(scope.workspaceId ? { workspace_id: scope.workspaceId } : {}),
-      } } : {}),
-    })) };
+    return { employee_id: scope.employeeId, ...(this.account.error ? { account_error: this.account.error.slice(0,512) } : {}), folders: folders.map(folder => {
+      const record = records.find(record => record.scope.ownerId === scope.ownerId && record.scope.agentId === scope.agentId &&
+        record.folder.id === folder.id && (record.folder.role === 'share' ? record.folder.path : this.engine.locations(record.employeeId, folder.id).source) === folder.local_path);
+      if (!record) throw Error('Folder configuration changed; refresh synced folders');
+      return { ...folder, ...(fingerprint ? { connection: { device_id: record.scope.deviceId, agent_id: record.scope.agentId, folder_id: folder.id, identity_fingerprint: fingerprint,
+        ...(folderWorkspace(record) ? { workspace_id: folderWorkspace(record) } : {}),
+      } } : {}) };
+    }) };
   }
 }
 
 export function folderSync(storage: FileStorageManager) {
   const services = registry[registryKey] ??= new Map();
   let service = services.get(storage.userDataPath);
-  if (service && service.engineVersion !== 'automerge-account-disk-v8') { service.account?.stop(); service.engine.stop(); services.delete(storage.userDataPath); service = undefined; }
+  if (service && service.engineVersion !== 'automerge-account-disk-v9') { service.account?.stop(); service.engine.stop(); services.delete(storage.userDataPath); service = undefined; }
   if (!service) { service = new FolderSyncService(storage); services.set(storage.userDataPath, service); }
   return service;
 }

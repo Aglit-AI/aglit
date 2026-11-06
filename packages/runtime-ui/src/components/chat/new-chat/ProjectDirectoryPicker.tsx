@@ -1,0 +1,115 @@
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { ArrowUp, Folder } from 'lucide-react';
+import { RuntimeApiEndpoint, type RuntimeApi } from '@aglit-ai/types';
+import { getRuntimeAPI } from '../../../api/runtime-api';
+import { isMobileNativeRuntimeView } from '../../../api/private-native-runtime';
+import { teamProjectDirectories } from './teamProjectDirectory';
+import { Dialog } from '../../Dialog';
+import { browseProject, directoryCompletionQuery, projectName, projectSeparator, type ProjectDirectory } from './projectDirectory';
+
+const button = 'rounded-lg border border-neutral-200 px-3 py-2 text-xs text-neutral-900 disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-neutral-500';
+type Props = { agentId: string; workspaceId?: string; value: string | null; projects: string[]; supported: boolean; onSelect(path: string): void; onClose(): void };
+
+export function ProjectDirectoryPicker({ agentId, workspaceId, value, projects, supported, onSelect, onClose }: Props) {
+  const [teamProjects, setTeamProjects] = useState<RuntimeApi.FolderSyncFolderView[]>([]);
+  const [teamError, setTeamError] = useState('');
+  useEffect(() => {
+    const controller = new AbortController(); setTeamProjects([]); setTeamError('');
+    if (isMobileNativeRuntimeView()) return () => controller.abort();
+    void getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.GET_AGENT_FOLDER_SYNC, { input: { agentId }, ...(workspaceId ? { query: { workspaceId } } : {}), signal: controller.signal })
+      .then(settings => { if (controller.signal.aborted) return; setTeamProjects(teamProjectDirectories(settings)); })
+      .catch(() => { if (!controller.signal.aborted) setTeamError('Couldn’t load team projects. Retry by reopening the picker.'); });
+    return () => controller.abort();
+  }, [agentId, workspaceId]);
+  const [input, setInput] = useState(value ? value + projectSeparator(value) : '');
+  const [directory, setDirectory] = useState<ProjectDirectory>();
+  const [loading, setLoading] = useState(false), [saving, setSaving] = useState(false);
+  const [error, setError] = useState(''), [highlight, setHighlight] = useState(-1);
+  const cache = useRef(new Map<string, ProjectDirectory>());
+  const initial = useRef(value);
+  const alive = useRef(true);
+  const listId = useId();
+  const query = useMemo(() => directoryCompletionQuery(input), [input]);
+  useEffect(() => {
+    alive.current = true;
+    if (!supported) return () => { alive.current = false; };
+    let current = true;
+    setLoading(true);
+    void browseProject(agentId, initial.current ?? undefined).then(result => {
+      if (!current) return;
+      cache.current.set(result.path, result); setDirectory(result);
+      setInput(result.path.endsWith(projectSeparator(result.path)) ? result.path : result.path + projectSeparator(result.path));
+    }).catch(failure => { if (current) setError(failure instanceof Error ? failure.message : 'Couldn’t read project folders.'); })
+      .finally(() => { if (current) setLoading(false); });
+    return () => { current = false; alive.current = false; };
+  }, [agentId, supported]);
+  useEffect(() => {
+    if (!supported || !query.parent) return;
+    let current = true;
+    const known = cache.current.get(query.parent);
+    if (known) { setDirectory(known); setLoading(false); return; }
+    setLoading(true);
+    const timer = setTimeout(() => {
+      void browseProject(agentId, query.parent).then(result => {
+        if (!current) return;
+        cache.current.set(query.parent!, result); cache.current.set(result.path, result);
+        setDirectory(result); setError('');
+      }).catch(failure => { if (current) { setDirectory(undefined); setError(failure instanceof Error ? failure.message : 'Couldn’t read this folder.'); } })
+        .finally(() => { if (current) setLoading(false); });
+    }, 250);
+    return () => { current = false; clearTimeout(timer); };
+  }, [agentId, query.parent, supported]);
+  const suggestionDirectory = !query.parent || cache.current.get(query.parent) === directory ? directory : undefined;
+  const suggestions = suggestionDirectory?.directories.filter(folder => folder.name.toLocaleLowerCase().startsWith(query.prefix.toLocaleLowerCase())) ?? [];
+  const complete = (path: string) => {
+    setInput(path.endsWith(projectSeparator(path)) ? path : path + projectSeparator(path));
+    setHighlight(-1); setError('');
+  };
+  const choose = async (path = input.trim()) => {
+    if (!supported || saving || !path) return;
+    setSaving(true); setError('');
+    try {
+      const resolved = await browseProject(agentId, path);
+      if (!alive.current) return;
+      onSelect(resolved.path); onClose();
+    } catch (failure) { if (alive.current) setError(failure instanceof Error ? failure.message : 'Couldn’t add this project.'); }
+    finally { if (alive.current) setSaving(false); }
+  };
+  return <Dialog isOpen onClose={() => { if (!saving) onClose(); }} title="Choose a project" maxWidth="lg"
+    description="Choose the folder new chats should use. After adding a project, use Sync to keep its files up to date across your devices, whichever device you edit on.">
+    <div className="space-y-4 text-neutral-900">
+      {!!teamProjects.length && <section className="space-y-2" aria-label="Team synced projects"><p className="text-xs font-semibold">Team projects</p><div className="flex flex-wrap gap-2">{teamProjects.map(folder => <button key={folder.id} type="button" className={button} title={folder.local_path} disabled={saving || !supported || !folder.enabled} onClick={() => void choose(folder.local_path)}>{folder.name}{!folder.enabled ? ' (paused)' : ''}</button>)}</div></section>}
+      {teamError && <p role="status" className="text-xs text-neutral-600">{teamError}</p>}
+      {!!projects.length && <div className="space-y-2"><p className="text-xs font-semibold">Your projects</p><div className="flex flex-wrap gap-2">{projects.map(path => <button key={path} type="button" title={path} className={button} disabled={saving || !supported} onClick={() => void choose(path)}>{projectName(path)}</button>)}</div></div>}
+      <form className="space-y-3" onSubmit={event => { event.preventDefault(); void choose(); }}>
+        <label htmlFor={listId + '-input'} className="block text-xs font-medium">Project directory</label>
+        <input id={listId + '-input'} role="combobox" aria-autocomplete="list" aria-expanded={suggestions.length > 0} aria-controls={listId}
+          aria-activedescendant={highlight >= 0 && suggestions[highlight] ? listId + '-' + highlight : undefined}
+          autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} autoFocus
+          value={input} maxLength={4096} disabled={saving} placeholder="Type a directory path…"
+          onChange={event => { setInput(event.target.value); setHighlight(-1); setError(''); }}
+          onKeyDown={event => {
+            if (event.key === 'ArrowDown' && suggestions.length) { event.preventDefault(); setHighlight(index => (index + 1) % suggestions.length); }
+            else if (event.key === 'ArrowUp' && suggestions.length) { event.preventDefault(); setHighlight(index => index <= 0 ? suggestions.length - 1 : index - 1); }
+            else if ((event.key === 'Tab' || event.key === 'Enter' && highlight >= 0) && suggestions.length) {
+              event.preventDefault(); complete(suggestions[highlight >= 0 ? highlight : 0].path);
+            }
+          }} className="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2.5 text-base text-neutral-950 focus:outline-none focus:ring-2 focus:ring-neutral-400" />
+        <p className="text-xs text-neutral-500">Type to find folders. Use ↑ ↓ and Tab to complete a path, or tap a folder.</p>
+        {!supported && <p role="status" className="text-xs text-neutral-600">Connect to a computer with project-folder support to browse and add a project.</p>}
+        {error && <p role="alert" className="break-words text-xs text-red-700">{error}</p>}
+        {directory && <button type="button" className={`${button} inline-flex items-center gap-2`} disabled={saving || directory.parent === directory.path} onClick={() => complete(directory.parent)}><ArrowUp className="h-3 w-3" />Parent folder</button>}
+        <ul id={listId} role="listbox" aria-label="Folder suggestions" aria-busy={loading} className="max-h-56 overflow-y-auto rounded-lg border border-neutral-200">
+          {suggestions.map((folder, index) => <li key={folder.path} id={listId + '-' + index} role="option" aria-selected={highlight === index}>
+            <button type="button" disabled={saving} onPointerDown={event => event.preventDefault()} onClick={() => complete(folder.path)}
+              className={`flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm hover:bg-neutral-100 ${highlight === index ? 'bg-neutral-100' : ''}`}><Folder className="h-4 w-4 shrink-0" /><span className="truncate">{folder.name}</span></button>
+          </li>)}
+          {loading && <li role="presentation" className="p-3 text-xs text-neutral-500">Finding folders…</li>}
+          {!loading && supported && !suggestions.length && <li role="presentation" className="p-3 text-xs text-neutral-500">No matching subfolders. You can still add the directory you entered.</li>}
+        </ul>
+        {directory?.truncated && <p className="text-xs text-neutral-500">Some folders are omitted. Type a more specific directory path.</p>}
+        <div className="flex justify-end gap-2"><button type="button" className={button} disabled={saving} onClick={onClose}>Cancel</button><button type="submit" className={`${button} bg-black text-white`} disabled={saving || !supported || !input.trim()}>{saving ? 'Adding…' : 'Add project'}</button></div>
+      </form>
+    </div>
+  </Dialog>;
+}

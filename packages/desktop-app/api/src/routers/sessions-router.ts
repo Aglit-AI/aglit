@@ -69,6 +69,7 @@ export function createSessionsRouter(deps: SessionsRouterDependencies, config: B
           userInitiated,
           remotelyInitiated,
           autoApproveTools,
+          workingDirectory: requestBody.workingDirectory as string | undefined,
           remoteAuth: authenticatedRemoteAuth,
         },
         {
