@@ -1,3 +1,4 @@
+import { privateDevAccountValue } from '../../../types/src/private-dev-account';
 import { type ReactNode, memo, useCallback, useMemo } from 'react';
 
 import { createPublicApiClient } from '@aglit-ai/public-api-client';
@@ -113,6 +114,8 @@ const canWriteCurrentOriginSessionCookies = (hostname: string): boolean => {
 };
 
 const getConfiguredPublicApiOriginOverride = (): string | null => {
+  const privateDevOrigin = privateDevAccountValue('appOrigin', '');
+  if (privateDevOrigin) return privateDevOrigin;
   const configured =
     typeof import.meta !== 'undefined' &&
     typeof import.meta.env?.VITE_PUBLIC_API_BASE_URL === 'string'

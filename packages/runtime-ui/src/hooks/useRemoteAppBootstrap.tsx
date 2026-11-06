@@ -382,6 +382,8 @@ const firstMeaningfulLabel = (...values: Array<string | null | undefined>): stri
 };
 
 const getConfiguredPublicApiOriginOverride = (): string | null => {
+  const privateDevOrigin = privateDevAccountValue('appOrigin', '');
+  if (privateDevOrigin) return privateDevOrigin;
   const configured =
     typeof import.meta !== 'undefined' &&
     typeof import.meta.env?.VITE_PUBLIC_API_BASE_URL === 'string'
