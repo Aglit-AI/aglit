@@ -1,3 +1,4 @@
+import {MOBILE_OAUTH_DEEP_LINK_PREFIX} from '../config/mobileAppIdentity';
 import * as Linking from 'expo-linking';
 
 import {
@@ -10,7 +11,7 @@ import {
 import { GOOGLE_LOGIN_BROWSER_SCOPES } from './googleLoginPolicy';
 import { resolveRuntimeGoogleLoginPolicy } from './googleLoginRuntimePolicy';
 
-const AGLIT_DEEP_LINK_PREFIXES = ['aglit-ai://'];
+const AGLIT_DEEP_LINK_PREFIXES = [MOBILE_OAUTH_DEEP_LINK_PREFIX];
 
 const readQueryParam = (value: unknown): string | undefined => {
   if (typeof value === 'string') {

@@ -4,6 +4,7 @@ export type DeploymentEnv = {
   AGLIT_DEPLOYMENT_MODE?: string;
   AGLIT_BILLING_PROVIDER?: string;
   AGLIT_APP_ORIGIN?: string;
+  AGLIT_PRIVATE_DEV_ACCOUNT_CONFIG?: string;
   AGLIT_AUTH_ALLOW_LOOPBACK_HTTP?: string;
   AGLIT_AUTH_BUILTIN_PROVIDERS?: string;
   AGLIT_AUTH_PROVIDERS?: string;
@@ -123,6 +124,28 @@ export function validateDeploymentEnvironment(env: DeploymentEnv): string[] {
 
 /** A configured installation is an app host, never an inferred vanity tenant. */
 export function isConfiguredInstallationHostname(hostname: string, env: DeploymentEnv): boolean {
-  if (env.AGLIT_DEPLOYMENT_MODE !== 'self-hosted' || !env.AGLIT_APP_ORIGIN) return false;
+  if (!env.AGLIT_APP_ORIGIN) return false;
   return secureAuthUrl(env.AGLIT_APP_ORIGIN, deploymentPolicy(env).allowLoopback).hostname === hostname.toLowerCase();
+}
+
+
+/** Dev/staging are independent account origins even though they share aglit.ai. */
+export function isSameHostedEnvironmentOrigin(origin: string, env: Pick<DeploymentEnv, 'ENVIRONMENT' | 'AGLIT_APP_ORIGIN'> & { DOMAIN_NAME?: string }): boolean {
+  try {
+    const url = new URL(origin);
+    if (url.origin !== origin || url.username || url.password) return false;
+    const namespace = (hostname: string): 'dev' | 'staging' | null =>
+      hostname === 'dev.aglit.ai' || hostname.endsWith('.dev.aglit.ai') ? 'dev'
+        : hostname === 'staging.aglit.ai' || hostname.endsWith('.staging.aglit.ai') ? 'staging' : null;
+    const configuredHost = env.AGLIT_APP_ORIGIN ? new URL(env.AGLIT_APP_ORIGIN).hostname : env.DOMAIN_NAME || '';
+    const environment = namespace(configuredHost) || (env.ENVIRONMENT === 'staging' ? 'staging'
+      : env.ENVIRONMENT === 'development' && env.DOMAIN_NAME === 'aglit.app' ? 'dev' : null);
+    const caller = namespace(url.hostname);
+    if (!environment) return caller === null;
+    if (caller) return caller === environment && url.protocol === 'https:';
+    if (environment === 'staging') return false;
+    // Preserve original private Dev and local compiler/browser surfaces only.
+    return url.protocol === 'https:' && (url.hostname === 'aglit.app' || url.hostname.endsWith('.aglit.app')) ||
+      ['http:', 'https:'].includes(url.protocol) && (['localhost', '127.0.0.1', '10.0.2.2', '[::1]'].includes(url.hostname) || url.hostname.endsWith('.localhost'));
+  } catch { return false; }
 }

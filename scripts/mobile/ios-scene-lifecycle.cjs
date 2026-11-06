@@ -3,7 +3,7 @@ const fs = require('node:fs'), path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
 function descriptor(info, kind) {
-  const name = kind === 'development' ? 'AglitDevSceneDelegate' : kind === 'production' ? 'AglitSceneDelegate' : null;
+  const name = kind === 'development' ? 'AglitDevSceneDelegate' : kind === 'production' || kind === 'staging' ? 'AglitSceneDelegate' : null;
   if (!name) throw Error('Explicit iOS scene kind required');
   const manifest = info.UIApplicationSceneManifest;
   const scenes = manifest?.UISceneConfigurations?.UIWindowSceneSessionRoleApplication;
@@ -41,7 +41,7 @@ function compiledSceneDelegateMetadata(text, runtimeName) {
   }));
 }
 function validateArchive({ appPath, expectedBundleId, expectedBuild, expectedVersion, kind }) {
-  if (expectedBundleId !== (kind === 'development' ? 'ai.aglit.mobile.dev' : kind === 'production' ? 'ai.aglit.mobile' : null) ||
+  if (expectedBundleId !== (kind === 'development' ? 'ai.aglit.mobile.dev' : kind === 'production' ? 'ai.aglit.mobile' : kind === 'staging' ? 'ai.aglit.mobile.staging' : null) ||
       !/^[1-9][0-9]*$/.test(String(expectedBuild))) throw Error('Explicit iOS app identity required');
   const info = readInfo(path.join(appPath, 'Info.plist'));
   if (info.CFBundleIdentifier !== expectedBundleId || String(info.CFBundleVersion) !== String(expectedBuild) ||

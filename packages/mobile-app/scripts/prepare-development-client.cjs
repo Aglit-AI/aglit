@@ -13,12 +13,16 @@ const settings = Object.freeze({name: 'Aglit (Dev)', bundleId: 'ai.aglit.mobile.
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 async function prepare(output, options = {}) {
   if (!options || typeof options !== 'object' || Array.isArray(options) ||
-      Object.keys(options).some(key => !['build', 'nativeRef'].includes(key))) throw Error('Closed development preparation options required');
+      Object.keys(options).some(key => !['build', 'nativeRef', 'domainRoot', 'registration'].includes(key))) throw Error('Closed development preparation options required');
   if (options.build !== undefined && (typeof options.build !== 'string' || !/^[1-9][0-9]{0,8}$/.test(options.build))) throw Error('Explicit positive Dev build required');
   if (options.nativeRef !== undefined && (typeof options.nativeRef !== 'string' || !/^[a-f0-9]{40}$/.test(options.nativeRef))) throw Error('Exact committed native revision required');
+  if (options.domainRoot !== undefined && !['aglit.app', 'dev.aglit.ai'].includes(options.domainRoot)) throw Error('Known private Dev domain root required');
+  if (options.domainRoot === 'dev.aglit.ai' && !options.registration) throw Error('New Dev origin requires its registered native Google/Firebase configuration');
+  const registration = options.registration ? require('./prepare-staging-client.cjs').readRegistration(options.registration, 'ios', settings.bundleId) : null;
   const nativeRef = options.nativeRef === undefined ? null : execFileSync('git', ['rev-parse', '--verify', options.nativeRef + '^{commit}'], {cwd: sourceRoot, encoding: 'utf8'}).trim();
   if (nativeRef !== null && nativeRef !== options.nativeRef) throw Error('Exact native commit required');
-  const preparedSettings = {...settings, ...(options.build ? {build: options.build} : {})};
+  const preparedSettings = {...settings, ...(options.build ? {build: options.build} : {}),
+    ...(options.domainRoot === 'dev.aglit.ai' ? {appOrigin:'https://dev.aglit.ai'} : {})};
   const nativeBytes = file => nativeRef ? execFileSync('git', ['show', nativeRef + ':' + file], {cwd: sourceRoot, maxBuffer: 20 * 1024 ** 2}) : fs.readFileSync(path.join(sourceRoot, file));
   const pipeline = fs.realpathSync(path.join(os.homedir(), '.aglit-ai/pipelines'));
   if (!path.isAbsolute(output) || !path.resolve(output).startsWith(pipeline + path.sep) || fs.existsSync(output)) throw Error('Use a new dedicated output directory under ~/.aglit-ai/pipelines');
@@ -60,7 +64,11 @@ async function prepare(output, options = {}) {
   appJson.expo.name = preparedSettings.name; appJson.expo.slug = 'aglit-mobile-dev'; appJson.expo.scheme = preparedSettings.scheme;
   appJson.expo.ios.bundleIdentifier = preparedSettings.bundleId;
   appJson.expo.version = preparedSettings.version; appJson.expo.ios.buildNumber = preparedSettings.build;
+  if (registration) appJson.expo.ios.infoPlist.CFBundleURLTypes = [{CFBundleURLSchemes: [preparedSettings.scheme,
+    ...[registration.value.googleLoginIosClientId, registration.value.googleToolsIosClientId]
+      .map(client => 'com.googleusercontent.apps.' + client.split('.apps.googleusercontent.com')[0])]}];
   fs.writeFileSync(path.join(appRoot, 'app.json'), JSON.stringify(appJson, null, 2) + '\n');
+  if (registration) fs.writeFileSync(path.join(appRoot, 'ios/AglitAI/GoogleService-Info.plist'), registration.firebase);
   fs.symlinkSync(path.join(sourceRoot, 'packages/mobile-app/node_modules'), path.join(appRoot, 'node_modules'), 'dir');
   const mobileSource = path.join(sourceRoot, 'packages/mobile-app');
   const authored = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z', '--', 'packages/mobile-app'], {cwd: sourceRoot}).toString().split('\0').filter(Boolean);
@@ -98,6 +106,8 @@ async function prepare(output, options = {}) {
   if (!nativeDelegate.includes('window = UIWindow(frame: UIScreen.main.bounds)') || nativeDelegate.includes('class AglitDevSceneDelegate')) throw Error('Revalidate the Expo SDK 54 scene adapter for the current native startup');
   fs.writeFileSync(delegateFile, nativeDelegate + sceneAdapter);
   require(path.join(recipeRoot, 'patch-development-bundle.cjs')).patch(path.join(appRoot, 'ios'));
+  // Keep the installed Dev transport's fixed legacy Metro host during the
+  // additive API/renderer migration; aglit.app retains its existing certificate.
   execFileSync('python3', ['-c', `import plistlib,sys
 p=sys.argv[1]
 with open(p,'rb') as f: info=plistlib.load(f)
@@ -127,9 +137,9 @@ with open(p,'wb') as f: plistlib.dump(info,f)
   const badge = Buffer.from('<svg width="1024" height="1024" xmlns="http://www.w3.org/2000/svg"><rect x="96" y="780" width="832" height="164" rx="50" fill="#111827"/><text x="512" y="900" font-family="Helvetica,Arial,sans-serif" font-weight="bold" font-size="128" text-anchor="middle" fill="white">DEV</text></svg>');
   const icon = await sharp(nativeBytes('packages/mobile-app/assets/icon-ios.png')).resize(1024, 1024).composite([{input: badge}]).removeAlpha().png().toBuffer();
   fs.writeFileSync(path.join(appRoot, 'ios/AglitAI/Images.xcassets/AppIcon.appiconset/App-Icon-1024x1024@1x.png'), icon);
-  fs.writeFileSync(path.join(output, 'development-client.json'), JSON.stringify({kind: 'aglit-isolated-ios-development-client-v1', ...preparedSettings, sourceRoot, nativeRef, javascriptSource: 'live-checkout', javascriptHeadAtPreparation: execFileSync('git', ['rev-parse', 'HEAD'], {cwd: sourceRoot, encoding: 'utf8'}).trim(), metadataSources: ['packages/mobile-app/app.json', 'packages/mobile-app/package.json', 'packages/mobile-app/assets/icon-ios.png'].map(file => ({file, sha256: hash(nativeBytes(file))})), sources, preparationSources, sceneAdapterSha256: hash(sceneAdapter), connectionAdapterSha256: hash(fs.readFileSync(path.join(recipeRoot, 'templates/development-bundle-connection.swift'))), createdAt: new Date().toISOString()}, null, 2) + '\n', {mode: 0o600});
+  fs.writeFileSync(path.join(output, 'development-client.json'), JSON.stringify({kind: 'aglit-isolated-ios-development-client-v1', ...preparedSettings, sourceRoot, nativeRef, ...(registration ? {registrationSha256:registration.registrationSha256, firebaseSha256:hash(registration.firebase)} : {}), javascriptSource: 'live-checkout', javascriptHeadAtPreparation: execFileSync('git', ['rev-parse', 'HEAD'], {cwd: sourceRoot, encoding: 'utf8'}).trim(), metadataSources: ['packages/mobile-app/app.json', 'packages/mobile-app/package.json', 'packages/mobile-app/assets/icon-ios.png'].map(file => ({file, sha256: hash(nativeBytes(file))})), sources, preparationSources, sceneAdapterSha256: hash(sceneAdapter), connectionAdapterSha256: hash(fs.readFileSync(path.join(recipeRoot, 'templates/development-bundle-connection.swift'))), createdAt: new Date().toISOString()}, null, 2) + '\n', {mode: 0o600});
   const endpoints = {
-    ENVIRONMENT: 'development', DOMAIN: 'aglit.app',
+    ENVIRONMENT: 'development', DOMAIN: options.domainRoot || 'aglit.app',
     API_BASE_URL: `${preparedSettings.appOrigin}/api`,
     CHAT_HOST_URL: preparedSettings.appOrigin,
     REMOTE_ACCESS_API_URL: `${preparedSettings.appOrigin}/remote-access/api`,
@@ -141,6 +151,12 @@ with open(p,'wb') as f: plistlib.dump(info,f)
   };
   const metroEnv = Object.entries(endpoints).flatMap(([key, value]) =>
     ['', '_IOS'].map(platform => `EXPO_PUBLIC_${key}${platform}=${value}`));
+  if (registration) metroEnv.push(...Object.entries({
+    EXPO_PUBLIC_GOOGLE_LOGIN_WEB_CLIENT_ID:registration.value.googleLoginWebClientId,
+    EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID:registration.value.googleToolsWebClientId,
+    EXPO_PUBLIC_GOOGLE_LOGIN_IOS_CLIENT_ID:registration.value.googleLoginIosClientId,
+    EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID:registration.value.googleToolsIosClientId,
+  }).map(([key,value])=>`${key}=${value}`));
   fs.writeFileSync(path.join(output, 'metro.env'), [...metroEnv,
     `EXPO_PACKAGER_PROXY_URL=${preparedSettings.metroOrigin}`, 'EXPO_NO_DOTENV=1', ''].join('\n'), {mode: 0o600});
   return {output, appRoot, ...preparedSettings, nativeRef, sourceFiles: sources.length};
@@ -148,10 +164,10 @@ with open(p,'wb') as f: plistlib.dump(info,f)
 module.exports = {prepare, settings};
 if (require.main === module) {
   const args = process.argv.slice(2), output = args.shift(), options = {};
-  if (!output || !path.isAbsolute(output)) throw Error('Usage: prepare-development-client.cjs ABSOLUTE_NEW_OUTPUT [--build NUMBER] [--native-ref COMMIT]');
+  if (!output || !path.isAbsolute(output)) throw Error('Usage: prepare-development-client.cjs ABSOLUTE_NEW_OUTPUT [--build NUMBER] [--native-ref COMMIT] [--domain-root aglit.app|dev.aglit.ai] [--registration JSON]');
   while (args.length) {
     const flag = args.shift(), value = args.shift();
-    const key = flag === '--build' ? 'build' : flag === '--native-ref' ? 'nativeRef' : null;
+    const key = flag === '--build' ? 'build' : flag === '--native-ref' ? 'nativeRef' : flag === '--domain-root' ? 'domainRoot' : flag === '--registration' ? 'registration' : null;
     if (!key || !value || Object.hasOwn(options, key)) throw Error('Closed development preparation arguments required');
     options[key] = value;
   }

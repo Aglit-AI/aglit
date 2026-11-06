@@ -1789,7 +1789,7 @@ export class RemoteAccessService extends EventEmitter {
   private privateDevelopmentOrigin(): string | null {
     const raw = process.env.AGLIT_DEV_TAILSCALE_ORIGIN;
     if (!raw) return null;
-    if (process.env.NODE_ENV !== 'development' || this.remoteInfraConfig.appHostname !== 'console.aglit.app')
+    if (process.env.NODE_ENV !== 'development' || !['console.aglit.app', 'dev.aglit.ai'].includes(this.remoteInfraConfig.appHostname))
       throw new Error('Tailscale development transport requires the local development API');
     const receipt = require('../../../../shared/computer-use-development.cjs').readComputerUseDevelopment();
     if (!receipt || receipt.profile !== this.storageManager.userDataPath)

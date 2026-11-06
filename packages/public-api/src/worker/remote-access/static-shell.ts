@@ -462,6 +462,8 @@ export const isLocalDevSurfaceHostname = (hostname: string): boolean => {
   }
   return (
     isLoopbackHostname(normalized) ||
+    normalized === 'dev.aglit.ai' ||
+    normalized.endsWith('.dev.aglit.ai') ||
     normalized === 'console.aglit.app' ||
     normalized.endsWith('.aglit.app') ||
     normalized === 'console.aglit.test' ||

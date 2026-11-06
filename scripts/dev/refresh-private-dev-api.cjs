@@ -8,7 +8,7 @@ async function refresh(){
  const root=path.resolve(__dirname,'../..'),state=path.join(os.homedir(),'.aglit-ai/development/private-dev-api');
  const liveConfig=path.join(state,'wrangler.json'),previousConfig=fs.readFileSync(liveConfig);
  const current=JSON.parse(previousConfig);
- if(current.name!=='aglit-private-development-api'||current.vars?.AGLIT_APP_ORIGIN!=='https://console.aglit.app')throw Error('Private Dev Worker required');
+ if(current.name!=='aglit-private-development-api'||!['https://console.aglit.app','https://dev.aglit.ai'].includes(current.vars?.AGLIT_APP_ORIGIN))throw Error('Private Dev Worker required');
  // Source changes may add a Durable Object. Refresh its local binding and
  // migration together with the compiled snapshot, preserving private settings.
  const canonical=require('smol-toml').parse(fs.readFileSync(path.join(root,'packages/public-api/wrangler.toml'),'utf8'));
@@ -46,7 +46,7 @@ async function refresh(){
  const deadline=Date.now()+30000;
  while(Date.now()<deadline){
   try{
-   const response=await fetch('http://127.0.0.1:58887/health',{headers:{Host:'console.aglit.app'},signal:AbortSignal.timeout(3000)});
+   const response=await fetch('http://127.0.0.1:58887/health',{headers:{Host:new URL(current.vars.AGLIT_APP_ORIGIN).hostname},signal:AbortSignal.timeout(3000)});
    const health=await response.json();
    if(response.status===200&&health.status==='healthy'&&health.environment==='development'){console.log('Private Dev API rebuilt and responding; no Worker was deployed.');return;}
   }catch{}

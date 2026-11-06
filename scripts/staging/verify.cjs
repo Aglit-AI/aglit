@@ -1,0 +1,41 @@
+#!/usr/bin/env node
+'use strict';
+const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
+const {spawnSync,execFileSync}=require('node:child_process');
+const {ORIGIN,digest}=require('./runtime.cjs');
+const {target,quote,onTarget}=require('./deploy.cjs');
+async function verify(){
+ const artifact=path.join(os.homedir(),'.aglit-ai/pipelines/public-api-staging/artifact');
+ const expected=JSON.parse(fs.readFileSync(path.join(artifact,'manifest.json'),'utf8'));
+ const head=execFileSync('git',['rev-parse','HEAD'],{cwd:path.resolve(__dirname,'../..'),encoding:'utf8'}).trim();
+ const admitted=process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT||process.env.AGLIT_DEPLOY_SOURCE_REVISION||head;
+ if(expected.sourceSha!==head||expected.sourceSha!==admitted)throw Error('Staging artifact differs from the current admitted source');
+ const artifactSha256=digest(path.join(artifact,'manifest.json'));
+ const response=await fetch(ORIGIN+'/__aglit_staging_revision',{redirect:'error',signal:AbortSignal.timeout(15000)});
+ const revision=await response.json();
+ if(!response.ok||revision.origin!==ORIGIN||revision.sourceSha!==expected.sourceSha||revision.artifactSha256!==artifactSha256||JSON.stringify(revision.services)!==JSON.stringify(['public-api','notification-capabilities']))throw Error('Reachable staging candidate differs from this source-bound run');
+ const health=await fetch(ORIGIN+'/health',{redirect:'error',signal:AbortSignal.timeout(15000)});
+ const status=await health.json();
+ if(!health.ok||status.status!=='healthy'||status.environment!=='staging')throw Error('Staging health is unavailable or points at another environment');
+ const providers=await fetch(ORIGIN+'/auth/providers',{redirect:'error',signal:AbortSignal.timeout(15000)});
+ if(!providers.ok)throw Error('Staging account bootstrap unavailable');
+ if(process.argv.includes('--release')){
+  const receipt=JSON.parse(fs.readFileSync(path.join(path.dirname(artifact),'acceptance.json'),'utf8'));
+  const cases=['google-login','apple-login','inventory','stream-input','chat','reopen','notification'];
+  if(receipt.version!==1||receipt.origin!==ORIGIN||receipt.sourceSha!==expected.sourceSha||receipt.artifactSha256!==artifactSha256||typeof receipt.taskId!=='string'||!receipt.taskId.trim()||!Array.isArray(receipt.cases)||receipt.cases.length!==cases.length)throw Error('Complete source-bound staging acceptance receipt required');
+  for(const id of cases){
+   const entry=receipt.cases.filter(c=>c.id===id);
+   if(entry.length!==1||entry[0].status!=='passed'||!Array.isArray(entry[0].evidence)||!entry[0].evidence.length)throw Error('Staging acceptance missing passing case: '+id);
+   for(const evidence of entry[0].evidence){
+    if(typeof evidence!=='string'||!path.isAbsolute(evidence))throw Error('Original staging evidence file required: '+id);
+    const stat=fs.lstatSync(evidence);if(!stat.isFile()||stat.isSymbolicLink()||stat.size===0)throw Error('Staging evidence unavailable: '+id);
+   }
+  }
+  const selected=target();
+  // Release only the exact candidate lease after its preceding acceptance workflows pass.
+  const script=`const fs=require('fs'),path=require('path'),os=require('os');const p=path.join(os.homedir(),'.aglit-ai/staging/candidate.lock');const v=JSON.parse(fs.readFileSync(path.join(p,'owner.json')));if(v.sourceSha!==${JSON.stringify(expected.sourceSha)}||v.artifactSha256!==${JSON.stringify(artifactSha256)})throw Error('Staging candidate owner differs');fs.unlinkSync(path.join(p,'owner.json'));fs.rmdirSync(p);`;
+  onTarget(selected,quote(selected.nodeBinary)+' -e '+quote(script));
+ }
+ console.log('Verified staging candidate '+expected.sourceSha+(process.argv.includes('--release')?'; acceptance lease closed':''));
+}
+if(require.main===module)verify().catch(e=>{console.error(e.message);process.exitCode=1;});

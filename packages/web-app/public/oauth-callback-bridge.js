@@ -88,7 +88,11 @@
     }
     target = 'http://localhost:' + port + '/oauth/facebook/callback?' + nextParams.toString();
   } else {
-    target = 'aglit-ai://oauth/facebook/callback?' + nextParams.toString();
+    // Exact owned environment origins select the separately installed native app.
+    // Preserve the production default for every other existing origin.
+    const scheme = hostname === 'staging.aglit.ai' ? 'aglit-ai-staging' :
+      hostname === 'dev.aglit.ai' || hostname === 'console.aglit.app' ? 'aglit-ai-dev' : 'aglit-ai';
+    target = scheme + '://oauth/facebook/callback?' + nextParams.toString();
   }
 
   log('target-computed', { reason: 'managed-facebook-flow' });

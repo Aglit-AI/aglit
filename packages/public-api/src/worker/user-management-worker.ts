@@ -2787,6 +2787,10 @@ const ALLOWED_CUSTOM_OAUTH_REDIRECT_URIS = new Set([
   'aglit-ai-dev://oauth/facebook/callback',
   'aglit-ai-dev://oauth/microsoft/callback',
   'aglit-ai-dev://oauth/x/callback',
+  'aglit-ai-staging://oauth/google/callback',
+  'aglit-ai-staging://oauth/facebook/callback',
+  'aglit-ai-staging://oauth/microsoft/callback',
+  'aglit-ai-staging://oauth/x/callback',
 ]);
 
 const normalizeCustomOauthRedirectUri = (parsed: URL): string =>
@@ -2802,7 +2806,7 @@ const isAllowedOauthRedirectUri = (redirectUri: string, env: Env): boolean => {
     if (matchesAllowedOrigin) {
       return true;
     }
-    if (parsed.protocol === 'aglit-ai:' || parsed.protocol === 'aglit-ai-dev:') {
+    if (parsed.protocol === 'aglit-ai:' || parsed.protocol === 'aglit-ai-dev:' || parsed.protocol === 'aglit-ai-staging:') {
       return ALLOWED_CUSTOM_OAUTH_REDIRECT_URIS.has(normalizeCustomOauthRedirectUri(parsed));
     }
     return false;
@@ -3279,7 +3283,7 @@ app.get('/oauth/x/client-config', async c => {
 
   return c.json({
     clientId,
-    redirectUris: ['aglit-ai://oauth/x/callback', 'aglit-ai-dev://oauth/x/callback'],
+    redirectUris: ['aglit-ai://oauth/x/callback', 'aglit-ai-dev://oauth/x/callback', 'aglit-ai-staging://oauth/x/callback'],
   });
 });
 

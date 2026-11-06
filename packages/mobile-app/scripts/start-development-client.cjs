@@ -10,7 +10,9 @@ function start(output) {
   const pipeline = fs.realpathSync(path.join(os.homedir(), '.aglit-ai/pipelines'));
   if (!path.isAbsolute(output) || !output.startsWith(pipeline + path.sep) || fs.realpathSync(output) !== output) throw Error('Canonical isolated development output required');
   const manifest = JSON.parse(fs.readFileSync(path.join(output, 'development-client.json'), 'utf8'));
-  if (manifest.kind !== 'aglit-isolated-ios-development-client-v1' || manifest.sourceRoot !== sourceRoot || manifest.bundleId !== 'ai.aglit.mobile.dev' || manifest.scheme !== 'aglit-ai-dev' || manifest.metroOrigin !== 'https://metro.aglit.app') throw Error('Separate Aglit Dev client required');
+  const domainRoot = manifest.appOrigin === 'https://dev.aglit.ai' ? 'dev.aglit.ai' : 'aglit.app';
+  const origins = require('../../../scripts/dev/private-dev-origins.cjs').privateDevOrigins({AGLIT_PRIVATE_DEV_DOMAIN_ROOT: domainRoot});
+  if (manifest.kind !== 'aglit-isolated-ios-development-client-v1' || manifest.sourceRoot !== sourceRoot || manifest.bundleId !== 'ai.aglit.mobile.dev' || manifest.scheme !== 'aglit-ai-dev' || manifest.metroOrigin !== `https://${origins.metroHost}`) throw Error('Separate Aglit Dev client required');
   const env = {...process.env};
   // Platform overrides and Expo's dotenv loader must not restore production.
   for (const key of Object.keys(env)) if (key.startsWith('EXPO_PUBLIC_') || key === 'CI') delete env[key];
@@ -19,10 +21,15 @@ function start(output) {
   if (!stat.isFile() || stat.isSymbolicLink() || stat.uid !== process.getuid() || stat.mode & 0o077 || stat.size > 16384) throw Error('Private development environment required');
   for (const line of fs.readFileSync(filename, 'utf8').trim().split('\n')) {
     const index = line.indexOf('='), key = line.slice(0, index), value = line.slice(index + 1);
-    if (index < 1 || !/^(EXPO_PUBLIC_[A-Z_]+|EXPO_PACKAGER_PROXY_URL|EXPO_NO_DOTENV)$/.test(key) || /aglit\.ai|[\r\0]/.test(value)) throw Error('Development-only public configuration required');
+    if (index < 1 || !/^(EXPO_PUBLIC_[A-Z_]+|EXPO_PACKAGER_PROXY_URL|EXPO_NO_DOTENV)$/.test(key) || /[\r\0]/.test(value)) throw Error('Development-only public configuration required');
+    if (/aglit\.ai/.test(value) && !(/^EXPO_PUBLIC_DOMAIN(?:_IOS)?$/.test(key) && value === origins.domainRoot)) {
+      let url; try {url = new URL(value);} catch {throw Error('Development-only public configuration required');}
+      if (url.protocol !== 'https:' || ![origins.appHost, origins.metroHost].includes(url.hostname) ||
+          url.username || url.password || url.port) throw Error('Development-only public configuration required');
+    }
     env[key] = value;
   }
-  if (env.EXPO_PUBLIC_ENVIRONMENT_IOS !== 'development' || env.EXPO_PUBLIC_API_BASE_URL_IOS !== 'https://console.aglit.app/api' || env.EXPO_PACKAGER_PROXY_URL !== manifest.metroOrigin || env.EXPO_NO_DOTENV !== '1') throw Error('Private development endpoints required');
+  if (env.EXPO_PUBLIC_ENVIRONMENT_IOS !== 'development' || env.EXPO_PUBLIC_API_BASE_URL_IOS !== `${origins.appOrigin}/api` || env.EXPO_PACKAGER_PROXY_URL !== manifest.metroOrigin || env.EXPO_NO_DOTENV !== '1') throw Error('Private development endpoints required');
   Object.assign(env, {NODE_ENV: 'development', EXPO_OFFLINE: '1', EXPO_NO_TELEMETRY: '1', TMPDIR: path.join(output, 'metro-tmp')});
   fs.mkdirSync(env.TMPDIR, {recursive: true, mode: 0o700});
   const child = spawn(process.execPath, [__filename, '--metro-child', 'start', '--dev-client', '--scheme', manifest.scheme, '--localhost', '--port', '57882', '--max-workers', '1'], {cwd: path.join(output, 'source/packages/mobile-app'), env, stdio: 'inherit'});

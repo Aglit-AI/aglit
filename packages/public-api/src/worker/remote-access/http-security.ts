@@ -1,3 +1,4 @@
+import { isSameHostedEnvironmentOrigin } from '../../auth/deployment';
 import {
   getLocalAppPublicOrigin,
   isLocalDevHostname as isSharedLocalDevHostname,
@@ -192,11 +193,11 @@ export const applyCorsHeaders = (
   origin: string | undefined,
   env: RemoteChatEnv
 ) => {
-  if (!origin) return;
+  if (!origin || !isSameHostedEnvironmentOrigin(origin, env)) return;
 
   // Build allowed origins: production + dev origins
   const devOrigins = parseAllowedOrigins(env);
-  const allAllowedOrigins = new Set([...PRODUCTION_SESSION_SYNC_ORIGINS, ...devOrigins]);
+  const allAllowedOrigins = new Set([...(env.AGLIT_APP_ORIGIN ? [env.AGLIT_APP_ORIGIN] : []), ...PRODUCTION_SESSION_SYNC_ORIGINS, ...devOrigins]);
 
   if (allAllowedOrigins.has(origin)) {
     headers.set('Access-Control-Allow-Origin', origin);

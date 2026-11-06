@@ -1360,8 +1360,8 @@ function buildArchiveCommand(archivePath, signingConfig, mode, derived) {
   return `${commonArgs} \
       CODE_SIGN_STYLE=Automatic \
       ${xcodeCodeSignArgs} \
-      -allowProvisioningUpdates \
-      ${xcodeAuthArgs}`;
+      ${allowProvisioningUpdates ? '-allowProvisioningUpdates' : ''} \
+      ${allowProvisioningUpdates ? xcodeAuthArgs : ''}`;
 }
 
 function projectArchiveBuildPaths(derived) {
@@ -1567,10 +1567,11 @@ async function validateImportedUnsignedArchive(input, exportPath, version, build
 function signImportedArchive(archivePath, exportPath, signingConfig) {
   if (!signingConfig.hasDistributionProfiles || !signingConfig.distributionCertificate) throw new Error('Imported archive requires exact local signing profiles');
   const app = path.join(archivePath,'Products/Applications/AglitAI.app');
+  if (!['ai.aglit.mobile', 'ai.aglit.mobile.dev', 'ai.aglit.mobile.staging'].includes(signingConfig.bundleId)) throw new Error('Explicit admitted mobile signing identity required');
   const targets = [
-    {bundle:'ai.aglit.mobile.NotificationServiceV2',app:path.join(app,'PlugIns/NotificationService.appex'),source:path.join(IOS_PROJECT_PATH,'NotificationService/NotificationService.entitlements')},
-    {bundle:'ai.aglit.mobile.VoiceLiveActivityV2',app:path.join(app,'PlugIns/VoiceLiveActivity.appex'),source:path.join(IOS_PROJECT_PATH,'VoiceLiveActivity/VoiceLiveActivity.entitlements')},
-    {bundle:'ai.aglit.mobile',app,source:path.join(IOS_PROJECT_PATH,'AglitAI/AglitAI.entitlements')},
+    {bundle:signingConfig.bundleId + '.NotificationServiceV2',app:path.join(app,'PlugIns/NotificationService.appex'),source:path.join(IOS_PROJECT_PATH,'NotificationService/NotificationService.entitlements')},
+    {bundle:signingConfig.bundleId + '.VoiceLiveActivityV2',app:path.join(app,'PlugIns/VoiceLiveActivity.appex'),source:path.join(IOS_PROJECT_PATH,'VoiceLiveActivity/VoiceLiveActivity.entitlements')},
+    {bundle:signingConfig.bundleId,app,source:path.join(IOS_PROJECT_PATH,'AglitAI/AglitAI.entitlements')},
   ];
   const prefix = resolveUnsignedArchiveIdentifierPrefix(signingConfig);
   const prepare = `import sys,json,plistlib,subprocess,pathlib,fnmatch,shutil
@@ -1621,7 +1622,8 @@ pathlib.Path(r['entitlements']).write_bytes(plistlib.dumps(e))
   log('Imported archive signed locally with source entitlements and exact provisioning profiles.');
 }
 
-function exportArchive(archivePath, exportPath, signingConfig, expectedIdentity) {
+function exportArchive(archivePath, exportPath, signingConfig, expectedIdentity, {internalOnly = false, allowProvisioningUpdates = true} = {}) {
+  if (typeof internalOnly !== 'boolean' || typeof allowProvisioningUpdates !== 'boolean') throw new Error('Explicit iOS export policy required');
   log('Exporting IPA for App Store...');
   const manualProfileEntries = signingConfig.hasDistributionProfiles
     ? buildProvisioningProfilesPlistEntries(signingConfig.distributionProfiles)
@@ -1649,6 +1651,7 @@ ${manualProfileEntries}
     : ''
 }
 
+${internalOnly ? '    <key>testFlightInternalTestingOnly</key>\n    <true/>' : ''}
     <key>uploadSymbols</key>
     <true/>
     <key>uploadBitcode</key>
@@ -1661,7 +1664,7 @@ ${manualProfileEntries}
   const exportOptionsPlistPath = path.join(exportPath, 'ExportOptions.plist');
   fs.writeFileSync(exportOptionsPlistPath, exportOptionsPlist);
 
-  const xcodeAuthArgs = buildXcodeAuthenticationArgs();
+  const xcodeAuthArgs = allowProvisioningUpdates ? buildXcodeAuthenticationArgs() : '';
   const xcodeCodeSignArgs = resolveXcodeCodeSignArgs();
 
   run(
@@ -1672,7 +1675,7 @@ ${manualProfileEntries}
       -exportPath "${exportPath}" \
       -exportOptionsPlist "${exportOptionsPlistPath}" \
       ${xcodeCodeSignArgs} \
-      -allowProvisioningUpdates \
+      ${allowProvisioningUpdates ? '-allowProvisioningUpdates' : ''} \
       ${xcodeAuthArgs}`
       )
     ),

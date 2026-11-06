@@ -1,3 +1,4 @@
+import { privateDevAccountValue } from '../../../types/src/private-dev-account';
 import { executeTool } from './useToolsAPI';
 import { resolveEmployeeSettingsTarget } from '../components/aglit/employee-settings-target';
 import { resolvePublicAccountOrigin } from '../config/publicAccountOrigin';
@@ -134,9 +135,9 @@ const getTimingNow = (): number =>
 const getElapsedMs = (startedAt: number): number => Math.round(getTimingNow() - startedAt);
 
 const TRANSIENT_REMOTE_BOOTSTRAP_RETRY_DELAYS_MS = [1_000, 2_000, 5_000, 10_000] as const;
-const GOOGLE_WEB_CLIENT_ID =
+const GOOGLE_WEB_CLIENT_ID = privateDevAccountValue('googleLoginClientId',
   import.meta.env.VITE_GOOGLE_WEB_CLIENT_ID ||
-  '457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com';
+  '457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com');
 
 const hasHostedOAuthCallback = (): boolean => {
   if (typeof window === 'undefined' || window.location.pathname !== '/oauth/callback') {
@@ -495,6 +496,7 @@ const isLocalVanityRemoteWorkspaceHost = (): boolean => {
     return false;
   }
   const hostname = (window.location.hostname || '').trim().toLowerCase();
+  if (isBrowserHostedAppHostname(hostname)) return false;
   return (
     hostname.endsWith('.localhost') ||
     (hostname.endsWith('.aglit.test') && hostname !== 'console.aglit.test') ||
