@@ -4,7 +4,7 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),{execFileSync}=require('node:child_process');
 const markerName='folder-sync-git-projection.json';
 function need(ok,message='Owned original Git projection required'){if(!ok)throw Error(message);}
-function git(common,args,cwd){const env={...process.env};for(const key of Object.keys(env))if(key.startsWith('GIT_'))delete env[key];return execFileSync('git',[...(common?['--git-dir='+common]:[]),'-c','maintenance.auto=false','-c','gc.auto=0',...args],{cwd,env,encoding:'utf8',windowsHide:true,timeout:30000,maxBuffer:16*1024*1024}).trim();}
+function git(common,args,cwd){const env={...process.env};for(const key of Object.keys(env))if(key.startsWith('GIT_'))delete env[key];env.GIT_NO_LAZY_FETCH='1';env.GIT_TERMINAL_PROMPT='0';return execFileSync('git',[...(common?['--git-dir='+common]:[]),'-c','maintenance.auto=false','-c','gc.auto=0',...args],{cwd,env,encoding:'utf8',windowsHide:true,timeout:30000,maxBuffer:16*1024*1024}).trim();}
 function ownedDirectory(file){
  const stat=fs.lstatSync(file);need(stat.isDirectory()&&!stat.isSymbolicLink()&&fs.realpathSync.native(file)===file);
  if(process.platform==='win32')require('../deploy/customer-controller-windows-custody.cjs').admitWindowsDirectory(file,false);
@@ -22,6 +22,9 @@ function admitProjection({source,common,commit}){
  need(!fs.existsSync(path.join(source,'.git')),'Existing source Git metadata must be preserved');
  const actualCommon=path.resolve(git(common,['rev-parse','--path-format=absolute','--git-common-dir']));need(actualCommon===common);
  need(git(common,['rev-parse',commit+'^{commit}'])===commit);
+ // Verify index tree closure before writing even the local intent. Import any
+ // missing reviewed objects explicitly; never prompt for promisor credentials.
+ git(common,['ls-tree','-r','-z',commit]);
  const before=preserveSnapshot(common),dev=path.join(source,'.dev');
  if(!fs.existsSync(dev))fs.mkdirSync(dev,{mode:0o700});ownedDirectory(dev);
  const marker=path.join(dev,markerName),value={kind:'aglit-local-git-projection-v1',source,common,commit};

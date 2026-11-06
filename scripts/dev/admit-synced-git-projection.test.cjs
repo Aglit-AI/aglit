@@ -35,3 +35,9 @@ test('existing bare archive admits the projection without a second source checko
  const f=fixture(t),bare=path.join(path.dirname(f.source),'archive.git');git(f.original,'clone','--bare',f.original,bare);const refs=git(bare,'for-each-ref','--format=%(refname) %(objectname)');
  const result=admitProjection({...f,common:bare});assert.equal(result.common,bare);assert.equal(git(bare,'for-each-ref','--format=%(refname) %(objectname)'),refs);assert.equal(fs.readFileSync(path.join(f.source,'tracked.txt'),'utf8'),'synchronized current bytes');
 });
+
+test('missing baseline tree fails before any projection metadata appears',t=>{
+ const f=fixture(t),text='tree '+'f'.repeat(40)+'\nauthor Scratch <scratch@example.invalid> 1700000000 +0000\ncommitter Scratch <scratch@example.invalid> 1700000000 +0000\n\nmissing tree\n';
+ const commit=execFileSync('git',['hash-object','-t','commit','-w','--stdin'],{cwd:f.original,input:text,encoding:'utf8'}).trim();
+ assert.throws(()=>admitProjection({...f,commit}));assert(!fs.existsSync(path.join(f.source,'.git')));assert(!fs.existsSync(path.join(f.source,'.dev')));assert.equal(fs.readFileSync(path.join(f.source,'tracked.txt'),'utf8'),'synchronized current bytes');
+});
