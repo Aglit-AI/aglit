@@ -1,3 +1,5 @@
+import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
+import { readCustomerGuestLocalOwner } from '../user/customer-guest-local-owner';
 import { createHash } from 'node:crypto';
 import type { RuntimeApi } from '@aglit-ai/types';
 import { normalizeRegisteredDeviceCatalog, projectRegisteredDevice, type RegisteredDeviceCatalog } from '@aglit-ai/types/device-registration';
@@ -25,6 +27,10 @@ export async function discoverAgentPhones(scope: DeviceSettingsScope, registry: 
   let iosConfigured = true;
   let iosMessage: string | undefined;
   const adbOrigin = process.env.AGLIT_ANDROID_ADB_HOST?.trim();
+  // An already-authorized USB phone on the original native computer needs
+  // no guest-network bridge or caller-supplied endpoint.
+  const localAdb = !adbOrigin && adbOrigins.length === 0 && !readCustomerGuestLocalOwner() &&
+    getLocalSessionDeviceId() === scope.primaryLaptopDeviceId ? new AndroidTool().localAdbEndpoint() : null;
   const base = (platform: 'ios' | 'android', identity: string, displayName: string, connection: Attachment['connection'],
     avdName?: string) => {
     const existing = registered.runtimeRegistrations.filter(entry => platform === 'ios'
@@ -86,12 +92,14 @@ export async function discoverAgentPhones(scope: DeviceSettingsScope, registry: 
       return inventories.flatMap(result => result.status === 'fulfilled' ? result.value : []);
     })(),
     (async (): Promise<Attachment[]> => {
-      if (!adbOrigin && adbOrigins.length !== 1) return [];
+      if (!adbOrigin && adbOrigins.length !== 1 && !localAdb) return [];
       let endpoint: { host: string; port: number };
       if (adbOrigin) {
         const url = new URL(`tcp://${adbOrigin}`);
         if (url.username || url.password || url.pathname || url.search || url.hash || !url.hostname) throw Error('Invalid configured ADB bridge');
         endpoint = { host: url.hostname.replace(/^\[|\]$/g, ''), port: Number(url.port || 5037) };
+      } else if (localAdb) {
+        endpoint = localAdb;
       } else {
         const [host, port] = JSON.parse(adbOrigins[0]); endpoint = { host, port };
       }
@@ -136,7 +144,7 @@ export async function discoverAgentPhones(scope: DeviceSettingsScope, registry: 
     })(),
   ]);
   await scope.assertCurrent();
-  const configured = [iosConfigured, Boolean(adbOrigin || adbOrigins.length === 1)];
+  const configured = [iosConfigured, Boolean(adbOrigin || adbOrigins.length === 1 || localAdb)];
   const connections: Status[] = probes.map((probe, index) => ({
     platform: index === 0 ? 'ios' : 'android',
     status: !configured[index] ? 'unconfigured' : probe.status === 'fulfilled' ? 'ready' : 'unavailable',

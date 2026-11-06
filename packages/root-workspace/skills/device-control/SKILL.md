@@ -35,3 +35,11 @@ node packages/desktop-app/scripts/iphone/setup-source-simulator-input.cjs \
 ```
 
 This verifies the original physical Mac and the described simulator/runtime, starts or reuses its private Unix-socket companion, and records only local tool paths and native IDs in `~/.aglit-ai/ios-simulator-input/config.json`. It does not boot/create devices, install dependencies, grant trust, open a TCP listener, or restart the USB bridge. The companion exits when the simulator stops or after 30 idle minutes; rerun setup after it exits. Refresh `discover_devices` and `attach_device` for the same registration to persist input capabilities. Only verified original-host source profiles use this adapter; installed/managed guests retain their existing bridge. Preserve reservation and headroom checks. Keep the physical phone owner untouched.
+
+On the original native computer, Android discovery automatically probes the existing loopback ADB server when platform tools are installed. It does not start/restart ADB, enable remote listening, or bypass the phone's USB authorization. Explicit bridge configuration and saved endpoints retain priority. Attach the exact discovered serial. For continuous registered video, run the explicit original-user setup once:
+
+```sh
+node packages/desktop-app/scripts/android/install-video-server.cjs
+```
+
+This installs a pinned official scrcpy server with a verified size and SHA-256 under the original user's private ~/.aglit-ai/tools/scrcpy/<version>/scrcpy-server. The shared adapter validates that artifact before use. Existing explicit AGLIT_ANDROID_SCRCPY_SERVER_PATH and AGLIT_ANDROID_SCRCPY_SERVER_VERSION configuration still takes priority; partial explicit configuration fails. This setup does not launch a scrcpy window, change phone trust, expose ADB, or restart shared services. Verify actual Assigned device playback and controls; discovery alone is not acceptance.

@@ -1,3 +1,4 @@
+import { installedAndroidVideoServer } from './android-video-installation';
 import { dispatchNativeDeviceAction } from '../../../../devices/device-control-events';
 import fs from 'fs';
 import os from 'os';
@@ -95,6 +96,13 @@ export class AndroidTool extends BaseTool {
     return ['Device', 'Mobile', 'Android'];
   }
 
+  /** Explicit loopback endpoint only when this original user's platform tools exist. */
+  localAdbEndpoint(): { host: string; port: number } | null {
+    const executable = this.adbPath();
+    return path.isAbsolute(executable) && fs.existsSync(executable)
+      ? { host: '127.0.0.1', port: 5037 } : null;
+  }
+
   /** Private discovery on the provisioned original host; never use the default ADB server. */
   async listRegisteredDevices(connection: { host: string; port: number }, signal?: AbortSignal): Promise<AdbDevice[]> {
     const result = await this.runAdb(['-H', connection.host, '-P', String(connection.port), 'devices', '-l'],
@@ -149,11 +157,14 @@ export class AndroidTool extends BaseTool {
     signal?: AbortSignal
   ): Promise<ReadableStream<Uint8Array>> {
     await this.assertRegisteredRuntime(connection);
-    const serverPath = process.env.AGLIT_ANDROID_SCRCPY_SERVER_PATH?.trim();
-    const serverVersion = process.env.AGLIT_ANDROID_SCRCPY_SERVER_VERSION?.trim();
+    const explicitPath = process.env.AGLIT_ANDROID_SCRCPY_SERVER_PATH?.trim();
+    const explicitVersion = process.env.AGLIT_ANDROID_SCRCPY_SERVER_VERSION?.trim();
+    const installed = !explicitPath && !explicitVersion ? installedAndroidVideoServer() : null;
+    const serverPath = explicitPath || installed?.serverPath;
+    const serverVersion = explicitVersion || installed?.serverVersion;
     if (!serverPath || !serverVersion || !fs.existsSync(serverPath)) {
       throw new Error(
-        'Continuous Android video requires a configured scrcpy 3.x server artifact and version'
+        'Continuous Android video requires the original-host install-video-server.cjs setup or both explicit scrcpy server path and version'
       );
     }
     return Readable.toWeb(
