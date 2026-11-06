@@ -1,4 +1,4 @@
-import {MOBILE_OAUTH_DEEP_LINK_PREFIX} from './mobileAppIdentity';
+import {MOBILE_OAUTH_DEEP_LINK_PREFIX, MOBILE_PINNED_APP_ORIGIN} from './mobileAppIdentity';
 import {readMobileAccountServer} from './accountServerSelection';
 import * as Device from 'expo-device';
 import { NativeModules, Platform } from 'react-native';
@@ -78,8 +78,18 @@ const normalizeLocalhostForAndroid = (value: string): string => {
   return value;
 };
 
+const pinnedDevEnvironment: Partial<Record<PublicRuntimeEnvironmentKey, string>> = MOBILE_PINNED_APP_ORIGIN ? {
+  ENVIRONMENT: 'development',
+  DOMAIN: 'dev.aglit.ai',
+  API_BASE_URL: `${MOBILE_PINNED_APP_ORIGIN}/api`,
+  REMOTE_ACCESS_API_URL: `${MOBILE_PINNED_APP_ORIGIN}/remote-access/api`,
+  REMOTE_SURFACE_HOST_URL: MOBILE_PINNED_APP_ORIGIN,
+  GOOGLE_OAUTH_REDIRECT_URI: `${MOBILE_PINNED_APP_ORIGIN}/oauth/callback`,
+  FACEBOOK_OAUTH_REDIRECT_URI: `${MOBILE_PINNED_APP_ORIGIN}/oauth/callback`,
+  APPLE_OAUTH_REDIRECT_URI: `${MOBILE_PINNED_APP_ORIGIN}/auth/apple/callback`,
+} : {};
 export const resolvePlatformEnv = (key: PublicRuntimeEnvironmentKey, fallback?: string): string =>
-  resolvePublicRuntimeEnvironment(key, Platform.OS, fallback);
+  pinnedDevEnvironment[key] ?? resolvePublicRuntimeEnvironment(key, Platform.OS, fallback);
 
 const stripTrailingSlashes = (value: string): string => value.replace(/\/+$/, '');
 
@@ -152,7 +162,7 @@ try {
 const shouldForceAndroidLocalhost =
   process.env.EXPO_PUBLIC_ANDROID_FORCE_LOCALHOST === '1' ||
   process.env.AGLIT_ANDROID_FORCE_LOCALHOST === '1';
-if (Platform.OS === 'android' && __DEV__ && shouldForceAndroidLocalhost) {
+if (!MOBILE_PINNED_APP_ORIGIN && Platform.OS === 'android' && __DEV__ && shouldForceAndroidLocalhost) {
   resolvedApiBaseUrl = forceLocalhostForAndroidDev(resolvedApiBaseUrl);
   resolvedAppHostUrl = forceLocalhostForAndroidDev(resolvedAppHostUrl);
 }
@@ -190,6 +200,7 @@ const resolveRemoteAccessApiUrl = (
 };
 
 const resolveRemoteSurfaceHostUrl = (remoteAccessApiUrl: string, appHostUrl: string): string => {
+  if (MOBILE_PINNED_APP_ORIGIN) return MOBILE_PINNED_APP_ORIGIN;
   // Expo only replaces EXPO_PUBLIC_* references when they use static dot notation.
   // Keep these accesses explicit so a physical dev client honors the local shared-UI
   // origin instead of silently falling back to production.
