@@ -1854,50 +1854,30 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     >
       {floatingDesktopControls}
       {webAuthnPanel}
-      <div
-        data-testid="webrtc-live-stream-viewer-chrome"
-        className="pointer-events-none z-[60]"
-        style={{ position: 'absolute', inset: 0 }}
-      >
-        {!isPreview && (!floatingDesktopControls || !onToggleFullscreen) && (
-          <button
-            type="button"
-            onTouchEnd={handleFullscreenButtonEvent}
-            onPointerUp={handleFullscreenButtonEvent}
-            onClick={handleFullscreenButtonEvent}
-            data-testid="webrtc-live-stream-expand-button"
-            className="pointer-events-auto flex h-11 w-11 items-center justify-center rounded-lg bg-black/60 text-white hover:bg-black/80 focus:outline-none focus:ring-2 focus:ring-white/50"
-            style={{
-              position: 'absolute',
-              top: 'max(0.75rem, var(--aglit-native-safe-area-top, env(safe-area-inset-top, 0px)))',
-              right: 'max(0.75rem, var(--aglit-native-safe-area-right, env(safe-area-inset-right, 0px)))',
-            }}
-            title={isFullscreenLike && isMobileNativeRuntimeView() ? 'Back' : isFullscreenLike ? 'Exit full screen' : 'Enter full screen'}
-            aria-label={isFullscreenLike && isMobileNativeRuntimeView() ? 'Back' : isFullscreenLike ? 'Exit full screen' : 'Enter full screen'}
-          >
-            {isFullscreenLike && isMobileNativeRuntimeView() ? (
-              <span className="flex flex-col items-center gap-0.5 leading-none">
-                <ToolPillIcon src="/logo-icon.png" sizeClassName="h-6 w-6" />
-                <span className="text-[10px]">Back</span>
-              </span>
-            ) : isFullscreenLike ? <Minimize size={20} /> : <Maximize size={20} />}
-          </button>
-        )}
-        {deviceSelector ? (
-          <div
-            className="pointer-events-auto"
-            data-testid="assigned-device-control"
-            style={{
-              position: 'absolute',
-              top: 'max(0.75rem, var(--aglit-native-safe-area-top, env(safe-area-inset-top, 0px)))',
-              left: 'max(0.75rem, var(--aglit-native-safe-area-left, env(safe-area-inset-left, 0px)))',
-              maxWidth: 'calc(100% - 4.5rem)',
-            }}
-          >
-            {deviceSelector}
-          </div>
-        ) : null}
-      </div>
+      {!isPreview && (!floatingDesktopControls || !onToggleFullscreen) && (
+        <button
+          type="button"
+          onTouchEnd={handleFullscreenButtonEvent}
+          onPointerUp={handleFullscreenButtonEvent}
+          onClick={handleFullscreenButtonEvent}
+          data-testid="webrtc-live-stream-expand-button"
+          className="absolute top-2 right-2 z-[60] flex h-11 w-11 items-center justify-center rounded-lg bg-black/60 text-white hover:bg-black/80 focus:outline-none focus:ring-2 focus:ring-white/50"
+          title={isFullscreenLike && isMobileNativeRuntimeView() ? 'Back' : isFullscreenLike ? 'Exit full screen' : 'Enter full screen'}
+          aria-label={isFullscreenLike && isMobileNativeRuntimeView() ? 'Back' : isFullscreenLike ? 'Exit full screen' : 'Enter full screen'}
+        >
+          {isFullscreenLike && isMobileNativeRuntimeView() ? (
+            <span className="flex flex-col items-center gap-0.5 leading-none">
+              <ToolPillIcon src="/logo-icon.png" sizeClassName="h-6 w-6" />
+              <span className="text-[10px]">Back</span>
+            </span>
+          ) : isFullscreenLike ? <Minimize size={20} /> : <Maximize size={20} />}
+        </button>
+      )}
+      {deviceSelector && !isFullscreenLike ? (
+        <div className="absolute left-3 top-3 z-[60]" data-testid="assigned-device-control">
+          {deviceSelector}
+        </div>
+      ) : null}
       <div
         ref={interactiveContainerRef}
         data-testid="webrtc-live-stream-interactive-container"
