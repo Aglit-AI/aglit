@@ -6,9 +6,9 @@ const windows=process.platform==='win32';
 function powershell(script, extra={}) {
  return JSON.parse(execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',"$ErrorActionPreference='Stop';"+script],{encoding:'utf8',windowsHide:true,timeout:15000,env:{...process.env,...extra}}).trim()||'[]');
 }
-function listenerPids(){
- if(windows)return [...new Set(powershell("ConvertTo-Json -Compress -InputObject @(Get-NetTCPConnection -State Listen -LocalPort $env:AGLIT_WATCH_PORT -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess)",{AGLIT_WATCH_PORT:String(receipt.ports[0])}))];
- try{return [...new Set(execFileSync(process.platform==='darwin'?'/usr/sbin/lsof':'lsof',['-nP','-a','-iTCP:'+receipt.ports[0],'-sTCP:LISTEN','-t'],{encoding:'utf8',timeout:5000}).trim().split(/\s+/).filter(Boolean).map(Number))];}catch(error){if(error.status===1)return [];throw error;}
+function listenerPids(port=receipt.ports[0]){
+ if(windows)return [...new Set(powershell("ConvertTo-Json -Compress -InputObject @(Get-NetTCPConnection -State Listen -LocalPort $env:AGLIT_WATCH_PORT -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess)",{AGLIT_WATCH_PORT:String(port)}))];
+ try{return [...new Set(execFileSync(process.platform==='darwin'?'/usr/sbin/lsof':'lsof',['-nP','-a','-iTCP:'+port,'-sTCP:LISTEN','-t'],{encoding:'utf8',timeout:5000}).trim().split(/\s+/).filter(Boolean).map(Number))];}catch(error){if(error.status===1)return [];throw error;}
 }
 const {values}=parseArgs({options:{root:{type:'string'},'reload-native':{type:'boolean',default:false},'inspect-profile':{type:'boolean',default:false}}});
 if(!values.root||!path.isAbsolute(values.root)||fs.realpathSync(values.root)!==values.root)throw Error('Canonical existing source root required');
@@ -24,7 +24,7 @@ const config=path.join(root,'profile/ipc/sdk-ipc.json');
 const log=value=>console.log('[source-watch] '+new Date().toISOString()+' '+value);
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 if(values['inspect-profile']){
- void (async()=>{const state=await current();const originals=originalPids(),listeners=listenerPids();
+ void (async()=>{const state=await replacementAdmission();const originals=originalPids(),listeners=listenerPids();
   console.log(JSON.stringify({source,profile:receipt.profile,pid:state?.pid,busy:state?.busy,originalPids:originals,listenerPids:listeners,ready:Boolean(state&&originals.includes(state.pid)&&listeners.length===1&&listeners[0]===state.pid)}));
  })().catch(error=>{console.error(error.message);process.exitCode=1;});
 }else startWatcher();
@@ -100,7 +100,7 @@ function isBuildControl(file){
  return relative.startsWith('packages/desktop-app/scripts/') || relative.startsWith('packages/desktop-app/shared/') ||
   relative.startsWith('packages/types/schema/');
 }
-function affectsGeneration(file){return !servingInputs || servingInputs.has(path.normalize(file)) ||
+function affectsGeneration(file){return (!servingInputs&&!buildingInputs) || servingInputs?.has(path.normalize(file)) ||
  (buildingInputs&&buildingInputs.has(path.normalize(file))) || isBuildControl(file);}
 
 function command(args,buildEnv){return new Promise((resolve,reject)=>{const child=spawn(process.execPath,args,{cwd:source,env:buildEnv,stdio:'inherit',windowsHide:true});child.once('error',reject);child.once('exit',code=>code===0?resolve():reject(Error('Source compilation failed ('+code+')')));});}
@@ -130,6 +130,7 @@ async function nativeControl(endpoint,action){
  });
 }
 async function retire(){
+ await replacementAdmission();
  for(const pid of originalPids()){
   const prefix='sdk-'+pid.toString(36)+'-',dir=path.dirname(config);
   const matches=fs.readdirSync(dir).filter(name=>name.startsWith(prefix)&&name.endsWith('.sock'));
@@ -150,14 +151,14 @@ async function retire(){
    if(state.busy){log('Waiting for executing work before reload');await wait(2000);continue;}
    const result=await nativeControl(endpoint,'update-prepare');if(result.pid!==pid)throw Error('Source process changed');
    if(!result.quitting){await wait(1000);continue;}
-   const deadline=Date.now()+60000;for(;;){try{process.kill(pid,0);}catch(e){if(e.code==='ESRCH')break;throw e;}if(Date.now()>deadline)throw Error('Normal shutdown pending; preserving original process');await wait(250);}break;
+   const deadline=Date.now()+60000;for(;;){if(closing)throw Error('Watcher closing');try{process.kill(pid,0);}catch(e){if(e.code==='ESRCH')break;throw e;}if(Date.now()>deadline)throw Error('Normal shutdown pending; preserving original process');await wait(250);}break;
   }
  }
  return originalPids().length > 0;
 }
 async function rebuild(){if(running||closing)return;running=true;pending=false;
  let directory,prepared=false;
- try{directory=path.join(root,'watched-generations',randomUUID());
+ try{await replacementAdmission();directory=path.join(root,'watched-generations',randomUUID());
   ownedGenerations.push(directory);
   log('Compiling current checkout; running app remains available');
   const inputFile=path.join(directory,'source-inputs.json');
@@ -171,7 +172,10 @@ async function rebuild(){if(running||closing)return;running=true;pending=false;
   if(closing)return;
   const launchEnv={...env,AGLIT_DEV_RUNTIME_ROOT_BASE:path.join(directory,'runtime-emulation'),VITE_DEV_SERVER_URL:process.env.VITE_DEV_SERVER_URL||'http://127.0.0.1:58884/remote-access/',VITE_DESKTOP_APP_PORT:process.env.VITE_DESKTOP_APP_PORT||'58884',AGLIT_DEV_CAPTURE_STARTUP:'1'};
   const args=[path.join(source,'scripts/dev/run-computer-use.cjs'),'--root',root,'--entry',path.join(directory,'desktop-app/electron/main.js'),'--executable',receipt.executable,'--port',String(receipt.ports[0])];
+  await replacementAdmission();
   prepared=true;await command([...args,'--prepare-only'],launchEnv);const relaunched=await retire();
+  if(!relaunched)await replacementAdmission();
+  if(closing)return;
   if(!relaunched)launcher=spawn(process.execPath,args,{cwd:source,env:launchEnv,stdio:'inherit',windowsHide:true});
   if(!relaunched)launcher.on('error',e=>log('Launch failed: '+e.message));
   const deadline=Date.now()+90000;let ready=false;
@@ -193,13 +197,15 @@ const roots=['packages/desktop-app/api/src','packages/desktop-app/electron','pac
 const watcher=require('chokidar').watch(roots.map(p=>path.join(source,p)),{ignoreInitial:true,ignored:p=>/(?:^|[/\\])(?:node_modules|dist|generated|\.git)(?:[/\\]|$)/.test(p)});
 watcher.on('all',(event,file)=>{if(!['add','change','unlink'].includes(event))return;if(running){changedDuringBuild.add(file);return;}if(!affectsGeneration(file)){log('Unused source; keeping running app: '+path.relative(source,file));return;}if(!values['reload-native']){log('Explicit native reload required; running app preserved: '+path.relative(source,file));return;}log(event+' '+path.relative(source,file));pending=true;clearTimeout(timer);timer=setTimeout(rebuild,1000);});
 watcher.on('error',e=>log('Watch error: '+e.message));
-for(const signal of ['SIGTERM','SIGINT'])process.on(signal,async()=>{closing=true;clearTimeout(timer);await watcher.close();log('Watcher stopped; running app preserved');});
+for(const signal of ['SIGTERM','SIGINT'])process.on(signal,async()=>{closing=true;clearTimeout(timer);await watcher.close();launcher?.unref();log('Watcher stopped; running app preserved');});
 log('Watching canonical source '+source);
+watcher.once('ready',()=>{
 if(values['reload-native']){if(currentSourceMatches()){pending=false;log('Current native source already adopted');}else void rebuild();}
 else log('Automatic generation replacement disabled. Registered source-API paths own HMR; use --reload-native only for an explicit native restart.');
+});
 
 }
-async function current(starting=false){try{const state=await control(config,'update-status');if(state.supported!==true||!Number.isSafeInteger(state.pid)||typeof state.busy!=='boolean')throw Error('Invalid source update status');const originals=originalPids();if(originals.length!==1||originals[0]!==state.pid)throw Error('Native control process differs');return state;}catch(error){if(originalPids().length&&!starting)throw Error('Source control unavailable; existing process preserved');return null;}}
+async function current(starting=false){try{const state=await control(config,'update-status');if(state.supported!==true||!Number.isSafeInteger(state.pid)||typeof state.busy!=='boolean')throw Error('Invalid source update status');const originals=originalPids();if(originals.length!==1||originals[0]!==state.pid)throw Error('Native control process differs');return state;}catch(error){const originals=originalPids();const occupied=receipt.ports.flatMap(port=>listenerPids(port));if(occupied.some(pid=>!originals.includes(pid)))throw Error('Unknown source listener owner; existing processes preserved');if(originals.length&&!starting)throw Error('Source control unavailable; existing process preserved');return null;}}
 function originalPids(){
  const expected=[receipt.executable,path.join(root,'source-app'),'--computer-use'].join(' ');
  if(windows){
@@ -207,5 +213,14 @@ function originalPids(){
   return rows.filter(row=>typeof row.ExecutablePath==='string'&&path.resolve(row.ExecutablePath).toLowerCase()===receipt.executable.toLowerCase()&&
    typeof row.CommandLine==='string'&&row.CommandLine.replace(/"/g,'').trim().toLowerCase()===expected.toLowerCase()).map(row=>Number(row.ProcessId));
  }
- return execFileSync('/bin/ps',['-axo','pid=,args='],{encoding:'utf8'}).split('\n').flatMap(row=>{const match=/^\s*(\d+)\s+(.+)$/.exec(row);return match&&match[2]===expected?[Number(match[1])]:[];});
+ return execFileSync('/bin/ps',['-ww','-axo','pid=,args='],{encoding:'utf8'}).split('\n').flatMap(row=>{const match=/^\s*(\d+)\s+(.+)$/.exec(row);return match&&match[2]===expected?[Number(match[1])]:[];});
+}
+
+async function replacementAdmission(){
+ const state=await current();
+ for(const port of receipt.ports){
+  const listeners=listenerPids(port);
+  if(listeners.some(pid=>pid!==state?.pid))throw Error('Unknown source listener owner; existing processes preserved');
+ }
+ return state;
 }
