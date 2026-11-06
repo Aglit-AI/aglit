@@ -178,3 +178,9 @@ tunnel acceptance. Production Cloudflare operation, installed settings UI
 save/reopen and complete fleet rollout still require acceptance. The existing Dev account
 registry contains three native Dev identities; this does not establish enrollment
 or source binding of the production employee fleet. No production deployment or native binary build was performed.
+
+### Starting from an existing checkout
+
+A new follower treats its existing files as a cache during its first synchronization. It records the local baseline and content-addressed blocks without publishing file versions, then converges with the configured source before applying that initial snapshot. Matching blocks are reused. Stale or source-absent seed files are retained in the follower's recovery directory before replacement or removal. Changes made after the baseline scan remain protected by the normal racing-writer check. After catch-up, ordinary edits synchronize in both directions. A failed initial connection never publishes the seed as new edits.
+
+Windows preserves Unix executable metadata received from peers because its filesystem does not expose those permission bits. Files and directories remain device-local until configured; dependency folders and private state remain excluded. Retained Automerge history, file blocks and recovery copies are not an independent backup or a verified catastrophic-restore guarantee.

@@ -136,6 +136,7 @@ class FolderSyncCore {
         if(existing && folder.role==='follow' && JSON.stringify(existing.folder.source)!==JSON.stringify(folder.source)) throw Error('Create a new folder when changing its source');
         await this.authorize(scope);
         for(const dir of [location.source,location.state,location.recovery,location.blocks,location.logs]) await directory(dir);
+        if(!existing&&folder.role==='follow')await atomic(location.receipt,JSON.stringify({files:{},initializing:true}));
         await atomic(location.config,JSON.stringify({version:1,profile:this.profile,employeeId:scope.employeeId,scope,folder}));
         if(existing && JSON.stringify(existing.folder.excludes)!==JSON.stringify(folder.excludes)) {
           const receipt=await json(location.receipt,null);
@@ -236,23 +237,29 @@ class FolderSyncCore {
   }
   async capture(record,context,resolvePaths=[]) {
     const {document,receipt,root}=context;
+    const member=this.connection?await this.connection(record.scope,record.folder.id):undefined;
+    if(receipt.initializing&&receipt.seeded){document.update([],member);await this.persist(context);return;}
     const entries=document.entries(),known=new Map(entries.map(item=>[item.entry.path,item])),changes=[];
     const scan=await this.scan({...record,folder:{...record.folder,path:root}},[...known.keys(),...Object.keys(receipt.files)]),present=new Set();
     const resolution=new Set(resolvePaths);for(const name of resolution){relative(name);if(!known.get(name)?.versions.length)throw Error('Path has no unresolved conflict: '+name);}
-    const member=this.connection?await this.connection(record.scope,record.folder.id):undefined;
     for(const item of scan.files){present.add(item.path);const prior=known.get(item.path);
-      if(prior?.versions.length&&!resolution.has(item.path))continue;
-      if(!resolution.has(item.path)&&receipt.files[item.path]===item.hash&&prior&&(prior.entry.deleted||prior.entry.executable===item.executable))continue;
-      if(!resolution.has(item.path)&&!Object.hasOwn(receipt.files,item.path)&&prior&&!prior.versions.length&&prior.entry.hash===item.hash){receipt.files[item.path]=item.hash;continue;}
+      // Windows cannot observe Unix executable bits; retain the replicated value.
+      if(process.platform==='win32'&&prior)item.executable=prior.entry.executable;
+      if(!receipt.initializing){
+        if(prior?.versions.length&&!resolution.has(item.path))continue;
+        if(!resolution.has(item.path)&&receipt.files[item.path]===item.hash&&prior&&(prior.entry.deleted||prior.entry.executable===item.executable))continue;
+        if(!resolution.has(item.path)&&!Object.hasOwn(receipt.files,item.path)&&prior&&!prior.versions.length&&prior.entry.hash===item.hash){receipt.files[item.path]=item.hash;continue;}
+      }
       const {bytes}=await readRegular(await sourceFile(root,item.path,record.folder.excludes));if(hash(bytes)!==item.hash)throw Error('Local file changed while capturing: '+item.path);
       for(let offset=0;offset<bytes.length;offset+=BLOCK)await this.storeBlock(context,bytes.subarray(offset,offset+BLOCK));
-      changes.push({entry:{...item,deleted:false},bytes:null});receipt.files[item.path]=item.hash;
+      if(!receipt.initializing)changes.push({entry:{...item,deleted:false},bytes:null});receipt.files[item.path]=item.hash;
     }
-    for(const name of new Set([...Object.keys(receipt.files),...resolution])){
+    if(!receipt.initializing)for(const name of new Set([...Object.keys(receipt.files),...resolution])){
       if(present.has(name)||ignored(name,record.folder.excludes))continue;const prior=known.get(name);
       if(prior?.versions.length&&!resolution.has(name))continue;
       changes.push({entry:{path:name,size:0,hash:'',blocks:[],executable:false,deleted:true},bytes:null});delete receipt.files[name];
     }
+    if(receipt.initializing)receipt.seeded=true;
     document.update(changes,member);await this.persist(context);
   }
   async storeBlock(context,bytes) {
@@ -353,12 +360,19 @@ class FolderSyncCore {
     context.receipt.recovery_bytes=(context.receipt.recovery_bytes||0)+bytes.length;
     await atomic(target,bytes);
   }
-  async apply(record,context) {
+  async apply(record,context,initial=false) {
+    if(context.receipt.initializing&&!initial){
+      context.receipt.status='pending';context.receipt.message='Receiving the initial source snapshot.';await this.persist(context);return;
+    }
     if(await this.missingBlock(record,context)){
       context.receipt.status='pending';context.receipt.message='Downloading file blocks.';context.receipt.configuration_hash=hash(JSON.stringify(record.folder));
       await this.persist(context);return;
     }
     const {document,receipt,root}=context,entries=document.entries(),folded=new Map(),conflicts=[];
+    if(initial){
+      const known=new Set(entries.map(item=>item.entry.path));
+      for(const name of Object.keys(receipt.files))if(!known.has(name))entries.push({entry:{path:name,size:0,hash:'',blocks:[],executable:false,deleted:true},versions:[]});
+    }
     const priorNames=new Map(Object.entries(receipt.files).map(([name,value])=>[name.normalize('NFC').toLowerCase(),{name,hash:value}]));
     for(const {entry}of entries){relative(entry.path);if(ignored(entry.path,record.folder.excludes)||entry.deleted)continue;
       const normalized=entry.path.normalize('NFC').toLowerCase();if(folded.has(normalized)&&folded.get(normalized)!==entry.path)throw Error('Names conflict across operating systems');folded.set(normalized,entry.path);
@@ -414,6 +428,7 @@ class FolderSyncCore {
       }
       receipt.files[name]=entry.hash;
     }
+    if(initial){delete receipt.initializing;delete receipt.seeded;}
     receipt.conflict_paths=[...new Set(conflicts)];receipt.status=conflicts.length?'conflict':'current';
     receipt.message=conflicts.length?'Concurrent versions retained in recovery. Explicitly resolve using the intended files.':'';
     receipt.revision=document.heads();receipt.configuration_hash=hash(JSON.stringify(record.folder));receipt.last_synced_at=new Date(this.now()).toISOString();
@@ -498,7 +513,12 @@ class FolderSyncCore {
         await this.locked(record,async context=>{missing=await this.missingBlock(record,context);
           if(response.blocks?.length&&!missing)await this.apply(record,context);
           const generated=context.document.generate(state);state=generated[0];outgoing=generated[1];});
-        if(!outgoing&&response.idle&&!peerWant.length&&!missing){this.outbound.delete(binding);return false;}
+        if(!outgoing&&response.idle&&!peerWant.length&&!missing){
+          const source=record.folder.source;
+          if(source&&['device_id','agent_id','folder_id','identity_fingerprint'].every(key=>source[key]===peer[key]))
+            await this.locked(record,async context=>{if(context.receipt.initializing)await this.apply(record,context,true);});
+          this.outbound.delete(binding);return false;
+        }
       }
     }}catch(error){this.outbound.delete(binding);throw error;}
   }
