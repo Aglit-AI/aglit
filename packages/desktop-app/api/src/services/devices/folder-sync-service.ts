@@ -1,3 +1,4 @@
+import { ensureAglitDrive } from './aglit-drive-discovery.cjs';
 import { managementRecords } from './folder-sync-management.cjs';
 import { AccountFolderSync } from './account-folder-sync';
 import { container } from 'tsyringe';
@@ -74,6 +75,9 @@ export class FolderSyncService {
       },
     });
     this.account = new AccountFolderSync(storage,this.engine,async()=>{const deviceId=getLocalSessionDeviceId(),installed=await container.resolve(EmployeeManagementService).getInstalledEmployeeScope(deviceId);if(!installed)throw Error('Original installed employee identity required');return this.scope(installed.employeeId,deviceId);});
+    void ensureAglitDrive().then(result => {
+      if (result.status !== 'ready' && result.status !== 'skipped') console.warn('[Aglit Drive] Discovery setup incomplete:', result.status);
+    }).catch(() => console.warn('[Aglit Drive] Discovery setup unavailable; synchronization continues'));
     this.engine.start();
     this.account.start();
   }

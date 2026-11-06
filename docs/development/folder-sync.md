@@ -52,6 +52,19 @@ viewing a computer or joining another owner’s team does not grant folder acces
 
 ## Project chip and storage
 
+### Aglit Drive discovery
+
+Sync startup automatically exposes the existing dedicated folder as **Aglit Drive**.
+Windows reuses its existing mapping or selects a free drive letter, labels it in
+Explorer, and adds a per-user sign-in shortcut using the built-in `subst` utility.
+A desktop shortcut opens the backing folder even if a drive letter is unavailable.
+Mac creates a native Finder alias on the Desktop, falling back to Home if the
+Desktop is unavailable or its name is already occupied. Existing user files and
+other drive mappings are never replaced. Setup is idempotent and best-effort: a
+shortcut failure does not block synchronization. No files, profiles or installation
+paths move, and no driver, service, mount or additional transport is installed.
+
+
 1. Select the team, choose an existing folder from the project chip above the
    chat input, then use Sync → Enable sync for the team. Already accessible
    synced projects appear in the picker without browser directory registration. The authenticated
