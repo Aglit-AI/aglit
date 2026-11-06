@@ -766,6 +766,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
         '@aglit-ai/host-setup-shared/desktop-oauth-callback': path.resolve(__dirname, '../host-setup-shared/src/contracts/desktop-oauth-callback.cjs'),
         '@aglit-ai/host-setup-shared/customer-host-store': path.resolve(__dirname, '../host-setup-shared/src/contracts/customer-host-store.cjs'),
         // Types package: resolve subpaths before the main entry.
+        '@aglit-ai/types/device-control': path.resolve(__dirname, '../types/src/device-control.ts'),
         '@aglit-ai/types/device-metadata-refresh': path.resolve(
           __dirname,
           '../types/src/device-metadata-refresh.ts'
