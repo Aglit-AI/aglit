@@ -303,6 +303,15 @@ const getRegisteredDeviceModelSpecs = (): Promise<Partial<RegisteredDeviceSpecs>
   return deviceModelRefresh;
 };
 
+export async function getRegisteredComputerDisplayName(): Promise<string> {
+  const specs = await getRegisteredDeviceModelSpecs();
+  return specs.modelName ?? specs.marketingName ?? specs.productName ??
+    specs.model ?? specs.hardwareModel ??
+    (process.platform === 'darwin' ? 'Mac' :
+      process.platform === 'win32' ? 'Windows PC' :
+        process.platform === 'linux' ? 'Linux PC' : `${os.type()} computer`);
+}
+
 const resolveRootStoragePath = (): string => {
   if (process.platform === 'win32') {
     return process.env.SystemDrive ? `${process.env.SystemDrive}\\` : 'C:\\';

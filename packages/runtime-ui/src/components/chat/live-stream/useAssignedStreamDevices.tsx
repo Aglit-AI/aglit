@@ -15,14 +15,14 @@ import { DesktopPlatformIcon, normalizeDesktopPlatform } from '../shared/Desktop
 
 const inventoryRequests = new RemoteRequestGate();
 
-const AssignedDeviceIcon = ({ src }: { src?: string | null }) => {
+const AssignedDeviceIcon = ({ src, className = 'h-5 w-5' }: { src?: string | null; className?: string }) => {
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   if (src && src !== failedSrc) {
     return (
       <img
         src={src}
         alt=""
-        className="h-5 w-5 shrink-0 object-contain"
+        className={`${className} shrink-0 object-contain`}
         onError={() => setFailedSrc(src)}
       />
     );
@@ -35,7 +35,7 @@ const AssignedDeviceIcon = ({ src }: { src?: string | null }) => {
       strokeWidth="1.8"
       aria-hidden="true"
       data-testid="assigned-device-icon-fallback"
-      className="h-5 w-5 shrink-0 text-neutral-600"
+      className={`${className} shrink-0 text-neutral-600`}
     >
       <rect x="4" y="3" width="16" height="14" rx="2" />
       <path d="M8 21h8M12 17v4" />
@@ -199,22 +199,25 @@ export function AssignedStreamDeviceSelector({
   if (error) return <span role="status" className="text-xs text-amber-700">{error}</span>;
   if (devices.length === 0) return null;
   return (
-    <div className="flex shrink-0 items-center gap-2">
+    <div className="flex min-w-0 items-center gap-2">
       {screens.length > 0 ? (
-        <label className="flex min-h-10 shrink-0 items-center gap-2 rounded-full border border-neutral-200 bg-neutral-100 px-3 text-xs text-neutral-900">
+        <label className="flex h-10 min-w-0 items-center gap-1.5 rounded-full border border-neutral-200 bg-white px-2.5 text-xs text-neutral-900">
           {normalizeDesktopPlatform(selected?.platform) !== 'other' ? (
             <DesktopPlatformIcon
               platform={normalizeDesktopPlatform(selected?.platform)}
-              className="h-4 w-4 shrink-0 text-neutral-700"
+              className="h-3.5 w-3.5 shrink-0 text-neutral-700"
             />
           ) : selected?.icon ? (
-            <AssignedDeviceIcon src={selected.icon} />
+            <AssignedDeviceIcon src={selected.icon} className="h-3.5 w-3.5" />
           ) : (
-            <AssignedDeviceIcon />
+            <AssignedDeviceIcon className="h-3.5 w-3.5" />
           )}
+          <span className="flex min-w-0 flex-col">
+            <span className="text-[10px] font-medium leading-3 text-neutral-500">Device</span>
           <select
             aria-label="Assigned device"
-            className="min-h-10 max-w-40 bg-transparent text-sm text-neutral-900 outline-none"
+            className="h-4 min-w-0 max-w-40 bg-transparent text-xs leading-4 text-neutral-900 outline-none"
+            title={selected?.displayName}
             value={selectedId ?? ''}
             onChange={event => onSelect(event.target.value)}
           >
@@ -230,11 +233,12 @@ export function AssignedStreamDeviceSelector({
               </option>
             ))}
           </select>
+          </span>
         </label>
       ) : null}
       {peripherals.length > 0 ? (
         <details className="relative text-xs text-neutral-900">
-          <summary className="flex min-h-10 cursor-pointer items-center rounded-full border border-neutral-200 bg-neutral-100 px-3">
+          <summary className="flex h-10 cursor-pointer items-center rounded-full border border-neutral-200 bg-white px-2.5">
             Other devices ({peripherals.length})
           </summary>
           <ul

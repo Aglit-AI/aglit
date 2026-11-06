@@ -14,11 +14,14 @@ import {
   type WheelEvent,
   memo,
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
   useState,
 } from 'react';
+import { createPortal } from 'react-dom';
+import { AssignedDeviceSelectorHostContext } from './AssignedDeviceSelectorHostContext';
 
 import type { LiveStream, VisualFrame } from '@aglit-ai/types';
 import { Loader2, Maximize, Minimize } from 'lucide-react';
@@ -371,6 +374,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   mobileKeyboardPanelOpen = false,
 }: WebRTCLiveStreamPlayerProps) {
   const { t } = useTypedTranslation();
+  const deviceSelectorHost = useContext(AssignedDeviceSelectorHostContext);
   const mobileClient = detectMobileEmbed();
   const hideWindowChrome = !isPreview && streamType === 'desktop' && !forceWindowChrome;
   const useStableDesktopMediaSurface = streamType === 'desktop' && !isPreview;
@@ -1874,9 +1878,16 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         </button>
       )}
       {deviceSelector && !isFullscreenLike ? (
-        <div className="absolute left-3 top-3 z-[60]" data-testid="assigned-device-control">
-          {deviceSelector}
-        </div>
+        deviceSelectorHost ? createPortal(
+          <div className="min-w-0" data-testid="assigned-device-control">
+            {deviceSelector}
+          </div>,
+          deviceSelectorHost
+        ) : (
+          <div className="absolute left-3 top-3 z-[60]" data-testid="assigned-device-control">
+            {deviceSelector}
+          </div>
+        )
       ) : null}
       <div
         ref={interactiveContainerRef}

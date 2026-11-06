@@ -4,6 +4,7 @@ import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversation
 import { readCustomerGuestLocalOwner, matchesCustomerGuestLocalConfigurationReceipt } from '../user/customer-guest-local-owner';
 import { extendAttachedDeviceAssignments } from './agent-device-settings';
 import { readComputerUseHistoryOwner } from '../provider/computer-use-history-owner';
+import { getRegisteredComputerDisplayName } from '../remote/registered-device-info';
 
 /** Local enrollment is private OS authority. The partition below is only a storage
  * and inventory key; it neither creates nor authorizes a cloud workspace. */
@@ -31,7 +32,8 @@ export async function customerPhoneScope(storage: FileStorageManager, employeeId
       throw Error('Original phone enrollment changed');
   } };
   const registry: RegisteredDeviceCatalog = { devices: [{ workspaceIds: [workspaceId], descriptor: {
-    deviceId: primaryLaptopDeviceId, displayName: 'Computer', platform: process.platform === 'win32' ? 'win' : 'mac', kind: 'laptop',
+    deviceId: primaryLaptopDeviceId, displayName: await getRegisteredComputerDisplayName(),
+    platform: process.platform === 'win32' ? 'win' : process.platform === 'darwin' ? 'mac' : 'linux', kind: 'laptop',
     capabilities: ['screen_view', 'pointer_input', 'text_input'],
   } }], runtimeRegistrations: [{ deviceId: primaryLaptopDeviceId, availability: 'online',
     connection: { transport: 'desktop', hostDeviceId: primaryLaptopDeviceId } }] };
