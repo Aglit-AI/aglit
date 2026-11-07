@@ -4500,7 +4500,7 @@ export class RuntimeGenerationSupervisor {
           loaded.gitCommit !== baseline.gitCommit || loaded.fingerprint !== baseline.fingerprint) {
         throw new Error('Initial desktop setup requires the exact clean executing baseline');
       }
-      const signatureEnvironment = { ...process.env, AGLIT_INITIAL_DESKTOP_EXECUTABLE: executable };
+      const signatureEnvironment: NodeJS.ProcessEnv = { ...process.env, AGLIT_INITIAL_DESKTOP_EXECUTABLE: executable };
       // Windows PowerShell must load its own signed security module when the
       // app was opened from PowerShell 7.
       for (const key of Object.keys(signatureEnvironment)) {
