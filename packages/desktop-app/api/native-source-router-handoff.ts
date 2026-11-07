@@ -55,7 +55,8 @@ export function createNativeSourceRouterHandoff(enabled: boolean, services: Serv
     },
     configure(mountedPath: string, router: any, decorate: (router: any) => void) {
       decorate(router);
-      decorators.set(mountedPath, decorate);
+      const previous = decorators.get(mountedPath);
+      decorators.set(mountedPath, previous ? next => { previous(next);decorate(next); } : decorate);
     },
     wrap(mountedPath: string, router: any, name: string) {
       const entry = entryFor(mountedPath);
