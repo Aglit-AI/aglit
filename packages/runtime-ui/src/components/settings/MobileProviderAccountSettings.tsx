@@ -54,6 +54,8 @@ export function MobileProviderAccountSettings({ employeeId }: { employeeId: stri
     if (!alive.current) return;
     setSaved({ provider: settings.chatProvider, model: settings.chatModel ?? null, useModelProxy: settings.useModelProxy });
     setUseModelProxy(settings.useModelProxy === true); setModel(settings.chatModel ?? '');
+    // Local sign-in and provider choices must remain usable before a catalog exists.
+    if (!settings.useModelProxy) { await loadLocal(settings.chatProvider as MobileOAuthProvider); return; }
     const value = await readCatalog();
     if (!alive.current) return;
     setSaved(value.settings); setCatalog(value);
@@ -92,11 +94,11 @@ export function MobileProviderAccountSettings({ employeeId }: { employeeId: stri
         onChange={source => selectSource(source === 'shared')} />
     </label>
     <CustomerProviderModelSelection providers={(useModelProxy
-      ? [...new Set(models.map(value => value.provider ?? 'codex'))] : supported).map(id => ({
+      ? [...new Set((connection?.models ?? []).map(value => value.provider ?? 'codex'))] : supported).map(id => ({
         id, label: customerProviderLabels[id as MobileOAuthProvider] ?? id, available: true,
         connected: useModelProxy ? Boolean(connection?.available) : id === localProvider && connected,
       }))} provider={useModelProxy ? 'codex' : localProvider ?? null} models={models} model={model}
-      disabled={busy || !catalog} showModels={useModelProxy || connected || models.length > 0}
+      disabled={busy || (useModelProxy ? !catalog : !state)} showModels={useModelProxy || connected || models.length > 0}
       icon={id => <ProviderIcon provider={id} />} onModelChange={value => { setModel(value); setMessage(''); }}
       onProviderChange={provider => { if (!useModelProxy) void run(async () => { setModel(''); setCatalog(undefined); await loadLocal(provider as MobileOAuthProvider); }); }}>
     {useModelProxy ? <label className="block space-y-2 text-sm font-medium">Connection
