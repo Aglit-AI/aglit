@@ -1695,7 +1695,10 @@ def main():
     names = asset_names(version, platform, package)
     zip_path = root / next(name for name in names if name.endswith('.zip'))
     INSPECTION_PHASE = 'zip-inspection'
-    shared_zip.inspect(str(zip_path), platform, application_name())
+    if DESKTOP_ENVIRONMENT:
+        shared_zip.inspect(str(zip_path), platform, application_name())
+    else:
+        shared_zip.inspect(str(zip_path), platform)
     if package == 'desktop-app' and platform == 'mac':
         connector = 'Aglit AI.app/Contents/Resources/app.asar.unpacked/node_modules/cloudflared/bin/cloudflared'
         with release_zip(zip_path) as archive:
