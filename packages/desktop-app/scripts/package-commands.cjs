@@ -6,7 +6,7 @@ const path = require('node:path');
 const receiptCustody = require('../../../scripts/deploy/package-build-receipt.cjs');
 const receiptFiles = require('../../../scripts/deploy/package-receipt-files.cjs');
 const { execFileSync } = require('node:child_process');
-const { packageVersion } = require('../../../scripts/deploy/package-release-version.cjs');
+const { packageVersion, continuousSource } = require('../../../scripts/deploy/package-release-version.cjs');
 const root = path.resolve(__dirname, '../../..');
 const state = path.join(root, '.deploy-state/desktop-app-package.json');
 const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
@@ -42,7 +42,10 @@ async function main() {
       require('../../../scripts/deploy/package-build-dependencies.cjs').ensurePackageDependencies(path.join(root, 'packages/desktop-app'));
       process.env.AGLIT_WINDOWS_DESKTOP_DEPENDENCIES_ROOT = root;
     }
-    const continuous = process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT === source;
+    const continuous = continuousSource(source);
+    if (process.env.AGLIT_STAGING_QUALIFICATION_COMMIT === source && process.env.AGLIT_STAGING_QUALIFICATION_REF === 'refs/heads/dev') {
+      require('../../../scripts/deploy/npm-desktop-runtime-release.cjs').stagingSelection(source).assertUnchanged();
+    }
     const version = packageVersion(root, 'desktop-app', source, continuous);
     const windowsSigningPolicy = policy(process.env.AGLIT_GITHUB_WINDOWS_SIGNING_POLICY);
     if (windowsSigningPolicy === 'unsigned-build-only' && !nativeAdmission) throw Error('Closed Windows local build inputs required');

@@ -24,7 +24,7 @@ function buildInside(packageName,platform,policy,reservation){
  for(const directory of [root,path.join(root,'packages',packageName)])need(!fs.readdirSync(directory).some(name=>name==='.env'||name.startsWith('.env.')));
  const source=git(['rev-parse','HEAD']);
  if(packageName==='host-app'&&platform==='mac')require('./customer-macos-app-icon.cjs').materializeMacAppIcon(root,source);
- const version=require('./package-release-version.cjs').packageVersion(root,packageName,source,process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===source);
+ const version=require('./package-release-version.cjs').packageVersion(root,packageName,source,require('./package-release-version.cjs').continuousSource(source));
  const operation=process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID;
  need(operation===undefined||/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(operation));
  const reserved=reservation?receiptCustody.assertBuildReservation(reservation,packageName,platform,root,source,operation):null;
@@ -123,7 +123,7 @@ function legacyBuild(packageName,platform,policy,reservation){
 async function ownedWindowsBuild(packageName,platform,policy,reservation){
  need(platform==='win'&&process.platform==='win32'&&process.arch==='x64');
  let operation;
- const source=receiptCustody.sourceHead(root),continuous=process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===source;
+ const source=receiptCustody.sourceHead(root),continuous=require('./package-release-version.cjs').continuousSource(source);
  const version=require('./package-release-version.cjs').packageVersion(root,packageName,source,continuous);
  if(!reservation){operation=await receiptCustody.begin({packageName,platform,sourceRoot:root,source,version,stateFile:path.join(root,'.deploy-state',packageName+'-package.json'),selectReceipt:false});reservation=operation.reservation;}
  try{
@@ -143,7 +143,7 @@ async function ownedBuild(packageName,platform,policy,reservation){
  let operation,removeCancellation=()=>{},closeCapacity=()=>{};
  if(!reservation){
   const source=execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim();
-  const version=require('./package-release-version.cjs').packageVersion(root,packageName,source,process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===source);
+  const version=require('./package-release-version.cjs').packageVersion(root,packageName,source,require('./package-release-version.cjs').continuousSource(source));
   operation=await receiptCustody.begin({packageName,platform,sourceRoot:root,source,version,stateFile:path.join(root,'.deploy-state',packageName+'-package.json'),selectReceipt:false});reservation=operation.reservation;
  }
  try{
@@ -182,13 +182,13 @@ async function ownedBuild(packageName,platform,policy,reservation){
   need(!failure&&!result.error&&!result.signal&&result.status===0&&closure?.closed===true,'Native package build failed. See '+path.join(allocation.outputs.workspace,'build.log'));
   const records=stdout.split(/\r?\n/).filter(line=>line.startsWith('{')).map(line=>JSON.parse(line));need(records.length===1&&path.isAbsolute(records[0].releaseDirectory));
   const directory=records[0].releaseDirectory;
-  if(operation){const source=execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim(),version=require('./package-release-version.cjs').packageVersion(root,packageName,source,process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===source);await operation.publish({source,version,platform,directory,continuous:process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===source,windowsSigningPolicy:policy,assets:await receiptCustody.assets(directory,version,packageName,platform)});await operation.finish(true);}
+  if(operation){const source=execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim(),version=require('./package-release-version.cjs').packageVersion(root,packageName,source,require('./package-release-version.cjs').continuousSource(source));await operation.publish({source,version,platform,directory,continuous:require('./package-release-version.cjs').continuousSource(source),windowsSigningPolicy:policy,assets:await receiptCustody.assets(directory,version,packageName,platform)});await operation.finish(true);}
   return directory;
  }catch(error){closeCapacity();if(operation){try{await operation.finish(false);}catch{/* Preserve original output and custody. */}}throw error;}finally{closeCapacity();removeCancellation();}
 }
 async function prepareReadBuild(packageName,platform,policy,consumer){
  need(process.platform==='darwin'&&platform==='mac'&&['github-existing-publication-input','r2-customer-input','pipeline-customer-download-input'].includes(consumer),'Exact native package read handoff required');signingPolicy(packageName,platform,policy);
- const source=execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim(),continuous=process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===source;
+ const source=execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim(),continuous=require('./package-release-version.cjs').continuousSource(source);
  const version=require('./package-release-version.cjs').packageVersion(root,packageName,source,continuous);
  const operation=await receiptCustody.begin({packageName,platform,sourceRoot:root,source,version,stateFile:path.join(root,'.deploy-state',packageName+'-package.json'),selectReceipt:false});let finished=false;
  return {reservation:operation.reservation,
