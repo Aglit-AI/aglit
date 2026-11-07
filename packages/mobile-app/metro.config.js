@@ -71,6 +71,12 @@ const mobileDependencyEntryMap = Object.fromEntries(
 
 const config = getDefaultConfig(__dirname);
 
+// The isolated Dev launcher can use Metro's directory-pruning Node crawler.
+// Its system-find fallback traverses native build outputs before filtering them.
+if (process.env.AGLIT_METRO_USE_WATCHMAN === '0') {
+  config.resolver.useWatchman = false;
+}
+
 config.transformer = {
   ...(config.transformer || {}),
   asyncRequireModulePath: './metro-async-require-physical-ios.js',
@@ -137,6 +143,7 @@ const explicitWorkspaceModuleMap = new Map([
 
 // Exclude problematic directories from Metro file watching (Windows symlink/permission issues)
 const extraBlockList = [
+  /packages[/\\]mobile-app[/\\](?:ios|android)(?:[/\\]|$)/, // Native projects and generated builds
   /\.venv[^/\\]*[/\\].*/, // Python virtual environments
   /python-venvs[/\\].*/, // Python venvs in desktop-app
   /ios[/\\]Pods[/\\].*/, // iOS CocoaPods
