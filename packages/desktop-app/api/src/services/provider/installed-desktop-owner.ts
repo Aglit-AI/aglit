@@ -8,9 +8,9 @@ import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversation
 import { currentModelOwner } from './user-model-connections';
 import { readCustomerGuestLocalOwner } from '../user/customer-guest-local-owner';
 
-/** Folder sync on an ordinary Desktop installation uses its existing enrolled
+/** Owner-scoped device settings on an ordinary Desktop installation uses its existing enrolled
  * employee/key and fresh account. Routing IDs and UI audit hints grant nothing. */
-export async function readInstalledDesktopFolderSyncOwner(
+export async function readInstalledDesktopOwner(
   storage: FileStorageManager, deviceId: string, employeeId: string
 ) {
   if (getLocalSessionDeviceId() !== deviceId || managedRuntimeRegistry.length ||

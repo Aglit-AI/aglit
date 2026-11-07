@@ -1,3 +1,4 @@
+import { readInstalledDesktopOwner } from '../provider/installed-desktop-owner';
 import type { EmployeeDeviceAssignment, RegisteredDeviceCatalog } from '@aglit-ai/types/device-registration';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
@@ -13,10 +14,12 @@ export async function customerPhoneScope(storage: FileStorageManager, employeeId
   const primaryLaptopDeviceId = getLocalSessionDeviceId();
   // Reuse the native personal owner already verified by the private tunnel's
   // settings/history boundary. Never infer ownership from an agent or device ID.
-  // Installed packages do not replace the verified native installation owner.
-  // Its catalogue below remains private to this original employee/device.
-  const personal = !owner
-    ? await readComputerUseHistoryOwner(storage.userDataPath, primaryLaptopDeviceId, employeeId) : null;
+  // Ordinary Desktop uses its original installed employee/key plus fresh OAuth;
+  // specialized Computer Use keeps its existing mounted owner capability.
+  // This catalogue is private local storage, never a new cloud workspace.
+  const readPersonal = async () => await readComputerUseHistoryOwner(storage.userDataPath, primaryLaptopDeviceId, employeeId) ??
+    await readInstalledDesktopOwner(storage, primaryLaptopDeviceId, employeeId);
+  const personal = !owner ? await readPersonal() : null;
   if (!owner && !personal) return null;
   const configuration = owner ? await storage.get('customer-local-guest-configuration-v1', 'agent') : null;
   if (owner && (!matchesCustomerGuestLocalConfigurationReceipt(configuration, owner) || configuration.employeeId !== employeeId))
@@ -27,7 +30,7 @@ export async function customerPhoneScope(storage: FileStorageManager, employeeId
   const scope = { workspaceId, employeeId, primaryLaptopDeviceId, assertCurrent: async () => {
     const currentOwner = readCustomerGuestLocalOwner();
     const current = owner ? await storage.get('customer-local-guest-configuration-v1', 'agent') : null;
-    const currentPersonal = personal ? await readComputerUseHistoryOwner(storage.userDataPath, primaryLaptopDeviceId, employeeId) : null;
+    const currentPersonal = personal ? await readPersonal() : null;
     if (JSON.stringify([currentOwner, current, currentPersonal]) !== binding || getLocalSessionDeviceId() !== primaryLaptopDeviceId)
       throw Error('Original phone enrollment changed');
   } };

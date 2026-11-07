@@ -1,4 +1,4 @@
-import { readInstalledDesktopFolderSyncOwner } from '../services/provider/installed-desktop-folder-sync-owner';
+import { readInstalledDesktopOwner } from '../services/provider/installed-desktop-owner';
 import { isNativeHistoryIpcRequest } from './native-history-routing';
 import { customerPhoneScope } from '../services/devices/customer-phone-scope';
 import { isAuthenticatedLocalSdkRequest } from '../services/sdk/local-sdk-authorization';
@@ -2126,7 +2126,6 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         const viewedUpdateMatch = normalizedSecurityPath.match(
           /^\/chats\/([^/]+)\/viewed-update\/?$/
         );
-        const isFolderSyncOwnerRequest = /^\/agents\/[^/]+\/folder-sync(?:\/(?:run|exchange))?\/?$/.test(normalizedSecurityPath) && ['GET', 'PUT', 'POST'].includes(req.method);
         const isAgentSettingsOwnerRequest = (req.method === 'POST' && /^\/(?:chats|sessions)\/init\/?$/.test(normalizedSecurityPath) && Object.prototype.hasOwnProperty.call(req.body ?? {}, 'workingDirectory')) || (/^\/agents\/[^/]+\/folder-sync(?:\/(?:run|exchange))?\/?$/.test(normalizedSecurityPath) && ['GET', 'PUT', 'POST'].includes(req.method)) || (req.method === 'PUT' && /^\/agents\/[^/]+\/(?:model-catalog|approval-settings|name|system-prompt|skills(?:\/[^/]+)?|codex-memories)\/?$/.test(normalizedSecurityPath)) ||
           (req.method === 'GET' && /^\/agents\/[^/]+\/model-catalog\/?$/.test(normalizedSecurityPath));
         let localOwnerEmail: string | undefined;
@@ -2148,7 +2147,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           const originalDeviceId = getLocalSessionDeviceId();
           const employee = await resolveKeyBoundEmployeeScope(attentionStorage, originalDeviceId);
           const readPersonalOwner = async () => await readComputerUseHistoryOwner(attentionStorage.userDataPath, originalDeviceId, employeeId ?? '') ??
-            (isFolderSyncOwnerRequest ? await readInstalledDesktopFolderSyncOwner(attentionStorage, originalDeviceId, employeeId ?? '') : null);
+            await readInstalledDesktopOwner(attentionStorage, originalDeviceId, employeeId ?? '');
           const personalOwner = (isAgentSettingsOwnerRequest || /^\/agents\/[^/]+\/devices\/?$/.test(normalizedSecurityPath)) && !employee && !requestedWorkspaceId &&
             (await listPackageReferences(attentionStorage)).filter(reference => reference.enabled !== false).length === 0
             ? await readPersonalOwner()
