@@ -260,3 +260,5 @@ Staging runtime aliases include `.staging.<source>` in their immutable npm
 versions. They use separate private publication state and cannot satisfy a
 production runtime selector. Ordinary stable/canary runtime versions and tags
 retain their existing form.
+
+For an original local signed macOS Desktop build, `aglit update --build /absolute/path/to/built-package-receipt.json --json` activates the completed build through the same idle handoff, identity continuity acknowledgement and rollback transaction. It verifies the archive checksums, company signature, environment and source/version metadata, preserves the existing CLI and profile, and publishes nothing. Pass the immutable receipt from the build operation under `~/.aglit-ai/pipelines/release-artifacts/.package-operations-desktop-app/`.
