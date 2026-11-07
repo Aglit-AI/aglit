@@ -1436,8 +1436,17 @@ export class AuthorizationService {
           ERR_JWKS_NO_MATCHING_KEY: 'google_jwks_unavailable',
         };
         const name = error && typeof error === 'object' && 'name' in error ? error.name : undefined;
+        // Match only fixed runtime categories; the message itself never leaves
+        // this catch or reaches logs, callback HTML or native state.
+        const message = name === 'TypeError' && error && typeof error === 'object' &&
+          'message' in error && typeof error.message === 'string' ? error.message : '';
+        const typeFailure: NativeGoogleFailure = /CryptoKey|KeyObject/.test(message) ? 'google_jwt_type_key'
+          : /algorithm/i.test(message) ? 'google_jwt_type_algorithm'
+          : /AbortSignal|signal/.test(message) ? 'google_jwt_type_signal'
+          : /fetch|Request|Response|Headers/.test(message) ? 'google_jwt_type_fetch'
+          : /crypto|subtle/.test(message) ? 'google_jwt_type_crypto' : 'google_jwt_type';
         reportFailure?.(typeof code === 'string' && Object.prototype.hasOwnProperty.call(failures, code)
-          ? failures[code] : name === 'TypeError' ? 'google_jwt_type'
+          ? failures[code] : name === 'TypeError' ? typeFailure
             : name === 'NotSupportedError' ? 'google_jwt_unsupported' : 'google_jwt_runtime');
         return null;
       }
