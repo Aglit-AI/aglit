@@ -3178,6 +3178,15 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     );
   }
 
+  if (!shouldShowNativeLogin && hasNoAccessibleEmployees && localComputers.active && !localComputers.visible) {
+    return <View style={[styles.safeArea, { justifyContent: 'center', padding: 24, gap: 16 }]}>
+      <StatusBar style="dark" backgroundColor="#ffffff" />
+      <Text accessibilityRole="header" style={{ fontSize: 24, fontWeight: '600' }}>No other computers yet</Text>
+      <Text>Set up this phone, or connect another computer to your Aglit account.</Text>
+      <Pressable accessibilityRole="button" onPress={localComputers.reopen} style={{ minHeight: 48, justifyContent: 'center', alignItems: 'center', backgroundColor: '#171717', borderRadius: 12 }}><Text style={{ color: '#ffffff', fontWeight: '600' }}>Set up this phone</Text></Pressable>
+    </View>;
+  }
+
   if (!shouldShowNativeLogin && waitingForMobileComputer) {
     return <View style={[styles.safeArea, styles.mobileWebShellLoading]}>
       <StatusBar style="dark" backgroundColor="#f3f4f7" />
@@ -3372,7 +3381,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   if (mobileWebChatSource) remoteSurfaceMounted.current = true;
   const remoteSurfaceVisible = !shouldShowNativeLogin && !isSwitchingAccount &&
     remoteAuthBootstrapReady && pendingInvitation.ready && !computerVisible && !invitationVisible &&
-    !waitingForMobileComputer;
+    !hasNoAccessibleEmployees && !waitingForMobileComputer;
   // Keep the remote document below native login/loading/computer overlays.
   // Native auth/crypto handlers still reject stale account scopes.
   return <View style={{ flex: 1 }}>
