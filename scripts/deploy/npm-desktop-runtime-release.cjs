@@ -86,6 +86,13 @@ function capturePublicationSource(directory, source, reviewDirectory = directory
     for(const [file,snapshot] of held) { const current = codeSnapshot(file); need(current.stamp === snapshot.stamp && current.bytes.equals(snapshot.bytes), 'NPM_RUNTIME_TOOLING_SOURCE'); }
   };
 }
+// Independent operators keep immutable source selections in their own fixed
+// namespace. The legacy default remains unchanged for in-flight publications.
+function stagingDirectory() {
+  const owner = process.env.AGLIT_CLI_STAGING_OWNER;
+  need(owner === undefined || typeof owner === 'string' && /^[a-f0-9-]{36}$/.test(owner), 'NPM_RUNTIME_STAGING_OWNER');
+  return path.join(os.homedir(), '.aglit-ai/pipelines/npm-cli-staging', ...(owner ? ['operators', owner] : []));
+}
 // This is the operator's real pre-build source snapshot, not a Pipeline grant.
 // Keep it unchanged through native inspection and prerelease publication.
 function selectStagingSource(owner) {
@@ -98,7 +105,8 @@ function selectStagingSource(owner) {
   need(entries.get('refs/heads/dev') === source && /^[a-f0-9]{40}$/.test(entries.get('refs/heads/master') || ''), 'NPM_RUNTIME_STAGING_PUSHED_SOURCE');
   git(['merge-base','--is-ancestor',entries.get('refs/heads/master'),source]);
   need(refs() === before, 'NPM_RUNTIME_STAGING_SOURCE_CHANGED');
-  const directory = path.join(os.homedir(), '.aglit-ai/pipelines/npm-cli-staging');
+  need(process.env.AGLIT_CLI_STAGING_OWNER === undefined || process.env.AGLIT_CLI_STAGING_OWNER === owner, 'NPM_RUNTIME_STAGING_OWNER');
+  const directory = stagingDirectory();
   fs.mkdirSync(directory,{recursive:true,mode:0o700}); files.directory(directory,true);
   const value = {kind:'build-only-immutable-input-projection',owner,sourceCommit:source,canonicalAuthoringRoot:root,
     sourceRoot:path.join(directory,'source'),createdAtUnix:Date.now()/1000,
@@ -108,7 +116,7 @@ function selectStagingSource(owner) {
   return {sourceCommit:source,sourceTree:value.sourceTree,selected:true,productionAccepted:false};
 }
 function stagingSelection(source) {
-  const base = path.join(os.homedir(), '.aglit-ai/pipelines/npm-cli-staging');
+  const base = stagingDirectory();
   const file = path.join(base, ...(process.platform === 'win32' ? ['custody'] : []), 'selection.json');
   const held = files.read(file); need(held, 'NPM_RUNTIME_STAGING_SELECTION_REQUIRED');
   const value = JSON.parse(held.bytes);
@@ -116,6 +124,7 @@ function stagingSelection(source) {
     value.sourceCommit === source && /^[a-f0-9]{40}$/.test(source) &&
     typeof value.canonicalAuthoringRoot === 'string' && path.posix.isAbsolute(value.canonicalAuthoringRoot) &&
     typeof value.owner === 'string' && /^[a-f0-9-]{36}$/.test(value.owner) &&
+    (process.env.AGLIT_CLI_STAGING_OWNER === undefined || value.owner === process.env.AGLIT_CLI_STAGING_OWNER) &&
     Number.isFinite(value.createdAtUnix) && value.createdAtUnix * 1000 <= Date.now() &&
     Date.now() - value.createdAtUnix * 1000 <= 86400000, 'NPM_RUNTIME_STAGING_SELECTION_INVALID');
   const tree = execFileSync('git', ['rev-parse', source + '^{tree}'], {cwd:root,encoding:'utf8',timeout:10000}).trim();
