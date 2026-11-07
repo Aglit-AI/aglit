@@ -1,7 +1,6 @@
-import { messageIdentityKey, paginateFromNewest, paginatePrimaryTimelineMessages } from '@aglit-ai/runtime-api/provider/conversation-history';
+import { messageIdentityKey, paginateFromNewest, paginatePrimaryTimelineMessages, providerMessageType, projectToolExecutionsForChat } from '@aglit-ai/runtime-api/provider/conversation-history';
 import { employeeStoragePath, readInstalledEmployeeIdentity } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { NativeSessionStore } from '@aglit-ai/runtime-api/provider/session-store';
-import { providerMessageType } from './provider-message-type';
 import { assertCanonicalChatScope } from '../../middleware/canonical-chat-scope';
 import { TerminalService } from '../core/terminal/terminal-automation-service';
 import { projectTaskMessageTimelineEntry } from './task-message-presentation';
@@ -83,7 +82,6 @@ import {
   wasSessionFinalized,
 } from './chat-orchestrator-service';
 import { isSuccessfulTerminalSystemToolResult } from './provider-finalization-policy';
-import { projectToolExecutionsForChat } from './tool-execution-projection';
 import { resolveTaskIdentityFromToolExecutions } from './chat-task-identity';
 import {
   isCompletionProofVerifierEmployeeId,

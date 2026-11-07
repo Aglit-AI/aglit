@@ -24,7 +24,7 @@ import { BaseTool } from '../../base-tool';
 import { normalizeProofBoundingBox } from '../../../proof-image-quality';
 import { resolveProofMedia } from '../../../proof-media-service';
 import { captureToolPreviewImage } from '../../../../agent/approval-notification-preview';
-import { resolveAuditedToolPreviewResult } from '../../../../chat/tool-execution-projection';
+import { resolveAuditedToolPreviewResult } from '@aglit-ai/runtime-api/provider/conversation-history';
 
 // All valid actions for p1_todo
 type TodoAction = 'add' | 'mark_done' | 'view';
