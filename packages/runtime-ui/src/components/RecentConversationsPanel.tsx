@@ -140,10 +140,10 @@ const conversationAttentionLabel = (
   summary: P1ChatConversationSummary,
   activeEntry?: ActiveSessionEntry
 ): string | null => {
-  if (summary.awaitingUserMessage || summary.sessionContext?.awaitingUserMessage === true || activeEntry?.awaitingUserMessage) {
+  if (activeEntry?.awaitingUserMessage ?? summary.awaitingUserMessage ?? summary.sessionContext?.awaitingUserMessage === true) {
     return 'Needs input';
   }
-  return summary.hasPendingApproval || activeEntry?.hasPendingApproval ? 'Approval needed' : null;
+  return (activeEntry?.hasPendingApproval ?? summary.hasPendingApproval) ? 'Approval needed' : null;
 };
 
 export type CustomConversationTag =
@@ -1232,7 +1232,9 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       if (isTaskBackedSessionId(sessionId)) {
         return true;
       }
-      if (activeSessionsMap[sessionId]?.showInRecentConversations === true) {
+      if (activeSessionsMap[sessionId]?.showInRecentConversations === true ||
+          activeSessionsMap[sessionId]?.awaitingUserMessage === true ||
+          activeSessionsMap[sessionId]?.hasPendingApproval === true) {
         return true;
       }
       const conversation = conversations[sessionId];
@@ -1488,7 +1490,8 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       }
     >();
     const sourceSummaries = includeRecentHistory
-      ? summaries.filter(summary => !isRemoteWorkspaceContext || summary.sessionContext?.nativeHistory === true)
+      ? summaries.filter(summary => !isRemoteWorkspaceContext || summary.sessionContext?.nativeHistory === true ||
+          Boolean(conversationAttentionLabel(summary, activeSessionsMap[summary.id])))
       : [];
 
     for (const summary of sourceSummaries) {
@@ -1522,7 +1525,8 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       visibleStreamingSessionEntries.forEach(([sessionId, activeEntry]) => {
         if (includeRecentHistory && isRemoteWorkspaceContext &&
             (sourceSummaries.some(summary => summary.sessionContext?.nativeSourceSessionId === sessionId) ||
-             conversations[sessionId]?.sessionContext?.nativeHistory !== true && !entries.has(sessionId))) return;
+             conversations[sessionId]?.sessionContext?.nativeHistory !== true && !entries.has(sessionId) &&
+             !activeEntry.awaitingUserMessage && !activeEntry.hasPendingApproval)) return;
         const existing = entries.get(sessionId);
         const persistedContext = existing?.summary.sessionContext ?? conversations[sessionId]?.sessionContext;
         const ownerDeviceId = activeEntry.deviceId?.trim() ||
@@ -1531,10 +1535,13 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         // target; an unknown remote owner must not become the selected employee.
         if (isRemoteWorkspaceContext && !existing && !ownerDeviceId) return;
         const lastActivity = activeEntry.lastActivity ?? activeEntry.startedAt;
-        // pausedAction and hasPendingApproval are managed by backend and reflected in conversation history
-        // We'll get these from the existing summary if available
-        const pausedAction = existing?.summary.pausedAction ?? undefined;
-        const pendingFlag = Boolean(pausedAction && pausedAction.status === 'pending');
+        // Live lifecycle fields are authoritative, including explicit false/null on resolution.
+        const pausedAction = activeEntry.pausedAction !== undefined
+          ? activeEntry.pausedAction : existing?.summary.pausedAction;
+        const pendingFlag = activeEntry.hasPendingApproval ??
+          Boolean(pausedAction?.status === 'pending' && pausedAction.type !== 'manual');
+        const awaitingUserMessage = activeEntry.awaitingUserMessage ??
+          (pausedAction?.status === 'pending' && pausedAction.type === 'manual');
         const isSessionActive = isStoreSessionActive(sessionId);
 
         const syntheticSummary: P1ChatConversationSummary = existing?.summary ?? {
@@ -1609,6 +1616,8 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           summary: {
             ...mergedSummary,
             hasPendingApproval: pendingFlag,
+            awaitingUserMessage,
+            sessionContext: { ...mergedSummary.sessionContext, awaitingUserMessage },
             pausedAction,
           },
           isActive: isSessionActive,
@@ -3045,6 +3054,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                   title: result.title,
                   sessionContext: matchingConversation?.sessionContext,
                 } as P1ChatConversationSummary);
+              const attentionLabel = conversationAttentionLabel(starSummary, matchingActiveEntry);
               return (
                 <div key={`${result.sessionId}-${result.score}`} className="flex items-center">
                   <button
@@ -3063,6 +3073,11 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                           className={`truncate text-sm normal-case tracking-normal text-neutral-950 ${isUnread ? 'font-bold' : 'font-medium'}`}
                         >
                           {resultDisplayTitle}
+                          {attentionLabel ? (
+                            <span className="ml-2 inline-flex items-center gap-1 text-xs text-amber-600" role="status">
+                              <AlertTriangle size={13} aria-hidden="true" />{attentionLabel}
+                            </span>
+                          ) : null}
                         </div>
                         <div
                           className={`flex min-w-0 items-center overflow-hidden text-[11px] text-neutral-500 ${isUnread ? 'font-bold' : ''}`}

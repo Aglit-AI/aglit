@@ -55,7 +55,7 @@ export type MiniChatAttention = 'approval' | 'input' | 'reply' | null;
 
 const ATTENTION_LABELS: Record<Exclude<MiniChatAttention, null>, string> = {
   approval: 'Approval needed',
-  input: 'Input needed',
+  input: 'Needs input',
   reply: 'New reply',
 };
 
