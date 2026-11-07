@@ -5,11 +5,8 @@ import { getAuthenticatedNativePipelineRequest, resolveNativePipelinePeer } from
 import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
 import { createHash, createPublicKey } from 'node:crypto';
 import { readManagedDeviceIdentity } from '@aglit-ai/crypto/managed-device-request';
-import { employeeTeamPublicKeys } from '@aglit-ai/types/employee-task-delegation';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
-import { resolveWorkspaceScope } from '../services/tool/first-party-providers/system/tools/workspace-scope';
 import { resolveLocalAttentionOwner } from '../services/remote/notification-session-scope';
-import { getManagedWorkspaceDeviceAssignments } from '../services/workspace/workspace-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { getDevicePipelineRuntime } from '../services/core/device-pipeline-runtime';
 import { resolveOwnerPipelineEndpoints } from '../services/core/native-pipeline-owner-scope';
@@ -24,7 +21,7 @@ export function createNativePipelinesRouter(): Router {
       return res.status(403).json({ error: 'Native pipeline authorization or custody denied' });
     }); };
   router.use((req, res, next) => {
-    const allowed = ['/authorizations','/authorizations/revoke','/bindings'].includes(req.path) ? ['deviceId', 'workspaceId'] : [];
+    const allowed = ['/authorizations','/authorizations/revoke','/bindings'].includes(req.path) ? ['deviceId'] : [];
     if (Object.keys(req.query).some(key => !allowed.includes(key)) || Object.values(req.query).some(value => typeof value !== 'string'))
       return res.status(400).json({ error: 'Invalid native pipeline query' });
     next();
@@ -44,18 +41,7 @@ export function createNativePipelinesRouter(): Router {
       return res.json(await getDevicePipelineRuntime().setNativeBinding({ ...body, ownerId: account.ownerId, targetKeyFingerprint: createHash('sha256').update(createPublicKey(account.keys.get(body.targetDeviceId)!).export({ type: 'spki', format: 'der' })).digest('hex'),
         sourceDeviceId, sourceKeyFingerprint: identity.keyFingerprint, actorEmail }));
     }
-    const scope = await resolveWorkspaceScope(storage, {});
-    if (sourceDeviceId !== owner.deviceId || body.targetDeviceId === sourceDeviceId ||
-        scope.workspaceId !== body.workspaceId || (await resolveLocalAttentionOwner(storage, sourceDeviceId))?.trim().toLowerCase() !== actorEmail)
-      return res.status(403).json({ error: 'Native pipeline source owner mismatch' });
-    const assignments = await getManagedWorkspaceDeviceAssignments(storage, body.workspaceId, sourceDeviceId);
-    const keys = employeeTeamPublicKeys(assignments), sourceKey = keys.get(sourceDeviceId);
-    const identity = readManagedDeviceIdentity(storage.userDataPath, sourceDeviceId);
-    if (!keys.has(body.targetDeviceId) || !sourceKey || createHash('sha256').update(createPublicKey(sourceKey).export({ type: 'spki', format: 'der' })).digest('hex') !== identity.keyFingerprint)
-      return res.status(403).json({ error: 'Native pipeline enrolled endpoint identity denied' });
-    return res.json(await getDevicePipelineRuntime().setNativeBinding({
-      ...body, sourceDeviceId, sourceKeyFingerprint: identity.keyFingerprint, actorEmail,
-    }));
+    return res.status(403).json({ error: 'Account-owned native pipeline binding required' });
   }));
   router.post('/authorizations/revoke', handle(async (req, res) => {
     const owner = (req as RemoteAccessRequest).authorizedPipelineScope;

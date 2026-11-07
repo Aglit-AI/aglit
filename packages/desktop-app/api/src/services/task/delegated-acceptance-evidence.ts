@@ -1,7 +1,7 @@
 import type { Task } from '@aglit-ai/types';
 import type { components } from '@aglit-ai/types/generated/desktop-api-types';
 import type { FileStorageManager } from '../core/file-storage-manager';
-import { getConfiguredTeamId } from '../tool/first-party-providers/system/tools/workspace-scope';
+import { getConfiguredTeamId } from '../remote/configured-team';
 
 export type AcceptanceEvidence = components['schemas']['DelegatedAcceptanceEvidence'];
 const DATABASE = 'canonical-work-progress';

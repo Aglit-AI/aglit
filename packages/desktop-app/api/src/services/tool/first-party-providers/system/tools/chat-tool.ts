@@ -287,7 +287,7 @@ import {
 import { ChatHistoryService } from '../../../../chat/chat-history-service';
 import { type ChatSessionTaskMetadata, TaskService } from '../../../../task/task-service';
 import { TaskSchedulerService } from '../../../../task/task-scheduler-service';
-import { getConfiguredTeamId } from './workspace-scope';
+import { getConfiguredTeamId } from '../../../../remote/configured-team';
 import { runIdempotentQueuedChatMessage } from './chat-queue-idempotency';
 import { shouldReleaseManualStopForFollowUp } from './chat-inactive-resume-policy';
 import { COMPLETION_REVIEWER_AUTHOR } from '../../../../chat/message-author';

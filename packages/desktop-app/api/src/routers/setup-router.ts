@@ -2,7 +2,7 @@ import { FileStorageManager } from '../services/core/file-storage-manager';
 import { PendingUserMessageService } from '../services/chat/pending-user-message-service';
 import { initializeAgentSession } from '../services/chat/session-init-service';
 import { resolveInitSessionEmployeeId } from '../services/chat/session-init-agent-resolver';
-import { getConfiguredTeamId } from '../services/tool/first-party-providers/system/tools/workspace-scope';
+import { getConfiguredTeamId } from '../services/remote/configured-team';
 import { isAuthenticatedLocalSdkRequest } from '../services/sdk/local-sdk-authorization';
 import { requireTerminalOperation } from '../middleware/terminal-operation-admission';
 import { spawn } from 'child_process';

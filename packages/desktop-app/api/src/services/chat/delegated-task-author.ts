@@ -5,7 +5,7 @@ import type { FileStorageManager } from '../core/file-storage-manager';
 import { assertEmployeeTaskBinding } from '../devices/employee-task-binding';
 import { delegatedTaskExecution } from '../devices/canonical-employee-task';
 import type { TaskContinuationAuthor } from './task-continuation-author';
-import { requireConfiguredTeamId } from '../tool/first-party-providers/system/tools/workspace-scope';
+import { requireConfiguredTeamId } from '../remote/configured-team';
 
 /** Resolve presentation identity from a persisted delegation and the current workspace roster. */
 export async function getDelegatedTaskAuthor(

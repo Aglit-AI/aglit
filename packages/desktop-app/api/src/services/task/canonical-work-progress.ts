@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { Task } from '@aglit-ai/types';
 import type { components } from '@aglit-ai/types/generated/desktop-api-types';
 import type { FileStorageManager } from '../core/file-storage-manager';
-import { getConfiguredTeamId } from '../tool/first-party-providers/system/tools/workspace-scope';
+import { getConfiguredTeamId } from '../remote/configured-team';
 import { getTaskDefinitionEmployeeId } from './task-definition-contract';
 import { receivedEvidenceKey, validateAcceptanceEvidence, type AcceptanceEvidence } from './delegated-acceptance-evidence';
 
