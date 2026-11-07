@@ -1,4 +1,4 @@
-import { paginateFromNewest } from '@aglit-ai/runtime-api/provider/conversation-history';
+import { paginateFromNewest, projectToolExecutionsForChat } from '@aglit-ai/runtime-api/provider/conversation-history';
 import { NativeModules } from 'react-native';
 import { browseNativeProjectDirectory } from './nativeProjectDirectory';
 import {mobileAccountServerController} from './accountServer';
@@ -133,12 +133,12 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
     const query = input.query;
     const messageOffset = integer(query.messageOffset, 0, 0, 100000), messageLimit = integer(query.messageLimit, 100, 1, 500);
     const toolOffset = integer(query.toolExecutionOffset, 0, 0, 100000), toolLimit = integer(query.toolExecutionLimit, 100, 1, 500);
-    bool(query.includeFullToolData, false);
+    const includeFullToolData = bool(query.includeFullToolData, false);
     const messages = conversation.messages, tools = conversation.toolExecutions;
     const messagePage = paginateFromNewest(messages, { offset: messageOffset, limit: messageLimit });
     const toolPage = paginateFromNewest(tools, { offset: toolOffset, limit: toolLimit });
     conversation.messages = bool(query.includeMessages, true) ? messagePage.items : [];
-    conversation.toolExecutions = bool(query.includeToolExecutions, true) ? toolPage.items : [];
+    conversation.toolExecutions = bool(query.includeToolExecutions, true) ? projectToolExecutionsForChat(toolPage.items, includeFullToolData) : [];
     Object.assign(conversation.sessionContext, {
       totalMessages: messages.length, loadedMessageCount: conversation.messages.length,
       hasOlderMessages: messagePage.hasOlder, nextMessageOffset: messageOffset + conversation.messages.length,

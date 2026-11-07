@@ -87,3 +87,100 @@ const paginatePrimaryTimelineMessages = (messages, options) => {
     return { ...paginateFromNewest(primaryMessages, options), totalPrimary: primaryMessages.length };
 };
 exports.paginatePrimaryTimelineMessages = paginatePrimaryTimelineMessages;
+
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.projectToolExecutionsForChat = exports.resolveAuditedToolPreviewResult = void 0;
+exports.providerMessageType = providerMessageType;
+/** Older Codex adapters mislabeled public agent messages as reasoning. Restore
+ * their visibility without promoting reasoning or declaring task completion. */
+function providerMessageType(role, metadata) {
+    const type = metadata?.messageType;
+    if (role === 'assistant' &&
+        type === 'thought' &&
+        metadata?.provider === 'codex' &&
+        metadata.isReasoning !== true &&
+        metadata.providerItemType === 'agent_message') {
+        return 'message';
+    }
+    return type;
+}
+const MAX_PROJECTION_DEPTH = 6;
+const MAX_PROJECTION_OBJECT_KEYS = 40;
+const MAX_PROJECTION_ARRAY_ITEMS = 24;
+const MAX_PROJECTION_STRING_LENGTH = 8_000;
+const asRecord = (value) => value && typeof value === 'object' && !Array.isArray(value)
+    ? value
+    : null;
+const hasAuditedBody = (value) => {
+    if (typeof value === 'string')
+        return value.trim().length > 0;
+    if (Array.isArray(value))
+        return value.some(hasAuditedBody);
+    const record = asRecord(value);
+    return Boolean(record &&
+        Object.entries(record).some(([key, entry]) => !['success', 'action', 'isError', 'toolReason', '_meta'].includes(key) &&
+            hasAuditedBody(entry)));
+};
+const resolveAuditedToolPreviewResult = (execution) => {
+    const fullData = asRecord(execution.fullToolData);
+    const response = asRecord(fullData?.response);
+    const candidates = [execution.result, asRecord(response?._meta)?.result];
+    return candidates.find(hasAuditedBody);
+};
+exports.resolveAuditedToolPreviewResult = resolveAuditedToolPreviewResult;
+const projectValue = (value, state, depth = 0) => {
+    if (typeof value === 'string') {
+        if (value.length <= MAX_PROJECTION_STRING_LENGTH) {
+            return value;
+        }
+        state.truncated = true;
+        return value.slice(0, MAX_PROJECTION_STRING_LENGTH);
+    }
+    if (value === null || typeof value !== 'object') {
+        return value;
+    }
+    if (depth >= MAX_PROJECTION_DEPTH) {
+        state.truncated = true;
+        return null;
+    }
+    if (Array.isArray(value)) {
+        if (value.length > MAX_PROJECTION_ARRAY_ITEMS) {
+            state.truncated = true;
+        }
+        return value
+            .slice(0, MAX_PROJECTION_ARRAY_ITEMS)
+            .map(item => projectValue(item, state, depth + 1));
+    }
+    const entries = Object.entries(value);
+    if (entries.length > MAX_PROJECTION_OBJECT_KEYS) {
+        state.truncated = true;
+    }
+    return Object.fromEntries(entries
+        .slice(0, MAX_PROJECTION_OBJECT_KEYS)
+        .map(([key, entry]) => [key, projectValue(entry, state, depth + 1)]));
+};
+const projectToolExecutionsForChat = (executions, includeFullToolData) => {
+    if (includeFullToolData) {
+        return executions;
+    }
+    return executions.map(execution => {
+        const { fullToolData: _fullToolData, ...summary } = execution;
+        const state = { truncated: false };
+        const argumentsProjection = projectValue(summary.arguments, state);
+        const resultProjection = projectValue(summary.result, state);
+        const metadataProjection = projectValue(summary.metadata, state);
+        return {
+            ...summary,
+            arguments: argumentsProjection,
+            result: resultProjection,
+            metadata: {
+                ...(metadataProjection && typeof metadataProjection === 'object'
+                    ? metadataProjection
+                    : {}),
+                ...(state.truncated ? { projectionTruncated: true } : {}),
+            },
+        };
+    });
+};
+exports.projectToolExecutionsForChat = projectToolExecutionsForChat;
