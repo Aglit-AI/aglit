@@ -3,7 +3,7 @@ import { Platform } from 'react-native';
 import { setAudioModeAsync } from 'expo-audio';
 
 import { MobileVoiceSessionModule } from '../config/mobileAppConstants';
-import { activateNativeVoiceAudio } from '../voice/nativeVoiceAudioSession';
+import { activateNativeVoiceAudio, startNativeVoiceAudioSession } from '../voice/nativeVoiceAudioSession';
 
 type NativeVoiceSessionInput = {
   employeeId: string;
@@ -59,12 +59,12 @@ export function useMobileNativeVoiceSession(options: MobileNativeVoiceSessionOpt
       }
 
       try {
-        const result = await MobileVoiceSessionModule.startVoiceSession({
+        const result = await startNativeVoiceAudioSession({
           employeeId: input.employeeId,
           sessionId: input.sessionId,
           title: input.title ?? null,
           deviceId: input.deviceId ?? null,
-        });
+        }, MobileVoiceSessionModule);
         logAppEvent?.('mobile_voice_native_session_started', {
           source: input.source,
           platform: result.platform ?? Platform.OS,
