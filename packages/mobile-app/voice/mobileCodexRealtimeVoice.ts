@@ -1,3 +1,4 @@
+import { reportMobileDevVoice } from './devVoiceDiagnostics';
 import { RealtimeVoiceSession, type RealtimeVoiceEvent } from '@aglit-ai/types';
 import { createNativeRealtimeVoiceEnvironment, type NativeWebRTCModule } from './nativeRealtimeVoiceEnvironment';
 
@@ -7,11 +8,17 @@ type Transport = { answerOffer(sdp: string, signal: AbortSignal): Promise<{ sdp:
 export class MobileCodexRealtimeVoice extends RealtimeVoiceSession {
   constructor(emit: (event: RealtimeVoiceEvent) => void, rtc: NativeWebRTCModule,
     private transport: Transport) {
-    super(emit, { ...createNativeRealtimeVoiceEnvironment(rtc,
+    super(event => {
+      if (event.type === 'ready' || event.type === 'error' || event.type === 'speaking')
+        reportMobileDevVoice('call-' + event.type, event.type === 'error' ? { message: event.message }
+          : event.type === 'speaking' ? { active: event.active } : {});
+      emit(event);
+    }, { ...createNativeRealtimeVoiceEnvironment(rtc,
       (sdp, signal) => transport.answerOffer(sdp, signal)), nativeConversation: true });
   }
 
   override stop(): void {
+    reportMobileDevVoice('call-stop');
     super.stop();
     void this.transport.stop().catch(() => {});
   }
