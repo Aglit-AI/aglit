@@ -1,3 +1,4 @@
+import type { DeviceDirectoryEntry } from '@aglit-ai/types/device-registration';
 export type AgentEmailBox = {
   employeeId?: string;
   actualEmail?: string;
@@ -31,6 +32,7 @@ export type RegisteredDeviceSpecs = {
 export type DeviceRegistration = {
   deviceId: string;
   deviceName: string;
+  attachedDevices?: DeviceDirectoryEntry[];
   publicKey?: string;
   publicKeyFingerprint?: string;
   agentEmailBoxes?: AgentEmailBox[];

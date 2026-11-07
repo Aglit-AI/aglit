@@ -26,7 +26,7 @@ export const handleUserDeviceHeartbeat = async (c: Context): Promise<Response> =
     return c.json({ error: 'device_not_registered' }, 404);
   }
   const accepted = await writeCurrentDeviceTelemetry(env, {
-    deviceId, platform: payload.platform, specs: payload.specs, lastSeen: new Date().toISOString(),
+    deviceId, platform: payload.platform, specs: payload.specs, ...(payload.attachedDevices !== undefined ? {attachedDevices:payload.attachedDevices} : {}), lastSeen: new Date().toISOString(),
   });
   if (!accepted) return c.json({ error: 'device_telemetry_unavailable' }, 503);
   return c.json({ success: true });

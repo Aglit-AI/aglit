@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { SecureImage } from '@/components/shared/SecureMedia';
 import { useDocumentVisibility } from '@/hooks/useDocumentVisibility';
+import { useRemoteScopeStore } from '@/stores/remoteScopeStore';
 import {
   appendEmployeePreviewRefreshParam,
   useEmployeePreviewRefresh,
@@ -89,6 +90,32 @@ export const appendDevicePreviewVersionParam = (
   }
 };
 
+// Keep a bounded last-painted frame while an authenticated refresh is pending.
+// The authorization epoch and exact device/asset identity prevent cross-scope reuse.
+const lastPaintedFrames = new Map<string,string>();
+const MAX_PAINTED_FRAMES = 16;
+const MAX_PAINTED_FRAME_BYTES = 8 * 1024 * 1024;
+export function devicePreviewIdentity(src: string): string {
+  if (!isDeviceLatestFrameRequest(src)) return src;
+  const url = new URL(src, typeof window === 'undefined' ? 'http://aglit.local' : window.location.origin);
+  url.searchParams.delete('employeePreviewRefresh');
+  url.searchParams.delete('devicePreviewVersion');
+  url.searchParams.sort();
+  return url.href;
+}
+function rememberPaintedFrame(key:string, src:string) {
+  if (!src.startsWith('data:image/') && !src.startsWith('blob:')) return;
+  if (src.length > MAX_PAINTED_FRAME_BYTES) return;
+  lastPaintedFrames.delete(key);
+  lastPaintedFrames.set(key,src);
+  let bytes = [...lastPaintedFrames.values()].reduce((sum,value)=>sum+value.length,0);
+  while (lastPaintedFrames.size > MAX_PAINTED_FRAMES || bytes > MAX_PAINTED_FRAME_BYTES) {
+    const oldest=lastPaintedFrames.keys().next().value!;
+    bytes-=lastPaintedFrames.get(oldest)!.length;
+    lastPaintedFrames.delete(oldest);
+  }
+}
+
 type EmployeeStreamThumbnailProps = {
   src?: string | null;
   platform?: RemoteHeaderDeviceOption['platform'];
@@ -111,6 +138,13 @@ export function EmployeeStreamThumbnail({
   className = 'h-12 w-16 rounded-[10px]',
   onError,
 }: EmployeeStreamThumbnailProps) {
+  const authorizationEpoch = useRemoteScopeStore(state => state.cacheEpoch);
+  const previewKey = src && isDeviceLatestFrameRequest(src)
+    ? JSON.stringify([authorizationEpoch,devicePreviewIdentity(src)]) : null;
+  const [paintedFrame,setPaintedFrame] = useState<{key:string;src:string}>();
+  const cachedFrame = previewKey
+    ? paintedFrame?.key === previewKey ? paintedFrame.src : lastPaintedFrames.get(previewKey)
+    : undefined;
   const frameRef = useRef<HTMLDivElement>(null);
   const [inViewport, setInViewport] = useState(false);
   const [hasEnteredViewport, setHasEnteredViewport] = useState(false);
@@ -168,8 +202,11 @@ export function EmployeeStreamThumbnail({
       <div className="absolute inset-0 flex items-center justify-center">
         <PlatformFallback platform={platform} />
       </div>
+      {cachedFrame ? <img data-device-preview-cache="true" src={cachedFrame} alt="" aria-hidden="true"
+        className="absolute inset-0 h-full w-full object-cover" draggable={false} /> : null}
       {src && hasEnteredViewport && refreshedSrc ? (
         <SecureImage
+          key={previewKey ?? src}
           src={refreshedSrc}
           loading="eager"
           alt=""
@@ -177,6 +214,14 @@ export function EmployeeStreamThumbnail({
           draggable={false}
           fallback={<></>}
           onError={onError}
+          onLoad={event => {
+            if (!previewKey) return;
+            const image=event.currentTarget.currentSrc || event.currentTarget.src;
+            if (!image.startsWith('data:image/') && !image.startsWith('blob:')) return;
+            rememberPaintedFrame(previewKey,image);
+            setPaintedFrame(previous => previous?.key === previewKey && previous.src === image
+              ? previous : {key:previewKey,src:image});
+          }}
         />
       ) : null}
     </StreamPreviewThumbnailFrame>

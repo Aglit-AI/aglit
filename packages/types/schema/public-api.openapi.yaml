@@ -8007,6 +8007,8 @@ components:
         platform: { type: string, enum: [mac, win, linux] }
         specs: { $ref: '#/components/schemas/PublicApiDeviceSpecs' }
         agentEmailBoxes: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/PublicApiAgentEmailBox' } }
+        attachedDevices:
+          $ref: '#/components/schemas/PublicApiRemoteDesktopDevice/properties/attachedDevices'
         enabled: { type: boolean }
     PublicApiDeviceTunnelRegistrationRequest:
       type: object
@@ -8062,6 +8064,8 @@ components:
       additionalProperties: false
       required: [platform, specs]
       properties:
+        attachedDevices:
+          $ref: '#/components/schemas/PublicApiRemoteDesktopDevice/properties/attachedDevices'
         platform:
           type: string
           enum: [mac, win, linux]
@@ -8110,6 +8114,7 @@ components:
           description: True for native in-process inventory. Must not be advertised as an enrolled remotely reachable computer.
         attachedDevices:
           type: array
+          maxItems: 160
           description: Registered companion devices available through this employee's computer. This is inventory, not live connection status or an access grant.
           items:
             type: object

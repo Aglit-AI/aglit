@@ -1,3 +1,4 @@
+import type { DeviceDirectoryEntry } from '@aglit-ai/types/device-registration';
 import type {
   AnalyticsEngineDataset,
   DurableObjectNamespace,
@@ -13,6 +14,7 @@ import type { PrivateDeviceTransportEnv } from './private-device-transport';
 export type DeviceRegistration = {
   deviceId: string;
   deviceName: string;
+  attachedDevices?: DeviceDirectoryEntry[];
   agentEmailBoxes?: AgentEmailBox[];
   platform?: 'mac' | 'win' | 'linux';
   runtimeTarget?: 'vm' | 'host';
@@ -47,6 +49,7 @@ export type DeviceRegistration = {
 export type PublicRemoteBootstrapDevice = {
   deviceId: string;
   deviceName: string;
+  attachedDevices?: DeviceDirectoryEntry[];
   isHealthy: boolean;
   isDemoComputer?: boolean;
   agentEmailBoxes?: AgentEmailBox[];
@@ -73,6 +76,7 @@ export type PublicRemoteBootstrapPayload = {
   availableDevices: Array<{
     deviceId: string;
     deviceName: string;
+  attachedDevices?: DeviceDirectoryEntry[];
     isHealthy: boolean;
     isDemoComputer?: boolean;
     platform?: 'mac' | 'win' | 'linux';

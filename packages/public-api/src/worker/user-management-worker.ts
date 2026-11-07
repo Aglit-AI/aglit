@@ -1,3 +1,4 @@
+import { isDeviceDirectoryInventory } from '@aglit-ai/types/device-registration';
 import type { NativeBuiltinContext } from '../auth/native-builtin-context';
 import { accountAuthProviders, AuthProviderError, type AccountAuthIdentity } from '../auth/provider-spi';
 import { deploymentPolicy, secureAuthUrl, selfHostedIdentityProvisioningAllowed, type DeploymentEnv } from '../auth/deployment';
@@ -519,6 +520,7 @@ const syncDemoSubdomainRegistration = async (
 };
 
 type ScopedRemoteDeviceListRow = {
+  attachedDevices?: import('@aglit-ai/types/device-registration').DeviceDirectoryEntry[];
   publicKey?: string;
   publicKeyFingerprint?: string;
   deviceId: string;
@@ -743,6 +745,7 @@ const upsertGlobalRemoteDevice = async (
     | 'publicKey'
     | 'publicKeyFingerprint'
     | 'agentEmailBoxes'
+    | 'attachedDevices'
     | 'appVersion'
     | 'platform'
     | 'specs'
@@ -770,6 +773,7 @@ const upsertGlobalRemoteDevice = async (
     publicKey: device.publicKey, publicKeyFingerprint: device.publicKeyFingerprint,
     deviceId: normalizedDeviceId,
     deviceName: normalizedDeviceName,
+    ...(device.attachedDevices !== undefined ? {attachedDevices:device.attachedDevices} : {}),
     ...(agentEmailBoxes ? { agentEmailBoxes } : {}),
     ...(typeof device.appVersion === 'string' && device.appVersion.trim().length > 0
       ? { appVersion: device.appVersion.trim() }
@@ -5702,9 +5706,10 @@ app.post('/me/devices', requireAuth, async c => {
     if (!c.env.SCOPED_REMOTE_DEVICES) return c.json({ error: 'Device identity enrollment unavailable' }, 503);
     const body = (await c.req.json()) as Record<string, unknown>;
     if (!body || Array.isArray(body) || Object.keys(body).some(key =>
-      !['deviceId', 'deviceName', 'publicKey', 'appVersion', 'platform', 'specs', 'agentEmailBoxes', 'enabled'].includes(key)))
+      !['deviceId', 'deviceName', 'publicKey', 'appVersion', 'platform', 'specs', 'agentEmailBoxes', 'attachedDevices', 'enabled'].includes(key)))
       return c.json({ error: 'Invalid or unknown computer registration inputs' }, 400);
-    if ((body.enabled !== undefined && typeof body.enabled !== 'boolean') ||
+    if ((body.attachedDevices !== undefined && !isDeviceDirectoryInventory(body.attachedDevices)) ||
+        (body.enabled !== undefined && typeof body.enabled !== 'boolean') ||
         (body.appVersion !== undefined && (typeof body.appVersion !== 'string' || body.appVersion.length > 128)) ||
         (body.platform !== undefined && !['mac', 'win', 'linux'].includes(String(body.platform))) ||
         (body.specs !== undefined && !isDeviceHeartbeat({ platform: body.platform ?? 'mac', specs: body.specs })) ||
@@ -5792,6 +5797,7 @@ app.post('/me/devices', requireAuth, async c => {
       return c.json({ error: 'Computer key differs; existing identity preserved' }, 409);
     const newDevice: DeviceRegistration = {
       ...(existingDevice ?? {}),
+      ...(body.attachedDevices !== undefined ? {attachedDevices:body.attachedDevices as import('@aglit-ai/types/device-registration').DeviceDirectoryEntry[]} : {}),
       ...(publicKey ? { publicKey, publicKeyFingerprint } : {}),
       deviceId,
       deviceName,
@@ -5814,7 +5820,7 @@ app.post('/me/devices', requireAuth, async c => {
         existingDevice?.publicKeyFingerprint === newDevice.publicKeyFingerprint && existingDevice?.enabled === true && newDevice.enabled && normalizedPlatform && normalizedSpecs &&
         remoteDeviceRegistrationSignature(existingDevice) === remoteDeviceRegistrationSignature(newDevice) &&
         await writeCurrentDeviceTelemetry(c.env, { deviceId, platform: normalizedPlatform,
-          specs: normalizedSpecs, lastSeen: now })) {
+          specs: normalizedSpecs, ...(newDevice.attachedDevices !== undefined ? {attachedDevices:newDevice.attachedDevices} : {}), lastSeen: now })) {
       await accountTeamDirectory(c.env, { action: 'register_personal', actor: { userId: authenticatedUser.id, email: authenticatedUser.email }, device: { deviceId, deviceName } });
       return c.json({ success: true, deviceId, deviceName, totalDevices: record.devices.length });
     }
@@ -6056,6 +6062,7 @@ app.get('/me/devices', requireAuth, async c => {
           ? getEmployeeDesktopLabel(d.deviceName, d.platform)
           : d.deviceName,
         agentEmailBoxes: d.agentEmailBoxes,
+        ...(d.attachedDevices !== undefined ? {attachedDevices:d.attachedDevices} : {}),
         platform: d.platform,
         specs: d.specs,
         enabled: d.enabled,
