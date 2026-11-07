@@ -1856,12 +1856,9 @@ export const useWebRtcLiveStreamViewer = ({
           if (!isCurrentWebRtcInstance(instanceToken, peer)) {
             return;
           }
-          const iceRecovered =
-            peer.iceConnectionState === 'connected' || peer.iceConnectionState === 'completed';
-          const peerRecovered = peer.connectionState === 'connected';
-          if (iceRecovered || peerRecovered) {
-            return;
-          }
+          // The aggregate peer state can remain connected after ICE loses its
+          // selected pair (for example while the native host is restarting).
+          // Only cancel recovery when neither transport still says disconnected.
           const stillDisconnected =
             peer.connectionState === 'disconnected' || peer.iceConnectionState === 'disconnected';
           if (stillDisconnected) {
@@ -1990,6 +1987,9 @@ export const useWebRtcLiveStreamViewer = ({
           );
         };
         channel.onclose = () => {
+          if (!isCurrentWebRtcInstance(instanceToken, peer)) {
+            return;
+          }
           setWebRtcInputReady(false);
           console.warn('[WebRTCLiveStreamWindow] Input data channel closed', {
             label,
@@ -2012,6 +2012,9 @@ export const useWebRtcLiveStreamViewer = ({
           scheduleInputChannelRestart(`${kind}-input-channel-closed`);
         };
         channel.onerror = error => {
+          if (!isCurrentWebRtcInstance(instanceToken, peer)) {
+            return;
+          }
           setWebRtcInputReady(false);
           console.warn('[WebRTCLiveStreamWindow] Input data channel error', {
             label,
