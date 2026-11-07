@@ -52,7 +52,8 @@
     "skills/custom-model-endpoints/SKILL.md",
     "scripts",
     "storybook-avatar.cjs",
-    "skills/storybook-avatar/SKILL.md"
+    "skills/storybook-avatar",
+    "skills/avatar-emotions"
   ],
   "dependencies": {
     "@aglit-ai/runtime-api": "workspace:*",

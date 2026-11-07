@@ -6040,8 +6040,11 @@ app.get('/me/devices', requireAuth, async c => {
     };
     return c.json({
       success: true,
-      devices: devices.map(d => ({
+      devices: await Promise.all(devices.map(async d => {
+        const identity = await enrolledComputerIdentity(c.env, d.deviceId, { requireEnabled: true });
+        return {
         deviceId: d.deviceId,
+        ...(identity ? { publicKey: identity.publicKey, publicKeyFingerprint: identity.publicKeyFingerprint } : {}),
         employeeTeam: teamFor(d.deviceId),
         deviceName: d.deviceName,
         desktopLabel: teamFor(d.deviceId)
@@ -6061,7 +6064,7 @@ app.get('/me/devices', requireAuth, async c => {
         lastDesktopFrameUpdatedAt: d.lastDesktopFrameUpdatedAt ?? d.lastSeen ?? d.lastUpdated,
         isHealthy: d.isHealthy,
         managedWorkspaces: d.managedWorkspaces,
-      })),
+      }; })),
       totalDevices: devices.length,
     });
   } catch (error) {

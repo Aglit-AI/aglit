@@ -4,7 +4,7 @@ const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
-const HOST = 'com.openai.codexextension';
+const HOST = 'ai.aglit.browser_use';
 const store = require('./store-identity.json');
 const bundledManifest = require('./manifest.json');
 
@@ -20,7 +20,7 @@ function prepared(userData) {
   const id = [...crypto.createHash('sha256').update(Buffer.from(manifest.key, 'base64')).digest().subarray(0,16)]
     .map(b=>String.fromCharCode(97+(b>>4),97+(b&15))).join('');
   if (manifest.name !== bundledManifest.name || !manifest.permissions?.includes('debugger') || !manifest.permissions?.includes('nativeMessaging') ||
-      manifest.background?.service_worker !== 'background.js' || !fs.statSync(path.join(root,'codex-background.js')).isFile() ||
+      manifest.background?.service_worker !== 'background.js' || !fs.statSync(path.join(root,'open-browser-use-background.js')).isFile() ||
       fs.existsSync(metadata) && read(metadata).extensionId !== id) throw Error('Prepared combined Aglit extension required');
   return {root, id, version: manifest.version};
 }
@@ -32,6 +32,7 @@ function inspect(userData, chromeRoot = browserRoot()) {
   const extension = prepared(userData);
   let profiles = ['Default'];
   try { profiles = [...new Set([...profiles,...Object.keys(read(path.join(chromeRoot,'Local State'),4194304).profile?.info_cache || {})])]; } catch {}
+  const matches=[];
   for (const profile of profiles.filter(n=>/^(Default|Profile [0-9]+)$/.test(n)).slice(0,32)) {
     for (const name of ['Preferences','Secure Preferences']) {
       let settings;
@@ -40,8 +41,8 @@ function inspect(userData, chromeRoot = browserRoot()) {
         const record = settings[id];
         if (!record || typeof record.path !== 'string') continue;
         let root = extension.root;
-        if (id === extension.id && path.resolve(record.path) !== path.resolve(root)) continue;
-        if (id === store.extensionId) {
+        const preparedPath = id === extension.id && path.isAbsolute(record.path) && path.resolve(record.path) === path.resolve(extension.root);
+        if (!preparedPath && id === store.extensionId) {
           const extensionsRoot = path.join(chromeRoot,profile,'Extensions');
           root = path.resolve(extensionsRoot,record.path);
           if (!root.startsWith(path.join(extensionsRoot,id)+path.sep)) continue;
@@ -50,17 +51,18 @@ function inspect(userData, chromeRoot = browserRoot()) {
             manifest = read(path.join(root,'manifest.json'));
             if (manifest.key !== store.publicKey || manifest.name !== bundledManifest.name ||
                 manifest.version !== extension.version.split('.').slice(0,3).join('.') ||
-                !['background.js','codex-background.js'].every(file=>fs.readFileSync(path.join(root,file)).equals(fs.readFileSync(path.join(extension.root,file))))) continue;
+                !['background.js','open-browser-use-background.js'].every(file=>fs.readFileSync(path.join(root,file)).equals(fs.readFileSync(path.join(extension.root,file))))) continue;
           } catch { continue; }
-        }
+        } else if (!preparedPath) continue;
         const disabled = record.state === 0 || Array.isArray(record.disable_reasons) && record.disable_reasons.length > 0;
         const enabled = !disabled && (record.state === 1 || record.state === undefined &&
           (record.disable_reasons === undefined || Array.isArray(record.disable_reasons) && record.disable_reasons.length === 0));
-        return {...extension, root, id, installed:true, enabled, disabled, profile};
+        if(!matches.some(match=>match.id===id && match.profile===profile))matches.push({...extension, root, id, installed:true, enabled, disabled, profile});
       }
     }
   }
-  return {...extension, installed:false, enabled:false, disabled:false};
+  if(matches.length>1)throw Error('Original Aglit browser profile is ambiguous; preserve installed profiles');
+  return matches[0] || {...extension, installed:false, enabled:false, disabled:false};
 }
 function nativeManifest(browser = 'chrome') {
   if (!['chrome','chromium','edge'].includes(browser)) throw Error('Unsupported native browser');
@@ -74,22 +76,43 @@ function nativeManifest(browser = 'chrome') {
   const family = process.platform === 'darwin' ? {chrome:'Google/Chrome',chromium:'Chromium',edge:'Microsoft Edge'}[browser] : {chrome:'google-chrome',chromium:'chromium',edge:'microsoft-edge'}[browser];
   return path.join(os.homedir(),process.platform === 'darwin' ? 'Library/Application Support' : '.config',family,'NativeMessagingHosts',HOST+'.json');
 }
-// Reuse the registered, signed native host. Preserve other extension origins and
-// concurrent changes; this does not enable a disabled extension or alter policy.
-function register(userData, file = nativeManifest()) {
-  const candidate = inspect(userData);
-  const extension = candidate.installed ? candidate : prepared(userData), original = fs.readFileSync(file), manifest = read(file);
-  if (manifest.name !== HOST || manifest.type !== 'stdio' || !path.isAbsolute(manifest.path) || !fs.statSync(manifest.path).isFile() ||
-      !Array.isArray(manifest.allowed_origins) || !manifest.allowed_origins.every(v=>typeof v==='string' && /^chrome-extension:\/\/[a-p]{32}\/$/.test(v))) throw Error('Existing native browser registration required');
-  const origin = `chrome-extension://${extension.id}/`;
-  if (manifest.allowed_origins.includes(origin)) return extension.id;
-  manifest.allowed_origins.push(origin);
-  const temporary = file+'.aglit-'+crypto.randomUUID();
+// Installation is invoked only by the existing authorized extension installer.
+function register(userData, file = process.platform === 'win32' ? path.join(userData,'open-browser-use',HOST+'.json') : nativeManifest('chrome'), node = process.execPath) {
+  const candidate = inspect(userData), extension = candidate.installed ? candidate : prepared(userData);
+  const root = path.join(fs.realpathSync(userData), 'open-browser-use');
+  fs.mkdirSync(root, {recursive:true,mode:0o700});
+  if(process.platform==='win32')require('./open-browser-use-windows.cjs').windowsCall('protect-directory',root);
+  const helper = path.join(__dirname, 'open-browser-use-native-host.cjs');
+  if (!path.isAbsolute(node) || !fs.statSync(node).isFile() || !fs.statSync(helper).isFile())
+    throw Error('Packaged native browser runtime required');
+  let wrapper;
+  if (process.platform === 'win32') {
+    if([node,helper,userData].some(value=>/["%\r\n]/.test(value)))throw Error('Unsupported native host path');
+    wrapper=path.join(root,'native-host.cmd');
+    fs.writeFileSync(wrapper,'@echo off\r\n"'+node+'" "'+helper+'" "'+userData+'" "'+extension.id+'" %*\r\n');
+  } else {
+    const quote = value => "'" + value.replace(/'/g, "'\"'\"'") + "'";
+    wrapper = path.join(root,'native-host');
+    fs.writeFileSync(wrapper, '#!/bin/sh\nexec '+quote(node)+' '+quote(helper)+' '+quote(userData)+' '+quote(extension.id)+' "$@"\n', {mode:0o700});
+    fs.chmodSync(wrapper,0o700);
+  }
+  if (fs.existsSync(file)) {
+    const existing=read(file);
+    if(existing.name!==HOST || existing.path!==wrapper)
+      throw Error('A different native browser registration was preserved');
+  }
+  fs.mkdirSync(path.dirname(file),{recursive:true,mode:0o700});
+  const manifest={name:HOST,description:'Aglit Open Browser Use native transport',type:'stdio',
+    path:wrapper,allowed_origins:[`chrome-extension://${extension.id}/`]};
+  const temporary=file+'.aglit-'+crypto.randomUUID();
   try {
     fs.writeFileSync(temporary,JSON.stringify(manifest,null,2)+'\n',{flag:'wx',mode:0o600});
-    if (!fs.readFileSync(file).equals(original)) throw Error('Concurrent native browser registration preserved');
     fs.renameSync(temporary,file);
-  } finally { if (fs.existsSync(temporary)) fs.unlinkSync(temporary); }
+  }finally{if(fs.existsSync(temporary))fs.unlinkSync(temporary);}
+  if(process.platform==='win32'){
+    const family=file.includes('Microsoft')?'Microsoft\\Edge':'Google\\Chrome';
+    execFileSync('reg.exe',['add',`HKCU\\Software\\${family}\\NativeMessagingHosts\\${HOST}`,'/ve','/t','REG_SZ','/d',file,'/f'],{windowsHide:true,stdio:'pipe'});
+  }
   return extension.id;
 }
-module.exports = { inspect, register, nativeManifest };
+module.exports = { inspect, register, nativeManifest, resolveConnection: require('./open-browser-use-native-host.cjs').resolveConnection };

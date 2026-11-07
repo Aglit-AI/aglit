@@ -1,0 +1,204 @@
+import { spawn, type ChildProcessWithoutNullStreams } from 'child_process';
+import { randomUUID, createHash } from 'crypto';
+import fs from 'fs';
+import path from 'path';
+import { pathToFileURL } from 'url';
+import { Worker } from 'worker_threads';
+import type { OpenAutomationCapture, OpenAutomationNativeCall } from './open-automation-evidence';
+import { OPEN_COMPUTER_WORKER_SOURCE } from './open-computer-use-worker';
+import openComputerRelease from '../../../../scripts/utils/open-computer-use-release.json';
+import {openComputerAgentSocket,closeOpenComputerAgent} from './open-computer-use-native-lifecycle';
+
+type Value = Record<string, any>;
+type NativeWindowFocus = {processId?:number;bounds?:{x:number;y:number;width:number;height:number}};
+type Peer = { initialize(): Promise<unknown>; request(method:string, params:Value, timeout?:number):Promise<Value>; close():void };
+type Invocation = {id:string;employeeId:string;sessionId:string;signal?:AbortSignal;captureOnly:boolean;toolReason:string;
+  assertAdmitted():Promise<void>;captures:Map<string,OpenAutomationCapture|null>;resolve(result:Value):void;reject(error:Error):void};
+type Session = {agentSocket?:string;executable:string;worker:Worker;child:ChildProcessWithoutNullStreams;peer:Peer;initialized:Promise<unknown>;
+  queue:Promise<unknown>;nativeQueue:Promise<unknown>;queued:number;closed:boolean;closing?:Promise<void>;active?:Invocation;idle?:NodeJS.Timeout};
+const record=(value:unknown):Value=>value&&typeof value==='object'&&!Array.isArray(value)?value as Value:{};
+const importModule=new Function('specifier','return import(specifier)') as (specifier:string)=>Promise<any>;
+
+/** Resolve the exact published dependency or explicit packaged resource. No
+ * proprietary plugin cache, PATH search, helper installation or automatic repair. */
+export function resolveOpenComputerUseAssets():{root:string;repl:string;executable:string}{
+  const resources=(process as NodeJS.Process&{resourcesPath?:string}).resourcesPath;
+  const packaged=resources&&path.join(resources,'open-computer-use');
+  const root=packaged&&fs.existsSync(packaged)?packaged:path.dirname(require.resolve('open-computer-use/package.json'));
+  const manifest=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8'));
+  if(manifest.name!=='open-computer-use'||manifest.version!=='1.1.3')throw Error('Pinned open-computer-use@1.1.3 runtime required.');
+  const repl=path.join(root,'scripts/node-repl/open-computer-use-repl.mjs');
+  if(createHash('sha256').update(fs.readFileSync(repl)).digest('hex')!=='c81c5a3c3cadc706b55f8b2501be9b9f7d6ddfda28f4ab8fa161406b80d9e196')
+    throw Error('Open Computer Use REPL differs from the pinned published archive.');
+  if(!['arm64','x64'].includes(process.arch)||!['darwin','win32','linux'].includes(process.platform))throw Error('Unsupported native Computer Use platform.');
+  const executable=process.platform==='darwin'?path.join(root,'dist/Open Computer Use.app/Contents/MacOS/OpenComputerUse'):
+    path.join(root,'dist',process.platform==='win32'?'windows':'linux',process.arch==='x64'?'amd64':'arm64',process.platform==='win32'?'open-computer-use.exe':'open-computer-use');
+  const nativePrefix=process.platform==='darwin'?'dist/Open Computer Use.app/':`dist/${process.platform==='win32'?'windows':'linux'}/${process.arch==='x64'?'amd64':'arm64'}/`;
+  for(const [file,sha256] of Object.entries(openComputerRelease.files)){
+    if(!file.startsWith(nativePrefix)&&!file.startsWith('scripts/node-repl/'))continue;
+    const target=path.join(root,file);
+    if(!fs.lstatSync(target).isFile()||fs.lstatSync(target).isSymbolicLink()||createHash('sha256').update(fs.readFileSync(target)).digest('hex')!==sha256)
+      throw Error('Open Computer Use runtime differs from pinned published file: '+file);
+  }
+  fs.accessSync(executable,process.platform==='win32'?fs.constants.R_OK:fs.constants.X_OK);
+  return {root,repl,executable};
+}
+
+/** Unrestricted Node code runs in an owned worker. The host brokers native
+ * actions, revalidates authority and records original receipts before returning. */
+export class OpenComputerUseService {
+  private readonly sessions=new Map<string,Session>();
+  private readonly opening=new Map<string,Promise<Session>>();
+  constructor(private readonly options:{onNativeCall?:(call:OpenAutomationNativeCall)=>Promise<void>;
+    focusWindow?:(target:OpenAutomationCapture['target'],assertCurrent:()=>Promise<void>)=>Promise<NativeWindowFocus>}={}){}
+  private key(employeeId:string,sessionId:string):string{
+    if(!employeeId||!sessionId)throw Error('Computer employee and session are required.');
+    return JSON.stringify([employeeId,sessionId]);
+  }
+  private async create(key:string):Promise<Session>{
+    if(this.sessions.size+this.opening.size>=8)throw Error('Computer runtime capacity reached; close an idle session.');
+    const assets=resolveOpenComputerUseAssets();
+    const {JsonLinePeer}=await importModule(pathToFileURL(assets.repl).href);
+    const namespace=randomUUID();
+    const child=spawn(assets.executable,['mcp'],{cwd:assets.root,windowsHide:true,stdio:['pipe','pipe','pipe'],env:{...process.env,
+      OPEN_COMPUTER_USE_IMAGE_FORMAT:'png',OPEN_COMPUTER_USE_ACTION_READ_BACK:'0',
+      OPEN_COMPUTER_USE_AGENT_SOCKET_NAMESPACE:namespace,OPEN_COMPUTER_USE_ALLOW_GLOBAL_POINTER_FALLBACKS:'0',OPEN_COMPUTER_USE_VIRTUAL_DISPLAY_ENABLED:'false'}});
+    const peer:Peer=new JsonLinePeer({child}); // Injected child disables automatic reopen/replay.
+    const worker=new Worker(OPEN_COMPUTER_WORKER_SOURCE,{eval:true,workerData:{replUrl:pathToFileURL(assets.repl).href}});
+    const session:Session={agentSocket:openComputerAgentSocket(namespace),executable:assets.executable,worker,child,peer,initialized:peer.initialize(),queue:Promise.resolve(),nativeQueue:Promise.resolve(),queued:0,closed:false};
+    session.initialized.catch(()=>{});this.sessions.set(key,session);
+    worker.on('message',message=>{
+      if(message?.type==='result'&&session.active?.id===message.invocationId)session.active.resolve(record(message.result));
+      else if(message?.type==='native'){
+        const dispatch=async()=>{
+          try{
+            const active=session.active;
+            if(!active||active.id!==message.invocationId)throw Error('Original computer invocation is no longer active.');
+            const result=await this.dispatch(session,active,message.method,record(message.params));
+            if(!session.closed)worker.postMessage({type:'response',id:message.id,result});
+          }catch(error){if(!session.closed)worker.postMessage({type:'response',id:message.id,error:error instanceof Error?error.message:String(error)});}
+        };
+        session.nativeQueue=session.nativeQueue.catch(()=>{}).then(dispatch);
+      }
+    });
+    const failed=(error:Error)=>{session.active?.reject(error);this.retireInBackground(key,session);};
+    worker.on('error',failed);worker.on('exit',code=>{if(!session.closed)failed(Error('Computer JavaScript worker exited (code '+code+').'));});
+    child.on('error',failed);child.on('exit',()=>{if(!session.closed)failed(Error('Native Computer Use process exited.'));});
+    try{await session.initialized;if(session.closed)throw Error('Computer runtime closed during initialization.');}
+    catch(error){await this.retire(key,session);throw error;}
+    return session;
+  }
+  private async admitted(session:Session,invocation:Invocation):Promise<void>{
+    if(session.closed||session.active!==invocation||invocation.signal?.aborted)throw Error('Computer execution cancelled.');
+    await invocation.assertAdmitted();
+    if(session.closed||session.active!==invocation||invocation.signal?.aborted)throw Error('Computer execution cancelled.');
+  }
+  private capture(result:Value):OpenAutomationCapture|undefined{
+    if(result.isError||!Array.isArray(result.content))return;
+    const images=result.content.filter((item:any)=>item?.type==='image');
+    const text=result.content.filter((item:any)=>item?.type==='text').map((item:any)=>String(item.text)).join('\n');
+    const app=/^App=(.+?) \(pid \d+\)/m.exec(text);
+    const window=/^Window: ("(?:[^"\\]|\\.)*"), App: (.+)\.$/m.exec(text);
+    if(!app||!window||images.length!==1||!['image/png','image/jpeg'].includes(images[0].mimeType))return;
+    const image=images[0];if(typeof image.data!=='string'||image.data.length>14*1024*1024)return;
+    const bytes=Buffer.from(image.data,'base64');if(bytes.toString('base64')!==image.data)return;
+    // No OS window ID is attested in the published native snapshot. Preserve
+    // snapshot-only identity; never guess a frontmost/same-title window.
+    return {version:1,backend:'open-computer-use',target:{appId:app[1],appName:window[2],windowName:JSON.parse(window[1])},
+      mimeType:image.mimeType,sha256:createHash('sha256').update(bytes).digest('hex')};
+  }
+  private async dispatch(session:Session,invocation:Invocation,method:string,params:Value):Promise<Value>{
+    if(method!=='tools/call'||typeof params.name!=='string')throw Error('Only native Computer Use tool calls are admitted.');
+    const args={...record(params.arguments)};
+    if(invocation.captureOnly&&!['get_app_state','list_apps','query'].includes(params.name))throw Error('Capture invocation cannot perform native input.');
+    // Upstream getScreenshot truncates text to one character. Retain identity in
+    // the SAME genuine native response as the original frame.
+    if(params.name==='get_app_state'&&(typeof args.text_limit!=='number'||args.text_limit<2048))args.text_limit=2048;
+    await this.admitted(session,invocation);await session.initialized;await this.admitted(session,invocation);
+    const result=record(await session.peer.request(method,{name:params.name,arguments:args},25_000));
+    delete result._meta;
+    const capture=this.capture(result);
+    if(capture){
+      result._meta={'aglit/openAutomationCapture':capture};
+      const prior=invocation.captures.get(capture.sha256);
+      invocation.captures.set(capture.sha256,prior===null||prior&&JSON.stringify(prior.target)!==JSON.stringify(capture.target)?null:capture);
+    }
+    await this.options.onNativeCall?.({backend:'open-computer-use',employeeId:invocation.employeeId,sessionId:invocation.sessionId,
+      invocationId:invocation.id,toolReason:invocation.toolReason,callId:randomUUID(),tool:params.name,arguments:args,result,...(capture?{target:capture.target}:{})});
+    await this.admitted(session,invocation);return result;
+  }
+  async execute(employeeId:string,sessionId:string,code:string,toolReason:string,signal?:AbortSignal,captureOnly=false,
+    assertAdmitted:()=>Promise<void>=async()=>{}):Promise<{result:Value;invocationId:string}>{
+    const key=this.key(employeeId,sessionId);if(signal?.aborted)throw Error('Computer execution cancelled.');await assertAdmitted();
+    let session=this.sessions.get(key);
+    if(!session){let pending=this.opening.get(key);if(!pending){pending=this.create(key);this.opening.set(key,pending);}
+      try{session=await pending;}finally{this.opening.delete(key);}}
+    const current=session;if(current.queued>=8)throw Error('Computer execution queue is full.');current.queued++;
+    const run=current.queue.catch(()=>{}).then(async()=>{
+      if(current.closed)throw Error('Computer execution cancelled.');
+      if(signal?.aborted){await this.retire(key,current);throw Error('Computer execution cancelled.');}if(current.idle)clearTimeout(current.idle);
+      const invocationId=randomUUID();let timer:NodeJS.Timeout|undefined;
+      const abort=()=>{current.active?.reject(Error('Computer execution cancelled.'));this.retireInBackground(key,current);};
+      const resultPromise=new Promise<Value>((resolve,reject)=>{
+        current.active={id:invocationId,employeeId,sessionId,signal,captureOnly,toolReason,assertAdmitted,captures:new Map(),resolve,reject};
+      });resultPromise.catch(()=>{});signal?.addEventListener('abort',abort,{once:true});
+      try{
+        await this.admitted(current,current.active!);
+        timer=setTimeout(()=>{current.active?.reject(Error('Computer execution timed out; runtime closed.'));this.retireInBackground(key,current);},30_000);
+        current.worker.postMessage({type:'execute',invocationId,code});
+        const result=await resultPromise;await current.nativeQueue;
+        const captures=current.active!.captures;delete result._meta;
+        const images=Array.isArray(result.content)?result.content.filter((item:any)=>item?.type==='image'):[];
+        if(images.length===1&&typeof images[0].data==='string'){
+          const sha=createHash('sha256').update(Buffer.from(images[0].data,'base64')).digest('hex');const capture=captures.get(sha);
+          if(capture&&capture.mimeType===images[0].mimeType)result._meta={'aglit/openAutomationCapture':capture};
+        }
+        return {result,invocationId};
+      }catch(error){await this.retire(key,current);throw error;}
+      finally{
+        if(timer)clearTimeout(timer);signal?.removeEventListener('abort',abort);current.active=undefined;
+        if(!current.closed){current.idle=setTimeout(()=>this.retireInBackground(key,current),15*60_000);current.idle.unref();}
+      }
+    });current.queue=run;try{return await run;}finally{current.queued--;}
+  }
+  /** Called only with the scoped registry's verified native target. Snapshot-only
+   * captures cannot be promoted to focusable windows by title or frontmost state. */
+  async focusWindow(employeeId:string,sessionId:string,target:OpenAutomationCapture['target'],signal?:AbortSignal,
+    assertAdmitted:()=>Promise<void>=async()=>{},toolReason='Focus the window'):Promise<OpenAutomationCapture['target']&NativeWindowFocus>{
+    this.key(employeeId,sessionId);
+    if(!target.windowId||!/^[1-9]\d{0,15}$/.test(target.windowId)||!Number.isSafeInteger(Number(target.windowId))||!this.options.focusWindow)
+      throw Error('This capture has no verified native window focus target.');
+    const assertCurrent=async()=>{if(signal?.aborted)throw Error('Native focus cancelled.');await assertAdmitted();if(signal?.aborted)throw Error('Native focus cancelled.');};
+    await assertCurrent();
+    const native = await this.options.focusWindow(target,assertCurrent);
+    await this.options.onNativeCall?.({backend:'open-computer-use',employeeId,sessionId,invocationId:randomUUID(),callId:randomUUID(),
+      tool:'focus_window',toolReason,arguments:{appId:target.appId,windowId:target.windowId},target,
+      result:{content:[{type:'text',text:'Focused the verified native window.'}],structuredContent:{...target,...native},isError:false}});
+    await assertCurrent();
+    return {...target,...native};
+  }
+  private retireInBackground(key:string,session:Session):void{
+    void this.retire(key,session).catch(()=>console.warn('[OpenComputerUse] Owned native runtime closure could not be confirmed.'));
+  }
+  private async retire(key:string,session:Session):Promise<void>{
+    if(session.closing)return session.closing;
+    session.closed=true;
+    if(session.idle)clearTimeout(session.idle);session.active?.reject(Error('Computer runtime closed.'));
+    session.closing=(async()=>{
+      const exited=new Promise<void>(resolve=>{
+        if(session.child.exitCode!==null||session.child.signalCode!==null){resolve();return;}
+        session.child.once('close',()=>resolve());
+      });
+      session.peer.close();
+      await Promise.all([session.worker.terminate(),exited]);
+      await closeOpenComputerAgent(session.agentSocket,session.executable);
+      if(this.sessions.get(key)===session)this.sessions.delete(key);
+    })();
+    return session.closing;
+  }
+  async close(employeeId:string,sessionId:string):Promise<void>{
+    const key=this.key(employeeId,sessionId);await this.opening.get(key)?.catch(()=>{});
+    const session=this.sessions.get(key);if(session)await this.retire(key,session);
+  }
+  async revoke(employeeId:string,sessionId:string):Promise<void>{await this.close(employeeId,sessionId);}
+}

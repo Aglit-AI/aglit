@@ -47,7 +47,10 @@ export async function extendAttachedDeviceAssignments(storage: FileStorageManage
   for (const phone of phones) {
     const employee = merged.find(entry => entry.employeeId === phone.employeeId &&
       (entry.primaryLaptopDeviceId === undefined || entry.primaryLaptopDeviceId === phone.primaryLaptopDeviceId));
-    if (!employee || !['ios_bridge', 'adb', 'app'].includes(phone.connection?.transport) ||
+    // Retained attachments for a previous employee do not belong to this roster.
+    // Preserve their records without granting the current employee their devices.
+    if (!employee) continue;
+    if (!['ios_bridge', 'adb', 'app'].includes(phone.connection?.transport) ||
         phone.connection.hostDeviceId !== phone.primaryLaptopDeviceId ||
         (phone.connection.transport === 'app'
           ? phone.device?.platform !== 'other' || !['printer', 'peripheral'].includes(phone.device.kind)

@@ -1,10 +1,11 @@
+import type { ProviderModelSettings } from './generated/tool-schemas';
 import { generatedEmployeeVoiceGender } from './employee-persona-defaults';
 import type { EmployeeVoiceGender } from './realtime-voice-selection';
 export type AvatarFormat = 'image' | 'gif' | 'vrm';
 export type AvatarSpriteSheet = { columns: number; rows: number; idleFrame: number; blinkFrames: number[] };
 export type AvatarAsset = { name: string; format: AvatarFormat; url: string; talkingUrl?: string; spriteSheet?: AvatarSpriteSheet; mouth?: { x: number; y: number; width: number; height: number } };
 export type AvatarClip = { name: string; url?: string; durationMs: number; motion: 'wave' | 'nod' | 'bounce' | 'none' };
-export type StorybookSettings = { version: 1; avatar: AvatarAsset; background: { color: string; url?: string }; actions: AvatarClip[]; activeAction?: { name: string; at: number }; voice?: string };
+export type StorybookSettings = { version: 1; enabled?: boolean; avatar: AvatarAsset; background: { color: string; url?: string }; actions: AvatarClip[]; activeAction?: { name: string; at: number }; voice?: string };
 export const STORYBOOK_AVATAR_PRESETS: readonly AvatarAsset[] = [
   { name: 'Lucas', format: 'gif', url: '/models/lucas-transparent-idle-v2.gif', mouth: { x: 52.7, y: 68.1, width: 6, height: 3 } },
   { name: 'Lucas · female', format: 'gif', url: '/models/lucas-female-idle-v1.gif', mouth: { x: 51.3, y: 64.2, width: 7, height: 3 } },
@@ -16,9 +17,18 @@ export const DEFAULT_STORYBOOK: StorybookSettings = { version: 1, avatar: { ...S
 export type AvatarSpeech = { speaking: boolean; level: number | null; mouth: number };
 export function mouthEnvelope(speaking: boolean, level: number | null, seconds: number): number {
   if (!speaking) return 0;
-  if (level !== null && Number.isFinite(level)) return Math.min(1, Math.max(0, level * 3));
-  // Native transports may supply speech start/end without output amplitude.
-  return Math.max(0, (Math.sin(seconds * 23) + Math.sin(seconds * 11) * .45) * .45 + .2);
+  const amplitude = level !== null && Number.isFinite(level) ? Math.min(1, Math.max(0, level * 3)) : .85;
+  // Actual output gates speech; articulation prevents a steady open vowel.
+  const articulation = Math.min(1, Math.max(0, .5 + Math.sin(seconds * 24) * .4 + Math.sin(seconds * 43) * .15));
+  return amplitude * articulation;
+}
+export function smoothMouthOpening(current: number, target: number, elapsedSeconds: number): number {
+  const next = Math.min(1, Math.max(0, target));
+  const previous = Math.min(1, Math.max(0, current));
+  const dt = Math.min(.1, Math.max(0, elapsedSeconds));
+  const timeConstant = next > previous ? .035 : .075;
+  const value = previous + (next - previous) * (1 - Math.exp(-dt / timeConstant));
+  return next === 0 && value < .01 ? 0 : value;
 }
 
 /** Custom avatars/voices remain persisted; these are only first-use defaults. */
@@ -30,4 +40,10 @@ export function defaultStorybookForEmployee(name?: string | null, voiceGender?: 
       ? { name: 'Lucas · female', format: 'gif', url: '/models/lucas-female-idle-v1.gif', mouth: { x: 51.3, y: 64.2, width: 7, height: 3 } }
       : { ...STORYBOOK_AVATAR_PRESETS[0], name: 'Lucas · male' },
   };
+}
+
+/** Align untouched voice settings with the storybook fallback; saved selections win. */
+export function withStorybookVoiceDefaults(name: string | null | undefined, settings?: ProviderModelSettings | null): ProviderModelSettings {
+  if (settings?.voiceGender || settings?.realtimeVoice?.trim() || settings?.ttsVoice?.trim()) return { ...settings };
+  return { ...settings, voiceGender: generatedEmployeeVoiceGender(name) ?? 'masculine' };
 }

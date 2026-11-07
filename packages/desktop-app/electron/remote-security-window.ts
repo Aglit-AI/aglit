@@ -3,8 +3,8 @@ import path from 'node:path';
 import type { RemoteSessionService } from '../api/src/services/remote/remote-session-service';
 import type { RemoteSessionSummary } from '@aglit-ai/types';
 
-type Challenge = RemoteSessionSummary['challenges'][number];
-type ApprovalWindow = { window: BrowserWindow; challenge: Challenge; documentUrl: string; approvedChallengeId?: string };
+type Challenge = RemoteSessionSummary['challenges'][number] & { clientInstanceId?: string };
+type ApprovalWindow = { window: BrowserWindow; challenge: Challenge; documentUrl: string; loaded?: boolean; approvedChallengeId?: string };
 
 /** Each requesting identity owns its window. Codes remain on the original native IPC boundary. */
 let initialized = false;
@@ -12,9 +12,30 @@ export function initializeRemoteSecurityWindow(sessions: RemoteSessionService) {
   if (initialized) return;
   initialized = true;
   const windows = new Map<string, ApprovalWindow>();
+  const opening = new Set<string>();
   const hidden = new Set<string>();
-  const key = (challenge: Challenge) => JSON.stringify([challenge.userEmail.trim().toLowerCase(), challenge.deviceFingerprint]);
+  const key = (challenge: Challenge) => JSON.stringify([
+    challenge.userEmail.trim().toLowerCase(),
+    challenge.clientInstanceId || challenge.deviceFingerprint,
+  ]);
   const valid = (challenge: Challenge) => challenge.status === 'pending' && Boolean(challenge.code) && Date.parse(challenge.expiresAt) > Date.now();
+  const showApproval = (entry: ApprovalWindow) => {
+    const window = entry.window;
+    if (!entry.loaded || window.isDestroyed() || !valid(entry.challenge)) return;
+    if (window.isMinimized()) window.restore();
+    if (process.platform === 'darwin') app.focus({ steal: true });
+    // Windows can leave an unfocused popup behind another app. Raise it once,
+    // then restore its normal z-order so approvals do not remain always on top.
+    const wasOnTop = window.isAlwaysOnTop();
+    try {
+      if (process.platform === 'win32' && !wasOnTop) window.setAlwaysOnTop(true);
+      window.show();
+      window.moveTop();
+      window.focus();
+    } finally {
+      if (process.platform === 'win32' && !wasOnTop && !window.isDestroyed()) window.setAlwaysOnTop(false);
+    }
+  };
   const close = (identity: string, entry: ApprovalWindow) => {
     if (windows.get(identity) !== entry) return;
     windows.delete(identity);
@@ -46,11 +67,13 @@ export function initializeRemoteSecurityWindow(sessions: RemoteSessionService) {
     for (const [identity, entry] of windows) {
       const challenge = pending.get(identity);
       if (!challenge || hidden.has(challenge.challengeId)) { close(identity, entry); continue; }
-      if (entry.challenge.challengeId !== challenge.challengeId) entry.approvedChallengeId = undefined;
+      const replaced = entry.challenge.challengeId !== challenge.challengeId;
+      if (replaced) entry.approvedChallengeId = undefined;
       entry.challenge = challenge;
+      if (replaced) showApproval(entry);
     }
     for (const [identity, challenge] of pending) {
-      if (windows.has(identity) || hidden.has(challenge.challengeId)) continue;
+      if (windows.has(identity) || opening.has(identity) || hidden.has(challenge.challengeId)) continue;
       const development = process.env.AGLIT_RUNTIME_MODE === 'development' || process.env.NODE_ENV === 'development';
       const devRenderer = development ? process.env.VITE_DEV_SERVER_URL : undefined;
       const target = new URL(devRenderer || `http://127.0.0.1:${process.env.SERVER_PORT || '49117'}`);
@@ -60,13 +83,21 @@ export function initializeRemoteSecurityWindow(sessions: RemoteSessionService) {
       target.searchParams.set('runtimeName', app.getName());
       target.hash = '';
       const documentUrl = target.href;
-      const created = new BrowserWindow({ width: 480, height: 520, frame: false, resizable: false, minimizable: false, maximizable: false,
-        title: `${app.getName()} — Approve remote device`, show: false, autoHideMenuBar: true, backgroundColor: '#ffffff',
-        webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
+      // Reserve the identity before Electron emits browser-window-created.
+      // Reentrant summary publication must reuse this pending owner.
+      opening.add(identity);
+      let created: BrowserWindow;
+      try {
+        created = new BrowserWindow({ width: 480, height: 520, frame: false, resizable: false, minimizable: false, maximizable: false,
+          title: `${app.getName()} — Approve remote device`, show: false, autoHideMenuBar: true, backgroundColor: '#ffffff',
+          webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
+      } finally {
+        opening.delete(identity);
+      }
       const entry: ApprovalWindow = { window: created, challenge, documentUrl };
       windows.set(identity, entry);
       if (process.platform === 'darwin') created.setWindowButtonVisibility(false);
-      // Separate requests must be visible without silently retargeting a dialog or stealing focus.
+      // Separate requesting identities retain separate, explicitly bound dialogs.
       const [x, y] = created.getPosition();
       const offset = (windows.size - 1) % 8 * 28;
       created.setPosition(x + offset, y + offset);
@@ -79,7 +110,9 @@ export function initializeRemoteSecurityWindow(sessions: RemoteSessionService) {
         if (windows.get(identity) === entry) { hidden.add(entry.challenge.challengeId); windows.delete(identity); }
       });
       void created.loadURL(documentUrl).then(() => {
-        if (windows.get(identity) === entry && valid(entry.challenge) && !created.isDestroyed()) created.showInactive();
+        if (windows.get(identity) !== entry) return;
+        entry.loaded = true;
+        showApproval(entry);
       }).catch(error => {
         console.error('[RemoteSecurityWindow] Failed to load local approval window', { code: typeof error?.code === 'string' ? error.code : 'unknown' });
         close(identity, entry);
@@ -87,8 +120,34 @@ export function initializeRemoteSecurityWindow(sessions: RemoteSessionService) {
     }
   });
   sessions.publishSummaryUpdate();
-  const expiry = setInterval(() => { for (const [identity, entry] of windows) if (!valid(entry.challenge)) close(identity, entry); }, 1000);
+  let refreshing = false;
+  let disposed = false;
+  const expiry = setInterval(() => {
+    for (const [identity, entry] of windows) if (!valid(entry.challenge)) close(identity, entry);
+    if (refreshing || windows.size === 0) return;
+    // Pairing may finish in an API child/generation, whose in-memory summary
+    // listeners are separate from Electron's. Reconcile only existing dialogs
+    // against committed state, without exposing codes or cancelling requests.
+    const candidates = [...windows.entries()].map(([identity, entry]) => ({
+      identity, entry, challengeId: entry.challenge.challengeId,
+    }));
+    refreshing = true;
+    void sessions.getSummary({ refreshFromStorage: true }).then(summary => {
+      if (disposed) return;
+      const pendingIds = new Set(summary.challenges.map(challenge => challenge.challengeId));
+      for (const { identity, entry, challengeId } of candidates) {
+        const completed = summary.sessions.some(session => session.status === 'active' &&
+          session.userEmail.trim().toLowerCase() === entry.challenge.userEmail.trim().toLowerCase() &&
+          session.deviceFingerprint === entry.challenge.deviceFingerprint &&
+          Date.parse(session.lastAccessedAt ?? session.createdAt) >= Date.parse(entry.challenge.createdAt));
+        if (entry.challenge.challengeId === challengeId && !pendingIds.has(challengeId) && completed) close(identity, entry);
+      }
+    }).catch(() => {
+      // A failed read is not evidence that a pending approval was completed.
+    }).finally(() => { refreshing = false; });
+  }, 1000);
   app.once('before-quit', () => {
+    disposed = true;
     unsubscribe(); clearInterval(expiry);
     for (const [identity, entry] of windows) close(identity, entry);
     ipcMain.removeHandler('remote-security-window');

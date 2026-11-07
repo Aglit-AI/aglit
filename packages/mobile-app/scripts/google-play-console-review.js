@@ -4,7 +4,7 @@
  * Google Play Console review-state automation via the Aglit browser tool.
  *
  * Android Publisher API can upload and commit edits, but some account states require
- * the final "send for review" action in Play Console. This helper uses p1_codex_browser
+ * the final "send for review" action in Play Console. This helper uses p1_browser_use
  * through the local Aglit SDK/browser runtime instead of embedding a separate
  * browser automation stack.
  */
@@ -211,21 +211,21 @@ async function executeBrowserTool(sdk, args, timeoutMs) {
   try {
     const response = await Promise.race([
       sdk.executeNativeControl({
-        toolName: 'p1_codex_browser', employeeId: 'root-agent', sessionId: browserToolSessionId,
+        toolName: 'p1_browser_use', employeeId: 'root-agent', sessionId: browserToolSessionId,
         args: { ...args, ...(Number(args.x_aglit_ai_risk_score ?? 85) >= 76 ? { x_aglit_ai_approval_request: args.x_aglit_ai_approval_request || `Approve this Play Console action: ${args.x_aglit_ai_tool_reason || args.action}?` } : {}) }, reason: args.x_aglit_ai_tool_reason || 'Automate Google Play Console review submission',
         timeoutMs,
       }),
       new Promise((_, reject) =>
-        timeout = setTimeout(() => reject(new Error(`p1_codex_browser timed out after ${timeoutMs}ms`)), timeoutMs)
+        timeout = setTimeout(() => reject(new Error(`p1_browser_use timed out after ${timeoutMs}ms`)), timeoutMs)
       ),
     ]);
     const toolResult = sdk.unwrapNativeControlResult(response);
     const text = extractToolText(toolResult, toolResult ? JSON.stringify(toolResult) : '');
     if (!toolResult) {
-      throw new Error('p1_codex_browser returned no tool result.');
+      throw new Error('p1_browser_use returned no tool result.');
     }
     if (toolResult.isError === true) {
-      throw new Error(text || 'p1_codex_browser returned an error.');
+      throw new Error(text || 'p1_browser_use returned an error.');
     }
     return {
       payload: toolResult.returnValue ?? toolResult.result ?? unwrapBrowserPayload(toolResult),

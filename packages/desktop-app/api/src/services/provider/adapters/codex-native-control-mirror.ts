@@ -1,3 +1,6 @@
+import { buildPresentationToolReason } from '../../tool/tool-reason';
+import { createHash } from 'crypto';
+import type { OpenAutomationNativeCall } from '../../core/open-automation-evidence';
 import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import {resolveNativeWindowsApp} from '../../core/window/windows-native-app';
 import { container } from 'tsyringe';
@@ -5,7 +8,6 @@ import * as path from 'path';
 import { getDefaultAppName, type CallToolResult } from '@aglit-ai/types';
 import { PathManager } from '../../../utils/path-manager';
 import { LiveStreamControllerService } from '../../live-stream/live-stream-controller-service';
-import { focusCodexChromeTab } from '../../core/browser/codex-browser-service';
 import { resolveUniqueNativeAppWindow } from '../../core/desktop/codex-cua-service';
 import { CodexNativeControlService } from '../codex-native-control-service';
 import type { AdapterInvocationContext } from '@aglit-ai/runtime-api/provider/contracts';
@@ -55,8 +57,8 @@ export function getCodexNativeControlService(): CodexNativeControlService {
         ...context, ...projection, result: projection.result as unknown as CallToolResult,
       });
     },
-    async focusChromeTab(tabId, assertCurrent) {
-      return focusCodexChromeTab(tabId,assertCurrent);
+    async focusChromeTab() {
+      return { success: false, error: 'Use the scoped open browser focus adapter.' };
     },
     async focusAppWindow(windowId, appId, assertCurrent) {
       const { DesktopService } = await import('../../core/desktop-automation-service');
@@ -105,4 +107,36 @@ export function nativeControlContext(context: Pick<AdapterInvocationContext,
     throw new Error('Native evidence requires the canonical invocation session path.');
   }
   return { employeeId: context.employeeId, sessionId: context.sessionId, sessionPath: context.sessionPath };
+}
+
+/** Records each host-brokered action, including actions inside one JavaScript cell.
+ * Raw typed values and images are not duplicated into audit JSON. */
+export async function recordOpenAutomationNativeCall(call: OpenAutomationNativeCall): Promise<void> {
+  if (!['open-computer-use', 'open-browser-use'].includes(call.backend) ||
+      !/^[a-zA-Z0-9_-]{1,160}$/.test(call.invocationId) ||
+      !/^[a-zA-Z0-9_-]{1,160}$/.test(call.callId) ||
+      !/^[a-zA-Z0-9_./-]{1,160}$/.test(call.tool)) throw new Error('Invalid host-native action receipt.');
+  const context = nativeControlContext({
+    employeeId: call.employeeId, sessionId: call.sessionId,
+    sessionPath: employeeStoragePath(PathManager.getUserDataPath(), call.employeeId, 'sessions', call.sessionId),
+  });
+  const scoped = { ...context, invocationId: call.invocationId };
+  const isError = Boolean(call.result.isError);
+  const title = buildPresentationToolReason(call.toolReason, 'execute', { toolId: call.backend === 'open-browser-use' ? 'p1_browser_use' : 'p1_computer_use' });
+  const controller = getCodexNativeControlService();
+  const evidence = { ...controller.describeRegistryTarget(scoped, call.target), ...await controller.projectRegistryResult(scoped, {
+    type: 'mcp_tool_call', server: call.backend, tool: call.tool, id: call.callId,
+    status: isError ? 'failed' : 'completed', arguments: { title }, result: call.result,
+  }) };
+  const { EmployeeManagementService } = await import('../../agent/employee-management-service');
+  await container.resolve(EmployeeManagementService).recordProviderNativeToolResult({
+    ...context, executionId: `${call.invocationId}:${call.callId}`,
+    toolName: call.backend === 'open-browser-use' ? 'p1_browser_use' : 'p1_computer_use',
+    arguments: { action: 'native_action', native_tool: call.tool, x_aglit_ai_tool_reason: title,
+      arguments_sha256: createHash('sha256').update(JSON.stringify(call.arguments)).digest('hex') },
+    result: { content: [{ type: 'text', text: isError ? `${title} failed.` : title }],
+      isError, _meta: { toolReason: title }, structuredContent: { success: !isError, ...evidence } } as any,
+    metadata: { provider: call.backend, source: 'open_automation', actionLabel: title, toolReason: title,
+      nativeTool: call.tool, nativeCallId: call.callId, ...evidence },
+  });
 }

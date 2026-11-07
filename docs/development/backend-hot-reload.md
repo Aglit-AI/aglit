@@ -64,8 +64,8 @@ Verify the replacement PID, selected input hashes, original identity and changed
 behavior before claiming backend source adoption. A synced source file or live
 renderer alone does not prove that the bundled API changed.
 
-The private Public API has a separate owner and compiled snapshot. Desktop path
-HMR must not restart that owner or the model service.
+The private Public API has a separate Wrangler owner watching its loaded source
+graph. Desktop path HMR must not restart that owner or the model service.
 
 ## Registered Dev devices
 

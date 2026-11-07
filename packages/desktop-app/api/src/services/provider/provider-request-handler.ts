@@ -1,3 +1,4 @@
+import { avatarEmotionHint } from '@aglit-ai/runtime-api/node/avatar/avatar-emotion-hint';
 import { nativeHistoryRequestBinding } from '../../middleware/native-history-routing';
 import { usesResidentCodexOwner } from './codex-resident-policy';
 import { captureSessionEvent } from '../chat/chat-orchestrator-service';
@@ -4213,6 +4214,11 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         codexResidentDeveloperInstructions = composed.developerInstructions;
         codexAmbientContext = composed.ambientContext;
       } else systemPromptForSession = agentConfig ? buildSystemPromptWithAssets(agentConfig, promptOptions) : undefined;
+      const avatarHint = avatarEmotionHint(resolveSessionPath(storageManager, { employeeId, sessionId }), voiceMode === true);
+      if (avatarHint) {
+        if (systemPromptForSession) systemPromptForSession += '\n\n' + avatarHint;
+        if (codexResidentDeveloperInstructions) codexResidentDeveloperInstructions += '\n\n' + avatarHint;
+      }
       if (!areCustomToolsEnabled()) {
         if (systemPromptForSession) systemPromptForSession = `${systemPromptForSession.trim()}\n\n${CUSTOM_TOOLS_DISABLED_PROMPT_SECTION}`;
         if (codexResidentDeveloperInstructions) codexResidentDeveloperInstructions = `${codexResidentDeveloperInstructions.trim()}\n\n${CUSTOM_TOOLS_DISABLED_PROMPT_SECTION}`;

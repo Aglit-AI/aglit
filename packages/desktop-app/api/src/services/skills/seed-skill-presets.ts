@@ -191,7 +191,7 @@ const SECTION_ROWS_RETURN_FORMAT = `{
 }`;
 
 const CHATGPT_SHARED_GUIDANCE = [
-  'Use `p1_codex_browser` for explicitly ChatGPT-specific website tasks. For provider-native image generation/editing requests, use `imagegen` first and treat ChatGPT as a fallback only when imagegen is unavailable or blocked.',
+  'Use `p1_browser_use` for explicitly ChatGPT-specific website tasks. For provider-native image generation/editing requests, use `imagegen` first and treat ChatGPT as a fallback only when imagegen is unavailable or blocked.',
   'Reuse the current ChatGPT tab when possible. Stay in the same conversation or Images workspace unless the page is clearly broken.',
   'Work in Chrome when possible. ChatGPT upload flows, images mode, and Google account chooser handling are most stable there.',
   'Treat login gates, consent dialogs, and plan or upsell prompts separately. Clear only obvious consent UI; do not accept upgrade prompts unless the user asked for that.',
@@ -369,7 +369,7 @@ const buildWebsiteActionContent = (spec: BasicWebsiteSeedSpec, action: string): 
   const actionUrl = spec.actionUrls?.[action];
   if (action === 'open') {
     return withReturnDataFormat(
-      `Use p1_codex_browser action="execute" with documented cua.getTab or cua.createBrowserTab to open ${baseUrl}. Retain the exact native tab binding and use action="capture" for proof.`,
+      `Use p1_browser_use action="execute" with documented cua.getTab or cua.createBrowserTab to open ${baseUrl}. Retain the exact native tab binding and use action="capture" for proof.`,
       OPEN_RETURN_FORMAT
     );
   }
@@ -387,7 +387,7 @@ Search query templates:
       );
     }
     return withReturnDataFormat(
-      `Keep the same tab, submit query text through the site's search UI (use p1_codex_browser action="execute" with native locators for input and read-only tab.playwright.evaluate for inspection), and return top results with URLs.
+      `Keep the same tab, submit query text through the site's search UI (use p1_browser_use action="execute" with native locators for input and read-only tab.playwright.evaluate for inspection), and return top results with URLs.
 
 Search query templates:
 - Broad: "<query>"
@@ -694,7 +694,7 @@ Search query templates:
   }
 
   return withReturnDataFormat(
-    `Run the ${action} workflow in ${spec.name} using p1_codex_browser action="execute" with documented native browser APIs and action="capture" for proof (or p1_codex_computer for native app control).`,
+    `Run the ${action} workflow in ${spec.name} using p1_browser_use action="execute" with documented native browser APIs and action="capture" for proof (or p1_computer_use for native app control).`,
     SECTION_ROWS_RETURN_FORMAT
   );
 };
@@ -711,7 +711,7 @@ const createBasicWebsiteSeedSkill = (spec: BasicWebsiteSeedSpec): SeedSkillPrese
     tags: normalizedTags,
     content: `${spec.name} workflow recipe.
 
-Execution style: keep one active browser tab/window, use p1_codex_browser action="execute" with native locators for input and read-only tab.playwright.evaluate for inspection over desktop clicks, and use p1_codex_computer action="capture" on an existing app binding for visual confirmation when DOM queries are insufficient.
+Execution style: keep one active browser tab/window, use p1_browser_use action="execute" with native locators for input and read-only tab.playwright.evaluate for inspection over desktop clicks, and use p1_computer_use action="capture" on an existing app binding for visual confirmation when DOM queries are insufficient.
 
 Download handling (when applicable): trigger download in-page, then use native waitForEvent("download") before the control click and await download.path() and return saved file paths.`,
     actions: spec.actions.map(action => {
@@ -737,7 +737,7 @@ const YELP_SKILL_PRESET: SeedSkillPreset = {
   website: 'yelp.com',
   tags: ['yelp', 'reviews', 'food', 'restaurants', 'local-search'],
   content: [
-    'Use `p1_codex_browser` for Yelp website actions. Use this skill when browser recovery or manual page inspection is needed to continue a Yelp search without drifting to the wrong tab or the wrong restaurant.',
+    'Use `p1_browser_use` for Yelp website actions. Use this skill when browser recovery or manual page inspection is needed to continue a Yelp search without drifting to the wrong tab or the wrong restaurant.',
     'Keep using the same Yelp tab once a result list or restaurant detail page is opened. Do not scrape some other active tab in the same browser window.',
     'Never accept a restaurant as the result unless the visible page title, URL slug, and heading all plausibly match the intended place.',
     'When handing a restaurant choice to DoorDash, carry forward the exact restaurant title, URL, and strongest dish names from Yelp so the next step stays grounded.',
@@ -792,7 +792,7 @@ const DOORDASH_SKILL_PRESET: SeedSkillPreset = {
   website: 'doordash.com',
   tags: ['doordash', 'delivery', 'food', 'cart', 'restaurant'],
   content: [
-    'Use `p1_codex_browser` for DoorDash website actions. Use this skill when browser recovery or manual verification is needed to keep DoorDash pinned to the correct restaurant tab.',
+    'Use `p1_browser_use` for DoorDash website actions. Use this skill when browser recovery or manual verification is needed to keep DoorDash pinned to the correct restaurant tab.',
     'Keep using the same DoorDash restaurant tab once a store page is opened. Do not scrape whichever tab is merely active in that browser window.',
     'Never claim an item was added to cart unless the returned data or visible cart evidence shows a real item addition. A checklist-only result is not the same as add-to-cart success.',
     'If DoorDash is signed out, blocked, or cannot confidently add anything, return an honest checklist-only result and keep the task incomplete instead of inventing cart success.',
@@ -1049,7 +1049,7 @@ const CORE_SEED_SKILL_PRESETS: readonly SeedSkillPreset[] = [
       'search',
     ],
     content: [
-      'Use `p1_codex_browser` for explicitly ChatGPT-specific website tasks. For generic image generation/editing, provider-native `imagegen` is the first choice when exposed by the provider; use this ChatGPT skill only as a fallback or recovery path.',
+      'Use `p1_browser_use` for explicitly ChatGPT-specific website tasks. For generic image generation/editing, provider-native `imagegen` is the first choice when exposed by the provider; use this ChatGPT skill only as a fallback or recovery path.',
       CHATGPT_SHARED_GUIDANCE,
       'Prefer these page targets by action: `https://chatgpt.com/` for asking and image generation/editing, existing conversation URLs for follow-up work, and the ChatGPT sidebar or search UI for conversation lookup.',
       'If the current ChatGPT tab is already on the right conversation or workspace, continue there rather than opening a new tab.',
@@ -1669,7 +1669,7 @@ If a file path is missing or upload fails, keep the draft unsent and report the 
 
 Send behavior:
 - Use exact email recipient values when available.
-- Click the Gmail Send button directly (p1_codex_browser action="execute" with a native locator click on the Send button).
+- Click the Gmail Send button directly (p1_browser_use action="execute" with a native locator click on the Send button).
 - Do not submit multiple sends for the same draft.
 
 Required verification:

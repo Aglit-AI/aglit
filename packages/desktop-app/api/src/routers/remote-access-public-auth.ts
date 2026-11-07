@@ -105,6 +105,18 @@ const maskRemoteAuthEmailForLog = (email: string | null | undefined): string | n
 };
 
 const resolveWorkspaceAuthEmployeeId = async (req: RemoteAccessRequest): Promise<string | null> => {
+  const expectedDeviceId = extractExpectedDeviceId(req);
+  if (expectedDeviceId && getTrustedOAuthEmail(req)) {
+    const installed = await container.resolve<EmployeeManagementService>('EmployeeManagementService')
+      .getInstalledEmployeeScope(expectedDeviceId);
+    // A remembered public session can contribute obsolete workspace/employee
+    // metadata. It cannot override the verified identity of this installation.
+    // Chat ownership and account/team access are checked independently.
+    if (installed?.employeeId) {
+      req.employeeId = installed.employeeId;
+      return installed.employeeId;
+    }
+  }
   const existingEmployeeId = typeof req.employeeId === 'string' ? req.employeeId.trim() : '';
   if (existingEmployeeId) {
     return existingEmployeeId;
@@ -116,15 +128,6 @@ const resolveWorkspaceAuthEmployeeId = async (req: RemoteAccessRequest): Promise
     const scope = deviceId
       ? await resolveKeyBoundEmployeeScope(getStorageManager(), deviceId)
       : null;
-    if (!scope && deviceId && getTrustedOAuthEmail(req)) {
-      const installed = await container.resolve(SystemSettingsService)
-        .getSetting<string>('remoteAccessDeviceId');
-      if (installed?.trim() === deviceId) {
-        const agent = await container.resolve<EmployeeManagementService>('EmployeeManagementService')
-          .getInstalledEmployee();
-        if (agent?.id) { req.employeeId = agent.id; return agent.id; }
-      }
-    }
     // Cache only this request's authoritative device-bound assignment. A slow
     // lookup must not invent root-agent and return the wrong bootstrap identity.
     if (scope?.employeeId) req.employeeId = scope.employeeId;
@@ -520,8 +523,15 @@ const resolveReferenceAccessForRequest = async (
   body?: PublicAuthRequestBody | null
 ): Promise<AglitReferenceAccess | null> => {
   const deviceId = extractExpectedDeviceId(req, body ?? null);
+  const explicitReferenceId = extractExpectedAglitReferenceId(req, body ?? null);
+  if (!explicitReferenceId && deviceId && getTrustedOAuthEmail(req) &&
+      await container.resolve<EmployeeManagementService>('EmployeeManagementService').getInstalledEmployeeScope(deviceId)) {
+    // The original personal installation has no company metadata prerequisite.
+    // Consolidated viewer/device authorization still owns access to this route.
+    return null;
+  }
   const expectedReferenceId =
-    extractExpectedAglitReferenceId(req, body ?? null) ??
+    explicitReferenceId ??
     (deviceId
       ? (await resolveKeyBoundEmployeeScope(getStorageManager(), deviceId))?.workspaceId
       : undefined);
@@ -712,6 +722,16 @@ async function isCurrentEmailAllowed(
   if (!email) return false;
   const deviceId = await getRemoteAccessService().getRegisteredDeviceId();
   if (!deviceId) return isAllowedEmailForPatterns(email, patterns);
+  const normalizedEmail = email.trim().toLowerCase();
+  if (getAuthenticatedRemoteChannel(req)?.kind === 'viewer' &&
+      extractExpectedDeviceId(req, null) === deviceId &&
+      !extractExpectedAglitReferenceId(req, null) && patterns.length === 0 &&
+      getTrustedOAuthEmail(req) === normalizedEmail &&
+      req.remoteSession?.userEmail.trim().toLowerCase() === normalizedEmail) {
+    // The admitted personal viewer already passed device-key/session validation.
+    // Reading that established channel does not need company membership metadata.
+    return true;
+  }
   let checks = teamEmailChecks.get(req);
   if (!checks) {
     checks = new Map();
@@ -808,6 +828,7 @@ const handleDeviceRemoteRouteAuthState = async (
   const challenge = await remoteSessionService.ensurePendingChallenge(
     {
       userEmail: trustedOAuthEmail,
+      clientInstanceId,
       deviceFingerprint,
       deviceLabel: getRemoteDeviceLabel(req),
       userAgent,
@@ -1029,7 +1050,7 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
         body.encryptionKeyAlgorithm !== undefined && body.encryptionKeyAlgorithm !== 'ECDH-P256')
         throw new Error('Enrollment client keys changed');
       const referenceAccess = await resolveReferenceAccessForRequest(req, body);
-      if (!(await isCurrentEmailAllowed(req, trustedOAuthEmail, normalizeAllowedEmailPatterns({
+      if (team?.account !== trustedOAuthEmail && !(await isCurrentEmailAllowed(req, trustedOAuthEmail, normalizeAllowedEmailPatterns({
         allowedEmailPatterns: referenceAccess?.remoteAccessAllowedEmailPatterns ?? [],
       })))) throw new Error('Enrollment account denied');
       const service = getRemoteSessionService();
@@ -1096,6 +1117,7 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
     );
     const challenge = await remoteSessionService.ensurePendingChallenge({
       userEmail: trustedOAuthEmail,
+      clientInstanceId,
       deviceFingerprint,
       deviceLabel: getRemoteDeviceLabel(req, body),
       userAgent,

@@ -8,6 +8,7 @@ inputs=$1
 node_archive=$2
 [ -f "$inputs/agent.py" ] && [ -f "$inputs/containers.py" ] && [ -f "$inputs/install.sh" ]
 [ -f "$inputs/server.cjs" ] && [ -f "$inputs/dist/index.html" ]
+[ -f "$inputs/configure-linux-appliance.sh" ]
 [ ! -e /etc/aglit-container-engine-version ]
 echo 'eb187837a2230d4047161ac0be008584e16b46f726e9c9490ee35dc6b17d9ba8  '"$node_archive" | sha256sum -c -
 export DEBIAN_FRONTEND=noninteractive
@@ -31,7 +32,7 @@ case "${1:-}" in prereqs) exit 0 ;; esac
 [ -n "${DESTDIR:-}" ]
 script="$DESTDIR/scripts/init-top/udev"
 [ -f "$script" ]
-sed -i '/^udevadm trigger --type=subsystems --action=add$/d;s/^udevadm trigger --type=devices --action=add$/udevadm trigger --type=devices --action=add --subsystem-match=block --subsystem-match=virtio --subsystem-match=pci/' "$script"
+sed -i '/^udevadm trigger --type=subsystems --action=add$/d;s/^udevadm trigger --type=devices --action=add$/udevadm trigger --type=devices --action=add --subsystem-match=block --subsystem-match=virtio --subsystem-match=virtio-ports --subsystem-match=pci/' "$script"
 HOOK
 chmod 755 /etc/initramfs-tools/hooks/aglit-virtio-udev
 update-initramfs -u
@@ -53,9 +54,10 @@ install -d -m 755 /etc/systemd/system/systemd-udev-trigger.service.d
 cat > /etc/systemd/system/systemd-udev-trigger.service.d/aglit-virtio.conf <<'UNIT'
 [Service]
 ExecStart=
-ExecStart=udevadm trigger --type=devices --action=add --subsystem-match=block --subsystem-match=virtio --subsystem-match=pci --subsystem-match=net --subsystem-match=tty
+ExecStart=udevadm trigger --type=devices --action=add --subsystem-match=block --subsystem-match=virtio --subsystem-match=virtio-ports --subsystem-match=pci --subsystem-match=net --subsystem-match=tty
 UNIT
 # Images contain software and empty project directories, never SSH grants or login accounts.
+sh "$inputs/configure-linux-appliance.sh"
 usermod -L root
 systemctl disable ssh.service ssh.socket 2>/dev/null || true
 systemctl mask serial-getty@ttyAMA0.service

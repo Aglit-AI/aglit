@@ -1,4 +1,4 @@
-import { Alert, AppState } from 'react-native';
+import { AppState } from 'react-native';
 import { MOBILE_TOOL_APPROVAL_TIMEOUT_MS } from './toolTrust';
 
 let pendingApproval: object | null = null;
@@ -7,6 +7,7 @@ let pendingApproval: object | null = null;
 export async function requestMobileToolApproval(input: Readonly<{ action: string }>, signal: AbortSignal, computerLabel = 'This mobile computer', present?: (input: Readonly<{ action: string }>, signal: AbortSignal) => Promise<boolean>): Promise<() => boolean> {
   if (signal.aborted || AppState.currentState !== 'active') return () => false;
   if (pendingApproval) throw new Error('Another mobile action is awaiting approval');
+  if (!present) throw new Error('Open the computer approval view to review this action');
   const details = JSON.stringify({ computer: computerLabel, request: input }, null, 2).replace(/[\u202a-\u202e\u2066-\u2069]/g, character =>
     `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`);
   // Never approve a request whose exact contents cannot be shown by this bounded native dialog.
@@ -45,9 +46,7 @@ export async function requestMobileToolApproval(input: Readonly<{ action: string
         void present(input, presentation.signal).then(allowed => { if (allowed) approve(); else reject(); }, reject);
         return;
       }
-      Alert.alert('Approve mobile action?', 'Review the exact action requested by the agent. Page content cannot approve it.\n\n' + details,
-        [{ text: 'Reject', style: 'cancel', onPress: reject }, { text: 'Approve', onPress: approve }],
-        { cancelable: true, onDismiss: () => { if (!decided) reject(); } });
+
     } catch { reject(); }
   });
 }

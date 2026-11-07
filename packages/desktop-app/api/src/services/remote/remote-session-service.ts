@@ -79,6 +79,7 @@ type DeviceEncryptionMaterial = {
 };
 
 type StoredChallenge = RemoteTwoFactorChallenge & {
+  clientInstanceId?: string;
   code: string | null;
   pairingOnly?: boolean;
 };
@@ -125,6 +126,7 @@ export const REMOTE_SESSION_COOKIE_MAX_AGE_MS = Number.isFinite(SESSION_LIFETIME
   : null;
 
 interface ChallengeContext {
+  clientInstanceId?: string | null;
   userEmail: string;
   deviceFingerprint: string;
   deviceLabel?: string | null;
@@ -947,33 +949,40 @@ export class RemoteSessionService {
     const label = this.buildDeviceLabel(context.deviceLabel ?? summary);
     const sanitizedUA = this.sanitizeUserAgent(context.userAgent);
 
-    const pending = Array.from(this.challenges.values()).find(challenge => {
-      return (
-        challenge.userEmail === normalizedEmail &&
-        challenge.deviceFingerprint === context.deviceFingerprint &&
-        challenge.status === 'pending'
-      );
-    });
-
+    const clientInstanceId = context.clientInstanceId?.trim() || undefined;
+    const matching = Array.from(this.challenges.values()).filter(challenge =>
+      challenge.userEmail === normalizedEmail && challenge.status === 'pending' &&
+      ((clientInstanceId && challenge.clientInstanceId === clientInstanceId) ||
+        challenge.deviceFingerprint === context.deviceFingerprint)
+    ).sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+    const pending = options.reset === true ? undefined : matching[0];
     const nowIso = this.now();
+    // Keep one existing code and its expiry/attempt budget. Only an explicit
+    // resend replaces it; reconnects do not create additional approvals.
+    for (const duplicate of matching) {
+      if (duplicate === pending) continue;
+      duplicate.status = 'revoked';
+      duplicate.revokedAt = nowIso;
+      duplicate.code = null;
+      for (const [id, exchange] of this.pairingExchanges) {
+        if (exchange.challengeId === duplicate.challengeId) this.pairingExchanges.delete(id);
+      }
+    }
 
-    if (pending && options.reset !== true) {
+    if (pending) {
+      pending.clientInstanceId = clientInstanceId ?? pending.clientInstanceId;
       pending.deviceLabel = label;
       pending.ipAddress = context.ipAddress ?? pending.ipAddress ?? null;
       pending.userAgent = sanitizedUA ?? pending.userAgent ?? null;
       pending.userAgentSummary = summary ?? pending.userAgentSummary ?? null;
       this.markDirty();
       await this.persistState();
+      this.emitSummaryUpdate();
       return this.toChallenge(pending, false);
     }
 
-    if (pending && options.reset === true) {
-      pending.status = 'revoked';
-      pending.revokedAt = nowIso;
-      pending.code = null;
-    }
-
     const challenge: StoredChallenge = {
+      clientInstanceId,
       challengeId: randomUUID(),
       userEmail: normalizedEmail,
       deviceFingerprint: context.deviceFingerprint,
@@ -1007,7 +1016,7 @@ export class RemoteSessionService {
     const challenge = this.challenges.get(binding.challengeId);
     const expiresAt = challenge ? Date.parse(challenge.expiresAt) : NaN;
     if (!Number.isFinite(expiresAt) || !challenge || challenge.userEmail !== binding.authenticatedEmail ||
-        challenge.deviceFingerprint !== this.computeDeviceFingerprint(binding.authenticatedEmail, userAgent, binding.clientInstanceId) ||
+        (challenge.clientInstanceId ? challenge.clientInstanceId !== binding.clientInstanceId : challenge.deviceFingerprint !== this.computeDeviceFingerprint(binding.authenticatedEmail, userAgent, binding.clientInstanceId)) ||
         challenge.status !== 'pending' || !challenge.code ||
         expiresAt <= Date.now() || challenge.attempts >= MAX_CHALLENGE_ATTEMPTS) {
       throw new Error('Device pairing challenge unavailable; request a new code.');
@@ -1052,7 +1061,7 @@ export class RemoteSessionService {
     if (!exchange.finish || exchange.context !== devicePairingContext(binding) || exchange.expiresAt <= Date.now() ||
         !challenge || challenge.status !== 'pending' || !challenge.code ||
         challenge.userEmail !== binding.authenticatedEmail ||
-        challenge.deviceFingerprint !== this.computeDeviceFingerprint(binding.authenticatedEmail, context.userAgent, binding.clientInstanceId)) {
+        (challenge.clientInstanceId ? challenge.clientInstanceId !== binding.clientInstanceId : challenge.deviceFingerprint !== this.computeDeviceFingerprint(binding.authenticatedEmail, context.userAgent, binding.clientInstanceId))) {
       throw new Error('Device pairing verification failed.');
     }
     const pairingKey = exchange.finish(message);

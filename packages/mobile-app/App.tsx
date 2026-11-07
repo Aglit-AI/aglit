@@ -542,6 +542,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   // to force a fresh authenticated navigation while keeping reloads deterministic within the run.
   const webViewRuntimeCacheBustRef = useRef(Date.now().toString(36));
   const [isMobileWebViewRenderReady, setIsMobileWebViewRenderReady] = useState(false);
+  const [isMobileWebDocumentLoaded, setIsMobileWebDocumentLoaded] = useState(false);
   const [mobileWebViewReadySessionId, setMobileWebViewReadySessionId] = useState<string | null>(
     null
   );
@@ -1336,7 +1337,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       setLaunchScopedChatTarget(target);
       setExternalLaunchRevision(value => value + 1);
       persistScopedMobileChatTarget(target, remoteEmployeeAccount);
-      localComputers.close();
+      localComputers.leave();
     };
     const inspectEmployee = async (id: string) => {
       if (!roster().some(device => device.deviceId === id)) throw new Error('Employee unavailable');
@@ -1353,7 +1354,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         // Retry must refresh the authenticated inventory, not replay its cached error.
         const devices = await loadRemoteDevices();
         if (!devices || mobileRosterRef.current.account !== remoteEmployeeAccount) throw new Error('Employee list unavailable');
-        return { employees: devices.map(device => ({ id: device.deviceId, name: device.deviceName, ...(device.employeeTeam ? { team: device.employeeTeam.name } : {}) })) };
+        return { employees: devices.map(device => ({ id: device.deviceId, name: device.deviceName, ...(device.employeeTeam ? { team: device.employeeTeam.name } : {}), ...(device.lastDesktopFrameUrl ? { lastDesktopFrameUrl: device.lastDesktopFrameUrl } : {}), ...(device.lastDesktopFrameUpdatedAt ? { lastDesktopFrameUpdatedAt: device.lastDesktopFrameUpdatedAt } : {}), ...(device.platform ? { platform: device.platform } : {}) })) };
       },
       async editRemote({ id }: { id: string }) {
         const { employeeId } = await inspectEmployee(id);
@@ -1366,7 +1367,12 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         pendingRemoteSettings.current = null;
         // The authenticated device route resolves its installed employee. Navigation
         // must also remain available when ensureSession needs that route to verify.
-        openRemoteEmployee(id, '');
+        let employeeId = '';
+        if (remoteSessionByDeviceRef.current[id]?.sessionToken) {
+          try { employeeId = (await inspectEmployee(id)).employeeId; }
+          catch { /* The destination still presents its normal verification flow. */ }
+        }
+        openRemoteEmployee(id, employeeId);
       },
       async removeRemote({ id }: { id: string }) {
         if (!roster().some(device => device.deviceId === id)) throw new Error('Employee unavailable');
@@ -1462,7 +1468,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     const pendingLaunchTarget = notificationChatTarget ?? launchScopedChatTarget;
     if (
       pendingLaunchTarget &&
-      !matchesNotificationChatScope(pendingLaunchTarget, mobileWebChatDeviceId) &&
+      pendingLaunchTarget.deviceId?.trim() !== mobileWebChatDeviceId &&
       (!cachedSource || cachedSource.launchRevision !== externalLaunchRevision)
     ) {
       return cachedSource?.source ?? null;
@@ -1645,7 +1651,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
 
   useEffect(() => {
     const cached = webViewSourceCacheRef.current;
-    if (!isMobileWebViewRenderReady || !cached || cached.launchRevision === externalLaunchRevision || !mobileWebChatDeviceId) return;
+    if ((!isMobileWebViewRenderReady && !isMobileWebDocumentLoaded) || !cached || cached.launchRevision === externalLaunchRevision || !mobileWebChatDeviceId) return;
     const target = notificationChatTarget ?? launchScopedChatTarget;
     if (!target || target.deviceId?.trim() !== mobileWebChatDeviceId) return;
     const url = buildMobileRemoteChatUrl(target.employeeId ?? effectiveMobileWebRouteEmployeeId, {
@@ -1664,7 +1670,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         window.dispatchEvent(new Event('aglitMobileBridgeRuntimeUpdated'));
       })(); true;
     `)) cached.launchRevision = externalLaunchRevision;
-  }, [externalLaunchRevision, isMobileWebViewRenderReady, mobileWebChatDeviceId, notificationChatTarget, launchScopedChatTarget, effectiveMobileWebRouteEmployeeId, mobileWebBridgeScript]);
+  }, [externalLaunchRevision, isMobileWebViewRenderReady, isMobileWebDocumentLoaded, mobileWebChatDeviceId, notificationChatTarget, launchScopedChatTarget, effectiveMobileWebRouteEmployeeId, mobileWebBridgeScript]);
 
   const acceptWebSessionSnapshot = useCallback(
     async (value: unknown): Promise<boolean> => {
@@ -2677,6 +2683,11 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
 
   const handleMobileRemoteRouteChanged = useCallback(
     (route: MobileEmployeeRouteTarget) => {
+      const pendingLaunch = notificationChatTarget ?? launchScopedChatTarget;
+      const cached = webViewSourceCacheRef.current;
+      // The previous document must not overwrite a pending native launch.
+      if (pendingLaunch && pendingLaunch.deviceId !== route.deviceId && cached &&
+          cached.launchRevision !== externalLaunchRevision) return;
       const currentSelection = useMobileRemoteSelectionStore.getState();
       const employeeScopeChanged = isMobileEmployeeRouteTargetChange(route, {
         deviceId: currentSelection.selectedDeviceId,
@@ -2733,7 +2744,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         updateWebView: false,
       });
     },
-    [applyRemoteSessionForDevice, setRemoteSelection, userEmail]
+    [applyRemoteSessionForDevice, setRemoteSelection, userEmail, notificationChatTarget, launchScopedChatTarget, externalLaunchRevision]
   );
 
   const runtime = {
@@ -3268,6 +3279,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         safeAreaInsets={authenticatedWebContentInset}
         onMessage={event => { event.persist?.(); void (async () => { if (!computerDocument || !await computerDocument.handle(event)) await handleWebViewMessage(event); })(); }}
         onLoadStart={event => {
+          setIsMobileWebDocumentLoaded(false);
           computerDocument?.reset();
           // The Android WebView also reports in-app history changes as navigation.
           // Keep the mounted UI visible while those routes change inside the WebView.
@@ -3285,6 +3297,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
           setWebViewDebugLabel(`Loading ${url}`);
         }}
         onLoadEnd={event => {
+          setIsMobileWebDocumentLoaded(true);
           const nativeEvent = event?.nativeEvent;
           // HTML completion does not prove that the hashed module graph
           // hydrated. The bridge promotes readiness only after the shared web
@@ -3351,7 +3364,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   if (localComputers.active) retainedComputer.current = localComputers.active;
   const mountedComputer = localComputers.active ?? retainedComputer.current;
   const invitationVisible = Boolean(pendingInvitation.teamId && !shouldShowNativeLogin && !isSwitchingAccount);
-  const computerVisible = Boolean((localComputers.visible || (openMobileComputerAutomatically && localComputers.active)) && !nativeAccountRequested && !isSwitchingAccount && !invitationVisible);
+  const computerVisible = Boolean(mobileComputerAccount && localComputers.active && localComputers.computers && localComputers.visible && !nativeAccountRequested && !isSwitchingAccount && !invitationVisible);
   const remoteSurfaceMounted = useRef(false);
   if (mobileWebChatSource) remoteSurfaceMounted.current = true;
   const remoteSurfaceVisible = !shouldShowNativeLogin && !isSwitchingAccount &&

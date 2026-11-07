@@ -30,13 +30,15 @@ async function start() {
   const httpConfig = original.vars.PUBLIC_API_HTTP_CONFIG ?? original.vars;
   const config = {
     name: 'aglit-private-development-api',
-    // Serve only the last compiled worker; editing source must not restart auth.
-    main: path.join(os.homedir(), '.aglit-ai/pipelines/private-dev-api-snapshot/public-api-worker.mjs'),
-    no_bundle: true,
+    // Wrangler watches the loaded API source graph and reloads this local Worker.
+    // Signing keys, accounts and storage remain in the original private state.
+    main: path.join(packageRoot, 'src/worker/public-api-worker.ts'),
+    no_bundle: false,
     find_additional_modules: false,
     compatibility_date: original.compatibility_date,
     compatibility_flags: original.compatibility_flags,
-    alias: {'@aglit-ai/types/generated/public-api-types': path.join(root, 'packages/types/src/generated/public-api-types.ts')},
+    alias: {'@aglit-ai/types/generated/public-api-types': path.join(root, 'packages/types/src/generated/public-api-types.ts'),
+      '@aglit-ai/types/task-email-template': path.join(root, 'packages/types/src/task-email-template.ts')},
     assets: {...original.assets, directory: path.join(packageRoot, 'remote-access-dev-dist')},
     kv_namespaces: original.kv_namespaces.map(({binding}) => ({binding, id: crypto.createHash('md5').update('aglit-private-development:' + binding).digest('hex'), remote: false})),
     r2_buckets: (original.r2_buckets || []).map(({binding}) => ({binding, bucket_name: 'aglit-private-dev-' + binding.toLowerCase().replaceAll('_', '-'), remote: false})),

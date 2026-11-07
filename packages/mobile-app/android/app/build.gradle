@@ -6,7 +6,10 @@ def projectRoot = rootDir.getAbsoluteFile().getParentFile().getAbsolutePath()
 def linuxRoot = new File(findProperty('AGLIT_ANDROID_LINUX_ROOT') ?: new File(System.getProperty('user.home'), '.aglit-ai/pipelines/mobile-linux-android').absolutePath)
 def linuxEnabled = (findProperty('aglitLinuxEnabled') ?: 'false').toString().toBoolean()
 if (linuxEnabled && (!new File(linuxRoot, 'jniLibs/arm64-v8a/libaglit_linux_qemu.so').isFile() ||
-    !new File(linuxRoot, 'assets/LinuxBootstrap/debian-containers-v2.qcow2').isFile())) {
+    !new File(linuxRoot, 'assets/LinuxBootstrap/debian-containers-v2.qcow2').isFile() ||
+    !new File(linuxRoot, 'assets/LinuxBootstrap/boot.json').isFile() ||
+    !new File(linuxRoot, 'assets/LinuxBootstrap/linux-kernel').isFile() ||
+    !new File(linuxRoot, 'assets/LinuxBootstrap/linux-initrd').isFile())) {
     throw new GradleException('Prepare verified Android Linux native inputs before enabling Linux')
 }
 

@@ -5,21 +5,27 @@ import {
 import { getNativeRemoteBootstrapKeys, getNativeRemoteDeviceId, isNativeRemoteSessionContext } from '@aglit-ai/public-api-client/browser-native-bootstrap';
 import { createRemoteBootstrapNonce } from '@aglit-ai/public-api-client/browser-remote-session-manager';
 import { MOBILE_REMOTE_ROUTE_CHANGED_MESSAGE_TYPE } from '@aglit-ai/types';
-import { getRemoteSessionClientId } from '../config/api';
+import { getRemoteSessionClientId, getRemoteUserEmail } from '../config/api';
 import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { loadRemoteDeviceInventory } from '../stores/remoteDeviceInventory';
 import { authenticateRemoteSurface, checkRemoteSurfaceAuth } from './remoteSurfaceAuthApi';
 
-export type DeviceApprovalChallenge = { deviceId: string; challengeId: string; clientInstanceId: string };
+export type DeviceApprovalChallenge = { deviceId: string; challengeId: string; clientInstanceId: string; expiresAt?: number };
 export type AcceptedDeviceApproval = {
   account: string; deviceId: string; challengeId: string; clientInstanceId: string;
   signingPublicKey: string; encryptionPublicKey: string;
   prepared: PreparedRemoteDevicePairing; expiresAt: number;
 };
 let pendingApproval: AcceptedDeviceApproval | null = null;
+let approvalRequestEpoch = 0;
+const approvalRequests = new Map<string, { reset: boolean; promise: Promise<DeviceApprovalChallenge[]> }>();
+const pendingChallengeSets = new Map<string, { expiresAt: number; challenges: DeviceApprovalChallenge[] }>();
 export const clearPendingDeviceApproval = () => {
   pendingApproval = null;
+  approvalRequestEpoch++;
+  approvalRequests.clear();
+  pendingChallengeSets.clear();
   useRemoteBootstrapStore.getState().setBootstrapState({ pendingDeviceApprovalId: null });
 };
 export function takePendingDeviceApproval(account: string, deviceId: string) {
@@ -49,6 +55,7 @@ async function eachBounded<T>(items: T[], run: (item: T) => Promise<void>, done:
 
 export async function requestAccountDeviceApprovals(account: string, currentDeviceId: string | null,
   current: () => boolean, reset = false): Promise<DeviceApprovalChallenge[]> {
+  account = account.trim().toLowerCase();
   const identity = await approvalIdentity(account);
   if (!current()) return [];
   const inventory = await loadRemoteDeviceInventory().catch(() => null);
@@ -56,48 +63,88 @@ export async function requestAccountDeviceApprovals(account: string, currentDevi
   const devices = Array.isArray(inventory?.devices) ? inventory.devices : [];
   const ids = [...new Set([currentDeviceId, ...devices.map(device => device.deviceId)]
     .filter((id): id is string => typeof id === 'string' && !!id.trim()))];
-  const allowedIds = new Set(ids);
-  const challenges: DeviceApprovalChallenge[] = [];
-  const readChallenge = async (deviceId: string, resetChallenge: boolean) => {
-    const result = await checkRemoteSurfaceAuth({ deviceId, pairDevice: true, resetChallenge,
-      includeRemoteSessionToken: false, timeoutMs: 30000,
-      headers: { ...headers(), 'X-Aglit-Client-Instance': identity.clientInstanceId } });
-    const challenge = result.payload?.challenge as { challengeId?: unknown; issuerDeviceId?: unknown } | undefined;
-    if (!result.ok || typeof challenge?.challengeId !== 'string' || !challenge.challengeId) return null;
-    // A relay hint cannot add a destination to the authenticated account roster.
-    const issuer = typeof challenge.issuerDeviceId === 'string' && allowedIds.has(challenge.issuerDeviceId)
-      ? challenge.issuerDeviceId : deviceId;
-    return { deviceId: issuer, challengeId: challenge.challengeId, clientInstanceId: identity.clientInstanceId };
-  };
-  await eachBounded(ids, async deviceId => {
-    try {
-      const challenge = await readChallenge(deviceId, false);
-      if (challenge && current()) challenges.push(challenge);
-    } catch { /* Another available account device can approve. */ }
-  }, () => !current());
-  if (!current()) return [];
-  if (getRemoteSessionClientId() !== identity.clientInstanceId)
-    throw Error('The device identity changed. Request a new approval.');
-  // A runtime may expose several account device aliases for the same challenge.
-  // Resetting each alias independently revokes the code another alias just displayed.
-  const grouped = [...new Map(challenges.map(challenge => [challenge.challengeId, challenge])).values()];
-  if (!grouped.length) throw Error('No devices could receive the approval request. Try again.');
-  if (!reset) return grouped;
-  const refreshed: DeviceApprovalChallenge[] = [];
-  await eachBounded(grouped, async challenge => {
-    let next: DeviceApprovalChallenge | null = null;
-    try { next = await readChallenge(challenge.deviceId, true); }
-    catch {
-      // A reset timeout has an unknown outcome. Read its result without replaying it.
-      try { next = await readChallenge(challenge.deviceId, false); } catch { /* Keep other issuers available. */ }
+  const key = JSON.stringify([account, identity.clientInstanceId, identity.signingPublicKey,
+    identity.encryptionPublicKey, [...ids].sort()]);
+  const existing = approvalRequests.get(key);
+  if (existing) {
+    await existing.promise;
+    if (!current()) return [];
+    // A normal read can join a resend. A resend must still rotate a normal read's
+    // pending challenges, but concurrent resends must perform that rotation once.
+    if (reset && !existing.reset) return requestAccountDeviceApprovals(account, currentDeviceId, current, true);
+    return current() ? existing.promise : [];
+  }
+  const cached = pendingChallengeSets.get(key);
+  if (!reset && cached && cached.expiresAt > Date.now()) return cached.challenges;
+  pendingChallengeSets.delete(key);
+  const epoch = approvalRequestEpoch;
+  const scopeCurrent = () => epoch === approvalRequestEpoch &&
+    getRemoteUserEmail()?.trim().toLowerCase() === account &&
+    getRemoteSessionClientId() === identity.clientInstanceId;
+  const request = { reset, promise: Promise.resolve<DeviceApprovalChallenge[]>([]) };
+  request.promise = (async () => {
+    const allowedIds = new Set(ids);
+    const challenges: DeviceApprovalChallenge[] = reset && cached && cached.expiresAt > Date.now()
+      ? [...cached.challenges] : [];
+    const issuers = new Set<string>();
+    const readChallenge = async (deviceId: string, resetChallenge: boolean) => {
+      if (!scopeCurrent()) return null;
+      const result = await checkRemoteSurfaceAuth({ deviceId, pairDevice: true, resetChallenge,
+        includeRemoteSessionToken: false, timeoutMs: 30000,
+        headers: { ...headers(), 'X-Aglit-Client-Instance': identity.clientInstanceId } });
+      const challenge = result.payload?.challenge as { challengeId?: unknown; issuerDeviceId?: unknown; expiresAt?: unknown } | undefined;
+      if (!scopeCurrent() || !result.ok || typeof challenge?.challengeId !== 'string' || !challenge.challengeId) return null;
+      // A relay hint cannot add a destination to the authenticated account roster.
+      const issuer = typeof challenge.issuerDeviceId === 'string' && allowedIds.has(challenge.issuerDeviceId)
+        ? challenge.issuerDeviceId : deviceId;
+      issuers.add(issuer);
+      return { deviceId: issuer, challengeId: challenge.challengeId, clientInstanceId: identity.clientInstanceId,
+        expiresAt: typeof challenge.expiresAt === 'string' ? Date.parse(challenge.expiresAt) : 0 };
+    };
+    const discover = async (deviceId: string) => {
+      if (issuers.has(deviceId)) return;
+      try {
+        const challenge = await readChallenge(deviceId, false);
+        if (challenge && scopeCurrent()) challenges.push(challenge);
+      } catch { /* Another available account device can approve. */ }
+    };
+    // Resolve the selected alias before querying its canonical issuer in parallel.
+    // Resending an unexpired set already knows its issuers; rotate only those.
+    if (!challenges.length) {
+      if (currentDeviceId && ids.includes(currentDeviceId)) await discover(currentDeviceId);
+      await eachBounded(ids.filter(id => id !== currentDeviceId), discover, () => !scopeCurrent());
     }
-    if (next && current()) refreshed.push(next);
-  }, () => !current());
-  if (!current()) return [];
-  if (getRemoteSessionClientId() !== identity.clientInstanceId)
-    throw Error('The device identity changed. Request a new approval.');
-  if (!refreshed.length) throw Error('Unable to request a new approval. Keep an approving device online and try again.');
-  return [...new Map(refreshed.map(challenge => [challenge.challengeId, challenge])).values()];
+    if (!scopeCurrent()) return [];
+    // Several aliases can still resolve to one runtime. Never reset that issuer twice.
+    const grouped = [...new Map(challenges.map(challenge => [challenge.challengeId, challenge])).values()];
+    if (!grouped.length) throw Error('No devices could receive the approval request. Try again.');
+    if (!reset) return grouped;
+    const refreshed: DeviceApprovalChallenge[] = [];
+    await eachBounded(grouped, async challenge => {
+      let next: DeviceApprovalChallenge | null = null;
+      try { next = await readChallenge(challenge.deviceId, true); }
+      catch {
+        // A reset timeout has an unknown outcome. Read without replaying the reset.
+        try { next = await readChallenge(challenge.deviceId, false); } catch { /* Keep other issuers available. */ }
+      }
+      if (next && scopeCurrent()) refreshed.push(next);
+    }, () => !scopeCurrent());
+    if (!scopeCurrent()) return [];
+    if (!refreshed.length) throw Error('Unable to request a new approval. Keep an approving device online and try again.');
+    return [...new Map(refreshed.map(challenge => [challenge.challengeId, challenge])).values()];
+  })().then(challenges => {
+    const expiresAt = Math.min(...challenges.map(challenge => challenge.expiresAt ?? 0));
+    if (scopeCurrent() && challenges.length && Number.isFinite(expiresAt) && expiresAt > Date.now()) {
+      pendingChallengeSets.set(key, { expiresAt, challenges });
+      while (pendingChallengeSets.size > 8) pendingChallengeSets.delete(pendingChallengeSets.keys().next().value!);
+    }
+    return challenges;
+  }).finally(() => {
+    if (approvalRequests.get(key) === request) approvalRequests.delete(key);
+  });
+  approvalRequests.set(key, request);
+  const result = await request.promise;
+  return current() ? result : [];
 }
 
 export async function findAcceptedDevice(account: string, challenges: DeviceApprovalChallenge[], code: string,

@@ -38,7 +38,8 @@ The bundled browser implementation can handle website content, browsing activity
 authentication flows and user-selected data. Do not claim that it handles no user
 data or that all processing is local. Keep the declared remote-code behavior
 consistent with task-specific browser instructions and user-authored scripts.
-The upstream browser-code redistribution license remains unverified.
+The browser implementation is MIT-licensed iFurySt/open-browser-use, pinned in
+`open-browser-use-receipt.json`; its redistribution license is included in the package.
 
 ## Upload and review
 

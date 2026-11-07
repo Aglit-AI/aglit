@@ -87,4 +87,4 @@ Important:
 
 ## 2) Google Search Console website workflows
 
-Use `p1_codex_browser` to open Search Console, inspect the correct property, and submit or inspect URLs through its native browser APIs. Preserve the authenticated tab and capture proof of the visible outcome. The API-backed scheduled report above remains available independently of browser control.
+Use `p1_browser_use` to open Search Console, inspect the correct property, and submit or inspect URLs through its native browser APIs. Preserve the authenticated tab and capture proof of the visible outcome. The API-backed scheduled report above remains available independently of browser control.

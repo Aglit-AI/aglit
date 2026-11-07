@@ -1,0 +1,282 @@
+#!/usr/bin/env python3
+"""Bound disposable build data without inspecting authored checkouts or VM disks."""
+import argparse, contextlib, glob, hashlib, json, os, pathlib, plistlib, re
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
+import shutil, stat, subprocess, sys, tempfile, time
+
+GIB = 1024 ** 3
+LABEL = 'ai.aglit.disposable-build-budget'
+STATE = pathlib.Path.home() / 'Library/Application Support/Aglit Storage Budget'
+PROTECTED = {'.git', '.ssh', '.codex', '.claude', 'profiles', 'user-data', 'keychains', 'signing', 'credentials.json', 'auth.json', 'pnpm', 'native-pnpm-store', 'metadata', 'node_modules', 'store'}
+PATTERNS = [
+    ('.aglit-ai/pipelines/cache/*', 0),
+    ('.aglit-ai/pipelines/*/release/*', 2),
+    ('.aglit-ai/pipelines/*/.build/releases/*', 2),
+    ('.aglit-ai/pipelines/*/go-cache/*', 0),
+    ('.aglit-ai/pipelines/*/*/target/*', 0),
+    ('.aglit-ai/pipelines/*/builds/*/*/source/packages/mobile-app/android/app/build/intermediates/*', 0),
+    ('Projects/personas-worktrees/*/apps/*/.build/releases/*', 2),
+    ('Library/Developer/Xcode/DerivedData/*', 0),
+    ('Library/Developer/Xcode/Archives/*/*.xcarchive', 2),
+]
+MAX_BYTES = 40 * GIB
+MAX_ENTRIES = 200000
+QUIET_SECONDS = 2 * 3600
+
+class Deferred(Exception):
+    pass
+
+def disk():
+    value = shutil.disk_usage(pathlib.Path.home())
+    return {'freeBytes': value.free, 'totalBytes': value.total,
+            'reserveBytes': min(50 * GIB, int(value.total * .20))}
+
+def persist(value):
+    STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
+    file = STATE / 'status.json'
+    data = (json.dumps(value, indent=2) + '\n').encode()
+    if len(data) > 65536:
+        raise Deferred('status-budget')
+    fd, temp = tempfile.mkstemp(prefix='.status-', dir=STATE)
+    try:
+        with os.fdopen(fd, 'wb') as stream:
+            stream.write(data)
+        os.replace(temp, file)
+    finally:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(temp)
+
+def stamp(p):
+    s = p.lstat()
+    return (s.st_dev, s.st_ino, s.st_mtime_ns)
+
+def native_references():
+    if sys.platform != 'darwin':
+        raise Deferred('native-platform-unavailable')
+    ps = subprocess.run(['/bin/ps', '-axo', 'pid=,args='], capture_output=True,
+                        text=True, timeout=10, check=True).stdout
+    if re.search(r'(?:^|[ /])(?:pnpm|npm|npx|uv|pip3?|go|cargo|rustc|clang(?:\+\+)?|gcc|cmake|ninja|xcodebuild|gradle|bundle|pod)(?:\.c?js)?(?:\s|$)', ps, re.MULTILINE):
+        raise Deferred('build-or-package-writer-active')
+    opened = subprocess.run(['/usr/sbin/lsof', '-nP', '-Fpcn'], capture_output=True,
+                            text=True, timeout=30)
+    if opened.returncode not in (0, 1) or any(x in opened.stderr.lower() for x in ('permission denied', 'can\'t stat', 'cannot stat')):
+        raise Deferred('native-file-inventory-incomplete')
+    pins = []
+    for folder in [pathlib.Path.home() / 'Library/LaunchAgents', pathlib.Path('/Library/LaunchAgents')]:
+        if not folder.is_dir():
+            continue
+        for p in list(folder.glob('*.plist'))[:500]:
+            try:
+                with p.open('rb') as stream:
+                    value = plistlib.load(stream)
+                pins.extend([value.get('Program', ''), value.get('WorkingDirectory', '')])
+                pins.extend(value.get('ProgramArguments', []))
+            except (OSError, ValueError, plistlib.InvalidFileException):
+                raise Deferred('service-pin-inventory-incomplete')
+    return ps + '\n' + opened.stdout + '\n' + '\n'.join(str(x) for x in pins)
+
+def measure(p, deadline, remaining):
+    initial = stamp(p)
+    bytes_used = 0
+    newest = 0
+    seen = set()
+    for root, dirs, files in os.walk(p, followlinks=False):
+        if time.monotonic() > deadline:
+            raise Deferred('scan-time-budget')
+        dirs[:] = [n for n in dirs if not pathlib.Path(root, n).is_symlink()]
+        for name in dirs + files:
+            remaining[0] -= 1
+            if remaining[0] < 0:
+                raise Deferred('scan-entry-budget')
+            if name.lower() in PROTECTED:
+                generated_swift_checkout = name.lower() == '.git' and str(p).startswith(str(pathlib.Path.home() / 'Library/Developer/Xcode/DerivedData') + os.sep)
+                if not generated_swift_checkout:
+                    raise Deferred('protected-content')
+            item = pathlib.Path(root, name)
+            s = item.lstat()
+            if s.st_dev != initial[0] or s.st_uid != os.getuid():
+                raise Deferred('foreign-volume-or-owner')
+            if stat.S_ISLNK(s.st_mode):
+                continue
+            if not (stat.S_ISDIR(s.st_mode) or stat.S_ISREG(s.st_mode)):
+                raise Deferred('non-generated-file-type')
+            newest = max(newest, s.st_mtime)
+            key = (s.st_dev, s.st_ino)
+            if key not in seen:
+                bytes_used += getattr(s, 'st_blocks', 0) * 512
+                seen.add(key)
+    return {'path': str(p), 'bytes': bytes_used, 'mtime': max(p.stat().st_mtime, newest), 'identity': initial}
+
+def candidates(deadline):
+    home = pathlib.Path.home()
+    found, retained = [], []
+    remaining = [MAX_ENTRIES]
+    groups = {}
+    for pattern, keep in PATTERNS:
+        for text in glob.glob(str(home / pattern))[:1000]:
+            p = pathlib.Path(text)
+            if not p.is_dir() or p.is_symlink() or p.resolve() != p or p.name.lower() in PROTECTED:
+                continue
+            parent = home / "Library/Developer/Xcode/Archives" if pattern.endswith("*.xcarchive") else p.parent
+            groups.setdefault((parent, keep), []).append(p)
+    # Only terminal, producer-owned job scratch is eligible. Keep manifests,
+    # final candidates, publication receipts, source and dependency lanes.
+    for manifest in list((home / '.aglit-ai/pipelines/artifacts/jobs').glob('*/build.json'))[:1000]:
+        try:
+            if manifest.stat().st_size > 65536:
+                continue
+            value = json.loads(manifest.read_text())
+            p = manifest.parent / 'outputs'
+            if value.get('finished') is not True or value.get('children') != [] or value.get('state') not in ('admitted', 'failed'):
+                continue
+            pid = value.get('ownerPid')
+            if not isinstance(pid, int) or pid < 2:
+                continue
+            try:
+                os.kill(pid, 0)
+                continue
+            except ProcessLookupError:
+                pass
+            except PermissionError:
+                continue
+            retained_candidate = value.get('retainedCandidate')
+            if retained_candidate and (pathlib.Path(retained_candidate) == p or p in pathlib.Path(retained_candidate).parents):
+                continue
+            if p.is_dir():
+                groups.setdefault((manifest.parent, 0), []).append(p)
+        except (OSError, ValueError, TypeError):
+            continue
+    visited = set()
+    for (parent, keep), items in groups.items():
+        for index, p in enumerate(sorted(set(items), key=lambda v: v.stat().st_mtime, reverse=True)):
+            if p in visited:
+                continue
+            visited.add(p)
+            if index < keep:
+                retained.append({'path': str(p), 'reason': 'newest-release'})
+                continue
+            try:
+                if p.lstat().st_uid != os.getuid() or p.resolve() != p:
+                    raise Deferred('owner-or-path')
+                row = measure(p, deadline, remaining)
+                if time.time() - row['mtime'] < QUIET_SECONDS:
+                    retained.append({'path': str(p), 'reason': 'recent-writer'})
+                    continue
+                found.append(row)
+            except (OSError, Deferred) as error:
+                retained.append({'path': str(p), 'reason': str(error) if isinstance(error, Deferred) else 'filesystem-unavailable'})
+                if time.monotonic() > deadline or remaining[0] < 0:
+                    return found, retained
+    return found, retained
+
+def collect(apply):
+    if sys.platform != "darwin":
+        raise Deferred("native-platform-unavailable")
+    STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with (STATE / 'run.lock').open('a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return {'state': 'already-running'}
+        before = disk()
+        report = {'version': 1, 'checkedAt': time.time(), 'apply': apply, 'before': before,
+                  'poolLimitBytes': MAX_BYTES, 'results': [], 'retained': []}
+        paths, retained = candidates(time.monotonic() + 60)
+        report['retained'] = retained[:100]
+        known = sum(v['bytes'] for v in paths)
+        report['eligibleBytesBefore'] = known
+        for row in sorted(paths, key=lambda v: v['mtime']):
+            current = disk()
+            if current['freeBytes'] >= current['reserveBytes'] and known <= MAX_BYTES:
+                break
+            if len(report['results']) >= 6:
+                break
+            p = pathlib.Path(row['path'])
+            outcome = {'path': str(p), 'estimatedBytes': row['bytes']}
+            try:
+                if stamp(p) != tuple(row['identity']) or p.resolve() != p:
+                    raise Deferred('path-changed')
+                references = native_references()
+                scope = p
+                generated_root = pathlib.Path.home() / '.aglit-ai/pipelines'
+                if generated_root in p.parents:
+                    scope = generated_root / p.relative_to(generated_root).parts[0]
+                if str(p) in references or str(scope) in references:
+                    raise Deferred('active-process-file-or-service')
+                if apply:
+                    report['intent'] = str(p)
+                    persist(report)
+                    # Go's immutable download cache uses read-only directories.
+                    # Change only this user's directories in declared cache/output.
+                    for root, dirs, files in os.walk(p, followlinks=False):
+                        s = os.lstat(root)
+                        if s.st_uid != os.getuid() or stat.S_ISLNK(s.st_mode):
+                            raise Deferred('owner-changed')
+                        if not s.st_mode & stat.S_IWUSR:
+                            os.chmod(root, s.st_mode | stat.S_IWUSR)
+                    result = subprocess.run(['/bin/rm', '-rf', '--', str(p)],
+                                            capture_output=True, text=True, timeout=180)
+                    if result.returncode or p.exists():
+                        raise Deferred('removal-incomplete')
+                    outcome['state'] = 'removed'
+                else:
+                    outcome['state'] = 'would-remove'
+                known -= row['bytes']
+            except (OSError, subprocess.SubprocessError, Deferred) as error:
+                outcome['state'] = 'retained'
+                outcome['reason'] = str(error) if isinstance(error, Deferred) else 'native-or-filesystem-unavailable'
+            report.pop('intent', None)
+            report['results'].append(outcome)
+            persist(report)
+        report['after'] = disk()
+        report['netFreeBytes'] = report['after']['freeBytes'] - before['freeBytes']
+        report['eligibleBytesAfter'] = known
+        report['pressureUnresolved'] = report['after']['freeBytes'] < report['after']['reserveBytes'] or known > MAX_BYTES
+        persist(report)
+        return report
+
+def install():
+    if sys.platform != 'darwin':
+        raise Deferred('native-install-platform-unavailable')
+    STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
+    dest = STATE / 'storage-budget.py'
+    source = pathlib.Path(__file__).resolve()
+    if source != dest:
+        shutil.copy2(source, dest)
+    python = sys.executable
+    uid = os.getuid()
+    domain = 'gui/' + str(uid)
+    if subprocess.run(['launchctl', 'print', domain], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
+        domain = 'user/' + str(uid)
+    agent = pathlib.Path.home() / 'Library/LaunchAgents' / (LABEL + '.plist')
+    agent.parent.mkdir(parents=True, exist_ok=True)
+    value = {'Label': LABEL, 'ProgramArguments': [python, str(dest), '--apply'],
+             'StartInterval': 900, 'RunAtLoad': True, 'Nice': 10,
+             'LowPriorityIO': True, 'ProcessType': 'Background',
+             'StandardOutPath': '/dev/null', 'StandardErrorPath': '/dev/null'}
+    subprocess.run(['launchctl', 'bootout', domain + '/' + LABEL], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    with agent.open('wb') as stream:
+        plistlib.dump(value, stream)
+    os.chmod(agent, 0o600)
+    subprocess.run(['launchctl', 'bootstrap', domain, str(agent)], check=True, capture_output=True)
+    subprocess.run(['launchctl', 'print', domain + '/' + LABEL], check=True, capture_output=True)
+    return {'installed': True, 'domain': domain, 'intervalSeconds': 900,
+            'sha256': hashlib.sha256(dest.read_bytes()).hexdigest(), 'statusFile': str(STATE / 'status.json')}
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--apply', action='store_true')
+    parser.add_argument('--install', action='store_true')
+    args = parser.parse_args()
+    try:
+        print(json.dumps(install() if args.install else collect(args.apply)))
+    except (OSError, subprocess.SubprocessError, Deferred) as error:
+        value = {'state': 'deferred', 'reason': str(error) if isinstance(error, Deferred) else 'native-or-filesystem-unavailable', 'checkedAt': time.time()}
+        with contextlib.suppress(Exception):
+            if sys.platform == "darwin":
+                persist(value)
+        print(json.dumps(value))
+        sys.exit(1)

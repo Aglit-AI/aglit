@@ -115,10 +115,10 @@ function copyDirectory(source, target) {
 function main() {
   if (process.platform === 'darwin') {
     const source = fs.readFileSync(path.join(projectRoot, 'scripts/deploy/managed-macos-tcc.py'));
-    const adapter = fs.readFileSync(path.join(packageDir, 'electron/customer-guest-capture-permission-migration.ts'), 'utf8');
+    const adapter = fs.readFileSync(path.join(packageDir, 'electron/customer-guest-capture-permissions.ts'), 'utf8');
     const expected = adapter.match(/customerCapturePermissionSourceSha256 = '([a-f0-9]{64})'/)?.[1];
     if (!expected || require('node:crypto').createHash('sha256').update(source).digest('hex') !== expected) {
-      throw new Error('Customer capture migration source/hash pair must be updated together');
+      throw new Error('Customer capture setup source/hash pair must be updated together');
     }
   }
   assertWindowsReleaseInputCoverage(packageDir, [

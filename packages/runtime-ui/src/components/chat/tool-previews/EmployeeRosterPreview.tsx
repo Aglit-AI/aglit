@@ -194,22 +194,14 @@ function EmployeeCard({
 export function EmployeeRosterPreview({
   result,
   metadata,
-  isError,
   response,
 }: {
   result?: unknown;
   metadata?: unknown;
-  isError?: boolean;
   response: boolean;
 }) {
   if (!response)
-    return <p className="text-[10px] text-foreground">View manager and direct reports</p>;
-  if (isError)
-    return (
-      <p role="alert" className="text-[10px] text-destructive">
-        Employee roster unavailable.
-      </p>
-    );
+    return <p className="text-[10px] text-foreground">View employees on your computers</p>;
   const roster = readEmployeeRoster(result) ?? readEmployeeRoster(metadata);
   if (!roster)
     return (
@@ -228,6 +220,11 @@ export function EmployeeRosterPreview({
       ) : (
         <p className="text-[10px] text-muted-foreground">No employee assignments reported.</p>
       )}
+      {records(roster.unavailable_devices).map((device, index) => (
+        <p key={index} className="text-[10px] text-muted-foreground">
+          {text(device.device_name) ?? 'Another computer'}: {text(device.advisory) ?? 'Unavailable'}.
+        </p>
+      ))}
       <p className="text-[10px] text-muted-foreground">
         Reported snapshots do not guarantee current availability or reserve capacity.
       </p>

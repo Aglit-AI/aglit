@@ -91,6 +91,9 @@ export declare class NativeSessionStore {
     private entry;
     private mutate;
     create(options?: { workingDirectory?: string }): Promise<SessionConversation>;
+    runLocalTool<T extends { action: string }, R>(input: T, signal: AbortSignal,
+        execute: (snapshot: T, present: (input: Readonly<{ action: string }>, signal: AbortSignal) => Promise<boolean>) => Promise<R>,
+        onPending: (sessionId: string, id: string) => void): Promise<R>;
     requestToolApproval(sessionId: string, id: string, input: Readonly<{
         action: string;
     }>, signal: AbortSignal): Promise<boolean>;

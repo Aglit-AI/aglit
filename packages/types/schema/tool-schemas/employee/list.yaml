@@ -8,7 +8,7 @@ $defs:
       action:
         type: string
         const: list
-        description: Discover code-owned employees in the authenticated source-device squad, current delegation capability, and last-known delegated task status. Does not poll remote employees unless include_capacity is explicitly true. Existing same-team task operations, including create, do not depend on reporting lines; enrolled device keys, task scope and runtime approvals remain required.
+        description: Discover employees through registered private devices and their existing paired channels. Capacity reads are opt-in. No company package or reporting-line setup is required; device-key authentication and runtime approvals remain enforced.
       include_capacity:
         type: boolean
         default: false
@@ -54,7 +54,6 @@ $defs:
       - action
       - self
       - employees
-      - delegationCapability
     properties:
       success:
         type: boolean
@@ -66,10 +65,10 @@ $defs:
         oneOf:
           - $ref: '#/$defs/TaskEmployeeDirectoryEntry'
           - type: 'null'
-        description: Current code-owned employee, or the configured local agent on a personal installation. Personal installations expose self only and confer no team membership. Null when a workspace has no employee assignments.
-      delegationCapability:
-        $ref: './delegation_capability.yaml#/$defs/P1EmployeeDelegationCapability'
-        readOnly: true
+        description: Current code-owned employee, or the configured local agent on a personal installation. Private peers are discovered through the existing authenticated device channels. Null when the original local employee is unavailable.
+      partial: { type: boolean }
+      unavailable_devices:
+        $ref: ./list_tasks.yaml#/$defs/P1EmployeeListTasksOutput/properties/unavailable_owners
       manager:
         $ref: '#/$defs/TaskEmployeeDirectoryEntry'
       employees:

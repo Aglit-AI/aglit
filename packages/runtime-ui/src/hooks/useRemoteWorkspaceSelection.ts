@@ -1,4 +1,6 @@
 import React from 'react';
+import { runtimeAPI } from '../api/runtime-api';
+import { isElectronDesktopContext } from '../config/app-execution-context';
 
 import { isPrivateNativeRuntimeView, mobileNativeRuntimeEmployeeId, mobileNativeRuntimeDeviceId } from '../api/private-native-runtime';
 import { customerHostConfiguredEmployeeId } from '../api/customer-host-transport';
@@ -42,6 +44,17 @@ export function useRemoteWorkspaceSelection() {
     forcedReferenceId || remoteScopeDeviceId?.trim() || routeDeviceId?.trim()
   );
   const workspaceState = useWorkspace({ forcedReferenceId });
+  const [installedEmployee, setInstalledEmployee] = React.useState<{id: string; name: string} | null>(null);
+  React.useEffect(() => {
+    if (!isElectronDesktopContext() || isRemoteScopedPage) return;
+    let active = true;
+    void runtimeAPI.listAgents().then(metadata => {
+      const employee = metadata.agents?.find(agent => agent.id === metadata.installedEmployeeId);
+      if (active && metadata.success && employee && employee.id !== ROOT_EMPLOYEE_ID)
+        setInstalledEmployee({id: employee.id, name: employee.name});
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [isRemoteScopedPage]);
   const routedManagedWorkspace = React.useMemo<AglitWorkspace | null>(() => {
     const metadataDevices = selectRemoteDeviceMetadataCandidates(
       remoteHeaderDevices,
@@ -154,13 +167,7 @@ export function useRemoteWorkspaceSelection() {
     remoteResolvedContext?.resolvedAgentShortDescription,
     workspaceState.workspaces,
   ]);
-  const remoteHeaderWorkspaces = React.useMemo(
-    () =>
-      isRemoteScopedPage
-        ? workspaceState.workspaces.filter(workspace => !isDefaultWorkspace(workspace))
-        : workspaceState.workspaces,
-    [isRemoteScopedPage, workspaceState.workspaces]
-  );
+  const remoteHeaderWorkspaces = workspaceState.workspaces;
   const effectiveRemoteHeaderWorkspaces = React.useMemo(() => {
     if (
       !routedManagedWorkspace ||
@@ -174,20 +181,22 @@ export function useRemoteWorkspaceSelection() {
     if (routedManagedWorkspace) {
       return routedManagedWorkspace;
     }
-    if (
-      isRemoteScopedPage &&
-      !forcedReferenceId &&
-      isDefaultWorkspace(workspaceState.selectedWorkspace)
-    ) {
-      return effectiveRemoteHeaderWorkspaces[0] ?? workspaceState.selectedWorkspace;
+    if (isRemoteScopedPage && !forcedReferenceId) {
+      // A personal device does not inherit an unrelated account workspace.
+      return workspaceState.workspaces.find(isDefaultWorkspace) ?? workspaceState.selectedWorkspace;
     }
-    return workspaceState.selectedWorkspace;
+    const selected = workspaceState.selectedWorkspace;
+    return !isRemoteScopedPage && installedEmployee && isDefaultWorkspace(selected)
+      ? {...selected, primaryAssistantEmployeeId: installedEmployee.id,
+          primaryAssistantName: installedEmployee.name} : selected;
   }, [
+    installedEmployee,
     effectiveRemoteHeaderWorkspaces,
     forcedReferenceId,
     isRemoteScopedPage,
     routedManagedWorkspace,
     workspaceState.selectedWorkspace,
+    workspaceState.workspaces,
   ]);
   const selectedHeaderWorkspaceId = React.useMemo(() => {
     if (
@@ -199,7 +208,7 @@ export function useRemoteWorkspaceSelection() {
     const matchingWorkspace = effectiveRemoteHeaderWorkspaces.find(
       workspace => workspace.id === selectedWorkspace.id
     );
-    return matchingWorkspace?.id ?? effectiveRemoteHeaderWorkspaces[0]?.id ?? selectedWorkspace.id;
+    return matchingWorkspace?.id ?? selectedWorkspace.id;
   }, [effectiveRemoteHeaderWorkspaces, forcedReferenceId, selectedWorkspace.id]);
   const headerWorkspaces = React.useMemo(
     () =>
@@ -214,11 +223,13 @@ export function useRemoteWorkspaceSelection() {
   // picker. Keep an explicit remote selection instead of redirecting its settings.
   const deviceId = mobileNativeRuntimeDeviceId() ?? selectedRemoteDeviceId ?? hostDeviceId;
   const primaryEmployeeId = mobileNativeRuntimeEmployeeId() ||
+    (!isRemoteScopedPage ? installedEmployee?.id : null) ||
     (deviceId === hostDeviceId ? hostEmployeeId : null) ||
+    normalizePrimaryAssistantEmployeeId(remoteResolvedContext?.deviceId === deviceId ? remoteResolvedContext.resolvedEmployeeId : null) ||
     normalizePrimaryAssistantEmployeeId(selectedWorkspace.primaryAssistantEmployeeId) ||
-    normalizePrimaryAssistantEmployeeId(remoteResolvedContext?.resolvedEmployeeId) ||
     ROOT_EMPLOYEE_ID;
   const primaryAgentName =
+    (!isRemoteScopedPage ? installedEmployee?.name : null) ||
     selectedWorkspace.primaryAssistantName?.trim() ||
     remoteResolvedContext?.resolvedAgentName?.trim() ||
     selectedWorkspace.label ||

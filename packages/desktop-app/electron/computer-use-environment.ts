@@ -7,6 +7,7 @@ import path from 'node:path';
 const base = process.platform === 'darwin' ? path.join(os.homedir(), 'Library/Application Support') :
   process.platform === 'win32' ? process.env.APPDATA || path.join(os.homedir(), 'AppData/Roaming') : path.join(os.homedir(), '.config');
 const development = require('../shared/computer-use-development.cjs').readComputerUseDevelopment();
+if (development) Object.assign(process.env, require('../shared/computer-use-development.cjs').resolveComputerUseDevelopmentNativeEnvironment());
 const root = development?.root ?? path.join(base, 'Aglit Computer Use');
 const installedLaunch = process.execPath.startsWith(path.join(root, 'runtime') + path.sep);
 // macOS login items launch the main app without Windows-style arguments.

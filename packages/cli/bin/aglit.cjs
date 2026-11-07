@@ -18,7 +18,7 @@ const help = `Aglit Computer Use
   aglit                         Interactive setup
   aglit init                    Set up this computer
     [--name "Computer name"] [--provider codex|claude|auto]
-    [--account EMAIL] [--channel latest|canary|embedded]
+    [--account EMAIL] [--anywhere-access] [--channel latest|canary|embedded]
   aglit install                 Install the verified Desktop runtime
     --accept-unsigned-windows   Accept company-published unsigned Windows releases
   aglit ui
@@ -76,7 +76,7 @@ async function finishUninstall(receipt) {
 async function main() {
   const delegated = installation.development ? null : updates.delegate(__filename); if (delegated !== null) { process.exitCode = delegated; return; }
   const { values, positionals } = parseArgs({ options: {
-    server:{type:'string'}, 'auth-provider':{type:'string'},
+    'anywhere-access':{type:'boolean'}, server:{type:'string'}, 'auth-provider':{type:'string'},
     'codes-file': { type: 'string' }, 'allow-ssh': { type: 'string' }, command: { type: 'string' }, 'two-factor': { type: 'string' }, connections: { type: 'string' }, attempt: { type: 'string' }, reauth: {type:'boolean'},
     harness: { type: 'boolean' }, 'accept-unsigned-windows': {type: 'boolean'}, application: {type: 'string'},
     device: { type: 'string' }, fingerprint: { type: 'string' }, challenge: { type: 'string' }, code: { type: 'string' }, connection: { type: 'string' }, model: { type: 'string' }, name: { type: 'string' }, provider: { type: 'string' }, account: { type: 'string' },
@@ -90,7 +90,7 @@ async function main() {
   const options = {
     'account-server':['server','auth-provider','json'],
     models: ['home','device','fingerprint','name','json','challenge','code','connection','connections','model','harness','attempt','reauth'],
-    install: ['json', 'channel', 'accept-unsigned-windows'], init: ['name', 'provider', 'account', 'json', 'channel', 'accept-unsigned-windows', 'allow-ssh'],
+    install: ['json', 'channel', 'accept-unsigned-windows'], init: ['name', 'provider', 'account', 'json', 'channel', 'accept-unsigned-windows', 'allow-ssh', 'anywhere-access'],
     ssh: ['fingerprint', 'command', 'json'], ui: ['json', 'channel'], status: ['json'], update: ['check', 'channel', 'json', 'application'], updates: ['json'], enable: ['two-factor'], disable: [], rename: ['name', 'json'], console: ['json'], teams: ['json'], 'team-enroll': ['team','codes-file','json'], team: ['name', 'team', 'workspace', 'json'], pipelines: ['json'], 'pipelines-list': ['json'], 'pipelines-init': ['repo','branch','held','json'], 'models-accounts': ['json'], browser: ['json'], invite: ['team'], uninstall: [],
   };
   if (!Object.hasOwn(options, command) || Object.keys(values).some(key => !options[command].includes(key)) || require('../src/command-groups.cjs').commandGroups(positionals).length > (command === 'models' ? 3 : ['invite', 'updates', 'browser', 'ssh'].includes(command) ? 2 : 1)) throw Error('Invalid command or options. Run aglit --help.');
@@ -267,8 +267,7 @@ async function main() {
     if (!values.name && interactive) name = await ui.name(state.name || os.hostname());
     name ||= state.name;
     if (!name) throw Error('Provide --name for unattended setup');
-    const selected = !interactive && state.name && !values.provider ? null :
-      await require('../src/model-connections.cjs').chooseModelConnection(control, { provider: values.provider, question: modelQuestion, ...(interactive ? { selectChoice: ui.modelConnection } : {}) });
+    const selected = await require('../src/model-connections.cjs').chooseModelConnection(control, { provider: values.provider, question: modelQuestion, ...(interactive ? { selectChoice: ui.modelConnection } : {}) });
     if(selected?.unavailable)throw Error('Update the Aglit runtime to restore model discovery, then rerun aglit init.');
     for (const warning of selected?.view.warnings || []) ui.info(warning);
     await ui.step('Save computer settings', () => control('configure', { name,
@@ -281,19 +280,23 @@ async function main() {
     if (permissions.permissions?.supported && (permissions.permissions.screenRecording !== 'granted' || permissions.permissions.accessibility !== 'granted'))
       throw Error('Grant Screen Recording and Accessibility in System Settings, then rerun aglit init.');
     state = await control('status');
+    if (values['anywhere-access'] && !state.email) throw Error('Sign in to Aglit before enabling Anywhere Access. Rerun aglit init --account EMAIL --anywhere-access.');
     const useAnywhereAccess = Boolean(state.email) &&
-      (state.enabled === true || interactive && await ui.anywhereAccess());
-    if (useAnywhereAccess && !state.enabled) {
-      const window = await control('window', { mode: 'headed' });
-      ui.result({ ...state, ...window, requiresLocalApproval: true });
-      ui.finish('Open user settings → Anywhere Access in the desktop app and approve with Touch ID or Windows Hello.');
-      return;
+      (values['anywhere-access'] === true || state.enabled === true || interactive && await ui.anywhereAccess());
+    if (useAnywhereAccess) {
+      state = await require('../src/setup-readiness.cjs').completeAnywhereAccess(control, ui, state, {interactive});
+      if (state.setup?.complete === false) {
+        ui.result(state); process.exitCode = 1;
+        ui.finish('Setup needs local OS approval. Rerun aglit init to resume.');
+        return;
+      }
     }
     if (!installation.development) updates.rememberStatus(state);
     if (useAnywhereAccess && (typeof state.deviceId !== 'string' || !state.deviceId)) throw Error('Registration returned no device ID. Check aglit status before retrying.');
     const ssh = useAnywhereAccess ? await require('../src/ssh.cjs').setupSsh(control, ui) : undefined;
     const browser = await require('../src/browser-setup.cjs').setupOptionalBrowser(control, ui, interactive);
-    state = { ...state, ...await control('window', { mode }) };
+    await control('window', { mode });
+    state = await require('../src/setup-readiness.cjs').verifySetup(control, {name, connectionId: selected.connectionId, anywhereAccess: useAnywhereAccess});
     state = { ...state, ...(ssh ? {ssh} : {}), browser, ...(useAnywhereAccess ?
       {employeeUrl: new URL(`/devices/${encodeURIComponent(state.deviceId)}`, state.consoleUrl).href} : {}) };
     ui.result(state); ui.finish(useAnywhereAccess ? 'Anywhere Access enabled' : 'Ready for local use'); return;

@@ -143,7 +143,8 @@ if "android" in args.target:
     # flock with identical blocking/shared/ownership semantics; never skip locks.
     lock_files = ["core/src/installation_id.rs", "rollout/src/writer_lock.rs",
                   "rollout/src/maintenance.rs", "message-history/src/lib.rs",
-                  "message-history/src/batch.rs", "rmcp-client/src/oauth/store_lock.rs"]
+                  "message-history/src/batch.rs", "rmcp-client/src/oauth/store_lock.rs",
+                  "login/src/auth/storage.rs"]
     lock_helper = (ROOT / "scripts/mobile/android-file-lock.rs").read_text()
     for relative in lock_files:
         path = upstream / "codex-rs" / relative

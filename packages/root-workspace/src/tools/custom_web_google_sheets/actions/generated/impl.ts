@@ -374,7 +374,7 @@ export const runToolAction = async (
     target = step.target;
 
     // Navigate may return no frame or an early loading frame. Capture the final
-    // sheet through the same audited p1_codex_browser surface, scoped to this exact tab.
+    // sheet through the same audited p1_browser_use surface, scoped to this exact tab.
     let proof: ReturnType<typeof readGoogleBrowserProof> = {};
     if (target.tabId !== undefined) {
       try {

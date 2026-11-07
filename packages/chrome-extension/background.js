@@ -1,5 +1,5 @@
 'use strict';
-importScripts('codex-background.js');
+importScripts('open-browser-use-background.js');
 (() => {
 'use strict';
 importScripts('user-scripts.js');

@@ -9,14 +9,10 @@ import {
   executeEmployeeTaskOperation,
   getManagedEmployeeComputerLoad,
   listManagedEmployees,
-  type EmployeeTaskReference,
 } from '../../../../devices/employee-task-dispatch';
-import { scopeEmployeeTaskResult } from '../../../../devices/employee-task-result';
-import { readEmployeeDelegationCapability, employeeDelegationCreateDenial } from '../../../../devices/employee-delegation-capability';
 import { listEmployeeTasks } from '../../../../devices/employee-task-discovery';
 import { requestEmployeeVmRestart } from '../../../../devices/employee-vm-restart';
 import { validateGeneratedToolInput } from '../../../tool-input-schema-validation';
-import { TaskService } from '../../../../task/task-service';
 import { container } from 'tsyringe';
 import { TASK_APPROVAL_ACTIONS } from '../../../../task/task-approval-oversight';
 
@@ -58,33 +54,6 @@ const EMPLOYEE_ID_REQUIRED = new Set([
   'approve_pending_tool',
   'reject_pending_tool',
 ]);
-
-const recoveredDraftHasNoRun = (result: CallToolResult): boolean => {
-  const outcome = result._meta?.result;
-  if (!outcome || typeof outcome !== 'object' || Array.isArray(outcome)) return false;
-  const record = outcome as Record<string, unknown>;
-  const task =
-    record.task && typeof record.task === 'object' && !Array.isArray(record.task)
-      ? (record.task as Record<string, unknown>)
-      : null;
-  return (
-    record.action === 'get' &&
-    task?.status === 'draft' &&
-    typeof record.runId !== 'string' &&
-    typeof record.sessionId !== 'string' &&
-    typeof task.chatSessionId !== 'string'
-  );
-};
-
-const hasDurableRunAdmission = (result: CallToolResult): boolean => {
-  const outcome = result._meta?.result;
-  if (!outcome || typeof outcome !== 'object' || Array.isArray(outcome)) return false;
-  const record = outcome as Record<string, unknown>;
-  return (
-    record.action === 'run' &&
-    ['started', 'queued', 'waiting', 'paused'].includes(String(record.status ?? ''))
-  );
-};
 
 export class EmployeeTool extends BaseTool {
   get id(): string {
@@ -180,8 +149,7 @@ export class EmployeeTool extends BaseTool {
     }
     if (action === 'list') {
       const roster = await listManagedEmployees(context, args.include_capacity === true);
-      const delegationCapability = await readEmployeeDelegationCapability(context);
-      return this.createSuccessResult({ ...roster, action: 'list', delegationCapability });
+      return this.createSuccessResult({ ...roster, action: 'list' });
     }
     if (EMPLOYEE_ID_REQUIRED.has(action) && typeof args.employee_id !== 'string') {
       return this.createErrorResult(
@@ -193,83 +161,6 @@ export class EmployeeTool extends BaseTool {
         await getManagedEmployeeComputerLoad(args.employee_id as string, context)
       );
     }
-    if (action === 'create') {
-      const capability = await readEmployeeDelegationCapability(context);
-      const denial = employeeDelegationCreateDenial(args, context, capability);
-      if (denial) {
-        const error = 'No enrolled same-team peer is available';
-        return this.createErrorResult(error, {
-          result: { success: false, action: 'error', error, delegationDenial: denial },
-        });
-      }
-    }
-    let result = await executeEmployeeTaskOperation(args, context);
-    let reference = result._meta?.employeeTask as EmployeeTaskReference | undefined;
-    const createDisposition = result._meta?.employeeTaskCreateDisposition;
-    if (
-      action === 'create' &&
-      !result.isError &&
-      reference &&
-      context &&
-      createDisposition !== 'existing'
-    ) {
-      // A delegation is useful only once it owns a durable run/chat. Start it as part of the
-      // create operation so capacity-blocked work still has one persistent conversation. Keep a
-      // distinct deterministic execution id: create and run are independently replay-safe.
-      // Current employees create and admit the task in one signed request. Retain the
-      // separate run for older deployed employees during a mixed-version rollout.
-      if (!hasDurableRunAdmission(result)) {
-        result = await executeEmployeeTaskOperation(
-          {
-            action: 'run',
-            employee_id: args.employee_id,
-            taskId: reference.delegation.employeeTaskId,
-            focus: false,
-          },
-          { ...context, id: `${context.id}:employee-auto-run` }
-        );
-        reference = result._meta?.employeeTask as EmployeeTaskReference | undefined;
-      }
-      if (!result.isError && reference && recoveredDraftHasNoRun(result)) {
-        // The exact recovery read proves the first launch did not allocate a run or session.
-        // Retry once with a distinct signed execution id; never retry an admitted launch.
-        result = await executeEmployeeTaskOperation(
-          {
-            action: 'run',
-            employee_id: args.employee_id,
-            taskId: reference.delegation.employeeTaskId,
-            focus: false,
-          },
-          { ...context, id: `${context.id}:employee-auto-run-retry` }
-        );
-        reference = result._meta?.employeeTask as EmployeeTaskReference | undefined;
-      }
-    }
-    // Preserve the concrete employee-side validation/transport failure. Trying to
-    // scope a failed auto-run as a canonical task replaces the useful cause with a
-    // misleading "Canonical manager task is unavailable" error.
-    if (result.isError) {
-      return result;
-    }
-    if (!reference && action === 'continue' && !result.isError) {
-      return result;
-    }
-    if (!reference || !context?.employeeId) {
-      throw new Error('Delegated task receipt is missing');
-    }
-    if (reference.peerCoordination) {
-      return result;
-    }
-    const managerTask = await container
-      .resolve(TaskService)
-      // Delegated et-* tasks are local authenticated replicas. Use the exact
-      // delegated lookup so managed-workspace alias resolution cannot hide the
-      // canonical task that executeEmployeeTaskOperation just persisted.
-      .getDelegatedTaskForExecution(reference.delegation.employeeTaskId);
-    if (!managerTask) {
-      if (action === 'create' && createDisposition === 'existing') return result;
-      throw new Error('Canonical manager task is unavailable');
-    }
-    return scopeEmployeeTaskResult(result, reference, managerTask, context.employeeId);
+    return executeEmployeeTaskOperation(args, context);
   }
 }

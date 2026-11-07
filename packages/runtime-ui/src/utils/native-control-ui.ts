@@ -1,7 +1,7 @@
 import { RuntimeApiEndpoint } from '@aglit-ai/types';
 import { runtimeAPI } from '../api/runtime-api';
 import { mobileNativeRuntimeBridge } from '../api/private-native-runtime';
-import { p1_codex_browserTools, p1_codex_computerTools } from '../generated/tool-client';
+import { p1_browser_useTools, p1_computer_useTools } from '../generated/tool-client';
 
 // The UI retains its existing operation contract; all execution enters the native
 // tool registry with the original authenticated device/chat context.
@@ -15,7 +15,7 @@ const checked = (result: any): any => {
   return result;
 };
 const invoke = async (browser: boolean, args: Args, reason: string, context: Context): Promise<any> => {
-  const tool = browser ? p1_codex_browserTools.browser : p1_codex_computerTools.computer;
+  const tool = browser ? p1_browser_useTools.browser : p1_computer_useTools.computer;
   return checked(await tool(args as any, reason, context));
 };
 const execute = (browser: boolean, code: string, reason: string, context: Context) =>

@@ -1,0 +1,44 @@
+'use strict';
+const fs=require('node:fs');
+const path=require('node:path');
+const crypto=require('node:crypto');
+const {execFileSync}=require('node:child_process');
+const pin=require('./open-computer-use-release.json');
+const relative='open-computer-use';
+function selected(platform,arch){
+ if(!['darwin','win32','linux'].includes(platform)||!['arm64','x64'].includes(arch))throw Error('Unsupported Open Computer Use target');
+ const native=platform==='darwin'?'dist/Open Computer Use.app/':`dist/${platform==='win32'?'windows':'linux'}/${arch==='x64'?'amd64':'arm64'}/`;
+ return Object.keys(pin.files).filter(file=>file.startsWith(native)||file.startsWith('scripts/node-repl/')||['package.json','LICENSE','THIRD_PARTY_NOTICES.md'].includes(file));
+}
+function inspect(root,platform=process.platform,arch=process.arch){
+ const files=selected(platform,arch);
+ for(const file of files){
+  const target=path.join(root,file),stat=fs.lstatSync(target);
+  if(!stat.isFile()||stat.isSymbolicLink()||crypto.createHash('sha256').update(fs.readFileSync(target)).digest('hex')!==pin.files[file])
+   throw Error(`Open Computer Use published file differs: ${file}`);
+ }
+ if(platform==='darwin'&&process.platform==='darwin')execFileSync('/usr/bin/codesign',['--verify','--deep','--strict','-R',
+  '=identifier "com.ifuryst.opencomputeruse" and anchor apple generic and certificate leaf[subject.OU] = "J9P29FA5BX"',path.join(root,'dist/Open Computer Use.app')],{stdio:'pipe',timeout:30000});
+ return {version:pin.version,files};
+}
+function configure(config,packageDirectory){
+ const root=path.dirname(require.resolve('open-computer-use/package.json',{paths:[packageDirectory]}));
+ const load=value=>{if(value===undefined)return async()=>{};const result=typeof value==='function'?value:require(path.resolve(packageDirectory,value));
+  const fn=typeof result==='function'?result:result.default;if(typeof fn!=='function')throw Error('Callable Desktop packaging hook required');return fn;};
+ const before=load(config.beforePack),after=load(config.afterPack),signed=load(config.afterSign);
+ const target=context=>({platform:context.electronPlatformName,arch:typeof context.arch==='string'?context.arch:({1:'x64',3:'arm64'})[context.arch]});
+ const resources=context=>context.electronPlatformName==='darwin'?path.join(context.appOutDir,context.packager.appInfo.productFilename+'.app','Contents/Resources'):path.join(context.appOutDir,'resources');
+ // Select at the actual packaging target boundary; the producer's OS/arch is not the target.
+ config.beforePack=async context=>{const t=target(context);inspect(root,t.platform,t.arch);await before(context);inspect(root,t.platform,t.arch);};
+ config.afterPack=async context=>{
+  await after(context);const t=target(context),proof=inspect(root,t.platform,t.arch);
+  const destination=path.join(resources(context),relative);
+  if(fs.existsSync(destination))throw Error('Open Computer Use resource destination already exists; preserved');
+  for(const file of proof.files){const output=path.join(destination,file);fs.mkdirSync(path.dirname(output),{recursive:true});fs.copyFileSync(path.join(root,file),output,fs.constants.COPYFILE_EXCL);fs.chmodSync(output,fs.statSync(path.join(root,file)).mode&0o777);}
+  inspect(root,t.platform,t.arch);inspect(destination,t.platform,t.arch);
+ };
+ config.afterSign=async context=>{await signed(context);const t=target(context);inspect(path.join(resources(context),relative),t.platform,t.arch);};
+ const previous=config.mac?.signIgnore;
+ config.mac={...config.mac,signIgnore:[...(previous==null?[]:Array.isArray(previous)?previous:[previous]),'/Contents/Resources/open-computer-use/']};
+}
+module.exports={relative,selected,inspect,configure};

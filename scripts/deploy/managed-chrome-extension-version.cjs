@@ -189,8 +189,8 @@ function inspectPackagedExtension(value) {
   return receipt;
 }
 function snapshot(value) {
-  options(value, ['repoRoot', 'destination', 'revision', 'revisionCount', 'revisionReceiptPath', 'revisionReceiptSha256']);
-  const { destination, ...revisionOptions } = value;
+  options(value, ['repoRoot', 'destination', 'revision', 'revisionCount', 'revisionReceiptPath', 'revisionReceiptSha256', 'environment']);
+  const { destination, environment, ...revisionOptions } = value;
   const verified = resolveRevision(revisionOptions);
   const source = path.join(value.repoRoot, 'packages', 'chrome-extension'); canonicalDirectory(source);
   if (typeof destination !== 'string' || !path.isAbsolute(destination) || destination === source || destination.startsWith(source + path.sep)) throw denied();
@@ -202,6 +202,32 @@ function snapshot(value) {
   });
   const manifestEntry = input.find(row => row.name === 'manifest.json');
   const manifest = JSON.parse(manifestEntry.bytes.toString('utf8')); if (manifest.manifest_version !== 3) throw denied();
+  // Only the explicit Desktop environment producer may select scoped hosts.
+  if(environment){
+    const identity=require('../../packages/desktop-app/shared/desktop-environment.cjs').descriptor(environment);
+    manifest.name='Aglit Browser Use ('+(environment==='dev'?'Dev':'Staging')+')';
+    for(const row of input){
+      if(!/\.(?:js|cjs)$/.test(row.name))continue;
+      let text=row.bytes.toString('utf8');
+      text=text.replaceAll('com.aglit.desktop_webauthn',identity.webauthnHost).replaceAll('ai.aglit.browser_use',identity.browserHost);
+      if(row.name==='install.cjs'){
+        text=text.replaceAll("prepare(resources, userData, options['--managed'] === '1'", "prepare(resources, userData, true");
+        text=text.replace("[...new Set([prepared.extensionId, require('./store-identity.json').extensionId])]", "[prepared.extensionId]");
+        text=text.replace("if (options['--existing-extension-id']) {", "if (options['--existing-extension-id']) throw Error('Scoped environment cannot retain production extension identity');\n  if (options['--existing-extension-id']) {");
+      }
+      if(row.name==='native-host.cjs')text=text.replace("const publicStoreId = require('./store-identity.json').extensionId;", "const publicStoreId = ''; // Scoped host accepts only its prepared extension.");
+      if(row.name==='browser-host.cjs')text=text.replace("const store = require('./store-identity.json');", "const store = {...require('./store-identity.json'),extensionId:''};");
+      row.bytes=Buffer.from(text);
+    }
+    const adapted=input.find(row=>row.name==='open-browser-use-background.js');
+    const vendorRow=input.find(row=>row.name==='open-browser-use-receipt.json');
+    const vendor=JSON.parse(vendorRow.bytes.toString('utf8'));
+    vendor.nativeHost=identity.browserHost;
+    const file=vendor.files.find(row=>row.path===adapted.name);
+    if(!file)throw denied();
+    file.bytes=adapted.bytes.length;file.sha256=sha256(adapted.bytes);
+    vendorRow.bytes=Buffer.from(JSON.stringify(vendor,null,2)+'\n');
+  }
   const version = managedExtensionVersion(manifest.version, verified.revisionCount);
   manifestEntry.bytes = Buffer.from(JSON.stringify({ ...manifest, version }, null, 2) + '\n');
   const receipt = { kind: schema.$defs.packaged.properties.kind.const, ...verified, version,
@@ -240,6 +266,7 @@ function prepareSharedChromeResources(context) {
   const selected = stagedResource(context);
   // Validate all unknown inputs, provenance and mandatory source leaves before effects.
   const prepared = snapshot({ repoRoot: path.resolve(__dirname, '..', '..'), destination: selected.directory,
+    environment: context.packager.config.extraMetadata?.aglitDesktopEnvironment?.environment,
     revisionReceiptPath: process.env.AGLIT_MANAGED_EXTENSION_REVISION_RECEIPT,
     revisionReceiptSha256: process.env.AGLIT_MANAGED_EXTENSION_REVISION_RECEIPT_SHA256 });
   let parent = path.resolve(__dirname, '..', '..', 'packages', 'desktop-app'); canonicalDirectory(parent);

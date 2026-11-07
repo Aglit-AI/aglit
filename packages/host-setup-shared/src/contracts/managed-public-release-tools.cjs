@@ -122,7 +122,7 @@ async function verifyManagedPublicReleaseTools(input){
  async function schema(name,action){const response=await tool('p1_system',{action:'view_action_input_schema',tool_name:name,tool_action:action});need(response.raw?.content?.some(c=>c.type==='text'&&typeof c.text==='string'&&c.text.length>20),'Actual '+name+' action schema unavailable');}
  async function browserValue(code,title,cleanup=false){
   const prefix='aglit-release:'+attempt.attemptId+':'+crypto.randomUUID()+':';
-  const response=await tool('p1_codex_browser',{action:'execute',code:'{ '+code+' nodeRepl.write('+JSON.stringify(prefix)+'+JSON.stringify(value)); }',title},cleanup);
+  const response=await tool('p1_browser_use',{action:'execute',code:'{ '+code+' nodeRepl.write('+JSON.stringify(prefix)+'+JSON.stringify(value)); }',title},cleanup);
   need(response.result?.success===true,'Native browser action failed');
   const blocks=(response.raw?.content??[]).filter(c=>c.type==='text'&&typeof c.text==='string'&&c.text.startsWith(prefix));need(blocks.length===1,'Exactly one native browser completion required; do not replay');
   return {...response,value:JSON.parse(blocks[0].text.slice(prefix.length).split(/\r?\n/,1)[0])};
@@ -137,10 +137,10 @@ async function verifyManagedPublicReleaseTools(input){
  need(title.result?.success===true&&typeof title.result.taskId==='string','Actual linked verification task required');attempt.taskId=title.result.taskId;save();
  const task=await tool('p1_task',{action:'get',taskId:attempt.taskId});
  need(task.result?.success===true&&task.result.task?.id===attempt.taskId&&task.result.task.chatTarget?.deviceId===input.deviceId&&task.result.task.chatTarget?.employeeId===attempt.employeeId&&task.result.task.chatTarget?.sessionId===attempt.sessionId&&!['paused','completed','failed','cancelled'].includes(task.result.task.status)&&!task.result.task.pauseUntil,'Actual linked task/device/chat differs');
- const nativeSchema=await tool('p1_system',{action:'view_action_input_schema',tool_name:'p1_codex_computer',tool_action:'execute'});
+ const nativeSchema=await tool('p1_system',{action:'view_action_input_schema',tool_name:'p1_computer_use',tool_action:'execute'});
  need(nativeSchema.raw?.content?.some(c=>c.type==='text'&&typeof c.text==='string'&&c.text.length>20),'Actual native computer action schema unavailable');
  computerStarted=true;
- const computer=await tool('p1_codex_computer',{action:'execute',code:'await cua.getState();',title:'Inspect native computer availability'});
+ const computer=await tool('p1_computer_use',{action:'execute',code:'await cua.getState();',title:'Inspect native computer availability'});
  need(computer.result?.success===true,'Native computer transport failed');
  const inventories=[];
  for(const block of computer.raw?.content??[]){
@@ -185,10 +185,10 @@ async function verifyManagedPublicReleaseTools(input){
  fixture.requestTimeout=5000;fixture.headersTimeout=5000;fixture.keepAliveTimeout=500;
  await new Promise((resolve,reject)=>{fixture.once('error',reject);fixture.listen(0,'127.0.0.1',resolve);});fixtureOrigin='http://127.0.0.1:'+fixture.address().port;
  fixtureTimer=setTimeout(()=>{fixture.closeAllConnections();fixture.close();},Math.max(1,deadline-Date.now()));fixtureTimer.unref();
- await schema('p1_codex_browser','execute');browserStarted=true;
- const browser=await tool('p1_codex_browser',{action:'execute',code:'var aglitReleaseBrowser = await cua.getBrowser({id:"chrome"});',title:'Read installed native browser API'});
+ await schema('p1_browser_use','execute');browserStarted=true;
+ const browser=await tool('p1_browser_use',{action:'execute',code:'var aglitReleaseBrowser = await cua.getBrowser({id:"chrome"});',title:'Read installed native browser API'});
  need(browser.result?.success===true&&browser.raw?.content?.some(c=>c.type==='text'&&c.text.includes('createBrowserTab')),'Actual native browser API documentation unavailable');
- const tab=await tool('p1_codex_browser',{action:'execute',code:'var aglitReleaseTab = await cua.createBrowserTab("chrome",'+JSON.stringify(fixtureOrigin+basePath)+',{sessionName:'+JSON.stringify('🔎 '+attempt.taskId+' · Release sanity')+'});',title:'Open owned release verification tab'});
+ const tab=await tool('p1_browser_use',{action:'execute',code:'var aglitReleaseTab = await cua.createBrowserTab("chrome",'+JSON.stringify(fixtureOrigin+basePath)+',{sessionName:'+JSON.stringify('🔎 '+attempt.taskId+' · Release sanity')+'});',title:'Open owned release verification tab'});
  need(tab.result?.success===true,'Native release tab creation failed');browserTabKnown=true;
  need(tab.raw?.content?.some(c=>c.type==='text'&&c.text.includes('playwright')&&c.text.includes('downloadMedia')),'Native browser control/download API documentation unavailable');
  const observed=await browserValue('const value = {tabId:aglitReleaseTab.id,...await aglitReleaseTab.playwright.evaluate(() => ({url:location.href,title:document.title,input:document.querySelector("#release-note")?.tagName,button:document.querySelector("#apply-note")?.textContent,download:document.querySelector("#download")?.href}))};','Inspect owned rendered release controls');
@@ -196,8 +196,8 @@ async function verifyManagedPublicReleaseTools(input){
  const browserMarker='AGLIT_BROWSER_'+nonce;
  const controlled=await browserValue('await aglitReleaseTab.playwright.locator("#release-note").fill('+JSON.stringify(browserMarker)+',{}); await aglitReleaseTab.playwright.locator("#apply-note").click({}); const value = {tabId:aglitReleaseTab.id,...await aglitReleaseTab.playwright.evaluate(() => ({url:location.href,input:document.querySelector("#release-note").value,result:document.querySelector("#result").textContent}))};','Fill and apply release verification control');
  need(controlled.value.tabId===attempt.browserTabId&&controlled.value.url===fixtureOrigin+basePath&&controlled.value.input===browserMarker&&controlled.value.result===browserMarker,'Native browser fill/click outcome differs');checked('browser-control',controlled,{tabId:attempt.browserTabId,resultSha256:hash(browserMarker)});
- await schema('p1_codex_browser','capture');
- const captured=await tool('p1_codex_browser',{action:'capture',target_variable:'aglitReleaseTab'}),imageUri=captured.result?.imageAssetUri;
+ await schema('p1_browser_use','capture');
+ const captured=await tool('p1_browser_use',{action:'capture',target_variable:'aglitReleaseTab'}),imageUri=captured.result?.imageAssetUri;
  need(captured.result?.success===true&&captured.result?.tabId===attempt.browserTabId&&captured.result?.streamId===attempt.browserTabId&&typeof imageUri==='string','Original owned browser screenshot binding unavailable');
  // Canonical audit storage strips inline base64. Read only the backend-retained
  // original image in this exact native capture's agent/session/tab directory.
@@ -231,9 +231,9 @@ async function verifyManagedPublicReleaseTools(input){
   async function clean(name,operation){try{await operation();}catch{failures.push(name);}}
   if(browserStarted){
    if(browserTabKnown)await clean('browser-tab',async()=>{const closed=await browserValue('const tabId=aglitReleaseTab.id; await aglitReleaseTab.close(); const value={closedTabId:tabId};','Close owned release verification tab',true);need(!attempt.browserTabId||closed.value.closedTabId===attempt.browserTabId,'Owned browser tab closure differs');});
-   await clean('browser-runtime',async()=>{const result=await tool('p1_codex_browser',{action:'close'},true);need(result.result?.success===true,'Owned browser runtime closure unconfirmed');});
+   await clean('browser-runtime',async()=>{const result=await tool('p1_browser_use',{action:'close'},true);need(result.result?.success===true,'Owned browser runtime closure unconfirmed');});
   }
-  if(computerStarted)await clean('computer-runtime',async()=>{const result=await tool('p1_codex_computer',{action:'close'},true);need(result.result?.success===true,'Owned native computer closure unconfirmed');});
+  if(computerStarted)await clean('computer-runtime',async()=>{const result=await tool('p1_computer_use',{action:'close'},true);need(result.result?.success===true,'Owned native computer closure unconfirmed');});
   if(terminalId)await clean('terminal',async()=>{const closed=await tool('p1_terminal',{action:'close',windowId:terminalId},true);need(closed.raw?._meta?.sessionClosed===true&&closed.raw?._meta?.windowId===terminalId,'Owned native terminal closure unconfirmed');});
   if(fixtureTimer)clearTimeout(fixtureTimer);
   if(fixture)await clean('fixture',()=>new Promise((resolve,reject)=>{fixture.closeAllConnections();fixture.close(error=>error&&error.code!=='ERR_SERVER_NOT_RUNNING'?reject(error):resolve());}));
@@ -261,7 +261,7 @@ async function verifyManagedPublicReleaseTools(input){
 `;
 const FIXED_SOURCE=FIXED_BODY.replace('"__AGLIT_WINDOWS_NATIVE_SOURCE__"',JSON.stringify(nativeProgram));
 const managedMacSuite='managed-mac-native-tools-v2',managedWindowsSuite='managed-windows-native-tools-v2';
-const checkTools=Object.freeze({'computer-inventory':['p1_codex_computer','execute'],'file-write':['p1_file','write'],'file-edit':['p1_file','update'],'file-readback':['p1_file','view'],'browser-control':['p1_codex_browser','execute'],'browser-capture':['p1_codex_browser','capture'],download:['p1_codex_browser','execute'],terminal:['p1_terminal','view']});
+const checkTools=Object.freeze({'computer-inventory':['p1_computer_use','execute'],'file-write':['p1_file','write'],'file-edit':['p1_file','update'],'file-readback':['p1_file','view'],'browser-control':['p1_browser_use','execute'],'browser-capture':['p1_browser_use','capture'],download:['p1_browser_use','execute'],terminal:['p1_terminal','view']});
 const managedPublicReleaseChecks=Object.freeze(Object.keys(checkTools));
 const need=v=>{if(!v)throw Error('Closed managed public release tool input required');};
 const closed=(v,keys)=>need(v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).sort().join(',')===[...keys].sort().join(','));

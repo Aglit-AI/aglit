@@ -1,3 +1,4 @@
+import { commitKeyStorageTransaction, KeyStorageCommitError } from './key-storage-transaction';
 import { isNativeCryptoContext, requireBrowserKeyGeneration } from './browser-native-context';
 import { remoteRequestProofData, REMOTE_REQUEST_PROOF_VERSION, type RemoteRequestProofContext } from './request-proof';
 export { remoteRequestProofData, type RemoteRequestProofContext } from './request-proof';
@@ -469,11 +470,9 @@ export async function storeKeyPair(
   publicKeyBase64: string,
   algorithm?: SigningKeyAlgorithm
 ): Promise<void> {
-  // IMPORTANT: Cache the key in memory FIRST, before attempting IndexedDB storage.
-  // This ensures signing works even if IndexedDB fails (common on mobile WebViews).
+  // Publish the new key only after its write commits. If IndexedDB cannot
+  // open, retain the existing explicit fallback for this document only.
   const storageKey = getSigningStorageKey();
-  cachedDeviceKey = privateKey;
-  cachedSigningStorageKey = storageKey;
   const resolvedAlgorithm = algorithm ?? resolveSigningAlgorithm(privateKey);
 
   try {
@@ -487,19 +486,16 @@ export async function storeKeyPair(
       createdAt: new Date().toISOString(),
     };
 
-    await new Promise<void>((resolve, reject) => {
-      const transaction = db.transaction([STORE_NAME], 'readwrite');
-      const store = transaction.objectStore(STORE_NAME);
-      const request = store.put(entry);
-
-      request.onerror = () => reject(new Error('Failed to store signing key'));
-      request.onsuccess = () => resolve();
-    });
+    await commitKeyStorageTransaction(db, STORE_NAME, store => { store.put(entry); });
   } catch (dbError) {
+    // Never acknowledge an aborted write as a completed durable enrollment.
+    if (dbError instanceof KeyStorageCommitError) throw dbError;
     // IndexedDB storage failed, but the key is still cached in memory.
     // Signing will work for this session, but won't persist across page reloads.
     console.warn('[RequestSigning] IndexedDB storage failed, using in-memory cache only:', dbError);
   }
+  cachedDeviceKey = privateKey;
+  cachedSigningStorageKey = storageKey;
 }
 
 /**

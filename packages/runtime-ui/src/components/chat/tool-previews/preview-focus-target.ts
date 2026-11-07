@@ -49,9 +49,12 @@ export const resolveToolPreviewFocusTarget = ({
   args?: Record<string, unknown> | null;
   metadata?: Record<string, unknown> | null;
 }): ToolPreviewFocusTarget | null => {
+  // Compact persisted results can omit their source label. An explicit capability
+  // denial still wins over synthetic snapshot IDs and legacy identifier fallbacks.
+  if (metadata?.focusSupported === false) return null;
   // Native target bindings are persisted by the backend in the original session.
   // A URL, live selected tab, or a replacement capture cannot identify this proof.
-  if (metadata?.source === 'codex_native_control') {
+  if (metadata?.source === 'codex_native_control' || metadata?.source === 'open_automation') {
     if (metadata.focusSupported !== true) return null;
     const streamId = toStringIdentifier(metadata.streamId);
     if (streamId) {

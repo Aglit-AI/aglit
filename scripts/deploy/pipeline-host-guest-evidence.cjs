@@ -16,7 +16,7 @@ async function collectHostGuestEvidence(input,openAuthority=require('./pipeline-
  }
 
  function record(step){
-  const plan=check.steps[step],executionId=plan.executionId,terminal=step.startsWith('terminal-'),toolName=terminal?'p1_terminal':'p1_codex_computer',action=terminal?step.slice(9):'execute';
+  const plan=check.steps[step],executionId=plan.executionId,terminal=step.startsWith('terminal-'),toolName=terminal?'p1_terminal':'p1_computer_use',action=terminal?step.slice(9):'execute';
   const empty={executionId,toolName,action,state:'absent',approvalPending:false,success:false,codeSha256:null,output:'',exitCode:null,imageAssetUri:null,imageSha256:null,durationMs:null,nativeTarget:null};
   const candidates=[];
   for(const session of [path.join(root,'sessions',scope.sessionId),path.join(root,'agents',scope.employeeId,'sessions',scope.sessionId)]){

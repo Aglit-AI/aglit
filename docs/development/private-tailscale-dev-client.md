@@ -265,74 +265,7 @@ selects them only on the exact Dev apex. No client secret enters Vite defines.
 
 Old browser/native clients continue using their original `.app` origins, Google
 audiences and Metro. New native clients can retain legacy Metro while selecting
-the Dev apex for their API and renderer. Refresh the compiled private API and
-reload only the owning API/web services after source/configuration review; do
-not reload Metro or switch the shared native runtime merely to add this alias.
-Browser-origin storage and passkeys do not transfer between domains: use normal
-sign-in/enrollment on the new origin. An older native shell has not gained new
-Google client IDs merely because the browser alias is reachable.
-
-The gateway accepts its original version-two configuration. For version three,
-retain every original field and add `devCertFile` and `devKeyFile`, each an absolute
-private regular file beneath `~/.aglit-ai/development/private-dev-access`.
-The new certificate must cover `dev.aglit.ai`; SNI selects it only for
-covered names in that exact domain subtree. An existing or newly issued
-`*.aglit.ai` certificate covers the Dev and staging apexes without listing those
-names individually in Certificate Transparency. It does not cover deeper names
-such as `metro.dev.aglit.ai`, which remain disabled unless a matching trusted
-certificate is deliberately supplied. The original `certFile`/`keyFile` still serve
-`aglit.app`. Do not replace or delete the original pair. Resolve `dev.aglit.ai` and `staging.aglit.ai` through private tailnet split DNS
-only; do not publish public A/AAAA records containing their private device
-addresses. The private authoritative resolver serves apex and wildcard A
-records pointing to the verified gateway owner. Existing public `aglit.app`
-records remain unchanged. Tailscale Serve's existing TCP 443 forwarding
-continues unchanged. No Funnel or public ingress is provisioned.
-
-Register the actual new HTTPS origin and exact callback paths with each enabled
-authentication provider before treating login as accepted. Keep existing callback
-registrations while installed legacy Dev clients still use `metro.aglit.app` and
-`console.aglit.app`. Changing the installed Dev shell's pinned Metro host requires
-a new native Dev build; DNS and gateway aliases alone do not update that shell.
-
-Validate both origin sets after adoption: TLS hostname and expiry, anonymous
-access denial, the authenticated Console on the authorized employee, the current
-Metro bundle and WebView renderer origins, and a real HMR change applied by the
-native client. A healthy gateway or Metro status alone is not acceptance. Staging
-uses its separate built `master` artifacts, app identity and persistent state;
-never enable Vite/Metro there merely to make these checks pass.
-
-
-When staging shares this gateway owner, version three also accepts the complete
-optional `stagingCertFile`, `stagingKeyFile`, `stagingPort` triple. Its certificate
-must cover `staging.aglit.ai`, under the same private TLS root; deeper aliases
-are admitted only when the certificate also covers them. The staging worker listens on loopback port 58987. These hostnames route
-only to that worker; gateway routing refuses Metro, Vite source and HMR paths.
-A separate staging API owner can instead terminate its own TLS on its original
-device; there is no requirement to run every environment on every device.
-
-
-### Private authoritative DNS
-
-Dev and staging use restricted Tailscale DNS routes to the original Windows
-controller at `TAILNET_IP:53`. CoreDNS binds only that Tailscale address over
-UDP and TCP. Its static zones answer Dev/staging apexes and wildcards with Agle's
-`TAILNET_IP`; requests outside those zones receive `REFUSED`. Recursion and
-query logging are disabled. Existing nameservers, `aglit.app` and production
-routing are preserved. No explicit public Dev/staging A/AAAA records were added;
-public lookups can still inherit the existing `*.aglit.ai` record and therefore
-do not establish private-environment connectivity.
-
-The hidden, limited-user **Aglit Private Environment DNS** scheduled task starts
-at the original controller user's logon and supervises the fixed reviewed
-launcher. It uses one Go scheduler thread and approximately 32 MiB resident memory.
-Actual UDP/TCP queries from Agle, the configured system resolver and an exact
-scheduled-task restart passed on November 6, 2026. This verifies the running
-logged-in controller, not an unattended boot before user logon.
-
-The earlier Agle port-1053 candidate is retired: its exact task-owned service and
-autostart descriptor were removed after the Windows replacement passed. The
-prepared privileged Mac port-53 installer was not executed and is an unused
-alternative, not an outstanding instruction for Allen. See
-[private DNS operations](private-environment-dns.md) for the active paths and
-verification commands. No gateway, firewall or OS authentication setting was
-changed to run this resolver.
+the Dev apex for their API and renderer. The local Worker watches its loaded API source graph through Wrangler; successful
+source rebuilds replace the local Worker while retaining signing keys and private
+storage. Launcher/configuration changes need only the owning API service reload;
+do not reload Metro or the shared native runtime merely to add this alias.

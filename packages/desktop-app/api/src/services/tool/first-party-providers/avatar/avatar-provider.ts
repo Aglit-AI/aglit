@@ -1,6 +1,6 @@
 import { FileStorageManager } from '../../../core/file-storage-manager';
 import { getToolSchema, defaultStorybookForEmployee, type AgentConfig, type CallToolResult } from '@aglit-ai/types';
-import { singleton } from 'tsyringe';
+import { inject, singleton } from 'tsyringe';
 import type { FirstPartyToolProvider } from '../../first-party-tools-provider-service';
 import { type ProviderTool, type ToolExecutionContext, deriveProviderMetadata } from '../../tool-provider-types';
 import { PathManager } from '../../../../utils/path-manager';
@@ -8,7 +8,7 @@ import { runAvatarAction } from '@aglit-ai/runtime-api/node/avatar/avatar-state'
 
 @singleton()
 export class AvatarProvider implements FirstPartyToolProvider {
-  constructor(private readonly storage: FileStorageManager) {}
+  constructor(@inject(FileStorageManager) private readonly storage: FileStorageManager) {}
   name = 'avatar';
   requiresAuth = false;
   getTools(): ProviderTool[] {

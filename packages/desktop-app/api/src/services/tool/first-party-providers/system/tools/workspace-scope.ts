@@ -74,14 +74,8 @@ export const resolveWorkspaceScope = async (
     if (assignments.some(assignment => assignment.primaryLaptopDeviceId === deviceId))
       matches.push(reference.id);
   }
-  if (matches.length > 1) {
-    throw new Error('Team workspace is ambiguous. Complete team setup before using tools.');
-  }
   const deviceWorkspaceId = matches.length === 1 ? matches[0] : undefined;
   const defaultWorkspaceId = deviceWorkspaceId || resolveDefaultWorkspaceIdFromReferences(references);
-  if (!deviceWorkspaceId && !defaultWorkspaceId && references.some(reference => reference.enabled !== false)) {
-    throw new Error('Team workspace is ambiguous. Complete team setup before using tools.');
-  }
 
   return {
     workspaceId: deviceWorkspaceId || defaultWorkspaceId,

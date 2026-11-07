@@ -20,7 +20,7 @@ function frames(host:PipelineJob,deviceId:string,ids:readonly string[]):NonNulla
  if(ids.some(id=>!allowed.includes(id)))throw Error('Only original completed native control frames can be reviewed');
  const result=allowed.filter(id=>ids.includes(id)).map(executionId=>{
   const r=check.evidence?.guest.records.find(record=>record.executionId===executionId),p=check.evidence?.host.records.find(record=>record.executionId===executionId)?.receipt;
-  if(!r||r.toolName!=='p1_codex_computer'||r.state!=='completed'||!r.success||r.approvalPending||!r.imageAssetUri||!r.imageSha256||!r.nativeTarget||!p||p.executionId!==executionId||p.completedAt<check.createdAt||p.status<200||p.status>=300)throw Error('Actual original native image and bridge receipt required');
+  if(!r||r.toolName!=='p1_computer_use'||r.state!=='completed'||!r.success||r.approvalPending||!r.imageAssetUri||!r.imageSha256||!r.nativeTarget||!p||p.executionId!==executionId||p.completedAt<check.createdAt||p.status<200||p.status>=300)throw Error('Actual original native image and bridge receipt required');
   return {executionId,imageSha256:r.imageSha256,imageAssetUri:r.imageAssetUri,...r.nativeTarget,completedAt:p.completedAt};
  });
  if(result.length<2||new Set(result.map(r=>r.imageSha256)).size<2||result.some(r=>r.appId!==result[0].appId||r.windowId!==result[0].windowId||r.streamId!==result[0].streamId))throw Error('Distinct before/after frames of the same original UI required');

@@ -193,7 +193,7 @@ transports.
 
 ## Windows Chrome launch failure before extension connection
 
-For `p1_codex_browser` returning `launch_failed`, distinguish the Windows app
+For `p1_browser_use` returning `launch_failed`, distinguish the Windows app
 launcher from the native extension handshake. Windows `Get-Process chrome` can
 select a child process with no MainWindowHandle even while Chrome windows and
 the extension are healthy. Waiting for that arbitrary process HWND adds ten

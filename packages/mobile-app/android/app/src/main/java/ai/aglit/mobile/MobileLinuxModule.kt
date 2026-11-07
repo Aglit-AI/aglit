@@ -21,6 +21,7 @@ class MobileLinuxModule(private val context: ReactApplicationContext) : ReactCon
     @Volatile var deleted = false
   }
   private val queue = Executors.newSingleThreadExecutor()
+  private val owners = Executors.newSingleThreadExecutor()
   private val previews = Executors.newSingleThreadExecutor()
   private val computers = linkedMapOf<String, Computer>()
   private val runtime = File(context.noBackupFilesDir, "OnDeviceLinux/container-engine-v2")
@@ -66,7 +67,7 @@ class MobileLinuxModule(private val context: ReactApplicationContext) : ReactCon
       ?.let { "aglit_container_${it.slot}" to it.secret }
   }.getOrNull()
 
-  @ReactMethod fun open(namespace: String, computer: String, promise: Promise) = submit(promise) {
+  @ReactMethod fun open(namespace: String, computer: String, promise: Promise) = submit(promise, owners) {
     check(BuildConfig.AGLIT_LINUX_ENABLED && executable.isFile) { "Install a Linux-enabled native build" }
     val key = scope(namespace, computer)
     val entry = synchronized(computers) {
@@ -81,11 +82,21 @@ class MobileLinuxModule(private val context: ReactApplicationContext) : ReactCon
     Arguments.createMap().apply { putString("handle", entry.handle); putString("origin", entry.origin) }
   }
 
-  private fun copyAsset(name: String, destination: File) {
-    if (destination.isFile) return
+  private fun verifyAsset(file: File, expected: String?) {
+    if (expected == null) return
+    val digest = java.security.MessageDigest.getInstance("SHA-256")
+    file.inputStream().use { input ->
+      val buffer = ByteArray(8192)
+      while (true) { val count = input.read(buffer); if (count < 0) break; digest.update(buffer, 0, count) }
+    }
+    check(digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) } == expected) { "Linux boot input integrity mismatch" }
+  }
+  private fun copyAsset(name: String, destination: File, expected: String? = null) {
+    if (destination.isFile) { verifyAsset(destination, expected); return }
     val temporary = File(destination.parentFile, destination.name + ".pending")
     try {
       context.assets.open("LinuxBootstrap/$name").use { input -> temporary.outputStream().use { input.copyTo(it) } }
+      verifyAsset(temporary, expected)
       check(temporary.renameTo(destination)) { "Linux asset installation failed" }
     } finally { temporary.delete() }
   }
@@ -101,14 +112,22 @@ class MobileLinuxModule(private val context: ReactApplicationContext) : ReactCon
         h.sliceArray(8..19).all { it == 0.toByte() } && h.sliceArray(32..35).all { it == 0.toByte() } &&
         (h[79].toInt() and 4) == 0) { "Standalone unencrypted QCOW2 v3 image required" }
     }
-    val firmware = File(runtime, "edk2-aarch64-code.fd")
-    copyAsset(firmware.name, firmware)
+    val boot = JSONObject(context.assets.open("LinuxBootstrap/boot.json").bufferedReader().use { it.readText() })
+    require(boot.keys().asSequence().toSet() == setOf("version", "kernelSha256", "initrdSha256") && boot.getInt("version") == 1)
+    val kernelSha = boot.getString("kernelSha256"); val initrdSha = boot.getString("initrdSha256")
+    require(kernelSha.matches(Regex("[a-f0-9]{64}")) && initrdSha.matches(Regex("[a-f0-9]{64}")))
+    val kernel = File(runtime, "kernel-$kernelSha"); val initrd = File(runtime, "initrd-$initrdSha")
+    copyAsset("linux-kernel", kernel, kernelSha); copyAsset("linux-initrd", initrd, initrdSha)
     val socket = File(context.cacheDir, "aglit-linux-control.sock")
     check(socket.absolutePath.toByteArray().size < 104) { "Linux socket path exceeds native limit" }
     socket.delete()
     val network = "user,id=net0" + (0..31).joinToString("") { ",hostfwd=tcp:127.0.0.1:${18976 + it}-:${8000 + it}" }
+    val memory = android.app.ActivityManager.MemoryInfo()
+    context.getSystemService(android.app.ActivityManager::class.java).getMemoryInfo(memory)
+    val constrained = memory.totalMem < 6L * 1024 * 1024 * 1024
     val arguments = listOf(executable.absolutePath, "-nodefaults", "-machine", "virt", "-cpu", "cortex-a72",
-      "-accel", "tcg,thread=multi,tb-size=64", "-m", "768", "-smp", "2", "-bios", firmware.absolutePath,
+      "-accel", "tcg,thread=multi,tb-size=64", "-m", if (constrained) "512" else "768", "-smp", if (Runtime.getRuntime().availableProcessors() > 2) "2" else "1", "-kernel", kernel.absolutePath, "-initrd", initrd.absolutePath,
+      "-append", "root=/dev/vda1 rw console=ttyAMA0,115200n8 loglevel=4",
       "-drive", "file=${disk.absolutePath},format=qcow2,if=virtio", "-display", "none", "-serial", "stdio",
       "-monitor", "none", "-netdev", network, "-device", "virtio-net-pci,netdev=net0,romfile=",
       "-device", "virtio-rng-pci", "-device", "virtio-serial-pci", "-chardev",
@@ -129,10 +148,12 @@ class MobileLinuxModule(private val context: ReactApplicationContext) : ReactCon
     }
     val builder = ProcessBuilder(arguments).directory(runtime).redirectErrorStream(true)
     builder.environment()["LD_LIBRARY_PATH"] = libraries.absolutePath + ":" + context.applicationInfo.nativeLibraryDir
+    check(!closed) { "Linux runtime closed" }
     val guest = builder.start(); process = guest
+    if (closed) { guest.destroy(); error("Linux runtime closed") }
     guest.outputStream.close()
     // Drain output without unbounded logs, detached shells, or inherited app/provider stdio.
-    Thread({ guest.inputStream.use { input ->
+    Thread({ try { guest.inputStream.use { input ->
       val buffer = ByteArray(4096); var diagnostic = ByteArray(0)
       while (true) {
         val count = input.read(buffer)
@@ -140,7 +161,7 @@ class MobileLinuxModule(private val context: ReactApplicationContext) : ReactCon
         diagnostic = (diagnostic + buffer.copyOf(count)).takeLast(32768).toByteArray()
         File(context.cacheDir, "LinuxBoot.log").writeBytes(diagnostic)
       }
-    } }, "AglitLinuxOutput").apply { isDaemon = true; start() }
+    } } catch (_: java.io.IOException) { if (!closed) android.util.Log.w("AglitLinux", "Linux output stream closed") } }, "AglitLinuxOutput").apply { isDaemon = true; start() }
   }
 
   private fun connected(): LocalSocket {
@@ -152,12 +173,13 @@ class MobileLinuxModule(private val context: ReactApplicationContext) : ReactCon
       try {
         candidate.connect(LocalSocketAddress(File(context.cacheDir, "aglit-linux-control.sock").absolutePath,
           LocalSocketAddress.Namespace.FILESYSTEM))
-        candidate.soTimeout = 600000; channelInput = BufferedInputStream(candidate.inputStream); channel = candidate; return candidate
+        candidate.soTimeout = 900000; channelInput = BufferedInputStream(candidate.inputStream); channel = candidate; return candidate
       } catch (error: Exception) { candidate.close(); Thread.sleep(200) }
     }
     error("Linux did not open its private control channel")
   }
   @ReactMethod fun exchange(handle: String, message: String, promise: Promise) = submit(promise) {
+    recordDiagnostic("exchange-start")
     val computer = owned(handle)
     require(message.length <= 8 * 1024 * 1024 && !message.contains('\n')) { "Bounded Linux frame required" }
     val request = JSONObject(message)
@@ -166,8 +188,12 @@ class MobileLinuxModule(private val context: ReactApplicationContext) : ReactCon
     val frame = JSONObject().put("version", 2).put("id", id).put("scope", computer.scope)
       .put("slot", computer.slot).put("secret", computer.secret).put("request", request)
     val socket = connected()
+    recordDiagnostic("control-connected")
     try {
-      socket.outputStream.write((frame.toString() + "\n").toByteArray(Charsets.UTF_8)); socket.outputStream.flush()
+      // LocalSocket writes are unbuffered. Its flush polls TIOCOUTQ until the
+      // peer consumes every byte, bypassing the response timeout during boot.
+      socket.outputStream.write((frame.toString() + "\n").toByteArray(Charsets.UTF_8))
+      recordDiagnostic("control-sent")
       val response = ByteArrayOutputStream()
       while (true) {
         val byte = channelInput!!.read()
@@ -176,6 +202,7 @@ class MobileLinuxModule(private val context: ReactApplicationContext) : ReactCon
         check(response.size() < 8 * 1024 * 1024) { "Linux response exceeded its limit" }
         response.write(byte)
       }
+      recordDiagnostic("control-received")
       val text = response.toString("UTF-8"); val reply = JSONObject(text)
       check(reply.getInt("version") == 1 && reply.getString("id") == id) { "Foreign Linux response" }
       // Cold software-emulated boots need a longer first reply; established commands stay bounded.
@@ -218,7 +245,7 @@ class MobileLinuxModule(private val context: ReactApplicationContext) : ReactCon
     closed = true
     runCatching { channel?.close() }; channel = null
     process?.destroy(); process = null
-    queue.shutdownNow(); previews.shutdownNow()
+    owners.shutdownNow(); queue.shutdownNow(); previews.shutdownNow()
     synchronized(computers) { computers.clear() }
     super.invalidate()
   }

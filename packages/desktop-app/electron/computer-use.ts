@@ -105,13 +105,13 @@ export function initializeComputerUse(setup: NativeSetup): void {
   // Read the explicit current session again after refresh. Never select an account
   // by caller ID/email or use impersonation to register devices or invite people.
   async function account() {
-    const token = await UserOAuthRouter.getAccessTokenAndRefreshIfExpired(storage);
+    const owner = await currentModelOwner(storage);
+    const token = owner.token;
     const data = await storage.get<UnifiedOAuthStorage>(OAuthStorageHelper.STORAGE_KEY, 'sessions');
     const current = data && OAuthStorageHelper.getExplicitCurrentSession(data);
-    if (!token || !current?.session.isActive || current.tokens.accessToken !== token ||
-        Date.parse(current.tokens.expiresAt) <= Date.now() || !Number.isFinite(Date.parse(current.tokens.expiresAt)) ||
-        Date.parse(current.session.expiresAt) <= Date.now() || !Number.isFinite(Date.parse(current.session.expiresAt)))
-      throw new Error('Sign in with aglit init first');
+    if (!current || current.sessionId !== owner.sessionId || current.user.id !== owner.ownerId ||
+        current.tokens.accessToken !== owner.token)
+      throw new Error('Computer Use account changed during authorization');
     const headers: Record<string, string> = current.user.provider==='oidc' ? createBearerAuthHeaders(token) as Record<string,string> : current.publicApiSession?.sessionId
       ? { Cookie: `aglit_session_id=${encodeURIComponent(current.publicApiSession.sessionId)}`,
           ...(current.publicApiSession.csrfToken ? { 'X-AGLIT-CSRF': current.publicApiSession.csrfToken } : {}) }

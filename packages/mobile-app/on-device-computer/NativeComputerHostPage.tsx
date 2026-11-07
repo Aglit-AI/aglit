@@ -1,3 +1,4 @@
+import { buildMobileRemoteChatPath } from '../lib/mobileRemoteRoutes';
 import { MobileSshConsole } from './MobileSshConsole';
 import type { MobileBrowserLinkRequest } from './browserLinks';
 import { consumeNativeTaskNotificationTarget, subscribeNativeTaskNotificationTarget } from './taskNotifications';
@@ -69,6 +70,8 @@ function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, author
     open(); return subscribeNativeTaskNotificationTarget(open);
   }, [computerRef, sourceUrl]);
   const [host, setHost] = useState<Host | null>(null);
+  const [localApproval, setLocalApproval] = useState<{ sessionId: string; id: string; employeeId: string } | null>(null);
+  useEffect(() => { setLocalApproval(null); return host?.subscribeLocalToolApproval(value => { if (value) Keyboard.dismiss(); setLocalApproval(value); }); }, [host]);
   const [hostComputer, setHostComputer] = useState<LocalComputerRef | undefined>();
   const runtimeReady = authorized && hostComputer === computerRef;
   const [configured, setConfigured] = useState(false);
@@ -111,6 +114,7 @@ function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, author
     if (lifetime.dispose && binding?.attempt === attempt && binding.authorized === authorized &&
       binding.computerRef === computerRef && binding.employeeTool === currentEmployeeTool &&
       binding.open === openLocalHost) return cleanup;
+    if (lifetime.dispose) linuxPreviewDiagnostic(`host-rebind-ref=${binding?.computerRef !== computerRef};tool=${binding?.employeeTool !== currentEmployeeTool};open=${binding?.open !== openLocalHost};auth=${binding?.authorized !== authorized}`);
     lifetime.dispose?.(); lifetime.dispose = undefined;
     // Fast Refresh preserves this component's refs. Reuse the host only while
     // its implementation is still current; otherwise it retains old voice/tools.
@@ -184,7 +188,7 @@ function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, author
     const interval = setInterval(() => void save(), 15000);
     return () => { cancelled = true; clearTimeout(timer); clearInterval(interval); };
   }, [host, runtimeReady, computerRef, active, desktop]);
-  const showDesktop = desktop;
+  const showDesktop = desktop && !localApproval;
   const back = () => { if (onCancelSetup && !editRequest && !configured && !error) onCancelSetup(); else onClose(); };
   return <View pointerEvents={host && !runtimeReady ? 'none' : 'auto'} accessibilityElementsHidden={Boolean(host && !runtimeReady)} style={[s.root, host && !runtimeReady && { opacity: 0 }, { backgroundColor: showDesktop ? '#143448' : fullscreen ? '#000' : '#fff' }]}>
     {showDesktop && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { bottom: '50%', backgroundColor: '#24485e' }]} />}
@@ -220,7 +224,14 @@ function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, author
       {!configured && onSignIn && <Pressable accessibilityRole="button" style={[s.link, { backgroundColor: '#fff', alignItems: 'center' }]} onPress={onSignIn}><Text style={s.linkText}>Sign in to Aglit for shared models</Text></Pressable>}
       {/* Preserve the chat viewport as well as its document while the desktop is open. */}
       {<View collapsable={false} style={[s.flex, { backgroundColor: '#fff' }, showDesktop && { opacity: 0 }]} pointerEvents={showDesktop ? 'none' : 'auto'} accessibilityElementsHidden={showDesktop} importantForAccessibility={showDesktop ? 'no-hide-descendants' : 'auto'}>
-        <NativeRuntimeWebView authorized={runtimeReady} onSignIn={onSignIn} agentSettingsRequest={runtimeReady && configured ? editRequest : 0} onClose={back} active={active && runtimeReady && !showDesktop} onFullscreenChange={setFullscreen} onViewerDiagnostic={onDiagnostic ? stage => onDiagnostic({ operationId: 'viewer', status: 0, error: stage }) : undefined} onDocumentReset={() => { void host.releaseViewers(); }} nativeRuntime={host.bridge} computers={computers} sourceUrl={taskRoute ?? sourceUrl} onOpenComputer={() => { if (!host.computer.state().configured) throw new Error('Finish setup first'); Keyboard.dismiss(); setDesktop(true); }} />
+        <NativeRuntimeWebView authorized={runtimeReady} onSignIn={onSignIn} agentSettingsRequest={runtimeReady && configured ? editRequest : 0} onClose={back} active={active && runtimeReady && !showDesktop && !localApproval} onFullscreenChange={setFullscreen} onViewerDiagnostic={onDiagnostic ? stage => onDiagnostic({ operationId: 'viewer', status: 0, error: stage }) : undefined} onDocumentReset={() => { void host.releaseViewers(); }} nativeRuntime={host.bridge} computers={computers} sourceUrl={taskRoute ?? sourceUrl} onOpenComputer={() => { if (!host.computer.state().configured) throw new Error('Finish setup first'); Keyboard.dismiss(); setDesktop(true); }} />
+      </View>}
+      {localApproval && <View style={StyleSheet.absoluteFill}>
+        <NativeRuntimeWebView key={localApproval.id} authorized={runtimeReady} active={active && runtimeReady}
+          nativeRuntime={host.bridge} computers={computers} onClose={host.dismissLocalToolApproval}
+          sourceUrl={sourceUrl} routeUrl={new URL(buildMobileRemoteChatPath(localApproval.employeeId, {
+            deviceId: host.computer.state().device_id, sessionId: localApproval.sessionId,
+          }), sourceUrl).toString()} />
       </View>}
     </> : <View style={[s.content, { flex: 1, justifyContent: 'center', alignItems: 'center' }]}>
       {!error && <ActivityIndicator color="#171717" accessibilityLabel="Opening computer" />}

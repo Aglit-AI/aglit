@@ -47,13 +47,13 @@ flowchart LR
 
 - Composer queue requests and agent follow-ups use the canonical `p1_chat` acceptance path. Persist the complete authored message before provider delivery and publish the same entry to live chat subscribers. Agent coordination is visible by default; transport/tool visibility and sender task metadata must not hide its message. Explicit private review/recovery inputs stay hidden. Coordination must preserve the receiving task owner and user pauses; mailbox delivery copies must not duplicate the persisted turn.
 - Optimize for the best user outcome and the best auditability together; do not trade away strong results just to keep an implementation locally simple.
-- Custom tools are orchestration layers over existing capabilities (`p1_codex_browser`, `p1_codex_computer`, APIs, MCPs, terminal, and other `p1_*` tools), not separate automation stacks.
+- Custom tools are orchestration layers over existing capabilities (`p1_browser_use`, `p1_computer_use`, APIs, MCPs, terminal, and other `p1_*` tools), not separate automation stacks.
 - First-party `p1_*` tools are canonical tool IDs only. Do not create action-suffixed first-party tool IDs such as `p1_livestream_emit_frame`; expose actions through the tool input instead, for example `p1_livestream` with `action: "emit_frame"`.
 - The generated OpenAPI/tool schema is the canonical spelling for every first-party `p1_*` AI/MCP input, and agents must pass those names exactly rather than infer casing from TypeScript or adjacent tools. New or migrated first-party tool parameters use `snake_case`. Do not advertise or accept duplicate aliases such as both `session_id` and `sessionId`; legacy schema-defined camelCase parameters remain valid only until that tool is deliberately migrated. Normalize to idiomatic camelCase only after crossing into an application/TypeScript API whose generated contract uses camelCase. Tool execution boundaries must reject unknown parameters before side effects so a misspelled routing or scope field can never be interpreted as an omitted field, default target, or request to create a new resource.
 - Prefer the most reliable execution path for the job, which may combine direct APIs, MCPs, terminal commands, and `p1_*` tools within the same custom tool flow.
 - Preserve auditability by exposing the underlying evidence, artifacts, and live streams that matter to the user; avoid parallel opaque state when existing tool outputs can be reused.
-- Do not force visible-browser automation for work that is more reliable through APIs, MCPs, or terminal execution. Use those reliable paths for execution, then use `p1_codex_browser`, `p1_codex_computer`, or other user-visible tools to capture proof, surface the resulting state, and keep the workflow inspectable.
-- Use the Google Docs and Google Sheets tool patterns as the model: execute through the most reliable combination of APIs and terminal/tooling, then show proof and final state through `p1_codex_browser` and reusable artifacts.
+- Do not force visible-browser automation for work that is more reliable through APIs, MCPs, or terminal execution. Use those reliable paths for execution, then use `p1_browser_use`, `p1_computer_use`, or other user-visible tools to capture proof, surface the resulting state, and keep the workflow inspectable.
+- Use the Google Docs and Google Sheets tool patterns as the model: execute through the most reliable combination of APIs and terminal/tooling, then show proof and final state through `p1_browser_use` and reusable artifacts.
 - Every custom tool should have a clear two-step contract:
   - execution path: do the work through the most reliable mechanism available
   - proof path: return the user-visible proof of what happened, usually a screenshot or live view tied to the same tab/window/session
@@ -64,7 +64,7 @@ flowchart LR
 - `x_aglit_ai_tool_approval_image` is optional approval context. Use an existing session-scoped screenshot/proof asset for opaque actions such as a terminal deployment (for example, “Can I deploy the new mobile app?” with the current mobile screenshot). Render it above the normal approval preview and relay it as rich mobile notification media. Avoid it for browser/desktop actions whose existing preview already makes the target and action clear.
 - Every custom tool should define a fallback ladder before failing:
   - first fallback: recover within the same target/session using the same reliable mechanism when possible
-  - second fallback: switch to user-visible recovery with `p1_codex_browser` / `p1_codex_computer` through the returned native API documentation
+  - second fallback: switch to user-visible recovery with `p1_browser_use` / `p1_computer_use` through the returned native API documentation
   - final failure: return a clear structured error plus the best available proof/debug context
 - Fallbacks must preserve auditability. Reuse the same tab/window/live-stream context when possible instead of creating unrelated replacement sessions that hide what happened.
 

@@ -1,3 +1,4 @@
+import { holdPrivateMetroRefresh } from '../voice/privateMetroRefresh';
 import { NativeModules } from 'react-native';
 import { randomUUID } from 'expo-crypto';
 import { resolveWorkspacePath, type ComputerWorkspace, type WorkspaceEntry, type WorkspaceSnapshot } from './workspace';
@@ -34,16 +35,34 @@ export class LinuxComputer {
     return new LinuxComputer(guest.handle, guest.origin, changed, output);
   }
   private preparation: Promise<void> = Promise.resolve();
-  ready() { return this.preparation; }
+  private preparationFailed = false;
+  private retryPreparation: (() => void) | null = null;
+  ready() {
+    // A new user action may retry preparation; never replay its command/write.
+    if (this.preparationFailed && this.retryPreparation) this.retryPreparation();
+    return this.preparation;
+  }
   async previewReady() {
-    await this.preparation;
+    await this.ready();
     await native!.waitForPreview(this.handle);
   }
 
   prepare(snapshot: WorkspaceSnapshot, imported: () => Promise<boolean>, commit: () => Promise<void>) {
+    this.preparationFailed = false;
+    this.retryPreparation = () => this.prepare(snapshot, imported, commit);
+    const releaseRefresh = holdPrivateMetroRefresh();
     this.preparation = (async () => {
+      try {
       // The first request waits for this same app's guest agent to boot.
-      await this.rawRequest('list', { path: '/home/mobile' });
+      for (let attempt = 0; ; attempt++) {
+        try { await this.rawRequest('list', { path: '/home/mobile' }); break; }
+        catch (error) {
+          // Only the initial read may be retried after a cold-boot transport
+          // timeout. Never replay an execute, file write or imported mutation.
+          if (attempt >= 1 || !/Try again|timed out|control channel closed|Socket closed|Container namespace did not become ready/i.test((error as Error).message)) throw error;
+          await new Promise<void>(resolve => setTimeout(resolve, 300));
+        }
+      }
       linuxPreviewDiagnostic('guest-control-ready');
       if (await imported()) return;
       for (const [path, node] of Object.entries(snapshot).sort(([a], [b]) => a.length - b.length)) {
@@ -57,16 +76,19 @@ export class LinuxComputer {
       // Preserve the old JSON workspace for recovery. Existing guest files are
       // never overwritten during an interrupted/resumed one-time import.
       await commit();
+      } finally { releaseRefresh(); }
     })();
-    void this.preparation.catch(error => { linuxPreviewDiagnostic('guest-preparation-failed'); this.output('Linux could not start: ' + error.message + '\n'); });
+    void this.preparation.catch(error => { this.preparationFailed = true; linuxPreviewDiagnostic('guest-preparation-failed'); this.output('Linux could not start: ' + error.message + '\n'); });
   }
   private async request(action: string, input: Record<string, string> = {}) {
-    await this.preparation;
+    await this.ready();
     return this.rawRequest(action, input);
   }
   private async rawRequest(action: string, input: Record<string, string> = {}): Promise<Record<string, unknown>> {
     const id = randomUUID();
+    linuxPreviewDiagnostic('guest-request-' + action);
     const response = JSON.parse(await native!.exchange(this.handle, JSON.stringify({ version: 1, id, action, ...input })));
+    linuxPreviewDiagnostic('guest-response-' + action);
     if (response.version !== 1 || response.id !== id) throw new Error('Foreign Linux response');
     if (typeof response.error === 'string') throw new Error(response.error);
     if (!response.result || typeof response.result !== 'object' || Array.isArray(response.result)) throw new Error('Invalid Linux response');
@@ -107,8 +129,9 @@ export class LinuxComputer {
   }
   cachedFile(path: string) { return this.files.get(resolveWorkspacePath(path)); }
   async execute(command: string, cwd: string, signal?: AbortSignal) {
+    await this.ready();
     if (signal?.aborted) throw new Error('Stopped');
-    const started = await this.request('execute', { command, cwd });
+    const started = await this.rawRequest('execute', { command, cwd });
     if (typeof started.job !== 'string' || !/^[a-f0-9]{32}$/.test(started.job)) throw new Error('Invalid Linux process receipt');
     let text = '';
     for (;;) {

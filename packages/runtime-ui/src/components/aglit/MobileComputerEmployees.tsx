@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { resolveEmployeeDesktopPreview } from './EmployeeStreamThumbnail';
 import { getMobileComputersBridge, parseMobileRemoteEmployeeSelection, type MobileComputerPage } from '../../../../host-setup-shared/src/contracts/mobile-computers';
 import { ComputerEmployeeOptions, type ComputerEmployeeSource } from './ComputerEmployeeOptions';
 
@@ -34,9 +35,9 @@ export function MobileComputerEmployees({ onClose, includeRemote = true }: { onC
         if (!page || Object.keys(page).join(',') !== 'employees' || !Array.isArray(page.employees) || page.employees.length > 1000 ||
             page.employees.some(item => {
               try { parseMobileRemoteEmployeeSelection({ id: item.id }); } catch { return true; }
-              return Object.keys(item).some(key => !['id', 'name', 'team'].includes(key)) || typeof item.name !== 'string' || item.name.length > 256 || (item.team !== undefined && (typeof item.team !== 'string' || item.team.length > 256));
+              return Object.keys(item).some(key => !['id', 'name', 'team', 'lastDesktopFrameUrl', 'lastDesktopFrameUpdatedAt', 'platform'].includes(key)) || typeof item.name !== 'string' || item.name.length > 256 || (item.team !== undefined && (typeof item.team !== 'string' || item.team.length > 256)) || (item.lastDesktopFrameUrl !== undefined && (typeof item.lastDesktopFrameUrl !== 'string' || item.lastDesktopFrameUrl.length > 4096)) || (item.lastDesktopFrameUpdatedAt !== undefined && (typeof item.lastDesktopFrameUpdatedAt !== 'string' || item.lastDesktopFrameUpdatedAt.length > 128)) || (item.platform !== undefined && !['mac', 'win', 'linux'].includes(item.platform));
             })) throw new Error('Remote employee list unavailable');
-        return { computers: page.employees.map(employee => ({ id: employee.id, name: employee.name, group: employee.team, canDelete: Boolean(bridge.removeRemote) })) };
+        return { computers: page.employees.map(employee => ({ id: employee.id, name: employee.name, group: employee.team, canDelete: Boolean(bridge.removeRemote), desktopPreview: resolveEmployeeDesktopPreview({ deviceId: employee.id, deviceName: employee.name, lastDesktopFrameUrl: employee.lastDesktopFrameUrl, lastDesktopFrameUpdatedAt: employee.lastDesktopFrameUpdatedAt }).src ?? undefined, platform: employee.platform })) };
       },
       removalKind: 'registration',
       ...(bridge.removeRemote ? { delete: (id: string) => bridge.removeRemote!({ id }) } : {}),

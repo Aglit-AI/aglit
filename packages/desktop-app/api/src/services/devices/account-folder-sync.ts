@@ -5,6 +5,7 @@ import type { PublicApiSchemaResponseBody } from '@aglit-ai/types/generated/publ
 import { signedManagedDeviceRequest } from '@aglit-ai/crypto/managed-device-request';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { getPublicApiBaseUrl } from '../../config/remote-config';
+import { createBearerAuthHeaders } from '../../utils/public-api-client';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { currentModelOwner } from '../provider/user-model-connections';
 import { readRemoteDeviceIdentity } from '../remote/remote-device-identity';
@@ -29,7 +30,7 @@ export class AccountFolderSync {
     const owner=await currentModelOwner(this.storage);
     const url=new URL('/api/users/me/folder-sync/groups'+(group?'/'+encodeURIComponent(group):''),getPublicApiBaseUrl());
     const response=await fetch(url,{method,redirect:'error',cache:'no-store',signal:AbortSignal.timeout(15000),
-      headers:{authorization:'Bearer '+owner.token,'content-type':'application/json'},
+      headers:{...Object.fromEntries(new Headers(createBearerAuthHeaders(owner.token)).entries()),'content-type':'application/json'},
       ...(body?{body:JSON.stringify(body)}:{})});
     const reader=response.body?.getReader();if(!reader)throw Error('Account folder registry unavailable');
     const chunks:Uint8Array[]=[];let size=0;

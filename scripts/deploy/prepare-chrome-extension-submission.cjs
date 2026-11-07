@@ -51,7 +51,7 @@ for (const name of selected) {
 }
 fs.writeFileSync(path.join(output,'listing-assets.json'),JSON.stringify(sources,null,2)+'\n');
 fs.writeFileSync(path.join(output,'submission-notes.txt'),
-  'Aglit AI '+extension.version+'\n\nCombined browser control, website userscripts, and desktop-stream passkeys. Requires the compatible Aglit desktop runtime and native messaging host. Screenshots show the existing Aglit desktop application.\n\nCandidate only: existing Web Store item identity, privacy declarations, permission justifications and current listing must be reconciled before upload. Browser content selected during tasks may be processed by the configured runtime and AI providers. The upstream browser-code redistribution license remains unverified.\n');
+  'Aglit AI '+extension.version+'\n\nCombined browser control, website userscripts, and desktop-stream passkeys. Requires the compatible Aglit desktop runtime and native messaging host. Screenshots show the existing Aglit desktop application.\n\nCandidate only: existing Web Store item identity, privacy declarations, permission justifications and current listing must be reconciled before upload. Browser content selected during tasks may be processed by the configured runtime and AI providers. Browser automation uses the MIT-licensed iFurySt/open-browser-use source pinned in open-browser-use-receipt.json; the redistribution license is included in the archive.\n');
 const hashFile = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 const candidate = {version:extension.version,extensionId:identity.extensionId,publisherId:identity.publisherId,
   archive,archiveSha256:hashFile(archive),contentDigest,files:entries,listing:images,

@@ -22,7 +22,7 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
   if (!await container.resolve(EmployeeManagementService).getAgent(employeeId,{skipProviderHydration:true})) throw Error('Employee unavailable');
   const deviceId = getLocalSessionDeviceId();
   let folders: RuntimeApi.FolderSyncFolderView[] = [];
-  if (process.env.AGLIT_FOLDER_SYNC_PAUSED !== '1') {
+  {
     const sync = folderSync(storage);
     const scope = await sync.scope(employeeId,deviceId);
     folders = (await sync.list(scope,teamId || undefined)).folders;

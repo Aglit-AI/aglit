@@ -1,0 +1,73 @@
+import { createHash } from 'crypto';
+import { nativeRecord, type NativeRecord, type CodexNativeObservation } from './browser/codex-browser-extension-service';
+
+/** Written only by the host executor after an actual native tool response.
+ * This metadata is never accepted from evaluated JavaScript or tool arguments. */
+export type OpenAutomationCapture = {
+  version: 1;
+  backend: 'open-computer-use' | 'open-browser-use';
+  target: { appId: string; appName: string; windowName: string; windowId?: string; tabId?: string };
+  mimeType: 'image/png' | 'image/jpeg';
+  sha256: string;
+};
+export type OpenAutomationNativeCall = {
+  employeeId: string;
+  sessionId: string;
+  backend: 'open-computer-use' | 'open-browser-use';
+  invocationId: string;
+  callId: string;
+  tool: string;
+  toolReason?: string;
+  arguments: Record<string, unknown>;
+  result: NativeRecord;
+  target?: OpenAutomationCapture['target'];
+};
+const bounded = (value: unknown, limit: number): value is string =>
+  typeof value === 'string' && !!value.trim() && value.length <= limit && !/[\x00-\x1f\x7f]/.test(value);
+
+/** A frame is useful evidence only with the exact target and original bytes.
+ * Missing native window IDs remain snapshot targets; never infer the frontmost window. */
+export function observeOpenAutomationCapture(result: NativeRecord): CodexNativeObservation | null {
+  const value = nativeRecord(result._meta)['aglit/openAutomationCapture'];
+  if (value == null) return null;
+  const invalid = (): CodexNativeObservation => ({ targets: [],
+    diagnostic: 'Open automation capture has no verified matching original frame.' });
+  const receipt = nativeRecord(value), target = nativeRecord(receipt.target);
+  if (receipt.version !== 1 ||
+      !['open-computer-use', 'open-browser-use'].includes(String(receipt.backend)) ||
+      Object.keys(receipt).sort().join(',') !== 'backend,mimeType,sha256,target,version' ||
+      Object.keys(target).some(key => !['appId', 'appName', 'windowName', 'windowId', 'tabId'].includes(key)) ||
+      !bounded(target.appId, 1024) || !bounded(target.appName, 500) ||
+      typeof target.windowName !== 'string' || target.windowName.length > 500 || /[\x00-\x1f\x7f]/.test(target.windowName) ||
+      target.windowId !== undefined && (typeof target.windowId !== 'string' || !/^[1-9]\d{0,15}$/.test(target.windowId) ||
+        !Number.isSafeInteger(Number(target.windowId))) ||
+      target.tabId !== undefined && !bounded(target.tabId, 200) ||
+      receipt.backend === 'open-browser-use' && !bounded(target.tabId, 200) ||
+      receipt.backend === 'open-computer-use' && target.tabId !== undefined ||
+      !['image/png', 'image/jpeg'].includes(String(receipt.mimeType)) ||
+      typeof receipt.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(receipt.sha256)) return invalid();
+  const images = Array.isArray(result.content) ? result.content.map(nativeRecord).filter(item => item.type === 'image') : [];
+  if (images.length !== 1 || images[0].mimeType !== receipt.mimeType || typeof images[0].data !== 'string' ||
+      images[0].data.length > 14 * 1024 * 1024 || images[0].data.length % 4 ||
+      !/^[A-Za-z0-9+/]+={0,2}$/.test(images[0].data)) return invalid();
+  const bytes = Buffer.from(images[0].data, 'base64');
+  if (bytes.length > 10 * 1024 * 1024 || bytes.toString('base64') !== images[0].data ||
+      createHash('sha256').update(bytes).digest('hex') !== receipt.sha256) return invalid();
+  const identity = createHash('sha256').update(JSON.stringify([
+    receipt.backend, target.appId, target.windowId ?? null, target.tabId ?? null,
+    // Titles can change during navigation. Exact native IDs retain the live
+    // target; snapshot-only desktop captures still need their original title.
+    target.tabId || target.windowId ? null : target.windowName,
+  ])).digest('hex').slice(0, 24);
+  const bound = {
+    key: `open-automation:${identity}`, streamId: `open-automation-${identity}`,
+    streamType: target.tabId ? 'browser' as const : 'app' as const,
+    appId: target.appId, appName: target.appName,
+    windowId: target.windowId ?? `snapshot-${identity}`, windowName: target.windowName,
+    ...(target.tabId ? { tabId: target.tabId } : {}),
+    ...(target.windowId && !target.tabId ? { nativeWindowIdentity: true as const } : {}),
+    canFocus: Boolean(target.tabId),
+  };
+  return { targets: [bound], frameTarget: bound,
+    image: { data: images[0].data, mimeType: String(images[0].mimeType) } };
+}

@@ -1,6 +1,6 @@
 # System prompt actions
 
-`p1_codex_computer` exposes `inspect_system_prompt` and
+`p1_computer_use` exposes `inspect_system_prompt` and
 `respond_system_prompt` under its existing unrestricted browser, terminal and
 desktop authorization. Browser-only execution cannot use these actions. Risk
 metadata is not authorization. Neither action accepts credentials, coordinates,

@@ -76,6 +76,7 @@ async function main() {
       {cwd:sourceRoot,env:process.env,stdio:'inherit',windowsHide:true});
     if (!fs.existsSync(pipelineCompiler)) throw Error('Management build did not produce the Pipeline browser compiler');
   }
+  Object.assign(process.env, require('../../packages/desktop-app/shared/computer-use-development.cjs').resolveComputerUseDevelopmentNativeEnvironment());
   const config = path.join(receipt.profile,'ipc/sdk-ipc.json');
   const rendererPort = Number(process.env.AGLIT_LOCAL_DESKTOP_VITE_PORT || process.env.VITE_DESKTOP_APP_PORT || 5174);
   if (!Number.isSafeInteger(rendererPort) || rendererPort<1024 || rendererPort>65535 || receipt.ports.includes(rendererPort))
@@ -102,6 +103,7 @@ async function main() {
   if (status?.running && rendererListening) {
     await control(config,'window',{mode:'headed'});
     console.log(`[dev] Reusing existing source app (${status.pid}), ${renderer}. Login: ${status.email || 'not signed in'}.`);
+    await reportSetup(config);
     startBackendWatcher(root,rendererPort);
     return;
   }
@@ -149,7 +151,18 @@ async function main() {
   }
   await control(config,'window',{mode:'headed'});
   console.log(`[dev] Source app ready at ${renderer}; login ${status.email || 'through the normal app sign-in'}.`);
+  await reportSetup(config);
   startBackendWatcher(root,rendererPort);
+}
+async function reportSetup(config) {
+  try {
+    const state = await control(config, 'status');
+    const verified = await require('../../packages/cli/src/setup-readiness.cjs').verifySetup(
+      (action, fields) => control(config, action, fields), {anywhereAccess: Boolean(state.email)});
+    console.log('[dev] Persisted setup verified (' + verified.setup.scope + '); viewer and file-sync acceptance still require a real client.');
+  } catch (error) {
+    console.error('[dev] App is running; setup is incomplete: ' + error.message);
+  }
 }
 for(const signal of ['SIGINT','SIGTERM','SIGHUP'])process.once(signal,()=>void stop(signal));
 process.on('message',message=>{if(message&&Object.keys(message).join(',')==='kind'&&message.kind==='aglit-development-stop-v1')void stop();});

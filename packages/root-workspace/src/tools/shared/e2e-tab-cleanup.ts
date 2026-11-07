@@ -158,7 +158,7 @@ const listTabs = async (
 ): Promise<BrowserTabSnapshot[]> => {
   try {
     const result = await harness.executeTool(
-      'p1_codex_browser',
+      'p1_browser_use',
       { action: 'list_tabs', windowId },
       employeeId,
       {
@@ -197,7 +197,7 @@ const closeTab = async (
   if (!closeArgs) return;
 
   try {
-    await harness.executeTool('p1_codex_browser', closeArgs, employeeId, {
+    await harness.executeTool('p1_browser_use', closeArgs, employeeId, {
       timeout: 8_000,
       sessionId,
       reason: `Close e2e browser tab (${windowId || `tabId:${tab.tabId ?? 'unknown'}`})`,

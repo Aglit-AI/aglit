@@ -202,13 +202,31 @@ export async function openNativeSessionPersistence(computer?: LocalComputerRef, 
   const key = (value: string) => (binding?.keyPrefix ?? '') + value;
   const readValue = (value: string) => { if (computer) computerStorageBinding(computer); return read(key(value)); };
   const writeValue = (value: string, text: string | null) => writeComputerRecord(computer, value, () => write(key(value), text));
-  const employeeId = await employeeIdentity(readValue, writeValue);
+  let employeeId = await employeeIdentity(readValue, writeValue);
   const root = binding?.directory ?? `${FileSystem.documentDirectory}on-device-computer/`;
   if (Platform.OS !== 'web') {
     if (!FileSystem.documentDirectory) throw new Error('Native document storage is unavailable');
     await FileSystem.makeDirectoryAsync(root, { intermediates: true });
   }
   const sessions = nativeSnapshot(root, 'sessions', readValue, writeValue, onMissing);
+  if (computer && Platform.OS !== 'web') {
+    const saved = await sessions.load() as import('./sessionStore').NativeSessionSnapshot | null;
+    const originalDeviceId = await readValue('device_id');
+    if (saved?.version === 1 && Array.isArray(saved.sessions) && saved.sessions.length > 0 && saved.sessions.length <= 100) {
+      const owners = new Set(saved.sessions.map(entry => {
+        const conversation = entry.conversation as typeof entry.conversation & {agentId?: string};
+        return conversation?.employeeId ?? conversation?.agentId;
+      }));
+      const original = owners.size === 1 ? [...owners][0] : undefined;
+      if (original && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(original) &&
+          saved.sessions.every(entry => entry.conversation?.sessionContext?.deviceId === originalDeviceId) && original !== employeeId) {
+        // This exact native account/computer still owns its original device and
+        // saved chats. Repair the identity key; never reassign those chats.
+        await writeValue('employee_id', original);
+        employeeId = original;
+      }
+    }
+  }
   return {
     employeeId,
     async load(): Promise<unknown> {

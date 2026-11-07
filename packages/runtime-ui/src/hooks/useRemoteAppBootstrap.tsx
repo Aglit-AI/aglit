@@ -16,6 +16,7 @@ import {
 } from '@aglit-ai/public-api-client';
 import { type PublicApiSecurityBootstrapResult } from '@aglit-ai/public-api-client';
 import { hasRemoteClientEnrollment, requiresRemoteDevicePairing } from '@aglit-ai/public-api-client/browser-device-identity';
+import { isNativeRemoteSessionContext } from '@aglit-ai/public-api-client/browser-native-bootstrap';
 import {
   getLocalPublicApiOrigin,
   getProductionAppOrigin,
@@ -2117,10 +2118,10 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         setRemoteHeaderSelectedDeviceId(payloadDeviceId);
       }
 
-      // A reload may outlive the runtime session while its signed client grant
-      // remains valid. Let the server verify that grant before asking for a code.
+      // Older clients can lose this device's token when another tab connects.
+      // Let the server verify its saved signed grant before asking for a code.
       // Failed verification still follows the ordinary device-approval flow.
-      if (ok && payload?.requiresTwoFactor === true && effectiveDeviceId) {
+      if (ok && payload?.requiresTwoFactor === true && effectiveDeviceId && !isNativeRemoteSessionContext()) {
         const account = await fetchRemoteAuthenticatedAccountEmail({ isCurrent: isCurrentAuthCheck });
         if (!isCurrentAuthCheck()) return;
         if (account && hasRemoteClientEnrollment(effectiveDeviceId, account)) {

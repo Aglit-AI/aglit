@@ -10,7 +10,7 @@ import {
   type OnDeviceComputerState, type OnDeviceComputerDesktopState, type ControlOnDeviceComputerWindowInput, type OnDeviceComputerToolResult, type RuntimeApiTransport,
 } from '@aglit-ai/types/generated/runtime-api-types';
 import { MobileWorkspace, resolveWorkspacePath, type WorkspaceSnapshot, type ComputerWorkspace } from './workspace';
-import { executeApprovedMobileTool } from './toolTrust';
+import { executeApprovedMobileTool, mobileToolApprovalPolicy } from './toolTrust';
 import { requestMobileToolApproval } from './toolApproval';
 import { isUserFilePath, userFiles } from './userFiles';
 import { MobileTerminal, tokenizeCommand } from './terminal';
@@ -52,6 +52,12 @@ export class OnDeviceComputer {
       this.browserProfiles.set(accountKey, profile);
     }
     return profile;
+  }
+  private localToolRunner?: (input: ExecuteOnDeviceComputerToolInput, signal: AbortSignal,
+    execute: (snapshot: ExecuteOnDeviceComputerToolInput, present: (input: Readonly<{ action: string }>, signal: AbortSignal) => Promise<boolean>, executionSignal: AbortSignal) => Promise<OnDeviceComputerToolResult>) => Promise<OnDeviceComputerToolResult>;
+  bindLocalToolRunner(runner: NonNullable<OnDeviceComputer['localToolRunner']>) {
+    this.localToolRunner = runner;
+    return () => { if (this.localToolRunner === runner) this.localToolRunner = undefined; };
   }
   readonly client;
   terminal: MobileTerminal | LinuxTerminal;
@@ -357,6 +363,10 @@ export class OnDeviceComputer {
 
   async executeTool(input: ExecuteOnDeviceComputerToolInput, signal?: AbortSignal, execution?: MobileComputerExecution, present?: (input: Readonly<{ action: string }>, signal: AbortSignal) => Promise<boolean>, riskScore?: number): Promise<OnDeviceComputerToolResult> {
     validateNativeInput(RUNTIME_API_ROUTE_DEFS.executeOnDeviceComputerTool.requestBodySchema!, input);
+    if (!present && this.localToolRunner && mobileToolApprovalPolicy(input.action, riskScore, this.configuration?.enable_autopilot_by_default === true) === 'approval_required') {
+      const ownedSignal = signal ?? new AbortController().signal;
+      return this.localToolRunner(input, ownedSignal, (snapshot, presenter, executionSignal) => this.executeTool(snapshot, executionSignal, execution, presenter, riskScore));
+    }
     const execute = (toolSignal: AbortSignal) => executeApprovedMobileTool(
       input, toolSignal,
       (approved, approvalSignal) => requestMobileToolApproval(approved, approvalSignal, `Mobile computer ${this.storage.deviceId}`, present),

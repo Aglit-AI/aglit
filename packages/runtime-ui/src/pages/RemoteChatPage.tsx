@@ -3174,6 +3174,11 @@ function ResolvedRemoteChatPage({
       };
 
       try {
+        // Native owns the saved pairing. Restore it before a cold document or
+        // HMR decides that missing page globals require another approval.
+        if (isMobileEmbed && !isPublicChat) {
+          await runtimeAPI.requestMobileRemoteSessionMaterial({ timeoutMs: 15000 });
+        }
         const headers: Record<string, string> = {
           ...(isPublicChat ? getRemotePublicApiAuthHeaders() : getRemoteUserAuthHeaders()),
           'X-Requested-With': 'XMLHttpRequest',
@@ -3197,7 +3202,8 @@ function ResolvedRemoteChatPage({
           }
         }
 
-        const clientInstanceId = clientInstanceIdRef.current;
+        const clientInstanceId = getRemoteSessionClientId();
+        clientInstanceIdRef.current = clientInstanceId;
         if (clientInstanceId) {
           headers['X-Aglit-Client-Instance'] = clientInstanceId;
         }
@@ -3699,6 +3705,7 @@ function ResolvedRemoteChatPage({
                         signingPublicKey: authBody.signingPublicKey,
                         signingKeyAlgorithm: authBody.signingKeyAlgorithm ?? undefined,
                         encryptionPublicKey: authBody.encryptionPublicKey,
+                        encryptionKeyAlgorithm: authBody.encryptionKeyAlgorithm,
                         ...(authBody.enrollment ? { enrollment: authBody.enrollment } : {}),
                       }),
                     });

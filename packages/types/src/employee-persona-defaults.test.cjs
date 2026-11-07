@@ -52,8 +52,8 @@ test('speech mouth moves over time and closes when output stops', () => {
 });
 test('mouth follows output amplitude, clamps levels, and remains silent at zero output', () => {
   assert.equal(avatar.mouthEnvelope(true, 0, 1), 0);
-  assert.ok(Math.abs(avatar.mouthEnvelope(true, .2, 1) - .6) < 1e-9);
-  assert.equal(avatar.mouthEnvelope(true, 1, 1), 1);
+  assert.ok(avatar.mouthEnvelope(true, .2, 1) >= 0 && avatar.mouthEnvelope(true, .2, 1) <= .6 + 1e-9);
+  assert.ok(avatar.mouthEnvelope(true, 1, 1) >= 0 && avatar.mouthEnvelope(true, 1, 1) <= 1);
   assert.equal(avatar.mouthEnvelope(true, -1, 1), 0);
 });
 
@@ -70,4 +70,29 @@ test('new profile defaults persist name-aligned voice and preserve explicit over
 test('ordinary new-agent names come from the same persona catalog', () => {
   for(const gender of ['masculine','feminine'])for(let i=0;i<100;i++)
     assert.equal(persona.generatedEmployeeVoiceGender(persona.generateEmployeeName(gender)),gender);
+});
+
+
+test('steady speech amplitude articulates and smoothing is stable across frame rates', () => {
+  const frames=Array.from({length:120},(_,i)=>avatar.mouthEnvelope(true,.2,i/60));
+  assert.ok(Math.max(...frames)-Math.min(...frames)>.4);
+  let fast=0,slow=0;
+  for(let i=0;i<60;i++)fast=avatar.smoothMouthOpening(fast,1,1/60);
+  for(let i=0;i<30;i++)slow=avatar.smoothMouthOpening(slow,1,1/30);
+  assert.ok(Math.abs(fast-slow)<1e-6);
+  let closing=1;
+  for(let i=0;i<24;i++)closing=avatar.smoothMouthOpening(closing,0,1/60);
+  assert.equal(closing,0);
+  assert.equal(avatar.mouthEnvelope(false,1,1),0);
+});
+
+test('untouched custom-name voice matches male storybook fallback; saved choices remain authoritative',()=>{
+ for(const [name,expected] of [['Agle','cove'],['Lucas','cove'],['Luna','juniper']]){
+  const settings=avatar.withStorybookVoiceDefaults(name,{});
+  assert.equal(voice.selectEmployeeRealtimeVoice(settings,voice.OPENAI_CODEX_REALTIME_VOICE_CATALOG).voice,expected);
+ }
+ for(const saved of [{realtimeVoice:'juniper'},{voiceGender:'feminine'},{ttsVoice:voice.CARTESIA_VOICE_AGENT_VOICE_IDS.feminine}]){
+  const settings=avatar.withStorybookVoiceDefaults('Lucas',saved);
+  assert.equal(voice.selectEmployeeRealtimeVoice(settings,voice.OPENAI_CODEX_REALTIME_VOICE_CATALOG).voice,'juniper');
+ }
 });

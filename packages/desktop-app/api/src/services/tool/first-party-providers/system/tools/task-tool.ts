@@ -1831,7 +1831,7 @@ export class TaskTool extends BaseTool {
                 : 'Open an ephemeral browser link.',
             config: {
               toolId:
-                options.openMode === 'native-browser' ? 'native_browser_open_url' : 'p1_codex_browser',
+                options.openMode === 'native-browser' ? 'native_browser_open_url' : 'p1_browser_use',
               employeeId: 'root-agent',
               arguments:
                 options.openMode === 'native-browser'

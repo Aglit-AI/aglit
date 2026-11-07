@@ -908,6 +908,7 @@ class SSESubscriptionManager {
     this.abortController = new AbortController();
     const controller = this.abortController;
     const sourceScope = this.getSnapshotScope();
+    const sourceSessionToken = getRemoteSessionToken();
     const isCurrentConnection = () =>
       !controller.signal.aborted && this.abortController === controller;
 
@@ -915,6 +916,10 @@ class SSESubscriptionManager {
       let authFailureDispatched = false;
       const emitAuthFailure = (reason?: string) => {
         if (!isCurrentConnection()) return;
+        // A delayed failure from an old device/session cannot revoke the binding
+        // that replaced it while this request or frame was in flight.
+        if (sourceScope !== this.getSnapshotScope() ||
+            sourceSessionToken !== getRemoteSessionToken()) return;
         if (authFailureDispatched) {
           return;
         }

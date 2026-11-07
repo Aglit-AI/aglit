@@ -14,7 +14,7 @@ if(!native)throw Error('Exact authored Windows native program required');
 const sourceSha256=createHash('sha256').update(brokerBytes).update(runtimeBytes).update(native[1]).update(fs.readFileSync(__filename)).digest('hex');
 // Retain immutable native generations while an earlier approval/worker owns its
 // executable. Never overwrite an image held by an existing OS launch request.
-const output=path.join(root,'.cache/windows-system-prompt-broker',sourceSha256.slice(0,16));fs.mkdirSync(output,{recursive:true});
+const output=path.join(require('node:os').homedir(),'.aglit-ai/pipelines/windows-system-prompt-broker',sourceSha256.slice(0,16));fs.mkdirSync(output,{recursive:true});
 const source=path.join(output,'PromptUi.cs');fs.writeFileSync(source,native[1]);
 const brokerSource=path.join(output,'Broker.cs'),runtimeSource=path.join(output,'Runtime.cs');fs.writeFileSync(brokerSource,brokerBytes);fs.writeFileSync(runtimeSource,runtimeBytes);
 const identity=path.join(output,'BuildIdentity.cs');fs.writeFileSync(identity,`internal static class PromptBuild { public const string SourceSha256="${sourceSha256}"; }\n`);

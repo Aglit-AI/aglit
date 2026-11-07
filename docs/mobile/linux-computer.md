@@ -67,6 +67,13 @@ as iOS; provider credentials and native storage stay outside Linux. Preview
 readiness has a separate worker so it cannot block commands or cancellation.
 Normal builds retain their fallback until release acceptance is qualified.
 
+Direct Terminal actions use the same persisted tool-approval records and shared
+product approval dialog as chat tools. A native-owned local action session binds
+approval to the exact input, employee, device and tool execution; rejection,
+expiration or host invalidation cancels the action. No raw Android alert or
+implicit approval substitutes for that dialog. Capability opening runs separately
+from serialized guest command I/O so a cold boot cannot block reopening the UI.
+
 ```mermaid
 flowchart LR
   App[Existing mobile tools] --> Native[Android private Linux capability]
@@ -83,15 +90,39 @@ resolves the actual ELF dependency closure and stages generated inputs outside
 source. QEMU is an extracted APK native executable; its versioned libraries and
 firmware are packaged assets. No native executable is downloaded on the phone.
 Use `--build-dir`, `--linux-image` and `--image-sha256` with an admitted standalone
-QCOW2 v3 image. The preparer rejects backing/external or encrypted image files.
+QCOW2 v3 image, plus `--kernel`, `--kernel-sha256`, `--initrd` and
+`--initrd-sha256` from that image. Android boots the verified ARM64 kernel and
+initramfs directly rather than waiting for firmware/GRUB. Their hashes select
+versioned private cache files and are checked before execution. The preparer rejects backing/external or encrypted image files.
 QEMU GPL source-offer obligations and full native provenance require separate
 production release qualification; local preparation does not establish it.
 
 Provision a fresh sufficiently sized Debian ARM64 guest with
 `scripts/mobile/provision-linux-container-image.sh`, reviewed same-source inputs
 for the shared installer/guest scripts, and the pinned Node 24.22.2 Linux archive.
-Retain the base-image checksum and guest-source hashes alongside the generated
-image. The recipe locks root, removes SSH host keys and disables serial login.
+Include `configure-linux-appliance.sh` with those inputs. It uses QEMU DNS
+without a separate resolver daemon and omits interactive login/time services;
+D-Bus, machined and native container namespaces remain enabled. Retain the
+base-image checksum and guest-source hashes alongside the generated image.
+The recipe locks root, removes SSH host keys and disables serial login.
+
+New containers share the immutable template `/usr` through a read-only bind
+mount. Each employee keeps its own configuration, home, temporary files and other
+writable directories in a private user/mount/PID/network namespace. Package
+installs under the employee home remain persistent. Existing admitted full roots
+keep their previous layout.
+
+First creation prepares the small private root in a staging directory and admits
+it only after success. One interrupted staging tree is preserved as
+`rootfs.interrupted` before rebuilding from the original template. An existing
+admitted root is never replaced; a second interrupted copy requires recovery.
+The private configuration copy is bounded to three minutes.
+
+Android also supplies the shared desktop viewer with a foreground-only native
+view-render stream and JPEG snapshots. It captures the registered mini-computer
+subtree, with a maximum 1024-pixel dimension, three frames per second and at most
+two owned streams. Track registration and disposal use the pinned React Native
+WebRTC module; backgrounding or detaching the view ends capture.
 Do not provision inside the phone or host operating system.
 
 Build using `-PaglitLinuxEnabled=true`; `-PAGLIT_ANDROID_LINUX_ROOT=/absolute/input/root` selects the

@@ -525,7 +525,7 @@ export function MobileAuthenticatedWebViewPage({
       />
       {/* The loaded document owns loading presentation. Native controls are only
           a fallback when the document fails or never presents its shared shell. */}
-      {((!ready && !shellVisible && (!__DEV__ || !documentLoaded)) || webViewFailed || failureMessage) ? (
+      {((!ready && !shellVisible) || webViewFailed || failureMessage) ? (
         <View pointerEvents="auto" style={styles.mobileWebShellLoadingOverlay}>
           {recoveryContent}
         </View>

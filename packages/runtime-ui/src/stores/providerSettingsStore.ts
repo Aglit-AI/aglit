@@ -1,3 +1,4 @@
+import { useRemoteScopeStore } from './remoteScopeStore';
 import { isMobileNativeRuntimeView, mobileNativeRuntimeDeviceId } from '../api/private-native-runtime';
 import { create } from 'zustand';
 import { CARTESIA_VOICE_AGENT_VOICE_IDS } from '@aglit-ai/types';
@@ -269,7 +270,10 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
           voiceBasedApprovalsEnabled: (settings as any).voiceBasedApprovalsEnabled === true,
           // Preferred UI mode setting (migrate old values)
           preferredUIMode: (() => {
-            const stored = (settings as any).preferredUIMode ?? (settings as any).preferredChatMode;
+            const deviceId = isMobileNativeRuntimeView() ? mobileNativeRuntimeDeviceId() : useRemoteScopeStore.getState().deviceId;
+            const local = (isMobileNativeRuntimeView() || getRemoteRuntime().enabled) && deviceId
+              ? localStorage.getItem('aglit.native.preferred-ui-mode:' + deviceId) : null;
+            const stored = local ?? (settings as any).preferredUIMode ?? (settings as any).preferredChatMode;
             if (stored === 'chat') return 'text';
             if (stored === 'speak') return 'voice';
             return stored === 'voice' ? 'voice' : 'text';
@@ -556,8 +560,9 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
       try {
         // Update local state immediately for responsiveness
         set({ preferredUIMode: mode });
-        if (isMobileNativeRuntimeView()) {
-          localStorage.setItem(`aglit.native.preferred-ui-mode:${mobileNativeRuntimeDeviceId()}`, mode);
+        if (isMobileNativeRuntimeView() || runtime.enabled) {
+          const deviceId = isMobileNativeRuntimeView() ? mobileNativeRuntimeDeviceId() : useRemoteScopeStore.getState().deviceId;
+          if (deviceId) localStorage.setItem('aglit.native.preferred-ui-mode:' + deviceId, mode);
           return;
         }
 

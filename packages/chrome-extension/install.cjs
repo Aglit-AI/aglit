@@ -10,11 +10,11 @@ const { execFileSync, spawn } = require('node:child_process');
 const { prepare } = require('./managed-unpacked.cjs');
 const HOST = 'com.aglit.desktop_webauthn';
 const EXTENSION_ID = 'iofbnhmcehcinljmjnjgmneadmpjchag';
-const usage = 'Usage: node install-webauthn-proxy.cjs --user-data <absolute Aglit userData> [--browser chrome|chromium|edge] [--resources <extension directory>] [--node <absolute Node executable>] [--replacement-accepted <verified extension version>]';
+const usage = 'Usage: node install-webauthn-proxy.cjs --user-data <absolute Aglit userData> [--browser chrome|chromium|edge] [--resources <extension directory>] [--node <absolute Node executable>] [--replacement-accepted <verified extension version>] [--browser-only 1] [--existing-extension-id <original Aglit ID>]';
 
 function main() {
   const options = {};
-  const allowed = ['--user-data', '--browser', '--resources', '--node', '--replacement-accepted', '--managed', '--update'];
+  const allowed = ['--user-data', '--browser', '--resources', '--node', '--replacement-accepted', '--managed', '--update', '--existing-extension-id', '--browser-only'];
   for (let index = 2; index < process.argv.length; index += 2) {
     const key = process.argv[index];
     const value = process.argv[index + 1];
@@ -28,7 +28,7 @@ function main() {
   if (!userData || ![userData, resources, node].every(value => path.isAbsolute(value) && !/[\r\n\0]/.test(value)) ||
       !['chrome', 'chromium', 'edge'].includes(browser) || !['darwin', 'linux', 'win32'].includes(process.platform)) throw new Error(usage);
   if (!fs.statSync(node).isFile()) throw new Error('The selected Node executable is not a file.');
-  if (['--managed', '--update'].some(key => options[key] && options[key] !== '1')) throw new Error(usage);
+  if (['--managed', '--update', '--browser-only'].some(key => options[key] && options[key] !== '1')) throw new Error(usage);
   const manifest = JSON.parse(fs.readFileSync(path.join(resources, 'manifest.json'), 'utf8'));
   if (options['--replacement-accepted'] && options['--replacement-accepted'] !== manifest.version) {
     throw new Error('Acceptance must match the exact inspected extension version.');
@@ -39,8 +39,43 @@ function main() {
   const files = ['manifest.json', 'background.js', 'popup.html', 'popup.js', 'scripts.html', 'scripts.js', 'user-scripts.js', 'managed-update.html', 'managed-update.js', 'managed-unpacked.cjs', 'native-host.cjs'];
   for (const file of files) if (!fs.statSync(path.join(resources, file)).isFile()) throw new Error(`Missing resource: ${file}`);
 
+  if (options['--existing-extension-id']) {
+    const store = require('./store-identity.json');
+    if (options['--existing-extension-id'] !== store.extensionId || browser !== 'chrome' || options['--managed'] === '1')
+      throw new Error('Existing Chrome Aglit identity required.');
+    const chromeRoot = process.platform === 'darwin' ? path.join(os.homedir(),'Library/Application Support/Google/Chrome') :
+      process.platform === 'win32' ? path.join(process.env.LOCALAPPDATA || '', 'Google/Chrome/User Data') :
+      path.join(os.homedir(),'.config/google-chrome');
+    const state = JSON.parse(fs.readFileSync(path.join(chromeRoot,'Local State'),'utf8'));
+    const profiles = [...new Set(['Default',...Object.keys(state.profile?.info_cache || {})])]
+      .filter(name=>/^(Default|Profile [0-9]+)$/.test(name)).slice(0,32);
+    const installed = new Set();
+    for (const profile of profiles) for (const leaf of ['Preferences','Secure Preferences']) {
+      try {
+        const preferences=JSON.parse(fs.readFileSync(path.join(chromeRoot,profile,leaf),'utf8'));
+        const entry=preferences.extensions?.settings?.[store.extensionId];
+        if(!entry || typeof entry.path!=='string')continue;
+        const base=path.join(chromeRoot,profile,'Extensions',store.extensionId);
+        const directory=path.resolve(path.dirname(base),entry.path);
+        if(!directory.startsWith(base+path.sep))continue;
+        const original=JSON.parse(fs.readFileSync(path.join(directory,'manifest.json'),'utf8'));
+        if(original.key===store.publicKey && original.name===manifest.name)installed.add(profile);
+      } catch {}
+    }
+    if(installed.size!==1)throw new Error('The original Aglit store extension must exist in one verified Chrome profile.');
+  }
+  if (options['--browser-only'] === '1') {
+    if (browser !== 'chrome') throw new Error('Open Browser Use requires the original Chrome profile.');
+    const prepared = prepare(resources, userData, options['--managed'] === '1', options['--existing-extension-id']);
+    const helper = require('./browser-host.cjs');
+    const nativeFile = process.platform==='win32' ? path.join(userData,'open-browser-use','ai.aglit.browser_use.json') : helper.nativeManifest(browser);
+    helper.register(userData,nativeFile,node);
+    process.stdout.write(JSON.stringify({kind:'aglit-open-browser-use-prepared-v1',extensionId:prepared.extensionId,
+      version:prepared.version,path:prepared.path,nativeManifest:nativeFile})+'\n');
+    return;
+  }
   const installDir = path.join(userData, 'webauthn-proxy');
-  const prepared = prepare(resources, userData, options['--managed'] === '1');
+  const prepared = prepare(resources, userData, options['--managed'] === '1', options['--existing-extension-id']);
   const extensionDir = prepared.path;
   const helperPath = path.join(installDir, 'native-host.cjs');
   const configPath = path.join(userData, 'ipc', 'desktop-webauthn.json');
@@ -78,7 +113,7 @@ function main() {
     const key = { chrome: 'Google\\Chrome', chromium: 'Chromium', edge: 'Microsoft\\Edge' }[browser];
     execFileSync('reg.exe', ['add', `HKCU\\Software\\${key}\\NativeMessagingHosts\\${HOST}`, '/ve', '/t', 'REG_SZ', '/d', manifestPath, '/f'], { stdio: 'pipe' });
   }
-  try { require('./browser-host.cjs').register(userData, require('./browser-host.cjs').nativeManifest(browser)); }
+  try { if (browser === 'chrome') require('./browser-host.cjs').register(userData, process.platform==='win32' ? path.join(userData,'open-browser-use','ai.aglit.browser_use.json') : require('./browser-host.cjs').nativeManifest(browser), node); }
   catch { process.stderr.write('Combined browser host registration is pending; complete native runtime setup.\n'); }
   if (options['--update'] === '1' && browser === 'chrome') {
     const chromeRoot = process.platform === 'darwin'

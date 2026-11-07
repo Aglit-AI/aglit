@@ -221,6 +221,10 @@ export function useMobileComputers(accountId: string | null, automatic: boolean,
       if (origin?.scope === accountScope) { setActive(origin.active); setVisible(origin.visible); }
       else setVisible(false);
     },
+    leave: () => {
+      explicitSelection.current = accountScope;
+      editOrigin.current = null; setEditRequest(0); setVisible(false);
+    },
     retry: () => setRetry(value => value + 1),
     reopen: registry ? () => {
       setEditRequest(0);

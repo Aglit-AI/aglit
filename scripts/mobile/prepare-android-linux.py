@@ -52,12 +52,19 @@ def main():
     parser.add_argument('--build-dir', type=Path, required=True)
     parser.add_argument('--linux-image', type=Path)
     parser.add_argument('--image-sha256')
+    parser.add_argument('--kernel', type=Path)
+    parser.add_argument('--kernel-sha256')
+    parser.add_argument('--initrd', type=Path)
+    parser.add_argument('--initrd-sha256')
     args = parser.parse_args()
     build = args.build_dir.resolve()
     if build == ROOT or ROOT in build.parents:
         parser.error('Generated native inputs must stay outside source')
     if bool(args.linux_image) != bool(args.image_sha256):
         parser.error('Supply both an admitted v2 image and its SHA256')
+    boot_inputs = (args.kernel, args.kernel_sha256, args.initrd, args.initrd_sha256)
+    if any(boot_inputs) and not all(boot_inputs) or bool(args.linux_image) != bool(all(boot_inputs)):
+        parser.error('Supply the guest image with its verified kernel, initrd and SHA256 pairs')
     lock_bytes = (ROOT / 'packages/mobile-app/native/linux/android-runtime.lock.json').read_bytes()
     lock = json.loads(lock_bytes)
     libraries = build / 'jniLibs/arm64-v8a'
@@ -136,8 +143,21 @@ def main():
         if not destination.exists(): shutil.copyfile(args.linux_image, destination)
         elif hashlib.file_digest(destination.open('rb'), 'sha256').hexdigest() != digest:
             raise ValueError('Preserve the existing guest input; select an explicit new build directory')
+    boot = None
+    if args.linux_image:
+        boot = {'version': 1, 'kernelSha256': args.kernel_sha256, 'initrdSha256': args.initrd_sha256}
+        for name, source, expected in (('linux-kernel', args.kernel, args.kernel_sha256), ('linux-initrd', args.initrd, args.initrd_sha256)):
+            if len(expected) != 64 or any(c not in '0123456789abcdef' for c in expected) or hashlib.file_digest(source.open('rb'), 'sha256').hexdigest() != expected:
+                raise ValueError('Boot input integrity mismatch: ' + name)
+            destination = assets / name
+            if destination.exists() and hashlib.file_digest(destination.open('rb'), 'sha256').hexdigest() != expected:
+                raise ValueError('Preserve existing boot inputs; select a new build directory')
+            if not destination.exists(): shutil.copyfile(source, destination)
+        if (assets / 'linux-kernel').read_bytes()[56:60] != b'ARM\x64':
+            raise ValueError('ARM64 Linux kernel Image required')
+        (assets / 'boot.json').write_text(json.dumps(boot, indent=2) + '\n')
     receipt = {'kind': 'aglit-android-linux-inputs-v1', 'lockSha256': hashlib.sha256(lock_bytes).hexdigest(),
-               'files': copied, 'guestSha256': args.image_sha256}
+               'files': copied, 'guestSha256': args.image_sha256, 'boot': boot}
     (build / 'inputs.json').write_text(json.dumps(receipt, indent=2) + '\n')
     (assets / 'runtime-id.txt').write_text(receipt['lockSha256'] + '\n')
     print(json.dumps({'buildDir': str(build), 'nativeFiles': len(copied), 'guestStaged': bool(args.linux_image)}))

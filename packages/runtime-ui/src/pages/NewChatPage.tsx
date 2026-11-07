@@ -1817,19 +1817,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
     ? null
     : resolveWorkspaceCanonicalId(selectedWorkspace);
   const selectedWorkspaceTaskScopeId =
-    canonicalSelectedWorkspaceId || canonicalSelectedWorkspaceId || null;
-  const effectiveRemoteWorkspaceTaskScopeId = React.useMemo(() => {
-    if (selectedWorkspaceTaskScopeId) {
-      return selectedWorkspaceTaskScopeId;
-    }
-    if (!isRemoteScopedPage) {
-      return null;
-    }
-    return (
-      remoteHeaderWorkspaces.find(workspace => !isDefaultWorkspace(workspace))?.id ??
-      (!isDefaultWorkspace(selectedWorkspace) ? selectedWorkspace.id : null)
-    );
-  }, [isRemoteScopedPage, remoteHeaderWorkspaces, selectedWorkspace, selectedWorkspaceTaskScopeId]);
+    canonicalSelectedWorkspaceId;
+  const effectiveRemoteWorkspaceTaskScopeId = React.useMemo(
+    () => selectedWorkspaceTaskScopeId, [selectedWorkspaceTaskScopeId]
+  );
   const effectiveRemoteDeviceId = nativeAgent ? (isMobileNativeRuntimeView() ? mobileNativeRuntimeDeviceId() : `agent:${nativeAgent.id}`) : resolveSelectedRemoteDesktopDeviceId({
     headerDeviceId: remoteHeaderSelectedDeviceId,
     routeDeviceId,
@@ -1845,21 +1836,25 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const computerBootstrapResources = useComputerBootstrapResources(
     computerBootstrapScopeId
   );
-  const [installedLocalEmployeeId, setInstalledLocalEmployeeId] = React.useState<string | null>(null);
+  const [installedEmployee, setInstalledEmployee] = React.useState<{deviceId: string | null; id: string} | null>(null);
+  const installedLocalEmployeeId = installedEmployee?.deviceId === (effectiveRemoteDeviceId ?? null)
+    ? installedEmployee?.id ?? null : null;
   React.useEffect(() => {
-    if (nativeAgent || !isElectronDesktopContext() || isRemoteScopedLocation()) return;
+    if (nativeAgent || (!isElectronDesktopContext() && !isRemoteScopedPage) ||
+        (isRemoteScopedPage && !remoteScopeAuthReady)) return;
     let active = true;
     void runtimeAPI.listAgents().then(metadata => {
       const installedId = normalizeSessionEmployeeId(metadata.installedEmployeeId);
       if (active && metadata.success && installedId && installedId !== ROOT_EMPLOYEE_ID &&
           metadata.agents?.some(agent => agent.id === installedId)) {
-        setInstalledLocalEmployeeId(installedId);
+        setInstalledEmployee({deviceId: effectiveRemoteDeviceId ?? null, id: installedId});
       }
     }).catch(error => console.warn('[NewChatPage] Failed to discover installed employee:', error));
     return () => { active = false; };
-  }, [nativeAgent]);
+  }, [nativeAgent, effectiveRemoteDeviceId, isRemoteScopedPage, remoteScopeAuthReady]);
   const primaryAssistantId = React.useMemo(() => {
     if (nativeAgent) return nativeAgent.id;
+    if (isRemoteScopedPage && installedLocalEmployeeId) return installedLocalEmployeeId;
     const normalizedPrimaryAssistantId = normalizePrimaryAssistantEmployeeId(
       selectedWorkspace.primaryAssistantEmployeeId
     );
@@ -1882,12 +1877,11 @@ export const NewChatPage = React.memo(function NewChatPage() {
       );
     }
     if (isRemoteScopedLocation()) {
-      return (
-        resolvedRemotePrimaryAssistantId ||
-        normalizedPrimaryAssistantId ||
-        resourcePrimaryAssistantId ||
-        ROOT_EMPLOYEE_ID
-      );
+      // Personal devices have an installed employee, independently of company
+      // metadata. Never dispatch a template ID while native discovery loads.
+      return [installedLocalEmployeeId, resolvedRemotePrimaryAssistantId,
+        normalizedPrimaryAssistantId, resourcePrimaryAssistantId]
+        .find(id => id && id !== ROOT_EMPLOYEE_ID) || '';
     }
     // The template ID is not a native employee identity. Wait for the runtime's
     // installed metadata rather than dispatching requests with a stale default.
@@ -2161,11 +2155,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
       if (!nativeAgent && isElectronDesktopContext() && !isRemoteScopedLocation()) {
         return installedLocalEmployeeId || '';
       }
+      const persistedEmployeeId = readRemoteEmployeeSelection(selectedEmployeeScopeKey);
       return resolveRemoteEmployeeSelection({
         explicitEmployeeId: routeRequestedChatEmployeeId,
-        persistedEmployeeId: readRemoteEmployeeSelection(selectedEmployeeScopeKey),
+        persistedEmployeeId: persistedEmployeeId === ROOT_EMPLOYEE_ID ? null : persistedEmployeeId,
         primaryAssistantId,
-        rootEmployeeId: ROOT_EMPLOYEE_ID,
+        rootEmployeeId: isRemoteScopedLocation() ? '' : ROOT_EMPLOYEE_ID,
       });
     },
     [installedLocalEmployeeId, nativeAgent, primaryAssistantId, routeRequestedChatEmployeeId, selectedEmployeeScopeKey]
@@ -2187,7 +2182,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
       // Follow late authenticated identity when the current selection was the
       // default. Preserve explicit or independently selected employees.
       if (!scopeChanged && !routeRequestedChatEmployeeId && resolvedPrimaryChanged) {
-        return current === previousPrimary ? primaryAssistantId : current;
+        return current === previousPrimary || current === ROOT_EMPLOYEE_ID || !current
+          ? primaryAssistantId : current;
       }
       return current === nextSelectedEmployeeId ? current : nextSelectedEmployeeId;
     });
@@ -2250,7 +2246,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
     !isResolvingRoutedWorkspace
   );
   const themedEmployeeId =
-    selectedAssistant?.id || selectedAssistantId || primaryAssistantId || ROOT_EMPLOYEE_ID;
+    (isRemoteScopedPage
+      ? [selectedAssistant?.id, selectedAssistantId, primaryAssistantId]
+          .find(id => id && id !== ROOT_EMPLOYEE_ID) || ''
+      : selectedAssistant?.id || selectedAssistantId || primaryAssistantId || ROOT_EMPLOYEE_ID);
   const employeeId = themedEmployeeId;
   const activeRouteSessionId = React.useMemo(() => {
     if (routeView !== 'chat' || !routeSessionId) {
@@ -2378,7 +2377,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       employeeId: taskRouteEmployeeId || '',
     },
     isRemoteScopedRoute &&
-      Boolean(taskRouteDeviceId && selectedWorkspaceTaskScopeId && taskRouteEmployeeId)
+      Boolean(taskRouteDeviceId && taskRouteEmployeeId)
   );
   const taskWeekRange = React.useMemo(() => {
     const start = new Date();
@@ -2390,7 +2389,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   }, []);
   const shouldLoadTasks =
     !isRemoteScopedRoute ||
-    (Boolean(taskRouteDeviceId && selectedWorkspaceTaskScopeId && taskRouteEmployeeId) &&
+    (Boolean(taskRouteDeviceId && taskRouteEmployeeId) &&
       taskDirectory.ready);
   const tasksQuery = useTasks({
     enabled: shouldLoadTasks,
@@ -4485,12 +4484,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
       ) {
         throw new Error('The workspace assistant is still loading. Please try again.');
       }
-      console.log('[NewChatPage] initSession:start', {
+      console.log('[NewChatPage] initSession:start', JSON.stringify({
         employeeId: resolvedInitEmployeeId,
-        options: options ?? null,
+        deviceId: effectiveRemoteDeviceId,
         chatContext: runtimeAPI.getContext(),
         remoteScoped: isRemoteScopedLocation(),
-      });
+      }));
       const initSessionParams = {
         employeeId: resolvedInitEmployeeId,
         userInitiated: true as const,
@@ -6507,7 +6506,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
           // The launched chat owns retries after handoff. Restoring here would
           // duplicate its text and attachments in a subsequent new chat.
           if (!launchHandedOff) restoreSubmittedDraft();
-          console.error('[NewChatPage] Failed to launch scoped remote chat:', {
+          console.error('[NewChatPage] Failed to launch scoped remote chat:', JSON.stringify({
             employeeId: sessionLaunchEmployeeId,
             draftLength: effectiveDraft.trim().length,
             attachmentCount: pendingAttachments.length,
@@ -6516,7 +6515,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             chatContext: runtimeAPI.getContext(),
             remoteScoped: isRemoteScopedLocation(),
             error: toErrorLog(error),
-          });
+          }));
           writeDevNewChatDebug({
             stage: 'handleSubmitError',
             error: toErrorLog(error),

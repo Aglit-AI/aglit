@@ -6,7 +6,7 @@ import { verifyRemoteRequestProof } from '@aglit-ai/crypto/request-proof';
 import { readRemoteDeviceIdentity } from './remote-device-identity';
 import { RemoteRequestReplayGuard } from './remote-request-replay-guard';
 
-export type EnrollmentTeam = { teamId: string; computers: Array<{ deviceId: string; publicKey: string }> };
+export type EnrollmentTeam = { teamId: string; account?: string; computers: Array<{ deviceId: string; publicKey: string }> };
 const der = (pem: string) => {
   const key = pem.startsWith('-----BEGIN') ? createPublicKey(pem) :
     createPublicKey({ key: Buffer.from(pem, 'base64'), type: 'spki', format: 'der' });
@@ -33,6 +33,7 @@ export async function issueClientEnrollment(input: {
   encryptionPublicKey: string;
   teamRequestId?: string;
 }): Promise<RemoteClientEnrollment | null> {
+  if (input.team?.account && input.team.account !== input.account) throw new Error('Native enrollment account changed');
   const trusted = await trustedComputers(input.profile, input.deviceId, input.team);
   if (!trusted || trusted.computers.length < (input.teamRequestId ? 1 : 2)) return null;
   const certificate: RemoteClientEnrollment = { version: 1, teamId: trusted.teamId, issuerDeviceId: input.deviceId,
@@ -54,6 +55,7 @@ export async function verifyEnrollmentRequest(input: {
   if (!request || Object.keys(request).length !== 2 || !request.certificate || !request.proof ||
     Object.keys(request.proof).sort().join(',') !== 'nonce,signature,timestamp') throw new Error('Invalid enrollment request');
   const certificate = request.certificate;
+  if (input.team?.account && input.team.account !== input.account) throw new Error('Native enrollment account changed');
   const trusted = await trustedComputers(input.profile, input.deviceId, input.team);
   const issuer = trusted?.computers.find(computer => computer.deviceId === certificate.issuerDeviceId);
   if (!issuer || !trusted || certificate.teamId !== trusted.teamId) throw new Error('Enrollment issuer is not locally trusted');

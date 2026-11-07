@@ -28,7 +28,7 @@ import { Loader2, MessageCircle } from 'lucide-react';
 
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { isRemoteUserChat } from '../../../config/api';
-import { p1_codex_browserTools, p1_codex_computerTools } from '../../../generated/tool-client';
+import { p1_browser_useTools, p1_computer_useTools } from '../../../generated/tool-client';
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { ENABLE_SESSION_DEBUG_LOGS } from '../../../utils/debugFlags';
 import {
@@ -1518,7 +1518,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
 
     try {
       if (captureTransport === 'native-screenshot-frames' && streamId) {
-        const focus = streamType === 'browser' ? p1_codex_browserTools.browser : p1_codex_computerTools.computer;
+        const focus = streamType === 'browser' ? p1_browser_useTools.browser : p1_computer_useTools.computer;
         const result = await focus({ action: 'focus', stream_id: streamId },
           'UI: Focus native stream target', {
             employeeId: employeeId ?? undefined, sessionId: sessionId ?? undefined,
@@ -1534,15 +1534,15 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
         const options = { employeeId: employeeId ?? undefined, sessionId: sessionId ?? undefined,
           source: 'user' as const, userInitiated: true, userHidden: true };
         const target = `focusTab_${Date.now()}`;
-        await p1_codex_browserTools.browser({action:'execute',
+        await p1_browser_useTools.browser({action:'execute',
           code:`var ${target} = await cua.getTab(${JSON.stringify(String(browserTabId))},{browser:"chrome"});`,
           title:'Bind exact browser tab for focus'}, 'UI: Bind exact browser tab', options);
-        await p1_codex_browserTools.browser({action:'execute',code:`await ${target}.markHandoff();`,
+        await p1_browser_useTools.browser({action:'execute',code:`await ${target}.markHandoff();`,
           title:'Keep existing focus tab available'}, 'UI: Preserve existing focus tab', options);
-        const captured = await p1_codex_browserTools.browser({action:'capture',target_variable:target},
+        const captured = await p1_browser_useTools.browser({action:'capture',target_variable:target},
           'UI: Verify exact native browser focus target', options);
         if (!captured.success || !captured.data?.streamId) throw new Error('Native tab focus binding failed.');
-        await p1_codex_browserTools.browser({action:'focus',stream_id:captured.data.streamId},
+        await p1_browser_useTools.browser({action:'focus',stream_id:captured.data.streamId},
           'UI: Focus exact browser tab', options);
         return;
       }
@@ -1553,15 +1553,15 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
       const options = { employeeId: employeeId ?? undefined, sessionId: sessionId ?? undefined,
         source: 'user' as const, userInitiated: true, userHidden: true };
       const target = `focusApp_${Date.now()}`;
-      await p1_codex_computerTools.computer({action:'execute',
+      await p1_computer_useTools.computer({action:'execute',
         code:`var ${target} = await cua.getApp(${JSON.stringify(appId)});`,
         title:'Bind app for exact window focus'}, 'UI: Bind app focus target', options);
-      const captured = await p1_codex_computerTools.computer({action:'capture',target_variable:target},
+      const captured = await p1_computer_useTools.computer({action:'capture',target_variable:target},
         'UI: Verify exact native app focus target', options);
       if (!captured.success || !captured.data?.streamId || String(captured.data?.windowId) !== String(numericWindowId)) {
         throw new Error('Native app binding does not match the requested window.');
       }
-      await p1_codex_computerTools.computer({action:'focus',stream_id:captured.data.streamId},
+      await p1_computer_useTools.computer({action:'focus',stream_id:captured.data.streamId},
         'UI: Focus exact window', options);
 
     } catch (error) {

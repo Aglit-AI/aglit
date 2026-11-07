@@ -1,3 +1,4 @@
+import { deviceDesktopPreviewSource } from './deviceDesktopPreview';
 import {
   type KeyboardEvent,
   type MouseEvent,
@@ -336,10 +337,17 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   const nativeDesktopPreviewSrc = useNativeDesktopPreviewFrame(deviceId,
     streamId.startsWith('participant-desktop:') ||
       (isDesktopLiveStream(liveEntry) && liveEntry.status === 'running'));
-  const displayFrameSrc = [
-    nativeDesktopPreviewSrc, previewImageSrc, stablePreviewFrameSrc,
-    previewFrameSrc,
-  ].find(src => src && src !== failedPreviewFrameSrc) ?? null;
+  const devicePreviewEntry = liveEntry ?? previewEntry;
+  const devicePreviewId = devicePreviewEntry?.registeredDeviceId ?? deviceId ?? useRemoteScopeStore.getState().deviceId;
+  const deviceDesktopPreviewSrc = deviceDesktopPreviewSource(devicePreviewId,
+    devicePreviewEntry?.sessionId ?? sessionId, isDesktopLiveStream(devicePreviewEntry),
+    [previewImageSrc, stablePreviewFrameSrc, previewFrameSrc]);
+  const deviceOnlyDesktop = Boolean(deviceDesktopPreviewSrc);
+  // Device snapshots use device admission; synthetic stream IDs are not chat assets.
+  const displayFrameSrc = (deviceOnlyDesktop
+    ? [nativeDesktopPreviewSrc, deviceDesktopPreviewSrc, previewImageSrc?.includes('/stream-only-') ? null : previewImageSrc]
+    : [nativeDesktopPreviewSrc, previewImageSrc, stablePreviewFrameSrc, previewFrameSrc]
+  ).find(src => src && src !== failedPreviewFrameSrc) ?? null;
   // Backend thumbnail versions must not reuse an unrelated stream-frame cache entry.
   const displayFrameAssetId = displayFrameSrc === nativeDesktopPreviewSrc || displayFrameSrc === previewImageSrc
     ? displayFrameSrc

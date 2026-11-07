@@ -1,6 +1,6 @@
 p1_employee:
   displayName: Employee
-  description: Roster and task operations within the authenticated workspace. Use list_tasks view=current_work for one fair bounded overview of every authorized employee, with live lease-verified execution and explicit offline or unknown states. Use list_tasks to search an exact ticket, UUID or title and filter owner/status/project; read_task=true with employee_id and exact ticket or UUID reads canonical task details without a delegation receipt. Follow returned exact read routes. Team employees may create, read, continue, update and control team tasks regardless of reporting lines. Cross-device requests require a verified enrolled device signature and same-team membership. Runtime approvals remain enforced. Local tasks stay on p1_task.
+  description: Discover employees and operate their canonical tasks over the existing paired private-device channels. Use list_tasks to find tasks and continue their original task and chat IDs. Enrolled device-key signatures, encryption and runtime approvals remain enforced. No company package, reporting-line ACL, mirrored manager task or extra workspace setup is required. Local tasks stay on p1_task.
   x_aglit_ai_autoexecute:
     - list_pending_approvals
     - approve_pending_tool

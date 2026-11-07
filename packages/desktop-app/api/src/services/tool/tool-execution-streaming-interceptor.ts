@@ -265,7 +265,7 @@ export class ToolExecutionStreamingInterceptor {
     // Native providers project their own exact-target capture and stream. Custom
     // web tools call those providers; legacy capture would use ownership records
     // that do not exist for native tab ids and can hold completion indefinitely.
-    if (toolId === 'p1_codex_browser' || toolId === 'p1_codex_computer' ||
+    if (toolId === 'p1_browser_use' || toolId === 'p1_computer_use' ||
         toolId.startsWith('custom_web_')) return;
     if (!context?.sessionId || !context?.employeeId) {
       return;
@@ -349,8 +349,8 @@ export class ToolExecutionStreamingInterceptor {
     result: CallToolResult,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    if (toolId === 'p1_iphone' || toolId === 'p1_codex_browser' ||
-        toolId === 'p1_codex_computer' || toolId.startsWith('custom_web_')) {
+    if (toolId === 'p1_iphone' || toolId === 'p1_browser_use' ||
+        toolId === 'p1_computer_use' || toolId.startsWith('custom_web_')) {
       if (context?.id) this.pendingBeforeFrames.delete(context.id);
       return result;
     }

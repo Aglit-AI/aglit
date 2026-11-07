@@ -1113,6 +1113,10 @@ const generateToolSchemas = () => {
  * e.g., p1_browser_profile -> browserProfile (keep both parts for disambiguation)
  */
 const toolIdToMethodName = toolId => {
+  // Consolidated open automation tools retain clear convenience method names.
+  if (toolId === 'p1_computer_use') return 'computer';
+  if (toolId === 'p1_browser_use') return 'browser';
+
   // Match p1_<provider>_<rest> or just p1_<provider>
   const match = toolId.match(/^p1_([a-z]+)(?:_(.+))?$/);
   if (!match) return toolId;

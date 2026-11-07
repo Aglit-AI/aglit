@@ -1,3 +1,4 @@
+import { mobileVoiceConnectionError } from './mobileVoiceConnectionError';
 import { RuntimeApiEndpoint, type SessionConversation, type ToolInput, type OpenAiCodexRealtimeVoice } from '@aglit-ai/types';
 import {
   readRemoteSessionJsonResponse,
@@ -129,7 +130,10 @@ export function createMobileVoiceRuntimeTransport(dependencies: Dependencies) {
               client.requestJson<{ sdp?: string }>(url, {
                 method: 'POST', body: { ...input, sdp, voice }, encrypt: true, signal,
               }));
-            if (!response.ok) throw failure('Unable to connect this chat’s model account to Voice.', response.status);
+            if (!response.ok) {
+              const detail = await client.parseResponse<unknown>(response).catch(() => null);
+              throw failure(mobileVoiceConnectionError(response.status, detail), response.status);
+            }
             if (stopped || signal.aborted) throw new Error('Voice start was cancelled.');
             if (typeof data?.sdp !== 'string' || !data.sdp || data.sdp.length > 65536)
               throw failure('Invalid Voice answer.', 502);

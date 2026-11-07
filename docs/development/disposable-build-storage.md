@@ -1,0 +1,22 @@
+# Disposable build storage budgets
+
+Allen requested permanent disk-growth prevention on November 6, 2026. This explicitly authorized service supersedes the former no-automatic-cleanup preference for the bounded generated folders below; it does not restore old Pipeline, worktree, mobile-output, or pnpm-pruning jobs.
+
+`scripts/dev/disposable-build-storage-budget.py` installs a normal-user macOS LaunchAgent every 15 minutes. It preserves a reserve of 20% of the volume, capped at 50 GiB, and targets at most 40 GiB of idle eligible build data. These are cleanup targets, not filesystem quotas: active or unknown data is retained and unresolved pressure is recorded.
+
+Only declared build caches, terminal job outputs, old generated release folders and Xcode products are candidates. The newest two release outputs per folder, files modified within two hours, active processes/open files/service references, source, credentials, VM disks, and unknown ownership are protected. Each pass has a bounded scan, at most six removal attempts, and one bounded replacement status record. Existing signed-publication candidates and receipts stay under their original publisher's retention policy.
+
+Keep task-specific disposable output under the existing generated build root and reuse its fixed target/cache folders. Retire owned temporary expanded apps and installer copies after their native writers close; do not create per-commit compiler/dependency trees or put credentials, browser profiles, provider histories, or authored source under disposable output folders. Source authoring remains in Agle's canonical checkout.
+
+Run `python3 scripts/dev/disposable-build-storage-budget.py` for a native guarded preview; `--apply` performs cleanup and records actual free-byte changes. `--install` installs or updates the same user-owned service and immediately verifies its launchd registration. Status is overwritten at `~/Library/Application Support/Aglit Storage Budget/status.json`; the launcher's stdout/stderr do not accumulate log files.
+
+Windows uses the compiled native helper `scripts/dev/disposable-build-storage-budget.cs`. It uses Windows process command lines, enabled scheduled-task actions, Restart Manager open-file inspection, profile/volume boundaries, ownership and reparse-point checks. A native held-file qualification and guarded preview passed on the controller, Joe and Iris on November 6, 2026. Windows tasks run every 15 minutes as the original interactive user with LeastPrivilege and no saved password; no persistent PowerShell policy change is required.
+
+Compile in a staging directory using the existing .NET Framework 4 C# compiler, referencing `System.Management.dll`, `System.Web.Extensions.dll`, and `Microsoft.CSharp.dll`. The executable defaults to preview; `--apply` reclaims eligible idle output and `--install` registers the same user-scoped task. The task name includes the original user SID. Runtime and the bounded replacement `status.json` live in `%LOCALAPPDATA%\Aglit Storage Budget`. The Windows helper scans declared Pipeline cache/release/Rust target folders and visualization day folders older than seven days, retaining the newest two releases per output family. Native-reference and recent-write guards still apply. Long paths, ownership uncertainty and incomplete native inspection retain data rather than authorizing removal.
+
+The read-only `--inventory` command measures only the declared maintenance roots, stops after 70 seconds or 500,000 entries, and marks incomplete measurements. It never removes VM images or recovery backups. Manual VM/media retirement requires its own verified inactivity checks and explicit handling of unique recovery data.
+
+
+Package-manager stores and installed dependency graphs are excluded from filesystem pruning. A live package/compiler writer defers removal; native open-file checks still run for every selected candidate. SwiftPM checkouts inside Xcode DerivedData are generated compiler inputs, not authored worktrees.
+
+Android Rust target directories and Gradle intermediates are included only under declared generated Pipeline namespaces. Any native reference to their containing generated project protects the project, including pauses between compiler child processes. Active builds can still grow; this service does not cancel another task or impose a filesystem quota.

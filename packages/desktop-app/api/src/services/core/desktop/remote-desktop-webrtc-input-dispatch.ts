@@ -5,7 +5,7 @@ import * as path from 'path';
 import { spawn } from 'child_process';
 import { container } from 'tsyringe';
 
-import { CodexBrowserRegistryService } from '../browser/codex-browser-registry-service';
+import { BrowserControlService } from '../browser/browser-control-service';
 import { createHash, randomUUID } from 'crypto';
 import { DesktopService } from '../desktop-automation-service';
 import { PathManager } from '../../../utils/path-manager';
@@ -164,7 +164,7 @@ const getWebRtcInputMaxAgeMs = (message: WebRtcInputMessage): number => {
 };
 
 const getDesktopService = () => container.resolve(DesktopService);
-const getNativeBrowserService = () => container.resolve(CodexBrowserRegistryService);
+const getNativeBrowserService = () => container.resolve(BrowserControlService);
 let lastDesktopWebRtcPermissionRequestAt = 0;
 
 const enqueueUserActionWrite = (filePath: string, writer: () => Promise<void>): Promise<void> => {

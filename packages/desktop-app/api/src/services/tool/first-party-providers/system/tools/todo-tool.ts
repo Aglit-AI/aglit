@@ -980,8 +980,8 @@ export class TodoTool extends BaseTool {
               const isProofProducer =
                 execution.toolName === 'p1_browser' ||
                 execution.toolName === 'p1_desktop' ||
-                execution.toolName === 'p1_codex_browser' ||
-                execution.toolName === 'p1_codex_computer' ||
+                execution.toolName === 'p1_browser_use' ||
+                execution.toolName === 'p1_computer_use' ||
                 execution.toolName === 'p1_iphone' ||
                 execution.toolName === 'p1_file' ||
                 execution.toolName === 'p1_livestream' ||

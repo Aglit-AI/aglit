@@ -22,16 +22,7 @@ export async function localCodexModelConnection(ownerId: string, assertOwner: ()
   const home = imported?.home ?? PathManager.getProviderHomes().codex.configDir;
   const file = path.join(home, 'auth.json');
   if (!fs.existsSync(file)) return null;
-  const readCredential = () => {
-    const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
-    try {
-      const stat = fs.fstatSync(fd), parent = fs.lstatSync(home);
-      if (!stat.isFile() || stat.nlink !== 1 || stat.size < 1 || stat.size > 1048576 || stat.uid !== process.getuid?.() || stat.mode & 0o077 ||
-          !parent.isDirectory() || parent.isSymbolicLink() || parent.uid !== process.getuid?.() || parent.mode & 0o022)
-        throw Error('Original account credential unavailable');
-      return fs.readFileSync(fd);
-    } finally { fs.closeSync(fd); }
-  };
+  const readCredential = (): Buffer => require('./computer-use-account-file.cjs').readComputerUseAccountCredential(home);
   const freshCredential = async () => {
     await assertOwner(); const bytes = readCredential();
     if (!imported) return bytes;

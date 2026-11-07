@@ -82,7 +82,7 @@ function DesktopAgentModelsSettings({ employeeId, providerSettings }: {
   };
 
   return <div className="space-y-5">
-    <p className="text-sm text-neutral-500">Choose the provider and model for chats. <ExistingModelsLoginLink />.</p>
+    <p className="text-sm text-neutral-500">Choose the provider and model for chats. <ExistingModelsLoginLink /></p>
     <ProviderModelSelector key={accountRevision} employeeId={employeeId} provider={provider} model={model}
       connectionId={connectionId} onConnectionChange={setConnectionId}
       showAccountControls={false} appearance="light" useModelProxy={useModelProxy} onModelProxyChange={setUseModelProxy} disabled={!ready || saving} onValidityChange={setValid} onChange={(nextProvider, nextModel) => {

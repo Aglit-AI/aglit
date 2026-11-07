@@ -31,7 +31,7 @@ export interface NativeControlContext {
 }
 export interface NativeControlProjection {
   executionId: string;
-  toolName: 'codex_native_browser' | 'codex_native_cua';
+  toolName: 'codex_native_browser' | 'codex_native_cua' | 'p1_browser_use' | 'p1_computer_use';
   arguments: NativeRecord;
   result: NativeRecord;
   metadata: NativeRecord;
@@ -100,7 +100,8 @@ export class CodexNativeControlService {
         (item.status !== 'completed' && item.status !== 'failed')) return false;
     const result = nativeRecord(item.result);
     const kind = nativeRecord(nativeRecord(result._meta)['codex/toolSurface']).kind;
-    if (kind !== 'browserUse' && kind !== 'computerUse' && !nativeRecord(result._meta)['aglit/windowsNativeCapture']) return false;
+    if (kind !== 'browserUse' && kind !== 'computerUse' && !nativeRecord(result._meta)['aglit/windowsNativeCapture'] &&
+        !nativeRecord(result._meta)['aglit/openAutomationCapture']) return false;
     const id = nativeString(item.id);
     if (!id) return false;
     if (!context.invocationId || !/^[a-zA-Z0-9_-]+$/.test(context.invocationId)) {
@@ -121,6 +122,24 @@ export class CodexNativeControlService {
     state.queue = state.queue.then(async () => { await this.project(invocationContext, state, item, capturedAt); })
       .catch(error => this.ports.onError(error)).finally(() => { state.pending--; });
     return true;
+  }
+
+
+  /** Attach an action preview only to a previously verified target in this chat.
+   * This reuses its stream; it does not claim a fresh screenshot or infer a window. */
+  describeRegistryTarget(context: NativeControlContext, target?: {
+    appId: string; windowId?: string; tabId?: string;
+  }): NativeRecord {
+    if (!target) return {};
+    const matches = [...this.state(context).targets.values()].filter(value =>
+      value.key.startsWith('open-automation:') && value.appId === target.appId &&
+      (target.tabId === undefined ? !value.tabId : value.tabId === target.tabId) &&
+      (target.windowId === undefined || value.windowId === target.windowId));
+    if (matches.length !== 1) return {};
+    const value = matches[0];
+    return { streamId: value.streamId, appId: value.appId, windowId: value.windowId,
+      tabId: value.tabId, previewKind: 'live_stream', focusSupported: value.canFocus,
+      evidenceMode: 'previous-native-observation' };
   }
 
   async flush(context: NativeControlContext): Promise<void> {
@@ -210,7 +229,8 @@ export class CodexNativeControlService {
       if(await this.focusTarget(context,streamId,browserOnly)!==target)throw Error('Original native focus target changed.');
     };
     await assertTargetCurrent();
-    if (target.tabId && target.appId === 'com.google.Chrome') {
+    if (target.tabId) {
+      if (target.key.startsWith('open-automation:') && !focusTab) throw new Error('Scoped open browser focus adapter required.');
       const result = focusTab?await focusTab(target):await this.ports.focusChromeTab(Number(target.tabId),assertTargetCurrent);
       await assertTargetCurrent();
       if (!result.success) {
@@ -309,7 +329,7 @@ export class CodexNativeControlService {
         const canonical = resolveCanonicalToolAppIcon(target.appId, null);
         target.appIcon = canonical ?? await this.ports.resolveAppIcon?.(target.appId).catch(() => null) ?? undefined;
         if (target.nativeWindowIdentity) target.canFocus = Boolean(this.ports.focusAppWindow);
-        if (!target.tabId && !target.nativeWindowIdentity && this.ports.resolveAppCaptureWindow) {
+        if (!target.tabId && !target.nativeWindowIdentity && !meta['aglit/openAutomationCapture'] && this.ports.resolveAppCaptureWindow) {
           try {
             const binding = await this.ports.resolveAppCaptureWindow(target.appId, context.capturedWindowName);
             if (binding && /^[1-9]\d*$/.test(binding.windowId) &&
@@ -359,12 +379,13 @@ export class CodexNativeControlService {
         fs.renameSync(`${bindingsPath}.tmp`, bindingsPath);
       }
     }
-    const browser = !windowsCapture && nativeRecord(meta['codex/toolSurface']).kind === 'browserUse';
+    const openBackend = nativeRecord(meta['aglit/openAutomationCapture']).backend;
+    const browser = openBackend === 'open-browser-use' || !windowsCapture && nativeRecord(meta['codex/toolSurface']).kind === 'browserUse';
     const target = observation.frameTarget && accepted.has(observation.frameTarget.key)
       ? observation.frameTarget : observation.targets.find(t => accepted.has(t.key));
     const title = nativeString(nativeRecord(item.arguments).title) ?? 'Native control action';
     const metadata = {
-      provider: 'codex', source: 'codex_native_control', previewKind: 'live_stream',
+      provider: openBackend ?? 'codex', source: openBackend ? 'open_automation' : 'codex_native_control', previewKind: 'live_stream',
       displayName: target?.appName && target.appName !== target.appId
         ? target.appName : target?.appId ? getDefaultAppName(target.appId) : browser ? 'Browser' : 'Desktop',
       actionLabel: title, toolReason: title,
@@ -381,7 +402,7 @@ export class CodexNativeControlService {
     };
     // Do not persist base64 images, native documentation, or executable JS in the preview.
     const projection: NativeControlProjection = {
-      executionId, toolName: browser ? 'codex_native_browser' : 'codex_native_cua',
+      executionId, toolName: openBackend ? (browser ? 'p1_browser_use' : 'p1_computer_use') : (browser ? 'codex_native_browser' : 'codex_native_cua'),
       arguments: { action: 'execute', title, native_server: item.server, native_tool: item.tool,
         native_item_id: item.id,
         code_sha256: crypto.createHash('sha256').update(String(nativeRecord(item.arguments).code ?? '')).digest('hex') }, metadata,

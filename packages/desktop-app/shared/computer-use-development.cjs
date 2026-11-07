@@ -40,6 +40,25 @@ function readDevelopmentConfiguration(env = process.env) {
     throw Error('Unknown source development configuration');
   return value;
 }
+function resolveComputerUseDevelopmentNativeEnvironment(env = process.env) {
+  const receipt = readComputerUseDevelopment(env);
+  if (!receipt) return {};
+  const file = path.join(receipt.root, 'native-helpers.json');
+  if (!fs.existsSync(file)) return {};
+  const stat = fs.lstatSync(file);
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size > 16384 ||
+      process.platform !== 'win32' && (stat.uid !== process.getuid() || stat.mode & 0o077))
+    throw Error('Private development native helper configuration required');
+  const helpers = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const names = {screenCapture: 'AGLIT_SCK_HELPER_PATH', computerUseBundle: 'AGLIT_DEV_CODEX_COMPUTER_USE_BUNDLE', windowsInput: 'AGLIT_WINDOWS_INPUT_HELPER_PATH'};
+  if (!helpers || typeof helpers !== 'object' || Array.isArray(helpers) || Object.keys(helpers).some(key => !Object.hasOwn(names, key)))
+    throw Error('Unknown development native helper configuration');
+  for (const helper of Object.values(helpers)) {
+    if (typeof helper !== 'string' || !path.isAbsolute(helper) || fs.realpathSync(helper) !== helper)
+      throw Error('Canonical existing development native helper required');
+  }
+  return Object.fromEntries(Object.entries(names).flatMap(([key, name]) => helpers[key] && !env[name] ? [[name, helpers[key]]] : []));
+}
 function resolveComputerUseDevelopmentPublicOrigin(env = process.env) {
   const config = readDevelopmentConfiguration(env);
   const url = new URL(env.AGLIT_DEV_PUBLIC_API_BASE_URL || config.publicApiOrigin || 'https://console.aglit.app');
@@ -51,4 +70,4 @@ function resolveComputerUseDevelopmentPublicOrigin(env = process.env) {
 function resolveComputerUseDevelopmentTailscaleOrigin(env = process.env) {
   return env.AGLIT_DEV_TAILSCALE_ORIGIN || readDevelopmentConfiguration(env).tailscaleOrigin || null;
 }
-module.exports = { readComputerUseDevelopment, resolveComputerUseDevelopmentPublicOrigin, resolveComputerUseDevelopmentTailscaleOrigin };
+module.exports = { readComputerUseDevelopment, resolveComputerUseDevelopmentNativeEnvironment, resolveComputerUseDevelopmentPublicOrigin, resolveComputerUseDevelopmentTailscaleOrigin };

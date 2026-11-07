@@ -23,7 +23,7 @@ import { OSWORLD_BENCHMARK_PROMPTS, OSWORLD_STATS } from '../prompts/osworld-ben
 
 const BASE_SYSTEM_PROMPT =
   ROOT_ASSISTANT_SYSTEM_PROMPT +
-  `\n\nUse API-backed custom tools for services such as Gmail, Drive, Docs, Sheets and Slides. For search engines, news sites and other website interactions, use p1_codex_browser directly; use p1_codex_computer for native applications. Website recipes describe native-browser workflows, not separate callable website tools.
+  `\n\nUse API-backed custom tools for services such as Gmail, Drive, Docs, Sheets and Slides. For search engines, news sites and other website interactions, use p1_browser_use directly; use p1_computer_use for native applications. Website recipes describe native-browser workflows, not separate callable website tools.
 
 Available workflow context:
 \${knowledge:delegationAgents}
@@ -156,7 +156,7 @@ export const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   },
   {
     phrase:
-      'Generate browser automation code using @aglit-ai/sdk examples: p1_codex_browser action "execute" with documented cua APIs, then action "capture" for original proof; include a reason.',
+      'Generate browser automation code using @aglit-ai/sdk examples: p1_browser_use action "execute" with documented cua APIs, then action "capture" for original proof; include a reason.',
     tags: ['create', 'tool_builder', 'tool_builder_browser', 'help'],
   },
   {

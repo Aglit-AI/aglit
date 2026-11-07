@@ -50,7 +50,7 @@ export async function ensureNativeBrowserExtension(_source: string, employeeId: 
   const stat = fs.lstatSync(file);
   if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 65536) throw new Error('Original native browser registration required');
   const registration = JSON.parse(fs.readFileSync(file, 'utf8'));
-  if (registration.name !== 'com.openai.codexextension' || registration.type !== 'stdio' ||
+  if (registration.name !== 'ai.aglit.browser_use' || registration.type !== 'stdio' ||
       !path.isAbsolute(registration.path) || !fs.statSync(registration.path).isFile() ||
       !Array.isArray(registration.allowed_origins) || !registration.allowed_origins.includes(`chrome-extension://${extension.id}/`))
     throw new Error('Register the bundled Aglit AI extension through browser setup.');

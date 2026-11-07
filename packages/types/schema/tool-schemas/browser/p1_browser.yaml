@@ -10,8 +10,18 @@ p1_browser:
     navigate: "Navigate to page"
     view: "View page"
     list: "List browsers"
-  x_aglit_ai_replacement_tool: p1_codex_browser
+  x_aglit_ai_replacement_tool: p1_browser_use
   displayName: Browser
+  x_aglit_ai_action_display_names:
+    execute_javascript: "Run browser JavaScript"
+    get_state: "Inspect browser state"
+    query_dom: "Find page elements"
+    attach_debugger: "Attach browser debugger"
+    type_text: "Type text"
+    press_key: "Press key"
+    navigate: "Navigate to page"
+    view: "View page"
+    list: "List browsers"
   description: Automate browser sessions. Read get_state for visible controls and reusable element IDs. Element actions return updated state; use that state before the next action. Use discover_capabilities for read-only site capability discovery before automation; candidates never grant execution authority. Use run_sequence to batch proven fill/click/assert/screenshot steps with persistent named tabs and per-step timings; never use it for credentials. If page HTML is captured (index.html), use core file reader tools to inspect layout.
   x_aglit_ai_autoexecute:
     - list

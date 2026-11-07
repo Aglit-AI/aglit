@@ -1,43 +1,42 @@
 ---
 name: storybook-avatar
-description: Create and customize speech-reactive storybook avatars in voice mode using GIFs, images or original VRM files; set voice and background, author actions, import, download and export assets.
+description: Create transparent GIF avatars, calibrate speech-reactive mouths, and customize voice-mode GIF/image/VRM scenes through an available scoped Aglit avatar tool.
 ---
 
-Use `p1_avatar` in the user's existing agent/chat/device scope. User controls and agent calls invoke this same tool. `get` returns the persisted scene; `set_avatar`, `set_background`, `set_voice`, `create_action`, and `play_action` change it. `import_asset` copies a user-selected local GIF, PNG, JPEG, WebP or VRM into this chat's asset directory and returns its authenticated URL. Follow with `set_avatar` or `set_background`. `export` returns a download URL for the scene JSON. `download_asset` downloads a public HTTPS asset into this chat and returns its authenticated URL and local path. For a site requiring login, download through the existing browser tools and then import the returned file. Never execute a downloaded asset.
+Use the existing authenticated employee/chat/device scope and discover the installed `p1_avatar` schema before changing anything. This skill supplies instructions, not an audio transport, MCP connection, or runtime installation. If the tool or a format is absent, report that boundary; do not invent equivalent endpoints or bypass tool assignments.
 
-Prefer GIFs and still images for a live storybook. Retain original VRM bytes when switching to 3D. Keep avatar rendering separate from the Codex voice harness: do not start another microphone, TTS service or chat. A voice selection changes only this chat's cosmetic preference and applies at the next voice start; it cannot grant voice capability or change the provider account.
+## Existing character and voice
 
-## Preparing a character
+Preserve the user's approved Lucas character and custom assets. Use `get` first, then the schema's `set_avatar`, `set_background`, `set_voice`, `create_action`, or `play_action` action. Confirm the result with `get` in the same scope. `import_asset` imports a file from the selected runtime device; `download_asset` downloads an authorized public HTTPS asset; `export` provides the scene settings. Never execute downloaded models.
 
-Use the existing Lucas GIF/image when available. Do not replace it with an unrelated generated character. Ask for the exact asset if unavailable. For a new character use an authorized image source or the image-generation workflow. Preserve its license/attribution and reference proportions.
+The shared format contract is GIF/image/VRM, with optional `talkingUrl`, `spriteSheet`, and percentage `mouth: {x,y,width,height}`. Preserve original VRM bytes. Raw Live2D model3.json/moc3 assets need a Cubism adapter and are not currently supported by that contract.
 
-Export a transparent PNG/WebP idle frame and optionally a transparent talking GIF. Keep the canvas, camera, baseline and character size identical between idle, speech and action images so switches do not jump. GIF transparency has a single alpha threshold: use PNG/WebP for soft edges or export frames over the intended background to avoid halos. Avoid background colors baked into a character intended to overlay arbitrary scenes.
+Reuse the existing Codex voice harness. Do not create another microphone, TTS service, provider account, or conversation. Mouth movement follows confirmed assistant output, never microphone input. Voice selection is cosmetic and applies at the next call. Web/mobile clients connected to a host use that host's capabilities; phone-local tool availability must be checked separately.
 
-Create a short seamless idle loop (breathing/blink), a separate talking loop, and named action clips. Use a small palette and a modest canvas (for example 512 px); confirm loop timing, edges and file size on the actual screen. For GIF conversion with FFmpeg use palettegen followed by paletteuse; retain a lossless source. No conversion tool is implicit: use the installed media tool or document the missing dependency.
+Customization must fork user-owned assets and preserve all existing animation frames. Author neutral, smiling/Happy, frowning and surprised defaults, plus idle/looking, listening and thinking variants alongside speech; read the guide for editing and event-binding requirements. Do not claim unsupported automatic state transitions.
 
-`set_avatar` accepts `{name, format: image|gif|vrm, url, talkingUrl?, spriteSheet?, mouth?}`. A talkingUrl is visible only during confirmed assistant speech; otherwise the idle asset is restored immediately. With no talking asset, optional mouth percentages `{x,y,width,height}` place a simple open-mouth overlay on a still image. Tune coordinates on the actual character (center x/y, maximum width/height); never guess them for an unknown face. An untouched GIF is a valid fallback but cannot be accurately lip-synced internally.
+## GIF authoring and mouth quality
 
-## Sprite demo adapter
+For the detailed asset process, read [the GIF and mouth guide](references/gif-mouth-authoring.md).
 
-The optional Lucas sprite uses the earlier demo’s layered atlas approach inside the real shared renderer, with gaze, blinking, breathing and mouth output. It is a 2.5D sprite renderer, not a Cubism model3/moc3 loader. Pass `format: image` and `spriteSheet: {columns, rows, idleFrame, blinkFrames}` with zero-based frame indexes in row-major order. Use equally sized cells and align the neutral and blink faces. Mouth percentages refer to a single cell. Keep a matching GIF/portrait fallback. The bundled transparent Lucas atlas is two columns by one row, idle frame 0, blink frame [1], and mouth center (52.7,68.1), width 6, height 3. The default is its matching transparent GIF; the default background is storybook-meadow.webp.
+Keep lossless transparent sources. Match canvas, face placement, baseline and scale across idle, talking, blinking and action frames. Generate/edit artwork with an available image-generation workflow; use media encoders only for assembly and format conversion. Prefer a separate mouth layer or genuinely drawn speech frames over a dark oval placed on top of a baked smile.
 
-Avatar persistence, validation, downloads and actions live in `runtime-api/src/node/avatar`; the first-party tool adapter supplies the authenticated profile and chat scope. All three clients use the same `runtime-ui` stage, dialogue, controls and existing Codex voice harness. Do not create another model/audio loop.
+A talking GIF is a speech-state animation, not phoneme-accurate lip sync. A single-frame GIF is a still portrait even if the file extension is GIF. Do not claim that conversion created blinking or a speech loop.
 
-## Mouth and actions
+The default runtime mouth combines output amplitude with articulation, a quick attack and softer release. Silence gates movement; stop and interruption close it immediately. Keep the head steady rather than moving the entire character to imitate a jaw. Preserve this behavior when authoring adapters or GIF variants.
 
-The shared presentation hook drives the mouth from assistant output amplitude. Native speech start/end events fall back to a bounded rhythmic envelope when amplitude is unavailable. Silence, interruption and stop close it; microphone activity must not move the assistant mouth. The shared three-vrm loader normalizes VRM0/VRM1 expressions and drives `aa`, blinking, humanoid pose and spring-bone updates. A model must supply a mouth expression to animate that shape. FBX retargeting is outside this mode.
+Known current asset calibrations: male Lucas mouth center (52.7%, 68.1%), maximum width 6%, height 3%; female Lucas center (51.3%, 64.2%), width 7%, height 3%. These values apply only to their matching original canvases. Remeasure after resizing with padding, cropping, changing the face or switching sources.
 
-`create_action` accepts a clip `{name, motion: wave|nod|bounce|none, durationMs: 200..30000, url?}`. An optional GIF/image replaces the character for the bounded action. `play_action` uses its saved name; expired actions must not replay after reopening. The default scene has no actions or action buttons. Agents can create optional actions only when requested. Procedural wave/nod/bounce move the whole character; they are not skeletal VRM animations. Reduced-motion settings disable procedural movement and display one frozen GIF/image frame; speech-driven mouth movement remains available.
+## Defaults, actions and UI
 
-## Verify
+New generated names use an explicit masculine/feminine catalog; do not infer gender from arbitrary names. Match new profile defaults to the selected catalog and preserve explicit voice choices. Current Codex defaults are masculine Cove and feminine Juniper, subject to the installed voice catalog.
 
-Save through the tool, then `get` the same agent/session/device to confirm persisted state. Open voice mode, verify the person icon toggles the avatar, and confirm chat input, approvals and live streams still work. Verify idle, actual assistant speech, interruption, action expiry, close/reopen and failed-asset recovery. Capture screenshots of the actual product with source/profile provenance; label a fixture or preview honestly. Do not claim live voice or physical-phone acceptance from simulated speech.
+The default backdrop is the bundled office scene. Keep character GIFs transparent and the background separate. The background spans the avatar and live-stream thumbnail area, ending before the standard chat input. Use the normal header and composer. The opt-in person switch sits just above the input and appears only in voice mode.
 
-## Entry point and runtime access
+Happy is a bounded bounce action. Procedural wave/nod/bounce moves the character; it is not a skeletal or facial animation. GIF/image action replacements should preserve mouth calibration or supply their own speech frames. Do not add action buttons or replay expired actions on reopening. Honor reduced motion: disable decorative movement while retaining speech mouth feedback.
 
-The Desktop product and its source browser view are named **Aglit Computer Use**. Start with the normal chat composer’s voice button. Avatar mode is opt-in: only after voice mode is entered does the person icon appear; pressing that icon shows the avatar. Do not send users directly to a forced avatar/voice preview URL or enable the avatar automatically. Unavailable voice must report the selected account’s missing capability rather than hide the voice button or claim microphone capture.
+## Acceptance
 
-For avatar operations, use `p1_avatar` through the existing scoped tool transport: local authenticated `POST /agents/{employeeId}/tools/execute` (MCP `tools/call` envelope) or the generated RuntimeAPI `executeTool` method in native/mobile clients. The remote route is declared in `remote-api.openapi.yaml`; use the authenticated encrypted device channel with the original agent/session/device binding. A local filesystem path for import refers to the runtime device, not automatically the phone. Mobile remote-device sessions use these routes and the shared UI. The standalone “This Phone” native dispatcher does not yet register p1_avatar; do not advertise local on-phone avatar tool support until that adapter is implemented and verified. Physical mobile acceptance is separate from browser layout checks.
+Verify on https://aglit.app through its normal signed-in Console, or the actual requested native app. A component preview does not establish acceptance. Preserve accounts, device identity, trust prompts, OS permissions and other sessions.
 
-
-Validate through https://aglit.app and its normal signed-in Console. Do not substitute a localhost browser bridge or component preview for acceptance. Preserve account and device authorization.
+Check idle, real assistant speech, silent intervals, interruption, end-call closure, action expiry and asset replacement. Confirm the old asset is restored when appropriate, the input stays standard and live thumbnails remain visible. For speech evidence, capture multiple mouth states during actual output and a closed mouth afterward; one static screenshot does not prove animation. Report source tests, product rendering, audio playback and physical mobile acceptance separately.

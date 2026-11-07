@@ -124,18 +124,12 @@ module.exports = function createTaskDiscoveryIndex(database, { readOnly = false 
     : null;
 
   function buildQuery({
-    teamConfigurationId,
     employeeId,
     authorizedEmployeeIds = [employeeId],
     query = {},
   }) {
-    if (
-      typeof teamConfigurationId !== 'string' ||
-      !teamConfigurationId ||
-      typeof employeeId !== 'string' ||
-      !employeeId
-    )
-      throw new Error('Authenticated configured team and owner are required');
+    if (typeof employeeId !== 'string' || !employeeId)
+      throw new Error('Authenticated task owner required');
     if (
       !Array.isArray(authorizedEmployeeIds) ||
       !authorizedEmployeeIds.length ||
@@ -190,7 +184,6 @@ module.exports = function createTaskDiscoveryIndex(database, { readOnly = false 
     const signature = createHash('sha256')
       .update(
         JSON.stringify([
-          teamConfigurationId,
           employeeId,
           ancestryOwners,
           search,

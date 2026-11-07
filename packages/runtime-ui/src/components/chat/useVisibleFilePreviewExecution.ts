@@ -66,7 +66,7 @@ export function useVisibleFilePreviewExecution(
     !execution.fullToolData &&
     execution.metadata?.isExecuting !== true &&
     !hasSavedVisualProof &&
-    ((toolName === 'p1_codex_computer' &&
+    ((['p1_computer_use', 'p1_codex_computer'].includes(toolName ?? '') &&
       (action === 'inspect_system_prompt' || action === 'respond_system_prompt')) || isStandardVisualAction(
       normalizeToolIdentifier(toolName),
       action,

@@ -122,7 +122,7 @@ export function ProviderModelSelector({ employeeId, provider, model, onChange, c
         const next = (selected?.models ?? directModels ?? []).find(value => value.provider === id);
         onChange(id as Provider, selected?.models.some(value => value.provider === id && value.id === model) ? model : next?.id ?? '');
       }}>
-    {accounts && <label className="block space-y-1.5"><span className={labelClassName}>Connection</span>
+    {accounts && <label className="block space-y-1.5"><span className={labelClassName}>Account</span>
       <GlassSelectMenu value={account?.id ?? null} options={[...new Map([...(account ? [account] : []), ...accountOptions].map(value => [value.id, value])).values()].map(value => ({ value: value.id, label: isProxy(value) ? `Proxy through ${value.kind === 'remote' ? value.name : result?.proxyName}` : value.name }))}
         disabled={disabled || !loaded || !onConnectionChange} ariaLabel="Provider account" placeholder="Select an account" buttonClassName={buttonClassName}
         onChange={id => {
@@ -135,10 +135,7 @@ export function ProviderModelSelector({ employeeId, provider, model, onChange, c
           onChange((next?.provider ?? provider ?? 'codex') as Provider, next?.id ?? '');
         }} />
     </label>}
-    <p role="status" className="text-xs text-neutral-500">{!loaded ? 'Checking voice eligibility…'
-      : !account ? 'Choose an account to check voice eligibility.'
-      : account.native_voice === true && account.available ? 'Voice available with this account.'
-      : 'Voice unavailable with this account.'}</p>
+
     </CustomerProviderModelSelection>
     {showAccountControls && user && result?.supportsProxySelection && !isMobileNativeRuntimeView() && <div className="space-y-3">
       <button type="button" aria-expanded={proxyOpen} disabled={disabled} className="text-sm underline underline-offset-2"

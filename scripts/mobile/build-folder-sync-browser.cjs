@@ -47,7 +47,7 @@ async function main({ quiet = false } = {}) {
     source = source.replace(from, to);
   }
   source = source.replace('members=context.document.members();', 'members=[];'); // Only the authenticated viewer connection is dialable from a phone.
-  source = source.replace("const {folderSyncRoot,legacyFolderSyncRoot,migrateFolderSyncStorage}=require('./folder-sync-storage.cjs');", "const folderSyncRoot=()=>'/desktop-only-sync';const legacyFolderSyncRoot=()=>'/desktop-only-legacy';const migrateFolderSyncStorage=()=>{throw Error('Desktop migration is not available on the phone')};");
+  source = source.replace("const {folderSyncRoot}=require('./folder-sync-storage.cjs');", "const folderSyncRoot=()=>'/desktop-only-sync';");
   source = 'export function createFolderSyncCore({fs,path,os,crypto,zlib,execFile,Buffer}){\nconst unavailableWatch=()=>{throw Error("Native watch is unavailable in this renderer")};\n' + source + '\n}';
   const result = await esbuild.build({ entryPoints: [path.join(__dirname, 'folder-sync-browser/entry.mjs')], bundle: true, write: false,
     format: 'esm', platform: 'browser', target: 'safari16', minify: true, legalComments: 'eof',

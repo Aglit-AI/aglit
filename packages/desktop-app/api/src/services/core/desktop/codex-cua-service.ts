@@ -1,4 +1,5 @@
 import { createHash } from 'crypto';
+import { observeOpenAutomationCapture } from '../open-automation-evidence';
 import {
   nativeRecord, nativeString, type NativeRecord, type CodexNativeObservation,
 } from '../browser/codex-browser-extension-service';
@@ -21,6 +22,8 @@ export function resolveUniqueNativeAppWindow(appId: string, windows: Array<{
  * the exact native window and original frame. Ambiguous captures stay unbound. */
 export class CodexCuaService {
   observe(result: NativeRecord): CodexNativeObservation | null {
+    const open = observeOpenAutomationCapture(result);
+    if (open) return open;
     const windows = this.observeWindowsCapture(result);
     if (windows) return windows;
     const surface = nativeRecord(nativeRecord(result._meta)['codex/toolSurface']);
