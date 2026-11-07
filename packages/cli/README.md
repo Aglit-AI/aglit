@@ -232,15 +232,18 @@ stop publication. Runtime channel tags are never changed by this command.
 For independent platform staging, set `AGLIT_CLI_STAGING_PLATFORM=mac` or `win`.
 The candidate then supports only that platform and requires only its same-source
 qualified runtime. Its immutable version also ends in `.darwin-arm64` or
-`.win32-x64`; install the exact printed version on the device being tested. If
-explicit runtime versions are supplied, the object must contain only that selected
-platform. The universal candidate remains the default.
+`.win32-x64`; install the exact printed version on the device being tested. These
+candidates use `staging-darwin-arm64` and `staging-win32-x64` tags and preserve the
+shared `staging` tag. If explicit runtime versions are supplied, the object must
+contain only that selected platform. The universal candidate remains the default;
+it advances `staging` only after both same-source runtimes are qualified, so
+`npm install -g @aglit-ai/cli@staging` works on both supported platforms.
 
 `pnpm deploy:staging-check` packs and scans the source/runtime pairing without
 publishing; `pnpm deploy:staging-verify` checks public integrity and publisher.
 Immutable versions include a staging discriminator and source hash. Publication
-changes only the `staging` dist-tag; `latest`, `canary` and production acceptance
-retain their existing behavior.
+changes only its selected Staging dist-tag; `latest`, `canary` and production
+acceptance retain their existing behavior.
 
 The native runtime publisher accepts an explicit `--channel staging` for a clean
 frozen pushed-dev projection built by the normal native package producer. It

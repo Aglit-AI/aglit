@@ -166,7 +166,7 @@ async function main() {
   need(stagingPlatform === undefined || staging && ['mac', 'win'].includes(stagingPlatform), 'RELEASE_STAGING_PLATFORM');
   const check = args[0] === '--check' || args[0] === '--staging-check';
   const verify = args[0] === '--verify' || args[0] === '--staging-verify';
-  const candidate = args[0] === '--candidate', tag = staging ? 'staging' : candidate ? 'cli-candidate' : 'latest';
+  const candidate = args[0] === '--candidate', tag = staging ? (stagingPlatform ? 'staging-' + require('./npm-runtime-contract.cjs').platformKey(stagingPlatform) : 'staging') : candidate ? 'cli-candidate' : 'latest';
   const head = run('git', ['rev-parse', 'HEAD'], {cwd: root}).trim();
   const revision = staging ? process.env.AGLIT_CLI_STAGING_SOURCE_COMMIT || head : head;
   need(/^[a-f0-9]{40}$/.test(revision), 'RELEASE_SOURCE_REVISION');
@@ -199,7 +199,7 @@ async function main() {
   const verifyMetadata = value => {
     stagingSourceSelection?.assertUnchanged();
     registryMetadata(value, manifestForReadback, receiptForReadback, tag);
-    if (staging) need(value['dist-tags']?.latest === protectedTags.latest && value['dist-tags']?.canary === protectedTags.canary, 'RELEASE_STAGING_PROTECTED_TAG_CHANGED');
+    if (staging) need(Object.entries(protectedTags).every(([name, version]) => value['dist-tags']?.[name] === version), 'RELEASE_STAGING_PROTECTED_TAG_CHANGED');
   };
   let manifestForReadback, receiptForReadback;
   try {
@@ -214,6 +214,7 @@ async function main() {
         (stagingPlatform ? '.' + require('./npm-runtime-contract.cjs').platformKey(stagingPlatform) : '');
       fs.writeFileSync(path.join(stage, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');
     }
+    if (staging && !stagingPlatform) need(JSON.stringify(manifest.os) === '["darwin","win32"]' && JSON.stringify(manifest.cpu) === '["arm64","x64"]', 'RELEASE_SHARED_STAGING_PLATFORMS');
     if (!check || staging) await pairRuntime(manifest, revision, path.join(stage, 'package.json'), staging ? 'staging' : candidate ? 'canary' : 'stable');
     fs.writeFileSync(config, 'registry=' + registry + '\n', {flag: 'wx', mode: 0o600});
     const options = {cwd: stage, env: {...env, NPM_CONFIG_USERCONFIG: config}};
@@ -250,7 +251,7 @@ async function main() {
     const existing = await fetch(registry + '@aglit-ai%2fcli', {signal: AbortSignal.timeout(15000)});
     if (existing.ok) {
       const value = await existing.json();
-      if (staging) protectedTags = {latest: value['dist-tags']?.latest, canary: value['dist-tags']?.canary};
+      if (staging) protectedTags = {latest: value['dist-tags']?.latest, canary: value['dist-tags']?.canary, ...(stagingPlatform ? {staging: value['dist-tags']?.staging} : {})};
       if (value.versions?.[manifest.version]) {
         if (!candidate && !staging && !verify && value['dist-tags']?.latest !== manifest.version) {
           await promoteCandidate(value, manifest, receipt, revision, config, options, checked, parent);
