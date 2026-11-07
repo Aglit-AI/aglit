@@ -166,10 +166,13 @@ function prepare(script,args,options){
 // This bootstrap executes the exact admitted guardian/custody buffers. It reads
 // no module or packet source by reopening a candidate or caller-selected path.
 const BOOTSTRAP=String.raw`const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');let n=0,chunks=[],b=Buffer.alloc(65536),c;while((c=fs.readSync(0,b,0,b.length,null))){n+=c;if(n>25165824)throw Error('bound');chunks.push(Buffer.from(b.subarray(0,c)));}const v=JSON.parse(Buffer.concat(chunks).toString());if(v.kind!=='aglit-windows-release-inspector-bootstrap-v1'||!path.isAbsolute(v.root))throw Error('frame');const cache=new Map(),core=new Set(['node:fs','node:path','node:os','node:crypto','node:child_process','node:events','node:vm']);function load(id){if(cache.has(id))return cache.get(id).exports;const text=v.files[id];if(typeof text!=='string')throw Error('source');const bytes=Buffer.from(text,'base64');if(bytes.toString('base64')!==text)throw Error('source');const m={exports:{}};cache.set(id,m);if(id.endsWith('.json'))m.exports=JSON.parse(bytes);else{const r=name=>{if(core.has(name))return require(name);if(!name.startsWith('./'))throw Error('module');return load(path.posix.normalize(path.posix.join(path.posix.dirname(id),name)));};vm.runInThisContext('(function(module,exports,require,__filename,__dirname){'+bytes.toString('utf8')+'\n})',{filename:id})(m,m.exports,r,path.join(v.root,id),path.dirname(path.join(v.root,id)));}return m.exports;}load('scripts/deploy/windows-release-inspector.cjs').guardian(v).catch(()=>{process.stderr.write((v.script==='scan-public-native-guest.py'?'Native guest privacy rejected: ':'GitHub release rejected: ')+'windows-electron-provenance-unavailable'+String.fromCharCode(10));process.exitCode=1;});`;
+// Both ZIP and extracted NSIS payload retain full inspection. The observed cold
+// ZIP pass took 27 minutes; bound the Windows wrapper to 60 minutes and its
+// guardian to 59 minutes so the second native pass can finish and close safely.
 function inspectSync(script,args,options={}){
  const owned=prepare(script,args,options);let result,failure;
  try{
-  result=spawnSync(process.execPath,['-e',BOOTSTRAP],{cwd:ROOT,env:owned.env,input:owned.input,encoding:'utf8',stdio:['pipe','pipe','pipe'],windowsHide:true,timeout:1800000,maxBuffer:4*1024**2});
+  result=spawnSync(process.execPath,['-e',BOOTSTRAP],{cwd:ROOT,env:owned.env,input:owned.input,encoding:'utf8',stdio:['pipe','pipe','pipe'],windowsHide:true,timeout:3600000,maxBuffer:4*1024**2});
   if(result.error||result.status!==0){failure=Error('Native Windows release inspection rejected');failure.stderr=Buffer.from(result.stderr||'');if(result.error)annotateInspectionFailure(failure,script,'guardian-process','execution',result.error);}
  }catch(error){annotateInspectionFailure(error,script,'guardian-process','launch');failure=error;}
  try{owned.close();}catch(error){annotateInspectionFailure(error,script,'source-custody',closePhases.includes(error.inspectionClosePhase)?error.inspectionClosePhase:'close',error,failure);throw error;}
@@ -210,7 +213,7 @@ async function guardian(value){
   python.stderr.on('data',chunk=>{errorBytes+=chunk.length;if(errorBytes>4096)stop();else errors.push(chunk);});
   python.stdin.on('error',()=>{});python.stdio[4].on('error',()=>{});python.stdin.end(input);
   const closure=pythonClosed=new Promise(resolve=>{python.once('error',()=>{failed=true;});python.once('close',(code,signal)=>resolve({code,signal}));});
-  timer=setTimeout(stop,1740000);
+  timer=setTimeout(stop,3540000);
   watchdog=setInterval(()=>{try{need(JSON.stringify(occurrence.identity(process.ppid))===JSON.stringify(parent));}catch{stop();}},15000);
   const onSignal=()=>stop();process.once('SIGTERM',onSignal);process.once('SIGINT',onSignal);
   await jsonFrame(python.stdio[4],{kind:policy.helloKind,sourceCommit:source,nonce,guardianPid:process.pid,scannerPid:python.pid});
