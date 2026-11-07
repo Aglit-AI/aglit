@@ -161,3 +161,15 @@ The shared account-server controller admits explicitly enabled Google and Apple 
 Native callbacks enter the ordinary builtin provider SPI, account admission and existing session/passkey middleware. An internal capture records only a candidate session; native approval occurs after the complete canonical response remains successful and its exact session/CSRF values match. A passkey-required or otherwise incomplete response fails closed without native approval. This change does not implement native passkey completion UI. Account login does not enroll a computer, enable Anywhere Access, assign a team role or bypass normal OS approval.
 
 No provider token, app bearer or private verifier is placed in native completion HTML, a deep link or a new auth store. Matching invalid native transactions never fall back to the legacy browser callback. Existing hosted flows retain their prior behavior when no native transaction is present. The source path requires actual native Stage qualification before it can be described as validated or delivered in a released binary.
+
+### Store review login secrets
+
+Store-review login is disabled by default, including production. To enable it for
+a review window, supply private runtime secrets `AGLIT_APP_REVIEW_LOGIN_EMAILS`
+(comma-separated exact accounts) and `AGLIT_APP_REVIEW_LOGIN_CODE` (six digits).
+The optional `AGLIT_APP_REVIEW_NO_DEVICE_LOGIN_EMAIL` must name an account in that
+list to exclude it from implicit company device access. Never put values in
+source, tracked configuration, package artifacts or logs. Use a newly rotated
+code when enabling review access; the retired hardcoded code must not be reused.
+Removing the bindings disables fixed review login. Invite QA remains separately
+time-bounded. The public self-hosted package disables hosted review shortcuts.
