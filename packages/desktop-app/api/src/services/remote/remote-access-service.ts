@@ -7887,7 +7887,11 @@ export class RemoteAccessService extends EventEmitter {
       (process.env.AGLIT_APP_VERSION || process.env.npm_package_version || '').trim() || undefined;
 
     const appKey = await this.getOrGenerateAppRSAKeypair();
+    const { readDeviceDirectoryInventory } = await import('../devices/device-directory-publication');
+    // Unavailable owner admission must not erase the last published inventory.
+    const attachedDevices = await readDeviceDirectoryInventory(deviceId).catch(() => undefined);
     const registrationPayload = {
+      ...(attachedDevices !== undefined ? { attachedDevices } : {}),
       publicKey: appKey.publicKey,
       deviceId,
       deviceName,
@@ -7920,7 +7924,7 @@ export class RemoteAccessService extends EventEmitter {
               method: 'POST',
               deviceId,
               privateKey: appKey.privateKey,
-              body: { platform, specs },
+              body: { platform, specs, ...(attachedDevices !== undefined ? { attachedDevices } : {}) },
               fetchImpl: (await getFetch()) as typeof fetch,
               timeoutMs: 10_000,
             }) as Promise<{ success: boolean; totalDevices?: number }>;
@@ -7932,7 +7936,7 @@ export class RemoteAccessService extends EventEmitter {
           : await this.callManagementService<{ success: boolean }>(
               GENERATED_PUBLIC_API_ROUTE_SPECS['/users/me/devices/:deviceId/heartbeat']
                 .pathTemplate.replace(':deviceId', encodeURIComponent(deviceId)).replace(/^\//, ''),
-              { platform, specs }
+              { platform, specs, ...(attachedDevices !== undefined ? { attachedDevices } : {}) }
             );
 
       if (!response.success) {

@@ -612,6 +612,7 @@ const attachAvailableDevicesToAuthPayload = (
           return {
             deviceId,
             deviceName,
+            ...(device.attachedDevices !== undefined ? {attachedDevices:device.attachedDevices} : {}),
             isHealthy:
               isReachableSelectedDevice ||
               isRemoteDeviceHealthy(device, now),

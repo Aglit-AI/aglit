@@ -426,10 +426,30 @@ export function remoteDeviceRegistrationSignature(device: {
   enabled?: boolean;
   agentEmailBoxes?: readonly object[];
   managedWorkspaces?: readonly object[];
+  attachedDevices?: readonly DeviceDirectoryEntry[];
 }): string {
   const stableSpecs = Object.entries(device.specs ?? {})
     .filter(([key]) => key !== 'battery' && key !== 'storageFreeGb')
     .sort(([a], [b]) => a.localeCompare(b));
   return JSON.stringify([device.deviceId, device.deviceName, device.platform, device.appVersion,
-    device.enabled ?? true, stableSpecs, device.agentEmailBoxes ?? [], device.managedWorkspaces ?? []]);
+    device.enabled ?? true, stableSpecs, device.agentEmailBoxes ?? [], device.managedWorkspaces ?? [], device.attachedDevices ?? null]);
+}
+
+
+/** Directory labels only: native routing, capabilities and credentials stay private. */
+export type DeviceDirectoryEntry = { deviceId: string; displayName: string; platform: string };
+export function isDeviceDirectoryInventory(value: unknown): value is DeviceDirectoryEntry[] {
+  if (!Array.isArray(value) || value.length > 160) return false;
+  const ids = new Set<string>();
+  return value.every(entry => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry) ||
+        Object.keys(entry).sort().join(',') !== 'deviceId,displayName,platform' ||
+        typeof entry.deviceId !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(entry.deviceId) ||
+        ids.has(entry.deviceId) || typeof entry.displayName !== 'string' ||
+        !entry.displayName.trim() || entry.displayName.length > 256 ||
+        /[\u0000-\u001f]/.test(entry.displayName) ||
+        !['mac','win','linux','ios','android','other'].includes(entry.platform)) return false;
+    ids.add(entry.deviceId);
+    return true;
+  });
 }

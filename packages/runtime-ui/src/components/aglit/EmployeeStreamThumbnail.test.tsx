@@ -2,14 +2,20 @@ import { act, fireEvent, render } from '@testing-library/react';
 import { EmployeeStreamThumbnail, normalizeDevicePreviewSrc, resolveEmployeeDesktopPreview } from './EmployeeStreamThumbnail';
 
 let mockVisible = true;
+let mockEpoch = 0;
+let mockPending = false;
+let mockImage: string | undefined;
 jest.mock('@/components/shared/SecureMedia', () => ({
-  SecureImage: (props: React.ImgHTMLAttributes<HTMLImageElement>) => <img {...props} />,
+  SecureImage: (props: React.ImgHTMLAttributes<HTMLImageElement>) => mockPending ? null : <img {...props} src={mockImage ?? props.src} />,
 }));
 jest.mock('@/hooks/useDocumentVisibility', () => ({
   useDocumentVisibility: () => mockVisible,
 }));
 
-beforeEach(() => { jest.useFakeTimers(); mockVisible = true; });
+jest.mock('@/stores/remoteScopeStore', () => ({
+  useRemoteScopeStore: (read: (state: {cacheEpoch:number}) => unknown) => read({cacheEpoch:mockEpoch}),
+}));
+beforeEach(() => { jest.useFakeTimers(); mockVisible = true; mockEpoch++; mockPending=false; mockImage=undefined; });
 afterEach(() => { jest.useRealTimers(); });
 const preview = '/remote-access/api/session-assets/sessions/device-latest-frame/desktop/latest.png?deviceId=host';
 
@@ -46,4 +52,33 @@ it('normalizes the exact device legacy stream alias and removes synthetic chat o
 it('does not reinterpret another device legacy stream as this device frame', () => {
   const result = normalizeDevicePreviewSrc('/session-assets/sessions/stream-only-other/desktop/display-1/frame.png', {deviceId:'host'});
   expect(result).toContain('/stream-only-other/');
+});
+
+
+it('keeps the last painted frame while the next authenticated refresh is pending', () => {
+  mockImage='data:image/png;base64,cGFpbnRlZA==';
+  const view=render(<EmployeeStreamThumbnail src={preview} />);
+  fireEvent.load(view.container.querySelector('img')!);
+  mockPending=true;
+  act(()=>jest.advanceTimersByTime(30_000));
+  expect(view.container.querySelector('[data-device-preview-cache]')?.getAttribute('src')).toBe(mockImage);
+});
+it('restores a painted thumbnail when the same menu closes and reopens', () => {
+  mockImage='data:image/png;base64,cGFpbnRlZA==';
+  const first=render(<EmployeeStreamThumbnail src={preview} />);
+  fireEvent.load(first.container.querySelector('img')!);
+  first.unmount();mockPending=true;
+  const reopened=render(<EmployeeStreamThumbnail src={preview+'&devicePreviewVersion=new'} />);
+  expect(reopened.container.querySelector('[data-device-preview-cache]')?.getAttribute('src')).toBe(mockImage);
+});
+it('never borrows a cached frame for another device or authorization epoch', () => {
+  mockImage='data:image/png;base64,cGFpbnRlZA==';
+  const view=render(<EmployeeStreamThumbnail src={preview} />);
+  fireEvent.load(view.container.querySelector('img')!);
+  mockPending=true;
+  view.rerender(<EmployeeStreamThumbnail src={preview.replace('deviceId=host','deviceId=other')} />);
+  expect(view.container.querySelector('[data-device-preview-cache]')).toBeNull();
+  mockEpoch++;
+  view.rerender(<EmployeeStreamThumbnail src={preview} />);
+  expect(view.container.querySelector('[data-device-preview-cache]')).toBeNull();
 });

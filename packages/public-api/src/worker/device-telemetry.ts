@@ -1,3 +1,4 @@
+import { isDeviceDirectoryInventory, type DeviceDirectoryEntry } from '@aglit-ai/types/device-registration';
 import type { KVNamespace } from '@cloudflare/workers-types';
 import type { RegisteredDeviceSpecs, RegisteredDevicePlatform } from './remote-access-device-types';
 
@@ -5,6 +6,7 @@ export type DeviceTelemetry = {
   deviceId: string;
   platform: RegisteredDevicePlatform;
   specs: RegisteredDeviceSpecs;
+  attachedDevices?: DeviceDirectoryEntry[];
   lastSeen: string;
 };
 
@@ -34,11 +36,13 @@ export const isDeviceHeartbeat = (
 ): value is {
   platform: RegisteredDevicePlatform;
   specs: RegisteredDeviceSpecs;
+  attachedDevices?: DeviceDirectoryEntry[];
 } => {
-  if (!isRecord(value) || Object.keys(value).some(key => !['platform', 'specs'].includes(key)))
+  if (!isRecord(value) || Object.keys(value).some(key => !['platform', 'specs', 'attachedDevices'].includes(key)))
     return false;
   if (!['mac', 'win', 'linux'].includes(String(value.platform)) || !isRecord(value.specs))
     return false;
+  if ('attachedDevices' in value && !isDeviceDirectoryInventory(value.attachedDevices)) return false;
   const specs = value.specs;
   const allowed = [...stringFields, ...positiveFields, 'storageFreeGb', 'battery'];
   if (Object.keys(specs).some(key => !allowed.includes(key))) return false;
@@ -103,7 +107,7 @@ export const loadDeviceTelemetry = async (
       value.deviceId !== deviceId ||
       typeof value.lastSeen !== 'string' ||
       !Number.isFinite(Date.parse(value.lastSeen)) ||
-      !isDeviceHeartbeat({ platform: value.platform, specs: value.specs })
+      !isDeviceHeartbeat({ platform: value.platform, specs: value.specs, ...(value.attachedDevices !== undefined ? {attachedDevices:value.attachedDevices} : {}) })
     )
       return null;
     return value;
@@ -115,6 +119,7 @@ export const loadDeviceTelemetry = async (
 type DeviceMetadata = {
   platform?: RegisteredDevicePlatform;
   specs?: RegisteredDeviceSpecs;
+  attachedDevices?: DeviceDirectoryEntry[];
   lastSeen?: string;
   lastUpdated?: string;
 };
@@ -135,6 +140,7 @@ export const mergeDeviceTelemetry = <T extends DeviceMetadata>(
     result = {
       ...result,
       ...(sample.platform ? { platform: sample.platform } : {}),
+      ...(sample.attachedDevices !== undefined ? {attachedDevices:sample.attachedDevices} : {}),
       ...(sample.specs
         ? {
             specs: {

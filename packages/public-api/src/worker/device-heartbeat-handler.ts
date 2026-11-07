@@ -23,7 +23,7 @@ export const handleDeviceHeartbeat = async (
   if (!kv) return c.json({ error: 'device_telemetry_unavailable' }, 503);
   // Signed sample time, not arrival time: replay never refreshes lastSeen.
   const lastSeen = c.req.header('x-aglit-request-timestamp')!;
-  if (await writeCurrentDeviceTelemetry(c.env, { deviceId: auth.deviceId, platform: payload.platform, specs: payload.specs, lastSeen })) {
+  if (await writeCurrentDeviceTelemetry(c.env, { deviceId: auth.deviceId, platform: payload.platform, specs: payload.specs, ...(payload.attachedDevices !== undefined ? {attachedDevices:payload.attachedDevices} : {}), lastSeen })) {
     return c.json({ success: true });
   }
   // Compatibility for environments without the existing private state binding.
@@ -35,6 +35,7 @@ export const handleDeviceHeartbeat = async (
         deviceId: auth.deviceId,
         platform: payload.platform,
         specs: payload.specs,
+        ...(payload.attachedDevices !== undefined ? {attachedDevices:payload.attachedDevices} : existing?.attachedDevices !== undefined ? {attachedDevices:existing.attachedDevices} : {}),
         lastSeen,
       })
     );

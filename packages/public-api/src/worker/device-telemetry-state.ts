@@ -22,15 +22,15 @@ async function readLegacyTelemetry(ctx: DurableObjectState, kv: KVNamespace | un
 
 const stableFields = ['modelName', 'model', 'hardwareModel', 'productName', 'marketingName', 'architecture', 'osVersion', 'cpuModel', 'cpuCores', 'memoryGb', 'storageGb'] as const;
 const stableSignature = (sample: DeviceTelemetry): string => JSON.stringify([
-  sample.platform, ...stableFields.map(key => sample.specs[key] ?? null),
+  sample.platform, ...stableFields.map(key => sample.specs[key] ?? null), sample.attachedDevices ?? null,
 ]);
 const validId = (id: unknown): id is string => typeof id === 'string' && id.length > 0 && id.length <= 256;
 const isSample = (value: unknown): value is DeviceTelemetry => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const row = value as DeviceTelemetry;
-  return Object.keys(row).every(key => ['deviceId', 'platform', 'specs', 'lastSeen'].includes(key)) &&
+  return Object.keys(row).every(key => ['deviceId', 'platform', 'specs', 'attachedDevices', 'lastSeen'].includes(key)) &&
     validId(row.deviceId) && typeof row.lastSeen === 'string' && Number.isFinite(Date.parse(row.lastSeen)) &&
-    isDeviceHeartbeat({ platform: row.platform, specs: row.specs });
+    isDeviceHeartbeat({ platform: row.platform, specs: row.specs, ...(row.attachedDevices !== undefined ? {attachedDevices:row.attachedDevices} : {}) });
 };
 
 /** Called only inside the realtime state's serialized private binding request. */
@@ -82,7 +82,10 @@ export async function handleDeviceTelemetryState(
   const legacy = !previous ? await loadDeviceTelemetry(env.SCOPED_REMOTE_DEVICES, sample.deviceId) : null;
   const previousTime = previous ? Number(previous.last_seen) : Date.parse(legacy?.lastSeen ?? '') || 0;
   const previousSignature = previous ? String(previous.stable_signature) : legacy ? stableSignature(legacy) : null;
-  const latest = Date.parse(sample.lastSeen) > previousTime ? sample : legacy;
+  const previousSample = previous ? JSON.parse(String(previous.sample)) as DeviceTelemetry : legacy;
+  const latest = Date.parse(sample.lastSeen) > previousTime
+    ? {...sample, ...(sample.attachedDevices === undefined && previousSample?.attachedDevices !== undefined
+        ? {attachedDevices:previousSample.attachedDevices} : {})} : legacy;
   if (!latest) return new Response(null, { status: 204 });
   const signature = stableSignature(latest);
   // Preserve durable hardware metadata, but battery/free-space/lastSeen changes
