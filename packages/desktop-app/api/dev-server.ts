@@ -33,6 +33,7 @@ import {
 import { PathManager } from './src/utils/path-manager';
 import { getSharedRuntimeNodeDirectory } from './hmr-cache';
 import { installHotSwappableHttpHandler } from './hmr-http-handler';
+import { RouterHotSwapRegistry } from './hmr-router-registry';
 import { captureHotModuleGraph, planHotModuleReload, invalidateHotModules, type HotModuleGraph } from './hmr-module-graph';
 
 // Source services import the same script assets as the bundled API.
@@ -85,44 +86,6 @@ let replaceRemoteAccessHttpHandler: ((next: http.RequestListener) => void) | nul
 // Wrapper app that delegates to the current inner app
 const wrapperApp = express();
 let innerApp: Express | null = null;
-
-class RouterHotSwapRegistry {
-  private handlers = new Map<string, any>();
-  private sources = new Map<string, Set<string>>();
-  private sourceKey(source: string): string {
-    const key = source.replace(/\\/g, '/');
-    return process.platform === 'win32' ? key.toLowerCase() : key;
-  }
-
-  registerFactory(entry: import('./src/server').RouterFactoryEntry) {
-    const source = this.sourceKey(entry.sourceFile);
-    const paths = this.sources.get(source) ?? new Set<string>();
-    for (const mountedPath of [entry.path, ...(entry.aliases ?? [])]) paths.add(mountedPath);
-    this.sources.set(source, paths);
-  }
-
-  pathsForSource(source: string): string[] {
-    return [...(this.sources.get(this.sourceKey(source)) ?? [])];
-  }
-
-  acceptsSource(source: string): boolean { return this.pathsForSource(source).length > 0; }
-
-
-  wrapRouter(path: string, router: any, _name: string) {
-    this.handlers.set(path, router);
-    return (req: any, res: any, next: any) => {
-      const handler = this.handlers.get(path);
-      if (!handler) {
-        return next();
-      }
-      return handler(req, res, next);
-    };
-  }
-
-  swapRouter(path: string, router: any) {
-    this.handlers.set(path, router);
-  }
-}
 
 const routerHotSwap = new RouterHotSwapRegistry();
 
@@ -432,7 +395,7 @@ async function reloadRouters(changedFiles: string[]): Promise<boolean> {
 
     if (swappedPaths.length > 0) {
       prepared.commit();
-      for (const [routerPath, router] of replacements) routerHotSwap.swapRouter(routerPath, router);
+      routerHotSwap.swapRouters(replacements);
       console.log(`[HMR] ✅ Swapped routers: ${swappedPaths.join(', ')}`);
       return true;
     }
