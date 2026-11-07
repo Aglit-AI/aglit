@@ -1,0 +1,140 @@
+{
+  "version": 1,
+  "architecture": "arm64-v8a",
+  "repository": "https://packages.termux.dev/apt/termux-main/",
+  "packages": [
+    {
+      "name": "termux-licenses",
+      "version": "2.2",
+      "path": "pool/main/t/termux-licenses/termux-licenses_2.2_all.deb",
+      "sha256": "a3265cd1cf7d04754f2fb683eaf5b21918263792fd714457127900c1d6d9bcd9",
+      "size": 52276
+    },
+    {
+      "name": "bash",
+      "version": "5.3.20",
+      "path": "pool/main/b/bash/bash_5.3.20_aarch64.deb",
+      "sha256": "26b5b3ab5b0ac0e3b372ac1e7ddd89270519c1eb25b88fe4175485c2de8086b2",
+      "size": 956852
+    },
+    {
+      "name": "c-ares",
+      "version": "1.34.9",
+      "path": "pool/main/c/c-ares/c-ares_1.34.9_aarch64.deb",
+      "sha256": "623d84855e176f3f2a415d24c0e1d2f529356f4b5439bb3313e6d7ff0da4585c",
+      "size": 200208
+    },
+    {
+      "name": "libandroid-shmem",
+      "version": "0.7",
+      "path": "pool/main/liba/libandroid-shmem/libandroid-shmem_0.7_aarch64.deb",
+      "sha256": "0da3a24d558b93c92bcf8d611e0826a99ff96e396b148e6cdf33b47c47c57ff6",
+      "size": 7216
+    },
+    {
+      "name": "libandroid-support",
+      "version": "29-1",
+      "path": "pool/main/liba/libandroid-support/libandroid-support_29-1_aarch64.deb",
+      "sha256": "f2f145d6135ad4843ac9670153be3e3944dc1e6f1736d46d2306c28f2b86f517",
+      "size": 10880
+    },
+    {
+      "name": "libc++",
+      "version": "30",
+      "path": "pool/main/libc/libc++/libc++_30_aarch64.deb",
+      "sha256": "53d0b84a7ba7459024257cb94d5b136fe13ef858567f65a8064b35950799f2ca",
+      "size": 341604
+    },
+    {
+      "name": "libiconv",
+      "version": "1.19.1",
+      "path": "pool/main/libi/libiconv/libiconv_1.19.1_aarch64.deb",
+      "sha256": "a1c6323eff4f660e16ae6f5832356444b3269c19a4f61146355a49e7c4be5ed1",
+      "size": 562252
+    },
+    {
+      "name": "libicu",
+      "version": "78.3",
+      "path": "pool/main/libi/libicu/libicu_78.3_aarch64.deb",
+      "sha256": "f536403f65a08fe0df6e7304184e902d54def77d5c3bd5edfd9109d57601d276",
+      "size": 10210396
+    },
+    {
+      "name": "libsqlite",
+      "version": "3.54.1-1",
+      "path": "pool/main/libs/libsqlite/libsqlite_3.54.1-1_aarch64.deb",
+      "sha256": "661fb995f7215845007b222a85266ae99d9443e87e0604f8677edfd738e6b81a",
+      "size": 768888
+    },
+    {
+      "name": "libtalloc",
+      "version": "2.5.0",
+      "path": "pool/main/libt/libtalloc/libtalloc_2.5.0_aarch64.deb",
+      "sha256": "556591f43bb773ad8777e1a29522640866a55f95dab71914418b94a8c58ad5a7",
+      "size": 34036
+    },
+    {
+      "name": "ncurses",
+      "version": "6.6.20260307+really6.5.20250830",
+      "path": "pool/main/n/ncurses/ncurses_6.6.20260307+really6.5.20250830_aarch64.deb",
+      "sha256": "f44bbfdc3d42ec0217bffa978309390e59cea5a48a9a83226d4a496c42ad0b99",
+      "size": 557792
+    },
+    {
+      "name": "nodejs-lts",
+      "version": "24.22.2",
+      "path": "pool/main/n/nodejs-lts/nodejs-lts_24.22.2_aarch64.deb",
+      "sha256": "150d7dd382e92587808d96813b9538fe5c6c41fa33f1a1033daa4e30c6ff2695",
+      "size": 9995416
+    },
+    {
+      "name": "openssl",
+      "version": "1:3.6.5",
+      "path": "pool/main/o/openssl/openssl_1:3.6.5_aarch64.deb",
+      "sha256": "a2fb7856875e63ef6b90442752e05974813372c3ca86d2513a78ea43c67a0f8b",
+      "size": 2482764
+    },
+    {
+      "name": "proot",
+      "version": "5.1.107.102",
+      "path": "pool/main/p/proot/proot_5.1.107.102_aarch64.deb",
+      "sha256": "10a394b585c2fc2b2c8502544f4e5f1be581dc8bfff79e8ba62f16207423e030",
+      "size": 103028
+    },
+    {
+      "name": "readline",
+      "version": "8.3.6",
+      "path": "pool/main/r/readline/readline_8.3.6_aarch64.deb",
+      "sha256": "616cc73009bc0223f61caed8dd09455714455aa5ea5e180126e2f69c4c775136",
+      "size": 294164
+    },
+    {
+      "name": "zlib",
+      "version": "1.4",
+      "path": "pool/main/z/zlib/zlib_1.4_aarch64.deb",
+      "sha256": "e3027565ae50bcd8ba5113c988b589754ae192c9cc3e6afbe3e4ed7c06b2598e",
+      "size": 63780
+    },
+    {
+      "name": "ca-certificates",
+      "version": "1:2026.11.05",
+      "path": "pool/main/c/ca-certificates/ca-certificates_1:2026.11.05_all.deb",
+      "sha256": "4cf292d604e14ed2878847eec2acea7c24ba10f598a5c5cd75dfc5e3750717da",
+      "size": 110160
+    },
+    {
+      "name": "npm",
+      "version": "12.2.2",
+      "path": "pool/main/n/npm/npm_12.2.2_all.deb",
+      "sha256": "edb4a1dc3a6967f1e65872c7cb7588bd3672152beab6ae633ba848931371e9e1",
+      "size": 2071808
+    },
+    {
+      "name": "resolv-conf",
+      "version": "1.3",
+      "path": "pool/main/r/resolv-conf/resolv-conf_1.3_aarch64.deb",
+      "sha256": "ab541abac8e0c81709cd7ca4a02bcfa0d60ba1f4bfe7fd6dce4a694a4a9dfffa",
+      "size": 976
+    }
+  ]
+}

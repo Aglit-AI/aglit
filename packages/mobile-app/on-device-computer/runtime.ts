@@ -143,7 +143,7 @@ export class OnDeviceComputer {
       computer.linux.prepare((computer.workspace as MobileWorkspace).exportSnapshot(), storage.loadLinuxMigration, storage.saveLinuxMigration);
       computer.workspace = computer.linux.workspace;
       computer.terminal = new LinuxTerminal(computer.linux, async url => (await computer.browserAction({ action: 'browser_navigate', url })).text);
-      computer.appendTerminal('Starting this computer’s ARM64 Linux guest. Its port 8000 is available at ' + computer.linux.origin + '\n');
+      computer.appendTerminal((computer.linux.nativeAndroid ? 'Native Android shell and Node.js ready. Project port 8000 is available at ' : 'Starting this computer’s ARM64 Linux guest. Its port 8000 is available at ') + computer.linux.origin + '\n');
     }
     // Opening saved local work must not wait for provider startup or account RPCs.
     // Inference and setup still verify the original provider through the adapter.

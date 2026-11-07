@@ -6,7 +6,7 @@ import { tokenizeCommand } from './terminal';
 import { linuxPreviewDiagnostic } from './linuxPreviewDiagnostics';
 
 const native = NativeModules.MobileLinuxModule as undefined | {
-  available: boolean; containerEngineVersion?: number;
+  available: boolean; containerEngineVersion?: number; runtimeKind?: string;
   deleteComputerAssets?(namespace: string, computer: string): Promise<void>;
   open(namespace: string, computer: string): Promise<{ handle: string; origin: string }>;
   waitForPreview(handle: string): Promise<void>;
@@ -34,6 +34,7 @@ export class LinuxComputer {
     if (!guest.handle || !/^http:\/\/127\.0\.0\.1:\d+$/.test(guest.origin)) throw new Error('Invalid native Linux capability');
     return new LinuxComputer(guest.handle, guest.origin, changed, output);
   }
+  get nativeAndroid() { return native?.runtimeKind === 'android-native'; }
   private preparation: Promise<void> = Promise.resolve();
   private preparationFailed = false;
   private retryPreparation: (() => void) | null = null;
@@ -156,7 +157,7 @@ export class LinuxTerminal {
   async execute(command: string, signal?: AbortSignal) {
     if (!command.trim() || command.length > 16000 || command.includes('\0')) throw new Error('Enter a command (maximum 16000 characters)');
     if (command.trim() === 'clear') return '';
-    if (command.trim() === 'help') return `Bash in ARM64 Linux. Native packages and subprocesses run in this computer.\nUse open ${this.guest.origin} to view the guest server on port 8000.\ncodex exec "request" uses the existing native agent and account.`;
+    if (command.trim() === 'help') return `${this.guest.nativeAndroid ? 'Native Android Bash and Node.js. Workspace folders are separate; processes share the app’s Android permissions.' : 'Bash in ARM64 Linux. Native packages and subprocesses run in this computer.'}\nUse open ${this.guest.origin} to view the guest server on port 8000.\ncodex exec "request" uses the existing native agent and account.`;
     if (/^open\s/.test(command.trim())) {
       const words = tokenizeCommand(command); if (words.length !== 2) throw new Error('Use open <website-url>');
       return this.open(words[1]);
