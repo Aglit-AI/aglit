@@ -143,15 +143,16 @@ async function main() {
   const head = run('git', ['rev-parse', 'HEAD'], {cwd: root}).trim();
   const revision = staging ? process.env.AGLIT_CLI_STAGING_SOURCE_COMMIT || head : head;
   need(/^[a-f0-9]{40}$/.test(revision), 'RELEASE_SOURCE_REVISION');
+  let stagingSourceSelection;
   if (staging) {
     // Every package byte is read from this pushed revision, so unrelated shared
     // checkout edits are preserved and cannot enter the publication.
     const remote = run('git', ['ls-remote', 'origin', 'refs/heads/dev'], {cwd: root}).split(/\s/)[0];
     need(/^[a-f0-9]{40}$/.test(remote), 'RELEASE_STAGING_PUSHED_SOURCE_REQUIRED');
-    run('git', ['merge-base', '--is-ancestor', revision, remote], {cwd: root});
-    run('git', ['merge-base', '--is-ancestor', 'refs/remotes/origin/master', revision], {cwd: root});
+    stagingSourceSelection = require('./npm-desktop-runtime-release.cjs').stagingSelection(revision);
+    stagingSourceSelection.assertUnchanged();
     for (const name of ['npm-package-release.cjs', 'scan-npm-release.py', 'release-privacy-policy.cjs', 'npm-runtime-readiness.cjs', 'npm-runtime-contract.cjs', 'npm-publishing-client.cjs', 'npm-desktop-runtime-release.cjs', 'package-release-version.cjs']) {
-      need(fs.readFileSync(path.join(__dirname, name)).equals(run('git', ['show', revision + ':scripts/deploy/' + name], {cwd: root, encoding: null})), 'RELEASE_STAGING_TOOLING_CHANGED');
+      need(fs.readFileSync(path.join(__dirname, name)).equals(run('git', ['show', remote + ':scripts/deploy/' + name], {cwd: root, encoding: null})), 'RELEASE_STAGING_TOOLING_CHANGED');
     }
   }
   if (!check && !verify && !staging) {
@@ -169,6 +170,7 @@ async function main() {
   const config = path.join(directory, 'npmrc');
   let protectedTags;
   const verifyMetadata = value => {
+    stagingSourceSelection?.assertUnchanged();
     registryMetadata(value, manifestForReadback, receiptForReadback, tag);
     if (staging) need(value['dist-tags']?.latest === protectedTags.latest && value['dist-tags']?.canary === protectedTags.canary, 'RELEASE_STAGING_PROTECTED_TAG_CHANGED');
   };
@@ -220,6 +222,7 @@ async function main() {
       need(/^npm_[A-Za-z0-9_]{20,1000}$/.test(token), 'RELEASE_PUBLISHING_CREDENTIAL');
       fs.writeFileSync(intentFile, JSON.stringify({...checked, accepted: false}) + '\n', {flag: 'wx', mode: 0o600});
       fs.appendFileSync(config, '//registry.npmjs.org/:_authToken=' + token + '\n');
+      stagingSourceSelection?.assertUnchanged();
       run('npm', ['publish', '.', '--ignore-scripts', '--access', 'public', '--registry', registry, '--tag', tag, '--logs-max=0', '--json'], options);
       fs.writeFileSync(intentFile, JSON.stringify({...checked, accepted: true}) + '\n', {mode: 0o600});
     }
