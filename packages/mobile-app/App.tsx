@@ -3190,9 +3190,9 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   if (!shouldShowNativeLogin && waitingForMobileComputer) {
     return <View style={[styles.safeArea, styles.mobileWebShellLoading]}>
       <StatusBar style="dark" backgroundColor="#f3f4f7" />
-      <Text accessibilityRole={localComputers.error ? 'alert' : 'text'} style={styles.mobileWebShellLoadingText}>
-        {localComputers.error ? `Unable to open your mobile computer. ${localComputers.error}` : 'Opening your mobile computer…'}
-      </Text>
+      {localComputers.error && <Text accessibilityRole="alert" style={styles.mobileWebShellLoadingText}>
+        Unable to open your mobile computer. {localComputers.error}
+      </Text>}
       {localComputers.error && <Pressable accessibilityRole="button" onPress={localComputers.retry}><Text>Retry</Text></Pressable>}
     </View>;
   }
@@ -3206,7 +3206,6 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     if (!nativeAccountRequested && !localComputers.error && (!localComputers.computers || localComputers.opening)) {
       return <View style={[styles.safeArea, styles.mobileWebShellLoading]}>
         <StatusBar style="dark" backgroundColor="#f3f4f7" />
-        <Text style={styles.mobileWebShellLoadingText}>Opening your mobile computer…</Text>
         <Pressable accessibilityRole="button" onPress={() => setNativeAccountRequested(true)}><Text>Sign in to Aglit</Text></Pressable>
       </View>;
     }
