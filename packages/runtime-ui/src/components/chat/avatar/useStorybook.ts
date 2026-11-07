@@ -48,8 +48,9 @@ export function useStorybook(scope: StorybookScope | null, enabled: boolean, def
     let disposed = false, reading = false;
     const read = async () => { if (reading || disposed || document.visibilityState === 'hidden') return; reading = true; try { await run({ action: 'get' }); } catch {} finally { reading = false; } };
     void read();
-    // Agents and UI share the same persisted snapshot; only poll while the avatar is visible.
-    const timer = setInterval(() => void read(), 4000);
+    // Observe short agent-played expressions before their 1200ms action window expires.
+    // Callers enable polling only while the avatar is visible; reads never overlap.
+    const timer = setInterval(() => void read(), 500);
     return () => { disposed = true; clearInterval(timer); };
   }, [run, enabled]);
   const current = stateScope.current === scopeKey;
