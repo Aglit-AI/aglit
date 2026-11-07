@@ -447,17 +447,28 @@ class Provenance:
         if platform != 'mac' or self.mac_native_source is None:
             return None
         logical = name.removeprefix('Aglit AI.app/')
-        if logical != ('Contents/Resources/app.asar.unpacked/node_modules/open-computer-use/'
-                       'dist/Open Computer Use.app/Contents/MacOS/OpenComputerUse'):
+        prefix = 'Contents/Resources/app.asar.unpacked/node_modules/open-computer-use/'
+        members = {
+            'dist/Open Computer Use.app/Contents/Resources/LockedUse/OCU Guardian.app/Contents/MacOS/OCUGuardian':
+                (7045536, '973eae63d46f06c067783ed4e9655ba0a134691f5f238ba4b8d5dae53469851b'),
+            'dist/Open Computer Use.app/Contents/Resources/LockedUse/OCULockAuth.bundle/Contents/MacOS/OCULockAuth':
+                (205488, '76b9d1f677a7cef67bfde178de3e66f2d987f9111dcba60dcb22a68cba91589a'),
+            'dist/Open Computer Use.app/Contents/Resources/LockedUse/OCULockInstaller':
+                (6404608, '85bb75b50b8d4314ceb03751f43bc1a750bd1d209bf7215eac1b176df2a9b116'),
+            'dist/Open Computer Use.app/Contents/Resources/LockedUse/OCULockService':
+                (6529152, '3a4d989cbe6b5a48f3ac42728b0665e5267a6d520aa22c0870ff885c631edb70'),
+            'dist/Open Computer Use.app/Contents/MacOS/OpenComputerUse':
+                (7220048, '9bf809577824ffe38b36c35270e73c864581e2314d964aa639e329019b1b2dc0'),
+        }
+        relative = logical.removeprefix(prefix)
+        if not logical.startswith(prefix) or relative not in members:
             return None
         key = ('open-computer-use', '1.1.3')
         if key not in self.sources:
             return None
         source = self._inventory(*key)
-        relative = 'dist/Open Computer Use.app/Contents/MacOS/OpenComputerUse'
         row = source['nativeFiles'].get(relative)
-        if row is None or source['files'].get(relative) != (7220048,
-                '9bf809577824ffe38b36c35270e73c864581e2314d964aa639e329019b1b2dc0'):
+        if row is None or source['files'].get(relative) != members[relative]:
             return None
         require(row.get('sourceBytes') == source['files'][relative][0]
                 and row.get('sourceSha256') == source['files'][relative][1])
