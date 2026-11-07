@@ -97,7 +97,7 @@ export function MobileProviderAccountSettings({ employeeId }: { employeeId: stri
         disabled={busy || !saved} buttonClassName="w-full !border-neutral-200 !bg-none !bg-white !text-neutral-950"
         onChange={source => selectSource(source === 'shared')} />
     </label>
-    <CustomerProviderModelSelection providers={(useModelProxy
+    <CustomerProviderModelSelection layout="grid" providers={(useModelProxy
       ? [...new Set((connection?.models ?? []).map(value => value.provider ?? 'codex'))] : supported).map(id => ({
         id, label: customerProviderLabels[id as MobileOAuthProvider] ?? id, available: true,
         connected: useModelProxy ? Boolean(connection?.available) : id === localProvider && connected,
