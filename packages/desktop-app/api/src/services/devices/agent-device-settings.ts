@@ -36,7 +36,7 @@ async function read(storage: FileStorageManager, workspaceId: string): Promise<A
  * This copies only this employee's attachments on this original host. A package
  * roster cannot grant devices, translate employee IDs, or replace a native route.
  * Keep the original records intact for recovery; the current partition owns new edits. */
-export async function migrateOwnedDeviceAttachments(storage: FileStorageManager, scope: DeviceSettingsScope) {
+export async function migrateOwnedDeviceAttachments(storage: FileStorageManager, scope: DeviceSettingsScope, registry: RegisteredDeviceCatalog) {
   const migrations = 'employee-device-attachment-migrations';
   const operation = mutation.catch(() => {}).then(async () => {
     await scope.assertCurrent();
@@ -64,9 +64,11 @@ export async function migrateOwnedDeviceAttachments(storage: FileStorageManager,
     }
     if (merged.length > 160) throw Error('Peripheral attachment limit exceeded during ownership migration');
     normalizeRegisteredDeviceCatalog({
-      devices: merged.map(entry => ({ descriptor: entry.device, workspaceIds: [scope.workspaceId] })),
-      runtimeRegistrations: merged.map(entry => ({ deviceId: entry.device.deviceId,
-        connection: entry.connection, availability: 'unknown' as const })),
+      // Peripherals are validated with their already admitted original host.
+      // An attachment-only catalogue has no laptop and rejects every saved route.
+      devices: [...registry.devices, ...merged.map(entry => ({ descriptor: entry.device, workspaceIds: [scope.workspaceId] }))],
+      runtimeRegistrations: [...registry.runtimeRegistrations, ...merged.map(entry => ({ deviceId: entry.device.deviceId,
+        connection: entry.connection, availability: 'unknown' as const }))],
     });
     await scope.assertCurrent();
     if (merged.length !== current.length)
