@@ -10,6 +10,8 @@ The opt-in `packages/desktop-app/electron-builder.environment.config.cjs` select
 | API | https://dev.aglit.ai/api | https://staging.aglit.ai/api |
 | WebAuthn native host | com.aglit.desktop_webauthn.dev | com.aglit.desktop_webauthn.staging |
 | Browser native host | ai.aglit.browser_use.dev | ai.aglit.browser_use.staging |
+| Local API port | 59417 | 59517 |
+| Remote access / chat / webhook / bridge | 59418–59421 | 59518–59521 |
 
 Runtime browser inspection and connections load the same native helper as the packaged installer. A scoped package rejects the production helper, and scoped browser setup always uses its per-profile managed key. The source API entry is not a Staging package.
 
@@ -19,7 +21,7 @@ The existing source-bound Chrome resource producer derives namespaced native-hos
 
 ## Qualification and activation
 
-Do not package an existing production renderer as a different environment. Build the full normal `build:app` input graph from a clean admitted source projection with environment-specific public renderer variables (`VITE_APP_HOST`, `VITE_PUBLIC_DOMAIN`, `VITE_PUBLIC_API_URL`, `VITE_APP_ORIGIN`, and `VITE_APP_SCHEME`), using the existing build resource and signing guards. Then select the environment builder config through the normal Electron packaging wrapper. Inspect the actual compiled renderer/provider callbacks, signed bundle identifier, embedded descriptor, helper identifiers, profile, scheme, and broker before installing. No existing installation is overwritten by this producer.
+Do not package an existing production renderer as a different environment. Build the full normal `build:app` input graph from a clean admitted source projection with `AGLIT_DESKTOP_ENVIRONMENT` selecting the same descriptor for Vite, Electron and packaging. Vite derives the loopback API ports and environment-specific public renderer variables (`VITE_APP_HOST`, `VITE_PUBLIC_DOMAIN`, `VITE_PUBLIC_API_BASE_URL`, `VITE_APP_ORIGIN`, and `VITE_APP_SCHEME`), using the existing build resource and signing guards. Then select the environment builder config through the normal Electron packaging wrapper. Inspect the actual compiled renderer/provider callbacks, signed bundle identifier, embedded descriptor, helper identifiers, profile, scheme, and broker before installing. No existing installation is overwritten by this producer.
 
 This source support is not coexistence acceptance. Before declaring Dev/Stage/Prod safe in one Chrome profile, read back all three actual extension IDs, both native-host registrations per environment, exact allowed_origins, wrapper/profile/socket destinations, and perform an authenticated browser-to-own-app operation. Prove another environment cannot receive that operation, and that launching or quitting one app leaves the other brokers running. Preserve normal OS permission prompts.
 
@@ -43,3 +45,5 @@ Both overrides must agree. Remove source-launcher variables and development
 `NODE_ENV` when launching a scoped package; it must run its bundled inputs.
 Profile admission selects storage only; account/device authentication and OS
 permissions retain their normal checks.
+
+The existing `--computer-use` installer additionally verifies its original installation receipt and executable. Storage-path admission does not migrate that receipt or turn a source development installation into an installed package.

@@ -1737,7 +1737,7 @@ try {
     app.setPath('userData', path.join(app.getPath('appData'), resolveUserDataAppNameEarly()));
   }
   if (process.platform === 'win32' && typeof app.setAppUserModelId === 'function') {
-    app.setAppUserModelId(isComputerUse() ? 'ai.aglit.computer-use' : WINDOWS_APP_USER_MODEL_ID);
+    app.setAppUserModelId(desktopEnvironment?.appId || (isComputerUse() ? 'ai.aglit.computer-use' : WINDOWS_APP_USER_MODEL_ID));
   }
 
   // Allow overriding Electron's profile/userData directory for smoke tests,

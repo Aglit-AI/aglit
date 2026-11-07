@@ -358,6 +358,11 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
     ? { NODE_ENV: 'development', AGLIT_SOURCE_HOST_UI: '1', AGLIT_LOCAL_DEV_BUILD: '1', AGLIT_DEV_WITH_PUBLIC_API: '1', AGLIT_LOCAL_PUBLIC_API_ORIGIN: 'http://127.0.0.1:8787', VITE_DESKTOP_APP_PORT: '5174', ...(process.env.AGLIT_DEV_COMPUTER_USE_ROOT ? {AGLIT_DEV_COMPUTER_USE_ROOT:process.env.AGLIT_DEV_COMPUTER_USE_ROOT,AGLIT_DEV_SOURCE_ROOT:path.resolve(__dirname,'../..')} : {}) }
     : { ...baseEnv, ...monorepoEnv, ...process.env };
 
+  if (env.AGLIT_DESKTOP_ENVIRONMENT) {
+    if (mode !== 'production' || command !== 'build') throw new Error('Scoped Desktop renderer requires a production build');
+    Object.assign(env, require('./shared/desktop-environment.cjs').rendererEnvironment(env.AGLIT_DESKTOP_ENVIRONMENT));
+  }
+
   // Use bundled env vars for production builds. Local dev runtime is served over HTTP,
   // so root-relative asset URLs are correct there; packaged Electron still needs
   // relative paths for file/asar delivery.
