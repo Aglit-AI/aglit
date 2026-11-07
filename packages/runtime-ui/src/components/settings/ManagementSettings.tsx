@@ -1,7 +1,8 @@
 import { executeTool } from '../../hooks/useToolsAPI';
 import { createTeamAccessClient } from '@aglit-ai/runtime-api/provider/teams';
 import { getRemotePublicApiAuthHeaders } from '../../config/api';
-import { AnywhereAccessSettings } from './AnywhereAccessSettings';
+import { TeamSecurityChange } from './TeamSecurityChange';
+import { readTeamSecurity, type TeamSecuritySnapshot } from '../../utils/teamSecurity';
 import { GENERATED_PUBLIC_API_ROUTE_SPECS } from '@aglit-ai/public-api-client';
 import { useEffect, useRef, useState } from 'react';
 import { TeamDeviceEnrollment } from './TeamDeviceEnrollment';
@@ -15,6 +16,7 @@ import { requestScopedRemoteJson, requestScopedRemoteRaw } from '../../api/scope
 
 /** The existing administration views share the app's origin, session and device-key store. */
 export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
+  const [securityChange,setSecurityChange] = useState<{snapshot:TeamSecuritySnapshot;required:boolean;resolve:(value:TeamSecuritySnapshot)=>void;reject:(error:Error)=>void}|null>(null);
   const container = useRef<HTMLDivElement>(null);
   const [enrollingTeam, setEnrollingTeam] = useState<string | null>(null);
   useEffect(() => {
@@ -40,6 +42,8 @@ export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
     const refresh = () => {
       if (!active) return;
       void teamManagementBrowser(components, root, getRemotePublicApiAuthHeaders, '/api' + GENERATED_PUBLIC_API_ROUTE_SPECS['/team/access'].pathTemplate, () => active, controller.signal, { selected, select: id => { selected = id; refresh(); }, connect: setEnrollingTeam,
+        securityStatus: team => readTeamSecurity(team.teamId,team.agents.map(agent=>agent.deviceId)),
+        changeSecurity: (snapshot,required) => new Promise((resolve,reject)=>setSecurityChange({snapshot,required,resolve,reject})),
         setupOptions: async () => {
           const result = await executeTool({ toolName: 'p1_employee', args: { action: 'team_setup_options' }, persistExecution: false,
             x_aglit_ai_tool_reason: 'Read available team workspaces' });
@@ -66,7 +70,10 @@ export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
       root.replaceChildren();
     };
   }, [view]);
-  return <div className="space-y-4">{view === 'teams' && <AnywhereAccessSettings securityOnly />}
+  return <div className="space-y-4">
+    {securityChange&&<TeamSecurityChange snapshot={securityChange.snapshot} required={securityChange.required}
+      onClose={()=>{securityChange.reject(Error('Security change dialog closed. Any verified request remains pending.'));setSecurityChange(null);}}
+      onComplete={value=>{securityChange.resolve(value);setSecurityChange(null);}}/>}
     {view === 'teams' && enrollingTeam && <TeamDeviceEnrollment key={enrollingTeam} teamId={enrollingTeam} onClose={() => setEnrollingTeam(null)} />}
     <div ref={container} className="min-w-0" /></div>;
 }

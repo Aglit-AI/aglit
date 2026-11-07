@@ -79,6 +79,17 @@ export class EmployeeTool extends BaseTool {
     args: Record<string, unknown>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
+    if (args.action === 'team_security_status' || args.action === 'apply_team_security') {
+      if (!validateGeneratedToolInput('p1_employee',args).ok || !context?.employeeId || context.employeeTaskDelegation ||
+          (await container.resolve(EmployeeManagementService).getInstalledEmployee()).id !== context.employeeId)
+        return this.createErrorResult('Original team device and valid security inputs required');
+      const { teamSecurityStatus, applyTeamSecurity } = await import('../../../../remote/team-security');
+      const storage = container.resolve<FileStorageManager>('StorageManager');
+      const deviceId = await container.resolve(RemoteAccessService).getRegisteredDeviceId();
+      return this.createSuccessResult(args.action === 'team_security_status'
+        ? await teamSecurityStatus(storage,deviceId,args.team_id as string)
+        : await applyTeamSecurity(storage,deviceId,args.certificate as Parameters<typeof applyTeamSecurity>[2]));
+    }
     if (args.action === 'create_team' || args.action === 'team_setup_options') {
       if (!validateGeneratedToolInput('p1_employee', args).ok || !context?.employeeId || context.employeeTaskDelegation)
         return this.createErrorResult('Original employee session and valid team setup inputs required.');

@@ -8,7 +8,7 @@ $defs:
       action:
         type: string
         const: disable_anywhere_access_two_factor
-        description: Legacy action. Always rejected because Anywhere Access security codes are mandatory.
+        description: Legacy action. Use the team security flow with one device code and acknowledgements from every team device.
   P1SystemDisableAnywhereAccessTwoFactorOutput:
     type: object
     required:
