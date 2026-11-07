@@ -22,6 +22,7 @@ import { createMobileVoiceRuntimeTransport } from '../voice/mobileVoiceRuntimeTr
 import { MobileVoiceOutbox } from '../voice/mobileVoiceOutbox';
 import { createSecureMobileVoiceOutboxStorage } from '../voice/secureMobileVoiceOutboxStorage';
 import { useMobileNativeVoiceSession } from './useMobileNativeVoiceSession';
+import { reportMobileDevVoice } from '../voice/devVoiceDiagnostics';
 
 type Options = {
   accountId: string | null;
@@ -246,6 +247,7 @@ export function useMobileOAuthRealtimeVoice(options: Options) {
         return;
       }
       if (message.type !== 'nativeRealtimeVoiceStart') return;
+      reportMobileDevVoice('remote-start-received');
       try {
         const input = message.scope;
         const selected = current.current;
@@ -283,6 +285,7 @@ export function useMobileOAuthRealtimeVoice(options: Options) {
             throw new Error('Voice start was cancelled.');
         };
         await stopping;
+        reportMobileDevVoice('remote-previous-audio-stopped');
         assertCurrentStart();
         try {
           selected.resolveCredentials(scope);
@@ -294,14 +297,18 @@ export function useMobileOAuthRealtimeVoice(options: Options) {
           current.current.resolveCredentials(scope);
         }
         assertCurrentStart();
+        reportMobileDevVoice('remote-auth-ready');
         if (!(await selected.requestMicrophonePermission()))
           throw new Error('Microphone permission is required for Voice.');
         assertCurrentStart();
+        reportMobileDevVoice('remote-microphone-admitted');
         await service.current!.controller.start(scope);
+        reportMobileDevVoice('remote-call-started');
         if (owner.current !== message.ownerId) throw new Error('Voice start was cancelled.');
         service.current!.outbox.resume(true);
         respond();
       } catch (error) {
+        reportMobileDevVoice('remote-start-failed', { message: error instanceof Error ? error.message : 'Unable to start Voice.' });
         if (owner.current === message.ownerId) {
           owner.current = null;
           activeScope.current = null;
