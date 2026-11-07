@@ -36,6 +36,13 @@ def package_member(name):
             not name.startswith('/') and not re.search(r'[\x00-\x1f\x7f:]', name))
     parts = name.rstrip('/').split('/')
     require(all(part not in ('', '.', '..') for part in parts))
+    # The packaging hook copies this pinned npm dependency to a single native
+    # resource. This only locates a member: complete registry/SRI byte proof is
+    # still required before any finding may be classified as public.
+    logical = name.removeprefix('Aglit AI.app/')
+    for prefix in ('Contents/Resources/open-computer-use/', 'resources/open-computer-use/'):
+        if logical.startswith(prefix):
+            return 'open-computer-use', logical[len(prefix):]
     positions = [at for at, part in enumerate(parts) if part == 'node_modules']
     if not positions:
         return None
@@ -435,6 +442,27 @@ class Provenance:
         if logical == 'Contents/Frameworks/libvips-cpp.8.18.7.dylib':
             return '@img/sharp-libvips-darwin-arm64', 'lib/libvips-cpp.8.18.7.dylib'
         return package_member(name)
+
+    def prove_native_profile_ranges(self, name, stream, length, platform, normalizer):
+        if platform != 'mac' or self.mac_native_source is None:
+            return None
+        logical = name.removeprefix('Aglit AI.app/')
+        if logical != ('Contents/Resources/app.asar.unpacked/node_modules/open-computer-use/'
+                       'dist/Open Computer Use.app/Contents/MacOS/OpenComputerUse'):
+            return None
+        key = ('open-computer-use', '1.1.3')
+        if key not in self.sources:
+            return None
+        source = self._inventory(*key)
+        relative = 'dist/Open Computer Use.app/Contents/MacOS/OpenComputerUse'
+        row = source['nativeFiles'].get(relative)
+        if row is None or source['files'].get(relative) != (7220048,
+                '9bf809577824ffe38b36c35270e73c864581e2314d964aa639e329019b1b2dc0'):
+            return None
+        require(row.get('sourceBytes') == source['files'][relative][0]
+                and row.get('sourceSha256') == source['files'][relative][1])
+        stream.seek(0)
+        return normalizer(stream, length, row)
 
     def prove_native_prefix(self, name, stream, length, sha256, platform, normalizer):
         if platform != 'mac' or self.mac_native_source is None:

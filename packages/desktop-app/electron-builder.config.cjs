@@ -583,5 +583,6 @@ if (['darwin','win32'].includes(process.platform) && process.env.AGLIT_GITHUB_RE
 }
 
 require('./scripts/utils/codex-computer-use-bundle.cjs').configure(config, __dirname);
+require('./scripts/utils/open-computer-use-bundle.cjs').configure(config, __dirname);
 
 module.exports = config;
