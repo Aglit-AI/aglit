@@ -3799,7 +3799,6 @@ const resolveSdkXpcLaunchAgentLabel = (): string =>
 const LEGACY_SDK_XPC_LAUNCH_AGENT_LABELS = [
   'ai.aglit.sdk.broker',
   'ai.aglit.desktop.sdk.broker',
-  'ai.aglit.desktop.dev.sdk.broker',
 ];
 
 const resolveSdkXpcLaunchAgentPathForLabel = (label: string): string => {
@@ -3811,7 +3810,7 @@ const resolveSdkXpcLaunchAgentPath = (): string => {
 };
 
 const resolveKnownSdkXpcLaunchAgentLabels = (): string[] => {
-  if (desktopEnvironment) return [resolveSdkXpcLaunchAgentLabel()];
+  if (desktopEnvironment || isDev) return [resolveSdkXpcLaunchAgentLabel()];
   const configured = process.env.AGLIT_SDK_XPC_SERVICE_NAME?.trim();
   return Array.from(
     new Set(

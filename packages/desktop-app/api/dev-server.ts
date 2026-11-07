@@ -12,6 +12,7 @@
  * Usage: npx tsx api/dev-server.ts (this server owns dependency-aware watching)
  */
 
+import '../electron/desktop-environment';
 import { configureSourceDevelopmentSdkOperator } from './source-development-sdk-operator';
 import { mountSourceDevelopmentModelCatalog } from './source-development-model-catalog';
 import 'reflect-metadata';
@@ -63,7 +64,7 @@ process.env.AGLIT_SDK_IPC_CONFIG_PATH = apiIpcConfigPath;
 configureSourceDevelopmentSdkOperator(userDataPath, apiIpcConfigPath);
 // Set dev app ID for XPC service name
 if (process.platform === 'darwin') {
-  process.env.ELECTRON_APP_ID = 'ai.aglit.desktop.dev';
+  process.env.ELECTRON_APP_ID ||= 'ai.aglit.desktop.dev';
   // Enable XPC by default for secure SDK access
   // Electron will set up the XPC broker launch agent
   // Set AGLIT_API_SDK_USE_XPC=0 to disable XPC and use Unix sockets directly

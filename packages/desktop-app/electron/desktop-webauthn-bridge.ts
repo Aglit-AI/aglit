@@ -3,7 +3,7 @@ import * as fs from 'node:fs/promises';
 import * as net from 'node:net';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { inspect as inspectCombinedExtension } from '../../chrome-extension/browser-host.cjs';
+import { browserExtensionRuntime } from '../api/src/utils/browser-extension-runtime';
 
 const DEVELOPMENT_EXTENSION_ID = 'iofbnhmcehcinljmjnjgmneadmpjchag';
 const LEASE_MS = 12_000;
@@ -217,7 +217,7 @@ export class DesktopWebAuthnBridge {
   private matchesExtensionIdentity(id: unknown, version: unknown): boolean {
     if (id === this.extensionId && version === this.expectedVersion) return true;
     try {
-      const installed = inspectCombinedExtension(this.userDataPath);
+      const installed = browserExtensionRuntime().host.inspect(this.userDataPath);
       return installed.installed && installed.enabled && installed.id === id && installed.version === version;
     } catch { return false; }
   }
@@ -247,7 +247,7 @@ export class DesktopWebAuthnBridge {
       this.extensionId = id;
       this.expectedVersion = metadata.version;
     } else {
-      const prepared = inspectCombinedExtension(this.userDataPath);
+      const prepared = browserExtensionRuntime().host.inspect(this.userDataPath);
       this.extensionId = prepared.id;
       this.expectedVersion = prepared.version;
     }

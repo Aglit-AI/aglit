@@ -22,3 +22,38 @@ Do not package an existing production renderer as a different environment. Build
 This source support is not coexistence acceptance. Before declaring Dev/Stage/Prod safe in one Chrome profile, read back all three actual extension IDs, both native-host registrations per environment, exact allowed_origins, wrapper/profile/socket destinations, and perform an authenticated browser-to-own-app operation. Prove another environment cannot receive that operation, and that launching or quitting one app leaves the other brokers running. Preserve normal OS permission prompts.
 
 The existing Host MAS producer remains `ai.aglit.desktop.store`, including current Dev-labeled installations. It needs separately registered bundle identities and matching provisioning/signing qualification before MAS environment coexistence can be claimed. This change does not fork that producer or migrate TCC, accounts, Chrome registrations, or existing apps.
+
+## ENV-DESKTOP-20261106 resumed acceptance
+
+Owner chat: `01a1b3fa-3c64-7580-af83-a7ef67a80ba0`; parent:
+`01a1b2aa-d29b-7302-a1ba-cf241df617a1`. The implementation inherited from
+master `bffc6c517` is not runtime-qualified.
+
+The first corrective checkpoint routes Electron setup, WebAuthn identity
+inspection, API readiness and browser connections through the packaged
+environment's native helper. Scoped browser setup requires the corresponding
+built package and uses the existing per-profile managed RSA identity. It cannot
+fall back to the production helper or advertise the production Store ID after
+an inspection failure. The source API entry initializes the same environment
+contract; Staging remains package-only. Ordinary production broker cleanup
+preserves the Dev broker, and source Dev cleanup stays in its own namespace.
+The opt-in producer explicitly sets helper bundle ID and matching raw
+CFBundleName, retaining the normal Developer ID signing hook.
+
+Initial checks on original Agle (physical UUID
+`5945F500-1E21-577A-B356-AC3C6654A236`, user `allen`): targeted syntax
+compilation of seven changed TypeScript inputs, syntax checks of the two
+changed CommonJS inputs, whitespace inspection, and actual Staging builder
+configuration evaluation passed. The builder resolves
+`ai.aglit.desktop.staging`, `ai.aglit.desktop.staging.helper`,
+`Aglit (Staging)` and `aglit-ai-staging`. The original Keychain lists the
+company Developer ID identity. These are source/configuration checks, not
+signed bundle or browser acceptance.
+
+Still required: same-source complete renderer/API/native package; actual
+Developer ID signing and installed bundle/helper inspection; simultaneous
+Prod/Dev/Stage Chrome registrations and authenticated routing; wrong-environment
+rejection; profile persistence and restart without disturbing another broker.
+No existing production app, account, permissions, Chrome registration or profile
+was migrated in this checkpoint. Combined-dev and isolated-subset runtime proof
+remain pending.

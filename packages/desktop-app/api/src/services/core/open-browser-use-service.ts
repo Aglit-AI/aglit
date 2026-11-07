@@ -5,7 +5,7 @@ import type { OpenAutomationCapture, OpenAutomationNativeCall } from './open-aut
 import { OPEN_BROWSER_WORKER_SOURCE } from './open-browser-use-worker';
 // The same packaged extension helper owns registration and exact profile binding.
 // @ts-ignore CommonJS extension package has no TypeScript declarations.
-import { resolveConnection } from '../../../../../chrome-extension/browser-host.cjs';
+import { browserExtensionRuntime } from '../../utils/browser-extension-runtime';
 
 type RecordValue = Record<string, any>;
 type Connection = { socketPath: string; token: string; extensionId: string; extensionVersion: string; profile: string;
@@ -107,7 +107,7 @@ export class OpenBrowserUseService {
   private async connectNew(session: Session, invocation: Invocation): Promise<Client> {
     if (session.client) return session.client;
     await this.admitted(session, invocation);
-    const connection: Connection = await resolveConnection(PathManager.getUserDataPath());
+    const connection: Connection = await browserExtensionRuntime().host.resolveConnection(PathManager.getUserDataPath());
     await this.admitted(session, invocation);
     // Preserve ESM loading in the CommonJS Desktop bundle.
     const sdk = await (new Function('specifier', 'return import(specifier)'))('open-browser-use-sdk');

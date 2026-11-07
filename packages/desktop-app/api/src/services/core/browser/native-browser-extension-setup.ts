@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { container } from 'tsyringe';
-import { inspect as inspectCombinedExtension, nativeManifest } from '../../../../../../chrome-extension/browser-host.cjs';
+import { browserExtensionRuntime } from '../../../utils/browser-extension-runtime';
 import { PathManager } from '../../../utils/path-manager';
 import { FileStorageManager } from '../file-storage-manager';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
@@ -43,14 +43,15 @@ export async function ensureNativeBrowserExtension(_source: string, employeeId: 
   const enrolled = process.env.AGLIT_LOCAL_GUEST === '1' || process.env.AGLIT_MANAGED_DEVICE === '1';
   if (enrolled) await requireNativeBrowserInstallationOwner(employeeId);
   const userData = PathManager.getUserDataPath();
-  const extension = inspectCombinedExtension(userData);
+  const { host, nativeHost } = browserExtensionRuntime();
+  const extension = host.inspect(userData);
   if (extension.disabled) throw new NativeBrowserExtensionDisabledError();
   if (!extension.installed || !extension.enabled) return false;
-  const file = nativeManifest('chrome');
+  const file = host.nativeManifest('chrome');
   const stat = fs.lstatSync(file);
   if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 65536) throw new Error('Original native browser registration required');
   const registration = JSON.parse(fs.readFileSync(file, 'utf8'));
-  if (registration.name !== 'ai.aglit.browser_use' || registration.type !== 'stdio' ||
+  if (registration.name !== nativeHost || registration.type !== 'stdio' ||
       !path.isAbsolute(registration.path) || !fs.statSync(registration.path).isFile() ||
       !Array.isArray(registration.allowed_origins) || !registration.allowed_origins.includes(`chrome-extension://${extension.id}/`))
     throw new Error('Register the bundled Aglit AI extension through browser setup.');
