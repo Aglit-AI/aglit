@@ -40,10 +40,6 @@ function sourceAllowed(relative){
  if(relative.startsWith('packages/host-app/electron/'))return /^(customer-|local-mac-guest|local-account-key-store)/.test(path.basename(relative))&&!/(?:inference|gemini-worker|host-session|model-transport|guest-claude\.ts|mac-guest-models|windows-guest-models)/.test(relative);
  return false;
 }
-const physicalInputs=new Set(["packages/host-setup-shared/src/contracts/customer-host-pipeline-command.cjs","packages/pipeline-app/scripts/package-cd-command-log.cjs","packages/pipeline-app/scripts/package-cd-dispatcher.cjs","packages/pipeline-app/scripts/package-cd-storage.cjs","packages/pipeline-app/scripts/package-cd-windows-runner.cjs","packages/pipeline-app/scripts/package-pipeline-definition.cjs","packages/pipeline-app/src/device-pipeline-command-entry.cjs","packages/pipeline-app/src/device-pipeline-command.cjs","packages/pipeline-app/src/device-pipeline-execution-context.cjs","packages/pipeline-app/src/device-pipeline-local-context.schema.json","packages/pipeline-app/src/device-pipeline-local-execution.cjs","packages/pipeline-app/src/device-pipeline-local-execution.schema.json","packages/pipeline-app/src/device-pipeline-repository.cjs","packages/pipeline-app/src/device-pipeline-result.cjs","packages/pipeline-app/src/original-windows-handoff-install-entry.cjs","packages/pipeline-app/src/original-windows-handoff-receipt.cjs","packages/pipeline-app/src/original-windows-launch-context.cjs","packages/pipeline-app/src/original-windows-launch-readiness.cjs","packages/pipeline-app/src/original-windows-pipeline-custody.cjs","packages/pipeline-app/src/original-windows-pipeline-snapshot.cjs","packages/pipeline-app/src/package-cd-report.cjs","packages/pipeline-app/src/physical-pipeline-command-executor.cjs","packages/pipeline-app/src/physical-pipeline-executor.cjs","packages/pipeline-app/src/physical-pipeline-host-worker-entry.cjs","packages/pipeline-app/src/physical-pipeline-host-worker.cjs","packages/pipeline-app/src/pipeline-build-source.cjs","packages/pipeline-app/src/pipeline-build-source.schema.json","packages/pipeline-app/src/pipeline-config.cjs","scripts/deploy/customer-controller-windows-custody.cjs","scripts/deploy/customer-controller-windows-custody.schema.json","scripts/deploy/customer-windows-guest-baseline.schema.json","scripts/deploy/heavy-deploy-lease-disk-admission.cjs","scripts/deploy/native-package-manager.cjs","scripts/deploy/package-cd-windows-native-input-contract.cjs","scripts/deploy/package-cd-windows-native-input.schema.json","scripts/deploy/package-receipt-files.cjs","scripts/deploy/pipeline-build-cache.cjs","scripts/deploy/pipeline-disk-budget.cjs","scripts/deploy/pipeline-host-capacity-sdk.cjs","scripts/deploy/pipeline-storage-paths.cjs","scripts/deploy/pipeline-local-windows-guest.cjs","scripts/deploy/pipeline-original-host-capacity.cjs","scripts/deploy/pipeline-session-environment.cjs","scripts/deploy/pipeline-windows-private.cjs","scripts/deploy/pipeline-windows-runtime-publisher.cjs","scripts/deploy/pipeline-windows-runtime-publisher.schema.json","scripts/dev/create-task-worktree.py","scripts/dev/task-worktree-profile.json"]);
-// The physical executor parses the complete frozen definition, including QA.
-physicalInputs.add('packages/pipeline-app/src/pipeline-agent-acceptance.schema.json');
-function physicalSourceAllowed(relative){return physicalInputs.has(relative)||relative.includes('node_modules/')&&sourceAllowed(relative);}
 function browserSourceAllowed(relative){
  if(relative==='packages/host-setup-shared/src/billing/release-policy.json')return true;
  if(['packages/host-app/src/setup-renderer.tsx','packages/types/src/provider-types.ts','packages/types/src/realtime-voice-selection.ts'].includes(relative))return true;
@@ -150,17 +146,9 @@ async function build(output){
   const nativeOutput=path.join(output,'native');windows.createPrivateWindowsDirectory(nativeOutput);
   profileAclNative=require('./build-windows-profile-acl.cjs').buildWindowsProfileAcl({root:repo,output:nativeOutput,sourceCommit:source});
  }
- let physical;
- if(windows){
-  compileStage='physical-source-bundle';
-  physical=await require('../../pipeline-app/src/physical-pipeline-artifacts.cjs').compilePhysicalPipelineArtifacts({repo,esbuild,nodePaths:[path.join(controller,'node_modules')],plugins:[snapshotPlugin(physicalSourceAllowed)],readResource:async relative=>{const file=path.join(repo,relative),real=fs.realpathSync(file);if((windows?real.toLowerCase():real)!==(windows?file.toLowerCase():file))throw Error('Exact canonical physical resource required');return(await readSnapshot(file,physicalSourceAllowed)).bytes;}});
-  // Original-only native code remains a PRIVATE operator extension. Only its
-  // exact source-bound digests enter the public signed Host artifact.
-  assertPublicHostBytes(Buffer.from(JSON.stringify(physical.files.map(({path,bytes,sha256})=>({path,bytes:bytes.length,sha256})))));
- }
  compileStage='node-bundle';
   results.push(await esbuild.build({entryPoints:{main:path.join(controller,'src/main.ts'),'setup-preload':path.join(controller,'src/preload.ts'),'factory-admission':path.join(controller,'src/factory-admission.ts'),'baseline-admission':path.join(controller,'src/baseline-admission.ts')},
-   define:{__AGLIT_SOURCE_HOST_UI__:'false',__AGLIT_WINDOWS_PROFILE_ACL_NATIVE__:profileAclNative?JSON.stringify(profileAclNative):'undefined',__AGLIT_PHYSICAL_PIPELINE_RESOURCES__:physical?JSON.stringify({version:1,files:physical.files.map(({path,bytes,sha256})=>({path,bytes:bytes.length,sha256}))}):'undefined'},
+   define:{__AGLIT_SOURCE_HOST_UI__:'false',__AGLIT_WINDOWS_PROFILE_ACL_NATIVE__:profileAclNative?JSON.stringify(profileAclNative):'undefined'},
    outdir:path.join(output,'app/controller'),outExtension:{'.js':'.cjs'},alias,bundle:true,write:false,metafile:true,platform:'node',target:'node20',format:'cjs',minify:true,sourcemap:false,logLevel:'silent',plugins:[snapshotPlugin(sourceAllowed)],external:['electron','original-fs']}));
  compileStage='browser-bundle';
   for(const name of ['react','react-dom']){own(name);}
@@ -177,18 +165,10 @@ async function build(output){
    for(const [name,entry] of Object.entries(result.metafile.inputs)){
     // esbuild records this compiler-owned metadata literal as a zero-byte virtual input.
     // Its complete executable source and resource digests are verified below.
-    if(index===0&&physical&&name==='<define:__AGLIT_PHYSICAL_PIPELINE_RESOURCES__>'&&Object.keys(entry).sort().join(',')==='bytes,imports'&&entry.bytes===0&&Array.isArray(entry.imports)&&entry.imports.length===0)continue;
     if(index===0&&profileAclNative&&name==='<define:__AGLIT_WINDOWS_PROFILE_ACL_NATIVE__>'&&Object.keys(entry).sort().join(',')==='bytes,imports'&&entry.bytes===0&&Array.isArray(entry.imports)&&entry.imports.length===0)continue;
     const real=fs.realpathSync(path.resolve(name)),relative=path.relative(repo,real).split(path.sep).join('/');
     if(!relative||relative==='..'||relative.startsWith('../')||path.isAbsolute(relative)||!allowed(relative)||relative.includes('/.env')||/\.(node|map|swift|c|dylib|exe)$/.test(relative))throw compiledInputError('runtime-source',relative);
     const snapshot=snapshots.get(real);if(!snapshot||inputStamp(fs.fstatSync(snapshot.fd))!==inputStamp(snapshot.st)||inputStamp(fs.lstatSync(real))!==inputStamp(snapshot.st))throw compiledInputError('input-changed',relative);if(compilerCustody){await compilerCustody.admit(real,snapshot.bytes);if(inputStamp(fs.fstatSync(snapshot.fd))!==inputStamp(snapshot.st)||inputStamp(fs.lstatSync(real))!==inputStamp(snapshot.st))throw Error('Actual held compiler input changed');}inputs.set(relative,hash(snapshot.bytes));}}
-  if(physical){
-   for(const name of physical.inputs){const real=fs.realpathSync(path.resolve(repo,name)),relative=path.relative(repo,real).split(path.sep).join('/'),snapshot=snapshots.get(real);
-    if(!physicalSourceAllowed(relative)||!snapshot||inputStamp(fs.fstatSync(snapshot.fd))!==inputStamp(snapshot.st)||inputStamp(fs.lstatSync(real))!==inputStamp(snapshot.st))throw Error('Frozen physical compiler input changed');
-    if(compilerCustody)await compilerCustody.admit(real,snapshot.bytes);inputs.set(relative,hash(snapshot.bytes));
-   }
-   for(const name of ['packages/pipeline-app/src/physical-pipeline-artifacts.cjs','packages/pipeline-app/package.json'])inputs.set(name,hash(execFileSync('git',['-C',repo,'show',source+':'+name],{stdio:['ignore','pipe','ignore'],maxBuffer:33554432})));
-  }
   for(const name of ['packages/host-app/scripts/compile.cjs','packages/host-app/scripts/build.cjs','scripts/deploy/customer-controller-package.cjs','scripts/deploy/host-release-privacy.cjs','scripts/deploy/release-timings.cjs','scripts/deploy/customer-controller-package.schema.json','pnpm-lock.yaml','packages/host-app/package.json','packages/host-setup-shared/package.json',...(windows?['scripts/deploy/package-release-inputs.cjs','scripts/deploy/customer-controller-windows-custody.cjs','scripts/deploy/customer-controller-windows-custody.schema.json']:[])])inputs.set(name,hash(execFileSync('git',['-C',repo,'show',source+':'+name],{stdio:['ignore','pipe','ignore'],maxBuffer:33554432})));
   const consoleSource=snapshots.get(path.join(repo,'packages/host-setup-shared/src/contracts/customer-host-console.ts'))?.bytes.toString('utf8');
   const publicOrigin=/export const CUSTOMER_HOST_PUBLIC_CONSOLE_ORIGIN = '(https:\/\/[a-z0-9.-]+)' as const;/.exec(consoleSource??'')?.[1];
@@ -231,4 +211,4 @@ async function build(output){
   return {manifest:path.join(output,'customer-controller-build.json'),sourceCommit:source,files:manifest.files.length,bytes:manifest.files.reduce((n,r)=>n+r.bytes,0),signed:false};
  }catch(error){if(created)throw new Error('Controller build did not finish; exact task output retained for inspection',{cause:error});throw error;}finally{try{await Promise.allSettled(snapshotLoads.values());if(compilerCustody)await compilerCustody.close();}finally{for(const snapshot of snapshots.values())fs.closeSync(snapshot.fd);esbuild.stop();}}
 }
-module.exports={build,sourceAllowed,physicalSourceAllowed,browserSourceAllowed,managedViewerPolicyInputs};if(require.main===module)void measure('compile',()=>build(process.argv[2])).then(value=>console.log(JSON.stringify(value))).catch(error=>{console.error(JSON.stringify(compilationDiagnostic(error)));console.error('Thin controller compilation denied');process.exitCode=1;});
+module.exports={build,sourceAllowed,browserSourceAllowed,managedViewerPolicyInputs};if(require.main===module)void measure('compile',()=>build(process.argv[2])).then(value=>console.log(JSON.stringify(value))).catch(error=>{console.error(JSON.stringify(compilationDiagnostic(error)));console.error('Thin controller compilation denied');process.exitCode=1;});

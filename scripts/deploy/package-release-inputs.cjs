@@ -30,8 +30,6 @@ const WINDOWS_DEPLOY_INPUTS=Object.freeze([
  'scripts/deploy/customer-controller-windows-custody.schema.json',
  'scripts/deploy/customer-controller-windows-package.cjs',
  'scripts/deploy/customer-guest-archive.schema.json',
- 'scripts/deploy/customer-guest-public-fleet.cjs',
- 'scripts/deploy/customer-guest-public-fleet.schema.json',
  'scripts/deploy/customer-host-entry.schema.json',
  'scripts/deploy/customer-installer-manifest.schema.json',
  'scripts/deploy/customer-installer-windows-manifest.schema.json',
@@ -89,7 +87,6 @@ const WINDOWS_DEPLOY_INPUTS=Object.freeze([
  'scripts/deploy/package-dependency-heavy-lease.py',
  'scripts/deploy/package-output-native-custody.py',
  'scripts/deploy/native_elicitation_contract.py',
- 'scripts/deploy/original-launch-context.py',
  'scripts/deploy/package-build-dependencies.cjs',
  'scripts/deploy/package-build-receipt.cjs',
  'scripts/deploy/package-cd-windows-native-input-contract.cjs',
@@ -234,10 +231,7 @@ const WINDOWS_DEPLOY_INPUTS=Object.freeze([
  'scripts/deploy/shared-chrome-extension-packaging.schema.json',
  'scripts/deploy/shared-release-payload.cjs',
  'scripts/deploy/verify-native-elicitation.cjs',
- 'scripts/deploy/verify-package-release-cohort.cjs',
  'scripts/deploy/windows-electron-inspection.schema.json',
- 'scripts/deploy/windows-host-askpass.cs',
- 'scripts/deploy/windows-host-password-transport.cjs',
  'scripts/deploy/windows-inactive-publication-retention.cjs',
  'scripts/deploy/windows-inactive-publication-retention.schema.json',
  'scripts/deploy/windows-publication-stage-budget.cjs',
@@ -335,7 +329,7 @@ function releaseInputs(packageName,platform,readManifest){
   paths.add('packages/cli/src/control.cjs');
   paths.add('packages/cli/src/mini-computer-installation.cjs');
   // Native runtime/workspace inputs already watched by normal package CD.
-  for(const relative of ['packages/public-api/src/worker','packages/public-api/src/auth/deployment.ts','packages/host-app/electron','packages/host-app/src/managed-viewer-route-policy.ts','packages/host-app/schema/customer-windows-guest-credential-policy.schema.json','packages/host-app/schema/host-generation.schema.json','packages/pipeline-app/data/managed-device-registry.json','packages/model-proxy-service/src','packages/host-setup-shared/src/contracts/oauth-proxy-release.cjs','packages/host-setup-shared/src/contracts/oauth-proxy-release.d.cts'])paths.add(relative);
+  for(const relative of ['packages/public-api/src/worker','packages/public-api/src/auth/deployment.ts','packages/host-app/electron','packages/host-app/src/managed-viewer-route-policy.ts','packages/host-app/schema/customer-windows-guest-credential-policy.schema.json','packages/host-app/schema/host-generation.schema.json','packages/model-proxy-service/src','packages/host-setup-shared/src/contracts/oauth-proxy-release.cjs','packages/host-setup-shared/src/contracts/oauth-proxy-release.d.cts'])paths.add(relative);
   for(const relative of platform==='win'?[...WINDOWS_DEPLOY_INPUTS,...WINDOWS_INSPECTION_INPUTS,'scripts/build','scripts/dev','scripts/install','scripts/sync','scripts/tools','scripts/vm/mac/customer-vendor-consumer.schema.json','packages/chrome-extension',
    'packages/host-app/src/managed-viewer-route-policy.ts',
    'packages/host-app/windows-store-identity.json',
@@ -359,7 +353,6 @@ function releaseInputs(packageName,platform,readManifest){
    paths.add('scripts/deploy/clone-controller-app.py');
    paths.add('packages/desktop-app/native');
    // Public fleet exclusions derive from this registry; full setup copies this signer.
-   paths.add('packages/pipeline-app/data/managed-device-registry.json');
    paths.add('scripts/tools/aglit-codex-signed-proxy.js');
    // Windows checks the mirrored vendor contracts.
    paths.add('scripts/vm/mac/customer-vendor-bootstrap.schema.json');
@@ -383,18 +376,7 @@ function releaseInputs(packageName,platform,readManifest){
     'packages/pipeline-app/src/device-pipeline-local-execution.schema.json',
     'packages/pipeline-app/src/device-pipeline-repository.cjs',
     'packages/pipeline-app/src/device-pipeline-result.cjs',
-    'packages/pipeline-app/src/original-windows-handoff-install-entry.cjs',
-    'packages/pipeline-app/src/original-windows-handoff-receipt.cjs',
-    'packages/pipeline-app/src/original-windows-launch-context.cjs',
-    'packages/pipeline-app/src/original-windows-launch-readiness.cjs',
-    'packages/pipeline-app/src/original-windows-pipeline-custody.cjs',
-    'packages/pipeline-app/src/original-windows-pipeline-snapshot.cjs',
     'packages/pipeline-app/src/package-cd-report.cjs',
-    'packages/pipeline-app/src/physical-pipeline-artifacts.cjs',
-    'packages/pipeline-app/src/physical-pipeline-command-executor.cjs',
-    'packages/pipeline-app/src/physical-pipeline-executor.cjs',
-    'packages/pipeline-app/src/physical-pipeline-host-worker-entry.cjs',
-    'packages/pipeline-app/src/physical-pipeline-host-worker.cjs',
     'packages/pipeline-app/src/pipeline-build-source.cjs',
     'packages/pipeline-app/src/pipeline-build-source.schema.json',
     'packages/pipeline-app/src/pipeline-config.cjs',

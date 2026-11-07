@@ -55,9 +55,6 @@ async function admit(target,borrowedScope){
  const baselineFile=value.inputs.AGLIT_CUSTOMER_GUEST_BASELINE_MANIFEST.path;
  const baseline=JSON.parse(bytes(baselineFile,16384));
  require('../../../scripts/deploy/package-customer-mac.cjs').validate(require('../../../scripts/deploy/customer-guest-archive.schema.json'),baseline);
- const fleet=JSON.parse(bytes(value.inputs.AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS.path));
- if(!fleet||Object.keys(fleet).sort().join(',')!=='kind,publicKeys'||fleet.kind!=='aglit-fleet-public-key-exclusions-v1'||!Array.isArray(fleet.publicKeys)||fleet.publicKeys.length<1||fleet.publicKeys.length>100||new Set(fleet.publicKeys).size!==fleet.publicKeys.length)fail();
- for(const key of fleet.publicKeys)if(typeof key!=='string'||key.length>16384||!key.startsWith('-----BEGIN PUBLIC KEY-----')||crypto.createPublicKey(key).asymmetricKeyType!=='rsa')fail();
  const archive=value.inputs.AGLIT_CUSTOMER_MAC_GUEST_ARCHIVE;
  if(archive&&(baseline.bytes>2*1024**3||archive.sha256!==baseline.sha256||fs.lstatSync(archive.path).size!==baseline.bytes))fail();
  if(!bytes(target.nativeBuildInput,65536,1,true).equals(raw))fail();

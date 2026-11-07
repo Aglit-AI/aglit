@@ -7,19 +7,8 @@
     "data",
     "scripts",
     "dist",
-    "src/device-pipeline-*.cjs",
-    "src/device-pipeline-*.d.cts",
-    "src/device-pipeline-local-*.schema.json",
     "src/device-pipeline-resource-repair.schema.json",
-    "src/physical-pipeline-*.cjs",
-    "src/physical-pipeline-*.d.cts",
-    "src/pipeline-controller-*.cjs",
-    "src/pipeline-controller-*.d.cts",
-    "src/legacy-pipeline-*.cjs",
-    "src/legacy-pipeline-*.d.cts",
     "src/legacy-pipeline-execution-version.schema.json",
-    "src/original-*-pipeline-*.cjs",
-    "src/original-*-pipeline-*.d.cts",
     "src/pipeline-automatic-repair.cjs",
     "src/pipeline-automatic-repair.schema.json",
     "src/pipeline-agent-acceptance.cjs",
@@ -32,24 +21,14 @@
     "src/pipeline-cli-acceptance.schema.json",
     "src/pipeline-cli-origin-acceptance.cjs",
     "src/pipeline-cli-target.cjs",
-    "src/pipeline-cli-target.schema.json",
     "src/pipeline-cli-origin-acceptance.schema.json",
     "src/pipeline-config.cjs",
     "src/pipeline-config.d.cts",
     "src/package-cd-report.cjs",
-    "src/package-cd-report.d.cts",
-    "src/original-*-launch-context.cjs",
-    "src/original-*-launch-context.d.cts",
-    "src/original-windows-launch-readiness.cjs",
-    "src/original-windows-launch-readiness.d.cts",
-    "src/original-windows-handoff-*.cjs",
-    "src/original-windows-handoff-*.d.cts",
-    "src/original-windows-agle-receipt.cjs",
-    "src/original-windows-agle-receipt.d.cts"
+    "src/package-cd-report.d.cts"
   ],
   "scripts": {
     "build": "pnpm --dir ../public-api run build",
-    "recovery:ssh:setup": "python3 ../../scripts/deploy/setup-managed-recovery-ssh.py",
     "secrets:check:canary": "pnpm run accounts:check -- --tags canary",
     "deploy": "node scripts/deploy.cjs",
     "build:ui": "pnpm --dir ../runtime-ui run build:management && tsc -p tsconfig.app.json && node -e \"for (const file of ['package-cd-report.cjs', 'package-cd-report.d.cts']) require('node:fs').copyFileSync('src/' + file, 'dist/' + file)\" && node scripts/build-remote-browser.cjs && node ../../scripts/build/fix-esm-imports.js",
@@ -79,16 +58,6 @@
       "import": "./dist/remote-browser-source.js",
       "default": "./dist/remote-browser-source.js"
     },
-    "./legacy-custody": {
-      "types": "./src/legacy-pipeline-custody.d.cts",
-      "import": "./src/legacy-pipeline-custody.cjs",
-      "require": "./src/legacy-pipeline-custody.cjs"
-    },
-    "./legacy-remote-evidence": {
-      "types": "./src/legacy-pipeline-remote-evidence.d.cts",
-      "import": "./src/legacy-pipeline-remote-evidence.cjs",
-      "require": "./src/legacy-pipeline-remote-evidence.cjs"
-    },
     "./controller-supervisor": {
       "types": "./src/pipeline-controller-supervisor.d.cts",
       "import": "./src/pipeline-controller-supervisor.cjs",
@@ -109,30 +78,10 @@
       "import": "./src/pipeline-controller-adoption.cjs",
       "require": "./src/pipeline-controller-adoption.cjs"
     },
-    "./original-launch-context": {
-      "types": "./src/original-agle-launch-context.d.cts",
-      "import": "./src/original-agle-launch-context.cjs",
-      "require": "./src/original-agle-launch-context.cjs"
-    },
     "./controller-custody": {
       "types": "./src/pipeline-controller-custody.d.cts",
       "import": "./src/pipeline-controller-custody.cjs",
       "require": "./src/pipeline-controller-custody.cjs"
-    },
-    "./original-windows-readiness": {
-      "types": "./src/original-windows-launch-readiness.d.cts",
-      "import": "./src/original-windows-launch-readiness.cjs",
-      "require": "./src/original-windows-launch-readiness.cjs"
-    },
-    "./original-windows-handoff": {
-      "types": "./src/original-windows-handoff-receipt.d.cts",
-      "import": "./src/original-windows-handoff-receipt.cjs",
-      "require": "./src/original-windows-handoff-receipt.cjs"
-    },
-    "./original-windows-agle-handoff": {
-      "types": "./src/original-windows-agle-receipt.d.cts",
-      "import": "./src/original-windows-agle-receipt.cjs",
-      "require": "./src/original-windows-agle-receipt.cjs"
     }
   },
   "dependencies": {
@@ -169,12 +118,6 @@
       "remote-browser": [
         "dist/remote-browser-source.d.ts"
       ],
-      "legacy-custody": [
-        "src/legacy-pipeline-custody.d.cts"
-      ],
-      "legacy-remote-evidence": [
-        "src/legacy-pipeline-remote-evidence.d.cts"
-      ],
       "controller-supervisor": [
         "src/pipeline-controller-supervisor.d.cts"
       ],
@@ -187,20 +130,8 @@
       "controller-adoption": [
         "src/pipeline-controller-adoption.d.cts"
       ],
-      "original-launch-context": [
-        "src/original-agle-launch-context.d.cts"
-      ],
       "controller-custody": [
         "src/pipeline-controller-custody.d.cts"
-      ],
-      "original-windows-readiness": [
-        "src/original-windows-launch-readiness.d.cts"
-      ],
-      "original-windows-handoff": [
-        "src/original-windows-handoff-receipt.d.cts"
-      ],
-      "original-windows-agle-handoff": [
-        "src/original-windows-agle-receipt.d.cts"
       ]
     }
   },

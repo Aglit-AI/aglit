@@ -17,7 +17,6 @@ import {customerMiniComputerRoot} from './customer-mini-computers';
 import {runCustomerPublicQualification} from './customer-public-qualification-driver';
 import {closeCustomerHostVm,type CustomerHostVmCloseIntent } from '../../host-setup-shared/src/contracts/customer-host-vm-lifecycle';
 import {createPublicReleaseSelection} from '../../../scripts/deploy/public-release-selection.cjs';
-import {mountCustomerHostPipelineLifecycle} from './customer-host-pipeline-lifecycle';
 import { customerMiniComputerArgument } from '../../host-setup-shared/src/contracts/customer-mini-computers';
 import { customerMiniComputerMenu } from './customer-mini-computer-menu';
 import { CUSTOMER_HOST_PROFILE_NAME } from './customer-host-package';
@@ -392,9 +391,6 @@ async function startController() {
       try{return{deviceId:current.enrollment.deviceId,deviceFingerprint:current.enrollment.publicKeyFingerprint,
         vmId:current.enrollment.vmId,hostBinding:current.enrollment.hostBinding,enrollmentSha256:createHash('sha256').update(bytes).digest('hex')};}finally{bytes.fill(0);}
     };
-  const physicalPipelines=process.platform==='win32'&&!managedVBox&&managedWindows?.enrollment.deviceId==='ecc0ab8810cb1ebf'
-    ?mountCustomerHostPipelineLifecycle({profile:app.getPath('userData'),assertOwner:assertHostOwner,identity:chatIdentity,connection:()=>product??null,
-      active:()=>!updating&&!closing&&!quitting&&!window.isDestroyed()&&(!standby||standby.active())}):undefined;
   const generationIdentity=async()=>{
     await assertHostOwner();if(!product?.isLive?.())throw Error('Original live guest connection required');
     if(!adopted&&process.platform==='darwin'&&setup&&'readWarmHostIdentity' in setup){const read=setup.readWarmHostIdentity;if(typeof read!=='function')throw Error('Original warm Host identity unavailable');return generationHash(isCustomerVendorPackage(process.resourcesPath)?vendorWarmCanonical(await read.call(setup)):JSON.stringify(await read.call(setup)));}
@@ -701,7 +697,7 @@ async function startController() {
     await sourceReceiver?.dispose();
     cleanupPhase('cleanup-billing');storeBilling.dispose();
     macStoreBilling?.dispose();
-    cleanupPhase('cleanup-pipelines');await physicalPipelines?.dispose();await managedPipelineCustody?.close();managedPipelineCustody=undefined;
+    cleanupPhase('cleanup-pipelines');await managedPipelineCustody?.close();managedPipelineCustody=undefined;
     cleanupPhase('cleanup-vm-control');await vmControl.dispose();
     await releaseCheck?.dispose();
     managedRecovery?.cancel();

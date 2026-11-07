@@ -73,7 +73,7 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
         `The selected source commit is ${input.sourceCommit}; configuration revision is ${input.configRevision}.`,
         'Preserve other active work, task identity, credentials, and deployment gates.',
         'Collect actual command or store evidence. Report unavailable evidence precisely; do not invent outcomes.',
-        ...(input.node?.acceptance && input.node.acceptance.target !== 'iris' ? [
+        ...(input.node?.acceptance && input.node.acceptance.target !== 'cli' ? [
           'Each passed QA case must cite an original /session-assets/ screenshot returned by a successful device tool in this task session. Prior sessions, arbitrary URLs and prose are not native execution proof.',
         ] : []),
       ].join('\n');
@@ -104,7 +104,7 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
         trigger: { kind: 'manual', key: `pipeline:${input.admissionKey}`, payload: {
           pipelineId: input.pipelineId, pipelineRunId: input.runId, commandId: input.commandId,
           sourceCommit: input.sourceCommit, configRevision: input.configRevision, cwd: input.cwd,
-          ...(input.node?.acceptance && input.node.acceptance.target !== 'iris' ? { pipelineQa: true } : {}),
+          ...(input.node?.acceptance && input.node.acceptance.target !== 'cli' ? { pipelineQa: true } : {}),
         } },
         priority: 'p2', resourceKey: `${input.repair?'pipeline-repair':'pipeline'}:${input.pipelineId}:${input.commandId}`,
       });

@@ -104,7 +104,7 @@ function appHtmlPlugin(): Plugin {
           url.startsWith('/remote-access') &&
           url.indexOf('client=mobile') !== -1
         ) {
-          req.url = '/devices/6274c588cc041450/chats?client=mobile&embed=mobile';
+          req.url = '/remote-access?client=mobile&embed=mobile&login=1';
         } else if (
           !isRemoteAccessApi &&
           url.startsWith('/remote-access') &&

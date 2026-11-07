@@ -26,15 +26,11 @@ function parse(bytes){
 function readNativeCommandClosure(config,target,state,original){
  const inspected=require('./package-cd-inspected-command-closure.cjs').readInspectedCommandClosure(config,target,state,original);
  if(inspected)return inspected;
- const desktopReboot=require('./package-cd-desktop-reboot-closure.cjs').readDesktopRebootClosure(config,target,state,original);
- if(desktopReboot)return desktopReboot;
- const reboot=require('./package-cd-android-reboot-closure.cjs').readAndroidRebootClosure(config,target,state,original);
- if(reboot)return reboot;
  const capacity=state.sha==='a1d01d4b4ed9bdb3d8ae71ccb4e8b9fdca77d1f1';
  const binding=capacity?capacityStop[target.id]:state.sha==='77ae6bafebb82efbbe793e6bf634273d673b0f43'?cases[target.id]:undefined;
  if(process.platform!=='darwin'||!binding||state.failureCommandClosed!==false)return undefined;
  if(!original||!Buffer.isBuffer(original.bytes)||files.hash(original.bytes)!==original.sha256||!isDeepStrictEqual(JSON.parse(original.bytes),state))throw Error('Current native command state binding changed');
- require('./package-cd-native-identity.cjs').assertOriginalAglePipelineIdentity();
+ require('../src/device-pipeline-local-execution.cjs').assertLocalPipelineExecutionConfigured();
  const root=path.join(config.stateDirectory,'package-dispatch','reconciliations');
  const file=path.join(root,binding[1]+'-native-command-closure-v1.json'),held=files.read(file);
  if(!held)return undefined;

@@ -16,17 +16,18 @@ function run(program, args, env = process.env) {
   if (result.error || result.status !== 0) throw Error(`Managed Host command failed: ${program}`);
 }
 const node = (file, args = [], env) => run(process.execPath, [path.join(root, file), ...args], env);
-function localDeviceId() {
-  // Discovery supplies only a selector; the existing installer rechecks native
-  // enrollment custody, original host/user/VM and registered public-key pins.
-  const options = { encoding: 'utf8', timeout: 12000, maxBuffer: 16384 };
-  const id = platform === 'mac'
-    ? execFileSync('/usr/bin/plutil', ['-extract', 'deviceId', 'raw', '-o', '-',
-      '/Library/Application Support/Aglit AI/managed/host-vm-enrollment.json'], options).trim()
-    : execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand',
-      Buffer.from("$ErrorActionPreference='Stop';$file=Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Aglit AI Host Controller/managed/host-vm-enrollment.json';$record=Get-Content -LiteralPath $file -Raw|ConvertFrom-Json;[Console]::Write([string]$record.deviceId)", 'utf16le').toString('base64')], options).trim();
-  if (!/^[a-f0-9]{16}$/.test(id)) throw Error('Exact existing local enrolled device ID required');
-  return id;
+function localEnrollment() {
+  const file = platform === 'mac'
+    ? '/Library/Application Support/Aglit AI/managed/host-vm-enrollment.json'
+    : path.join(process.env.ProgramData || 'C:\\ProgramData', 'Aglit AI Host Controller/managed/host-vm-enrollment.json');
+  const info = fs.lstatSync(file);
+  if (!info.isFile() || info.isSymbolicLink() || info.size > 65536 || info.nlink !== 1)
+    throw Error('Set up this Host device before installing a managed component');
+  const value = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (typeof value.deviceId !== 'string' || !value.deviceId.trim() ||
+      !/^[a-f0-9]{64}$/.test(value.publicKeyFingerprint || ''))
+    throw Error('The local Host enrollment has no verified device identity');
+  return value;
 }
 async function digest(file) {
   const hash = crypto.createHash('sha256');
@@ -130,13 +131,10 @@ async function main() {
   if (git('status', '--porcelain', '--untracked-files=no')) throw Error('Committed source checkout required');
   const source = git('rev-parse', 'HEAD'), version = require('../package.json').version;
   if (action === 'build') return build(source, version);
-  if (action === 'deploy-local') options['--device-id'] = localDeviceId();
-  const registry = JSON.parse(fs.readFileSync(path.join(root, 'packages/pipeline-app/data/managed-device-registry.json')));
-  const device = registry.find(item => item.deviceId === options['--device-id']);
-  if (!device || !device.rolloutEnabled || device.platform !== (platform === 'mac' ? 'mac' : 'win') ||
-      device.runtimeTarget === 'host' || !device.vmName || !/^[a-f0-9]{64}$/.test(device.deviceIdentity?.publicKeyFingerprint)) {
-    throw Error('Explicit registered existing-VM device and original public-key fingerprint required');
-  }
+  const enrollment = localEnrollment();
+  if (action === 'deploy' && options['--device-id'] !== enrollment.deviceId)
+    throw Error('Run this installer on the explicitly selected, enrolled physical Host');
+  const device = {deviceId: enrollment.deviceId, deviceIdentity: {publicKeyFingerprint: enrollment.publicKeyFingerprint}};
   const manifestPath = options['--manifest'] || JSON.parse(fs.readFileSync(state, 'utf8')).manifestPath;
   if (!path.isAbsolute(manifestPath)) throw Error('Absolute prebuilt manifest path required');
   const built = await artifact(manifestPath, source, version);

@@ -21,8 +21,6 @@ const {validatePipelineResult,redactPipelineResult}=require('./device-pipeline-r
 const {pipelineTargetMetadata}=require('./device-pipeline-metadata.cjs');
 const {createPipelineHistoryIndex}=require('./device-pipeline-history-index.cjs');
 const {createPipelineControls,isIdleUnavailableRun,isIdleApprovalRun,retireIdleRun}=require('./device-pipeline-controls.cjs');
-const {createLegacyHistoryArchive}=require('./device-pipeline-legacy-history.cjs');
-const {createLegacyCompanionAdoption}=require('./device-pipeline-legacy-companion.cjs');
 const nativeStorage = require('../scripts/package-cd-storage.cjs');
 const {createExternalNodeService}=require('./device-pipeline-external.cjs');
 const {releaseInputs,affectsRelease}=require('../../../scripts/deploy/package-release-inputs.cjs');
@@ -472,7 +470,7 @@ function createDevicePipelineService(options = {}) {
   }
   function admitWorkflowAcceptance(run,command,attempt,receipt){
     const node=run.nodes.find(value=>value.key===command.key);
-    if(node?.acceptance?.target!=='iris'){
+    if(node?.acceptance?.target!=='cli'){
       let candidate;
       if(node?.acceptance)try{candidate=candidateForWorkflow(run,node,previous=>read(path.join(attemptDirectory(run,previous),'result.json'),null));}catch{/* A missing original candidate cannot admit an agent's report. */}
       return admitAgentAcceptance(node?.acceptance,receipt,run.sourceCommit,{candidate});
@@ -548,7 +546,7 @@ function createDevicePipelineService(options = {}) {
     if(remote && !options.executionAdapter){command.waitReason='Required native runner unavailable';return;}
     if(!remote && node.agent && !options.agentAdapter){command.waitReason='Agent task runtime unavailable';return;}
     let acceptanceCandidate;
-    if(node.acceptance&&node.acceptance.target!=='iris'){
+    if(node.acceptance&&node.acceptance.target!=='cli'){
       try{acceptanceCandidate=candidateForWorkflow(run,node,previous=>read(path.join(attemptDirectory(run,previous),'result.json'),null));}
       catch{command.waitReason='Blocked: original native candidate result is missing or differs from this release';command.admissionNotStarted=true;saveRun(run);return;}
     }
@@ -572,12 +570,12 @@ function createDevicePipelineService(options = {}) {
         try{ownedWorktree(buildDirectory);}catch{command.waitReason='Legacy branch source is absent; explicit closed-run migration required';saveRun(run);return;}
       }
     }
-    if(node.acceptance?.target==='iris'){
+    if(node.acceptance?.target==='cli'){
       try{
-        if(!remote||run.packagePath!=='packages/cli')throw Error('Original Iris native acceptance requires its registered physical host');
-        const target=require('./pipeline-cli-target.cjs'),constraint=target.read(run.buildDirectory,run.sourceCommit);
-        target.assertBinding(constraint,external().getNativeBinding(run.pipelineId,'win32',node.key));
-      }catch{command.waitReason='Blocked: original physical Iris enrollment/key does not match the canonical registry';command.admissionNotStarted=true;saveRun(run);return;}
+        if(!remote||run.packagePath!=='packages/cli')throw Error('CLI acceptance requires an explicitly authorized device');
+        const target=require('./pipeline-cli-target.cjs');
+        target.assertBinding(external().getNativeBinding(run.pipelineId,'win32',node.key));
+      }catch{command.waitReason='Set up and authorize a CLI acceptance device for this Pipeline node';command.admissionNotStarted=true;saveRun(run);return;}
     }
     const attempt={id:crypto.randomUUID(),status:'running',startedAt:now(),kind:remote?'remote':node.agent?'agent':'command'};
     const directory=attemptDirectory(run,attempt);privateMkdir(directory);
@@ -707,63 +705,6 @@ function createDevicePipelineService(options = {}) {
     }
     return owners;
   }
-  function legacyDefinitions(repositoryId,bindings){
-    const record=repo(repositoryId);if(!bindings||typeof bindings!=='object'||Array.isArray(bindings))throw Error('Explicit native target bindings required');
-    if(Object.keys(bindings).some(id=>!record.pipelineIds.includes(id)))throw Error('Native bindings include an unregistered pipeline');
-    return record.pipelineIds.filter(id=>Array.isArray(bindings[id])&&bindings[id].length).map(id=>{const value=pipeline(id);return {...safePublicPipeline(value),nodes:clone(value.nodes),legacyTargets:clone(bindings[id]||[])};});
-  }
-  function persistEvidence(directory,value){
-    const entries=[];
-    function item(name,body){const file=path.join(directory,name+'.json');atomic(file,body);entries.push({name,sha256:digest(JSON.stringify(body))});}
-    function list(name,values){values.forEach((body,index)=>item(name+'/'+String(index).padStart(6,'0'),body));}
-    const {files,executions,dispatch,recovery,build,...snapshot}=value.snapshot;item('snapshot',snapshot);list('native-files',files);list('native-executions',executions);
-    for(const [group,tables] of Object.entries({dispatch,recovery,build}))if(tables)for(const [table,rows] of Object.entries(tables))list('native-'+group+'/'+table,rows);
-    item('snapshot-structure',{fields:Object.keys(value.snapshot),groups:Object.fromEntries(Object.entries({dispatch,recovery,build}).filter(([,tables])=>tables).map(([name,tables])=>[name,Object.keys(tables)]))});
-    list('definitions',value.definitions);
-    item('configuration',value.configuration);
-    item('configuration-source',{text:value.configurationText,sha256:digest(value.configurationText)});
-    for(const [key,rows] of Object.entries(value.remoteEvidence))list('remote-'+key,rows);
-    const {pipelines,verifiedLogs,...plan}=value.plan;item('plan',plan);list('verified-logs',verifiedLogs);
-    for(const part of pipelines){const {runs,archiveReferences,...metadata}=part;item('pipelines/'+part.pipelineId,metadata);list('runs/'+part.pipelineId,runs);list('archives/'+part.pipelineId,archiveReferences);}
-    atomic(path.join(directory,'manifest.json'),{version:1,planSha256:value.plan.sha256,snapshotSha256:value.snapshot.sha256,entries});
-  }
-  async function applyLegacyAdoption(input){
-    const record=repo(input.repositoryId);
-    if(!/^[a-f0-9]{64}$/.test(input.configurationSha256||'')||typeof input.configurationText!=='string'||Buffer.byteLength(input.configurationText)>1048576||digest(input.configurationText)!==input.configurationSha256||JSON.stringify(JSON.parse(input.configurationText))!==JSON.stringify(input.configuration))throw Error('Original native configuration bytes and digest required');
-    if(!record.admissionHold||record.pipelineIds.some(id=>pipeline(id).activeRunId))throw Error('Legacy adoption requires a held repository without generalized active owners');
-    const definitions=legacyDefinitions(record.id,input.legacyTargetsByPipeline);
-    const {buildLegacyPipelineAdoptionPlan}=require('./legacy-pipeline-adoption.cjs');
-    const plan=buildLegacyPipelineAdoptionPlan({snapshot:input.snapshot,pipelines:definitions,repository:clone(record),remoteEvidence:input.remoteEvidence});
-    if(!plan.ready)throw Object.assign(Error('Legacy adoption evidence remains incomplete'),{adoptionBlockers:[...plan.blockers,...plan.pipelines.flatMap(value=>value.blockers)]});
-    const existing=state.legacyAdoptions?.[record.id];if(existing){if(existing.planSha256!==plan.sha256)throw Error('A different native adoption is already committed');return clone(existing);}
-    const directory=path.join(stateRoot,'legacy-adoptions',plan.sha256);persistEvidence(directory,{plan,snapshot:input.snapshot,remoteEvidence:input.remoteEvidence,definitions,configuration:input.configuration,configurationText:input.configurationText});
-    const next=clone(state);
-    const logs=new Map(plan.verifiedLogs.map(value=>[value.packet.runId+':'+value.packet.stepAttemptId,value.packet]));
-    for(const part of plan.pipelines){
-      const value=next.pipelines[part.pipelineId];
-      for(const run of part.runs){const file=runPath(value.id,run.id),previous=read(file,null);if(previous&&JSON.stringify(previous)!==JSON.stringify(run))throw Error('Existing pipeline history differs from original native occurrence');saveRun(run,plan.sha256);
-        for(const command of run.commands)for(const attempt of command.attempts){const packet=logs.get(run.id+':'+attempt.id);if(packet)atomic(path.join(attemptDirectory(run,attempt),'log.json'),{chunks:packet.chunks,complete:packet.complete,truncated:packet.truncated});}
-      }
-      value.runIds=[...new Set([...[...part.runs].sort((a,b)=>Date.parse(b.createdAt)-Date.parse(a.createdAt)).map(run=>run.id),...value.runIds])].slice(0,MAX_HISTORY);
-      value.gates=clone(part.gates);value.legacyAdoption={planSha256:plan.sha256,evidenceDirectory:directory,sourceQueue:clone(part.sourceQueue),gateEvidence:clone(part.gateEvidence),archiveReferences:clone(part.archiveReferences)};
-      value.migration={planSha256:plan.sha256,historyRuns:part.runs.length,archiveReferences:part.archiveReferences.length,historyArchiveComplete:plan.historyArchiveComplete,historyArchiveHold:plan.historyArchiveHold,gateHolds:clone(part.gateHolds)};
-      for(const queue of part.sourceQueue){if(!Number.isSafeInteger(queue.notBefore)||queue.notBefore<0)throw Error('Native queue backoff is invalid');value.legacyNotBefore=Math.max(value.legacyNotBefore||0,queue.notBefore);
-        if(queue.pending?.source_commit){
-          if(queue.pending.source_commit===value.sourceCommit)value.pendingSourceCommit=value.sourceCommit;
-          else{try{await git(record,['merge-base','--is-ancestor',queue.pending.source_commit,value.sourceCommit]);value.pendingSourceCommit=value.sourceCommit;value.legacyAdoption.latestSourceSelection={previousPending:queue.pending.source_commit,selectedSource:value.sourceCommit,reason:'Current tracked descendant replaces the retained pending observation'};}catch{value.preparationHold='Preserved native pending source requires explicit source/config reconciliation before admission';}}
-        }else if(queue.observed?.source_commit===value.sourceCommit){delete value.pendingSourceCommit;value.legacyObservedBaseline={sourceCommit:value.sourceCommit,observationId:queue.observed.id,reason:'Original observed source retained without replay; no new stage outcome was inferred'};}}
-    }
-    const receipt={version:1,repositoryId:record.id,planSha256:plan.sha256,snapshotSha256:input.snapshot.sha256,remoteEvidenceSha256:plan.remoteEvidenceSha256,configurationSha256:input.configurationSha256,gateEvidenceSha256:digest(JSON.stringify(plan.remoteGateEvidence.map(value=>({key:value.key,rawSha256:value.rawSha256})).sort((a,b)=>a.key.localeCompare(b.key)))),pipelineIds:plan.pipelines.map(value=>value.pipelineId),committedAt:now()};
-    next.legacyAdoptions||={};next.legacyAdoptions[record.id]=receipt;
-    // All immutable evidence and occurrence files precede this one catalog
-    // commit. A failure leaves the original held catalog authoritative.
-    atomic(catalogPath,next);state=next;historyIndex.commitPlan(plan.sha256);return clone(receipt);
-  }
-  const legacyCompanion=createLegacyCompanionAdoption({stateRoot,getState:()=>state,read,atomic,persistEvidence,saveRun,runPath,attemptDirectory,historyIndex,definitions:legacyDefinitions,
-    verify:input=>{if(!options.physicalHostCertificateVerifier)throw Error('Protected original companion certificate verifier unavailable');return options.physicalHostCertificateVerifier(input);},
-    commitState:next=>{atomic(catalogPath,next);state=next;}});
-  const legacyHistory=createLegacyHistoryArchive({stateRoot,getState:()=>state,read,atomic,persistEvidence,saveRun,runPath,attemptDirectory,historyIndex,
-    commitState:next=>{atomic(catalogPath,next);state=next;}});
   async function externalRepository(grant){
     const record={id:'external-repository-'+digest(repositoryIdentity(grant.repositoryUrl)+'\0'+grant.branch).slice(0,32),repositoryUrl:grant.repositoryUrl,branch:grant.branch};
     const directory=repositoryPath(record),args=['-c','core.hooksPath=/dev/null','clone','--bare','--filter=blob:none','--no-tags','--single-branch','--branch',grant.branch,'--',grant.repositoryUrl,directory];
@@ -932,13 +873,8 @@ function createDevicePipelineService(options = {}) {
     commitPhysicalHostOwnerCertificate:input=>readOnly(()=>external().commitPhysicalHostOwnerCertificate(input)),
     exchangeHostPipeline:(input,owner,revalidate)=>readOnly(()=>external().exchangeHostPipeline(input,owner,revalidate)),
     getNativeSupervisorCustody:()=>readOnly(()=>nativeSupervisorCustody()),
-    getLegacyAdoptionDefinitions:(id,bindings)=>readOnly(()=>legacyDefinitions(id,bindings)),
-    applyLegacyAdoption:input=>exclusive(()=>applyLegacyAdoption(input)),
-    applyLegacyCompanionAdoption:input=>exclusive(()=>legacyCompanion.apply(input)),
     getLegacyCompanionAdoptionReceipt:id=>readOnly(()=>clone(state.legacyCompanionAdoptions?.[id]||null)),
     getLegacyAdoptionReceipt:id=>readOnly(()=>clone(state.legacyAdoptions?.[id]||null)),
-    getLegacyHistoryArchiveRequest:id=>readOnly(()=>legacyHistory.request(id)),
-    appendLegacyHistoryPage:input=>exclusive(()=>legacyHistory.append(input)),
     setNativeBinding:input=>readOnly(()=>external().setNativeBinding(input)),
     getNativeBinding:(pipelineId,platform,nodeKey)=>readOnly(()=>external().getNativeBinding(pipelineId,platform,nodeKey)),
     revokeNativeAuthorization:id=>readOnly(()=>external().revokeNativeAuthorization(id)),

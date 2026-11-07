@@ -13,9 +13,9 @@ function validateCandidate(value){
  return value;
 }
 function candidateForWorkflow(run,node,readResult){
- if(!run||run.imported||!node?.acceptance||node.acceptance.target==='iris')throw Error('Original candidate run required');
+ if(!run||run.imported||!node?.acceptance||node.acceptance.target==='cli')throw Error('Original candidate run required');
  const manifests=require('./pipeline-qa-workflow.schema.json').properties.id.enum;
- if(manifests.includes(node.acceptance.feature))require('./pipeline-qa-workflow.cjs').readQaWorkflow(run.buildDirectory,node.acceptance.feature,{miki:'mac',joe:'windows',ios:'ios',android:'android'}[node.acceptance.target]);
+ if(manifests.includes(node.acceptance.feature))require('./pipeline-qa-workflow.cjs').readQaWorkflow(run.buildDirectory,node.acceptance.feature,{mac:'mac',windows:'windows',ios:'ios',android:'android'}[node.acceptance.target]);
  const key=(node.branch?node.branch+'/':'')+node.acceptance.candidate;
  const previousNode=run.nodes.find(value=>value.key===key);
  const ancestors=new Set(),visit=current=>{for(const dependency of current.needs||[]){if(ancestors.has(dependency))continue;ancestors.add(dependency);const parent=run.nodes.find(value=>value.key===dependency);if(parent)visit(parent);}};visit(node);
@@ -31,7 +31,7 @@ function candidateForWorkflow(run,node,readResult){
  const value=JSON.parse(result.message);
  const candidate=validateCandidate(value.kind==='aglit-windows-store-submission-preparation-v1'?value.candidate:value);
  if(value.kind==='aglit-windows-store-submission-preparation-v1'&&(value.prepared!==true||value.source!==candidate.sourceCommit||value.version!==candidate.version||value.uploadSha256!==candidate.artifactSha256))throw Error('Original Windows preparation differs');
- const target=node.acceptance.target,platform={miki:'mac',joe:'win',ios:'ios',android:'android'}[target];
+ const target=node.acceptance.target,platform={mac:'mac',windows:'win',ios:'ios',android:'android'}[target];
  if(candidate.sourceCommit!==run.sourceCommit||candidate.packagePath!==run.packagePath||candidate.platform!==platform)throw Error('Candidate source/package/platform differs');
  const channel=run.packagePath==='packages/desktop-app'?'canary':run.packagePath==='packages/host-app'?(platform==='mac'?'mac-app-store':'windows-store'):(platform==='ios'?'testflight':'internal');
  if(candidate.channel!==channel)throw Error('Candidate release channel differs');
@@ -39,9 +39,9 @@ function candidateForWorkflow(run,node,readResult){
 }
 // Task success proves execution closure. This separately admits the canary outcome.
 function admitAgentAcceptance(policy,receipt,sourceCommit,context){
- if(policy?.target==='iris'){
+ if(policy?.target==='cli'){
   if(receipt?.status!=='succeeded'||receipt.closureConfirmed!==true)return receipt;
-  try{if(receipt.result?.truncated||typeof receipt.result?.message!=='string'||receipt.result.message.length>32768)throw Error();require('../../../scripts/deploy/cli-device-acceptance.cjs').admitReport(JSON.parse(receipt.result.message),context);return receipt;}catch{const {exitCode,executionStarted,...blocked}=receipt;return {...blocked,status:'waiting',error:'Blocked: original Iris native CLI lifecycle proof is missing or differs from this candidate'};}
+  try{if(receipt.result?.truncated||typeof receipt.result?.message!=='string'||receipt.result.message.length>32768)throw Error();require('../../../scripts/deploy/cli-device-acceptance.cjs').admitReport(JSON.parse(receipt.result.message),context);return receipt;}catch{const {exitCode,executionStarted,...blocked}=receipt;return {...blocked,status:'waiting',error:'Blocked: selected-device CLI lifecycle proof is missing or differs from this candidate'};}
  }
  if(!policy||receipt?.status!=='succeeded'||receipt.closureConfirmed!==true)return receipt;
  let reason='Canary acceptance report is missing, invalid, or differs from this frozen run';

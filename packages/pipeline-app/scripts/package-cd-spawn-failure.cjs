@@ -21,7 +21,7 @@ function admitLegacySpawnFailure({config,target,state,predecessor}){
  if(!legacySpawnFailure(state))return null;
  need(process.platform==='darwin'&&config.branch==='master'&&config.report?.key==='package-cd:agle'&&
   target.platform==='darwin'&&['desktop-mac','host-mac'].includes(target.id));
- require('./package-cd-native-identity.cjs').assertOriginalAglePipelineIdentity();
+ require('../src/device-pipeline-local-execution.cjs').assertLocalPipelineExecutionConfigured();
  parsePipelineExecution(state.execution);
  const attempt=state.execution.attempts.at(-1);
  need(state.execution.run.sourceCommit===state.sha&&attempt?.stepId==='build'&&attempt.status==='unknown'&&

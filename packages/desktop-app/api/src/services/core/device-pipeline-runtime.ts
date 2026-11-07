@@ -7,11 +7,9 @@ import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { container } from 'tsyringe';
 import { FileStorageManager } from './file-storage-manager';
-import { isOriginalRepository } from '@aglit-ai/pipeline-app/legacy-custody';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { createDevicePipelineAgentAdapter } from './device-pipeline-agent-adapter';
 import { createNativePipelineExecutionAdapter } from './native-pipeline-execution-adapter';
-import { createLegacyPipelineRemoteEvidenceReader } from '@aglit-ai/pipeline-app/legacy-remote-evidence';
 import { revalidateNativePipelineAuthorization } from '../../middleware/native-pipeline-channel-auth';
 
 import { readLocalPipelineExecution } from '@aglit-ai/pipeline-app/local-execution';
@@ -54,39 +52,6 @@ let runtime: Service | undefined;
 let closing: Promise<void> | undefined;
 let stopped = false;
 let startRetry: ReturnType<typeof setTimeout> | undefined;
-let historyRetry: ReturnType<typeof setTimeout> | undefined;
-let archiving: Promise<void> | undefined;
-let historyEnumerationComplete = false;
-let legacyEvidence: ReturnType<typeof createLegacyPipelineRemoteEvidenceReader> | undefined;
-
-function scheduleLegacyHistoryArchive(): void {
-  if (stopped || historyEnumerationComplete || archiving || historyRetry || !runtime || !legacyEvidence) return;
-  const service = runtime, evidence = legacyEvidence;
-  archiving = (async () => {
-    const repositories = (await service.listRepositories()).repositories.filter(value =>
-      value.branch === 'master' && isOriginalRepository(value.repositoryUrl));
-    if (repositories.length !== 1) return;
-    const request = await service.getLegacyHistoryArchiveRequest(repositories[0].id);
-    if (!request) { historyEnumerationComplete = true; return; }
-    // Canonical network I/O stays outside the worker's serialized mutation lock.
-    // The append rechecks the committed receipt and exact cursor after the read.
-    const remoteEvidence = await evidence.read({
-      configuration: request.configuration, includeHistory: true,
-      historyPage: { targetId: request.targetId, ...(request.startCursor ? { cursor: request.startCursor } : {}), limit: 25 },
-    });
-    if (!stopped) await service.appendLegacyHistoryPage({ request, remoteEvidence });
-  })().catch(() => {
-    // Keep original evidence and the last committed cursor on any unavailable or
-    // conflicting page. An archive read cannot start or retry package work.
-  }).finally(() => {
-    archiving = undefined;
-    if (!stopped && !historyEnumerationComplete) {
-      historyRetry = setTimeout(() => { historyRetry = undefined; scheduleLegacyHistoryArchive(); }, 30000);
-      historyRetry.unref();
-    }
-  });
-}
-
 /** Source development has its own real scheduler and durable store. It never
  * adopts the installed controller, release ownership or cross-device grants. */
 let sourceDevelopmentRuntime = false;
@@ -147,8 +112,6 @@ export function getDevicePipelineRuntime(): Service {
     sourceDevelopmentRuntime = true;
     return runtime;
   }
-  const evidence = createLegacyPipelineRemoteEvidenceReader();
-  legacyEvidence = evidence;
   let agent: ReturnType<typeof createDevicePipelineAgentAdapter> | undefined;
   const agentRuntime = () => agent ??= createDevicePipelineAgentAdapter();
   // Preserve the original Computer Use queue. Other app profiles own their
@@ -174,12 +137,6 @@ export function getDevicePipelineRuntime(): Service {
       branch: node.branch, sourceCommit: run.sourceCommit,
     })?.commandContext ?? null,
     executionAdapter: createNativePipelineExecutionAdapter(),
-    legacyLogReader: async reference => {
-      // Historical reads are optional and cannot block current delivery.
-      const fs = await import('node:fs/promises');
-      const config = JSON.parse(await fs.readFile(path.join(os.homedir(), '.aglit-ai/package-cd/config.json'), 'utf8'));
-      return evidence.readLog(reference, config);
-    },
     externalAdmissionPolicy: async context => {
       await revalidateNativePipelineAuthorization(context.authorization);
       const qualification = await qualifyNewAdmission();
@@ -225,7 +182,7 @@ export function startDevicePipelineRuntime(): void {
     service.start();
     controllerAdoption?.start();
     if (sourceDevelopmentRuntime) return;
-    void controllerAdoption!.tick().then(() => retireLegacyAdmissionHolds(service)).then(scheduleLegacyHistoryArchive).catch(error => {
+    void controllerAdoption!.tick().then(() => retireLegacyAdmissionHolds(service)).catch(error => {
       console.error('[Pipelines] Unable to retire automatic migration hold', error);
       if (!stopped && !closing && !startRetry) {
         startRetry = setTimeout(() => { startRetry = undefined; startDevicePipelineRuntime(); }, 5000);
@@ -262,12 +219,9 @@ export async function closeDevicePipelineRuntime(): Promise<void> {
   stopped = true;
   clearTimeout(startRetry);
   startRetry = undefined;
-  clearTimeout(historyRetry);
-  historyRetry = undefined;
   const service = runtime;
   closing = (async () => {
     await controllerAdoption?.close();
-    await archiving;
     if (service) await service.close();
     // A failed close retains the singleton and its real parent custody. It is
     // never evidence that the worker, native handles or SQL owner have closed.
@@ -275,8 +229,6 @@ export async function closeDevicePipelineRuntime(): Promise<void> {
     sourceDevelopmentRuntime = false;
     controller = undefined;
     controllerAdoption = undefined;
-    historyEnumerationComplete = false;
-    legacyEvidence = undefined;
   })();
   try { await closing; } finally { closing = undefined; }
 }

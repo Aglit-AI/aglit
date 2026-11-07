@@ -2,15 +2,15 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const {admitAgentAcceptance,candidateForWorkflow}=require('./pipeline-agent-acceptance.cjs');
 const {compilePipelineConfig}=require('./pipeline-config.cjs');
-const source='a'.repeat(40),policy={target:'miki',feature:'cold-launch',candidate:'canary'};
+const source='a'.repeat(40),policy={target:'mac',feature:'cold-launch',candidate:'canary'};
 const candidate=()=>({kind:'aglit-release-candidate-v1',sourceCommit:source,packagePath:'packages/desktop-app',platform:'mac',version:'5.0.1',build:'12',artifactSha256:'b'.repeat(64),channel:'canary'});
-const report=()=>({kind:'aglit-canary-acceptance-v2',sourceCommit:source,target:'miki',candidate:candidate(),expectedVersion:'5.0.1',installedVersion:'5.0.1',installedBuild:'12',cases:[{id:'cold-launch',status:'passed',evidence:['https://example.invalid/test-fixture/cold-launch']}]});
+const report=()=>({kind:'aglit-canary-acceptance-v2',sourceCommit:source,target:'mac',candidate:candidate(),expectedVersion:'5.0.1',installedVersion:'5.0.1',installedBuild:'12',cases:[{id:'cold-launch',status:'passed',evidence:['https://example.invalid/test-fixture/cold-launch']}]});
 const receipt=value=>({status:'succeeded',closureConfirmed:true,task:{status:'succeeded'},result:{message:JSON.stringify(value),truncated:false}});
 const admit=value=>admitAgentAcceptance(policy,value,source,{candidate:candidate()});
 test('only complete source, artifact, feature and installed-version acceptance passes',()=>{
  const passed=receipt(report());assert.equal(admit(passed),passed);
  for(const mutate of [
-  r=>r.sourceCommit='c'.repeat(40),r=>r.target='joe',r=>r.installedVersion='old',r=>r.installedBuild='11',
+  r=>r.sourceCommit='c'.repeat(40),r=>r.target='windows',r=>r.installedVersion='old',r=>r.installedBuild='11',
   r=>r.candidate.artifactSha256='d'.repeat(64),r=>r.candidate.sourceCommit='e'.repeat(40),
   r=>r.candidate.channel='internal',r=>r.candidate.extra=true,r=>r.expectedVersion='old',
   r=>r.cases.pop(),r=>r.cases.push({...r.cases[0]}),r=>r.cases[0].id='version',
@@ -32,7 +32,7 @@ test('existing workflows and uncertain live tasks keep their original outcome',(
 test('frozen plan requires the actual earlier native candidate before acceptance and production',()=>{
  const config={version:1,name:'Fixture',cache:{directory:'~/.aglit-ai/pipelines/fixture'},stages:[{id:'canary',command:'deploy:canary',workflows:[{id:'qa',agent:'Exercise actual app',acceptance:policy}]},{id:'production',command:'deploy'}]};
  const plan=compilePipelineConfig(config);assert.deepEqual(plan.nodes.find(n=>n.key==='qa').acceptance,policy);assert.deepEqual(plan.nodes.find(n=>n.key==='production').needs,['qa']);
- for(const replacement of [{target:'other'},{target:'miki',extra:true},{},{target:'miki'},{...policy,candidate:'missing'},{...policy,feature:'unknown'}]){
+ for(const replacement of [{target:'other'},{target:'mac',extra:true},{},{target:'mac'},{...policy,candidate:'missing'},{...policy,feature:'unknown'}]){
   const value=structuredClone(config);value.stages[0].workflows[0].acceptance=replacement;assert.throws(()=>compilePipelineConfig(value));
  }
  const value=structuredClone(config);value.stages[0].workflows[0]={id:'qa',command:'verify',acceptance:policy};assert.throws(()=>compilePipelineConfig(value));

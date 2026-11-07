@@ -174,46 +174,14 @@ function resolveLocalRemoteAccessDeviceId() {
     ? getDefaultDevUserDataPath().replace(/Aglit AI \(Dev\)$/, 'Aglit AI')
     : process.env.AGLIT_USER_DATA_PATH || path.join(support, 'Aglit AI (Dev)');
   try {
-    const installed = crypto
-      .createPublicKey(fs.readFileSync(path.join(userData, 'app-rsa-key.pem')))
-      .export({ format: 'der', type: 'spki' });
-    const registry = JSON.parse(
-      fs.readFileSync(
-        path.join(REPO_ROOT, 'packages/pipeline-app/data/managed-device-registry.json'),
-        'utf8'
-      )
-    );
-    const matches = registry.filter(
-      entry =>
-        entry.remoteAccess?.enabled !== false &&
-        entry.deviceIdentity?.publicKey &&
-        crypto
-          .createPublicKey(entry.deviceIdentity.publicKey)
-          .export({ format: 'der', type: 'spki' })
-          .equals(installed)
-    );
-    return matches.length === 1 ? matches[0].deviceId : '';
+    return require('../../../desktop-app/scripts/dev-managed-device').resolveDevManagedDeviceId(userData);
   } catch {
     return '';
   }
 }
 const LOCAL_REMOTE_ACCESS_DEVICE_ID = resolveLocalRemoteAccessDeviceId();
-const developmentSquadRegistry = process.env.AGLIT_DEV_SQUAD_CONFIG
-  ? JSON.parse(
-      fs.readFileSync(
-        path.join(REPO_ROOT, 'packages/pipeline-app/data/managed-device-registry.json'),
-        'utf8'
-      )
-    )
-  : null;
-if (isProdMode && developmentSquadRegistry) {
-  throw new Error('Development Squad cannot use production KV');
-}
-const developmentSquad = readDevelopmentSquad(
-  process.env.AGLIT_DEV_SQUAD_CONFIG,
-  developmentSquadRegistry,
-  LOCAL_REMOTE_ACCESS_DEVICE_ID
-);
+if (isProdMode && process.env.AGLIT_DEV_SQUAD_CONFIG) throw Error('Development Squad cannot use production storage');
+const developmentSquad = readDevelopmentSquad(process.env.AGLIT_DEV_SQUAD_CONFIG, LOCAL_REMOTE_ACCESS_DEVICE_ID);
 if (
   developmentSquad &&
   developmentSquad.devices.find(target => target.deviceId === LOCAL_REMOTE_ACCESS_DEVICE_ID)
@@ -320,7 +288,7 @@ const LOCAL_OVERRIDES = {
     process.env.AGLIT_APP_ORIGIN ||
     process.env.AGLIT_LOCAL_APP_PUBLIC_ORIGIN ||
     `https://${process.env.AGLIT_LOCAL_APP_HOSTNAME || 'console.aglit.app'}`,
-  MODEL_WORKER_BASE_URL: process.env.MODEL_WORKER_BASE_URL || 'https://mike.tailnet.ts.net',
+  MODEL_WORKER_BASE_URL: process.env.MODEL_WORKER_BASE_URL || '',
   DEV_APP_HOST: `localhost:${process.env.AGLIT_LOCAL_PUBLIC_API_PORT || process.env.PUBLIC_API_PORT || '8787'}`,
   DEV_ALLOWED_ORIGINS:
     process.env.DEV_ALLOWED_ORIGINS ||
@@ -2558,7 +2526,6 @@ async function main() {
     await assertDevelopmentSquadForwardPortsAvailable(developmentSquad);
     registerDevelopmentSquad(
       developmentSquad,
-      developmentSquadRegistry,
       PUBLIC_API_PACKAGE_ROOT,
       '.wrangler/state/dev'
     );

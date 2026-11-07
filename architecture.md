@@ -47,12 +47,8 @@ Key points:
 
 - The desktop app generates a 4096-bit RSA keypair when needed.
 - The public key fingerprint is derived and stored with the registration.
-- Managed-device records in `packages/public-api/src/worker/managed-device-registry.json` bind:
-  - `deviceId`
-  - platform and rollout metadata
-  - allowed workspace/email scopes
-  - the device public key fingerprint
-- Managed-device identity is expected to match the seeded runtime private key on the machine. The repo explicitly treats mismatch between registry public key, local private key, and runtime app private key as a security/integrity problem.
+- Devices generate their own installation keys during setup. Account enrollment and verified pairing bind a selected device to its public-key fingerprint.
+- Remote proof is checked against an independently verified, account-scoped pin or enrollment certificate. No device IDs, device keys, employee assignments or fleet membership are compiled into the application.
 
 This is important because trust is attached to the registered device identity, not to whichever ephemeral tunnel URL happened to be active last.
 

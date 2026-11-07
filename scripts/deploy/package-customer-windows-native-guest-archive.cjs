@@ -153,8 +153,6 @@ function buildInfo(app,source,files){
  // The Codex wrapper and native binary are both needed.
  extract('node_modules/@openai/codex/bin/codex.js');
  const extension=require('./managed-chrome-extension-version.cjs').inspectPackagedExtension({directory:path.join(app,'resources/chrome-extension')});need(extension.sourceCommit===source);
- const registry=path.join(require('./pipeline-package-root.cjs').pipelinePackageRoot(repo),'data/managed-device-registry.json'),registryBytes=custody.heldBytes(registry,1048576),relative=path.relative(repo,registry).split(path.sep).join('/');need(registryBytes.equals(git(['show',source+':'+relative])));
- const expected=require('./customer-guest-public-fleet.cjs').derivePublicFleetExclusions(registryBytes);need(custody.heldBytes(path.join(app,'resources/customer-fleet-public-keys.json'),262144).equals(expected));
  // v2 does not enable Git updates. If this full app carries the optional
  // portable Git payload, admit its actual manifest instead of inventing a feed.
  const gitRoot=path.join(app,unpacked,'dist-electron/runtime/git');if(fs.existsSync(gitRoot)){need(/^[a-f0-9]{64}$/.test(info.runtimeGitManifestSha256));require('../../packages/desktop-app/api/src/services/deploy/portable-runtime-git.cjs').verifyPortableGit(gitRoot,info.runtimeGitManifestSha256,'win32','x64');}
@@ -226,7 +224,7 @@ async function packageReleaseArchive(input){
  for(const relative of [helper,asarHelper])need(custody.heldBytes(path.join(repo,relative),65536).equals(git(['show',value.toolingSourceCommit+':'+relative])));
  acceptance?.verify();
  const actual=JSON.parse(command('python',['-I','-B',path.join(repo,helper),archive],{timeout:1800000,maxBuffer:8*1024**2}));assertArtifacts();
- need(actual&&Object.keys(actual).sort().join(',')==='chrome,files,fleetSha256,git,info,package,peX64,ui'&&Array.isArray(actual.files)&&Array.isArray(actual.peX64)&&Array.isArray(actual.ui));
+ need(actual&&Object.keys(actual).sort().join(',')==='chrome,files,git,info,package,peX64,ui'&&Array.isArray(actual.files)&&Array.isArray(actual.peX64)&&Array.isArray(actual.ui));
  const info=actual.info,identity=computeBuildIdentity(info);
  need(info.gitCommit===built.source&&info.version===built.version&&info.dirty===false&&!Object.hasOwn(info,'runtimeReleaseFeedUrl')&&info.fingerprint===identity.fingerprint&&info.buildId===identity.buildId);
  need(actual.package.name==='@aglit-ai/desktop-app'&&actual.package.version===built.version&&actual.package.main==='electron-bootstrap.js');
@@ -254,8 +252,6 @@ async function packageReleaseArchive(input){
   for(const name of certificates){const encoded=actual.git.certificates[name];need(typeof encoded==='string'&&encoded.length<=2796204&&/^[A-Za-z0-9+/]*={0,2}$/.test(encoded));const data=Buffer.from(encoded,'base64'),file=rows.get(prefix+name);need(data.toString('base64')===encoded&&data.length===file.bytes&&sha(data)===file.sha256);portable.assertPublicCertificateBundle(data);}
   for(const name of [manifest.gitPath,manifest.execPath+'/git-remote-http.exe',manifest.execPath+'/git-remote-https.exe'])need(pe.has(prefix+name));
  }
- const registry=path.join(require('./pipeline-package-root.cjs').pipelinePackageRoot(producer),'data/managed-device-registry.json'),relative=path.relative(producer,registry).split(path.sep).join('/');
- const registryBytes=custody.heldBytes(registry,1048576);need(registryBytes.equals(gitAt(producer,['show',built.source+':'+relative]))&&sha(require('./customer-guest-public-fleet.cjs').derivePublicFleetExclusions(registryBytes))===actual.fleetSha256);
  const asset=inspected.assets.find(row=>row.name.endsWith('.zip'));
  acceptance?.verify();
  const descriptor={kind:'aglit-customer-windows-native-archive-v2',platform:'win32',arch:'x64',sourceCommit:built.source,version:built.version,url:'https://github.com/'+repository+'/releases/download/'+tag+'/'+asset.name,bytes:asset.size,sha256:asset.sha256,baselineFingerprint:info.fingerprint,launcher:'Aglit AI.exe',supervisor:desktop+'electron/runtime-supervisor.js',codexBinary:codex[0].path,codexSha256:codex[0].sha256,signingPolicy,fastGitUpdates:false,files:actual.files};

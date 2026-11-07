@@ -17,12 +17,12 @@ if(process.platform!=='darwin'||process.arch!=='arm64'||process.env.NODE_ENV!=='
  ['SKIP_CODE_SIGNING','APPLE_SKIP_NOTARIZE','AGLIT_MANAGED_PLAIN_FILES','AGLIT_DESKTOP_DIST_SOURCE'].some(k=>(process.env[k]||'').trim())||
  (process.env.CSC_IDENTITY_AUTO_DISCOVERY||'').trim().toLowerCase()==='false')throw Error('Signed native Apple-silicon controller packaging required');
 const input=name=>{const value=process.env[name];if(typeof value!=='string'||!path.isAbsolute(value)||path.resolve(value)!==value)throw Error('Absolute reviewed controller input required: '+name);return value;};
-const entryPath=input('AGLIT_CUSTOMER_ENTRY_MANIFEST'),baselineInput=process.env.AGLIT_CUSTOMER_GUEST_BASELINE_MANIFEST,exclusionsInput=process.env.AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS;
+const entryPath=input('AGLIT_CUSTOMER_ENTRY_MANIFEST'),baselineInput=process.env.AGLIT_CUSTOMER_GUEST_BASELINE_MANIFEST;
 const entryBytes=read(entryPath,16384),entryValue=JSON.parse(entryBytes),managed=Object.hasOwn(entryValue,'buildFlavor'),vendor=entryValue.kind==='aglit-customer-controller-entry-v2',entry=validate(managed?require('../../scripts/deploy/managed-controller-entry.schema.json'):vendor?require('../../scripts/deploy/customer-controller-entry-v2.schema.json'):entrySchema,entryValue);
 if(vendor?process.env.AGLIT_CUSTOMER_SETUP_SOURCE!=='official-vendor-image'||['AGLIT_CUSTOMER_MAC_FACTORY_BUNDLE_MANIFEST','AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST','AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE'].some(key=>Object.hasOwn(process.env,key)):Object.hasOwn(process.env,'AGLIT_CUSTOMER_SETUP_SOURCE')||Object.hasOwn(process.env,'AGLIT_CUSTOMER_VENDOR_BOOTSTRAP_MANIFEST'))throw Error('Exact customer setup source and resources required');
-const baselinePath=managed?null:input('AGLIT_CUSTOMER_GUEST_BASELINE_MANIFEST'),exclusionsPath=managed?null:input('AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS');
+const baselinePath=managed?null:input('AGLIT_CUSTOMER_GUEST_BASELINE_MANIFEST');
 const oauthDirectory=managed?null:input('AGLIT_CUSTOMER_OAUTH_PROXY_DIRECTORY');
-if(managed&&([baselineInput,exclusionsInput,process.env.AGLIT_CUSTOMER_MAC_FACTORY_BUNDLE_MANIFEST,process.env.AGLIT_CUSTOMER_RESTORE_HELPER_MANIFEST,process.env.AGLIT_CUSTOMER_GUEST_RELEASE_TRUST].some(Boolean)||Object.hasOwn(process.env,'AGLIT_CUSTOMER_MAC_GUEST_ARCHIVE')))throw Error('Managed existing-VM artifact cannot contain fresh setup resources');
+if(managed&&([baselineInput,process.env.AGLIT_CUSTOMER_MAC_FACTORY_BUNDLE_MANIFEST,process.env.AGLIT_CUSTOMER_RESTORE_HELPER_MANIFEST,process.env.AGLIT_CUSTOMER_GUEST_RELEASE_TRUST].some(Boolean)||Object.hasOwn(process.env,'AGLIT_CUSTOMER_MAC_GUEST_ARCHIVE')))throw Error('Managed existing-VM artifact cannot contain fresh setup resources');
 const controller=admit(input('AGLIT_CUSTOMER_CONTROLLER_BUILD'),entry.sourceCommit,repo);
 const appIcon=require('../../scripts/deploy/customer-macos-app-icon.cjs').admitMacAppIcon(repo,entry.sourceCommit);
 const releaseVersion=process.env.AGLIT_PACKAGE_RELEASE_VERSION||require('./package.json').version;
@@ -38,11 +38,7 @@ const vendorBootstrap=vendor?require('../../scripts/deploy/customer-mac-vendor-b
 if(vendorBootstrap)process.once('exit',()=>vendorBootstrap.close());
 const guestArchive=Object.hasOwn(process.env,'AGLIT_CUSTOMER_MAC_GUEST_ARCHIVE')?admitCustomerMacBundledGuest(input('AGLIT_CUSTOMER_MAC_GUEST_ARCHIVE'),baseline):null;
 if(guestArchive)process.once('exit',()=>guestArchive.close());
-const exclusionsBytes=managed?null:read(exclusionsPath,262144),exclusions=managed?null:JSON.parse(exclusionsBytes);
 if(!managed){
-if(!exclusions||Object.keys(exclusions).sort().join(',')!=='kind,publicKeys'||exclusions.kind!=='aglit-fleet-public-key-exclusions-v1'||
- !Array.isArray(exclusions.publicKeys)||exclusions.publicKeys.length<1||exclusions.publicKeys.length>100||new Set(exclusions.publicKeys).size!==exclusions.publicKeys.length)throw Error('Actual public fleet exclusions required');
-for(const key of exclusions.publicKeys)if(typeof key!=='string'||!key.startsWith('-----BEGIN PUBLIC KEY-----')||key.length>16384||createPublicKey(key).asymmetricKeyType!=='rsa')throw Error('Public RSA exclusions only');
 }
 const {admitCustomerMacFactoryBundle,hasHardenedCodeDirectory,customerMacPublisherRequirement}=require('../../scripts/deploy/customer-mac-factory-bundle.cjs');
 const parsers=require(path.join(controller.app,'controller/factory-admission.cjs'));
@@ -81,7 +77,7 @@ const cliBootstrap=managed?null:require('../../scripts/deploy/prepare-mini-compu
 const cliResources=(cliBootstrap?.resources??[]).map(row=>({...row,bytes:read(row.from,64*1024**2)}));
 const verifyCliInputs=()=>{for(const r of cliResources)if(!read(r.from,64*1024**2).equals(r.bytes))throw Error('Host CLI bootstrap input changed');};
 const verifyCliCopied=root=>{for(const r of cliResources)if(!read(path.join(root,r.to),64*1024**2).equals(r.bytes))throw Error('Copied Host CLI bootstrap differs');};
-const verifyInputs=()=>{verifyCliInputs();controller.verify();appIcon.verify();guestArchive?.verify();for(const resource of updateResources)if(!read(resource.from,262144).equals(resource.bytes))throw Error('Native update installer input changed');factory?.assertSource();vendorBootstrap?.assertSource();if(trustPath&&!read(trustPath,16384).equals(trustBytes))throw Error('Public guest trust input changed');if(!read(entryPath,16384).equals(entryBytes)||!managed&&(!read(baselinePath,16384).equals(baselineBytes)||!read(exclusionsPath,262144).equals(exclusionsBytes)||!read(restoreManifest,16384).equals(restoreBytes)))throw Error('Reviewed public package inputs changed');if(!managed)verifyRestore(restorePath);};
+const verifyInputs=()=>{verifyCliInputs();controller.verify();appIcon.verify();guestArchive?.verify();for(const resource of updateResources)if(!read(resource.from,262144).equals(resource.bytes))throw Error('Native update installer input changed');factory?.assertSource();vendorBootstrap?.assertSource();if(trustPath&&!read(trustPath,16384).equals(trustBytes))throw Error('Public guest trust input changed');if(!read(entryPath,16384).equals(entryBytes)||!managed&&(!read(baselinePath,16384).equals(baselineBytes)||!read(restoreManifest,16384).equals(restoreBytes)))throw Error('Reviewed public package inputs changed');if(!managed)verifyRestore(restorePath);};
 const updateResources=['install-shared-host-controller.sh'].map(name=>{const from=path.join(repo,'scripts/deploy',name),bytes=read(from,262144);if(!bytes.equals(execFileSync('git',['-C',repo,'show',entry.sourceCommit+':scripts/deploy/'+name],{stdio:['ignore','pipe','ignore'],maxBuffer:262144})))throw Error('Native update installer differs from frozen source');assertPublicHostBytes(bytes);return{from,to:'host-update/'+name,bytes};});
 const resources=context=>path.join(context.appOutDir,context.packager.appInfo.productFilename+'.app','Contents/Resources');
 // Input custody may be private. Only the copied public resources become readable
@@ -89,7 +85,7 @@ const resources=context=>path.join(context.appOutDir,context.packager.appInfo.pr
 const publicResourceModes=(root,normalize=false)=>{
  const rows=[['customer-host-entry.json',0o644],...cliResources.map(r=>[r.to,0o644]),...(!managed?[
   ['cli-proxy-api/cli-proxy-api',0o755],['cli-proxy-api/LICENSE',0o644],
-  ['customer-guest-baseline.json',0o644],['customer-fleet-public-keys.json',0o644],['customer-restore-image',0o755],
+  ['customer-guest-baseline.json',0o644],['customer-restore-image',0o755],
   ...(vendor?[['customer-vendor-bootstrap',0o755],['customer-vendor-bootstrap.json',0o644]]:[]),
   ...(trustPath?[['customer-guest-release-trust.json',0o644]]:[]),...(guestArchive?[[guestArchiveResource,0o644]]:[])]:[])];
  for(const [leaf,mode]of rows){const file=path.join(root,leaf),fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
@@ -103,7 +99,7 @@ const publicResourceModes=(root,normalize=false)=>{
   }finally{fs.closeSync(fd);}}
 };
 const verifyCopied=root=>{verifyCliCopied(root);require('../../scripts/deploy/macos-app-display-name.cjs').assertMacAppHelperLookup(path.dirname(path.dirname(root)));appIcon.verifyCopied(path.dirname(path.dirname(root)));publicResourceModes(root);if(oauthDirectory){verifyOAuth(oauthDirectory,false,true);verifyOAuth(path.join(root,'cli-proxy-api'));}for(const resource of updateResources)if(!read(path.join(root,resource.to),262144).equals(resource.bytes))throw Error('Packaged native update installer differs');if(managed){if(hasBundledGuest(root))throw Error('Managed existing-VM package contains a guest archive');for(const leaf of ['customer-mac-factory.json','customer-tart-channel','customer-mac-vnc-client','customer-guest-desktop-observer','customer-tart-lifetime','customer-restore-image','customer-vendor-bootstrap','customer-vendor-bootstrap.json','customer-guest-baseline.json','customer-fleet-public-keys.json','customer-guest-release-trust.json','customer-cli-bootstrap.zip','customer-cli-bootstrap.json',guestArchiveResource])if(fs.existsSync(path.join(root,leaf)))throw Error('Managed existing-VM package contains fresh setup resources');}if(!managed){factory?.verifyCopied(root);vendorBootstrap?.verifyCopied(root);if(vendor&&fs.existsSync(path.join(root,'customer-mac-factory.json'))||!vendor&&['customer-vendor-bootstrap','customer-vendor-bootstrap.json'].some(leaf=>fs.existsSync(path.join(root,leaf))))throw Error('Customer setup modes cannot mix resources');verifyRestore(path.join(root,'customer-restore-image'));if(guestArchive){guestArchive.verifyCopied(path.join(root,guestArchiveResource));assertHostTreeBudget(path.dirname(path.dirname(root)));}else if(hasBundledGuest(root))throw Error('Unbound bundled guest runtime archive');}
- for(const [name,bytes]of [['customer-host-entry.json',entryBytes],...(!managed?[['customer-guest-baseline.json',baselineBytes],['customer-fleet-public-keys.json',exclusionsBytes]]:[]),...(trustBytes?[['customer-guest-release-trust.json',trustBytes]]:[])]){const copied=read(path.join(root,name),262144);if(!copied.equals(bytes))throw Error('Packaged public controller resource differs');assertPublicHostBytes(copied);}
+ for(const [name,bytes]of [['customer-host-entry.json',entryBytes],...(!managed?[['customer-guest-baseline.json',baselineBytes]]:[]),...(trustBytes?[['customer-guest-release-trust.json',trustBytes]]:[])]){const copied=read(path.join(root,name),262144);if(!copied.equals(bytes))throw Error('Packaged public controller resource differs');assertPublicHostBytes(copied);}
  verifyAsar(path.join(root,'app.asar'),controller,controllerRequire('@electron/asar'));};
 module.exports={appId:'ai.aglit.desktop',productName:'Aglit AI',executableName:'Aglit AI',copyright:defaults.copyright,forceCodeSigning:true,asar:true,asarUnpack:[],
  extraMetadata:{version:entry.version},directories:{app:controller.app,output},files:['!node_modules{,/**/*}',{from:controller.app,to:'.',filter:controller.manifest.files.map(row=>row.path)}],
@@ -122,5 +118,5 @@ module.exports={appId:'ai.aglit.desktop',productName:'Aglit AI',executableName:'
   require('../../scripts/deploy/macos-signing-keychain.cjs').prepareManagedMacSigningKeychain();
   await measure('app-notarize',()=>notary.notarize({appPath,tool:'notarytool',keychainProfile:profile}));command('/usr/bin/xcrun',['stapler','validate',appPath]);command('/usr/sbin/spctl',['--assess','--type','execute',appPath],120000);verifyCopied(root);},
  extraResources:[...cliResources.map(({from,to})=>({from,to})),...(oauthDirectory?['cli-proxy-api','LICENSE'].map(name=>({from:path.join(oauthDirectory,name),to:'cli-proxy-api/'+name})):[]),...updateResources.map(({from,to})=>({from,to})),...(factory?.resources??[]),...(vendorBootstrap?.resources??[]),...(guestArchive?[{from:guestArchive.file,to:guestArchiveResource}]:[]),...trustResources,{from:entryPath,to:'customer-host-entry.json'},...(!managed?[{from:baselinePath,to:'customer-guest-baseline.json'},
-  {from:restorePath,to:'customer-restore-image'},{from:exclusionsPath,to:'customer-fleet-public-keys.json'}]:[]),
+  {from:restorePath,to:'customer-restore-image'}]:[]),
   {from:path.join(__dirname,'resources/PrivacyInfo.xcprivacy'),to:'PrivacyInfo.xcprivacy'}]};

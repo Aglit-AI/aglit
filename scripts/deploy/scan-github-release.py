@@ -255,6 +255,90 @@ def release_source_blob(source, relative, maximum):
     return body.stdout
 
 
+
+DESKTOP_ENVIRONMENT = None
+DESKTOP_PACKAGE_METADATA_OBSERVATIONS = 0
+
+def application_name():
+    return (DESKTOP_ENVIRONMENT['productName'] if DESKTOP_ENVIRONMENT else 'Aglit AI') + '.app'
+
+def canonical_release_name(name):
+    if not DESKTOP_ENVIRONMENT:
+        return name
+    product = DESKTOP_ENVIRONMENT['productName']
+    # Only the closed source-owned brand changes. Every logical member keeps
+    # its original exact-byte privacy/provenance rule and all native bytes stay unchanged.
+    return '/'.join(part.replace(product, 'Aglit AI') if part.startswith(product) else part
+                    for part in name.split('/'))
+
+def actual_release_name(name):
+    if not DESKTOP_ENVIRONMENT:
+        return name
+    product = DESKTOP_ENVIRONMENT['productName']
+    return '/'.join(part.replace('Aglit AI', product) if part.startswith('Aglit AI') else part
+                    for part in name.split('/'))
+
+class LogicalReleaseZip:
+    def __init__(self, archive):
+        self.archive = archive
+        self.names = {}
+        for actual in archive.namelist():
+            logical = canonical_release_name(actual)
+            need(logical not in self.names, 'scoped-release-path-collision')
+            self.names[logical] = actual
+    def __enter__(self):
+        self.archive.__enter__()
+        return self
+    def __exit__(self, *args):
+        return self.archive.__exit__(*args)
+    def namelist(self):
+        return [canonical_release_name(name) for name in self.archive.namelist()]
+    def infolist(self):
+        return [self.getinfo(name) for name in self.namelist()]
+    def getinfo(self, name):
+        import copy
+        value = copy.copy(self.archive.getinfo(self.names[name]))
+        value.filename = canonical_release_name(value.filename)
+        value.orig_filename = value.filename
+        return value
+    def read(self, name, *args):
+        return self.archive.read(self.names[name.filename if isinstance(name, zipfile.ZipInfo) else name], *args)
+    def open(self, name, *args):
+        return self.archive.open(self.names[name.filename if isinstance(name, zipfile.ZipInfo) else name], *args)
+
+def release_zip(value):
+    return LogicalReleaseZip(zipfile.ZipFile(value))
+
+def configure_desktop_environment(value, blobs, package):
+    global DESKTOP_ENVIRONMENT
+    DESKTOP_ENVIRONMENT = None
+    if value is None:
+        return
+    need(package == 'desktop-app' and type(value) is dict, 'desktop-environment-source-binding')
+    raw = blobs.get('scripts/deploy/desktop-release-environment.schema.json')
+    need(type(raw) is bytes and 0 < len(raw) <= 16384, 'desktop-environment-source-binding')
+    def unique(pairs):
+        result = {}
+        for key, item in pairs:
+            need(key not in result, 'desktop-environment-source-binding')
+            result[key] = item
+        return result
+    schema = json.loads(raw, object_pairs_hook=unique)
+    need(type(schema) is dict and type(schema.get('oneOf')) is list and len(schema['oneOf']) == 2,
+         'desktop-environment-source-binding')
+    candidates = []
+    for rule in schema['oneOf']:
+        need(type(rule) is dict and rule.get('type') == 'object' and rule.get('additionalProperties') is False
+             and type(rule.get('properties')) is dict and set(rule.get('required', ())) == set(rule['properties']),
+             'desktop-environment-source-binding')
+        expected = {key: descriptor['const'] for key, descriptor in rule['properties'].items()}
+        if (set(value) == set(expected) and all(type(value[key]) is type(item) and value[key] == item
+                                              for key, item in expected.items())):
+            candidates.append(expected)
+    need(len(candidates) == 1 and candidates[0].get('environment') in ('dev', 'staging'),
+         'desktop-environment-source-binding')
+    DESKTOP_ENVIRONMENT = candidates[0]
+
 def read_source_input(raw, source):
     """Only the trusted parent supplies these exact-source blobs; no credentials."""
     need(type(raw) is bytes and 0 < len(raw) <= 16 * 1024**2, 'source-blob-proof')
@@ -267,12 +351,12 @@ def read_source_input(raw, source):
     try:
         value = json.loads(raw, object_pairs_hook=unique)
         expected = set(owned_source_paths())
-        optional = set(public_renderer.OPTIONAL_SOURCE_PATHS) | {'packages/root-workspace/src/tools/custom_web_microsoft_365/actions/generated/impl.ts', 'packages/root-workspace/src/tools/custom_web_gmail/actions/generated/impl.ts', 'packages/root-workspace/skills/aglit-connect-devices/references/connection-guide.md', 'packages/desktop-app/api/src/routers/workspaces-router.ts', 'packages/desktop-app/api/src/services/provider/model-proxy-token.ts', 'packages/desktop-app/api/src/services/chat/managed-invitation-team.ts', 'packages/chrome-extension/codex-background.js', 'packages/chrome-extension/chunks/sentry-DA6_M-2w.js'}
+        optional = set(public_renderer.OPTIONAL_SOURCE_PATHS) | {'scripts/deploy/desktop-release-environment.schema.json', 'packages/root-workspace/src/tools/custom_web_microsoft_365/actions/generated/impl.ts', 'packages/root-workspace/src/tools/custom_web_gmail/actions/generated/impl.ts', 'packages/root-workspace/skills/aglit-connect-devices/references/connection-guide.md', 'packages/desktop-app/api/src/routers/workspaces-router.ts', 'packages/desktop-app/api/src/services/provider/model-proxy-token.ts', 'packages/desktop-app/api/src/services/chat/managed-invitation-team.ts', 'packages/chrome-extension/codex-background.js', 'packages/chrome-extension/chunks/sentry-DA6_M-2w.js'}
         if TARGET_PLATFORM == 'mac':
             optional.add(public_cua.SOURCE_PATH)
         if TARGET_PLATFORM in ('mac', 'win'):
             optional.update(oauth_proxy().SOURCE_PATHS)
-        need(type(value) is dict and set(value) == {'kind', 'sourceCommit', 'lock', 'builderPatch', 'owned', 'privacy'} and
+        need(type(value) is dict and set(value) in ({'kind', 'sourceCommit', 'lock', 'builderPatch', 'owned', 'privacy'}, {'kind', 'sourceCommit', 'lock', 'builderPatch', 'owned', 'privacy', 'aglitDesktopEnvironment'}) and
              value['kind'] == 'aglit-release-inspection-sources-v3' and value['sourceCommit'] == source and
              type(value['owned']) is dict and expected <= set(value['owned']) <= expected | optional, 'source-blob-proof')
         configure_privacy(value['privacy'])
@@ -1281,6 +1365,16 @@ def inspect_asar(stream, length, depth, name=None, context=None):
                 remaining -= len(data)
             asar_closed.match_integrity(node['integrity'], reader.observation(), need)
             part.seek(0)
+            if (NATIVE_ELICITATION_CONTRACT is not None and NATIVE_ELICITATION_CONTRACT.enabled
+                    and name == NATIVE_ELICITATION_CONTRACT.asar and depth == 1 and member == 'package.json'):
+                global DESKTOP_PACKAGE_METADATA_OBSERVATIONS
+                need(size <= 65536, 'desktop-environment-package-binding')
+                metadata = json.loads(part.read(size))
+                actual = metadata.get('aglitDesktopEnvironment')
+                need(type(metadata) is dict and (actual == DESKTOP_ENVIRONMENT if DESKTOP_ENVIRONMENT else
+                     'aglitDesktopEnvironment' not in metadata), 'desktop-environment-package-binding')
+                DESKTOP_PACKAGE_METADATA_OBSERVATIONS += 1
+                part.seek(0)
             digest = inspect_entry(member, part, size, depth)
             packed[member] = {'kind': 'file', 'size': size, 'sha256': digest}
             if NATIVE_ELICITATION_CONTRACT is not None:
@@ -1381,7 +1475,7 @@ def inspect_zip(stream, depth=0):
     context = inspection_context()
     try:
         seen = set()
-        with zipfile.ZipFile(stream) as archive:
+        with release_zip(stream) as archive:
             entries = archive.infolist()
             if TARGET_PLATFORM == 'mac':
                 try:
@@ -1440,7 +1534,7 @@ def directory_inventory(root, prefix=''):
         for current, directories, files in os.walk(root, followlinks=False, onerror=unreadable):
             for leaf in sorted(directories + files):
                 file = pathlib.Path(current, leaf)
-                name = member_name(prefix + file.relative_to(root).as_posix(), seen)
+                name = member_name(canonical_release_name(prefix + file.relative_to(root).as_posix()), seen)
                 if file.is_symlink():
                     need(not public_name_reason(name), 'private-resource-path')
                     target = os.readlink(file)
@@ -1495,10 +1589,10 @@ def inspect_mac(installer, zipped, package):
         try:
             run(['/usr/bin/hdiutil', 'attach', '-readonly', '-nobrowse', '-noautoopen', '-mountpoint', str(mount), str(installer)])
             mounted = True
-            need(set(p.name for p in mount.iterdir()) <= {'Aglit AI.app', 'Applications', '.background', '.DS_Store', '.VolumeIcon.icns', '.fseventsd', '.Trashes'}, 'dmg-inventory')
-            application = mount / 'Aglit AI.app'
+            need(set(p.name for p in mount.iterdir()) <= {application_name(), 'Applications', '.background', '.DS_Store', '.VolumeIcon.icns', '.fseventsd', '.Trashes'}, 'dmg-inventory')
+            application = mount / application_name()
             need(application.is_dir() and not application.is_symlink(), 'dmg-application')
-            run(['/usr/bin/codesign', '--verify', '--deep', '--strict', '-R', requirement, str(application)])
+            run(['/usr/bin/codesign', '--verify', '--deep', '--strict', '-R', requirement + (' and identifier \"' + DESKTOP_ENVIRONMENT['appId'] + '\"' if DESKTOP_ENVIRONMENT else ''), str(application)])
             if package == 'host-app':
                 run(['/usr/bin/xcrun', 'stapler', 'validate', str(application)])
                 run(['/usr/sbin/spctl', '--assess', '--type', 'execute', str(application)])
@@ -1506,7 +1600,7 @@ def inspect_mac(installer, zipped, package):
             for extra in mount.iterdir():
                 if extra.name == 'Applications':
                     need(extra.is_symlink() and os.readlink(extra) == '/Applications', 'dmg-applications-link')
-                elif extra.name != 'Aglit AI.app':
+                elif extra.name != application_name():
                     if extra.is_dir():
                         directory_inventory(extra)
                     else:
@@ -1574,7 +1668,7 @@ def inspect_windows(installer, zipped, allow_unsigned=False):
     return publisher
 
 def asset_names(version, platform, package):
-    brand = 'Aglit.Customer' if package == 'host-app' else 'Aglit.AI'
+    brand = 'Aglit.Customer' if package == 'host-app' else 'Aglit.' + DESKTOP_ENVIRONMENT['environment'] if DESKTOP_ENVIRONMENT else 'Aglit.AI'
     suffix = 'mac-arm64' if platform == 'mac' else 'windows-x64' if package == 'host-app' else 'win-x64'
     stem = f'{brand}-{version}-{suffix}'
     return [stem + '.dmg', stem + '.zip', stem + '.zip.blockmap'] if platform == 'mac' else [stem + '.exe', stem + '.exe.blockmap', stem + '.zip']
@@ -1592,6 +1686,7 @@ def main():
     source_input = sys.stdin.buffer.read(16 * 1024**2 + 1)
     if source_input:
         lock_bytes, builder_patch, owned_blobs = read_source_input(source_input, source)
+        configure_desktop_environment(json.loads(source_input).get('aglitDesktopEnvironment'), owned_blobs, package)
         configure_source(source, lock_bytes, owned_blobs, builder_patch)
     else:
         raise Rejected('privacy-policy-required')
@@ -1600,10 +1695,10 @@ def main():
     names = asset_names(version, platform, package)
     zip_path = root / next(name for name in names if name.endswith('.zip'))
     INSPECTION_PHASE = 'zip-inspection'
-    shared_zip.inspect(str(zip_path), platform)
+    shared_zip.inspect(str(zip_path), platform, application_name())
     if package == 'desktop-app' and platform == 'mac':
         connector = 'Aglit AI.app/Contents/Resources/app.asar.unpacked/node_modules/cloudflared/bin/cloudflared'
-        with zipfile.ZipFile(zip_path) as archive:
+        with release_zip(zip_path) as archive:
             need(connector in archive.namelist(), 'packaged-remote-connector-missing')
             mode = archive.getinfo(connector).external_attr >> 16
             need(stat.S_ISREG(mode), 'packaged-remote-connector-not-regular')
@@ -1611,6 +1706,8 @@ def main():
                  'packaged-remote-connector-not-executable')
     with zip_path.open('rb') as data:
         inventory = inspect_zip(data)
+    if package == 'desktop-app':
+        need(DESKTOP_PACKAGE_METADATA_OBSERVATIONS == 1, 'desktop-environment-package-binding')
     # ditto preserves signed macOS metadata as scanned AppleDouble sidecars.
     comparison_inventory = {name: value for name, value in inventory.items() if not name.startswith('__MACOSX/')}
     if platform == 'mac':
@@ -1618,7 +1715,7 @@ def main():
     INSPECTION_PHASE = 'package-binding'
     if package == 'host-app':
         marker = ('Aglit AI.app/Contents/Resources/' if platform == 'mac' else 'resources/') + 'customer-host-entry.json'
-        with zipfile.ZipFile(zip_path) as archive:
+        with release_zip(zip_path) as archive:
             entry = json.loads(archive.read(marker))
         if entry.get('kind') == 'aglit-customer-controller-entry-v2':
             expected = {'kind': 'aglit-customer-controller-entry-v2',
@@ -1638,7 +1735,7 @@ def main():
     else:
         need(not any(name.endswith('/customer-host-entry.json') for name in inventory), 'desktop-package-binding')
         marker = ('Aglit AI.app/Contents/Resources/' if platform == 'mac' else 'resources/') + 'app.asar.unpacked/dist-electron/desktop-app/build-info.json'
-        with zipfile.ZipFile(zip_path) as archive:
+        with release_zip(zip_path) as archive:
             need(archive.getinfo(marker).file_size <= 1048576, 'bounded-build-info')
             info = json.loads(archive.read(marker))
         need(info.get('gitCommit') == source and info.get('dirty') is False and re.fullmatch('[a-f0-9]{64}', info.get('fingerprint', '')), 'desktop-source-binding')
@@ -1685,6 +1782,8 @@ def main():
         # Legacy closed receipt parsers reject this field before download/apply.
         # The exact signed package marker above must advertise the same protocol.
         receipt['hostUpdateProtocol'] = host_update_protocol
+    if DESKTOP_ENVIRONMENT:
+        receipt['aglitDesktopEnvironment'] = DESKTOP_ENVIRONMENT
     if platform == 'win':
         if allow_unsigned:
             receipt['windowsSigningPolicy'] = 'unsigned-user-accepted'

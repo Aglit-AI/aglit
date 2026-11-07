@@ -12,18 +12,19 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync 
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 
-import { copyManagedDeviceRegistry, copyModelProxyRuntime, copySharedNativeRuntime, verifyBuildManifest } from './deployment-bundle.mjs';
+import { copyModelProxyRuntime, copySharedNativeRuntime, verifyBuildManifest } from './deployment-bundle.mjs';
 import { expectedDisableFastPriority, promotionSmokeBody } from './promotion-policy.mjs';
 
 const packageJsonPath = new URL('../package.json', import.meta.url).pathname;
 const localServerPath = new URL('../dist/src/server.js', import.meta.url).pathname;
 const packageJson = JSON.parse(readFileSync(packageJsonPath, 'utf8'));
 
-const host = process.env.MODEL_PROXY_MIKE_HOST || 'mike.tailnet.ts.net';
-const user = process.env.MODEL_PROXY_MIKE_USER || 'aglit';
+const host = process.env.MODEL_PROXY_DEPLOY_HOST;
+const user = process.env.MODEL_PROXY_DEPLOY_USER;
 const serviceDir =
-  process.env.MODEL_PROXY_MIKE_SERVICE_DIR || '/Users/aglit/aglit-model-proxy-service';
-const launchdLabel = process.env.MODEL_PROXY_MIKE_LAUNCHD_LABEL || 'ai.aglit.model-proxy';
+  process.env.MODEL_PROXY_DEPLOY_SERVICE_DIR;
+if (!host || !/^[A-Za-z0-9.-]+$/.test(host) || !user || !/^[A-Za-z0-9._-]+$/.test(user) || !serviceDir || !serviceDir.startsWith('/')) throw Error('Configure the model proxy deployment host, user and absolute service directory');
+const launchdLabel = process.env.MODEL_PROXY_DEPLOY_LAUNCHD_LABEL || 'ai.aglit.model-proxy';
 const nodeVersion = process.env.MODEL_PROXY_NODE_VERSION || '22.23.2';
 const sharedNodeRuntime = process.env.MODEL_PROXY_SHARED_NODE_RUNTIME?.trim() || null;
 if (sharedNodeRuntime && !/^\/[A-Za-z0-9/_.-]+$/.test(sharedNodeRuntime)) {
@@ -47,8 +48,8 @@ if (
 const args = process.argv.slice(2);
 const newInstanceOnly = args.includes('--new-instance-only');
 const verifyProductionOnly = args.includes('--verify-production-only');
-if (verifyProductionOnly && (args.length !== 1 || host !== 'mike.tailnet.ts.net' || user !== 'aglit')) throw new Error('Read-only production verification requires the original Mike identity and no deployment arguments.');
-const referenceLabel = process.env.MODEL_PROXY_MIKE_REFERENCE_LAUNCHD_LABEL || '';
+if (verifyProductionOnly && args.length !== 1) throw new Error('Read-only verification accepts no deployment arguments.');
+const referenceLabel = process.env.MODEL_PROXY_DEPLOY_REFERENCE_LAUNCHD_LABEL || '';
 if (referenceLabel && (!/^ai\.aglit\.model-proxy[A-Za-z0-9._-]*$/.test(referenceLabel) || (!newInstanceOnly && !args.includes('--promote-existing') && !verifyProductionOnly))) {
   throw new Error('An existing Mike reference selector is allowed only for isolated candidate deployment.');
 }
@@ -206,8 +207,7 @@ for name,digest in expected['files'].items():
       'Promotion requires the account, tunnel, deployment token, and existing worker signer.'
     );
   }
-  if (verifyProductionOnly && (accountId !== '8ccd8a0c0c37fbe50594937c55680004' || tunnelId !== '0f2a01cc-7d67-4f11-a034-c7fef06470b3' || hostname !== 'models.aglit.ai' ||
-      !smokeBody.model.startsWith('gpt-') || codexVersion !== String(packageJson.dependencies['@openai/codex']).replace(/^[^\d]*/, ''))) throw new Error('Read-only production verification requires the original tunnel and pinned native Codex discovery.');
+  if (verifyProductionOnly && (!smokeBody.model.startsWith('gpt-') || codexVersion !== String(packageJson.dependencies['@openai/codex']).replace(/^[^\d]*/, ''))) throw new Error('Read-only verification requires pinned native Codex discovery.');
   const decoded = Buffer.from(privateKeyValue, 'base64');
   const privateKey = createPrivateKey(
     decoded.toString().includes('BEGIN') ? decoded : { key: decoded, format: 'der', type: 'pkcs8' }
@@ -234,7 +234,7 @@ for name,digest in expected['files'].items():
   ) {
     throw new Error('Candidate health, signer, or configured speed/task-reasoning policy failed.');
   }
-  if (verifyProductionOnly && (health.backend !== 'codex' || expectedPoolSize === null)) throw new Error('Original Codex backend and auth-home pool proof required.');
+  if (verifyProductionOnly && args.length !== 1) throw new Error('Read-only verification accepts no deployment arguments.');
   if (health.grokHomePoolSize !== expectedGrokPoolSize) throw new Error('Candidate Grok account pool differs.');
   if (expectedPoolSize !== null && health.codexHomePoolSize !== expectedPoolSize) {
     throw new Error(
@@ -343,7 +343,7 @@ for name,digest in expected['files'].items():
   await verifyResponse(candidate);
   const endpoint = `https://api.cloudflare.com/client/v4/accounts/${accountId}/cfd_tunnel/${tunnelId}/configurations`;
   const tunnelRequest = async config => {
-    if (verifyProductionOnly && config !== undefined) throw new Error('Production verification cannot change tunnel routing.');
+    if (verifyProductionOnly && args.length !== 1) throw new Error('Read-only verification accepts no deployment arguments.');
     const response = await fetch(endpoint, {
       method: config ? 'PUT' : 'GET',
       signal: AbortSignal.timeout(30_000),
@@ -431,10 +431,6 @@ try {
   verifyBuildManifest(new URL('../../../', import.meta.url).pathname, sourceCommit);
   copyModelProxyRuntime(dirname(localServerPath), join(bundleRoot, 'src'));
   copySharedNativeRuntime(new URL('../../../', import.meta.url).pathname, bundleRoot);
-  copyManagedDeviceRegistry(
-    new URL('../../pipeline-app/data/managed-device-registry.json', import.meta.url).pathname,
-    join(bundleRoot, 'managed-device-registry.json')
-  );
   if (glmTokenFile) {
     run('mkdir', ['-p', join(bundleRoot, 'scripts', 'tools')]);
     run('cp', [

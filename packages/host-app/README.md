@@ -305,30 +305,10 @@ custody applies to both locations. Archive and descriptor mismatch stops packagi
 no signing or publication fallback is selected. ZIP64 and split ZIP archives are
 currently refused explicitly. Create a supported ordinary ZIP under 4 GiB for
 this bundled path. These build-only ZIP admission helpers are not shipped.
-Prepare one reviewed registry-derived enrollment from a development checkout
-that includes `packages/pipeline-app/data/managed-device-registry.json`:
-
-```sh
-node packages/host-app/scripts/prepare-managed-mac-enrollment.mjs \
-  --device-id <registered-device-id> --host-user <original-host-user> \
-  --guest-user <existing-guest-user> \
-  --guest-identity-file <existing-private-host-SSH-key-path> \
-  --guest-known-hosts-file <existing-private-verified-alias-file> \
-  --remote-python <existing-native-python-path> \
-  --output <new-absolute-private-output-file>
-```
-
-The default performs bounded read-only native checks and saves the public
-prepared enrollment privately. Add `--install` only for an authorized migration;
-it installs the exact artifact through existing `sudo -n` authority. It creates
-only missing fixed administrative parents and refuses a differing existing
-artifact. It never installs Python, starts/stops a VM, adds SSH access, trusts a
-scanned key, restores identity secrets or reads/copies private SSH/device keys.
-It verifies the registry public-key fingerprint, original Tailscale host name,
-physical Apple Silicon hardware, original running VM/config, official Tart,
-existing strict SSH alias and live guest key signature. The guest's native SDK
-config supplies the actual stable loopback API port. Root-owned enrollment is
-readable public metadata (0644); its native parents remain non-writable by users.
+Set up each mini computer through the native Host flow. The resulting local
+enrollment binds the actual host, guest and generated device key. Source code
+contains no device registry, seeded key or named-machine assignment. Existing-VM
+component installation reads and revalidates that physical Host's enrollment.
 
 Managed viewing additionally obtains the guest's existing native SDK credential
 only after the live identity proof. The host holds it exclusively in main-process
@@ -342,8 +322,6 @@ native custody and guest identity checks. Existing renderer helpers that assume
 local runtime ports are redirected into the same VM tunnel; WebSocket requests
 use the same private viewer capability. Actual desktop/video/input compatibility
 remains a required device acceptance check.
-
-Administrative Mac enrollment requires an explicit `--remote-python` path to an already installed interpreter. `/usr/bin/python3` is rejected because it may be an Apple developer-tools launcher. This operator-only tool is separate from customer installation, which requires neither Python nor developer tools.
 
 Console sign-in follows the ordinary Aglit login page in the same host window,
 with its return URL pinned to the Console origin. Pipeline login preserves that

@@ -30,11 +30,7 @@ env.CLOUDFLARE_API_TOKEN = auth.resolveCloudflareDeployToken();
 env.CLOUDFLARE_ACCOUNT_ID ||= '8ccd8a0c0c37fbe50594937c55680004';
 env.MODEL_PROXY_CLOUDFLARE_TUNNEL_ID ||= '0f2a01cc-7d67-4f11-a034-c7fef06470b3';
 env.MODEL_PROXY_PUBLIC_HOSTNAME ||= 'models.aglit.ai';
-if (verifyOnly && ((env.MODEL_PROXY_MIKE_HOST || 'mike.tailnet.ts.net') !== 'mike.tailnet.ts.net' ||
-    (env.MODEL_PROXY_MIKE_USER || 'aglit') !== 'aglit' || env.CLOUDFLARE_ACCOUNT_ID !== '8ccd8a0c0c37fbe50594937c55680004' ||
-    env.MODEL_PROXY_CLOUDFLARE_TUNNEL_ID !== '0f2a01cc-7d67-4f11-a034-c7fef06470b3' || env.MODEL_PROXY_PUBLIC_HOSTNAME !== 'models.aglit.ai')) {
-  throw new Error('Production verification requires the existing original Mike and model tunnel identity.');
-}
+if (!env.MODEL_PROXY_DEPLOY_HOST || !env.MODEL_PROXY_DEPLOY_USER || !env.MODEL_PROXY_DEPLOY_SERVICE_DIR) throw Error('Set up the model proxy deployment host, user and service directory');
 // Worktrees use the original operator credential file in place, never a copy.
 if (!env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY) {
   const common = git(['rev-parse', '--path-format=absolute', '--git-common-dir']);
@@ -62,7 +58,7 @@ const providerIdentity = result => {
   return JSON.stringify({ accountId: env.CLOUDFLARE_ACCOUNT_ID, tunnelId: result.tunnel_id, version: result.version, configSha256: createHash('sha256').update(JSON.stringify(result.config)).digest('hex') });
 };
 const beforeProvider = verifyOnly ? providerIdentity(value.result) : null;
-const remote = `${env.MODEL_PROXY_MIKE_USER || 'aglit'}@${env.MODEL_PROXY_MIKE_HOST || 'mike.tailnet.ts.net'}`;
+const remote = `${env.MODEL_PROXY_DEPLOY_USER}@${env.MODEL_PROXY_DEPLOY_HOST}`;
 const bypassMemoryLimits = process.env.AGLIT_PACKAGE_CD_BYPASS_MEMORY_LIMITS === '1';
 if (bypassMemoryLimits) console.warn('[model-proxy deploy] Temporary physical-memory-pressure admission bypass enabled; disk and release proofs remain required.');
 const inspectCurrent = () => execFileSync('ssh', ['-o', 'BatchMode=yes', ...(verifyOnly ? ['-o', 'ConnectTimeout=10'] : []), remote, 'python3 - ' + servingPort], {
@@ -189,7 +185,7 @@ else: raise RuntimeError('No unused model candidate listeners available')
 `,
 });
 const current = JSON.parse(inspectCurrent());
-const healthResponse = await fetch(`http://${env.MODEL_PROXY_MIKE_HOST || 'mike.tailnet.ts.net'}:${servingPort}/health`, { signal: AbortSignal.timeout(10000) });
+const healthResponse = await fetch(`http://${env.MODEL_PROXY_DEPLOY_HOST}:${servingPort}/health`, { signal: AbortSignal.timeout(10000) });
 const health = await healthResponse.json();
 if (!healthResponse.ok || !health.ok || !health.codexHomePoolSize || health.codexForceReasoningEffort !== null) {
   throw new Error('Current model service policy cannot be preserved by normal promotion.');
@@ -198,9 +194,9 @@ const release = verifyOnly ? current.identity?.releaseId : `package-${source.sli
 if (verifyOnly && !release) throw new Error('Exact saved model release identity unavailable.');
 Object.assign(env, current.environment, {
   MODEL_PROXY_SOURCE_COMMIT: source,
-  MODEL_PROXY_MIKE_SERVICE_DIR: current.matchesBuild ? current.directory : `/Users/aglit/aglit-model-proxy-${release}`,
-  MODEL_PROXY_MIKE_LAUNCHD_LABEL: current.matchesBuild ? current.label : `ai.aglit.model-proxy.${release}`,
-  MODEL_PROXY_MIKE_REFERENCE_LAUNCHD_LABEL: current.label,
+  MODEL_PROXY_DEPLOY_SERVICE_DIR: current.matchesBuild ? current.directory : `/Users/aglit/aglit-model-proxy-${release}`,
+  MODEL_PROXY_DEPLOY_LAUNCHD_LABEL: current.matchesBuild ? current.label : `ai.aglit.model-proxy.${release}`,
+  MODEL_PROXY_DEPLOY_REFERENCE_LAUNCHD_LABEL: current.label,
   MODEL_PROXY_SHARED_NODE_RUNTIME: current.nodeRuntime,
   MODEL_PROXY_PORT: String(current.port), MODEL_PROXY_HTTP2_PORT: String(current.http2),
   MODEL_PROXY_RELEASE_ID: release,
@@ -208,7 +204,7 @@ Object.assign(env, current.environment, {
   MODEL_PROXY_EXPECTED_GROK_HOME_POOL_SIZE: String(health.grokHomePoolSize),
 });
 const deploy = flag => {
-  const child = spawnSync(process.execPath, [join(root, 'packages/model-proxy-service/scripts/deploy-mike.mjs'), flag], { cwd: root, env, stdio: 'inherit', ...(verifyOnly ? {timeout:600000} : {}) });
+  const child = spawnSync(process.execPath, [join(root, 'packages/model-proxy-service/scripts/deploy-instance.mjs'), flag], { cwd: root, env, stdio: 'inherit', ...(verifyOnly ? {timeout:600000} : {}) });
   if (child.error) {
     if (verifyOnly) throw new Error('Read-only model verification did not finish within its ten-minute command budget.');
     throw child.error;
@@ -242,7 +238,7 @@ try {
     input: `import glob,hashlib,json,os,plistlib,re,shlex,shutil,stat,subprocess,time
 home=os.path.expanduser('~')
 deadline=time.monotonic()+30
-keep=${JSON.stringify([env.MODEL_PROXY_MIKE_SERVICE_DIR, current.directory])}
+keep=${JSON.stringify([env.MODEL_PROXY_DEPLOY_SERVICE_DIR, current.directory])}
 def run(args):
  if time.monotonic()>=deadline:raise RuntimeError('retention budget exhausted')
  return subprocess.run(args,capture_output=True,text=True,timeout=min(5,deadline-time.monotonic()))

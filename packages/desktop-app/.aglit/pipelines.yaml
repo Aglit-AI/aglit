@@ -24,7 +24,6 @@ inputs:
   - ../host-app/electron
   - ../cli/src
   - ../model-proxy-service/src
-  - ../pipeline-app/data/managed-device-registry.json
   - ../public-api/src/worker
   - ../public-api/company-assets
 stages:
@@ -54,7 +53,7 @@ stages:
               runner:
                 platform: darwin
               acceptance:
-                target: miki
+                target: mac
                 feature: version
                 candidate: verify-canary
               agent: |
@@ -74,7 +73,7 @@ stages:
               runner:
                 platform: darwin
               acceptance:
-                target: miki
+                target: mac
                 feature: cold-launch
                 candidate: verify-canary
               agent: |
@@ -94,7 +93,7 @@ stages:
               runner:
                 platform: darwin
               acceptance:
-                target: miki
+                target: mac
                 feature: send-message
                 candidate: verify-canary
               agent: |
@@ -111,7 +110,7 @@ stages:
               runner:
                 platform: darwin
               acceptance:
-                target: miki
+                target: mac
                 feature: follow-up
                 candidate: verify-canary
               agent: |
@@ -132,7 +131,7 @@ stages:
               runner:
                 platform: darwin
               acceptance:
-                target: miki
+                target: mac
                 feature: tools
                 candidate: verify-canary
               agent: |
@@ -153,7 +152,7 @@ stages:
               runner:
                 platform: darwin
               acceptance:
-                target: miki
+                target: mac
                 feature: approvals
                 candidate: verify-canary
               agent: |
@@ -173,7 +172,7 @@ stages:
               runner:
                 platform: darwin
               acceptance:
-                target: miki
+                target: mac
                 feature: clarification
                 candidate: verify-canary
               agent: |
@@ -193,7 +192,7 @@ stages:
               runner:
                 platform: darwin
               acceptance:
-                target: miki
+                target: mac
                 feature: stream-input
                 candidate: verify-canary
               agent: |
@@ -213,7 +212,7 @@ stages:
               runner:
                 platform: darwin
               acceptance:
-                target: miki
+                target: mac
                 feature: reconnect
                 candidate: verify-canary
               agent: |
@@ -234,7 +233,7 @@ stages:
               runner:
                 platform: darwin
               acceptance:
-                target: miki
+                target: mac
                 feature: google-oauth
                 candidate: verify-canary
               agent: |
@@ -250,7 +249,7 @@ stages:
               runner:
                 platform: darwin
               acceptance:
-                target: miki
+                target: mac
                 feature: browser-proof
                 candidate: verify-canary
               agent: |
@@ -267,7 +266,7 @@ stages:
               runner:
                 platform: darwin
               acceptance:
-                target: miki
+                target: mac
                 feature: terminal-proof
                 candidate: verify-canary
               agent: |
@@ -283,7 +282,7 @@ stages:
               runner:
                 platform: darwin
               acceptance:
-                target: miki
+                target: mac
                 feature: two-factor
                 candidate: verify-canary
               agent: |
@@ -300,7 +299,7 @@ stages:
               runner:
                 platform: darwin
               acceptance:
-                target: miki
+                target: mac
                 feature: agent-settings
                 candidate: verify-canary
               agent: |
@@ -317,7 +316,7 @@ stages:
                 model: gpt-6-luna
                 reasoningEffort: low
               acceptance:
-                target: miki
+                target: mac
                 feature: pipelines
                 candidate: verify-canary
               agent: |
@@ -366,7 +365,7 @@ stages:
               runner:
                 platform: darwin
               acceptance:
-                target: joe
+                target: windows
                 feature: version
                 candidate: verify-canary
               agent: |
@@ -386,7 +385,7 @@ stages:
               runner:
                 platform: darwin
               acceptance:
-                target: joe
+                target: windows
                 feature: cold-launch
                 candidate: verify-canary
               agent: |
@@ -406,7 +405,7 @@ stages:
               runner:
                 platform: darwin
               acceptance:
-                target: joe
+                target: windows
                 feature: send-message
                 candidate: verify-canary
               agent: |
@@ -423,7 +422,7 @@ stages:
               runner:
                 platform: darwin
               acceptance:
-                target: joe
+                target: windows
                 feature: follow-up
                 candidate: verify-canary
               agent: |
@@ -444,7 +443,7 @@ stages:
               runner:
                 platform: darwin
               acceptance:
-                target: joe
+                target: windows
                 feature: tools
                 candidate: verify-canary
               agent: |
@@ -465,7 +464,7 @@ stages:
               runner:
                 platform: darwin
               acceptance:
-                target: joe
+                target: windows
                 feature: approvals
                 candidate: verify-canary
               agent: |
@@ -485,7 +484,7 @@ stages:
               runner:
                 platform: darwin
               acceptance:
-                target: joe
+                target: windows
                 feature: clarification
                 candidate: verify-canary
               agent: |
@@ -505,7 +504,7 @@ stages:
               runner:
                 platform: darwin
               acceptance:
-                target: joe
+                target: windows
                 feature: stream-input
                 candidate: verify-canary
               agent: |
@@ -525,7 +524,7 @@ stages:
               runner:
                 platform: darwin
               acceptance:
-                target: joe
+                target: windows
                 feature: reconnect
                 candidate: verify-canary
               agent: |
@@ -546,7 +545,7 @@ stages:
               runner:
                 platform: darwin
               acceptance:
-                target: joe
+                target: windows
                 feature: google-oauth
                 candidate: verify-canary
               agent: |
@@ -562,7 +561,7 @@ stages:
               runner:
                 platform: darwin
               acceptance:
-                target: joe
+                target: windows
                 feature: browser-proof
                 candidate: verify-canary
               agent: |
@@ -579,7 +578,7 @@ stages:
               runner:
                 platform: darwin
               acceptance:
-                target: joe
+                target: windows
                 feature: terminal-proof
                 candidate: verify-canary
               agent: |
@@ -595,7 +594,7 @@ stages:
               runner:
                 platform: darwin
               acceptance:
-                target: joe
+                target: windows
                 feature: two-factor
                 candidate: verify-canary
               agent: |
@@ -612,7 +611,7 @@ stages:
               runner:
                 platform: darwin
               acceptance:
-                target: joe
+                target: windows
                 feature: agent-settings
                 candidate: verify-canary
               agent: |
@@ -629,7 +628,7 @@ stages:
                 model: gpt-6-luna
                 reasoningEffort: low
               acceptance:
-                target: joe
+                target: windows
                 feature: pipelines
                 candidate: verify-canary
               agent: |
