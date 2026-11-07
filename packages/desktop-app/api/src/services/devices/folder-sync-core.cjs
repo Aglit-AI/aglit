@@ -593,6 +593,7 @@ class FolderSyncCore {
     const key=record.employeeId+'/'+record.folder.id,receipt=await json(this.locations(record.employeeId,record.folder.id).receipt,{});
     if((this.dirty.has(key)||(receipt.retry_at||0)<=this.now())&&!this.jobs.has(key)){this.dirty.delete(key);await this.run(record.scope,record.folder.id).catch(()=>{});}
   }}}
+  get activeTransfers(){return this.jobs.size;}
   start(){if(this.timer)return;this.closed=false;this.timer=setInterval(()=>this.wake(),30000+Math.floor(Math.random()*5000));this.timer.unref();this.wake();}
   stop(){this.closed=true;clearInterval(this.timer);clearTimeout(this.wakeTimer);this.timer=null;for(const {watcher}of this.watches.values())watcher.close();this.watches.clear();this.sessions.clear();this.outbound.clear();}
 }
