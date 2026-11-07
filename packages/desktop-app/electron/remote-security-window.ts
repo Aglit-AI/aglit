@@ -90,7 +90,7 @@ export function initializeRemoteSecurityWindow(sessions: RemoteSessionService) {
       try {
         created = new BrowserWindow({ width: 480, height: 520, frame: false, resizable: false, minimizable: false, maximizable: false,
           title: `${app.getName()} — Approve remote device`, show: false, autoHideMenuBar: true, backgroundColor: '#ffffff',
-          webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
+          webPreferences: { preload: path.join(__dirname, 'remote-security-preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
       } finally {
         opening.delete(identity);
       }

@@ -272,8 +272,10 @@ if (typeof window !== 'undefined') {
 root.render(
   <StartupErrorBoundary>
     <QueryClientProvider client={queryClient}>
-      {window.location.pathname==='/account/server'?<Suspense fallback={<div role="status">Loading account setup…</div>}><AccountServerPage/></Suspense>:startupSearchParams.get('aglitSecurityCodeWindow') === '1' && isElectronDesktopContext() ? (
-        <Suspense fallback={null}><RemoteSecurityWindow /></Suspense>
+      {window.location.pathname==='/account/server'?<Suspense fallback={<div role="status">Loading account setup…</div>}><AccountServerPage/></Suspense>:startupSearchParams.get('aglitSecurityCodeWindow') === '1' ? (
+        typeof (window as unknown as { aglitRemoteSecurity?: { request?: unknown } }).aglitRemoteSecurity?.request === 'function'
+          ? <Suspense fallback={null}><RemoteSecurityWindow /></Suspense>
+          : <main role="status">Device approval is unavailable. Reopen this request from Aglit on this computer.</main>
       ) : isDedicatedLocalRemoteDesktopHostPath ? (
         <Suspense fallback={null}>
           <RemoteDesktopWebRtcHostProvider sessionId={null}>
