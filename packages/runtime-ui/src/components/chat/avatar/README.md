@@ -128,3 +128,5 @@ Source/asset inspection and bounded compilation do not establish product accepta
 Record actual dev.aglit.ai evidence and remaining gaps in the current rolling dev PR.
 
 Expression GIFs stay mounted and preload through SecureImage; the previous decoded portrait remains visible until its replacement loads. Listening holds for 450ms across syllable gaps to avoid rapid pose changes. The waist-up Lucas cutout is bottom-aligned to the scene edge and illustrated foreground ledge, rather than positioned as a full-body figure on the floor. Explicit custom voices still take precedence over the youthful Breeze/Maple defaults.
+
+Lucas male v5 is the approved full-body trainer design. All eight atlas cells share an identical 233×510 opaque silhouette bound after extraction. Idle uses neutral/blink/neutral only; looking/listening/thinking contain no Happy/frown/surprised frames. Emotion art is selected exclusively by explicit named agent actions. His calibrated mouth is x48.5%, y38.1%, width7%, height2.2%. Female remains unchanged while the male design is integrated first.
