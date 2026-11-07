@@ -80,7 +80,7 @@ export class LinuxComputer {
       await commit();
       } finally { releaseRefresh(); }
     })();
-    void this.preparation.catch(error => { this.preparationFailed = true; linuxPreviewDiagnostic('guest-preparation-failed'); this.output('Linux could not start: ' + error.message + '\n'); });
+    void this.preparation.catch(error => { this.preparationFailed = true; linuxPreviewDiagnostic('guest-preparation-failed'); this.output((this.nativeAndroid ? 'Computer could not start: ' : 'Linux could not start: ') + error.message + '\n'); });
   }
   private async request(action: string, input: Record<string, string> = {}) {
     await this.ready();
