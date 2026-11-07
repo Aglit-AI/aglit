@@ -2962,12 +2962,10 @@ export async function getWorkspaceDeviceAssignments(
     throw new Error('Every workspace employee requires a primary laptop assignment');
   }
   validateEmployeeManagement(deviceAssignments);
-  const { extendAttachedDeviceAssignments } = await import('../devices/agent-device-settings');
-  const extendedAssignments = await extendAttachedDeviceAssignments(storageManager, workspaceId, deviceAssignments);
   return teamDeviceId === undefined
-    ? extendedAssignments
+    ? deviceAssignments
     : selectEmployeeTeamAssignments(
-        extendedAssignments,
+        deviceAssignments,
         context.manifest.resources.employeeTeams ?? [],
         teamDeviceId
       );
@@ -2975,21 +2973,6 @@ export async function getWorkspaceDeviceAssignments(
 
 // Compatibility for existing callers; all devices use the same team enrollment.
 export const getManagedWorkspaceDeviceAssignments = getWorkspaceDeviceAssignments;
-
-export async function getWorkspaceEnrollmentTeam(
-  storage: FileStorageManager, workspaceId: string, deviceId: string
-): Promise<{ teamId: string; assignments: EmployeeDeviceAssignment[] } | null> {
-  const aliases = new Set(getWorkspaceReferenceIdAliases(workspaceId));
-  const reference = (await listPackageReferences(storage)).find(candidate => referenceIdMatches(aliases, candidate.id));
-  if (!reference) return null;
-  const context = await loadPackageContextFromReference(storage, reference);
-  if (!context) return null;
-  const teams = (context.manifest.resources.employeeTeams ?? []).filter(team =>
-    team.managerDeviceId === deviceId || team.icDeviceIds.includes(deviceId));
-  if (teams.length !== 1) return null;
-  return { teamId: teams[0].id,
-    assignments: await getWorkspaceDeviceAssignments(storage, workspaceId, deviceId) };
-}
 
 export async function getManagedWorkspaceTicketAuthority(storage: FileStorageManager, workspaceId: string, deviceId: string) {
   const aliases = new Set(getWorkspaceReferenceIdAliases(workspaceId));
