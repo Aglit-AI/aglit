@@ -492,6 +492,30 @@
       "matchOffset": 65,
       "matchBytes": 17,
       "matchSha256": "c8cd3c6427301eaf6665bccacd65ddb614527acc843a15463e3faba57124c351"
+    },
+    {
+      "role": "generated-gmail-send-as-endpoint",
+      "category": "developer-profile",
+      "sourcePath": "packages/root-workspace/src/tools/custom_web_gmail/actions/generated/impl.ts",
+      "sourceSnippet": "`https://gmail.googleapis.com/gmail/v1/users/me/settings/sendAs/${encodeURIComponent(fromEmail)}`",
+      "sourceSnippetSha256": "f78aa184ba39cf6cb00e70fceb110d058d21d37b5ad2501743d6d19720d569f6",
+      "context": "`https://gmail.googleapis.com/gmail/v1/users/me/settings/sendAs/${encodeURIComponent(fromEmail)}`",
+      "contextSha256": "f78aa184ba39cf6cb00e70fceb110d058d21d37b5ad2501743d6d19720d569f6",
+      "matchOffset": 38,
+      "matchBytes": 10,
+      "matchSha256": "76b3a3ca8dc2b6e9a52929f390b67c0e7e96cb2c71d508b994f1b791e511aaeb"
+    },
+    {
+      "role": "generated-gmail-send-endpoint",
+      "category": "developer-profile",
+      "sourcePath": "packages/root-workspace/src/tools/custom_web_gmail/actions/generated/impl.ts",
+      "sourceSnippet": "'https://gmail.googleapis.com/gmail/v1/users/me/messages/send'",
+      "sourceSnippetSha256": "a73c682abe86ae84981d10a072f07bd0047e48e75388380057c4bcf2c3dfbc13",
+      "context": "'https://gmail.googleapis.com/gmail/v1/users/me/messages/send'",
+      "contextSha256": "a73c682abe86ae84981d10a072f07bd0047e48e75388380057c4bcf2c3dfbc13",
+      "matchOffset": 38,
+      "matchBytes": 10,
+      "matchSha256": "76b3a3ca8dc2b6e9a52929f390b67c0e7e96cb2c71d508b994f1b791e511aaeb"
     }
   ]
 }
