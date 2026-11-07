@@ -17,6 +17,7 @@ export function useMobileChatViewport(): void {
       owners.add(owner);
       if (releaseViewport) return;
       const root = document.documentElement;
+      const appRoot = document.getElementById('root');
       const nativeMobile = Boolean(mobileNativeRuntimeBridge());
       if (nativeMobile) root.dataset.aglitNativeRuntime = "mobile";
       const viewport = window.visualViewport;
@@ -31,7 +32,10 @@ export function useMobileChatViewport(): void {
           if (window.scrollX || window.scrollY || viewport.offsetTop > 0) {
             window.scrollTo({ left: 0, top: 0, behavior: "instant" });
           }
-          for (const element of [root, document.body]) {
+          // WebKit also scrolls overflow:hidden ancestors to reveal a focused
+          // editor. Reset the app root as well as the document; nested chat
+          // panels retain their own scroll positions.
+          for (const element of [root, document.body, appRoot]) {
             if (element && (element.scrollLeft || element.scrollTop)) {
               element.scrollTo({ left: 0, top: 0, behavior: "instant" });
             }
@@ -60,7 +64,7 @@ export function useMobileChatViewport(): void {
         frame = window.requestAnimationFrame(resetOuterScroll);
       };
       const onOuterScroll = (event: Event) => {
-        if ([window, document, root, document.body].some(target => target === event.target)) {
+        if ([window, document, root, document.body, appRoot].some(target => target === event.target)) {
           update();
         }
       };
