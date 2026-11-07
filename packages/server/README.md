@@ -2,11 +2,11 @@
 
 Self-hosted, single-instance Aglit API/auth gateway and outbound device relay. Runs on Unix with Node 24+, listening only on loopback. Put your HTTPS reverse proxy in front. Configure company-owned OIDC servers or a company-owned Google OAuth web client; no Aglit Google, Stripe or Cloudflare credentials are needed. Storage stays in the supplied private state directory. No Cloudflare deployment or resource provisioning occurs.
 
-Internal and unpublished. Updated source clients include company endpoint selection and OIDC login. Existing released apps require a release containing these changes. Native Desktop starts the outbound company relay after the user enables Anywhere Access through its existing local OS-authenticated settings.
+Staging prereleases are distributed through the explicit npm `staging` tag. Pin the resolved prerelease version in your deployment lockfile. Updated clients include company endpoint selection and OIDC login. Existing released apps require a release containing these changes. Native Desktop starts the outbound company relay after the user enables Anywhere Access through its existing local OS-authenticated settings.
 
 ## Quick start: company endpoint and login
 
-1. Install the reviewed archive with `npm install /path/to/aglit-ai-server-VERSION.tgz` (npm publication is pending).
+1. Install the staging prerelease with `npm install --save-exact @aglit-ai/server@staging`. Reviewed local archives remain available for private qualification.
 2. Copy `node_modules/@aglit-ai/server/examples/server.json` to `/etc/aglit/server.json`. Set `publicOrigin` to your HTTPS hostname, for example `https://aglit.company.com`.
 3. Set your company OIDC issuer, client ID, provider name and HTTPS icon URL. For Google, use `node_modules/@aglit-ai/server/examples/google.json` with your own Google Web OAuth application.
 4. Register `https://aglit.company.com/auth/providers/work/callback` with your identity provider. Each additional provider, including Google, uses its own configured ID and callback.
@@ -46,13 +46,13 @@ The server can explicitly enable the canonical Google and Apple native providers
 
 Optional `billing` accepts `provider: "stripe"`, `mode: "test"`, `secretKeyEnv`, `webhookSecretEnv` and `proPriceId`. The explicit private bindings must contain a test-mode Stripe key and webhook signing secret; the runtime rejects live keys for this sandbox option. It binds the existing canonical billing implementation, including its Web field names. Billing remains disabled when this option is absent. Email and other native providers are not enabled by these options.
 
-For a private staging/development fleet, explicitly select `environment: "staging"` (or `"development"`), `deviceTransport: "tailscale"` and `tailscaleOrigins: {"ENROLLED-DEVICE-ID":"https://ORIGINAL-HOST.TAILNET.ts.net"}`. Only exact validated HTTPS Tailscale Serve origins are admitted; the API does not fall back to public device ingress. Enrollment, application encryption and OS approval remain mandatory. Production installations retain the normal outbound relay default. The package includes the real notification-capability worker through its canonical internal service binding; it does not create an external notification endpoint.
+For a private staging/development fleet, explicitly select `environment: "staging"` (or `"development"`), `deviceTransport: "tailscale"` and `tailscaleOrigins: {"ENROLLED-DEVICE-ID":"COMPUTER_TAILSCALE_HTTPS_ORIGIN"}`. Only exact validated HTTPS Tailscale Serve origins are admitted; the API does not fall back to public device ingress. Enrollment, application encryption and OS approval remain mandatory. Production installations retain the normal outbound relay default. The package includes the real notification-capability worker through its canonical internal service binding; it does not create an external notification endpoint.
 
 Successful built-in and OIDC account logins use the same disclosed unlicensed local email ledger. An absent remote collector stays absent. Valid enterprise licensing disables both paths.
 
-## Nonpublished staging qualification
+## Staging qualification and publication
 
-`build.cjs --qualification-only --license-public-key PUBLIC-KEY-FILE` embeds an explicitly selected existing qualification PUBLIC authority and records that classification in the audited package. It never reads a publisher private key or creates a license. Such artifacts refuse production environment configuration; they are for private nonpublished development/staging qualification only. Selecting a real production publisher authority and publication remain separate approvals. An unlicensed qualification runtime retains the disclosed local login ledger.
+`build.cjs --qualification-only --license-public-key PUBLIC-KEY-FILE` embeds an explicitly selected existing qualification PUBLIC authority and records that classification in the audited package. It never reads a publisher private key or creates a license. Such artifacts refuse production environment configuration; they are for development/staging qualification only. Explicit staging publication uses `scripts/publish-staging.cjs`, an immutable prerelease version and only the npm `staging` tag. Production tags and the production publisher authority remain separate. An unlicensed qualification runtime retains the disclosed local login ledger.
 
 ## Connect a desktop outward
 
@@ -108,3 +108,5 @@ From the canonical checkout, run `node packages/server/scripts/build.cjs --licen
 Use `node packages/server/scripts/pack.cjs --outdir /absolute/private/artifacts` from the checkout. It stages only allowed files outside the checkout, uses empty npm configuration and a clean environment, and packs offline with lifecycle scripts disabled. It audits the exact tarball before copying it to the artifact directory. You can re-run `node packages/server/scripts/audit-package.cjs /absolute/package.tgz` separately. The archive must match the exact member allowlist and pass the credential/privacy scan. Do not publish a qualification artifact compiled with a throwaway test authority. Release/publication and selection of the actual publisher authority require separate approval. The existing proprietary LICENSE applies; obtain an enterprise agreement for commercial license terms.
 
 The compiled package is minified with identifier mangling. This discourages casual inspection but cannot hide reporting or prevent modification by a server operator. No claim of tamper-proof enforcement is made.
+
+The staging publisher checks the exact package inventory, private identity policy, hosted review-account data, credentials, paths and private network names before publication and again on the registry download. Hosted store-review accounts and demo-mail routing defaults are excluded from the self-hosted build. Required upstream license notices remain included. Operator credentials, account state and signing private keys stay outside the package.

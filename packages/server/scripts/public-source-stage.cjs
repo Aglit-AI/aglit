@@ -1,6 +1,7 @@
 const fs=require('node:fs'),path=require('node:path');
 const {builtinModules}=require('node:module');
 const esbuild=require('esbuild');
+const {publicSourceContent,isPrivateIdentitySource}=require('./public-source-content.cjs');
 const emptyData={
  'managed-device-registry.json':[],
  'hosted-sites.json':[],
@@ -13,6 +14,7 @@ function publicInput(file,root){const relative=path.relative(root,file).split(pa
 async function stagePublicSource(root,pkg,temporary,aliases,define,entry=path.join(pkg,'src/worker.ts')){
  const resolvedBare=new Map();
  const plugin={name:'enterprise-public-source',setup(build){
+  build.onLoad({filter:/\.ts$/},args=>isPrivateIdentitySource(args.path)?{contents:publicSourceContent(args.path,fs.readFileSync(args.path)),loader:'ts'}:undefined);
   build.onResolve({filter:/.*/},args=>{if(args.path.startsWith('.')||path.isAbsolute(args.path)){const file=path.resolve(args.resolveDir,args.path),normalized=file.split(path.sep).join('/'),parts=normalized.split('/');if(normalized.includes('/pipeline-app/workspaces/')||parts.some(part=>part==='.env'||part.startsWith('.env.')||part==='.npmrc')||['.pem','.key','.p12','.pfx'].includes(path.extname(file)))throw Error('Private source import forbidden');}});
   build.onResolve({filter:/\.json$/},args=>{
    const file=path.resolve(args.resolveDir,args.path);
@@ -47,6 +49,7 @@ async function stagePublicSource(root,pkg,temporary,aliases,define,entry=path.jo
   const target=destination(file);if(!target.startsWith(stage+path.sep))throw Error('Source outside public staging root');
   fs.mkdirSync(path.dirname(target),{recursive:true,mode:0o700});
   if(privateData(file))fs.writeFileSync(target,JSON.stringify(emptyData[path.basename(file)]));
+  else if(isPrivateIdentitySource(file))fs.writeFileSync(target,publicSourceContent(file,fs.readFileSync(file)));
   else fs.copyFileSync(file,target);
  }
  for(const input of Object.keys(metadata.metafile.inputs)){
