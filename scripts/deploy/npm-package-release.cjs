@@ -260,7 +260,7 @@ async function main() {
       fs.writeFileSync(intentFile, JSON.stringify({...checked, accepted: true}) + '\n', {mode: 0o600});
     }
     console.log(JSON.stringify({...receipt, sourceCommit: revision, candidate, tag, runtimePins: manifest.aglitDesktopRuntimeVersions, accepted: true, published: false, availability: 'registry scan pending'}));
-    if (require('./npm-publication-pending.cjs').retainAcceptedPublication(manifest.name, manifest.version)) return;
+    if (!staging && require('./npm-publication-pending.cjs').retainAcceptedPublication(manifest.name, manifest.version)) return;
     // npm can delay availability while its own scanner runs. Never republish
     // after an accepted upload, or treat acceptance as a passing public check.
     for (let attempt = 0; attempt < 60; attempt++) {
