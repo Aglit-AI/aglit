@@ -6,7 +6,7 @@ import { resolveKeyBoundEmployeeScope } from './employee-device-scope';
 import { getManagedWorkspaceDeviceAssignments } from '../workspace/workspace-service';
 import { SystemSettingsService } from '../system-settings-service';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
-import { attachAgentDevice, detachAgentDevice, getAgentDeviceSettings, registerAgentDevice } from './agent-device-settings';
+import { attachAgentDevice, detachAgentDevice, getAgentDeviceSettings, getAgentAssignedDevices, registerAgentDevice } from './agent-device-settings';
 
 import { listDeviceInterfaces } from './app-device-surfaces';
 
@@ -37,6 +37,11 @@ export async function employeeDeviceSettings(args: Record<string, unknown>, cont
     return { scope, loadAssignments, assignments: await loadAssignments(), registry: undefined };
   })();
   await local.scope.assertCurrent();
+  if (args.action === 'list_devices')
+    return {success:true, action:args.action, employees:[{
+      employee_id:local.scope.employeeId, device_id:local.scope.primaryLaptopDeviceId,
+      devices:getAgentAssignedDevices(local.scope,local.assignments,local.registry),
+    }]};
   if (args.action === 'list_device_interfaces')
     return {success:true, action:args.action, interfaces:await listDeviceInterfaces(local.scope)};
   const inventory = args.action === 'register_device'

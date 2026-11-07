@@ -81,6 +81,12 @@ export async function extendAttachedDeviceAssignments(storage: FileStorageManage
   return merged;
 }
 
+/** Read saved assignments without probing USB devices, booting simulators or controlling a window. */
+export function getAgentAssignedDevices(scope: RegisteredDeviceScope,
+  assignments: readonly EmployeeDeviceAssignment[], registry: RegisteredDeviceCatalog = catalog) {
+  return resolveEmployeeDeviceInventory(registry, assignments, scope).devices;
+}
+
 export async function getAgentDeviceSettings(storage: FileStorageManager, scope: DeviceSettingsScope,
   assignments: readonly EmployeeDeviceAssignment[], registry: RegisteredDeviceCatalog = catalog): Promise<RuntimeApi.AgentDeviceSettings> {
   await scope.assertCurrent();

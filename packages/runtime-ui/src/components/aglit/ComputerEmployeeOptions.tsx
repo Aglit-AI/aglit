@@ -1,9 +1,12 @@
+import { EmployeeDeviceList } from './EmployeeDeviceList';
+import { HoverScrollTitle } from '../chat/shared/HoverScrollTitle';
+import type { EmployeeDeviceInventoryState } from './useEmployeeDeviceInventory';
 import { useEffect, useRef, useState } from 'react';
 import { MonitorSmartphone, Power, Settings, Plus, Trash2 } from 'lucide-react';
 import { SecureImage } from '../shared/SecureMedia';
 import { EmployeeStreamThumbnail } from './EmployeeStreamThumbnail';
 
-export type ComputerEmployeeOption = { id: string; name: string; canStop?: boolean; canDelete?: boolean; canSelect?: boolean; preview?: string; desktopPreview?: string; platform?: 'mac' | 'win' | 'linux'; background?: string; description?: string; group?: string };
+export type ComputerEmployeeOption = { id: string; hostDeviceId?: string; name: string; canStop?: boolean; canDelete?: boolean; canSelect?: boolean; preview?: string; desktopPreview?: string; platform?: 'mac' | 'win' | 'linux'; background?: string; description?: string; group?: string };
 export type ComputerEmployeeSource = {
   label: string;
   grouped?: boolean;
@@ -17,7 +20,7 @@ export type ComputerEmployeeSource = {
 };
 
 /** One catalog lifecycle for native local computers and authenticated remote directories. */
-export function ComputerEmployeeOptions({ source, onClose }: { source: ComputerEmployeeSource; onClose(): void }) {
+export function ComputerEmployeeOptions({ source, onClose, inventory }: { source: ComputerEmployeeSource; onClose(): void; inventory?: EmployeeDeviceInventoryState }) {
   const [computers, setComputers] = useState<ComputerEmployeeOption[]>([]);
   const [cursor, setCursor] = useState<string>();
   const [busy, setBusy] = useState(true), [error, setError] = useState('');
@@ -75,7 +78,11 @@ export function ComputerEmployeeOptions({ source, onClose }: { source: ComputerE
     {label && <h3 className="px-3 pb-1 pt-3 text-xs font-semibold text-neutral-500">{label}</h3>}
     {options.map(computer => <div key={computer.id} className="flex items-center gap-2 rounded-xl px-3 py-2 hover:bg-neutral-50">
       <button type="button" disabled={busy || computer.canSelect === false} onClick={() => void act(computer.id)} className="flex min-h-12 min-w-0 flex-1 items-center gap-3 text-left text-sm font-semibold text-neutral-950 disabled:opacity-50">
-        {computer.desktopPreview ? <EmployeeStreamThumbnail src={computer.desktopPreview} platform={computer.platform} className="h-12 w-16 shrink-0 rounded-lg" /> : <span style={computer.background ? { backgroundColor: computer.background } : undefined} className="relative grid h-12 w-16 shrink-0 place-items-center overflow-hidden rounded-lg bg-neutral-100 text-neutral-500"><MonitorSmartphone size={20} aria-hidden="true" />{computer.preview && <SecureImage src={computer.preview} alt="" loading="eager" className="absolute inset-0 h-full w-full object-cover" fallback={<></>} />}</span>}<span><span className="block">{computer.name}</span>{computer.description && <span className="block text-xs font-normal text-neutral-500">{computer.description}</span>}</span>
+        {computer.desktopPreview ? <EmployeeStreamThumbnail src={computer.desktopPreview} platform={computer.platform} className="h-12 w-16 shrink-0 rounded-lg" /> : <span style={computer.background ? { backgroundColor: computer.background } : undefined} className="relative grid h-12 w-16 shrink-0 place-items-center overflow-hidden rounded-lg bg-neutral-100 text-neutral-500"><MonitorSmartphone size={20} aria-hidden="true" />{computer.preview && <SecureImage src={computer.preview} alt="" loading="eager" className="absolute inset-0 h-full w-full object-cover" fallback={<></>} />}</span>}<span className="min-w-0 flex-1"><span className="block">{computer.name}</span>{computer.description && <span className="block text-xs font-normal text-neutral-500">{computer.description}</span>}
+          {computer.hostDeviceId && <HoverScrollTitle holdToScroll pixelsPerSecond={18} label={`Devices for ${computer.name}`} className="mt-1 text-[11px] font-normal text-neutral-500">
+            <span className="inline-flex items-center gap-3"><EmployeeDeviceList deviceId={computer.hostDeviceId} employeeName={computer.name} inventory={inventory} includePrimary /></span>
+          </HoverScrollTitle>}
+        </span>
       </button>
       <button type="button" disabled={busy || !source.edit} onClick={() => void act(computer.id, 'edit')}
         title={`Agent settings for ${computer.name}`} aria-label={`Agent settings for ${computer.name}`} className="rounded-lg border border-neutral-200 p-2 text-neutral-600 hover:bg-neutral-100"><Settings size={14} aria-hidden="true" /></button>

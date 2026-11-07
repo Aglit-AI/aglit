@@ -1,3 +1,4 @@
+import { useEmployeeDeviceInventory } from './useEmployeeDeviceInventory';
 import { HoverScrollTitle } from '../chat/shared/HoverScrollTitle';
 import { EmployeeDeviceList } from './EmployeeDeviceList';
 import { resolveEmployeeSettingsTarget } from './employee-settings-target';
@@ -142,6 +143,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
   const [removalTarget, setRemovalTarget] = useState<{deviceId:string;name:string}|null>(null);
   const [actionError, setActionError] = useState('');
   const [isOpen, setIsOpen] = useState(false);
+  const deviceInventory = useEmployeeDeviceInventory(isOpen,selectedDeviceId);
   const [openingSelectorRefresh, setOpeningSelectorRefresh] = useState(false);
   const [pendingOpen, setPendingOpen] = useState(false);
   const [openingSelectedLabel, setOpeningSelectedLabel] = useState<string | null>(null);
@@ -568,7 +570,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
             <div className="min-h-0 overflow-y-auto overscroll-contain pb-1 pr-1 max-sm:flex-1 max-sm:px-2 max-sm:pb-[env(safe-area-inset-bottom)]">
               {actionError && <p role="alert" className="px-3 py-2 text-xs text-red-700">{actionError}</p>}
               <HostComputerOptions onClose={() => setIsOpen(false)} />
-              <MobileComputerEmployees includeRemote={useNativeEmployeeCatalog} onClose={() => setIsOpen(false)} />
+              <MobileComputerEmployees inventory={deviceInventory} includeRemote={useNativeEmployeeCatalog} onClose={() => setIsOpen(false)} />
               {employeeSections.map(section => (
                 <section key={section.id} aria-label={section.label} className="space-y-1">
                   <h3 className="px-3 pb-1 pt-3 text-xs font-semibold text-neutral-500">
@@ -661,12 +663,6 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
                               ) : (
                                 <>
                                   {option.label}
-                                  {device.employeeTeam ? (
-                                    <span className="text-xs font-normal">
-                                      {' '}
-                                      ({device.employeeTeam.role})
-                                    </span>
-                                  ) : null}
                                 </>
                               )}
                             </span>
@@ -676,7 +672,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
                               </span>
                             ) : null}
                             {deviceTypeLine ? (
-                              <HoverScrollTitle holdToScroll pixelsPerSecond={18}
+                              <HoverScrollTitle holdToScroll pixelsPerSecond={18} label={`Devices for ${option.label}`}
                                 className="mt-1 text-[11px] text-neutral-500">
                                 <span className="inline-flex items-center gap-3">
                                 <span className="inline-flex shrink-0 items-center gap-1.5">
@@ -687,7 +683,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
                                   <span>{deviceTypeLine}</span>
                                 </span>
                                 <EmployeeDeviceList deviceId={device.deviceId} employeeName={option.label}
-                                  selected={isSelected} knownDevices={device.attachedDevices} />
+                                  inventory={deviceInventory} knownDevices={device.attachedDevices} />
                                 </span>
                               </HoverScrollTitle>
                             ) : null}
