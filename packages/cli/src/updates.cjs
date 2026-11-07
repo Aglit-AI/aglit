@@ -9,7 +9,7 @@ const installation = require('./installation.cjs');
 const { control } = require('./control.cjs');
 const ownPackage = path.resolve(__dirname, '..');
 const identity = JSON.parse(fs.readFileSync(path.join(ownPackage, 'package.json'), 'utf8'));
-const channels = ['latest', 'canary', 'embedded'];
+const channels = ['latest', 'canary', 'embedded', 'staging'];
 const registry = 'https://registry.npmjs.org/';
 const stateFile = path.join(installation.root, 'cli-installation.json');
 const settingsFile = path.join(installation.root, 'cli-update-settings.json');
@@ -61,7 +61,7 @@ function validatePointer(value) {
   need(sha(fs.readFileSync(entry)) === value.sha256, 'Installed CLI entry changed'); return value;
 }
 function settings() {
-  if (!fs.existsSync(settingsFile)) return {channel: 'latest', automatic: true, revision: 0};
+  if (!fs.existsSync(settingsFile)) return {channel: installation.environment.name === 'staging' ? 'staging' : 'latest', automatic: true, revision: 0};
   const value = privateJson(settingsFile);
   need(value.kind === 'aglit-cli-update-settings-v1' && Object.keys(value).sort().join(',') === 'automatic,channel,kind,revision' && channels.includes(value.channel) &&
     typeof value.automatic === 'boolean' && Number.isSafeInteger(value.revision) && value.revision >= 0, 'Invalid CLI update settings');
@@ -140,7 +140,7 @@ function delegate(entry) {
 }
 async function manifest(name, selector) {
   need(/^@aglit-ai\/(?:cli|desktop-runtime-(?:darwin-arm64|win32-x64)(?:-part-\d{2})?)$/.test(name), 'Unexpected npm package');
-  if (!channels.includes(selector) && !/^runtime-(?:darwin-arm64|win32-x64)-(?:latest|canary|embedded)$/.test(selector)) compareVersions(selector, selector);
+  if (!channels.includes(selector) && !/^runtime-(?:darwin-arm64|win32-x64)-(?:latest|canary|embedded|staging)$/.test(selector)) compareVersions(selector, selector);
   const url = new URL(encodeURIComponent(name) + '/' + encodeURIComponent(selector), registry);
   const response = await fetch(url, {redirect: 'error', signal: AbortSignal.timeout(30000)});
   if (!response.ok) {
@@ -184,6 +184,7 @@ async function releaseManifests(cli, offeredRuntime) {
     if (alias) runtime = await manifest('@aglit-ai/cli', alias[1]);
     else { need(/^\d+\.\d+\.\d+$/.test(pin), 'Runtime bootstrap pin differs'); runtime = await manifest(name, pin); }
   }
+  require('./environment.cjs').assertDescriptor(runtime.aglitDesktopEnvironment);
   const nativeVersion = runtimeVersion(runtime), aliased = runtime.name === '@aglit-ai/cli';
   result.push({...runtime, installName: name});
   const entries = Object.entries(runtime.dependencies || {});
@@ -269,6 +270,7 @@ async function offers(selected) {
   need(match, 'Published CLI is missing its compatible Desktop runtime; release is incomplete. Current installation preserved.');
   const runtime = await manifest('@aglit-ai/cli', match[1]);
   runtimeVersion(runtime);
+  require('./environment.cjs').assertDescriptor(runtime.aglitDesktopEnvironment);
   return {cli, runtime};
 }
 async function status() {
@@ -580,6 +582,7 @@ function ensureWorker(runtimePid) {
   const script = path.join(packageDirectory(value.current.directory), 'src/update-worker.cjs'); installation.canonical(script);
   const log = fs.openSync(path.join(installation.root, 'updater.log'), 'a', 0o600);
   const env = {...process.env}; for (const key of Object.keys(env)) if (/^AGLIT_|^VITE_|^NODE_OPTIONS$|^NODE_PATH$|^ELECTRON_RUN_AS_NODE$/.test(key)) delete env[key];
+  env.AGLIT_CLI_ENVIRONMENT = installation.environment.name;
   if (installation.miniComputer) env.AGLIT_CLI_MINI_COMPUTER = '1';
   const child = spawn(process.execPath, [script, String(runtimePid)], {detached: true, windowsHide: true, env, stdio: ['ignore', log, log]}); child.on('error', () => {}); child.unref(); fs.closeSync(log);
 }
