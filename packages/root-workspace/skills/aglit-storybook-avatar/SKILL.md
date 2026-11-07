@@ -35,7 +35,7 @@ For landscape/portrait sizes, required black monitor placement, measured screen/
 
 New generated names use an explicit masculine/feminine catalog; do not infer gender from arbitrary names. Match new profile defaults to the selected catalog and preserve explicit voice choices. Current Codex defaults are masculine Breeze and feminine Maple, subject to the installed voice catalog.
 
-The default backdrop has landscape and portrait office assets. Keep character GIFs transparent and the room separate. Avatar mode hides floating stream thumbnails and puts the existing desktop stream inside the measured monitor opening; tapping it expands the normal computer view. The scene ends before the standard chat input. Use the normal header and composer. The opt-in person switch sits just above the input and appears only in voice mode.
+The default backdrop has landscape and portrait office assets. Keep character GIFs transparent and the room separate. Avatar mode hides floating stream thumbnails and puts the existing desktop stream inside the measured monitor opening; tapping it expands the normal computer view. The scene ends before the standard chat input. Use the normal header and composer. The opt-in person switch is a small card attached to the top edge of the standard input and appears only in voice mode.
 
 Happy is a bounded bounce action. Procedural wave/nod/bounce moves the character; it is not a skeletal or facial animation. GIF/image action replacements should preserve mouth calibration or supply their own speech frames. Do not add action buttons or replay expired actions on reopening. Honor reduced motion: disable decorative movement while retaining speech mouth feedback.
 

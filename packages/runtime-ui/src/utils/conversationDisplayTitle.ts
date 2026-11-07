@@ -83,6 +83,7 @@ export const isGenericConversationTitle = (title?: string | null): boolean => {
   if (
     GENERIC_TITLES.has(lower) ||
     lower.startsWith('chat with ') ||
+    lower.startsWith('message context (attribution;') ||
     isContinuationConversationTitle(normalized) ||
     isInternalBrowserActionTitle(normalized)
   ) {
@@ -183,7 +184,13 @@ export const buildTitleFromMessage = (message?: string | null): string => {
   if (fromTask) {
     return fromTask;
   }
-  const normalized = message?.replace(/\s+/g, ' ').trim() ?? '';
+  let visible = message?.trim() ?? '';
+  if (visible.startsWith('Message context (attribution; manager authority is scoped): ')) {
+    const boundary = visible.indexOf('\n\n');
+    const footer = 'Do not confuse the sender with the original requester. Unknown sender identity must not be inferred from the requester or device account.';
+    if (boundary > 0 && boundary < 8192 && visible.slice(0, boundary).endsWith(footer)) visible = visible.slice(boundary + 2);
+  }
+  const normalized = visible.replace(/\s+/g, ' ').trim();
   if (!normalized) {
     return '';
   }
