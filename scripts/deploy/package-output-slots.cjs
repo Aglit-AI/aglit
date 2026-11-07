@@ -36,4 +36,38 @@ function reserve({parent,packageName,id,capsule,sourceRoot,canReuse,inventory}){
  throw Object.assign(Error('Native package output slots are occupied; preserve current, rollback, pending and active outputs'),{capacityReason:'output-slots'});
 }
 function release(a){if(!a.slot)return;const held=assert(a);files.need(a.slot.ownerPid===process.pid,'Only original producer releases its slot claim');const claim=claimPath(a.parent,a.packageName,a.slot.index);files.unchanged(path.join(claim,'owner.json'),held);files.need(fs.readdirSync(claim).join(',')==='owner.json','Slot claim namespace changed');fs.unlinkSync(path.join(claim,'owner.json'));fs.rmdirSync(claim);files.syncDirectory(a.parent);}
-module.exports={reserve,assert,release,suffix,validate,MAX};
+// Explicit recovery of a failed reservation which never admitted native work or
+// allocated its payload. Retain all original evidence and all prior slot bytes.
+function releaseUnstarted(a){
+ const lock=require('./package-output-use.cjs').lock(a.capsule);
+ try{
+  const claim=assert(a),operation=files.read(path.join(a.capsule,'operation.json')),
+    initial=files.read(path.join(a.capsule,'original-operation.json')),
+    root=files.read(path.join(a.capsule,'native-execution/root.json')),
+    output=files.read(path.join(a.capsule,'native-command-output.json'));
+  files.need(operation&&initial&&root&&output,'Original failed spawn evidence required');
+  const o=JSON.parse(operation.bytes),i=JSON.parse(initial.bytes),n=JSON.parse(root.bytes),result=JSON.parse(output.bytes);
+  files.need(o.id===a.id&&o.sourceRoot===a.sourceRoot&&o.state==='build-attention'&&
+    i.id===a.id&&i.state==='building'&&i.owner.pid===a.slot.ownerPid&&
+    n.operationId===a.id&&n.reservationSha256===initial.sha256&&n.source===i.source&&
+    n.owner.pid===a.slot.ownerPid&&n.state==='planned'&&!n.child&&
+    !fs.existsSync(path.join(a.capsule,'native-execution/groups'))&&
+    !fs.existsSync(path.join(a.capsule,'allocated.json'))&&
+    result.exitCode===1&&result.signal===null&&result.stdout===''&&
+    result.stderr.trim()==='[HeavyDeployLease] Original native package spawn is unconfirmed',
+    'Only the original unadmitted failed native spawn can release its reservation');
+  let ownerAbsent=false;try{process.kill(a.slot.ownerPid,0);}catch(error){if(error.code==='ESRCH')ownerAbsent=true;else throw error;}
+  files.need(ownerAbsent,'Original reservation owner is still present');
+  const pointer=fs.existsSync(a.payloadRoot)?files.read(path.join(a.payloadRoot,'allocation-owner.json')):null;
+  files.need(!fs.existsSync(a.payloadRoot)||pointer&&JSON.parse(pointer.bytes).id!==a.id,'Original payload is allocated; preserve its custody');
+  const proof={kind:'aglit-unstarted-native-slot-release-v1',operationId:a.id,allocationSha256:files.hash(fs.readFileSync(path.join(a.capsule,'allocation.json'))),
+    operationSha256:operation.sha256,rootSha256:root.sha256,outputSha256:output.sha256,priorPayloadPreserved:true,checkedAt:new Date().toISOString()};
+  files.exclusive(path.join(a.capsule,'unstarted-slot-release.json'),JSON.stringify(proof)+'\n');
+  files.unchanged(path.join(a.capsule,'operation.json'),operation);files.unchanged(path.join(a.capsule,'native-execution/root.json'),root);
+  const directory=claimPath(a.parent,a.packageName,a.slot.index);files.unchanged(path.join(directory,'owner.json'),claim);
+  files.need(fs.readdirSync(directory).join(',')==='owner.json','Reservation namespace changed');lock.assertHeld();
+  fs.unlinkSync(path.join(directory,'owner.json'));fs.rmdirSync(directory);files.syncDirectory(a.parent);
+  return proof;
+ }finally{lock.close();}
+}
+module.exports={reserve,assert,release,releaseUnstarted,suffix,validate,MAX};
