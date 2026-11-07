@@ -1673,6 +1673,9 @@ const repairRemoteSessionAuth = async (
         const response = await fetch(buildUrlForContext(context, authPath), {
           method: 'POST',
           credentials: 'include',
+          // Repair is shared across callers, but its network read must not outlive
+          // the bounded outer auth check or hold the cross-tab repair lock forever.
+          signal: AbortSignal.timeout(15_000),
           headers: {
             ...headers,
             'X-Aglit-Bootstrap-Version': '2',

@@ -2870,7 +2870,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   });
 
   useRemoteBootstrapResumeRecovery(
-    isMobileEmbed &&
+    (isMobileEmbed || Boolean(effectiveDeviceId)) &&
       !isOAuthCallbackPending &&
       !hasOAuthCallbackFailed &&
       !showLoginDialog &&
@@ -2881,7 +2881,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       // to commit state or clear the new attempt's in-flight ownership.
       latestAuthCheckIdRef.current += 1;
       authCheckInFlightScopeRef.current = null;
-      if (!mobileBridgeReady) return;
+      if (isMobileEmbed && !mobileBridgeReady) return;
       void runAuthCheckRef.current();
     }
   );
