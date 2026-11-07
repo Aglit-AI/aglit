@@ -1103,6 +1103,19 @@ def inspect_entry(name, stream, length, depth, asar_context=None):
 
 def _inspect_entry(name, stream, length, depth, asar_context=None):
     public_path(name)
+    if name == 'dist/models/aglit-original.vrm' and TECHNICAL_LITERAL_PROVENANCE is not None:
+        need(0 < length <= 32 * 1024**2, 'source-vrm-proof')
+        body = stream.read(length + 1)
+        need(len(body) == length, 'entry-size')
+        try:
+            ranges = TECHNICAL_LITERAL_PROVENANCE.vrm_ranges(name, body)
+        except Exception:
+            raise Rejected('source-vrm-proof') from None
+        if ranges:
+            digest = scan_stream(io.BytesIO(body), length, public_ranges=ranges)
+            PUBLIC_BYTE_RANGES[(name, length, digest)] = ranges
+            return digest
+        stream = io.BytesIO(body)
     helper = (asar_context or {}).get('codex_computer_use', {}).get(name)
     if helper is not None:
         need(length == helper[0], 'public-codex-computer-use-proof-unavailable')

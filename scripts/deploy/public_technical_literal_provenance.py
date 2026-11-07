@@ -333,6 +333,9 @@ class Provenance:
         self._rules = tuple(rule for rule in _packet()
                             if rule['_snippet'] in blobs.get(rule['sourcePath'], b''))
 
+    def vrm_ranges(self, member, body):
+        return _vrm_png_ranges(self._source, member, body)
+
     def applies(self, member, platform):
         return any(_member_matches(rule['sourcePath'], member, platform, rule['role'])
                    for rule in self._rules)
@@ -371,3 +374,80 @@ class Provenance:
                         'maskStart': begin, 'maskEnd': begin + len(match)}
 
         return None
+
+
+def _vrm_png_ranges(source, member, body):
+    # Two measured email-shaped sequences are compressed texture bytes, not
+    # text. Admit only those exact spans in the original source-owned avatar.
+    # Every remaining byte, including JSON/PNG metadata, retains full scanning.
+    if (member != 'dist/models/aglit-original.vrm' or len(body) != 19537044
+            or _sha(body) != '49854ba9760a4a80e51d2a6683520b256411b56d2261bccab455b68b9968ddfc'):
+        return ()
+    import os
+    import struct
+    import subprocess
+    import zlib
+    asset = 'packages/desktop-app/public/models/aglit-original.vrm'
+    found = subprocess.run(['git', '--no-replace-objects', 'ls-tree', '-z', source, '--', asset],
+                           cwd=pathlib.Path(__file__).resolve().parents[2], stdin=subprocess.DEVNULL,
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20,
+                           env={**os.environ, 'GIT_NO_LAZY_FETCH': '1', 'GIT_OPTIONAL_LOCKS': '0'})
+    oid = '09a18331c3f538be598b4075711aa8f77c0e0294'
+    expected = ('100644 blob ' + oid + '\t' + asset + '\0').encode()
+    if (found.returncode != 0 or found.stdout != expected
+            or hashlib.sha1(b'blob ' + str(len(body)).encode() + b'\0' + body).hexdigest() != oid):
+        raise ValueError('Original avatar source required')
+    if struct.unpack('<4sII', body[:12]) != (b'glTF', 2, len(body)):
+        raise ValueError('Original GLB framing required')
+    json_size, json_kind = struct.unpack('<II', body[12:20])
+    if json_kind != 0x4e4f534a or not 0 < json_size <= 2 * 1024**2:
+        raise ValueError('Original GLB JSON required')
+    document = json.loads(body[20:20 + json_size])
+    binary = 28 + json_size
+    bin_size, bin_kind = struct.unpack('<II', body[20 + json_size:binary])
+    if bin_kind != 0x004e4942 or binary + bin_size != len(body):
+        raise ValueError('Original GLB binary framing required')
+    spans = (
+        (5621793, 5621801, 7, '21e363597eebd442ec6dd09036d2b447d1fda3ac9516420334b752dbc595a31d',
+         '50bb8ca775d1e139576574eee47bb78cda5d64303856f1ec71853e569693dfc2',
+         '065757c3598e66cf36f382631ddfb99d301a05f18c69dcba7ba0dae08d25e0f2'),
+        (8459421, 8459432, 8, 'ddb131b43cb6264958728b7457acb70d9101a4dd5351222b1ff90c64d15bd1a9',
+         '4b4754cb58579f75a5cb3a82f1fb59796322658c1b0f2a0d73f5748c1f4d83d8',
+         '8911f18209a43f7bbcee244f4430193eafa1bf1d752cb68ed356bf3d8b5f0636'),
+    )
+    for start, end, index, png_sha, span_sha, context_sha in spans:
+        image = document['images'][index]
+        view = document['bufferViews'][image['bufferView']]
+        at = binary + view.get('byteOffset', 0)
+        png = body[at:at + view['byteLength']]
+        if (image.get('mimeType') != 'image/png' or view.get('buffer', 0) != 0
+                or _sha(png) != png_sha or png[:8] != b'\x89PNG\r\n\x1a\n'
+                or _sha(body[start:end]) != span_sha or _sha(body[start - 32:end + 32]) != context_sha):
+            raise ValueError('Original PNG occurrence required')
+        position, data, inside, ended = 8, [], False, False
+        while position < len(png):
+            size = struct.unpack('>I', png[position:position + 4])[0]
+            kind = png[position + 4:position + 8]
+            chunk = png[position + 8:position + 8 + size]
+            if position + size + 12 > len(png):
+                raise ValueError('Closed PNG framing required')
+            crc = struct.unpack('>I', png[position + 8 + size:position + 12 + size])[0]
+            if zlib.crc32(kind + chunk) & 0xffffffff != crc:
+                raise ValueError('Original PNG checksum required')
+            if position == 8 and (kind != b'IHDR' or struct.unpack('>IIBBBBB', chunk) != (4096, 4096, 8, 6, 0, 0, 0)):
+                raise ValueError('Original texture dimensions required')
+            if kind == b'IDAT':
+                data.append(chunk)
+                inside |= at + position + 8 <= start < end <= at + position + 8 + size
+            if kind == b'IEND':
+                if size != 0 or position + 12 != len(png):
+                    raise ValueError('Closed PNG required')
+                ended = True
+            position += size + 12
+        decoder = zlib.decompressobj()
+        expected_size = 4096 * (4096 * 4 + 1)
+        decoded = decoder.decompress(b''.join(data), expected_size + 1)
+        if (not inside or not ended or not decoder.eof or decoder.unused_data or decoder.unconsumed_tail
+                or len(decoded) != expected_size or any(value > 4 for value in decoded[::4096 * 4 + 1])):
+            raise ValueError('Original decoded texture framing required')
+    return tuple((start, end) for start, end, *_ in spans)

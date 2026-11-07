@@ -104,7 +104,8 @@ function selectStagingSource(owner) {
   return {sourceCommit:source,sourceTree:value.sourceTree,selected:true,productionAccepted:false};
 }
 function stagingSelection(source) {
-  const file = path.join(os.homedir(), '.aglit-ai/pipelines/npm-cli-staging/selection.json');
+  const base = path.join(os.homedir(), '.aglit-ai/pipelines/npm-cli-staging');
+  const file = path.join(base, ...(process.platform === 'win32' ? ['custody'] : []), 'selection.json');
   const held = files.read(file); need(held, 'NPM_RUNTIME_STAGING_SELECTION_REQUIRED');
   const value = JSON.parse(held.bytes);
   need(value?.kind === 'build-only-immutable-input-projection' && value.role === 'operator-authorized-npm-staging' &&
