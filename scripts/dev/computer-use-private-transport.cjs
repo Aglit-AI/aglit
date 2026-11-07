@@ -21,11 +21,22 @@ function ensurePrivateDevelopmentTransport({receipt, origin, env = process.env})
     : ['/Applications/Tailscale.app/Contents/MacOS/Tailscale', '/opt/homebrew/bin/tailscale', '/usr/local/bin/tailscale', '/usr/bin/tailscale'];
   const binary = candidates.find(candidate => fs.existsSync(candidate));
   if (!binary) throw Error('Tailscale is required for the configured private development origin; install/sign in normally or remove that explicit origin');
+  // The macOS app binary otherwise infers GUI mode in launchd's shell-free environment.
+  // https://tailscale.com/docs/reference/tailscale-cli?tab=macos
+  const cliEnvironment = {...env, ...(process.platform === 'darwin' ? {TAILSCALE_BE_CLI:'1'} : {})};
   const run = args => {
-    try { return execFileSync(binary, args, {encoding:'utf8', timeout:15000, maxBuffer:1024*1024, windowsHide:true, input:''}); }
+    try { return execFileSync(binary, args, {env:cliEnvironment, encoding:'utf8', timeout:15000, maxBuffer:1024*1024, windowsHide:true, input:''}); }
     catch { throw Error('Private development transport command failed; check Tailscale sign-in and Serve permissions on this original host'); }
   };
-  const status = JSON.parse(run(['status', '--json']));
+  const read = args => {
+    const output = run(args);
+    try {
+      const value = JSON.parse(output);
+      if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error();
+      return value;
+    } catch { throw Error('Tailscale returned an invalid response; check its CLI mode and signed-in state'); }
+  };
+  const status = read(['status', '--json']);
   if (status.BackendState !== 'Running' || status.Self?.Online !== true ||
       status.Self?.DNSName?.replace(/\.$/, '') !== url.hostname)
     throw Error('Private development origin does not match this online original Tailscale host');
@@ -42,10 +53,10 @@ function ensurePrivateDevelopmentTransport({receipt, origin, env = process.env})
       throw Error('Configured private development port already serves a different route; existing service was preserved');
     return true;
   };
-  const present = inspect(JSON.parse(run(['serve', 'status', '--json'])));
+  const present = inspect(read(['serve', 'status', '--json']));
   if (!present) {
     run(['serve', '--bg', `--https=${port}`, target]);
-    if (!inspect(JSON.parse(run(['serve', 'status', '--json']))))
+    if (!inspect(read(['serve', 'status', '--json'])))
       throw Error('Private development forwarding did not persist');
   }
   return {origin:url.origin, target, changed:!present};
