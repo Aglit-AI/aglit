@@ -4,6 +4,7 @@ import type { Request, Response } from 'express';
 import type { FileStorageManager } from '../services/core/file-storage-manager';
 import { NativeHistoryAccessError, isNativeHistoryDeliveryTarget, resolveNativeSessionHistory } from '../services/provider/codex-session-history';
 import { readComputerUseHistoryOwner } from '../services/provider/computer-use-history-owner';
+import { readInstalledDesktopOwner } from '../services/provider/installed-desktop-owner';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import type { RemoteAccessRequest } from './remote-api-access-security-middleware';
 
@@ -27,7 +28,8 @@ export async function assertNativeHistoryRequestAccess(req: Request, storage: Fi
   const remote = req as RemoteAccessRequest;
   const admittedScope = remote.authorizedSessionEventScope;
   if (scope && admittedScope?.deviceId === getLocalSessionDeviceId()) {
-    const owner = await readComputerUseHistoryOwner(storage.userDataPath, admittedScope.deviceId, scope.employeeId);
+    const owner = await readComputerUseHistoryOwner(storage.userDataPath, admittedScope.deviceId, scope.employeeId) ??
+      await readInstalledDesktopOwner(storage, admittedScope.deviceId, scope.employeeId);
     if (remote.authorizedSessionEventScope !== admittedScope) throw new NativeHistoryAccessError('Remote history authority changed');
     if (owner && owner.email === remote.remoteUser?.email?.trim().toLowerCase()) return;
     if (scope.sourceSessionId && admittedScope.canAccessAttention?.({ employeeId: scope.employeeId,
