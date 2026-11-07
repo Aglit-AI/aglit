@@ -1372,6 +1372,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
       devices={assignedDevices.devices}
       selectedId={registeredDeviceId ?? deviceId}
       error={assignedDevices.error}
+      currentDevice={assignedDevices.currentDevice}
       onSelect={nextDeviceId => {
         if (nextDeviceId !== (registeredDeviceId ?? deviceId)) {
           assignedDevices.setSelectedId(nextDeviceId);

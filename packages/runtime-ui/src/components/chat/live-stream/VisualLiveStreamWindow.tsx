@@ -1,3 +1,8 @@
+import { createPortal } from 'react-dom';
+import { AssignedDeviceSelectorHostContext } from './AssignedDeviceSelectorHostContext';
+import { CurrentDevicePill } from './CurrentDevicePill';
+import { useRemoteBootstrapStore } from '../../../stores/remoteBootstrapStore';
+import { formatDeviceTypeLine } from '../../aglit/RemoteEmployeeSelector.model';
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { useTypedTranslation } from '@/i18n';
 
@@ -8,6 +13,7 @@ import {
   type WheelEvent,
   memo,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -304,9 +310,23 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   zIndex,
   compact,
   borderless = false,
+  isFullscreenOverride = false,
   allowOpenChatButton = false,
   onOpenChat,
 }: VisualLiveStreamWindowProps) {
+  const deviceSelectorHost = useContext(AssignedDeviceSelectorHostContext);
+  const knownComputers = useRemoteBootstrapStore(state => state.remoteHeaderDevices);
+  const currentHardware = knownComputers.find(computer =>
+    computer.deviceId === (event.registeredDeviceId ?? deviceId));
+  const nativeDevicePill = event.captureTransport === 'native-screenshot-frames' &&
+    getVisualStreamType(event.appId, event.type) === 'desktop' &&
+    variant === 'full' && !isFullscreenOverride && deviceSelectorHost
+    ? createPortal(<CurrentDevicePill device={{
+        displayName: currentHardware ? formatDeviceTypeLine(currentHardware) :
+          event.displayName || 'Current device',
+        platform: currentHardware?.platform,
+      }} />, deviceSelectorHost)
+    : null;
   const {
     streamId,
     sessionId,
@@ -1728,6 +1748,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
         ...(zIndex !== undefined ? { zIndex, position: 'relative' as const } : {}),
       }}
     >
+      {nativeDevicePill}
       {/* Header - hidden in borderless mode */}
       {!borderless && !hideWindowChrome && (
         <LiveStreamWindowHeader
