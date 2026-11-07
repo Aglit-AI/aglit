@@ -144,7 +144,24 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
           (reference.ownerEmail!==undefined ? reference.ownerEmail!==owner.ownerEmail : !owner.workspaceId)){
         return {status:'interrupted',completedAt:new Date().toISOString(),error:'Original registered agent workflow ownership is unavailable; task was preserved and not replayed'};
       }
-      const run = await runtime.get(reference.runId);
+      let run = await runtime.get(reference.runId);
+      if (run?.taskId === reference.taskId && run.state === 'waiting' && run.attempt === 0) {
+        const task = await tasks.getTaskForExecution(reference.taskId);
+        if (task?.status === 'active') {
+          // Enqueue persists admission; the canonical scheduler starts the exact
+          // occurrence. Polling also recovers a restart between those two steps.
+          const { TaskSchedulerService } = await import('../task/task-scheduler-service');
+          try {
+            await dependencies.resolve(TaskSchedulerService).runTaskNow(reference.taskId, {
+              triggerSource: 'manual', runtime: { runId: reference.runId },
+            });
+          } catch (error) {
+            return { status: 'waiting', task: reference, closureConfirmed: false,
+              log: `Waiting for canonical task admission: ${error instanceof Error ? error.message : String(error)}` };
+          }
+          run = await runtime.get(reference.runId);
+        }
+      }
       if (!run || run.taskId !== reference.taskId) {
         return { status: 'interrupted', completedAt: new Date().toISOString(), error: 'Admitted agent task run is unavailable; workflow was not replayed' };
       }
