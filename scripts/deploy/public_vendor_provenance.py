@@ -145,6 +145,20 @@ _signatures = {}
 
 
 
+# Exact public open-computer-use 1.1.3 universal members from the release lock.
+_OPEN_COMPUTER_USE_UNIVERSAL = {
+    '973eae63d46f06c067783ed4e9655ba0a134691f5f238ba4b8d5dae53469851b': (7045536,
+        ((16777223, 3, 16384, 3611216, 14), (16777228, 0, 3637248, 3408288, 14))),
+    '76b9d1f677a7cef67bfde178de3e66f2d987f9111dcba60dcb22a68cba91589a': (205488,
+        ((16777223, 3, 16384, 81328, 14), (16777228, 0, 98304, 107184, 14))),
+    '85bb75b50b8d4314ceb03751f43bc1a750bd1d209bf7215eac1b176df2a9b116': (6404608,
+        ((16777223, 3, 16384, 3292816, 14), (16777228, 0, 3309568, 3095040, 14))),
+    '3a4d989cbe6b5a48f3ac42728b0665e5267a6d520aa22c0870ff885c631edb70': (6529152,
+        ((16777223, 3, 16384, 3344064, 14), (16777228, 0, 3375104, 3154048, 14))),
+    '9bf809577824ffe38b36c35270e73c864581e2314d964aa639e329019b1b2dc0': (7220048,
+        ((16777223, 3, 16384, 3706816, 14), (16777228, 0, 3735552, 3484496, 14))),
+}
+
 def macho_source_record(stream, length, full_sha256):
     """Derive native metadata only from a caller's completely proven public file."""
     require(type(length) is int and 32 <= length <= 2 * 1024**3 and
@@ -152,16 +166,15 @@ def macho_source_record(stream, length, full_sha256):
     stream.seek(0)
     header = stream.read(32)
     require(len(header) == 32)
-    if (header[:4] == b'\xca\xfe\xba\xbe' and length == 7220048 and
-            full_sha256 == '9bf809577824ffe38b36c35270e73c864581e2314d964aa639e329019b1b2dc0'):
+    if (header[:4] == b'\xca\xfe\xba\xbe' and full_sha256 in _OPEN_COMPUTER_USE_UNIVERSAL
+            and length == _OPEN_COMPUTER_USE_UNIVERSAL[full_sha256][0]):
         # The two slices of this exact public open-computer-use 1.1.3 member
         # remain universal after signing; prove each with the existing thin parser.
         stream.seek(0)
         body = stream.read(length + 1)
         require(len(body) == length and hashlib.sha256(body).hexdigest() == full_sha256
                 and struct.unpack_from('>II', body) == (0xcafebabe, 2))
-        shapes = ((16777223, 3, 16384, 3706816, 14),
-                  (16777228, 0, 3735552, 3484496, 14))
+        shapes = _OPEN_COMPUTER_USE_UNIVERSAL[full_sha256][1]
         rows = []
         cursor = 48
         for index, shape in enumerate(shapes):
@@ -228,11 +241,10 @@ def macho_source_record(stream, length, full_sha256):
 
 def macho_universal_profile_ranges(stream, length, expected):
     """Only upstream build-path spans in the exact signed public universal helper."""
+    pin = _OPEN_COMPUTER_USE_UNIVERSAL.get(expected.get('sourceSha256'))
     require(expected.get('format') == 'macho-fat-open-computer-use-1.1.3'
-            and expected.get('sourceBytes') == 7220048
-            and expected.get('sourceSha256') ==
-                '9bf809577824ffe38b36c35270e73c864581e2314d964aa639e329019b1b2dc0'
-            and 7220048 <= length <= 7220048 + 131072 and len(expected['slices']) == 2)
+            and pin is not None and expected.get('sourceBytes') == pin[0]
+            and abs(length - pin[0]) <= 196608 and len(expected['slices']) == 2)
     stream.seek(0)
     body = stream.read(length + 1)
     require(len(body) == length and struct.unpack_from('>II', body) == (0xcafebabe, 2))
@@ -241,8 +253,10 @@ def macho_universal_profile_ranges(stream, length, expected):
     for index, original in enumerate(expected['slices']):
         cpu, subtype, offset, size, alignment = struct.unpack_from('>IIIII', body, 8 + index * 20)
         old_cpu, old_subtype, old_offset, old_size, old_alignment = original['shape']
-        require((cpu, subtype, offset, alignment) == (old_cpu, old_subtype, old_offset, old_alignment)
-                and old_size <= size <= old_size + 65536 and offset >= cursor
+        require(tuple(original['shape']) == pin[1][index]
+                and (cpu, subtype, alignment) == (old_cpu, old_subtype, old_alignment)
+                and alignment == 14 and offset == ((cursor + 16383) // 16384) * 16384
+                and abs(size - old_size) <= 65536 and size > 32
                 and offset + size <= length and not any(body[cursor:offset]))
         row = original['native']
         digest, prefix = macho_prefix(io.BytesIO(body[offset:offset + size]), size, row,
