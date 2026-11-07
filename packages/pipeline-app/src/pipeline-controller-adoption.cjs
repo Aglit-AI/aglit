@@ -16,7 +16,7 @@ function createAutomaticControllerAdoption({supervisor,initialCandidate,installe
   if(initial.ready||['idle','activating','interrupted'].includes(initial.phase)){
    try{
     const candidate=await initialCandidate();
-    if(!initial.ready&&(initial.phase==='interrupted'||initial.phase==='activating'&&supervisor.hasSelection())){
+    if(!initial.ready&&(initial.phase==='interrupted'||['idle','activating'].includes(initial.phase)&&supervisor.hasSelection())){
      await supervisor.restore(candidate);
     }
     // Reconcile even when restoration left the older worker ready, or a prior
