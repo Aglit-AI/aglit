@@ -1,0 +1,4 @@
+Built-in image_gen, November 7, 2026. Reference: lucas-male-trainer-atlas-v5.png.
+Prompt: Female counterpart in the same original chibi adventure-game software-developer style; white/blue hoodie, navy trousers, sneakers, satchel, dark hair. Transparent aligned 4x2 atlas: neutral, blink, looking, listening; thinking, happy, frowning, surprised. No text, computer, bunny ears or backdrop.
+Revision: Remove the hat from all eight frames; natural dark hair over the crown, side-swept bangs and small ponytail. Preserve clothes, expressions, body registration and shoe baseline. Genuine transparent alpha, no glow or checkerboard.
+Encoding: FFmpeg crop 248:500:(column*362+70):(row*543+30). palettegen reserve_transparent=1; paletteuse alpha_threshold=128; looping GIF. Idle uses neutral3600ms/blink140ms/neutral960ms. Other GIFs are single-expression states, not claimed motion clips.
