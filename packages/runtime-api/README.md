@@ -55,7 +55,7 @@ mandatory at those boundaries.
 
 Codex owns native threads. The transcript-reference migration currently replaces
 verified assistant text with references into the original Codex rollout; it does
-not yet replace every tool-history row. Desktop retains one UI timeline projection
+not yet replace every tool-history row. The runtime Node history service retains one UI timeline projection
 for custom-tool results and presentation metadata. New tool executions no longer
 write a second full `tool-use` result file or create session-config/agent snapshots.
 Detail views, result lookup and tool waits read the timeline. Oversized timeline
@@ -97,6 +97,10 @@ merge rules, and bounded event replay. Mobile binds its persistence and native t
 runner to `NativeSessionStore`; Desktop uses the shared projection and event stream
 with its runtime-api Node timeline journal. Desktop provider orchestration remains
 a platform binding; the two platforms do not yet use the same orchestration class.
+
+Desktop imports runtime timeline/config, approval journals, stream storage and
+durable task state directly. The retired Desktop copies are removed; composition
+adapters retain only dependency injection and native capability binding.
 
 Reconnect cursors select frames within an already authorized employee/session scope.
 The in-memory replay buffer is bounded; an expired cursor requests durable history
