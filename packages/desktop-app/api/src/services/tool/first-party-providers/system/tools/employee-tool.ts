@@ -1,3 +1,5 @@
+import { FileStorageManager } from '../../../../core/file-storage-manager';
+import { teamSetupOptions } from '../../../../remote/account-team-setup';
 import { listEmployeeDevices } from '../../../../devices/employee-device-inventory';
 import { EmployeeManagementService } from '../../../../agent/employee-management-service';
 import { RemoteAccessService } from '../../../../remote/remote-access-service';
@@ -77,6 +79,16 @@ export class EmployeeTool extends BaseTool {
     args: Record<string, unknown>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
+    if (args.action === 'create_team' || args.action === 'team_setup_options') {
+      if (!validateGeneratedToolInput('p1_employee', args).ok || !context?.employeeId || context.employeeTaskDelegation)
+        return this.createErrorResult('Original employee session and valid team setup inputs required.');
+      if ((await container.resolve(EmployeeManagementService).getInstalledEmployee()).id !== context.employeeId)
+        return this.createErrorResult('Selected agent does not own this computer.');
+      if (args.action === 'team_setup_options') return this.createSuccessResult(await teamSetupOptions(container.resolve<FileStorageManager>('StorageManager')));
+      const team = await container.resolve(RemoteAccessService).createAccountTeam({ name: args.name as string,
+        workspaceId: args.workspace_id as string, requestId: args.request_id as string }) as { teamId: string; teamName: string };
+      return this.createSuccessResult({ action: 'create_team', team_id: team.teamId, team_name: team.teamName });
+    }
     if (args.action === 'remove_registration') {
       if (!validateGeneratedToolInput('p1_employee', args).ok || !context?.employeeId ||
           context.employeeId !== args.employee_id || context.employeeTaskDelegation)

@@ -2,11 +2,11 @@ import type { createTeamAccessClient } from '@aglit-ai/runtime-api/provider/team
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 import type { managementComponents } from '../../../../shared-ui/src/management/index';
 
-export async function teamManagementBrowser(management: typeof managementComponents, scope: Document | ShadowRoot = document, authHeaders: () => Record<string, string> = () => ({}), accessRoute?: string, isCurrent: () => boolean = () => true, signal?: AbortSignal, navigation?: { selected: string | null; select: (id: string | null) => void; connect?: (id: string) => void }, createAccessClient?: typeof createTeamAccessClient) {
+export async function teamManagementBrowser(management: typeof managementComponents, scope: Document | ShadowRoot = document, authHeaders: () => Record<string, string> = () => ({}), accessRoute?: string, isCurrent: () => boolean = () => true, signal?: AbortSignal, navigation?: { selected: string | null; select: (id: string | null) => void; connect?: (id: string) => void; setupOptions?: () => Promise<{ id: string; name: string }[]>; createTeam?: (input: { name: string; workspaceId: string; requestId: string }) => Promise<string> }, createAccessClient?: typeof createTeamAccessClient) {
   type Team = components['schemas']['TeamManagementTeam'];
   const root = scope.querySelector('#teams')!, message = scope.querySelector('#message')!;
   const current = () => isCurrent() && (scope instanceof Document || scope.host.isConnected);
-  const { element: el, append, actionButton, confirmDialog: confirm, statusBadge } = management();
+  const { element: el, append, actionButton, confirmDialog: confirm, statusBadge, dialogFrame, dialogActions } = management();
   const request = async (body?: unknown) => {
     const csrf = document.cookie.split(';').map(value => value.trim()).find(value => value.startsWith('aglit_csrf_token='));
     const route = accessRoute ?? (window as unknown as { teamManagementRoutes: Record<string, string> }).teamManagementRoutes.access;
@@ -30,6 +30,46 @@ export async function teamManagementBrowser(management: typeof managementCompone
     before: () => { message.textContent = ''; },
     onError: error => { message.textContent = error instanceof Error ? error.message : 'Team access update failed'; },
   });
+  const personalOpen = new Set<string>();
+  const counts = (team: Team) => team.members.filter(member => member.status === 'accepted').length + ' collaborators · ' + team.agents.length + ' employees';
+  const create = action('Create a team', async () => {
+    if (!navigation?.setupOptions || !navigation.createTeam) throw Error('Open Teams in Console settings to create a team.');
+    const workspaces = await navigation.setupOptions();
+    if (!current()) return;
+    const { dialog, content } = dialogFrame('Create a team');
+    const form = el('form'), name = el('input'), workspace = el('select');
+    name.required = true; name.maxLength = 100; name.placeholder = 'Team name'; name.setAttribute('aria-label', 'Team name');
+    workspace.required = true; workspace.setAttribute('aria-label', 'Workspace');
+    for (const entry of workspaces) { const option = el('option', entry.name); option.value = entry.id; append(workspace, option); }
+    const nameLabel = el('label', 'Team name'); append(nameLabel, name);
+    const workspaceLabel = el('label', 'Workspace'); append(workspaceLabel, workspace);
+    const error = el('p'); error.setAttribute('role', 'alert');
+    const cancel = el('button', 'Cancel'); cancel.type = 'button'; cancel.onclick = () => dialog.close();
+    const save = el('button', 'Create team'); save.type = 'submit'; save.className = 'primary team-create'; save.disabled = !workspaces.length;
+    const requestId = crypto.randomUUID();
+    append(form, el('p', 'This computer will manage your team. Its employees will move from Personal Team to the new team.'), nameLabel, workspaceLabel,
+      ...(!workspaces.length ? [el('p', 'Install a workspace on this computer before creating a team.')] : []), error, dialogActions(cancel, save));
+    append(content, form); append(scope instanceof Document ? scope.body : scope, dialog);
+    let saving = false;
+    dialog.addEventListener('cancel', event => { if (saving) event.preventDefault(); });
+    form.onsubmit = async event => {
+      event.preventDefault(); if (saving || !name.value.trim()) return;
+      saving = true; save.disabled = true; cancel.disabled = true; name.disabled = true; workspace.disabled = true;
+      save.textContent = 'Creating…'; error.textContent = '';
+      try {
+        const id = await navigation.createTeam!({ name: name.value.trim(), workspaceId: workspace.value, requestId });
+        if (!current()) return;
+        dialog.close(); navigation.select(id);
+      } catch (failure) {
+        error.textContent = failure instanceof Error ? failure.message : 'Team creation could not be confirmed. Refresh your teams before retrying.';
+      } finally {
+        saving = false; save.disabled = false; cancel.disabled = false; name.disabled = false; workspace.disabled = false; save.textContent = 'Create team';
+      }
+    };
+    dialog.addEventListener('close', () => dialog.remove(), { once: true });
+    dialog.showModal(); name.focus();
+  });
+  create.className = 'primary team-create';
   async function load() {
     const snapshot = await access.list() as components['schemas']['TeamManagementSnapshot'];
     if (!current()) return;
@@ -42,23 +82,37 @@ export async function teamManagementBrowser(management: typeof managementCompone
     (scope.querySelector('#team-back') as HTMLAnchorElement).hidden = selectedId === null;
     (scope.querySelector('#team-breadcrumb-separator') as HTMLElement).hidden = selectedId === null;
     root.replaceChildren();
-    const intro = el('p', 'Manage access to your teams and their computers.');
     const search = el('input'); search.type = 'search'; search.placeholder = 'Find a person, team or agent'; search.setAttribute('aria-label', 'Find access'); search.value = query;
-    const coverage = el('p', 'Set up teams from your computer with aglit teams init --name "Team name".'); coverage.className = 'muted';
+
     if (selectedId === null) {
-      append(root, intro, coverage, search);
+      append(root, create, search);
       if (snapshot.partial) { const warning = el('p', 'Some team policies could not be read. Refresh before making changes; missing teams do not mean nobody has access.'); warning.setAttribute('role', 'alert'); append(root, warning); }
-      if (!snapshot.teams.length) append(root, el('p', 'No teams yet. Set up your first team from the CLI.'));
+      if (!snapshot.teams.length) append(root, el('p', 'No teams yet. Create your first team.'));
       const list = el('nav'); list.className = 'team-list'; list.setAttribute('aria-label', 'Teams');
       const rows: { node: HTMLElement; text: string }[] = [];
       for (const team of snapshot.teams) {
         const link = el('a'); link.className = 'team-list-row'; link.href = '#team=' + encodeURIComponent(team.teamId);
         if (navigation) link.onclick = event => { event.preventDefault(); navigation.select(team.teamId); };
         const copy = el('span'); copy.className = 'team-list-copy';
-        append(copy, el('strong', team.teamName), el('small', team.workspaceName + ' · ' + team.members.filter(member => member.status === 'accepted').length + ' accepted · ' + team.members.filter(member => member.status === 'pending').length + ' pending'));
+        append(copy, el('strong', team.teamName), el('small', counts(team)));
         const arrow = el('span', '→'); arrow.className = 'team-list-arrow'; arrow.setAttribute('aria-hidden', 'true');
-        append(link, copy, arrow); append(list, link);
-        rows.push({ node: link, text: (team.teamName + ' ' + team.workspaceName + ' ' + team.agents.map(agent => agent.name).join(' ') + ' ' + team.members.map(member => member.email).join(' ')).toLowerCase() });
+        append(link, copy, arrow);
+        const personal = team.teamId.startsWith('personal:');
+        let node: HTMLElement = link;
+        if (personal) {
+          const details = el('details'); details.open = personalOpen.has(team.teamId);
+          details.ontoggle = () => { if (details.open) personalOpen.add(team.teamId); else personalOpen.delete(team.teamId); };
+          const summary = el('summary'); summary.className = 'team-list-row'; append(summary, copy, arrow);
+          const content = el('div'); content.className = 'team-personal-content';
+          append(content, el('p', 'Your default Personal Team cannot be deleted.'));
+          const employees = el('ul'); for (const agent of team.agents) append(employees, el('li', agent.name));
+          if (!team.agents.length) append(content, el('p', 'No employees yet.'));
+          append(content, employees);
+          const manage = el('a', 'Manage team access'); manage.href = link.href; manage.onclick = link.onclick;
+          append(content, manage); append(details, summary, content); node = details;
+        }
+        append(list, node);
+        rows.push({ node, text: (team.teamName + ' ' + team.workspaceName + ' ' + team.agents.map(agent => agent.name).join(' ') + ' ' + team.members.map(member => member.email).join(' ')).toLowerCase() });
       }
       append(root, list);
       const filterList = () => { const term = search.value.trim().toLowerCase(); for (const row of rows) row.node.hidden = !row.text.includes(term); };
@@ -66,18 +120,17 @@ export async function teamManagementBrowser(management: typeof managementCompone
       return;
     }
     if (!selectedTeam) { append(root, el('p', 'This team is unavailable or you no longer have access to it.')); return; }
-    append(root, intro, coverage, search);
+    append(root, search);
     if (snapshot.partial) {
       const warning = el('p', 'Some team policies could not be read. Refresh before making changes; missing teams do not mean nobody has access.'); warning.setAttribute('role', 'alert'); append(root, warning);
     }
-    if (!snapshot.teams.length) append(root, el('p', 'No teams yet. Set up your first team from the CLI.'));
+    if (!snapshot.teams.length) append(root, el('p', 'No teams yet. Create your first team.'));
     const cards: { node: HTMLElement; team: Team; rows: { node: HTMLElement; text: string }[] }[] = [];
     for (const team of [selectedTeam]) {
       const card = el('section'); card.className = 'access-team'; card.setAttribute('aria-label', team.teamName + ' access');
       const heading = el('div'); heading.className = 'resource-top';
-      const counts = el('small', team.members.filter(member => member.status === 'accepted').length + ' accepted · ' +
-        team.members.filter(member => member.status === 'pending').length + ' pending');
-      append(heading, el('h2', team.teamName), counts, statusBadge(team.canManage ? 'Administrator' : 'Member', 'access-status'));
+      const countLabel = el('small', counts(team));
+      append(heading, el('h2', team.teamName), countLabel, statusBadge(team.canManage ? 'Administrator' : 'Member', 'access-status'));
       const agents = el('p', team.workspaceName + ' · Team agents: ' + team.agents.map(agent => agent.name).join(', ')); agents.className = 'muted';
       append(card, heading, agents);
       if ((team.canManage || team.members.some(member => member.status === 'accepted')) && navigation?.connect) append(card, action('Connect computers', async () => { navigation.connect!(team.teamId); }));
