@@ -117,7 +117,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
           const showSecurity = (value:TeamSecuritySnapshot) => {
             snapshot=value; toggle.checked=value.requireTwoFactor; toggle.disabled=!team.canManage||!!value.pending||!navigation?.changeSecurity;
             securityStatus.textContent=value.pending ? `${value.pending.acknowledged} of ${value.pending.total} devices acknowledged; change pending.`
-              : team.canManage?'Changes require one device code and acknowledgement from every team device.':'Only team administrators can change this setting.';
+              : team.canManage?'Any new device will need a code from one other trusted device.':'Only team administrators can change this setting.';
           };
           const loadSecurity = async () => {
             if(loading||!navigation?.securityStatus)return;
