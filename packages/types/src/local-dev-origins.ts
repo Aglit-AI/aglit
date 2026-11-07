@@ -13,7 +13,7 @@ const DEFAULT_LOCAL_APP_HOSTNAME = `console.${DEFAULT_LOCAL_DEV_DOMAIN_ROOT}`;
 export const LEGACY_LOCAL_APP_HOSTNAME = 'app.localhost';
 const LEGACY_LOCAL_DEV_DOMAIN_ROOT = 'aglit.test';
 const DEFAULT_PRODUCTION_APP_HOST = 'console.aglit.ai';
-const HOSTED_ENVIRONMENT_APP_HOSTNAMES = ['dev.aglit.ai', 'staging.aglit.ai'];
+const HOSTED_ENVIRONMENT_APP_HOSTNAMES = ['dev.aglit.ai', 'console.dev.aglit.ai', 'staging.aglit.ai', 'console.staging.aglit.ai'];
 export const ACCOUNT_SESSION_SYNC_PATH = '/auth/session/sync';
 
 const trimEnvValue = (value: string | undefined | null): string | null => {
