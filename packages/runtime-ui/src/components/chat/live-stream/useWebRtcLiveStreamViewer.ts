@@ -96,6 +96,7 @@ import {
   shouldRestoreMobileRemoteDesktopControlLease,
 } from './remoteDesktopInputControl';
 
+const WEBRTC_AUTH_TIMEOUT_MS = 12_000;
 const WEBRTC_CREATE_SESSION_TIMEOUT_MS = 20_000;
 const MOBILE_WEBRTC_CREATE_SESSION_TIMEOUT_MS = 60_000;
 const WEBRTC_CREATE_OFFER_TIMEOUT_MS = 8_000;
@@ -471,9 +472,10 @@ const mapHostCursorToVideoOverlay = (
 
 const withWebRtcTimeout = async <T>(
   request: (signal: AbortSignal) => Promise<T>,
-  timeoutMs: number
+  timeoutMs: number,
+  requestController?: AbortController
 ): Promise<T> => {
-  const controller = new AbortController();
+  const controller = requestController ?? new AbortController();
   let timeoutId: number | null = null;
   try {
     return await Promise.race([
@@ -600,7 +602,7 @@ const connectionSteps = new Set([
   'media-progress-stalled-observed', 'media-progress-unmeasurable', 'offer-submit-timeout-continuing',
   'peer-state-change', 'poll-failure', 'reconnect-request-accepted', 'reconnect-request-skipped-background',
   'reconnect-request-skipped-cooldown', 'remote-ice-candidate', 'remote-track', 'signaling-events',
-  'soft-reconnect-scheduled', 'start-requested', 'start-skipped-background', 'start-skipped-prerequisites',
+  'soft-reconnect-scheduled', 'start-requested', 'before-auth-check', 'after-auth-check', 'start-skipped-background', 'start-skipped-prerequisites',
   'startup-error', 'startup-transient-retry-scheduled', 'stop-viewer', 'viewer-backgrounded-hidden', 'host-error',
   'viewer-microphone-capture-failed', 'viewer-microphone-track-added',
 ]);
@@ -720,6 +722,7 @@ export const useWebRtcLiveStreamViewer = ({
   const webRtcStaleSessionStoppedRef = useRef(false);
   const viewerMicrophoneStreamRef = useRef<MediaStream | null>(null);
   const viewerAuthPrimedSessionRef = useRef<string | null>(null);
+  const viewerAuthRequestRef = useRef<AbortController | null>(null);
   const webRtcResolvedEmployeeIdRef = useRef<string | null>(null);
   const webRtcResolvedChatSessionIdRef = useRef<string | null>(null);
   const webRtcWasBackgroundedRef = useRef(false);
@@ -939,6 +942,8 @@ export const useWebRtcLiveStreamViewer = ({
         });
       }
       webRtcInstanceTokenRef.current += 1;
+      viewerAuthRequestRef.current?.abort();
+      viewerAuthRequestRef.current = null;
       webRtcStartingRef.current = false;
       if (webRtcPollTimerRef.current != null) {
         window.clearTimeout(webRtcPollTimerRef.current);
@@ -1222,8 +1227,20 @@ export const useWebRtcLiveStreamViewer = ({
           sessionId,
         })
       ) {
+        const authController = new AbortController();
+        viewerAuthRequestRef.current = authController;
         try {
-          const auth = await getRuntimeAPI().checkAuth(sessionId);
+          recordViewerDebugStep('before-auth-check');
+          const auth = await withWebRtcTimeout(
+            signal => getRuntimeAPI().checkAuth(sessionId, { signal }),
+            WEBRTC_AUTH_TIMEOUT_MS,
+            authController
+          );
+          // Device changes/unmounts can finish while auth is awaiting native
+          // credentials. An old response must never create a viewer or prime
+          // the new target's authentication state.
+          if (instanceToken !== webRtcInstanceTokenRef.current) return;
+          recordViewerDebugStep('after-auth-check');
           if (auth.authenticated === false) {
             const authMessage =
               'message' in auth && typeof auth.message === 'string' ? auth.message.trim() : '';
@@ -1233,14 +1250,18 @@ export const useWebRtcLiveStreamViewer = ({
           }
           viewerAuthPrimedSessionRef.current = sessionId;
         } catch (error) {
+          if (instanceToken !== webRtcInstanceTokenRef.current) return;
           console.warn(
             '[WebRTCLiveStreamWindow] Failed to prime scoped auth before WebRTC create:',
             error
           );
           viewerAuthPrimedSessionRef.current = null;
           throw error;
+        } finally {
+          if (viewerAuthRequestRef.current === authController) viewerAuthRequestRef.current = null;
         }
       }
+      if (instanceToken !== webRtcInstanceTokenRef.current) return;
       const createChatScopedSession = shouldCreateChatScopedWebRtcSession(sessionId);
       const createEndpoint = createChatScopedSession
         ? RuntimeApiEndpoint.CREATE_REMOTE_DESKTOP_WEB_RTC_SESSION
