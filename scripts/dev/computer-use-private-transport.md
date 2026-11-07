@@ -1,0 +1,11 @@
+# Source Computer Use private transport
+
+Use an existing signed-in Tailscale host and the isolated source Computer Use profile. Set `AGLIT_DEV_TAILSCALE_ORIGIN` (or the profile's `development.json` `tailscaleOrigin`) to that original host's HTTPS MagicDNS origin, including its dedicated Serve port. Do not use public Funnel. The enrolled Aglit device ID and account approval remain owned by the native app.
+
+The existing local development API also needs the same device ID and origin in `vars.AGLIT_DEV_TAILSCALE_ORIGINS`. This operator-owned map routes already-authorized device requests; device registration alone does not add a route. Preserve other entries, account-server selection and private credentials. Never copy an existing account's credentials to a different server. This configuration changes an existing local worker, not Cloudflare resources.
+
+`run-computer-use.cjs` verifies the online original Tailscale hostname before starting the app, creates only the missing declared loopback proxy, and reads the saved route back. It refuses a conflicting route or public Funnel. An existing matching route is unchanged. `--prepare-only` does not change network configuration. The remote port must belong to the isolated profile's recorded port range.
+
+On macOS the bundled Tailscale executable serves both GUI and CLI modes. The launcher forces `TAILSCALE_BE_CLI=1`, including when started through a launch agent without shell variables; see the [official CLI instructions](https://tailscale.com/docs/reference/tailscale-cli?tab=macos). A failed CLI, mismatched host or invalid response stops startup with an actionable error.
+
+Finish native sign-in, OS permissions and Anywhere Access approval through their existing protected UI. Verify the saved model connection and remote connected status after normal restart, then exercise the normal Console's live viewer and input. A running listener, saved On switch or registered device is insufficient. For macOS capture stalls, inspect pending screen/system-audio consent before considering service recovery; an Electron-thread timer cannot interrupt a blocked native CoreAudio call. Do not unconditionally restart the system audio service or remove OS authentication.
