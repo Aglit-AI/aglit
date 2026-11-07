@@ -1,3 +1,4 @@
+import { reportMobileDevVoice } from './devVoiceDiagnostics';
 import { mobileVoiceConnectionError } from './mobileVoiceConnectionError';
 import { RuntimeApiEndpoint, type SessionConversation, type ToolInput, type OpenAiCodexRealtimeVoice } from '@aglit-ai/types';
 import {
@@ -130,6 +131,7 @@ export function createMobileVoiceRuntimeTransport(dependencies: Dependencies) {
               client.requestJson<{ sdp?: string }>(url, {
                 method: 'POST', body: { ...input, sdp, voice }, encrypt: true, signal,
               }));
+            reportMobileDevVoice('remote-offer-response', { status: response.status });
             if (!response.ok) {
               const detail = await client.parseResponse<unknown>(response).catch(() => null);
               throw failure(mobileVoiceConnectionError(response.status, detail), response.status);
