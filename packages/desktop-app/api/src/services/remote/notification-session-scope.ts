@@ -1,9 +1,9 @@
-import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
+import { employeeStoragePath, readInstalledEmployeeIdentity, assertInstalledEmployeeOwner } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import * as fs from 'fs';
 import * as path from 'path';
-import { createPublicKey } from 'node:crypto';
-
-import { managedRuntimeRegistry as managedDeviceRegistry } from '../core/managed-runtime-data';
+import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
+import { readRemoteDeviceIdentity } from './remote-device-identity';
+import { currentModelOwner } from '../provider/user-model-connections';
 
 import type { Task } from '@aglit-ai/types';
 import { getTaskDefinitionEmployeeId } from '../task/task-definition-contract';
@@ -204,36 +204,25 @@ export function resolveNotificationSessionScope(
   };
 }
 
-/** Resolve legacy local ownership without treating a routing ID as identity. */
+/** Notifications belong to the current signed-in account on this original installation.
+ * Package rosters and retained deployment data never identify a notification recipient. */
 export async function resolveLocalAttentionOwner(
   storageManager: FileStorageManager,
   deviceId: string
 ): Promise<string | undefined> {
-  const managedDevice = managedDeviceRegistry.find(device => device.deviceId === deviceId);
-  if (managedDevice) {
-    // Managed ownership is the canonical registry assignment, bound to the
-    // runtime's existing private key. Never generate a key during authorization.
-    const remoteAccess = managedDevice.remoteAccess;
-    const ownerEmail = remoteAccess && 'ownerEmail' in remoteAccess ? remoteAccess.ownerEmail : undefined;
-    const owner = typeof ownerEmail === 'string' ? ownerEmail.trim().toLowerCase() : undefined;
-    const registeredKey = managedDevice.deviceIdentity?.publicKey;
-    if (!managedDevice.remoteAccess?.enabled || !owner || !registeredKey) return undefined;
-    try {
-      const privateKey = await fs.promises.readFile(
-        storageManager.getFullFilePath(['app-rsa-key.pem'], { ensureParent: false })
-      );
-      const actual = createPublicKey(privateKey).export({ type: 'spki', format: 'der' });
-      const expected = createPublicKey(registeredKey).export({ type: 'spki', format: 'der' });
-      return actual.equals(expected) ? owner : undefined;
-    } catch {
+  try {
+    if (getLocalSessionDeviceId() !== deviceId) return undefined;
+    const installed = readInstalledEmployeeIdentity(storageManager.userDataPath);
+    const identity = await readRemoteDeviceIdentity(storageManager.userDataPath);
+    if (installed) assertInstalledEmployeeOwner(installed, deviceId, identity.fingerprint);
+    const owner = await currentModelOwner(storageManager);
+    if (getLocalSessionDeviceId() !== deviceId ||
+        JSON.stringify(readInstalledEmployeeIdentity(storageManager.userDataPath)) !== JSON.stringify(installed))
       return undefined;
-    }
+    return owner.email;
+  } catch {
+    return undefined;
   }
-  const oauth = await storageManager.get<{
-    userSessions?: Record<string, { session?: { isActive?: boolean }; user?: { email?: string } }>;
-  }>('oauth', 'sessions');
-  return Object.values(oauth?.userSessions ?? {})
-    .find(session => session.session?.isActive === true)?.user?.email;
 }
 
 /** Canonical per-session audience check used by consolidated remote middleware. */

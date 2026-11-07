@@ -5,7 +5,7 @@ import type { EmployeeDeviceAssignment, RegisteredDeviceCatalog } from '@aglit-a
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { readCustomerGuestLocalOwner, matchesCustomerGuestLocalConfigurationReceipt } from '../user/customer-guest-local-owner';
-import { extendAttachedDeviceAssignments } from './agent-device-settings';
+import { extendAttachedDeviceAssignments, migrateOwnedDeviceAttachments } from './agent-device-settings';
 import { readComputerUseHistoryOwner } from '../provider/computer-use-history-owner';
 import { getRegisteredComputerDisplayName } from '../remote/registered-device-info';
 
@@ -47,6 +47,7 @@ export async function customerPhoneScope(storage: FileStorageManager, employeeId
   const base: EmployeeDeviceAssignment[] = [{  employeeId,
     primaryLaptopDeviceId, additionalDeviceIds: [] }];
   const loadAssignments = () => extendAttachedDeviceAssignments(storage, workspaceId, base, registry);
+  await migrateOwnedDeviceAttachments(storage, scope);
   const assignments = await loadAssignments();
   await scope.assertCurrent();
   return { scope, registry, assignments, loadAssignments, personalOwner: personal };
