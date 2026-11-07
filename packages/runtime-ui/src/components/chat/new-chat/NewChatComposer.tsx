@@ -282,7 +282,9 @@ export const NewChatComposer = React.memo(function NewChatComposer({
   }, []);
 
   React.useEffect(() => {
-    if (!autoFocus || typeof window === 'undefined') return;
+    // Measure the mounted composer's keyboard even while a context dialog
+    // suspends autofocus. Opening Project/Sync must not clear its live insets.
+    if (typeof window === 'undefined') return;
     const root = document.documentElement;
     if (
       !root.classList.contains('aglit-mobile-webview-embed') &&
@@ -409,7 +411,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
       root.style.removeProperty('--aglit-new-chat-composer-offset');
       delete root.dataset.aglitNewChatKeyboardVisible;
     };
-  }, [autoFocus]);
+  }, []);
 
   React.useEffect(() => {
     if (draft.length === 0 && isSubmitAwaitingDraftClearRef.current) {

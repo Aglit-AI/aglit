@@ -1,0 +1,63 @@
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import { ChevronDown } from 'lucide-react';
+import type { RegisteredDeviceDescriptor } from '@aglit-ai/types/device-registration';
+import { AnchoredMenu } from '../../AnchoredMenu';
+import { preserveEditableFocus } from '../../../utils/preserveEditableFocus';
+
+/** App-owned options keep the mobile keyboard open instead of opening an OS select sheet. */
+export function AssignedDevicePicker({ devices, selectedId, onSelect, children }: {
+  devices: readonly RegisteredDeviceDescriptor[];
+  selectedId: string | null | undefined;
+  onSelect(deviceId: string): void;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const anchor = useRef<HTMLButtonElement>(null);
+  const options = useRef(new Map<string, HTMLButtonElement>());
+  const keyboardOpen = useRef(false);
+  const listId = useId();
+  const selected = devices.find(device => device.deviceId === selectedId);
+  useEffect(() => {
+    if (open && keyboardOpen.current) {
+      const initial = devices.find(device => device.deviceId === selectedId && device.availability !== 'offline') ??
+        devices.find(device => device.availability !== 'offline');
+      if (initial) options.current.get(initial.deviceId)?.focus();
+    }
+  }, [open, devices, selectedId]);
+  return <>
+    <button ref={anchor} type="button" aria-label="Assigned device" aria-haspopup="listbox"
+      aria-expanded={open} aria-controls={open ? listId : undefined} title={selected?.displayName}
+      className="flex h-10 min-w-0 items-center gap-1.5 rounded-full border border-neutral-200 bg-white px-2.5 text-left text-xs text-neutral-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500"
+      onPointerDown={preserveEditableFocus} onMouseDown={preserveEditableFocus}
+      onClick={event => { keyboardOpen.current = event.detail === 0; setOpen(value => !value); }}
+      onKeyDown={event => {
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          event.preventDefault(); keyboardOpen.current = true; setOpen(true);
+        }
+      }}>
+      {children}<ChevronDown className="h-3 w-3 shrink-0" aria-hidden="true" />
+    </button>
+    <AnchoredMenu isOpen={open} anchorRef={anchor} mobilePresentation="popover" align="start"
+      onClose={() => { setOpen(false); if (keyboardOpen.current) anchor.current?.focus(); }}
+      widthClassName="w-72" bodyClassName="p-1">
+      <div id={listId} role="listbox" aria-label="Assigned devices"
+        onPointerDownCapture={preserveEditableFocus} onMouseDownCapture={preserveEditableFocus}>
+        {devices.map(device => <button key={device.deviceId} type="button" role="option"
+          ref={node => { if (node) options.current.set(device.deviceId, node); else options.current.delete(device.deviceId); }}
+          aria-selected={device.deviceId === selectedId} disabled={device.availability === 'offline'}
+          className={`block min-h-11 w-full rounded-lg px-3 py-2 text-left text-sm text-neutral-900 hover:bg-neutral-100 disabled:opacity-40 ${device.deviceId === selectedId ? 'bg-neutral-100 font-semibold' : ''}`}
+          onClick={() => { onSelect(device.deviceId); setOpen(false); if (keyboardOpen.current) anchor.current?.focus(); }}
+          onKeyDown={event => {
+            const available = devices.filter(item => item.availability !== 'offline');
+            const index = available.findIndex(item => item.deviceId === device.deviceId);
+            const next = event.key === 'ArrowDown' ? (index + 1) % available.length :
+              event.key === 'ArrowUp' ? (index - 1 + available.length) % available.length :
+              event.key === 'Home' ? 0 : event.key === 'End' ? available.length - 1 : -1;
+            if (next >= 0) { event.preventDefault(); options.current.get(available[next].deviceId)?.focus(); }
+          }}>
+          {device.displayName}{device.availability === 'offline' ? ' · Offline' : ''}
+        </button>)}
+      </div>
+    </AnchoredMenu>
+  </>;
+}

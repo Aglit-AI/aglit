@@ -1,3 +1,4 @@
+import { AssignedDevicePicker } from './AssignedDevicePicker';
 import { readDeviceViewLaunchIntent } from '../../../utils/deviceViewLaunchIntent';
 import { useEffect, useMemo, useState } from 'react';
 
@@ -219,7 +220,7 @@ export function AssignedStreamDeviceSelector({
   return (
     <div className="flex min-w-0 items-center gap-2">
       {screens.length > 0 ? (
-        <label className="flex h-10 min-w-0 items-center gap-1.5 rounded-full border border-neutral-200 bg-white px-2.5 text-xs text-neutral-900">
+        <AssignedDevicePicker devices={screens} selectedId={selectedId} onSelect={onSelect}>
           {normalizeDesktopPlatform(selected?.platform) !== 'other' ? (
             <DesktopPlatformIcon
               platform={normalizeDesktopPlatform(selected?.platform)}
@@ -232,27 +233,9 @@ export function AssignedStreamDeviceSelector({
           )}
           <span className="flex min-w-0 flex-col">
             <span className="text-[10px] font-medium leading-3 text-neutral-500">Device</span>
-          <select
-            aria-label="Assigned device"
-            className="h-4 min-w-0 max-w-40 bg-transparent text-xs leading-4 text-neutral-900 outline-none"
-            title={selected?.displayName}
-            value={selectedId ?? ''}
-            onChange={event => onSelect(event.target.value)}
-          >
-            {screens.map(device => (
-              <option
-                className="bg-neutral-100 text-neutral-900"
-                key={device.deviceId}
-                value={device.deviceId}
-                disabled={device.availability === 'offline'}
-              >
-                {device.displayName}
-                {device.availability === 'offline' ? ' · Offline' : ''}
-              </option>
-            ))}
-          </select>
+            <span className="block min-w-0 max-w-40 truncate text-xs leading-4">{selected?.displayName ?? 'Select device'}</span>
           </span>
-        </label>
+        </AssignedDevicePicker>
       ) : null}
       {peripherals.length > 0 ? (
         <details className="relative text-xs text-neutral-900">

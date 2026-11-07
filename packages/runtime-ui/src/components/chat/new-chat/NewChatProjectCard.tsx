@@ -1,3 +1,4 @@
+import { preserveEditableFocus } from '../../../utils/preserveEditableFocus';
 import { type Ref, useEffect, useRef, useState } from 'react';
 import { Check, ChevronDown, Cloud, Folder } from 'lucide-react';
 import { p1_systemTools } from '../../../generated/tool-client';
@@ -45,7 +46,7 @@ export function NewChatProjectCard({ deviceSelectorHostRef, employeeId, teamId, 
   useEffect(() => () => onOpenChange(false), [onOpenChange]);
   const open = (next: 'project' | 'sync') => { setMode(next); onOpenChange(true); };
   const close = () => { setMode(null); onOpenChange(false); };
-  return <>
+  return <div className="contents" onPointerDownCapture={preserveEditableFocus} onMouseDownCapture={preserveEditableFocus}>
     <div className="mb-2 flex max-w-full items-end gap-2" data-testid="chat-context-controls">
       <div ref={deviceSelectorHostRef} className="min-w-0 max-w-[45%] empty:hidden" data-testid="chat-device-selector-slot" />
       <div className="flex min-w-0 items-center gap-2">
@@ -65,5 +66,5 @@ export function NewChatProjectCard({ deviceSelectorHostRef, employeeId, teamId, 
     </div>
     {mode === 'project' && <ProjectDirectoryPicker employeeId={employeeId} teamId={teamId} value={value} projects={projects} preferenceError={preferenceError} supported={available} onSelect={onSelect} onClose={close} />}
     {mode === 'sync' && value && <ProjectSyncDialog employeeId={employeeId} teamId={teamId} teamName={teamName} path={value} onClose={close} onSaved={enabled => setSynced({ path: value, enabled })} />}
-  </>;
+  </div>;
 }
