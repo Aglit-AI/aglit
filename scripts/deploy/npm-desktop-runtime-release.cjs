@@ -346,15 +346,16 @@ async function download(metadata, file) {
   finally { fs.closeSync(fd); }
   need('sha512-' + hash.digest('base64') === metadata.dist.integrity, 'NPM_RUNTIME_DOWNLOAD_INTEGRITY');
 }
-async function waitPublishedPackages(packages, context) {
+async function waitPublishedPackages(packages, context, manifests) {
+  need(Array.isArray(manifests) && manifests.length === packages.length && manifests.every((item,index) => item.version === packages[index].version), 'NPM_RUNTIME_PACK_BINDING');
   for (let attempt = 0; attempt < 60; attempt++) {
     context.assert(); const waiting = [];
-    for (const item of packages) {
+    for (const [index,item] of packages.entries()) {
       const value = await registry.manifest(item.version);
       if (!value) waiting.push(item);
       else {
         need(value.dist.integrity === item.integrity, 'NPM_RUNTIME_PUBLIC_INTEGRITY');
-        if (context.staging) require('./npm-package-release.cjs').registryMetadata({versions: {[value.version]: value}}, {version: value.version}, {integrity: item.integrity}, null);
+        if (context.staging) require('./npm-package-release.cjs').registryMetadata({versions: {[value.version]: value}}, manifests[index], {integrity: item.integrity}, null);
       }
     }
     if (!waiting.length) { context.assert(); return; }
@@ -411,7 +412,7 @@ async function publishPackage(item, context, token, native, deferReadback = fals
     const published = {version: item.manifest.version, integrity: receipt.integrity};
     // Native acceptance is durable, but it is not public visibility. Runtime
     // parts and their descriptor upload sequentially before sharing one wait.
-    if (!deferReadback) await waitPublishedPackages([published], context);
+    if (!deferReadback) await waitPublishedPackages([published], context, [item.manifest]);
     context.assert(); return published;
   } finally { fs.writeFileSync(config, 'registry=https://registry.npmjs.org/\n', {mode: 0o600}); }
 }
@@ -438,7 +439,7 @@ async function publishOriginal(context, channel) {
   for (const item of plan.packages) published.push(await publishPackage(item, context, token, context.built.platform, true));
   // Every immutable package must pass public company/integrity readback before
   // qualification exists. Qualification and promotion retain their strict gates.
-  await waitPublishedPackages(published, context);
+  await waitPublishedPackages(published, context, plan.packages.map(item => item.manifest));
   const qualification = contract.qualification({kind: 'aglit-npm-runtime-qualification-v1', runtimeVersion: contract.descriptorVersion(plan.runtime), platform: plan.runtime.platform, sourceCommit: plan.sourceCommit, archive: plan.runtime.archive, packages: published, inspection: plan.inspection});
   const qdir = path.join(plan.directory, 'qualification');
   let qpackage;
