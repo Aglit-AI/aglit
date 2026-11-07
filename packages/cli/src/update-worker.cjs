@@ -14,7 +14,13 @@ async function main() {
     let nextCheck = 0;
     for (;;) {
       if (fs.existsSync(path.join(installation.root, 'uninstalling.json')) || fs.existsSync(path.join(installation.root, 'updater-stop.json')) || !updates.state().automatic || !updates.live(expectedPid)) return;
-      let runtime; try { runtime = await control(config, 'status'); } catch { return; }
+      let runtime;
+      try { runtime = await control(config, 'status'); }
+      catch {
+        // Retry a transient socket failure only while the original process lives.
+        await delay(5000);
+        continue;
+      }
       if (!runtime?.running || runtime.pid !== expectedPid) return;
       updates.rememberStatus(runtime);
       if (Date.now() >= nextCheck) {
