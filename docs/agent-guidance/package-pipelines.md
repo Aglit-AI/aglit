@@ -48,9 +48,12 @@ and their QA workflows still run automatically after relevant merges. Existing
 operator pauses remain authoritative.
 
 Production boundaries declare `manualApproval: true`. In Account → Pipelines,
-inspect the candidate source and staging results, then enable that stage through
-the existing progression control only when Allen requests promotion. Each new
-build resets those approvals, including a previously enabled production gate.
+inspect the candidate source and staging results, then select **Approve** on the
+production step only when Allen requests promotion. The step identifies the
+candidate commit; approval is checked against the current control revision. Each
+new build resets those approvals, including a previously enabled production gate.
+Once any production boundary is approved, later merges preserve that candidate
+while its remaining production steps or approvals are pending.
 Approving one candidate never grants future candidates permission to publish.
 Store review submission, npm publication and screenshot listing updates wait for
 approval; do not cancel pending reviews or resubmit from a blocked-repair agent.
