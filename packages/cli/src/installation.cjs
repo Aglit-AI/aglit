@@ -282,6 +282,18 @@ async function install(channel, acceptUnsignedWindows = false) {
   } finally {release?.();}
 }
 function runtimePorts() {
+  if (environment.identity) {
+    const base = environment.identity.apiPort, ports = [base, base + 1, base + 2, base + 3, base + 4];
+    const file = path.join(root, 'runtime-ports.json');
+    if (fs.existsSync(file)) {
+      const stat = fs.lstatSync(file);
+      if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size > 1024 ||
+          process.platform !== 'win32' && (stat.uid !== process.getuid() || stat.mode & 0o077)) throw Error('Private runtime ports required');
+      const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (!Array.isArray(saved) || saved.length !== ports.length || saved.some((port, index) => port !== ports[index])) throw Error('Scoped runtime ports differ');
+    } else fs.writeFileSync(file, JSON.stringify(ports) + '\n', {flag:'wx',mode:0o600});
+    return ports;
+  }
   if (miniComputer) return [49117, 49118, 49119, 49120, 49121];
   const file = path.join(root, 'runtime-ports.json');
   if (fs.existsSync(file)) {
@@ -309,6 +321,7 @@ function start() {
   const env = { ...process.env };
   // Do not let an operator's guest/development environment adopt another identity.
   for (const key of Object.keys(env)) if (key.startsWith('AGLIT_') || key.startsWith('VITE_') || ['NODE_ENV', 'ELECTRON_RUN_AS_NODE', 'SERVER_PORT', 'ELECTRON_BRIDGE_PORT'].includes(key)) delete env[key];
+  if (environment.identity) for (const key of ['REMOTE_ACCESS_SERVER_PORT', 'REMOTE_CHAT_PORT', 'REMOTE_WEBHOOK_PORT', 'PUBLIC_API_URL']) delete env[key];
   Object.assign(env, { AGLIT_USER_DATA_PATH: profile, AGLIT_ELECTRON_USER_DATA_PATH: profile, ...(environment.identity ? {AGLIT_DESKTOP_ENVIRONMENT: environment.name} : {}) });
   const launchArguments = miniComputer ? ['--aglit-mini-computer-cli'] : ['--computer-use'];
   if (miniComputer) Object.assign(env, {

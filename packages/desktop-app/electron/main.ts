@@ -1,6 +1,6 @@
+import './computer-use-environment';
 import { desktopEnvironment } from './desktop-environment';
 import {miniComputerCliRuntime} from './mini-computer-environment';
-import './computer-use-environment';
 import 'reflect-metadata';
 import { RemoteDesktopHostService } from '../api/src/services/core/desktop/remote-desktop-host-service';
 
