@@ -256,6 +256,17 @@ export function useAuth(): UseAuthResult {
 
   const openExternalUrl = useCallback(
     async (url: string): Promise<void> => {
+      // First-factor login must not require the model-owner scope used by the
+      // general p1_system URL tool. Reuse the native OAuth navigation bridge;
+      // the backend still owns state, callback validation and account storage.
+      const native = isElectronDesktopContext() ? window.electronAPI as {
+        openExternal?: (url: string) => Promise<{ success?: boolean } | void>;
+      } : undefined;
+      if (native?.openExternal) {
+        const result = await native.openExternal(url);
+        if (result && result.success === false) throw new Error('Authentication navigation unavailable');
+        return;
+      }
       const invoke = resolveElectronInvoke();
       if (invoke) {
         await invoke('api', {
