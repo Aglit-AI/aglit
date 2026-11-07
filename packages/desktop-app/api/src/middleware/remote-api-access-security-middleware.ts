@@ -1,3 +1,4 @@
+import { readInstalledDesktopFolderSyncOwner } from '../services/provider/installed-desktop-folder-sync-owner';
 import { isNativeHistoryIpcRequest } from './native-history-routing';
 import { customerPhoneScope } from '../services/devices/customer-phone-scope';
 import { isAuthenticatedLocalSdkRequest } from '../services/sdk/local-sdk-authorization';
@@ -2125,6 +2126,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         const viewedUpdateMatch = normalizedSecurityPath.match(
           /^\/chats\/([^/]+)\/viewed-update\/?$/
         );
+        const isFolderSyncOwnerRequest = /^\/agents\/[^/]+\/folder-sync(?:\/(?:run|exchange))?\/?$/.test(normalizedSecurityPath) && ['GET', 'PUT', 'POST'].includes(req.method);
         const isAgentSettingsOwnerRequest = (req.method === 'POST' && /^\/(?:chats|sessions)\/init\/?$/.test(normalizedSecurityPath) && Object.prototype.hasOwnProperty.call(req.body ?? {}, 'workingDirectory')) || (/^\/agents\/[^/]+\/folder-sync(?:\/(?:run|exchange))?\/?$/.test(normalizedSecurityPath) && ['GET', 'PUT', 'POST'].includes(req.method)) || (req.method === 'PUT' && /^\/agents\/[^/]+\/(?:model-catalog|approval-settings|name|system-prompt|skills(?:\/[^/]+)?|codex-memories)\/?$/.test(normalizedSecurityPath)) ||
           (req.method === 'GET' && /^\/agents\/[^/]+\/model-catalog\/?$/.test(normalizedSecurityPath));
         let localOwnerEmail: string | undefined;
@@ -2145,9 +2147,11 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           const actorEmail = req.remoteUser?.email?.trim().toLowerCase();
           const originalDeviceId = getLocalSessionDeviceId();
           const employee = await resolveKeyBoundEmployeeScope(attentionStorage, originalDeviceId);
+          const readPersonalOwner = async () => await readComputerUseHistoryOwner(attentionStorage.userDataPath, originalDeviceId, employeeId ?? '') ??
+            (isFolderSyncOwnerRequest ? await readInstalledDesktopFolderSyncOwner(attentionStorage, originalDeviceId, employeeId ?? '') : null);
           const personalOwner = (isAgentSettingsOwnerRequest || /^\/agents\/[^/]+\/devices\/?$/.test(normalizedSecurityPath)) && !employee && !requestedWorkspaceId &&
             (await listPackageReferences(attentionStorage)).filter(reference => reference.enabled !== false).length === 0
-            ? await readComputerUseHistoryOwner(attentionStorage.userDataPath, originalDeviceId, employeeId ?? '')
+            ? await readPersonalOwner()
             : null;
           if (personalOwner && mode === 'remote' && actorEmail && actorEmail !== WORKER_API_KEY_IDENTITY_EMAIL &&
               getAuthenticatedRemoteChannel(req)?.kind === 'viewer' && localOwnerEmail &&
@@ -2158,8 +2162,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
               primaryLaptopDeviceId: originalDeviceId, assertCurrent: async () => {
                 if (getLocalSessionDeviceId() !== originalDeviceId ||
                     (await listPackageReferences(attentionStorage)).some(reference => reference.enabled !== false) ||
-                    JSON.stringify(await readComputerUseHistoryOwner(attentionStorage.userDataPath,
-                      originalDeviceId, personalOwner.employeeId)) !== binding)
+                    JSON.stringify(await readPersonalOwner()) !== binding)
                   throw Error('Personal computer ownership changed.');
               },
             });

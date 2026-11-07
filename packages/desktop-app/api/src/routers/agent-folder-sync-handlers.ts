@@ -1,3 +1,4 @@
+import { readInstalledDesktopFolderSyncOwner } from '../services/provider/installed-desktop-folder-sync-owner';
 import { container } from 'tsyringe';
 import { SystemSettingsService } from '../services/system-settings-service';
 import { readComputerUseHistoryOwner } from '../services/provider/computer-use-history-owner';
@@ -18,13 +19,15 @@ export async function admitNativeFolderSync(req: Request, storage: FileStorageMa
   const settings = container.resolve(SystemSettingsService);
   const deviceId = getLocalSessionDeviceId();
   await settings.admitLocalExecution();
-  const owner = await readComputerUseHistoryOwner(storage.userDataPath, deviceId, req.params.employeeId);
+  const readOwner = async () => await readComputerUseHistoryOwner(storage.userDataPath, deviceId, req.params.employeeId) ??
+    await readInstalledDesktopFolderSyncOwner(storage, deviceId, req.params.employeeId);
+  const owner = await readOwner();
   if (!owner) throw Error('Original registered native owner required');
   const binding = JSON.stringify(owner);
   nativeOwners.set(req, async () => {
     await settings.admitLocalExecution();
     if (getLocalSessionDeviceId() !== deviceId ||
-        JSON.stringify(await readComputerUseHistoryOwner(storage.userDataPath, deviceId, req.params.employeeId)) !== binding)
+        JSON.stringify(await readOwner()) !== binding)
       throw Error('Original native owner changed');
   });
 }
