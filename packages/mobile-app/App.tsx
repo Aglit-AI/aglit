@@ -1582,13 +1582,20 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     () => resolveRemoteAccessApiUrlForDevice(mobileWebChatDeviceId).replace(/\/+$/, ''),
     [mobileWebChatDeviceId]
   );
-  const nativeSessionScopeId = useMemo(generateNonce, [
+  // Fast Refresh recomputes memo factories while retaining the WebView. Keep
+  // its signing scope stable until the actual account/device/document changes.
+  const nativeSessionBinding = JSON.stringify([
     mobileWebChatDeviceId,
-    userEmail,
+    userEmail?.trim().toLowerCase() ?? null,
     hasSession,
     webViewReloadKey,
     remoteSessionCookieResetKey,
   ]);
+  const nativeSessionIdentityRef = useRef<{ binding: string; scopeId: string } | null>(null);
+  if (nativeSessionIdentityRef.current?.binding !== nativeSessionBinding) {
+    nativeSessionIdentityRef.current = { binding: nativeSessionBinding, scopeId: generateNonce() };
+  }
+  const nativeSessionScopeId = nativeSessionIdentityRef.current.scopeId;
   const nativeSessionScopeRef = useRef<{
     scopeId: string;
     accountId: string | null;

@@ -136,11 +136,11 @@ export function initializeRemoteSecurityWindow(sessions: RemoteSessionService) {
       if (disposed) return;
       const pendingIds = new Set(summary.challenges.map(challenge => challenge.challengeId));
       for (const { identity, entry, challengeId } of candidates) {
-        const completed = summary.sessions.some(session => session.status === 'active' &&
-          session.userEmail.trim().toLowerCase() === entry.challenge.userEmail.trim().toLowerCase() &&
-          session.deviceFingerprint === entry.challenge.deviceFingerprint &&
-          Date.parse(session.lastAccessedAt ?? session.createdAt) >= Date.parse(entry.challenge.createdAt));
-        if (entry.challenge.challengeId === challengeId && !pendingIds.has(challengeId) && completed) close(identity, entry);
+        // A successful committed-state read is authoritative for pending UI.
+        // Cancelled/revoked requests need closing too, even without a replacement
+        // active session. close() removes the window owner before closing, so it
+        // does not cancel another request or grant authentication.
+        if (entry.challenge.challengeId === challengeId && !pendingIds.has(challengeId)) close(identity, entry);
       }
     }).catch(() => {
       // A failed read is not evidence that a pending approval was completed.
