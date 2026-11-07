@@ -3,9 +3,24 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+// Establish the signed environment before the supervisor selects profiles or ports.
+if (process.versions.electron && !process.defaultApp && process.resourcesPath) {
+  const environmentEntry = path.join(process.resourcesPath, 'app.asar.unpacked',
+    'dist-electron', 'desktop-app', 'electron', 'desktop-environment.js');
+  try {
+    if (fs.existsSync(environmentEntry)) require(environmentEntry);
+    else if (require('./package.json').aglitDesktopEnvironment || process.env.AGLIT_DESKTOP_ENVIRONMENT)
+      throw new Error('Packaged Desktop environment initializer required');
+  } catch (error) {
+    process.stderr.write('Desktop environment startup rejected: ' + error.message + '\n');
+    throw error;
+  }
+}
 const computerUseRoot = path.join(process.platform === 'darwin' ? path.join(os.homedir(), 'Library/Application Support') :
   process.platform === 'win32' ? process.env.APPDATA || path.join(os.homedir(), 'AppData/Roaming') : path.join(os.homedir(), '.config'), 'Aglit Computer Use');
 const computerUseRequested = process.argv.includes('--computer-use') || process.execPath.startsWith(path.join(computerUseRoot, 'runtime') + path.sep);
+if (computerUseRequested && process.env.AGLIT_DESKTOP_ENVIRONMENT)
+  throw new Error('Environment Desktop package requires a separately admitted Computer Use installation');
 if (computerUseRequested) {
   const receiptPath = path.join(computerUseRoot, 'installation.json');
   if (fs.lstatSync(computerUseRoot).isSymbolicLink() || fs.lstatSync(receiptPath).isSymbolicLink() || fs.statSync(receiptPath).size > 65536)

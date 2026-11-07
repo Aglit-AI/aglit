@@ -1,3 +1,4 @@
+import { desktopEnvironment } from './desktop-environment';
 import { isProviderMediaFanoutEnabled } from '../shared/remote-media/remote-media-transport-policy';
 import { protectConsoleOutput } from '../shared/runtime/console-output';
 import 'reflect-metadata';
@@ -235,6 +236,11 @@ app
     supervisor = new RuntimeGenerationSupervisor({
       customerGuestServiceFactory,
       stableMainPort: Number(process.env.SERVER_PORT || 49117),
+      ...(desktopEnvironment ? {
+        stableRemotePort: desktopEnvironment.apiPort + 1,
+        firstGenerationMainPort: desktopEnvironment.apiPort + 20,
+        firstGenerationRemotePort: desktopEnvironment.apiPort + 21,
+      } : {}),
       ...(developmentEntryPath
         ? {
             developmentEntryPath,

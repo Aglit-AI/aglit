@@ -41,9 +41,11 @@ profile and initializer rather than moving an account or identity.
 
 Internal environment packages do not initialize the production auto-updater. A separately qualified environment feed is required before enabling automatic updates.
 
-Both overrides must agree. Remove source-launcher variables and development
+Both overrides normally agree. An admitted native supervisor generation may keep its Chromium profile beneath the same environment storage root and use private generation ports behind that environment's stable listeners. Cross-environment profile overrides remain rejected. Remove source-launcher variables and development
 `NODE_ENV` when launching a scoped package; it must run its bundled inputs.
 Profile admission selects storage only; account/device authentication and OS
 permissions retain their normal checks.
 
-The existing `--computer-use` installer additionally verifies its original installation receipt and executable. Storage-path admission does not migrate that receipt or turn a source development installation into an installed package.
+The opt-in producer currently qualifies the Desktop runtime, independently of the Store Host producer. Its `--computer-use` startup is rejected until the canonical CLI admits a separate environment installation. Storage-path admission does not migrate an installation receipt or turn a source development installation into an installed package.
+
+The native bootstrap loads the compiled environment initializer before starting the runtime supervisor. The supervisor and each generation share the signed descriptor; profile isolation therefore applies before any storage selection, including early startup failures.

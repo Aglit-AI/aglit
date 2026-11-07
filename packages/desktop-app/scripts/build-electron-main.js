@@ -18,6 +18,7 @@ const outDir = path.join(distDir, 'desktop-app', 'electron');
 
 const controlPlaneOnly = process.argv.includes('--control-plane-only');
 const entryPoints = {
+  'desktop-environment': path.join(electronDir, 'desktop-environment.ts'),
   'pipeline-controller-worker': path.resolve(packageDir, '../pipeline-app/src/pipeline-controller-worker.ts'),
   // Native pipeline commands must outlive an API controller reload. Bundle the
   // supervisor's canonical disk/log/native-package-manager closure separately.
