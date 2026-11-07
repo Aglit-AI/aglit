@@ -3048,6 +3048,7 @@ import {
   WindowRecordingService,
 } from '../api/src';
 import { FileStorageManager } from '../api/src/services/core/file-storage-manager';
+import { initializeWindowsSystemPromptRuntime } from '../api/src/services/core/system-prompt/windows-system-prompt-runtime';
 import { ensureConfiguredNativeBrowserExtension } from '../api/src/services/core/browser/native-browser-extension-setup';
 
 import { ProviderProcessManagerService } from '../api/src/services/provider/provider-process-manager-service';
@@ -7848,6 +7849,20 @@ async function initializeServices() {
       // Register same instance as FileStorageManager for services that specifically need it
       container.registerInstance('FileStorageManager', storageManager);
       console.log('✅ StorageManager, StorageInterface, and FileStorageManager registered');
+
+      if (process.platform === 'win32' && (process.env.AGLIT_LOCAL_GUEST === '1' || process.argv.includes('--computer-use'))) {
+        // Electron has its own service bootstrap; reuse the same receipt-bound
+        // runtime initializer as the standalone API, including source profiles.
+        void Promise.resolve().then(async () => {
+          const guest = process.env.AGLIT_LOCAL_GUEST === '1';
+          if (guest && readCustomerGuestLocalOwner(storageManager.userDataPath)?.kind !== 'customer-windows-local-guest-owner-v1') return;
+          const resources = guest ? path.join(path.dirname(storageManager.userDataPath), 'application', 'resources')
+            : process.resourcesPath;
+          const result = await initializeWindowsSystemPromptRuntime(storageManager.userDataPath, resources);
+          console.log('[Desktop] Windows system-prompt runtime:', result.state);
+        }).catch(() => console.warn('[Desktop] Windows system-prompt runtime: unavailable'));
+      }
+
 
       // The installed native supervisor owns local-guest model/browser workers.
       // Runtime generations consume its private broker; they never acquire it.
