@@ -91,7 +91,7 @@ class FolderSyncCore {
   constructor({profile, root = folderSyncRoot(), authorize, request, connection, now = Date.now}) {
     this.root=path.resolve(root); this.profile=hash('current-employee-layout-v2\0'+profile); this.authorize=authorize; this.request=request; this.now=now;
     this.index=path.join(this.root,'.profiles',this.profile+'.json'); this.jobs=new Map();  this.cache=new Map(); this.closed=false;
-    this.queue=Promise.resolve(); this.budgetQueue=Promise.resolve(); this.connection=connection; this.documents=new Map(); this.locks=new Map(); this.sessions=new Map(); this.outbound=new Map(); this.watches=new Map(); this.dirty=new Set(); this.availableBlocks=new Set(); this.neededBlocks=new Map();
+    this.queue=Promise.resolve(); this.budgetQueue=Promise.resolve(); this.connection=connection; this.documents=new Map(); this.locks=new Map(); this.sessions=new Map(); this.outbound=new Map(); this.watches=new Map(); this.dirty=new Set(); this.availableBlocks=new Set(); this.neededBlocks=new Map(); this.peerCursors=new Map();
   }
   locations(employeeId,folderId) {
     if (!id(employeeId) || !id(folderId)) throw Error('Invalid employee or folder identity');
@@ -558,8 +558,16 @@ class FolderSyncCore {
         if(Object.hasOwn(member,'workspace_id')||!id(member.employee_id)||!id(member.folder_id)||!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(member.device_id||'')||!/^[a-f0-9]{64}$/.test(member.identity_fingerprint||''))throw Error('Invalid synchronized peer');
         unique.set(JSON.stringify(member),member);
       }
-      const failures=[];let connected=0,pending=false;
-      for(const peer of unique.values()){try{pending=await this.synchronize(record,peer,authentication)||pending;connected++;}catch(error){failures.push(error);}}
+      const peers=[...unique.values()],source=record.folder.source;
+      const primary=source?peers.find(peer=>JSON.stringify(peer)===JSON.stringify(source)):undefined;
+      const others=peers.filter(peer=>peer!==primary),cursor=this.peerCursors.get(key)||0;
+      // Keep the configured source responsive even when another enrolled peer is
+      // offline. Rotate the remaining peers across existing bounded passes.
+      const selected=primary?[primary]:[];
+      for(let i=0;i<Math.min(primary?1:2,others.length);i++)selected.push(others[(cursor+i)%others.length]);
+      this.peerCursors.set(key,others.length?(cursor+selected.length-(primary?1:0))%others.length:0);
+      const failures=[];let connected=0,pending=selected.length<peers.length;
+      for(const peer of selected){try{pending=await this.synchronize(record,peer,authentication)||pending;connected++;}catch(error){failures.push(error);}}
       if(failures.length&&!connected)throw failures[0];
       await this.locked(record,async context=>{await this.apply(record,context);context.receipt.failures=0;context.receipt.retry_at=0;
         if(initialRevision===context.document.heads()&&!failures.length&&!pending){context.receipt.idle_passes=Math.min(4,(context.receipt.idle_passes||0)+1);context.receipt.retry_at=this.now()+Math.min(300000,30000*2**context.receipt.idle_passes);}else context.receipt.idle_passes=0;
