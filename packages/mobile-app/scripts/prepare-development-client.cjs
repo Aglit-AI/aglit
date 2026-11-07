@@ -82,8 +82,16 @@ async function prepare(output, options = {}) {
     `const config = require(${JSON.stringify(path.join(mobileSource, 'metro.config.js'))});\nconfig.projectRoot = __dirname;\nconfig.watchFolders = [...new Set([...(config.watchFolders || []), ${JSON.stringify(mobileSource)}])];\nmodule.exports = config;\n`);
   const info = path.join(appRoot, 'ios/AglitAI/Info.plist');
   execFileSync('/usr/libexec/PlistBuddy', ['-c', `Set :CFBundleDisplayName ${preparedSettings.name}`, info]);
-  for (const filename of [info, path.join(appRoot, 'ios/NotificationService/Info.plist')]) {
-    execFileSync('/usr/libexec/PlistBuddy', ['-c', `Set :CFBundleVersion ${preparedSettings.build}`, '-c', `Set :CFBundleShortVersionString ${preparedSettings.version}`, filename]);
+  for (const filename of [info, ...['NotificationService', 'VoiceLiveActivity']
+    .map(extension => path.join(appRoot, 'ios', extension, 'Info.plist'))]) {
+    if (!fs.existsSync(filename)) continue;
+    execFileSync('python3', ['-c', `import plistlib,sys
+p=sys.argv[1]
+with open(p,'rb') as f: values=plistlib.load(f)
+values['CFBundleVersion']=sys.argv[2]
+values['CFBundleShortVersionString']=sys.argv[3]
+with open(p,'wb') as f: plistlib.dump(values,f)
+`, filename, preparedSettings.build, preparedSettings.version]);
   }
   // A committed native baseline must also freeze every executable preparation
   // transform. Never mix a historical delegate with live, unreviewed adapters.
