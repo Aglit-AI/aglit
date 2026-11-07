@@ -80,7 +80,6 @@ export const DEFAULT_PUBLIC_API_OAUTH_CALLBACK_URL = `${DEFAULT_PUBLIC_API_ROOT_
 export const DEFAULT_PUBLIC_API_APPLE_OAUTH_CALLBACK_URL = `${DEFAULT_PUBLIC_API_ROOT_URL}/auth/apple/callback`;
 
 export type RemoteDesktopDevice = components['schemas']['PublicApiRemoteDesktopDevice'];
-export type PublicApiManagedWorkspace = components['schemas']['PublicApiManagedWorkspace'];
 
 export type PublicApiCompanyRole = {
   id?: string;

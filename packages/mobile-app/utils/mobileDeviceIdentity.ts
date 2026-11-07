@@ -7,7 +7,6 @@ import { enrollmentData, verifyClientEnrollment, buildRemoteRequestProof, signRa
   type RemoteClientEnrollment } from '@aglit-ai/public-api-client/mobile-remote-session-client';
 import {
   normalizeDeviceFingerprint,
-  getManagedDeviceIdentityFingerprint,
   verifyDeviceIdentityProof,
   type DeviceIdentityProof,
   type ExpectedDeviceIdentity,
@@ -75,9 +74,7 @@ export async function verifyNativeClientEnrollment(certificate: RemoteClientEnro
   account: string; targetDeviceId: string; signingPublicKey: string; encryptionPublicKey: string;
 }) {
   const stored = await SecureStore.getItemAsync(mobileDeviceIdentityStorageKey(input.account, certificate.issuerDeviceId));
-  const bundled = getManagedDeviceIdentityFingerprint(certificate.issuerDeviceId);
-  if (stored && bundled && stored !== bundled) throw Error('Native enrollment issuer identity changed');
-  const issuerFingerprint = stored ?? bundled;
+  const issuerFingerprint = stored;
   if (!issuerFingerprint) throw Error('Native enrollment issuer is not paired');
   return verifyClientEnrollment(certificate, { ...input, issuerFingerprint }, nativeIdentityCrypto);
 }
@@ -128,15 +125,12 @@ export function createMobileDeviceIdentityVerifier(
         const storageKey = mobileDeviceIdentityStorageKey(input.accountId, input.expected.deviceId);
         const existingPin = await storage.getItemAsync(storageKey);
         if (!input.isScopeCurrent()) throw new Error('native_crypto_scope_mismatch');
-        const managedFingerprint = getManagedDeviceIdentityFingerprint(input.expected.deviceId);
-        if (managedFingerprint && existingPin && existingPin !== managedFingerprint)
-          throw new Error('Managed computer identity changed. Connection refused.');
         const enrollmentFingerprint = input.clientEnrollment && input.clientEnrollment.issuerDeviceId !== input.expected.deviceId ? await verifyNativeClientEnrollment(input.clientEnrollment, {
           account: input.accountId.trim().toLowerCase(), targetDeviceId: input.expected.deviceId,
           signingPublicKey: input.expected.clientSigningPublicKey, encryptionPublicKey: input.expected.clientEncryptionPublicKey,
         }) : null;
         const candidate =
-          managedFingerprint ?? (input.identityVerifiedByUser === true
+          (input.identityVerifiedByUser === true
             ? normalizeDeviceFingerprint(input.verifiedIdentityFingerprint ?? '')
             : (existingPin ?? enrollmentFingerprint ?? ''));
         await verify(
@@ -149,8 +143,7 @@ export function createMobileDeviceIdentityVerifier(
           nativeIdentityCrypto
         );
         if (!input.isScopeCurrent()) throw new Error('native_crypto_scope_mismatch');
-        // Managed anchors are independently bundled in native JS; personal replacement still
-        // requires the trusted pairing UI to collect the target-local fingerprint again.
+        // Replacement requires the trusted pairing UI to verify the target identity.
         if (candidate !== existingPin) await storage.setItemAsync(storageKey, candidate);
         if (input.clientEnrollment && input.clientEnrollment.issuerDeviceId === input.expected.deviceId) {
           // Bound to the now-verified source identity and exact native public keys.

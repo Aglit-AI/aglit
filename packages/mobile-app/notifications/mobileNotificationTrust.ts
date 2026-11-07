@@ -1,7 +1,6 @@
 import { sha256 } from '@noble/hashes/sha256';
 import {
   deviceIdentityFingerprint,
-  getManagedDeviceIdentityFingerprint,
 } from '@aglit-ai/public-api-client/mobile-remote-session-client';
 import * as SecureStore from 'expo-secure-store';
 import { logPushDiagnostic } from './mobilePushRegistration';
@@ -38,8 +37,7 @@ async function hasVerifiedAnchor(input: {
   accountId: string; deviceId: string; fingerprint: string; publicKeyBase64: string;
 }): Promise<boolean> {
   trustReceipt("anchor_read", "started");
-  const pinned = getManagedDeviceIdentityFingerprint(input.deviceId) ??
-    await SecureStore.getItemAsync(mobileDeviceIdentityStorageKey(input.accountId, input.deviceId));
+  const pinned = await SecureStore.getItemAsync(mobileDeviceIdentityStorageKey(input.accountId, input.deviceId));
   trustReceipt("anchor_read", pinned ? "present" : "missing");
   const actual = await deviceIdentityFingerprint(input.publicKeyBase64, {
     sha256: bytes => Array.from(sha256(bytes), byte => byte.toString(16).padStart(2, '0')).join(''),

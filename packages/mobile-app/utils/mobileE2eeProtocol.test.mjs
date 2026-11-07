@@ -105,7 +105,6 @@ function makeProof(overrides = {}) {
 }
 function verifier(store = new Map()) {
   const module = load('./mobileDeviceIdentity.ts', { sha256: hash, forge: {}, SecureStore: {},
-    getManagedDeviceIdentityFingerprint: identity.getManagedDeviceIdentityFingerprint,
     normalizeDeviceFingerprint: identity.normalizeDeviceFingerprint, verifyDeviceIdentityProof: identity.verifyDeviceIdentityProof });
   const verify = module.createMobileDeviceIdentityVerifier({ getItemAsync: async k => store.get(k) ?? null, setItemAsync: async (k, v) => { store.set(k, v); } },
     (proof, expected, pin) => identity.verifyDeviceIdentityProof(proof, expected, pin));
