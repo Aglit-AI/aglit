@@ -5,7 +5,6 @@ import {
 import {
   verifyDeviceIdentityProof,
   deviceIdentityFingerprint,
-  getManagedDeviceIdentityFingerprint,
   type DeviceIdentityProof,
   type ExpectedDeviceIdentity,
 } from '@aglit-ai/crypto/device-identity';
@@ -179,8 +178,7 @@ export const readVerifiedDeviceFingerprint = (
 /** Request pairing until this account has independently verified the target. */
 export function requiresRemoteDevicePairing(deviceId: string, account: string | null | undefined): boolean {
   if (hasRemoteClientEnrollment(deviceId, account)) return false;
-  return !getManagedDeviceIdentityFingerprint(deviceId) &&
-    (!account || !readVerifiedDeviceFingerprint(deviceId, JSON.stringify([account.trim().toLowerCase(), deviceId])));
+  return (!account || !readVerifiedDeviceFingerprint(deviceId, JSON.stringify([account.trim().toLowerCase(), deviceId])));
 }
 
 export async function verifyRemoteBootstrapIdentity(
@@ -199,10 +197,7 @@ export async function verifyRemoteBootstrapIdentity(
   // never accept a fingerprint claimed by the remote bootstrap itself.
   if (registeredFingerprint != null && !/^[a-f0-9]{64}$/.test(registeredFingerprint))
     throw new Error('Registered computer identity is invalid.');
-  const bundledFingerprint = getManagedDeviceIdentityFingerprint(expected.deviceId);
-  if (bundledFingerprint && registeredFingerprint && bundledFingerprint !== registeredFingerprint)
-    throw new Error('Registered computer identity changed. Connection refused.');
-  const managedFingerprint = bundledFingerprint || registeredFingerprint || null;
+  const enrolledFingerprint = registeredFingerprint || null;
   const pairing = pairedBootstraps.get(payload);
   if (pairing) {
     pairedBootstraps.delete(payload);
@@ -215,7 +210,7 @@ export async function verifyRemoteBootstrapIdentity(
     }
     verifyDevicePairingConfirmation(pairing.sessionKey, pairing.exchangeId, proof, confirmation.confirmation);
     const fingerprint = await deviceIdentityFingerprint(proof.identityPublicKey);
-    if (stored && stored !== fingerprint || managedFingerprint && managedFingerprint !== fingerprint) {
+    if (stored && stored !== fingerprint || enrolledFingerprint && enrolledFingerprint !== fingerprint) {
       throw new Error('Computer identity changed. Connection refused; verify the replacement on the original computer.');
     }
     await verifyDeviceIdentityProof(proof, expected, fingerprint);
@@ -236,12 +231,12 @@ export async function verifyRemoteBootstrapIdentity(
     }
     return { verifiedIdentityFingerprint: fingerprint, identityVerifiedByUser: !stored };
   }
-  if (managedFingerprint) {
-    if (stored && stored !== managedFingerprint)
+  if (enrolledFingerprint) {
+    if (stored && stored !== enrolledFingerprint)
       throw new Error('Managed computer identity changed. Connection refused.');
-    await verifyDeviceIdentityProof(proof, expected, managedFingerprint);
-    if (!stored) localStorage.setItem(scopeKey, managedFingerprint);
-    return { verifiedIdentityFingerprint: managedFingerprint, identityVerifiedByUser: false };
+    await verifyDeviceIdentityProof(proof, expected, enrolledFingerprint);
+    if (!stored) localStorage.setItem(scopeKey, enrolledFingerprint);
+    return { verifiedIdentityFingerprint: enrolledFingerprint, identityVerifiedByUser: false };
   }
   if (!stored) {
     for (const certificate of cachedEnrollments(expected.authenticatedEmail)) {

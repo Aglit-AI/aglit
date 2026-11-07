@@ -10,7 +10,6 @@ import {
   generateNonce,
   decryptPayload,
   deriveAESKey,
-  getManagedDeviceIdentityFingerprint,
   type DeviceIdentityProof,
 } from '@aglit-ai/public-api-client/mobile-remote-session-client';
 import { openRemoteBootstrapEnvelope } from '@aglit-ai/crypto/remote-bootstrap-envelope';
@@ -115,9 +114,7 @@ export async function bootstrapVerifiedMobileDeviceSession(
       });
     }
   }
-  const managedPin = getManagedDeviceIdentityFingerprint(deviceId);
-  if ((!oldPin && !managedPin && !enrollment) || (oldPin && !/^[0-9a-f]{64}$/.test(oldPin)) ||
-      (managedPin && oldPin && managedPin !== oldPin)) {
+  if ((!oldPin && !enrollment) || (oldPin && !/^[0-9a-f]{64}$/.test(oldPin))) {
     throw sessionError('Device pairing required', 403);
   }
 
@@ -148,7 +145,7 @@ export async function bootstrapVerifiedMobileDeviceSession(
   const previous = input.previousSession;
   let resume: { sessionToken: string; nonce: string; timestamp: string; signature: string } | undefined;
   if (previous?.sessionToken && previous.verifiedAccountId === accountId &&
-      previous.verifiedIdentityFingerprint === (oldPin ?? managedPin)) {
+      previous.verifiedIdentityFingerprint === oldPin) {
     const nonce = generateNonce(), timestamp = String(Date.now());
     // Bind the destination, client identity and this bootstrap challenge to the
     // signing key enrolled by the completed native/WebView verification.
