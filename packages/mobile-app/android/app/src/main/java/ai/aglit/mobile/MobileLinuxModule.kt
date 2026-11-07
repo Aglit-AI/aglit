@@ -42,7 +42,18 @@ class MobileLinuxModule(private val context: ReactApplicationContext) : ReactCon
     val temporary = File(root, "tmp")
     val jobs = linkedMapOf<String, Job>()
     val groups = linkedMapOf<String, Int>()
-    val server = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
+    val server = run {
+      check(root.mkdirs() || root.isDirectory)
+      val savedPort = File(root, "preview-port")
+      val preferred = if (savedPort.isFile) savedPort.readText().trim().toIntOrNull()?.takeIf { it in 1024..65535 } else null
+      fun bind(port: Int): ServerSocket = ServerSocket().apply {
+        try { reuseAddress = true; bind(java.net.InetSocketAddress("127.0.0.1", port), 8) }
+        catch (error: Exception) { close(); throw error }
+      }
+      val listener = if (preferred != null) runCatching { bind(preferred) }.getOrElse { bind(0) } else bind(0)
+      savedPort.writeText(listener.localPort.toString())
+      listener
+    }
     val origin get() = "http://127.0.0.1:${server.localPort}"
     val port = 20000 + slot
     @Volatile var deleted = false
@@ -387,18 +398,29 @@ class MobileLinuxModule(private val context: ReactApplicationContext) : ReactCon
     if (!authenticated || computer.deleted) {
       client.getOutputStream().write("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray()); return
     }
+    var responseStarted = false
     try {
       connectProject(computer).use { upstream ->
         upstream.soTimeout = 30000
-        val sanitized = lines.filterNot { it.startsWith("Cookie:", true) }.toMutableList()
-        val projectCookies = cookies.filterNot { it.startsWith("$cookieName=") }.joinToString("; ")
+        val upgrade = lines.any { it.startsWith("Upgrade:", true) }
+        val sanitized = lines.filterNot { it.startsWith("Cookie:", true) ||
+          (!upgrade && (it.startsWith("Connection:", true) || it.startsWith("Proxy-Connection:", true))) }.toMutableList()
+        if (!upgrade) sanitized.add(1, "Connection: close")
+        val projectCookies = cookies.filterNot { it.substringBefore('=').startsWith("aglit_container_") }.joinToString("; ")
         if (projectCookies.isNotEmpty()) sanitized.add(1, "Cookie: $projectCookies")
         upstream.getOutputStream().write(sanitized.joinToString("\r\n").toByteArray(Charsets.ISO_8859_1))
         val sender = readers.submit { runCatching { input.copyTo(upstream.getOutputStream()); upstream.shutdownOutput() } }
-        try { upstream.getInputStream().copyTo(client.getOutputStream()) } finally { client.close(); upstream.close(); sender.cancel(true) }
+        try {
+          val response = upstream.getInputStream()
+          val first = response.read()
+          if (first >= 0) {
+            client.getOutputStream().write(first); responseStarted = true
+            response.copyTo(client.getOutputStream())
+          }
+        } finally { client.close(); upstream.close(); sender.cancel(true) }
       }
     } catch (_: java.io.IOException) {
-      runCatching { client.getOutputStream().write("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray()) }
+      if (!responseStarted) runCatching { client.getOutputStream().write("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray()) }
     }
   }
   override fun invalidate() {
