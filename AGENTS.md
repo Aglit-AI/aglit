@@ -103,6 +103,8 @@ blocker, or create multiple profiles to reproduce its historical name.
 
 ## Shared physical iPhone ownership
 
+- November 06, 2026 20:17 PST: Voice child `01a1b3f9-9dd1-7990-b7dc-dc80e3822189` RELEASED QA iPhone `00000000-0000000000000000`. Original Dev22 retained; cold Voice connect, real microphone transcription/reply audio, Stop and reconnect passed on integrated dev. Evidence: rolling PR #3409 comment 6701716222. Voice stopped; task page observers and source watchers stopped; no phone input, new install or syslog collector retained. Original accounts/model, pairing and pending approvals preserved.
+
 - November 06, 2026: PROVIDERS `01a1b3d3-00ae-7600-a9eb-c5e6f39dd6c6` PENDING next bounded QA iPhone `00000000-0000000000000000` settings window after current voice reservation releases; no input owned. PR3414 source checks complete; native provider/source/save/reopen acceptance remains pending.
 
 - November 06, 2026 19:18 PST: settings/providers chat `01a1b3d3-00ae-7600-a9eb-c5e6f39dd6c6` RELEASED QA iPhone `00000000-0000000000000000` directly to voice child `01a1b3f9-9dd1-7990-b7dc-dc80e3822189`. Physical Agent Settings overview400 reproduced; source correction pushed in PR3414, post-fix native acceptance pending source binding. Original account/model/history/pairing and pending Mac approval untouched. Dev PID67504 foreground restored; no install/reset/bridge restart. No phone input retained.
