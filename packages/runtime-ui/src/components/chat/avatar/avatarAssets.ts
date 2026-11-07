@@ -30,6 +30,8 @@ const bundledExpressions: Record<string, string> = {
 };
 
 export function avatarAssetSource(url: string): string {
+  if (url === '/models/lucas-office-monitor-landscape-v3.png') return new URL('../../../assets/avatars/lucas-office-monitor-landscape-v3.png', import.meta.url).href;
+  if (url === '/models/lucas-office-monitor-portrait-v3.png') return new URL('../../../assets/avatars/lucas-office-monitor-portrait-v3.png', import.meta.url).href;
   if (bundledExpressions[url]) return bundledExpressions[url];
   // The shared UI bundles its default character on web, Desktop, Host and mobile.
   if (url === '/models/lucas-transparent-idle-v2.gif') return bundledLucasGif;

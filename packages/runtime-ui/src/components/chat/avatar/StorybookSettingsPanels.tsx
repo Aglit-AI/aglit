@@ -24,7 +24,7 @@ export function AvatarAssetEditor({ settings, invoke, busy, imported }: Storyboo
 }
 export function AvatarBackgroundEditor({ settings, invoke, busy }: StorybookPanelProps) {
   const [color, setColor] = useState(settings.background.color), [url, setUrl] = useState(settings.background.url ?? '');
-  return <form onSubmit={event => { event.preventDefault(); void invoke({ action: 'set_background', background: { color, ...(url ? { url } : {}) } }); }}><label>Paper color<input type="color" value={color} onChange={e => setColor(e.target.value)}/></label><label>Scene image (optional)<input value={url} onChange={e => setUrl(e.target.value)} placeholder="HTTPS or imported asset URL"/></label><Save busy={busy}/></form>;
+  return <form onSubmit={event => { event.preventDefault(); void invoke({ action: 'set_background', background: { ...(url === settings.background.url ? settings.background : {}), color, ...(url ? { url } : {}) } }); }}><label>Paper color<input type="color" value={color} onChange={e => setColor(e.target.value)}/></label><label>Scene image (optional)<input value={url} onChange={e => setUrl(e.target.value)} placeholder="HTTPS or imported asset URL"/></label><Save busy={busy}/></form>;
 }
 export function AvatarVoiceSelector({ settings, invoke, busy }: StorybookPanelProps) {
   const [saved, setSaved] = useState(false);

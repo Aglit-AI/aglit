@@ -6,6 +6,9 @@ export function normalizeStorybookDefaults(
   configured: boolean | undefined,
   defaults: StorybookSettings
 ): StorybookSettings {
+  if (['/models/lucas-office-v1.png', '/models/lucas-office-blue-v2.png'].includes(state.background.url ?? '') && !state.background.monitor) {
+    state = { ...state, background: structuredClone(defaults.background) };
+  }
   if (configured === false) return structuredClone(defaults);
   if (configured === undefined &&
       state.avatar.url === '/models/lucas-transparent-idle-v2.gif' &&

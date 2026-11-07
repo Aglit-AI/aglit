@@ -43,6 +43,19 @@ function avatar(value: unknown): AvatarAsset {
   }
   return { name: text(a.name, 'avatar name', 80), ...(states ? { states } : {}), format: a.format, url: assetUrl(a.url), ...(a.talkingUrl ? { talkingUrl: assetUrl(a.talkingUrl) } : {}), ...(mouth ? { mouth } : {}), ...(spriteSheet ? { spriteSheet } : {}) };
 }
+function backgroundLayout(value: unknown): Pick<StorybookSettings['background'], 'url' | 'monitor' | 'character'> {
+  const layout = value as StorybookSettings['background'];
+  const result: Pick<StorybookSettings['background'], 'url' | 'monitor' | 'character'> = {};
+  if (layout.url) result.url = assetUrl(layout.url);
+  for (const key of ['monitor', 'character'] as const) {
+    const rect = layout[key];
+    if (rect === undefined) continue;
+    if (!rect || ![rect.x, rect.y, rect.width, rect.height].every(n => Number.isFinite(n) && n >= 0 && n <= 100) || rect.width <= 0 || rect.height <= 0 || rect.x + rect.width > 100 || rect.y + rect.height > 100) throw Error('Scene rectangles must fit within the image in percentages.');
+    result[key] = { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+  }
+  if (result.monitor && !result.url) throw Error('A monitor needs a background image.');
+  return result;
+}
 function clip(value: unknown): AvatarClip {
   const c = value as AvatarClip;
   if (!c || !['wave', 'nod', 'bounce', 'none'].includes(c.motion) || !Number.isFinite(c.durationMs) || c.durationMs < 200 || c.durationMs > 30000) throw Error('Use a supported motion lasting 200–30000 ms.');
@@ -78,7 +91,7 @@ export async function runAvatarAction(input: Record<string, unknown>, scope: { e
       case 'set_background': {
         const bg = input.background as StorybookSettings['background'];
         if (!bg || !/^#[0-9a-f]{6}$/i.test(bg.color)) throw Error('Choose a six-digit background color.');
-        state.background = { color: bg.color, ...(bg.url ? { url: assetUrl(bg.url) } : {}) }; break;
+        state.background = { color: bg.color, ...backgroundLayout(bg), ...(bg.mobile ? { mobile: backgroundLayout(bg.mobile) } : {}) }; break;
       }
       case 'set_voice': {
         // Selection is applied through the existing Codex harness on the next call.

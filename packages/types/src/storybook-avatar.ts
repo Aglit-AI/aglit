@@ -7,7 +7,10 @@ export type AvatarState = 'idle' | 'looking' | 'listening' | 'thinking' | 'happy
 export type AvatarStateAsset = { url: string; mouth?: { x: number; y: number; width: number; height: number } };
 export type AvatarAsset = { name: string; format: AvatarFormat; url: string; talkingUrl?: string; states?: Partial<Record<AvatarState, AvatarStateAsset>>; spriteSheet?: AvatarSpriteSheet; mouth?: { x: number; y: number; width: number; height: number } };
 export type AvatarClip = { name: string; url?: string; durationMs: number; motion: 'wave' | 'nod' | 'bounce' | 'none' };
-export type StorybookSettings = { version: 1; enabled?: boolean; avatar: AvatarAsset; background: { color: string; url?: string }; actions: AvatarClip[]; activeAction?: { name: string; at: number }; voice?: string };
+export type AvatarSceneRect = { x: number; y: number; width: number; height: number };
+export type AvatarBackgroundLayout = { url?: string; monitor?: AvatarSceneRect; character?: AvatarSceneRect };
+export type AvatarBackground = AvatarBackgroundLayout & { color: string; mobile?: AvatarBackgroundLayout };
+export type StorybookSettings = { version: 1; enabled?: boolean; avatar: AvatarAsset; background: AvatarBackground; actions: AvatarClip[]; activeAction?: { name: string; at: number }; voice?: string };
 export const LUCAS_MALE_STATES: Partial<Record<AvatarState, AvatarStateAsset>> = {
   idle: { url: '/models/lucas-male-idle-v5.gif' },
   looking: { url: '/models/lucas-male-looking-v5.gif' },
@@ -33,7 +36,7 @@ export const STORYBOOK_AVATAR_PRESETS: readonly AvatarAsset[] = [
   { name: 'Lucas · portrait', format: 'image', url: '/models/lucas-transparent-v2.png', mouth: { x: 52.7, y: 68.1, width: 6, height: 3 } },
   { name: 'Lucas · original VRM', format: 'vrm', url: '/models/aglit-original.vrm' },
 ];
-export const DEFAULT_STORYBOOK: StorybookSettings = { version: 1, avatar: { ...STORYBOOK_AVATAR_PRESETS[0] }, background: { color: '#e5d5b4', url: '/models/lucas-office-v1.png' }, actions: [{ name: 'Happy', motion: 'bounce', durationMs: 1200 }, { name: 'Frown', motion: 'none', durationMs: 1600 }, { name: 'Surprised', motion: 'none', durationMs: 1200 }] };
+export const DEFAULT_STORYBOOK: StorybookSettings = { version: 1, avatar: { ...STORYBOOK_AVATAR_PRESETS[0] }, background: { color: '#edf4ff', url: '/models/lucas-office-monitor-landscape-v3.png', monitor: { x: 55.6, y: 26.3, width: 40, height: 29 }, character: { x: 13, y: 32, width: 31, height: 62 }, mobile: { url: '/models/lucas-office-monitor-portrait-v3.png', monitor: { x: 46.2, y: 26.8, width: 50, height: 21.8 }, character: { x: 10, y: 43, width: 31, height: 45 } } }, actions: [{ name: 'Happy', motion: 'bounce', durationMs: 1200 }, { name: 'Frown', motion: 'none', durationMs: 1600 }, { name: 'Surprised', motion: 'none', durationMs: 1200 }] };
 export type AvatarSpeech = { speaking: boolean; level: number | null; mouth: number };
 export function mouthEnvelope(speaking: boolean, level: number | null, seconds: number): number {
   if (!speaking) return 0;
