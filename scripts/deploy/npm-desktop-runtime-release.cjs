@@ -40,7 +40,7 @@ function capturePublicationSource(directory, source, reviewDirectory = directory
   const changed = () => git(directory, ['diff','--name-only','-z','HEAD']).split('\0').filter(Boolean).sort();
   need(git(directory,['rev-parse','HEAD']) === source, 'NPM_RUNTIME_CLEAN_SOURCE_REQUIRED');
   const paths = changed(), allowed = ['scripts/deploy/npm-desktop-runtime-release.cjs','scripts/deploy/scan-npm-runtime.py',
-    'scripts/deploy/npm-runtime-readiness.cjs','scripts/deploy/npm-package-release.cjs',
+    'scripts/deploy/npm-publishing-client.cjs','scripts/deploy/npm-runtime-readiness.cjs','scripts/deploy/npm-package-release.cjs',
     'scripts/deploy/npm-runtime-contract.cjs','scripts/deploy/npm-desktop-runtime.schema.json',
     'scripts/deploy/github-package-release.cjs','scripts/deploy/scan-github-release.py',
     'scripts/deploy/public_technical_literal_provenance.py','scripts/deploy/public-technical-literal-provenance.json',
@@ -412,7 +412,7 @@ async function publishPackage(item, context, token, native, deferReadback = fals
       // npm versions cannot be overwritten. Reuse only the exact inspected tarball;
       // an ambiguous response still requires authoritative registry integrity.
       try {
-        npm.run(packageRoot, ['publish', '.', '--ignore-scripts', '--access', 'public', '--registry=https://registry.npmjs.org/', '--tag', 'runtime-' + contract.platformKey(native) + '-staged', '--logs-max=0', '--json'], options);
+        await npm.runAsync(packageRoot, ['publish', '.', '--ignore-scripts', '--access', 'public', '--registry=https://registry.npmjs.org/', '--tag', 'runtime-' + contract.platformKey(native) + '-staged', '--logs-max=0', '--json'], options);
       } catch (error) {
         const observed = await registry.manifest(item.manifest.version);
         if (!observed) throw error;
@@ -422,7 +422,7 @@ async function publishPackage(item, context, token, native, deferReadback = fals
     }
     const published = {version: item.manifest.version, integrity: receipt.integrity};
     // Native acceptance is durable, but it is not public visibility. Runtime
-    // parts and their descriptor upload sequentially before sharing one wait.
+    // parts and their descriptor retain one common availability wait.
     if (!deferReadback) await waitPublishedPackages([published], context, [item.manifest]);
     context.assert(); return published;
   } finally { fs.writeFileSync(config, 'registry=https://registry.npmjs.org/\n', {mode: 0o600}); }
@@ -447,7 +447,17 @@ async function publishOriginal(context, channel) {
   const prepared = await prepare(context), plan = prepared.plan;
   const token = await publisherToken();
   const published = [];
-  for (const item of plan.packages) published.push(await publishPackage(item, context, token, context.built.platform, true));
+  // Archive parts have independent immutable versions and per-item intents.
+  // Await every in-flight attempt before reporting failure; publish the descriptor
+  // only after all parts close positively, then retain the common readback gate.
+  const parts = plan.packages.slice(0, -1);
+  for (let index = 0; index < parts.length; index += 3) {
+    const batch = await Promise.allSettled(parts.slice(index, index + 3).map(item => publishPackage(item, context, token, context.built.platform, true)));
+    const failed = batch.find(item => item.status === 'rejected');
+    if (failed) throw failed.reason;
+    published.push(...batch.map(item => item.value));
+  }
+  published.push(await publishPackage(plan.packages.at(-1), context, token, context.built.platform, true));
   // Every immutable package must pass public company/integrity readback before
   // qualification exists. Qualification and promotion retain their strict gates.
   await waitPublishedPackages(published, context, plan.packages.map(item => item.manifest));

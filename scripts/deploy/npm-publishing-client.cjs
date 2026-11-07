@@ -2,7 +2,7 @@
 // Publication must use one tar writer across preparation, retry and readback.
 const fs = require('node:fs'), path = require('node:path');
 const {createRequire} = require('node:module');
-const {spawnSync} = require('node:child_process');
+const {spawnSync, spawn} = require('node:child_process');
 const VERSION = '11.21.1';
 function entry(packageRoot) {
   const candidates = [];
@@ -23,4 +23,19 @@ function run(packageRoot, args, options = {}) {
   if (result.error || result.signal || result.status !== 0) throw Error('RELEASE_NPM_COMMAND_FAILED');
   return result.stdout;
 }
-module.exports = {VERSION, entry, run};
+function runAsync(packageRoot, args, options = {}) {
+  const {timeout = 120000, maxBuffer = 4 * 1024 ** 2, ...rest} = options;
+  return new Promise((resolve, reject) => {
+    let child, stdout = '', stderrBytes = 0, bytes = 0, failure = false, timer;
+    const failed = () => { failure = true; child?.kill(); };
+    try { child = spawn(process.execPath, [entry(packageRoot), ...args], {...rest, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true}); }
+    catch { reject(Error('RELEASE_NPM_COMMAND_FAILED')); return; }
+    timer = setTimeout(failed, timeout);
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', data => { bytes += Buffer.byteLength(data); if (bytes > maxBuffer) failed(); else stdout += data; });
+    child.stderr.on('data', data => { stderrBytes += data.length; if (stderrBytes > maxBuffer) failed(); });
+    child.once('error', () => { failure = true; });
+    child.once('close', (status, signal) => { clearTimeout(timer); if (failure || signal || status !== 0) reject(Error('RELEASE_NPM_COMMAND_FAILED')); else resolve(stdout); });
+  });
+}
+module.exports = {VERSION, entry, run, runAsync};
