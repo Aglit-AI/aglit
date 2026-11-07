@@ -57,7 +57,7 @@ export function createCodexNativeVoiceHandler(storage: FileStorageManager, stop:
     catch {
       // Bounded source diagnostics contain closed stages only, never chat IDs, SDP or credentials.
       if (process.env.NODE_ENV === 'development' && remainingDevVoiceRejections-- > 0)
-        console.warn('[NativeVoiceAuthorization]', { stage: authorizationStage, operation });
+        console.error('[NativeVoiceAuthorization]', { stage: authorizationStage, operation });
       return res.status(403).json({ error: 'Original authenticated chat required' });
     }
     const cancelled = new AbortController();
