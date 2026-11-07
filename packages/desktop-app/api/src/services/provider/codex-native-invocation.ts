@@ -890,8 +890,15 @@ export class CodexNativeConversation {
           this.pendingMcpCalls.add(callId);
           void this.options.tools.execute(params.tool, params.arguments, callId, this.toolsAbort.signal).then(result => {
             if (!this.stopped) this.options.write({ id: message.id, result: {
-              contentItems: (Array.isArray(result.content) ? result.content : []).filter((item: any) => item.type === 'text')
-                .map((item: any) => ({ type: 'inputText', text: formatUntrustedToolData(String(item.text ?? '')) })), success: !result.isError,
+              contentItems: (Array.isArray(result.content) ? result.content : []).flatMap((item: any): Array<{ type: 'inputText'; text: string } | { type: 'inputImage'; imageUrl: string }> => {
+                if (item.type === 'text') return [{ type: 'inputText', text: formatUntrustedToolData(String(item.text ?? '')) }];
+                // Preserve authorized MCP image pixels; never fetch a tool-supplied URL.
+                if (item.type === 'image' && /^image\/(png|jpeg|webp|gif)$/.test(item.mimeType) &&
+                    typeof item.data === 'string' && item.data.length > 0 && item.data.length <= 8 * 1024 * 1024 &&
+                    /^[A-Za-z0-9+/]+={0,2}$/.test(item.data))
+                  return [{ type: 'inputImage', imageUrl: `data:${item.mimeType};base64,${item.data}` }];
+                return [];
+              }), success: !result.isError,
             } });
           }).catch(error => {
             if (!this.stopped) this.options.write({ id: message.id, result: {
