@@ -3,6 +3,8 @@ name: aglit-development-validation
 description: Build and validate changes in aglit-ai using focused checks, lean VM workflows, and existing authenticated product surfaces.
 ---
 
+For local/multi-device setup, HMR and visual review, first use [Agentic Dev Swarm Setup](../agentic-dev-swarm/SKILL.md) and its bundled PR template. Evidence belongs in rolling PR #3409, not report documents.
+
 Use this skill when building or validating Aglit changes. Read [the task guidance](references/guidance.md) when its development mode applies. Repository paths in that reference resolve from the aglit-ai repository root, not the skill directory. Keep universal shared-workspace rules in AGENTS.md in force.
 
 Do not download or install mobile simulator runtimes on employee devices or their physical hosts. In particular, `xcodebuild -downloadPlatform iOS` downloads an iOS Simulator runtime even when the intended build uses `-sdk iphoneos`. Use the installed device SDK and the existing compiled-resource fallback for the Xcode asset-compiler issue; preserve the missing-capability error instead of adding a simulator. Native setup and its children must stay under the existing resource admission and process ownership; do not detach an installer around those guards.
