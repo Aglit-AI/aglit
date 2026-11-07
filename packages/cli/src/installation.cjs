@@ -110,7 +110,7 @@ function embeddedRelease(platform, packageDirectory = path.resolve(__dirname, '.
   if (!validAsset(asset) || Object.keys(asset).sort().join(',') !== 'name,sha256,sha512,size' || asset.name !== 'desktop.zip')
     throw Error('Invalid bundled Desktop archive');
   const chunks = [];
-  const normalDescriptorVersion = value.version + '-runtime.' + (platform === 'mac' ? 'darwin-arm64' : 'win32-x64');
+  const normalDescriptorVersion = value.version + '-runtime.' + (platform === 'mac' ? 'darwin-arm64' : 'win32-x64') + (environment.identity ? '.environment-' + environment.name : '');
   const stagedDescriptorVersion = normalDescriptorVersion + '.staging.' + value.sourceCommit.slice(0,12);
   const selectedDescriptorVersion = value.chunks?.[0]?.version === stagedDescriptorVersion + '.part-00' ? stagedDescriptorVersion : normalDescriptorVersion;
   if (aliased) {

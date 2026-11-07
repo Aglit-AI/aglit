@@ -3,12 +3,19 @@
 // Compile/package once, then publish those exact bytes through independent inspection.
 const fs = require('node:fs');
 const path = require('node:path');
+// The paired staging producer uses the same native build operation, source and custody.
+if(process.argv[2]==='build-staging'){
+  if(process.env.AGLIT_DESKTOP_ENVIRONMENT&&process.env.AGLIT_DESKTOP_ENVIRONMENT!=='staging')throw Error('Scoped native build environment conflicts');
+  process.env.AGLIT_DESKTOP_ENVIRONMENT='staging';
+  process.argv[2]='build';
+}
 const receiptCustody = require('../../../scripts/deploy/package-build-receipt.cjs');
 const receiptFiles = require('../../../scripts/deploy/package-receipt-files.cjs');
 const { execFileSync } = require('node:child_process');
 const { packageVersion, continuousSource } = require('../../../scripts/deploy/package-release-version.cjs');
 const root = path.resolve(__dirname, '../../..');
-const state = path.join(root, '.deploy-state/desktop-app-package.json');
+const state = receiptCustody.stateFile(root,'desktop-app');
+const environment = receiptCustody.selectedEnvironment('desktop-app');
 const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
 const platform = process.platform === 'darwin' ? 'mac' : process.platform === 'win32' ? 'win' : null;
 function policy(value = platform === 'win' ? 'unsigned-user-accepted' : 'signed') {
@@ -53,7 +60,7 @@ async function main() {
     try {
       await nativeAdmission?.verify();
       const directory = await require('../../../scripts/deploy/build-github-package.cjs').build('desktop-app', platform, windowsSigningPolicy, operation.reservation);
-      const value = { source, version, platform, directory, continuous, windowsSigningPolicy, assets: await assets(directory, version) };
+      const value = { source, version, platform, directory, continuous, ...(environment?{aglitDesktopEnvironment:environment}:{}), windowsSigningPolicy, assets: await assets(directory, version) };
       await operation.publish(value);
       if (nativeAdmission) {
         await nativeAdmission.verify();

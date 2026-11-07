@@ -53,6 +53,7 @@ function prepare(directory, {revision, bootstrap = false} = {}) {
     need(/^[a-f0-9]{40}$/.test(source) && run('git', ['rev-parse', 'HEAD'], {cwd: root}).trim() === source, 'RELEASE_SOURCE_REVISION');
     if (!bootstrap) manifest.version = require('./package-release-version.cjs').packageVersion(root, 'cli', source, true);
   }
+  if (!bootstrap && require(path.join(directory, 'src/environment.cjs')).runtimeEnvironmentVersion === 1) manifest.aglitDesktopRuntimeEnvironmentsVersion = 1;
   delete manifest.scripts;
   delete manifest.devDependencies;
   fs.writeFileSync(manifestFile, JSON.stringify(manifest, null, 2) + '\n');
@@ -63,6 +64,8 @@ async function pairRuntime(manifest, revision, manifestFile, channel = 'stable')
   const platforms = manifest.os ? ['mac', 'win'].filter(platform => manifest.os.includes(platform === 'mac' ? 'darwin' : 'win32')) : ['mac'];
   need(platforms.length > 0, 'RELEASE_SUPPORTED_PLATFORMS');
   const readiness = require('./npm-runtime-readiness.cjs');
+  const scoped = manifest.aglitDesktopRuntimeEnvironmentsVersion === 1;
+  need(!scoped || platforms.length === 2, 'RELEASE_ENVIRONMENT_PLATFORM_PAIR_REQUIRED');
   let runtimes;
   if (channel === 'staging') {
     // Immutable selectors only: staging must never move a runtime channel tag.
@@ -87,11 +90,25 @@ async function pairRuntime(manifest, revision, manifestFile, channel = 'stable')
   }
   need(runtimes.every(runtime => runtime.sourceCommit === revision), 'RELEASE_RUNTIME_SOURCE_MISMATCH');
   manifest.aglitDesktopRuntimeVersions = Object.fromEntries(runtimes.map(runtime => [runtime.platform === 'mac' ? 'darwin-arm64' : 'win32-x64', runtime.runtimeVersion]));
+  if (scoped) {
+    const identity = require(path.join(path.dirname(manifestFile), 'src/environment.cjs')).current('staging').identity;
+    let staging;
+    if (channel === 'staging') {
+      const version = require('./package-release-version.cjs').packageVersion(root, 'desktop-app', revision, true);
+      const selected = platforms.map(platform => require('./npm-runtime-contract.cjs').runtimeVersion(version, platform, revision, identity));
+      const results = await Promise.allSettled(platforms.map((platform,index) => readiness.qualifiedVersion(platform, selected[index])));
+      const runtimeFailures = results.flatMap((result,index) => result.status === 'fulfilled' ? [] : [{platform:platforms[index],environment:'staging',reason:/^NPM_RUNTIME_[A-Z_]+$/.test(result.reason?.code || result.reason?.message || '') ? (result.reason.code || result.reason.message) : 'NPM_RUNTIME_UNAVAILABLE'}]);
+      if (runtimeFailures.length) throw Object.assign(Error('RELEASE_STAGING_RUNTIME_NOT_QUALIFIED'), {code:'RELEASE_STAGING_RUNTIME_NOT_QUALIFIED',runtimeFailures});
+      staging = results.map(result => result.value);
+    } else staging = await Promise.all(platforms.map(platform => readiness.ready(platform, channel, identity)));
+    need(staging.every(runtime => runtime.sourceCommit === revision && runtime.aglitDesktopEnvironment?.environment === 'staging'), 'RELEASE_ENVIRONMENT_RUNTIME_SOURCE_MISMATCH');
+    manifest.aglitDesktopRuntimeEnvironments = {staging:Object.fromEntries(staging.map(runtime => [runtime.platform === 'mac' ? 'darwin-arm64' : 'win32-x64',runtime.runtimeVersion]))};
+  }
   fs.writeFileSync(manifestFile, JSON.stringify(manifest, null, 2) + '\n');
 }
 function registryMetadata(value, manifest, receipt, tag = 'latest') {
   const version = value?.versions?.[manifest.version];
-  need(version?.dist?.integrity === receipt.integrity && (tag === null || value['dist-tags']?.[tag] === manifest.version) && JSON.stringify(version.aglitDesktopRuntimeVersions) === JSON.stringify(manifest.aglitDesktopRuntimeVersions), 'RELEASE_REGISTRY_INTEGRITY');
+  need(version?.dist?.integrity === receipt.integrity && (tag === null || value['dist-tags']?.[tag] === manifest.version) && JSON.stringify(version.aglitDesktopRuntimeVersions) === JSON.stringify(manifest.aglitDesktopRuntimeVersions) && version.aglitDesktopRuntimeEnvironmentsVersion === manifest.aglitDesktopRuntimeEnvironmentsVersion && JSON.stringify(version.aglitDesktopRuntimeEnvironments) === JSON.stringify(manifest.aglitDesktopRuntimeEnvironments), 'RELEASE_REGISTRY_INTEGRITY');
   need(!('_from' in version) && !('_resolved' in version), 'RELEASE_PRIVATE_REGISTRY_PATH');
   need(version._npmUser && Object.keys(version._npmUser).sort().join(',') === 'email,name' && version._npmUser.name === 'aglit-ai-dev' && version._npmUser.email === 'developers@aglit.ai', 'RELEASE_PUBLISHER_IDENTITY');
   for (const person of [...(value.maintainers || []), ...(version.maintainers || [])]) {
@@ -118,7 +135,7 @@ function registryMetadata(value, manifest, receipt, tag = 'latest') {
     for (const [name, spec] of Object.entries(publicVersion[field])) {
       if (typeof spec !== 'string' || !spec.startsWith('npm:@aglit-ai/cli@')) continue;
       const alias = /^@aglit-ai\/desktop-runtime-(darwin-arm64|win32-x64)(?:-part-(\d{2}))?$/.exec(name);
-      const coordinate = /^npm:@aglit-ai\/cli@(\d+\.\d+\.\d+-runtime\.(darwin-arm64|win32-x64)(?:\.staging\.[a-f0-9]{12})?)(?:\.part-(\d{2}))?$/.exec(spec);
+      const coordinate = /^npm:@aglit-ai\/cli@(\d+\.\d+\.\d+-runtime\.(darwin-arm64|win32-x64)(?:\.environment-(?:dev|staging))?(?:\.staging\.[a-f0-9]{12})?)(?:\.part-(\d{2}))?$/.exec(spec);
       need(alias && coordinate && alias[1] === coordinate[2] && alias[2] === coordinate[3], 'RELEASE_REGISTRY_DEPENDENCIES');
       delete publicVersion[field][name];
     }

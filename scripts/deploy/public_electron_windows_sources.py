@@ -197,7 +197,7 @@ def sibling_header(stream, length):
         stream.seek(old)
 
 
-def _prepare_request(candidate, length, sibling_asar, asar_length, source_commit, source_lock, builder_patch, branding_icon):
+def _prepare_request(candidate, length, sibling_asar, asar_length, source_commit, source_lock, builder_patch, branding_icon, expected_product_name=None):
     """Return (bounded binary frame iterator, context) for an ADMITTED Node runtime.
 
     Caller must supply the actual same-archive sibling ASAR and independently
@@ -219,6 +219,9 @@ def _prepare_request(candidate, length, sibling_asar, asar_length, source_commit
                 'officialExeBytes': len(official), 'asarHeaderBytes': len(raw), 'sourceLockBytes': len(lock),
                 'builderPatchBytes': len(patch), 'brandingIconBytes': len(branding_icon),
                 'moduleSources': {key: base64.b64encode(body).decode('ascii') for key, body in modules.items()}}
+    _need(expected_product_name is None or expected_product_name in ('Aglit Computer Use (Dev)', 'Aglit Computer Use (Staging)'))
+    if expected_product_name is not None:
+        metadata['expectedProductName'] = expected_product_name
     encoded = json.dumps(metadata, separators=(',', ':'), ensure_ascii=True).encode('utf-8')
     _need(0 < len(encoded) <= 1024**2)
     closure = [[row['id'], row['bytes'], row['sha256']] for row in packet()['modules']]
@@ -229,6 +232,9 @@ def _prepare_request(candidate, length, sibling_asar, asar_length, source_commit
                'builderPatchSha256': hashlib.sha256(patch).hexdigest(), 'brandingIconSha256': hashlib.sha256(branding_icon).hexdigest(), 'sourcePacketSha256': PACKET_SHA256,
                'officialMemberSha256': packet()['electron']['memberSha256'],
                'officialArchiveSha256': packet()['electron']['archiveSha256'], 'moduleClosureSha256': closure_sha}
+
+    if expected_product_name is not None:
+        context['expectedProductName'] = expected_product_name
 
     def frames():
         old = None
@@ -260,9 +266,9 @@ def _prepare_request(candidate, length, sibling_asar, asar_length, source_commit
     return frames(), context
 
 
-def prepare_request(candidate, length, sibling_asar, asar_length, source_commit, source_lock, builder_patch, branding_icon):
+def prepare_request(candidate, length, sibling_asar, asar_length, source_commit, source_lock, builder_patch, branding_icon, expected_product_name=None):
     """Prepare fixed proof inputs; all public failure details remain metadata-free."""
     try:
-        return _prepare_request(candidate, length, sibling_asar, asar_length, source_commit, source_lock, builder_patch, branding_icon)
+        return _prepare_request(candidate, length, sibling_asar, asar_length, source_commit, source_lock, builder_patch, branding_icon, expected_product_name)
     except Exception:
         raise ElectronProofUnavailable('windows-electron-provenance-unavailable') from None

@@ -41,6 +41,7 @@ async function qualifiedVersion(platform, selector) {
   need(attestation.os?.length === 1 && attestation.os[0] === (platform === 'mac' ? 'darwin' : 'win32') && attestation.cpu?.length === 1 && attestation.cpu[0] === (platform === 'mac' ? 'arm64' : 'x64'), 'NPM_RUNTIME_QUALIFICATION_PLATFORM');
   const proof = contract.qualification(attestation.aglitRuntimeQualification);
   need(proof.platform === platform && proof.runtimeVersion === selected.version && proof.packages.at(-1).integrity === selected.dist.integrity, 'NPM_RUNTIME_QUALIFICATION_DIFFERS');
+  need(contract.environmentName(selected.aglitDesktopEnvironment) === contract.environmentName(proof.aglitDesktopEnvironment), 'NPM_RUNTIME_QUALIFICATION_ENVIRONMENT');
   const name = '@aglit-ai/desktop-runtime-' + contract.platformKey(platform);
   need(selected.os?.length === 1 && selected.os[0] === (platform === 'mac' ? 'darwin' : 'win32') && selected.cpu?.length === 1 && selected.cpu[0] === (platform === 'mac' ? 'arm64' : 'x64') && selected.dependencies && Object.keys(selected.dependencies).length === proof.packages.length - 1, 'NPM_RUNTIME_PLATFORM_GRAPH');
   const parts = await Promise.allSettled(proof.packages.slice(0, -1).map(item => manifest(item.version)));
@@ -49,10 +50,11 @@ async function qualifiedVersion(platform, selector) {
     need(result.value.os?.length === 1 && result.value.os[0] === selected.os[0] && result.value.cpu?.length === 1 && result.value.cpu[0] === selected.cpu[0], 'NPM_RUNTIME_PART_PLATFORM');
     need(selected.dependencies[name + '-part-' + String(index).padStart(2, '0')] === 'npm:@aglit-ai/cli@' + result.value.version, 'NPM_RUNTIME_PART_ALIAS');
   }
-  return {platform, version: proof.inspection.version, sourceCommit: proof.sourceCommit, runtimeVersion: selected.version, archiveSha256: proof.archive.sha256, qualificationIntegrity: attestation.dist.integrity};
+  return {platform, ...(proof.aglitDesktopEnvironment ? {aglitDesktopEnvironment:proof.aglitDesktopEnvironment} : {}), version: proof.inspection.version, sourceCommit: proof.sourceCommit, runtimeVersion: selected.version, archiveSha256: proof.archive.sha256, qualificationIntegrity: attestation.dist.integrity};
 }
-async function ready(platform, channel) {
-  const value = await qualifiedVersion(platform, contract.runtimeTag(platform, channel));
+async function ready(platform, channel, identity) {
+  const value = await qualifiedVersion(platform, contract.runtimeTag(platform, channel, identity));
+  need(contract.environmentName(value.aglitDesktopEnvironment) === contract.environmentName(identity), 'NPM_RUNTIME_CHANNEL_ENVIRONMENT');
   need(!/\.staging\.[a-f0-9]{12}$/.test(value.runtimeVersion), 'NPM_RUNTIME_PRODUCTION_DISTRIBUTION_REQUIRED');
   return {...value,channel};
 }

@@ -20,9 +20,11 @@ def windows_path(name):
         raise ValueError("Unsafe Windows release ZIP filename")
 
 
-def inspect(filename, platform):
+def inspect(filename, platform, application_name="Aglit AI.app"):
     if platform not in ("mac", "win"):
         raise ValueError("Unsupported shared release platform")
+    if application_name not in ('Aglit AI.app', 'Aglit Computer Use (Dev).app', 'Aglit Computer Use (Staging).app'):
+        raise ValueError('Exact shared Desktop application required')
     with zipfile.ZipFile(filename) as archive:
         entries = archive.infolist()
         if not entries or len(entries) > 100000:
@@ -42,7 +44,7 @@ def inspect(filename, platform):
             seen.add(key)
             if platform == "win":
                 windows_path(name)
-            if platform == "mac" and parts[0] not in ("Aglit AI.app", "__MACOSX"):
+            if platform == "mac" and parts[0] not in (application_name, "__MACOSX"):
                 raise ValueError("Mac ZIP must contain only the shared Aglit AI app")
             if any(part.lower() in PRIVATE_STATE_NAMES
                    or part.lower() == ".env" or part.lower().startswith(".env.") for part in parts):
@@ -68,7 +70,7 @@ def inspect(filename, platform):
                 target = archive.read(entry).decode("utf-8")
                 resolved = posixpath.normpath(posixpath.join(posixpath.dirname(name), target))
                 if (target.startswith("/") or "\\" in target or "\x00" in target
-                        or not resolved.startswith("Aglit AI.app/")):
+                        or not resolved.startswith(application_name+"/")):
                     raise ValueError("Release ZIP link escapes the app")
             elif stat.S_IFMT(mode) and not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)):
                 raise ValueError("Unsupported release ZIP entry type")

@@ -38,4 +38,22 @@ function packageMetadata(resources){
   return JSON.parse(bytes.toString('utf8'));
  }finally{fs.closeSync(fd);}
 }
-module.exports={current,configure,assertDescriptor,packageMetadata};
+function runtimeCoordinate(version, platform) {
+ const match = /^(\d+\.\d+\.\d+)-runtime\.(darwin-arm64|win32-x64)(?:\.environment-(dev|staging))?(?:\.staging\.[a-f0-9]{12})?$/.exec(version || '');
+ if(!match || match[2]!==platform || (match[3] || 'production')!==current().name)
+  throw Error('Runtime npm version does not match this platform and environment');
+ return match[1];
+}
+function runtimePin(manifest, platform) {
+ let pins;
+ if(current().name==='production') pins=manifest.aglitDesktopRuntimeVersions;
+ else {
+  if(manifest.aglitDesktopRuntimeEnvironmentsVersion!==1) throw Error('Published CLI lacks environment-specific runtime pins; existing profiles were preserved');
+  pins=manifest.aglitDesktopRuntimeEnvironments?.[current().name];
+ }
+ if(!pins || typeof pins!=='object' || Array.isArray(pins) || typeof pins[platform]!=='string')
+  throw Error('Published CLI has no compatible runtime for this environment; existing profiles were preserved');
+ runtimeCoordinate(pins[platform],platform);
+ return pins[platform];
+}
+module.exports={current,configure,assertDescriptor,packageMetadata,runtimeCoordinate,runtimePin,runtimeEnvironmentVersion:1};

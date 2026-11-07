@@ -10,18 +10,23 @@ function rule(value) {
 }
 const descriptorRule = rule(schema), qualificationRule = rule(schema.$defs.qualification);
 const platformKey = platform => { need(['mac', 'win'].includes(platform), 'NPM_RUNTIME_PLATFORM'); return platform === 'mac' ? 'darwin-arm64' : 'win32-x64'; };
-const runtimeVersion = (version, platform, stagingSource) => {
+const environmentName = identity => {
+  need(identity === undefined || release.fields(identity, require('./desktop-release-environment.schema.json')), 'NPM_RUNTIME_ENVIRONMENT');
+  return identity?.environment;
+};
+const runtimeVersion = (version, platform, stagingSource, identity) => {
   need(/^\d+\.\d+\.\d+$/.test(version) && (stagingSource === undefined || /^[a-f0-9]{40}$/.test(stagingSource)), 'NPM_RUNTIME_VERSION');
-  return version + '-runtime.' + platformKey(platform) + (stagingSource === undefined ? '' : '.staging.' + stagingSource.slice(0,12));
+  return version + '-runtime.' + platformKey(platform) + (environmentName(identity) ? '.environment-' + identity.environment : '') + (stagingSource === undefined ? '' : '.staging.' + stagingSource.slice(0,12));
 };
 const descriptorVersion = value => {
-  const normal = runtimeVersion(value.version,value.platform), staged = runtimeVersion(value.version,value.platform,value.sourceCommit);
+  const normal = runtimeVersion(value.version,value.platform,undefined,value.aglitDesktopEnvironment), staged = runtimeVersion(value.version,value.platform,value.sourceCommit,value.aglitDesktopEnvironment);
   return value.chunks?.[0]?.version === staged + '.part-00' ? staged : normal;
 };
-const runtimeTag = (platform, channel) => { need(['canary', 'stable'].includes(channel), 'NPM_RUNTIME_CHANNEL'); return 'runtime-' + platformKey(platform) + '-' + (channel === 'stable' ? 'latest' : 'canary'); };
+const runtimeTag = (platform, channel, identity) => { need(['canary', 'stable'].includes(channel), 'NPM_RUNTIME_CHANNEL'); return 'runtime-' + platformKey(platform) + (environmentName(identity) ? '-environment-' + identity.environment : '') + '-' + (channel === 'stable' ? 'latest' : 'canary'); };
 function descriptor(value) {
   need(release.fields(value, descriptorRule), 'NPM_RUNTIME_DESCRIPTOR');
   need(value.kind === 'aglit-cli-desktop-runtime-v4' ? value.platform === 'win' && value.windowsSigningPolicy === 'unsigned-user-accepted' : !Object.hasOwn(value, 'windowsSigningPolicy'), 'NPM_RUNTIME_SIGNING_POLICY');
+  environmentName(value.aglitDesktopEnvironment);
   const base = descriptorVersion(value), name = '@aglit-ai/desktop-runtime-' + platformKey(value.platform);
   need(value.chunks.reduce((sum, item) => sum + item.size, 0) === value.archive.size, 'NPM_RUNTIME_ARCHIVE_LENGTH');
   for (const [index, item] of value.chunks.entries()) need(item.version === base + '.part-' + String(index).padStart(2, '0') && item.installName === name + '-part-' + String(index).padStart(2, '0'), 'NPM_RUNTIME_PART_SEQUENCE');
@@ -30,11 +35,13 @@ function descriptor(value) {
 function qualification(value) {
   need(release.fields(value, qualificationRule), 'NPM_RUNTIME_QUALIFICATION');
   const receipt = release.parseReceipt(value.inspection);
-  need(receipt.package === 'desktop-app' && receipt.platform === value.platform && receipt.sourceCommit === value.sourceCommit && [runtimeVersion(receipt.version, receipt.platform), runtimeVersion(receipt.version, receipt.platform, value.sourceCommit)].includes(value.runtimeVersion) && (!receipt.windowsSigningPolicy || receipt.platform === 'win' && receipt.windowsSigningPolicy === 'unsigned-user-accepted'), 'NPM_RUNTIME_NATIVE_INSPECTION');
+  need(receipt.package === 'desktop-app' && receipt.platform === value.platform && receipt.sourceCommit === value.sourceCommit && [runtimeVersion(receipt.version, receipt.platform, undefined, receipt.aglitDesktopEnvironment), runtimeVersion(receipt.version, receipt.platform, value.sourceCommit, receipt.aglitDesktopEnvironment)].includes(value.runtimeVersion) && (!receipt.windowsSigningPolicy || receipt.platform === 'win' && receipt.windowsSigningPolicy === 'unsigned-user-accepted'), 'NPM_RUNTIME_NATIVE_INSPECTION');
+  environmentName(value.aglitDesktopEnvironment);
+  need(JSON.stringify(value.aglitDesktopEnvironment) === JSON.stringify(receipt.aglitDesktopEnvironment), 'NPM_RUNTIME_INSPECTION_ENVIRONMENT');
   const zip = receipt.assets.find(item => item.name.endsWith('.zip'));
   need(zip && value.archive.name === 'desktop.zip' && ['size', 'sha256', 'sha512'].every(key => value.archive[key] === zip[key]), 'NPM_RUNTIME_INSPECTED_ARCHIVE');
   need(value.packages.at(-1).version === value.runtimeVersion && new Set(value.packages.map(item => item.version)).size === value.packages.length, 'NPM_RUNTIME_QUALIFIED_PACKAGES');
   for (const [index, item] of value.packages.slice(0, -1).entries()) need(item.version === value.runtimeVersion + '.part-' + String(index).padStart(2, '0'), 'NPM_RUNTIME_QUALIFIED_PARTS');
   return value;
 }
-module.exports = {descriptor, qualification, platformKey, runtimeVersion, runtimeTag, descriptorVersion};
+module.exports = {descriptor, qualification, platformKey, runtimeVersion, runtimeTag, descriptorVersion, environmentName};

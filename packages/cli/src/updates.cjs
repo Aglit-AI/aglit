@@ -167,23 +167,29 @@ function runtimePackage() {
   return '@aglit-ai/desktop-runtime-' + process.platform + '-' + process.arch;
 }
 function runtimeVersion(value) {
-  if (value.name === runtimePackage()) { compareVersions(value.version, value.version); return value.version; }
-  const expected = process.platform + '-' + process.arch;
-  const match = /^(\d+\.\d+\.\d+)-runtime\.(darwin-arm64|win32-x64)(?:\.staging\.[a-f0-9]{12})?$/.exec(value.version);
-  need(value.name === '@aglit-ai/cli' && match && match[2] === expected, 'Runtime npm version does not match this platform');
-  return match[1];
+  const environment = require('./environment.cjs');
+  environment.assertDescriptor(value.aglitDesktopEnvironment);
+  if (value.name === runtimePackage()) {
+    need(installation.environment.name === 'production', 'Scoped runtime requires an environment-specific npm coordinate');
+    compareVersions(value.version, value.version); return value.version;
+  }
+  need(value.name === '@aglit-ai/cli', 'Unexpected runtime npm package');
+  return environment.runtimeCoordinate(value.version, process.platform + '-' + process.arch);
 }
 function runtimeTag(channel) { runtimePackage(); need(channels.includes(channel), 'Invalid update channel'); return 'runtime-' + process.platform + '-' + process.arch + '-' + channel; }
 async function releaseManifests(cli, offeredRuntime) {
   const result = [{...cli, installName: '@aglit-ai/cli'}], name = runtimePackage();
-  const pin = cli.optionalDependencies?.[name];
+  const pin = installation.environment.name !== 'production' || cli.aglitDesktopRuntimeVersions
+    ? 'npm:@aglit-ai/cli@' + require('./environment.cjs').runtimePin(cli, process.platform + '-' + process.arch)
+    : cli.optionalDependencies?.[name];
   let runtime = offeredRuntime;
   if (!runtime) {
     need(typeof pin === 'string', 'Published CLI has no runtime for this platform');
-    const alias = /^npm:@aglit-ai\/cli@(\d+\.\d+\.\d+-runtime\.(?:darwin-arm64|win32-x64)(?:\.staging\.[a-f0-9]{12})?)$/.exec(pin);
+    const alias = /^npm:@aglit-ai\/cli@(\d+\.\d+\.\d+-runtime\.(?:darwin-arm64|win32-x64)(?:\.environment-(?:dev|staging))?(?:\.staging\.[a-f0-9]{12})?)$/.exec(pin);
     if (alias) runtime = await manifest('@aglit-ai/cli', alias[1]);
     else { need(/^\d+\.\d+\.\d+$/.test(pin), 'Runtime bootstrap pin differs'); runtime = await manifest(name, pin); }
   }
+  if (typeof pin === 'string' && pin.startsWith('npm:@aglit-ai/cli@')) need(runtime.version === pin.slice('npm:@aglit-ai/cli@'.length), 'Offered runtime differs from the paired CLI pin');
   require('./environment.cjs').assertDescriptor(runtime.aglitDesktopEnvironment);
   const nativeVersion = runtimeVersion(runtime), aliased = runtime.name === '@aglit-ai/cli';
   result.push({...runtime, installName: name});
@@ -265,10 +271,8 @@ async function offers(selected) {
   // Stable installations never consult the candidate tag.
   if (identity.aglitDesktopRuntimeVersions && compareVersions(identity.version, cli.version) > 0) cli = await manifest('@aglit-ai/cli', identity.version);
   need(cli.bin?.aglit === 'bin/aglit.cjs' && !/-runtime\.(?:darwin-arm64|win32-x64)/.test(cli.version), 'Selected channel does not identify the CLI launcher');
-  const pin = cli.aglitDesktopRuntimeVersions?.[process.platform + '-' + process.arch];
-  const match = /^(\d+\.\d+\.\d+-runtime\.(?:darwin-arm64|win32-x64)(?:\.staging\.[a-f0-9]{12})?)$/.exec(pin || '');
-  need(match, 'Published CLI is missing its compatible Desktop runtime; release is incomplete. Current installation preserved.');
-  const runtime = await manifest('@aglit-ai/cli', match[1]);
+  const pin = require('./environment.cjs').runtimePin(cli, process.platform + '-' + process.arch);
+  const runtime = await manifest('@aglit-ai/cli', pin);
   runtimeVersion(runtime);
   require('./environment.cjs').assertDescriptor(runtime.aglitDesktopEnvironment);
   return {cli, runtime};

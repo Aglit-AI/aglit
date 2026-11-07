@@ -8,7 +8,10 @@ async function brandUnsignedWindowsApp(context, packageRequire) {
   if (context.electronPlatformName !== 'win32' ||
       context.packager.platformSpecificBuildOptions.signAndEditExecutable !== false) return;
   const { appInfo } = context.packager;
-  if (!['Aglit Mini Computer', 'Aglit Computer Use'].includes(appInfo.productName) || appInfo.productFilename !== 'Aglit AI') {
+  const scoped=context.packager.config.extraMetadata?.aglitDesktopEnvironment;
+  const identity=scoped?require('../../packages/desktop-app/shared/desktop-environment.cjs').validate(scoped):null;
+  const expectedFilename=identity?.productName||'Aglit AI';
+  if (!(identity?appInfo.productName===identity.productName:['Aglit Mini Computer', 'Aglit Computer Use'].includes(appInfo.productName)) || appInfo.productFilename !== expectedFilename) {
     throw new Error('Expected Aglit product and executable required');
   }
   const builderRequire = createRequire(packageRequire.resolve('app-builder-lib'));
@@ -16,7 +19,7 @@ async function brandUnsignedWindowsApp(context, packageRequire) {
   // exports executeAppBuilder. Use that same editor without invoking signing.
   const { editWindowsResources } = builderRequire('./util/resEdit');
   await editWindowsResources({
-    file: path.join(context.appOutDir, 'Aglit AI.exe'),
+    file: path.join(context.appOutDir, expectedFilename+'.exe'),
     versionStrings: {
       ProductName: appInfo.productName,
       FileDescription: appInfo.productName,

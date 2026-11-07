@@ -21,6 +21,12 @@ const retryDelayMs = Number(process.env.AGLIT_ELECTRON_BUILDER_RETRY_DELAY_MS ||
 const isWindows = process.platform === 'win32';
 const pnpmCmd = isWindows ? 'pnpm.cmd' : 'pnpm';
 const builderArgs = process.argv.slice(2);
+if(process.env.AGLIT_DESKTOP_ENVIRONMENT){
+  require('../shared/desktop-environment.cjs').descriptor(process.env.AGLIT_DESKTOP_ENVIRONMENT);
+  const selected=builderArgs.indexOf('--config');
+  if(selected<0||!['electron-builder.config.cjs','electron-builder.environment.config.cjs'].includes(builderArgs[selected+1]))throw Error('Exact scoped Desktop builder configuration required');
+  builderArgs[selected+1]='electron-builder.environment.config.cjs';
+}
 const captureLimitBytes = Number(
   process.env.AGLIT_ELECTRON_BUILDER_CAPTURE_BYTES || String(2 * 1024 * 1024)
 );

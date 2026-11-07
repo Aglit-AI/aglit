@@ -37,8 +37,8 @@ def main():
     scanner.configure_privacy(request['privacy'])
     manifest, payloads = request['manifest'], request['payloads']
     scanner.need(type(manifest) is dict and manifest.get('name') == '@aglit-ai/cli'
-                 and re.fullmatch(r'\d+\.\d+\.\d+-runtime\.(darwin-arm64|win32-x64)(?:\.staging\.[a-f0-9]{12})?(\.part-\d{2}|\.qualification)?', manifest.get('version', ''))
-                 and set(manifest) <= {'name', 'version', 'description', 'license', 'files', 'os', 'cpu', 'dependencies', 'publishConfig', 'aglitRuntimeQualification'},
+                 and re.fullmatch(r'\d+\.\d+\.\d+-runtime\.(darwin-arm64|win32-x64)(?:\.environment-(?:dev|staging))?(?:\.staging\.[a-f0-9]{12})?(\.part-\d{2}|\.qualification)?', manifest.get('version', ''))
+                 and set(manifest) <= {'name', 'version', 'description', 'license', 'files', 'os', 'cpu', 'dependencies', 'publishConfig', 'aglitRuntimeQualification', 'aglitDesktopEnvironment'},
                  'npm-runtime-manifest')
     scanner.need(type(payloads) is list and len(payloads) == 1, 'npm-runtime-payloads')
     payload = payloads[0]
@@ -76,7 +76,7 @@ def main():
         scanner.need(json.loads(package_body) == manifest, 'npm-runtime-package-binding')
         dependencies = manifest.get('dependencies', {})
         if dependencies:
-            match = re.fullmatch(r'(\d+\.\d+\.\d+-runtime\.(darwin-arm64|win32-x64)(?:\.staging\.[a-f0-9]{12})?)', manifest['version'])
+            match = re.fullmatch(r'(\d+\.\d+\.\d+-runtime\.(darwin-arm64|win32-x64)(?:\.environment-(?:dev|staging))?(?:\.staging\.[a-f0-9]{12})?)', manifest['version'])
             scanner.need(match and type(dependencies) is dict and 0 < len(dependencies) <= 32,
                          'npm-runtime-aliases')
             expected_aliases = {

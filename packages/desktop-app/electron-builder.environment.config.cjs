@@ -2,11 +2,14 @@
 // Explicit opt-in producer. Existing Desktop and MAS producers retain their identities.
 const {descriptor}=require('./shared/desktop-environment.cjs');
 const identity=descriptor(process.env.AGLIT_DESKTOP_ENVIRONMENT);
-if(process.env.AGLIT_GITHUB_RELEASE==='1'||process.env.AGLIT_MAC_STORE_MODE)throw Error('Environment Desktop producer cannot publish or replace a Store release');
+if(process.env.AGLIT_MAC_STORE_MODE)throw Error('Environment Desktop cannot replace a Store release');
+const nativeRelease=process.env.AGLIT_GITHUB_RELEASE==='1';
+if(nativeRelease&&process.env.AGLIT_GITHUB_RELEASE_PACKAGE!=='desktop-app')throw Error('Scoped native release requires Desktop custody');
 const base=require('./electron-builder.config.cjs');
+if(nativeRelease&&(!require('node:path').isAbsolute(process.env.AGLIT_RELEASE_DIR||'')||!base.directories?.output||base.directories.output!==process.env.AGLIT_RELEASE_DIR))throw Error('Original scoped native output reservation required');
 module.exports={...base,appId:identity.appId,productName:identity.productName,executableName:identity.productName,
  artifactName:'Aglit.'+identity.environment+'-${version}-${os}-${arch}.${ext}',
- directories:{...(base.directories||{}),output:require('node:path').join(require('node:os').homedir(),'.aglit-ai/pipelines/desktop-environments',identity.environment)},
+ directories:{...(base.directories||{}),output:nativeRelease?process.env.AGLIT_RELEASE_DIR:require('node:path').join(require('node:os').homedir(),'.aglit-ai/pipelines/desktop-environments',identity.environment)},
  nsis:{...(base.nsis||{}),shortcutName:identity.productName,uninstallDisplayName:identity.productName,include:'build/installer.environment.nsh'},
  protocols:[{name:identity.productName,schemes:[identity.scheme]}],
  extraMetadata:{...(base.extraMetadata||{}),aglitDesktopEnvironment:identity},
