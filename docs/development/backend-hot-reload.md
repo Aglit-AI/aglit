@@ -54,8 +54,13 @@ and original process identity. It preserves the profile, enrollment and accounts
 Renderer changes continue through Vite without rebuilding the native generation.
 
 Running `scripts/dev/watch-computer-use.cjs` directly without `--reload-native`
-remains observation-only. The normal Dev launcher supplies that option; it is not
+remains observation-only. The normal Dev launcher supplies that option by default (`AGLIT_DEV_RELOAD_NATIVE=0`
+explicitly selects observation-only mode); it is not
 an instruction to enable automatic replacement for installed production apps.
+
+A long-running `--reload-native` watcher remains armed after each successful
+replacement. Compiled runtime-api Node inputs are mapped to their authored
+TypeScript sources, including device-owned symlinked build outputs.
 
 For a bounded native update, add `--once` to `--reload-native`. It waits for the
 original SDK/listener readiness, retries transient startup timeouts within the
