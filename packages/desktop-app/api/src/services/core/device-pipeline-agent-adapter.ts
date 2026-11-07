@@ -10,10 +10,6 @@ import { readRemoteDeviceIdentity } from '../remote/remote-device-identity';
 import { APP_SCHEME } from '../../config/app-scheme';
 import { ROOT_EMPLOYEE_ID } from '@aglit-ai/types/root-agent-contexts';
 import { resolveLocalAttentionOwner } from '../remote/notification-session-scope';
-import { resolveWorkspaceScope } from '../tool/first-party-providers/system/tools/workspace-scope';
-import { managedRuntimeCatalog } from './managed-runtime-data';
-import { resolveKeyBoundEmployeeScope } from '../devices/employee-device-scope';
-import { getManagedWorkspaceAgent, getManagedWorkspaceDeviceAssignments } from '../workspace/workspace-service';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { ChatHistoryService } from '../chat/chat-history-service';
 import { hasProviderInvocationOwnerForSession } from '../chat/chat-orchestrator-service';
@@ -22,7 +18,7 @@ import { SystemSettingsService } from '../system-settings-service';
 import { normalizeProviderInput, normalizeProviderReasoningEffort, PROVIDER_DEFAULT_MODEL_SELECTION } from '@aglit-ai/types';
 import { verifyPipelineQaEvidence } from './device-pipeline-qa-evidence';
 
-type PipelineAgentTask = { taskId: string; runId: string; sessionId?: string; status?: string; nativeStatus?: string; employeeId?: string; workspaceId?: string; deviceId?: string; ownerEmail?: string };
+type PipelineAgentTask = { taskId: string; runId: string; sessionId?: string; status?: string; nativeStatus?: string; employeeId?: string; deviceId?: string; ownerEmail?: string };
 type PipelineAgentAdmission = {
   instruction: string; admissionKey: string; pipelineId: string; runId: string;
   commandId: string; sourceCommit: string; configRevision: string; cwd: string; repair?: boolean;
@@ -43,36 +39,23 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
     const deviceId = getLocalSessionDeviceId();
     const ownerEmail = (await resolveLocalAttentionOwner(storage, deviceId))?.trim().toLowerCase();
     if (!ownerEmail) throw Error('Signed-in local pipeline owner unavailable');
-    const managed = await resolveKeyBoundEmployeeScope(storage, deviceId);
-    if (managed) return { ...managed, ownerEmail };
-    // A managed/team device cannot fall back to Personal when its assignment
-    // is unavailable. Personal uses this installation's registered employee.
-    if (managedRuntimeCatalog.devices.some(entry => entry.descriptor.deviceId === deviceId) ||
-        (await resolveWorkspaceScope(storage, {})).workspaceId)
-      throw Error('Original pipeline workspace assignment unavailable');
     const identity = readInstalledEmployeeIdentity(storage.userDataPath);
     if (!identity) throw Error('Original installed pipeline employee unavailable');
     assertInstalledEmployeeOwner(identity, deviceId, (await readRemoteDeviceIdentity(storage.userDataPath)).fingerprint);
-    return { deviceId, employeeId: identity.employeeId, workspaceId: undefined, ownerEmail };
+    return { deviceId, employeeId: identity.employeeId, ownerEmail };
   }
   return {
     async getRepairScope() {
       const owner = await localOwner();
-      return {deviceId:owner.deviceId,employeeId:owner.employeeId,ownerEmail:owner.ownerEmail,...(owner.workspaceId?{workspaceId:owner.workspaceId}:{})};
+      return {deviceId:owner.deviceId,employeeId:owner.employeeId,ownerEmail:owner.ownerEmail};
     },
     async start(input: PipelineAgentAdmission): Promise<PipelineAgentTask> {
       let admissionStarted=false;
       try {
       const owner=await localOwner(), deviceId=owner.deviceId;
-      if(input.node?.employeeId!==undefined){
-        if (!owner.workspaceId) throw Error('Explicit employee runner requires its original workspace');
-        const assignments=await getManagedWorkspaceDeviceAssignments(storage,owner.workspaceId,deviceId);
-        const selected=assignments.filter(entry=>entry.employeeId===input.node!.employeeId);
-        if(selected.length!==1||selected[0].primaryLaptopDeviceId!==deviceId||selected[0].employeeId!==owner.employeeId)throw Error('Selected registered employee must execute on its original laptop');
-      }
-      const agent=owner.workspaceId
-        ? await getManagedWorkspaceAgent(storage,owner.workspaceId,owner.employeeId)
-        : await dependencies.resolve(EmployeeManagementService).getAgent(owner.employeeId, { skipProviderHydration: true });
+      if(input.node?.employeeId!==undefined && input.node.employeeId!==owner.employeeId)
+        throw Error('Selected employee must execute on its original installed device');
+      const agent=await dependencies.resolve(EmployeeManagementService).getAgent(owner.employeeId, { skipProviderHydration: true });
       if(!agent)throw new Error('Registered pipeline employee agent unavailable');
       // Pipeline work belongs to this device, including its current model
       // selection. A managed employee's authored defaults must not replace it.
@@ -97,7 +80,6 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
       admissionStarted=true;
       const task = await tasks.createTask({
         name: input.repair ? 'Repair blocked pipeline' : `Pipeline: ${input.commandId}`,
-        workspaceId: owner.workspaceId,
         description: message,
         status: 'active',
         // Pipeline admission, rather than a second time-based scheduler, owns
@@ -128,12 +110,12 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
       });
       return { taskId: task.id, runId: result.run.id,
         ...(result.run.sessionId ? { sessionId: result.run.sessionId } : {}), status: result.run.state,nativeStatus:result.run.state,
-        employeeId:owner.employeeId,workspaceId:owner.workspaceId,deviceId,ownerEmail:owner.ownerEmail };
+        employeeId:owner.employeeId,deviceId,ownerEmail:owner.ownerEmail };
       } catch(error) {if(!admissionStarted&&error instanceof Error)Object.assign(error,{pipelineAgentAdmissionNotStarted:true});throw error;}
     },
     async notifyRepair(input: {task?: PipelineAgentTask;event: string;pipelineId: string;runId: string;commandId: string;summary?: string}) {
       const owner=await localOwner(),reference=input.task;
-      if(reference&&(reference.deviceId!==owner.deviceId||reference.employeeId!==owner.employeeId||reference.workspaceId!==owner.workspaceId||reference.ownerEmail!==owner.ownerEmail))throw Error('Original repair notification owner differs');
+      if(reference&&(reference.deviceId!==owner.deviceId||reference.employeeId!==owner.employeeId||reference.ownerEmail!==owner.ownerEmail))throw Error('Original repair notification owner differs');
       const {PushNotificationService}=await import('../remote/push-notification-service');
       const push=dependencies.resolve(PushNotificationService);
       const labels:Record<string,string>={started:'task created',repaired:'verified',blocked:'needs attention','source-change':'needs a new source run','retry-failed':'retry failed'};
@@ -147,7 +129,7 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
     async poll(reference: PipelineAgentTask) {
       const deviceId=getLocalSessionDeviceId(),owner=await localOwner().catch(()=>null);
       if (owner && reference.deviceId === deviceId && reference.ownerEmail === owner.ownerEmail &&
-          !reference.workspaceId && !owner.workspaceId && reference.employeeId === ROOT_EMPLOYEE_ID) {
+          reference.employeeId === ROOT_EMPLOYEE_ID) {
         const obsolete = await runtime.get(reference.runId);
         if (obsolete?.taskId === reference.taskId && obsolete.state === 'waiting' &&
             obsolete.attempt === 0 && !obsolete.ownerId && !obsolete.providerPid && !obsolete.sessionId) {
@@ -160,8 +142,8 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
             completedAt: new Date().toISOString(), error: 'Never-started workflow had an unregistered employee; fresh source run required' };
         }
       }
-      if(!owner||reference.deviceId!==deviceId||reference.workspaceId!==owner.workspaceId||reference.employeeId!==owner.employeeId||
-          (reference.ownerEmail!==undefined ? reference.ownerEmail!==owner.ownerEmail : !owner.workspaceId)){
+      if(!owner||reference.deviceId!==deviceId||reference.employeeId!==owner.employeeId||
+          reference.ownerEmail!==owner.ownerEmail){
         return {status:'interrupted',completedAt:new Date().toISOString(),error:'Original registered agent workflow ownership is unavailable; task was preserved and not replayed'};
       }
       let run = await runtime.get(reference.runId);
@@ -202,7 +184,7 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
       }
       const task:PipelineAgentTask = { taskId: run.taskId, runId: run.id,
         ...(run.sessionId ? { sessionId: run.sessionId } : {}), status: run.state,nativeStatus:run.state,
-        employeeId:reference.employeeId,workspaceId:reference.workspaceId,deviceId:reference.deviceId,ownerEmail:reference.ownerEmail };
+        employeeId:reference.employeeId,deviceId:reference.deviceId,ownerEmail:reference.ownerEmail };
       let status:string=run.state;
       let result: { message: string; truncated: boolean } | undefined;
       let qaError: string | undefined;

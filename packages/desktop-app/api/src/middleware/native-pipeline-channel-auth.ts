@@ -3,12 +3,9 @@ import { createHash, createPublicKey } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { container } from 'tsyringe';
-import { employeeTeamPublicKeys } from '@aglit-ai/types/employee-task-delegation';
 import { isPipelineDeviceId, parsePipelineNativeAdmission, parsePipelineNativeReceiptRead, parsePipelineNativeCliAcceptanceRead } from '@aglit-ai/types/pipeline-native-execution';
 import { openManagedDeviceEnvelope, parseManagedDeviceEnvelope } from '@aglit-ai/crypto/managed-device-request';
 import { FileStorageManager } from '../services/core/file-storage-manager';
-import { getManagedWorkspaceDeviceAssignments } from '../services/workspace/workspace-service';
-import { resolveWorkspaceScope } from '../services/tool/first-party-providers/system/tools/workspace-scope';
 import { resolveLocalAttentionOwner } from '../services/remote/notification-session-scope';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { prepareRemoteChannelResponse, admitPreparedRemoteChannel } from './remote-channel-principal';
@@ -31,7 +28,8 @@ export async function resolveNativePipelinePeer(storage: FileStorageManager, sou
   const targetDeviceId = getLocalSessionDeviceId();
   if (!isPipelineDeviceId(sourceDeviceId) || !isPipelineDeviceId(targetDeviceId) || sourceDeviceId === targetDeviceId)
     throw Error('Native pipeline endpoint scope denied');
-  if (scopeKind === 'owner-account') {
+  if (scopeKind !== 'owner-account') throw Error('Account-owned native pipeline binding required');
+  {
     const owner = await resolveOwnerPipelineEndpoints(storage, [sourceDeviceId, targetDeviceId]);
     const privateKey = await fs.readFile(path.join(storage.userDataPath, 'app-rsa-key.pem'), 'utf8');
     if (!createPublicKey(privateKey).export({ type: 'spki', format: 'der' }).equals(createPublicKey(owner.keys.get(targetDeviceId)!).export({ type: 'spki', format: 'der' })))
@@ -41,24 +39,6 @@ export async function resolveNativePipelinePeer(storage: FileStorageManager, sou
       sourceKeyFingerprint: createHash('sha256').update(createPublicKey(owner.keys.get(sourceDeviceId)!).export({ type: 'spki', format: 'der' })).digest('hex'),
       targetEmployeeId: ownerPipelineEmployeeId(targetDeviceId) };
   }
-  const scope = await resolveWorkspaceScope(storage, {});
-  if (!scope.workspaceId || !/^[A-Za-z0-9_-]{1,256}$/.test(scope.workspaceId) ||
-      !isPipelineDeviceId(sourceDeviceId) || !isPipelineDeviceId(targetDeviceId) ||
-      sourceDeviceId === targetDeviceId) throw Error('Native pipeline endpoint scope denied');
-  const targetOwnerEmail = (await resolveLocalAttentionOwner(storage, targetDeviceId))?.trim().toLowerCase();
-  if (!targetOwnerEmail) throw Error('Native pipeline target owner unavailable');
-  const assignments = await getManagedWorkspaceDeviceAssignments(storage, scope.workspaceId, sourceDeviceId);
-  const keys = employeeTeamPublicKeys(assignments);
-  const sourceKey = keys.get(sourceDeviceId), targetKey = keys.get(targetDeviceId);
-  const targets = assignments.filter(entry => entry.primaryLaptopDeviceId === targetDeviceId);
-  if (!sourceKey || !targetKey || targets.length !== 1) throw Error('Native pipeline roster scope denied');
-  const privateKey = await fs.readFile(path.join(storage.userDataPath, 'app-rsa-key.pem'), 'utf8');
-  const localDer = createPublicKey(privateKey).export({ type: 'spki', format: 'der' });
-  if (!localDer.equals(createPublicKey(targetKey).export({ type: 'spki', format: 'der' })))
-    throw Error('Native pipeline target identity denied');
-  return { sourceDeviceId, targetDeviceId, workspaceId: scope.workspaceId,
-    sourceKeyFingerprint: createHash('sha256').update(createPublicKey(sourceKey).export({ type: 'spki', format: 'der' })).digest('hex'),
-    keys, privateKey, targetOwnerEmail, targetEmployeeId: targets[0].employeeId };
 }
 
 export async function authenticateNativePipelineChannel(req: Request, res: Response): Promise<boolean> {

@@ -12,13 +12,9 @@ import { createCodexNativeVoiceHandler } from './codex-native-voice-handler';
 import { requireBiometricToolApproval } from '../services/tool/first-party-providers/system/tools/biometric-approval';
 import { createPendingChatMessageHandler } from './pending-chat-message-handler';
 import { streamTaskChanges } from './task-changes-stream';
-import { managedRuntimeCatalog as managedDeviceRegistrations } from '../services/core/managed-runtime-data';
 import {
   resolveEmployeeDeviceInventory,
-  selectEmployeeInventoryAssignments,
 } from '../services/devices/registered-device-service';
-import { listChatDesktopParticipants } from '../services/devices/chat-desktop-participants';
-import { getManagedWorkspaceDeviceAssignments } from '../services/workspace/workspace-service';
 import { Request, Response } from 'express';
 import * as fs from 'fs';
 import { createHash } from 'crypto';
@@ -90,7 +86,7 @@ import {
   getAgentSessionPath,
   readSessionEmployeeIdFromPath,
 } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
-import { getConfiguredTeamId } from '../services/tool/first-party-providers/system/tools/workspace-scope';
+import { getConfiguredTeamId } from '../services/remote/configured-team';
 import { RemoteSessionService } from '../services/remote/remote-session-service';
 import { readRecentChatAttention } from '../services/remote/chat-attention-events';
 import { TaskService } from '../services/task/task-service';
@@ -1848,17 +1844,13 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       return res.status(400).json({ error: 'Explicit employeeId and deviceId are required' });
     }
     const native = customerGuestConsoleReceipt(req);
-    if (native && !native.workspaceId) {
+    if (native) {
       await native.assertCurrent();
       const local = await customerPhoneScope(storageManager, employeeId);
       if (!local || primaryLaptopDeviceId !== native.deviceId)
         return res.status(403).json({ error: 'Original native employee required' });
       return res.json({ ...resolveEmployeeDeviceInventory(local.registry, local.assignments, local.scope), participants: [] });
     }
-    const registeredLaptop = managedDeviceRegistrations.devices.find(
-      candidate => candidate.descriptor.deviceId === primaryLaptopDeviceId
-    );
-    if (!registeredLaptop) {
       const installedDeviceId = await systemSettingsService.getSetting<string>('remoteAccessDeviceId');
       const admittedDevice = (req as RemoteAccessRequest).authorizedSessionEventScope?.deviceId;
       const originalOperator = isAuthenticatedLocalSdkRequest(req) &&
@@ -1889,53 +1881,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         }],
         participants: [],
       });
-    }
-    const registeredWorkspaceIds = registeredLaptop?.workspaceIds ?? [];
-    if (registeredWorkspaceIds.length !== 1) {
-      return res.status(403).json({
-        error: 'Employee device must resolve to exactly one internal assignment scope',
-      });
-    }
-    const workspaceId = registeredWorkspaceIds[0]!;
-    let assignments;
-    try {
-      assignments = await getManagedWorkspaceDeviceAssignments(storageManager, workspaceId);
-    } catch {
-      return res.status(503).json({ error: 'Workspace device registration is unavailable' });
-    }
-    try {
-      const deviceScope = {
-        workspaceId,
-        employeeId,
-        primaryLaptopDeviceId,
-      };
-      const inventory = resolveEmployeeDeviceInventory(
-        managedDeviceRegistrations,
-        selectEmployeeInventoryAssignments(assignments, deviceScope),
-        deviceScope
-      );
-      const participants = await listChatDesktopParticipants(
-        storageManager,
-        managedDeviceRegistrations,
-        assignments,
-        {
-          workspaceId,
-          employeeId,
-          primaryLaptopDeviceId,
-          sessionId: req.params.sessionId,
-        },
-        assignments.some(
-          assignment => assignment.employeeId === employeeId && assignment.managerEmployeeId
-        )
-          ? await taskService.resolveTaskBySessionId(req.params.sessionId)
-          : null
-      );
-      return res.json({ ...inventory, participants });
-    } catch {
-      return res
-        .status(403)
-        .json({ error: 'No registered device assignment matches this employee scope' });
-    }
   };
 
   const startDesktopLiveStreamHandler = async (req: Request, res: Response) => {

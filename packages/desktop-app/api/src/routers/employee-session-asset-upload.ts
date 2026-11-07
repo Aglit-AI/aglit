@@ -10,7 +10,7 @@ import type { FileStorageManager } from '../services/core/file-storage-manager';
 import { getManagedWorkspaceDeviceAssignments } from '../services/workspace/workspace-service';
 import { validateEmployeeTransferDestination } from '../services/asset/employee-file-transfer-scope';
 import { publishVerifiedSessionAsset } from '../services/asset/verified-file-transfer';
-import { requireConfiguredTeamId } from '../services/tool/first-party-providers/system/tools/workspace-scope';
+import { requireConfiguredTeamId } from '../services/remote/configured-team';
 
 export const createEmployeeSessionAssetUploadHandler =
   (storage: FileStorageManager) =>

@@ -9,7 +9,6 @@ import { readInstalledDeviceEmployee } from './devices/installed-device-employee
 import { readCustomerGuestLocalOwner, matchesCustomerGuestLocalConfigurationReceipt } from './user/customer-guest-local-owner';
 import { isCustomerVmOnlyHost } from '../middleware/customer-vm-host-boundary';
 import { assertIsolatedDevUserDataPath } from '../../../shared/user-data-isolation';
-import { managedRuntimeRegistry } from './core/managed-runtime-data';
 
 /** Native owner evidence is measured locally; request fields never select composition. */
 export class NativeExecutionAdmission {
@@ -197,9 +196,7 @@ export class NativeExecutionAdmission {
     if (isCustomerVmOnlyHost()) throw new NativeExecutionAdmissionError();
     // Current enrolled-device authority selects the native proof, never an old
     // VM preference. A claimed managed identity only requires stricter proof.
-    const managedNative = this.hasManagedClaims() || managedRuntimeRegistry.some(
-      entry => entry.deviceId === getLocalSessionDeviceId()
-    );
+    const managedNative = this.hasManagedClaims();
     const needsNativeProof = process.env.AGLIT_LOCAL_GUEST === '1' || managedNative;
     const profile = needsNativeProof ? this.profileStamp() : this.storage.userDataPath;
     let signature = profile;

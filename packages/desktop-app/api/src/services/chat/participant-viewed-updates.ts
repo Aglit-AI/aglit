@@ -49,7 +49,7 @@ export class ParticipantViewedUpdates {
       pending = (async () => {
         const configuredStorage = this.storage as Partial<FileStorageManager>;
         if (typeof configuredStorage.getFullFilePath !== 'function') return;
-        const { getConfiguredTeamId } = await import('../tool/first-party-providers/system/tools/workspace-scope');
+        const { getConfiguredTeamId } = await import('../remote/configured-team');
         const configurationId = await getConfiguredTeamId(configuredStorage as FileStorageManager);
         if (!configurationId) return;
         // Adopt the old opaque journal using trusted configuration only. Saved
