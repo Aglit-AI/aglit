@@ -146,6 +146,7 @@ export function createNativeAccountAuthRoutes(){
   const body=JSON.parse(raw);if(!body||Object.keys(body).sort().join(',')!=='codeVerifier,requestId'||typeof body.requestId!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(body.requestId)||typeof body.codeVerifier!=='string'||!/^[A-Za-z0-9_-]{43,128}$/.test(body.codeVerifier))return c.json({error:'invalid_request'},400);
   const key=nativeKey(body.requestId),pending=await c.env.USER_SESSIONS.get<NativeLogin>(key,'json');
   if(!pending||pending.expiresAt<=Date.now()||!sameSecret(pending.challenge,createHash('sha256').update(body.codeVerifier).digest('base64url')))return c.json({error:'invalid_native_login'},401);
+  if(pending.failed)return c.json({error:'native_login_failed'},403);
   if(!pending.approved)return c.json({pending:true},202);
   const claim=await c.env.AGLIT_ARTIFACTS?.put('native-login/used/'+key,'1',{onlyIf:{etagDoesNotMatch:'*'}});if(!claim)return c.json({error:'native_login_used'},409);
   await c.env.USER_SESSIONS.delete(key);
@@ -198,6 +199,7 @@ export async function handleBuiltinNativeCallback(request: Request, env: Federat
   const headers={'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer','Content-Type':'text/html; charset=utf-8','X-Content-Type-Options':'nosniff',
     'Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'; base-uri 'none'",'Set-Cookie':cookieHeader(origin,provider,'',true)};
   let failureStage='request_binding';
+  let sessionResultDiagnostic='';
   try {
     origin=installation(env);
     if(!deploymentPolicy(env).selfHosted||url.origin!==origin.origin||provider==='apple'&&(origin.protocol!=='https:'||request.method!=='POST'||!request.headers.get('content-type')?.startsWith('application/x-www-form-urlencoded'))||provider==='google'&&request.method!=='GET'||cookieValues.length!==1||!state||[...input.keys()].some(key=>input.getAll(key).length!==1))throw new AuthProviderError('invalid_native_login');
@@ -242,6 +244,7 @@ export async function handleBuiltinNativeCallback(request: Request, env: Federat
     const finalPayload=await response.clone().json().catch(()=>null) as {sessionId?:unknown;csrfToken?:unknown}|null;
     const accepted=captured as {sessionId:string;csrfToken:string;user:Record<string,unknown>;expiresAt:string}|null;
     failureStage='session_result';
+    sessionResultDiagnostic=`; status=${response.status}; captured=${Boolean(accepted)}; sessionMatch=${Boolean(accepted&&finalPayload?.sessionId===accepted.sessionId)}; csrfMatch=${Boolean(accepted&&finalPayload?.csrfToken===accepted.csrfToken)}`;
     if(response.status!==201||!accepted||finalPayload?.sessionId!==accepted.sessionId||finalPayload?.csrfToken!==accepted.csrfToken){
       const latest=await env.USER_SESSIONS.get<NativeLogin>(key,'json');
       if(latest&&!latest.approved&&latest.providerId===provider&&sameSecret(latest.challenge,pending.challenge)&&latest.expiresAt>Date.now()){
@@ -256,6 +259,6 @@ export async function handleBuiltinNativeCallback(request: Request, env: Federat
     latest.approved=accepted;await env.USER_SESSIONS.put(key,JSON.stringify(latest),{expirationTtl:600});
     return new Response('<!doctype html><html><head><title>Sign-in complete</title></head><body><h1>Sign-in complete</h1><p>Return to Aglit. You can close this window.</p></body></html>',{status:200,headers});
   }catch{
-    return new Response(`<!doctype html><html><head><title>Sign-in incomplete</title></head><body><h1>Sign-in could not finish</h1><p>Additional verification may be required. Return to Aglit and retry. No device access was granted.</p><p>Reference: ${failureStage}</p></body></html>`,{status:403,headers:{...headers,'X-Aglit-Native-Error-Stage':failureStage}});
+    return new Response(`<!doctype html><html><head><title>Sign-in incomplete</title></head><body><h1>Sign-in could not finish</h1><p>Additional verification may be required. Return to Aglit and retry. No device access was granted.</p><p>Reference: ${failureStage}${sessionResultDiagnostic}</p></body></html>`,{status:403,headers:{...headers,'X-Aglit-Native-Error-Stage':failureStage}});
   }
 }
