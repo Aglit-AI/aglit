@@ -770,6 +770,19 @@ def inspect_npm_entry(name, stream, length, force_public=False):
                 need(result == digest, 'entry-size')
                 PUBLIC_BYTE_PREFIXES[(name, length, result)] = prefix
                 return result
+        if TARGET_PLATFORM == 'mac':
+            saved.seek(0)
+            try:
+                ranges = NPM_PROVENANCE.prove_native_profile_ranges(
+                    name, saved, length, TARGET_PLATFORM, public_vendor.macho_universal_profile_ranges)
+            except Exception:
+                raise Rejected('public-native-profile-proof-unavailable') from None
+            if ranges:
+                saved.seek(0)
+                result = scan_stream(saved, length, public_ranges=ranges)
+                need(result == digest, 'entry-size')
+                PUBLIC_BYTE_RANGES[(name, length, result)] = ranges
+                return result
         require_exact_public_file(name, length, digest, reason)
         # scan_stream already counted the full logical entry against both budgets.
         return digest
