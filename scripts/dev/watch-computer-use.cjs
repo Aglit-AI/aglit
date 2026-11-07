@@ -10,7 +10,8 @@ function listenerPids(port=receipt.ports[0]){
  if(windows)return [...new Set(powershell("ConvertTo-Json -Compress -InputObject @(Get-NetTCPConnection -State Listen -LocalPort $env:AGLIT_WATCH_PORT -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess)",{AGLIT_WATCH_PORT:String(port)}))];
  try{return [...new Set(execFileSync(process.platform==='darwin'?'/usr/sbin/lsof':'lsof',['-nP','-a','-iTCP:'+port,'-sTCP:LISTEN','-t'],{encoding:'utf8',timeout:5000}).trim().split(/\s+/).filter(Boolean).map(Number))];}catch(error){if(error.status===1)return [];throw error;}
 }
-const {values}=parseArgs({options:{root:{type:'string'},'reload-native':{type:'boolean',default:false},'inspect-profile':{type:'boolean',default:false}}});
+const {values}=parseArgs({options:{root:{type:'string'},'reload-native':{type:'boolean',default:false},'inspect-profile':{type:'boolean',default:false},once:{type:'boolean',default:false}}});
+if(values.once&&!values['reload-native'])throw Error('--once requires an explicit --reload-native');
 if(!values.root||!path.isAbsolute(values.root)||fs.realpathSync(values.root)!==values.root)throw Error('Canonical existing source root required');
 const root=values.root,receipt=JSON.parse(fs.readFileSync(path.join(root,'installation.json'),'utf8'));
 // Inspection may run a reviewed copy outside the projection, but only the
@@ -178,10 +179,17 @@ async function rebuild(){if(running||closing)return;running=true;pending=false;
   prepared=true;await command([...args,'--prepare-only'],launchEnv);const relaunched=await retire();
   if(!relaunched)await replacementAdmission();
   if(closing)return;
-  if(!relaunched)launcher=spawn(process.execPath,args,{cwd:source,env:launchEnv,stdio:'inherit',windowsHide:true});
-  if(!relaunched)launcher.on('error',e=>log('Launch failed: '+e.message));
+  if(!relaunched){
+   // A bounded update must not leave its native app attached to a harness's
+   // console/pipes: ending that console can otherwise terminate the app too.
+   const output=values.once?fs.openSync(path.join(root,'source-native.log'),'a',0o600):undefined;
+   try{launcher=spawn(process.execPath,args,{cwd:source,env:launchEnv,stdio:values.once?['ignore',output,output]:'inherit',detached:values.once,windowsHide:true});}
+   finally{if(output!==undefined)fs.closeSync(output);}
+   launcher.on('error',e=>log('Launch failed: '+e.message));
+   if(values.once)launcher.unref();
+  }
   const deadline=Date.now()+90000;let ready=false;
-  while(Date.now()<deadline&&!closing){const state=await current(true);if(state){const owners=listenerPids();if(owners.length!==1||owners[0]!==state.pid){await wait(1000);continue;}const descriptor=JSON.parse(fs.readFileSync(config,'utf8'));const response=await fetch(descriptor.httpBaseUrl+'/system/security/remote-sessions',{headers:{'x-aglit-sdk-authorization':descriptor.token},signal:AbortSignal.timeout(5000)});if(!response.ok){await wait(1000);continue;}ready=true;log('Running watched generation PID '+state.pid+' from '+directory);break;}await wait(1000);}
+  while(Date.now()<deadline&&!closing){const state=await current(true);if(state){const owners=listenerPids();if(owners.length!==1||owners[0]!==state.pid){await wait(1000);continue;}const descriptor=JSON.parse(fs.readFileSync(config,'utf8'));let response;try{response=await fetch(descriptor.httpBaseUrl+'/system/security/remote-sessions',{headers:{'x-aglit-sdk-authorization':descriptor.token},signal:AbortSignal.timeout(5000)});}catch{await wait(1000);continue;}if(!response.ok){await wait(1000);continue;}ready=true;log('Running watched generation PID '+state.pid+' from '+directory);break;}await wait(1000);}
   if(!ready)throw Error('Replacement readiness pending; inspect source startup logs');
   nativeReloadRequested=false;pending=false;
   log('Native update complete; further source edits preserve the running app');
@@ -194,17 +202,18 @@ async function rebuild(){if(running||closing)return;running=true;pending=false;
   try{const selected=JSON.parse(fs.readFileSync(path.join(root,'source-app/package.json'),'utf8')).main;
    if(!prepared&&directory&&fs.existsSync(directory)&&!path.resolve(selected).startsWith(directory+path.sep))reclaim(directory);
   }catch(error){log('Candidate retained: '+error.message);}
- }finally{for(const file of changedDuringBuild)if(nativeReloadRequested&&affectsGeneration(file))pending=true;changedDuringBuild.clear();buildingInputs=null;running=false;if(pending&&!closing)timer=setTimeout(rebuild,1000);}
+ }finally{for(const file of changedDuringBuild)if(nativeReloadRequested&&affectsGeneration(file))pending=true;changedDuringBuild.clear();buildingInputs=null;running=false;if(values.once&&(!nativeReloadRequested||prepared)){if(nativeReloadRequested)process.exitCode=1;await stopObserving();}else if(pending&&!closing)timer=setTimeout(rebuild,1000);}
 }
 // Renderer changes remain on Vite Fast Refresh; server/native changes compile before normal reload.
 const roots=['packages/desktop-app/api/src','packages/desktop-app/electron','packages/desktop-app/shared','packages/desktop-app/scripts','packages/runtime-api','packages/crypto/src','packages/types/src','packages/types/schema','packages/public-api-client/src','packages/sdk/src','packages/host-setup-shared/src'];
 const watcher=require('chokidar').watch(roots.map(p=>path.join(source,p)),{ignoreInitial:true,ignored:p=>/(?:^|[/\\])(?:node_modules|dist|generated|\.git)(?:[/\\]|$)/.test(p)});
 watcher.on('all',(event,file)=>{if(!['add','change','unlink'].includes(event))return;if(running){changedDuringBuild.add(file);return;}if(!affectsGeneration(file)){log('Unused source; keeping running app: '+path.relative(source,file));return;}if(!nativeReloadRequested){log('Explicit native reload required; running app preserved: '+path.relative(source,file));return;}log(event+' '+path.relative(source,file));pending=true;clearTimeout(timer);timer=setTimeout(rebuild,1000);});
 watcher.on('error',e=>log('Watch error: '+e.message));
-for(const signal of ['SIGTERM','SIGINT'])process.on(signal,async()=>{closing=true;clearTimeout(timer);await watcher.close();launcher?.unref();log('Watcher stopped; running app preserved');});
+async function stopObserving(){closing=true;clearTimeout(timer);await watcher.close();launcher?.unref();log('Watcher stopped; running app preserved');}
+for(const signal of ['SIGTERM','SIGINT'])process.on(signal,stopObserving);
 log('Watching canonical source '+source);
 watcher.once('ready',()=>{
-if(values['reload-native']){if(currentSourceMatches()){pending=false;nativeReloadRequested=false;log('Current native source already adopted');}else void rebuild();}
+if(values['reload-native']){void (async()=>{if(await current(true)&&currentSourceMatches()){pending=false;nativeReloadRequested=false;log('Current native source already adopted');if(values.once)await stopObserving();}else await rebuild();})().catch(async error=>{log(error.message);if(values.once){process.exitCode=1;await stopObserving();}});}
 else log('Automatic generation replacement disabled. Registered source-API paths own HMR; use --reload-native only for an explicit native restart.');
 });
 

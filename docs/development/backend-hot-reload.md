@@ -57,6 +57,13 @@ Running `scripts/dev/watch-computer-use.cjs` directly without `--reload-native`
 remains observation-only. The normal Dev launcher supplies that option; it is not
 an instruction to enable automatic replacement for installed production apps.
 
+For a bounded native update, add `--once` to `--reload-native`. It waits for the
+original SDK/listener readiness, retries transient startup timeouts within the
+existing deadline, then exits without stopping the native app. The detached
+launcher writes to the original profile root's `source-native.log`; do not stop a
+console-attached long-running watcher merely to finish a QA command. A selected
+compiled generation alone is not evidence that its original process is running.
+
 The bundled profile has no mutable source-API boundary in its current generation;
 it must adopt that boundary before it can use registered-path HMR in process.
 An automatic guarded generation reload is distinct from in-process route HMR.
