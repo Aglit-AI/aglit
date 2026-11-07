@@ -16,7 +16,7 @@ export function projectApprovalOversight(
   }
 ): RuntimeApi.ApprovalOversightItem[] {
   if (
-    ![context.workspaceId, context.deviceId, context.employeeId, context.sessionId].every(
+    ![context.deviceId, context.employeeId, context.sessionId].every(
       value => typeof value === 'string' && value.trim().length > 0
     ) ||
     !isOriginalChatPath(context.chatPath)
@@ -25,7 +25,6 @@ export function projectApprovalOversight(
   }
   // Explicitly select contract fields. Do not spread storage or authorization records.
   const owner: Context = {
-    workspaceId: context.workspaceId,
     deviceId: context.deviceId,
     employeeId: context.employeeId,
     sessionId: context.sessionId,

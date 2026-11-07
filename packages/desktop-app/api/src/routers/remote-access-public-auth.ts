@@ -1268,7 +1268,6 @@ const writeResolvedDeviceId = (
 const getPublicChatSessionIdFromRequest = (req: RemoteAccessRequest): string | null => {
   const isRemoteScopedRequest =
     Boolean(extractExpectedDeviceId(req)) ||
-    Boolean(getTrimmedQueryParam(req, 'workspaceId')) ||
     (typeof req.baseUrl === 'string' && req.baseUrl.startsWith(REMOTE_ACCESS_API_PREFIX));
   if (isRemoteScopedRequest) {
     return null;
@@ -1298,7 +1297,6 @@ const getRequestedSessionId = (req: RemoteAccessRequest): string | null =>
 
 const isRemoteScopedAuthRequest = (req: RemoteAccessRequest, body?: unknown): boolean =>
   Boolean(extractExpectedDeviceId(req, body)) ||
-  Boolean(getTrimmedQueryParam(req, 'workspaceId')) ||
   (typeof req.baseUrl === 'string' && req.baseUrl.startsWith(REMOTE_ACCESS_API_PREFIX));
 
 const resolvePublicChatAuthMode = (

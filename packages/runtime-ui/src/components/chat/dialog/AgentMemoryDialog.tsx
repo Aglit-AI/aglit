@@ -23,7 +23,7 @@ import {
 import type { ApiAgent } from '../../../types/api';
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { useTaskQueryIdentity } from '../../../hooks/useTaskQueryIdentity';
-import { useRemoteWorkspaceSelection } from '../../../hooks/useRemoteWorkspaceSelection';
+import { useRemoteEmployeeSelection } from '../../../hooks/useRemoteEmployeeSelection';
 import { Dialog } from '../../Dialog';
 import { AgentDevicesSettings } from '../../settings/AgentDevicesSettings';
 import type { RemoteHeaderDeviceOption } from '../../aglit/RemoteDeviceSelector';
@@ -124,10 +124,10 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
     });
     return () => { current = false; };
   }, [isOpen, employeeId]);
-  const { selectedWorkspace, deviceId } = useRemoteWorkspaceSelection();
+  const { selectedEmployee, deviceId } = useRemoteEmployeeSelection();
   const queryIdentity = useTaskQueryIdentity();
   const settingsIdentity = { ...queryIdentity, ready: queryIdentity.ready && (!targetDeviceId || deviceId === targetDeviceId) };
-  const skillsScope = JSON.stringify([employeeId, targetDeviceId, deviceId, selectedWorkspace.id, settingsIdentity.key, settingsIdentity.ready]);
+  const skillsScope = JSON.stringify([employeeId, targetDeviceId, deviceId, selectedEmployee.id, settingsIdentity.key, settingsIdentity.ready]);
   const scopeGeneration = useRef({ key: skillsScope, generation: 0 });
   if (scopeGeneration.current.key !== skillsScope) {
     scopeGeneration.current = { key: skillsScope, generation: scopeGeneration.current.generation + 1 };

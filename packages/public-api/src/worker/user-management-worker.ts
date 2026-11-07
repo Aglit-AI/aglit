@@ -523,7 +523,6 @@ type ScopedRemoteDeviceListRow = {
   registeredByUserId?: string;
   registeredByEmail?: string;
   registeredByRole?: MemberRole | 'aglit_employee';
-  managedWorkspaces?: Array<Record<string, unknown>>;
 };
 
 type ScopedRemoteDeviceByDeviceIndexRecord = {
@@ -682,14 +681,6 @@ const normalizeScopedRemoteDeviceListRow = (
       record.registeredByRole === 'aglit_employee'
         ? record.registeredByRole
         : undefined,
-    ...(Array.isArray(record.managedWorkspaces)
-      ? {
-          managedWorkspaces: record.managedWorkspaces.filter(
-            (workspace): workspace is Record<string, unknown> =>
-              Boolean(workspace) && typeof workspace === 'object' && !Array.isArray(workspace)
-          ),
-        }
-      : {}),
   };
 };
 
@@ -729,7 +720,6 @@ const upsertGlobalRemoteDevice = async (
     | 'appVersion'
     | 'platform'
     | 'specs'
-    | 'managedWorkspaces'
     | 'enabled'
     | 'registeredAt'
     | 'lastSeen'
@@ -760,9 +750,6 @@ const upsertGlobalRemoteDevice = async (
       : {}),
     ...(platform ? { platform } : {}),
     ...(specs ? { specs } : {}),
-    ...(Array.isArray(device.managedWorkspaces) && device.managedWorkspaces.length > 0
-      ? { managedWorkspaces: device.managedWorkspaces }
-      : {}),
     enabled: device.enabled ?? true,
     registeredAt: device.registeredAt,
     lastSeen: device.lastSeen,
@@ -5769,7 +5756,6 @@ app.post('/me/devices', requireAuth, async c => {
     const normalizedSpecs =
       normalizeRegisteredDeviceSpecs(body.specs) ||
       normalizeRegisteredDeviceSpecs(existingDevice?.specs);
-    const managedWorkspaces = existingDevice?.managedWorkspaces;
 
     const enrolled = await enrolledComputerIdentity(c.env, deviceId);
     const pinned = await c.env.SUBDOMAIN_REGISTRY?.get<{ publicKeyFingerprint?: string }>(`device-tunnel-binding:${deviceId}`, 'json');
@@ -5785,9 +5771,6 @@ app.post('/me/devices', requireAuth, async c => {
       ...(appVersion ? { appVersion } : {}),
       ...(normalizedPlatform ? { platform: normalizedPlatform } : {}),
       ...(normalizedSpecs ? { specs: normalizedSpecs } : {}),
-      ...(Array.isArray(managedWorkspaces) && managedWorkspaces.length > 0
-        ? { managedWorkspaces }
-        : {}),
       enabled: body.enabled === false ? false : true,
       registeredAt: existingDevice?.registeredAt || now,
       lastUpdated: now,

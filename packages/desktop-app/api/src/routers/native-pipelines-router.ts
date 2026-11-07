@@ -67,7 +67,7 @@ export function createNativePipelinesRouter(): Router {
     const peer = await resolveNativePipelinePeer(container.resolve<FileStorageManager>('StorageManager'), body.sourceDeviceId, body.scopeKind);
     if (peer.targetDeviceId !== owner.deviceId || peer.targetOwnerEmail !== owner.actorEmail.trim().toLowerCase()) return res.status(403).json({ error: 'Native pipeline target owner mismatch' });
     return res.json(await getDevicePipelineRuntime().createNativeAuthorization({
-      ...body, ...(peer.workspaceId ? { workspaceId: peer.workspaceId } : {}), ...('ownerId' in peer ? { ownerId: peer.ownerId, targetKeyFingerprint: peer.targetKeyFingerprint } : {}), actorEmail: owner.actorEmail.trim().toLowerCase(),
+      ...body, ownerId: peer.ownerId, targetKeyFingerprint: peer.targetKeyFingerprint, actorEmail: owner.actorEmail.trim().toLowerCase(),
       sourceKeyFingerprint: peer.sourceKeyFingerprint, targetDeviceId: peer.targetDeviceId,
     }));
   }));
@@ -77,8 +77,8 @@ export function createNativePipelinesRouter(): Router {
     const storage=container.resolve<FileStorageManager>('StorageManager');
     const identity=readManagedDeviceIdentity(storage.userDataPath,getLocalSessionDeviceId());
     return res.json(await getDevicePipelineRuntime().readCliAcceptanceProjection(parsePipelineNativeCliAcceptanceRead(principal.payload),{
-      sourceDeviceId:principal.sourceDeviceId,targetDeviceId:principal.targetDeviceId,workspaceId:principal.workspaceId,
-      scopeKind:principal.scopeKind,ownerId:principal.ownerId,sourceKeyFingerprint:principal.sourceKeyFingerprint,
+      sourceDeviceId:principal.sourceDeviceId,targetDeviceId:principal.targetDeviceId,
+      scopeKind:principal.scopeKind,ownerId:principal.ownerId,targetKeyFingerprint:principal.targetKeyFingerprint,sourceKeyFingerprint:principal.sourceKeyFingerprint,
       localKeyFingerprint:identity.keyFingerprint,actorEmail:principal.targetOwnerEmail,
     }));
   }));
@@ -87,12 +87,12 @@ export function createNativePipelinesRouter(): Router {
     if (!principal) return res.status(403).json({ error: 'Authenticated sealed native pipeline capability required' });
     const { payload } = principal;
     const verified = { sourceDeviceId: principal.sourceDeviceId, targetDeviceId: principal.targetDeviceId,
-      workspaceId: principal.workspaceId, ...(principal.scopeKind === 'owner-account' ? { scopeKind: principal.scopeKind, ownerId: principal.ownerId, targetKeyFingerprint: principal.targetKeyFingerprint } : {}), sourceKeyFingerprint: principal.sourceKeyFingerprint };
+      scopeKind: principal.scopeKind, ownerId: principal.ownerId, targetKeyFingerprint: principal.targetKeyFingerprint, sourceKeyFingerprint: principal.sourceKeyFingerprint };
     const service = getDevicePipelineRuntime();
     const selected = operation === 'admissions' ? parsePipelineNativeAdmission(payload) : parsePipelineNativeReceiptRead(payload);
     const grant = await service.getNativeAuthorization(selected.authorizationId);
     if (grant.sourceDeviceId !== verified.sourceDeviceId || grant.targetDeviceId !== verified.targetDeviceId ||
-        grant.workspaceId !== verified.workspaceId || grant.ownerId !== verified.ownerId || grant.targetKeyFingerprint !== verified.targetKeyFingerprint || (grant.scopeKind === 'owner-account') !== (verified.scopeKind === 'owner-account') || grant.sourceKeyFingerprint !== verified.sourceKeyFingerprint ||
+        grant.ownerId !== verified.ownerId || grant.targetKeyFingerprint !== verified.targetKeyFingerprint || (grant.scopeKind === 'owner-account') !== (verified.scopeKind === 'owner-account') || grant.sourceKeyFingerprint !== verified.sourceKeyFingerprint ||
         grant.actorEmail !== principal.targetOwnerEmail)
       return res.status(403).json({ error: 'Native pipeline authorization denied' });
     if (operation === 'admissions') return res.json(await service.admitExternalNode(parsePipelineNativeAdmission(payload), verified));

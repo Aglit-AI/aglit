@@ -53,7 +53,7 @@ const denialReasons = new Map([
   ['Configured guest agent required', 'configured_agent_required'],
   ['Guest agent scope denied', 'guest_agent_denied'],
   ['Guest device scope denied', 'guest_device_denied'],
-  ['Guest workspace scope denied', 'guest_workspace_denied'],
+  ['Retired scope selector denied', 'retired_scope_denied'],
   ['Guest owner scope cannot be selected', 'guest_owner_selector_denied'],
   ['Original chat selector required', 'chat_selector_denied'],
   ['Original guest device required', 'guest_registered_device_denied'],
@@ -135,7 +135,7 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
     if (personal) {
       await personal.scope.assertCurrent();
       bindCustomerGuestConsoleReceipt(req, { employeeId: personal.scope.employeeId,
-        deviceId: personal.scope.primaryLaptopDeviceId, workspaceId: personal.scope.workspaceId,
+        deviceId: personal.scope.primaryLaptopDeviceId, attachmentOwnerKey: personal.scope.attachmentOwnerKey,
         assertCurrent: personal.scope.assertCurrent, canReadSession: () => false, canReadTask: () => false });
       return;
     }
@@ -152,7 +152,7 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
   const phones = await customerPhoneScope(storage, receipt.employeeId);
   const registeredDeviceAllowed = (id: unknown) => id === deviceId || typeof id === 'string' &&
     !!phones?.assignments[0].additionalDeviceIds.includes(id);
-  const inventoryPartition = phones?.scope.workspaceId;
+  const inventoryPartition = phones?.scope.attachmentOwnerKey;
   if (local && req.body?.deviceId === `agent:${receipt.employeeId}`) req.body.deviceId = deviceId;
   if(operationId==='updateAnywhereAccess') {
     if(Object.keys(params).length || Object.keys(req.query).length ||
@@ -222,7 +222,7 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
   for(const source of sources){
     if(source.employeeId!==undefined && source.employeeId!==receipt.employeeId)throw Error('Guest agent scope denied');
     if(source.deviceId!==undefined && source.deviceId!==getLocalSessionDeviceId())throw Error('Guest device scope denied');
-    if(source.workspaceId!==undefined && source.workspaceId!==inventoryPartition)throw Error('Guest workspace scope denied');
+    if(source.workspaceId!==undefined)throw Error('Retired scope selector denied');
     if(['ownerId','local_installation_id'].some(key=>source[key]!==undefined))throw Error('Guest owner scope cannot be selected');
     if(source.chatSessionId!==undefined && source.chatSessionId!==params.sessionId)throw Error('Original chat selector required');
     if(source.registeredDeviceId!==undefined && !registeredDeviceAllowed(source.registeredDeviceId))throw Error('Original guest device required');
@@ -567,7 +567,7 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
       if(!rtc && !absentNativeRtcDelete || rtc && (rtc.chatSessionId!==params.sessionId || rtc.employeeId!==receipt.employeeId ||
           rtc.target?.registeredDeviceId && !registeredDeviceAllowed(rtc.target.registeredDeviceId) ||
           rtc.target?.primaryLaptopDeviceId && rtc.target.primaryLaptopDeviceId!==deviceId ||
-          rtc.target?.workspaceId && rtc.target.workspaceId!==inventoryPartition))throw Error('Stored signaling scope denied');
+          rtc.target?.attachmentOwnerKey && rtc.target.attachmentOwnerKey!==inventoryPartition))throw Error('Stored signaling scope denied');
       const target=req.body?.target;
       if(target && (!rtc || target.streamId!==rtc.streamId || target.streamType!==rtc.target?.streamType ||
           target.registeredDeviceId!==rtc.target?.registeredDeviceId))throw Error('Original stream tuple required');

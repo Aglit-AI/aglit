@@ -3,7 +3,6 @@ import { useEffect, useState } from 'react';
 import { useUpdateAgent } from '../../hooks/useAgents';
 import { useToast } from '../../hooks/useToast';
 import type { Agent } from '../../stores/agentStore';
-import { resolveManagedAgentSource } from '../../utils/aglitWorkspace';
 import { Dialog } from '../Dialog';
 
 interface HomeAgentSettingsDialogsProps {
@@ -17,7 +16,7 @@ export function HomeAgentSettingsDialogs({ agent, isOpen, onClose }: HomeAgentSe
   const toast = useToast();
   const [name, setName] = useState(agent.name ?? '');
   const [systemPrompt, setSystemPrompt] = useState(agent.systemPrompt ?? '');
-  const readOnly = Boolean(resolveManagedAgentSource(agent)) || (agent.categories?.includes('System') ?? false);
+  const readOnly = (agent.categories?.includes('System') ?? false);
 
   useEffect(() => {
     setName(agent.name ?? '');

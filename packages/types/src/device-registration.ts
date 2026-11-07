@@ -47,24 +47,6 @@ export function getEmployeeDesktopLabel(name: string, platform?: string): string
   return `${name}’s ${deviceTypes[platform ?? ''] ?? 'computer'}`;
 }
 
-/** Reporting lines are code-owned authorization scope, never model supplied. */
-export function validateEmployeeManagement(assignments: readonly EmployeeDeviceAssignment[]): void {
-  const byId = new Map(assignments.map(assignment => [assignment.employeeId, assignment]));
-  if (byId.size !== assignments.length) throw new Error('Duplicate employee identity');
-  for (const employee of assignments) {
-    const visited = new Set([employee.employeeId]);
-    let managerId = employee.managerEmployeeId;
-    while (managerId !== undefined) {
-      if (!managerId || !byId.has(managerId))
-        throw new Error('Manager must be an employee in the same workspace');
-      if (visited.has(managerId))
-        throw new Error('Employee reporting relationships must not contain cycles');
-      visited.add(managerId);
-      managerId = byId.get(managerId)!.managerEmployeeId;
-    }
-  }
-}
-
 const capabilityLabels: Record<RegisteredDeviceDescriptor['capabilities'][number], string> = {
   screen_view: 'View screen',
   pointer_input: 'Pointer and touch input',
@@ -77,14 +59,13 @@ const capabilityLabels: Record<RegisteredDeviceDescriptor['capabilities'][number
 };
 
 /** Validate code-owned registrations before exposing or executing any assignment.
- * This is integrity validation; callers must still enforce workspace authorization.
+ * This is integrity validation; callers must still enforce current account and device authorization.
  */
 export function validateEmployeeDeviceRegistrations(
   devices: readonly RegisteredDeviceDescriptor[],
   assignments: readonly EmployeeDeviceAssignment[],
   employeeIds: readonly string[]
 ): void {
-  validateEmployeeManagement(assignments);
   const registered = new Map<string, RegisteredDeviceDescriptor>();
   const employees = new Set(employeeIds);
   if (employees.size !== employeeIds.length) throw new Error('Duplicate employee identity');
@@ -129,7 +110,7 @@ export function validateEmployeeDeviceRegistrations(
   }
 }
 
-/** The supplied assignment must come from the caller's authorized workspace. */
+/** The supplied assignment must come from the caller's authenticated local owner. */
 export function getEmployeeRegisteredDevices(
   devices: readonly RegisteredDeviceDescriptor[],
   assignment: EmployeeDeviceAssignment
@@ -230,8 +211,6 @@ export function projectRegisteredDevice(value: unknown): RegisteredDeviceDescrip
 /** Stable definitions have no employee assignment or host connection fields. */
 export interface RegisteredDeviceDefinition {
   descriptor: RegisteredDeviceDescriptor;
-  /** A device belongs to one shared team workspace; the array preserves the registry wire format. */
-  workspaceIds: string[];
 }
 
 /** Private runtime routing. Never serialize this structure into an inventory response. */
@@ -250,18 +229,6 @@ export interface RegisteredDeviceRuntime {
 export interface RegisteredDeviceCatalog {
   devices: RegisteredDeviceDefinition[];
   runtimeRegistrations: RegisteredDeviceRuntime[];
-}
-
-/** Routing consistency only; authentication and membership are enforced by consolidated middleware. */
-export function hasRegisteredDeviceWorkspaceConflict(
-  catalog: RegisteredDeviceCatalog,
-  deviceId: string | null,
-  workspaceIds: readonly string[]
-): boolean {
-  if (!deviceId || workspaceIds.length === 0) return false;
-  const device = catalog.devices.find(entry => entry.descriptor.deviceId === deviceId);
-  // Personal/unmanaged devices continue through the existing runtime registration boundary.
-  return Boolean(device && !device.workspaceIds.some(id => workspaceIds.includes(id)));
 }
 
 const requiredString = (value: unknown, label: string): string => {
@@ -311,13 +278,7 @@ export function normalizeRegisteredDeviceCatalog(value: unknown): RegisteredDevi
     if (identities.has(descriptor.deviceId))
       throw new Error('Duplicate registered device identity');
     identities.add(descriptor.deviceId);
-    if (!Array.isArray(entry.workspaceIds) || entry.workspaceIds.length !== 1) {
-      throw new Error('Registered device requires exactly one workspace');
-    }
-    const workspaceIds = entry.workspaceIds.map(id => requiredString(id, 'workspace identity'));
-    if (new Set(workspaceIds).size !== workspaceIds.length)
-      throw new Error('Duplicate device workspace scope');
-    return { descriptor, workspaceIds };
+    return { descriptor };
   });
   const runtimes = new Set<string>();
   const nativeIdentities = new Set<string>();
@@ -333,10 +294,9 @@ export function normalizeRegisteredDeviceCatalog(value: unknown): RegisteredDevi
     const host = devices.find(device => device.descriptor.deviceId === hostDeviceId);
     const target = devices.find(device => device.descriptor.deviceId === deviceId)!;
     if (
-      host?.descriptor.kind !== 'laptop' ||
-      !target.workspaceIds.every(id => host.workspaceIds.includes(id))
+      host?.descriptor.kind !== 'laptop'
     ) {
-      throw new Error('Registered device host must be a laptop in the same workspace scope');
+      throw new Error('Registered device host must be a laptop in the same admitted local catalog');
     }
     if (!['online', 'offline', 'unknown'].includes(String(entry.availability))) {
       throw new Error('Invalid registered device availability');
@@ -425,14 +385,13 @@ export function remoteDeviceRegistrationSignature(device: {
   specs?: object;
   enabled?: boolean;
   agentEmailBoxes?: readonly object[];
-  managedWorkspaces?: readonly object[];
   attachedDevices?: readonly DeviceDirectoryEntry[];
 }): string {
   const stableSpecs = Object.entries(device.specs ?? {})
     .filter(([key]) => key !== 'battery' && key !== 'storageFreeGb')
     .sort(([a], [b]) => a.localeCompare(b));
   return JSON.stringify([device.deviceId, device.deviceName, device.platform, device.appVersion,
-    device.enabled ?? true, stableSpecs, device.agentEmailBoxes ?? [], device.managedWorkspaces ?? [], device.attachedDevices ?? null]);
+    device.enabled ?? true, stableSpecs, device.agentEmailBoxes ?? [], device.attachedDevices ?? null]);
 }
 
 

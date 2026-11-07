@@ -158,7 +158,7 @@ function withScopedRemoteAgentContext(path: string): string {
     }
     const context = useRemoteScopeStore.getState().activeContext;
     const resolvedEmployeeId =
-      (context?.deviceId?.trim() === getRemoteDeviceId()?.trim() ? context.resolvedEmployeeId?.trim() : null) ||
+      (context?.deviceId?.trim() === getRemoteDeviceId()?.trim() ? context?.resolvedEmployeeId?.trim() : null) ||
       getExplicitEmployeeIdFromLocation();
     if (!resolvedEmployeeId) {
       return path;
@@ -304,7 +304,6 @@ import {
 } from '../config/api';
 import { getRemoteRuntime, hasRemoteWorkspaceContext } from '../config/remote-runtime';
 import { applyRemoteResolvedContextPayload } from '../stores/remoteResolvedContextStore';
-import { applyWorkspaceAccessPayload } from '../stores/workspaceAccessStore';
 import {
   decryptBody as decryptSymmetricBody,
   isEncryptedPayload as isSymmetricEncryptedPayload,
@@ -358,7 +357,6 @@ const runtimePublicApiClient = publicApiClient.createPublicApiClient({
     clearRemoteSessionId,
     clearPublicChatAuthSessionId,
     applyRemoteResolvedContextPayload,
-    applyWorkspaceAccessPayload,
   },
 });
 
@@ -584,7 +582,6 @@ export interface AuthCheckResponse {
     deviceId: string;
     deviceName?: string;
   }>;
-  aglitAccess?: Record<string, unknown> | null;
   error?: string;
 }
 

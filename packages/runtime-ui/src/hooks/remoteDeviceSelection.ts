@@ -23,7 +23,7 @@ export const resolveRemoteDeviceSelectionAfterRefresh = (options: {
 };
 
 /** Route scope wins over cached header state; it supplies no authorization. */
-export const resolveRemoteWorkspaceDeviceId = (options: {
+export const resolveRemoteDeviceId = (options: {
   routeDeviceId?: string | null;
   headerDeviceId?: string | null;
   scopeDeviceId?: string | null;
@@ -44,43 +44,6 @@ export const selectRemoteDeviceMetadataCandidates = <T extends { deviceId: strin
 
   const selectedDevice = devices.find(device => device.deviceId.trim() === normalizedDeviceId);
   return selectedDevice ? [selectedDevice] : [];
-};
-
-export const resolveRemoteManagedWorkspaceReference = (
-  device:
-    | {
-        managedWorkspaces?: readonly {
-          workspaceId?: string | null;
-          slug?: string | null;
-        }[];
-      }
-    | null
-    | undefined,
-  preferredReferenceId: string | null
-): string | null => {
-  const managedWorkspaces = Array.isArray(device?.managedWorkspaces)
-    ? device.managedWorkspaces
-    : [];
-  const preferred = preferredReferenceId?.trim().toLowerCase() || '';
-  if (preferred) {
-    const matchingWorkspace = managedWorkspaces.find(workspace => {
-      const workspaceId = workspace.workspaceId?.trim().toLowerCase() || '';
-      const slug = workspace.slug?.trim().toLowerCase() || '';
-      return workspaceId === preferred || slug === preferred;
-    });
-    if (!matchingWorkspace) {
-      return null;
-    }
-    return matchingWorkspace.workspaceId?.trim() || matchingWorkspace.slug?.trim() || null;
-  }
-
-  for (const workspace of managedWorkspaces) {
-    const referenceId = workspace.workspaceId?.trim() || workspace.slug?.trim();
-    if (referenceId) {
-      return referenceId;
-    }
-  }
-  return null;
 };
 
 export const resolveRemoteEmployeeSelectionView = (view: string): 'tasks' | 'new-chat' =>

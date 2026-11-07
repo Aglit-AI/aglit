@@ -58,19 +58,13 @@ export interface SubdomainResolutionOptions {
 
 const ROOT_EMPLOYEE_ID = 'root-agent';
 
-function isWorkspaceScopedRequest(req: Request): boolean {
+function isDeviceScopedRequest(req: Request): boolean {
   const originalUrl = typeof req.originalUrl === 'string' ? req.originalUrl : req.url || '';
   if (originalUrl.startsWith('/remote-access/api') || /^\/devices\/[^/]+/.test(originalUrl)) {
     return true;
   }
 
-  const workspaceId =
-    typeof req.query?.workspaceId === 'string'
-      ? req.query.workspaceId.trim()
-      : Array.isArray(req.query?.workspaceId)
-        ? String(req.query.workspaceId[0] ?? '').trim()
-        : '';
-  return workspaceId.length > 0;
+  return false;
 }
 
 function getEffectiveExternalHost(req: Request): string | undefined {
@@ -296,7 +290,7 @@ export function createSubdomainResolver(options: SubdomainResolutionOptions = {}
 
       if (resolvedAgent) {
         req.resolvedAgent = resolvedAgent;
-      } else if (isWorkspaceScopedRequest(req)) {
+      } else if (isDeviceScopedRequest(req)) {
         req.resolvedAgent = {
           employeeId: ROOT_EMPLOYEE_ID,
           subdomainHash: subdomain,
@@ -350,7 +344,7 @@ export async function getResolvedEmployeeId(req: SubdomainRequest): Promise<stri
       const agent = await remoteAccessService.cloudflareURLToAgent(hostWithoutPort);
 
       if (!agent) {
-        if (isWorkspaceScopedRequest(req)) {
+        if (isDeviceScopedRequest(req)) {
           return ROOT_EMPLOYEE_ID;
         }
         throw new Error(
@@ -372,7 +366,7 @@ export async function getResolvedEmployeeId(req: SubdomainRequest): Promise<stri
       const agent = await remoteAccessService.subdomainHashToAgent(subdomain);
 
       if (!agent) {
-        if (isWorkspaceScopedRequest(req)) {
+        if (isDeviceScopedRequest(req)) {
           return ROOT_EMPLOYEE_ID;
         }
         throw new Error(

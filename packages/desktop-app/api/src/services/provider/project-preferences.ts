@@ -28,7 +28,8 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
     folders = (await sync.list(scope,teamId || undefined)).folders;
   }
   const client = createDesktopPublicApiClient();
-  const url = client.resolveUrl('/users/me/project-preferences', {teamId});
+  const url = new URL(client.resolveUrl('/users/me/project-preferences', {}));
+  url.searchParams.set('teamId', teamId);
   let choice: Choice | undefined;
   if (action === 'select_project') {
     if (typeof args.path !== 'string' || !args.path || args.path.length > 4096 || /[\u0000\r\n]/.test(args.path)) throw Error('Invalid project directory');

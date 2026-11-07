@@ -126,7 +126,7 @@ function Stage-ManagedWindowsEmployeeRestore([string]$operationId,$hostAssets){
   $hardware=(Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant();Assert-ManagedEmployeeNeed ($native.hostBinding -ceq ('customer-windows:'+([AglitEmployeeRestoreCustody]::Hash([Text.Encoding]::UTF8.GetBytes($hardware)))))
   $local=@(Get-NetIPAddress|ForEach-Object {$_.IPAddress});$assigned=@([Net.Dns]::GetHostAddresses($native.originalHostDns)|ForEach-Object {$_.IPAddressToString});Assert-ManagedEmployeeNeed (@($assigned|Where-Object {$local -contains $_}).Count -gt 0)
   $registry=Read-ManagedEmployeeJson (Join-Path $op 'registry.json') $sid 3 $native.registrySha256;$rows=@($registry|Where-Object {$_.deviceId -ceq $native.deviceId})
-  Assert-ManagedEmployeeNeed ($rows.Count -eq 1 -and $rows[0].platform -ceq 'win' -and $rows[0].rolloutEnabled -eq $true -and $rows[0].deviceIdentity.publicKeyFingerprint -ceq $native.publicKeyFingerprint -and $rows[0].deviceIdentity.publicKey -ceq $native.devicePublicKey -and $rows[0].vmName -ceq $native.originalVmName)
+  Assert-ManagedEmployeeNeed ($rows.Count -eq 1 -and $rows[0].platform -ceq 'win' -and $rows[0].deviceIdentity.publicKeyFingerprint -ceq $native.publicKeyFingerprint -and $rows[0].deviceIdentity.publicKey -ceq $native.devicePublicKey -and $rows[0].vmName -ceq $native.originalVmName)
   # Public updater preference only; the pinned registry remains independent enrollment authority.
   Assert-ManagedEmployeeNeed ($rows[0].tags -is [Array]);foreach($tag in $rows[0].tags){Assert-ManagedEmployeeNeed ($tag -is [string])}
   $desktopReleaseChannel=if($rows[0].tags -ccontains 'canary'){'canary'}else{'stable'}

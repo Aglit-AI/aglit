@@ -39,7 +39,7 @@ export async function discoverAgentPhones(scope: DeviceSettingsScope, registry: 
       ? entry.connection.transport === 'ios_bridge' && canonicalUdid(entry.connection.udid) === identity
       : entry.connection.transport === 'adb' && entry.connection.serial === identity);
     if (existing.length > 1 || existing.some(entry => entry.connection.hostDeviceId !== scope.primaryLaptopDeviceId ||
-        registered.devices.find(device => device.descriptor.deviceId === entry.deviceId)?.workspaceIds[0] !== scope.workspaceId)) return [];
+        !registered.devices.some(device => device.descriptor.deviceId === entry.deviceId))) return [];
     // A registered phone keeps its exact native routing; discovery cannot rebind it.
     if (existing[0] && !isDeepStrictEqual(existing[0].connection, connection)) return [];
     const deviceId = existing[0]?.deviceId || `device-${platform}-` + createHash('sha256')

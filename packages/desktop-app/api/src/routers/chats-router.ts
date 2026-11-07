@@ -1,3 +1,4 @@
+import { getTaskDefinitionEmployeeId } from '../services/task/task-definition-contract';
 import { listNativeEmployeeConversations, hydrateNativeConversation, NativeHistoryAccessError } from '../services/provider/codex-session-history';
 import { assertNativeHistoryRequestAccess, isNativeHistoryIpcRequest, nativeHistoryRequestBinding, normalizeNativeHistorySelectors, projectNativeHistoryResponse } from '../middleware/native-history-routing';
 import { subscribeSessionEvents, sessionEventReplayState } from '../services/chat/chat-orchestrator-service';
@@ -1494,13 +1495,12 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       const taskId = conversation.taskId || (conversation.sessionContext as { taskId?: string })?.taskId;
       const task = taskId ? await taskService.getTask(taskId) : null;
       if (taskId && !task) throw new Error('Original task unavailable');
-      if (task && task.source !== `workspace:${scope.workspaceId}`) throw new Error('Original task workspace changed');
+      if (task && getTaskDefinitionEmployeeId(task) !== scope.employeeId) throw new Error('Original task owner changed');
       const entries = toolApprovalService.listPendingApprovalsForSession(scope.sessionId)
         .filter(entry => entry.employeeId === scope.employeeId);
       return {
         context: {
           employeeId: scope.employeeId, sessionId: scope.sessionId, deviceId: scope.deviceId,
-          workspaceId: scope.workspaceId,
           chatPath: `/devices/${encodeURIComponent(scope.deviceId)}/chats/${encodeURIComponent(scope.sessionId)}`,
           ...(task ? { taskId: task.id, ...(task.ticketId ? { ticketId: task.ticketId } : {}), taskName: task.name } : {}),
         },
@@ -1526,7 +1526,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       await chatHistoryService.logUserMessage(scope.sessionId, scope.employeeId, {
         content: `Requested ${action} for pending tool.`, timestamp: new Date(),
         metadata: { source: 'approval_oversight_decision', toolExecutionId: id,
-          decision: action, actorEmail: scope.actorEmail, workspaceId: scope.workspaceId,
+          decision: action, actorEmail: scope.actorEmail,
           deviceId: scope.deviceId },
       });
     },

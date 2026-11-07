@@ -10,7 +10,6 @@ import { privateNativeRuntimeConfiguredAgent, isPrivateNativeRuntimeView } from 
 import { getRemoteSessionToken } from '../config/api-auth-storage';
 import { getRemoteRuntime } from '../config/remote-runtime';
 import { crossWindowSync } from './crossWindowSync';
-import { buildManagedSourceStableKey, resolveManagedAgentSource } from '../utils/aglitWorkspace';
 import { isCanonicalRemoteDeviceSurfacePath } from '../utils/remoteSurfaceScope';
 import { useRemoteScopeStore } from './remoteScopeStore';
 import type { ApiAgent, ApiKey } from '../types/api';
@@ -225,7 +224,7 @@ const dedupeAgents = (agents: Agent[]): Agent[] => {
 
   for (const agent of agents) {
     const stableKey =
-      buildManagedSourceStableKey(resolveManagedAgentSource(agent), agent.id) || agent.id;
+      agent.id;
     const existing = deduped.get(stableKey);
     if (!existing || shouldPreferAgent(agent, existing)) {
       deduped.set(stableKey, agent);

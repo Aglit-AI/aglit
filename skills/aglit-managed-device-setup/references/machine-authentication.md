@@ -4,18 +4,12 @@ Squad development account: `allen@aglit.ai`. Preserve Allen's
 existing sessions. Google login credentials, device identity keys and deployment
 credentials serve different purposes and must remain separate.
 
-Use `scripts/deploy/managed-device-account-secrets.mjs` for the exact assigned
-device's account payload and `managed-device-identity-secrets.mjs` for identity
-recovery. Never output payloads, keys or passwords. Review local account selection
-and upload the corrected scoped payload before deployment can restore an obsolete
-backup version. Preserve unrelated accounts and browser/CLI sessions.
-
-These helpers use the current deployer's OS credential store, service
-`ai.aglit.deployer-secrets.v1`, scoped to the exact project and secret name.
-See [provisioning instructions](../../../scripts/deploy/deployer-keychain.md).
-Provision only the assigned device entries on authorized deployer accounts.
-Missing or locked credentials must fail without falling back to personal Google
-login, changing IAM or copying another employee's identity.
+Read the controller's owner-authorized private managed-device credential instructions
+before requesting a credential. Use only the entry for the exact verified original
+device and authorized operation, through its protected authentication transport.
+Preserve existing accounts and browser/CLI sessions. Do not mirror or bulk-upload
+account payloads from a fleet catalog. Missing credentials fail without changing
+IAM, copying another employee's identity, or bypassing a required handoff.
 
 ## SecurityAgent during app updates
 

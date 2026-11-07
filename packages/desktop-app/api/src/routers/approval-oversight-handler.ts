@@ -27,7 +27,7 @@ export function createApprovalOversightHandlers(deps: {
     snapshot.requesterEmail.toLowerCase() === scope.actorEmail.toLowerCase();
   const checkedRead = async (scope: Scope) => {
     const snapshot = await deps.read(scope);
-    for (const key of ['employeeId', 'sessionId', 'deviceId', 'workspaceId'] as const) {
+    for (const key of ['employeeId', 'sessionId', 'deviceId'] as const) {
       if (snapshot.context[key] !== scope[key]) throw new Error('Original scope changed');
     }
     return snapshot;

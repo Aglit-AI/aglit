@@ -83,14 +83,13 @@ export interface RemoteAccessRequest extends SubdomainRequest {
   }>;
   /** Minted after owner authentication against the enrolled workspace and key. */
   authorizedDeviceSettingsScope?: Readonly<{
-    workspaceId: string; employeeId: string; primaryLaptopDeviceId: string;
+    attachmentOwnerKey: string; employeeId: string; primaryLaptopDeviceId: string;
     assertCurrent(): Promise<void>;
   }>;
   /** Minted only after human authentication, canonical session and registered-device admission. */
   authorizedPipelineScope?: Readonly<{ deviceId: string; actorEmail: string; canManage: boolean }>;
   authorizedApprovalOversight?: {
     deviceId: string;
-    workspaceId: string;
     employeeId: string;
     sessionId: string;
     actorEmail: string;
@@ -118,7 +117,7 @@ export interface RemoteAccessRequest extends SubdomainRequest {
   /** Private native binding produced only after consolidated authorization. */
   registeredDeviceTarget?: {
     deviceId: string;
-    workspaceId: string;
+    attachmentOwnerKey: string;
     primaryLaptopDeviceId: string;
     connection: import('@aglit-ai/types/device-registration').RegisteredDeviceConnection;
   };
@@ -195,26 +194,23 @@ interface SignatureInfo {
   source: SignatureSource;
 }
 
-function getTrustedWorkspaceEmailSessionIdentity(input: {
+function getTrustedDeviceEmailSessionIdentity(input: {
   mode: RemoteAccessSecurityMode;
   publicChatSession:
     | {
         authMode?: string | null;
         authenticatedEmail?: string | null;
         deviceId?: string | null;
-        aglitAccess?: { workspaceId?: string | null } | null;
       }
     | null
     | undefined;
   requestedDeviceId: string | null;
-  requestedWorkspaceId: string | null;
   requestedRemoteUserEmail: string | null;
 }): string | null {
   const {
     mode,
     publicChatSession,
     requestedDeviceId,
-    requestedWorkspaceId,
     requestedRemoteUserEmail,
   } = input;
   if (mode !== 'remote' || publicChatSession?.authMode !== 'email') {
@@ -231,21 +227,7 @@ function getTrustedWorkspaceEmailSessionIdentity(input: {
 
   const sessionDeviceId =
     typeof publicChatSession.deviceId === 'string' ? publicChatSession.deviceId.trim() : '';
-  if (requestedDeviceId && sessionDeviceId && sessionDeviceId !== requestedDeviceId) {
-    return null;
-  }
-
-  const sessionWorkspaceId =
-    typeof publicChatSession.aglitAccess?.workspaceId === 'string'
-      ? publicChatSession.aglitAccess.workspaceId.trim()
-      : '';
-  if (
-    requestedWorkspaceId &&
-    !workspaceReferenceIdMatches(
-      getWorkspaceReferenceIdAliases(requestedWorkspaceId),
-      sessionWorkspaceId
-    )
-  ) {
+  if (requestedDeviceId && sessionDeviceId !== requestedDeviceId) {
     return null;
   }
 
@@ -453,44 +435,6 @@ function extractOptionalQueryString(value: unknown): string | null {
   return null;
 }
 
-function extractRequestedWorkspaceId(req: RemoteAccessRequest): string | null {
-  const fromParams = extractOptionalQueryString(
-    (req.params as Record<string, unknown> | undefined)?.workspaceId
-  );
-  if (fromParams) {
-    return fromParams;
-  }
-
-  const originalUrl =
-    typeof req.originalUrl === 'string'
-      ? req.originalUrl
-      : typeof req.url === 'string'
-        ? req.url
-        : '';
-  if (originalUrl) {
-    const remoteRoute = extractScopedRemoteBrowserRouteIds(originalUrl);
-    if (remoteRoute.workspaceId) {
-      return remoteRoute.workspaceId;
-    }
-    const match = originalUrl.match(/^\/workspaces\/([^/?#]+)/);
-    if (match?.[1]) {
-      try {
-        const decoded = decodeURIComponent(match[1]).trim();
-        if (decoded) {
-          return decoded;
-        }
-      } catch {
-        const trimmed = match[1].trim();
-        if (trimmed) {
-          return trimmed;
-        }
-      }
-    }
-  }
-
-  return null;
-}
-
 function extractRequestedDeviceId(req: RemoteAccessRequest): string | null {
   const fromParams = extractOptionalQueryString(
     (req.params as Record<string, unknown> | undefined)?.deviceId
@@ -547,13 +491,12 @@ function extractRequestedDeviceId(req: RemoteAccessRequest): string | null {
 
 function extractScopedRemoteBrowserRouteIds(value: string): {
   deviceId: string | null;
-  workspaceId: string | null;
 } {
   const [withoutQuery] = value.split('?');
   const [pathname] = (withoutQuery ?? value).split('#');
   const match = pathname.match(/^\/devices\/([^/?#]+)(?:\/|$)/);
   if (!match?.[1]) {
-    return { deviceId: null, workspaceId: null };
+    return { deviceId: null };
   }
 
   const decodePathSegment = (segment: string | undefined): string | null => {
@@ -567,42 +510,9 @@ function extractScopedRemoteBrowserRouteIds(value: string): {
     }
   };
 
-  const normalizeWorkspaceId = (workspaceId: string | null): string | null => {
-    if (!workspaceId) {
-      return null;
-    }
-    const localReferenceMatch = /^aglref_(.+)$/i.exec(workspaceId);
-    return localReferenceMatch?.[1]?.trim() || workspaceId;
-  };
-
   return {
     deviceId: decodePathSegment(match[1]),
-    workspaceId: null,
   };
-}
-
-function getWorkspaceReferenceIdAliases(value: string | null | undefined): Set<string> {
-  const trimmed = typeof value === 'string' ? value.trim() : '';
-  if (!trimmed) {
-    return new Set();
-  }
-  const aliases = new Set<string>([trimmed]);
-  const localReferenceMatch = /^aglref_(.+)$/i.exec(trimmed);
-  if (localReferenceMatch?.[1]?.trim()) {
-    aliases.add(localReferenceMatch[1].trim());
-  } else {
-    aliases.add(`aglref_${trimmed}`);
-  }
-  return aliases;
-}
-
-function workspaceReferenceIdMatches(requestedAliases: Set<string>, value: unknown): boolean {
-  if (typeof value !== 'string') {
-    return false;
-  }
-  return Array.from(getWorkspaceReferenceIdAliases(value)).some(alias =>
-    requestedAliases.has(alias)
-  );
 }
 
 
@@ -803,7 +713,6 @@ export async function registeredDeviceScopeMiddleware(
     next();
     return;
   }
-  const requestedWorkspaceId = extractRequestedWorkspaceId(req);
   const requestedDeviceId = extractRequestedDeviceId(req) ?? customerGuestConsoleReceipt(req)?.deviceId;
   const employeeIds = [req.employeeId, req.body?.employeeId, req.query?.employeeId].filter(
     value => value !== undefined && value !== null
@@ -849,18 +758,17 @@ export async function registeredDeviceScopeMiddleware(
       const personalCaller = personal && (isAuthenticatedLocalSdkRequest(req) || isNativeHistoryIpcRequest(req) ||
         getAuthenticatedRemoteChannel(req)?.kind === 'viewer' &&
         req.remoteUser?.email?.trim().toLowerCase() === personal.email.trim().toLowerCase());
-      if (local && (native && !native.workspaceId || personalCaller)) {
+      if (local && (native && !native.attachmentOwnerKey || personalCaller)) {
         await native?.assertCurrent();
         await local.scope.assertCurrent();
         if (requestedDeviceId !== local.scope.primaryLaptopDeviceId ||
             requestedDeviceId !== getLocalSessionDeviceId() ||
-            native && native.employeeId !== employeeId ||
-            requestedWorkspaceId && requestedWorkspaceId !== local.scope.workspaceId)
+            native && native.employeeId !== employeeId)
           throw Error('Original native phone owner required');
         const connection = resolveAssignedDeviceConnection(local.registry, local.assignments, local.scope,
           selectedDeviceId, 'screen_view', local.scope.primaryLaptopDeviceId);
         req.employeeId = employeeId;
-        req.registeredDeviceTarget = { deviceId: selectedDeviceId, workspaceId: local.scope.workspaceId,
+        req.registeredDeviceTarget = { deviceId: selectedDeviceId, attachmentOwnerKey: local.scope.attachmentOwnerKey,
           primaryLaptopDeviceId: local.scope.primaryLaptopDeviceId, connection };
         next(); return;
       }
@@ -929,12 +837,16 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         /^\/[^/]+\/(desktop|terminal)(?:\/|$)/.test(normalizedUserChatPath));
 
     try {
+      for (const source of [req.params, req.query, req.body, req.body?.target]) {
+        if (source && typeof source === 'object' && ('workspaceId' in source || 'workspace_id' in source)) {
+          res.status(400).json({error: 'Retired scope selector'}); return;
+        }
+      }
       // Step 1: Resolve agent ID. Scoped remote surfaces must carry the selected
       // agent in the request body or path; middleware stores the result on the
       // request object and never rewrites URL query params.
       let employeeId: string | null = null;
 
-      let requestedWorkspaceId = extractRequestedWorkspaceId(req);
       let requestedDeviceId = extractRequestedDeviceId(req);
       const publicChatSessionId = mode === 'remote' ? extractPublicChatSessionId(req) : null;
 
@@ -1215,7 +1127,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           let authenticatedViaOAuth = false;
           let authenticatedViaDevice = false;
           let remoteAuthPath:
-            | 'workspace-session'
+            | 'device-email-session'
             | 'public-session-owner'
             | 'worker-email-signature'
             | 'google-oauth'
@@ -1223,24 +1135,23 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
             | 'device-signature'
             | 'remote-session'
             | null = null;
-          const trustedWorkspaceEmail = getTrustedWorkspaceEmailSessionIdentity({
+          const trustedDeviceEmail = getTrustedDeviceEmailSessionIdentity({
             mode,
             publicChatSession,
             requestedDeviceId,
-            requestedWorkspaceId,
-            requestedRemoteUserEmail: remoteUserEmail,
+                    requestedRemoteUserEmail: remoteUserEmail,
           });
 
-          if (trustedWorkspaceEmail) {
+          if (trustedDeviceEmail) {
             req.remoteUser = {
-              email: trustedWorkspaceEmail,
+              email: trustedDeviceEmail,
             };
             (req.headers as Record<string, unknown>)[PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER] =
-              trustedWorkspaceEmail;
+              trustedDeviceEmail;
             authenticatedViaOAuth = true;
-            remoteAuthPath = 'workspace-session';
+            remoteAuthPath = 'device-email-session';
             console.log(
-              `✅ [RemoteAccessSec] [${requestId}] Trusting workspace email session for ${trustedWorkspaceEmail}`
+              `✅ [RemoteAccessSec] [${requestId}] Trusting workspace email session for ${trustedDeviceEmail}`
             );
           }
 
@@ -1662,7 +1573,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
               authorizedEmployeeId: employeeId,
             });
           } catch {
-            res.status(403).json({ error: 'Session workspace access denied' });
+            res.status(403).json({ error: 'Session owner access denied' });
             return;
           }
         }
@@ -1860,7 +1771,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           if (oversightMatch) {
             if (mode !== 'remote' || !req.remoteUser?.email ||
                 req.remoteUser.email === WORKER_API_KEY_IDENTITY_EMAIL || !requestedDeviceId ||
-                !requestedWorkspaceId || !employeeId || !req.authorizedSessionEventScope) {
+                !employeeId || !req.authorizedSessionEventScope) {
               res.status(403).json({ error: 'Authenticated approval scope required' });
               return;
             }
@@ -1881,7 +1792,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
               return;
             }
             req.authorizedApprovalOversight = Object.freeze({
-              deviceId: requestedDeviceId, workspaceId: requestedWorkspaceId,
+              deviceId: requestedDeviceId,
               employeeId, sessionId, actorEmail: req.remoteUser.email.toLowerCase(),
             });
           }
@@ -1889,11 +1800,11 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           if (terminalOperation) {
             try {
               const local = await customerPhoneScope(attentionStorage, req.employeeId ?? '');
-              if (!local || requestedWorkspaceId && requestedWorkspaceId !== local.scope.workspaceId)
+              if (!local)
                 throw new Error('Original enrolled terminal owner required');
               await local.scope.assertCurrent();
               await admitRemoteTerminalOperation(req, terminalOperation, {
-                deviceId: requestedDeviceId ?? '', workspaceId: local.scope.workspaceId,
+                deviceId: requestedDeviceId ?? '',
                 authorizedEmployeeId: req.employeeId ?? '', actorEmail: req.remoteUser?.email ?? '',
               });
             } catch {
@@ -1929,10 +1840,9 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
 export const mcpSecurity = createRemoteAccessSecurityMiddleware('mcp');
 
 export const __testOnly__ = {
-  extractRequestedWorkspaceId,
   extractExplicitBodyEmployeeId,
   extractScopedRemoteBrowserRouteIds,
-  getTrustedWorkspaceEmailSessionIdentity,
+  getTrustedDeviceEmailSessionIdentity,
   isPlaceholderRemoteEmployeeId,
 };
 

@@ -39,11 +39,10 @@ import {
   CompanyEmailLoginDialog,
   type CompanyEmailLoginSuccessPayload,
 } from '../components/CompanyEmailLoginDialog';
-import { RemoteWorkspaceLoadingState } from '../components/aglit/RemoteWorkspaceLoadingState';
+import { EmployeeLoadingState } from '../components/aglit/EmployeeLoadingState';
 import {
-  isDefaultWorkspace,
   normalizePrimaryAssistantEmployeeId,
-} from '../components/aglit/aglitWorkspaceModel';
+} from '../utils/employee-identity';
 import { TaskTriggerSettingsCard } from '../components/chat/TaskTriggerSettingsCard';
 import { ChatDialog } from '../components/chat/dialog/ChatDialog';
 import { CompactChatHeader } from '../components/chat/multi-chat/CompactChatHeader';
@@ -95,7 +94,6 @@ import { useChatRouteTarget } from '../hooks/useChatRouteTarget';
 import { useChatViewedUpdate } from '../hooks/useChatViewedUpdate';
 import { useActiveSessionsConnectionState } from '../hooks/useConnectionState';
 import { executeTool } from '../hooks/useToolsAPI';
-import { useWorkspace } from '../hooks/useWorkspace';
 import { useLiveStreamStore } from '../stores/liveStreamStore';
 import {
   hasRemoteNewChatLaunchContent,
@@ -105,7 +103,7 @@ import {
 import { useRemoteResolvedContextStore } from '../stores/remoteResolvedContextStore';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
-import { useRemoteWorkspaceSelectionStore } from '../stores/remoteWorkspaceSelectionStore';
+import { useRemoteEmployeeSelectionStore } from '../stores/remoteEmployeeSelectionStore';
 import {
   selectScopedConversation,
   useSessionConversationStore,
@@ -1347,16 +1345,6 @@ function ResolvedRemoteChatPage({
   const nativeAgent = useContext(NativeRuntimeAgentContext);
   const remoteRouteDeviceId = useRemoteRouteStore(state => state.deviceId);
   const remoteRouteView = useRemoteRouteStore(state => state.view);
-  const { selectedWorkspace: remoteWorkspace } = useWorkspace();
-  const remoteWorkspacePrimaryAssistantEmployeeId = useMemo(
-    () =>
-      !isDefaultWorkspace(remoteWorkspace)
-        ? normalizePrimaryAssistantEmployeeId(remoteWorkspace.primaryAssistantEmployeeId)
-        : null,
-    [remoteWorkspace]
-  );
-
-
   const resolveChatMode = (): 'user' | 'public' => {
     if (typeof window === 'undefined') {
       return 'public';
@@ -1410,8 +1398,8 @@ function ResolvedRemoteChatPage({
   const [persistedSnapshotConfig, setPersistedSnapshotConfig] =
     useState<RemoteChatConfigPayload | null>(() => readInjectedRemoteChatConfig());
   const remoteResolvedContext = useRemoteResolvedContextStore(state => state.activeContext);
-  const authenticatedSelectionDeviceId = useRemoteWorkspaceSelectionStore(state => state.deviceId);
-  const authenticatedSelectionEmployeeId = useRemoteWorkspaceSelectionStore(
+  const authenticatedSelectionDeviceId = useRemoteEmployeeSelectionStore(state => state.deviceId);
+  const authenticatedSelectionEmployeeId = useRemoteEmployeeSelectionStore(
     state => state.primaryEmployeeId
   );
   const remoteRouteSessionId = useRemoteRouteStore(state => state.sessionId);
@@ -5558,7 +5546,7 @@ function ResolvedRemoteChatPage({
           authenticatedScopeEmployeeId ?? (typeof employeeId === 'string' ? employeeId : null),
           ((typeof agent?.id === 'string' && agent.id.trim().length > 0 ? agent.id.trim() : null) ??
             ((remoteResolvedContext?.resolvedEmployeeId ?? '').trim() || null) ??
-            remoteWorkspacePrimaryAssistantEmployeeId) ||
+            undefined) ||
             null
         );
     if (!sessionIdParam) {
@@ -5887,7 +5875,6 @@ function ResolvedRemoteChatPage({
     remoteRouteEmployeeId,
     authenticatedScopeEmployeeId,
     remoteResolvedContext?.resolvedEmployeeId,
-    remoteWorkspacePrimaryAssistantEmployeeId,
     isAuditMode,
     includeFullToolDataForAudit,
     remoteNewChatLaunchGateVersion,
@@ -5914,7 +5901,7 @@ function ResolvedRemoteChatPage({
           window.location.pathname,
           remoteRouteSessionInitEmployeeId,
           (((remoteResolvedContext?.resolvedEmployeeId ?? '').trim() || null) ??
-            remoteWorkspacePrimaryAssistantEmployeeId) ||
+            undefined) ||
             null
         );
         const effectiveId = (
@@ -6046,7 +6033,6 @@ function ResolvedRemoteChatPage({
     remoteResolvedContext?.resolvedEmployeeId,
     remoteResolvedContext?.resolvedAgentName,
     remoteResolvedContext?.resolvedAgentShortDescription,
-    remoteWorkspacePrimaryAssistantEmployeeId,
     remoteRouteEmployeeId,
     remoteRouteSessionInitEmployeeId,
     remoteRouteDeviceId,
@@ -6060,7 +6046,7 @@ function ResolvedRemoteChatPage({
       remoteRouteSessionInitEmployeeId ||
         (typeof agent?.id === 'string' && agent.id.trim().length > 0 ? agent.id.trim() : null),
       (((remoteResolvedContext?.resolvedEmployeeId ?? '').trim() || null) ??
-        remoteWorkspacePrimaryAssistantEmployeeId) ||
+        undefined) ||
         null
     );
     if (!fallbackEmployeeId) {
@@ -6082,7 +6068,6 @@ function ResolvedRemoteChatPage({
     remoteResolvedContext?.resolvedEmployeeId,
     remoteRouteSessionInitEmployeeId,
     remoteRouteDeviceId,
-    remoteWorkspacePrimaryAssistantEmployeeId,
   ]);
 
   // Get live streams for the current session (subscribe directly to the store)
@@ -6237,7 +6222,7 @@ function ResolvedRemoteChatPage({
         : (normalizePrimaryAssistantEmployeeId(employeeId) ??
           normalizePrimaryAssistantEmployeeId(remoteRouteSessionInitEmployeeId) ??
           normalizePrimaryAssistantEmployeeId(remoteResolvedContext?.resolvedEmployeeId ?? null) ??
-          remoteWorkspacePrimaryAssistantEmployeeId)));
+          undefined)));
   // Once a concrete chat has resolved its agent, keep that identity stable across
   // non-destructive auth/bootstrap transitions. Letting a transient refresh clear the
   // agent remounts ChatDialog, which drops the draft, attachments, and input focus.
@@ -6347,8 +6332,7 @@ function ResolvedRemoteChatPage({
       remoteRouteEmployeeId,
       remoteRouteSessionInitEmployeeId,
       remoteResolvedContextEmployeeId: remoteResolvedContext?.resolvedEmployeeId ?? null,
-      remoteWorkspacePrimaryAssistantEmployeeId,
-    });
+      });
   }, [
     employeeId,
     error,
@@ -6365,7 +6349,6 @@ function ResolvedRemoteChatPage({
     remoteRouteEmployeeId,
     remoteRouteSessionInitEmployeeId,
     remoteRouteDeviceId,
-    remoteWorkspacePrimaryAssistantEmployeeId,
     requiresTwoFactor,
     resolvedEmployeeId,
     sessionIdParam,
@@ -6736,7 +6719,7 @@ function ResolvedRemoteChatPage({
       ) : showBootstrapLoading ? (
         bootstrapLoading === 'conversation' ? (
           <div className="flex min-h-0 flex-1" role="status" aria-live="polite">
-            <RemoteWorkspaceLoadingState
+            <EmployeeLoadingState
             />
           </div>
         ) : shouldUseStartupSplashLoader && !suppressEmbeddedLoadingChrome ? (

@@ -25,69 +25,20 @@ export class DeviceSettingsError extends Error {
 }
 let mutation: Promise<unknown> = Promise.resolve();
 
-async function read(storage: FileStorageManager, workspaceId: string): Promise<Attachment[]> {
-  const stored = await storage.get<Stored>(namespace, workspaceId);
+async function read(storage: FileStorageManager, attachmentOwnerKey: string): Promise<Attachment[]> {
+  const stored = await storage.get<Stored>(namespace, attachmentOwnerKey);
   if (!stored) return [];
   if (stored.version !== 1 || !Array.isArray(stored.phones) || stored.phones.length > 160)
     throw Error('Phone registrations are unavailable');
   return stored.phones;
 }
 
-/** Preserve exact existing peripheral ownership when retiring package partitions.
- * This copies only this employee's attachments on this original host. A package
- * roster cannot grant devices, translate employee IDs, or replace a native route.
- * Keep the original records intact for recovery; the current partition owns new edits. */
-export async function migrateOwnedDeviceAttachments(storage: FileStorageManager, scope: DeviceSettingsScope, registry: RegisteredDeviceCatalog) {
-  const migrations = 'employee-device-attachment-migrations';
-  const operation = mutation.catch(() => {}).then(async () => {
-    await scope.assertCurrent();
-    if (await storage.get(migrations, scope.workspaceId)) return;
-    const keys = await storage.list(namespace);
-    if (keys.length > 256) throw Error('Peripheral ownership migration requires a bounded attachment store');
-    const current = await read(storage, scope.workspaceId);
-    const merged = [...current];
-    for (const key of keys) {
-      if (key === scope.workspaceId) continue;
-      const previous = await storage.get<Stored>(namespace, key);
-      if (!previous || previous.version !== 1 || !Array.isArray(previous.phones) || previous.phones.length > 160) continue;
-      for (const attachment of previous.phones) {
-        if (!attachment || typeof attachment !== 'object') continue;
-        if (attachment.employeeId !== scope.employeeId ||
-            attachment.primaryLaptopDeviceId !== scope.primaryLaptopDeviceId) continue;
-        if (attachment.connection?.hostDeviceId !== scope.primaryLaptopDeviceId ||
-            !['ios_bridge', 'adb', 'app'].includes(attachment.connection.transport))
-          throw Error('Original peripheral route required for ownership migration');
-        const existing = merged.find(entry => entry.device.deviceId === attachment.device.deviceId);
-        if (existing && !isDeepStrictEqual(existing, attachment))
-          throw Error('Conflicting original peripheral ownership');
-        if (!existing) merged.push(attachment);
-      }
-    }
-    if (merged.length > 160) throw Error('Peripheral attachment limit exceeded during ownership migration');
-    normalizeRegisteredDeviceCatalog({
-      // Peripherals are validated with their already admitted original host.
-      // An attachment-only catalogue has no laptop and rejects every saved route.
-      devices: [...registry.devices, ...merged.map(entry => ({ descriptor: entry.device, workspaceIds: [scope.workspaceId] }))],
-      runtimeRegistrations: [...registry.runtimeRegistrations, ...merged.map(entry => ({ deviceId: entry.device.deviceId,
-        connection: entry.connection, availability: 'unknown' as const }))],
-    });
-    await scope.assertCurrent();
-    if (merged.length !== current.length)
-      await storage.put<Stored>(namespace, scope.workspaceId, { version: 1, phones: merged });
-    await storage.put(migrations, scope.workspaceId, { version: 1,
-      employeeId: scope.employeeId, primaryLaptopDeviceId: scope.primaryLaptopDeviceId });
-  });
-  mutation = operation;
-  await operation;
-}
-
 /** Called on every authoritative assignment read, including input dispatch and lease checks.
  * Stored additions can extend an employee's peripherals, never replace its laptop or roster.
  */
-export async function extendAttachedDeviceAssignments(storage: FileStorageManager, workspaceId: string,
+export async function extendAttachedDeviceAssignments(storage: FileStorageManager, attachmentOwnerKey: string,
   assignments: readonly EmployeeDeviceAssignment[], registry: RegisteredDeviceCatalog): Promise<EmployeeDeviceAssignment[]> {
-  workspaceId = workspaceId.replace(/^aglref_/i, '');
-  const phones = await read(storage, workspaceId);
+  const phones = await read(storage, attachmentOwnerKey);
   if (!phones.length) return assignments.map(entry => ({ ...entry, additionalDeviceIds: [...entry.additionalDeviceIds] }));
   const current = normalizeRegisteredDeviceCatalog(registry);
   const merged = assignments.map(entry => ({ ...entry, additionalDeviceIds: [...entry.additionalDeviceIds] }));
@@ -103,11 +54,11 @@ export async function extendAttachedDeviceAssignments(storage: FileStorageManage
           ? phone.device?.platform !== 'other' || !['printer', 'peripheral'].includes(phone.device.kind)
           : phone.device?.platform !== (phone.connection.transport === 'ios_bridge' ? 'ios' : 'android') ||
             !['phone', 'tablet'].includes(phone.device.kind))) throw Error('Stored peripheral assignment no longer matches its employee');
-    const definition = { descriptor: projectRegisteredDevice(phone.device), workspaceIds: [workspaceId] };
+    const definition = { descriptor: projectRegisteredDevice(phone.device) };
     const runtime = { deviceId: definition.descriptor.deviceId, connection: phone.connection, availability: 'unknown' as const };
     const existing = current.devices.find(entry => entry.descriptor.deviceId === runtime.deviceId);
     const existingRuntime = current.runtimeRegistrations.find(entry => entry.deviceId === runtime.deviceId);
-    if (existing && (existing.workspaceIds[0] !== workspaceId || !existingRuntime ||
+    if (existing && (!existingRuntime ||
         !isDeepStrictEqual(existingRuntime.connection, runtime.connection)))
       throw Error('Phone registration conflicts with its original host');
     if (!existing) { current.devices.push(definition); current.runtimeRegistrations.push(runtime); }
@@ -116,7 +67,7 @@ export async function extendAttachedDeviceAssignments(storage: FileStorageManage
   }
   // Validate before publishing native routing, including on a corrupt persisted record.
   const validated = normalizeRegisteredDeviceCatalog(current);
-  validateEmployeeDeviceRegistrations(validated.devices.filter(entry => entry.workspaceIds.includes(workspaceId))
+  validateEmployeeDeviceRegistrations(validated.devices
     .map(entry => entry.descriptor), merged, merged.map(entry => entry.employeeId));
   for (const entry of validated.devices) {
     const existing = registry.devices.find(old => old.descriptor.deviceId === entry.descriptor.deviceId);
@@ -151,7 +102,7 @@ export async function getAgentDeviceSettings(storage: FileStorageManager, scope:
   assignments: readonly EmployeeDeviceAssignment[], registry: RegisteredDeviceCatalog): Promise<RuntimeApi.AgentDeviceSettings> {
   await scope.assertCurrent();
   const discovery = await discoverAgentPhones(scope, registry);
-  const retained = await read(storage, scope.workspaceId);
+  const retained = await read(storage, scope.attachmentOwnerKey);
   await scope.assertCurrent();
   const connected = discovery.phones;
   const inventory = resolveEmployeeDeviceInventory(registry, assignments, scope);
@@ -189,14 +140,14 @@ export function attachAgentDevice(storage: FileStorageManager, scope: DeviceSett
     // A saved app surface remains a registered device while its window is closed.
     // Explicit reattachment keeps its exact original route; live capture/input
     // still revalidate that window through registeredAppWindow.
-    const retained = (await read(storage, scope.workspaceId)).find(entry => entry.device.deviceId === deviceId);
+    const retained = (await read(storage, scope.attachmentOwnerKey)).find(entry => entry.device.deviceId === deviceId);
     const app = retainedAppDevice(retained, scope);
     const phone = app ?? (await discoverAgentPhones(scope, registry)).phones.find(entry => entry.device.deviceId === deviceId);
     if (!phone) throw new DeviceSettingsError('Reconnect this device to the original host.', 409);
     if (assignments.some(entry => entry.employeeId !== inventory.assignment.employeeId && entry.additionalDeviceIds.includes(deviceId)))
       throw new DeviceSettingsError('This phone is already assigned to another employee.', 409);
     {
-      const phones = await read(storage, scope.workspaceId);
+      const phones = await read(storage, scope.attachmentOwnerKey);
       const existing = phones.findIndex(entry => entry.device.deviceId === deviceId);
       if (existing >= 0 && !canReplaceDeviceAttachment(phones[existing], scope, assignments))
         throw new DeviceSettingsError('This phone is already assigned to another employee.', 409);
@@ -204,7 +155,7 @@ export function attachAgentDevice(storage: FileStorageManager, scope: DeviceSett
         throw new DeviceSettingsError('Original device routing changed.', 409);
       if (existing < 0 && phones.length >= 160) throw new DeviceSettingsError('This workspace has reached its phone attachment limit.', 409);
       await scope.assertCurrent();
-      await storage.put<Stored>(namespace, scope.workspaceId, { version: 1,
+      await storage.put<Stored>(namespace, scope.attachmentOwnerKey, { version: 1,
         phones: existing < 0 ? [...phones, { ...phone, employeeId: inventory.assignment.employeeId }] :
           phones.map((entry, index) => index === existing ? { ...phone, employeeId: inventory.assignment.employeeId } : entry) });
     }
@@ -228,7 +179,7 @@ export function detachAgentDevice(storage: FileStorageManager, scope: DeviceSett
     const { assignment } = resolveEmployeeDeviceInventory(registry, assignments, scope);
     if (deviceId === assignment.primaryLaptopDeviceId)
       throw new DeviceSettingsError('The primary computer cannot be removed here.', 409);
-    const phones = await read(storage, scope.workspaceId);
+    const phones = await read(storage, scope.attachmentOwnerKey);
     const phone = phones.find(entry => entry.device.deviceId === deviceId);
     if (phone && (phone.employeeId !== assignment.employeeId || phone.employeeId !== scope.employeeId ||
         phone.primaryLaptopDeviceId !== scope.primaryLaptopDeviceId))
@@ -237,12 +188,12 @@ export function detachAgentDevice(storage: FileStorageManager, scope: DeviceSett
       throw new DeviceSettingsError('This device is managed by its original assignment.', 409);
     if (phone) {
       await scope.assertCurrent();
-      await storage.put<Stored>(namespace, scope.workspaceId,
+      await storage.put<Stored>(namespace, scope.attachmentOwnerKey,
         { version: 1, phones: phones.filter(entry => entry !== phone) });
       // Revoke the private catalogue projection too, so a removed attachment
       // cannot remain dispatchable through an already loaded registry object.
       const definition = registry.devices.find(entry => entry.descriptor.deviceId === deviceId);
-      if (definition?.workspaceIds.length === 1 && definition.workspaceIds[0] === scope.workspaceId) {
+      if (definition) {
         registry.devices.splice(registry.devices.indexOf(definition), 1);
         const runtime = registry.runtimeRegistrations.findIndex(entry => entry.deviceId === deviceId);
         if (runtime >= 0) registry.runtimeRegistrations.splice(runtime, 1);
@@ -264,7 +215,7 @@ export function registerAgentDevice(storage: FileStorageManager, scope: DeviceSe
     const assignments = await loadAssignments();
     const {assignment} = resolveEmployeeDeviceInventory(registry, assignments, scope);
     const device = await prepareAppDevice(scope, input);
-    const phones = await read(storage, scope.workspaceId);
+    const phones = await read(storage, scope.attachmentOwnerKey);
     const existing = phones.findIndex(entry => entry.device.deviceId === device.device.deviceId);
     if (existing >= 0 && (!canReplaceDeviceAttachment(phones[existing], scope, assignments) ||
         phones[existing].connection.transport !== 'app'))
@@ -273,18 +224,18 @@ export function registerAgentDevice(storage: FileStorageManager, scope: DeviceSe
         assignments.some(entry => entry.additionalDeviceIds.includes(device.device.deviceId))))
       throw new DeviceSettingsError('Device identity is already registered or the attachment limit was reached.', 409);
     const attachment = {...device,employeeId:assignment.employeeId};
-    const definition = {descriptor:device.device,workspaceIds:[scope.workspaceId]};
+    const definition = {descriptor:device.device};
     const runtime = {deviceId:device.device.deviceId,connection:device.connection,availability:'unknown' as const};
     const candidate = normalizeRegisteredDeviceCatalog({
       devices:[...registry.devices.filter(entry => entry.descriptor.deviceId !== runtime.deviceId),definition],
       runtimeRegistrations:[...registry.runtimeRegistrations.filter(entry => entry.deviceId !== runtime.deviceId),runtime]});
     const updatedAssignments = assignments.map(entry => entry.employeeId === assignment.employeeId
       ? {...entry,additionalDeviceIds:[...new Set([...entry.additionalDeviceIds,runtime.deviceId])]} : entry);
-    validateEmployeeDeviceRegistrations(candidate.devices.filter(entry => entry.workspaceIds.includes(scope.workspaceId))
+    validateEmployeeDeviceRegistrations(candidate.devices
       .map(entry => entry.descriptor),updatedAssignments,updatedAssignments.map(entry => entry.employeeId));
     // Revalidate the exact native window and employee immediately before committing metadata.
     await prepareAppDevice(scope,input); await scope.assertCurrent();
-    await storage.put<Stored>(namespace,scope.workspaceId,{version:1,phones:existing < 0 ? [...phones,attachment] :
+    await storage.put<Stored>(namespace,scope.attachmentOwnerKey,{version:1,phones:existing < 0 ? [...phones,attachment] :
       phones.map((entry,index) => index === existing ? attachment : entry)});
     const definitionIndex = registry.devices.findIndex(entry => entry.descriptor.deviceId === runtime.deviceId);
     if (definitionIndex < 0) registry.devices.push(definition); else registry.devices[definitionIndex] = definition;

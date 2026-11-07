@@ -29,25 +29,6 @@ export interface RemoteHeaderDeviceOption {
   companyId?: string;
   organizationId?: string;
   teamId?: string;
-  managedWorkspaces?: Array<{
-    workspaceId?: string;
-    slug?: string;
-    displayName?: string;
-    companyId?: string;
-    companyName?: string;
-    companyLogoUrl?: string;
-    organizationId?: string;
-    organizationName?: string;
-    teamId?: string;
-    teamName?: string;
-    runtimeConfig?: Record<string, unknown>;
-    remoteAccessAllowedEmailPatterns?: string[];
-    primaryAssistantEmployeeId?: string;
-    primaryAssistantName?: string;
-    primaryAssistantShortDescription?: string;
-    primaryAssistantExamplePhrases?: string[];
-    taskIdPrefix?: string;
-  }>;
   tags?: string[];
   specs?: {
     modelName?: string;

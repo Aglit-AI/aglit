@@ -8,13 +8,7 @@ export function recoverySourceEmployeeId(
   device: RemoteHeaderDeviceOption,
 ): string | undefined {
   if (device.vmRecovery?.employeeId) return device.vmRecovery.employeeId;
-  const agents = [
-    ...new Set(
-      (device.managedWorkspaces ?? [])
-        .map((workspace) => workspace.primaryAssistantEmployeeId)
-        .filter(Boolean),
-    ),
-  ];
+  const agents = [...new Set((device.agentEmailBoxes ?? []).map(box => box.employeeId).filter(Boolean))];
   return agents.length === 1 ? agents[0] : undefined;
 }
 

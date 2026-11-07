@@ -64,12 +64,12 @@ export async function admitLocalTerminalOperation(req: Request, target: { window
   await bindStoredTerminal(req, target, 'local-sdk-operator', getLocalSessionDeviceId());
 }
 
-/** Called after encrypted remote-channel and registered runtime/workspace admission. */
+/** Called after encrypted remote-channel and registered runtime owner admission. */
 export async function admitRemoteTerminalOperation(req: Request, target: { windowId: string; operation: TerminalOperation; setup?: boolean },
-  scope: { deviceId: string; workspaceId: string; authorizedEmployeeId: string; actorEmail: string }): Promise<void> {
+  scope: { deviceId: string; authorizedEmployeeId: string; actorEmail: string }): Promise<void> {
   if (target.setup) throw new Error('Setup terminals require the authenticated local operator transport');
   if (getAuthenticatedRemoteChannel(req)?.kind !== 'viewer' || !scope.actorEmail ||
-      !scope.workspaceId || !scope.authorizedEmployeeId) throw new Error('Authenticated remote viewer required');
+      !scope.authorizedEmployeeId) throw new Error('Authenticated remote viewer required');
   await bindStoredTerminal(req, target, 'remote-viewer', scope.deviceId, scope.authorizedEmployeeId, scope.actorEmail);
 }
 

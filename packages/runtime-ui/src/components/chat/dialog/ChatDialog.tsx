@@ -82,10 +82,6 @@ import {
 } from '../../../stores/voiceSessionStore';
 import type { ApiAgent } from '../../../types/api';
 import type { MCPTool } from '../../../types/toolTypes';
-import {
-  findManagedAgentByIdentity,
-  resolveManagedAgentSource,
-} from '../../../utils/aglitWorkspace';
 import { resolveConversationDisplayTitle } from '../../../utils/conversationDisplayTitle';
 import { detectMobileEmbed } from '../../../utils/mobileEmbed';
 import { resolveSessionTaskId } from '../../../utils/persistedTaskTitle';
@@ -1913,7 +1909,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         if (!employeeId) return null;
         return (
           state.agents.find(entry => entry.id === employeeId) ??
-          findManagedAgentByIdentity(state.agents, employeeId) ??
           state.agents.find(entry => {
             const candidateSlug = (entry as { slug?: string }).slug;
             return typeof candidateSlug === 'string' && candidateSlug === employeeId;
@@ -1933,7 +1928,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         }
         return (
           state.agents.find(entry => entry.id === sessionEmployeeId) ??
-          findManagedAgentByIdentity(state.agents, sessionEmployeeId) ??
           null
         );
       },
@@ -3768,9 +3762,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // Realtime endpointing dispatches through the canonical chat handler on every platform.
   const voiceServerLoopEnabled = false;
 
-  const managedVoiceSource = agentConfig ? resolveManagedAgentSource(agentConfig as Agent) : null;
-  const voiceTeamId = managedVoiceSource?.teamId ?? effectiveRemoteDevice?.employeeTeam?.id;
-  const sourceManagedVoice = Boolean(managedVoiceSource);
+  const voiceTeamId = effectiveRemoteDevice?.employeeTeam?.id;
   const [avatarVisible, setAvatarVisible] = useState(false);
   const avatarDefaults = useMemo(() => defaultStorybookForEmployee(resolvedAgentName, agent?.providerSettings?.voiceGender), [resolvedAgentName, agent?.providerSettings?.voiceGender]);
   const { settings: avatarSettings, run: runAvatarTool } = useStorybook(
@@ -3819,7 +3811,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const resolveVoiceProviderSettings = useCallback(
     async () => {
       const provider = await resolveTeamRealtimeVoiceSettings(
-        agent?.providerSettings, voiceTeamId, sourceManagedVoice,
+        agent?.providerSettings, voiceTeamId,
         teamId => createDesktopPublicApiClient().invoke(
           '/companies/teams/:teamId/voice-preference', { teamId, action: 'read' }
         )
@@ -3832,7 +3824,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         ...(avatarVoice ? { realtimeVoice: avatarVoice } : {}),
       };
     },
-    [agent?.providerSettings, voiceTeamId, sourceManagedVoice, resolvedAgentName, runAvatarTool, avatarSettings.voice]
+    [agent?.providerSettings, voiceTeamId, resolvedAgentName, runAvatarTool, avatarSettings.voice]
   );
 
   const [voiceInputDetected, setVoiceInputDetected] = useState(false);

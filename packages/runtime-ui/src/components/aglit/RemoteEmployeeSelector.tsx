@@ -6,7 +6,6 @@ import { resolveEmployeeSettingsTarget } from './employee-settings-target';
 import { PERSONAL_TEAM_NAME } from '@aglit-ai/runtime-api/provider/employee-profiles';
 import { MobileComputerEmployees, MobileEmployeeLoginFooter } from './MobileComputerEmployees';
 import { mobileNativeRuntimeBridge, mobileNativeRuntimeDeviceId } from '../../api/private-native-runtime';
-import { type AglitWorkspace, isDefaultWorkspace } from '@/components/aglit/aglitWorkspaceModel';
 import { buildRemoteAccessViewPath } from '@/config/api';
 import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 
@@ -34,14 +33,9 @@ import {
   getDeviceEmployeeEmployeeId,
   getDeviceEmployeeEmail,
   getDeviceTooltip,
-  getManagedWorkspaceEntry,
-  isManagedWorkspaceDevice,
-  isWorkspaceCompatibleWithDevice,
   mergeCanonicalDeviceOptions,
-  toEmailLocalPart,
   toEmployeeNameFromDevice,
   toFallbackDeviceLabel,
-  toPrimaryWorkspaceName,
 } from './RemoteEmployeeSelector.model';
 
 interface RemoteEmployeeSelectorProps {
@@ -50,19 +44,14 @@ interface RemoteEmployeeSelectorProps {
   onRefreshDevices?: () => Promise<void> | void;
   onSelectDevice: (deviceId: string) => void;
   onDeleteDevice?: (deviceId: string) => void | Promise<void>;
-  workspaces: readonly AglitWorkspace[];
   onRefresh?: () => Promise<void> | void;
   refreshing?: boolean;
-  workspaceDeviceLabels?: Record<string, string>;
-  workspaceDeviceDescriptions?: Record<string, string>;
-  workspaceDeviceEmails?: Record<string, string>;
   devicePreviewSrcs?: Record<string, string>;
   deferOpenUntilOptionsReady?: boolean;
   selectionPending?: boolean;
   onOpenAgentSettings?: (target: {
     employeeId: string;
     agentName: string;
-    workspace: AglitWorkspace;
     device?: RemoteHeaderDeviceOption;
   }) => void;
 }
@@ -128,11 +117,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
   onRefreshDevices,
   onSelectDevice,
   onDeleteDevice,
-  workspaces,
   onRefresh,
-  workspaceDeviceLabels,
-  workspaceDeviceDescriptions,
-  workspaceDeviceEmails,
   devicePreviewSrcs,
   deferOpenUntilOptionsReady = false,
   selectionPending = false,
@@ -195,123 +180,38 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
     normalizedDevices.find(device => device.deviceId === selectedDeviceId) ??
     (!selectedDeviceId ? normalizedDevices[0] : undefined);
   const selectedDeviceNameLoading = Boolean(selectedDeviceId && !selectedDevice);
-  const compatibleWorkspaces = useMemo(
-    () =>
-      workspaces.filter(workspace => isWorkspaceCompatibleWithDevice(workspace, selectedDevice)),
-    [selectedDevice, workspaces]
-  );
-
   const toDeviceLabel = (device: RemoteHeaderDeviceOption): string =>
     typeof device.deviceName === 'string' && device.deviceName.trim().length > 0
       ? device.deviceName
       : toFallbackDeviceLabel(device.deviceId);
   const selectedDeviceLabel = selectedDevice ? toDeviceLabel(selectedDevice) : 'Loading computer';
-  const selectedWorkspace = compatibleWorkspaces[0] ?? workspaces[0];
-  const flattenedWorkspaceOptions = useMemo(() => {
-    const options: Array<{
-      workspace: AglitWorkspace;
-      workspaceChoices: AglitWorkspace[];
-      device: RemoteHeaderDeviceOption;
-      label: string;
-      employeeId: string;
-      description: string;
-      email: string;
-    }> = [];
-    const defaultWorkspace = workspaces.find(workspace => isDefaultWorkspace(workspace));
-    const getOptionWorkspaces = (device: RemoteHeaderDeviceOption): AglitWorkspace[] => {
-      const compatibleWorkspaces = workspaces.filter(workspace =>
-        isWorkspaceCompatibleWithDevice(workspace, device)
-      );
-      const isEnterpriseDevice = isManagedWorkspaceDevice(device);
-      return isEnterpriseDevice && compatibleWorkspaces.length > 0
-        ? compatibleWorkspaces.filter(workspace => !isDefaultWorkspace(workspace))
-        : [defaultWorkspace ?? compatibleWorkspaces[0]].filter(
-            (workspace): workspace is AglitWorkspace => Boolean(workspace)
-          );
-    };
-    const workspaceOptionDeviceCounts = new Map<string, number>();
-    normalizedDevices.forEach(device => {
-      getOptionWorkspaces(device).forEach(workspace => {
-        workspaceOptionDeviceCounts.set(
-          workspace.id,
-          (workspaceOptionDeviceCounts.get(workspace.id) ?? 0) + 1
-        );
-      });
-    });
-    normalizedDevices.forEach(device => {
-      const isEnterpriseDevice = isManagedWorkspaceDevice(device);
-      const optionWorkspaces = getOptionWorkspaces(device);
-      const workspace = optionWorkspaces[0];
-      if (workspace) {
-        const managedWorkspace = getManagedWorkspaceEntry(device, workspace);
-        const hasMultipleDevicesForWorkspace =
-          (workspaceOptionDeviceCounts.get(workspace.id) ?? 0) > 1;
-        const employeeName = toEmployeeNameFromDevice(device);
-        const workspaceLabel =
-          managedWorkspace?.primaryAssistantName?.trim() ||
-          workspace.primaryAssistantName?.trim() ||
-          workspaceDeviceLabels?.[workspace.id]?.trim() ||
-          toPrimaryWorkspaceName(workspace);
-        const preferredEmailLocalPart = isEnterpriseDevice
-          ? toEmailLocalPart(hasMultipleDevicesForWorkspace ? employeeName : workspaceLabel)
-          : toEmailLocalPart(employeeName);
-        options.push({
-          workspace,
-          workspaceChoices: [workspace],
-          device,
-          label: employeeName,
-          employeeId:
-            getDeviceEmployeeEmployeeId(device, preferredEmailLocalPart) ||
-            managedWorkspace?.primaryAssistantEmployeeId?.trim() ||
-            '',
-          description:
-            managedWorkspace?.primaryAssistantShortDescription?.trim() ||
-            workspaceDeviceDescriptions?.[workspace.id]?.trim() ||
-            (isEnterpriseDevice ? workspace.primaryAssistantShortDescription?.trim() : '') ||
-            '',
-          email:
-            getDeviceEmployeeEmail(device, preferredEmailLocalPart) ||
-            workspaceDeviceEmails?.[workspace.id]?.trim() ||
-            '',
-        });
-      }
-    });
-    return options.sort((left, right) =>
-      left.label.localeCompare(right.label, undefined, {
-        sensitivity: 'base',
-        numeric: true,
-      })
-    );
-  }, [
-    normalizedDevices,
-    selectedDeviceId,
-    workspaceDeviceDescriptions,
-    workspaceDeviceEmails,
-    workspaceDeviceLabels,
-    workspaces,
-  ]);
-  const lastNonEmptyFlattenedWorkspaceOptionsRef = useRef(flattenedWorkspaceOptions);
+  const employeeOptions = useMemo(() => normalizedDevices.map(device => ({
+    device, label: toEmployeeNameFromDevice(device),
+    employeeId: getDeviceEmployeeEmployeeId(device) || '',
+    description: '', email: getDeviceEmployeeEmail(device) || '',
+  })).sort((a,b) => a.label.localeCompare(b.label, undefined, {sensitivity:'base', numeric:true})), [normalizedDevices]);
+  const lastNonEmptyEmployeeOptionsRef = useRef(employeeOptions);
   useEffect(() => {
-    const previousOptions = lastNonEmptyFlattenedWorkspaceOptionsRef.current;
+    const previousOptions = lastNonEmptyEmployeeOptionsRef.current;
     const shouldKeepPreviousOpenOptions =
       isOpen &&
       selectorRefreshing &&
       previousOptions.length > 0 &&
-      flattenedWorkspaceOptions.length < previousOptions.length;
+      employeeOptions.length < previousOptions.length;
     if (!shouldKeepPreviousOpenOptions) {
-      lastNonEmptyFlattenedWorkspaceOptionsRef.current = flattenedWorkspaceOptions;
+      lastNonEmptyEmployeeOptionsRef.current = employeeOptions;
     }
-  }, [flattenedWorkspaceOptions, isOpen, selectorRefreshing]);
-  const visibleFlattenedWorkspaceOptions =
+  }, [employeeOptions, isOpen, selectorRefreshing]);
+  const visibleEmployeeOptions =
     isOpen &&
     selectorRefreshing &&
-    flattenedWorkspaceOptions.length < lastNonEmptyFlattenedWorkspaceOptionsRef.current.length &&
-    lastNonEmptyFlattenedWorkspaceOptionsRef.current.length > 0
-      ? lastNonEmptyFlattenedWorkspaceOptionsRef.current
-      : flattenedWorkspaceOptions;
+    employeeOptions.length < lastNonEmptyEmployeeOptionsRef.current.length &&
+    lastNonEmptyEmployeeOptionsRef.current.length > 0
+      ? lastNonEmptyEmployeeOptionsRef.current
+      : employeeOptions;
   const useNativeEmployeeCatalog = Boolean(mobileNativeRuntimeBridge());
   const employeeSections = Array.from(
-    visibleFlattenedWorkspaceOptions
+    visibleEmployeeOptions
       .filter(option => !useNativeEmployeeCatalog && option.device.deviceId !== mobileNativeRuntimeDeviceId())
       .reduce((sections, option) => {
         const team = option.device.employeeTeam;
@@ -322,7 +222,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
         section.options.push(option);
         sections.set(key, section);
         return sections;
-      }, new Map<string, { id: string; label: string; options: typeof visibleFlattenedWorkspaceOptions }>())
+      }, new Map<string, { id: string; label: string; options: typeof visibleEmployeeOptions }>())
       .values()
   )
     .sort((a, b) => a.label.localeCompare(b.label))
@@ -334,16 +234,11 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
           Number(a.device.employeeTeam?.role === 'Manager')
       ),
     }));
-  const exactFlattenedSelectedOption = visibleFlattenedWorkspaceOptions.find(
+  const exactFlattenedSelectedOption = visibleEmployeeOptions.find(
     option => option.device.deviceId === selectedDevice?.deviceId
   );
-  const flattenedSelectedOption =
-    exactFlattenedSelectedOption ??
-    (!selectedDeviceId
-      ? (visibleFlattenedWorkspaceOptions.find(
-          option => option.workspace.id === selectedWorkspace?.id
-        ) ?? visibleFlattenedWorkspaceOptions[0])
-      : undefined);
+  const flattenedSelectedOption = exactFlattenedSelectedOption ??
+    (!selectedDeviceId ? visibleEmployeeOptions[0] : undefined);
   const selectedLabel =
     flattenedSelectedOption?.label ||
     (selectedDevice ? toEmployeeNameFromDevice(selectedDevice) : null) ||
@@ -426,9 +321,9 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
       return;
     }
     beginPendingEmployeeSelection(null);
-  }, [pendingEmployeeSelection, selectedDevice?.deviceId, selectedWorkspace?.id, selectionPending]);
+  }, [pendingEmployeeSelection, selectedDevice?.deviceId, selectionPending]);
 
-  if (!selectedDevice && !selectedWorkspace && visibleFlattenedWorkspaceOptions.length === 0) {
+  if (!selectedDevice && visibleEmployeeOptions.length === 0) {
     return null;
   }
 
@@ -462,8 +357,8 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
               return;
             }
             const hasCachedEmployeeOptions =
-              flattenedWorkspaceOptions.length > 0 ||
-              lastNonEmptyFlattenedWorkspaceOptionsRef.current.length > 0;
+              employeeOptions.length > 0 ||
+              lastNonEmptyEmployeeOptionsRef.current.length > 0;
             if (deferOpenUntilOptionsReady && !hasCachedEmployeeOptions) {
               setOpeningSelectorRefresh(true);
               setOpeningSelectedLabel(selectedLabel);
@@ -567,7 +462,6 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
                     {section.label}
                   </h3>
                   {section.options.map(option => {
-                    const workspace = option.workspace;
                     const device = option.device;
                     const isSelected = device.deviceId === selectedDevice?.deviceId;
                     const isPendingSelection =
@@ -581,7 +475,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
                     const tooltip = getDeviceTooltip(device, option.email, metaLine);
                     const href = getEmployeeOptionHref(device.deviceId);
                     return (
-                      <div key={`${device.deviceId}:${workspace.id}`} className="group relative">
+                      <div key={device.deviceId} className="group relative">
                         <a
                           href={href}
                           title={tooltip}
@@ -662,7 +556,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
                               setActionError('');
                               void resolveEmployeeSettingsTarget(device.deviceId).then(target => {
                                 setIsOpen(false);
-                                onOpenAgentSettings({employeeId:target.employeeId,agentName:option.label,workspace,device:target.local?undefined:device});
+                                onOpenAgentSettings({employeeId:target.employeeId,agentName:option.label,device:target.local?undefined:device});
                               }).catch(error=>setActionError(error instanceof Error?error.message:'Employee settings unavailable'));
                             }}
                             className={`absolute top-1/2 z-10 inline-grid h-8 w-8 -translate-y-1/2 place-items-center rounded-[10px] text-neutral-500 transition hover:bg-neutral-200 hover:text-neutral-950 focus:bg-neutral-200 focus:text-neutral-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20 right-11`}

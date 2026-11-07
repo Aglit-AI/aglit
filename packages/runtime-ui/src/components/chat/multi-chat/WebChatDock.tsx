@@ -12,6 +12,9 @@ import {
 } from 'react';
 
 import type { SessionConversation } from '@aglit-ai/types';
+import { useQuery } from '@tanstack/react-query';
+import { p1_systemTools } from '../../../generated/tool-client';
+import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
 
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { customerHostChatDeviceMatches } from '../../../api/customer-host-transport';
@@ -234,6 +237,33 @@ const MiniChat = memo(function MiniChat({
   onRestore: (chat: MiniChatDescriptor) => void;
 }) {
   const updateChat = useWebChatDockStore(state => state.updateChat);
+  const accountScopeKey = useWebChatDockStore(state => state.accountScopeKey);
+  const authEpoch = useRemoteScopeStore(state => state.cacheEpoch);
+  const employeeMetadata = useQuery({
+    queryKey: ['dock-employee-name', accountScopeKey, authEpoch, chat.deviceId, chat.employeeId],
+    enabled: Boolean(accountScopeKey && chat.deviceId),
+    staleTime: 60_000,
+    retry: false,
+    queryFn: async () => {
+      const result = await p1_systemTools.system({ action: 'get_device_metadata' },
+        'Read chat employee name', { deviceId: chat.deviceId!, persistExecution: false });
+      const identity = result.data as {deviceId?: unknown; employeeId?: unknown; deviceName?: unknown} | undefined;
+      if (!result.success || result.isError || !identity || identity.deviceId !== chat.deviceId ||
+          identity.employeeId !== chat.employeeId || typeof identity.deviceName !== 'string') {
+        throw new Error('Chat employee identity unavailable');
+      }
+      return identity.deviceName.trim() || null;
+    },
+  });
+  useEffect(() => {
+    const name = employeeMetadata.data;
+    if (!name || useWebChatDockStore.getState().accountScopeKey !== accountScopeKey) return;
+    const participant = chat.participants.find(item => item.id === chat.employeeId);
+    if (participant?.name === name) return;
+    updateChat(chat, { participants: participantsFromSession({
+      employeeId: chat.employeeId, agentName: name, existing: chat.participants,
+    }) });
+  }, [accountScopeKey, chat, employeeMetadata.data, updateChat]);
   const conversation = useSessionConversationStore(state =>
     selectScopedConversation(state.conversations, chat.sessionId, chat)
   );
@@ -260,7 +290,6 @@ const MiniChat = memo(function MiniChat({
     deviceId: chat.deviceId,
   });
   const persistedTaskTitle = persistedTaskMetadata?.title ?? '';
-  const accountScopeKey = useWebChatDockStore(state => state.accountScopeKey);
   useSyncExternalStore(subscribeWarmChatReads, warmChatReadRevision, warmChatReadRevision);
   const warmHistory = warmChatHistorySnapshot(accountScopeKey, chat.deviceId, chat.employeeId, chat.sessionId, conversation);
   const viewerEmail = accountScopeKey?.startsWith('email:') ? accountScopeKey.slice(6) : '';
@@ -687,7 +716,7 @@ const MiniChat = memo(function MiniChat({
       (typeof context?.ticketId === 'string' && context.ticketId.trim()) ||
       chat.ticketLabel ||
       null;
-    // A dock descriptor is already bound to the device/workspace/agent scope that created it.
+    // A dock descriptor is already bound to the device/employee scope that created it.
     // Hydration can arrive while the shell is switching to another employee whose runtime uses
     // a different agent identity. Never let that unrelated shell metadata retarget or relabel an
     // existing windowed chat.
@@ -696,8 +725,8 @@ const MiniChat = memo(function MiniChat({
       chat.participants.find(participant => participant.id === resolvedEmployeeId)?.name?.trim() || '';
     const resolvedAgentName = resolveMiniChatAgentName({
       conversationAgentName: conversation.agentName,
-      storedAgentName,
-      existingAgentName,
+      storedAgentName: employeeMetadata.data || storedAgentName,
+      existingAgentName: employeeMetadata.data || existingAgentName,
     });
     const nextTitle = resolveMiniChatTitle(conversation.title, conversation.sessionContext, {
       taskId,
@@ -729,6 +758,7 @@ const MiniChat = memo(function MiniChat({
     linkedTaskId,
     persistedTaskTitle,
     storedAgentName,
+    employeeMetadata.data,
     updateChat,
   ]);
 
