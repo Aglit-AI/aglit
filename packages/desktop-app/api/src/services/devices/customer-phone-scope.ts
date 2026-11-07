@@ -47,7 +47,7 @@ export async function customerPhoneScope(storage: FileStorageManager, employeeId
   const base: EmployeeDeviceAssignment[] = [{  employeeId,
     primaryLaptopDeviceId, additionalDeviceIds: [] }];
   const loadAssignments = () => extendAttachedDeviceAssignments(storage, workspaceId, base, registry);
-  await migrateOwnedDeviceAttachments(storage, scope);
+  await migrateOwnedDeviceAttachments(storage, scope, registry);
   const assignments = await loadAssignments();
   await scope.assertCurrent();
   return { scope, registry, assignments, loadAssignments, personalOwner: personal };
