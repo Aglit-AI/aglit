@@ -523,9 +523,9 @@
       "sourcePath": "packages/root-workspace/src/tools/custom_web_microsoft_365/actions/generated/impl.ts",
       "sourceSnippet": "'@microsoft.graph.conflictBehavior': 'rename'",
       "sourceSnippetSha256": "e7133f3dadd1796e36c65ead7ef2360b0f113d8786148fc3a84718bf1af5771f",
-      "context": "'@microsoft.graph.conflictBehavior': 'rename'",
-      "contextSha256": "e7133f3dadd1796e36c65ead7ef2360b0f113d8786148fc3a84718bf1af5771f",
-      "matchOffset": 0,
+      "context": "            '@microsoft.graph.conflictBehavior': 'rename',",
+      "contextSha256": "982fc27a9f8477141edc5a38fcf3460220f655ae6904dece580c33a501dc8917",
+      "matchOffset": 12,
       "matchBytes": 34,
       "matchSha256": "7eb6327c36aa5a561bba10676c7df9c876fba3a466bcd279d2b1d678cf1727f8"
     }
