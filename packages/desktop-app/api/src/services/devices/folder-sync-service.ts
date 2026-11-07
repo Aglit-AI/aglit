@@ -130,5 +130,5 @@ export function folderSync(storage: FileStorageManager) {
 /** Native source replacement must not interrupt the engine carrying its update. */
 export function activeFolderSyncTransfers(profile: string): number {
   const service = registry[registryKey]?.get(profile);
-  return service?.engine.jobs.size ?? 0;
+  return service?.engine.activeTransfers ?? 0;
 }
