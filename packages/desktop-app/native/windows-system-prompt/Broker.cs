@@ -195,5 +195,5 @@ internal static partial class PromptBroker {
    WriteLine(pipe,Json.Serialize(result));return 0;
   }
  }
- [STAThread]static int Main(string[] args){try{if(args.Length==3&&args[0]=="--install-runtime")return InstallRuntime(args[1],args[2]);if(args.Length==1&&args[0]=="--runtime")return Runtime();if(args.Length==1&&args[0]=="--runtime-client")return RuntimeClient();if(args.Length==3&&args[0]=="--install")return Install(args[1],args[2]);if(args.Length==1&&args[0]=="--broker")return Broker();if(args.Length==3&&args[0]=="--worker")return Worker(args[1],Int32.Parse(args[2]));return 2;}catch{return args.Length>0&&args[0].StartsWith("--install")?InstallStage:1;}}
+ [STAThread]static int Main(string[] args){try{if(args.Length==3&&args[0]=="--install-runtime")return InstallRuntime(args[1],args[2]);if(args.Length==1&&args[0]=="--runtime")return Runtime();if(args.Length==1&&args[0]=="--runtime-client")return RuntimeClient();if(args.Length==2&&args[0]=="--runtime-client")return RuntimeClient(args[1]);if(args.Length==3&&args[0]=="--install")return Install(args[1],args[2]);if(args.Length==1&&args[0]=="--broker")return Broker();if(args.Length==3&&args[0]=="--worker")return Worker(args[1],Int32.Parse(args[2]));return 2;}catch{return args.Length>0&&args[0].StartsWith("--install")?InstallStage:1;}}
 }

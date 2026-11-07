@@ -53,25 +53,47 @@ function installed(value: Context, currentSource = true): string {
 }
 async function healthy(value: Context): Promise<boolean> {
   try {
-    const receipt: any = await native(installed(value), ['--runtime-client'], { operation: 'health' });
+    const receipt: any = await native(installed(value), ['--runtime-client', value.profile], { operation: 'health' });
     return receipt && Object.keys(receipt).sort().join(',') === 'sourceSha256,status,version' &&
       receipt.status === 'ready' && receipt.version === 1 && receipt.sourceSha256 === value.resource.sourceSha256;
   } catch { return false; }
 }
 
 /** Desktop-owned startup/migration, not a tool input or an environment grant.
- * Fresh guest provisioning invokes the same native installer while already
- * elevated. An older guest may need its one initial native setup approval. */
+ * Guest provisioning may already be elevated. Physical installations and
+ * older guests retain their one initial native administrator setup approval. */
 export function initializeWindowsSystemPromptRuntime(profile: string, resources: string) {
   if (initialization) return initialization;
   initialization = (async (): Promise<{ state: 'ready' | 'unavailable' | 'not_applicable' }> => {
+    if (process.platform !== 'win32') return { state: 'not_applicable' };
     const expected = path.join(os.homedir(), 'AppData', 'Local', 'Aglit Customer Guest', 'profile');
-    if (process.platform !== 'win32' || path.resolve(profile).toLowerCase() !== expected.toLowerCase() ||
-        !fs.existsSync(path.join(profile, 'native-local-owner.json'))) return { state: 'not_applicable' };
+    const guest = path.resolve(profile).toLowerCase() === expected.toLowerCase() &&
+      fs.existsSync(path.join(profile, 'native-local-owner.json'));
     try {
-      const root = path.join(resources, 'windows-system-prompt');
-      const resource = JSON.parse(read(path.join(root, 'resource.json'), 4096).toString('utf8')) as Resource;
+      let development = false;
+      if (!guest) {
+        const file = path.join(path.dirname(profile), 'installation.json');
+        if (!fs.existsSync(file)) return { state: 'not_applicable' };
+        const installation = JSON.parse(read(file, 65536).toString('utf8'));
+        development = installation.kind === 'aglit-computer-use-development-v1';
+        if ((!development && installation.kind !== 'aglit-computer-use-installation-v1') ||
+            installation.miniComputerOwnerSha256 !== undefined ||
+            typeof installation.root !== 'string' || typeof installation.profile !== 'string' ||
+            typeof installation.executable !== 'string' ||
+            path.resolve(installation.root).toLowerCase() !== path.dirname(path.resolve(profile)).toLowerCase() ||
+            path.resolve(installation.profile).toLowerCase() !== path.resolve(profile).toLowerCase() ||
+            fs.realpathSync.native(installation.executable).toLowerCase() !== fs.realpathSync.native(process.execPath).toLowerCase())
+          return { state: 'not_applicable' };
+      }
       const admitted = windowsSystemPromptNativeIdentity as Resource | null;
+      if (!admitted) return { state: 'unavailable' };
+      const packaged = path.join(resources, 'windows-system-prompt');
+      // Source profiles use only the compiler's immutable, hash-bound output.
+      // Selecting a path is not admission; the descriptor and image must match.
+      const root = development && !fs.existsSync(path.join(packaged, 'resource.json'))
+        ? path.join(os.homedir(), '.aglit-ai/pipelines/windows-system-prompt-broker', admitted.sourceSha256.slice(0, 16))
+        : packaged;
+      const resource = JSON.parse(read(path.join(root, 'resource.json'), 4096).toString('utf8')) as Resource;
       if (Object.keys(resource).sort().join(',') !== 'kind,sha256,sourceSha256,version' ||
           resource.kind !== 'aglit-windows-system-prompt-resource-v1' || resource.version !== 1 ||
           !admitted || admitted.sourceSha256 !== resource.sourceSha256 || admitted.sha256 !== resource.sha256 ||
@@ -101,6 +123,6 @@ export async function requestInstalledWindowsSystemPrompt(request: Request, sign
   if (!initialization) return undefined;
   await initialization; signal?.throwIfAborted();
   if (!context || !fs.existsSync(path.join(context.profile, 'system-prompt-runtime-v1.json'))) return undefined;
-  try { return await native(installed(context), ['--runtime-client'], request, signal); }
+  try { return await native(installed(context), ['--runtime-client', context.profile], request, signal); }
   catch { return { status: 'unavailable', reason: 'native_helper_unavailable' }; }
 }
