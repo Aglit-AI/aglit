@@ -10,7 +10,9 @@ they use snapshots rather than creating additional WebRTC viewers.
 Use AvatarScene from ./AvatarScene.tsx. Its AvatarSceneProps contract takes:
 - asset: AvatarAsset (shared contract in packages/types/src/storybook-avatar.ts).
 - background?: { color: string; url?: string }.
-- speaking: boolean, listening: boolean.
+- speaking: boolean, listening: boolean (actual user speech, not an open microphone).
+- processing?: boolean (actual pending assistant work).
+- inputActivityAt?: number (epoch timestamp of latest user text).
 - audioLevel?: number | null (output speech amplitude 0–1).
 
 Asset formats:
@@ -84,7 +86,31 @@ office default. Explicit configured scenes and custom backgrounds are preserved.
 New ordinary employee profiles now persist withEmployeeVoiceDefaults before saving,
 rather than inheriting a hardcoded Cartesia female ID. Duplicate display names
 retain the original selected gender through persisted provider settings. Both Lucas
-defaults use real transparent GIF assets; female idle is a portrait GIF with runtime
-speech mouth movement, not a claimed blinking clip.
+defaults use real transparent GIF assets; the v3 male and female idle GIFs contain actual open/closed/open blink frames.
+Speech still uses the runtime output-driven mouth, not authored visemes.
 Raw Live2D model3.json/moc3 models are not supported by the current renderer contract;
 set_avatar rejects that format rather than interpreting it as a GIF or VRM.
+
+## Expression states
+
+AvatarAsset.states optionally maps idle, looking, listening, thinking, happy,
+frowning and surprised to { url, mouth? }. Missing states use the original asset;
+custom assets, talkingUrl, mouth, backgrounds and persisted actions are preserved.
+State URLs use the same authenticated asset resolver as the base avatar.
+New Lucas defaults use versioned v3 GIFs from aligned generated atlases. Their idle
+loops hold open eyes 4300ms, closed eyes 140ms, then open eyes 900ms. Other state
+GIFs are single-frame expressions, not claimed animated clips. Original assets
+remain available. Atlas artwork/provenance is alongside the GIFs.
+
+Quiet idle blinks, with a brief gaze every 12 seconds. Actual user speech or the
+latest user text gives listening; text recognition expires after 1800ms.
+Processing gives a 1400ms thinking expression after 900ms, repeating after 4800ms
+of neutral processing. Stopping processing cancels it immediately. Reduced motion
+disables automatic gaze/thinking and uses a static GIF poster.
+Named Happy/Smile, Frown/Sad and Surprised actions choose expressions when present.
+An explicit action URL keeps its established override. Actual output speech always
+uses the base avatar/talkingUrl and its output amplitude mouth, even with a live mic.
+No new controls, voice transport or animation dependencies are added.
+
+Source/asset inspection and bounded compilation do not establish product acceptance.
+Current aglit.app proof and subset proof must be recorded by the owning feature PR.
