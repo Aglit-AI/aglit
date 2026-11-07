@@ -124,6 +124,10 @@ def copied_literal_member(member, platform, role=None):
     elif (platform == 'win' and member == root +
           'dist-electron/desktop-app/standalone/mcp-stdio-server.bundle.js'):
         roles = ('undici-websocket-license-attribution',)
+    elif (platform in ('mac', 'win') and member in (
+            'node_modules/@aglit-ai/root-workspace/dist/tools/custom_web_gmail/vendor/undici.cjs',
+            'node_modules/@aglit-ai/root-workspace/dist/tools/custom_web_google_sheets/vendor/undici.cjs')):
+        roles = ('undici-websocket-license-attribution',)
     return bool(roles) if role is None else role in roles
 
 
