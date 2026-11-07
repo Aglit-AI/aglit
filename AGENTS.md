@@ -81,6 +81,16 @@ Allen explicitly authorized local credential retention on November 4, 2026. On A
 - Keep authored source, credentials, and signing keys secure. Disposable test-infrastructure cleanup is separate from the product's normal account and enrollment lifecycle; accurately report when a VM or test environment was reset.
 - Agents must not message each other or other chats without Allen's explicit approval. Routine collaboration, resource contention, or another agent's request is not approval.
 
+## Current development target selection
+
+Lucas is retired and does not exist as a current test target. Historical Lucas
+entries below are archival evidence, not instructions to select that employee or
+profile. Use any available compatible local Dev device after live identity,
+reservation and source verification; follow
+[development environment identity](docs/agent-guidance/development-environment.md#selecting-a-development-path).
+Do not treat an old Lucas Console tab or offline registration as a validation
+blocker, or create multiple profiles to reproduce its historical name.
+
 ## Shared physical iPhone ownership
 
 - November 06, 2026 01:48 PST: mobile remote-channel chat `01a1b02c-ec6b-7360-af00-57fd149cf1ed` RELEASED QA iPhone `00000000-0000000000000000`. Read-only physical SpringBoard screenshot succeeded. Dev launch did not execute: standalone approval rejected for absent original native question; each disconnected task-owned request became rejected. The temporary in-app browser viewer never enabled phone input; tab and task-owned SSH forward closed. No install, credential/pairing change, phone input or service restart occurred. Existing mobile-pairing-native-20261105 approvals on pm/pdev remain intact; both report busy. Source fixes are on `codex/mobile-remote-channel-fix`; post-adoption phone/chat/audio acceptance remains unverified.

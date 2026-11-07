@@ -28,6 +28,16 @@ make an older command work.
 
 ## Selecting a development path
 
+Lucas is a retired historical target, not an available development device. Do not
+reuse its old Console URLs, employee IDs or offline registrations for validation.
+Discover currently running local Dev devices through the existing authenticated
+inventory, verify the selected registration against its original physical host,
+OS user, active profile, listener and source revision, then use an available
+compatible device. Historical QA records and editable employee names are not
+current device assignments. One unavailable entry does not block testing on
+another authorized local Dev device. Reuse an existing suitable Dev profile;
+do not create extra profiles merely to match an old employee name.
+
 Use the existing local task checkout when already running on Agle. Allen authorizes
 simulator and emulator testing across all devices, including employee devices and
 their original physical hosts; see AGENTS.md's simulator authorization and shared
