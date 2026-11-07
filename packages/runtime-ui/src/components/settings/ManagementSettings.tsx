@@ -1,3 +1,4 @@
+import { executeTool } from '../../hooks/useToolsAPI';
 import { createTeamAccessClient } from '@aglit-ai/runtime-api/provider/teams';
 import { getRemotePublicApiAuthHeaders } from '../../config/api';
 import { AnywhereAccessSettings } from './AnywhereAccessSettings';
@@ -38,7 +39,20 @@ export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
     let selected: string | null = null;
     const refresh = () => {
       if (!active) return;
-      void teamManagementBrowser(components, root, getRemotePublicApiAuthHeaders, '/api' + GENERATED_PUBLIC_API_ROUTE_SPECS['/team/access'].pathTemplate, () => active, controller.signal, { selected, select: id => { selected = id; refresh(); }, connect: setEnrollingTeam }, createTeamAccessClient).catch(error => {
+      void teamManagementBrowser(components, root, getRemotePublicApiAuthHeaders, '/api' + GENERATED_PUBLIC_API_ROUTE_SPECS['/team/access'].pathTemplate, () => active, controller.signal, { selected, select: id => { selected = id; refresh(); }, connect: setEnrollingTeam,
+        setupOptions: async () => {
+          const result = await executeTool({ toolName: 'p1_employee', args: { action: 'team_setup_options' }, persistExecution: false,
+            x_aglit_ai_tool_reason: 'Read available team workspaces' });
+          if (!result.success || result.isError) throw Error(result.error || 'Unable to load team workspaces.');
+          return (result.data as { workspaces: { id: string; name: string }[] }).workspaces;
+        },
+        createTeam: async input => {
+          const result = await executeTool({ toolName: 'p1_employee', args: { action: 'create_team', name: input.name,
+            workspace_id: input.workspaceId, request_id: input.requestId }, persistExecution: true,
+            x_aglit_ai_tool_reason: 'Create the requested team on this computer' });
+          if (!result.success || result.isError || result.deferred) throw Error(result.error || 'Team setup needs approval or could not be confirmed. Check the original action before retrying.');
+          return (result.data as { team_id: string }).team_id;
+        } }, createTeamAccessClient).catch(error => {
         if (active) root.querySelector('#message')!.textContent = error instanceof Error ? error.message : 'Unable to load teams.';
       });
     };

@@ -1,0 +1,39 @@
+$defs:
+  TeamSetupOptionsInput:
+    type: object
+    additionalProperties: false
+    required: [action]
+    properties:
+      action: {type: string, const: team_setup_options}
+  CreateTeamInput:
+    type: object
+    additionalProperties: false
+    required: [action, name, request_id, workspace_id]
+    properties:
+      action: {type: string, const: create_team}
+      name: {type: string, minLength: 1, maxLength: 100, pattern: '^[^\x00-\x1f\x7f]+$'}
+      request_id: {type: string, format: uuid}
+      workspace_id: {type: string, pattern: '^[A-Za-z0-9._:-]{1,128}$'}
+  TeamSetupOptionsOutput:
+    type: object
+    additionalProperties: false
+    required: [action, workspaces]
+    properties:
+      action: {type: string, const: team_setup_options}
+      workspaces:
+        type: array
+        items:
+          type: object
+          additionalProperties: false
+          required: [id, name]
+          properties:
+            id: {type: string}
+            name: {type: string}
+  CreateTeamOutput:
+    type: object
+    additionalProperties: false
+    required: [action, team_id, team_name]
+    properties:
+      action: {type: string, const: create_team}
+      team_id: {type: string}
+      team_name: {type: string}

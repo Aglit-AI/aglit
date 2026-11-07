@@ -10,7 +10,6 @@ import type { EmployeeManagementService } from '../api/src/services/agent/employ
 import { sshTunnels } from '../api/src/services/remote/ssh-tunnel-service';
 import { PROVIDER_DEFAULT_MODEL_SELECTION } from '@aglit-ai/types';
 import { loginComputerUseCopilot, computerUseCopilotLoginState, restoreComputerUseCopilot, restoreComputerUseCopilotAccounts } from './computer-use-copilot';
-import { listPackageReferences, resolveManagedWorkspacePrimaryEmployeeId } from '../api/src/services/workspace/workspace-service';
 import { app, shell } from 'electron';
 import { readRemoteDeviceIdentity } from '../api/src/services/remote/remote-device-identity';
 import { prepareComputerUseModelConnections, importComputerUseCodexAccount } from './computer-use-model-connection';
@@ -423,25 +422,13 @@ export function initializeComputerUse(setup: NativeSetup): void {
       case 'teams': return createTeamAccessClient(body => publicRequest('/team/access', body ?? {}, body ? 'POST' : 'GET')).list();
       case 'setup-team': {
         const actor = await account();
-        const config = await settings.getSettings();
-        if (!config.remoteAccessDeviceId || !config.enableAnywhereAccess)
-          throw new Error('Run aglit init and enable Anywhere Access first');
-        const references = (await listPackageReferences(storage)).filter(reference =>
-          reference.enabled !== false && (!input.workspaceId || reference.id === input.workspaceId));
-        if (references.length !== 1) throw new Error('Select one installed workspace with --workspace; team setup does not create workspace records');
-        const workspaceId = references[0].id;
-        const managerEmployeeId = await resolveManagedWorkspacePrimaryEmployeeId(storage, workspaceId);
-        if (!managerEmployeeId) throw new Error('The selected local workspace needs a primary assistant');
-        const payload = {
-          teamName: input.name.trim(), workspaceId, managerEmployeeId,
-          managerDeviceId: config.remoteAccessDeviceId, deviceIds: [config.remoteAccessDeviceId],
-          ...(input.teamId ? { teamId: input.teamId } : {}),
-        };
-        const signature = JSON.stringify([actor.userId, payload]);
+        const { createAccountTeam } = await import('../api/src/services/remote/account-team-setup');
+        const signature = JSON.stringify([actor.userId, input]);
         const pending = await storage.get<{ signature: string; requestId: string }>('computer-use', 'pending-team-setup');
         const requestId = pending?.signature === signature ? pending.requestId : randomUUID();
         await storage.put('computer-use', 'pending-team-setup', { signature, requestId });
-        const team = await publicRequest('/team/setup', { ...payload, requestId }, 'POST') as { teamId: string };
+        const team = await createAccountTeam(storage, settings, { name: input.name, workspaceId: input.workspaceId,
+          teamId: input.teamId, requestId }, body => publicRequest('/team/setup', body, 'POST')) as { teamId: string };
         await storage.put('computer-use', 'team', { teamId: team.teamId });
         await storage.delete('computer-use', 'pending-team-setup');
         return { ...team, managementUrl: `${getAppBaseUrl()}/?settings=teams` };
