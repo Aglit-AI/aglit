@@ -99,7 +99,6 @@ export default function TaskStatesPreview() {
           <TaskBoardPanel
             summaries={taskCases}
             issuePrefix="PREVIEW"
-            includeRecurringColumn
             compactCards
             showHeader={false}
             onRunTask={() => undefined}

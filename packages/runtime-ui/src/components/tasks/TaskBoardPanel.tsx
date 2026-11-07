@@ -22,7 +22,6 @@ import {
   Loader2,
   MoreHorizontal,
   Play,
-  Repeat,
   Search,
   Settings2,
   ShieldCheck,
@@ -55,7 +54,6 @@ import {
   resolvePreviewFramePathFromToolExecutions,
   resolveTaskRecordProofPath,
 } from './taskProofPreview';
-import { partitionRecurringTaskSummaries } from './taskRecurrence';
 import {
   type TaskStatusBucket,
   getTaskAttentionReason,
@@ -74,7 +72,6 @@ type TaskBoardPanelProps = {
   dependencySummaries?: P1ChatConversationSummary[];
   issueKeyBySummaryId?: Map<string, string>;
   visibleColumnIds?: TaskStatusBucket[];
-  includeRecurringColumn?: boolean;
   compactCards?: boolean;
   projectLabel?: { name: string; color: string };
   projectLabels?: Map<string, { name: string; color: string }>;
@@ -95,7 +92,7 @@ type TaskBoardPanelProps = {
   runningTaskId?: string | null;
 };
 
-type TaskBoardColumnId = TaskStatusBucket | 'recurring';
+type TaskBoardColumnId = TaskStatusBucket;
 
 type TaskBoardColumn = {
   id: TaskBoardColumnId;
@@ -667,19 +664,15 @@ const buildColumns = (
   issueKeyBySummaryId: Map<string, string>,
   dependencySummaries: P1ChatConversationSummary[] = summaries,
   sortModes: Partial<Record<TaskBoardColumnId, TaskColumnSortMode>> = {},
-  conversations: Record<string, SessionConversation> = {},
-  includeRecurringColumn = false
+  conversations: Record<string, SessionConversation> = {}
 ): TaskBoardColumn[] => {
   const sorted = [...summaries].sort((a, b) => getLastActivityMs(b) - getLastActivityMs(a));
   const notStarted: P1ChatConversationSummary[] = [];
   const inProgress: P1ChatConversationSummary[] = [];
   const blocked: P1ChatConversationSummary[] = [];
   const done: P1ChatConversationSummary[] = [];
-  const { recurring, statusTasks } = includeRecurringColumn
-    ? partitionRecurringTaskSummaries(sorted)
-    : { recurring: [], statusTasks: sorted };
 
-  for (const summary of statusTasks) {
+  for (const summary of sorted) {
     const conversation = conversations[getChatSessionId(summary)] ?? conversations[summary.id];
     const statusBucket = getTaskStatusBucket(summary, {
       summaries: dependencySummaries,
@@ -724,7 +717,7 @@ const buildColumns = (
   const columns: TaskBoardColumn[] = [
     {
       id: 'draft',
-      title: 'Not Started',
+      title: 'Backlog',
       icon: <Clock3 className="h-4 w-4" />,
       items: sortItems(notStarted, 'draft'),
     },
@@ -747,14 +740,6 @@ const buildColumns = (
       items: sortItems(done, 'completed'),
     },
   ];
-  if (includeRecurringColumn) {
-    columns.push({
-      id: 'recurring',
-      title: 'Recurring',
-      icon: <Repeat className="h-4 w-4" />,
-      items: sortItems(recurring, 'recurring'),
-    });
-  }
   return columns;
 };
 
@@ -767,7 +752,6 @@ export function TaskBoardPanel({
   dependencySummaries: dependencySummariesOverride,
   issueKeyBySummaryId: providedIssueKeyBySummaryId,
   visibleColumnIds,
-  includeRecurringColumn = false,
   compactCards = false,
   projectLabel,
   projectLabels,
@@ -839,8 +823,7 @@ export function TaskBoardPanel({
     issueKeyBySummaryId,
     dependencySummaries,
     columnSortModes,
-    conversations,
-    includeRecurringColumn
+    conversations
   );
   const showRefreshStatus = loading;
   const refreshStatusLabel = 'Loading tasks';
@@ -852,7 +835,7 @@ export function TaskBoardPanel({
     () =>
       columns.filter(
         column =>
-          column.id === 'recurring' || !visibleColumnIdSet || visibleColumnIdSet.has(column.id)
+          !visibleColumnIdSet || visibleColumnIdSet.has(column.id)
       ),
     [columns, visibleColumnIdSet]
   );
@@ -1471,7 +1454,7 @@ export function TaskBoardPanel({
                           progressLoading={loading}
                           project={cardProject?.name === 'No Project' ? undefined : cardProject}
                           requesterEmail={requesterEmail ?? undefined}
-                          showStatus={compactCards || column.id === 'recurring'}
+                          showStatus={compactCards}
                           onOpenParentTask={onOpenParentTask}
                           parentTaskLabels={parentTaskLabels}
                         />

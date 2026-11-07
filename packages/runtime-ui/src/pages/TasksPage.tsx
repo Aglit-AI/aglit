@@ -725,7 +725,7 @@ const TASK_STATUS_COLUMN_OPTIONS: Array<{
   id: TaskStatusBucket;
   label: string;
 }> = [
-  { id: 'draft', label: 'Not Started' },
+  { id: 'draft', label: 'Backlog' },
   { id: 'active', label: 'In Progress' },
   { id: 'paused', label: 'Needs Attention' },
   { id: 'completed', label: 'Done' },
@@ -822,7 +822,7 @@ const NEW_TASK_FREQUENCY_OPTIONS: Array<{
 const getDefaultNewTaskCategoriesText = (_columnId?: TaskStatusBucket | null): string => '';
 
 const getNewTaskColumnLabel = (columnId?: TaskStatusBucket | null): string =>
-  TASK_STATUS_COLUMN_OPTIONS.find(option => option.id === columnId)?.label ?? 'Not Started';
+  TASK_STATUS_COLUMN_OPTIONS.find(option => option.id === columnId)?.label ?? 'Backlog';
 
 const padDatePart = (value: number): string => String(value).padStart(2, '0');
 
@@ -3884,7 +3884,6 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
                         summaries={group.summaries}
                         dependencySummaries={combinedTaskSummaries}
                         visibleColumnIds={visibleTaskColumnIds}
-                        includeRecurringColumn
                         loading={tasksLoading}
                         compactCards
                         projectLabels={projectLabels}
