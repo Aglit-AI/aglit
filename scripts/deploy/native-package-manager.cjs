@@ -12,7 +12,16 @@ function nativePackageManager(name, {
   findShims = () => execFileSync('where.exe', [`${name}.cmd`], { encoding: 'utf8', env }).trim().split(/\r?\n/),
 } = {}) {
   if (!['npm', 'pnpm'].includes(name)) throw new Error(`Unsupported package manager: ${name}`);
-  if (platform !== 'win32') return { executable: name, args: [] };
+  if (platform !== 'win32') {
+    // GUI-launched pipelines inherit a minimal PATH that can select Homebrew's
+    // obsolete pnpm. Reuse the user's normal pnpm installation first.
+    const home = env.HOME || require('node:os').homedir();
+    const candidates = name === 'pnpm' ? [
+      ...(env.PNPM_HOME ? [path.join(env.PNPM_HOME, 'pnpm')] : []),
+      path.join(home, '.local', 'bin', 'pnpm'),
+    ] : [];
+    return { executable: candidates.find(exists) || name, args: [] };
+  }
   const directories = [path.win32.dirname(nodeExecutable)];
   try { directories.push(...findShims().map(shim => path.win32.dirname(shim))); } catch {}
   const relative = name === 'npm'
