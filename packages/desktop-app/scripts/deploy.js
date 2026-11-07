@@ -665,14 +665,14 @@ const CHECKOUT_BUILD_LOCK_PATH = path.join(CHECKOUT_BUILD_WORKSPACE_DIR, '.deplo
 const DEPLOY_STATE_DIR = path.join(DEPLOY_WORKSPACE_DIR, '.deploy-state');
 const SKIP_POSTDEPLOY_MARKER_PATH = path.join(DEPLOY_STATE_DIR, 'skip-postdeploy.json');
 const NX_DESKTOP_PROJECT = '@aglit-ai/desktop-app';
-const MANAGED_WORKSPACE_BUILD_PROJECTS = [
+const DEPENDENCY_BUILD_PROJECTS = [
   '@aglit-ai/types',
   '@aglit-ai/crypto',
   '@aglit-ai/sdk',
   '@aglit-ai/public-api-client',
   '@aglit-ai/pipeline-app',
 ];
-const MANAGED_NX_WORKSPACE_BUILD_RULES = [
+const DEPENDENCY_BUILD_RULES = [
   {
     project: '@aglit-ai/types',
     trackedPrefixes: ['packages/types/'],
@@ -699,15 +699,7 @@ const MANAGED_NX_WORKSPACE_BUILD_RULES = [
     dependents: [],
     outputMarker: 'packages/public-api-client/dist/index.js',
   },
-  {
-    project: '@aglit-ai/pipeline-app',
-    trackedPrefixes: ['packages/pipeline-app/workspaces/defaults/'],
-    dependents: [],
-    // Runtime deltas preserve the active generation's bundled workspace resources. Re-export
-    // them only when their canonical source changes; a clean committed-source tree having no
-    // gitignored dist directory is not itself a reason to rebuild every workspace.
-    outputMarker: null,
-  },
+
 ];
 const PUBLIC_API_REMOTE_ACCESS_DEPLOY_PREFIXES = [
   'packages/public-api/company-assets/',
@@ -790,7 +782,6 @@ const MANAGED_DESKTOP_TARGET_RULES = {
   'sync-interfaces': ['scripts/sync/', 'packages/desktop-app/api/src/'],
 };
 const MANAGED_FAST_PATH_ALLOWED_PREFIXES = [
-  'packages/pipeline-app/workspaces/defaults/',
   'packages/root-workspace/',
   'scripts/tools/generate-action-tool-types.ts',
   'packages/runtime-ui/',
@@ -821,12 +812,10 @@ const MANAGED_FAST_PATH_ALLOWED_PREFIXES = [
   'packages/public-api-client/',
   'packages/crypto/',
   'packages/types/',
-  'packages/pipeline-app/workspaces/defaults/',
   'scripts/sync/',
 ];
 const MANAGED_RUNTIME_ONLY_TRACKED_PREFIXES = [
   'scripts/sync/',
-  'packages/pipeline-app/workspaces/defaults/',
   'packages/root-workspace/',
   'scripts/tools/generate-action-tool-types.ts',
   'packages/runtime-ui/',
@@ -858,7 +847,6 @@ const MANAGED_RUNTIME_ONLY_TRACKED_PREFIXES = [
   'packages/desktop-app/electron-bootstrap.js',
   'packages/shared-ui/',
   'packages/sdk/',
-  'packages/pipeline-app/workspaces/defaults/',
   'packages/public-api-client/',
   'packages/crypto/',
   'packages/types/',
@@ -2902,27 +2890,23 @@ function buildNxRunCommand({ project, target }) {
   return `pnpm exec nx run ${quote(`${project}:${target}`)} --outputStyle=stream`;
 }
 
-function runManagedWorkspacePackageBuilds({ projects, env = process.env }) {
+function runDependencyPackageBuilds({ projects, env = process.env }) {
   const selected = [...new Set(projects)];
   const filters = selected.map(project => `--filter ${quote(`${project}...`)}`).join(' ');
-  // Generic build aliases also start Host/Public API apps and default-workspace
-  // compilation. Prepare native contracts and managed workspaces explicitly;
-  // root action-tool artifacts have their own packaging step below.
+  // Prepare native contracts and shared dependencies explicitly. Root action-tool
+  // artifacts have their own packaging step below.
   run('pnpm --filter @aglit-ai/host-setup-shared run build:native', { env, cwd: REPO_ROOT });
   run(`pnpm ${filters} --filter ${quote('!@aglit-ai/host-setup-shared')} --filter ${quote('!@aglit-ai/pipeline-app')} --filter ${quote('!@aglit-ai/root-workspace')} --workspace-concurrency=1 run build`, { env, cwd: REPO_ROOT });
-  if (selected.includes('@aglit-ai/pipeline-app')) {
-    run('pnpm --filter @aglit-ai/pipeline-app run build:managed-workspaces', { env, cwd: REPO_ROOT });
-  }
 }
 
-function runManagedWorkspaceBuilds({ files = null, env = process.env }) {
+function runDependencyBuilds({ files = null, env = process.env }) {
   if (!Array.isArray(files) || files.length === 0) {
-    runManagedWorkspacePackageBuilds({ projects: MANAGED_WORKSPACE_BUILD_PROJECTS, env });
+    runDependencyPackageBuilds({ projects: DEPENDENCY_BUILD_PROJECTS, env });
     return;
   }
 
   const selectedProjects = new Set();
-  for (const rule of MANAGED_NX_WORKSPACE_BUILD_RULES) {
+  for (const rule of DEPENDENCY_BUILD_RULES) {
     const isChanged = files.some(filePath =>
       rule.trackedPrefixes.some(prefix => filePath.startsWith(prefix))
     );
@@ -2942,11 +2926,11 @@ function runManagedWorkspaceBuilds({ files = null, env = process.env }) {
   }
 
   if (selectedProjects.size === 0) {
-    log('Skipping managed workspace package builds; no tracked workspace package changes.');
+    log('Skipping dependency builds; no tracked dependency changes.');
     return;
   }
 
-  runManagedWorkspacePackageBuilds({ projects: Array.from(selectedProjects), env });
+  runDependencyPackageBuilds({ projects: Array.from(selectedProjects), env });
 }
 
 function syncWithOrigin(branch) {
@@ -3979,7 +3963,7 @@ function buildManagedMacBundleArtifacts({
   if (reuseManagedFastPathArtifacts) {
     log('Skipping managed workspace package rebuilds; fast-path artifacts are already prepared.');
   } else {
-    runManagedWorkspaceBuilds({ files: changedFiles, env });
+    runDependencyBuilds({ files: changedFiles, env });
   }
   const skipManagedHelperCodesign = process.env.AGLIT_SKIP_MANAGED_HELPER_CODESIGN === '1';
   const managedMacSigning = skipManagedHelperCodesign
@@ -4025,23 +4009,6 @@ function buildManagedMacBundleArtifacts({
   ) {
     if (!fs.existsSync(distIndexHtml)) {
       log('Running build-ui because dist/index.html is missing after clean:dist.');
-    }
-    // build:ui runs export:defaults, which imports compiled workspace package entrypoints.
-    // A committed-source tree excludes gitignored dist, so skip-if-unchanged workspace
-    // pruning must include the default workspace entry point.
-    const missingWorkspaceProjects = [
-      {
-        project: '@aglit-ai/pipeline-app',
-        marker: path.join(REPO_ROOT, 'packages/pipeline-app/workspaces/defaults/dist/src/index.js'),
-      },
-    ]
-      .filter(entry => !fs.existsSync(entry.marker))
-      .map(entry => entry.project);
-    if (missingWorkspaceProjects.length > 0) {
-      log(
-        `Materializing workspace packages required by build-ui because compiled output is missing: ${missingWorkspaceProjects.join(', ')}`
-      );
-      runManagedWorkspacePackageBuilds({ projects: missingWorkspaceProjects, env });
     }
     runManagedUiBuild({
       env,
@@ -4754,7 +4721,7 @@ function buildManagedFastPathArtifacts({
       env,
       cwd: REPO_ROOT,
     });
-    runManagedWorkspaceBuilds({ files: targetChangedFiles, env });
+    runDependencyBuilds({ files: targetChangedFiles, env });
   }
 
   if (skipInterfaceSync) {
@@ -4789,14 +4756,6 @@ function buildManagedFastPathArtifacts({
   } else if (includeManagedRendererDelta || shouldRunManagedDesktopTarget('build-ui', targetChangedFiles)) {
     run('pnpm run clean:dist', { env, cwd: DESKTOP_APP_DIR });
     cleanedDist = true;
-    // build:ui synchronizes the canonical workspace defaults before Vite starts.
-    // A committed-source deploy intentionally excludes gitignored dist trees, and
-    // clean:dist removes any stale local copies, so both workspace packages must
-    // be materialized even when the requested delta only touched UI or tool schema.
-    runManagedWorkspacePackageBuilds({
-      projects: ['@aglit-ai/pipeline-app'],
-      env,
-    });
     runManagedUiBuild({
       env,
       cwd: DESKTOP_APP_DIR,
@@ -4990,7 +4949,7 @@ function shouldRunManagedWorkspacePackageBuilds(changedFiles, { requireOutputs =
   }
   if (
     requireOutputs &&
-    MANAGED_NX_WORKSPACE_BUILD_RULES.some(
+    DEPENDENCY_BUILD_RULES.some(
       rule =>
         typeof rule.outputMarker === 'string' &&
         !fs.existsSync(path.join(REPO_ROOT, rule.outputMarker))
@@ -5001,7 +4960,7 @@ function shouldRunManagedWorkspacePackageBuilds(changedFiles, { requireOutputs =
   if (changedFiles.length === 0) {
     return false;
   }
-  return MANAGED_NX_WORKSPACE_BUILD_RULES.some(rule => {
+  return DEPENDENCY_BUILD_RULES.some(rule => {
     return changedFiles.some(filePath =>
       rule.trackedPrefixes.some(prefix => filePath.startsWith(prefix))
     );
@@ -5088,17 +5047,15 @@ function ensurePublicApiRemoteAccessBuildDependencies({ env = process.env } = {}
       env,
     });
   }
-  const requiredWorkspaceOutputs = [
+  const requiredDependencyOutputs = [
     ...managementOutputs,
     path.join(REPO_ROOT, 'packages', 'crypto', 'dist', 'esm', 'index.js'),
     path.join(REPO_ROOT, 'packages', 'sdk', 'dist', 'index.js'),
     path.join(REPO_ROOT, 'packages', 'public-api-client', 'dist', 'index.js'),
-    path.join(REPO_ROOT, 'packages', 'pipeline-app', 'workspaces', 'defaults', 'dist', 'defaults', 'metadata.json'),
-    path.join(REPO_ROOT, 'packages', 'pipeline-app', 'workspaces', 'enterprise', 'dist', 'defaults', 'workspaces'),
   ];
-  if (requiredWorkspaceOutputs.some(outputPath => !fs.existsSync(outputPath))) {
-    log('Materializing workspace exports required by the Public API build...');
-    runManagedWorkspacePackageBuilds({
+  if (requiredDependencyOutputs.some(outputPath => !fs.existsSync(outputPath))) {
+    log('Building shared dependencies required by the Public API build...');
+    runDependencyPackageBuilds({
       projects: [
         '@aglit-ai/crypto',
         '@aglit-ai/sdk',
@@ -5108,7 +5065,7 @@ function ensurePublicApiRemoteAccessBuildDependencies({ env = process.env } = {}
       env,
     });
   }
-  for (const outputPath of requiredWorkspaceOutputs) {
+  for (const outputPath of requiredDependencyOutputs) {
     if (!fs.existsSync(outputPath)) {
       throw new Error(`Public API deploy prerequisite is missing after build: ${outputPath}`);
     }
@@ -5314,72 +5271,6 @@ function filterManagedRuntimeOnlyChangedFiles(changedFiles) {
     }
     return MANAGED_RUNTIME_ONLY_TRACKED_PREFIXES.some(prefix => normalized.startsWith(prefix));
   });
-}
-
-function syncManagedWorkspaceResources(
-  resourcesDir,
-  { changedFiles = null, preserveUnchanged = false } = {}
-) {
-  const workspaceResourcesDir = path.join(resourcesDir, 'workspaces');
-  const workspaceSources = [
-    {
-      source: path.join(REPO_ROOT, 'packages', 'pipeline-app', 'workspaces', 'defaults', 'dist', 'defaults'),
-      target: path.join(workspaceResourcesDir, 'aglit-workspace'),
-      sourcePrefix: 'packages/pipeline-app/workspaces/defaults/',
-      primary: true,
-    },
-  ];
-
-  let copiedPrimaryWorkspace = false;
-  for (const { source, target, sourcePrefix, primary } of workspaceSources) {
-    if (!fs.existsSync(source)) {
-      const sourceChanged =
-        Array.isArray(changedFiles) &&
-        changedFiles.some(filePath => normalizeOptionalString(filePath)?.startsWith(sourcePrefix));
-      if (preserveUnchanged && Array.isArray(changedFiles) && !sourceChanged) {
-        log(`Preserving unchanged managed workspace resources from baseline: ${sourcePrefix}`);
-        continue;
-      }
-      throw new Error(`Required managed workspace resource source is missing: ${source}`);
-    }
-    fs.mkdirSync(target, { recursive: true });
-    fs.cpSync(source, target, {
-      recursive: true,
-      dereference: true,
-      force: true,
-      errorOnExist: false,
-    });
-    copiedPrimaryWorkspace ||= primary;
-  }
-
-  if (!copiedPrimaryWorkspace) {
-    return;
-  }
-
-  const primaryAgentPath = path.join(
-    workspaceResourcesDir,
-    'aglit-workspace',
-    'agents',
-    'user-agents.json'
-  );
-  let primaryAgents;
-  try {
-    primaryAgents = JSON.parse(fs.readFileSync(primaryAgentPath, 'utf8'));
-  } catch (error) {
-    throw new Error(
-      `Managed workspace payload is missing a readable primary agent manifest at ${primaryAgentPath}: ${error.message}`
-    );
-  }
-  const agentRecords = Array.isArray(primaryAgents)
-    ? primaryAgents
-    : Array.isArray(primaryAgents?.agents)
-      ? primaryAgents.agents
-      : [];
-  if (!agentRecords.some(agent => agent && agent.id === 'aglit-agle-agent')) {
-    throw new Error(
-      `Managed workspace payload does not contain the required aglit-agle-agent in ${primaryAgentPath}`
-    );
-  }
 }
 
 function syncManagedWebAuthnResources(resourcesDir) {
@@ -5616,7 +5507,7 @@ function copyManagedLinuxSourceToPlatformBuild(sourceApp) {
 }
 
 function patchManagedResourcesTree({ resourcesDir, mode = 'full', buildSources = null }) {
-  syncManagedWorkspaceResources(resourcesDir);
+
 
   const sourceDirs = buildSources || {
     desktopElectronAppDist: path.join(DESKTOP_APP_DIR, 'dist-electron', 'desktop-app'),
@@ -6049,10 +5940,7 @@ async function prepareManagedMacFastPayload({
     // Runtime-only rollout must update provider binaries as well as bundled JS.
     copyManagedMacUnpackedRootNodeModules(unpackedDir);
     validateManagedMacUnpackedRootNodeModules(unpackedDir);
-    syncManagedWorkspaceResources(resourcesDir, {
-      changedFiles,
-      preserveUnchanged: true,
-    });
+
     syncManagedWebAuthnResources(resourcesDir);
     success(
       `Prepared managed macOS runtime delta in ${((Date.now() - startedAt) / 1000).toFixed(1)}s`
@@ -7299,10 +7187,7 @@ async function prepareManagedWindowsFastPayload({
       });
       log('Included desktop UI dist in the managed Windows runtime-only payload.');
     }
-    syncManagedWorkspaceResources(stageDir, {
-      changedFiles,
-      preserveUnchanged: true,
-    });
+
     syncManagedWebAuthnResources(stageDir);
     if (seededRuntimeRoot && !fs.existsSync(seededRuntimeRoot)) {
       throw new Error(`Managed Windows seed runtime root is missing: ${seededRuntimeRoot}`);
@@ -7623,7 +7508,7 @@ function prepareManagedLinuxFastPayload() {
   }
   copyManagedLinuxUnpackedRootNodeModules(unpackedDir);
   validateManagedLinuxUnpackedRootNodeModules(unpackedDir);
-  syncManagedWorkspaceResources(resourcesDir);
+
   syncManagedWebAuthnResources(resourcesDir);
   assertManagedLinuxPayloadHasNoNonLinuxNativeFiles(stageDir);
   createTarArchive({
@@ -10228,7 +10113,6 @@ const COMMITTED_SOURCE_REUSABLE_BUILD_OUTPUTS = [
   'packages/crypto/dist',
   'packages/sdk/dist',
   'packages/public-api-client/dist',
-  'packages/pipeline-app/workspaces/defaults/dist',
   'packages/desktop-app/dist',
   'packages/desktop-app/api/dist',
   'packages/desktop-app/dist-electron',

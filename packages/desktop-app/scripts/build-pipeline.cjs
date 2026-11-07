@@ -12,7 +12,6 @@ if (!process.env.AGLIT_PIPELINE_BUILD_LANE || process.env.AGLIT_PIPELINE_DEPENDE
     !/^[a-f0-9]{40}$/.test(sha || '') || execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim() !== sha) throw Error('Prepared exact-source Pipeline build required');
 const pipelineRoot = pipelinePackageRoot(root);
 const pipelineProject = require(path.join(pipelineRoot, 'package.json')).name;
-require(path.join(pipelineRoot, 'scripts/workspaces.cjs')).ensureSelfReference();
 const pm = nativePackageManager('pnpm');
 const env = { ...process.env, NX_DAEMON: 'false', NX_SKIP_NX_CACHE: 'false', NODE_ENV: 'production' };
 function run(args, stage) {

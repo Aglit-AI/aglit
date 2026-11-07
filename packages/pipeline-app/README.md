@@ -1,15 +1,13 @@
 # Pipeline app
 
-Pipeline owns private managed-device configuration, workspace presets, workspace exports and release operations. The desktop runtime receives the configured resources for its own enrolled device; it does not receive the complete fleet configuration as part of its code update.
+Pipeline owns device-local execution and release operations. Employee identity comes
+from the installed employee/device registration; account teams and approved device
+keys own authorization. It does not compile, export, publish or install employee
+manifest bundles.
 
-`workspaces/defaults` owns the shared default workspace and team behavior. Users' saved agent settings and persisted account teams are authoritative. Private employee/enterprise presets are removed. `data/managed-device-registry.json` and `data/team-device-roster.json` are operator deployment inventory, never product defaults or account-access grants. They preserve original physical-device identities. These records are excluded from public desktop packages.
-
-- `pnpm --filter @aglit-ai/pipeline-app run build:managed-workspaces` compiles and exports the configured managed workspaces.
-- `pnpm --filter @aglit-ai/pipeline-app run workspaces:defaults:build` builds generic default resources.
-- `pnpm --filter @aglit-ai/root-workspace run build:tools` builds standalone tools into Pipeline's default resource staging directory.
-- Device identity, account, registry and deployment commands formerly in managed-devices and managed-device-orchestrator now belong to this package.
-
-Compiled resources live under `workspaces/<name>/dist`. Existing workspace IDs, source identities, archive names and update feeds remain stable. Public API generation and deployment consumers use these new build paths. Shared default tools and IC/Manager role profiles remain in `root-workspace`; private employee/workspace specializations stay here.
+Shared tool contracts and reusable guidance are built by their owning packages.
+Release packaging must not require generated employee presets or copy them into
+Desktop resources.
 
 New operator secret stores default to ignored `packages/pipeline-app/secrets`. Existing ignored `packages/pipeline/secrets` and `packages/managed-devices/secrets` stores continue to resolve in place; this source migration does not read, copy, move or rotate credentials. `AGLIT_MANAGED_DEVICES_SECRETS_ROOT` explicitly selects a store; if multiple locations exist, selection is required. Never commit secret stores or publish this private configuration to the desktop release repository.
 
