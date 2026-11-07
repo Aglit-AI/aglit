@@ -2037,6 +2037,12 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       const hiddenInvocation = hidden === true || hidden === 'true';
       const disableToolsRequested = disableTools === true || disableTools === 'true';
       const isPrewarmInvocation = prewarm === true;
+      // Only the verified internal Voice route may prepare an existing native
+      // thread without a user turn. Public empty-query requests stay rejected.
+      const nativeVoicePreparation = internalDispatch && voiceMode === true && query === '' &&
+        typeof sessionId === 'string' && !!sessionId &&
+        typeof codexResumeSessionId === 'string' && !!codexResumeSessionId &&
+        recordUserMessage === false && suppressUserMessageLog === true;
       const trimmedIncomingQuery = typeof query === 'string' ? query.trim() : '';
       const queuedMessageId =
         typeof req.body?.queuedMessageId === 'string' && req.body.queuedMessageId.trim().length > 0
@@ -2364,7 +2370,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         if (handled) {
           return;
         }
-      } else if (!query) {
+      } else if (!query && !nativeVoicePreparation) {
         verboseLog('âŒ [ProviderInvocationRouter] Missing query');
         // Send error as SSE event
         res.write(
@@ -4523,10 +4529,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       }
 
       // For voice mode, prefix with transcription notice to help with mishearing
-      const rawUserQuery = voiceMode
+      const rawUserQuery = nativeVoicePreparation ? '' : voiceMode
         ? `(This is a voice transcription and may be misheard. Please use common sense to assess what the actual phrase/spelling was, e.g., "Aglett" â†’ "Aglit".)\n\n${String(query)}`
         : String(query);
-      let userQuery = attributeHumanMessage(rawUserQuery);
+      let userQuery = nativeVoicePreparation ? '' : attributeHumanMessage(rawUserQuery);
       // Codex owns all prior context; current input and attachments are the entire turn.
       const buildAttemptPrompt = (): string => buildProviderInvocationPrompt({ attachmentPromptSection, userQuery });
       const effectivePrompt = buildAttemptPrompt();

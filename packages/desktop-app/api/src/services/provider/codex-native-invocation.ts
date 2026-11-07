@@ -159,6 +159,8 @@ export async function answerOwnedCodexVoice(options: {
   sessionId: string; employeeId: string; input: { callId: string; sdp: string; voice: string };
   assertAuthorized(): Promise<void>;
   signal?: AbortSignal;
+  /** Resume the same admitted thread through normal provider dispatch, without user input. */
+  prepareOwner?(signal: AbortSignal): Promise<boolean>;
 }): Promise<{ sdp: string }> {
   await options.assertAuthorized();
   if (options.signal?.aborted) throw new Error('Voice start was cancelled');
@@ -175,6 +177,12 @@ export async function answerOwnedCodexVoice(options: {
   options.signal?.addEventListener('abort', cancel, { once: true });
   if (options.signal?.aborted) cancel();
   try {
+    if (!activeNativeConversations.has(options.sessionId) && options.prepareOwner) {
+      await options.assertAuthorized();
+      if (pending.abort.signal.aborted) throw new Error('Voice start was cancelled');
+      if (!await options.prepareOwner(pending.abort.signal))
+        throw new Error('The native chat owner is not ready for Voice');
+    }
     const deadline = Date.now() + 15000;
     // A new-chat utterance can be admitted before its original native process is ready.
     // Join that owner; never manufacture a user turn or a second process to warm it.
@@ -530,6 +538,14 @@ export class CodexNativeConversation {
           ...codexAmbientTurnContext(this.options.input.ambientContext),
         });
         this.turnId = started.turn.id;
+      }
+      if (!this.options.input.prompt && !this.options.input.imagePath && !this.turnId &&
+          this.options.resident && !this.options.mailbox.peekNativeUserEntries(this.options.sessionId).length) {
+        // Empty-input Voice preparation opens the original thread, then parks
+        // its registered owner without submitting a fictitious native turn.
+        this.pendingTurnCompletion = true;
+        await this.completeTurn();
+        return;
       }
       this.poll = setInterval(() => {
         try { this.drainLifecycleHooks(); } catch (error) { this.fail(error); }
