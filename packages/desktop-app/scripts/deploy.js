@@ -539,10 +539,9 @@ const DEFAULT_MANAGED_UI_BUILD_TIMEOUT_MS = Math.max(
 const DEFAULT_DEPLOY_PREFLIGHT_TIMEOUT_MS = 60 * 1000;
 const DEFAULT_RELEASE_UPLOAD_TIMEOUT_MS = 60 * 60 * 1000;
 const DEFAULT_DEPLOY_WORKSPACE_DIR = path.join(os.homedir(), '.aglit-ai', 'deploy', 'aglit-ai');
-// Independent task checkouts must not share build state or release outputs.
-// Keep one stable workspace per checkout so warm builds reuse their own cache.
+// Keep build state per checkout even when a capsule selects explicit outputs.
+// Separate immutable build outputs do not require a machine-wide rollout lock.
 const ISOLATED_BUILD_WORKSPACE = !normalizeOptionalString(process.env.AGLIT_DEPLOY_WORK_DIR) &&
-  !normalizeOptionalString(process.env.AGLIT_RELEASE_DIR) &&
   (process.argv.includes('--build-only') || process.argv.includes('--local-only'));
 const CHECKOUT_BUILD_WORKSPACE_DIR = path.join(DEFAULT_DEPLOY_WORKSPACE_DIR, 'build-workspaces',
   crypto.createHash('sha256').update(fs.realpathSync(REPO_ROOT)).digest('hex'));
