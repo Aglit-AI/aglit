@@ -135,7 +135,7 @@ async function main() {
     ui.finish('Automatic updates'); return;
   }
   if (command === 'install') {
-    const receipt = await ui.step('Download and verify Desktop', () => installation.install(values.channel, values['accept-unsigned-windows'] === true));
+    const receipt = await ui.step('Download and verify Desktop', () => installation.install(values.channel, values['accept-unsigned-windows'] === true, interactive ? ui.unsignedWindows : undefined));
     updates.initialize(values.channel);
     if (interactive) ui.info('Desktop installed. Run aglit init to set up this computer.');
     else ui.result(receipt);
@@ -162,7 +162,7 @@ async function main() {
   if (command === 'init') {
     if (!installed()) {
       if (!interactive && !name) throw Error('Provide --name for unattended setup');
-      await ui.step('Download and verify Desktop', () => installation.install(values.channel, values['accept-unsigned-windows'] === true));
+      await ui.step('Download and verify Desktop', () => installation.install(values.channel, values['accept-unsigned-windows'] === true, interactive ? ui.unsignedWindows : undefined));
     }
   }
   if (!installed()) throw Error('Run aglit init to install and register this computer first.');

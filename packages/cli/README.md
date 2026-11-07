@@ -8,7 +8,7 @@ License agreement: [Aglit AI Terms of Service](https://aglit.ai/terms/).
 After the CLI and a compatible verified Desktop release have been published:
 
 ```sh
-pnpm add -g @aglit-ai/cli
+npm install -g @aglit-ai/cli
 aglit
 aglit ui
 aglit status
@@ -16,6 +16,11 @@ aglit disable
 aglit enable
 aglit uninstall
 ```
+
+On Windows, use Command Prompt to run these same commands. PowerShell may select
+`npm.ps1` and `aglit.ps1`, which a Restricted script policy blocks before the CLI
+runs. In PowerShell, use `npm.cmd` and `aglit.cmd` explicitly instead; no policy
+change is required. Smart App Control still checks native applications.
 
 Run `aglit` in an interactive terminal to open the guided setup. `aglit init`
 also runs this flow and installs the verified runtime if it is missing. Setup asks
@@ -174,8 +179,11 @@ Connect an existing private Codex home explicitly with `aglit models import code
 
 ### Windows unsigned release acceptance
 
-Windows x64 releases may use the explicit `unsigned-user-accepted` policy. Install
-with `aglit install --accept-unsigned-windows`, then run `aglit init`. The CLI still
+Windows x64 releases may use the explicit `unsigned-user-accepted` policy. Guided
+`aglit` / `aglit init` and `aglit install` ask before installing an unsigned
+release, with No selected initially. Unattended installation still requires
+`--accept-unsigned-windows`. Accepting does not override Smart App Control; Windows
+may still reject the executable. The CLI still
 checks the company npm publisher, immutable package integrity, every archive part,
 the full archive hash, native signing status and exact build identity. It records
 the accepted archive's complete file-tree digest and checks it before launch and
