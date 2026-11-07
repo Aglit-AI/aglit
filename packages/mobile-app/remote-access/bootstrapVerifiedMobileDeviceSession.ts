@@ -2,6 +2,7 @@ import { sha256 } from '@noble/hashes/sha256';
 import * as SecureStore from 'expo-secure-store';
 import * as ExpoCrypto from 'expo-crypto';
 import * as Device from 'expo-device';
+import * as Application from 'expo-application';
 import {
   arrayBufferToBase64,
   signRaw,
@@ -50,6 +51,8 @@ export type BootstrapVerifiedMobileDeviceSessionInput = {
   ): Promise<Response>;
 };
 
+let developmentDeviceTag: Promise<string | null> | undefined;
+
 const sessionError = (message: string, status: number): Error & { status: number } =>
   Object.assign(new Error(message), { status });
 
@@ -96,9 +99,21 @@ export async function bootstrapVerifiedMobileDeviceSession(
     // Correlate a native requester with the computer approval without logging
     // reusable IDs, credentials, code contents or any key material.
     const tag = (value: string) => Array.from(sha256(value).slice(0, 6), byte => byte.toString(16).padStart(2, '0')).join('');
-    console.info('[native auth client]', { clientTag: tag(clientInstanceId), targetTag: tag(deviceId),
+    const clientTag = tag(clientInstanceId);
+    const runtime = globalThis as typeof globalThis & { __aglitDevAuthContextTag?: string };
+    const runtimeTag = runtime.__aglitDevAuthContextTag ??= tag(arrayBufferToBase64(ExpoCrypto.getRandomBytes(16)));
+    console.info('[native auth client]', { at: new Date().toISOString(), clientTag, runtimeTag, targetTag: tag(deviceId),
+      appId: Application.applicationId, build: Application.nativeBuildVersion,
       model: Device.modelName, physicalDevice: Device.isDevice,
       hasEnrollment: Boolean(enrollment), hasPreviousSession: Boolean(input.previousSession?.sessionToken) });
+    if (Device.isDevice && Device.osName === 'iOS') {
+      developmentDeviceTag ??= Application.getIosIdForVendorAsync()
+        .then(value => value ? tag('aglit-development-correlation:' + value) : null).catch(() => null);
+      void developmentDeviceTag.then(deviceTag => {
+        if (deviceTag) console.info('[native auth origin]', { at: new Date().toISOString(), clientTag, runtimeTag,
+          deviceTag, appId: Application.applicationId, build: Application.nativeBuildVersion });
+      });
+    }
   }
   const managedPin = getManagedDeviceIdentityFingerprint(deviceId);
   if ((!oldPin && !managedPin && !enrollment) || (oldPin && !/^[0-9a-f]{64}$/.test(oldPin)) ||
@@ -204,6 +219,9 @@ export async function bootstrapVerifiedMobileDeviceSession(
     if (!value || typeof value !== 'object' || Array.isArray(value)) {
       throw sessionError('Verified device bootstrap required', 403);
     }
+    if ((value as Record<string, unknown>).requiresTwoFactor === true) {
+      throw sessionError('Device pairing required', 403);
+    }
     payload = await openRemoteBootstrapEnvelope<Record<string, unknown>>(value, {
       requestNonce,
       httpStatus: response.status,
@@ -217,6 +235,7 @@ export async function bootstrapVerifiedMobileDeviceSession(
     assertCurrent();
   } catch (error) {
     assertCurrent();
+    if (error instanceof Error && error.message === 'Device pairing required') throw error;
     if (error instanceof Error && ['Encrypted remote bootstrap required', 'Remote bootstrap binding failed'].includes(error.message))
       throw sessionError(error.message, 403);
     throw sessionError('Verified device bootstrap decryption failed', 403);
