@@ -67,7 +67,7 @@ function executionRecord(c){
 }
 function awaitRootAdmission(c=fromEnvironment()){
  if(!c)return null;
- const deadline=Date.now()+10000;let root;
+ const deadline=Date.now()+30000;let root;
  for(;;){root=executionRecord(c).value;need(root.nonce===process.env[NONCE]&&root.state!=='closed','Original package execution admission required');if(root.state==='spawned')return root;need(Date.now()<deadline,'Original native package spawn is unconfirmed');Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,20);}
 }
 function groupCommand(command,args,role){
@@ -100,7 +100,7 @@ function beginExecution(reference){
 }
 async function beginGroup(role,id){
  const c=fromEnvironment();need(c&&['heavy','finite'].includes(role)&&UUID.test(process.env[NONCE]||''),'Original package group admission required');
- const deadline=Date.now()+10000;let root;
+ const deadline=Date.now()+30000;let root;
  for(;;){
   root=executionRecord(c).value;need(root.nonce===process.env[NONCE]&&root.state!=='closed','Original package execution changed');
   if(root.state==='spawned')break;
