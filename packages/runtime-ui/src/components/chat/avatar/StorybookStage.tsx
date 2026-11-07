@@ -23,7 +23,7 @@ export function StorybookStage({ settings, speaking, audioLevel = null, listenin
   const automaticState = useAvatarState({ speaking, listening, processing, inputActivityAt, reducedMotion });
   const state = actionAvatarState(active) ?? automaticState;
   const stateAsset = speaking ? undefined : settings.avatar.states?.[state];
-  const expressionAvatar = stateAsset ? { ...settings.avatar, url: stateAsset.url, mouth: stateAsset.mouth ?? settings.avatar.mouth, spriteSheet: undefined } : settings.avatar;
+  const expressionAvatar = stateAsset ? { ...settings.avatar, format: 'gif' as const, url: stateAsset.url, mouth: stateAsset.mouth ?? settings.avatar.mouth, spriteSheet: undefined } : settings.avatar;
   const avatar = active && action?.url ? { ...settings.avatar, format: 'gif' as const, url: action.url, talkingUrl: undefined, mouth: undefined, spriteSheet: undefined } : expressionAvatar;
   const background = settings.background;
   return <section className="storybook-stage" aria-label="Avatar scene" data-avatar-state={state} data-processing={processing || undefined} data-speaking={speaking || undefined} data-listening={listening || undefined} style={{ backgroundColor: background.color }}>
