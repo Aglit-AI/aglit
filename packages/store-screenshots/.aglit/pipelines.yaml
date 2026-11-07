@@ -1,4 +1,6 @@
 version: 1
+repair:
+  enabled: false
 name: Store screenshots
 description: Deliver approved mobile and desktop image changes through Agle's existing store sessions.
 selfUpdate: true
@@ -10,6 +12,7 @@ inputs:
   - ../../skills/aglit-store-screenshots
 stages:
   - id: images
+    manualApproval: true
     name: Prepare changed images
     command: images:prepare
     runner:

@@ -306,6 +306,11 @@
         "command"
       ],
       "properties": {
+        "manualApproval": {
+          "type": "boolean",
+          "default": false,
+          "description": "Require explicit progression approval for this stage in every new build. Approval never carries over to a later candidate."
+        },
         "enabledByDefault": {
           "type": "boolean",
           "default": true,

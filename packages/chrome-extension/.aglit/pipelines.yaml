@@ -1,4 +1,6 @@
 version: 1
+repair:
+  enabled: false
 name: Chrome extension
 description: Prepare the combined Aglit extension, reconcile Chrome Web Store review, and hold publication for an explicit release.
 selfUpdate: true
@@ -16,6 +18,7 @@ inputs:
   - ../store-screenshots/images/apple/mac/09-wide-chat.png
 stages:
   - id: prepare
+    manualApproval: true
     name: Prepare store candidate
     command: submission:prepare
     runner:
@@ -85,6 +88,7 @@ stages:
           saved draft, or locked review is not a new completed submission. Report
           the actual state and any adoption, device, auth, or reviewer blocker.
   - id: publish
+    manualApproval: true
     name: Publish approved candidate
     enabledByDefault: true
     command: publication:prepare
