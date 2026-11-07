@@ -45,7 +45,7 @@ function capturePublicationSource(directory, source, reviewDirectory = directory
     'scripts/deploy/github-package-release.cjs','scripts/deploy/scan-github-release.py',
     'scripts/deploy/github-package-contract.cjs','scripts/deploy/github-package-release.schema.json',
     'scripts/deploy/desktop-release-environment.schema.json','scripts/deploy/package-build-receipt.cjs',
-    'scripts/deploy/package-native-build-receipt.schema.json','scripts/deploy/inspect-shared-release-zip.py',
+    'scripts/deploy/package-native-build-receipt.schema.json','scripts/deploy/package-source-policy.cjs','scripts/deploy/inspect-shared-release-zip.py',
     'scripts/deploy/windows_electron_inspection.py','scripts/deploy/package-windows-publication-acceptance.cjs',
     'scripts/deploy/package-windows-publication-acceptance.schema.json','scripts/deploy/windows-build-output-custody.cjs',
     'scripts/deploy/package-cd-windows-native-input.cjs','packages/desktop-app/shared/desktop-environment.cjs',
