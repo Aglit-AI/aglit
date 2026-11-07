@@ -33,7 +33,8 @@ _WINDOWS_MEMBER_ROLES = {
             'public-tiktok-link', 'tool-git-author', 'inline-message-content-id',
             'synthetic-intro-message-id', 'default-local-user-sentinel',
             'worker-api-key-identity-sentinel', 'public-github-ssh-host',
-            'runtime-manager-alias-template', 'telemetry-template-boundary',
+            'runtime-manager-alias-template', 'managed-invitation-manager-alias-template',
+            'telemetry-template-boundary',
             'gmail-send-as-endpoint', 'gmail-send-endpoint',
         )),
 }
