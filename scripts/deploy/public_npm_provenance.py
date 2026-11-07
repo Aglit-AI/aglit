@@ -159,10 +159,12 @@ class Provenance:
         require(mac_native_source is None or callable(mac_native_source))
         self.mac_native_source = mac_native_source
         self.native_signature_bytes = 0
-        # The observed Windows release needs more than 500 registry fetches.
-        # Bound source proof within the existing 29-minute native guardian;
-        # retain every SRI, archive, entry, byte and exact-member check.
-        self.deadline = time.monotonic() + 1500
+        # Windows inspects both the ZIP and extracted installer; its observed
+        # cold ZIP pass alone takes 27 minutes. Keep source proof inside the
+        # 59-minute native guardian, with four minutes left for safe closure.
+        # Other platforms retain their existing 25-minute proof deadline.
+        # Every SRI, archive, entry, byte and exact-member check still applies.
+        self.deadline = time.monotonic() + (3300 if sys.platform == 'win32' else 1500)
         self.opener = urllib.request.build_opener(RegistryOnly())
 
     def _inventory(self, package, version):
