@@ -39,6 +39,7 @@ function ensurePackageDependencies(directory){
   const result=spawnSync(process.execPath,args,{cwd,stdio:'inherit',shell:false,env:{...process.env,CI:'1'}});
   if(result.error||result.status!==0)throw Object.assign(Error('Package dependency preparation failed; preserve the command output.'),
    {exitCode:result.status===75?75:1});
+  if(windowsDesktop||windowsHost)require('./windows-dependency-links.cjs').repairWindowsDependencyLinks(root);
  }
 }
 module.exports={ensurePackageDependencies};
