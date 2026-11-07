@@ -15,7 +15,9 @@ export async function logoutRemoteAuthSession(params: {
   includeUserOauth?: boolean;
 }): Promise<void> {
   invalidateRemoteDeviceInventory();
-  if (params.includeUserOauth && typeof window !== 'undefined') {
+  if (typeof window !== 'undefined') {
+    // Device approval may replace the reported auth transport while the browser
+    // still has a first-factor cookie. Account sign-out must revoke it too.
     // Authenticate the logout before clearing the browser's current user headers.
     const client = createPublicApiClient({
       baseUrl: window.location.origin,
