@@ -21,17 +21,17 @@ export const LUCAS_MALE_STATES: Partial<Record<AvatarState, AvatarStateAsset>> =
   surprised: { url: '/models/lucas-male-surprised-v5.gif' },
 };
 export const LUCAS_FEMALE_STATES: Partial<Record<AvatarState, AvatarStateAsset>> = {
-  idle: { url: '/models/lucas-female-idle-v3.gif' },
-  looking: { url: '/models/lucas-female-looking-v3.gif' },
-  listening: { url: '/models/lucas-female-listening-v3.gif' },
-  thinking: { url: '/models/lucas-female-thinking-v3.gif' },
-  happy: { url: '/models/lucas-female-happy-v3.gif' },
-  frowning: { url: '/models/lucas-female-frowning-v3.gif' },
-  surprised: { url: '/models/lucas-female-surprised-v3.gif' },
+  idle: { url: '/models/lucas-female-idle-v5.gif' },
+  looking: { url: '/models/lucas-female-looking-v5.gif' },
+  listening: { url: '/models/lucas-female-listening-v5.gif' },
+  thinking: { url: '/models/lucas-female-thinking-v5.gif' },
+  happy: { url: '/models/lucas-female-happy-v5.gif' },
+  frowning: { url: '/models/lucas-female-frowning-v5.gif' },
+  surprised: { url: '/models/lucas-female-surprised-v5.gif' },
 };
 export const STORYBOOK_AVATAR_PRESETS: readonly AvatarAsset[] = [
   { name: 'Lucas', format: 'gif', url: '/models/lucas-male-idle-v5.gif', states: LUCAS_MALE_STATES, mouth: { x: 48.5, y: 38.1, width: 7, height: 2.2 } },
-  { name: 'Lucas · female', format: 'gif', url: '/models/lucas-female-idle-v3.gif', states: LUCAS_FEMALE_STATES, mouth: { x: 50.2, y: 66, width: 6, height: 3 } },
+  { name: 'Lucas · female', format: 'gif', url: '/models/lucas-female-idle-v5.gif', states: LUCAS_FEMALE_STATES, mouth: { x: 44.4, y: 34.8, width: 7, height: 2.2 } },
   { name: 'Lucas · animated sprite', format: 'image', url: '/models/lucas-transparent-sheet-v2.png', spriteSheet: { columns: 2, rows: 1, idleFrame: 0, blinkFrames: [1] }, mouth: { x: 52.7, y: 68.1, width: 6, height: 3 } },
   { name: 'Lucas · portrait', format: 'image', url: '/models/lucas-transparent-v2.png', mouth: { x: 52.7, y: 68.1, width: 6, height: 3 } },
   { name: 'Lucas · original VRM', format: 'vrm', url: '/models/aglit-original.vrm' },
@@ -60,7 +60,7 @@ export function defaultStorybookForEmployee(name?: string | null, voiceGender?: 
   return {
     ...structuredClone(DEFAULT_STORYBOOK),
     avatar: gender === 'feminine'
-      ? { name: 'Lucas · female', format: 'gif', url: '/models/lucas-female-idle-v3.gif', states: LUCAS_FEMALE_STATES, mouth: { x: 50.2, y: 66, width: 6, height: 3 } }
+      ? { name: 'Lucas · female', format: 'gif', url: '/models/lucas-female-idle-v5.gif', states: LUCAS_FEMALE_STATES, mouth: { x: 44.4, y: 34.8, width: 7, height: 2.2 } }
       : { ...STORYBOOK_AVATAR_PRESETS[0], name: 'Lucas · male' },
   };
 }

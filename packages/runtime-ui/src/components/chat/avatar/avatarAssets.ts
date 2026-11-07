@@ -6,6 +6,13 @@ const bundledFemaleLucas = new URL('../../../assets/avatars/lucas-female-v1.png'
 const bundledOfficeBackground = new URL('../../../assets/avatars/lucas-office-blue-v2.png', import.meta.url).href;
 
 const bundledExpressions: Record<string, string> = {
+  '/models/lucas-female-idle-v5.gif': new URL('../../../assets/avatars/lucas-female-idle-v5.gif', import.meta.url).href,
+  '/models/lucas-female-looking-v5.gif': new URL('../../../assets/avatars/lucas-female-looking-v5.gif', import.meta.url).href,
+  '/models/lucas-female-listening-v5.gif': new URL('../../../assets/avatars/lucas-female-listening-v5.gif', import.meta.url).href,
+  '/models/lucas-female-thinking-v5.gif': new URL('../../../assets/avatars/lucas-female-thinking-v5.gif', import.meta.url).href,
+  '/models/lucas-female-happy-v5.gif': new URL('../../../assets/avatars/lucas-female-happy-v5.gif', import.meta.url).href,
+  '/models/lucas-female-frowning-v5.gif': new URL('../../../assets/avatars/lucas-female-frowning-v5.gif', import.meta.url).href,
+  '/models/lucas-female-surprised-v5.gif': new URL('../../../assets/avatars/lucas-female-surprised-v5.gif', import.meta.url).href,
   '/models/lucas-male-idle-v5.gif': new URL('../../../assets/avatars/lucas-male-idle-v5.gif', import.meta.url).href,
   '/models/lucas-male-looking-v5.gif': new URL('../../../assets/avatars/lucas-male-looking-v5.gif', import.meta.url).href,
   '/models/lucas-male-listening-v5.gif': new URL('../../../assets/avatars/lucas-male-listening-v5.gif', import.meta.url).href,

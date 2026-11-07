@@ -1,4 +1,4 @@
-import { LUCAS_MALE_STATES, type StorybookSettings } from './avatarPresentation';
+import { LUCAS_FEMALE_STATES, LUCAS_MALE_STATES, type StorybookSettings } from './avatarPresentation';
 
 /** Older hosts returned their code-owned gray Lucas default without a configured flag. */
 export function normalizeStorybookDefaults(
@@ -14,6 +14,15 @@ export function normalizeStorybookDefaults(
       state.avatar.url === '/models/lucas-transparent-idle-v2.gif' &&
       !state.background.url && state.background.color === '#d8dfd5') {
     return { ...state, background: { ...defaults.background } };
+  }
+  if (state.avatar.url === '/models/lucas-female-idle-v3.gif') {
+    const mouth = state.avatar.mouth;
+    const originalMouth = mouth?.x === 50.2 && mouth.y === 66 && mouth.width === 6 && mouth.height === 3;
+    return { ...state, avatar: { ...state.avatar, url: '/models/lucas-female-idle-v5.gif',
+      states: { ...LUCAS_FEMALE_STATES, ...Object.fromEntries(Object.entries(state.avatar.states ?? {}).map(([name, asset]) => [name,
+        { ...asset, url: asset!.url.replace(/^(\/models\/lucas-female-(?:idle|looking|listening|thinking|happy|frowning|surprised))-v3\.gif$/, '$1-v5.gif') }])) },
+      ...(originalMouth ? { mouth: { x: 44.4, y: 34.8, width: 7, height: 2.2 } } : {}),
+    } };
   }
   if (state.avatar.url === '/models/lucas-male-idle-v3.gif') {
     const mouth = state.avatar.mouth;
