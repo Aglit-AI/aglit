@@ -1,10 +1,8 @@
 'use strict';
 const disabledReviewAccounts = [
   '// Hosted store-review accounts are not part of the self-hosted distribution.',
-  "export const APP_REVIEW_LOGIN_EMAIL = '';",
-  "export const NO_DEVICE_REVIEW_LOGIN_EMAIL = '';",
-  "export const REVIEW_LOGIN_CODE = '';",
   'export const INVITE_QA_LOGIN_EMAILS = [] as const;',
+  'export const isNoDeviceReviewLoginEmail = (_env: unknown, _email: string): boolean => false;',
   'export const isInviteQaLoginEmail = (_env: unknown, _email: string): boolean => false;',
   'export const isFixedReviewLoginEmail = (_env: unknown, _email: string): boolean => false;',
   'export const isFixedReviewLoginCode = (_env: unknown, _email: string, _code: string): boolean => false;',
