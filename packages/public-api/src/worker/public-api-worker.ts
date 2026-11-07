@@ -922,6 +922,110 @@ app.get('/api/devices/relay', async c => {
   }));
 });
 
+// First-factor callbacks must terminate before the mounted user worker's
+// wildcard session middleware. The callback retains state and identity checks.
+// Apple Sign In callback handler
+// Apple uses response_mode=form_post, so this receives a POST with form data
+// We need to redirect the user back to the appropriate client with the tokens
+app.post('/auth/apple/callback', async c => {
+  const native = await handleBuiltinNativeCallback(c.req.raw, c.env, 'apple',
+    async (request, context) => userManagementApp.fetch(request, {...c.env, __aglitNativeBuiltin: context}, c.executionCtx));
+  if (native) return native;
+  try {
+    const formData = await c.req.formData();
+
+    // Apple sends these fields:
+    // - id_token: JWT identity token (always present)
+    // - code: Authorization code (if requested)
+    // - state: The state we sent (for CSRF protection)
+    // - user: JSON string with name info (only on first sign-in!)
+    const idToken = formData.get('id_token') as string | null;
+    const code = formData.get('code') as string | null;
+    const state = formData.get('state') as string | null;
+    const userJson = formData.get('user') as string | null;
+
+    // Error handling - Apple may send error fields
+    const error = formData.get('error') as string | null;
+    if (error) {
+      const errorDescription = formData.get('error_description') as string | null;
+      console.error('Apple Sign In error:', error, errorDescription);
+
+      // Check if this was a desktop flow
+      if (state && state.includes('::desktop::')) {
+        return c.redirect(
+          `aglit-ai://oauth/apple/callback?apple_error=${encodeURIComponent(error)}`
+        );
+      }
+      return c.redirect(`${getAppBaseUrl(c.env)}?apple_error=${encodeURIComponent(error)}`);
+    }
+
+    if (!idToken) {
+      console.error('Apple Sign In callback missing id_token');
+      if (state && state.includes('::desktop::')) {
+        return c.redirect('aglit-ai://oauth/apple/callback?apple_error=missing_token');
+      }
+      return c.redirect(`${getAppBaseUrl(c.env)}?apple_error=missing_token`);
+    }
+
+    // Parse user data if provided (only on first sign-in)
+    let firstName: string | undefined;
+    let lastName: string | undefined;
+    if (userJson) {
+      try {
+        const userData = JSON.parse(userJson) as {
+          name?: { firstName?: string; lastName?: string };
+        };
+        firstName = userData.name?.firstName;
+        lastName = userData.name?.lastName;
+      } catch (e) {
+        console.warn('Failed to parse Apple user data:', e);
+      }
+    }
+
+    // Build redirect URL with tokens
+    const redirectParams = new URLSearchParams({
+      apple_id_token: idToken,
+      ...(code && { apple_code: code }),
+      ...(state && { state }),
+      ...(firstName && { apple_first_name: firstName }),
+      ...(lastName && { apple_last_name: lastName }),
+    });
+
+    // Check if this is a desktop app flow (state contains "desktop" identifier)
+    // Desktop flows redirect to aglit-ai:// deep link scheme
+    if (state && state.includes('::desktop::')) {
+      console.log('🍎 [Apple OAuth] Desktop flow detected, redirecting to aglit-ai:// scheme');
+      return c.redirect(`aglit-ai://oauth/apple/callback?${redirectParams.toString()}`);
+    }
+
+    // Web app flow - redirect to the SPA
+    // IMPORTANT: Redirect to root path (/), NOT /auth/apple/callback
+    // The /auth/apple/callback route is handled by this Worker (for Apple's POST)
+    // so we need to redirect to a path served by Cloudflare Pages (the SPA)
+    const forwardedHost =
+      c.req.header('x-forwarded-host') ||
+      c.req.header('x-original-host') ||
+      c.req.header('host') ||
+      '';
+    const callbackHostname = forwardedHost.split(':')[0]?.trim().toLowerCase() || '';
+    const origin = c.req.header('Origin') || c.req.header('Referer') || '';
+    let originHostname = '';
+    try {
+      originHostname = origin ? new URL(origin).hostname.trim().toLowerCase() : '';
+    } catch {
+      originHostname = '';
+    }
+    const isLocalDev = isLocalDevHostname(callbackHostname) || isLocalDevHostname(originHostname);
+    const redirectBase = isConfiguredInstallationHostname(callbackHostname, c.env)
+      ? getAppBaseUrl(c.env) : isLocalDev ? getLocalAppPublicOrigin() : getAppBaseUrl(c.env);
+
+    return c.redirect(`${redirectBase}/?${redirectParams.toString()}`);
+  } catch (error) {
+    console.error('Apple Sign In callback error:', error);
+    return c.redirect(`${getAppBaseUrl(c.env)}?apple_error=callback_failed`);
+  }
+});
+
 app.route('/api/subdomains', publicSubdomainManagementApp);
 // Public installer handlers must finish before the mounted user worker's
 // wildcard authentication. The consolidated boundary still admits only the
@@ -1167,108 +1271,6 @@ async function handleDemoRequest(c: any) {
     201
   );
 }
-
-// Apple Sign In callback handler
-// Apple uses response_mode=form_post, so this receives a POST with form data
-// We need to redirect the user back to the appropriate client with the tokens
-app.post('/auth/apple/callback', async c => {
-  const native = await handleBuiltinNativeCallback(c.req.raw, c.env, 'apple',
-    async (request, context) => userManagementApp.fetch(request, {...c.env, __aglitNativeBuiltin: context}, c.executionCtx));
-  if (native) return native;
-  try {
-    const formData = await c.req.formData();
-
-    // Apple sends these fields:
-    // - id_token: JWT identity token (always present)
-    // - code: Authorization code (if requested)
-    // - state: The state we sent (for CSRF protection)
-    // - user: JSON string with name info (only on first sign-in!)
-    const idToken = formData.get('id_token') as string | null;
-    const code = formData.get('code') as string | null;
-    const state = formData.get('state') as string | null;
-    const userJson = formData.get('user') as string | null;
-
-    // Error handling - Apple may send error fields
-    const error = formData.get('error') as string | null;
-    if (error) {
-      const errorDescription = formData.get('error_description') as string | null;
-      console.error('Apple Sign In error:', error, errorDescription);
-
-      // Check if this was a desktop flow
-      if (state && state.includes('::desktop::')) {
-        return c.redirect(
-          `aglit-ai://oauth/apple/callback?apple_error=${encodeURIComponent(error)}`
-        );
-      }
-      return c.redirect(`${getAppBaseUrl(c.env)}?apple_error=${encodeURIComponent(error)}`);
-    }
-
-    if (!idToken) {
-      console.error('Apple Sign In callback missing id_token');
-      if (state && state.includes('::desktop::')) {
-        return c.redirect('aglit-ai://oauth/apple/callback?apple_error=missing_token');
-      }
-      return c.redirect(`${getAppBaseUrl(c.env)}?apple_error=missing_token`);
-    }
-
-    // Parse user data if provided (only on first sign-in)
-    let firstName: string | undefined;
-    let lastName: string | undefined;
-    if (userJson) {
-      try {
-        const userData = JSON.parse(userJson) as {
-          name?: { firstName?: string; lastName?: string };
-        };
-        firstName = userData.name?.firstName;
-        lastName = userData.name?.lastName;
-      } catch (e) {
-        console.warn('Failed to parse Apple user data:', e);
-      }
-    }
-
-    // Build redirect URL with tokens
-    const redirectParams = new URLSearchParams({
-      apple_id_token: idToken,
-      ...(code && { apple_code: code }),
-      ...(state && { state }),
-      ...(firstName && { apple_first_name: firstName }),
-      ...(lastName && { apple_last_name: lastName }),
-    });
-
-    // Check if this is a desktop app flow (state contains "desktop" identifier)
-    // Desktop flows redirect to aglit-ai:// deep link scheme
-    if (state && state.includes('::desktop::')) {
-      console.log('🍎 [Apple OAuth] Desktop flow detected, redirecting to aglit-ai:// scheme');
-      return c.redirect(`aglit-ai://oauth/apple/callback?${redirectParams.toString()}`);
-    }
-
-    // Web app flow - redirect to the SPA
-    // IMPORTANT: Redirect to root path (/), NOT /auth/apple/callback
-    // The /auth/apple/callback route is handled by this Worker (for Apple's POST)
-    // so we need to redirect to a path served by Cloudflare Pages (the SPA)
-    const forwardedHost =
-      c.req.header('x-forwarded-host') ||
-      c.req.header('x-original-host') ||
-      c.req.header('host') ||
-      '';
-    const callbackHostname = forwardedHost.split(':')[0]?.trim().toLowerCase() || '';
-    const origin = c.req.header('Origin') || c.req.header('Referer') || '';
-    let originHostname = '';
-    try {
-      originHostname = origin ? new URL(origin).hostname.trim().toLowerCase() : '';
-    } catch {
-      originHostname = '';
-    }
-    const isLocalDev = isLocalDevHostname(callbackHostname) || isLocalDevHostname(originHostname);
-    const redirectBase = isConfiguredInstallationHostname(callbackHostname, c.env)
-      ? getAppBaseUrl(c.env) : isLocalDev ? getLocalAppPublicOrigin() : getAppBaseUrl(c.env);
-
-    return c.redirect(`${redirectBase}/?${redirectParams.toString()}`);
-  } catch (error) {
-    console.error('Apple Sign In callback error:', error);
-    return c.redirect(`${getAppBaseUrl(c.env)}?apple_error=callback_failed`);
-  }
-});
 
 // 404 handler
 app.notFound(c => {
