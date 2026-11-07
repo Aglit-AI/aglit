@@ -34,7 +34,7 @@ import { PathManager } from './src/utils/path-manager';
 import { getSharedRuntimeNodeDirectory } from './hmr-cache';
 import { installHotSwappableHttpHandler } from './hmr-http-handler';
 import { RouterHotSwapRegistry } from './hmr-router-registry';
-import { captureHotModuleGraph, planHotModuleReload, invalidateHotModules, beginHotModuleReplacement, type HotModuleGraph } from './hmr-module-graph';
+import { createRegisteredRouterReload } from './hmr-router-reload';
 
 // Source services import the same script assets as the bundled API.
 for (const extension of ['.py', '.ps1', '.sh']) {
@@ -339,108 +339,22 @@ async function reloadRemoteChatServerIfRunning(context: string): Promise<void> {
   }
 }
 
-async function reloadRouters(changedFiles: string[]): Promise<boolean> {
-  const routerFiles = changedFiles.filter(file => file.includes('/routers/'));
-  if (!routerFiles.length) {
-    return false;
-  }
-
-  // The dependency plan already invalidated affected router modules and their
-  // changed imports. Only the factory composition must also be reevaluated.
-  invalidateHotModules(Object.keys(require.cache).filter(key =>
-    /\/api\/src\/server\.(?:ts|js)$/.test(key.replace(/\\/g, '/'))));
-
-  try {
-    const { buildRouterFactories } = require('./src/server');
-    const entries = buildRouterFactories(cachedServices);
-    const entryByPath = new Map<string, any>();
-    entries.forEach((entry: any) => {
-      entryByPath.set(entry.path, entry);
-      if (entry.aliases) {
-        entry.aliases.forEach((alias: string) => entryByPath.set(alias, entry));
-      }
-    });
-
-    const builtRouters = new Map<any, any>();
-    const swappedPaths: string[] = [];
-    const replacements = new Map<string, any>();
-
-    const { RouteRegistry } = require('./src/utils/route-registry');
-    const registry = RouteRegistry.getInstance();
-    const prepared = registry.prepareReplacement(routerFiles, () => {
-    for (const file of routerFiles) {
-      const paths = routerHotSwap.pathsForSource(file);
-      if (!paths.length) {
-        throw Error('Registered router source unavailable');
-      }
-
-      for (const routerPath of paths) {
-        const entry = entryByPath.get(routerPath);
-        if (!entry) {
-          throw Error('Registered router path unavailable');
-        }
-
-        let router = builtRouters.get(entry);
-        if (!router) {
-          router = registry.withRegistrationOwner(entry.sourceFile, entry.build);
-          builtRouters.set(entry, router);
-        }
-
-        replacements.set(routerPath, router);
-        swappedPaths.push(routerPath);
-      }
-    }
-
-    });
-
-    if (swappedPaths.length > 0) {
-      prepared.commit();
-      routerHotSwap.swapRouters(replacements);
-      console.log(`[HMR] ✅ Swapped routers: ${swappedPaths.join(', ')}`);
-      return true;
-    }
-  } catch (error) {
-    console.error('[HMR] ❌ Router reload failed:', error);
-  }
-
-  return false;
-}
-
-// Retain module edges while a replacement is broken, so a corrective edit is
-// still observed even though its require.cache entry was invalidated.
-let servingModuleGraph: HotModuleGraph = new Map();
+const reloadRegisteredRouters = createRegisteredRouterReload({
+  apiRoot: API_SRC_DIR,
+  routers: routerHotSwap,
+  factories: () => require('./src/server').buildRouterFactories(cachedServices),
+});
 async function reloadFromChanges(changedFiles: string[]) {
   const startTime = Date.now();
-  servingModuleGraph = captureHotModuleGraph(servingModuleGraph);
-  const reloadable = (file: string) =>
-    file.startsWith(API_SRC_DIR.replace(/\\/g, '/') + '/') &&
-    !file.includes('/services/') && !file.includes('/runtime/') &&
-    !/\/utils\/(?:base-router|route-registry)\.(?:ts|js)$/.test(file);
-  const plan = planHotModuleReload(changedFiles, servingModuleGraph,
-    file => routerHotSwap.acceptsSource(file), reloadable);
-  if (!plan.invalidated.length && !plan.unaccepted.length) {
-    console.log(`[HMR] No registered path uses these files (${plan.unused.length} unloaded files)`);
-    return;
-  }
-  // Never replace services, the application, gateways or native control as a
-  // fallback. Global code must be adopted in an explicit owned restart.
-  if (plan.unaccepted.length || !plan.boundaries.length) {
+  const result = reloadRegisteredRouters(changedFiles);
+  if (result.kind === 'unused') {
+    console.log(`[HMR] No registered path uses these files (${result.plan.unused.length} unloaded files)`);
+  } else if (result.kind === 'deferred') {
     console.log('[HMR] Outside registered path boundaries; keeping all handlers and services. Explicit restart required:',
-      plan.unaccepted.map(file => path.relative(API_SRC_DIR, file)).join(', '));
-    return;
+      result.plan.unaccepted.map(file => path.relative(API_SRC_DIR, file)).join(', '));
+  } else {
+    console.log(`[HMR] Accepted registered paths ${result.paths.join(', ')} in ${Date.now() - startTime}ms`);
   }
-  const candidate = beginHotModuleReplacement(plan.invalidated);
-  try {
-    if (!await reloadRouters(plan.boundaries)) {
-      throw Error('Registered path replacement rejected; previous handlers retained');
-    }
-    candidate.commit();
-  } catch (error) {
-    candidate.rollback();
-    throw error;
-  }
-  servingModuleGraph = captureHotModuleGraph();
-  console.log(`[HMR] Accepted only registered paths for ${plan.boundaries.length} source modules in ${Date.now() - startTime}ms`);
 }
 
 // Graceful shutdown
