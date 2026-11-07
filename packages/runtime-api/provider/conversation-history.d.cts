@@ -9,3 +9,6 @@ export function paginatePrimaryTimelineMessages(messages: SessionMessage[], opti
 export function providerMessageType(role: unknown, metadata?: Record<string, unknown>): 'thought' | 'message' | undefined;
 export function resolveAuditedToolPreviewResult(execution: ToolExecutionRecord): unknown;
 export function projectToolExecutionsForChat(executions: ToolExecutionRecord[], includeFullToolData: boolean): ToolExecutionRecord[];
+export const PASTE_TAG_START: '<x_aglit_ai_pasted>';
+export const PASTE_TAG_END: '</x_aglit_ai_pasted>';
+export function stripPastedTags(text: string): string;

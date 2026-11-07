@@ -184,3 +184,26 @@ const projectToolExecutionsForChat = (executions, includeFullToolData) => {
     });
 };
 exports.projectToolExecutionsForChat = projectToolExecutionsForChat;
+
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.PASTE_TAG_END = exports.PASTE_TAG_START = void 0;
+exports.stripPastedTags = stripPastedTags;
+/**
+ * Tags used to wrap pasted content in the chat input for pill rendering
+ */
+const PASTE_TAG_START = '<x_aglit_ai_pasted>';
+exports.PASTE_TAG_START = PASTE_TAG_START;
+const PASTE_TAG_END = '</x_aglit_ai_pasted>';
+exports.PASTE_TAG_END = PASTE_TAG_END;
+/**
+ * Strips <x_aglit_ai_pasted> tags from text, leaving just the content.
+ * These tags are used by the frontend to render pasted content as pills.
+ */
+function stripPastedTags(text) {
+    if (!text)
+        return text;
+    return text
+        .replace(new RegExp(PASTE_TAG_START, 'g'), '')
+        .replace(new RegExp(PASTE_TAG_END, 'g'), '');
+}
