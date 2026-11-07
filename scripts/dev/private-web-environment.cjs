@@ -1,6 +1,6 @@
 'use strict';
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),crypto=require('node:crypto');
-const keys=['VITE_DOMAIN_NAME','VITE_APP_HOST','VITE_PUBLIC_API_BASE_URL','VITE_PUBLIC_CHAT_BASE_URL','VITE_OAUTH_CALLBACK_ORIGIN','VITE_CLI_INSTALL_COMMAND','VITE_MAC_DOWNLOAD_URL','VITE_WINDOWS_DOWNLOAD_URL','VITE_IOS_DOWNLOAD_URL','VITE_ANDROID_DOWNLOAD_URL'];
+const keys=['VITE_DOMAIN_NAME','VITE_APP_HOST','VITE_PUBLIC_API_BASE_URL','VITE_PUBLIC_CHAT_BASE_URL','VITE_OAUTH_CALLBACK_ORIGIN', 'VITE_GOOGLE_WEB_CLIENT_ID', 'VITE_APPLE_CLIENT_ID','VITE_CLI_INSTALL_COMMAND','VITE_MAC_DOWNLOAD_URL','VITE_WINDOWS_DOWNLOAD_URL','VITE_IOS_DOWNLOAD_URL','VITE_ANDROID_DOWNLOAD_URL'];
 const filename=path.join(os.homedir(),'.aglit-ai/development/private-dev-access/public-web-environments.env');
 function configuration(host){
  const environment=['dev.aglit.ai','console.dev.aglit.ai'].includes(host)?'DEV':['staging.aglit.ai','console.staging.aglit.ai'].includes(host)?'STAGING':null;
@@ -16,6 +16,8 @@ function configuration(host){
   if(!value||value.length>2048||/[\x00-\x1f\x7f]/.test(value))throw Error('Invalid public Web setting');
   if(match[2]==='VITE_DOMAIN_NAME'){
    if(value!==(match[1]==='DEV'?'dev':'staging')+'.aglit.ai')throw Error('Environment domain mismatch');
+  }else if(['VITE_GOOGLE_WEB_CLIENT_ID','VITE_APPLE_CLIENT_ID'].includes(match[2])){
+   if(!/^[A-Za-z0-9._-]{1,256}$/.test(value))throw Error('Public OAuth client identifier required');
   }else if(match[2]!=='VITE_CLI_INSTALL_COMMAND'){
    if(!(match[2]==='VITE_PUBLIC_API_BASE_URL'&&value==='/api')){
     const url=new URL(value);if(url.protocol!=='https:'||url.username||url.password)throw Error('HTTPS public Web URL required');
@@ -24,7 +26,7 @@ function configuration(host){
   }
   if(match[1]===environment)values[match[2]]=value;
  }
- for(const key of keys.slice(0,6))if(!values[key])throw Error('Required public Web setting missing');
+ for(const key of ['VITE_DOMAIN_NAME','VITE_APP_HOST','VITE_PUBLIC_API_BASE_URL','VITE_PUBLIC_CHAT_BASE_URL','VITE_OAUTH_CALLBACK_ORIGIN','VITE_CLI_INSTALL_COMMAND'])if(!values[key])throw Error('Required public Web setting missing');
  return values;
 }
 function serveEnvironment(req,res){
