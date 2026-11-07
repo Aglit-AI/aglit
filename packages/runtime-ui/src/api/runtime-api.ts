@@ -3964,7 +3964,11 @@ export class RuntimeAPI {
   /**
    * Check authentication status.
    */
-  async checkAuth(_requestedSessionId?: string): Promise<AuthCheckResponse> {
+  async checkAuth(
+    _requestedSessionId?: string,
+    options?: { signal?: AbortSignal }
+  ): Promise<AuthCheckResponse> {
+    throwIfRequestAborted(options?.signal);
     const forceScopedRemoteAuth = typeof window !== 'undefined' && hasRemoteAccessContext();
     const effectiveContext: ChatContext = forceScopedRemoteAuth ? 'remote' : this.context;
     if (effectiveContext !== 'remote' && isElectronDesktopContext()) {
@@ -3997,7 +4001,7 @@ export class RuntimeAPI {
         ? appendQueryParamIfMissing(pathWithSession, 'lightweight', '1')
         : pathWithSession;
       const scopedAuthPath = authPath;
-      const authCacheKey = shouldUseLightweightSharedAuth
+      const authCacheKey = shouldUseLightweightSharedAuth && !options?.signal
         ? getPublicAuthCacheKey(scopedAuthPath)
         : null;
       if (authCacheKey) {
@@ -4017,7 +4021,9 @@ export class RuntimeAPI {
       const requestPromise = makeRequest<AuthCheckResponse>(
         effectiveContext,
         'GET',
-        scopedAuthPath
+        scopedAuthPath,
+        undefined,
+        options
       );
       if (authCacheKey) {
         publicAuthCheckInflight.set(authCacheKey, requestPromise);
@@ -4025,6 +4031,7 @@ export class RuntimeAPI {
       }
 
       const response = await requestPromise;
+      throwIfRequestAborted(options?.signal);
       if (authCacheKey && response.authenticated !== false) {
         publicAuthCheckCache.set(authCacheKey, {
           expiresAt: Date.now() + PUBLIC_AUTH_CACHE_TTL_MS,
@@ -5244,8 +5251,8 @@ export const runtimeAPI = {
     return getRuntimeAPI().initSession(params);
   },
 
-  checkAuth(requestedSessionId?: string): Promise<AuthCheckResponse> {
-    return getRuntimeAPI().checkAuth(requestedSessionId);
+  checkAuth(requestedSessionId?: string, options?: { signal?: AbortSignal }): Promise<AuthCheckResponse> {
+    return getRuntimeAPI().checkAuth(requestedSessionId, options);
   },
 
   sendMessage(
