@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const {spawn, spawnSync} = require('node:child_process');
+const {superviseDevelopmentMetro} = require('./supervise-development-metro.cjs');
 
 function start(output) {
   const sourceRoot = path.resolve(__dirname, '../../..');
@@ -39,7 +40,8 @@ function start(output) {
   Object.assign(env, {NODE_ENV: 'development', EXPO_OFFLINE: '1', EXPO_NO_TELEMETRY: '1', TMPDIR: path.join(output, 'metro-tmp')});
   fs.mkdirSync(env.TMPDIR, {recursive: true, mode: 0o700});
   // One worker runs transforms inside Metro's HTTP process; two keep it responsive.
-  const child = spawn(process.execPath, [__filename, '--metro-child', 'start', '--dev-client', '--scheme', manifest.scheme, '--localhost', '--port', '57882', '--max-workers', '2'], {cwd: path.join(output, 'source/packages/mobile-app'), env, stdio: 'inherit'});
+  const child = spawn(process.execPath, [__filename, '--metro-child', 'start', '--dev-client', '--scheme', manifest.scheme, '--localhost', '--port', '57882', '--max-workers', '2'], {cwd: path.join(output, 'source/packages/mobile-app'), env, stdio: ['inherit', 'inherit', 'inherit', 'ipc']});
+  superviseDevelopmentMetro(child, manifest.metroOrigin);
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => child.kill(signal));
   child.once('error', error => {console.error(error.message); process.exitCode = 1;});
   child.once('exit', code => process.exit(code ?? 1));
@@ -47,6 +49,8 @@ function start(output) {
 }
 module.exports = {start};
 if (require.main === module && process.argv[2] === '--metro-child') {
+  // A LaunchAgent restart must not leave an orphan holding the private port.
+  if (process.connected) process.once('disconnect', () => process.exit(1));
   // Expo 54's --localhost changes advertised URLs but omits the listen host.
   // Scope the missing bind option to this process, preserving shared installs.
   const cliPackage = require.resolve('@expo/cli/package.json');
