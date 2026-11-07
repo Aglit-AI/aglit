@@ -88,6 +88,7 @@ export class OnDeviceComputer {
   private providerConnected = false;
   initialProviderReady: Promise<boolean> = Promise.resolve(false);
   private selectedProvider: MobileOAuthProvider = 'codex';
+  private localProviderPreview = false;
   private activeTurn: AbortController | null = null;
   private activeTerminal: AbortController | null = null;
   private desktopListeners = new Set<() => void>();
@@ -105,7 +106,7 @@ export class OnDeviceComputer {
     this.configuration = configuration; this.selectedProvider = configuration?.provider ?? 'codex';
     this.workspace = new MobileWorkspace(saved, snapshot => storage.saveWorkspace(snapshot), () => this.workspaceListeners.forEach(listener => listener()));
     this.terminal = new MobileTerminal(this.workspace as MobileWorkspace, async url => (await this.browserAction({ action: 'browser_navigate', url })).text);
-    this.adapter = new MobileCodexAdapter((input, signal, execution, _id, riskScore) => this.executeTool(input, signal, execution, undefined, riskScore), event => this.emit(event), undefined, () => ({ namespace: storage.providerNamespace, provider: this.selectedProvider, model: this.modelSelection?.model ?? this.configuration?.model, proxyDeviceId: mobileModelProxyDevice(this.modelSelection), sharedModels: this.sharedModels }));
+    this.adapter = new MobileCodexAdapter((input, signal, execution, _id, riskScore) => this.executeTool(input, signal, execution, undefined, riskScore), event => this.emit(event), undefined, () => ({ namespace: storage.providerNamespace, provider: this.selectedProvider, model: this.modelSelection?.model ?? this.configuration?.model, proxyDeviceId: this.localProviderPreview ? undefined : mobileModelProxyDevice(this.modelSelection), sharedModels: this.sharedModels }));
     // The closure is the native capability. No HTTP server, IDs, or web-page messages grant access.
     const transport: RuntimeApiTransport = async request => {
       const schema = RUNTIME_API_ROUTE_DEFS[request.operationId]?.requestBodySchema;
@@ -201,11 +202,13 @@ export class OnDeviceComputer {
   stop() { this.activeTurn?.abort(); this.activeTerminal?.abort(); }
   get configuredProvider(): MobileOAuthProvider { return this.configuration?.provider ?? 'codex'; }
   providerSupported(provider: MobileOAuthProvider) { return this.adapter.supports(provider); }
-  selectProvider(provider: MobileOAuthProvider) {
+  selectProvider(provider: MobileOAuthProvider, localAccounts = false) {
     if (this.activeTurn || this.providerBusy) throw new Error('Wait for the current provider operation');
-    if (this.selectedProvider === provider) return;
+    if (this.selectedProvider === provider && this.localProviderPreview === localAccounts) return;
     if (!this.providerSupported(provider)) throw new Error('This OAuth provider is unavailable in this native build');
     if (!this.configuration) this.modelSelection = null;
+    // Local settings previews retain the saved source until Save or cancellation.
+    this.localProviderPreview = localAccounts;
     this.selectedProvider = provider; this.providerConnected = false; this.adapter.clear();
     bindNativeCodexAccount(this.storage.providerNamespace, provider);
   }

@@ -12,17 +12,17 @@ export function createMobileAgentSetup(computer: OnDeviceComputer, options: {
   let alive = true, abandoned = false, operation: AbortController | null = null;
   let selected: MobileOAuthProvider = computer.configuredProvider;
   const current = () => { if (!alive) throw new Error('Computer setup closed'); };
-  const choose = (provider: MobileOAuthProvider) => { computer.selectProvider(provider); selected = provider; };
+  const choose = (provider: MobileOAuthProvider, localAccounts = options.editing()) => { computer.selectProvider(provider, localAccounts); selected = provider; };
   const finish = (controller: AbortController) => {
     if (operation !== controller) return;
     operation = null;
-    if (!alive || abandoned) choose(computer.configuredProvider);
+    if (!alive || abandoned) choose(computer.configuredProvider, false);
   };
   const adapter: MobileAgentSetupAdapter = {
     version: 1, kind: 'mobile',
     async getState(input) {
       const request = parseMobileAgentSetupStateInput(input); current();
-      if (request && request.provider !== selected) choose(request.provider);
+      if (request) choose(request.provider);
       const supported = computer.providerSupported(selected);
       const connected = supported && await computer.providerStatus();
       const models = connected ? await computer.providerModels() : [];
@@ -66,8 +66,8 @@ export function createMobileAgentSetup(computer: OnDeviceComputer, options: {
         await options.saved(value.employeeName);
       } finally { finish(controller); }
     },
-    async resetProviderSelection() { current(); abandoned = true; operation?.abort(); if (!operation) choose(computer.configuredProvider); },
-    async cancel() { current(); abandoned = true; operation?.abort(); if (!operation) choose(computer.configuredProvider); options.cancelled(); },
+    async resetProviderSelection() { current(); abandoned = true; operation?.abort(); if (!operation) choose(computer.configuredProvider, false); },
+    async cancel() { current(); abandoned = true; operation?.abort(); if (!operation) choose(computer.configuredProvider, false); options.cancelled(); },
   };
-  return { adapter, dispose() { alive = false; operation?.abort(); operation = null; if (selected !== computer.configuredProvider) { try { choose(computer.configuredProvider); } catch { /* The active operation retains its own cancellation lease. */ } } } };
+  return { adapter, dispose() { alive = false; operation?.abort(); operation = null; try { choose(computer.configuredProvider, false); } catch { /* The active operation retains its own cancellation lease. */ } } };
 }
