@@ -152,6 +152,8 @@ export type ChatDialogProps = {
    * and terminal pages use this to keep their existing stream host mounted.
    */
   suppressPublicStreamPane?: boolean;
+  /** Fit the page-owned desktop viewer into this presentation slot without another peer. */
+  onAvatarMonitorTargetChange?: (target: HTMLElement | null) => void;
   /** Preview owned by the surrounding stream stage, sharing the normal thumbnail row. */
   additionalStreamPreview?: ReactNode;
   /**

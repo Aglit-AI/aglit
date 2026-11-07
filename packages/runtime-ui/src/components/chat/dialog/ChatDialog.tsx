@@ -5649,6 +5649,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     null
   );
   const [avatarMonitorTarget, setAvatarMonitorTarget] = useState<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const report = props.onAvatarMonitorTargetChange;
+    if (!report) return;
+    report(avatarMonitorActive ? avatarMonitorTarget : null);
+    return () => report(null);
+  }, [props.onAvatarMonitorTargetChange, avatarMonitorActive, avatarMonitorTarget, employeeId, sessionIdForStreams, effectiveRemoteDeviceId]);
   const [expandedLiveStreamTarget, setExpandedLiveStreamTarget] = useState<HTMLDivElement | null>(
     null
   );

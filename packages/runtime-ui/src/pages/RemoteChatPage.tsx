@@ -1197,6 +1197,7 @@ interface RemoteChatPageProps {
   publicStreamSessionIdOverride?: string | null;
   embeddedPanel?: boolean;
   additionalStreamPreview?: React.ReactNode;
+  onAvatarMonitorTargetChange?: (target: HTMLElement | null) => void;
   chatParticipants?: MiniChatDescriptor['participants'];
   onEmbeddedClose?: () => void;
   onRequestStreamSelect?: () => void;
@@ -1333,6 +1334,7 @@ function ResolvedRemoteChatPage({
   publicStreamSessionIdOverride = null,
   embeddedPanel = false,
   additionalStreamPreview,
+  onAvatarMonitorTargetChange,
   chatParticipants,
   onEmbeddedClose,
   onRequestStreamSelect,
@@ -6718,6 +6720,7 @@ function ResolvedRemoteChatPage({
             headerVariant="publicChat"
             suppressHeaderBorder={embeddedPanel || isMobileEmbed}
             suppressPublicStreamPane={embeddedPanel}
+            onAvatarMonitorTargetChange={onAvatarMonitorTargetChange}
             additionalStreamPreview={additionalStreamPreview}
             onRequestStreamSelect={onRequestStreamSelect}
             onBack={embeddedPanel ? onEmbeddedClose : isMobileEmbed ? handleMobileBack : undefined}
