@@ -560,12 +560,12 @@ class FolderSyncCore {
       }
       const peers=[...unique.values()],source=record.folder.source;
       const primary=source?peers.find(peer=>JSON.stringify(peer)===JSON.stringify(source)):undefined;
-      const others=peers.filter(peer=>peer!==primary),cursor=this.peerCursors.get(key)||0;
+      const others=peers.filter(peer=>peer!==primary),peerKey=scope.employeeId+'/'+folderId,cursor=this.peerCursors.get(peerKey)||0;
       // Keep the configured source responsive even when another enrolled peer is
       // offline. Rotate the remaining peers across existing bounded passes.
       const selected=primary?[primary]:[];
       for(let i=0;i<Math.min(primary?1:2,others.length);i++)selected.push(others[(cursor+i)%others.length]);
-      this.peerCursors.set(key,others.length?(cursor+selected.length-(primary?1:0))%others.length:0);
+      this.peerCursors.set(peerKey,others.length?(cursor+selected.length-(primary?1:0))%others.length:0);
       const failures=[];let connected=0,pending=selected.length<peers.length;
       for(const peer of selected){try{pending=await this.synchronize(record,peer,authentication)||pending;connected++;}catch(error){failures.push(error);}}
       if(failures.length&&!connected)throw failures[0];
