@@ -356,9 +356,9 @@ export class EmployeeManagementService {
       await this.remoteAccessService.getRegisteredDeviceId();
     }
     let identity = readInstalledEmployeeIdentity(this.storageManager.userDataPath);
-    // Scoped native packages need the same persistent local assignment as source
-    // Dev. This creates no account session, enrollment or remote authorization.
-    if (!identity && (isSourceDevelopmentSdkRuntime() ||
+    // Installed Computer Use and scoped native packages need the same persistent
+    // local assignment as source Dev. This creates no account session, enrollment or remote authorization.
+    if (!identity && (process.argv.includes('--computer-use') || isSourceDevelopmentSdkRuntime() ||
         require('../../../../shared/desktop-environment.cjs').packagedDescriptor())) {
       if (!this.remoteAccessService) throw new Error('Original device identity unavailable');
       const deviceId = await this.remoteAccessService.getRegisteredDeviceId();
