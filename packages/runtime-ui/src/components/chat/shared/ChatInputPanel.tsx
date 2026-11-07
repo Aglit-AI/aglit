@@ -40,7 +40,7 @@ import {
   resolveAttachmentPreview,
 } from './chatInputAttachmentUtils';
 import { resolveChatInputPlaceholder } from './chatInputPlaceholder';
-import { resolveChatInputPrimaryActionMode } from './chatInputPrimaryAction';
+import { resolveChatInputPrimaryActionMode, shouldShowComposerVoiceAction } from './chatInputPrimaryAction';
 import { useMobileChatViewport } from './useMobileChatViewport';
 import { useMobileVoiceComposerFocus } from './useMobileVoiceComposerFocus';
 
@@ -383,11 +383,12 @@ export const ChatInputPanel = memo(function ChatInputPanel({
       : 'min-h-9 px-3 py-2 overflow-y-auto';
   const hasAttachment = pendingAttachments.length > 0;
   const keepVoiceAction = isVoiceActive && !hasContent && !hasAttachment;
-  const shouldShowSpeakAction =
-    voiceAvailable && (keepVoiceAction || (!hasContent && !hasAttachment && !onAbort && !activeSessionHasRun));
+  const composerRunActive = Boolean(onAbort) || activeSessionHasRun || isStreaming;
+  const shouldShowSpeakAction = keepVoiceAction || (!composerRunActive && shouldShowComposerVoiceAction({ voiceAvailable, hasTextDraft: hasContent, hasPendingAttachments: hasAttachment }));
+  const showVoiceButton = shouldShowSpeakAction || (composerRunActive && (voiceAvailable || isVoiceActive));
   const primaryActionMode = resolveChatInputPrimaryActionMode({
     hasAbortAction: Boolean(onAbort),
-    canEnqueueMessage: shouldShowEnqueueButton,
+    canEnqueueMessage: shouldShowEnqueueButton && composerRunActive,
     hasPendingAttachments: hasAttachment,
     showSpeakAction: shouldShowSpeakAction,
     keepVoiceAction: voiceAvailable && keepVoiceAction,
@@ -702,7 +703,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
                 ) : null}
               </button>
             )}
-            {voiceModeButton}
+            {showVoiceButton && voiceModeButton}
 
             {/* Stop button or Send button */}
             {primaryActionMode === 'stop' ? (
