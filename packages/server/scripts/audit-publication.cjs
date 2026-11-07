@@ -25,6 +25,7 @@ function auditPublicationTar(file,{sourceRoot=path.resolve(__dirname,'../../..')
   if(!Array.isArray(review)||review.length!==3||review.some(value=>typeof value!=='string'||!value))throw Error('Retired review-data privacy guard is unavailable');
   const members=execFileSync('/usr/bin/tar',['-tzf',file],{encoding:'utf8'}).trim().split('\n');
   for(const member of members){
+    console.log('Publication audit inspecting '+member);
     const bytes=execFileSync('/usr/bin/tar',['-xOzf',file,member],{maxBuffer:128*1024*1024});
     privacy.assertPrivateIdentityAbsent(bytes);
     const text=bytes.toString('utf8'),decoded=text.replace(/\\(?:u00|x)([a-f0-9]{2})/gi,(_,v)=>String.fromCharCode(parseInt(v,16)));
