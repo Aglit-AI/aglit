@@ -1,0 +1,122 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Exact public native Desktop environment identity",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "apiPort",
+        "environment",
+        "appId",
+        "productName",
+        "profileName",
+        "scheme",
+        "appOrigin",
+        "webauthnHost",
+        "browserHost"
+      ],
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 2
+        },
+        "apiPort": {
+          "type": "integer",
+          "const": 59417
+        },
+        "environment": {
+          "type": "string",
+          "const": "dev"
+        },
+        "appId": {
+          "type": "string",
+          "const": "ai.aglit.desktop.dev"
+        },
+        "productName": {
+          "type": "string",
+          "const": "Aglit Computer Use (Dev)"
+        },
+        "profileName": {
+          "type": "string",
+          "const": "Aglit AI (Dev)"
+        },
+        "scheme": {
+          "type": "string",
+          "const": "aglit-ai-dev"
+        },
+        "appOrigin": {
+          "type": "string",
+          "const": "https://dev.aglit.ai"
+        },
+        "webauthnHost": {
+          "type": "string",
+          "const": "com.aglit.desktop_webauthn.dev"
+        },
+        "browserHost": {
+          "type": "string",
+          "const": "ai.aglit.browser_use.dev"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "apiPort",
+        "environment",
+        "appId",
+        "productName",
+        "profileName",
+        "scheme",
+        "appOrigin",
+        "webauthnHost",
+        "browserHost"
+      ],
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 2
+        },
+        "apiPort": {
+          "type": "integer",
+          "const": 59517
+        },
+        "environment": {
+          "type": "string",
+          "const": "staging"
+        },
+        "appId": {
+          "type": "string",
+          "const": "ai.aglit.desktop.staging"
+        },
+        "productName": {
+          "type": "string",
+          "const": "Aglit Computer Use (Staging)"
+        },
+        "profileName": {
+          "type": "string",
+          "const": "Aglit AI (Staging)"
+        },
+        "scheme": {
+          "type": "string",
+          "const": "aglit-ai-staging"
+        },
+        "appOrigin": {
+          "type": "string",
+          "const": "https://staging.aglit.ai"
+        },
+        "webauthnHost": {
+          "type": "string",
+          "const": "com.aglit.desktop_webauthn.staging"
+        },
+        "browserHost": {
+          "type": "string",
+          "const": "ai.aglit.browser_use.staging"
+        }
+      }
+    }
+  ]
+}

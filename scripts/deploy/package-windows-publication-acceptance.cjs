@@ -74,9 +74,8 @@ async function admit(options) {
   files.directory(sourceRoot);
   const stateDirectory = path.join(sourceRoot, '.deploy-state');
   files.directory(stateDirectory, true);
-  need(buildReceiptPath === path.join(stateDirectory, packageName + '-package.json'), denied);
-  const acceptancePath = path.join(stateDirectory, 'windows-publication-acceptance-' + channel + '.json');
-  const continuousPath = path.join(stateDirectory, 'windows-publication-policy.json');
+  need(typeof buildReceiptPath==='string' && path.dirname(buildReceiptPath)===stateDirectory && [packageName+'-package.json',...(packageName==='desktop-app'?['desktop-app-dev-package.json','desktop-app-staging-package.json']:[])].includes(path.basename(buildReceiptPath)), denied);
+  let acceptancePath, continuousPath;
   const held = [], parents = []; let assets, closed = false;
   const parent = (file, privateOnly = false) => {
     files.directory(file, privateOnly);
@@ -93,6 +92,10 @@ async function admit(options) {
     parent(sourceRoot); parent(stateDirectory, true);
     const originalBuild = privateSnapshot(buildReceiptPath, held), built = parsePrivateJson(originalBuild.original.bytes);
     validateBuild(built, packageName, 'win');
+    const scope=built.aglitDesktopEnvironment?.environment;
+    need(buildReceiptPath===path.join(stateDirectory,packageName+(scope?'-'+scope:'')+'-package.json'),denied);
+    acceptancePath=path.join(stateDirectory,'windows-publication-acceptance-'+channel+(scope?'-'+scope:'')+'.json');
+    continuousPath=path.join(stateDirectory,'windows-publication-policy'+(scope?'-'+scope:'')+'.json');
     need(built.windowsSigningPolicy === 'unsigned-build-only' && built.source === source && built.version === version, denied);
     // Read only the original producer's fixed reserved output shape, never an
     // arbitrary directory supplied by an acceptance record.
@@ -102,7 +105,7 @@ async function admit(options) {
       relative[1].startsWith(prefix) && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(relative[1].slice(prefix.length)) &&
       (packageName === 'host-app' || relative[2] === 'artifacts'), denied);
     for (let i = 1; i <= relative.length; i++) parent(path.join(sourceRoot, ...relative.slice(0, i)));
-    const expectedNames = assetNames(version, 'win', packageName);
+    const expectedNames = assetNames(version, 'win', packageName,built.aglitDesktopEnvironment);
     const continuousFile = privateSnapshot(continuousPath, held, true);
     let continuous;
     if (continuousFile) {
@@ -125,7 +128,7 @@ async function admit(options) {
       if (!continuousFile) parents.push(() => { need(files.read(continuousPath) === null, denied); });
       const approvalFile = privateSnapshot(acceptancePath, held), approval = parsePrivateJson(approvalFile.original.bytes);
       need(fields(approval, schema) && approval.package === packageName && approval.sourceCommit === source && approval.version === version &&
-        approval.channel === channel && approval.buildReceiptSha256 === originalBuild.original.sha256 &&
+        JSON.stringify(approval.aglitDesktopEnvironment)===JSON.stringify(built.aglitDesktopEnvironment) && approval.channel === channel && approval.buildReceiptSha256 === originalBuild.original.sha256 &&
         sameAssets(approval.assets, built.assets), denied);
       need(JSON.stringify(approval.assets.map(row => row.name)) === JSON.stringify(expectedNames), denied);
     }

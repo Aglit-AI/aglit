@@ -43,6 +43,12 @@ function capturePublicationSource(directory, source, reviewDirectory = directory
     'scripts/deploy/npm-publishing-client.cjs','scripts/deploy/npm-runtime-readiness.cjs','scripts/deploy/npm-package-release.cjs',
     'scripts/deploy/npm-runtime-contract.cjs','scripts/deploy/npm-desktop-runtime.schema.json',
     'scripts/deploy/github-package-release.cjs','scripts/deploy/scan-github-release.py',
+    'scripts/deploy/github-package-contract.cjs','scripts/deploy/github-package-release.schema.json',
+    'scripts/deploy/desktop-release-environment.schema.json','scripts/deploy/package-build-receipt.cjs',
+    'scripts/deploy/package-native-build-receipt.schema.json','scripts/deploy/inspect-shared-release-zip.py',
+    'scripts/deploy/windows_electron_inspection.py','scripts/deploy/package-windows-publication-acceptance.cjs',
+    'scripts/deploy/package-windows-publication-acceptance.schema.json','scripts/deploy/windows-build-output-custody.cjs',
+    'scripts/deploy/package-cd-windows-native-input.cjs','packages/desktop-app/shared/desktop-environment.cjs',
     'scripts/deploy/public_technical_literal_provenance.py','scripts/deploy/public-technical-literal-provenance.json',
     'scripts/deploy/public_renderer_literal_provenance.py',
     'scripts/deploy/public-electron-windows-provenance.json','scripts/deploy/public-electron-windows-provenance.cjs','scripts/deploy/public_electron_windows_sources.py',
@@ -52,7 +58,7 @@ function capturePublicationSource(directory, source, reviewDirectory = directory
     'scripts/deploy/windows-release-inspector.cjs',
     'scripts/deploy/verify-native-elicitation.cjs',
     'scripts/deploy/pipeline-publication-source-admission.cjs'];
-  const held = new Map();
+  const held = new Map(), absent = [];
   function codeSnapshot(file) {
     files.canonical(file); const before = fs.lstatSync(file,{bigint:true});
     need(before.isFile() && !before.isSymbolicLink() && before.nlink === 1n && before.size > 0n && before.size <= 1048576n &&
@@ -66,29 +72,47 @@ function capturePublicationSource(directory, source, reviewDirectory = directory
       return {bytes,stamp:stamp(before)};
     } finally { fs.closeSync(fd); }
   }
-  if(paths.length) {
-    need(paths.length <= allowed.length && paths.every(name => allowed.includes(name)), 'NPM_RUNTIME_CLEAN_SOURCE_REQUIRED');
+  // Snapshot the explicit dependency closure as well as overrides. A new file
+  // receives no authority from being untracked: only this reviewed schema may
+  // extend an older artifact tree, with exact committed review bytes.
+  const addedPath = 'scripts/deploy/desktop-release-environment.schema.json';
+  const sourceHas = name => {
+    try { execFileSync('git',['cat-file','-e',source+':'+name],{cwd:directory,timeout:15000,stdio:'ignore'}); return true; }
+    catch { return false; }
+  };
+  const added = !sourceHas(addedPath) && fs.existsSync(path.join(directory,addedPath));
+  need(paths.length <= allowed.length && paths.every(name => allowed.includes(name)), 'NPM_RUNTIME_CLEAN_SOURCE_REQUIRED');
+  const overrides = new Set(paths.concat(added ? [addedPath] : []));
+  let reviewed;
+  if(overrides.size) {
     files.directory(reviewDirectory);
     const {repositoryIdentity} = require('../../packages/pipeline-app/src/device-pipeline-repository.cjs');
     need(repositoryIdentity(git(directory,['remote','get-url','origin'])) === repositoryIdentity(git(reviewDirectory,['remote','get-url','origin'])), 'NPM_RUNTIME_TOOLING_REPOSITORY');
-    const reviewed = staging ? git(reviewDirectory,['ls-remote','origin','refs/heads/dev']).split(/\s/)[0] : git(reviewDirectory,['rev-parse','refs/remotes/origin/master']);
+    reviewed = staging ? git(reviewDirectory,['ls-remote','origin','refs/heads/dev']).split(/\s/)[0] : git(reviewDirectory,['rev-parse','refs/remotes/origin/master']);
     need(/^[a-f0-9]{40}$/.test(reviewed), 'NPM_RUNTIME_TOOLING_SOURCE');
     if (!staging) execFileSync('git',['merge-base','--is-ancestor',source,reviewed],{cwd:directory,timeout:15000,stdio:'ignore'});
-    for(const name of paths) {
-      const file = path.join(directory,name), current = codeSnapshot(file);
-      const expected = execFileSync('git',['show',reviewed+':'+name],{cwd:directory,timeout:15000,maxBuffer:1024**2});
-      need(current.bytes.equals(expected), 'NPM_RUNTIME_TOOLING_SOURCE');
-      held.set(file,current);
-    }
-    console.log(JSON.stringify({phase:'publication-tooling-source',sourceCommit:source,toolingCommit:reviewed,files:paths}));
   }
+  for(const name of allowed) {
+    const file = path.join(directory,name), exists = fs.existsSync(file), original = sourceHas(name);
+    if(!exists && !original && !overrides.has(name)) { absent.push(file); continue; }
+    need(original || name === addedPath && overrides.has(name), 'NPM_RUNTIME_TOOLING_SOURCE');
+    const current = codeSnapshot(file);
+    const expected = execFileSync('git',['show',(overrides.has(name) ? reviewed : source)+':'+name],{cwd:directory,timeout:15000,maxBuffer:1024**2});
+    need(current.bytes.equals(expected), 'NPM_RUNTIME_TOOLING_SOURCE');
+    held.set(file,current);
+  }
+  if(overrides.size) console.log(JSON.stringify({phase:'publication-tooling-source',sourceCommit:source,toolingCommit:reviewed,files:[...overrides].sort()}));
   return () => {
-    need(git(directory,['rev-parse','HEAD']) === source && JSON.stringify(changed()) === JSON.stringify(paths), 'NPM_RUNTIME_CLEAN_SOURCE_REQUIRED');
+    need(git(directory,['rev-parse','HEAD']) === source && JSON.stringify(changed()) === JSON.stringify(paths) &&
+      (!sourceHas(addedPath) && fs.existsSync(path.join(directory,addedPath))) === added, 'NPM_RUNTIME_CLEAN_SOURCE_REQUIRED');
+    need(absent.every(file => !fs.existsSync(file)), 'NPM_RUNTIME_TOOLING_SOURCE');
     for(const [file,snapshot] of held) { const current = codeSnapshot(file); need(current.stamp === snapshot.stamp && current.bytes.equals(snapshot.bytes), 'NPM_RUNTIME_TOOLING_SOURCE'); }
   };
 }
 // Independent operators keep immutable source selections in their own fixed
 // namespace. The legacy default remains unchanged for in-flight publications.
+function selectedEnvironment() { const identity = builds.selectedEnvironment('desktop-app'); const cli = process.env.AGLIT_CLI_ENVIRONMENT; need(cli === undefined || cli === (identity?.environment || 'production'), 'NPM_RUNTIME_ENVIRONMENT_CONFLICT'); return identity; }
+function buildStateFile() { const identity = selectedEnvironment(); return path.join(root, '.deploy-state', 'desktop-app' + (identity ? '-' + identity.environment : '') + '-package.json'); }
 function stagingDirectory() {
   const owner = process.env.AGLIT_CLI_STAGING_OWNER;
   need(owner === undefined || typeof owner === 'string' && /^[a-f0-9-]{36}$/.test(owner), 'NPM_RUNTIME_STAGING_OWNER');
@@ -159,9 +183,10 @@ function stagingBuildSelection(source, built, held) {
 async function original({publication = true, channel, acceptance} = {}) {
   need(typeof publication === 'boolean', 'NPM_RUNTIME_PREPARATION_MODE');
   const native = platform(); need(native, 'NPM_RUNTIME_NATIVE_PLATFORM');
-  const file = path.join(root, '.deploy-state/desktop-app-package.json'), held = files.read(file);
+  const file = buildStateFile(), held = files.read(file);
   need(held, 'NPM_RUNTIME_SELECTED_BUILD_REQUIRED');
   const built = JSON.parse(held.bytes); builds.validateBuild(built, 'desktop-app', native);
+  need(same(built.aglitDesktopEnvironment, selectedEnvironment()), 'NPM_RUNTIME_SELECTED_ENVIRONMENT');
   const acceptanceContext = {packageName:'desktop-app',sourceRoot:root,source:built.source,version:built.version,channel,buildReceiptPath:file};
   const acceptedPolicy = native === 'win' && built.windowsSigningPolicy === 'unsigned-build-only'
     ? require('./package-windows-publication-acceptance.cjs').publicationPolicy(acceptance, acceptanceContext) : null;
@@ -187,7 +212,7 @@ async function withOriginal(channel, options, action) {
   let acceptance;
   try {
     if (platform() === 'win') {
-      const file = path.join(root, '.deploy-state/desktop-app-package.json'), held = files.read(file);
+      const file = buildStateFile(), held = files.read(file);
       need(held, 'NPM_RUNTIME_SELECTED_BUILD_REQUIRED');
       const built = JSON.parse(held.bytes);
       if (built.windowsSigningPolicy === 'unsigned-build-only') acceptance = await require('./package-windows-publication-acceptance.cjs').admit({
@@ -225,7 +250,7 @@ function splitArchive(archive, runtime, directory, staging = false) {
     need(stamp(fs.fstatSync(fd, {bigint: true})) === stamp(before), 'NPM_RUNTIME_ARCHIVE_CHANGED');
     for (let index = 0; position < Number(before.size); index++) {
       need(index < 32, 'NPM_RUNTIME_PART_BUDGET');
-      const suffix = String(index).padStart(2, '0'), version = contract.runtimeVersion(runtime.version, runtime.platform, staging ? runtime.sourceCommit : undefined) + '.part-' + suffix;
+      const suffix = String(index).padStart(2, '0'), version = contract.runtimeVersion(runtime.version, runtime.platform, staging ? runtime.sourceCommit : undefined, runtime.aglitDesktopEnvironment) + '.part-' + suffix;
       const output = path.join(directory, 'part-' + suffix); files.exclusiveDirectory(output); files.exclusiveDirectory(path.join(output, 'runtime'));
       const file = path.join(output, 'runtime/part.bin'), target = fs.openSync(file, 'wx', 0o644);
       const part256 = crypto.createHash('sha256'), part512 = crypto.createHash('sha512'); let size = 0;
@@ -248,17 +273,17 @@ function splitArchive(archive, runtime, directory, staging = false) {
   contract.descriptor(descriptor);
   const output = path.join(directory, 'descriptor'); files.exclusiveDirectory(output);
   const dependencies = Object.fromEntries(descriptor.chunks.map(part => [part.installName, 'npm:@aglit-ai/cli@' + part.version]));
-  const version = contract.runtimeVersion(runtime.version, runtime.platform, staging ? runtime.sourceCommit : undefined);
+  const version = contract.runtimeVersion(runtime.version, runtime.platform, staging ? runtime.sourceCommit : undefined, runtime.aglitDesktopEnvironment);
   const content = payload(output, 'runtime/desktop-runtime.json', Buffer.from(json(descriptor)));
-  packages.push(savePackage(output, 'descriptor', packageManifest(version, runtime.platform, runtime.windowsSigningPolicy ? 'Verified Aglit Desktop runtime' : 'Signed Aglit Desktop runtime', content.path, {dependencies}), content));
+  packages.push(savePackage(output, 'descriptor', packageManifest(version, runtime.platform, runtime.windowsSigningPolicy ? 'Verified Aglit Desktop runtime' : 'Signed Aglit Desktop runtime', content.path, {...(runtime.aglitDesktopEnvironment ? {aglitDesktopEnvironment:runtime.aglitDesktopEnvironment} : {}), dependencies}), content));
   return {runtime: descriptor, packages};
 }
 function runtimeBase(context) {
-  const base = path.join(os.homedir(), '.aglit-ai/pipelines/staging/npm-runtime-' + context.built.platform);
+  const base = path.join(os.homedir(), '.aglit-ai/pipelines/staging/npm-runtime-' + context.built.platform + (context.built.aglitDesktopEnvironment ? '-' + context.built.aglitDesktopEnvironment.environment : ''));
   return context.staging ? path.join(base,'staging-'+context.built.source.slice(0,12)) : base;
 }
 function selectedRuntimeVersion(context) {
-  return contract.runtimeVersion(context.built.version,context.built.platform,context.staging ? context.built.source : undefined);
+  return contract.runtimeVersion(context.built.version,context.built.platform,context.staging ? context.built.source : undefined,context.built.aglitDesktopEnvironment);
 }
 async function prepare(context, retainedOnly = false) {
   need(typeof retainedOnly === 'boolean', 'NPM_RUNTIME_PREPARATION_MODE');
@@ -271,6 +296,7 @@ async function prepare(context, retainedOnly = false) {
     need(plan.kind === 'aglit-npm-runtime-plan-v1' && plan.sourceCommit === context.built.source && plan.buildReceiptSha256 === context.held.sha256, 'NPM_RUNTIME_RETAINED_PLAN_DIFFERS');
     contract.descriptor(plan.runtime);
     const inspection = require('./github-package-contract.cjs').parseReceipt(plan.inspection);
+    need(same(inspection.aglitDesktopEnvironment, context.built.aglitDesktopEnvironment) && same(plan.runtime.aglitDesktopEnvironment, context.built.aglitDesktopEnvironment), 'NPM_RUNTIME_RETAINED_ENVIRONMENT');
     need(inspection.package === 'desktop-app' && inspection.sourceCommit === plan.sourceCommit && inspection.version === context.built.version && inspection.platform === context.built.platform && (inspection.windowsSigningPolicy || 'signed') === context.built.windowsSigningPolicy && (plan.runtime.windowsSigningPolicy || 'signed') === context.built.windowsSigningPolicy && plan.runtime.sourceCommit === plan.sourceCommit && plan.runtime.platform === inspection.platform && plan.runtime.version === inspection.version, 'NPM_RUNTIME_RETAINED_INSPECTION');
     const zip = inspection.assets.find(item => item.name.endsWith('.zip'));
     need(zip && ['size', 'sha256', 'sha512'].every(key => plan.runtime.archive[key] === zip[key]), 'NPM_RUNTIME_RETAINED_ARCHIVE');
@@ -281,14 +307,14 @@ async function prepare(context, retainedOnly = false) {
       need(item.role === role && item.directory === path.join(plan.directory, role === 'descriptor' ? role : 'part-' + String(index).padStart(2, '0')), 'NPM_RUNTIME_RETAINED_PACKAGE');
       const part = plan.runtime.chunks[index], bytes = role === 'descriptor' ? Buffer.from(json(plan.runtime)) : null;
       const expected = role === 'descriptor' ? {path: 'runtime/desktop-runtime.json', size: bytes.length, sha256: sha(bytes)} : {path: part.file, size: part.size, sha256: part.sha256};
-      const manifest = role === 'descriptor' ? packageManifest(contract.descriptorVersion(plan.runtime), plan.runtime.platform, plan.runtime.windowsSigningPolicy ? 'Verified Aglit Desktop runtime' : 'Signed Aglit Desktop runtime', expected.path, {dependencies: Object.fromEntries(plan.runtime.chunks.map(item => [item.installName, 'npm:@aglit-ai/cli@' + item.version]))}) : packageManifest(part.version, plan.runtime.platform, 'Aglit Desktop runtime archive part', expected.path);
+      const manifest = role === 'descriptor' ? packageManifest(contract.descriptorVersion(plan.runtime), plan.runtime.platform, plan.runtime.windowsSigningPolicy ? 'Verified Aglit Desktop runtime' : 'Signed Aglit Desktop runtime', expected.path, {...(plan.runtime.aglitDesktopEnvironment ? {aglitDesktopEnvironment:plan.runtime.aglitDesktopEnvironment} : {}), dependencies: Object.fromEntries(plan.runtime.chunks.map(item => [item.installName, 'npm:@aglit-ai/cli@' + item.version]))}) : packageManifest(part.version, plan.runtime.platform, 'Aglit Desktop runtime archive part', expected.path);
       need(same(item.manifest, manifest) && same(item.payloads, [expected]) && same(Object.keys(item.inputs).sort(), ['package.json', expected.path].sort()), 'NPM_RUNTIME_RETAINED_CONTENT');
       unchangedPackage(item);
     }
     context.assert(); return {plan, file: selected, original: previous};
   }
   need(!retainedOnly, 'NPM_RUNTIME_CLEANUP_RETAINED_PLAN_REQUIRED');
-  need(same(await builds.assets(context.built.directory, context.built.version, 'desktop-app', context.built.platform), context.built.assets), 'NPM_RUNTIME_SELECTED_ASSETS_CHANGED');
+  need(same(await builds.assets(context.built.directory, context.built.version, 'desktop-app', context.built.platform, context.built.aglitDesktopEnvironment), context.built.assets), 'NPM_RUNTIME_SELECTED_ASSETS_CHANGED');
   const directory = path.join(base, context.built.version);
   const zip = context.built.assets.find(asset => asset.name.endsWith('.zip'));
   require('./heavy-deploy-lease-disk-admission.cjs').inspect({mode: 'allocating', allowanceBytes: Math.max(2000000000, zip.size * 3), roots: [base, context.built.directory]});
@@ -300,9 +326,10 @@ async function prepare(context, retainedOnly = false) {
     context.assert();
     const zip = inspection.assets.find(asset => asset.name.endsWith('.zip')); need(zip, 'NPM_RUNTIME_INSPECTED_ZIP_REQUIRED');
     files.exclusiveDirectory(directory); created = fs.lstatSync(directory, {bigint: true});
-    const runtime = {...(inspection.windowsSigningPolicy ? {windowsSigningPolicy: inspection.windowsSigningPolicy} : {}), platform: inspection.platform, version: inspection.version, sourceCommit: inspection.sourceCommit, archive: {name: 'desktop.zip', size: zip.size, sha256: zip.sha256, sha512: zip.sha512}};
+    need(same(inspection.aglitDesktopEnvironment, context.built.aglitDesktopEnvironment), 'NPM_RUNTIME_INSPECTED_ENVIRONMENT');
+    const runtime = {...(inspection.aglitDesktopEnvironment ? {aglitDesktopEnvironment: inspection.aglitDesktopEnvironment} : {}), ...(inspection.windowsSigningPolicy ? {windowsSigningPolicy: inspection.windowsSigningPolicy} : {}), platform: inspection.platform, version: inspection.version, sourceCommit: inspection.sourceCommit, archive: {name: 'desktop.zip', size: zip.size, sha256: zip.sha256, sha512: zip.sha512}};
     return {kind: 'aglit-npm-runtime-plan-v1', directory, sourceCommit: context.built.source, buildReceiptSha256: context.held.sha256, inspection, ...splitArchive(path.join(context.built.directory, zip.name), runtime, directory, context.staging)};
-  });
+  }, context.built.aglitDesktopEnvironment);
   context.assert(); need(Buffer.byteLength(json(plan)) <= 65536, 'NPM_RUNTIME_PLAN_BUDGET');
   files.exclusive(selected, json(plan)); return {plan, file: selected, original: files.read(selected)};
   } catch (error) {
@@ -429,7 +456,7 @@ async function publishPackage(item, context, token, native, deferReadback = fals
   } finally { fs.writeFileSync(config, 'registry=https://registry.npmjs.org/\n', {mode: 0o600}); }
 }
 async function publish(channel) {
-  if (channel !== 'staging') contract.runtimeTag(platform(), channel);
+  if (channel !== 'staging') contract.runtimeTag(platform(), channel, selectedEnvironment());
   return withOriginal(channel, {}, context => publishOriginal(context, channel));
 }
 async function publishOriginal(context, channel) {
@@ -462,7 +489,7 @@ async function publishOriginal(context, channel) {
   // Every immutable package must pass public company/integrity readback before
   // qualification exists. Qualification and promotion retain their strict gates.
   await waitPublishedPackages(published, context, plan.packages.map(item => item.manifest));
-  const qualification = contract.qualification({kind: 'aglit-npm-runtime-qualification-v1', runtimeVersion: contract.descriptorVersion(plan.runtime), platform: plan.runtime.platform, sourceCommit: plan.sourceCommit, archive: plan.runtime.archive, packages: published, inspection: plan.inspection});
+  const qualification = contract.qualification({kind: 'aglit-npm-runtime-qualification-v1', runtimeVersion: contract.descriptorVersion(plan.runtime), platform: plan.runtime.platform, ...(plan.runtime.aglitDesktopEnvironment ? {aglitDesktopEnvironment:plan.runtime.aglitDesktopEnvironment} : {}), sourceCommit: plan.sourceCommit, archive: plan.runtime.archive, packages: published, inspection: plan.inspection});
   const qdir = path.join(plan.directory, 'qualification');
   let qpackage;
   if (fs.existsSync(qdir)) {
@@ -579,7 +606,7 @@ function runPromotion(args, options, diagnosticFile) {
 async function promote(context, channel, version) {
   const qualified = await registry.qualifiedVersion(context.built.platform, version);
   need(qualified.sourceCommit === context.built.source && qualified.archiveSha256 === context.built.assets.find(asset => asset.name.endsWith('.zip'))?.sha256, 'NPM_RUNTIME_PROMOTION_SOURCE_DIFFERS');
-  const tag = contract.runtimeTag(context.built.platform, channel), current = await registry.manifest(tag);
+  const tag = contract.runtimeTag(context.built.platform, channel, context.built.aglitDesktopEnvironment), current = await registry.manifest(tag);
   if (current && current.version !== version) {
     const match = /^(\d+)\.(\d+)\.(\d+)-runtime\./.exec(current.version); need(match, 'NPM_RUNTIME_CHANNEL_IDENTITY');
     const before = match.slice(1).map(Number), next = context.built.version.split('.').map(Number), at = next.findIndex((value, index) => value !== before[index]);
@@ -587,7 +614,7 @@ async function promote(context, channel, version) {
   }
   context.assert();
   if (current?.version !== version) {
-    const base = path.join(os.homedir(), '.aglit-ai/pipelines/staging/npm-runtime-' + context.built.platform); await files.privateDirectory(base, true);
+    const base = path.join(os.homedir(), '.aglit-ai/pipelines/staging/npm-runtime-' + context.built.platform + (context.built.aglitDesktopEnvironment ? '-' + context.built.aglitDesktopEnvironment.environment : '')); await files.privateDirectory(base, true);
     const config = path.join(base, 'promotion-' + crypto.randomUUID() + '-npmrc');
     const token = await publisherToken();
     files.exclusive(config, 'registry=https://registry.npmjs.org/\n//registry.npmjs.org/:_authToken=' + token + '\n');
@@ -625,7 +652,7 @@ function cleanup(packages, directory) {
 }
 async function verify(channel) {
   return withOriginal(channel, {}, async context => {
-    const result = channel === 'staging' ? {...await registry.qualifiedVersion(context.built.platform, selectedRuntimeVersion(context)), channel} : await registry.ready(context.built.platform, channel);
+    const result = channel === 'staging' ? {...await registry.qualifiedVersion(context.built.platform, selectedRuntimeVersion(context)), channel} : await registry.ready(context.built.platform, channel, context.built.aglitDesktopEnvironment);
     need(result.sourceCommit === context.built.source && result.version === context.built.version, 'NPM_RUNTIME_PUBLIC_SOURCE_DIFFERS');
     const zip = context.built.assets.find(asset => asset.name.endsWith('.zip')); need(result.archiveSha256 === zip?.sha256, 'NPM_RUNTIME_PUBLIC_ARCHIVE_DIFFERS');
     context.assert(); return result;

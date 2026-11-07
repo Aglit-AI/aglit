@@ -4,12 +4,23 @@
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os'), crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const files = require('./package-receipt-files.cjs');
-const { assetNames } = require('./github-package-contract.cjs');
+const { assetNames, fields, environmentSchema } = require('./github-package-contract.cjs');
 const buildSchema = require('./package-native-build-receipt.schema.json');
 const sourcePolicy = ['darwin','win32'].includes(process.platform)?require('./package-source-policy.cjs'):null;
 const { need, hash } = files;
 const UUID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 function identity(packageName, platform) { need(['desktop-app', 'host-app'].includes(packageName) && ['mac', 'win'].includes(platform), 'Exact native package identity required'); }
+function selectedEnvironment(packageName) {
+  const name=process.env.AGLIT_DESKTOP_ENVIRONMENT;
+  if(name===undefined)return undefined;
+  need(packageName==='desktop-app','Scoped identity requires Desktop');
+  const value=require('../../packages/desktop-app/shared/desktop-environment.cjs').descriptor(name);
+  need(fields(value,environmentSchema),'Exact source Desktop environment required');return value;
+}
+function stateFile(sourceRoot,packageName) {
+  const environment=selectedEnvironment(packageName);
+  return path.join(sourceRoot,'.deploy-state',packageName+(environment?'-'+environment.environment:'')+'-package.json');
+}
 function sourceHead(root) {
   const probe = args => execFileSync('git', ['-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false', '-c', 'diff.autoRefreshIndex=false', '-c', 'credential.interactive=false', ...args], { cwd: root, encoding: 'utf8', timeout: 10000, maxBuffer: 1048576, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' } }).trim();
   const head = probe(['rev-parse', 'HEAD']);
@@ -26,13 +37,13 @@ function plannedOutputs(root, packageName, platform, suffix, allocation) {
 }
 function validateBuild(built, packageName, platform) {
   identity(packageName, platform);
-  need(built && typeof built === 'object' && !Array.isArray(built) && Object.keys(built).sort().join(',') === 'assets,continuous,directory,platform,source,version,windowsSigningPolicy' && built.platform === platform && /^[a-f0-9]{40}$/.test(built.source) && /^\d+\.\d+\.\d+$/.test(built.version) && typeof built.continuous === 'boolean' && buildSchema.properties.windowsSigningPolicy.enum.includes(built.windowsSigningPolicy) && (platform === 'win' || built.windowsSigningPolicy === 'signed') && typeof built.directory === 'string' && path.isAbsolute(built.directory) && path.normalize(built.directory) === built.directory && Array.isArray(built.assets), 'Exact native package build receipt required');
-  const names = assetNames(built.version, platform, packageName);
+  need(built && typeof built === 'object' && !Array.isArray(built) && Object.keys(built).filter(key=>key!=='aglitDesktopEnvironment').sort().join(',') === 'assets,continuous,directory,platform,source,version,windowsSigningPolicy' && (built.aglitDesktopEnvironment===undefined||packageName==='desktop-app'&&fields(built.aglitDesktopEnvironment,environmentSchema)) && built.platform === platform && /^[a-f0-9]{40}$/.test(built.source) && /^\d+\.\d+\.\d+$/.test(built.version) && typeof built.continuous === 'boolean' && buildSchema.properties.windowsSigningPolicy.enum.includes(built.windowsSigningPolicy) && (platform === 'win' || built.windowsSigningPolicy === 'signed') && typeof built.directory === 'string' && path.isAbsolute(built.directory) && path.normalize(built.directory) === built.directory && Array.isArray(built.assets), 'Exact native package build receipt required');
+  const names = assetNames(built.version, platform, packageName,built.aglitDesktopEnvironment);
   need(built.assets.length === names.length && built.assets.every((row, i) => row && Object.keys(row).sort().join(',') === 'name,sha256,size' && row.name === names[i] && Number.isSafeInteger(row.size) && row.size > 0 && /^[a-f0-9]{64}$/.test(row.sha256)), 'Exact native package asset receipt required');
 }
-async function assets(directory, version, packageName, platform) {
+async function assets(directory, version, packageName, platform, environment=selectedEnvironment(packageName)) {
   identity(packageName, platform);
-  const held = await files.holdAssets(directory, assetNames(version, platform, packageName), (packageName === 'host-app' ? 32 : 8) * 1024 ** 3);
+  const held = await files.holdAssets(directory, assetNames(version, platform, packageName, environment), (packageName === 'host-app' ? 32 : 8) * 1024 ** 3);
   try { return held.assets; } finally { held.close(); }
 }
 function assertBuildReservation(reference, packageName, platform, sourceRoot, source, resourceJobId) {
@@ -42,21 +53,23 @@ function assertBuildReservation(reference, packageName, platform, sourceRoot, so
   const original = files.read(reference.evidence);
   need(original && original.sha256 === reference.sha256, 'Original package build reservation changed');
   const record = JSON.parse(original.bytes);
+  need(JSON.stringify(record.aglitDesktopEnvironment)===JSON.stringify(selectedEnvironment(packageName)),'Reserved Desktop environment changed');
   need(record.kind === 'aglit-native-package-build-operation-v1' && record.version === 1 && record.id === reference.id && record.packageName === packageName && record.platform === platform && record.sourceRoot === sourceRoot && record.source === source && record.state === 'building' && record.resourceJobId === (resourceJobId ?? null) && (record.outputSuffix === (resourceJobId ?? record.id) || record.outputLifecycleVersion === 1) && UUID.test(record.outputSuffix), 'Package build reservation differs from selected producer');
   need(path.basename(reference.evidence) === 'operation.json' && path.basename(path.dirname(reference.evidence)) === reference.id && path.basename(path.dirname(path.dirname(reference.evidence))) === '.package-operations-' + packageName, 'Original private package operation capsule required');
   const allocation = record.outputLifecycleVersion === 1 ? require('./package-output-allocation.cjs').original(path.dirname(reference.evidence), record.allocationSha256) : null;
   need(record.outputSuffix === (resourceJobId ?? record.id) || allocation?.slot && allocation.outputSuffix === record.outputSuffix,'Original slot suffix differs');
   const outputs = plannedOutputs(sourceRoot, packageName, platform, record.outputSuffix, allocation);
   need(JSON.stringify(record.plannedOutputs) === JSON.stringify(outputs), 'Package build output reservation changed');
-  return { outputSuffix: record.outputSuffix, outputs, allocation };
+  return { outputSuffix: record.outputSuffix, outputs, allocation, ...(record.aglitDesktopEnvironment?{aglitDesktopEnvironment:record.aglitDesktopEnvironment}:{}) };
 }
 async function begin(options) {
   const { packageName, platform, sourceRoot, source, version, stateFile, home = os.homedir(), selectReceipt = true } = options;
   need(typeof selectReceipt === 'boolean', 'Original receipt selection policy required');
   identity(packageName, platform);
+  const environment=selectedEnvironment(packageName);
   need(/^[a-f0-9]{40}$/.test(source) && /^\d+\.\d+\.\d+$/.test(version), 'Native package operation source required');
   files.directory(sourceRoot); files.directory(home);
-  need(stateFile === path.join(sourceRoot, '.deploy-state', packageName + '-package.json') && sourceHead(sourceRoot) === source, 'Original selected package source required');
+  need(stateFile === module.exports.stateFile(sourceRoot,packageName) && sourceHead(sourceRoot) === source, 'Original selected package source required');
   files.canonical(stateFile); const previous = files.read(stateFile);
   if (previous) validateBuild(JSON.parse(previous.bytes), packageName, platform);
   const resourceJobId = process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID;
@@ -78,7 +91,7 @@ async function begin(options) {
   if (allocation) files.exclusive(path.join(capsule,'allocation.json'),JSON.stringify(allocation)+'\n');
   if (previous) files.exclusive(path.join(capsule, 'previous-package-receipt.json'), previous.bytes);
   const file = path.join(capsule, 'operation.json');
-  let record = { kind: 'aglit-native-package-build-operation-v1', version: 1, id, action: 'build', packageName, platform, sourceRoot, source, marketingVersion: version, stateFile, resourceJobId: resourceJobId ?? null, outputSuffix, plannedOutputs: outputs, createdAt: new Date().toISOString(), owner: { pid: process.pid, parentPid: process.ppid, platform: process.platform }, previousReceiptSha256: previous?.sha256 || null, state: 'building', selectReceipt, ...(sourceAdmission ? {sourceAdmission} : {}), ...(allocation ? {outputLifecycleVersion:1,allocationSha256} : {}) };
+  let record = { kind: 'aglit-native-package-build-operation-v1', version: 1, id, action: 'build', packageName, platform, sourceRoot, source, ...(environment?{aglitDesktopEnvironment:environment}:{}), marketingVersion: version, stateFile, resourceJobId: resourceJobId ?? null, outputSuffix, plannedOutputs: outputs, createdAt: new Date().toISOString(), owner: { pid: process.pid, parentPid: process.ppid, platform: process.platform }, previousReceiptSha256: previous?.sha256 || null, state: 'building', selectReceipt, ...(sourceAdmission ? {sourceAdmission} : {}), ...(allocation ? {outputLifecycleVersion:1,allocationSha256} : {}) };
   files.exclusive(file, `${JSON.stringify(record)}\n`);
   if (allocation || sourceAdmission || platform === 'win') files.exclusive(path.join(capsule,'original-operation.json'), `${JSON.stringify(record)}\n`);
   const windowsOutput = platform === 'win' ? require('./windows-build-output-custody.cjs').begin({capsule,record,originalOperation:files.read(path.join(capsule,'original-operation.json'))}) : null;
@@ -90,8 +103,9 @@ async function begin(options) {
     evidence: file, reservation, plannedOutputs: outputs,
     async publish(built) {
       need(!closed && !published, 'Original pending package build required'); validateBuild(built, packageName, platform);
+      need(JSON.stringify(built.aglitDesktopEnvironment)===JSON.stringify(environment),'Completed Desktop environment changed');
       need(built.source === source && built.version === version && built.directory === outputs.outputDirectory, 'Completed package build identity changed');
-      const held = await files.holdAssets(built.directory, assetNames(version, platform, packageName), (packageName === 'host-app' ? 32 : 8) * 1024 ** 3);
+      const held = await files.holdAssets(built.directory, assetNames(version, platform, packageName,environment), (packageName === 'host-app' ? 32 : 8) * 1024 ** 3);
       try {
         need(JSON.stringify(held.assets) === JSON.stringify(built.assets), 'Completed package bytes differ from build receipt');
         const bytes = Buffer.from(`${JSON.stringify(built)}\n`);
@@ -129,4 +143,4 @@ async function begin(options) {
     throw error;
   }
 }
-module.exports = { begin, assets, validateBuild, plannedOutputs, assertBuildReservation, sourceHead };
+module.exports = { selectedEnvironment, stateFile, begin, assets, validateBuild, plannedOutputs, assertBuildReservation, sourceHead };

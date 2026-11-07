@@ -7,6 +7,7 @@
   "additionalProperties": false,
   "required": ["kind", "package", "platform", "sourceCommit", "version", "channel", "buildReceiptSha256", "assets", "windowsSigningPolicy"],
   "properties": {
+    "aglitDesktopEnvironment": {"$ref": "desktop-release-environment.schema.json"},
     "kind": {"const": "aglit-windows-publication-acceptance-v1"},
     "package": {"enum": ["host-app", "desktop-app"]},
     "platform": {"const": "win"},

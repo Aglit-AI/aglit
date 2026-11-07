@@ -74,7 +74,8 @@ function canonicalHeader(header) {
   return sha(header);
 }
 async function proveWindowsElectronInternal(input) {
-  closed(input, ['candidate', 'asarHeader', 'officialExe', 'sourceLock', 'builderPatch', 'moduleSources', 'sourceCommit', 'brandingIcon']);
+  closed(input, ['candidate', 'asarHeader', 'officialExe', 'sourceLock', 'builderPatch', 'moduleSources', 'sourceCommit', 'brandingIcon', ...(input.expectedProductName===undefined?[]:['expectedProductName'])]);
+  need(input.expectedProductName===undefined||['Aglit Computer Use (Dev)','Aglit Computer Use (Staging)'].includes(input.expectedProductName));
   need(typeof input.sourceCommit === 'string' && /^[a-f0-9]{40}$/.test(input.sourceCommit));
   need(Buffer.isBuffer(input.candidate) && input.candidate.length >= packet.electron.memberBytes && input.candidate.length <= packet.branding.maximumCandidateBytes &&
     Buffer.isBuffer(input.officialExe) && input.officialExe.length === packet.electron.memberBytes &&
@@ -152,7 +153,7 @@ async function proveWindowsElectronInternal(input) {
   need(Object.keys(builder).join(',') === 'addWinAsarIntegrity' && typeof builder.addWinAsarIntegrity === 'function');
   await builder.addWinAsarIntegrity(sentinel, integrity);
   need(reads === 1 && writes === 1 && Buffer.isBuffer(generated));
-  if (!generated.equals(input.candidate)) {
+  if (input.expectedProductName!==undefined || !generated.equals(input.candidate)) {
     // Select only a reviewed public product identity and release number; generate
     // every resource again from official bytes, the pinned editor and source icon.
     const resedit = load('resedit/dist/index.js');
@@ -161,7 +162,7 @@ async function proveWindowsElectronInternal(input) {
     need(versions.length === 1);
     const values = versions[0].getStringValues({ lang: 1033, codepage: 1200 });
     const productName = values.ProductName;
-    need(typeof productName === 'string' && packet.branding.productNames.includes(productName) &&
+    need(typeof productName === 'string' && (input.expectedProductName===undefined?packet.branding.productNames.includes(productName):productName===input.expectedProductName) &&
       values.FileDescription === productName);
     const release = values.FileVersion;
     need(typeof release === 'string' && /^(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})$/.test(release));
@@ -182,6 +183,7 @@ async function proveWindowsElectronInternal(input) {
     officialArchiveSha256: packet.electron.archiveSha256, sourcePacketSha256: PACKET_SHA256,
     sourceLockSha256: sha(input.sourceLock), builderPatchSha256: sha(input.builderPatch), brandingIconSha256: sha(input.brandingIcon),
     moduleClosureSha256: sha(Buffer.from(JSON.stringify(packet.modules.map(row => [row.id, row.bytes, row.sha256])))),
+    ...(input.expectedProductName===undefined?{}:{expectedProductName:input.expectedProductName}),
   });
 }
 async function proveWindowsElectron(input) {
@@ -198,7 +200,7 @@ async function commandLine() {
   const metaSize = bytes.readUInt32LE(0);
   need(metaSize > 0 && metaSize <= 1024 ** 2 && 4 + metaSize <= bytes.length);
   const metadata = JSON.parse(bytes.subarray(4, 4 + metaSize).toString('utf8'));
-  closed(metadata, ['version', 'sourceCommit', 'candidateBytes', 'officialExeBytes', 'asarHeaderBytes', 'sourceLockBytes', 'builderPatchBytes', 'moduleSources', 'brandingIconBytes']);
+  closed(metadata, ['version', 'sourceCommit', 'candidateBytes', 'officialExeBytes', 'asarHeaderBytes', 'sourceLockBytes', 'builderPatchBytes', 'moduleSources', 'brandingIconBytes', ...(metadata.expectedProductName===undefined?[]:['expectedProductName'])]);
   need(metadata.version === 2 && Number.isSafeInteger(metadata.candidateBytes) && metadata.candidateBytes >= packet.electron.memberBytes && metadata.candidateBytes <= packet.branding.maximumCandidateBytes &&
     metadata.officialExeBytes === packet.electron.memberBytes && Number.isSafeInteger(metadata.asarHeaderBytes) &&
     metadata.asarHeaderBytes > 0 && metadata.asarHeaderBytes <= MAX_HEADER &&
@@ -218,7 +220,7 @@ async function commandLine() {
     asarHeader = take(metadata.asarHeaderBytes), sourceLock = take(metadata.sourceLockBytes), builderPatch = take(metadata.builderPatchBytes), brandingIcon = take(metadata.brandingIconBytes);
   need(at === bytes.length);
   const receipt = await proveWindowsElectron({ officialExe, candidate, asarHeader, sourceLock, builderPatch,
-    moduleSources, brandingIcon, sourceCommit: metadata.sourceCommit });
+    moduleSources, brandingIcon, sourceCommit: metadata.sourceCommit, ...(metadata.expectedProductName===undefined?{}:{expectedProductName:metadata.expectedProductName}) });
   process.stdout.write(JSON.stringify(receipt) + '\n');
 }
 module.exports = { proveWindowsElectron };

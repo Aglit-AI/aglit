@@ -283,8 +283,9 @@ function latestSourceAdmission(packageName,platform,source,admission){
   }
   throw Error('release-head-changed');
 }
-function sourceInspectionInput(source,platform) {
+function sourceInspectionInput(source,platform,environment) {
   failurePhase='inspection-source';
+  need(environment===undefined||fields(environment,require('./desktop-release-environment.schema.json')),'exact-desktop-environment-required');
   const paths=[
     'packages/desktop-app/api/src/services/tool/shared/tool-git.ts',
     'packages/desktop-app/api/src/remote-access-server.ts',
@@ -319,7 +320,7 @@ function sourceInspectionInput(source,platform) {
   if(platform==='mac') paths.push('packages/sdk/LICENSE','packages/sdk/package.json','assets/icons/icon.icns','packages/desktop-app/resources/assets/icons/aglit-trayTemplate@2x.png');
   if(platform==='win') paths.push('assets/icons/icon.ico','packages/desktop-app/resources/assets/icons/aglit-trayTemplate@2x.png');
   const owned=Object.fromEntries(paths.map(name=>[name,sourceBlob(source,name,2*1024**2).toString('base64')]));
-  for(const name of ['packages/root-workspace/src/tools/custom_web_microsoft_365/actions/generated/impl.ts', 'packages/root-workspace/src/tools/custom_web_gmail/actions/generated/impl.ts','packages/root-workspace/skills/aglit-connect-devices/references/connection-guide.md','packages/desktop-app/api/src/routers/workspaces-router.ts','packages/runtime-ui/src/components/chat/multi-chat/MiniChatSettingsPopover.tsx','packages/runtime-ui/src/management/pipelines/remote-browser.mts', 'packages/runtime-ui/src/management/teams/browser.ts', 'packages/desktop-app/api/src/services/provider/model-proxy-token.ts', 'packages/desktop-app/api/src/services/chat/managed-invitation-team.ts', 'packages/chrome-extension/codex-background.js', 'packages/chrome-extension/chunks/sentry-DA6_M-2w.js', ...(platform==='mac'?['packages/desktop-app/scripts/utils/codex-computer-use-release.json']:[]), 'packages/host-setup-shared/src/ui/product-intro-copy.json',
+  for(const name of ['scripts/deploy/desktop-release-environment.schema.json', 'packages/root-workspace/src/tools/custom_web_microsoft_365/actions/generated/impl.ts', 'packages/root-workspace/src/tools/custom_web_gmail/actions/generated/impl.ts','packages/root-workspace/skills/aglit-connect-devices/references/connection-guide.md','packages/desktop-app/api/src/routers/workspaces-router.ts','packages/runtime-ui/src/components/chat/multi-chat/MiniChatSettingsPopover.tsx','packages/runtime-ui/src/management/pipelines/remote-browser.mts', 'packages/runtime-ui/src/management/teams/browser.ts', 'packages/desktop-app/api/src/services/provider/model-proxy-token.ts', 'packages/desktop-app/api/src/services/chat/managed-invitation-team.ts', 'packages/chrome-extension/codex-background.js', 'packages/chrome-extension/chunks/sentry-DA6_M-2w.js', ...(platform==='mac'?['packages/desktop-app/scripts/utils/codex-computer-use-release.json']:[]), 'packages/host-setup-shared/src/ui/product-intro-copy.json',
     'packages/host-setup-shared/src/ui/ProductIntroduction.tsx',
     'packages/host-setup-shared/src/ui/subscription-copy.json',
     'packages/desktop-app/src/components/settings/SharedSubscriptionSettings.tsx',
@@ -334,18 +335,18 @@ function sourceInspectionInput(source,platform) {
   }
   const builderPatch=platform==='win'?sourceBlob(source,'patches/app-builder-lib@26.15.3.patch',65536).toString('base64'):null;
   const privacy=require('./release-privacy-policy.cjs').readPolicy();
-  const input=JSON.stringify({kind:'aglit-release-inspection-sources-v3',sourceCommit:source,lock:sourceLock(source).toString('base64'),builderPatch,owned,privacy});
+  const input=JSON.stringify({kind:'aglit-release-inspection-sources-v3',sourceCommit:source,lock:sourceLock(source).toString('base64'),builderPatch,owned,privacy,...(environment?{aglitDesktopEnvironment:environment}:{})});
   need(Buffer.byteLength(input)<=16*1024**2,'source-lock-proof');
   return input;
 }
-function inspectOriginal(directory, packageName, platform, version, source, policy='signed') {
+function inspectOriginal(directory, packageName, platform, version, source, policy='signed', environment) {
   const unsigned = windowsSigningPolicy(packageName,platform,policy) === 'unsigned-user-accepted';
   // The inspector and its native subprocesses receive no GitHub/signing tokens.
   const env = Object.fromEntries(['PATH', 'SystemRoot', 'ProgramFiles', 'TEMP', 'TMP', 'TMPDIR', 'LANG', 'LC_ALL', 'AGLIT_NATIVE_ELICITATION_TYPESCRIPT'].filter(k => process.env[k] !== undefined).map(k => [k, process.env[k]]));
   const python = process.platform === 'win32' ? 'python' : 'python3';
   let output;
   try {
-    const args=[directory,packageName,platform,version,source,...(unsigned?['--allow-unsigned-windows']:[])], input=sourceInspectionInput(source,platform);
+    const args=[directory,packageName,platform,version,source,...(unsigned?['--allow-unsigned-windows']:[])], input=sourceInspectionInput(source,platform,environment);
     failurePhase='inspection';
     output = platform==='win' ? require('./windows-release-inspector.cjs').inspectSync('scan-github-release.py',args,{env,input}) :
       command(python,[path.join(__dirname,'scan-github-release.py'),...args],{env,input,stdio:['pipe','pipe','pipe'],timeout:1800000});
@@ -360,13 +361,13 @@ function inspectOriginal(directory, packageName, platform, version, source, poli
   }
   const receipt = parseReceipt(parseJson(output,'json-receipt'));
   need((receipt.windowsSigningPolicy === 'unsigned-user-accepted') === unsigned, 'windows-signing-policy');
-  need(receipt.kind === 'aglit-github-release-v1' && receipt.package === packageName && receipt.platform === platform && receipt.sourceCommit === source && receipt.version === version && JSON.stringify(receipt.assets.map(a => a.name)) === JSON.stringify(assetNames(version, platform, packageName)), 'closed-inspection-receipt');
+  need(receipt.kind === 'aglit-github-release-v1' && receipt.package === packageName && receipt.platform === platform && receipt.sourceCommit === source && receipt.version === version && JSON.stringify(receipt.assets.map(a => a.name)) === JSON.stringify(assetNames(version, platform, packageName,environment)) && JSON.stringify(receipt.aglitDesktopEnvironment)===JSON.stringify(environment), 'closed-inspection-receipt');
   return receipt;
 }
-function inspect(directory, packageName, platform, version, source, policy='signed', consume) {
+function inspect(directory, packageName, platform, version, source, policy='signed', consume, environment) {
   need(consume === undefined || typeof consume === 'function', 'release-inspection-consumer');
   const inspectInput = () => {
-    const receipt = inspectOriginal(directory,packageName,platform,version,source,policy);
+    const receipt = inspectOriginal(directory,packageName,platform,version,source,policy,environment);
     const result = consume ? consume(receipt) : receipt;
     need(!result || typeof result.then !== 'function', 'synchronous-release-inspection-consumer');
     return result;

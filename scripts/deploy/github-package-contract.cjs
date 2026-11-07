@@ -1,10 +1,13 @@
 'use strict';
 // Pure release data contract: safe to bundle in the public worker. No OS, I/O or credentials.
 const receiptSchema=require('./github-package-release.schema.json');
+const environmentSchema=require('./desktop-release-environment.schema.json');
 const macSchema=require('./customer-installer-manifest.schema.json');
 const windowsSchema=require('./customer-installer-windows-manifest.schema.json');
 function fields(value,rule){
+ if(rule.oneOf)return rule.oneOf.filter(alternative=>fields(value,alternative)).length===1;
  if(Array.isArray(rule.type))return rule.type.some(type=>fields(value,{...rule,type}));
+ if(rule.$ref==='desktop-release-environment.schema.json')return fields(value,environmentSchema);
  if(rule.$ref){if(rule.$ref!=='customer-installer-windows-manifest.schema.json#/properties/publisher')return false;return fields(value,windowsSchema.properties.publisher);}
  if(Object.hasOwn(rule,'const')&&value!==rule.const)return false;
  if(rule.enum&&!rule.enum.includes(value))return false;
@@ -32,9 +35,10 @@ function publicReleaseUrl(packageName,value){
  if(value!==stable&&value!==stable+'-canary')throw Error('package-release-url');
  return value;
 }
-function assetNames(version,platform,packageName='desktop-app'){
+function assetNames(version,platform,packageName='desktop-app',environment){
+ if(environment!==undefined&&(!fields(environment,environmentSchema)||packageName!=='desktop-app'))throw Error('exact-desktop-environment-required');
  if(!/^\d+\.\d+\.\d+$/.test(version)||!['mac','win'].includes(platform)||!['host-app','desktop-app'].includes(packageName))throw Error('package-platform-version');
- const stem=`${packageName==='host-app'?'Aglit.Customer':'Aglit.AI'}-${version}-${platform==='mac'?'mac-arm64':packageName==='host-app'?'windows-x64':'win-x64'}`;
+ const stem=`${packageName==='host-app'?'Aglit.Customer':environment?'Aglit.'+environment.environment:'Aglit.AI'}-${version}-${platform==='mac'?'mac-arm64':packageName==='host-app'?'windows-x64':'win-x64'}`;
  return platform==='mac'?[stem+'.dmg',stem+'.zip',stem+'.zip.blockmap']:[stem+'.exe',stem+'.exe.blockmap',stem+'.zip'];
 }
 function releaseAssetNames(version,platform,packageName){
@@ -44,8 +48,8 @@ function parseReceipt(value){
  if(!fields(value,receiptSchema))throw Error('closed-inspection-receipt');
  const windowsHost=value.package==='host-app'&&value.platform==='win',unsigned=value.windowsSigningPolicy==='unsigned-user-accepted';
  const hostProtocol=value.hostUpdateProtocol==='warm-generation-v1'||value.platform==='mac'&&value.hostUpdateProtocol==='warm-generation-v2';
- if((value.package==='host-app'?!hostProtocol:Object.hasOwn(value,'hostUpdateProtocol'))||unsigned&&value.platform!=='win'||Object.hasOwn(value,'publisher')!==(windowsHost&&!unsigned)||JSON.stringify(value.assets.map(a=>a.name))!==JSON.stringify(assetNames(value.version,value.platform,value.package)))throw Error('closed-inspection-receipt');
- for(const row of value.assets)Object.freeze(row);Object.freeze(value.assets);if(value.publisher)Object.freeze(value.publisher);return Object.freeze(value);
+ if((value.package==='host-app'?!hostProtocol:Object.hasOwn(value,'hostUpdateProtocol'))||unsigned&&value.platform!=='win'||Object.hasOwn(value,'publisher')!==(windowsHost&&!unsigned)||JSON.stringify(value.assets.map(a=>a.name))!==JSON.stringify(assetNames(value.version,value.platform,value.package,value.aglitDesktopEnvironment)))throw Error('closed-inspection-receipt');
+ if(value.aglitDesktopEnvironment)Object.freeze(value.aglitDesktopEnvironment);for(const row of value.assets)Object.freeze(row);Object.freeze(value.assets);if(value.publisher)Object.freeze(value.publisher);return Object.freeze(value);
 }
 function updater(receipt,assetPath=name=>name){
  parseReceipt(receipt);
@@ -64,4 +68,4 @@ function customerInstaller(receipt){
  const value={kind:'aglit-customer-installer',version:receipt.version,platform:windows?'windows':'mac',arch:windows?'x64':'arm64',sourceCommit:receipt.sourceCommit,fileName:asset.name,sha256:asset.sha256,size:asset.size,signed,notarized:!windows,...(windows&&signed?{publisher:receipt.publisher}:{})};
  if(!validCustomerInstaller(value,windows))throw Error('customer-installer-contract');return Object.freeze(value);
 }
-module.exports={fields,parsePublicationFailure,publicReleaseUrl,assetNames,releaseAssetNames,parseReceipt,updater,customerInstaller,validCustomerInstaller};
+module.exports={environmentSchema,fields,parsePublicationFailure,publicReleaseUrl,assetNames,releaseAssetNames,parseReceipt,updater,customerInstaller,validCustomerInstaller};

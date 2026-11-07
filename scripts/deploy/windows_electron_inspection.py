@@ -153,7 +153,8 @@ class Container:
         retained, asar_length, _asar_digest = self.asar
         before = os.fstat(candidate.fileno())
         frames, context = sources.prepare_request(candidate, length, io.BytesIO(retained), asar_length,
-                                                  s['SOURCE_COMMIT'], s['SOURCE_LOCK_BYTES'], s['SOURCE_PATCH_BYTES'], s['WINDOWS_ICON_SOURCE_BLOB'])
+                                                  s['SOURCE_COMMIT'], s['SOURCE_LOCK_BYTES'], s['SOURCE_PATCH_BYTES'], s['WINDOWS_ICON_SOURCE_BLOB'],
+                                                  s['DESKTOP_ENVIRONMENT']['productName'] if s.get('DESKTOP_ENVIRONMENT') else None)
         if s['WINDOWS_ELECTRON_CHANNEL'] is None:
             s['WINDOWS_ELECTRON_CHANNEL'] = Channel(s['SOURCE_COMMIT'], s['need'])
         s['WINDOWS_ELECTRON_CHANNEL'].prove(frames, context, digest)
