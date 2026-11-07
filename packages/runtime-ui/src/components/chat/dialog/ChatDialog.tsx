@@ -3779,6 +3779,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     avatarDefaults
   );
   useEffect(() => { setAvatarVisible(false); }, [employeeId, sessionIdForStreams, isVoiceMode]);
+  const avatarMonitorActive = isVoiceMode && avatarVisible && Boolean(avatarSettings.background.monitor || avatarSettings.background.mobile?.monitor);
   const avatarPresentationWasEnabled = useRef(false);
   useEffect(() => {
     if (!sessionIdForStreams || (!isVoiceMode && !avatarPresentationWasEnabled.current)) return;
@@ -5607,7 +5608,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // exists. Retain the live stream during that ownership-preserving render so its host, video,
   // peer, and input channel can move instead of unmounting.
   const livePublicPaneStream = resolvePersistentLiveStreamSelection({
-    resolvedStream: resolvedLivePublicPaneStream,
+    resolvedStream: avatarMonitorActive && desktopStream ? desktopStream : resolvedLivePublicPaneStream,
     retainedStream: retainedLivePublicPaneStreamBeforeSelection,
     availableStreams: orderedStreams,
     retainAcrossPresentationChange:
@@ -5618,6 +5619,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const [collapsedLiveStreamTarget, setCollapsedLiveStreamTarget] = useState<HTMLDivElement | null>(
     null
   );
+  const [avatarMonitorTarget, setAvatarMonitorTarget] = useState<HTMLDivElement | null>(null);
   const [expandedLiveStreamTarget, setExpandedLiveStreamTarget] = useState<HTMLDivElement | null>(
     null
   );
@@ -6936,7 +6938,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   ]);
 
   const isPersistentLiveStreamExpanded = Boolean(
-    livePublicPaneStream &&
+    !avatarMonitorActive && livePublicPaneStream &&
     !isRemoteScopedWorkspaceFileEditorSurface &&
     !isTerminalVisibleInPublicPane &&
     (shouldRenderPublicStreamOnlyLayout ||
@@ -7039,8 +7041,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         <div className="absolute inset-0 z-10 flex flex-col overflow-hidden">
           <AvatarRoom background={avatarSettings.background}
             avatar={<AvatarScene actions={avatarSettings.actions} activeAction={avatarSettings.activeAction} asset={avatarSettings.avatar} background={{ color: 'transparent' }} speaking={effectiveTTSPlaying} listening={recordingState === 'recording' && micAudioLevel > 0.08 && !effectiveTTSPlaying} processing={effectiveLoading && !effectiveTTSPlaying} inputActivityAt={avatarInputActivityAt} audioLevel={outputAudioLevel} />}
-            desktop={desktopStream ? <LiveStreamWindow event={desktopStream} deviceId={effectiveRemoteDeviceId ?? undefined} attachmentSessionId={sessionIdForStreams ?? undefined} signalingSessionId={sessionIdForStreams ?? undefined} variant="preview" allowPreviewWebRtc compact borderless fullBleed lockStreamTarget showDeviceSelector={false} showDesktopActionControls={false} showAppPickerControl={false} showControls={false} showFooter={false} hideWindowHeader suppressStatusOverlay suppressInteractionBlockedNotice interactionBlocked className="h-full w-full overflow-hidden border-0 bg-transparent shadow-none" /> : undefined}
-            onOpenComputer={() => { if (desktopStream) handleCollapsedPreviewExpand(desktopStream.sessionId || sessionIdForStreams || sessionId || '', desktopStream); else void handleOpenComputerWithSplitReveal(); }}
+            desktop={<div ref={setAvatarMonitorTarget} className="h-full w-full" />}
+            onOpenComputer={() => { setAvatarVisible(false); if (desktopStream) handleCollapsedPreviewExpand(desktopStream.sessionId || sessionIdForStreams || sessionId || '', desktopStream); else void handleOpenComputerWithSplitReveal(); }}
           />
         </div>
       )}
@@ -7346,10 +7348,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     livePublicPaneStream && !suppressPublicStreamPaneResolved ? (
       <PersistentLiveStreamSurface
         target={
-          isPersistentLiveStreamExpanded ? expandedLiveStreamTarget : collapsedLiveStreamTarget
+          avatarMonitorActive ? avatarMonitorTarget : isPersistentLiveStreamExpanded ? expandedLiveStreamTarget : collapsedLiveStreamTarget
         }
         surfaceRef={setPersistentLiveStreamHostRef}
-        passThroughPointerEvents={isMiniChatDialog && !isPersistentLiveStreamExpanded}
+        passThroughPointerEvents={avatarMonitorActive || (isMiniChatDialog && !isPersistentLiveStreamExpanded)}
         transitionName={desktopStreamTransitionName(
           sessionId ?? sessionForTimeline.id ?? sessionIdForStreams ?? 'pending'
         )}
@@ -7373,6 +7375,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           showControls={isPersistentLiveStreamExpanded}
           showFooter={isPersistentLiveStreamExpanded}
           borderless={true}
+          fullBleed={avatarMonitorActive}
+          lockStreamTarget={avatarMonitorActive}
+          showDeviceSelector={!avatarMonitorActive}
           className="h-full w-full overflow-hidden border-0 bg-transparent shadow-none"
           suppressInteractionBlockedNotice={!isPersistentLiveStreamExpanded}
           suppressInternalLandscapeRotation={isMobileLandscapeSplitViewport}
