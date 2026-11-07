@@ -49,6 +49,21 @@ function publicMacCompilerPolicy() {
   return { env, cacheKey };
 }
 
+// Keep the native addon's debug reference independent of the Windows builder's
+// home. The PDB stays in its normal local output; only its embedded path changes.
+function publicWindowsCompilerPolicy() {
+  if (process.platform !== 'win32' || process.env.AGLIT_GITHUB_RELEASE !== '1' ||
+      process.env.AGLIT_GITHUB_RELEASE_PACKAGE !== 'desktop-app') return null;
+  const env = { ...process.env };
+  // MSVC appends _LINK_ after project arguments. Its built-in %_PDB% expands to
+  // the PDB basename, so no checkout/profile path enters the shipped .node file.
+  env._LINK_ = [env._LINK_, '/PDBALTPATH:%_PDB%'].filter(Boolean).join(' ');
+  const cacheKey = crypto.createHash('sha256').update(JSON.stringify({
+    policy: 'public-windows-pdb-basename-v1', LINK: env.LINK, _LINK_: env._LINK_,
+  })).digest('hex');
+  return { env, cacheKey };
+}
+
 function getElectronVersion() {
   try {
     const pkgPath = require.resolve('electron/package.json', { paths: [PROJECT_ROOT] });
@@ -148,7 +163,7 @@ function main() {
   console.log(`[rebuild-native] Module dir: ${moduleDir}`);
   console.log(`[rebuild-native] Modules: ${whichModules}`);
 
-  const compilerPolicy = publicMacCompilerPolicy();
+  const compilerPolicy = publicWindowsCompilerPolicy() || publicMacCompilerPolicy();
   const maxAttempts = 5;
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     console.log(`[rebuild-native] electron-rebuild attempt ${attempt}/${maxAttempts}...`);
@@ -219,5 +234,5 @@ function main() {
 
 }
 
-module.exports = { publicMacCompilerPolicy };
+module.exports = { publicMacCompilerPolicy, publicWindowsCompilerPolicy };
 if (require.main === module) main();
