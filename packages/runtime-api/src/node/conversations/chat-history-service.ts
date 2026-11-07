@@ -1,7 +1,7 @@
 import type { HistoryStorage, HistoryLiveStreams, HistoryApprovals, HistoryTasks, HistoryMetrics, ChatHistoryRuntimeBindings } from './history-runtime-bindings';
-import { messageIdentityKey, paginateFromNewest, paginatePrimaryTimelineMessages, providerMessageType, projectToolExecutionsForChat } from '@aglit-ai/runtime-api/provider/conversation-history';
+import { messageIdentityKey, paginateFromNewest, paginatePrimaryTimelineMessages, providerMessageType, projectToolExecutionsForChat } from '../../../provider/conversation-history.cjs';
 import { employeeStoragePath, readInstalledEmployeeIdentity } from '../identity/installed-employee-identity';
-import { NativeSessionStore } from '@aglit-ai/runtime-api/provider/session-store';
+import { NativeSessionStore } from '../../../provider/session-store.cjs';
 import { assertCanonicalChatScope } from './canonical-chat-scope';
 import { projectTaskMessageTimelineEntry } from './task-message-presentation';
 import { readCanonicalStandupSessionNames } from './canonical-standup-chat';
