@@ -46,6 +46,7 @@ export function createAccountAuthRoutes() {
     const policy = deploymentPolicy(c.env);
     return c.json({ version: 1, deploymentMode: policy.mode, billing: { provider: policy.billing, enabled: policy.billing !== 'disabled' },
       ...(policy.selfHosted?{workerIdentityPublicKey:c.env.AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY}:{}),
+      ...(c.env.__aglitLoginReporting ? { loginReporting: c.env.__aglitLoginReporting } : {}),
       providers: accountAuthProviders(c.env).describe() });
   });
   app.get('/:providerId/start', async c => {

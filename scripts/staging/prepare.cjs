@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto');
-const {spawnSync,execFileSync}=require('node:child_process');
+const {spawnSync}=require('node:child_process');
 const {ORIGIN,digest,privateJson}=require('./runtime.cjs');
 async function prepare(){
  const root=path.resolve(__dirname,'../..');
@@ -10,9 +10,10 @@ async function prepare(){
  if(Object.keys(registration).sort().join(',')!=='appleClientId,googleLoginWebClientId,googleToolsWebClientId,origin,version'||registration.version!==1||registration.origin!==ORIGIN||registration.appleClientId!=='ai.aglit.signin.staging'||
   ![registration.googleLoginWebClientId,registration.googleToolsWebClientId].every(value=>typeof value==='string'&&/^[0-9]+-[a-zA-Z0-9-]+\.apps\.googleusercontent\.com$/.test(value))||registration.googleLoginWebClientId===registration.googleToolsWebClientId)throw Error('Explicit distinct staging public OAuth registrations required');
  const output=path.join(os.homedir(),'.aglit-ai/pipelines/public-api-staging');fs.mkdirSync(output,{recursive:true,mode:0o700});
- const receipt=JSON.parse(fs.readFileSync(path.join(output,'worker-build.json'),'utf8'));
- if(receipt.version!==1||receipt.sourceSha!==sourceSha)throw Error('Successful worker build from this exact integrated source is required');
- for(const name of ['public-api/public-api-worker.js','notification/notification-capability-worker.js'])if(receipt.files?.[name]!==digest(path.join(root,'packages/public-api/dist/bundle',name)))throw Error('Staging worker differs from its original successful build receipt');
+ const serverBuild=privateJson(path.join(os.homedir(),'.aglit-ai/staging/server-build.json'));
+ if(serverBuild.version!==1||serverBuild.qualificationOnly!==true||!path.isAbsolute(serverBuild.publisherPublicKeyFile)||!/^[a-f0-9]{64}$/.test(serverBuild.publisherKeySha256))throw Error('Explicit nonpublished server qualification authority required');
+ const publisher=crypto.createPublicKey(fs.readFileSync(serverBuild.publisherPublicKeyFile));
+ if(publisher.asymmetricKeyType!=='ed25519'||crypto.createHash('sha256').update(publisher.export({format:'der',type:'spki'})).digest('hex')!==serverBuild.publisherKeySha256)throw Error('Qualification public authority differs');
  const lock=path.join(output,'prepare.lock');fs.mkdirSync(lock,{mode:0o700});
  try{
   const artifact=path.join(output,'artifact');
@@ -22,20 +23,27 @@ async function prepare(){
   }
   fs.mkdirSync(artifact,{mode:0o700});
   fs.writeFileSync(path.join(artifact,'public-registration.json'),JSON.stringify(registration));
-  const worker=path.join(root,'packages/public-api/dist/bundle/public-api/public-api-worker.js');
-  if(!fs.existsSync(worker))throw Error('Build the source-bound Public API candidate before staging');
-  fs.copyFileSync(worker,path.join(artifact,'public-api-worker.mjs'));
-  const notification=path.join(root,'packages/public-api/dist/bundle/notification/notification-capability-worker.js');
-  if(!fs.existsSync(notification))throw Error('Build the source-bound notification capability worker before staging');
-  fs.copyFileSync(notification,path.join(artifact,'notification-capability-worker.mjs'));
-  const template=require('smol-toml').parse(fs.readFileSync(path.join(root,'packages/public-api/wrangler.toml'),'utf8'));
-  if((template.services||[]).some(s=>s.binding!=='NOTIFICATION_CAPABILITIES'))throw Error('Every staged service binding needs a qualified local implementation');
-  fs.writeFileSync(path.join(artifact,'bindings.json'),JSON.stringify({compatibilityDate:template.compatibility_date,compatibilityFlags:template.compatibility_flags,
-   kvNamespaces:template.kv_namespaces.map(b=>b.binding),r2Buckets:(template.r2_buckets||[]).map(b=>b.binding),
-   durableObjects:Object.fromEntries(template.durable_objects.bindings.map(b=>{
-    if(b.script_name)throw Error('Staging requires a local implementation for each Durable Object');
-    return[b.name,{className:b.class_name,useSQLite:true,unsafeUniqueKey:'aglit-staging:'+b.class_name}];
-   }))},null,2));
+  const server=path.join(root,'packages/server'),serverDist=path.join(server,'dist');
+  require('../deploy/package-build-dependencies.cjs').ensurePackageDependencies(server);
+  // This generated source projection owns its package output; never use an authored checkout.
+  if(!root.startsWith(path.join(os.homedir(),'.aglit-ai/pipelines')+path.sep)||fs.realpathSync(root)!==root)throw Error('Generated local/Pipeline build projection required');
+  if(fs.existsSync(serverDist)){
+   if(fs.realpathSync(serverDist)!==serverDist)throw Error('Original generated server output required');
+   const prior=privateJson(path.join(output,'server-build-owner.json'));
+   if(prior.sourceDirectory!==root)throw Error('Server output belongs to another source owner');
+   fs.rmSync(serverDist,{recursive:true});
+  }
+  fs.writeFileSync(path.join(output,'server-build-owner.json'),JSON.stringify({version:1,sourceDirectory:root,sourceSha}),{mode:0o600});
+  function run(file,args){const result=spawnSync(process.execPath,[file,...args],{cwd:root,stdio:'inherit',env:process.env});if(result.status!==0)throw Error('Canonical server build/pack failed; retained output requires inspection');}
+  run(path.join(server,'scripts/build.cjs'),['--qualification-only','--license-public-key',serverBuild.publisherPublicKeyFile]);
+  const classification=JSON.parse(fs.readFileSync(path.join(serverDist,'build-classification.json'),'utf8'));
+  if(classification.qualificationOnly!==true||classification.publisherKeySha256!==serverBuild.publisherKeySha256)throw Error('Server qualification classification differs');
+  const packages=path.join(output,'server-package');fs.mkdirSync(packages,{recursive:true,mode:0o700});
+  const packageName='aglit-ai-server-'+JSON.parse(fs.readFileSync(path.join(server,'package.json'),'utf8')).version+'.tgz';
+  const packed=path.join(packages,packageName);
+  if(fs.existsSync(packed)){if(fs.realpathSync(packed)!==packed)throw Error('Original package output required');fs.unlinkSync(packed);}
+  run(path.join(server,'scripts/pack.cjs'),['--outdir',packages]);
+  fs.copyFileSync(packed,path.join(artifact,'server.tgz'));
   // Build a separate production-mode UI; the production candidate remains untouched.
   const desktop=path.join(root,'packages/desktop-app'),renderer=path.join(output,'renderer');
   for(const key of Object.keys(process.env))if(key.startsWith('VITE_'))delete process.env[key];
@@ -56,8 +64,8 @@ async function prepare(){
    if(e.isDirectory())inventory(f);else if(e.isFile())files[path.relative(artifact,f).split(path.sep).join('/')]=digest(f);else throw Error('Regular staging artifacts required');
   }}
   inventory(artifact);
-  fs.writeFileSync(path.join(artifact,'manifest.json'),JSON.stringify({version:1,origin:ORIGIN,sourceSha,createdAt:new Date().toISOString(),files},null,2));
-  if(execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim()!==sourceSha)throw Error('Source changed while preparing staging');
+  fs.writeFileSync(path.join(artifact,'manifest.json'),JSON.stringify({version:2,engine:'@aglit-ai/server',qualificationOnly:true,licenseMode:'unlicensed-local-login-ledger',services:['public-api','notification-capabilities'],origin:ORIGIN,sourceSha,createdAt:new Date().toISOString(),files},null,2));
+  if(await require('../deploy/verify-public-api-release-source.cjs').verifyReleaseSource(root)!==sourceSha)throw Error('Source changed while preparing staging');
   console.log('Prepared staging candidate '+sourceSha+' at '+artifact);return artifact;
  }finally{fs.rmdirSync(lock);}
 }

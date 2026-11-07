@@ -20,7 +20,7 @@ function onTarget(selected,script){
 async function deploy(){
  const selected=target();
  // Confirm the target is already provisioned before spending resources on a build.
- onTarget(selected,'test -f "$HOME/.aglit-ai/staging/host.json" && test -f "$HOME/.aglit-ai/staging/environment.json" && test ! -e "$HOME/.aglit-ai/staging/candidate.lock"');
+ onTarget(selected,'test -f "$HOME/.aglit-ai/staging/host.json" && test -f "$HOME/.aglit-ai/staging/serverconfig.json" && test -f "$HOME/.aglit-ai/staging/auth.env" && test ! -e "$HOME/.aglit-ai/staging/candidate.lock"');
  const artifact=await require('./prepare.cjs').prepare();
  const source=JSON.parse(fs.readFileSync(path.join(artifact,'manifest.json'),'utf8'));
  const reserve=`const fs=require('fs'),path=require('path'),os=require('os');const s=path.join(os.homedir(),'.aglit-ai/staging');fs.mkdirSync(path.join(s,'transfer.lock'),{mode:0o700});fs.writeFileSync(path.join(s,'transfer.lock/source'),${JSON.stringify(source.sourceSha)},{mode:0o600});const p=path.join(s,'incoming');fs.mkdirSync(p,{recursive:true,mode:0o700});const a=path.join(p,'artifact');if(fs.existsSync(a)){if(fs.realpathSync(a)!==a)throw Error('Original incoming staging directory required');fs.rmSync(a,{recursive:true});}`;

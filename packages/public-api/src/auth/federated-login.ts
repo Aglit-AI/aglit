@@ -10,6 +10,7 @@ import { AuthProviderError, type AccountAuthIdentity } from './provider-spi';
 export type FederatedLoginEnv = DeploymentEnv & PasskeyEnv & {
   AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY?:string;
   __aglitReportLogin?: (email: string) => Promise<void>;
+  __aglitLoginReporting?: { enabled: boolean; localRetentionDays: number; remoteCollector: boolean };
   AGLIT_ARTIFACTS?: import('@cloudflare/workers-types').R2Bucket;
   USER_REGISTRY: KVNamespace; USER_SESSIONS: KVNamespace; EMAIL_TO_USER_ID?: KVNamespace;
 };

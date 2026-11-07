@@ -23,6 +23,34 @@ async function install(){
   fs.rmSync(next,{recursive:true});
  }
  fs.cpSync(__dirname,next,{recursive:true,errorOnExist:true});manifestAt(next);
+ const installRoot=path.join(state,'server-install-'+path.basename(next));
+ if(fs.existsSync(installRoot)){
+  if(fs.realpathSync(installRoot)!==installRoot||path.dirname(installRoot)!==state)throw Error('Original inactive server installation required');
+  fs.rmSync(installRoot,{recursive:true});
+ }
+ fs.mkdirSync(installRoot,{mode:0o700});
+ fs.writeFileSync(path.join(installRoot,'package.json'),JSON.stringify({name:'aglit-staging-server-install',version:'1.0.0',private:true}),{mode:0o600});
+ const npm=path.join(path.dirname(process.execPath),'npm');
+ const empty=path.join(installRoot,'empty.npmrc');fs.writeFileSync(empty,'',{mode:0o600});
+ const environment={HOME:os.homedir(),PATH:path.dirname(process.execPath)+':/opt/homebrew/bin:/usr/bin:/bin',NPM_CONFIG_USERCONFIG:empty,NPM_CONFIG_GLOBALCONFIG:empty,NPM_CONFIG_CACHE:path.join(os.homedir(),'.npm'),NO_COLOR:'1'};
+ execFileSync(npm,['install','--ignore-scripts','--no-audit','--no-fund','--package-lock=true',path.join(next,'server.tgz')],{cwd:installRoot,env:environment,stdio:'inherit',timeout:600000});
+ const installed=path.join(installRoot,'node_modules/@aglit-ai/server');
+ if(fs.realpathSync(installed)!==installed||JSON.parse(fs.readFileSync(path.join(installed,'package.json'),'utf8')).name!=='@aglit-ai/server')throw Error('Actual installed server package required');
+ const members=execFileSync('/usr/bin/tar',['-tzf',path.join(next,'server.tgz')],{encoding:'utf8',maxBuffer:1024*1024}).trim().split('\n');
+ const packageFiles={};
+ for(const member of members){
+  if(!member.startsWith('package/')||member.split('/').some(part=>!part||part==='.'||part==='..'))throw Error('Audited regular package member required');
+  const relative=member.slice('package/'.length);if(packageFiles[relative])throw Error('Duplicate package member');
+  const file=path.join(installed,relative),stat=fs.lstatSync(file);
+  if(!stat.isFile()||stat.isSymbolicLink()||fs.realpathSync(file)!==file)throw Error('Original regular installed package file required');
+  const expected=require('node:crypto').createHash('sha256').update(execFileSync('/usr/bin/tar',['-xOzf',path.join(next,'server.tgz'),member],{maxBuffer:128*1024*1024})).digest('hex');
+  if(digest(file)!==expected)throw Error('Installed server bytes differ from audited archive');packageFiles[relative]=expected;
+ }
+ const classification=JSON.parse(fs.readFileSync(path.join(installed,'dist/build-classification.json'),'utf8'));
+ if(classification.qualificationOnly!==true)throw Error('Nonpublished staging qualification package required');
+ fs.writeFileSync(path.join(installRoot,'installation.json'),JSON.stringify({version:1,sourceSha:artifact.sourceSha,artifactSha256:digest(path.join(next,'manifest.json')),packageSha256:digest(path.join(next,'server.tgz')),lockSha256:digest(path.join(installRoot,'package-lock.json')),packageFiles,qualificationOnly:true}),{mode:0o600});
+ execFileSync(process.execPath,[path.join(installed,'dist/cli.cjs'),'check','--probe-auth','--config',path.join(state,'serverconfig.json'),'--state-dir',path.join(state,'server'),'--secrets-file',path.join(state,'auth.env')],{cwd:installRoot,env:environment,stdio:'inherit',timeout:60000});
+
  const temp=current+'.next';if(fs.existsSync(temp))throw Error('Unfinished staging activation requires inspection');
  fs.symlinkSync(next,temp);fs.renameSync(temp,current);
  const label='ai.aglit.staging.api',plist=path.join(os.homedir(),'Library/LaunchAgents',label+'.plist');

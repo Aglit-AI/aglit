@@ -1,0 +1,37 @@
+'use strict';
+// Public configuration and explicit private binding references; no ambient credentials.
+const secretName=value=>typeof value==='string'&&/^AUTH_[A-Z][A-Z0-9_]*$/.test(value);
+const clientId=value=>typeof value==='string'&&/^[0-9]+-[a-zA-Z0-9-]+\.apps\.googleusercontent\.com$/.test(value);
+function exact(value,keys){return value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).sort().join(',')===keys.slice().sort().join(',');}
+function providerSettings(source){
+ const vars={},aliases={},providers=[];
+ if(source.builtinAuth!==undefined){
+  const auth=source.builtinAuth;
+  if(!auth||typeof auth!=='object'||Array.isArray(auth)||!Object.keys(auth).length||Object.keys(auth).some(k=>!['google','apple'].includes(k)))throw Error('invalid_server_config');
+  if(auth.google){
+   const g=auth.google;
+   if(!exact(g,['loginWebClientId','loginIosClientId','toolsWebClientId','toolsIosClientId','loginSecretEnv','toolsSecretEnv'])||![g.loginWebClientId,g.loginIosClientId,g.toolsWebClientId,g.toolsIosClientId].every(clientId)||!secretName(g.loginSecretEnv)||!secretName(g.toolsSecretEnv)||g.loginSecretEnv===g.toolsSecretEnv||[g.loginWebClientId,g.loginIosClientId].some(id=>[g.toolsWebClientId,g.toolsIosClientId].includes(id)))throw Error('invalid_server_config');
+   Object.assign(vars,{GOOGLE_LOGIN_CLIENT_ID:g.loginWebClientId,GOOGLE_LOGIN_IOS_CLIENT_ID:g.loginIosClientId,GOOGLE_CLIENT_ID:g.toolsWebClientId,GOOGLE_IOS_CLIENT_ID:g.toolsIosClientId});
+   aliases.GOOGLE_LOGIN_CLIENT_SECRET=g.loginSecretEnv;aliases.GOOGLE_CLIENT_SECRET=g.toolsSecretEnv;providers.push('google');
+  }
+  if(auth.apple){
+   const a=auth.apple;
+   if(!exact(a,['clientId','bundleId','teamId'])||![a.clientId,a.bundleId].every(v=>typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9.-]{2,199}$/.test(v))||typeof a.teamId!=='string'||!/^[A-Z0-9]{10}$/.test(a.teamId))throw Error('invalid_server_config');
+   Object.assign(vars,{APPLE_CLIENT_ID:a.clientId,APPLE_BUNDLE_ID:a.bundleId,APPLE_TEAM_ID:a.teamId});providers.push('apple');
+  }
+ }
+ if(providers.length)vars.AGLIT_AUTH_BUILTIN_PROVIDERS=providers.join(',');
+ if(source.billing!==undefined){
+  const b=source.billing;
+  if(!exact(b,['provider','mode','secretKeyEnv','webhookSecretEnv','proPriceId'])||b.provider!=='stripe'||b.mode!=='test'||!secretName(b.secretKeyEnv)||!secretName(b.webhookSecretEnv)||b.secretKeyEnv===b.webhookSecretEnv||typeof b.proPriceId!=='string'||!/^price_[A-Za-z0-9]+$/.test(b.proPriceId))throw Error('invalid_server_config');
+  Object.assign(vars,{AGLIT_BILLING_PROVIDER:'stripe',STRIPE_WEB_PRO_PRICE_ID:b.proPriceId});
+  aliases.STRIPE_SECRET_KEY=b.secretKeyEnv;aliases.STRIPE_WEB_SECRET_KEY=b.secretKeyEnv;aliases.STRIPE_WEBHOOK_SECRET=b.webhookSecretEnv;aliases.STRIPE_WEB_WEBHOOK_SECRET=b.webhookSecretEnv;
+ }
+ return {vars,aliases,secretNames:[...new Set(Object.values(aliases))]};
+}
+function bindProviderSecrets(settings,secrets){
+ const bindings={};for(const [name,reference]of Object.entries(settings.aliases)){if(typeof secrets[reference]!=='string'||!secrets[reference].trim())throw Error('provider_secret_required');bindings[name]=secrets[reference];}
+ if(bindings.STRIPE_SECRET_KEY&&(!/^(sk|rk)_test_/.test(bindings.STRIPE_SECRET_KEY)||!/^whsec_/.test(bindings.STRIPE_WEBHOOK_SECRET)))throw Error('invalid_server_config');
+ return bindings;
+}
+module.exports={providerSettings,bindProviderSecrets};

@@ -13,12 +13,14 @@ async function verify(){
  const artifactSha256=digest(path.join(artifact,'manifest.json'));
  const response=await fetch(ORIGIN+'/__aglit_staging_revision',{redirect:'error',signal:AbortSignal.timeout(15000)});
  const revision=await response.json();
- if(!response.ok||revision.origin!==ORIGIN||revision.sourceSha!==expected.sourceSha||revision.artifactSha256!==artifactSha256||JSON.stringify(revision.services)!==JSON.stringify(['public-api','notification-capabilities']))throw Error('Reachable staging candidate differs from this source-bound run');
+ if(!response.ok||revision.version!==2||revision.engine!=='@aglit-ai/server'||revision.qualificationOnly!==true||revision.licenseMode!=='unlicensed-local-login-ledger'||revision.origin!==ORIGIN||revision.sourceSha!==expected.sourceSha||revision.artifactSha256!==artifactSha256||JSON.stringify(revision.services)!==JSON.stringify(['public-api','notification-capabilities']))throw Error('Reachable staging candidate differs from this source-bound run');
  const health=await fetch(ORIGIN+'/health',{redirect:'error',signal:AbortSignal.timeout(15000)});
  const status=await health.json();
  if(!health.ok||status.status!=='healthy'||status.environment!=='staging')throw Error('Staging health is unavailable or points at another environment');
  const providers=await fetch(ORIGIN+'/auth/providers',{redirect:'error',signal:AbortSignal.timeout(15000)});
  if(!providers.ok)throw Error('Staging account bootstrap unavailable');
+ const discovery=await providers.json();
+ if(discovery.deploymentMode!=='self-hosted'||discovery.billing?.provider!=='stripe'||!discovery.billing.enabled||JSON.stringify(discovery.providers.map(p=>p.id).sort())!==JSON.stringify(['apple','google'])||discovery.loginReporting?.enabled!==true||discovery.loginReporting.localRetentionDays!==90||discovery.loginReporting.remoteCollector!==false)throw Error('Staging enterprise/provider/reporting configuration differs');
  if(process.argv.includes('--release')){
   const receipt=JSON.parse(fs.readFileSync(path.join(path.dirname(artifact),'acceptance.json'),'utf8'));
   const cases=['google-login','apple-login','inventory','stream-input','chat','reopen','notification'];

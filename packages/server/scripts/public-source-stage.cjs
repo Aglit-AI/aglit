@@ -10,7 +10,7 @@ const emptyData={
 };
 function privateData(file){const normalized=file.split(path.sep).join('/');return normalized.includes('/pipeline-app/data/');}
 function publicInput(file,root){const relative=path.relative(root,file).split(path.sep).join('/');return !relative.startsWith('../')&&!path.isAbsolute(relative)&&(!relative.startsWith('node_modules/')||relative.startsWith('node_modules/@aglit-ai/'));}
-async function stagePublicSource(root,pkg,temporary,aliases,define){
+async function stagePublicSource(root,pkg,temporary,aliases,define,entry=path.join(pkg,'src/worker.ts')){
  const resolvedBare=new Map();
  const plugin={name:'enterprise-public-source',setup(build){
   build.onResolve({filter:/.*/},args=>{if(args.path.startsWith('.')||path.isAbsolute(args.path)){const file=path.resolve(args.resolveDir,args.path),normalized=file.split(path.sep).join('/'),parts=normalized.split('/');if(normalized.includes('/pipeline-app/workspaces/')||parts.some(part=>part==='.env'||part.startsWith('.env.')||part==='.npmrc')||['.pem','.key','.p12','.pfx'].includes(path.extname(file)))throw Error('Private source import forbidden');}});
@@ -30,7 +30,7 @@ async function stagePublicSource(root,pkg,temporary,aliases,define){
    return {path:resolved.path,namespace:resolved.namespace,external:resolved.external,sideEffects:resolved.sideEffects};
   });
  }};
- const metadata=await esbuild.build({entryPoints:[path.join(pkg,'src/worker.ts')],absWorkingDir:root,bundle:true,write:false,metafile:true,platform:'browser',format:'esm',target:'es2022',conditions:['workerd','worker','browser'],external:[...builtinModules.flatMap(name=>[name,'node:'+name]),'cloudflare:*'],alias:aliases,define,plugins:[plugin],logLevel:'silent'});
+ const metadata=await esbuild.build({entryPoints:[entry],absWorkingDir:root,bundle:true,write:false,metafile:true,platform:'browser',format:'esm',target:'es2022',conditions:['workerd','worker','browser'],external:[...builtinModules.flatMap(name=>[name,'node:'+name]),'cloudflare:*'],alias:aliases,define,plugins:[plugin],logLevel:'silent'});
  const stage=path.join(temporary,'public-source');fs.mkdirSync(stage,{mode:0o700});
  fs.symlinkSync(path.join(root,'node_modules'),path.join(stage,'node_modules'),'dir');
  const destination=file=>{
@@ -62,6 +62,6 @@ async function stagePublicSource(root,pkg,temporary,aliases,define){
  const mapped={};
  for(const [name,file]of Object.entries(aliases))mapped[name]=publicInput(file,root)?destination(file):file;
  for(const [name,file]of resolvedBare)if(publicInput(file,root))mapped[name]=destination(file);
- return {main:destination(path.join(pkg,'src/worker.ts')),alias:mapped,stage};
+ return {main:destination(entry),alias:mapped,stage};
 }
 module.exports={stagePublicSource};
