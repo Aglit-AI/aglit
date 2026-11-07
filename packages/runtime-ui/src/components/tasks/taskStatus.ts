@@ -161,13 +161,18 @@ export const getTaskExecution = (
   return value && typeof value === 'object' ? (value as Task['latestRunExecution']) : undefined;
 };
 
+const isAwaitingUserInput = (summary: P1ChatConversationSummary): boolean =>
+  summary.awaitingUserMessage === true || getSummaryContext(summary)?.awaitingUserMessage === true;
+
 export const getTaskExecutionLabel = (summary: P1ChatConversationSummary): string => {
   const task = getTaskRecord(summary);
-  if (task?.status === 'paused') return 'Paused';
   if (task?.status === 'completed') return 'Completed';
+  if (isAwaitingUserInput(summary)) return 'Needs input';
+  if (summary.hasPendingApproval) return 'Approval needed';
+  if (task?.status === 'paused') return 'Paused';
   const execution = getTaskExecution(summary);
   if (execution?.state === 'paused') {
-    return execution.reason === 'reply' ? 'Awaiting reply' : 'Paused';
+    return execution.reason === 'reply' ? 'Needs input' : 'Paused';
   }
   if (execution?.isActive && ['starting', 'running'].includes(execution.state)) {
     return 'In Progress';
@@ -256,6 +261,7 @@ const hasBlockedTaskEvidence = (summary: P1ChatConversationSummary): boolean => 
 };
 
 const hasNeedsAttentionEvidence = (summary: P1ChatConversationSummary): boolean =>
+  isAwaitingUserInput(summary) ||
   Boolean(getTaskAttentionReason(summary)) ||
   (Boolean(summary.hasErrors) &&
     !(
