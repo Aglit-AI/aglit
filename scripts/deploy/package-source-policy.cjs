@@ -57,42 +57,53 @@ function buildAdmission(sourceRoot,packageName,platform){
  const admission=read(ref);need(admission.sourceRoot===sourceRoot&&admission.package===packageName&&admission.source===process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT,'Original native package source differs');
  return {reference:ref,admission};
 }
-function selector(sourceRoot,packageName){return path.join(sourceRoot,'.deploy-state',packageName+'-source-admission.json');}
+function environmentSuffix(packageName,environment){
+ if(environment===undefined)return '';
+ need(packageName==='desktop-app','Scoped source admission requires Desktop');
+ const identity=require('../../packages/desktop-app/shared/desktop-environment.cjs').validate(environment);
+ return '-'+identity.environment;
+}
+function selector(sourceRoot,packageName,environment){return path.join(sourceRoot,'.deploy-state',packageName+environmentSuffix(packageName,environment)+'-source-admission.json');}
+function selectedReceipt(sourceRoot,packageName,environment){return path.join(sourceRoot,'.deploy-state',packageName+environmentSuffix(packageName,environment)+'-package.json');}
 function selectBuild({sourceRoot,packageName,capsule,record,builtBytes}){
  if(!record.sourceAdmission)return;
+ const built=JSON.parse(builtBytes);environmentSuffix(packageName,built.aglitDesktopEnvironment);need(same(record.aglitDesktopEnvironment,built.aglitDesktopEnvironment),'Original build environment changed');
  const {reference:ref,admission}=record.sourceAdmission;need(same(read(ref),admission),'Original build admission changed');
- const operation=files.read(path.join(capsule,'operation.json'));need(operation&&JSON.parse(operation.bytes).state==='built','Completed native build required');
+ const operation=files.read(path.join(capsule,'operation.json'));need(operation,'Completed native build required');const completed=JSON.parse(operation.bytes);
+ need(completed.state==='built'&&same(completed.aglitDesktopEnvironment,built.aglitDesktopEnvironment),'Completed native build environment required');
  const value={kind:'aglit-native-built-source-admission-v1',operation:path.join(capsule,'operation.json'),operationSha256:operation.sha256,builtReceiptSha256:hash(builtBytes)};
- const file=selector(sourceRoot,packageName);files.replace(file,bytes(value),files.read(file));
+ const file=selector(sourceRoot,packageName,built.aglitDesktopEnvironment);files.replace(file,bytes(value),files.read(file));
 }
 function publication(sourceRoot,packageName,platform,source,receipt,ref){
  if(platform!==nativePlatform())return null;
+ const environment=receipt.aglitDesktopEnvironment;environmentSuffix(packageName,environment);
  if(ref!==undefined){
   need(ref&&Object.keys(ref).sort().join(',')==='file,sha256'&&typeof ref.file==='string'&&path.isAbsolute(ref.file)&&/^[a-f0-9]{64}$/.test(ref.sha256),'Exact selected build admission reference required');
   // Reviewed publication tooling may consume an older completed native build.
   // Its original selector, operation, source and run remain authoritative.
   sourceRoot=path.dirname(path.dirname(ref.file));
-  need(ref.file===selector(sourceRoot,packageName),'Exact selected build admission reference required');
+  need(ref.file===selector(sourceRoot,packageName,environment),'Exact selected build admission reference required');
   files.directory(sourceRoot);
  }
- const file=ref?.file??selector(sourceRoot,packageName),selection=files.read(file);if(!selection){need(ref===undefined,'Frozen publication source proof unavailable');return null;}
+ const file=ref?.file??selector(sourceRoot,packageName,environment),selection=files.read(file);if(!selection){need(ref===undefined,'Frozen publication source proof unavailable');return null;}
  if(ref)need(selection.sha256===ref.sha256,'Frozen publication source proof changed');
  const binding=JSON.parse(selection.bytes);
  need(binding&&Object.keys(binding).sort().join(',')==='builtReceiptSha256,kind,operation,operationSha256'&&binding.kind==='aglit-native-built-source-admission-v1','Invalid built source admission');
- const selectedReceiptFile=path.join(sourceRoot,'.deploy-state',packageName+'-package.json'),selectedReceipt=files.read(selectedReceiptFile);
- if(selectedReceipt?.sha256!==binding.builtReceiptSha256){need(ref===undefined,'Selected admitted build receipt changed');return null;}
+ const selectedReceiptFile=selectedReceipt(sourceRoot,packageName,environment),selectedReceiptHeld=files.read(selectedReceiptFile);
+ if(selectedReceiptHeld?.sha256!==binding.builtReceiptSha256){need(ref===undefined,'Selected admitted build receipt changed');return null;}
  const op=files.read(binding.operation);need(op?.sha256===binding.operationSha256,'Original admitted build changed');const record=JSON.parse(op.bytes),capsule=path.dirname(binding.operation);
+ need(same(record.aglitDesktopEnvironment,environment),'Original admitted build environment differs');
  need(binding.operation===path.join(os.homedir(),'.aglit-ai/pipelines/release-artifacts','.package-operations-'+packageName,record.id,'operation.json')&&uuid(record.id),'Original private native build capsule required');
  // An old selector never qualifies another selected receipt or source.
  if(record.source!==source||record.packageName!==packageName||record.platform!==platform||record.sourceRoot!==sourceRoot)return null;
  const built=files.read(path.join(capsule,'built-package-receipt.json'));need(built?.sha256===binding.builtReceiptSha256&&record.builtReceiptSha256===binding.builtReceiptSha256&&record.state==='built'&&record.selectedReceiptPublished===true&&instant(record.finishedAt),'Original completed selected native build required');
- const b=JSON.parse(built.bytes);need(b.source===source&&b.version===receipt.version&&same(b.assets,receipt.assets.map(({name,size,sha256})=>({name,size,sha256}))),'Original native build receipt differs');
+ const b=JSON.parse(built.bytes);need(b.source===source&&b.version===receipt.version&&same(b.aglitDesktopEnvironment,environment)&&same(b.assets,receipt.assets.map(({name,size,sha256})=>({name,size,sha256}))),'Original native build receipt differs');
  const original=files.read(path.join(capsule,'original-operation.json'));need(original,'Original native build admission unavailable');const before=JSON.parse(original.bytes);
  const {reference:admissionRef,admission}=record.sourceAdmission??{};parse(admission);
- need(same(before.sourceAdmission,record.sourceAdmission)&&before.state==='building'&&Date.parse(admission.admittedAt)<=Date.parse(before.createdAt),'No retrospective native source qualification');
+ need(same(before.sourceAdmission,record.sourceAdmission)&&same(before.aglitDesktopEnvironment,environment)&&before.state==='building'&&Date.parse(admission.admittedAt)<=Date.parse(before.createdAt),'No retrospective native source qualification');
  need(same(read(admissionRef,{building:false}),admission),'Original immutable native admission changed');const frozen=files.read(admissionRef.file);
  need(admission.sourceRoot===sourceRoot&&admission.package===packageName&&admission.source===source,'Original admitted source differs');committed(admission);
- const assertUnchanged=()=>{files.unchanged(selectedReceiptFile,selectedReceipt);files.unchanged(file,selection);files.unchanged(binding.operation,op);files.unchanged(path.join(capsule,'original-operation.json'),original);files.unchanged(path.join(capsule,'built-package-receipt.json'),built);files.unchanged(admissionRef.file,frozen);const state=originalState(admission);need(same(state.sourceAdmission,admissionRef),'Original run admission changed');};
+ const assertUnchanged=()=>{files.unchanged(selectedReceiptFile,selectedReceiptHeld);files.unchanged(file,selection);files.unchanged(binding.operation,op);files.unchanged(path.join(capsule,'original-operation.json'),original);files.unchanged(path.join(capsule,'built-package-receipt.json'),built);files.unchanged(admissionRef.file,frozen);const state=originalState(admission);need(same(state.sourceAdmission,admissionRef),'Original run admission changed');};
  assertUnchanged();return {reference:{file,sha256:selection.sha256},admission,assertUnchanged};
 }
 function controllerAdmission(state,target){
