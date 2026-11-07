@@ -195,6 +195,7 @@ class MobileLinuxModule(private val context: ReactApplicationContext) : ReactCon
     return result
   }
   private fun read(file: File): String {
+    check(file.exists()) { "No such file or directory" }
     check(file.isFile && file.length() <= 1024 * 1024) { "Open a regular text file of at most 256K characters" }
     val text = file.readText()
     require(text.length <= 262144) { "Open a file of at most 256K characters" }
