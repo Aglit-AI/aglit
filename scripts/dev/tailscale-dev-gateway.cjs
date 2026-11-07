@@ -10,8 +10,10 @@ const tls = require('node:tls');
 const {createGzip} = require('node:zlib');
 const {X509Certificate} = require('node:crypto');
 const {stripInlineDevSourcemap} = require('./strip-inline-dev-sourcemap.cjs');
+const {createHandler: createProductionWebsiteMirror} = require('./private-production-web-mirror.cjs');
 
 function start(filename) {
+  const serveProductionWebsiteMirror = createProductionWebsiteMirror();
   const config = JSON.parse(fs.readFileSync(filename, 'utf8'));
   const fields = 'apiPort,appPort,certFile,desktopPort,keyFile,metroPort,rendererPort,tlsPort,version,webPort'.split(',');
   if (config.version === 3) fields.push('devCertFile', 'devKeyFile');
@@ -68,8 +70,8 @@ function start(filename) {
       return {host: '127.0.0.1', port: config.desktopPort};
     }
     if (isConsoleHost(hostname) && ['/__vite_hmr_desktop', '/remote-access/__vite_hmr_desktop'].includes(pathname)) return {host: '127.0.0.1', port: config.desktopPort};
-    // Match production: the Worker owns the console root, while the web
-    // development server owns the explicit sign-in document and its HMR.
+    // Console routes keep their original Worker and sign-in listener. The
+    // verified production website may serve the public roots below.
     if (isConsoleHost(hostname)) {
       const signInDocument = pathname === '/' && url.searchParams.get('login') === '1';
       const signInAsset = /^\/(?:assets\/|bundledDevClient\.mjs$|@|src\/|node_modules\/|__vite_hmr_app$|__aglit_dev_startup_error$)/.test(pathname);
@@ -94,6 +96,7 @@ function start(filename) {
     const forwardedHeaders = Object.fromEntries(Object.entries(request.headers).filter(([name]) => !name.startsWith(':')));
     const destination = target(request);
     if (!destination) {response.writeHead(421).end(); return;}
+    if (serveProductionWebsiteMirror(request, response)) return;
     if (!isStagingHost(String(forwardedHost).replace(/:443$/, '')) && new URL(request.url, 'https://aglit.app').pathname === '/__aglit_dev_startup_error') {
       if (request.method !== 'POST' || request.headers.origin !== `https://${forwardedHost}`) {response.writeHead(403).end(); return;}
       let body = '';
