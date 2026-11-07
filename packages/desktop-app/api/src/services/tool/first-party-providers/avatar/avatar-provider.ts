@@ -5,7 +5,7 @@ import type { FirstPartyToolProvider } from '../../first-party-tools-provider-se
 import { type ProviderTool, type ToolExecutionContext, deriveProviderMetadata } from '../../tool-provider-types';
 import { PathManager } from '../../../../utils/path-manager';
 import { runAvatarAction } from '@aglit-ai/runtime-api/node/avatar/avatar-state';
-import { resolveNativeChatPresentationScope } from '../../../provider/codex-session-history';
+import { resolveAvatarChatSessionId } from './avatar-session-scope';
 
 @singleton()
 export class AvatarProvider implements FirstPartyToolProvider {
@@ -25,20 +25,8 @@ export class AvatarProvider implements FirstPartyToolProvider {
       const profiles = await this.storage.get<AgentConfig[]>('agents', 'list');
       const employee = profiles?.find(profile => profile.id === context.employeeId);
       const defaults = defaultStorybookForEmployee(employee?.name, employee?.providerSettings?.voiceGender);
-      const presentation = await resolveNativeChatPresentationScope(this.storage, context.employeeId, context.sessionId);
-      const scope = { employeeId: context.employeeId, sessionId: presentation.sessionId, userData: PathManager.getUserDataPath(), signal: context.abortSignal, defaults };
-      const current = await runAvatarAction({ action: 'get' }, scope).catch(async error => {
-        // A selected native thread may not have a materialized presentation folder yet.
-        if (error?.code !== 'ENOENT' || !presentation.legacySessionId) throw error;
-        scope.sessionId = presentation.legacySessionId;
-        return runAvatarAction({ action: 'get' }, scope);
-      });
-      // Preserve older customizations; both selectors must choose the same saved state.
-      if (!current.configured && presentation.legacySessionId && presentation.legacySessionId !== scope.sessionId) {
-        const legacy = await runAvatarAction({ action: 'get' }, { ...scope, sessionId: presentation.legacySessionId });
-        if (legacy.configured) scope.sessionId = presentation.legacySessionId;
-      }
-      const result = await runAvatarAction(args, scope);
+      const sessionId = await resolveAvatarChatSessionId(this.storage, context.employeeId, context.sessionId);
+      const result = await runAvatarAction(args, { employeeId: context.employeeId, sessionId, userData: PathManager.getUserDataPath(), signal: context.abortSignal, defaults });
       return { content: [{ type: 'text', text: JSON.stringify(result) }], _meta: { result } };
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Avatar action failed.';
