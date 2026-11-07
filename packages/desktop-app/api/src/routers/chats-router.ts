@@ -1406,8 +1406,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       Array.isArray(employeeIdQuery) ? employeeIdQuery[0] : employeeIdQuery
     );
     const explicitEmployeeId = bodyEmployeeId ?? queryEmployeeId;
-    const teamConfigurationId = isSourceDevelopmentSdkRuntime() ? undefined : await getConfiguredTeamId(storageManager);
-    const normalizedEmployeeId = await resolveInitSessionEmployeeId(employeeManagementService, storageManager, explicitEmployeeId, teamConfigurationId ?? null);
+    const normalizedEmployeeId = await resolveInitSessionEmployeeId(employeeManagementService, explicitEmployeeId);
     console.log('[ChatsRouter] initSession', {
       explicitEmployeeId: explicitEmployeeId ?? null,
       normalizedEmployeeId: normalizedEmployeeId ?? null,
