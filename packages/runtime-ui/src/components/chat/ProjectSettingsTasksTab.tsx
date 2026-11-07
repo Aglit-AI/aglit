@@ -37,7 +37,6 @@ export function ProjectSettingsTasksTab({
         dependencySummaries={summaries}
         loading={tasks.isLoading}
         compactCards
-        includeRecurringColumn
         showHeader={false}
         showActions={false}
         hydrateConversations={false}
