@@ -132,12 +132,20 @@ async function publish(){
   if(prepared){
    need(JSON.stringify(prepared.manifest)===JSON.stringify(manifest)&&sameFiles(inventory(prepared.root),manifest.files),'Prepared website differs from production');
    if(activate)fs.renameSync(path.join(state,'prepared.json'),path.join(state,'current.json'));
-   console.log(JSON.stringify({kind:'aglit-private-production-web-mirror-v1',sourceCommit:identity.revision,files:Object.keys(files).length,productionBytesVerified:true,securityInspection:'passed',published:activate,prepared:!activate,reused:true}));return;
+   console.log(JSON.stringify({kind:'aglit-private-production-web-mirror-v1',sourceCommit:identity.revision,files:Object.keys(files).length,productionBytesVerified:!environmentBuild,securityInspection:'passed',published:activate,prepared:!activate,reused:true}));return;
   }
-  if(previous&&JSON.stringify(previous.manifest)===JSON.stringify(manifest)){console.log(JSON.stringify({kind:'aglit-private-production-web-mirror-v1',sourceCommit:identity.revision,files:Object.keys(files).length,productionBytesVerified:true,securityInspection:'passed',reused:true}));return;}
+  if(previous&&JSON.stringify(previous.manifest)===JSON.stringify(manifest)){console.log(JSON.stringify({kind:'aglit-private-production-web-mirror-v1',sourceCommit:identity.revision,files:Object.keys(files).length,productionBytesVerified:!environmentBuild,securityInspection:'passed',reused:true}));return;}
   const slot=previous?.current.slot==='a'?'b':'a',destination=path.join(state,'content-'+slot),temporary=destination+'.preparing';
   const resume=fs.existsSync(temporary);if(resume)need(sameFiles(inventory(temporary),files),'Prior mirror preparation remains protected');
-  need(!fs.existsSync(destination)&&!fs.existsSync(path.join(state,'manifest-'+slot+'.json')),'Inactive mirror snapshot remains protected');
+  const inactiveManifest=path.join(state,'manifest-'+slot+'.json');
+  if(fs.existsSync(destination)||fs.existsSync(inactiveManifest)){
+   need(previous&&previous.current.slot!==slot,'Active website snapshot remains protected');
+   const archivedManifest=validateManifest(JSON.parse(read(inactiveManifest,1024**2,true)));
+   need(sameFiles(inventory(destination),archivedManifest.files),'Inactive website snapshot changed');
+   const archive=path.join(state,'archive');directory(archive,true);
+   const retained=path.join(archive,archivedManifest.sourceCommit+'-'+crypto.randomBytes(8).toString('hex'));fs.mkdirSync(retained,{mode:0o700});
+   fs.renameSync(destination,path.join(retained,'content'));fs.renameSync(inactiveManifest,path.join(retained,'manifest.json'));
+  }
   if(!resume)fs.mkdirSync(temporary,{mode:0o700});
   for(const [name,row]of Object.entries(files)){
    if(resume)continue;
