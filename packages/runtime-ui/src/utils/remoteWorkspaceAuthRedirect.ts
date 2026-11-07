@@ -3,6 +3,7 @@ import {
   getAppOrigin,
   getLocalAppPublicOrigin,
   isBrowserHostedAppHostname,
+  isHostedEnvironmentAppHostname,
   isLocalAppHostname,
   isLocalDevHostname,
   isLoopbackHostname,
@@ -95,6 +96,8 @@ export const resolveRemoteWorkspaceLoginRedirect = (currentUrl: string): string 
     const loginHost = loginUrl.hostname.toLowerCase();
     const redirectHost = redirectUrl.hostname.toLowerCase();
     const isSameOrigin = redirectUrl.origin === loginUrl.origin;
+    // These explicit installations have no shared production/vanity return scope.
+    if (isHostedEnvironmentAppHostname(loginHost) && !isSameOrigin) return null;
     const redirectPath = redirectUrl.pathname.replace(/\/+$/, '') || '/';
     if (isSameOrigin && redirectPath === '/') {
       return null;

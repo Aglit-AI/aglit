@@ -8,7 +8,8 @@ import { Dialog } from '../Dialog';
 interface SettingsLoginDialogProps {
   isOpen: boolean;
   zIndex?: number;
-  onClose: () => void;
+  onClose?: () => void;
+  enabledProviders?: readonly ('google' | 'apple' | 'facebook' | 'x' | 'microsoft')[];
   isSigningIn: boolean;
   onGoogleSignIn: () => void | Promise<void>;
   onXSignIn: () => void | Promise<void>;
@@ -21,6 +22,7 @@ export const SettingsLoginDialog = memo(function SettingsLoginDialog({
   isOpen,
   zIndex,
   onClose,
+  enabledProviders,
   isSigningIn,
   onGoogleSignIn,
   onXSignIn,
@@ -29,6 +31,7 @@ export const SettingsLoginDialog = memo(function SettingsLoginDialog({
   onMicrosoftSignIn,
 }: SettingsLoginDialogProps) {
   const { t } = useTypedTranslation();
+  const enabled = (provider: 'google' | 'apple' | 'facebook' | 'x' | 'microsoft') => !enabledProviders || enabledProviders.includes(provider);
   const showMicrosoftSignIn = false;
   const [signInError, setSignInError] = useState<string | null>(null);
   const startSignIn = async (action: () => void | Promise<void>) => {
@@ -41,7 +44,7 @@ export const SettingsLoginDialog = memo(function SettingsLoginDialog({
     <Dialog
       isOpen={isOpen}
       zIndex={zIndex}
-      onClose={onClose}
+      onClose={onClose ?? (() => {})}
       variant="chromeless"
       maxWidth="sm"
       showCloseButton={false}
@@ -53,6 +56,7 @@ export const SettingsLoginDialog = memo(function SettingsLoginDialog({
         <AuthenticationDialogHeader title="Sign in or sign up" description="Continue with one of your accounts." onClose={onClose} />
         <div className="space-y-3 px-8 pb-8">
         {signInError ? <p role="alert" className="text-sm text-red-700">{signInError}</p> : null}
+        {enabled('google') ? (
         <button
           type="button"
           onClick={() => {
@@ -86,7 +90,9 @@ export const SettingsLoginDialog = memo(function SettingsLoginDialog({
           )}
           <span>Continue with Google</span>
         </button>
+        ) : null}
 
+        {enabled('apple') ? (
         <button
           type="button"
           onClick={() => {
@@ -108,8 +114,9 @@ export const SettingsLoginDialog = memo(function SettingsLoginDialog({
           )}
           <span>Continue with Apple</span>
         </button>
+        ) : null}
 
-        {showMicrosoftSignIn ? (
+        {showMicrosoftSignIn && enabled('microsoft') ? (
           <button
             type="button"
             onClick={() => {
@@ -133,6 +140,7 @@ export const SettingsLoginDialog = memo(function SettingsLoginDialog({
           </button>
         ) : null}
 
+        {enabled('facebook') ? (
         <button
           type="button"
           onClick={() => {
@@ -154,7 +162,9 @@ export const SettingsLoginDialog = memo(function SettingsLoginDialog({
           )}
           <span>Continue with Facebook</span>
         </button>
+        ) : null}
 
+        {enabled('x') ? (
         <button
           type="button"
           onClick={() => {
@@ -176,6 +186,7 @@ export const SettingsLoginDialog = memo(function SettingsLoginDialog({
           )}
           <span>Continue with X</span>
         </button>
+        ) : null}
         </div>
       </div>
     </Dialog>

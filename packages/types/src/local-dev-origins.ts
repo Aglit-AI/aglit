@@ -182,9 +182,12 @@ export const isProductionAppHostname = (hostname: string): boolean => {
   return normalized === APP_HOSTNAME || normalized === DEFAULT_PRODUCTION_APP_HOST;
 };
 
+export const isHostedEnvironmentAppHostname = (hostname: string): boolean =>
+  HOSTED_ENVIRONMENT_APP_HOSTNAMES.includes(normalizeHostname(hostname));
+
 export const isBrowserHostedAppHostname = (hostname: string): boolean =>
   isLocalAppHostname(hostname) || isProductionAppHostname(hostname) ||
-  HOSTED_ENVIRONMENT_APP_HOSTNAMES.includes(normalizeHostname(hostname));
+  isHostedEnvironmentAppHostname(hostname);
 
 export const isVanityWorkspaceHostname = (hostname: string): boolean => {
   const normalized = normalizeHostname(hostname);
@@ -257,6 +260,9 @@ export const getAppOrigin = (hostname?: string): string => {
   const normalized = normalizeHostname(targetHost || '');
   if (!normalized) {
     return getProductionAppOrigin();
+  }
+  if (isHostedEnvironmentAppHostname(normalized)) {
+    return `https://${normalized}`;
   }
   if (isLocalAppHostname(normalized)) {
     return getLocalAppPublicOrigin(normalized);

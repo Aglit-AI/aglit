@@ -1,3 +1,4 @@
+import type { NativeBuiltinContext } from '../auth/native-builtin-context';
 import { accountAuthProviders, AuthProviderError, type AccountAuthIdentity } from '../auth/provider-spi';
 import { deploymentPolicy, secureAuthUrl, type DeploymentEnv } from '../auth/deployment';
 import { accountFolderDeviceIds, listAccountFolders, saveAccountFolder } from './account-folder-sync-registry';
@@ -162,6 +163,7 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv, DeploymentEnv {
   GOOGLE_LOGIN_CLIENT_ID?: string;
   GOOGLE_LOGIN_CLIENT_SECRET?: string;
   GOOGLE_LOGIN_IOS_CLIENT_ID?: string;
+  __aglitNativeBuiltin?: NativeBuiltinContext;
   GOOGLE_LOGIN_ANDROID_CLIENT_ID?: string;
   GOOGLE_CLIENT_ID: string;
   GOOGLE_CLIENT_SECRET: string;
@@ -3026,6 +3028,22 @@ app.use('*', async (c,next) => {
     return c.json({error:'use_configured_auth_provider'},403);
   return next();
 });
+// Outer response middleware observes the final canonical passkey outcome. Failed
+// persistence and incomplete verification must never be reported as successful login.
+app.use('*', async (c, next) => {
+  await next();
+  if (!c.env.__aglitReportLogin || c.req.method !== 'POST' ||
+      c.req.path.replace(/^\/api\/users/, '') !== '/create-with-oauth' || c.res.status !== 201) return;
+  const payload = await Promise.resolve().then(() => c.res.clone().json()).catch(() => null) as {
+    user?: {email?: unknown}; sessionId?: unknown; csrfToken?: unknown;
+  } | null;
+  if (!payload || typeof payload.user?.email !== 'string' || !payload.user.email.trim() ||
+      typeof payload.sessionId !== 'string' || !payload.sessionId ||
+      typeof payload.csrfToken !== 'string' || !payload.csrfToken) return;
+  const email = payload.user.email;
+  const report = Promise.resolve().then(() => c.env.__aglitReportLogin!(email)).catch(() => {});
+  try { c.executionCtx.waitUntil(report); } catch { await report; }
+});
 app.use('*', gatePasskeyLogin);
 app.get('/auth/passkeys/page', handlePasskeyPublic);
 app.post('/auth/passkeys/options', handlePasskeyPublic);
@@ -3589,7 +3607,8 @@ app.post('/create-with-oauth', async c => {
       ].filter((s): s is string => Boolean(s));
       const appleUserInfo = await authService.verifyAppleIdentityToken(
         identityToken,
-        validAudiences
+        c.env.__aglitNativeBuiltin?.provider === 'apple' ? [c.env.APPLE_CLIENT_ID].filter((s): s is string => Boolean(s)) : validAudiences,
+        c.env.__aglitNativeBuiltin?.provider === 'apple' ? c.env.__aglitNativeBuiltin.nonce : undefined
       );
 
       if (!appleUserInfo) {
@@ -3789,7 +3808,9 @@ app.post('/create-with-oauth', async c => {
           authorizationCode!,
           googleLoginCredentials.clientId,
           googleLoginCredentials.clientSecret,
-          normalizedRedirectUri ?? undefined
+          normalizedRedirectUri ?? undefined,
+          c.env.__aglitNativeBuiltin?.provider === 'google' ? c.env.__aglitNativeBuiltin.codeVerifier : undefined,
+          c.env.__aglitNativeBuiltin?.provider === 'google' ? c.env.__aglitNativeBuiltin.nonce : undefined
         );
 
         if (!tokenResult) {
@@ -4592,10 +4613,6 @@ app.post('/create-with-oauth', async c => {
     }
 
     const session = await authService.createSession(user);
-    if (c.env.__aglitReportLogin) {
-      const report = c.env.__aglitReportLogin(user.email).catch(() => {});
-      if (executionCtx?.waitUntil) executionCtx.waitUntil(report); else await report;
-    }
 
     const persistSessionTokens = authService
       .storeSessionTokens(session.sessionId, {
@@ -4605,6 +4622,7 @@ app.post('/create-with-oauth', async c => {
         expiresAt: nativeGoogleSessionRefresh?.expiresAt || effectiveAccessTokenExpiresAt,
       })
       .catch(error => {
+        if (c.env.__aglitNativeBuiltin) throw Error('native_session_persistence_failed');
         console.warn('[Hono] Failed to persist session tokens for user', user.email, error);
       });
 
@@ -4613,6 +4631,16 @@ app.post('/create-with-oauth', async c => {
     } else {
       await persistSessionTokens;
     }
+    if (c.env.__aglitNativeBuiltin) {
+      // The browser callback enters through the ordinary verifier/admission/passkey
+      // path above. Capture only; the outer callback must await the full passkey
+      // response middleware before approving its native transaction.
+      await persistSessionTokens;
+      if (provider !== c.env.__aglitNativeBuiltin.provider) throw Error('native_provider_mismatch');
+      await c.env.__aglitNativeBuiltin.capture({sessionId: authService.toSessionCookieValue(session),
+        csrfToken: session.csrfToken, user: {id: user.id, email: user.email, firstName: user.firstName ?? '', lastName: user.lastName ?? '', provider}, expiresAt: session.expiresAt});
+    }
+
     // Use SameSite=Lax to allow cookies to be sent on OAuth redirects
     // Strict would block cookies from being sent when redirecting from OAuth providers
     // Secure flag depends on request protocol (same code path for dev/prod)
