@@ -56,9 +56,9 @@ export function EmployeeDeviceList({ deviceId, employeeName, selected, knownDevi
     {devices.map(device => {
       const label = device.displayName + (device.availability === 'offline' ? ' (Offline)' : '');
       return <span key={device.deviceId} title={label} aria-label={label}
-        className={`inline-flex min-w-0 max-w-full items-center gap-1.5 ${device.availability === 'offline' ? 'opacity-40' : ''}`}>
+        className={`inline-flex shrink-0 items-center gap-1.5 ${device.availability === 'offline' ? 'opacity-40' : ''}`}>
         <DeviceIcon device={device} />
-        <span className="min-w-0 break-words">{label}</span>
+        <span>{label}</span>
       </span>;
     })}
   </span>;

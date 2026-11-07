@@ -1,3 +1,4 @@
+import { HoverScrollTitle } from '../chat/shared/HoverScrollTitle';
 import { EmployeeDeviceList } from './EmployeeDeviceList';
 import { resolveEmployeeSettingsTarget } from './employee-settings-target';
 import { PERSONAL_TEAM_NAME } from '@aglit-ai/runtime-api/provider/employee-profiles';
@@ -675,17 +676,20 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
                               </span>
                             ) : null}
                             {deviceTypeLine ? (
-                              <span className="mt-1 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 text-[11px] text-neutral-500">
-                                <span className="inline-flex min-w-0 max-w-full items-center gap-1.5">
+                              <HoverScrollTitle holdToScroll pixelsPerSecond={18}
+                                className="mt-1 text-[11px] text-neutral-500">
+                                <span className="inline-flex items-center gap-3">
+                                <span className="inline-flex shrink-0 items-center gap-1.5">
                                   <DevicePlatformBrandIcon
                                     platform={device.platform}
                                     className="h-3 w-3 shrink-0 text-neutral-500"
                                   />
-                                  <span className="min-w-0 break-words">{deviceTypeLine}</span>
+                                  <span>{deviceTypeLine}</span>
                                 </span>
                                 <EmployeeDeviceList deviceId={device.deviceId} employeeName={option.label}
                                   selected={isSelected} knownDevices={device.attachedDevices} />
-                              </span>
+                                </span>
+                              </HoverScrollTitle>
                             ) : null}
                             {option.email ? (
                               <span className="mt-1 flex min-w-0 items-center gap-1.5 text-[11px] text-neutral-500">
