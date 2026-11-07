@@ -5,7 +5,9 @@ import { TaskService } from '../task/task-service';
 import { TaskRunEnqueueService } from '../task/task-run-enqueue-service';
 import { DurableTaskRuntimeStore } from '../../runtime/desktop-task-runtime';
 import { FileStorageManager } from './file-storage-manager';
-import { DefaultAgentService } from '../agent/default-agent-service';
+import { EmployeeManagementService } from '../agent/employee-management-service';
+import { readInstalledEmployeeIdentity, assertInstalledEmployeeOwner } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
+import { readRemoteDeviceIdentity } from '../remote/remote-device-identity';
 import { APP_SCHEME } from '../../config/app-scheme';
 import { ROOT_EMPLOYEE_ID } from '@aglit-ai/types/root-agent-contexts';
 import { resolveLocalAttentionOwner } from '../remote/notification-session-scope';
@@ -45,11 +47,14 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
     const managed = await resolveKeyBoundEmployeeScope(storage, deviceId);
     if (managed) return { ...managed, ownerEmail };
     // A managed/team device cannot fall back to Personal when its assignment
-    // is unavailable. Personal uses this installation's canonical root agent.
+    // is unavailable. Personal uses this installation's registered employee.
     if (managedRuntimeCatalog.devices.some(entry => entry.descriptor.deviceId === deviceId) ||
         (await resolveWorkspaceScope(storage, {})).workspaceId)
       throw Error('Original pipeline workspace assignment unavailable');
-    return { deviceId, employeeId: ROOT_EMPLOYEE_ID, workspaceId: undefined, ownerEmail };
+    const identity = readInstalledEmployeeIdentity(storage.userDataPath);
+    if (!identity) throw Error('Original installed pipeline employee unavailable');
+    assertInstalledEmployeeOwner(identity, deviceId, (await readRemoteDeviceIdentity(storage.userDataPath)).fingerprint);
+    return { deviceId, employeeId: identity.employeeId, workspaceId: undefined, ownerEmail };
   }
   return {
     async getRepairScope() {
@@ -68,7 +73,7 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
       }
       const agent=owner.workspaceId
         ? await getManagedWorkspaceAgent(storage,owner.workspaceId,owner.employeeId)
-        : DefaultAgentService.getAgentById(owner.employeeId);
+        : await dependencies.resolve(EmployeeManagementService).getAgent(owner.employeeId, { skipProviderHydration: true });
       if(!agent)throw new Error('Registered pipeline employee agent unavailable');
       // Pipeline work belongs to this device, including its current model
       // selection. A managed employee's authored defaults must not replace it.
@@ -140,6 +145,20 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
     },
     async poll(reference: PipelineAgentTask) {
       const deviceId=getLocalSessionDeviceId(),owner=await localOwner().catch(()=>null);
+      if (owner && reference.deviceId === deviceId && reference.ownerEmail === owner.ownerEmail &&
+          !reference.workspaceId && !owner.workspaceId && reference.employeeId === ROOT_EMPLOYEE_ID) {
+        const obsolete = await runtime.get(reference.runId);
+        if (obsolete?.taskId === reference.taskId && obsolete.state === 'waiting' &&
+            obsolete.attempt === 0 && !obsolete.ownerId && !obsolete.providerPid && !obsolete.sessionId) {
+          // This invalid assignment never executed. Close it without translating
+          // identity/history; the next source run creates a correctly bound task.
+          await tasks.updateTask(reference.taskId, { status: 'paused', nextRunAt: null });
+          const closed = await runtime.finish({ runId: reference.runId, state: 'cancelled',
+            eventType: 'pipeline.invalid_employee', eventKey: `pipeline-invalid-employee:${reference.runId}` });
+          if (closed?.run.state === 'cancelled') return { status: 'cancelled', closureConfirmed: true,
+            completedAt: new Date().toISOString(), error: 'Never-started workflow had an unregistered employee; fresh source run required' };
+        }
+      }
       if(!owner||reference.deviceId!==deviceId||reference.workspaceId!==owner.workspaceId||reference.employeeId!==owner.employeeId||
           (reference.ownerEmail!==undefined ? reference.ownerEmail!==owner.ownerEmail : !owner.workspaceId)){
         return {status:'interrupted',completedAt:new Date().toISOString(),error:'Original registered agent workflow ownership is unavailable; task was preserved and not replayed'};
