@@ -13,11 +13,18 @@ function runtimePorts(environment) {
   VITE_API_PORT:String(apiPort),VITE_API_BASE_URL:'http://127.0.0.1:'+apiPort,
   VITE_WEB_APP_PORT:String(apiPort+10),VITE_DESKTOP_APP_PORT:String(apiPort+10)};
 }
+// Public registered client IDs only. Secrets remain on the account server.
+const googleClients=Object.freeze({"dev":{"login":"457287340016-ntr8frigtmufmc7ha60f485njqfrp2qk.apps.googleusercontent.com","tools":"457287340016-0a5efel5gcvvn41d1fkmlg5a7dl145h5.apps.googleusercontent.com"},"staging":{"login":"457287340016-9aolb5eik3mjbcj4iep9b2ipcrks5jgt.apps.googleusercontent.com","tools":"457287340016-ohgkc3rqjfmgcjhq5r6agv94n8nekvj1.apps.googleusercontent.com"}});
+function accountEnvironment(environment) {
+ descriptor(environment);
+ const {login,tools}=googleClients[environment];
+ return {GOOGLE_LOGIN_CLIENT_ID:login,GOOGLE_WEB_CLIENT_ID:tools,GOOGLE_CLIENT_ID:tools};
+}
 function rendererEnvironment(environment) {
  const identity=descriptor(environment);
  return {...runtimePorts(environment),VITE_APP_HOST:new URL(identity.appOrigin).hostname,
   VITE_PUBLIC_DOMAIN:new URL(identity.appOrigin).hostname,VITE_PUBLIC_API_URL:identity.appOrigin+'/api',
-  VITE_PUBLIC_API_BASE_URL:identity.appOrigin+'/api',VITE_APP_ORIGIN:identity.appOrigin,VITE_APP_SCHEME:identity.scheme};
+  VITE_PUBLIC_API_BASE_URL:identity.appOrigin+'/api',VITE_APP_ORIGIN:identity.appOrigin,VITE_APP_SCHEME:identity.scheme,VITE_GOOGLE_WEB_CLIENT_ID:accountEnvironment(environment).GOOGLE_LOGIN_CLIENT_ID};
 }
 function macPublisherRequirement(environment) {
  const appId=environment?descriptor(environment).appId:'ai.aglit.desktop';
@@ -35,4 +42,4 @@ function packagedDescriptor() {
   throw Error('Initialized packaged Desktop environment required');
  return identity;
 }
-module.exports={descriptor,validate,runtimePorts,rendererEnvironment,macPublisherRequirement,packagedDescriptor};
+module.exports={descriptor,validate,runtimePorts,accountEnvironment,rendererEnvironment,macPublisherRequirement,packagedDescriptor};

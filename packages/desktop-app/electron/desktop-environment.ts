@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
-const {descriptor,validate,runtimePorts}=require('../shared/desktop-environment.cjs');
+const {descriptor,validate,runtimePorts,accountEnvironment}=require('../shared/desktop-environment.cjs');
 type DesktopEnvironment={environment:'dev'|'staging';apiPort:number;appId:string;productName:string;profileName:string;scheme:string;appOrigin:string};
 // Read-only adoption of the canonical enrollment; never mint or move an identity.
 function isOriginalEnvironmentProfile(profile: string, identity: DesktopEnvironment): boolean {
@@ -69,7 +69,7 @@ if(selected){
   if (process.env[key]) scopedPorts[key] = process.env[key];
  }
  if(process.env.AGLIT_DESKTOP_ENVIRONMENT&&process.env.AGLIT_DESKTOP_ENVIRONMENT!==selected.environment)throw Error('Desktop environment mismatch');
- for(const [key,value] of Object.entries({...scopedPorts,AGLIT_DESKTOP_ENVIRONMENT:selected.environment,AGLIT_RUNTIME_CHANNEL:selected.environment,ELECTRON_APP_ID:selected.appId,AGLIT_APP_SCHEME:selected.scheme,AGLIT_DEV_APP_SCHEME:selected.scheme,AGLIT_SDK_XPC_SERVICE_NAME:selected.appId+'.sdk.broker',AGLIT_SDK_ALLOWED_PARENT_IDS:selected.appId,AGLIT_SDK_ALLOWED_TEAM_ID:'8DVJD3J343',AGLIT_PUBLIC_API_URL:selected.appOrigin+'/api',AGLIT_PUBLIC_API_BASE_URL:selected.appOrigin+'/api',PUBLIC_API_URL:selected.appOrigin+'/api',AGLIT_REMOTE_APP_HOST:new URL(selected.appOrigin).hostname,AGLIT_REMOTE_MANAGEMENT_URL:selected.appOrigin+'/api'})){
+ for(const [key,value] of Object.entries({...scopedPorts,...accountEnvironment(selected.environment),AGLIT_DESKTOP_ENVIRONMENT:selected.environment,AGLIT_RUNTIME_CHANNEL:selected.environment,ELECTRON_APP_ID:selected.appId,AGLIT_APP_SCHEME:selected.scheme,AGLIT_DEV_APP_SCHEME:selected.scheme,AGLIT_SDK_XPC_SERVICE_NAME:selected.appId+'.sdk.broker',AGLIT_SDK_ALLOWED_PARENT_IDS:selected.appId,AGLIT_SDK_ALLOWED_TEAM_ID:'8DVJD3J343',AGLIT_PUBLIC_API_URL:selected.appOrigin+'/api',AGLIT_PUBLIC_API_BASE_URL:selected.appOrigin+'/api',PUBLIC_API_URL:selected.appOrigin+'/api',AGLIT_REMOTE_APP_HOST:new URL(selected.appOrigin).hostname,AGLIT_REMOTE_MANAGEMENT_URL:selected.appOrigin+'/api'})){
   if(process.env[key]&&process.env[key]!==value)throw Error('Conflicting Desktop environment '+key);
   process.env[key]=String(value);
   if (Object.hasOwn(scopedPorts, key)) {
