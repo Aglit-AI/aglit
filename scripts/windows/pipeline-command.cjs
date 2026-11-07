@@ -20,6 +20,7 @@ async function worker(file){
  need(process.platform==='win32'&&/^[a-f0-9]{40}$/.test(plan.source)&&actions[plan.action]&&path.isAbsolute(root),'Invalid Windows queue job');
  // Every action shares one mutable compiler workspace. A retained unknown
  // owner prevents replacement; per-job receipts and build outputs are retained.
+ try{fs.mkdirSync(path.join(base,'admitted'));}catch(error){if(error.code==='EEXIST')return;throw error;}
  const lock=path.join(plan.cache,'native-command.lock');
  const state=value=>atomic(path.join(base,'state.json'),{source:plan.source,action:plan.action,...value});
  let admitted=false,locked=false;
@@ -38,7 +39,7 @@ async function worker(file){
   const environment={AGLIT_PACKAGE_CD_SOURCE_COMMIT:plan.source,AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT:nativeFile,AGLIT_PACKAGE_CD_STATE_DIRECTORY:path.join(plan.cache,'state')};
   fs.mkdirSync(environment.AGLIT_PACKAGE_CD_STATE_DIRECTORY,{recursive:true});
   const launch=path.join(base,'launch.json');
-  atomic(launch,{token:crypto.randomUUID(),script:plan.action==='build'?'build:windows-native':actions[plan.action],cwd:path.join(root,'packages/desktop-app'),
+  atomic(launch,{token:crypto.randomUUID(),script:actions[plan.action],cwd:path.join(root,'packages/desktop-app'),
    cacheDirectory:plan.cache,buildDirectory:root,nativeEnvironment:environment,stateDirectory:environment.AGLIT_PACKAGE_CD_STATE_DIRECTORY,
    runId:plan.runId,sourceCommit:plan.source,configRevision:plan.configRevision,logPath:path.join(base,'log.json'),receiptPath:path.join(base,'receipt.json')});
   admitted=true;
@@ -94,16 +95,16 @@ async function command(action){
   "[IO.File]::WriteAllText($file,$plan,(New-Object Text.UTF8Encoding($false)))",
   "$a=New-ScheduledTaskAction -Execute '"+config.node+"' -Argument '\""+win.join(bootstrap,'entry.cjs')+"\" --worker \""+request+"\"' -WorkingDirectory '"+config.cache+"'",
   "$p=New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Limited",
-  "$s=New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Hours 4) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries",
+  "$s=New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Hours 4) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew",
   "Register-ScheduledTask -TaskName '"+task+"' -InputObject (New-ScheduledTask -Action $a -Principal $p -Settings $s)|Out-Null",
   "Start-ScheduledTask -TaskName '"+task+"'",
   "}",
   "Write-Output 'admitted'"
  ].join('\n')+'\n';
- await run('ssh',ssh,{input:ps});
+ await run('ssh',ssh,{input:ps}).catch(()=>console.error('Windows admission response unavailable; observing the original job without replay')); 
  let sequence=0;
  for(;;){
-  const packet=JSON.parse(await remote("const fs=require('fs'),p=require('path'),b="+JSON.stringify(job)+";const read=f=>{try{return JSON.parse(fs.readFileSync(p.join(b,f)))}catch(e){if(e.code==='ENOENT')return null;throw e;}};const r=read('receipt.json')||read('state.json');console.log(JSON.stringify({receipt:r&&{status:r.status,closureConfirmed:r.closureConfirmed,exitCode:r.exitCode,result:r.result,error:r.error},log:read('log.json')}));"));
+  let packet;try{packet=JSON.parse(await remote("const fs=require('fs'),p=require('path'),b="+JSON.stringify(job)+";const read=f=>{try{return JSON.parse(fs.readFileSync(p.join(b,f)))}catch(e){if(e.code==='ENOENT')return null;throw e;}};const r=read('receipt.json')||read('state.json');console.log(JSON.stringify({receipt:r&&{status:r.status,closureConfirmed:r.closureConfirmed,exitCode:r.exitCode,result:r.result,error:r.error},log:read('log.json')}));"));}catch{console.error('Windows observation unavailable; original native job retained');await new Promise(resolve=>setTimeout(resolve,5000));continue;}
   for(const chunk of packet.log?.chunks||[])if(chunk.sequence>sequence){process.stdout.write(chunk.text);sequence=chunk.sequence;}
   const receipt=packet.receipt;
   if(receipt?.closureConfirmed===true){
