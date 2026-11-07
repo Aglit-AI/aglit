@@ -1,3 +1,4 @@
+import { publicWebUrl } from '../publicWebEnvironment';
 import { AuthenticationDialogHeader } from '../../../shared-ui/src/components/AuthenticationDialogHeader';
 import { desktopOAuthCallbackTarget } from '@aglit-ai/host-setup-shared/desktop-oauth-callback';
 import {
@@ -663,7 +664,7 @@ const readCurrentOriginCookie = (name: string): string | null => {
 const syncSessionToRemoteOrigin = async (
   targetOrigin: string,
   payload: SessionTransferPayload,
-  options?: { deviceId?: string | null }
+  options?: { deviceId?: string | null; requireConfirmedSession?: boolean }
 ): Promise<void> => {
   const syncUrl = new URL(USER_SESSION_SYNC_PATH, targetOrigin);
   const deviceId = options?.deviceId?.trim();
@@ -675,20 +676,23 @@ const syncSessionToRemoteOrigin = async (
     syncUrl.searchParams.set('deviceId', deviceId);
   }
 
-  await fetch(syncUrl.toString(), {
+  const response = await fetch(syncUrl.toString(), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     credentials: 'include',
     body: JSON.stringify(payload),
   });
+  if (!response.ok || options?.requireConfirmedSession && (await response.json()).success !== true) {
+    throw new Error('The account server did not confirm the Console session handoff.');
+  }
 };
 
-const submitSessionSyncRedirectForm = (
+const submitSessionSyncRedirectForm = async (
   targetOrigin: string,
   payload: SessionTransferPayload,
   redirectTo: string,
   options?: { deviceId?: string | null }
-): void => {
+): Promise<void> => {
   if (typeof document === 'undefined') {
     return;
   }
@@ -696,6 +700,18 @@ const submitSessionSyncRedirectForm = (
   // Console owns its sign-in session. The public homepage must navigate there
   // without posting credentials to its origin-restricted session-sync endpoint.
   const consoleOrigin = new URL(APP_ORIGIN).origin;
+  const configuredCallback = publicWebUrl('VITE_OAUTH_CALLBACK_ORIGIN');
+  const destination = new URL(redirectTo, consoleOrigin);
+  if (configuredCallback && destination.origin === consoleOrigin &&
+      new URL(APP_ORIGIN).hostname === 'console.'+DOMAIN_NAME &&
+      new URL(configuredCallback).hostname === DOMAIN_NAME &&
+      [new URL(configuredCallback).origin, consoleOrigin].includes(window.location.origin)) {
+    // Use the canonical account endpoint's confirmed JSON handoff, then navigate
+    // to the pinned Console. The backend still validates session, Origin and CSRF.
+    await syncSessionToRemoteOrigin(consoleOrigin, payload, {...options, requireConfirmedSession: true});
+    window.location.assign(destination.href);
+    return;
+  }
   if (
     window.location.origin === HOME_ORIGIN &&
     !isLocalWebHost(new URL(HOME_ORIGIN).hostname) &&
@@ -1313,7 +1329,7 @@ function MarketingHomePage() {
         }
 
         if (effectiveSessionTransfer?.sessionId) {
-          submitSessionSyncRedirectForm(
+          await submitSessionSyncRedirectForm(
             targetUrl.origin,
             effectiveSessionTransfer,
             targetUrl.toString(),
@@ -2007,7 +2023,7 @@ function MarketingHomePage() {
       const effectiveSessionTransfer = await resolveCurrentSessionTransferPayload(sessionTransfer);
       if (effectiveSessionTransfer?.sessionId) {
         if (isLocalWebHost(window.location.hostname)) {
-          submitSessionSyncRedirectForm(
+          await submitSessionSyncRedirectForm(
             targetUrl.origin,
             effectiveSessionTransfer,
             targetUrl.toString(),
