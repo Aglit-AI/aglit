@@ -42,7 +42,11 @@ export function MobileProviderAccountSettings({ employeeId }: { employeeId: stri
     // Read the selected local source even when the saved source is still shared.
     // Otherwise switching to local leaves capabilities unset and shows only Codex.
     const next = parseMobileAgentSetupState(await adapter!.getState(provider ? { provider } : undefined));
-    if (alive.current) setState(next);
+    if (alive.current) {
+      setState(next);
+      setModel(previous => next.account.models.some(value => value.id === previous)
+        ? previous : next.account.defaultModel ?? '');
+    }
     const value = await readCatalog(false);
     if (alive.current) setCatalog(value);
   };
