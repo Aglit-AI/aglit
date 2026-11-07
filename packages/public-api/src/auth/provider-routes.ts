@@ -231,8 +231,9 @@ export async function handleBuiltinNativeCallback(request: Request, env: Federat
       // Apple names are optional display data, never identity or authorization.
       const raw=input.get('user');if(raw&&raw.length<=4096){try{const user=JSON.parse(raw);if(typeof user.name?.firstName==='string')body.firstName=user.name.firstName.slice(0,200);if(typeof user.name?.lastName==='string')body.lastName=user.name.lastName.slice(0,200);}catch{throw new AuthProviderError('invalid_native_login');}}
     }
+    let googleFailure: import('./native-builtin-context').NativeGoogleFailure | undefined;
     let captured: {sessionId:string;csrfToken:string;user:Record<string,unknown>;expiresAt:string}|null=null;
-    const context:NativeBuiltinContext={provider,nonce:payload.nonce,...(provider==='google'?{codeVerifier:payload.verifier}:{}),capture:async session=>{
+    const context:NativeBuiltinContext={provider,nonce:payload.nonce,...(provider==='google'?{codeVerifier:payload.verifier,reportGoogleFailure:(failure: import('./native-builtin-context').NativeGoogleFailure)=>{googleFailure=failure;}}:{}),capture:async session=>{
       if(!session.sessionId||!session.csrfToken||typeof session.user.email!=='string'||!Number.isFinite(Date.parse(session.expiresAt))||Date.parse(session.expiresAt)<=Date.now())throw new AuthProviderError('invalid_native_login');
       captured=session;
 
@@ -244,7 +245,7 @@ export async function handleBuiltinNativeCallback(request: Request, env: Federat
     const finalPayload=await response.clone().json().catch(()=>null) as {sessionId?:unknown;csrfToken?:unknown}|null;
     const accepted=captured as {sessionId:string;csrfToken:string;user:Record<string,unknown>;expiresAt:string}|null;
     failureStage='session_result';
-    sessionResultDiagnostic=`; status=${response.status}; captured=${Boolean(accepted)}; sessionMatch=${Boolean(accepted&&finalPayload?.sessionId===accepted.sessionId)}; csrfMatch=${Boolean(accepted&&finalPayload?.csrfToken===accepted.csrfToken)}`;
+    sessionResultDiagnostic=`; google=${googleFailure||'none'}; status=${response.status}; captured=${Boolean(accepted)}; sessionMatch=${Boolean(accepted&&finalPayload?.sessionId===accepted.sessionId)}; csrfMatch=${Boolean(accepted&&finalPayload?.csrfToken===accepted.csrfToken)}`;
     if(response.status!==201||!accepted||finalPayload?.sessionId!==accepted.sessionId||finalPayload?.csrfToken!==accepted.csrfToken){
       const latest=await env.USER_SESSIONS.get<NativeLogin>(key,'json');
       if(latest&&!latest.approved&&latest.providerId===provider&&sameSecret(latest.challenge,pending.challenge)&&latest.expiresAt>Date.now()){

@@ -3814,7 +3814,8 @@ app.post('/create-with-oauth', async c => {
           googleLoginCredentials.clientSecret,
           normalizedRedirectUri ?? undefined,
           c.env.__aglitNativeBuiltin?.provider === 'google' ? c.env.__aglitNativeBuiltin.codeVerifier : undefined,
-          c.env.__aglitNativeBuiltin?.provider === 'google' ? c.env.__aglitNativeBuiltin.nonce : undefined
+          c.env.__aglitNativeBuiltin?.provider === 'google' ? c.env.__aglitNativeBuiltin.nonce : undefined,
+          c.env.__aglitNativeBuiltin?.provider === 'google' ? c.env.__aglitNativeBuiltin.reportGoogleFailure : undefined
         );
 
         if (!tokenResult) {

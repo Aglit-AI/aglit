@@ -3,6 +3,7 @@
  * Handles Google and Apple OAuth verification, session creation, and cookie validation
  */
 
+import type { NativeGoogleFailure } from '../auth/native-builtin-context';
 import { createRemoteJWKSet, customFetch, jwtVerify } from 'jose';
 import { accountPasskeyPolicy, type PasskeyEnv } from './passkey-service';
 import type { User } from '@aglit-ai/types';
@@ -507,7 +508,8 @@ export class AuthorizationService {
     clientSecret: string,
     redirectUri?: string | null,
     codeVerifier?: string,
-    expectedNonce?: string
+    expectedNonce?: string,
+    reportFailure?: (failure: NativeGoogleFailure) => void
   ): Promise<{
     accessToken: string;
     refreshToken?: string;
@@ -532,7 +534,7 @@ export class AuthorizationService {
         grant_type: 'authorization_code',
       });
       if (codeVerifier) {
-        if (!/^[A-Za-z0-9_-]{43,128}$/.test(codeVerifier)) return null;
+        if (!/^[A-Za-z0-9_-]{43,128}$/.test(codeVerifier)) { reportFailure?.('google_exchange_input'); return null; }
         tokenParams.set('code_verifier', codeVerifier);
       }
       if (redirectUri && redirectUri.trim().length > 0) {
@@ -548,8 +550,9 @@ export class AuthorizationService {
       });
 
       if (!tokenResponse.ok) {
-        const errorText = await tokenResponse.text();
-        console.error('OAuth token exchange failed:', tokenResponse.status, errorText);
+        await tokenResponse.body?.cancel();
+        reportFailure?.('google_token_endpoint');
+        console.error('OAuth token exchange failed:', tokenResponse.status);
         return null;
       }
 
@@ -564,14 +567,15 @@ export class AuthorizationService {
         .filter(Boolean);
 
       if (!accessToken) {
+        reportFailure?.('google_access_token_missing');
         console.error('No access token received from Google');
         return null;
       }
 
       let userInfo: GoogleUserInfo | null = null;
       if (expectedNonce !== undefined) {
-        if (!idToken) return null;
-        userInfo = await this.verifyGoogleLoginIdentityToken(idToken, [clientId], expectedNonce);
+        if (!idToken) { reportFailure?.('google_id_token_missing'); return null; }
+        userInfo = await this.verifyGoogleLoginIdentityToken(idToken, [clientId], expectedNonce, reportFailure);
         if (!userInfo) return null;
       }
       if (!userInfo && idToken) {
@@ -598,7 +602,8 @@ export class AuthorizationService {
 
       return { accessToken, refreshToken, expiresIn, userInfo, scopes };
     } catch (error) {
-      console.error('Error exchanging authorization code:', error);
+      reportFailure?.('google_exchange_runtime');
+      if (expectedNonce === undefined) console.error('Error exchanging authorization code:', error);
       return null;
     }
   }
@@ -1397,12 +1402,13 @@ export class AuthorizationService {
   async verifyGoogleLoginIdentityToken(
     idToken: string,
     expectedClientIds: string[] = [],
-    expectedNonce?: string
+    expectedNonce?: string,
+    reportFailure?: (failure: NativeGoogleFailure) => void
   ): Promise<GoogleUserInfo | null> {
     if (expectedNonce !== undefined) {
       try {
         if (!/^[A-Za-z0-9_-]{43}$/.test(expectedNonce) || expectedClientIds.length !== 1 ||
-            !/^[0-9]+-[a-z0-9]+\.apps\.googleusercontent\.com$/.test(expectedClientIds[0]) || idToken.length > 32768) return null;
+            !/^[0-9]+-[a-z0-9]+\.apps\.googleusercontent\.com$/.test(expectedClientIds[0]) || idToken.length > 32768) { reportFailure?.('google_jwt_input'); return null; }
         const clientId = expectedClientIds[0];
         const {payload} = await jwtVerify(idToken, googleNativeJwks, {
           algorithms: ['RS256'], issuer: ['accounts.google.com', 'https://accounts.google.com'], audience: clientId,
@@ -1414,12 +1420,27 @@ export class AuthorizationService {
             typeof payload.nonce !== 'string' || !timingSafeEqual(createHash('sha256').update(payload.nonce).digest(), createHash('sha256').update(expectedNonce).digest()) ||
             typeof payload.sub !== 'string' || !payload.sub || typeof payload.email !== 'string' ||
             !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(payload.email) ||
-            !(payload.email_verified === true || payload.email_verified === 'true')) return null;
+            !(payload.email_verified === true || payload.email_verified === 'true')) { reportFailure?.('google_identity_claims'); return null; }
         return {id: payload.sub, email: payload.email, verified_email: true,
           given_name: typeof payload.given_name === 'string' ? payload.given_name : '',
           family_name: typeof payload.family_name === 'string' ? payload.family_name : '',
           picture: typeof payload.picture === 'string' ? payload.picture : ''};
-      } catch { return null; }
+      } catch (error) {
+        // Only fixed enums leave this request. Never serialize JOSE errors/claims.
+        const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
+        const failures: Record<string, NativeGoogleFailure> = {
+          ERR_JWS_SIGNATURE_VERIFICATION_FAILED: 'google_jwt_signature',
+          ERR_JWT_EXPIRED: 'google_jwt_expired',
+          ERR_JWT_CLAIM_VALIDATION_FAILED: 'google_jwt_claims',
+          ERR_JWKS_TIMEOUT: 'google_jwks_unavailable',
+          ERR_JWKS_NO_MATCHING_KEY: 'google_jwks_unavailable',
+        };
+        const name = error && typeof error === 'object' && 'name' in error ? error.name : undefined;
+        reportFailure?.(typeof code === 'string' && Object.prototype.hasOwnProperty.call(failures, code)
+          ? failures[code] : name === 'TypeError' ? 'google_jwt_type'
+            : name === 'NotSupportedError' ? 'google_jwt_unsupported' : 'google_jwt_runtime');
+        return null;
+      }
     }
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 5000);
