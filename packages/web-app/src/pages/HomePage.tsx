@@ -322,11 +322,11 @@ const getAppEntryUrl = (): string => {
   }
 
   const hostname = window.location.hostname.trim().toLowerCase();
-  if (isLocalWebDevHost(hostname)) {
-    return `${getRemoteAccessAppOrigin()}/`;
-  }
-
-  return APP_CHAT_BASE_URL || `${APP_ORIGIN}/`;
+  const destination = new URL(isLocalWebDevHost(hostname)
+    ? getRemoteAccessAppOrigin() : APP_CHAT_BASE_URL || APP_ORIGIN, APP_ORIGIN);
+  // A different Console origin may require its own normal sign-in session.
+  if (destination.origin !== window.location.origin) destination.searchParams.set('login', '1');
+  return destination.toString();
 };
 
 const getFacebookDesktopCallbackPort = (state: string): string => {
@@ -1359,12 +1359,13 @@ function MarketingHomePage() {
 
     const params = new URLSearchParams(window.location.search);
     const provider = params.get('provider');
-    if (
-      params.get('login') !== '1' ||
-      (provider !== 'google' && provider !== 'apple' && provider !== 'facebook' && provider !== 'x')
-    ) {
+    if (params.get('login') !== '1') return;
+    if (!provider) {
+      setIsLoginDialogOpen(true);
+      setIsLoginDialogEmailMode(false);
       return;
     }
+    if (provider !== 'google' && provider !== 'apple' && provider !== 'facebook' && provider !== 'x') return;
     if (autoStartProviderRef.current === provider) {
       return;
     }
