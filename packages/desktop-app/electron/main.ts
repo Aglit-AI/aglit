@@ -90,6 +90,7 @@ import { callLocalSdkIpc } from '@aglit-ai/sdk';
 import { applyBundledRuntimeOverrides, setRuntimeMode } from '../shared/runtime/runtime-env';
 import { assertIsolatedDevUserDataPath } from '../shared/user-data-isolation';
 import { NativeExecutionAdmission } from '../api/src/services/native-execution-admission';
+import { folderSync } from '../api/src/services/devices/folder-sync-service';
 import { matchDesktopCaptureScreenSource } from './desktop-capture-source-resolver';
 import { createElectronPersistentDesktopPublisherLifecycle } from './persistent-desktop-publisher-process';
 import type { PersistentDesktopPublisherOrchestration } from './persistent-desktop-publisher-lifecycle';
@@ -10628,6 +10629,8 @@ async function initializeServices() {
 
       // Electron owns its HTTP startup; the standalone API entry point is not invoked here.
       startDevLogJanitor();
+      // Resume the shared device-owned sync engine in Electron as in API bootstrap.
+      folderSync(storageManager);
 
       logTiming('ExpressServer', expressStart);
       console.log('✅ MCP Service and Express Server started successfully');
