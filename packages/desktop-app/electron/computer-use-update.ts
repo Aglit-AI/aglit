@@ -18,7 +18,10 @@ export function createComputerUseUpdateControl(deps: {
     const busy = !Number.isSafeInteger(drain.activeProviderInvocations) || drain.activeProviderInvocations < 0 ||
       drain.activeProviderInvocations > 0;
     // Viewers reconnect after an update; only executing work retains the runtime.
+    const source = (process as any)[Symbol.for('aglit.native-source-router-handoff.v1')];
     return { supported: true, busy, pid: deps.pid,
+      ...(process.env.NODE_ENV === 'development' && source?.version === 1 && Object.isFrozen(source)
+        ? { sourceApi: source.read() } : {}),
       // Report the loaded entry, not source-app/package.json: preparation can
       // select a newer candidate while this occurrence is still executing work.
       ...(process.env.NODE_ENV === 'development' && deps.installation.sourceRoot && require.main?.filename

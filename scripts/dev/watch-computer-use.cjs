@@ -167,19 +167,26 @@ async function retire(){
  }
  return originalPids().length > 0;
 }
-async function rebuild(){if(running||closing)return;
- // Sync can report unchanged bytes, or a burst can revert before the debounce.
- // Compare against the generation confirmed running, never an unadopted candidate.
- if(pendingFiles.size && [...pendingFiles].every(unchanged)){
-  pendingFiles.clear();pending=false;log('Source bytes unchanged; keeping running app');return;
- }
- pendingFiles.clear();running=true;pending=false;
+async function rebuild(){if(running||closing)return;running=true;pending=false;
  let directory,prepared=false;
- try{await replacementAdmission();directory=path.join(root,'watched-generations',randomUUID());
+ try{
+  const queued=new Set(pendingFiles);pendingFiles.clear();
+  // Compare only a confirmed serving generation, never a prepared candidate.
+  if(queued.size && [...queued].every(unchanged)){
+   log('Source bytes unchanged; keeping running app');return;
+  }
+  if(queued.size){
+   const state=await current(true);
+   if(state?.sourceApi?.version===1 && [...queued].every(file=>
+     Object.hasOwn(state.sourceApi.applied,file) && state.sourceApi.applied[file]===fileHash(file))){
+    log('Native API handlers adopted source; preserving chats, approvals and connections');return;
+   }
+  }
+  await replacementAdmission();directory=path.join(root,'watched-generations',randomUUID());
   ownedGenerations.push(directory);
   log('Compiling current checkout; running app remains available');
   const inputFile=path.join(directory,'source-inputs.json');
-  const buildEnv={...env,AGLIT_DEV_SOURCE_INPUTS_FILE:inputFile,AGLIT_ELECTRON_DIST_DIR:directory,AGLIT_SKIP_ELECTRON_TYPE_CHECK:'1'};
+  const buildEnv={...env,AGLIT_DEV_SOURCE_API:'1',AGLIT_DEV_SOURCE_INPUTS_FILE:inputFile,AGLIT_ELECTRON_DIST_DIR:directory,AGLIT_SKIP_ELECTRON_TYPE_CHECK:'1'};
   for(const script of ['build-electron-main.js','build-mcp-stdio-server.js','sync-runtime-scripts.js'])await command([path.join(source,'packages/desktop-app/scripts',script)],buildEnv);
   buildingInputs=readDevelopmentInputs(inputFile);
   fs.writeFileSync(path.join(directory,'source-input-hashes.json'),JSON.stringify(inputHashes(buildingInputs)));
@@ -217,7 +224,7 @@ async function rebuild(){if(running||closing)return;
   try{const selected=JSON.parse(fs.readFileSync(path.join(root,'source-app/package.json'),'utf8')).main;
    if(!prepared&&directory&&fs.existsSync(directory)&&!path.resolve(selected).startsWith(directory+path.sep))reclaim(directory);
   }catch(error){log('Candidate retained: '+error.message);}
- }finally{for(const file of changedDuringBuild)if(nativeReloadRequested&&affectsGeneration(file))pending=true;changedDuringBuild.clear();buildingInputs=null;running=false;if(values.once&&(!nativeReloadRequested||prepared)){if(nativeReloadRequested)process.exitCode=1;await stopObserving();}else if(pending&&!closing)timer=setTimeout(rebuild,1000);}
+ }finally{for(const file of changedDuringBuild)if(nativeReloadRequested&&affectsGeneration(file)){pending=true;pendingFiles.add(file);}changedDuringBuild.clear();buildingInputs=null;running=false;if(values.once&&(!nativeReloadRequested||prepared)){if(nativeReloadRequested)process.exitCode=1;await stopObserving();}else if(pending&&!closing)timer=setTimeout(rebuild,1000);}
 }
 // Renderer changes remain on Vite Fast Refresh; server/native changes compile before normal reload.
 const roots=['packages/desktop-app/api/src','packages/desktop-app/electron','packages/desktop-app/shared','packages/desktop-app/scripts','packages/runtime-api','packages/crypto/src','packages/types/src','packages/types/schema','packages/public-api-client/src','packages/sdk/src','packages/host-setup-shared/src'];

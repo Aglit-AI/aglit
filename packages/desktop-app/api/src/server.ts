@@ -96,7 +96,13 @@ export interface RouterFactoryEntry {
   build: () => any;
 }
 
-export function buildRouterFactories(services: BootstrapResult): RouterFactoryEntry[] {
+export type RouterServices = Pick<BootstrapResult,
+  'employeeManagementService' | 'toolsProviderService' | 'toolMetricsService' | 'oauthManager' |
+  'storageManager' | 'remoteAccessService' | 'chatHistoryService' | 'conversationSearchService' |
+  'userInformationService' | 'pushNotificationService' | 'desktopService' |
+  'desktopCapturerService' | 'terminalService'>;
+
+export function buildRouterFactories(services: RouterServices): RouterFactoryEntry[] {
   const {
     employeeManagementService,
     toolsProviderService,
