@@ -1422,7 +1422,7 @@ export class RemoteAccessService extends EventEmitter {
       ) {
         await this.ensureUserRemoteAccessForOwner();
       }
-      const developmentOrigin = this.privateDevelopmentOrigin();
+      const developmentOrigin = this.privateEnvironmentOrigin();
       if (developmentOrigin) return { enabled, tunnelUrl:
         enabled && userId === this.userRemoteAccessUserId && this.privateDevelopmentReachable ? developmentOrigin : null };
       const tunnelUrl =
@@ -1794,14 +1794,28 @@ export class RemoteAccessService extends EventEmitter {
     return false;
   }
 
-  private privateDevelopmentOrigin(): string | null {
-    const raw = process.env.AGLIT_DEV_TAILSCALE_ORIGIN;
+  private privateEnvironmentOrigin(): string | null {
+    const raw = process.env.AGLIT_PRIVATE_TAILSCALE_ORIGIN || process.env.AGLIT_DEV_TAILSCALE_ORIGIN;
     if (!raw) return null;
-    if (process.env.NODE_ENV !== 'development' || !['console.aglit.app', 'dev.aglit.ai'].includes(this.remoteInfraConfig.appHostname))
-      throw new Error('Tailscale development transport requires the local development API');
-    const receipt = require('../../../../shared/computer-use-development.cjs').readComputerUseDevelopment();
-    if (!receipt || receipt.profile !== this.storageManager.userDataPath)
-      throw new Error('Original source development profile required');
+    if (process.env.AGLIT_PRIVATE_TAILSCALE_ORIGIN && process.env.AGLIT_DEV_TAILSCALE_ORIGIN &&
+        process.env.AGLIT_PRIVATE_TAILSCALE_ORIGIN !== process.env.AGLIT_DEV_TAILSCALE_ORIGIN)
+      throw new Error('Conflicting private device transport origins');
+    if (this.remoteInfraConfig.appHostname === 'staging.aglit.ai') {
+      const identity = require('../../../../shared/desktop-environment.cjs').packagedDescriptor();
+      const profile = process.env.AGLIT_USER_DATA_PATH;
+      // Electron initialization already validates the original environment profile/receipt.
+      // An origin variable or a source process alone cannot admit a Staging package.
+      if (process.env.NODE_ENV !== 'production' || identity?.environment !== 'staging' ||
+          identity.appOrigin !== 'https://staging.aglit.ai' || !profile ||
+          fs.realpathSync(profile) !== this.storageManager.userDataPath)
+        throw new Error('Original packaged Staging profile required');
+    } else {
+      if (process.env.NODE_ENV !== 'development' || !['console.aglit.app', 'dev.aglit.ai'].includes(this.remoteInfraConfig.appHostname))
+        throw new Error('Private device transport requires the local Dev or packaged Staging environment');
+      const receipt = require('../../../../shared/computer-use-development.cjs').readComputerUseDevelopment();
+      if (!receipt || receipt.profile !== this.storageManager.userDataPath)
+        throw new Error('Original source development profile required');
+    }
     const url = new URL(raw);
     if (url.protocol !== 'https:' || !/^[a-z0-9-]+\.[a-z0-9-]+\.ts\.net$/.test(url.hostname) ||
         url.username || url.password || url.pathname !== '/' || url.search || url.hash)
@@ -7144,7 +7158,7 @@ export class RemoteAccessService extends EventEmitter {
       return;
     }
 
-    if (this.privateDevelopmentOrigin()) {
+    if (this.privateEnvironmentOrigin()) {
       const userId = this.userRemoteAccessUserId;
       if (!userId) return;
       this.userRemoteAccessMonitorRunning = true;
@@ -7546,7 +7560,7 @@ export class RemoteAccessService extends EventEmitter {
         await this.storageManager.put('remote-access/removed-employees',userId,{deviceId:null});
         // Account enrollment is independent of the optional network connector.
         if (!this.isManagedRemoteAccessRuntime()) await this.refreshUserRemoteAccessDevice(userId);
-        if (!selectedAccountServerOrigin() && !this.remoteInfraConfig.features.tunnelsEnabled && !this.privateDevelopmentOrigin()) return { success: true, user };
+        if (!selectedAccountServerOrigin() && !this.remoteInfraConfig.features.tunnelsEnabled && !this.privateEnvironmentOrigin()) return { success: true, user };
         if (!this.ensureWorkerModeEnabled('update user remote access setting')) {
           this.log('⚠️ Worker mode disabled; skipping tunnel enablement');
           return {
@@ -7624,7 +7638,7 @@ export class RemoteAccessService extends EventEmitter {
       throw new Error('Remote access features are disabled by configuration');
     }
 
-    const developmentOrigin = this.privateDevelopmentOrigin();
+    const developmentOrigin = this.privateEnvironmentOrigin();
     if (!this.remoteInfraConfig.features.tunnelsEnabled && !developmentOrigin) {
       throw new Error('User remote access requires tunnel support, which is currently disabled');
     }
