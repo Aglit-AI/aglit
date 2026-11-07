@@ -1130,13 +1130,30 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
         clientInstanceId: getClientInstanceId(req, body),
       }
     );
-    // A silent key bootstrap must not mint a computer approval. The explicit
-    // pairDevice/resetChallenge flow owns code requests; no keys are exchanged
-    // until the existing pairing/enrollment authorization succeeds.
+    // Do not perform key exchange. Return requires 2FA + a (new or pending) challenge.
+    // Client must submit code first (the verify path will then include the pubkey).
+    const remoteSessionService = getRemoteSessionService();
+    const userAgent = req.get('user-agent') ?? undefined;
+    const clientIp = getClientIpAddress(req);
+    const clientInstanceId = getClientInstanceId(req, body);
+    const deviceFingerprint = remoteSessionService.computeDeviceFingerprint(
+      trustedOAuthEmail,
+      userAgent,
+      clientInstanceId
+    );
+    const challenge = await remoteSessionService.ensurePendingChallenge({
+      userEmail: trustedOAuthEmail,
+      clientInstanceId,
+      deviceFingerprint,
+      deviceLabel: getRemoteDeviceLabel(req, body),
+      userAgent,
+      ipAddress: clientIp,
+    });
     res.json({
       authenticated: false,
       requiresTwoFactor: true,
       reason: 'challenge_required',
+      challenge: publicRemoteChallenge(challenge, await getRemoteAccessService().getRegisteredDeviceId()),
     });
     return true;
   }
