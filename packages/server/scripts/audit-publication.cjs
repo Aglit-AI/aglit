@@ -6,7 +6,7 @@ const {assertPublicHostBytes}=require('../../../scripts/deploy/host-release-priv
 function safePublicExamples(text) {
   // Public documentation/namespace syntax, not operator values. The original
   // bytes are always checked against the private-identity policy first.
-  return text.replaceAll('/users/me/','PUBLIC_ACCOUNT_ROUTE/')
+  return text.replace(/\/users\/(?:me|auth|oauth)\//g,'PUBLIC_ACCOUNT_ROUTE/')
     .replaceAll('https://www.tiktok.com/@aglit.ai','PUBLIC_SOCIAL_URL')
     .replaceAll('dotenv://:allen@aglit.ai/vault/.env.vault?environment=development','PUBLIC_LIBRARY_HELP')
     .replaceAll('dotenv://:allen@aglit.ai/vault/.env.vault?environment=development','PUBLIC_LIBRARY_HELP')
