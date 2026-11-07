@@ -232,7 +232,8 @@ function verifyRuntime(executable, release) {
     throw Error('This Desktop release does not support the mini computer CLI handoff; the existing guest was preserved');
   return {version: info.version, sourceCommit: info.gitCommit};
 }
-async function install(channel, acceptUnsignedWindows = false) {
+async function install(channel, acceptUnsignedWindows = false, confirmUnsignedWindows) {
+  if (confirmUnsignedWindows !== undefined && typeof confirmUnsignedWindows !== 'function') throw Error('Invalid Windows release confirmation');
   if (typeof acceptUnsignedWindows !== 'boolean' || acceptUnsignedWindows && process.platform !== 'win32') throw Error('Explicit Windows acceptance requires Windows');
   if (channel !== undefined && !['latest', 'canary', 'embedded', 'staging'].includes(channel)) throw Error('Invalid npm channel');
   if (fs.existsSync(path.join(root, 'uninstalling.json'))) throw Error('Finish aglit uninstall before reinstalling');
@@ -259,6 +260,8 @@ async function install(channel, acceptUnsignedWindows = false) {
     bundled = embeddedRelease(platform, bootstrap.packageDirectory);
     if (!bundled) throw Error('Published npm CLI has no runtime for this platform');
   }
+  if (bundled.release.windowsSigningPolicy && !acceptUnsignedWindows && confirmUnsignedWindows)
+    acceptUnsignedWindows = await confirmUnsignedWindows({version: bundled.release.version}) === true;
   if (bundled.release.windowsSigningPolicy && !acceptUnsignedWindows) throw Error('This verified Windows release is unsigned. Rerun with --accept-unsigned-windows to accept company-published unsigned Windows releases.');
   canonical(path.dirname(root));
   fs.mkdirSync(root, { mode: 0o700 }); privateRoot(true);

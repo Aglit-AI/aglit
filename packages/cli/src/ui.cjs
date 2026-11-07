@@ -16,6 +16,7 @@ async function createUi(interactive) {
     finish() {},
   };
   const p = await import('@clack/prompts');
+  let activeSpinner;
   p.intro('Aglit Computer Use');
   async function answer(promise) {
     const value = await promise;
@@ -46,12 +47,19 @@ async function createUi(interactive) {
       options: email ? [{value:'keep',label:clean(email)},{value:'change',label:'Use a different account'}] :
         [{value:'local',label:'Continue locally'},{value:'login',label:'Sign in to Aglit',hint:'Access your teams and other computers'}] })),
     anywhereAccess: () => answer(p.confirm({message:'Enable Anywhere Access',initialValue:false,active:'Yes',inactive:'Not now'})),
+    async unsignedWindows({version}) {
+      activeSpinner?.stop('Desktop release selected');
+      try {
+        return await answer(p.confirm({message:'Install unsigned Aglit Desktop '+clean(version)+'? Windows security settings still apply.',initialValue:false}));
+      } finally { activeSpinner?.start('Verify and install Desktop'); }
+    },
     modelConnection: (connections, preferred) => answer(p.select({ message:'AI provider', initialValue:preferred,
       options:connections.map(value=>({value:value.id,label:clean(value.name),hint:value.kind==='remote'?'Shared account':'This computer'})) })),
     async step(label, action) {
-      const spinner = p.spinner(); spinner.start(label);
+      const spinner = p.spinner(), previous = activeSpinner; activeSpinner = spinner; spinner.start(label);
       try { const value = await action(); spinner.stop(label); return value; }
       catch (error) { spinner.stop('Setup paused'); throw error; }
+      finally { activeSpinner = previous; }
     },
     result(value) {
       if (value.product === 'Aglit Computer Use') {
