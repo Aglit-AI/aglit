@@ -20,8 +20,12 @@ function relocateSource({file,previous,receipt,from}){
  // Native process ownership is identified by the existing SDK endpoint's PID.
  const ipc=path.join(receipt.profile,'ipc/sdk-ipc.json');
  if(fs.existsSync(ipc)){const config=JSON.parse(owned(ipc)),match=/sdk-([a-z0-9]+)-/.exec(path.basename(config.endpoint||''));
-  need(match);const pid=parseInt(match[1],36);need(Number.isSafeInteger(pid)&&pid>0);
-  try{process.kill(pid,0);throw Error('Existing native process must stop before relocation');}catch(error){if(error.code!=='ESRCH')throw error;}}
+  if(!match){
+   // Older source hosts used this fixed socket. Normal shutdown removes it;
+   // a present socket keeps relocation closed even if no PID can be inferred.
+   need(process.platform==='darwin'&&config.version===1&&config.endpoint===path.join(receipt.profile,'ipc/sdk.sock')&&!fs.existsSync(config.endpoint));
+  }else{const pid=parseInt(match[1],36);need(Number.isSafeInteger(pid)&&pid>0);
+   try{process.kill(pid,0);throw Error('Existing native process must stop before relocation');}catch(error){if(error.code!=='ESRCH')throw error;}}}
  const bytes=owned(file);need(JSON.stringify(JSON.parse(bytes))===JSON.stringify(previous));
  const backup=file+'.source-'+crypto.createHash('sha256').update(bytes).digest('hex')+'.bak';
  if(fs.existsSync(backup))need(owned(backup).equals(bytes));else fs.writeFileSync(backup,bytes,{flag:'wx',mode:0o600});
