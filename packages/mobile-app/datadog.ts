@@ -1,4 +1,4 @@
-import { DEFAULT_PUBLIC_API_BASE_URL } from '@aglit-ai/public-api-client';
+import { API_BASE_URL, resolvePlatformEnv } from './config/mobileRuntimeConfig';
 import { Platform } from 'react-native';
 
 const EMAIL_PATTERN = /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi;
@@ -8,8 +8,7 @@ const UNIX_PATH_PATTERN = /(?:^|[\s"'`])\/(?:Users|home|var|private|tmp|etc)\/[^
 const WINDOWS_PATH_PATTERN = /\b[A-Za-z]:\\(?:[^\\\s"'`]+\\)*[^\\\s"'`]+/g;
 const CREDENTIAL_PATTERN =
   /\b(api[_-]?key|token|secret|password|authorization|cookie)\b\s*[:=]\s*[^\s,;]+/gi;
-// Temporary debugging override: disable telemetry redaction.
-const LOG_REDACTION_ENABLED = false;
+const LOG_REDACTION_ENABLED = true;
 
 const redactText = (value: string): string =>
   LOG_REDACTION_ENABLED
@@ -21,11 +20,8 @@ const redactText = (value: string): string =>
         .replace(CREDENTIAL_PATTERN, '$1=[redacted]')
     : value;
 
-const stripTrailingSlashes = (value: string): string => value.replace(/\/+$/, '');
-const normalizeApiBaseUrl = (value: string): string => stripTrailingSlashes(value.trim());
-
 const isProd = (): boolean => {
-  const env = (process.env.EXPO_PUBLIC_ENVIRONMENT || 'development').trim().toLowerCase();
+  const env = resolvePlatformEnv('ENVIRONMENT', 'development').trim().toLowerCase();
   return env === 'production' || env.startsWith('prod');
 };
 
@@ -43,9 +39,7 @@ const getConfig = () => {
   if (!shouldEnable()) {
     return null;
   }
-  const apiBaseUrl = normalizeApiBaseUrl(
-    process.env.EXPO_PUBLIC_API_BASE_URL || DEFAULT_PUBLIC_API_BASE_URL
-  );
+  const apiBaseUrl = API_BASE_URL;
   const service = (process.env.EXPO_PUBLIC_DATADOG_SERVICE || 'aglit-mobile-app').trim();
   const env = (
     process.env.EXPO_PUBLIC_DATADOG_ENV ||
