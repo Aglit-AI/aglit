@@ -197,20 +197,27 @@ export async function handleBuiltinNativeCallback(request: Request, env: Federat
   if(!hasNativeCookie&&!state?.startsWith('aglit-native.'))return null;
   const headers={'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer','Content-Type':'text/html; charset=utf-8','X-Content-Type-Options':'nosniff',
     'Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'; base-uri 'none'",'Set-Cookie':cookieHeader(origin,provider,'',true)};
+  let failureStage='request_binding';
   try {
     origin=installation(env);
     if(!deploymentPolicy(env).selfHosted||url.origin!==origin.origin||provider==='apple'&&(origin.protocol!=='https:'||request.method!=='POST'||!request.headers.get('content-type')?.startsWith('application/x-www-form-urlencoded'))||provider==='google'&&request.method!=='GET'||cookieValues.length!==1||!state||[...input.keys()].some(key=>input.getAll(key).length!==1))throw new AuthProviderError('invalid_native_login');
     accountAuthProviders(env).get(provider);
+    failureStage='transaction_cookie';
     const {payload}=await jwtDecrypt(cookieValues[0],transactionKey(env),{issuer:'aglit-native-builtin-login',audience:origin.origin});
+    failureStage='transaction_binding';
     const redirectUri=origin.origin+(provider==='google'?'/oauth/callback':'/auth/apple/callback');
     if(payload.providerId!==provider||payload.redirectUri!==redirectUri||typeof payload.state!=='string'||!sameSecret(payload.state,state)||typeof payload.nonce!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(payload.nonce)||typeof payload.verifier!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(payload.verifier)||typeof payload.nativeRequest!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(payload.nativeRequest))throw new AuthProviderError('invalid_native_login');
+    failureStage='pending_request';
     const key=nativeKey(payload.nativeRequest),pending=await env.USER_SESSIONS.get<NativeLogin>(key,'json');
     if(!pending||pending.providerId!==provider||pending.approved||pending.expiresAt<=Date.now())throw new AuthProviderError('invalid_native_login');
+    failureStage='provider_denied';
     if(input.get('error'))throw new AuthProviderError('identity_provider_denied',403);
     // The existing atomic store is the callback replay claim as well as the
     // separate PKCE exchange claim. No second auth store or reset is introduced.
+    failureStage='callback_claim';
     const claim=await env.AGLIT_ARTIFACTS?.put('native-login/callback-used/'+createHash('sha256').update(state).digest('hex'),'1',{onlyIf:{etagDoesNotMatch:'*'}});
     if(!claim)throw new AuthProviderError('native_login_used',409);
+    failureStage='provider_input';
     let body:Record<string,unknown>;
     if(provider==='google'){
       const code=input.get('code');if(!code||code.length>4096)throw new AuthProviderError('authorization_code_required',400);
@@ -228,11 +235,13 @@ export async function handleBuiltinNativeCallback(request: Request, env: Federat
       captured=session;
 
     }};
+    failureStage='canonical_login';
     const response=await runBuiltin(new Request(origin.origin+'/create-with-oauth',{method:'POST',headers:{'Content-Type':'application/json',Origin:origin.origin},body:JSON.stringify(body)}),context);
     // Never forward the normal OAuth response/cookies/provider tokens into the
     // browser. Incomplete second-factor flows cannot approve native exchange.
     const finalPayload=await response.clone().json().catch(()=>null) as {sessionId?:unknown;csrfToken?:unknown}|null;
     const accepted=captured as {sessionId:string;csrfToken:string;user:Record<string,unknown>;expiresAt:string}|null;
+    failureStage='session_result';
     if(response.status!==201||!accepted||finalPayload?.sessionId!==accepted.sessionId||finalPayload?.csrfToken!==accepted.csrfToken){
       const latest=await env.USER_SESSIONS.get<NativeLogin>(key,'json');
       if(latest&&!latest.approved&&latest.providerId===provider&&sameSecret(latest.challenge,pending.challenge)&&latest.expiresAt>Date.now()){
@@ -240,11 +249,13 @@ export async function handleBuiltinNativeCallback(request: Request, env: Federat
       }
       throw new AuthProviderError('additional_verification_required',403);
     }
+    failureStage='approval_binding';
     const latest=await env.USER_SESSIONS.get<NativeLogin>(key,'json');
     if(!latest||latest.providerId!==provider||latest.approved||latest.failed||latest.expiresAt<=Date.now()||!sameSecret(latest.challenge,pending.challenge)||!Number.isFinite(Date.parse(accepted.expiresAt))||Date.parse(accepted.expiresAt)<=Date.now())throw new AuthProviderError('invalid_native_login');
+    failureStage='approval_persist';
     latest.approved=accepted;await env.USER_SESSIONS.put(key,JSON.stringify(latest),{expirationTtl:600});
     return new Response('<!doctype html><html><head><title>Sign-in complete</title></head><body><h1>Sign-in complete</h1><p>Return to Aglit. You can close this window.</p></body></html>',{status:200,headers});
   }catch{
-    return new Response('<!doctype html><html><head><title>Sign-in incomplete</title></head><body><h1>Sign-in could not finish</h1><p>Additional verification may be required. Return to Aglit and retry. No device access was granted.</p></body></html>',{status:403,headers});
+    return new Response(`<!doctype html><html><head><title>Sign-in incomplete</title></head><body><h1>Sign-in could not finish</h1><p>Additional verification may be required. Return to Aglit and retry. No device access was granted.</p><p>Reference: ${failureStage}</p></body></html>`,{status:403,headers:{...headers,'X-Aglit-Native-Error-Stage':failureStage}});
   }
 }
