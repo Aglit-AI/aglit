@@ -72,6 +72,13 @@ path resolution and stored-data redaction are runtime responsibilities, applied
 after transport admission. This Node implementation is not a React Native module;
 mobile continues to use the portable provider session store and history policies.
 
+`node/conversations/native-session-history` owns original-thread binding,
+cold-reader limits, hydration, import coordination and scope policy. Desktop
+supplies verified enrollment/source-owner capabilities and the original native
+process lease. `provider/codex-history-custody` is the single coordinator used by
+history reads and native process launch; those paths do not maintain separate
+Desktop locks or replay native provider requests.
+
 Conversation search indexing, deduplication and worker lifecycle also live in
 `node/conversations`. Desktop supplies the admitted SQLite addon and packaged
 worker path, current employee names and native-history search capability. The

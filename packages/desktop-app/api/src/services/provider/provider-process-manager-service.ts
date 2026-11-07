@@ -1,5 +1,5 @@
 import { singleton } from 'tsyringe';
-import { reserveCodexHistoryHomeForLaunch } from './codex-history-home-custody';
+import { reserveCodexHistoryHomeForLaunch } from '@aglit-ai/runtime-api/provider/codex-history-custody';
 import fs from 'fs';
 import { createCodexNativeGuard } from './codex-native-hooks';
 import { PathManager } from '../../utils/path-manager';
