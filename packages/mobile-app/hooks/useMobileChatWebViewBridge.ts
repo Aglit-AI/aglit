@@ -1280,9 +1280,28 @@ export function useMobileChatWebViewBridge(props: any) {
       }
 
       if (parsed.type === 'signRequest') {
+        const rejectStaleSigningRequest = () => {
+          if (typeof parsed.id !== 'string' || !responseWebViewRef.current?.injectJavaScript) return;
+          // Only reject the originating scope; request counters can overlap in a
+          // replacement document. Never sign or rebind a mismatched request.
+          const request = JSON.stringify({ id: parsed.id, scopeId: parsed.scopeId,
+            deviceId: parsed.deviceId, error: 'native_crypto_scope_mismatch' });
+          injectSafeMobileJavaScript(responseWebViewRef.current, 'sign-scope-rejected', `
+            (function() {
+              var response = ${request};
+              if (window.__AGLIT_NATIVE_SESSION_SCOPE__ !== response.scopeId ||
+                  window.__AGLIT_REMOTE_DEVICE_ID__ !== response.deviceId) return;
+              window.__AGLIT_HANDLE_SIGN_RESPONSE__ && window.__AGLIT_HANDLE_SIGN_RESPONSE__(response);
+            })(); true;
+          `);
+          console.info('[native signing] Rejected stale signing scope');
+        };
         const signingScope = nativeSessionScopeRef?.current;
         if (!signingScope?.accountId || !signingScope.deviceId ||
-            parsed.scopeId !== signingScope.scopeId || parsed.deviceId !== signingScope.deviceId) return;
+            parsed.scopeId !== signingScope.scopeId || parsed.deviceId !== signingScope.deviceId) {
+          rejectStaleSigningRequest();
+          return;
+        }
         const id = typeof parsed.id === 'string' ? parsed.id : null;
         const nonce = typeof parsed.nonce === 'string' ? parsed.nonce : null;
         const bodyJson = typeof parsed.bodyJson === 'string' ? parsed.bodyJson : '{}';
@@ -1324,7 +1343,10 @@ export function useMobileChatWebViewBridge(props: any) {
           }
         }
 
-        if (nativeSessionScopeRef?.current?.scopeId !== signingScope.scopeId) return;
+        if (nativeSessionScopeRef?.current?.scopeId !== signingScope.scopeId) {
+          rejectStaleSigningRequest();
+          return;
+        }
         if (!id || !signingKeys?.privateKeyBase64) {
           errorMessage = 'missing_signing_keys';
         } else {

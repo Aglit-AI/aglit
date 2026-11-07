@@ -409,7 +409,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
               window.clearTimeout(entry.timeoutId);
               delete pending[response.id];
               if (response.error) {
-                entry.reject(response.error);
+                entry.reject(new Error(String(response.error)));
               } else {
                 entry.resolve(response.signature);
               }
