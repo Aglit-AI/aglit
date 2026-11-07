@@ -3775,7 +3775,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const avatarDefaults = useMemo(() => defaultStorybookForEmployee(resolvedAgentName, agent?.providerSettings?.voiceGender), [resolvedAgentName, agent?.providerSettings?.voiceGender]);
   const { settings: avatarSettings, run: runAvatarTool } = useStorybook(
     sessionIdForStreams ? { employeeId, sessionId: sessionIdForStreams, deviceId: effectiveRemoteDeviceId } : null,
-    isVoiceMode,
+    isVoiceMode && avatarVisible,
     avatarDefaults
   );
   useEffect(() => { setAvatarVisible(false); }, [employeeId, sessionIdForStreams, isVoiceMode]);
