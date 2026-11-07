@@ -5,8 +5,7 @@ const identities=Object.freeze({
  dev:Object.freeze({version:2,apiPort:59417,environment:'dev',appId:'ai.aglit.desktop.dev',productName:'Aglit (Dev)',profileName:'Aglit AI (Dev)',scheme:'aglit-ai-dev',appOrigin:'https://dev.aglit.ai',webauthnHost:'com.aglit.desktop_webauthn.dev',browserHost:'ai.aglit.browser_use.dev'}),
  staging:Object.freeze({version:2,apiPort:59517,environment:'staging',appId:'ai.aglit.desktop.staging',productName:'Aglit (Staging)',profileName:'Aglit AI (Staging)',scheme:'aglit-ai-staging',appOrigin:'https://staging.aglit.ai',webauthnHost:'com.aglit.desktop_webauthn.staging',browserHost:'ai.aglit.browser_use.staging'})
 });
-function current(){
- const name=process.env.AGLIT_CLI_ENVIRONMENT||'production';
+function current(name=process.env.AGLIT_CLI_ENVIRONMENT||'production'){
  if(!['production','dev','staging'].includes(name))throw Error('CLI environment must be production, dev or staging');
  return Object.freeze({name,identity:identities[name]||null,rootName:name==='production'?'Aglit Computer Use':'Aglit Computer Use ('+(name==='dev'?'Dev':'Staging')+')',profileName:name==='production'?'profile':identities[name].profileName,productName:name==='production'?'Aglit AI':identities[name].productName,appId:name==='production'?'ai.aglit.desktop':identities[name].appId});
 }
