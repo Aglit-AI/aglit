@@ -29,6 +29,8 @@ allowBuilds:
   node-liblzma: false
   node-pty: true
   nx: true
+  # Its postinstall only prints setup hints; native artifacts are already bundled.
+  open-computer-use: false
   protobufjs: true
   sharp: true
   tree-sitter-bash: true
