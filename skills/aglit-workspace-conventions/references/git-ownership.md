@@ -1,6 +1,6 @@
 # Git ownership and integration
 
-Allen's November 6, 2026 [shared dev trial](../../../docs/development/shared-dev-workflow.md) is the current branch/integration policy. Its coordinated `dev` rebase is the only exception to the older no-published-history-rewrite rule below. All source authors stay in Agle's canonical shared `dev` checkout; feature branches are review references only.
+Allen's November 6, 2026 [shared dev trial](../../../docs/development/shared-dev-workflow.md) is the current branch/integration policy. Its coordinated `dev` rebase is the only exception to the older no-published-history-rewrite rule below. All source authors stay in Agle's canonical shared `dev` checkout; the rolling dev PR is the only active review surface; do not create or maintain feature review branches.
 
 - `Aglit-AI/monorepo` authoring uses Agle's verified shared `/Users/allen/Projects/monorepo` checkout, including Pipeline and release QA fixes. Generic checkout guidance below refers to that canonical checkout, not the caller's local clone. Verify existing authorized access and coordinate preserved work before moving edits from another device; report an Agle access blocker instead of developing elsewhere. Build and validation runners retain their existing roles.
 
