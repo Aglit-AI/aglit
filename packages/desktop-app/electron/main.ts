@@ -10729,7 +10729,7 @@ function getWindowsIconPath(): string | undefined {
 async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: string }) {
   const mode = options?.mode ?? 'local';
   const preloadPath = mode === 'remote' ? undefined : path.join(__dirname, isCustomerVmOnlyHost() ? 'customer-setup-preload.js' : 'preload.js');
-  const windowTitle = isComputerUse() ? `Aglit Computer Use${isDev ? ' (Dev)' : ''}` : isDev ? 'Aglit Mini Computer (Dev)' : 'Aglit Mini Computer';
+  const windowTitle = desktopEnvironment?.productName || (isComputerUse() ? `Aglit Computer Use${isDev ? ' (Dev)' : ''}` : isDev ? 'Aglit Mini Computer (Dev)' : 'Aglit Mini Computer');
   const disableBackgroundThrottling =
     parseBoolEnv(process.env.AGLIT_DISABLE_BACKGROUND_THROTTLING, false) ||
     shouldKeepManagedRendererHotWhenHidden();
@@ -10888,7 +10888,7 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
 
   const applyAppTitle = (rawTitle?: string) => {
     // The shared renderer title must not rename the standalone Desktop product.
-    if (isComputerUse()) return windowTitle;
+    if (desktopEnvironment || isComputerUse()) return windowTitle;
     const baseTitle = (rawTitle && rawTitle.trim().length > 0 ? rawTitle : 'Aglit Mini Computer')
       .replace(/^Aglit(?: AI)?(?! Mini Computer)(?=$|[\s—–:-])/, 'Aglit Mini Computer');
     if (!isDev || baseTitle.includes('(Dev)')) return baseTitle;
