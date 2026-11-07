@@ -13,7 +13,7 @@ const BLOCK = 64 * 1024;
 const {deflateRawSync,inflateRawSync}=require('node:zlib');
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const id = value => typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(value) && value !== '.' && value !== '..';
-const excludedNames = new Set(['.git','.agents','.aglit-ai','.ssh','.gnupg','.aws','.azure','.kube','.codex','.claude','.npmrc','.pypirc','.DS_Store','.dev','.dev.vars','secrets','certs','id_rsa','id_ed25519','python-standalone','node_modules','.pnpm-store','Pods','DerivedData','.build','.cache','.next','.nx','.wrangler','dist','dist-electron','dist-dev-electron','coverage','artifacts','credentials.json','oauth-tokens.json']);
+const excludedNames = new Set(['.git','.agents','.aglit-ai','.ssh','.gnupg','.aws','.azure','.kube','.codex','.claude','.npmrc','.pypirc','.DS_Store','.dev','.dev.vars','secrets','certs','id_rsa','id_ed25519','python-standalone','node_modules','.pnpm-store','Pods','DerivedData','.build','.cache','.next','.nx','.wrangler','dist','dist-electron','dist-dev-electron','coverage','artifacts','credentials.json','oauth-tokens.json','windows-system-prompt-native-identity.ts']);
 function relative(value) {
   if (typeof value !== 'string' || value.length > 1024 || value.includes('\\') || value.includes('\0') ||
       value.split('/').some(part => !part || part === '.' || part === '..' || /[:\x00-\x1f<>"|?*]/.test(part) || /[. ]$/.test(part) || /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part))) throw Error('Unsafe synchronized path');
