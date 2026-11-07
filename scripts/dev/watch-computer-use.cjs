@@ -187,6 +187,7 @@ async function rebuild(){if(running||closing)return;running=true;pending=false;
   log('Compiling current checkout; running app remains available');
   const inputFile=path.join(directory,'source-inputs.json');
   const buildEnv={...env,AGLIT_DEV_SOURCE_API:'1',AGLIT_DEV_SOURCE_INPUTS_FILE:inputFile,AGLIT_ELECTRON_DIST_DIR:directory,AGLIT_SKIP_ELECTRON_TYPE_CHECK:'1'};
+  await command(['-e',"require('./scripts/dev/shared-stack-prerequisites.cjs').prepareSharedStack({publicApi:false,web:false})"],buildEnv);
   for(const script of ['build-electron-main.js','build-mcp-stdio-server.js','sync-runtime-scripts.js'])await command([path.join(source,'packages/desktop-app/scripts',script)],buildEnv);
   buildingInputs=readDevelopmentInputs(inputFile);
   fs.writeFileSync(path.join(directory,'source-input-hashes.json'),JSON.stringify(inputHashes(buildingInputs)));
