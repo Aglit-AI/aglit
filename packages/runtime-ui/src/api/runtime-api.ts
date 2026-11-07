@@ -384,7 +384,9 @@ const remoteSecurity = () => requireRuntimePublicApiSecurity();
 const captureRemoteScope = (): (() => void) => {
   const scope = remoteSecurity().getAuthenticationScopeKey();
   return () => {
-    if (remoteSecurity().getAuthenticationScopeKey() !== scope) throw new Error('Remote request scope changed');
+    if (remoteSecurity().getAuthenticationScopeKey() !== scope) {
+      throw new DOMException('Remote request scope changed', 'AbortError');
+    }
   };
 };
 const decryptInRemoteScope = async (assertCurrent: () => void, envelope: EncryptedPayloadEnvelope, key: string | null) => {
