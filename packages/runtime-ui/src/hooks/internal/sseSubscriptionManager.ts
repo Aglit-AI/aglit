@@ -368,6 +368,7 @@ class SSESubscriptionManager {
   }
 
   private isTransientStreamLoadFailure(error: unknown): boolean {
+    if (error && typeof error === 'object' && (error as { code?: unknown }).code === 'REMOTE_CHANNEL_INCOMPLETE') return true;
     if (this.isTransientTunnelStreamFailure(error)) {
       return true;
     }

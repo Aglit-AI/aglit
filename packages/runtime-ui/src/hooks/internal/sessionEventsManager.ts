@@ -197,6 +197,12 @@ const isBenignSessionStreamError = (error: unknown): boolean => {
   if (!error) {
     return false;
   }
+  // A restarting/unreachable origin is recoverable through the existing bounded
+  // reconnect loop, just like the global sessions stream. Do not turn each retry
+  // into a fatal native-WebView overlay or treat it as lost authorization.
+  if (typeof error === 'object' && (error as { code?: unknown }).code === 'REMOTE_CHANNEL_INCOMPLETE') return true;
+  const status = typeof error === 'object' ? (error as { status?: unknown }).status : undefined;
+  if (typeof status === 'number' && [502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 530].includes(status)) return true;
   if (error instanceof DOMException) {
     return error.name === 'AbortError';
   }
