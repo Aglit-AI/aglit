@@ -231,6 +231,7 @@ function project(device: Device, pipeline: Json, run?: Json, expectedEpoch = epo
   const config = run?.config || pipeline.config;
   const nodes = run?.nodes || compilePipelineConfig(config).nodes;
   const steps = nodes.map((node: Json) => ({ id: node.key, name: node.name,
+    ...(node.manualApproval === true ? { manualApproval: true } : {}),
     ...(node.agent ? { agent: node.agent } : { script: node.command }) }));
   const stages = nodes.filter((node: Json) => !node.workflow).map((node: Json) => ({
     id: node.key, name: node.name, branch: node.branch,

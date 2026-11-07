@@ -280,9 +280,10 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     const settings = element('details'); append(settings, element('summary', 'Progression settings'));
     for (const step of view.definition.steps) {
       const enabled = management.gates[step.id] !== false, row = element('div', undefined, 'workflow-row');
-      const toggle = actionButton(enabled ? 'Pause' : 'Enable', () => changeDevicePipeline(view, 'deviceGate',
+      const approval = step.manualApproval === true && !enabled, label = enabled ? 'Pause' : approval ? 'Approve' : 'Enable';
+      const toggle = actionButton(label, () => changeDevicePipeline(view, 'deviceGate',
         { enabled:!enabled, expectedRevision:management.revision }, { commandId:step.id }));
-      toggle.disabled = disabled; toggle.setAttribute('aria-label', (enabled ? 'Pause ' : 'Enable ') + stepName(step));
+      toggle.disabled = disabled || approval && !management.activeRunId; toggle.setAttribute('aria-label', label + ' ' + stepName(step));
       append(row, element('span', stepName(step)), toggle); append(settings, row);
     }
     append(controls, settings); return controls;
@@ -291,12 +292,21 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   function renderStep(view: Queue, step: Step, compact = false, name = stepName(step)) {
     const attempt = latestAttempt(view, step.id), current = fresh(view);
     const waiting = !attempt && !view.attemptsTruncated && view.run && ['queued', 'running'].includes(view.run.status);
-    const status = !current ? 'Unknown' : waiting ? 'Waiting' : compact && !attempt && view.run?.status === 'superseded' ? 'Superseded' : attemptStatus(attempt);
+    const awaitingApproval = step.manualApproval === true && view.management?.gates[step.id] === false &&
+      view.run?.id === view.management?.activeRunId && Boolean(view.run) && !view.run?.historicalOnly && !attempt;
+    const status = !current ? 'Unknown' : awaitingApproval ? 'Awaiting approval' : waiting ? 'Waiting' : compact && !attempt && view.run?.status === 'superseded' ? 'Superseded' : attemptStatus(attempt);
     const outcome = attempt ? 'Attempt ' + attempt.attempt + (attempt.exitCode === null ? '' : ' · Exit ' + attempt.exitCode) : '';
     const text = compact ? outcome : (step.agent ? 'Agent: ' + step.agent : 'Script: ' + step.script) + (attempt ? ' · Attempt ' + attempt.attempt + (step.agent ? '' : ' · ' + (attempt.exitCode === null ? 'Exit not recorded' : 'Exit ' + attempt.exitCode)) : ' · Step attempts have not been reported.');
     const card = stageCard(name, status, text, current && attempt?.status === 'running');
     if (attempt?.resultPreview) { const detail=element('p',attempt.resultPreview,'stage-message');detail.setAttribute('role','status');append(card,detail); }
     append(card, renderTargetMetadata(view, step.id));
+    if (awaitingApproval && view.management?.canManage) {
+      append(card, element('p', 'Candidate ' + short(view.run?.sourceCommit) + ' requires your approval.'));
+      const approve = actionButton('Approve ' + stepName(step), () => changeDevicePipeline(view, 'deviceGate',
+        { enabled: true, expectedRevision: view.management!.revision }, { commandId: step.id }));
+      approve.disabled = !current || needsSignIn || nativeRequests.has(view.definition.id);
+      append(card, approve);
+    }
     if (view.management?.canManage && view.run && !view.run.historicalOnly && attempt && !attempt.historicalOnly &&
         attempt.closureConfirmed === true && ['blocked','unknown'].includes(attempt.status)) {
       const retry = actionButton('Retry ' + ('agent' in step ? 'workflow' : 'step'), () => changeDevicePipeline(view, 'deviceRetry',
@@ -454,7 +464,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       if (view.status === 'blocked' || view.definition.steps.some(step => attemptStatus(latestAttempt(view, step.id)) === 'Blocked')) { failed = true; blockers.push(name + ': a command is blocked.'); }
       if (view.status === 'unknown') blockers.push(name + ': current run progress is unknown.');
       if (!view.run) blockers.push(name + ': native run identity has not been reported.');
-      if (view.management) for (const step of view.definition.steps) if (view.management.gates[step.id] === false) blockers.push(name + ': ' + stepName(step) + ' progression is disabled.');
+      if (view.management) for (const step of view.definition.steps) if (view.management.gates[step.id] === false) blockers.push(name + ': ' + stepName(step) + (step.manualApproval ? ' awaits manual approval.' : ' progression is disabled.'));
     }
     return { views, blockers, label: blockers.length ? failed ? 'Blocked' : setup ? 'Setup needed' : 'Blocked' : 'Progression enabled', style: blockers.length ? 'blocked' : 'good' };
   }
