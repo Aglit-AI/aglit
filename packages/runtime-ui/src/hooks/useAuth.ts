@@ -24,7 +24,7 @@ import {
 import { create } from 'zustand';
 
 import { rawApiCall } from '@/api/desktop-api';
-import { isBrowserHostedAppContext, isRemoteBrowserContext } from '@/config/app-execution-context';
+import { isBrowserHostedAppContext, isRemoteBrowserContext, isElectronDesktopContext } from '@/config/app-execution-context';
 import { useWorkspaceAccessStore } from '@/stores/workspaceAccessStore';
 import { useSelectedWorkspaceStore } from '@/stores/selectedWorkspaceStore';
 import { useRemoteScopeStore } from '@/stores/remoteScopeStore';
@@ -334,7 +334,9 @@ export function useAuth(): UseAuthResult {
           return;
         }
 
-        if (isBrowserHostedAppContext() || customerHostBridge()) {
+        if (isBrowserHostedAppContext() || customerHostBridge() ||
+            (typeof window !== 'undefined' && !isElectronDesktopContext() &&
+              isHostedEnvironmentAppHostname(window.location.hostname))) {
           const delegatedProvider =
             path === '/oauth/google/auth-url'
               ? 'google'
