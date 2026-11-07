@@ -198,7 +198,7 @@ export function initializeComputerUse(setup: NativeSetup): void {
   })().catch(() => { /* Signed-out or unavailable owner remains unconfigured. */ });
   const updateControl = createComputerUseUpdateControl({
     root, profile, installation, pid: process.pid, status,
-    drain: getRuntimeDrainStatus, quit: () => app.quit(),
+    drain: getRuntimeDrainStatus, quit: () => { app.emit('before-quit-for-update');app.quit(); },
   });
   const nativeRoot = path.join(process.resourcesPath, 'app.asar.unpacked');
   const applicationControl = require('./computer-use-application.cjs').createApplicationControl({
