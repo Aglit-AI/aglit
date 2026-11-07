@@ -17,7 +17,6 @@ import { readCustomerGuestLocalOwner, matchesCustomerGuestLocalConfigurationRece
 import { isSourceDevelopmentSdkRuntime, assertSourceDevelopmentSdkOwner } from '../../../source-development-sdk-operator';
 import { EmployeeManagementService } from '../agent/employee-management-service';
 import { container } from 'tsyringe';
-import { resolveKeyBoundEmployeeScope } from '../devices/employee-device-scope';
 import { readComputerUseHistoryOwner } from './computer-use-history-owner';
 import { readInstalledDesktopOwner } from './installed-desktop-owner';
 import { acquireOwnedCodexHistoryLease, hasOwnedCodexHistoryOwner } from './codex-native-invocation';
@@ -94,10 +93,7 @@ async function nativeHistoryOwner(storage: FileStorageManager, employeeId: strin
       evidence: JSON.stringify(installed),
     };
   }
-  const managed = await resolveKeyBoundEmployeeScope(storage, originalDeviceId);
-  if (!managed || managed.employeeId !== employeeId || config.workspaceId && config.workspaceId !== managed.workspaceId)
-    throw scopeDenied('Native history employee assignment unavailable');
-  return { namespace: `workspace:${managed.workspaceId}`, evidence: JSON.stringify(managed) };
+  throw scopeDenied('Original native installation owner unavailable');
 }
 
 /** The backend OS user, never a query or saved path, selects this device's Codex
@@ -229,7 +225,7 @@ export async function prepareNativeHistoryExecutionHome(scope: NativeSessionHist
   await scope.assertCurrent();
 }
 
-/** Backend enrollment/roster or the configured private source operator owns this scope.
+/** Original native installation or the configured private source operator owns this scope.
  * A request account ID, role, home path or saved pointer can never issue it. */
 export async function admitNativeSessionHistory(storage: FileStorageManager, employeeId: string, sourceSessionId: string): Promise<NativeSessionHistoryScope> {
   if (!safeId(employeeId) || !safeId(sourceSessionId)) throw Error('Invalid original native history selector');
