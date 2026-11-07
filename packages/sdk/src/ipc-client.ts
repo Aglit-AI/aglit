@@ -153,6 +153,12 @@ const HELPER_RETRYABLE_PATTERNS = [
 const shouldRetryHelper = (message: string): boolean =>
   HELPER_RETRYABLE_PATTERNS.some(pattern => pattern.test(message));
 
+// A timeout or closed connection does not establish whether native input ran.
+// Only retrieval requests may be replayed; callers must inspect a write's
+// original execution before deciding whether to issue another request.
+const canReplayRequest = (request: IpcEnvelope['request']): boolean =>
+  ['GET', 'HEAD', 'OPTIONS'].includes(request.method.toUpperCase());
+
 const HELPER_AUTH_FAILURE_PATTERNS = [/unauthorized/i, /invalid token/i, /handshake rejected/i];
 
 const shouldRestartHelper = (message: string): boolean =>
@@ -477,8 +483,10 @@ const callViaHelper = async (
       const message = error instanceof Error ? error.message : String(error);
       if (shouldRestartHelper(message)) {
         resetPersistentHelper(helperPath, configPath);
-        const retryHelper = getPersistentHelper(helperPath, configPath);
-        return await retryHelper.send(request, timeoutMs);
+        if (canReplayRequest(request)) {
+          const retryHelper = getPersistentHelper(helperPath, configPath);
+          return await retryHelper.send(request, timeoutMs);
+        }
       }
       throw error;
     }
@@ -501,7 +509,7 @@ const callViaHelper = async (
     ].filter(Boolean);
     const message = messageParts.join(' | ');
     const retryable = result.retryable || shouldRetryHelper(message);
-    if (retryable && attempt < maxAttempts) {
+    if (canReplayRequest(request) && retryable && attempt < maxAttempts) {
       await delay(500 * attempt);
       continue;
     }
@@ -837,7 +845,7 @@ export async function callLocalSdkIpc(
       }
 
       const message = error instanceof Error ? error.message : String(error);
-      const canRetry = shouldRetrySocket(message) && attempt < maxSocketAttempts;
+      const canRetry = canReplayRequest(request) && shouldRetrySocket(message) && attempt < maxSocketAttempts;
       if (!canRetry) {
         throw error;
       }
