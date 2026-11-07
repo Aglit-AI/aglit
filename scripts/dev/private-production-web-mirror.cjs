@@ -51,17 +51,22 @@ function selection(pointer='current.json'){
 function createHandler(){
  return function serveMirror(req,res){
   const host=String(req.headers.host||req.headers[':authority']||'').toLowerCase().replace(/:443$/,'');
-  if(!['dev.aglit.ai','staging.aglit.ai'].includes(host)||!['GET','HEAD'].includes(req.method))return false;
+  if(!['dev.aglit.ai','staging.aglit.ai','console.dev.aglit.ai','console.staging.aglit.ai'].includes(host)||!['GET','HEAD'].includes(req.method))return false;
   let url,pathname;
   try{url=new URL(req.url,'https://'+host);pathname=decodeURIComponent(url.pathname);}catch{return false;}
   if(pathname.includes('\\')||pathname.includes('\0')||pathname.split('/').some(p=>p==='.'||p==='..'))return false;
-  // Preserve existing native callbacks, account bootstrap, APIs and Console routes.
-  if(pathname.startsWith('/oauth')||/^\/(?:api|auth|login|account|users|me|companies|session|devices|agents|remote-access|workspace-branding|\.well-known)(?:[/.]|$)/.test(pathname))return false;
-  if(pathname==='/'&&(url.searchParams.get('login')==='1'||url.searchParams.has('settings')))return false;
+  const consoleHost=host.startsWith('console.');
+  const browserCallback=['/oauth/callback','/auth/apple/callback'].includes(pathname)&&!String(url.searchParams.get('state')||'').startsWith('aglit-native.')&&!/(?:^|;\s*)aglit_native_google=/.test(req.headers.cookie||'');
+  // Preserve native callbacks and the original account/API boundary.
+  const appDocument=(consoleHost&&(pathname==='/'||pathname==='/index.html'))||browserCallback||pathname==='/'&&url.searchParams.get('login')==='1';
+  if(!appDocument&&(pathname.startsWith('/oauth')||/^\/(?:api|auth|login|account|users|me|companies|session|devices|agents|remote-access|workspace-branding|\.well-known)(?:[/.]|$)/.test(pathname)))return false;
+  if(pathname==='/'&&url.searchParams.has('settings'))return false;
   const publicPage=pathname==='/'||pathname==='/index.html'||/^\/(?:download|security|privacy|terms|blog(?:\/[^.]*)?|mobile\/open|subscription-success|subscription-cancelled)\/?$/.test(pathname);
   try{
    const selected=selection();if(!selected)return false;
-   let name=pathname.replace(/^\//,'');if(!relative(name)&&pathname!=='/')return false;
+   let name=appDocument?'__console/index.html':consoleHost&&pathname.startsWith('/app-assets/')?'__console'+pathname:consoleHost&&pathname==='/release.json'?'__console/release.json':pathname.replace(/^\//,'');
+   if(name.startsWith('__console/')&&!Object.hasOwn(selected.manifest.files,name))return false;
+   if(!consoleHost&&pathname.startsWith('/__console/'))return false;if(!relative(name)&&pathname!=='/')return false;
    if(!Object.hasOwn(selected.manifest.files,name)){
     const index=name.replace(/\/$/,'')+'/index.html';
     if(Object.hasOwn(selected.manifest.files,index))name=index;else if(publicPage)name='index.html';else return false;
@@ -89,17 +94,24 @@ async function publicDigest(response,expected){
  need(count===expected.bytes&&hash.digest('hex')===expected.sha256,'Retained website differs from production');
 }
 async function publish(){
- const activate=process.argv[2]==='--publish';
- need(process.platform==='darwin'&&process.argv.length===3&&['--prepare','--publish'].includes(process.argv[2]),'Run the original gateway owner with --prepare or --publish');
+ const environmentBuild=process.argv[2]?.endsWith('-environment');
+ const activate=['--publish','--publish-environment'].includes(process.argv[2]);
+ if(environmentBuild)process.env.AGLIT_WEB_OUTPUT_SLOT='environment-mirror';
+ need(process.platform==='darwin'&&process.argv.length===3&&['--prepare','--publish','--prepare-environment','--publish-environment'].includes(process.argv[2]),'Run the original gateway owner with --prepare or --publish');
  directory(path.join(os.homedir(),'.aglit-ai/development/private-dev-access'));
  const web=await import(pathToFileURL(path.join(repo,'packages/web-app/scripts/verify-deploy-build.mjs')).href),target=web.pagesTargets[0];
  const source=target.directory,release=JSON.parse(read(path.join(source,'release.json'),4096));
  const production=await publicResponse('release.json'),identity=await production.json();
- need(JSON.stringify(identity)===JSON.stringify(release)&&identity.version===1&&identity.entry==='website'&&/^[a-f0-9]{40}$/.test(identity.revision),'Retained website is not the current production revision');
- await web.verifyPagesPublication(web.snapshotPagesBuild(target,identity.revision));
+ if(!environmentBuild)need(JSON.stringify(identity)===JSON.stringify(release),'Retained website is not the current production revision');
+ else {identity.revision=release.revision;const pushed=spawnSync('git',['ls-remote','origin','refs/heads/dev'],{cwd:repo,encoding:'utf8',timeout:60000});need(pushed.status===0&&spawnSync('git',['merge-base','--is-ancestor',identity.revision,pushed.stdout.split(/\s/)[0]],{cwd:repo,timeout:30000}).status===0,'Pushed environment Web source required');}
+ need(release.version===1&&release.entry==='website'&&/^[a-f0-9]{40}$/.test(identity.revision));
+ if(!environmentBuild)await web.verifyPagesPublication(web.snapshotPagesBuild(target,identity.revision));
  const scan=spawnSync(process.execPath,[path.join(repo,'scripts/deploy/security-scan-web.js'),'--dirs',source],{cwd:repo,stdio:'inherit',timeout:120000});need(scan.status===0&&!scan.error,'Website security inspection failed');
- const files=inventory(source),pending=Object.keys(files).filter(n=>n!=='_headers');
+ const files=inventory(source),pending=environmentBuild?[]:Object.keys(files).filter(n=>n!=='_headers');
+ const appSource=environmentBuild?path.join(path.dirname(source),'dist-app'):null;
+ if(appSource){const appRelease=JSON.parse(read(path.join(appSource,'release.json'),4096));need(appRelease.revision===identity.revision&&appRelease.entry==='app','Matching Console source required');const appScan=spawnSync(process.execPath,[path.join(repo,'scripts/deploy/security-scan-web.js'),'--dirs',appSource],{cwd:repo,stdio:'inherit',timeout:120000});need(appScan.status===0&&!appScan.error,'Console security inspection failed');for(const [name,row]of Object.entries(inventory(appSource)))files['__console/'+name]=row;}
  const common={};
+ if(environmentBuild){const response=await publicResponse('');for(const key of headerNames){const value=response.headers.get(key);if(value)common[key]=value;}await response.body?.cancel();}
  await Promise.all(Array.from({length:4},async()=>{
   for(;;){const name=pending.pop();if(name===undefined)return;
    const response=await publicResponse(name==='index.html'?'':name);
@@ -122,14 +134,15 @@ async function publish(){
   need(!fs.existsSync(destination)&&!fs.existsSync(path.join(state,'manifest-'+slot+'.json')),'Inactive mirror snapshot remains protected');
   fs.mkdirSync(temporary,{mode:0o700});
   for(const [name,row]of Object.entries(files)){
-   const bytes=read(path.join(source,...name.split('/')));need(bytes.length===row.bytes&&sha(bytes)===row.sha256);
+   const bytes=read(name.startsWith('__console/')&&appSource?path.join(appSource,...name.slice(10).split('/')):path.join(source,...name.split('/')));need(bytes.length===row.bytes&&sha(bytes)===row.sha256);
    const out=path.join(temporary,...name.split('/'));fs.mkdirSync(path.dirname(out),{recursive:true,mode:0o700});fs.writeFileSync(out,bytes,{flag:'wx',mode:0o600});
   }
-  need(JSON.stringify(inventory(source))===JSON.stringify(files)&&JSON.stringify(inventory(temporary))===JSON.stringify(files),'Website changed during publication');
+  const reread=inventory(source);if(appSource)for(const [name,row]of Object.entries(inventory(appSource)))reread['__console/'+name]=row;
+  need(JSON.stringify(reread)===JSON.stringify(files)&&JSON.stringify(inventory(temporary))===JSON.stringify(files),'Website changed during publication');
   fs.renameSync(temporary,destination);const bytes=Buffer.from(JSON.stringify(manifest)+'\n');
   fs.writeFileSync(path.join(state,'manifest-'+slot+'.json'),bytes,{flag:'wx',mode:0o600});
   const pointer=path.join(state,'current.next.json');fs.writeFileSync(pointer,JSON.stringify({version:1,slot,manifestSha256:sha(bytes)})+'\n',{flag:'wx',mode:0o600});fs.renameSync(pointer,path.join(state,activate?'current.json':'prepared.json'));
-  console.log(JSON.stringify({kind:'aglit-private-production-web-mirror-v1',sourceCommit:identity.revision,files:Object.keys(files).length,bytes:Object.values(files).reduce((n,f)=>n+f.bytes,0),productionBytesVerified:true,securityInspection:'passed',published:activate,prepared:!activate,origins:['https://dev.aglit.ai','https://staging.aglit.ai']}));
+  console.log(JSON.stringify({kind:'aglit-private-production-web-mirror-v1',sourceCommit:identity.revision,files:Object.keys(files).length,bytes:Object.values(files).reduce((n,f)=>n+f.bytes,0),productionBytesVerified:!environmentBuild,securityInspection:'passed',published:activate,prepared:!activate,origins:['https://dev.aglit.ai','https://staging.aglit.ai']}));
  }finally{fs.rmdirSync(lock);}
 }
 module.exports={createHandler,publish};

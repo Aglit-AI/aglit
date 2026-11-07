@@ -10,6 +10,7 @@ const tls = require('node:tls');
 const {createGzip} = require('node:zlib');
 const {X509Certificate} = require('node:crypto');
 const {stripInlineDevSourcemap} = require('./strip-inline-dev-sourcemap.cjs');
+const {serveEnvironment} = require('./private-web-environment.cjs');
 const {createHandler: createProductionWebsiteMirror} = require('./private-production-web-mirror.cjs');
 
 function start(filename) {
@@ -49,7 +50,7 @@ function start(filename) {
   }
   const isStagingHost = host => /^(?:[a-z0-9-]+\.)?staging\.aglit\.ai$/.test(host);
   const isDevHost = host => /^(?:[a-z0-9-]+\.)?dev\.aglit\.ai$/.test(host);
-  const isConsoleHost = host => ['console.aglit.app', 'dev.aglit.ai'].includes(host);
+  const isConsoleHost = host => ['console.aglit.app', 'dev.aglit.ai', 'console.dev.aglit.ai'].includes(host);
   const isMetroHost = host => ['metro.aglit.app', 'metro.dev.aglit.ai'].includes(host);
   function target(request) {
     const host = request.headers.host || request.headers[':authority'];
@@ -93,10 +94,12 @@ function start(filename) {
   process.on('SIGUSR2', renewDiagnostics);
   const server = http2.createSecureServer({cert, key, ...(devContext ? {SNICallback: (name, callback) => callback(null, isDevHost(name) && devLeaf?.checkHost(name) ? devContext : isStagingHost(name) && stagingLeaf?.checkHost(name) ? stagingContext : undefined)} : {}), minVersion: 'TLSv1.2', allowHTTP1: true, settings: {maxConcurrentStreams: 128}}, (request, response) => {
     const forwardedHost = request.headers.host || request.headers[':authority'];
+    const browserAlias = /^console\.(dev|staging)\.aglit\.ai(?::443)?$/.test(String(forwardedHost));
+    const upstreamHost = browserAlias ? String(forwardedHost).replace(/^console\./, '') : forwardedHost;
     const forwardedHeaders = Object.fromEntries(Object.entries(request.headers).filter(([name]) => !name.startsWith(':')));
     const destination = target(request);
     if (!destination) {response.writeHead(421).end(); return;}
-    if (serveProductionWebsiteMirror(request, response)) return;
+    if (serveEnvironment(request, response) || serveProductionWebsiteMirror(request, response)) return;
     if (!isStagingHost(String(forwardedHost).replace(/:443$/, '')) && new URL(request.url, 'https://aglit.app').pathname === '/__aglit_dev_startup_error') {
       if (request.method !== 'POST' || request.headers.origin !== `https://${forwardedHost}`) {response.writeHead(403).end(); return;}
       let body = '';
@@ -171,7 +174,7 @@ function start(filename) {
     const moduleRequest = /^\/remote-access\/(?:@|src\/|node_modules\/|assets\/)/.test(request.url.split('?')[0]);
     const forward = (retry = false) => {
     const current = http.request({...destination, agent: retry ? false : undefined, method: request.method, path: destination.path || request.url,
-      headers: {...forwardedHeaders, host: forwardedHost, 'x-forwarded-proto': 'https', 'x-forwarded-host': forwardedHost}}, result => {
+      headers: {...forwardedHeaders, host: upstreamHost, 'x-forwarded-proto': 'https', 'x-forwarded-host': upstreamHost}}, result => {
       upstreamMs = Math.round(performance.now() - started);
       for (const name of ['connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'proxy-connection']) delete result.headers[name];
       // WebKit does not consistently include WebSockets in CSP 'self'. Keep
@@ -202,7 +205,7 @@ function start(filename) {
         // Local Worker redirects may inherit HTTP; the caller's private origin remains HTTPS.
         const samePrivateHostRedirect = redirect?.protocol === 'http:' && !redirect.port &&
           redirect.hostname === new URL(`https://${forwardedHost}`).hostname;
-        if (redirect && (loopbackRedirect || samePrivateHostRedirect)) {
+        if (redirect && (loopbackRedirect || samePrivateHostRedirect || browserAlias && redirect.origin === 'https://'+upstreamHost)) {
           redirect.protocol = 'https:'; redirect.host = forwardedHost; redirect.port = '';
           result.headers.location = redirect.toString();
         }
