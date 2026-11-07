@@ -94,7 +94,7 @@ function inputHashes(inputs){
  // Compiler scripts and schemas are control inputs, although esbuild does not
  // list its own configuration in the application import graph.
  for(const relative of ['packages/desktop-app/scripts','packages/desktop-app/shared','packages/types/schema'])scan(path.join(source,relative));
- files.add(__filename);files.add(path.join(source,'scripts/dev/run-computer-use.cjs'));
+ files.add(__filename);files.add(path.join(source,'scripts/dev/run-computer-use.cjs'));files.add(path.join(source,'scripts/dev/native-source-module-loader.cjs'));
  return Object.fromEntries([...files].sort().map(file=>[file,fileHash(file)]));
 }
 function currentSourceMatches(state){
@@ -108,7 +108,7 @@ function currentSourceMatches(state){
 const changedDuringBuild=new Set();
 function isBuildControl(file){
  const relative=path.relative(source,file).split(path.sep).join('/');
- return relative.startsWith('packages/desktop-app/scripts/') || relative.startsWith('packages/desktop-app/shared/') ||
+ return ['scripts/dev/watch-computer-use.cjs','scripts/dev/run-computer-use.cjs','scripts/dev/native-source-module-loader.cjs'].includes(relative) || relative.startsWith('packages/desktop-app/scripts/') || relative.startsWith('packages/desktop-app/shared/') ||
   relative.startsWith('packages/types/schema/');
 }
 function affectsGeneration(file){return (!servingInputs&&!buildingInputs) || servingInputs?.has(path.normalize(file)) ||
@@ -227,7 +227,7 @@ async function rebuild(){if(running||closing)return;running=true;pending=false;
  }finally{for(const file of changedDuringBuild)if(nativeReloadRequested&&affectsGeneration(file)){pending=true;pendingFiles.add(file);}changedDuringBuild.clear();buildingInputs=null;running=false;if(values.once){if(nativeReloadRequested)process.exitCode=1;await stopObserving();}else if(pending&&!closing)timer=setTimeout(rebuild,1000);}
 }
 // Renderer changes remain on Vite Fast Refresh; server/native changes compile before normal reload.
-const roots=['packages/desktop-app/api/src','packages/desktop-app/electron','packages/desktop-app/shared','packages/desktop-app/scripts','packages/runtime-api','packages/crypto/src','packages/types/src','packages/types/schema','packages/public-api-client/src','packages/sdk/src','packages/host-setup-shared/src'];
+const roots=['scripts/dev','packages/desktop-app/api','packages/desktop-app/electron','packages/desktop-app/shared','packages/desktop-app/scripts','packages/runtime-api','packages/crypto/src','packages/types/src','packages/types/schema','packages/public-api-client/src','packages/sdk/src','packages/host-setup-shared/src'];
 const watcher=require('chokidar').watch(roots.map(p=>path.join(source,p)),{ignoreInitial:true,ignored:p=>/(?:^|[/\\])(?:node_modules|dist|generated|\.git)(?:[/\\]|$)/.test(p)});
 watcher.on('all',(event,file)=>{if(!['add','change','unlink'].includes(event))return;if(running){changedDuringBuild.add(file);return;}if(!affectsGeneration(file)){log('Unused source; keeping running app: '+path.relative(source,file));return;}if(unchanged(file))return;if(!nativeReloadRequested){log('Explicit native reload required; running app preserved: '+path.relative(source,file));return;}log(event+' '+path.relative(source,file));pendingFiles.add(file);pending=true;clearTimeout(timer);timer=setTimeout(rebuild,1000);});
 watcher.on('error',e=>log('Watch error: '+e.message));

@@ -18,6 +18,16 @@ function recordDevelopmentInputs(result, options) {
     if (/^[a-z][a-z-]*:/i.test(input) && !/^[a-z]:[/\\]/i.test(input)) continue;
     inputs.add(path.resolve(options.absWorkingDir || process.cwd(), input));
   }
+  // Source-native modules remain external to the sealed artifact. Their direct
+  // paths are still real execution inputs, including native owner adapters that
+  // deliberately cannot be bundled into the secondary source graph.
+  const root = path.resolve(__dirname, '../..');
+  for (const output of Object.values(result.metafile.outputs || {})) {
+    for (const entry of output.imports || []) {
+      if (entry.external && path.isAbsolute(entry.path) && entry.path.startsWith(root + path.sep) &&
+          !entry.path.split(path.sep).includes('node_modules')) inputs.add(entry.path);
+    }
+  }
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   fs.writeFileSync(file, JSON.stringify([...expandDevelopmentInputs(inputs)].sort()), { mode: 0o600 });
   return result;

@@ -333,6 +333,7 @@ async function build() {
       logLevel: 'info',
       external: externalModules,
     });
+    if (sourceApi) await require('./source-api-esbuild-plugin.cjs').recordSourceApiInputs(esbuild, mainBuild, packageDir, externalModules);
     const mutableRuntimeImports = Object.values(mainBuild.metafile.outputs).flatMap(output =>
       output.imports.filter(value => value.external && value.path.startsWith('@aglit-ai/runtime-api')));
     if (mutableRuntimeImports.length)
