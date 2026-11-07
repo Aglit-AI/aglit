@@ -3,6 +3,7 @@ import { useCodexVoiceAvailability } from '../hooks/useCodexVoiceAvailability';
 import { isMobileNativeRuntimeView, isPrivateNativeRuntimeView, mobileNativeRuntimeBridge, mobileNativeRuntimeDeviceId, mobileNativeRuntimeVoiceAvailable } from '../api/private-native-runtime';
 import { resolvedRemoteAssistantId } from '../utils/remoteAssistantReadiness';
 import { nativeBrowserUi as p1_browserTools, nativeComputerUi as p1_desktopTools } from '../utils/native-control-ui';
+import { focusLiveStreamPreviewTarget } from '../components/chat/tool-previews/preview-focus';
 import type { RemoteHeaderDeviceOption } from '@/components/aglit/RemoteDeviceSelector';
 import { RemoteEmployeeSelector } from '@/components/aglit/RemoteEmployeeSelector';
 import { RemoteWorkspaceHeader } from '@/components/aglit/RemoteWorkspaceHeader';
@@ -3411,62 +3412,32 @@ export const NewChatPage = React.memo(function NewChatPage() {
       const selectedStream = liveStreams.find(stream => stream.streamId === streamId) ?? null;
       const targetSessionId =
         requestedSessionId?.trim() || selectedStream?.sessionId?.trim() || streamSessionId;
-      if (isAppLikeLiveStream(selectedStream)) {
-        const selectedWindowId =
-          typeof selectedStream?.windowId === 'string' ||
-          typeof selectedStream?.windowId === 'number'
-            ? selectedStream.windowId
-            : undefined;
-        void p1_desktopTools
-          .desktop(
-            {
-              action: 'focus',
-              ...(selectedStream?.appId ? { appId: selectedStream.appId } : {}),
-              ...(selectedStream?.appName ? { appName: selectedStream.appName } : {}),
-              ...(selectedWindowId != null ? { windowId: selectedWindowId } : {}),
-              ...(selectedStream?.windowName ? { windowTitle: selectedStream.windowName } : {}),
-            } as any,
-            'UI: Focus app selected from stream picker',
-            {
-              employeeId: stableSessionLaunchEmployeeId ?? undefined,
-              sessionId: targetSessionId ?? undefined,
-              source: 'user',
-              userHidden: true,
-              userInitiated: true,
-            }
-          )
-          .catch(error => {
-            console.warn('[NewChatPage] Failed to focus selected app stream target:', error);
-          });
-        if (desktopLiveStream) {
-          handleFocusLiveStream(
-            desktopLiveStream.sessionId?.trim() || targetSessionId,
-            desktopLiveStream.streamId,
-            { requestRetry: false }
-          );
+      if (selectedStream &&
+          (isAppLikeLiveStream(selectedStream) || isBrowserLikeLiveStream(selectedStream))) {
+        // Picker tiles retain exact native stream bindings, including secondary
+        // approval windows. Reuse the same checked, device-scoped activation as
+        // saved previews instead of rebinding the app's arbitrary main window.
+        void focusLiveStreamPreviewTarget({
+          stream: selectedStream,
+          employeeId: stableSessionLaunchEmployeeId,
+          sessionId: targetSessionId,
+          deviceId: selectedLiveStreamDeviceId,
+        }).then(focused => {
+          if (!focused) throw new Error('Selected stream has no exact focus target.');
+        }).catch(error => {
+          console.warn('[NewChatPage] Failed to focus selected stream target:', error);
+          showError('Unable to focus that window. Select it again to retry.');
+        });
+        if (isAppLikeLiveStream(selectedStream)) {
+          if (desktopLiveStream) {
+            handleFocusLiveStream(
+              desktopLiveStream.sessionId?.trim() || targetSessionId,
+              desktopLiveStream.streamId,
+              { requestRetry: false }
+            );
+          }
+          return;
         }
-        return;
-      }
-      if (isBrowserLikeLiveStream(selectedStream) && selectedStream?.tabId != null) {
-        void p1_browserTools
-          .browser(
-            {
-              action: 'switch_tab',
-              tabId: selectedStream.tabId,
-              focus_window: true,
-            } as any,
-            'UI: Focus browser tab selected from stream picker',
-            {
-              employeeId: stableSessionLaunchEmployeeId ?? undefined,
-              sessionId: targetSessionId ?? undefined,
-              source: 'user',
-              userHidden: true,
-              userInitiated: true,
-            }
-          )
-          .catch(error => {
-            console.warn('[NewChatPage] Failed to focus selected browser tab:', error);
-          });
       }
       handleFocusLiveStream(targetSessionId, streamId, {
         requestRetry:
@@ -3475,7 +3446,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
     },
     [
       desktopLiveStream,
-      effectiveRemoteWorkspaceTaskScopeId,
+      selectedLiveStreamDeviceId,
+      showError,
       handleFocusLiveStream,
       liveStreams,
       stableSessionLaunchEmployeeId,
