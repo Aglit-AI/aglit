@@ -1,4 +1,6 @@
 version: 1
+repair:
+  enabled: false
 name: Public API
 cache:
   directory: ~/.aglit-ai/pipelines/public-api
@@ -30,7 +32,6 @@ stages:
     retry: automatic
   - id: staging
     name: Deploy integrated staging candidate
-    enabledByDefault: false
     command: deploy:staging
     metadata:
       - label: Staging Console
@@ -47,9 +48,9 @@ stages:
           Verify real Google and Apple web account login, authenticated computer inventory, an advancing stream, one harmless computer input effect, a real provider-backed chat reply, retained authentication after reopening the browser, and a real notification capability journey through the local sidecar. Preserve original identities, other tasks and approvals. Report observed source, original screenshots/tool results and any blocker. Missing credentials, account/provider setup, device ownership or acceptance evidence is Blocked, never a passing result. Only after every real case passes, write the source-bound acceptance.json receipt in ~/.aglit-ai/pipelines/public-api-staging using the exact format in the runbook. Never synthesize a receipt from health checks. Do not release gates, publish production or reset another environment.
   - id: staging-accepted
     name: Close verified staging candidate
-    enabledByDefault: false
     command: deploy:accept-staging
   - id: default
+    manualApproval: true
     name: Production
     command: deploy
     metadata:

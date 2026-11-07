@@ -20,7 +20,7 @@ const resourceRepair=require('./device-pipeline-resource-repair.cjs');
 const {validatePipelineResult,redactPipelineResult}=require('./device-pipeline-result.cjs');
 const {pipelineTargetMetadata}=require('./device-pipeline-metadata.cjs');
 const {createPipelineHistoryIndex}=require('./device-pipeline-history-index.cjs');
-const {createPipelineControls,isIdleUnavailableRun,retireIdleRun}=require('./device-pipeline-controls.cjs');
+const {createPipelineControls,isIdleUnavailableRun,isIdleApprovalRun,retireIdleRun}=require('./device-pipeline-controls.cjs');
 const {createLegacyHistoryArchive}=require('./device-pipeline-legacy-history.cjs');
 const {createLegacyCompanionAdoption}=require('./device-pipeline-legacy-companion.cjs');
 const nativeStorage = require('../scripts/package-cd-storage.cjs');
@@ -420,7 +420,7 @@ function createDevicePipelineService(options = {}) {
     if(value.preparationHold){value.status='waiting';value.waitReason=value.preparationHold;save();return;}
     const owner=repo(value.repositoryId);
     if(owner.admissionHold){value.status='waiting';value.waitReason=owner.admissionHold;return;}
-    if(!value.nodes.some(node=>!node.needs.length&&(value.gates[node.key]??node.enabledByDefault)!==false)){
+    if(!value.nodes.some(node=>!node.needs.length&&(node.manualApproval===true||(value.gates[node.key]??node.enabledByDefault)!==false))){
       value.status='waiting';value.waitReason='All initial Pipeline stages are paused';save();return;
     }
     if (options.admissionPolicy) {
@@ -440,6 +440,9 @@ function createDevicePipelineService(options = {}) {
     if(actual!==value.sourceCommit) throw Error('Retained Pipeline source revision mismatch');
     const manifestFile=value.packagePath==='.'?'package.json':value.packagePath+'/package.json';
     const scriptDefinitions=JSON.parse(await source(record,manifestFile,value.sourceCommit)).scripts||{};
+    // An approval belongs to one candidate; never inherit a previous release grant.
+    for(const node of value.nodes)if(node.manualApproval===true)value.gates[node.key]=false;
+    if(value.nodes.some(node=>node.manualApproval===true))value.gateRevision=(value.gateRevision??0)+1;
     const run={id,pipelineId:value.id,repositoryId:value.repositoryId,sourceCommit:value.sourceCommit,configRevision:value.configRevision,
       config:clone(value.config),nodes:clone(value.nodes),sourcePaths:clone(value.sourcePaths),packagePath:value.packagePath,cacheDirectory,buildDirectory,
       scriptDefinitions,previousRunId:previous?.id,cacheReuse:{source:sourceReuse,branches:{}},status:'running',createdAt:now(),startedAt:now(),commands:value.nodes.map(node=>({id:node.key,key:node.key,status:'pending',attempts:[]}))};
@@ -710,8 +713,8 @@ function createDevicePipelineService(options = {}) {
       if(predecessors.some(item=>['failed','interrupted','skipped'].includes(item.status)&&!item.retryAt&&!isRepairActive(item.repair))){command.status='skipped';command.reason='Dependency did not succeed';changed=true;}
     }}
     if(!state.controllerDrain&&!repo(value.repositoryId).admissionHold&&value.status!=='configuration-error'&&value.pendingSourceCommit&&
-      value.pendingSourceCommit!==run.sourceCommit&&isIdleUnavailableRun(run,value.gates)){
-      retireIdleRun(run,now,'Superseded by newer source while required native runner unavailable');
+      value.pendingSourceCommit!==run.sourceCommit&&(isIdleUnavailableRun(run,value.gates)||isIdleApprovalRun(run,value.gates))){
+      retireIdleRun(run,now,isIdleApprovalRun(run,value.gates)?'Superseded by newer source before production approval':'Superseded by newer source while required native runner unavailable');
       value.lastRunId=run.id;delete value.activeRunId;value.status=run.status;saveRun(run);save();return;
     }
     // Save all admission decisions before starting children. Distinct ready
@@ -720,7 +723,7 @@ function createDevicePipelineService(options = {}) {
       if(!node.needs.every(key=>run.commands.find(item=>item.id===key).status==='succeeded'))continue;
       if(command.capacityRetryAt && Date.now()<command.capacityRetryAt)continue;
       delete command.capacityRetryAt;
-      if((value.gates[node.key]??node.enabledByDefault)===false){command.waitReason='Stage paused';continue;}
+      if((value.gates[node.key]??node.enabledByDefault)===false){command.waitReason=node.manualApproval===true?'Awaiting manual approval':'Stage paused';continue;}
       await launch(run,node,command);
     }
     if(run.commands.every(item=>['succeeded','failed','interrupted','skipped'].includes(item.status)&&!item.retryAt&&!isRepairActive(item.repair))){

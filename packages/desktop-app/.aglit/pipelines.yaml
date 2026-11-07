@@ -1,4 +1,6 @@
 version: 1
+repair:
+  enabled: false
 name: Desktop
 cache:
   directory: ~/.aglit-ai/pipelines/desktop-app
@@ -325,6 +327,7 @@ stages:
                 This workflow tests only pipelines. Open the real Pipelines UI, inspect this run and an existing deploy result, expand command/workflow logs, and verify displayed source/status and original results. An empty/error shell or completion claim fails.
                 Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id pipelines. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
         - id: default
+          manualApproval: true
           name: Production
           command: deploy
           metadata:
@@ -634,6 +637,7 @@ stages:
                 This workflow tests only pipelines. Open the real Pipelines UI, inspect this run and an existing deploy result, expand command/workflow logs, and verify displayed source/status and original results. An empty/error shell or completion claim fails.
                 Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id pipelines. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
         - id: default
+          manualApproval: true
           name: Production
           command: deploy
           metadata:

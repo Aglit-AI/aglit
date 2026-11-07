@@ -1,4 +1,6 @@
 version: 1
+repair:
+  enabled: false
 name: Computer Use CLI
 cache:
   directory: ~/.aglit-ai/pipelines/cli
@@ -47,6 +49,7 @@ stages:
           from the runbook with this native run/attempt/device/execution binding.
           Missing candidate, access or native proof is Blocked, never Pass.
   - id: default
+    manualApproval: true
     name: Publish npm
     command: deploy
     metadata:

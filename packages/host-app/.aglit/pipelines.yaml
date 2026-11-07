@@ -1,7 +1,7 @@
 version: 1
 name: Host
 repair:
-  enabled: true
+  enabled: false
   notify: true
 cache:
   directory: ~/.aglit-ai/pipelines/host-app
@@ -330,6 +330,7 @@ stages:
                 This workflow tests only pipelines. Open the real Pipelines UI, inspect this run and an existing deploy result, expand command/workflow logs, and verify displayed source/status and original results. An empty/error shell or completion claim fails.
                 Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id pipelines. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
         - id: review
+          manualApproval: true
           name: Submit Mac app for review
           command: review:mac-app-store
           metadata:
@@ -407,6 +408,7 @@ stages:
                 Stop with the actual blocker if validation or readback fails.
                 Never click Submit for certification or Publish now here.
         - id: review
+          manualApproval: true
           name: Submit Windows candidate for certification
           command: prepare:windows-store-submission
           enabledByDefault: true
@@ -449,6 +451,7 @@ stages:
                 submitted result. If the outcome is unknown, inspect before any
                 retry. Never click Publish now in this certification workflow.
         - id: publish
+          manualApproval: true
           name: Publish approved Windows candidate
           command: prepare:windows-store-submission
           enabledByDefault: true
