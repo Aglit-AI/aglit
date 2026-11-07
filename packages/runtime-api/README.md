@@ -63,6 +63,15 @@ results have one hash-verified body behind the timeline index. Durable custom-to
 approval records remain separate decision evidence, without a copied completion
 payload. Existing historical records are preserved.
 
+`node/conversations/chat-history-service` owns device-local history scanning,
+cache/hydration, session metadata updates, and timeline projection. Its storage,
+approval, task and event capabilities are explicit interfaces; it imports no
+Desktop services or dependency-injection container. Desktop composes those
+capabilities in its small history adapter. Canonical session ownership checks,
+path resolution and stored-data redaction are runtime responsibilities, applied
+after transport admission. This Node implementation is not a React Native module;
+mobile continues to use the portable provider session store and history policies.
+
 `provider/session-store` owns the portable session state, tool-record projection and
 merge rules, and bounded event replay. Mobile binds its persistence and native turn
 runner to `NativeSessionStore`; Desktop uses the shared projection and event stream
