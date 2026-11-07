@@ -1117,7 +1117,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'api',
     responseKind: 'json',
-    requestBodyKeys: ["platform","specs"],
+    requestBodyKeys: ["attachedDevices","platform","specs"],
   },
   '/devices/relay': {
     pathTemplate: '/devices/relay',
@@ -1637,7 +1637,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'api',
     responseKind: 'json',
-    requestBodyKeys: ["platform","specs"],
+    requestBodyKeys: ["attachedDevices","platform","specs"],
   },
   '/users/me/folder-sync/groups': {
     pathTemplate: '/users/me/folder-sync/groups',
