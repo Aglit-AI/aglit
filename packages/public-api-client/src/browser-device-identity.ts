@@ -12,7 +12,7 @@ import {
 import { enrollmentData, verifyClientEnrollment,
   type RemoteClientEnrollment, type RemoteClientEnrollmentRequest } from '@aglit-ai/crypto/remote-client-enrollment';
 import { readBrowserEnrollmentKeys } from './browser-enrollment-keys';
-export { getOrCreateRemoteEnrollmentKeys } from './browser-enrollment-keys';
+export { getOrCreateRemoteEnrollmentKeys, readBrowserEnrollmentKeys } from './browser-enrollment-keys';
 import { getSigningHeaders, signRequestWithKey } from '@aglit-ai/crypto/request-signing';
 import { isRemoteBootstrapEnvelope } from '@aglit-ai/crypto/remote-bootstrap-envelope';
 

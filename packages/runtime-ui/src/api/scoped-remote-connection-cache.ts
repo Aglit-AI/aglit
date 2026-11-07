@@ -1,4 +1,7 @@
 import { pinKey } from './verified-device-identity';
+import { readBrowserEnrollmentKeys } from '@aglit-ai/public-api-client/browser-device-identity';
+import { isNativeRemoteSessionContext } from '@aglit-ai/public-api-client/browser-native-bootstrap';
+import type { PublicApiSecurityBootstrapResult } from '@aglit-ai/public-api-client/browser-remote-session-manager';
 import { remoteSessionBase64ToBytes } from '@aglit-ai/crypto/remote-session-crypto';
 
 export type ScopedConnection = {
@@ -242,4 +245,41 @@ export function deleteScopedConnectionCache(id: string): Promise<void> {
   });
   writes = operation.catch(() => {});
   return writes;
+}
+
+
+/** Reuse only the exact browser channel that the primary bootstrap already verified.
+ * No handshake, enrollment, key generation or approval is initiated by previews.
+ */
+export async function rememberVerifiedBrowserConnection(
+  bootstrap: PublicApiSecurityBootstrapResult,
+  clientEncryptionPublicKey: string,
+  context: { account: string | null; deviceId: string | null; clientInstanceId: string | null; assertCurrent(): void }
+): Promise<void> {
+  if (!enabled() || isNativeRemoteSessionContext()) return;
+  const { account, deviceId, clientInstanceId } = context;
+  if (!account || !deviceId || !clientInstanceId || bootstrap.authenticatedEmail !== account ||
+      !bootstrap.sessionToken || !bootstrap.sessionId || !bootstrap.serverEncryptionPublicKey ||
+      !bootstrap.verifiedIdentityFingerprint) return;
+  const identityScope = JSON.stringify([account, deviceId]);
+  const transcript = bootstrap.deviceIdentityProof?.transcript;
+  if (!transcript || transcript.deviceId !== deviceId || transcript.authenticatedEmail !== account ||
+      transcript.sessionId !== bootstrap.sessionId ||
+      transcript.serverEncryptionPublicKey !== bootstrap.serverEncryptionPublicKey ||
+      transcript.clientEncryptionPublicKey !== clientEncryptionPublicKey ||
+      localStorage.getItem(pinKey(deviceId, identityScope)) !== bootstrap.verifiedIdentityFingerprint) return;
+  context.assertCurrent();
+  const keys = await readBrowserEnrollmentKeys(account, clientInstanceId);
+  context.assertCurrent();
+  if (!keys || keys.account !== account || keys.clientInstanceId !== clientInstanceId ||
+      keys.encryption.publicKeyBase64 !== clientEncryptionPublicKey ||
+      keys.signing.publicKeyBase64 !== transcript.clientSigningPublicKey) return;
+  const aesKey = await deriveScopedConnectionAesKey(keys.encryption.privateKey, bootstrap.serverEncryptionPublicKey);
+  context.assertCurrent();
+  await persistScopedConnectionCache(connectionCacheId(account, deviceId), {
+    token: bootstrap.sessionToken, deviceId, identityScope,
+    verifiedIdentityFingerprint: bootstrap.verifiedIdentityFingerprint,
+    clientInstanceId, signingKey: keys.signing.privateKey, aesKey,
+    cacheMaterial: { encryptionKey: keys.encryption.privateKey, serverPublicKey: bootstrap.serverEncryptionPublicKey },
+  });
 }
