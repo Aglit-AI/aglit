@@ -1,3 +1,4 @@
+import { EmployeeManagementService } from '../services/agent/employee-management-service';
 import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { isSourceDevelopmentSdkOperator } from '../../source-development-sdk-operator';
 import { customerPhoneScope } from '../services/devices/customer-phone-scope';
@@ -148,8 +149,16 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
     }
   }
   if(local && (!owner || !matchesCustomerGuestLocalConfigurationReceipt(configuration,owner)))throw Error('Configured guest owner required');
-  if(!local && !managed)throw Error('Key-bound managed guest required');
-  const receipt=local?configuration as {employeeId:string}:managed!;
+  // An ordinary installed Desktop is not a managed fleet connector or a sealed
+  // customer guest. Bind its OS-local SDK caller to the original installation's
+  // existing employee/device/key tuple, then apply the same selector and durable
+  // chat checks below. A mutable employee ID alone never admits a caller.
+  const installed = !local && !owner && !managed && managedRuntimeRegistry.length === 0 &&
+    process.env.AGLIT_MANAGED_DEVICE !== '1' && process.env.AGLIT_MANAGED_RUNTIME !== '1' &&
+    !process.env.AGLIT_MANAGED_DEVICE_ID
+    ? await container.resolve(EmployeeManagementService).getInstalledEmployeeScope(deviceId) : null;
+  if(!local && !managed && !installed)throw Error('Key-bound managed guest required');
+  const receipt=local?configuration as {employeeId:string}:(managed ?? installed)!;
   const phones = local ? await customerPhoneScope(storage, receipt.employeeId) : null;
   const registeredDeviceAllowed = (id: unknown) => id === deviceId || typeof id === 'string' &&
     !!phones?.assignments[0].additionalDeviceIds.includes(id);
@@ -185,7 +194,7 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
   const nativeDesktopPresentation=['listEmployeeStreamDevices','startDesktopLiveStream','stopDesktopLiveStream','getSessionLiveStreams','getLiveStreamState'].includes(operationId)&&
     desktopPresentationIds.has(params.sessionId);
 
-  const snapshot=JSON.stringify(local?configuration:managed);
+  const snapshot=JSON.stringify(local?configuration:(managed ?? installed));
   let aideEvidenceRead=false;
   const aideEvidence=new Map<string,CustomerGuestAideEvidence>();
   let managedTaskIds=new Set<string>();
@@ -552,7 +561,9 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
     if(!hasValidLocalSdkHttpAuthorization(req.headers)||getLocalSessionDeviceId()!==deviceId)throw Error('Guest SDK custody changed');
     if(fs.realpathSync(storage.userDataPath)!==storageRoot||harnessPaths.some(binding=>!binding.allowed.includes(fs.realpathSync(binding.value))))throw Error('Harness session path custody changed');
     if(delegatedTeamSnapshot&&(!managed||JSON.stringify(await getManagedWorkspaceDeviceAssignments(storage,managed.workspaceId,deviceId))!==delegatedTeamSnapshot))throw Error('Authenticated teammate scope changed');
-    const current=local?await storage.get('customer-local-guest-configuration-v1','agent'):await resolveKeyBoundEmployeeScope(storage,deviceId);
+    const current=local?await storage.get('customer-local-guest-configuration-v1','agent'):installed
+      ?await container.resolve(EmployeeManagementService).getInstalledEmployeeScope(deviceId)
+      :await resolveKeyBoundEmployeeScope(storage,deviceId);
     if(JSON.stringify(current)!==snapshot || JSON.stringify(readCustomerGuestLocalOwner())!==JSON.stringify(owner))throw Error('Guest authority changed');
     const selectedRtcId=params.webrtcSessionId ?? (req.body?.target && req.body.target.webrtcSessionId);
     const selectedRtc=typeof selectedRtcId==='string'?container.resolve(RemoteDesktopWebRtcService).getSession(selectedRtcId):null;
