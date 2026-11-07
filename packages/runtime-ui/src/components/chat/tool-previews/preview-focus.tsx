@@ -3,7 +3,7 @@ import { createContext, memo, useCallback, useContext, useLayoutEffect, useRef, 
 
 import type { LiveStream, ToolExecutionRecord } from '@aglit-ai/types';
 
-import { p1_codex_browserTools, p1_codex_computerTools } from '../../../generated/tool-client';
+import { p1_browser_useTools, p1_computer_useTools } from '../../../generated/tool-client';
 import { useFocusedLiveStreamStore } from '../../../stores/focusedLiveStreamStore';
 import { ExpandableSecureImage, type ExpandableSecureImageProps } from '../../shared/ExpandableSecureMedia';
 import { resolveToolPreviewMetadata } from '../utils/toolPreview';
@@ -76,8 +76,8 @@ export const focusToolPreviewTarget = async ({
 
   if (target.kind === 'native-stream') {
     const focus = target.surface === 'browser'
-      ? p1_codex_browserTools.browser
-      : p1_codex_computerTools.computer;
+      ? p1_browser_useTools.browser
+      : p1_computer_useTools.computer;
     const result = await focus(
       { action: 'focus', stream_id: target.streamId },
       'UI: Focus exact saved native target from tool preview',
@@ -174,8 +174,8 @@ export const focusLiveStreamPreviewTarget = async ({
 
   if (stream.captureTransport === 'native-screenshot-frames' && stream.streamId) {
     const focus = streamType === 'browser'
-      ? p1_codex_browserTools.browser
-      : p1_codex_computerTools.computer;
+      ? p1_browser_useTools.browser
+      : p1_computer_useTools.computer;
     const result = await focus(
       { action: 'focus', stream_id: stream.streamId },
       'UI: Focus saved native stream from thumbnail',

@@ -388,7 +388,7 @@ export const hasFormattedView = (execution: ToolExecutionRecord): boolean => {
 
 /** Prompt inspections have an exact window image only after the action runs. */
 export const isImageOnlySystemPromptRequest = (execution: ToolExecutionRecord | null): boolean =>
-  Boolean(execution && resolveExecutionToolId(execution) === 'p1_codex_computer' &&
+  Boolean(execution && ['p1_computer_use', 'p1_codex_computer'].includes(resolveExecutionToolId(execution)) &&
     ['inspect_system_prompt', 'respond_system_prompt'].includes(String(execution.arguments?.action ?? '')));
 
 export const hasMeaningfulFormattedRequest = (execution: ToolExecutionRecord): boolean => {
@@ -961,7 +961,7 @@ function FormattedToolRequestAndResponseComponent({
       isResponse={showResponse} isError={execution.isError} terminalLabel="Terminal" />;
   }
   if (
-    typedToolId === 'p1_codex_computer' &&
+    ['p1_computer_use', 'p1_codex_computer'].includes(typedToolId ?? '') &&
     (standardVisualAction === 'inspect_system_prompt' || standardVisualAction === 'respond_system_prompt')
   ) {
     return <SystemPromptPreview result={result} metadata={componentPreviewMeta}
@@ -1794,11 +1794,11 @@ function FormattedToolRequestAndResponseComponent({
     case 'p1_employee': {
       const employeeAction = (args as { action?: string }).action;
       if (employeeAction === 'list' || employeeAction === 'list_employees') {
+        if (showResponse && execution.isError) return fallbackResponse;
         return (
           <EmployeeRosterPreview
             result={result}
             metadata={componentPreviewMeta}
-            isError={execution.isError}
             response={showResponse}
           />
         );
@@ -1847,11 +1847,11 @@ function FormattedToolRequestAndResponseComponent({
     case 'p1_task': {
       const taskAction = (args as { action?: string }).action;
       if (taskAction === 'list_employees') {
+        if (showResponse && execution.isError) return fallbackResponse;
         return (
           <EmployeeRosterPreview
             result={result}
             metadata={componentPreviewMeta}
-            isError={execution.isError}
             response={showResponse}
           />
         );

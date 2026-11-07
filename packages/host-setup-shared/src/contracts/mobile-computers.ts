@@ -1,6 +1,6 @@
 /** Installed native UI capability. Public IDs select only within the native account. */
 export type MobileComputerPage = { computers: { id: string; name: string; preview?: string; background?: string; canDelete?: boolean; canSelect?: boolean }[]; nextCursor?: string };
-export type MobileRemoteEmployee = { id: string; name: string; team?: string };
+export type MobileRemoteEmployee = { id: string; name: string; team?: string; lastDesktopFrameUrl?: string; lastDesktopFrameUpdatedAt?: string; platform?: 'mac' | 'win' | 'linux' };
 export interface MobileComputersBridge {
   version: 1; kind: 'mobile-computers';
   /** App-owned, account-bound disk adapter for the shared synchronization engine. */

@@ -5,7 +5,7 @@ const {spawnSync}=require('node:child_process');
 const {parseArgs}=require('node:util');
 const {parse}=require('smol-toml');
 const esbuild=require('esbuild');
-const {values}=parseArgs({options:{'license-public-key':{type:'string'},outdir:{type:'string'}}});
+const {values}=parseArgs({options:{'license-public-key':{type:'string'},outdir:{type:'string'},'qualification-only':{type:'boolean'}}});
 const root=path.resolve(__dirname,'../../..'),pkg=path.resolve(__dirname,'..');
 async function main(){
  if(!values['license-public-key'])throw Error('Release publisher Ed25519 PUBLIC key required: --license-public-key FILE. Never supply the private key.');
@@ -36,6 +36,15 @@ async function main(){
   if(candidates.length!==1)throw Error('Expected one self-contained worker module');
   fs.copyFileSync(path.join(temp,'worker',candidates[0]),path.join(out,'worker.js'));
   const metas=[{base:temp,inputs:Object.keys(JSON.parse(fs.readFileSync(path.join(temp,'worker-meta.json'),'utf8')).inputs)}];
+  const notificationTemp=path.join(temp,'notification');fs.mkdirSync(notificationTemp,{mode:0o700});
+  const notification=await require('./public-source-stage.cjs').stagePublicSource(root,pkg,notificationTemp,{},config.define,path.join(root,'packages/public-api/src/worker/notification-capability-worker.ts'));
+  fs.writeFileSync(path.join(notificationTemp,'wrangler.json'),JSON.stringify({name:'aglit-server-notification',main:notification.main,compatibility_date:manifest.compatibilityDate,compatibility_flags:manifest.compatibilityFlags,alias:notification.alias,vars:{}}));
+  const notificationBuild=spawnSync(process.execPath,[cli,'deploy','--dry-run','--config',path.join(notificationTemp,'wrangler.json'),'--outdir',path.join(notificationTemp,'worker'),'--minify','--metafile',path.join(notificationTemp,'worker-meta.json'),'--env-file',path.join(temp,'empty.env')],{cwd:notificationTemp,env:{PATH:process.env.PATH,HOME:path.join(temp,'home'),WRANGLER_SEND_METRICS:'false',NO_COLOR:'1'},stdio:'inherit'});
+  if(notificationBuild.status!==0)throw Error('Isolated notification compilation failed');
+  const notificationFiles=fs.readdirSync(path.join(notificationTemp,'worker')).filter(f=>/\.js$/.test(f));if(notificationFiles.length!==1)throw Error('One notification worker required');
+  fs.copyFileSync(path.join(notificationTemp,'worker',notificationFiles[0]),path.join(out,'notification-worker.js'));
+  metas.push({base:notificationTemp,inputs:Object.keys(JSON.parse(fs.readFileSync(path.join(notificationTemp,'worker-meta.json'),'utf8')).inputs)});
+  fs.writeFileSync(path.join(out,'build-classification.json'),JSON.stringify({version:1,qualificationOnly:values['qualification-only']===true,publisherKeySha256:crypto.createHash('sha256').update(key.export({format:'der',type:'spki'})).digest('hex')}));
   for(const name of ['cli','runtime']){const built=await esbuild.build({entryPoints:[path.join(pkg,'src',name+'.cjs')],outfile:path.join(out,name+'.cjs'),bundle:true,platform:'node',target:'node24',format:'cjs',minify:true,sourcemap:false,legalComments:'eof',metafile:true,external:['miniflare','ws'],define:{__AGLIT_SERVER_LICENSE_PUBLIC_KEY__:JSON.stringify(publicKey)}});metas.push({base:process.cwd(),inputs:Object.keys(built.metafile.inputs)});}
   const notices=new Map();
   for(const meta of metas)for(const input of meta.inputs){let current=path.dirname(path.resolve(meta.base,input));if(!current.includes(path.sep+'node_modules'+path.sep))continue;for(;;){const manifest=path.join(current,'package.json');if(fs.existsSync(manifest)){const item=JSON.parse(fs.readFileSync(manifest,'utf8'));if(item.name&&!item.name.startsWith('@aglit-ai/')){const id=item.name+'@'+item.version;if(!notices.has(id)){const texts=[];for(const name of ['LICENSE','LICENSE.md','LICENSE.txt','LICENSE-APACHE','LICENSE-MIT','LICENSE-APACHE.txt','LICENSE-MIT.txt','LICENCE','NOTICE','NOTICE.txt','COPYING']){const file=path.join(current,name);if(fs.existsSync(file)&&fs.statSync(file).isFile())texts.push(fs.readFileSync(file,'utf8'));}if(!texts.length&&['wrangler','@cloudflare/unenv-preset'].includes(item.name))for(const name of ['LICENSE-MIT','LICENSE-APACHE'])texts.push(fs.readFileSync(path.join(pkg,'third-party','cloudflare-sdk-'+name),'utf8'));if(!texts.length)throw Error('Third-party license notice required');notices.set(id,id+'\nLicense: '+String(item.license||'See upstream package')+'\n'+(texts.length?texts.join('\n'):'License notice requires publisher review; consult upstream package.'));}}break;}const parent=path.dirname(current);if(parent===current)break;current=parent;}}

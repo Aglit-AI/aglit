@@ -25,10 +25,10 @@ export function ImageAvatar({ asset, speech, reducedMotion }: { asset: AvatarAss
   }, []);
   const width = Math.min(bounds.width, bounds.height * ratio);
   return <div ref={host} className="storybook-image-avatar">
-    {failed ? <p role="alert">The avatar image could not load. Choose another file.</p> : <div className="storybook-image-frame" style={{ width, height: width / ratio, transform: reducedMotion ? undefined : `translateY(${-speech.mouth * 2}px)` }}>
+    {failed ? <p role="alert">The avatar image could not load. Choose another file.</p> : <div className="storybook-image-frame" style={{ width, height: width / ratio }}>
       <SecureImage key={source} src={source} alt={asset.name} onError={() => setFailed(true)} style={{ visibility: reducedMotion ? 'hidden' : undefined }} onLoad={event => { const image = event.currentTarget; loadedImage.current = image; drawPoster(); if (image.naturalWidth && image.naturalHeight) setRatio(image.naturalWidth / image.naturalHeight); }} />
       {reducedMotion && <canvas ref={poster} className="storybook-static-frame" aria-hidden="true"/>}
-      {!asset.talkingUrl && asset.mouth && <span aria-hidden="true" className="storybook-mouth" style={{ left: `${asset.mouth.x}%`, top: `${asset.mouth.y}%`, width: `${asset.mouth.width}%`, height: `${asset.mouth.height * speech.mouth}%`, opacity: speech.mouth > .05 ? 1 : 0 }} />}
+      {!asset.talkingUrl && asset.mouth && <span aria-hidden="true" className="storybook-mouth" data-open={speech.mouth > .05 || undefined} style={{ left: `${asset.mouth.x}%`, top: `${asset.mouth.y}%`, width: `${asset.mouth.width * (1 + speech.mouth * .12)}%`, height: `${asset.mouth.height * speech.mouth}%`, opacity: speech.mouth > .05 ? 1 : 0 }} />}
     </div>}
   </div>;
 }

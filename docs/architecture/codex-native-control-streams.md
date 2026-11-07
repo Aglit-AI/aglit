@@ -1,10 +1,10 @@
-# Codex control: registry wrappers and deferred native hooks
+# Open automation registry and historical Codex hooks
 
 > Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with [current runtime tools and chat continuity](../agent-guidance/current-runtime-tools.md). Use native commentary/final answers and current advertised controls; retired tools must not be invoked. Preserve recorded evidence without treating it as current operational guidance.
 
 ## Current execution path
 
-Codex conversations use `p1_codex_browser` and `p1_codex_computer` through Aglit's
+Codex conversations use `p1_browser_use` and `p1_computer_use` through Aglit's
 authenticated registry. File and terminal actions use the existing `p1_file` and
 `p1_terminal` tools. The registry owns approvals, durable execution records and
 original-result stream publication. Native shell, file-edit and computer tools
@@ -12,12 +12,18 @@ are disabled in the model conversation, including the direct-search exception,
 so they cannot bypass this approval boundary. Retired `p1_browser` and
 `p1_desktop` execution remains unavailable.
 
-The wrapper browser runtime retains the credential-free local browser driver,
-official extension checks and scoped missing-extension setup. The shared Dev and
-packaged startup extension setup and exact cross-platform CLI pins are retained.
+The active automation backends are the open-source Open Browser Use and Open
+Computer Use services. The model provider remains independent of those drivers.
+Only `p1_browser_use` and `p1_computer_use` are registered for these operations;
+the old `p1_codex_*` names are retained only when reading historical records or
+migrating saved capability configuration. There is no proprietary automation fallback.
+Each native action rechecks the admitted employee/session context before execution.
+Aglit projects trusted native results into its existing audit and stream pipeline.
+
 An installed extension, a force-install policy, and a successful browser action
 are separate evidence; do not claim fresh unattended installation on every host
-from one existing installed profile.
+from one existing installed profile. Driver packaging and platform UI acceptance
+must be verified independently of generated schemas.
 
 ## Why the approval-hook experiment was not merged
 
@@ -39,10 +45,10 @@ end-to-end integration with Aglit's approval policy were not measured or qualifi
 See [Auto-review](https://learn.chatgpt.com/docs/sandboxing/auto-review) and
 [native approval requests](https://learn.chatgpt.com/docs/app-server#approvals).
 
-The wrapper preserves the already established approval and stream integration
-while that native approval design remains unqualified. It still depends on the
-pinned vendor RPC, plugin, permission and result contracts; it is not guaranteed
-compatible with arbitrary future Codex upgrades.
+That historical wrapper preserved the established approval and stream integration
+while the native approval design remained unqualified. It depended on pinned vendor
+RPC, plugin, permission and result contracts. The open-source driver migration
+replaces those automation dependencies rather than treating the old plugin as a fallback.
 
 ## Previous native conversation experiment
 

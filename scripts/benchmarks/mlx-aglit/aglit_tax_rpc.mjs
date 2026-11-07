@@ -66,7 +66,7 @@ process.env.AGLIT_USER_DATA_PATH=profile;process.env.AGLIT_SDK_TRANSPORT='http';
 const sdk=require(path.join(repository,'packages/sdk'));
 try{
  const response=await sdk.callLocalSdk({method:'POST',path:`/agents/${session.employeeId}/tools/execute`,body:{jsonrpc:'2.0',id:nonce,method:'tools/call',
-  params:{name:'p1_codex_browser',arguments:args},_meta:{sessionId:session.sessionId},context:{employeeId:session.employeeId,sessionId:session.sessionId}}},
+  params:{name:'p1_browser_use',arguments:args},_meta:{sessionId:session.sessionId},context:{employeeId:session.employeeId,sessionId:session.sessionId}}},
   {configPath:path.join(profile,'ipc/sdk-ipc.json'),timeoutMs:180000});
  const result=response.result;
  const summary={phase,nonce,isError:result?.isError===true,executionId:result?._meta?.executionId,contentTypes:result?.content?.map(c=>c.type)};

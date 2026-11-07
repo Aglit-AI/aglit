@@ -600,7 +600,12 @@ export async function listNativeEmployeeConversations(storage: FileStorageManage
           if (consumed > 2000) throw Error('Native recent history exceeds its read budget');
           // Admission must precede pagination, otherwise hidden rows consume visible offsets.
           summaries.push(...page.summaries.filter((summary: Record<string, unknown>) => {
-            if (typeof summary.id !== 'string') throw Error('Native chat identity is unavailable');
+            if (typeof summary.id !== 'string' || !safeId(summary.id)) throw Error('Native chat identity is unavailable');
+            const pointer = readConfig(storage.getFullFilePath(['sessions', summary.id, 'session-config.json'], { ensureParent: false }));
+            // A global native thread can already belong to a retained employee.
+            // Exclude that foreign binding; never overwrite it or fail every chat.
+            if (pointer && (pointer.employeeId !== scope.employeeId || pointer.deviceId !== scope.originalDeviceId ||
+                pointer.nativeHistorySourceSessionId !== scope.sourceSessionId || pointer.nativeCodexHistory?.threadId !== summary.id)) return false;
             return !options.canReadSession || options.canReadSession(summary.id, employeeId);
           }));
           if (!page.hasMore) { exhausted = true; break; }

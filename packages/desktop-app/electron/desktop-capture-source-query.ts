@@ -1,3 +1,8 @@
+import { app } from 'electron';
+
+// Configure the native capture backend before either main or supervisor starts.
+require('./mac-screen-capture-compatibility.cjs').configureMacScreenCapture(app);
+
 /** A caller timeout does not cancel Electron's native capture/permission request.
  * Keep the underlying request single-flight until it actually settles, even when
  * callers time out, so retries cannot stack OS consent prompts.

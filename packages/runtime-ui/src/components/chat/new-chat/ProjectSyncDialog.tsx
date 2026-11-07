@@ -65,7 +65,6 @@ function ConnectedProjectSyncDialog({ employeeId, teamId, teamName, path, onClos
     description="Keep this team’s project up to date across its devices. File additions, edits and deletions sync both ways while your devices are connected and Aglit is running.">
     <div className="space-y-4 text-neutral-900" aria-busy={busy}>
       <p className="break-all text-xs text-neutral-600">{path}</p>
-      <p className="text-xs leading-5 text-neutral-600">Sync settings apply to this project’s team. Dependencies, Git metadata, credentials and build outputs stay local.</p>
       {folder && <p role="status" className="text-sm">{folderSyncStatusLabels[folder.status]}{folder.message ? `: ${folder.message}` : ''}</p>}
       {(error || settings?.account_error) && <p role="alert" className="text-xs text-red-700">{error || settings?.account_error}</p>}
       <div className="flex flex-wrap gap-2">

@@ -12,51 +12,10 @@
         "default": "Ctrl+Shift+Period",
         "mac": "Command+Shift+Period"
       }
-    },
-    "open-codex-side-panel": {
-      "description": "Open ChatGPT side panel"
     }
   },
-  "content_scripts": [
-    {
-      "all_frames": false,
-      "js": [
-        "content-scripts/chatgpt-website.js"
-      ],
-      "matches": [
-        "https://chatgpt.com/*"
-      ],
-      "run_at": "document_start"
-    },
-    {
-      "all_frames": true,
-      "js": [
-        "content-scripts/codex-work-preload.js"
-      ],
-      "matches": [
-        "https://chatgpt.com/*"
-      ],
-      "run_at": "document_start",
-      "world": "MAIN"
-    },
-    {
-      "all_frames": true,
-      "include_globs": [
-        "*surface=browser_side_chat*"
-      ],
-      "js": [
-        "content-scripts/side-chat-tab-mentions.js"
-      ],
-      "matches": [
-        "https://chatgpt.com/*"
-      ],
-      "run_at": "document_start",
-      "world": "ISOLATED"
-    }
-  ],
   "content_security_policy": {
-    "extension_pages": "script-src 'self'; object-src 'none'; connect-src 'self' http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:* https://ab.chatgpt.com https://chatgpt.com https://api.openai.com https://api.openai.org https://o33249.ingest.us.sentry.io https://*.blob.core.windows.net https://*.oaiusercontent.com https://*.s3.ap-northeast-1.amazonaws.com https://*.s3.ap-northeast-2.amazonaws.com https://*.s3.ap-south-1.amazonaws.com https://*.s3.ap-southeast-1.amazonaws.com https://*.s3.ap-southeast-2.amazonaws.com https://*.s3.ca-central-1.amazonaws.com https://*.s3.eu-central-1.amazonaws.com https://*.s3.eu-south-2.amazonaws.com https://*.s3.eu-west-1.amazonaws.com https://*.s3.eu-west-2.amazonaws.com https://*.s3.us-east-1.amazonaws.com https://*.s3.us-east-2.amazonaws.com https://*.s3.us-west-1.amazonaws.com; font-src 'self' https://cdn.openai.com;",
-    "sandbox": "sandbox allow-scripts; default-src 'none'; script-src 'self' 'unsafe-eval'; worker-src blob:; connect-src 'none';"
+    "extension_pages": "script-src 'self'; object-src 'none'; connect-src 'self';"
   },
   "description": "Browser control, website userscripts, and passkeys through your connected Aglit desktop.",
   "host_permissions": [
@@ -77,43 +36,25 @@
   ],
   "permissions": [
     "alarms",
-    "bookmarks",
     "debugger",
-    "declarativeNetRequestWithHostAccess",
     "downloads",
-    "favicon",
     "history",
     "nativeMessaging",
-    "notifications",
-    "offscreen",
     "scripting",
-    "sessions",
     "storage",
     "tabGroups",
     "tabs",
-    "topSites",
-    "webNavigation",
-    "contextMenus",
-    "sidePanel",
     "webAuthenticationProxy",
     "userScripts"
   ],
-  "sandbox": {
-    "pages": [
-      "js-kernel.html"
-    ]
-  },
-  "side_panel": {
-    "default_path": "side-panel-loading.html"
-  },
-  "version": "1.2.73",
+  "version": "1.2.74",
   "web_accessible_resources": [
     {
       "matches": [
         "<all_urls>"
       ],
       "resources": [
-        "images/cursor-chat.png"
+        "open-browser-use-cursor.png"
       ]
     }
   ],

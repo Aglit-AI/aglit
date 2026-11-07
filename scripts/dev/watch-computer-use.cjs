@@ -31,6 +31,8 @@ if(values['inspect-profile']){
 function startWatcher(){
 const {readDevelopmentInputs}=require(path.join(source,'scripts/dev/development-source-inputs.cjs'));
 let pending=true,running=false,closing=false,timer,launcher;
+// An explicit native update is one operation, not permission to restart forever.
+let nativeReloadRequested = values['reload-native'];
 let servingInputs=null,buildingInputs=null;
 const ownedGenerations=[];
 function reclaim(directory){
@@ -181,6 +183,8 @@ async function rebuild(){if(running||closing)return;running=true;pending=false;
   const deadline=Date.now()+90000;let ready=false;
   while(Date.now()<deadline&&!closing){const state=await current(true);if(state){const owners=listenerPids();if(owners.length!==1||owners[0]!==state.pid){await wait(1000);continue;}const descriptor=JSON.parse(fs.readFileSync(config,'utf8'));const response=await fetch(descriptor.httpBaseUrl+'/system/security/remote-sessions',{headers:{'x-aglit-sdk-authorization':descriptor.token},signal:AbortSignal.timeout(5000)});if(!response.ok){await wait(1000);continue;}ready=true;log('Running watched generation PID '+state.pid+' from '+directory);break;}await wait(1000);}
   if(!ready)throw Error('Replacement readiness pending; inspect source startup logs');
+  nativeReloadRequested=false;pending=false;
+  log('Native update complete; further source edits preserve the running app');
   servingInputs=buildingInputs;
   // Only this watcher's retired payloads are reclaimed, after exact native PID
   // and listener readiness. Keep one preceding successful candidate for review.
@@ -190,17 +194,17 @@ async function rebuild(){if(running||closing)return;running=true;pending=false;
   try{const selected=JSON.parse(fs.readFileSync(path.join(root,'source-app/package.json'),'utf8')).main;
    if(!prepared&&directory&&fs.existsSync(directory)&&!path.resolve(selected).startsWith(directory+path.sep))reclaim(directory);
   }catch(error){log('Candidate retained: '+error.message);}
- }finally{for(const file of changedDuringBuild)if(affectsGeneration(file))pending=true;changedDuringBuild.clear();buildingInputs=null;running=false;if(pending&&!closing)timer=setTimeout(rebuild,1000);}
+ }finally{for(const file of changedDuringBuild)if(nativeReloadRequested&&affectsGeneration(file))pending=true;changedDuringBuild.clear();buildingInputs=null;running=false;if(pending&&!closing)timer=setTimeout(rebuild,1000);}
 }
 // Renderer changes remain on Vite Fast Refresh; server/native changes compile before normal reload.
 const roots=['packages/desktop-app/api/src','packages/desktop-app/electron','packages/desktop-app/shared','packages/desktop-app/scripts','packages/runtime-api','packages/crypto/src','packages/types/src','packages/types/schema','packages/public-api-client/src','packages/sdk/src','packages/host-setup-shared/src'];
 const watcher=require('chokidar').watch(roots.map(p=>path.join(source,p)),{ignoreInitial:true,ignored:p=>/(?:^|[/\\])(?:node_modules|dist|generated|\.git)(?:[/\\]|$)/.test(p)});
-watcher.on('all',(event,file)=>{if(!['add','change','unlink'].includes(event))return;if(running){changedDuringBuild.add(file);return;}if(!affectsGeneration(file)){log('Unused source; keeping running app: '+path.relative(source,file));return;}if(!values['reload-native']){log('Explicit native reload required; running app preserved: '+path.relative(source,file));return;}log(event+' '+path.relative(source,file));pending=true;clearTimeout(timer);timer=setTimeout(rebuild,1000);});
+watcher.on('all',(event,file)=>{if(!['add','change','unlink'].includes(event))return;if(running){changedDuringBuild.add(file);return;}if(!affectsGeneration(file)){log('Unused source; keeping running app: '+path.relative(source,file));return;}if(!nativeReloadRequested){log('Explicit native reload required; running app preserved: '+path.relative(source,file));return;}log(event+' '+path.relative(source,file));pending=true;clearTimeout(timer);timer=setTimeout(rebuild,1000);});
 watcher.on('error',e=>log('Watch error: '+e.message));
 for(const signal of ['SIGTERM','SIGINT'])process.on(signal,async()=>{closing=true;clearTimeout(timer);await watcher.close();launcher?.unref();log('Watcher stopped; running app preserved');});
 log('Watching canonical source '+source);
 watcher.once('ready',()=>{
-if(values['reload-native']){if(currentSourceMatches()){pending=false;log('Current native source already adopted');}else void rebuild();}
+if(values['reload-native']){if(currentSourceMatches()){pending=false;nativeReloadRequested=false;log('Current native source already adopted');}else void rebuild();}
 else log('Automatic generation replacement disabled. Registered source-API paths own HMR; use --reload-native only for an explicit native restart.');
 });
 

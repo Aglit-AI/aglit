@@ -1,3 +1,4 @@
+import { canReplaceDeviceAttachment } from './device-attachment-ownership';
 import {
   normalizeRegisteredDeviceCatalog, projectRegisteredDevice,
   validateEmployeeDeviceRegistrations,
@@ -46,7 +47,10 @@ export async function extendAttachedDeviceAssignments(storage: FileStorageManage
   for (const phone of phones) {
     const employee = merged.find(entry => entry.employeeId === phone.employeeId &&
       (entry.primaryLaptopDeviceId === undefined || entry.primaryLaptopDeviceId === phone.primaryLaptopDeviceId));
-    if (!employee || !['ios_bridge', 'adb', 'app'].includes(phone.connection?.transport) ||
+    // Retained attachments for a previous employee do not belong to this roster.
+    // Preserve their records without granting the current employee their devices.
+    if (!employee) continue;
+    if (!['ios_bridge', 'adb', 'app'].includes(phone.connection?.transport) ||
         phone.connection.hostDeviceId !== phone.primaryLaptopDeviceId ||
         (phone.connection.transport === 'app'
           ? phone.device?.platform !== 'other' || !['printer', 'peripheral'].includes(phone.device.kind)
@@ -110,9 +114,9 @@ export function attachAgentDevice(storage: FileStorageManager, scope: DeviceSett
       throw new DeviceSettingsError('This phone is already assigned to another employee.', 409);
     {
       const phones = await read(storage, scope.workspaceId);
-      if (phones.some(entry => entry.device.deviceId === deviceId && entry.employeeId !== inventory.assignment.employeeId))
-        throw new DeviceSettingsError('This phone is already assigned to another employee.', 409);
       const existing = phones.findIndex(entry => entry.device.deviceId === deviceId);
+      if (existing >= 0 && !canReplaceDeviceAttachment(phones[existing], scope, assignments))
+        throw new DeviceSettingsError('This phone is already assigned to another employee.', 409);
       if (existing >= 0 && JSON.stringify(phones[existing].connection) !== JSON.stringify(phone.connection))
         throw new DeviceSettingsError('Original device routing changed.', 409);
       if (existing < 0 && phones.length >= 160) throw new DeviceSettingsError('This workspace has reached its phone attachment limit.', 409);
@@ -179,8 +183,7 @@ export function registerAgentDevice(storage: FileStorageManager, scope: DeviceSe
     const device = await prepareAppDevice(scope, input);
     const phones = await read(storage, scope.workspaceId);
     const existing = phones.findIndex(entry => entry.device.deviceId === device.device.deviceId);
-    if (existing >= 0 && (phones[existing].employeeId !== assignment.employeeId ||
-        phones[existing].employeeId !== scope.employeeId || phones[existing].primaryLaptopDeviceId !== scope.primaryLaptopDeviceId ||
+    if (existing >= 0 && (!canReplaceDeviceAttachment(phones[existing], scope, assignments) ||
         phones[existing].connection.transport !== 'app'))
       throw new DeviceSettingsError('Original device owner required.', 409);
     if (existing < 0 && (phones.length >= 160 || registry.devices.some(entry => entry.descriptor.deviceId === device.device.deviceId) ||

@@ -1,3 +1,4 @@
+import { isSameHostedEnvironmentOrigin } from '../../auth/deployment';
 import { proxyAccountFolderExchange } from './account-folder-sync-proxy';
 import { isPrivateFolderSyncOperation } from './private-folder-sync-policy';
 import { isPrivateSshStream, isPrivateSshOperation, mayOpenPrivateSsh } from './private-ssh-policy';
@@ -747,7 +748,7 @@ const elapsedMs = (startedAt: number): number => Date.now() - startedAt;
  */
 const buildSessionSyncOrigins = (env: RemoteChatEnv): Set<string> => {
   const devOrigins = parseAllowedOrigins(env);
-  return new Set([...PRODUCTION_SESSION_SYNC_ORIGINS, ...devOrigins]);
+  return new Set([...(env.AGLIT_APP_ORIGIN ? [env.AGLIT_APP_ORIGIN] : []), ...PRODUCTION_SESSION_SYNC_ORIGINS, ...devOrigins].filter(origin => isSameHostedEnvironmentOrigin(origin, env)));
 };
 
 const SESSION_SYNC_CANONICAL_PATH = '/auth/session/sync';
@@ -1311,7 +1312,7 @@ const handleRemoteAccessOptions = (c: HonoRequestContext) => {
 
   // Build allowed origins: production + dev origins (same pattern as buildSessionSyncOrigins)
   const devOrigins = parseAllowedOrigins(env);
-  const allAllowedOrigins = new Set([...PRODUCTION_SESSION_SYNC_ORIGINS, ...devOrigins]);
+  const allAllowedOrigins = new Set([...(env.AGLIT_APP_ORIGIN ? [env.AGLIT_APP_ORIGIN] : []), ...PRODUCTION_SESSION_SYNC_ORIGINS, ...devOrigins].filter(origin => isSameHostedEnvironmentOrigin(origin, env)));
   const isAllowedOrigin = origin && allAllowedOrigins.has(origin);
 
   if (!isAllowedOrigin) {
@@ -2304,7 +2305,7 @@ const serveRemoteAccessPageEntry = async (
     isDev &&
     (isLocalDevHostname(url.hostname) ||
       isLocalDevRequest ||
-      (env.ENVIRONMENT === 'development' && url.hostname === 'console.aglit.app'));
+      (env.ENVIRONMENT === 'development' && ['console.aglit.app', 'dev.aglit.ai'].includes(url.hostname)));
   infoLog('[RemoteChatProxy] Rendering remote page shell', {
     pathname: url.pathname,
     hostname: url.hostname,
@@ -2692,7 +2693,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     return assetResponse ?? respondWithMissingRemoteAsset();
   }
   const isAuthRequest = context.inputs.isAuth;
-  const allowViteDev = isLocalDevHostname(url.hostname) || (env.ENVIRONMENT === 'development' && url.hostname === 'console.aglit.app');
+  const allowViteDev = isLocalDevHostname(url.hostname) || (env.ENVIRONMENT === 'development' && ['console.aglit.app', 'dev.aglit.ai'].includes(url.hostname));
   const compositeEmployeeId = context.inputs.target.employeeId;
   const requestedDeviceId = context.deviceId;
   const employeeId = compositeEmployeeId;

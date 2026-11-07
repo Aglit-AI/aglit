@@ -1,5 +1,18 @@
 p1_file:
   displayName: File
+  x_aglit_ai_action_display_names:
+    browse: "Browse files"
+    view: "Read file"
+    write: "Write file"
+    update: "Update file"
+    delete: "Delete file"
+    search_paths: "Find files by name"
+    search_content: "Search file contents"
+    open: "Open file"
+    patch: "Apply file patch"
+    session_write: "Save session file"
+    transfer: "Transfer file"
+    revert: "Restore file revision"
   description: Unified file operations tool. Use action="view" for known files, action="search_paths" for filename/path discovery, or action="search_content" for content search.
   x_aglit_ai_autoexecute:
     - browse

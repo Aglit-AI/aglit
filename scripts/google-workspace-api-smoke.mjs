@@ -198,7 +198,7 @@ function cleanupSdkConnections() {
 async function executeLocalTool(toolName, args) {
   const sdk = loadSdkModule();
   if (typeof sdk?.executeNativeControl !== 'function') {
-    throw new Error('SDK executeTool is unavailable for p1_codex_browser navigation.');
+    throw new Error('SDK executeTool is unavailable for p1_browser_use navigation.');
   }
   const sdkResponse = await sdk.executeNativeControl({
     toolName, args, employeeId:'root-agent',sessionId:'hidden',timeoutMs:BROWSER_TIMEOUT_MS,
@@ -233,7 +233,7 @@ async function executeLocalTool(toolName, args) {
 }
 
 async function navigateWithP1Browser(url) {
-  const result = await executeLocalTool('p1_codex_browser', {
+  const result = await executeLocalTool('p1_browser_use', {
     action: 'navigate',
     url,
     openInBackground: false,
@@ -245,7 +245,7 @@ async function navigateWithP1Browser(url) {
   if (!result?.success) {
     return {
       opened: false,
-      error: result?.error || result?.response || 'p1_codex_browser navigate failed',
+      error: result?.error || result?.response || 'p1_browser_use navigate failed',
       tabId: '',
       windowId: '',
     };
@@ -309,7 +309,7 @@ async function closeResourceTab(tabId, windowId) {
       error: 'missing_tab_id',
     };
   }
-  const result = await executeLocalTool('p1_codex_browser', {
+  const result = await executeLocalTool('p1_browser_use', {
     action: 'close_tab',
     tabId: normalizedTabId,
     ...(windowId ? { windowId: String(windowId) } : {}),

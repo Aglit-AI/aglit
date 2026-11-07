@@ -21,7 +21,7 @@ import * as path from 'path';
 import { promises as fsPromises } from 'fs';
 import type { Server } from 'http';
 import { container, inject, singleton } from 'tsyringe';
-import { getRemoteInfraConfig, type RemoteInfraConfig } from '../../config/remote-config';
+import { getPublicApiBaseUrl, getRemoteInfraConfig, type RemoteInfraConfig } from '../../config/remote-config';
 import {
   ensureRemoteChatServerSingleton,
   shutdownRemoteChatServerSingleton,
@@ -947,7 +947,7 @@ export class RemoteAccessService extends EventEmitter {
   /** The routing identity used by registration, chat provenance, and external links. */
   public async getRegisteredDeviceId(): Promise<string> {
     const developmentDeviceId = resolveDevelopmentSquadRoutingDeviceId(this.storageManager.userDataPath);
-    if (developmentDeviceId) return developmentDeviceId;
+    if (developmentDeviceId && !process.argv.includes('--computer-use')) return developmentDeviceId;
     const systemSettingsService = await this.resolveSystemSettingsService();
     const rawManagedOverrides = getManagedRemoteAccessDeviceOverrides();
     const managedOverrides: ReturnType<typeof getManagedRemoteAccessDeviceOverrides> =
@@ -968,8 +968,13 @@ export class RemoteAccessService extends EventEmitter {
           .then(value => (typeof value === 'string' ? value.trim() : ''))
           .catch(() => '')) ||
         '';
-      if (!remoteAccessDeviceId) {
-        remoteAccessDeviceId = process.argv.includes('--computer-use') ? crypto.randomUUID() : getHardwareDeviceId();
+      if (process.argv.includes('--computer-use')) {
+        remoteAccessDeviceId = require('../../../../shared/native-computer-identity.cjs').resolveNativeComputerIdentity(
+          this.storageManager.userDataPath, getPublicApiBaseUrl(), remoteAccessDeviceId || undefined);
+      }
+      if (!remoteAccessDeviceId || process.argv.includes('--computer-use') &&
+          await systemSettingsService.getSetting<string>('remoteAccessDeviceId') !== remoteAccessDeviceId) {
+        remoteAccessDeviceId = remoteAccessDeviceId || getHardwareDeviceId();
         try {
           await systemSettingsService.updateSettings({
             remoteAccessDeviceId,
@@ -983,6 +988,7 @@ export class RemoteAccessService extends EventEmitter {
         }
       }
     }
+    if (process.argv.includes('--computer-use') && !systemSettingsService) throw Error('Native computer settings are unavailable');
     return remoteAccessDeviceId || getHardwareDeviceId();
   }
 
@@ -1789,7 +1795,7 @@ export class RemoteAccessService extends EventEmitter {
   private privateDevelopmentOrigin(): string | null {
     const raw = process.env.AGLIT_DEV_TAILSCALE_ORIGIN;
     if (!raw) return null;
-    if (process.env.NODE_ENV !== 'development' || this.remoteInfraConfig.appHostname !== 'console.aglit.app')
+    if (process.env.NODE_ENV !== 'development' || !['console.aglit.app', 'dev.aglit.ai'].includes(this.remoteInfraConfig.appHostname))
       throw new Error('Tailscale development transport requires the local development API');
     const receipt = require('../../../../shared/computer-use-development.cjs').readComputerUseDevelopment();
     if (!receipt || receipt.profile !== this.storageManager.userDataPath)

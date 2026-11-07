@@ -1,9 +1,13 @@
-import { createECDH, createPublicKey, generateKeyPairSync, randomBytes, randomUUID, sign } from 'node:crypto';
+import { readRemoteDeviceIdentity } from '../remote/remote-device-identity';
+import { PathManager } from '../../utils/path-manager';
+import { createBearerAuthHeaders } from '../../utils/public-api-client';
+import { createECDH, createPublicKey, type KeyObject, randomBytes, randomUUID, sign } from 'node:crypto';
 import { verifyDeviceIdentityProof } from '@aglit-ai/crypto/device-identity';
 import { startDevicePairingClient, verifyDevicePairingConfirmation } from '@aglit-ai/crypto/remote-device-pairing';
-import { prepareEncryptedRemoteSessionRequest, deriveRemoteSessionAesKeyFromEcdh, decryptRemoteSessionPayload, isRemoteSessionEncryptedPayload } from '@aglit-ai/crypto/remote-session-crypto';
+import { prepareEncryptedRemoteSessionRequest, prepareSignedRemoteSessionRequest, deriveRemoteSessionAesKeyFromEcdh, decryptRemoteSessionPayload, isRemoteSessionEncryptedPayload } from '@aglit-ai/crypto/remote-session-crypto';
 import { decodeRemoteHttpResponse } from '@aglit-ai/crypto/remote-http-channel';
 import { openRemoteBootstrapEnvelope } from '@aglit-ai/crypto/remote-bootstrap-envelope';
+import type { RemoteClientEnrollment } from '@aglit-ai/crypto/remote-client-enrollment';
 import { buildRuntimeApiPath } from '@aglit-ai/types/generated/runtime-api-types';
 import type { RegisteredModelEndpoint } from '@aglit-ai/runtime-api/node/providers/model-connection-store';
 import { remoteRequestProofData } from '@aglit-ai/crypto/request-proof';
@@ -11,15 +15,22 @@ import WebSocket, { createWebSocketStream } from 'ws';
 
 export class RemoteModelAuthenticationRequired extends Error {
   readonly code = 'MODEL_AUTHENTICATION_REQUIRED';
-  constructor(readonly challengeId?: string, readonly consoleUrl?: string) { super('Complete existing Remote Access authentication for this model endpoint'); }
+  constructor(readonly challengeId?: string, readonly consoleUrl?: string) { super('Complete existing private-device authentication'); }
 }
 type ClientSession = {
   clientId: string; ecdh: ReturnType<typeof createECDH>; encryptionPublicKey: string;
-  signing: ReturnType<typeof generateKeyPairSync>; signingPublicKey: string;
+  signing: { privateKey: KeyObject; publicKey: KeyObject }; signingPublicKey: string;
   auth?: { sessionToken: string; serverEncryptionPublicKey: string };
   pending?: Promise<void>; usedAt: number;
   challenge?: RemoteModelAuthenticationRequired;
+  challengeExpiresAt?: number;
 };
+// A remote challenge has a bounded lifetime; an expired code must not pin this client forever.
+function remoteChallengeExpiry(expiresAt: unknown, now = Date.now()): number {
+  const fallback = now + 5 * 60 * 1000;
+  const parsed = typeof expiresAt === 'string' ? Date.parse(expiresAt) : NaN;
+  return Number.isFinite(parsed) ? Math.min(fallback, Math.max(now + 1000, parsed)) : fallback;
+}
 // Native process memory only. No provider credentials or viewer private keys are
 // written to the model registry. A source OAuth session change drops old clients.
 const clients = new Map<string, ClientSession>();
@@ -30,22 +41,24 @@ export async function requestPrivateDevice(deps: {
   endpoint: Pick<RegisteredModelEndpoint, 'device_id' | 'identity_fingerprint'>; origin: string; consoleOrigin?: string;
   identity(): Promise<{ ownerId: string; email: string; token: string; sessionId?: string }>;
   assertDevice(deviceId: string): Promise<void>;
+  enrollment?(client: { clientInstanceId: string; signingPublicKey: string; encryptionPublicKey: string }): Promise<RemoteClientEnrollment | null>;
   routeParameters?: { employeeId: string; workspaceId?: string };
-}, operation: 'getModelEndpointCatalog' | 'getModelEndpointCredential' | 'proxyModelResponses' | 'openSshTunnel' | 'closeSshTunnel' | 'exchangeFolderSync', body: unknown, signal?: AbortSignal, authentication?: { challenge_id?: string; code?: string }): Promise<Response> {
+}, operation: 'getModelEndpointCatalog' | 'getModelEndpointCredential' | 'proxyModelResponses' | 'openSshTunnel' | 'closeSshTunnel' | 'exchangeFolderSync' | 'listAgents' | 'executeAgentTool', body: unknown, signal?: AbortSignal, authentication?: { challenge_id?: string; code?: string }): Promise<Response> {
   let route: string;
-  if (operation === 'exchangeFolderSync') {
+  if (operation === 'exchangeFolderSync' || operation === 'executeAgentTool') {
     const employeeId = deps.routeParameters?.employeeId;
-    if (!employeeId?.trim()) throw Error('Explicit employee required for folder synchronization');
+    if (!employeeId?.trim()) throw Error('Explicit employee required for the private device operation');
     route = buildRuntimeApiPath(operation, { employeeId });
   } else {
     route = buildRuntimeApiPath(operation, {});
   }
   const owner = await deps.identity(); await deps.assertDevice(deps.endpoint.device_id);
+  const deviceIdentity = await readRemoteDeviceIdentity(PathManager.getUserDataPath());
   const original = new URL(deps.origin);
   if (original.protocol !== 'https:' && !(process.env.NODE_ENV === 'development' && original.protocol === 'http:' && original.hostname === '127.0.0.1')) throw Error('Secure Aglit origin required');
   const url = (route: string) => { const result = new URL('/remote-access/api' + route, original.origin); result.searchParams.set('deviceId', deps.endpoint.device_id); return result; };
   const consoleUrl = new URL('/devices/' + encodeURIComponent(deps.endpoint.device_id), deps.consoleOrigin ?? original.origin).href;
-  const scope = JSON.stringify([owner.ownerId,owner.email,owner.sessionId ?? '']);
+  const scope = JSON.stringify([owner.ownerId,owner.email,owner.sessionId ?? '',deviceIdentity.fingerprint]);
   if (currentScope !== scope) { clients.clear(); currentScope = scope; }
   const cacheKey = JSON.stringify([original.origin,deps.endpoint.device_id,deps.endpoint.identity_fingerprint]);
   let client = clients.get(cacheKey);
@@ -57,7 +70,7 @@ export async function requestPrivateDevice(deps: {
   if (!client) {
     const ecdh = createECDH('prime256v1'), raw = ecdh.generateKeys();
     const encryptionPublicKey = createPublicKey({ format: 'jwk', key: { kty: 'EC', crv: 'P-256', x: raw.subarray(1,33).toString('base64url'), y: raw.subarray(33).toString('base64url') } }).export({type:'spki',format:'der'}).toString('base64');
-    const signing = generateKeyPairSync('ed25519');
+    const signing = { privateKey: deviceIdentity.key, publicKey: createPublicKey(deviceIdentity.key) };
     client = { ecdh, encryptionPublicKey, signing, signingPublicKey: signing.publicKey.export({type:'spki',format:'der'}).toString('base64'), clientId: randomUUID(),usedAt:Date.now() };
     if (clients.size >= 32) clients.delete(clients.keys().next().value!);
     clients.set(cacheKey,client);
@@ -67,20 +80,36 @@ export async function requestPrivateDevice(deps: {
   const { ecdh, encryptionPublicKey, signing, signingPublicKey } = held;
   const lifetime = signal ? AbortSignal.any([signal, AbortSignal.timeout(300000)]) : AbortSignal.timeout(300000);
   if (!held.auth) {
-    if (held.challenge && !authentication) throw held.challenge;
+    const enrollment = !authentication && deps.enrollment
+      ? await deps.enrollment({clientInstanceId: held.clientId, signingPublicKey, encryptionPublicKey}) : null;
+    // Passive discovery must not create pairing approvals for untrusted/unregistered peers.
+    if (operation === 'listAgents' && !authentication && !enrollment)
+      throw new RemoteModelAuthenticationRequired(held.challenge?.challengeId, consoleUrl);
+    if (held.challenge && !authentication && !enrollment) {
+      if (!held.challengeExpiresAt || Date.now() < held.challengeExpiresAt) throw held.challenge;
+      // This folder/endpoint was already selected by its owner. Re-run the normal
+      // bootstrap after expiry; the fresh challenge still requires its pairing proof.
+      held.challenge = undefined;
+      held.challengeExpiresAt = undefined;
+    }
     held.pending ??= (async () => {
       const postBootstrap = async (verification?: Record<string, unknown>): Promise<any> => {
         const requestNonce = randomBytes(32).toString('base64url');
         const bootstrap = await fetch(url('/auth'), { method: 'POST', redirect: 'error', signal: AbortSignal.any([lifetime,AbortSignal.timeout(15000)]),
-          headers: { authorization:'Bearer '+owner.token,'content-type':'application/json','x-aglit-user-email':owner.email,
+          headers: { ...Object.fromEntries(new Headers(createBearerAuthHeaders(owner.token)).entries()),'content-type':'application/json','x-aglit-user-email':owner.email,
             'x-aglit-bootstrap-version':'2','x-aglit-bootstrap-nonce':requestNonce },
-          body: JSON.stringify({clientInstanceId:held.clientId,signingPublicKey,signingKeyAlgorithm:'Ed25519',encryptionPublicKey,encryptionKeyAlgorithm:'ECDH-P256',...verification}) });
-        if (!bootstrap.ok || Number(bootstrap.headers.get('content-length') ?? 0)>65536) { await bootstrap.body?.cancel(); throw Error('Model endpoint authentication denied (HTTP '+bootstrap.status+')'); }
+          body: JSON.stringify({clientInstanceId:held.clientId,signingPublicKey,signingKeyAlgorithm:'RSA-SHA256',encryptionPublicKey,encryptionKeyAlgorithm:'ECDH-P256',...verification}) });
+        if (Number(bootstrap.headers.get('content-length') ?? 0)>65536) { await bootstrap.body?.cancel(); throw Error('Private device authentication response is too large'); }
         const reader=bootstrap.body?.getReader(); if(!reader)throw Error('Invalid model authentication response');
         const chunks:Uint8Array[]=[];let size=0;
         try { for(;;){const next=await reader.read();if(next.done)break;size+=next.value.byteLength;if(size>65536)throw Error('Invalid model authentication response');chunks.push(next.value)} }
         finally {await reader.cancel().catch(()=>undefined);reader.releaseLock()}
         const raw = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        if (!bootstrap.ok) {
+          const reason = raw?.reason ?? raw?.code ?? raw?.error;
+          const detail = typeof reason === 'string' && /^[a-zA-Z][a-zA-Z0-9_]{0,95}$/.test(reason) ? ': '+reason : '';
+          throw Error('Private device authentication denied (HTTP '+bootstrap.status+detail+')');
+        }
         if (raw?.authenticated === false) return raw;
         return openRemoteBootstrapEnvelope(raw, {
           requestNonce, httpStatus: bootstrap.status, path: '/remote-access/api/auth',
@@ -112,10 +141,17 @@ export async function requestPrivateDevice(deps: {
           throw Error('Model endpoint pairing confirmation is invalid');
         verifyDevicePairingConfirmation(proof.sessionKey, exchange.exchangeId,
           auth.deviceIdentityProof, auth.devicePairingProof.confirmation);
+      } else if (enrollment) {
+        const nonce = randomUUID(), timestamp = String(Date.now());
+        const proof = await remoteRequestProofData({certificate: enrollment, targetDeviceId: deps.endpoint.device_id}, nonce,
+          {version: '2', timestamp, method: 'POST', path: '/auth/enrollment', sessionToken: enrollment.signature});
+        auth = await postBootstrap({enrollment: {certificate: enrollment, proof: {nonce, timestamp,
+          signature: sign('RSA-SHA256', Buffer.from(proof), signing.privateKey).toString('base64')}}});
       } else auth = await postBootstrap();
       const sessionId=auth.remoteSessionId??auth.sessionId;
       if(auth.requiresTwoFactor===true) {
         const challengeId = typeof auth.challenge?.challengeId==='string' ? auth.challenge.challengeId : typeof auth.challenge?.id==='string' ? auth.challenge.id : undefined;
+        held.challengeExpiresAt = remoteChallengeExpiry(auth.challenge?.expiresAt);
         held.challenge = new RemoteModelAuthenticationRequired(challengeId, consoleUrl);
         throw held.challenge;
       }
@@ -125,6 +161,7 @@ export async function requestPrivateDevice(deps: {
         clientEncryptionPublicKey:encryptionPublicKey,clientSigningPublicKey:signingPublicKey,serverEncryptionPublicKey:auth.serverEncryptionPublicKey},deps.endpoint.identity_fingerprint);
       held.auth={sessionToken:auth.sessionToken,serverEncryptionPublicKey:auth.serverEncryptionPublicKey};
       held.challenge=undefined;
+      held.challengeExpiresAt=undefined;
     })().finally(()=>{held.pending=undefined});
     await held.pending;
   }
@@ -138,15 +175,16 @@ export async function requestPrivateDevice(deps: {
     if (value) target.searchParams.set(key, value);
   }
   const encryption = { privateKeyBase64: Buffer.from(ecdh.getPrivateKey().toString('hex').padStart(64, '0'), 'hex').toString('base64'), serverPublicKeyBase64: auth.serverEncryptionPublicKey };
-  const prepared = prepareEncryptedRemoteSessionRequest(body, {
-    encryption, signing: { privateKeyBase64: signing.privateKey.export({ type: 'pkcs8', format: 'der' }).toString('base64'), algorithm: 'Ed25519' },
-    bearerToken: owner.token, remoteSessionToken: auth.sessionToken, requestContext: { method: 'POST', path: target.pathname + target.search },
-    headers: { 'x-aglit-user-email': owner.email, 'x-aglit-client-instance': held.clientId }, randomBytes: n => new Uint8Array(randomBytes(n)), generateNonce: randomUUID,
-    signRequest: ({ dataToSign }) => sign(null, Buffer.from(dataToSign), signing.privateKey).toString('base64'),
+  const method = operation === 'listAgents' ? 'GET' : 'POST';
+  const prepared = (method === 'GET' ? prepareSignedRemoteSessionRequest : prepareEncryptedRemoteSessionRequest)(body, {
+    encryption, signing: { privateKeyBase64: signing.privateKey.export({ type: 'pkcs8', format: 'der' }).toString('base64'), algorithm: 'RSA-SHA256' },
+    remoteSessionToken: auth.sessionToken, requestContext: { method, path: target.pathname + target.search },
+    headers: { ...Object.fromEntries(new Headers(createBearerAuthHeaders(owner.token)).entries()), 'x-aglit-user-email': owner.email, 'x-aglit-client-instance': held.clientId }, randomBytes: n => new Uint8Array(randomBytes(n)), generateNonce: randomUUID,
+    signRequest: ({ dataToSign }) => sign('RSA-SHA256', Buffer.from(dataToSign), signing.privateKey).toString('base64'),
   });
-  let response = await fetch(target, { method: 'POST', redirect: 'error', signal: lifetime,
+  let response = await fetch(target, { method, redirect: 'error', signal: lifetime,
     headers: { ...prepared.headers, 'content-type': 'application/json',
-      accept: operation === 'proxyModelResponses' && (body as { stream?: boolean })?.stream === true ? 'text/event-stream' : 'application/json' }, body: JSON.stringify(prepared.jsonBody) });
+      accept: operation === 'proxyModelResponses' && (body as { stream?: boolean })?.stream === true ? 'text/event-stream' : 'application/json' }, ...(method === 'GET' ? {} : { body: JSON.stringify(prepared.jsonBody) }) });
   const folderTransfer = operation === 'exchangeFolderSync';
   if (operation === 'openSshTunnel' || operation === 'closeSshTunnel' || folderTransfer) {
     const reader = response.body?.getReader(), chunks: Uint8Array[] = []; let size = 0;
@@ -192,16 +230,17 @@ export async function openPrivateSshWebSocket(deps: Parameters<typeof requestPri
   const origin = new URL(deps.origin);
   if (origin.protocol !== 'https:' && !(process.env.NODE_ENV === 'development' && origin.protocol === 'http:' && origin.hostname === '127.0.0.1')) throw Error('Secure Aglit origin required');
   const client = clients.get(JSON.stringify([origin.origin, deps.endpoint.device_id, deps.endpoint.identity_fingerprint]));
-  if (!client?.auth || currentScope !== JSON.stringify([owner.ownerId, owner.email, owner.sessionId ?? ''])) throw Error('Verify and prepare the SSH endpoint first');
+  const identity = await readRemoteDeviceIdentity(PathManager.getUserDataPath());
+  if (!client?.auth || currentScope !== JSON.stringify([owner.ownerId, owner.email, owner.sessionId ?? '', identity.fingerprint])) throw Error('Verify and prepare the SSH endpoint first');
   const url = new URL('/remote-access/api' + buildRuntimeApiPath('streamSshTunnel', {}), origin);
   url.searchParams.set('deviceId', deps.endpoint.device_id); url.searchParams.set('tunnel_id', tunnelId);
   const nonce = randomUUID(), timestamp = String(Date.now());
   const data = await remoteRequestProofData({}, nonce, { version: '2', timestamp, method: 'GET', path: url.pathname + url.search, sessionToken: client.auth.sessionToken });
   url.searchParams.set('_v', '2'); url.searchParams.set('_ts', timestamp); url.searchParams.set('_nonce', nonce);
-  url.searchParams.set('_sig', sign(null, Buffer.from(data), client.signing.privateKey).toString('base64'));
+  url.searchParams.set('_sig', sign('RSA-SHA256', Buffer.from(data), client.signing.privateKey).toString('base64'));
   url.protocol = origin.protocol === 'https:' ? 'wss:' : 'ws:';
   const socket = new WebSocket(url, { followRedirects: false, handshakeTimeout: 15000, maxPayload: 65536, perMessageDeflate: false,
-    headers: { Authorization: 'Bearer ' + owner.token, 'X-Aglit-Remote-Session': client.auth.sessionToken, 'X-Aglit-User-Email': owner.email, 'X-Aglit-Client-Instance': client.clientId } });
+    headers: { ...Object.fromEntries(new Headers(createBearerAuthHeaders(owner.token)).entries()), 'X-Aglit-Remote-Session': client.auth.sessionToken, 'X-Aglit-User-Email': owner.email, 'X-Aglit-Client-Instance': client.clientId } });
   // Attach before the open event: an upgrade and first SSH banner can arrive in
   // one TCP read, before the awaiting caller's continuation runs.
   const stream = createWebSocketStream(socket, { highWaterMark: 16384 });

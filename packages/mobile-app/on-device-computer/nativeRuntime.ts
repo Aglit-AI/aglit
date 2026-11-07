@@ -92,7 +92,11 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
     if ((input.pathParams.employeeId && input.pathParams.employeeId !== sessions.employeeId) ||
         (input.query.employeeId && input.query.employeeId !== sessions.employeeId) ||
         (input.query.deviceId && input.query.deviceId !== sessions.deviceId) || input.query.remoteAuthUserEmail !== undefined) throw new Error('Foreign mobile runtime scope denied');
-    if (input.operationId === 'getChat' && input.query.employeeId !== sessions.employeeId) throw new Error('The mobile chat agent is required');
+    // Canonical device chat reads resolve the employee from the native-owned store.
+    // An omitted employee still requires this exact device and an owned session.
+    if (input.operationId === 'getChat' && input.query.employeeId !== sessions.employeeId &&
+        (input.query.employeeId !== undefined || input.query.deviceId !== sessions.deviceId || !input.pathParams.sessionId))
+      throw new Error('The mobile chat owner is required');
     if (input.pathParams.sessionId) sessions.conversation(input.pathParams.sessionId);
     if (input.operationId === 'executeAgentTool') { if (!object(input.body)) throw new Error('Native tool request required'); }
     else if ('requestBodySchema' in route) options.validate({ ...(route.requestBodySchema as Schema), additionalProperties: false }, input.body);
@@ -308,7 +312,7 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
               throw new Error('Invalid native tool envelope');
             if (!closed(params, ['name', 'arguments'])) throw new Error('Invalid native tool parameter fields');
             if (!['p1_task', 'p1_todo', 'p1_system', 'p1_employee', 'p1_file'].includes(String((params as Record<string, unknown>).name))) {
-              const knownNames = ['p1_terminal', 'p1_file', 'p1_desktop', 'p1_browser', 'p1_codex_browser', 'p1_codex_computer', 'p1_livestream'];
+              const knownNames = ['p1_terminal', 'p1_file', 'p1_desktop', 'p1_browser', 'p1_browser_use', 'p1_computer_use', 'p1_livestream'];
               const name = (params as Record<string, unknown>).name;
               throw new Error('Unsupported native tool name: ' + (typeof name === 'string' && (knownNames.includes(name) || /^(?:aglit[._])?p1_[a-z_]{1,48}$/.test(name)) ? name : typeof name));
             }

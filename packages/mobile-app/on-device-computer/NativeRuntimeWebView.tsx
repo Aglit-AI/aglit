@@ -36,6 +36,7 @@ export type NativeRuntimeWebViewProps = {
   agentSettingsRequest?: number;
   /** Native composition input. Never accept this URL from a website or route parameter. */
   sourceUrl: string;
+  routeUrl?: string;
   onOpenComputer?: () => void;
   onSignIn?: () => void;
   onDocumentReset?: () => void;
@@ -156,7 +157,7 @@ function bootstrap(origin: string, secret: string, openComputer: boolean, connec
 }
 
 /** The original product UI receives only the private runtime capability. The controlled browser is a different native surface. */
-export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceUrl, computers, active = true, agentSettingsRequest = 0, onOpenComputer, onSignIn, onDocumentReset, onViewerDiagnostic, onFullscreenChange, onClose }: NativeRuntimeWebViewProps) {
+export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceUrl, routeUrl, computers, active = true, agentSettingsRequest = 0, onOpenComputer, onSignIn, onDocumentReset, onViewerDiagnostic, onFullscreenChange, onClose }: NativeRuntimeWebViewProps) {
   const openLegalDocument = useMobileLegalDocuments();
   const [startupStage, setStartupStage] = useState('Connecting to Aglit');
   const [startupError, setStartupError] = useState<string | null>(null);
@@ -169,14 +170,16 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
   // otherwise a task notification tears down every chat stream and viewer.
   const documentSource = useRef({ uri: sourceUrl });
   if (new URL(documentSource.current.uri).origin !== origin) throw new Error('Native runtime origin changed');
-  const routePending = useRef(false);
-  const previousSourceUrl = useRef(sourceUrl);
-  if (previousSourceUrl.current !== sourceUrl) {
-    previousSourceUrl.current = sourceUrl;
+  const desiredRoute = routeUrl ?? sourceUrl;
+  if (pinnedOrigin(desiredRoute) !== origin) throw new Error('Native runtime route origin changed');
+  const routePending = useRef(desiredRoute !== sourceUrl);
+  const previousSourceUrl = useRef(desiredRoute);
+  if (previousSourceUrl.current !== desiredRoute) {
+    previousSourceUrl.current = desiredRoute;
     routePending.current = true;
   }
   const routeScript = `(() => {
-    const target = new URL(${JSON.stringify(sourceUrl)});
+    const target = new URL(${JSON.stringify(desiredRoute)});
     if (location.origin !== target.origin || location.href === target.href) return true;
     history.pushState(history.state, '', target.pathname + target.search + target.hash);
     dispatchEvent(new PopStateEvent('popstate'));

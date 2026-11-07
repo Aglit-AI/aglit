@@ -101,14 +101,21 @@ const gatherExecutionReasonSources = (
   return sources;
 };
 
+const isNativeIdentifierLabel = (execution: ToolExecutionRecord, reason: string): boolean => {
+  const args = toRecord(execution.arguments);
+  const metadata = toRecord(execution.metadata);
+  const identifiers = [execution.toolName, execution.toolId, args?.native_tool, metadata?.nativeTool];
+  return identifiers.some(value => typeof value === 'string' && /_|[a-z][A-Z]/.test(value) &&
+    (reason === value || reason.startsWith(value + ' · ') || reason.startsWith(value + ': ')));
+};
+
 export const resolveToolReason = (execution: ToolExecutionRecord): string | null => {
-  const canonicalActionLabel = toNonEmptyString(execution.presentation?.actionLabel);
   const sources = gatherExecutionReasonSources(execution);
   for (const source of sources) {
     // Completed tool presentation consumes backend-owned metadata only. Raw model arguments may
     // contain chain-of-thought-like implementation detail and must never become UI copy.
     const reason = extractReasonString(source.toolReason);
-    if (reason) {
+    if (reason && !isNativeIdentifierLabel(execution, reason)) {
       return reason;
     }
   }
@@ -119,10 +126,12 @@ export const resolveToolReason = (execution: ToolExecutionRecord): string | null
   const argumentReason = extractReasonString(
     (execution.arguments as Record<string, unknown> | null | undefined)?.x_aglit_ai_tool_reason
   );
-  if (argumentReason) {
+  if (argumentReason && !isNativeIdentifierLabel(execution, argumentReason)) {
     return argumentReason;
   }
-  return canonicalActionLabel;
+  // An action identifier is not the reason. Historical records without a retained
+  // reason remain explicitly unavailable rather than inventing intent from a name.
+  return null;
 };
 
 export const formatToolReasonText = (value?: string | null): string | null => {
@@ -142,20 +151,9 @@ export const resolvePendingToolReason = (
   if (!pendingToolApproval) {
     return null;
   }
-  // Check approvalRequest first (natural language from LLM)
-  const approvalRequest = pendingToolApproval.approvalRequest;
-  if (typeof approvalRequest === 'string' && approvalRequest.trim().length > 0) {
-    return approvalRequest.trim();
-  }
-  const pendingArgs = pendingToolApproval.tool?.arguments;
-  if (pendingArgs && typeof pendingArgs === 'object') {
-    const fromArgs = extractReasonFromRecord(pendingArgs as Record<string, unknown>);
-    if (fromArgs) {
-      return fromArgs;
-    }
-  }
-  const fallback = extractReasonString(pendingToolApproval.message);
-  return fallback;
+  const metadata = toRecord(pendingToolApproval.tool?.metadata);
+  return extractReasonFromRecord(metadata) ??
+    extractReasonFromRecord(toRecord(pendingToolApproval.tool?.arguments));
 };
 
 export const resolvePendingApprovalRequest = (
@@ -223,7 +221,7 @@ export const resolveParallelToolReasonSummariesFromArgs = (
         toNonEmptyString(parameters.toolName) ??
         'tool';
       const reason =
-        extractReasonFromRecord(toolRecord) ?? extractReasonFromRecord(parameters) ?? childToolName;
+        extractReasonFromRecord(toolRecord) ?? extractReasonFromRecord(parameters);
       const approvalRequestCandidate =
         toNonEmptyString(toolRecord.x_aglit_ai_approval_request) ??
         toNonEmptyString(toolRecord.x_aglit_approval_request) ??
@@ -250,21 +248,6 @@ export const resolveParallelToolReasonSummaries = (
   return resolveParallelToolReasonSummariesFromArgs(pendingArgs, pendingToolApproval);
 };
 
-export const resolvePendingToolReasonOnly = (
-  pendingToolApproval: SessionPausedAction | null | undefined
-): string | null => {
-  if (!pendingToolApproval) {
-    return null;
-  }
-  const pendingArgs = pendingToolApproval.tool?.arguments;
-  if (pendingArgs && typeof pendingArgs === 'object') {
-    const fromArgs = extractReasonFromRecord(pendingArgs as Record<string, unknown>);
-    if (fromArgs) {
-      return fromArgs;
-    }
-  }
-  const fallback = extractReasonString(pendingToolApproval.message);
-  return fallback;
-};
+export const resolvePendingToolReasonOnly = resolvePendingToolReason;
 
 export default resolveToolReason;

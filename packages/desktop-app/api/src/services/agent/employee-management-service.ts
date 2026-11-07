@@ -1,4 +1,4 @@
-import { readInstalledEmployeeIdentity, assertInstalledEmployeeOwner } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
+import { readInstalledEmployeeIdentity, writeInstalledEmployeeIdentity, assertInstalledEmployeeOwner } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { resolveKeyBoundEmployeeScope } from '../devices/employee-device-scope';
 import { managedRuntimeRegistry } from '../core/managed-runtime-data';
@@ -351,7 +351,22 @@ export class EmployeeManagementService {
 
   async initializeAsync(): Promise<void> {
     verboseLog('🔄 [EmployeeManagement] Starting initialization...');
-    const identity = readInstalledEmployeeIdentity(this.storageManager.userDataPath);
+    if (process.argv.includes('--computer-use')) {
+      if (!this.remoteAccessService) throw new Error('Original native computer unavailable');
+      await this.remoteAccessService.getRegisteredDeviceId();
+    }
+    let identity = readInstalledEmployeeIdentity(this.storageManager.userDataPath);
+    if (!identity && isSourceDevelopmentSdkRuntime()) {
+      if (!this.remoteAccessService) throw new Error('Original device identity unavailable');
+      const deviceId = await this.remoteAccessService.getRegisteredDeviceId();
+      const fingerprint = (await readRemoteDeviceIdentity(this.storageManager.userDataPath)).fingerprint;
+      const defaults = DefaultAgentService.getAgentById(ROOT_EMPLOYEE_ID);
+      if (!defaults) throw new Error('Installed employee defaults unavailable');
+      const employeeId = crypto.randomUUID();
+      // A fresh development assignment starts with current defaults, never converted history.
+      await this.storageManager.put('agents', 'list', [{...defaults,id:employeeId}]);
+      identity = writeInstalledEmployeeIdentity(this.storageManager.userDataPath,deviceId,fingerprint,employeeId);
+    }
     await this.loadAgentsFromDisk();
     if (identity && !(await this.getInstalledEmployeeScope(identity.deviceId)))
       throw new Error('Persisted installed employee profile unavailable');
@@ -722,7 +737,7 @@ export class EmployeeManagementService {
       toolIds: this.ensureAlwaysEnabledToolIds(
         Array.isArray(agentConfig.toolIds) ? (agentConfig.toolIds as ToolId[]) : []
       ),
-      toolIdToAgentSpecificToolContext: agentConfig.toolIdToAgentSpecificToolContext || {},
+      toolIdToAgentSpecificToolContext: this.normalizeNativeToolContexts(agentConfig.toolIdToAgentSpecificToolContext),
     };
 
     const ttl = options?.ttlMs && options.ttlMs > 0 ? options.ttlMs : undefined;
@@ -819,6 +834,11 @@ export class EmployeeManagementService {
 
   private ensureAlwaysEnabledTools(agent: AgentConfig): AgentConfig {
     agent = withDefaultAgentExamplePhrases(agent);
+    const contexts = this.normalizeNativeToolContexts(agent.toolIdToAgentSpecificToolContext);
+    if (contexts !== agent.toolIdToAgentSpecificToolContext) {
+      agent = { ...agent, toolIdToAgentSpecificToolContext: contexts };
+    }
+
     const sourceToolIds = Array.isArray(agent.toolIds) ? [...agent.toolIds] : [];
     const toolIds = this.ensureAlwaysEnabledToolIds(sourceToolIds);
     if (toolIds.length === sourceToolIds.length && toolIds.every((id, index) => id === sourceToolIds[index])) {
@@ -832,9 +852,25 @@ export class EmployeeManagementService {
   }
 
 
+  /** Saved tool IDs are migrated without widening their existing restrictions. */
+  private normalizeNativeToolContexts(
+    input: AgentConfig['toolIdToAgentSpecificToolContext']
+  ): NonNullable<AgentConfig['toolIdToAgentSpecificToolContext']> {
+    const contexts = input ?? {};
+    let normalized = contexts;
+    for (const [legacy, current] of [['p1_codex_browser', 'p1_browser_use'], ['p1_codex_computer', 'p1_computer_use']]) {
+      if (Object.prototype.hasOwnProperty.call(contexts, legacy) &&
+          !Object.prototype.hasOwnProperty.call(contexts, current)) {
+        if (normalized === contexts) normalized = { ...contexts };
+        normalized[current] = contexts[legacy];
+      }
+    }
+    return normalized;
+  }
+
   private ensureAlwaysEnabledToolIds(toolIds?: ToolId[] | null): ToolId[] {
     const normalized = Array.isArray(toolIds)
-      ? [...new Set(toolIds.map(toolId => (getToolSchema(toolId)?.replacementToolId ?? toolId) as ToolId))]
+      ? [...new Set(toolIds.map(toolId => (getToolSchema(toolId)?.replacementToolId ?? ({ p1_codex_browser: 'p1_browser_use', p1_codex_computer: 'p1_computer_use' } as Record<string, string>)[toolId] ?? toolId) as ToolId))]
           .filter(toolId => !getToolSchema(toolId)?.isRetired)
       : [];
     for (const toolId of ALWAYS_ENABLED_TOOL_IDS) {
@@ -960,7 +996,7 @@ export class EmployeeManagementService {
       id: employeeId,
       name: uniqueName,
       toolIds: normalizedToolIds,
-      toolIdToAgentSpecificToolContext: agentConfig.toolIdToAgentSpecificToolContext || {},
+      toolIdToAgentSpecificToolContext: this.normalizeNativeToolContexts(agentConfig.toolIdToAgentSpecificToolContext),
       providerSettings: mergedProviderSettings,
       assets: normalizedAssets,
       createdAt: now,
@@ -1031,10 +1067,9 @@ export class EmployeeManagementService {
       id: employeeId, // Always preserve the original ID
       updatedAt: now,
       toolIds: normalizedToolIds,
-      toolIdToAgentSpecificToolContext:
-        updates.toolIdToAgentSpecificToolContext ??
-        existingAgent.toolIdToAgentSpecificToolContext ??
-        {},
+      toolIdToAgentSpecificToolContext: this.normalizeNativeToolContexts(
+        updates.toolIdToAgentSpecificToolContext ?? existingAgent.toolIdToAgentSpecificToolContext
+      ),
       assets: normalizedAssets,
     };
 

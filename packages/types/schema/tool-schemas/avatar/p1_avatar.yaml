@@ -1,7 +1,7 @@
 {
   "p1_avatar": {
     "displayName": "Avatar",
-    "description": "Customize the current chat\u2019s live storybook avatar, voice, background and actions. Import local image/GIF/VRM assets, download public HTTPS assets, and export settings. The same scoped actions serve user controls and agents.",
+    "description": "Customize the current chat’s live storybook avatar, voice, background and actions. Import local image/GIF/VRM assets, download public HTTPS assets, and export settings. The same scoped actions serve user controls and agents. Read get.state.actions to list available emotion/animation clips; use play_action with an existing name. set_enabled records the user presentation switch, not a voice permission.",
     "categories": [
       "System",
       "Avatar",
@@ -24,7 +24,8 @@
             "play_action",
             "import_asset",
             "download_asset",
-            "export"
+            "export",
+            "set_enabled"
           ]
         },
         "avatar": {
@@ -176,6 +177,10 @@
         },
         "url": {
           "type": "string"
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "Whether the user has enabled avatar presentation in this voice-mode chat."
         }
       },
       "required": [

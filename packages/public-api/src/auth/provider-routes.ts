@@ -1,3 +1,4 @@
+import type { NativeBuiltinContext } from './native-builtin-context';
 import { createHash, randomBytes } from 'node:crypto';
 import { EncryptJWT, jwtDecrypt, type JWTPayload } from 'jose';
 import { Hono } from 'hono';
@@ -46,6 +47,7 @@ export function createAccountAuthRoutes() {
     const policy = deploymentPolicy(c.env);
     return c.json({ version: 1, deploymentMode: policy.mode, billing: { provider: policy.billing, enabled: policy.billing !== 'disabled' },
       ...(policy.selfHosted?{workerIdentityPublicKey:c.env.AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY}:{}),
+      ...(c.env.__aglitLoginReporting ? { loginReporting: c.env.__aglitLoginReporting } : {}),
       providers: accountAuthProviders(c.env).describe() });
   });
   app.get('/:providerId/start', async c => {
@@ -57,6 +59,8 @@ export function createAccountAuthRoutes() {
     if (Object.keys(queries).some(key=>!['return_to','native_request'].includes(key)) || queries.return_to?.length > 1)
       throw new AuthProviderError('invalid_login_request',400);
     const provider = accountAuthProviders(c.env).get(c.req.param('providerId'));
+    if (provider.protocol === 'native' && ['google','apple'].includes(provider.id))
+      return startBuiltinNativeBrowser(c.req.raw, c.env, provider.id as 'google'|'apple');
     if (!provider.authorizationUrl) throw new AuthProviderError('native_auth_flow_required',400);
     const returnTo = returnTarget(c.req.query('return_to'), origin);
     const nativeRequest=c.req.query('native_request');
@@ -121,7 +125,7 @@ export function createAccountAuthRoutes() {
   return app;
 }
 
-type NativeLogin={providerId:string;challenge:string;expiresAt:number;approved?:{sessionId:string;csrfToken:string;user:Record<string,unknown>;expiresAt:string}};
+type NativeLogin={providerId:string;challenge:string;expiresAt:number;failed?:'additional_verification_required';approved?:{sessionId:string;csrfToken:string;user:Record<string,unknown>;expiresAt:string}};
 const nativeKey=(id:string)=>'native-login:'+createHash('sha256').update(id).digest('hex');
 export function createNativeAccountAuthRoutes(){
  const app=new Hono<{Bindings:FederatedLoginEnv}>({strict:false});
@@ -131,7 +135,7 @@ export function createNativeAccountAuthRoutes(){
   if(!c.env.AGLIT_ARTIFACTS) return c.json({error:'native_login_unavailable'},503);
   const raw=await c.req.text();if(raw.length>2048)return c.json({error:'invalid_request'},400);
   const body=JSON.parse(raw);if(!body||Object.keys(body).sort().join(',')!=='codeChallenge,providerId'||typeof body.codeChallenge!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(body.codeChallenge)||typeof body.providerId!=='string')return c.json({error:'invalid_request'},400);
-  const provider=accountAuthProviders(c.env).get(body.providerId);if(provider.protocol!=='oidc')return c.json({error:'unsupported_provider'},400);
+  const provider=accountAuthProviders(c.env).get(body.providerId);if(provider.protocol!=='oidc'&&!(provider.protocol==='native'&&['google','apple'].includes(provider.id)))return c.json({error:'unsupported_provider'},400);
   const requestId=random(),expiresAt=Date.now()+300000;
   await c.env.USER_SESSIONS.put(nativeKey(requestId),JSON.stringify({providerId:provider.id,challenge:body.codeChallenge,expiresAt}),{expirationTtl:600});
   const url=new URL('/auth/providers/'+provider.id+'/start',installation(c.env));url.searchParams.set('native_request',requestId);
@@ -142,10 +146,119 @@ export function createNativeAccountAuthRoutes(){
   const body=JSON.parse(raw);if(!body||Object.keys(body).sort().join(',')!=='codeVerifier,requestId'||typeof body.requestId!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(body.requestId)||typeof body.codeVerifier!=='string'||!/^[A-Za-z0-9_-]{43,128}$/.test(body.codeVerifier))return c.json({error:'invalid_request'},400);
   const key=nativeKey(body.requestId),pending=await c.env.USER_SESSIONS.get<NativeLogin>(key,'json');
   if(!pending||pending.expiresAt<=Date.now()||!sameSecret(pending.challenge,createHash('sha256').update(body.codeVerifier).digest('base64url')))return c.json({error:'invalid_native_login'},401);
+  if(pending.failed)return c.json({error:'native_login_failed'},403);
   if(!pending.approved)return c.json({pending:true},202);
   const claim=await c.env.AGLIT_ARTIFACTS?.put('native-login/used/'+key,'1',{onlyIf:{etagDoesNotMatch:'*'}});if(!claim)return c.json({error:'native_login_used'},409);
   await c.env.USER_SESSIONS.delete(key);
   return c.json(pending.approved);
  });
  return app;
+}
+
+
+function builtinCookie(origin: URL, provider: 'google'|'apple') {
+  return `${origin.protocol==='https:'?'__Host-':''}aglit_native_${provider}`;
+}
+function cookieHeader(origin: URL, provider: 'google'|'apple', value: string, clear=false) {
+  return `${builtinCookie(origin,provider)}=${value}; HttpOnly; Path=/; SameSite=${provider==='apple'?'None':'Lax'}; Max-Age=${clear?0:300}${origin.protocol==='https:'?'; Secure':''}`;
+}
+async function startBuiltinNativeBrowser(request: Request, env: FederatedLoginEnv, provider: 'google'|'apple') {
+  const origin=installation(env),url=new URL(request.url);
+  if(url.origin!==origin.origin||!deploymentPolicy(env).selfHosted||provider==='apple'&&origin.protocol!=='https:')throw new AuthProviderError('invalid_native_login');
+  const queries=[...url.searchParams.keys()];
+  if(queries.length!==1||queries[0]!=='native_request')throw new AuthProviderError('invalid_native_login');
+  const nativeRequest=url.searchParams.get('native_request')!;
+  if(!/^[A-Za-z0-9_-]{43}$/.test(nativeRequest))throw new AuthProviderError('invalid_native_login');
+  const pending=await env.USER_SESSIONS.get<NativeLogin>(nativeKey(nativeRequest),'json');
+  if(!pending||pending.providerId!==provider||pending.expiresAt<=Date.now()||pending.approved)throw new AuthProviderError('invalid_native_login');
+  const config=env as FederatedLoginEnv & {GOOGLE_LOGIN_CLIENT_ID?:string;APPLE_CLIENT_ID?:string};
+  const clientId=provider==='google'?config.GOOGLE_LOGIN_CLIENT_ID:config.APPLE_CLIENT_ID;
+  if(!clientId?.trim())throw new AuthProviderError('auth_provider_unavailable',503);
+  const state=`aglit-native.${provider}.${random()}`,nonce=random(),verifier=random();
+  const redirectUri=origin.origin+(provider==='google'?'/oauth/callback':'/auth/apple/callback');
+  const encrypted=await new EncryptJWT({providerId:provider,state,nonce,verifier,redirectUri,nativeRequest})
+    .setProtectedHeader({alg:'dir',enc:'A256GCM'}).setIssuedAt().setIssuer('aglit-native-builtin-login')
+    .setAudience(origin.origin).setExpirationTime('5m').encrypt(transactionKey(env));
+  const location=new URL(provider==='google'?'https://accounts.google.com/o/oauth2/v2/auth':'https://appleid.apple.com/auth/authorize');
+  location.search=new URLSearchParams({client_id:clientId,redirect_uri:redirectUri,state,nonce,
+    response_type:provider==='google'?'code':'code id_token',scope:provider==='google'?'openid email profile':'name email',
+    ...(provider==='google'?{code_challenge:createHash('sha256').update(verifier).digest('base64url'),code_challenge_method:'S256'}:{response_mode:'form_post'})}).toString();
+  return new Response(null,{status:302,headers:{Location:location.href,'Set-Cookie':cookieHeader(origin,provider,encrypted),'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer'}});
+}
+/** Native-only callback interception. Matching invalid transactions never fall
+ * through to the legacy hosted/deep-link callback, which has a different contract. */
+export async function handleBuiltinNativeCallback(request: Request, env: FederatedLoginEnv, provider: 'google'|'apple',
+  runBuiltin:(request:Request,context:NativeBuiltinContext)=>Promise<Response>):Promise<Response|null> {
+  let origin=new URL(request.url);const url=new URL(request.url),name=builtinCookie(origin,provider);
+  const cookies=(request.headers.get('cookie')||'').split(';').map(value=>value.trim());
+  const cookieValues=cookies.filter(value=>value.startsWith(name+'=')).map(value=>value.slice(name.length+1));
+  const hasNativeCookie=cookieValues.length>0;
+  const input=provider==='apple'?new URLSearchParams(await request.clone().text()):url.searchParams;
+  const state=input.get('state');
+  if(!hasNativeCookie&&!state?.startsWith('aglit-native.'))return null;
+  const headers={'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer','Content-Type':'text/html; charset=utf-8','X-Content-Type-Options':'nosniff',
+    'Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'; base-uri 'none'",'Set-Cookie':cookieHeader(origin,provider,'',true)};
+  let failureStage='request_binding';
+  let sessionResultDiagnostic='';
+  try {
+    origin=installation(env);
+    if(!deploymentPolicy(env).selfHosted||url.origin!==origin.origin||provider==='apple'&&(origin.protocol!=='https:'||request.method!=='POST'||!request.headers.get('content-type')?.startsWith('application/x-www-form-urlencoded'))||provider==='google'&&request.method!=='GET'||cookieValues.length!==1||!state||[...input.keys()].some(key=>input.getAll(key).length!==1))throw new AuthProviderError('invalid_native_login');
+    accountAuthProviders(env).get(provider);
+    failureStage='transaction_cookie';
+    const {payload}=await jwtDecrypt(cookieValues[0],transactionKey(env),{issuer:'aglit-native-builtin-login',audience:origin.origin});
+    failureStage='transaction_binding';
+    const redirectUri=origin.origin+(provider==='google'?'/oauth/callback':'/auth/apple/callback');
+    if(payload.providerId!==provider||payload.redirectUri!==redirectUri||typeof payload.state!=='string'||!sameSecret(payload.state,state)||typeof payload.nonce!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(payload.nonce)||typeof payload.verifier!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(payload.verifier)||typeof payload.nativeRequest!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(payload.nativeRequest))throw new AuthProviderError('invalid_native_login');
+    failureStage='pending_request';
+    const key=nativeKey(payload.nativeRequest),pending=await env.USER_SESSIONS.get<NativeLogin>(key,'json');
+    if(!pending||pending.providerId!==provider||pending.approved||pending.expiresAt<=Date.now())throw new AuthProviderError('invalid_native_login');
+    failureStage='provider_denied';
+    if(input.get('error'))throw new AuthProviderError('identity_provider_denied',403);
+    // The existing atomic store is the callback replay claim as well as the
+    // separate PKCE exchange claim. No second auth store or reset is introduced.
+    failureStage='callback_claim';
+    const claim=await env.AGLIT_ARTIFACTS?.put('native-login/callback-used/'+createHash('sha256').update(state).digest('hex'),'1',{onlyIf:{etagDoesNotMatch:'*'}});
+    if(!claim)throw new AuthProviderError('native_login_used',409);
+    failureStage='provider_input';
+    let body:Record<string,unknown>;
+    if(provider==='google'){
+      const code=input.get('code');if(!code||code.length>4096)throw new AuthProviderError('authorization_code_required',400);
+      body={provider,authorizationCode:code,redirectUri,oauthClientId:(env as FederatedLoginEnv & {GOOGLE_LOGIN_CLIENT_ID?:string}).GOOGLE_LOGIN_CLIENT_ID,oauthCredentialSource:'login_explicit'};
+    }else{
+      const token=input.get('id_token');if(!token||token.length>16384)throw new AuthProviderError('identity_token_required',400);
+      const code=input.get('code');if(code&&code.length>4096)throw new AuthProviderError('invalid_native_login');
+      body={provider,identityToken:token,...(code?{authorizationCode:code}:{}),redirectUri};
+      // Apple names are optional display data, never identity or authorization.
+      const raw=input.get('user');if(raw&&raw.length<=4096){try{const user=JSON.parse(raw);if(typeof user.name?.firstName==='string')body.firstName=user.name.firstName.slice(0,200);if(typeof user.name?.lastName==='string')body.lastName=user.name.lastName.slice(0,200);}catch{throw new AuthProviderError('invalid_native_login');}}
+    }
+    let captured: {sessionId:string;csrfToken:string;user:Record<string,unknown>;expiresAt:string}|null=null;
+    const context:NativeBuiltinContext={provider,nonce:payload.nonce,...(provider==='google'?{codeVerifier:payload.verifier}:{}),capture:async session=>{
+      if(!session.sessionId||!session.csrfToken||typeof session.user.email!=='string'||!Number.isFinite(Date.parse(session.expiresAt))||Date.parse(session.expiresAt)<=Date.now())throw new AuthProviderError('invalid_native_login');
+      captured=session;
+
+    }};
+    failureStage='canonical_login';
+    const response=await runBuiltin(new Request(origin.origin+'/create-with-oauth',{method:'POST',headers:{'Content-Type':'application/json',Origin:origin.origin},body:JSON.stringify(body)}),context);
+    // Never forward the normal OAuth response/cookies/provider tokens into the
+    // browser. Incomplete second-factor flows cannot approve native exchange.
+    const finalPayload=await response.clone().json().catch(()=>null) as {sessionId?:unknown;csrfToken?:unknown}|null;
+    const accepted=captured as {sessionId:string;csrfToken:string;user:Record<string,unknown>;expiresAt:string}|null;
+    failureStage='session_result';
+    sessionResultDiagnostic=`; status=${response.status}; captured=${Boolean(accepted)}; sessionMatch=${Boolean(accepted&&finalPayload?.sessionId===accepted.sessionId)}; csrfMatch=${Boolean(accepted&&finalPayload?.csrfToken===accepted.csrfToken)}`;
+    if(response.status!==201||!accepted||finalPayload?.sessionId!==accepted.sessionId||finalPayload?.csrfToken!==accepted.csrfToken){
+      const latest=await env.USER_SESSIONS.get<NativeLogin>(key,'json');
+      if(latest&&!latest.approved&&latest.providerId===provider&&sameSecret(latest.challenge,pending.challenge)&&latest.expiresAt>Date.now()){
+        latest.failed='additional_verification_required';await env.USER_SESSIONS.put(key,JSON.stringify(latest),{expirationTtl:600});
+      }
+      throw new AuthProviderError('additional_verification_required',403);
+    }
+    failureStage='approval_binding';
+    const latest=await env.USER_SESSIONS.get<NativeLogin>(key,'json');
+    if(!latest||latest.providerId!==provider||latest.approved||latest.failed||latest.expiresAt<=Date.now()||!sameSecret(latest.challenge,pending.challenge)||!Number.isFinite(Date.parse(accepted.expiresAt))||Date.parse(accepted.expiresAt)<=Date.now())throw new AuthProviderError('invalid_native_login');
+    failureStage='approval_persist';
+    latest.approved=accepted;await env.USER_SESSIONS.put(key,JSON.stringify(latest),{expirationTtl:600});
+    return new Response('<!doctype html><html><head><title>Sign-in complete</title></head><body><h1>Sign-in complete</h1><p>Return to Aglit. You can close this window.</p></body></html>',{status:200,headers});
+  }catch{
+    return new Response(`<!doctype html><html><head><title>Sign-in incomplete</title></head><body><h1>Sign-in could not finish</h1><p>Additional verification may be required. Return to Aglit and retry. No device access was granted.</p><p>Reference: ${failureStage}${sessionResultDiagnostic}</p></body></html>`,{status:403,headers:{...headers,'X-Aglit-Native-Error-Stage':failureStage}});
+  }
 }

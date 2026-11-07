@@ -27,6 +27,20 @@ SCRIPT = '/usr/local/lib/aglit/containers.py'
 MAX_LINE = 8 * 1024 * 1024
 WORKERS = {}
 DELETED = set()
+DIAGNOSTICS = 0
+
+
+def diagnostic(stage):
+    # Fixed boot stages only: no command, frame, scope or preview secret is logged.
+    global DIAGNOSTICS
+    if DIAGNOSTICS >= 64:
+        return
+    DIAGNOSTICS += 1
+    try:
+        with open('/dev/console', 'w') as console:
+            print('Aglit Linux: ' + stage, file=console, flush=True)
+    except OSError:
+        pass
 
 
 def private_directory(path):
@@ -152,30 +166,64 @@ class Worker:
         private_directory(self.directory)
         rootfs = self.directory / 'rootfs'
         if not rootfs.exists():
-            # Never turn a partial copy into an admitted container on retry.
+            # A staging tree has never been admitted or run. Preserve one failed
+            # copy for recovery, then rebuild from the original software template.
+            # Never reuse partial contents, touch an admitted root, or retry forever.
             pending = self.directory / 'rootfs.pending'
-            if pending.exists():
-                raise ValueError('Interrupted container preparation requires recovery')
+            if pending.exists() or pending.is_symlink():
+                info = pending.lstat()
+                saved = self.directory / 'rootfs.interrupted'
+                if pending.is_symlink() or not pending.is_dir() or info.st_uid != 0 or saved.exists() or saved.is_symlink():
+                    raise ValueError('Interrupted container preparation requires recovery')
+                pending.rename(saved)
             pending.mkdir(mode=0o700)
-            run(['/bin/cp', '-a', '--reflink=auto', str(BASE) + '/.', str(pending)], 180)
+            diagnostic('staging-copy-start')
+            # The mobile user could never mutate root-owned /usr. Bind that
+            # immutable software read-only instead of copying it per employee.
+            sources = [str(BASE / name) for name in ('etc', 'bin', 'sbin', 'lib', 'lib64')
+                       if (BASE / name).exists() or (BASE / name).is_symlink()]
+            run(['/bin/cp', '-a', '--reflink=auto', *sources, str(pending)], 180)
+            for name in ('usr', 'dev', 'proc', 'sys', 'run', 'tmp', 'var', 'var/tmp', 'root', 'home/mobile'):
+                (pending / name).mkdir(mode=0o755, parents=True, exist_ok=True)
+            os.chown(pending / 'home/mobile', 1000, 1000)
+            (pending / 'home/mobile').chmod(0o700)
+            (pending / 'root').chmod(0o700)
+            (pending / 'tmp').chmod(0o1777)
+            (pending / 'var/tmp').chmod(0o1777)
+            # nspawn validates the OS before installing bind mounts.
+            release = (BASE / 'etc/os-release').read_bytes()
+            (pending / 'etc/os-release').unlink(missing_ok=True)
+            (pending / 'etc/os-release').write_bytes(release)
+            (pending / '.aglit-layout').write_text('shared-usr-v1\n')
+            (pending / '.aglit-layout').chmod(0o444)
+            pending.chmod(0o755)
+            diagnostic('staging-copy-complete')
             pending.rename(rootfs)
         if rootfs.is_symlink() or not rootfs.is_dir():
             raise ValueError('Original container root required')
+        mounts = []
+        layout = rootfs / '.aglit-layout'
+        if layout.exists():
+            if layout.is_symlink() or layout.read_text() != 'shared-usr-v1\n' or (BASE / 'usr').is_symlink():
+                raise ValueError('Original container software layout required')
+            mounts = ['--bind-ro=' + str(BASE / 'usr') + ':/usr']
+        # Existing admitted full roots remain intact and keep their old layout.
         try:
+            diagnostic('namespace-start')
             self.process = subprocess.Popen([
                 '/usr/bin/systemd-nspawn', '--quiet', '--console=pipe', '--settings=no', '--link-journal=no',
                 '--machine=' + self.machine, '--directory=' + str(rootfs),
-                '--private-users=pick', '--private-users-ownership=auto', '--private-network', '--resolv-conf=off',
+                '--private-users=pick', '--private-users-ownership=auto', '--private-network', '--resolv-conf=off', *mounts,
                 '--property=MemoryMax=128M', '--property=MemorySwapMax=0', '--property=TasksMax=64', '--property=CPUQuota=100%',
                 '--user=mobile', '/usr/bin/python3', '/usr/local/lib/aglit/container-entry.py'],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                 start_new_session=True)
-            deadline = time.monotonic() + 30
+            deadline = time.monotonic() + 180
             while time.monotonic() < deadline:
                 if self.process.poll() is not None:
                     raise ValueError('The Linux image cannot start an isolated container')
                 try:
-                    value = run(['/usr/bin/machinectl', 'show', self.machine, '--property=Leader', '--value'], 5).stdout
+                    value = run(['/usr/bin/machinectl', 'show', self.machine, '--property=Leader', '--value'], 30).stdout
                     self.leader = int(value)
                     if self.leader > 1:
                         break
@@ -184,6 +232,7 @@ class Worker:
                 time.sleep(0.1)
             if not self.leader:
                 raise ValueError('Container namespace did not become ready')
+            diagnostic('namespace-ready')
             self.namespace = os.stat('/proc/%d/ns/pid' % self.leader).st_ino
             (self.directory / 'runtime-owner.json').write_text(json.dumps({'leader': self.leader, 'namespace': self.namespace, 'boot_id': Path('/proc/sys/kernel/random/boot_id').read_text().strip()}))
             # Separate user-mode NAT; host-loopback access is explicitly denied.
@@ -325,13 +374,21 @@ def main():
         return
     if os.geteuid() != 0 or not (BASE / 'usr/local/lib/aglit/agent.py').is_file():
         raise RuntimeError('An admitted container-enabled image is required')
+    diagnostic('broker-start')
     private_directory(ROOT)
-    channel = open('/dev/virtio-ports/ai.aglit.control', 'r+b', buffering=0)
+    port = Path('/dev/virtio-ports/ai.aglit.control')
+    deadline = time.monotonic() + 180
+    while not port.exists() and time.monotonic() < deadline:
+        time.sleep(0.1)
+    diagnostic('control-port-present' if port.exists() else 'control-port-missing')
+    channel = open(port, 'r+b', buffering=0)
+    diagnostic('control-open')
     try:
         while True:
             line = channel.readline(MAX_LINE + 1)
             if not line or len(line) > MAX_LINE or not line.endswith(b'\n'):
                 break
+            diagnostic('frame-read')
             frame = None
             try:
                 import agent
@@ -339,6 +396,7 @@ def main():
                 result = handle(frame)
                 reply = {'version': 1, 'id': frame['id'], 'result': result}
             except (ValueError, OSError, subprocess.SubprocessError) as error:
+                diagnostic('request-failed-' + type(error).__name__)
                 reply = {'version': 1, 'id': frame.get('id') if isinstance(frame, dict) else None, 'error': str(error)[:1024]}
             channel.write((json.dumps(reply) + '\n').encode())
     finally:

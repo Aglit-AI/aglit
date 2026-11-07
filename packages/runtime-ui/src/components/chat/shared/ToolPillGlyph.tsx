@@ -40,7 +40,7 @@ export const resolveCoreToolPillGlyph = (
   if (['exec_command', 'write_stdin', 'bash', 'shell_command', 'shell'].includes(normalized.toLowerCase())) {
     return <Terminal className={className} aria-hidden="true" />;
   }
-  if (normalized === 'p1_codex_browser') {
+  if (['p1_browser_use', 'p1_codex_browser'].includes(normalized)) {
     return <Globe className={className} aria-hidden="true" />;
   }
   if (!normalized || !normalized.startsWith('p1_')) {

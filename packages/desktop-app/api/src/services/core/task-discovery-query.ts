@@ -23,7 +23,6 @@ export type TaskDiscoveryPage = {
   next_cursor?: string;
 };
 export type AuthorizedTaskDiscoveryQuery = {
-  teamConfigurationId: string;
   employeeId: string;
   authorizedEmployeeIds?: string[];
   query: EmployeeTaskDiscoveryQuery;

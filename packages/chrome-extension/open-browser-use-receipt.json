@@ -1,0 +1,58 @@
+{
+  "kind": "aglit-open-browser-use-source-v1",
+  "repository": "https://github.com/iFurySt/open-browser-use",
+  "revision": "97ca258065fc285991c46a65007d823de2996fd9",
+  "upstreamVersion": "1.1.0",
+  "redistributionLicense": "MIT",
+  "nativeHost": "ai.aglit.browser_use",
+  "files": [
+    {
+      "upstreamPath": "apps/chrome-extension/background.js",
+      "path": "open-browser-use-background.js",
+      "bytes": 54975,
+      "upstreamSha256": "cee121532e6ec6a3f52eb3ffd8ab2e36a1ce6ce5e750c2549d63f34de1633420",
+      "sha256": "b1ea89ee6acade125d67d7e85674f1e9afbd3dd45cface9c0c897e595de4d42b"
+    },
+    {
+      "upstreamPath": "apps/chrome-extension/content-cursor.js",
+      "path": "content-cursor.js",
+      "bytes": 37891,
+      "upstreamSha256": "92686b2861fde79d268f077348018f82dce89402895aa02c4172683a8fa2445b",
+      "sha256": "8f938ebf16403ae8b92f795225c8f1add747307914b2b6f17530f53502434723"
+    },
+    {
+      "upstreamPath": "apps/chrome-extension/content-webmcp-bridge.js",
+      "path": "content-webmcp-bridge.js",
+      "bytes": 2708,
+      "upstreamSha256": "92a298af85471f3672732467788fa3646b9e9eb6a916d69382d417e57ea876ba",
+      "sha256": "92a298af85471f3672732467788fa3646b9e9eb6a916d69382d417e57ea876ba"
+    },
+    {
+      "upstreamPath": "apps/chrome-extension/content-webmcp-main.js",
+      "path": "content-webmcp-main.js",
+      "bytes": 12568,
+      "upstreamSha256": "106eedeb7602261f440bac43dd59f2981bc2df564932284bf88f9b1a077187a6",
+      "sha256": "106eedeb7602261f440bac43dd59f2981bc2df564932284bf88f9b1a077187a6"
+    },
+    {
+      "upstreamPath": "apps/chrome-extension/images/cursor-chat.png",
+      "path": "open-browser-use-cursor.png",
+      "bytes": 1843,
+      "upstreamSha256": "c575bc277bab1b09518433aa465be98a8c04b305fe78ed674bf016bfa350e491",
+      "sha256": "c575bc277bab1b09518433aa465be98a8c04b305fe78ed674bf016bfa350e491"
+    },
+    {
+      "upstreamPath": "LICENSE",
+      "path": "OPEN-BROWSER-USE-LICENSE",
+      "bytes": 1060,
+      "upstreamSha256": "0fdb775e00e6fdde23984b4f1184cd13c34135caac1e714ad489141c239704bc",
+      "sha256": "0fdb775e00e6fdde23984b4f1184cd13c34135caac1e714ad489141c239704bc"
+    }
+  ],
+  "modifications": [
+    "Aglit-owned native host name",
+    "Exact-tab focus, nondestructive handoff and session-release adapters",
+    "Owned input release during session cleanup",
+    "Aglit cursor asset path"
+  ]
+}

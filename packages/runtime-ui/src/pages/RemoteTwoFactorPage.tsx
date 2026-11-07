@@ -40,8 +40,11 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
   const cancel = useCallback(() => {
     generation.current++; clearPendingDeviceApproval(); account.current = null;
     setCode(''); setChallenges([]); setError(''); setStage('cancelled');
-    postToMobile({ type: 'mobileBackTapped' });
-    if (!(window as any).ReactNativeWebView) window.history.back();
+    setBusy(false);
+    // Employee selection pushes an in-document route on both web and mobile.
+    // Closing the native chat leaves that route on the cancelled challenge.
+    if (window.history.length > 1) window.history.back();
+    else postToMobile({ type: 'mobileBackTapped' });
   }, []);
 
   const finish = useCallback(async (approval: AcceptedDeviceApproval, current: () => boolean) => {

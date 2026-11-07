@@ -1,6 +1,6 @@
 import { parseSessionAssetReference, type ToolExecutionRecord } from '@aglit-ai/types';
 
-const deviceTools = new Set(['codex_native_cua', 'codex_native_browser', 'p1_codex_computer', 'p1_codex_browser', 'p1_iphone', 'p1_android']);
+const deviceTools = new Set(['codex_native_cua', 'codex_native_browser', 'p1_computer_use', 'p1_browser_use', 'p1_iphone', 'p1_android']);
 
 /** Native producers own these fields. A title or free-form text containing a
  * screenshot URL is not a capture receipt. */

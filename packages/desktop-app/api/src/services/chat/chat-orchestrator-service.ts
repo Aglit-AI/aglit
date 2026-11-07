@@ -5783,9 +5783,9 @@ configEnv.OPENAI_MODEL = requestedModel;
   ): boolean {
     const contexts = agentConfig?.toolIdToAgentSpecificToolContext as
       Record<string, unknown> | undefined;
-    return [['p1_codex_browser', 'p1_browser'], ['p1_codex_computer', 'p1_desktop']].every(([toolId, legacyId]) => {
+    return [['p1_browser_use', 'p1_browser', 'p1_codex_browser'], ['p1_computer_use', 'p1_desktop', 'p1_codex_computer']].every(([toolId, legacyId, codexLegacyId]) => {
       if (!this.hasToolAccess(agentConfig, toolId, disableTools)) return false;
-      return [toolId, legacyId].every(id => {
+      return [toolId, legacyId, codexLegacyId].every(id => {
         const context = contexts?.[id];
         if (context == null) return true;
         if (typeof context !== 'object' || Array.isArray(context)) return false;

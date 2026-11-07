@@ -1,3 +1,5 @@
+import { HoverScrollTitle } from '../chat/shared/HoverScrollTitle';
+import { EmployeeDeviceList } from './EmployeeDeviceList';
 import { resolveEmployeeSettingsTarget } from './employee-settings-target';
 import { PERSONAL_TEAM_NAME } from '@aglit-ai/runtime-api/provider/employee-profiles';
 import { MobileComputerEmployees, MobileEmployeeLoginFooter } from './MobileComputerEmployees';
@@ -612,12 +614,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
                       !devicePreviewFailed
                         ? devicePreviewSrc
                         : null;
-                    const deviceTypeLine = [
-                      formatDeviceTypeLine(device),
-                      ...(device.attachedDevices ?? []).map(attached => attached.displayName),
-                    ]
-                      .filter(Boolean)
-                      .join(' · ');
+                    const deviceTypeLine = formatDeviceTypeLine(device);
                     const tooltip = getDeviceTooltip(device, option.email, metaLine);
                     const href = getEmployeeOptionHref(device.deviceId);
                     return (
@@ -679,13 +676,20 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
                               </span>
                             ) : null}
                             {deviceTypeLine ? (
-                              <span className="mt-1 flex min-w-0 items-center gap-1.5 text-[11px] text-neutral-500">
-                                <DevicePlatformBrandIcon
-                                  platform={device.platform}
-                                  className="h-3 w-3 shrink-0 text-neutral-500"
-                                />
-                                <span className="truncate">{deviceTypeLine}</span>
-                              </span>
+                              <HoverScrollTitle holdToScroll pixelsPerSecond={18}
+                                className="mt-1 text-[11px] text-neutral-500">
+                                <span className="inline-flex items-center gap-3">
+                                <span className="inline-flex shrink-0 items-center gap-1.5">
+                                  <DevicePlatformBrandIcon
+                                    platform={device.platform}
+                                    className="h-3 w-3 shrink-0 text-neutral-500"
+                                  />
+                                  <span>{deviceTypeLine}</span>
+                                </span>
+                                <EmployeeDeviceList deviceId={device.deviceId} employeeName={option.label}
+                                  selected={isSelected} knownDevices={device.attachedDevices} />
+                                </span>
+                              </HoverScrollTitle>
                             ) : null}
                             {option.email ? (
                               <span className="mt-1 flex min-w-0 items-center gap-1.5 text-[11px] text-neutral-500">
@@ -733,6 +737,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
                             <Trash2 size={14} aria-hidden="true" />
                           </button>
                         )}
+
                       </div>
                     );
                   })}

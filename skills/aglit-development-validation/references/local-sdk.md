@@ -1,5 +1,11 @@
 # Local desktop SDK execution
 
+Select an available, currently registered local Dev device using
+[development environment identity](../../../docs/agent-guidance/development-environment.md#selecting-a-development-path).
+Lucas is retired; old Lucas URLs, IDs and QA records are not test assignments.
+Reuse the existing suitable Dev profile and verify its actual identity and source
+before tool execution. Do not create additional profiles to match historical names.
+
 - For local desktop tool execution, seeding, and smoke checks, use the typed SDK over localhost HTTP. The stable supervisor endpoint is preferred; use the token from `<userData>/ipc/sdk-ipc.json` only as the localhost HTTP authorization credential, not as a reason to select IPC transport.
 - In desktop dev, `/agents/:employeeId/tools/execute` is localhost-HTTP-first. IPC is a compatibility fallback only when explicitly requested with `AGLIT_SDK_TRANSPORT=ipc`; do not silently fall back to IPC after an HTTP failure.
 - An ended provider stream does not prove the native job is terminal. A bounded inspection can cancel its stream, and an error response can precede background recovery. Preserve that result and freshly observe the exact original session's job state before stopping its VM or replacing its app. Unknown/active work retains custody; do not infer completion from a timer or a released registry file alone.
@@ -187,7 +193,7 @@ transports.
 
 ## Windows Chrome launch failure before extension connection
 
-For `p1_codex_browser` returning `launch_failed`, distinguish the Windows app
+For `p1_browser_use` returning `launch_failed`, distinguish the Windows app
 launcher from the native extension handshake. Windows `Get-Process chrome` can
 select a child process with no MainWindowHandle even while Chrome windows and
 the extension are healthy. Waiting for that arbitrary process HWND adds ten

@@ -78,7 +78,9 @@ export function pipelinePageRedirect(url: URL, method: string): string | null {
       ? canonicalPipelinePagePath(path.slice('/pipeline'.length)) : null;
   const canonical = legacy ?? (url.hostname === 'pipelines.aglit.ai' ? canonicalPipelinePagePath(path) : null);
   if (canonical === null) return null;
-  const target = new URL('/?settings=pipelines', url.hostname.endsWith('.aglit.app') ? 'https://console.aglit.app' : 'https://console.aglit.ai');
+  const appOrigin = ['dev.aglit.ai', 'staging.aglit.ai'].includes(url.hostname) ? url.origin
+    : url.hostname.endsWith('.aglit.app') ? 'https://console.aglit.app' : 'https://console.aglit.ai';
+  const target = new URL('/?settings=pipelines', appOrigin);
   if (canonical !== '/') target.hash = canonical.startsWith('/p/') ? canonical : canonical.slice(1);
   return target.href;
 }

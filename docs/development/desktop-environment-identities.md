@@ -1,0 +1,24 @@
+# Desktop environment identities
+
+The opt-in `packages/desktop-app/electron-builder.environment.config.cjs` selects an explicit `AGLIT_DESKTOP_ENVIRONMENT=dev` or `staging`. It does not alter the ordinary Desktop or Mac App Store producers. Production keeps its existing identifiers and registrations.
+
+| Identity | Dev | Staging |
+| --- | --- | --- |
+| Bundle | ai.aglit.desktop.dev | ai.aglit.desktop.staging |
+| Profile | Aglit AI (Dev) | Aglit AI (Staging) |
+| Scheme | aglit-ai-dev | aglit-ai-staging |
+| API | https://dev.aglit.ai/api | https://staging.aglit.ai/api |
+| WebAuthn native host | com.aglit.desktop_webauthn.dev | com.aglit.desktop_webauthn.staging |
+| Browser native host | ai.aglit.browser_use.dev | ai.aglit.browser_use.staging |
+
+The signed package embeds the exact descriptor. Early initialization rejects conflicting runtime identity settings and profile overrides, scopes SDK broker cleanup to this environment, and supplies matching API defaults. Account-server selection remains the protected canonical bootstrap; application identity does not grant access or transfer existing credentials.
+
+The existing source-bound Chrome resource producer derives namespaced native-host resources before hashing its exact packaging receipt. The upstream Open Browser Use revision and upstream SHA remain intact; the adapted resource hash and host name reflect the namespaced output. The existing managed-unpacked installer generates or recovers the private identity in this environment's profile, so its extension ID persists without sharing production's store identity. Both scoped hosts admit only that prepared extension. Native socket authentication and popup sender validation remain required. The manifest adds neither externally-connectable websites nor declarative content scripts; broad browser permissions remain browser-control capabilities, not account authorization.
+
+## Qualification and activation
+
+Do not package an existing production renderer as a different environment. Build the full normal `build:app` input graph from a clean admitted source projection with environment-specific public renderer variables (`VITE_APP_HOST`, `VITE_PUBLIC_DOMAIN`, `VITE_PUBLIC_API_URL`, `VITE_APP_ORIGIN`, and `VITE_APP_SCHEME`), using the existing build resource and signing guards. Then select the environment builder config through the normal Electron packaging wrapper. Inspect the actual compiled renderer/provider callbacks, signed bundle identifier, embedded descriptor, helper identifiers, profile, scheme, and broker before installing. No existing installation is overwritten by this producer.
+
+This source support is not coexistence acceptance. Before declaring Dev/Stage/Prod safe in one Chrome profile, read back all three actual extension IDs, both native-host registrations per environment, exact allowed_origins, wrapper/profile/socket destinations, and perform an authenticated browser-to-own-app operation. Prove another environment cannot receive that operation, and that launching or quitting one app leaves the other brokers running. Preserve normal OS permission prompts.
+
+The existing Host MAS producer remains `ai.aglit.desktop.store`, including current Dev-labeled installations. It needs separately registered bundle identities and matching provisioning/signing qualification before MAS environment coexistence can be claimed. This change does not fork that producer or migrate TCC, accounts, Chrome registrations, or existing apps.

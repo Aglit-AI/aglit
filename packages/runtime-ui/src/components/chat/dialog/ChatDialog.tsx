@@ -1,6 +1,6 @@
 import { AvatarBackdrop } from '../avatar/AvatarBackdrop';
 import { resolveAvatarVoice } from '../avatar/resolveAvatarVoice';
-import { defaultStorybookForEmployee, generatedEmployeeVoiceGender } from '@aglit-ai/types';
+import { defaultStorybookForEmployee, withStorybookVoiceDefaults } from '@aglit-ai/types';
 import { LucasAvatarScene } from '../avatar/LucasAvatarScene';
 import { useStorybook } from '../avatar/useStorybook';
 import { useCodexVoiceAvailability } from '../../../hooks/useCodexVoiceAvailability';
@@ -3070,7 +3070,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     if (!isPrivateNativeRuntimeView() && (!configuredVoiceProvider || configuredVoiceProvider === 'system'))
       void useProviderSettingsStore.getState().refresh().catch(() => {});
   }, [configuredVoiceProvider, employeeId]);
-  const sessionVoiceProvider = storeActiveSession?.provider ?? currentSession?.sessionContext.providerSettings?.chatProvider;
+  const sessionVoiceProvider = storeActiveSession?.provider ?? currentSession?.sessionContext?.providerSettings?.chatProvider;
   const effectiveVoiceProvider = sessionVoiceProvider && sessionVoiceProvider !== 'system'
     ? sessionVoiceProvider : configuredVoiceProvider;
   const voiceAvailable = useCodexVoiceAvailability(
@@ -3779,6 +3779,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     avatarDefaults
   );
   useEffect(() => { setAvatarVisible(false); }, [employeeId, sessionIdForStreams, isVoiceMode]);
+  const avatarPresentationWasEnabled = useRef(false);
+  useEffect(() => {
+    if (!sessionIdForStreams || (!isVoiceMode && !avatarPresentationWasEnabled.current)) return;
+    avatarPresentationWasEnabled.current = isVoiceMode && avatarVisible;
+    void runAvatarTool({ action: 'set_enabled', enabled: isVoiceMode && avatarVisible }).catch(() => {});
+    return () => { if (isVoiceMode && avatarVisible) void runAvatarTool({ action: 'set_enabled', enabled: false }).catch(() => {}); };
+  }, [runAvatarTool, sessionIdForStreams, isVoiceMode, avatarVisible]);
   const resolveVoiceProviderSettings = useCallback(
     async () => {
       const provider = await resolveTeamRealtimeVoiceSettings(
@@ -3791,14 +3798,15 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       // Missing avatar tools must not prevent ordinary voice on phone-local runtimes.
       const avatarVoice = await resolveAvatarVoice(() => runAvatarTool({ action: 'get' }), avatarSettings.voice);
       return {
-        ...provider,
-        voiceGender: provider?.voiceGender ?? generatedEmployeeVoiceGender(resolvedAgentName),
+        ...withStorybookVoiceDefaults(resolvedAgentName, provider),
         ...(avatarVoice ? { realtimeVoice: avatarVoice } : {}),
       };
     },
     [agent?.providerSettings, voiceTeamId, sourceManagedVoice, resolvedAgentName, runAvatarTool, avatarSettings.voice]
   );
 
+  const [voiceInputDetected, setVoiceInputDetected] = useState(false);
+  useEffect(() => { setVoiceInputDetected(false); }, [isVoiceMode, employeeId, sessionIdForStreams]);
   const {
     recordingState,
     speakText: speakOAuthText,
@@ -3831,9 +3839,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     wakeWords: resolvedWakeWords, // Prefer prop (from overlay init) over agent config
     summonedViaWakeWord,
     onRealtimeTranscript: text => {
+      if (text.trim()) setVoiceInputDetected(true);
       setVoiceTranscription(text.trim() || null);
     },
     onRealtimeTurn: text => {
+      if (text.trim()) setVoiceInputDetected(true);
       const trimmed = text.trim();
       if (!trimmed) return;
       setVoiceTranscription(trimmed);
@@ -3850,6 +3860,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       }
     },
     onTranscription: text => {
+      if (text.trim()) setVoiceInputDetected(true);
       const trimmed = text.trim();
       if (!trimmed || trimmed.length < 2) {
         return;
@@ -3929,6 +3940,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       }
     },
     onPartialTranscription: text => {
+      if (text.trim()) setVoiceInputDetected(true);
       const trimmed = text.trim();
       if (!trimmed) {
         return;
@@ -7025,7 +7037,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       )}
       {isVoiceMode && avatarVisible && (
         <div className="absolute inset-0 z-10 flex flex-col overflow-hidden">
-          <LucasAvatarScene asset={avatarSettings.avatar} background={{ color: 'transparent' }} speaking={effectiveTTSPlaying} listening={recordingState === 'recording'} audioLevel={outputAudioLevel} />
+          <LucasAvatarScene actions={avatarSettings.actions} activeAction={avatarSettings.activeAction} asset={avatarSettings.avatar} background={{ color: 'transparent' }} speaking={effectiveTTSPlaying} listening={recordingState === 'recording'} audioLevel={outputAudioLevel} />
         </div>
       )}
       <div className={isVoiceMode && avatarVisible ? 'invisible pointer-events-none relative flex flex-1 min-h-0 flex-col' : 'relative flex flex-1 min-h-0 flex-col'} aria-hidden={isVoiceMode && avatarVisible || undefined} inert={isVoiceMode && avatarVisible || undefined}>
@@ -7061,6 +7073,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             : 'px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 sm:px-5 sm:pb-[max(1rem,env(safe-area-inset-bottom))] sm:pt-4'
         } ${windowed && !isMiniChatDialog ? 'chat-chrome-main-gradient rounded-b-[16px]' : ''}`}
       >
+        {isVoiceMode && recordingState === 'recording' && !voiceInputDetected && (
+          <p role="status" aria-live="polite" className={isPublicLayout ? 'mb-2 text-center text-xs text-neutral-600' : 'mb-2 text-center text-xs text-slate-300'}>
+            You can speak now
+          </p>
+        )}
         {audioPlayback ? (
           <SessionAudioPlayer playback={audioPlayback} onDismiss={dismissAudioPlayback} />
         ) : null}

@@ -1,3 +1,4 @@
+import { holdPrivateMetroRefresh } from '../../voice/privateMetroRefresh';
 import { MobileStartupStatus } from '../MobileStartupStatus';
 import { ACCOUNT_SESSION_SYNC_PATH } from '@aglit-ai/types';
 import { mobileAppBoundDomains } from '../../config/mobileBrowserPolicy';
@@ -82,6 +83,11 @@ export function MobileAuthenticatedWebViewPage({
 }: MobileAuthenticatedWebViewPageProps): React.JSX.Element {
   // A roster/loading transition may hide the shell without discarding its document.
   // The native bridge revokes account scope without replacing the document.
+  const authRefreshRelease = useRef<(() => void) | null>(null);
+  useEffect(() => () => {
+    authRefreshRelease.current?.();
+    authRefreshRelease.current = null;
+  }, []);
   const retainedDocumentReady = useRef(false);
   const retainedSource = useRef(source);
   if (!retainedSource.current && source && 'uri' in source && isTrustedMobileWebUrl(source.uri, TRUSTED_MOBILE_WEB_ORIGIN)) retainedSource.current = source;
@@ -105,7 +111,23 @@ export function MobileAuthenticatedWebViewPage({
   const documentBridgeScript = buildMobileWebViewDocumentBridge(
     guardMobileWebViewScript(bridgeScript, TRUSTED_MOBILE_WEB_ORIGIN),
     `${bridgeRevisionRef.current.instance}-${bridgeRevisionRef.current.revision}`
-  );
+  ) + (__DEV__ ? guardMobileWebViewScript(`
+    // Report only challenge visibility, never code contents. Keep watching after
+    // startup readiness so late employee verification is protected as well.
+    if (!window.__aglitAuthRefreshObserver) {
+      let previous;
+      const report = (force = false) => {
+        const active = Boolean(document.querySelector('[data-aglit-auth-challenge="true"],input[autocomplete="one-time-code"]'));
+        if (!force && active === previous) return;
+        previous = active;
+        window.ReactNativeWebView?.postMessage(JSON.stringify({type:'mobileAuthRefreshHold',active}));
+      };
+      window.__aglitReportAuthRefreshState = () => report(true);
+      window.__aglitAuthRefreshObserver = new MutationObserver(() => report());
+      window.__aglitAuthRefreshObserver.observe(document, {childList:true,subtree:true,attributes:true,attributeFilter:['data-aglit-auth-challenge','autocomplete']});
+    }
+    window.__aglitReportAuthRefreshState();
+  `, TRUSTED_MOBILE_WEB_ORIGIN) : '');
   useEffect(() => {
     // Commit new employee/auth state without reloading the WebView or waiting
     // for another navigation callback. Duplicate document installs are inert.
@@ -226,7 +248,18 @@ export function MobileAuthenticatedWebViewPage({
           token?: unknown;
           hasEmployeeSelector?: unknown;
           hasAuthChallenge?: unknown;
+          active?: unknown;
         };
+        if (__DEV__ && message.type === 'mobileAuthRefreshHold') {
+          if (Object.keys(message).length !== 2) return;
+          if (message.active === true && !authRefreshRelease.current) authRefreshRelease.current = holdPrivateMetroRefresh();
+          else if (message.active === false) {
+            const release = authRefreshRelease.current;
+            authRefreshRelease.current = null;
+            release?.();
+          }
+          return;
+        }
         if (message.type === 'mobileOpenExternalUrl' && Object.keys(message).length === 2 && typeof message.url === 'string' && message.url.length <= 8192) {
           if (!openLegalDocument(message.url)) {
             const url = message.url.startsWith('mailto:') ? message.url : externalMobileWebUrl(message.url);
@@ -492,7 +525,7 @@ export function MobileAuthenticatedWebViewPage({
       />
       {/* The loaded document owns loading presentation. Native controls are only
           a fallback when the document fails or never presents its shared shell. */}
-      {((!ready && !shellVisible && (!__DEV__ || !documentLoaded)) || webViewFailed || failureMessage) ? (
+      {((!ready && !shellVisible) || webViewFailed || failureMessage) ? (
         <View pointerEvents="auto" style={styles.mobileWebShellLoadingOverlay}>
           {recoveryContent}
         </View>

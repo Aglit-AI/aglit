@@ -100,6 +100,7 @@ export const snapshotToLiveStreamEvent = (
     appName: snapshot.appName,
     appIcon: snapshot.appIcon ?? null,
     type: snapshot.type,
+    captureTransport: snapshot.captureTransport,
     windowId:
       (typeof snapshot.windowId === 'string' && snapshot.windowId.trim().length > 0
         ? snapshot.windowId

@@ -8,6 +8,23 @@ const normalizeOptionalString = (value: unknown): string | null => {
   return trimmed.length > 0 ? trimmed : null;
 };
 
+// Identifiers remain available in resolvedToolId; visible names are prose.
+const readableToolDisplayName = (value: string): string => {
+  const known: Record<string, string> = {
+    p1_computer_use: 'Desktop', p1_codex_computer: 'Desktop',
+    p1_browser_use: 'Browser', p1_codex_browser: 'Browser',
+    get_app_state: 'Inspect app state', getUserTabs: 'List browser tabs',
+    executeCdp: 'Run browser command', createTab: 'Open browser tab',
+  };
+  if (known[value]) return known[value];
+  if (!value.includes('_') && !/^[a-z][a-zA-Z0-9]*[A-Z]/.test(value))
+    return /^[a-z]+$/.test(value) ? value.charAt(0).toUpperCase() + value.slice(1) : value;
+  const words = value.replace(/^p\d+_/, '').replace(/^mcp__/, '').replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/_+/g, ' ').replace(/\s+/g, ' ').trim()
+    .replace(/\b(api|mcp|ssh|url|id|vm|js|pdf|cdp|dom)\b/gi, word => word.toUpperCase());
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : 'Tool';
+};
+
 export const createToolPresentation = (params: {
   toolName?: unknown;
   resolvedToolId?: unknown;
@@ -22,7 +39,7 @@ export const createToolPresentation = (params: {
     normalizeOptionalString(params.resolvedToolId) ??
     normalizeOptionalString(params.toolName) ??
     'tool';
-  const displayName = normalizeOptionalString(params.displayName) ?? resolvedToolId;
+  const displayName = readableToolDisplayName(normalizeOptionalString(params.displayName) ?? resolvedToolId);
   return {
     resolvedToolId,
     displayName,
@@ -77,7 +94,7 @@ export const resolveToolPresentationAppIcon = (params: {
   const appId = normalizeOptionalString(params.appId)?.toLowerCase();
   const tool = normalizeOptionalString(params.nativeToolName) ?? normalizeOptionalString(params.resolvedToolId);
   // A known Chrome browser identity cannot be replaced by the visited page's favicon.
-  if (['chrome', 'com.google.chrome', 'chrome.exe'].includes(appId ?? '') || tool === 'p1_codex_browser') return COMPUTER_APP_ICONS.chrome;
+  if (['chrome', 'com.google.chrome', 'chrome.exe'].includes(appId ?? '') || ['p1_browser_use', 'p1_codex_browser'].includes(tool ?? '')) return COMPUTER_APP_ICONS.chrome;
   const supplied = normalizeOptionalString(params.appIcon);
   if (supplied) return supplied;
   if (['safari', 'com.apple.safari'].includes(appId ?? '')) return COMPUTER_APP_ICONS.safari;

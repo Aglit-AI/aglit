@@ -128,25 +128,6 @@ export class DesktopWebAuthnBridge {
     } finally { this.observing = false; }
   }
 
-  /** Separate native capability: never enables a passkey lease or site scripting. */
-  async focusTab(tabId:number):Promise<{success:boolean;error?:string}> {
-    if(!Number.isSafeInteger(tabId)||tabId<=0||this.disposed||this.queuedOperations>=8)return{success:false,error:'Native tab focus unavailable.'};
-    this.queuedOperations++;
-    try{
-      if(this.closing)await this.closing;
-      if(!this.init)this.init=this.start().catch(async error=>{this.server?.close();this.server=null;await this.cleanup();this.init=null;throw error;});
-      await this.init;
-      const deadline=Date.now()+5000;
-      while(!this.socket&&Date.now()<deadline&&!this.disposed)await new Promise(resolve=>setTimeout(resolve,100));
-      if(!this.socket||!this.socketFocus||this.sockets.size!==1||this.disposed)throw Error('One verified Chrome focus connection required.');
-      const original=this.socket;
-      await this.sendCommand({type:'focus-tab',tabId});
-      if(this.socket!==original||this.disposed)throw Error('Original Chrome focus connection changed.');
-      return{success:true};
-    }catch{return{success:false,error:'Exact native Chrome tab focus could not be verified.'};}
-    finally{this.queuedOperations--;}
-  }
-
   private rejectObservation(): void {
     if (!this.observation) return;
     clearTimeout(this.observation.timer);

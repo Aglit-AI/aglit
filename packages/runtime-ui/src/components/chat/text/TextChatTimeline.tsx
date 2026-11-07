@@ -1330,9 +1330,10 @@ export function buildTimelineItems(
         session.toolExecutions.filter(tool => !isComposerDeliveryExecution(tool))
       )
     : [];
-  const filteredTools = hidePrewarmGreeting
-    ? visibleTools.filter(tool => !shouldSuppressPrewarmTool(tool))
-    : visibleTools;
+  // Greeting suppression applies to assistant greeting text, not the audited
+  // action history. SDK/native actions may legitimately precede the first user
+  // message and must remain inspectable when this chat is opened directly.
+  const filteredTools = visibleTools;
   const actionableTools = filteredTools.filter(isActionableTimelineTool);
   const userItems = items
     .filter(
@@ -1356,6 +1357,27 @@ export function buildTimelineItems(
     (tool, toolIndex) =>
       !attachedToolKeys.has(resolveToolExecutionKey(tool, `detached-${toolIndex}`))
   );
+  const firstUserMs = sortedUserItems[0]?.timestamp.getTime();
+  const toolsBeforeFirstUser = firstUserMs === undefined
+    ? []
+    : detachedTools.filter(tool => resolveToolTimestamp(tool) < firstUserMs);
+  if (toolsBeforeFirstUser.length > 0) {
+    const fallbackThought = resolveFallbackToolThought(toolsBeforeFirstUser);
+    const timestamp = new Date(Math.max(...toolsBeforeFirstUser.map(resolveToolTimestamp)));
+    items.push({
+      type: 'message',
+      timestamp,
+      data: {
+        role: 'assistant',
+        content: fallbackThought?.text ?? '',
+        timestamp,
+        messageType: 'thought',
+        metadata: { isReasoning: true },
+        tools: toolsBeforeFirstUser,
+      },
+    });
+    hasAssistantMessage = true;
+  }
   if (detachedTools.length > 0 && sortedUserItems.length > 0) {
     const sortedTools = [...detachedTools].sort(compareToolsByTimelineAsc);
     let toolCursor = 0;

@@ -25,8 +25,8 @@ const keyChord = (args: Record<string, any>): string => {
 /** Local custom-tool adapter. Only native registry calls cross the authenticated boundary.
  * Native page evaluation remains read-only; there is no legacy execution fallback. */
 export async function adaptNativeControl(request: Request, invoke: Invoke, unwrap: Unwrap): Promise<unknown> {
-  const browser = request.toolName === 'p1_codex_browser';
-  const computer = request.toolName === 'p1_codex_computer';
+  const browser = request.toolName === 'p1_browser_use';
+  const computer = request.toolName === 'p1_computer_use';
   const args = request.args as Record<string, any>;
   const action = identifier(args.action);
   if ((!browser && !computer) || (action && directActions.has(action) && (action !== 'focus' || typeof args.stream_id === 'string'))) return invoke(request);

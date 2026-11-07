@@ -4,7 +4,7 @@ import { IsolatedRenderer, type RendererHandle } from './IsolatedRenderer';
 import { TERMINAL_DOCUMENT } from './generated/local-ui-documents';
 
 export type TerminalDisplayHandle = { focus(): void };
-/** xterm renders the shell prompt; execution stays in the scoped native terminal. */
+/** xterm renders the prompt; its Android input adapter diffs IME composition. Execution stays native. */
 export const TerminalDisplay = forwardRef<TerminalDisplayHandle, { text: string; onData(data: string): void }>(function TerminalDisplay({ text, onData }, ref) {
   const renderer = useRef<RendererHandle>(null), scroll = useRef<ScrollView>(null);
   const render = () => renderer.current?.send({ type: 'render', text: text.slice(-64000) });

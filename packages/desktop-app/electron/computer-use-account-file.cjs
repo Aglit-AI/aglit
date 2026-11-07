@@ -1,0 +1,58 @@
+'use strict';
+const fs=require('node:fs'),path=require('node:path');
+const {execFileSync}=require('node:child_process');
+const unavailable=()=>Error('Original account credential unavailable');
+function windowsAccountCustody(home,file){
+ const script=String.raw`$ErrorActionPreference='Stop'
+$r=[Console]::In.ReadToEnd()|ConvertFrom-Json
+$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$trusted=@($sid,'S-1-5-18','S-1-5-32-544')
+$sandbox=$null
+try {
+ $group=[Security.Principal.NTAccount]::new([Environment]::MachineName,'CodexSandboxUsers')
+ $sandbox=$group.Translate([Security.Principal.SecurityIdentifier]).Value
+} catch {}
+foreach($p in @($r.home,$r.file)) {
+ $item=Get-Item -LiteralPath $p -Force
+ if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Canonical native account required'}
+ $acl=Get-Acl -LiteralPath $p
+ $owner=$acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
+ if(($p -eq $r.file -and $owner -ne $sid) -or ($p -eq $r.home -and $owner -notin $trusted)){throw 'Original account owner required'}
+ foreach($ace in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
+  if($ace.AccessControlType -ne 'Allow'){continue}
+  $who=$ace.IdentityReference.Value
+  if($who -in $trusted){continue}
+  # Codex's existing Windows sandbox group may read its owner's login, but
+  # must not be able to replace it, change its ACL or take ownership.
+  if($sandbox -and $who -eq $sandbox -and (([long]$ace.FileSystemRights -band 0xD0116) -eq 0)){continue}
+  throw 'Private native account ACL required'
+ }
+}
+[Console]::Write('private')`;
+ const powershell=path.join(process.env.SystemRoot||'C:\\Windows','System32/WindowsPowerShell/v1.0/powershell.exe');
+ let result;try{result=execFileSync(powershell,['-NoLogo','-NoProfile','-NonInteractive','-Command',script],
+  {input:JSON.stringify({home,file}),encoding:'utf8',windowsHide:true,timeout:10000,maxBuffer:4096,stdio:['pipe','pipe','pipe'],env:{...process.env,PSModulePath:path.join(path.dirname(powershell),'Modules')}});}catch{throw unavailable();}
+ if(result!=='private')throw unavailable();
+}
+/** Read the original OS user's account in place. No credential copying, ACL
+ * mutation, login, refresh or fallback to a different account is performed. */
+function readComputerUseAccountCredential(home){
+ const file=path.join(home,'auth.json');
+ const same=(a,b)=>process.platform==='win32'?a.toLowerCase()===b.toLowerCase():a===b;
+ if(!path.isAbsolute(home)||!same(fs.realpathSync(home),home)||!same(fs.realpathSync(file),file))throw unavailable();
+ const parent=fs.lstatSync(home),named=fs.lstatSync(file);
+ if(!parent.isDirectory()||parent.isSymbolicLink()||!named.isFile()||named.isSymbolicLink()||named.nlink!==1||named.size<1||named.size>1048576)throw unavailable();
+ if(process.platform==='win32')windowsAccountCustody(home,file);
+ else if(parent.uid!==process.getuid()||parent.mode&0o022||named.uid!==process.getuid()||named.mode&0o077)throw unavailable();
+ const fd=fs.openSync(file,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0));let bytes;
+ try{
+  const before=fs.fstatSync(fd);
+  if(before.dev!==named.dev||before.ino!==named.ino||before.size!==named.size)throw unavailable();
+  bytes=fs.readFileSync(fd);const after=fs.fstatSync(fd),current=fs.lstatSync(file),directory=fs.lstatSync(home);
+  if(after.size!==before.size||after.mtimeMs!==before.mtimeMs||after.ctimeMs!==before.ctimeMs||current.dev!==before.dev||current.ino!==before.ino||current.nlink!==1||directory.dev!==parent.dev||directory.ino!==parent.ino)throw unavailable();
+  if(process.platform==='win32')windowsAccountCustody(home,file);
+  else if(current.uid!==process.getuid()||current.mode&0o077||directory.uid!==process.getuid()||directory.mode&0o022)throw unavailable();
+  return bytes;
+ }catch(error){bytes?.fill(0);throw error;}finally{fs.closeSync(fd);}
+}
+module.exports={readComputerUseAccountCredential};

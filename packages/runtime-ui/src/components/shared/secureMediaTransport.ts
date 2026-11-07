@@ -30,6 +30,8 @@ export const fetchDeviceScopedMedia = async (
       const assetPath = target.pathname.startsWith('/session-assets/')
         ? `/remote-access/api${target.pathname}`
         : target.pathname;
+      // Renderer cache keys are not part of the closed native asset capability.
+      target.searchParams.delete('employeePreviewRefresh');
       const image = await requestNativeDeviceAssetRead({
         deviceId,
         path: `${assetPath}${target.search}`,

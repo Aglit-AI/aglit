@@ -303,7 +303,7 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
         payload.jsonrpc!=='2.0'||typeof payload.id!=='string'||payload.id.length>256||payload.method!=='tools/call'||
         !payload.params||Object.keys(payload.params).some(key=>!['name','arguments'].includes(key))||
         typeof payload.params.name!=='string'||payload.params.name.length>256||
-        (!managed&&!['p1_task','p1_chat','p1_todo','p1_approvals','p1_system','p1_vm','p1_terminal','p1_file','p1_codex_browser','p1_codex_computer'].includes(payload.params.name))||
+        (!managed&&!['p1_task','p1_chat','p1_todo','p1_approvals','p1_system','p1_vm','p1_terminal','p1_file','p1_browser_use','p1_computer_use'].includes(payload.params.name))||
         !payload.params.arguments||typeof payload.params.arguments!=='object'||Array.isArray(payload.params.arguments))throw Error('Closed native product tool input required');
     if(managed&&!Object.prototype.hasOwnProperty.call(TOOL_SCHEMAS,payload.params.name))
       managedCustomTool={id:payload.params.name,args:payload.params.arguments};
@@ -375,7 +375,7 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
     // A completed turn does not revoke the original operator's exact saved target.
     // The SDK/native owner and persisted chat grant this one action, not source hints.
     const ownerNativeFocus=!managed&&process.platform==='darwin'&&payload._meta?.source==='user'&&
-      ['p1_codex_browser','p1_codex_computer'].includes(payload.params.name)&&toolAction==='focus';
+      ['p1_browser_use','p1_computer_use'].includes(payload.params.name)&&toolAction==='focus';
     if(ownerNativeFocus){
       const sessionId=payload.context?.sessionId;
       if(params.employeeId!==receipt.employeeId||payload.context?.employeeId!==receipt.employeeId||
@@ -391,19 +391,19 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
       assertOwnedNativeFocus=async()=>{
         assertCanonicalChatScope({userDataPath:storageRoot,sessionId,authorizedEmployeeId:receipt.employeeId,
           requirePersistedScope:true,authorizedDeviceId:deviceId});
-        await getCodexNativeControlService().assertFocusStream(context,args.stream_id,payload.params.name==='p1_codex_browser');
+        await getCodexNativeControlService().assertFocusStream(context,args.stream_id,payload.params.name==='p1_browser_use');
       };
       await assertOwnedNativeFocus();
     }
     const nativeCustomerControl=!managed&&!ownerTodoCancellation&&!ownerNativeFocus && (
-      ['p1_codex_browser','p1_codex_computer','p1_terminal','p1_file','p1_todo'].includes(payload.params.name) ||
+      ['p1_browser_use','p1_computer_use','p1_terminal','p1_file','p1_todo'].includes(payload.params.name) ||
       payload.params.name==='p1_system'&&['speak','wait','view_tool_result','view_action_input_schema','respond_to_user'].includes(toolAction));
     if(nativeCustomerControl){
       if(params.employeeId!==receipt.employeeId)
         throw Error('Original configured native tool required');
       if(payload.params.name==='p1_todo'&&!['add','view','mark_done'].includes(toolAction))throw Error('Canonical native session todo action required');
       if(payload.params.name==='p1_system'&&toolAction==='view_action_input_schema'&&
-         !['p1_task','p1_chat','p1_todo','p1_approvals','p1_system','p1_vm','p1_terminal','p1_file','p1_codex_browser','p1_codex_computer'].includes(payload.params.arguments.tool_name??payload.params.arguments.toolName))throw Error('Native schema target denied');
+         !['p1_task','p1_chat','p1_todo','p1_approvals','p1_system','p1_vm','p1_terminal','p1_file','p1_browser_use','p1_computer_use'].includes(payload.params.arguments.tool_name??payload.params.arguments.toolName))throw Error('Native schema target denied');
       const sessionId=payload.context?.sessionId;
       if(typeof sessionId!=='string'||payload.context?.employeeId!==receipt.employeeId||
          payload._meta?.sessionId!==sessionId||payload._meta?.conversationSessionId!==sessionId||

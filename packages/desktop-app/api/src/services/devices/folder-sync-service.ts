@@ -24,7 +24,6 @@ export class FolderSyncService {
   readonly account: AccountFolderSync;
   private inventory?: { ownerId: string; sessionId: string; expires: number; devices: Set<string> };
   constructor(private readonly storage: FileStorageManager) {
-    if (process.env.AGLIT_FOLDER_SYNC_PAUSED === '1') throw Error('Folder synchronization is paused for migration (AGLIT_FOLDER_SYNC_PAUSED=1)');
     this.engine = new FolderSyncCore({ profile: storage.userDataPath,
       authorize: scope => this.authorize(scope),
       connection: async (scope, folderId) => ({ device_id: scope.deviceId, employee_id: scope.employeeId, folder_id: folderId,
@@ -107,12 +106,12 @@ export class FolderSyncService {
       seen.add(key);
       const listed = await this.engine.list(record.scope);
       folders.push(...listed.filter(folder => records.some(candidate => candidate.folder.id === folder.id &&
-        (candidate.folder.role === 'share' ? candidate.folder.path : this.engine.locations(candidate.employeeId, candidate.folder.id).source) === folder.local_path)));
+        (candidate.folder.path || this.engine.locations(candidate.employeeId, candidate.folder.id).source) === folder.local_path)));
     }
     const fingerprint = folders.length > 0 ? (await readRemoteDeviceIdentity(this.storage.userDataPath)).fingerprint : undefined;
     return { employee_id: scope.employeeId, ...(this.account.error ? { account_error: this.account.error.slice(0,512) } : {}), folders: folders.map(folder => {
       const record = records.find(record => record.scope.ownerId === scope.ownerId && record.scope.employeeId === scope.employeeId &&
-        record.folder.id === folder.id && (record.folder.role === 'share' ? record.folder.path : this.engine.locations(record.employeeId, folder.id).source) === folder.local_path);
+        record.folder.id === folder.id && (record.folder.path || this.engine.locations(record.employeeId, folder.id).source) === folder.local_path);
       if (!record) throw Error('Folder configuration changed; refresh synced folders');
       return { ...folder, ...(fingerprint ? { connection: { device_id: record.scope.deviceId, employee_id: record.scope.employeeId, folder_id: folder.id, identity_fingerprint: fingerprint,
       } } : {}) };
@@ -122,11 +121,6 @@ export class FolderSyncService {
 
 export function folderSync(storage: FileStorageManager) {
   const services = registry[registryKey] ??= new Map();
-  if (process.env.AGLIT_FOLDER_SYNC_PAUSED === '1') {
-    const active = services.get(storage.userDataPath);
-    if (active) { active.account.stop(); active.engine.stop(); services.delete(storage.userDataPath); }
-    throw Error('Folder synchronization is paused for migration (AGLIT_FOLDER_SYNC_PAUSED=1)');
-  }
   let service = services.get(storage.userDataPath);
   if (service && service.engineVersion !== 'automerge-account-disk-v12') { service.account?.stop(); service.engine.stop(); services.delete(storage.userDataPath); service = undefined; }
   if (!service) { service = new FolderSyncService(storage); services.set(storage.userDataPath, service); }

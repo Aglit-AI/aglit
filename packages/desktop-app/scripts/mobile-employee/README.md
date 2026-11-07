@@ -4,7 +4,7 @@ Employees keep their existing VM, accounts and chat runtime. Attach an iPhone in
 the existing **Agent settings → Equipment** section. The original physical host
 owns pairing, native video capture and the private iOS bridge.
 
-`p1_codex_computer` accepts an optional `device_id` for an attached phone with
+`p1_computer_use` accepts an optional `device_id` for an attached phone with
 `execute`, `capture` and `close`. Initialize with
 `globalThis.phone = await cua.getApp('iPhone');` and read the returned API
 documentation. Use the same `device_id` on subsequent calls. Omitting it keeps

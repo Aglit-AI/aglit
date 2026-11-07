@@ -17,12 +17,27 @@ async function listenLazyVite({port, create}) {
   };
   const listener = net.createServer({pauseOnConnect: true}, socket => {
     track(socket);
-    starting ||= (async () => {
-      vite = await create();
-      if (closed) throw Error('Development listener closed during initialization');
-      await vite.listen();
-      return vite;
-    })();
+    if (!starting) {
+      const attempt = (async () => {
+        let candidate;
+        try {
+          candidate = await create();
+          if (closed) throw Error('Development listener closed during initialization');
+          await candidate.listen();
+          vite = candidate;
+          return candidate;
+        } catch (error) {
+          // A rejected startup must not poison this stable listener forever.
+          // Release the failed graph before allowing the next request to retry.
+          await candidate?.close().catch(() => {});
+          throw error;
+        }
+      })();
+      starting = attempt;
+      void attempt.catch(() => {
+        if (starting === attempt) starting = undefined;
+      });
+    }
     void starting.then(async server => {
       if (closed || socket.destroyed) return;
       // Vite briefly clears its HTTP listener while re-optimizing dependencies.

@@ -204,3 +204,5 @@ exports.ROOT_GENERAL_SKILLS.push(exports.ROOT_DEVICE_CONTROL_SKILL);
 
 const { ROOT_STORYBOOK_AVATAR_SKILL } = require('./storybook-avatar.cjs');
 exports.ROOT_GENERAL_SKILLS.push(ROOT_STORYBOOK_AVATAR_SKILL);
+
+exports.ROOT_GENERAL_SKILLS.push({ id: 'avatar_emotions', name: 'Avatar emotions', description: 'List and use available emotions when avatar mode is enabled.', kind: 'general', tags: ['avatar','emotion'], content: "When avatar mode is enabled, list available emotions/animations using p1_avatar get and read state.actions. Use play_action with an appropriate existing name while responding. Keep reactions subtle and bounded; do not invent missing expressions or treat a bounce as a facial smile. If no suitable emotion exists, continue normally.", actions: [] });

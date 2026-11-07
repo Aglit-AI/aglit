@@ -327,7 +327,7 @@ await executeTool({
 ### Browser Automation
 
 Use the SDK compatibility adapter for structured browser actions. The adapter executes
-only `p1_codex_browser` registry calls, preserves chat authorization and approvals,
+only `p1_browser_use` registry calls, preserves chat authorization and approvals,
 and returns the exact native tab ID. Page evaluation is read-only; use native
 click/fill actions to change a page.
 
@@ -335,7 +335,7 @@ click/fill actions to change a page.
 import { executeNativeControl, unwrapNativeControlResult } from '@aglit-ai/sdk';
 
 const call = (args: Record<string, unknown>, reason: string) => executeNativeControl({
-  toolName: 'p1_codex_browser', employeeId: 'root-agent', sessionId: 'sdk-browser', args, reason,
+  toolName: 'p1_browser_use', employeeId: 'root-agent', sessionId: 'sdk-browser', args, reason,
 });
 const nav = unwrapNativeControlResult(await call(
   { action: 'navigate', url: 'https://example.com' }, 'Open example.com'
@@ -386,13 +386,13 @@ The SDK resolves the current OpenAPI source files from `@aglit-ai/types`:
 ## Native control migration
 
 `executeNativeControl({toolName, args, reason, employeeId, sessionId})` adapts structured
-custom-tool browser/app actions to `p1_codex_browser` and `p1_codex_computer`. Existing
+custom-tool browser/app actions to `p1_browser_use` and `p1_computer_use`. Existing
 native execute/capture/stream/focus calls pass through. The retired IDs remain rejected.
 
 ```ts
 import { executeNativeControl } from '@aglit-ai/sdk';
 const result = await executeNativeControl({
-  toolName: 'p1_codex_browser',
+  toolName: 'p1_browser_use',
   args: {action: 'navigate', url: 'https://example.com'},
   reason: 'Open the requested example page',
   employeeId, sessionId,

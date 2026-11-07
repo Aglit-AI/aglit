@@ -801,7 +801,7 @@ const resolveBrowserSelectFilePath = (filePath: string): string => {
 };
 
 const normalizeBrowserSelectFileArgs = (toolName: string, args: Record<string, unknown>): void => {
-  if (toolName !== 'p1_codex_browser') return;
+  if (toolName !== 'p1_browser_use') return;
   if (toNonEmptyString(args.action) !== 'select_file') return;
   const filePath = toNonEmptyString(args.filePath);
   if (!filePath) return;
@@ -1172,7 +1172,7 @@ const resolveAuthProfileForTool = (toolId: string): WebToolAuthProfile => {
 
 const buildAuthBrowserFallbackHint = (tabId?: string): string => {
   const target = tabId ? `tabId="${tabId}"` : 'the current provider tab';
-  return `LLM fallback: use p1_codex_browser on ${target} to continue login/recovery in-place instead of restarting the flow.`;
+  return `LLM fallback: use p1_browser_use on ${target} to continue login/recovery in-place instead of restarting the flow.`;
 };
 
 const applyAuthFailureHints = (
@@ -1202,7 +1202,7 @@ const applyAuthFailureHints = (
   const profile = resolveAuthProfileForTool(toolId);
   const browserFallbackHint = tabId
     ? buildAuthBrowserFallbackHint(tabId)
-    : 'Use p1_codex_browser to open the returned authorization URL; no provider tab has been identified.';
+    : 'Use p1_browser_use to open the returned authorization URL; no provider tab has been identified.';
   const actionHint = adminRequired
     ? profile.adminHint
     : tabId
@@ -1960,7 +1960,7 @@ async function runRegistryTool(request: ToolRunRequest): Promise<unknown> {
 
   // Web/action tools should avoid stealing user focus by default.
   // Callers can override by explicitly setting openInBackground/background/active.
-  if (request.toolName === 'p1_codex_browser') {
+  if (request.toolName === 'p1_browser_use') {
     const action = typeof requestArgs.action === 'string' ? requestArgs.action : undefined;
     const inheritedBrowserProfileId = resolveBrowserProfileId();
     if (
@@ -2015,7 +2015,7 @@ async function runRegistryTool(request: ToolRunRequest): Promise<unknown> {
     if (action && action !== 'navigate') {
       if (!includeAllWindows && browserActionRequiresTabId(action) && !explicitTabId) {
         throw new Error(
-          `tabId is required for p1_codex_browser action "${action}". Provide tabId explicitly.`
+          `tabId is required for p1_browser_use action "${action}". Provide tabId explicitly.`
         );
       }
     }
@@ -2074,7 +2074,7 @@ async function runRegistryTool(request: ToolRunRequest): Promise<unknown> {
   const tabIdFromArgs = toNonEmptyIdentifier(requestArgs.tabId);
   const argumentSummary = buildTraceArgumentSummary(requestArgs);
   const browserLaneKey =
-    request.toolName === 'p1_codex_browser' ? buildBrowserToolLaneKey(sessionId, requestArgs) : undefined;
+    request.toolName === 'p1_browser_use' ? buildBrowserToolLaneKey(sessionId, requestArgs) : undefined;
   let acquiredBrowserLane: BrowserToolLaneState | undefined;
   let releaseBrowserLane: (() => void) | undefined;
   let retriedBrowserLaneAction = false;
@@ -2179,7 +2179,7 @@ async function runRegistryTool(request: ToolRunRequest): Promise<unknown> {
     appendChildToolError(request.toolName, requestArgs, error);
     const finishedAtMs = Date.now();
     const errorMessage = error instanceof Error ? error.message : String(error);
-    if (acquiredBrowserLane && request.toolName === 'p1_codex_browser') {
+    if (acquiredBrowserLane && request.toolName === 'p1_browser_use') {
       const cooldownMs = applyBrowserToolLaneCooldown(acquiredBrowserLane, errorMessage);
       if (cooldownMs && browserLaneKey) {
         console.warn(

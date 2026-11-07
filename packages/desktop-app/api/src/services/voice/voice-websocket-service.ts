@@ -3651,7 +3651,7 @@ class VoiceWebSocketService {
     const normalized = (toolName || '').toLowerCase();
     const action = typeof toolArgs?.action === 'string' ? toolArgs.action.toLowerCase() : '';
 
-    if (normalized === 'p1_codex_browser' || normalized === 'p1_browser' || normalized.startsWith('p1_browser')) {
+    if ((normalized === 'p1_browser_use' || normalized === 'p1_codex_browser') || normalized === 'p1_browser' || normalized.startsWith('p1_browser')) {
       const url = typeof toolArgs?.url === 'string' ? toolArgs.url.trim() : '';
       if (action === 'navigate' && url) {
         try {
@@ -3743,7 +3743,7 @@ class VoiceWebSocketService {
       return 'Work with files';
     }
 
-    if (normalized === 'p1_codex_computer' || normalized === 'p1_desktop' || normalized.startsWith('p1_desktop')) {
+    if ((normalized === 'p1_computer_use' || normalized === 'p1_codex_computer') || normalized === 'p1_desktop' || normalized.startsWith('p1_desktop')) {
       const appName = typeof toolArgs?.appName === 'string' ? toolArgs.appName.trim() : '';
       if ((action === 'focus' || action === 'open') && appName) return `Open ${appName}`;
       if (action === 'focus') return 'Switch to an app';

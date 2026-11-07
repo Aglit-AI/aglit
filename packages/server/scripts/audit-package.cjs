@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),{spawnSync}=require('node:child_process');
-const EXACT=new Set(['package/package.json','package/README.md','package/LICENSE','package/dist/cli.cjs','package/dist/runtime.cjs','package/dist/worker.js','package/dist/bindings.json','package/dist/THIRD_PARTY_NOTICES.txt','package/examples/server.json','package/examples/google.json','package/examples/secrets.env.example']);
+const EXACT=new Set(['package/package.json','package/README.md','package/LICENSE','package/dist/cli.cjs','package/dist/runtime.cjs','package/dist/worker.js','package/dist/bindings.json','package/dist/notification-worker.js','package/dist/build-classification.json','package/dist/THIRD_PARTY_NOTICES.txt','package/examples/server.json','package/examples/google.json','package/examples/secrets.env.example']);
 const patterns=[['private_key',/-----BEGIN (?:RSA |EC |OPENSSH |ENCRYPTED )?PRIVATE KEY-----[\s\S]{0,100}(?:\\n|\n)[A-Za-z0-9+/]{32}/],['stripe_secret',/\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}\b/],['github_token',/\b(?:ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{30,})\b/],['google_key',/\bAIza[A-Za-z0-9_-]{30,}\b/],['aws_access_key',/\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/],['google_oauth_secret',/GOCSPX-[A-Za-z0-9_-]{20,}/],['model_api_key',/sk-(?:proj-|ant-)[A-Za-z0-9_-]{20,}/],['embedded_source_map',/sourceMappingURL=data:/],['private_tailnet',new RegExp('[a-zA-Z0-9.-]+[.]tail[0-9a-f]{4,}[.]ts[.]net')],['private_home',/\/Users\/(?:allen|shiki|aglit)\//]];
 const crypto=require('node:crypto');
 function scanPrivateDer(text,label){

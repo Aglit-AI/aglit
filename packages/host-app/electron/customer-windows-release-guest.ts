@@ -71,7 +71,7 @@ write('session',{requestId:data.requestId,employeeId,sessionId,startedAt});
 // substitute a command, select another chat, approve a tool or resume work.
 const windowId='aglit-release-'+data.requestId.slice(0,24),marker='AGLIT_RELEASE_'+data.requestId;
 const command='powershell.exe -NoLogo -NoProfile -NonInteractive -Command "Write-Output '+marker+'; Write-Output COMMAND_EXIT_STATUS=0"';
-const prompt='Check this installed public release in this new conversation only. Keep all normal approvals and restrictions. Do not retry failed mutations, inspect unrelated sessions, alter settings, install anything, or substitute an asserted result. Use normal p1 tools: set this chat title to Verify public release tools and create its task. Call p1_codex_computer execute with code exactly "await cua.getState();" and title "Inspect native computer availability"; read its actual native inventory, then call p1_codex_computer close. Open p1_terminal with windowId '+JSON.stringify(windowId)+', name "Public release verification", and command exactly '+JSON.stringify(command)+'. View that exact terminal until its actual process is idle and its output contains separate lines '+marker+' and COMMAND_EXIT_STATUS=0, then close that exact terminal. If any normal approval is needed, leave it pending and report that blocker. Finish with an ordinary final reply only after the tools have actually completed. No generated success receipts.';
+const prompt='Check this installed public release in this new conversation only. Keep all normal approvals and restrictions. Do not retry failed mutations, inspect unrelated sessions, alter settings, install anything, or substitute an asserted result. Use normal p1 tools: set this chat title to Verify public release tools and create its task. Call p1_computer_use execute with code exactly "await cua.getState();" and title "Inspect native computer availability"; read its actual native inventory, then call p1_computer_use close. Open p1_terminal with windowId '+JSON.stringify(windowId)+', name "Public release verification", and command exactly '+JSON.stringify(command)+'. View that exact terminal until its actual process is idle and its output contains separate lines '+marker+' and COMMAND_EXIT_STATUS=0, then close that exact terminal. If any normal approval is needed, leave it pending and report that blocker. Finish with an ordinary final reply only after the tools have actually completed. No generated success receipts.';
 await request('/chats/stream',{employeeId,sessionId,query:prompt});
 const successful=t=>t&&t.isError===false&&t.toolExecutionContext?.status==='completed'&&t.metadata?.isExecuting===false&&t.approvalStatus!=='pending'&&t.approvalStatus!=='rejected'&&(!t.requiresApproval||t.approvalStatus==='approved');
 const deadline=Date.now()+5*60000;let chat,job;
@@ -96,7 +96,7 @@ const snapshot=json('agents/'+employeeId+'/sessions/'+sessionId+'/agent.json',20
 const harness=selection.provider==='grok'?'codex':selection.provider;for(const v of [snapshot,sessionConfig])need(v.providerSettings?.chatProvider===harness&&v.providerSettings?.chatModel===selection.model);
 need(tools.every(successful));
 const titled=one('p1_system','set_chat_title',t=>t.arguments.createTask===true);need(titled.value?.success===true&&typeof titled.value.taskId==='string');const taskId=titled.value.taskId;need((chat.taskId||chat.sessionContext?.taskId)===taskId);
-const computer=one('p1_codex_computer','execute',t=>t.arguments.code==='await cua.getState();'&&t.arguments.title==='Inspect native computer availability');need(computer.value?.success===true);
+const computer=one('p1_computer_use','execute',t=>t.arguments.code==='await cua.getState();'&&t.arguments.title==='Inspect native computer availability');need(computer.value?.success===true);
 // success is a native transport envelope, and the first text block can be API
 // documentation. Only a separate actual getState JSON result is inventory.
 const inventories=[];
@@ -111,7 +111,7 @@ for(const block of computer.raw.content||[]){
  inventories.push(hash(block.text));
 }
 need(inventories.length===1);const computerInventorySha256=inventories[0];
-const computerClosed=one('p1_codex_computer','close',()=>true);need(computerClosed.value?.success===true);
+const computerClosed=one('p1_computer_use','close',()=>true);need(computerClosed.value?.success===true);
 const opened=one('p1_terminal','open',t=>t.arguments.windowId===windowId&&t.arguments.command===command);need(opened.value?.commandSubmitted===true&&opened.value.windowId===windowId);
 const views=tools.filter(t=>t.toolName==='p1_terminal'&&t.arguments?.action==='view'&&t.arguments.windowId===windowId&&successful(t));need(views.length>0);let observed;
 for(const t of views){const r=result(t).value,output=(typeof r?.output==='string'?r.output:typeof r?.stdout==='string'?r.stdout:'').replace(/\x1b\[[0-?]*[ -/]*[@-~]/g,'').replace(/\r/g,'');if(r?.windowId===windowId&&r.processStatus==='idle'&&r.isProcessRunning===false&&output.split('\n').includes(marker)&&output.split('\n').includes('COMMAND_EXIT_STATUS=0')){observed=t;break}}need(observed);const verifiedView=one('p1_terminal','view',t=>t.id===observed.id);need(verifiedView.value?.windowId===windowId);

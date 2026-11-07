@@ -1,0 +1,354 @@
+import { randomUUID, createHash } from 'crypto';
+import { Worker } from 'worker_threads';
+import { PathManager } from '../../utils/path-manager';
+import type { OpenAutomationCapture, OpenAutomationNativeCall } from './open-automation-evidence';
+import { OPEN_BROWSER_WORKER_SOURCE } from './open-browser-use-worker';
+// The same packaged extension helper owns registration and exact profile binding.
+// @ts-ignore CommonJS extension package has no TypeScript declarations.
+import { resolveConnection } from '../../../../../chrome-extension/browser-host.cjs';
+
+type RecordValue = Record<string, any>;
+type Connection = { socketPath: string; token: string; extensionId: string; extensionVersion: string; profile: string;
+  browser: { appId: string; appName: string } };
+type Client = { request(method: string, params?: RecordValue): Promise<any>; close(): void };
+type Invocation = {
+  id: string; employeeId: string; sessionId: string; signal?: AbortSignal; captureOnly: boolean; toolReason: string;
+  assertAdmitted: () => Promise<void>; captures: Map<string, OpenAutomationCapture | null>;
+  resolve: (result: RecordValue) => void; reject: (error: Error) => void;
+};
+type Session = {
+  id: string; worker: Worker; client?: Client; connecting?: Promise<Client>; connection?: Connection; closed: boolean;
+  queue: Promise<unknown>; nativeQueue: Promise<unknown>; queued: number;
+  active?: Invocation; tabs: Map<number, RecordValue>; idle?: NodeJS.Timeout;
+};
+const record = (value: unknown): RecordValue => value && typeof value === 'object' && !Array.isArray(value) ? value as RecordValue : {};
+const tabId = (value: unknown): number => {
+  const id = typeof value === 'string' && /^[1-9]\d*$/.test(value) ? Number(value) : value;
+  if (!Number.isSafeInteger(id) || Number(id) <= 0) throw new Error('An exact native browser tab ID is required.');
+  return Number(id);
+};
+const text = (value: unknown): string | undefined => typeof value === 'string' && value.trim() ? value : undefined;
+const readMethods = new Set(['getInfo', 'getTabs', 'getUserTabs']);
+const rpcMethods = new Set([
+  'getInfo', 'getTabs', 'getUserTabs', 'createTab', 'claimUserTab', 'attach', 'detach', 'executeCdp',
+  'moveMouse', 'waitForFileChooser', 'setFileChooserFiles',
+  'getUserHistory', 'readClipboardText', 'writeClipboardText', 'readClipboard', 'writeClipboard',
+  'nameSession', 'turnEnded', 'focusTab', 'markHandoff',
+]);
+
+/** Open-source native browser executor. The canonical provider admits unrestricted
+ * code execution; this worker is a lifecycle boundary, not a JavaScript sandbox.
+ * Private bridge credentials and verified capture receipts never enter the worker. */
+export class OpenBrowserUseService {
+  private readonly sessions = new Map<string, Session>();
+  constructor(private readonly options: {
+    onNativeCall?: (call: OpenAutomationNativeCall) => Promise<void>;
+  } = {}) {}
+
+  private key(employeeId: string, sessionId: string): string {
+    if (!employeeId || !sessionId) throw new Error('Browser employee and session are required.');
+    return JSON.stringify([employeeId, sessionId]);
+  }
+
+  private create(key: string): Session {
+    if (this.sessions.size >= 8) throw new Error('Browser runtime capacity reached; close an idle session.');
+    const worker = new Worker(OPEN_BROWSER_WORKER_SOURCE, { eval: true });
+    const session: Session = { id: randomUUID(), worker, closed: false, queue: Promise.resolve(),
+      nativeQueue: Promise.resolve(), queued: 0, tabs: new Map() };
+    worker.on('message', message => {
+      const active = session.active;
+      if (message?.type === 'result' && active && active.id === message.invocationId) {
+        active.resolve(record(message.result));
+      } else if (message?.type === 'native') {
+        const dispatch = async () => {
+          try {
+            const active = session.active;
+            if (!active || active.id !== message.invocationId) throw new Error('Original browser invocation is no longer active.');
+            const result = await this.dispatch(session, active, message.method, record(message.params));
+            if (!session.closed) worker.postMessage({type:'response', id:message.id, result});
+          } catch (error) {
+            if (!session.closed) worker.postMessage({type:'response', id:message.id,
+              error:error instanceof Error ? error.message : String(error)});
+          }
+        };
+        // Event observers must be armed while the gesture that triggers them
+        // proceeds. Input and capture actions retain their ordered host queue.
+        if (['waitForFileChooser','waitForDownload'].includes(message.method)) void dispatch();
+        else session.nativeQueue = session.nativeQueue.catch(() => {}).then(dispatch);
+      }
+    });
+    worker.on('error', error => { session.active?.reject(error); void this.retire(key, session); });
+    worker.on('exit', () => {
+      if (!session.closed) {
+        session.active?.reject(new Error('Browser JavaScript worker exited.'));
+        void this.retire(key, session);
+      }
+    });
+    this.sessions.set(key, session);
+    return session;
+  }
+
+  private async admitted(session: Session, invocation: Invocation): Promise<void> {
+    if (session.closed || session.active !== invocation || invocation.signal?.aborted)
+      throw new Error('Browser execution cancelled or authorization changed.');
+    await invocation.assertAdmitted();
+    if (session.closed || session.active !== invocation || invocation.signal?.aborted)
+      throw new Error('Browser execution cancelled or authorization changed.');
+  }
+
+  private async connect(session: Session, invocation: Invocation): Promise<Client> {
+    if (session.client) return session.client;
+    if (!session.connecting) {
+      session.connecting = this.connectNew(session,invocation).finally(() => {session.connecting = undefined;});
+    }
+    return session.connecting;
+  }
+
+  private async connectNew(session: Session, invocation: Invocation): Promise<Client> {
+    if (session.client) return session.client;
+    await this.admitted(session, invocation);
+    const connection: Connection = await resolveConnection(PathManager.getUserDataPath());
+    await this.admitted(session, invocation);
+    // Preserve ESM loading in the CommonJS Desktop bundle.
+    const sdk = await (new Function('specifier', 'return import(specifier)'))('open-browser-use-sdk');
+    const client: Client = new sdk.OpenBrowserUseClient({ socketPath: connection.socketPath,
+      sessionId: session.id, turnId: session.id, timeoutMs: 20_000 });
+    try {
+      await this.admitted(session, invocation);
+      await client.request('aglit.authenticate', {token:connection.token});
+      await this.admitted(session, invocation);
+      const info = record(await client.request('getInfo'));
+      if (record(info.metadata).extensionId !== connection.extensionId || info.version !== connection.extensionVersion)
+        throw new Error('Original Aglit browser extension identity changed.');
+      await this.options.onNativeCall?.({backend:'open-browser-use',employeeId:invocation.employeeId,
+        sessionId:invocation.sessionId,invocationId:invocation.id,toolReason:invocation.toolReason,callId:randomUUID(),tool:'getInfo',arguments:{},
+        result:{content:[{type:'text',text:JSON.stringify(info)}],isError:false}});
+      await this.admitted(session,invocation);
+      if (!text(connection.browser.appId) || !text(connection.browser.appName))
+        throw new Error('Verified native browser identity is unavailable.');
+      session.connection = connection; session.client = client;
+      return client;
+    } catch (error) { client.close(); throw error; }
+  }
+
+  private target(session: Session, id?: number): OpenAutomationCapture['target'] | undefined {
+    if (!id || !session.connection) return;
+    const tab = session.tabs.get(id);
+    if (!tab) return;
+    return { appId:session.connection.browser.appId, appName:session.connection.browser.appName,
+      windowName:(text(tab.title) ?? text(tab.url) ?? 'Browser tab').replace(/[\x00-\x1f\x7f]/g,' ').slice(0,500), tabId:String(id) };
+  }
+
+  private inventory(session: Session, method: string, result: unknown): void {
+    if (method === 'getTabs' || method === 'getUserTabs') {
+      const tabs = Array.isArray(result) ? result : record(result).tabs;
+      if (!Array.isArray(tabs)) throw new Error('Native browser returned an invalid tab inventory.');
+      if (method === 'getUserTabs') session.tabs.clear();
+      for (const value of tabs.slice(0,1024)) {
+        const tab = record(value);
+        try { session.tabs.set(tabId(tab.id), {...tab}); } catch { /* Ignore malformed native entries. */ }
+      }
+    } else if (method === 'createTab' || method === 'claimUserTab') {
+      const tab = record(result);
+      if (tab.id !== undefined) session.tabs.set(tabId(tab.id), {...tab});
+    }
+  }
+
+  private async native(session: Session, invocation: Invocation, method: string, params: RecordValue = {}): Promise<any> {
+    if (!rpcMethods.has(method)) throw new Error('Unsupported Open Browser Use native method.');
+    if (Object.keys(params).some(key => ['session_id','turn_id','token','socketPath'].includes(key)))
+      throw new Error('Native browser transport and session identity are host-owned.');
+    if (method === 'executeCdp') {
+      const target=record(params.target);
+      if (Object.keys(target).join(',')!=='tabId') throw new Error('CDP requires an exact session-owned native tab target.');
+      tabId(target.tabId);
+      if (typeof params.method!=='string' || /^(Browser|Target)\./.test(params.method))
+        throw new Error('Browser-wide and cross-target CDP commands are not admitted by a tab session.');
+    }
+    if (invocation.captureOnly && !readMethods.has(method) && method !== 'attach' &&
+        !(method === 'executeCdp' && params.method === 'Page.captureScreenshot'))
+      throw new Error('Live capture admission permits screenshots only.');
+    const client = await this.connect(session, invocation);
+    await this.admitted(session, invocation);
+    const callId = randomUUID();
+    let result: any;
+    try { result = await client.request(method, params); }
+    catch (error) {
+      await this.options.onNativeCall?.({backend:'open-browser-use', employeeId:invocation.employeeId,
+        sessionId:invocation.sessionId, invocationId:invocation.id,toolReason:invocation.toolReason, callId, tool:method, arguments:params,
+        result:{isError:true,content:[{type:'text',text:error instanceof Error ? error.message : String(error)}]}});
+      // A timed-out or disconnected request has unknown native completion.
+      // Retire this owned transport; never retry it inside the same invocation.
+      if (/timed out|socket closed|socket is not connected|ECONN|EPIPE/i.test(error instanceof Error ? error.message : String(error)))
+        await this.retire(this.key(invocation.employeeId,invocation.sessionId),session);
+      throw error;
+    }
+    this.inventory(session, method, result);
+    let id: number | undefined;
+    const suppliedId = params.tabId ?? record(params.target).tabId;
+    if (suppliedId !== undefined) id = tabId(suppliedId);
+    const target = this.target(session, id);
+    let auditResult: RecordValue = { content:[{type:'text',text:JSON.stringify(result)}], isError:false };
+    if (method === 'executeCdp' && params.method === 'Page.captureScreenshot' && target &&
+        !session.closed && session.active === invocation && !invocation.signal?.aborted) {
+      const data = record(result).data;
+      if (typeof data !== 'string' || data.length > 14*1024*1024 || data.length % 4 ||
+          !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) throw new Error('Invalid original native screenshot.');
+      const bytes = Buffer.from(data,'base64');
+      if (!bytes.length || bytes.length > 10*1024*1024 || bytes.toString('base64') !== data) throw new Error('Invalid original native screenshot.');
+      const png = bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]));
+      const jpeg = bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255;
+      if (!png && !jpeg) throw new Error('Unsupported original native screenshot encoding.');
+      const receipt: OpenAutomationCapture = {version:1,backend:'open-browser-use',target,
+        mimeType:png ? 'image/png' : 'image/jpeg',sha256:createHash('sha256').update(bytes).digest('hex')};
+      const previous = invocation.captures.get(receipt.sha256);
+      invocation.captures.set(receipt.sha256, previous === null || previous &&
+        JSON.stringify(previous.target) !== JSON.stringify(receipt.target) ? null : receipt);
+      auditResult = {content:[{type:'image',data,mimeType:receipt.mimeType}],
+        _meta:{'aglit/openAutomationCapture':receipt}, isError:false};
+    }
+    if (session.closed || session.active !== invocation || invocation.signal?.aborted)
+      auditResult = {content:[{type:'text',text:'Native action completed after cancellation; result withheld.'}],isError:false};
+    try {
+    await this.options.onNativeCall?.({backend:'open-browser-use',employeeId:invocation.employeeId,
+      sessionId:invocation.sessionId,invocationId:invocation.id,toolReason:invocation.toolReason,callId,tool:method,arguments:params,
+      result:auditResult,...(target ? {target} : {})});
+    } catch (error) {
+      // A failed audit cannot authorize the evaluated script to continue acting.
+      await this.retire(this.key(invocation.employeeId,invocation.sessionId),session);
+      throw error;
+    }
+    await this.admitted(session, invocation);
+    return result;
+  }
+
+  private async dispatch(session: Session, invocation: Invocation, method: string, params: RecordValue): Promise<any> {
+    if (method === 'capture') {
+      const id = tabId(params.tabId);
+      await this.native(session, invocation, 'getUserTabs');
+      if (!this.target(session,id)) throw new Error('Original browser tab is unavailable.');
+      await this.native(session, invocation, 'attach', {tabId:id});
+      const image = await this.native(session, invocation, 'executeCdp',
+        {target:{tabId:id}, method:'Page.captureScreenshot', commandParams:{format:'png'}});
+      return {content:[{type:'image',data:record(image).data,mimeType:'image/png'}]};
+    }
+    if (method === 'closeTab') {
+      const id = tabId(params.tabId);
+      await this.native(session, invocation, 'attach', {tabId:id});
+      return this.native(session, invocation, 'executeCdp', {target:{tabId:id},method:'Page.close',commandParams:{}});
+    }
+    return this.native(session, invocation, method, params);
+  }
+
+  async execute(employeeId: string, sessionId: string, code: string, toolReason: string,
+    signal?: AbortSignal, captureOnly = false, assertAdmitted?: () => Promise<void>
+  ): Promise<{result: RecordValue; invocationId: string}> {
+    if (!assertAdmitted) throw new Error('Canonical browser tool admission is required.');
+    if (typeof code !== 'string' || !code.trim() || code.length > 256*1024)
+      throw new Error('Browser JavaScript must be nonempty and bounded.');
+    if (signal?.aborted) throw new Error('Browser execution cancelled.');
+    const key = this.key(employeeId,sessionId), session = this.sessions.get(key) ?? this.create(key);
+    if (session.queued >= 8) throw new Error('Browser execution queue is full.');
+    session.queued++;
+    const execution = session.queue.catch(() => {}).then(async () => {
+      if (session.closed || signal?.aborted) throw new Error('Browser execution cancelled.');
+      if (session.idle) clearTimeout(session.idle);
+      const invocationId = randomUUID();
+      let invocation!: Invocation;
+      const output = new Promise<RecordValue>((resolve,reject) => {
+        invocation = {id:invocationId,employeeId,sessionId,signal,captureOnly,toolReason,assertAdmitted,
+          captures:new Map(),resolve,reject};
+      });
+      void output.catch(() => {});
+      session.active = invocation;
+      const cancel = () => {
+        invocation.reject(new Error('Browser execution cancelled; interrupted actions are never replayed.'));
+        void this.retire(key,session);
+      };
+      const timer = setTimeout(cancel,120_000);
+      signal?.addEventListener('abort',cancel,{once:true});
+      try {
+        await this.admitted(session,invocation);
+        session.worker.postMessage({type:'run',invocationId,code});
+        const raw = await output;
+        await session.nativeQueue;
+        await this.admitted(session,invocation);
+        // Worker-authored metadata never becomes native capture evidence.
+        const content = Array.isArray(raw.content) ? raw.content.map((value: unknown) => {
+          const item = record(value);
+          if (item.type === 'image') return {type:'image',data:item.data,mimeType:item.mimeType};
+          return {type:'text',text:String(item.text ?? '')};
+        }) : [];
+        const result: RecordValue = {content,isError:raw.isError === true};
+        const images = content.filter((item: RecordValue) => item.type === 'image');
+        if (images.length === 1 && typeof images[0].data === 'string') {
+          const receipt = invocation.captures.get(createHash('sha256').update(Buffer.from(images[0].data,'base64')).digest('hex'));
+          if (receipt && receipt.mimeType === images[0].mimeType)
+            result._meta = {'aglit/openAutomationCapture':receipt};
+        }
+        return {result,invocationId};
+      } finally {
+        clearTimeout(timer); signal?.removeEventListener('abort',cancel);
+        if (session.active === invocation) session.active = undefined;
+        if (!session.closed) {
+          session.idle = setTimeout(() => {void this.retire(key,session);},15*60_000);
+          session.idle.unref();
+        }
+      }
+    });
+    session.queue = execution;
+    return execution.finally(() => {session.queued--;});
+  }
+
+  async focusTab(employeeId: string, sessionId: string, exactTabId: string, signal?: AbortSignal,
+    assertAdmitted?: () => Promise<void>, toolReason = 'Focus the browser tab'): Promise<{success:boolean;error?:string}> {
+    try {
+      if (!assertAdmitted) throw new Error('Canonical browser tool admission is required.');
+      const id=tabId(exactTabId), key=this.key(employeeId,sessionId);
+      if (signal?.aborted) throw new Error('Browser focus cancelled.');
+      const session=this.sessions.get(key) ?? this.create(key);
+      if (session.queued>=8) throw new Error('Browser execution queue is full.');
+      session.queued++;
+      const focus=session.queue.catch(()=>{}).then(async()=>{
+        if(session.closed || signal?.aborted)throw new Error('Browser focus cancelled.');
+        if(session.idle)clearTimeout(session.idle);
+        const invocation:Invocation={id:randomUUID(),employeeId,sessionId,signal,captureOnly:false,toolReason,
+          assertAdmitted,captures:new Map(),resolve:()=>{},reject:()=>{}};
+        session.active=invocation;
+        const cancel=()=>{void this.retire(key,session);};
+        signal?.addEventListener('abort',cancel,{once:true});
+        try{
+          // Host-owned UI focus never trusts evaluated JavaScript as proof of
+          // success. The actual extension must confirm this exact native tab.
+          await this.native(session,invocation,'claimUserTab',{tabId:id});
+          const result=record(await this.native(session,invocation,'focusTab',{tabId:id}));
+          if(result.success!==true || tabId(result.tabId)!==id)
+            throw new Error('Original native browser tab focus could not be verified.');
+          return {success:true};
+        }finally{
+          signal?.removeEventListener('abort',cancel);
+          if(session.active===invocation)session.active=undefined;
+          if(!session.closed){session.idle=setTimeout(()=>{void this.retire(key,session);},15*60_000);session.idle.unref();}
+        }
+      });
+      session.queue=focus;
+      return await focus.finally(()=>{session.queued--;});
+    }catch(error){return {success:false,error:error instanceof Error ? error.message : String(error)};}
+  }
+
+  async close(employeeId: string, sessionId: string): Promise<void> {
+    const key=this.key(employeeId,sessionId), session=this.sessions.get(key);
+    if (session) await this.retire(key,session);
+  }
+  async revoke(employeeId: string, sessionId: string): Promise<void> {await this.close(employeeId,sessionId);}
+  private async retire(key: string, session: Session): Promise<void> {
+    if (session.closed) return;
+    session.closed=true;
+    if (session.idle) clearTimeout(session.idle);
+    session.active?.reject(new Error('Browser session closed.'));
+    session.client?.close();
+    if (this.sessions.get(key) === session) this.sessions.delete(key);
+    await session.worker.terminate();
+    // Deliberately no finalizeTabs, turnEnded, browser kill or account mutation.
+  }
+}

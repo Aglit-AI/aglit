@@ -5,6 +5,7 @@
  * It looks up registered subdomains and proxies requests to their corresponding tunnel URLs.
  */
 
+import { isSameHostedEnvironmentOrigin } from '../auth/deployment';
 import { SubdomainRegistration } from '@aglit-ai/types';
 import {
   REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE,
@@ -185,7 +186,7 @@ const normalizeProxiedSetCookies = (headers: Headers): void => {
 };
 
 const isAllowedDeviceApiCorsOrigin = (origin: string | null, env: Env): origin is string => {
-  if (!origin) {
+  if (!origin || !isSameHostedEnvironmentOrigin(origin, env)) {
     return false;
   }
   try {

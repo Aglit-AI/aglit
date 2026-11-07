@@ -12,7 +12,7 @@ import {acquireCustomerCodexSession,parseCustomerCodexSessionCredential,Customer
 import {acquireCustomerGrokSession,CustomerGrokLegacySessionError,type CustomerGrokSession} from './customer-grok-session';
 import {customerGuestAccountRotation} from './customer-guest-account-rotation';
 import {parseOAuthProxyCredential} from '../../model-proxy-service/src/oauth-proxy-library';
-import {ensureCustomerGuestCapturePermissions} from './customer-guest-capture-permission-migration';
+import {ensureCustomerGuestCapturePermissions} from './customer-guest-capture-permissions';
 import { createCustomerNativeBrowserAuthority } from './customer-native-browser-authority';
 import { usesCustomerDevelopmentCodexAccount } from '../api/src/services/provider/customer-development-codex-account';
 import { customerDevelopmentCodexAuthPath, parseCustomerDevelopmentCodexAuthRequest, parseCustomerDevelopmentCodexAuthTokens } from './customer-guest-service-contract';

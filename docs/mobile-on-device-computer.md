@@ -8,7 +8,7 @@ The desktop title bar has no computer-name text, assistant avatar, initial, name
 Mobile setup starts only after native Aglit login. If the authenticated account has
 no registered remote devices, it opens automatically. The shared Host setup
 fields connect ChatGPT first, list the account's actual models, then save the
-employee name (Lucas by default) and instructions. The employee dropdown's
+employee name and instructions. Names are editable sample content; select a currently registered local Dev device for validation, never the retired Lucas target. The employee dropdown's
 **New employee** creates another independent mobile computer; it also links the
 desktop download and existing persistent-cloud inquiry form.
 

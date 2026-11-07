@@ -1,3 +1,4 @@
+import { commitKeyStorageTransaction, KeyStorageCommitError } from './key-storage-transaction';
 import { isNativeCryptoContext, requireBrowserKeyGeneration } from './browser-native-context';
 import {
   decryptRemoteSessionPayload,
@@ -237,7 +238,6 @@ export async function storeEncryptionKeyPair(
   if (nativeCrypto()) return;
   if (!privateKey) throw new Error('Browser encryption private key required');
   const storageKey = getStorageKey();
-  clearDerivedKeyCache(); // Clear cache when storing new key
   const entry: StoredEncryptionEntry = {
     key: storageKey,
     userEmail,
@@ -248,23 +248,18 @@ export async function storeEncryptionKeyPair(
     algorithm: DEFAULT_ALGORITHM,
     createdAt: new Date().toISOString(),
   };
-  volatileEncryptionEntries.set(storageKey, entry);
   try {
     const db = await openDatabase();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction([STORE_NAME], 'readwrite');
-      const store = tx.objectStore(STORE_NAME);
-      const request = store.put(entry);
-      request.onerror = () =>
-        reject(request.error ?? new Error('Failed to store encryption keypair'));
-      request.onsuccess = () => resolve();
-    });
+    await commitKeyStorageTransaction(db, STORE_NAME, store => { store.put(entry); });
   } catch (error) {
+    if (error instanceof KeyStorageCommitError) throw error;
     console.warn(
       '[requestEncryption] IndexedDB encryption key storage failed; using in-memory key for this page session:',
       error
     );
   }
+  clearDerivedKeyCache();
+  volatileEncryptionEntries.set(storageKey, entry);
 }
 
 /**
@@ -284,45 +279,37 @@ export async function setServerEncryptionPublicKey(serverPublicKeyBase64: string
       (!current?.verifiedIdentity || current.serverPublicKeyBase64 !== serverPublicKeyBase64)) {
     throw new Error('Verified device identity required before accepting remote encryption key');
   }
-  clearDerivedKeyCache(); // Clear cache when server key changes
   const volatileEntry = volatileEncryptionEntries.get(storageKey);
-  if (volatileEntry) {
-    volatileEncryptionEntries.set(storageKey, {
-      ...volatileEntry,
-      serverPublicKeyBase64,
-      verifiedIdentity: true,
+  const publishServerKey = () => {
+    clearDerivedKeyCache();
+    if (volatileEntry) volatileEncryptionEntries.set(storageKey, {
+      ...volatileEntry, serverPublicKeyBase64, verifiedIdentity: true,
     });
-  }
+  };
 
   try {
     const db = await openDatabase();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction([STORE_NAME], 'readwrite');
-      const store = tx.objectStore(STORE_NAME);
+    await commitKeyStorageTransaction(db, STORE_NAME, store => {
       const getRequest = store.get(storageKey);
-
-      getRequest.onerror = () =>
-        reject(getRequest.error ?? new Error('Failed to load encryption key'));
       getRequest.onsuccess = () => {
         const entry = getRequest.result as StoredEncryptionEntry | undefined;
         if (!entry) {
-          reject(new Error('Encryption key not found - complete 2FA setup first'));
+          // Abort rather than acknowledge a server key that was never saved.
+          getRequest.transaction!.abort();
           return;
         }
-        entry.serverPublicKeyBase64 = serverPublicKeyBase64;
-        entry.verifiedIdentity = true;
-        const updateRequest = store.put(entry);
-        updateRequest.onerror = () =>
-          reject(updateRequest.error ?? new Error('Failed to update encryption key entry'));
-        updateRequest.onsuccess = () => resolve();
+        store.put({ ...entry, serverPublicKeyBase64, verifiedIdentity: true });
       };
     });
+    publishServerKey();
   } catch (error) {
+    if (error instanceof KeyStorageCommitError) throw error;
     if (volatileEntry) {
       console.warn(
         '[requestEncryption] IndexedDB server encryption key update failed; using in-memory key for this page session:',
         error
       );
+      publishServerKey();
       return;
     }
     throw error;

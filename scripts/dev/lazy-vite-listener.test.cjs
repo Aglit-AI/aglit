@@ -54,3 +54,30 @@ test('real Vite stays cold, serves concurrent requests, sends HMR and survives r
     await fs.rm(root, {recursive: true, force: true});
   }
 });
+
+test('a failed cold start closes its graph and the next request retries', async () => {
+  const http = require('node:http');
+  let starts = 0;
+  let failedClosed = false;
+  const server = http.createServer((_request, response) => response.end('recovered module'));
+  const listener = await listenLazyVite({port: 0, create: async () => {
+    starts++;
+    if (starts === 1) return {
+      async listen() { throw Error('synthetic cold-start failure'); },
+      async close() { failedClosed = true; },
+    };
+    return {
+      httpServer: server,
+      async listen() { await new Promise(resolve => server.listen(0, '127.0.0.1', resolve)); },
+      async close() { if (server.listening) await new Promise(resolve => server.close(resolve)); },
+    };
+  }});
+  try {
+    const origin = 'http://127.0.0.1:' + listener.port;
+    const request = () => fetch(origin, {headers: {connection: 'close'}, signal: AbortSignal.timeout(3000)});
+    await assert.rejects(request());
+    assert.equal(failedClosed, true, 'failed Vite graph must release watchers and ports');
+    assert.equal(await (await request()).text(), 'recovered module');
+    assert.equal(starts, 2);
+  } finally { await listener.close(); }
+});

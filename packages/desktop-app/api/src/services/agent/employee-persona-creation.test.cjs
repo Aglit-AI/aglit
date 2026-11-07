@@ -16,8 +16,9 @@ const {EmployeeProfileStore,normalizeEmployeeAssets}=require(path.join(repo,'pac
 const file=path.join(__dirname,'employee-management-service.ts'),source=ts.createSourceFile(file,fs.readFileSync(file,'utf8'),ts.ScriptTarget.Latest,true);
 const declaration=source.statements.find(node=>ts.isClassDeclaration(node)&&node.name.text==='EmployeeManagementService');
 const method=declaration.members.find(node=>ts.isMethodDeclaration(node)&&node.name.getText(source)==='createAgent').getText(source);
+const normalizeContexts=declaration.members.find(node=>ts.isMethodDeclaration(node)&&node.name.getText(source)==='normalizeNativeToolContexts').getText(source);
 const loaded={exports:{}};
-vm.runInNewContext(ts.transpileModule('class Subject { '+method+' }; module.exports=Subject;',{
+vm.runInNewContext(ts.transpileModule('class Subject { '+method+' '+normalizeContexts+' }; module.exports=Subject;',{
  compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}
 }).outputText,{module:loaded,exports:loaded.exports,crypto,ROOT_EMPLOYEE_ID:'root-agent',normalizeEmployeeAssets,
  withEmployeeVoiceDefaults:persona.withEmployeeVoiceDefaults,verboseLog:()=>{},assertCustomerModelSelection:async()=>{}});

@@ -132,7 +132,6 @@ function withRemoteDeviceContext(path: string, options?: { deviceId?: string | n
 }
 
 const REMOTE_AGENT_SCOPED_SYSTEM_PATHS = new Set([
-  '/agents',
   '/chats/active',
   '/system/cli-auth-status',
   '/system/settings',
@@ -157,8 +156,9 @@ function withScopedRemoteAgentContext(path: string): string {
     if (target.searchParams.has('employeeId')) {
       return path;
     }
+    const context = useRemoteScopeStore.getState().activeContext;
     const resolvedEmployeeId =
-      useRemoteScopeStore.getState().activeContext?.resolvedEmployeeId?.trim() ||
+      (context?.deviceId?.trim() === getRemoteDeviceId()?.trim() ? context.resolvedEmployeeId?.trim() : null) ||
       getExplicitEmployeeIdFromLocation();
     if (!resolvedEmployeeId) {
       return path;
@@ -1459,7 +1459,7 @@ const REMOTE_SESSION_REPAIR_FAILURE_COOLDOWN_MS = 15_000;
 const REMOTE_SESSION_CHALLENGE_REPAIR_COOLDOWN_MS = 5 * 60_000;
 
 if (typeof window !== 'undefined') {
-  window.addEventListener(REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT, event => {
+  const onRemoteCredentialsChanged = (event: Event) => {
     const changedKey = event instanceof CustomEvent ? event.detail?.key : null;
     if (changedKey === REMOTE_SESSION_TOKEN_STORAGE_KEY) {
       clearDerivedKeyCache();
@@ -1471,6 +1471,10 @@ if (typeof window !== 'undefined') {
     ) {
       remoteSessionRepairFailure = null;
     }
+  };
+  window.addEventListener(REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT, onRemoteCredentialsChanged);
+  import.meta.hot?.dispose(() => {
+    window.removeEventListener(REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT, onRemoteCredentialsChanged);
   });
 }
 

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Attached iPhone p1_codex_computer profile",
-  "description": "Mobile profile of p1_codex_computer inside the employee's existing VM. Uses execute/code/title and capture/target_variable. On first use call only cua.getState() or cua.getApp('iPhone') and read its documentation. The assigned iPhone is the only target. The physical host accepts validated low-level controls only. Native phone video uses the existing registered-device viewer.",
+  "title": "Attached iPhone p1_computer_use profile",
+  "description": "Mobile profile of p1_computer_use inside the employee's existing VM. Uses execute/code/title and capture/target_variable. On first use call only cua.getState() or cua.getApp('iPhone') and read its documentation. The assigned iPhone is the only target. The physical host accepts validated low-level controls only. Native phone video uses the existing registered-device viewer.",
   "type": "object",
   "oneOf": [
     {

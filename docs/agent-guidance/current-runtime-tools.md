@@ -15,7 +15,7 @@ The common instructions live in `packages/runtime-api/provider/prompt.cjs` and e
 | Retired path | Current path |
 | --- | --- |
 | `p1_system speak`, `respond_to_user`, separate response/speech tools | Native assistant commentary and final answers; original Codex realtime harness for Voice |
-| `p1_browser`, `p1_desktop` | Advertised native browser/computer controls; Desktop uses `p1_codex_browser` and `p1_codex_computer`; read returned API documentation before acting |
+| `p1_browser`, `p1_desktop` | Advertised native browser/computer controls; Desktop uses `p1_browser_use` and `p1_computer_use`; read returned API documentation before acting |
 | Browser-only website wrappers in `RETIRED_WEBSITE_TOOL_IDS` | Native browser interaction; available API-backed integrations and user-authored tools remain separate capabilities |
 | `p1_code` and its legacy aliases | Current chat and its available code tools |
 | Legacy VM wrappers | Host controls or the advertised `p1_system host_vm_control` action |

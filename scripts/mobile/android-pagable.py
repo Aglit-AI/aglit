@@ -64,14 +64,28 @@ def prepare(crate: Path, build: Path, target: str):
             target_path = destination.parent.joinpath(*name.parts)
             if any(parent.is_symlink() for parent in [target_path, *target_path.parents]):
                 raise SystemExit("Pagable patch destination contains a symlink")
-        # The complete archive hash and all member types/paths are checked above.
-        # Avoid the newer filter argument: Apple's build Python is still 3.9.
-        archive.extractall(destination.parent, members=members)
-    source = destination
-    original = (source / "src/pagable_arc.rs").read_text()
-    if original.count(ANCHOR) != 1:
-        raise SystemExit("Pinned pagable layout assertion changed")
-    (destination / "src/pagable_arc.rs").write_text(original.replace(ANCHOR, REPLACEMENT))
+        # Revalidate every byte against the pinned archive, but do not rewrite
+        # unchanged patched sources: their mtimes drive Cargo's dependency graph.
+        patched = False
+        for member in members:
+            target_path = destination.parent.joinpath(*PurePosixPath(member.name).parts)
+            if member.isdir():
+                target_path.mkdir(parents=True, exist_ok=True)
+                target_path.chmod(member.mode & 0o777)
+                continue
+            content = archive.extractfile(member).read()
+            if member.name == package + "/src/pagable_arc.rs":
+                original = content.decode()
+                if original.count(ANCHOR) != 1:
+                    raise SystemExit("Pinned pagable layout assertion changed")
+                content = original.replace(ANCHOR, REPLACEMENT).encode()
+                patched = True
+            if not target_path.is_file() or target_path.read_bytes() != content:
+                target_path.parent.mkdir(parents=True, exist_ok=True)
+                target_path.write_bytes(content)
+            target_path.chmod(member.mode & 0o777)
+        if not patched:
+            raise SystemExit("Pinned pagable layout source unavailable")
     manifest = crate / "Cargo.toml"
     text = manifest.read_text()
     marker = "[patch.crates-io]\n"

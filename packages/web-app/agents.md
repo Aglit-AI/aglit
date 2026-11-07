@@ -12,4 +12,4 @@ Validation:
 
 - Run `pnpm run check:action-tools` after generation to confirm action coverage against each `spec.openapi.json`.
 
-Website-only workflows use `p1_codex_browser` (or `p1_codex_computer` for native apps). Do not add standalone website wrappers for search engines, news sites, or model chat websites. Custom tools are reserved for API-backed automation such as Gmail, Drive, Docs, Sheets and Slides.
+Website-only workflows use `p1_browser_use` (or `p1_computer_use` for native apps). Do not add standalone website wrappers for search engines, news sites, or model chat websites. Custom tools are reserved for API-backed automation such as Gmail, Drive, Docs, Sheets and Slides.

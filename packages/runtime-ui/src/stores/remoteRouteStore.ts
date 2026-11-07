@@ -282,7 +282,8 @@ export const parseRemoteRouteFromWindow = (): RemoteRouteSnapshot => {
   const queryView =
     normalizeRemoteRouteView(url.searchParams.get('surface')) ??
     normalizeRemoteRouteView(url.searchParams.get('view'));
-  const deviceId = routeState.deviceId ?? queryDeviceId;
+  // A root document restores native selection instead of discovering another device.
+  const deviceId = routeState.deviceId ?? queryDeviceId ?? getNativeRemoteDeviceId();
   // The private local chat keeps its selection in this exact history entry,
   // without putting native employee metadata in the public URL. Reloading the
   // document must not discard that presentation pointer. Native reads still

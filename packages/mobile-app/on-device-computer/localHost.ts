@@ -1,3 +1,5 @@
+import { retainMobileRuntimeState } from '../voice/retainMobileRuntimeState';
+import { holdPrivateMetroRefresh } from '../voice/privateMetroRefresh';
 import { sessionEmployeeTool, watchDelegatedTasks } from './delegatedTaskDelivery';
 import { previewsMobileBrowser } from './browserActions';
 import { reportMobileDevVoice } from '../voice/devVoiceDiagnostics';
@@ -26,14 +28,17 @@ import { snapshotMobileDesktopView } from './mobileCapture';
 export type WindowSurface = { app: 'browser' | 'terminal' | 'files'; tag: number; width: number; height: number };
 export type DesktopSurface = { tag: number; width: number; height: number; input(input: MobileStreamInput, signal: AbortSignal): Promise<boolean> };
 
-const hostRevokers = new Map<string, () => void>();
-const retiredComputers = new Set<string>();
-const computers = new Map<string, Promise<OnDeviceComputer>>();
-const taskStores = new Map<string, Promise<NativeTaskStore>>();
-const employeeTools = new Map<string, import('./employeeTool').MobileEmployeeTool>();
-const taskTools = new Map<string, import('./provider').MobileCodexSession['taskTool']>();
-const sessionStores = new Map<string, Promise<NativeSessionStore>>();
-const missingSnapshots = new Map<string, Set<MissingSnapshotKind>>();
+const { hostRevokers, retiredComputers, computers, taskStores, employeeTools,
+  taskTools, sessionStores, missingSnapshots } = retainMobileRuntimeState('local-host:v1', () => ({
+  hostRevokers: new Map<string, () => void>(),
+  retiredComputers: new Set<string>(),
+  computers: new Map<string, Promise<OnDeviceComputer>>(),
+  taskStores: new Map<string, Promise<NativeTaskStore>>(),
+  employeeTools: new Map<string, import('./employeeTool').MobileEmployeeTool>(),
+  taskTools: new Map<string, import('./provider').MobileCodexSession['taskTool']>(),
+  sessionStores: new Map<string, Promise<NativeSessionStore>>(),
+  missingSnapshots: new Map<string, Set<MissingSnapshotKind>>(),
+}));
 function rememberMissingSnapshot(key: string, kind: MissingSnapshotKind) {
   const kinds = missingSnapshots.get(key) ?? new Set<MissingSnapshotKind>();
   kinds.add(kind); missingSnapshots.set(key, kinds);
@@ -163,6 +168,27 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
     catch (error) { report?.({ operationId: 'nativeActivity', status: 503, error: error instanceof Error ? error.message : 'Native activity unavailable' }); }
   });
   let alive = true, previewRevision = 0, previewInFlight = false;
+  type LocalApproval = { sessionId: string; id: string; employeeId: string };
+  let localApproval: LocalApproval | null = null;
+  const localApprovalListeners = new Set<(value: LocalApproval | null) => void>();
+  const localActionControllers = new Set<AbortController>();
+  const notifyLocalApproval = (value: LocalApproval | null) => {
+    localApproval = value; for (const listener of localApprovalListeners) listener(value);
+  };
+  const unbindLocalToolRunner = runtime.bindLocalToolRunner(async (input, signal, execute) => {
+    if (!alive) throw new Error('Computer closed');
+    const releaseRefresh = holdPrivateMetroRefresh();
+    const controller = new AbortController(); localActionControllers.add(controller);
+    const abort = () => controller.abort(); signal.addEventListener('abort', abort, { once: true });
+    if (signal.aborted) abort();
+    try {
+      return await store.runLocalTool(input, controller.signal,
+        (snapshot, present) => execute(snapshot, async (approved, approvalSignal) => {
+          try { return await present(approved, approvalSignal); }
+          finally { notifyLocalApproval(null); }
+        }, controller.signal), (sessionId, id) => { if (alive) notifyLocalApproval({ sessionId, id, employeeId: store.employeeId }); });
+    } finally { signal.removeEventListener('abort', abort); localActionControllers.delete(controller); releaseRefresh(); }
+  });
   const initialPreviews = new Set<string>();
   let previewRetry: ReturnType<typeof setTimeout> | null = null;
   let pendingPreview: { sessionId: string; revision: number; expiresAt: number; attempts: number; browser: boolean } | null = null;
@@ -426,10 +452,16 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
         ...(typeof action === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(action) ? { action } : {}) });
       return result;
     },
-    invalidate() { if (!alive) return; alive = false; voice.close(); clearPreviewRetry(); void tasks.close(); if (taskStores.get(key) === openingTasks) { taskStores.delete(key); taskTools.delete(key); employeeTools.delete(key); } delegationDelivery.close(); taskForeground.remove(); previewRevision++; queuedPreview = null; pendingPreview = null; unsubscribeBrowserStreams(); unsubscribeActivity(); activity.invalidate(); base.invalidate(); void streams.invalidate().catch(() => {}); surface = null; windowSurface = null; },
+    invalidate() { if (!alive) return; alive = false; unbindLocalToolRunner(); for (const controller of localActionControllers) controller.abort(); notifyLocalApproval(null); localApprovalListeners.clear(); voice.close(); clearPreviewRetry(); void tasks.close(); if (taskStores.get(key) === openingTasks) { taskStores.delete(key); taskTools.delete(key); employeeTools.delete(key); } delegationDelivery.close(); taskForeground.remove(); previewRevision++; queuedPreview = null; pendingPreview = null; unsubscribeBrowserStreams(); unsubscribeActivity(); activity.invalidate(); base.invalidate(); void streams.invalidate().catch(() => {}); surface = null; windowSurface = null; },
   };
   hostRevokers.set(key, () => bridge.invalidate());
-  return { computer: runtime, bridge, releaseViewers: () => streams.releaseViewers(),
+  return { computer: runtime, bridge,
+    subscribeLocalToolApproval(listener: (value: LocalApproval | null) => void) {
+      localApprovalListeners.add(listener); listener(localApproval);
+      return () => { localApprovalListeners.delete(listener); };
+    },
+    dismissLocalToolApproval() { if (localApproval) store.decideToolApproval(localApproval.sessionId, localApproval.id, false); },
+    releaseViewers: () => streams.releaseViewers(),
     get storageRecoveryNotice() {
       const labels = [...(missingSnapshots.get(key) ?? [])].map(kind => ({ workspace: 'files', sessions: 'chats', tasks: 'tasks' })[kind]);
       return labels.length ? `Saved ${labels.join(', ')} weren’t found on this device. Your settings have been kept.` : '';

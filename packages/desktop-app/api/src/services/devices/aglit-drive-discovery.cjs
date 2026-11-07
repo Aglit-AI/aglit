@@ -4,7 +4,7 @@ const path = require('node:path');
 const os = require('node:os');
 const {promisify} = require('node:util');
 const run = promisify(require('node:child_process').execFile);
-const {folderSyncRoot,legacyFolderSyncRoot,migrateFolderSyncStorage} = require('./folder-sync-storage.cjs');
+const {folderSyncRoot} = require('./folder-sync-storage.cjs');
 const {functions:windowsFunctions,script:windowsScript} = require('./aglit-drive-windows.cjs');
 const macScript = require('./aglit-drive-macos.cjs');
 
@@ -13,7 +13,6 @@ const macScript = require('./aglit-drive-macos.cjs');
 function createDriveDiscovery(options = {}) {
  const platform = options.platform ?? process.platform, home = options.home ?? os.homedir();
  const io = options.fs ?? fs, execute = options.run ?? run;
- const migrate = options.migrate ?? migrateFolderSyncStorage;
  const root = folderSyncRoot(home);
  let pending;
  return function setup() {
@@ -27,7 +26,6 @@ function createDriveDiscovery(options = {}) {
    if (platform === 'darwin' && options.platform === undefined) {
     try { await io.access('/usr/bin/osascript'); } catch { return {status:'skipped',reason:'no-native-desktop'}; }
    }
-   await migrate(root,legacyFolderSyncRoot(home));
    await io.mkdir(root,{recursive:true,mode:0o700});
    const stat = await io.lstat(root);
    const canonical = await io.realpath(root), expected = path.resolve(root);

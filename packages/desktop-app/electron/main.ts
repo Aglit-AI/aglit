@@ -1,3 +1,4 @@
+import { desktopEnvironment } from './desktop-environment';
 import {miniComputerCliRuntime} from './mini-computer-environment';
 import './computer-use-environment';
 import 'reflect-metadata';
@@ -421,6 +422,7 @@ const STARTUP_PROFILE_T0_MS = Date.now();
 // This constructs the expected Electron userData path before app is loaded
 // Shared task data uses the packaged remote API; early runtime paths stay isolated.
 function resolveUserDataAppNameEarly(): string {
+  if (desktopEnvironment) return desktopEnvironment.profileName;
   if (isComputerUse()) return path.join(isDevModeEarly() ? 'Aglit Computer Use (Dev)' : 'Aglit Computer Use', 'profile');
   if (isCustomerHostPackage({
     packaged: Boolean(process.versions.electron) && !process.defaultApp,
@@ -1730,7 +1732,7 @@ try {
   // This must happen before any getPath() calls
   const appNameSuffix = isDevModeEarly() ? ' (Dev)' : '';
   if (!configureCustomerHostProfile(app)) {
-    app.setName(`Aglit Computer Use${appNameSuffix}`);
+    app.setName(desktopEnvironment?.productName || `Aglit Computer Use${appNameSuffix}`);
     // Keep existing profiles when the visible app name changes.
     app.setPath('userData', path.join(app.getPath('appData'), resolveUserDataAppNameEarly()));
   }
@@ -3809,6 +3811,7 @@ const resolveSdkXpcLaunchAgentPath = (): string => {
 };
 
 const resolveKnownSdkXpcLaunchAgentLabels = (): string[] => {
+  if (desktopEnvironment) return [resolveSdkXpcLaunchAgentLabel()];
   const configured = process.env.AGLIT_SDK_XPC_SERVICE_NAME?.trim();
   return Array.from(
     new Set(

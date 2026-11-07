@@ -1,0 +1,212 @@
+#!/usr/bin/env node
+'use strict';
+// Freeze a committed master candidate into a generated build input. The shared
+// checkout, Dev shell, production project and installed apps remain untouched.
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const crypto = require('node:crypto');
+const {execFileSync, spawn} = require('node:child_process');
+const sourceRoot = path.resolve(__dirname, '../../..');
+const settings = Object.freeze({name: 'Aglit (Staging)', bundleId: 'ai.aglit.mobile.staging',
+  scheme: 'aglit-ai-staging', appOrigin: 'https://staging.aglit.ai'});
+const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
+const git = (...args) => execFileSync('git', args, {cwd: sourceRoot, encoding: 'utf8',
+  env: {...process.env, GIT_OPTIONAL_LOCKS: '0'}, maxBuffer: 8 * 1024 ** 2}).trim();
+function readRegistration(file, platform, bundleId = settings.bundleId) {
+  if (!path.isAbsolute(file)) throw Error('Absolute staging registration JSON required');
+  const stat = fs.lstatSync(file);
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 65536) throw Error('Bounded staging registration file required');
+  const value = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const common = ['version', 'googleLoginWebClientId', 'googleToolsWebClientId'];
+  const fields = platform === 'ios' ? ['googleLoginIosClientId', 'googleToolsIosClientId', 'googleServicesIosFile'] :
+    ['googleAndroidNativeClientId', 'googleLoginAndroidServerClientId', 'googleToolsAndroidServerClientId', 'googleServicesAndroidFile'];
+  if (Object.keys(value).sort().join(',') !== [...common, ...fields].sort().join(',') || value.version !== 1)
+    throw Error('Closed platform-specific staging registration required');
+  for (const key of [...common, ...fields].filter(key => key.endsWith('ClientId'))) {
+    if (typeof value[key] !== 'string' || !/^[0-9]+-[a-zA-Z0-9-]+\.apps\.googleusercontent\.com$/.test(value[key]))
+      throw Error(`Registered staging ${key} required`);
+  }
+  const tools = [value.googleToolsWebClientId, value.googleToolsIosClientId, value.googleToolsAndroidServerClientId].filter(Boolean);
+  if ([value.googleLoginWebClientId, value.googleLoginIosClientId, value.googleLoginAndroidServerClientId].filter(Boolean).some(client => tools.includes(client)))
+    throw Error('Staging Google login clients must be distinct from tools clients');
+  const fileKey = platform === 'ios' ? 'googleServicesIosFile' : 'googleServicesAndroidFile';
+  if (typeof value[fileKey] !== 'string' || !path.isAbsolute(value[fileKey])) throw Error('Absolute platform Firebase configuration required');
+  const configStat = fs.lstatSync(value[fileKey]);
+  if (!configStat.isFile() || configStat.isSymbolicLink() || configStat.size > 1024 ** 2)
+    throw Error('Bounded platform Firebase configuration required');
+  const bytes = fs.readFileSync(value[fileKey]);
+  if (platform === 'ios') {
+    const result = execFileSync('/usr/bin/plutil', ['-extract', 'BUNDLE_ID', 'raw', '-o', '-', value[fileKey]], {encoding:'utf8'}).trim();
+    const client = execFileSync('/usr/bin/plutil', ['-extract', 'CLIENT_ID', 'raw', '-o', '-', value[fileKey]], {encoding:'utf8'}).trim();
+    if (result !== bundleId || ![value.googleLoginIosClientId, value.googleToolsIosClientId].includes(client)) throw Error('Firebase iOS bundle/client must match an explicitly registered native role');
+  } else {
+    const clients = JSON.parse(bytes).client;
+    const staging = clients?.filter(client => client.client_info?.android_client_info?.package_name === bundleId);
+    if (staging?.length !== 1 || !staging[0].oauth_client?.some(client => client.client_type === 1 && client.client_id === value.googleAndroidNativeClientId))
+      throw Error('Firebase Android package/client must match staging registrations');
+  }
+  const identity = Object.fromEntries(Object.entries(value).filter(([key]) => !key.endsWith('File')).sort(([left],[right])=>left.localeCompare(right)));
+  return {value, firebase: bytes, registrationSha256: hash(Buffer.from(JSON.stringify(identity)))};
+}
+async function archive(commit, destination) {
+  // Stream the frozen tree; never link staging JavaScript to the live checkout.
+  await new Promise((resolve, reject) => {
+    const producer = spawn('git', ['archive', '--format=tar', commit], {cwd: sourceRoot, stdio:['ignore','pipe','pipe']});
+    const consumer = spawn('/usr/bin/tar', ['-xf', '-', '-C', destination], {stdio:['pipe','ignore','pipe']});
+    producer.stdout.pipe(consumer.stdin);
+    producer.stderr.resume(); consumer.stderr.resume();
+    let producerCode, consumerCode, failed = false;
+    const fail = () => {if (failed) return; failed = true; producer.kill('SIGTERM'); consumer.kill('SIGTERM'); reject(Error('Frozen staging source extraction failed; preserve this attempt'));};
+    const finish = () => {if (producerCode === undefined || consumerCode === undefined) return;
+      if (producerCode !== 0 || consumerCode !== 0) fail(); else if (!failed) resolve();};
+    producer.once('error', fail); consumer.once('error', fail); consumer.stdin.once('error', fail);
+    producer.once('close', code => {producerCode = code; finish();});
+    consumer.once('close', code => {consumerCode = code; finish();});
+  });
+}
+async function prepare(output, options) {
+  if (process.platform !== 'darwin') throw Error('Use the existing macOS native preparation runner');
+  if (!options || Object.keys(options).sort().join(',') !== 'build,platform,registration,sourceRef' ||
+      !['ios', 'android'].includes(options.platform) || !/^[1-9][0-9]{0,8}$/.test(options.build) ||
+      !/^[a-f0-9]{40}$/.test(options.sourceRef)) throw Error('Exact committed source, platform, positive build and registration required');
+  const commit = git('rev-parse', '--verify', options.sourceRef + '^{commit}');
+  if (commit !== options.sourceRef) throw Error('Exact staging source commit required');
+  execFileSync('git', ['merge-base', '--is-ancestor', commit, 'origin/master'], {cwd: sourceRoot, stdio:'ignore'});
+  const {value: registration, firebase, registrationSha256} = readRegistration(options.registration, options.platform);
+  const pipeline = fs.realpathSync(path.join(os.homedir(), '.aglit-ai/pipelines'));
+  if (!path.isAbsolute(output) || path.resolve(output) !== output || !output.startsWith(pipeline + path.sep) || fs.existsSync(output))
+    throw Error('New task-owned staging output under ~/.aglit-ai/pipelines required');
+  // Include the full committed dependency closure, not only the native project.
+  const tree = git('ls-tree', '-rl', commit);
+  const total = tree.split('\n').reduce((sum, line) => sum + (/^[0-9]+$/.test(line.split('\t')[0].trim().split(/\s+/)[3]) ? Number(line.split('\t')[0].trim().split(/\s+/)[3]) : 0), 0);
+  const parent = path.dirname(output);
+  if (fs.realpathSync(parent) !== parent) throw Error('Existing canonical Pipeline parent required');
+  const space = fs.statfsSync(parent);
+  if (Number(space.bavail) * Number(space.bsize) < total + 2 * 1024 ** 3) throw Error('Staging source snapshot needs disk headroom before preparation');
+  fs.mkdirSync(output, {mode: 0o700});
+  const generatedRoot = path.join(output, 'source'); fs.mkdirSync(generatedRoot);
+  await archive(commit, generatedRoot);
+  const appRoot = path.join(generatedRoot, 'packages/mobile-app');
+  if (!fs.existsSync(path.join(appRoot, 'config/mobileAppIdentity.ts')))
+    throw Error('Staging source must include native app identity callback routing');
+  const replaceNative = directory => {
+    for (const entry of fs.readdirSync(directory, {withFileTypes:true})) {
+      const file = path.join(directory, entry.name);
+      if (entry.isDirectory()) replaceNative(file);
+      else if (entry.isFile() && /\.(?:swift|m|mm|h|plist|entitlements|pbxproj|xcscheme|xcconfig|json)$/.test(file)) {
+        const text = fs.readFileSync(file, 'utf8');
+        fs.writeFileSync(file, text.replaceAll('ai.aglit.mobile', settings.bundleId)
+          .replaceAll('console.aglit.ai', 'staging.aglit.ai').replaceAll('aglit-ai', settings.scheme));
+      }
+    }
+  };
+  if (options.platform === 'ios') {
+    replaceNative(path.join(appRoot, 'ios'));
+    const plist = path.join(appRoot, 'ios/AglitAI/Info.plist');
+    const callbacks = [registration.googleLoginIosClientId, registration.googleToolsIosClientId]
+      .map(client => 'com.googleusercontent.apps.' + client.split('.apps.googleusercontent.com')[0]);
+    execFileSync('python3', ['-c', `import plistlib,sys,json
+p=sys.argv[1]
+with open(p,'rb') as f: info=plistlib.load(f)
+info['CFBundleDisplayName']=sys.argv[2]
+info['CFBundleVersion']=sys.argv[3]
+info['CFBundleURLTypes']=[{'CFBundleURLSchemes':[sys.argv[4]]+json.loads(sys.argv[5])}]
+with open(p,'wb') as f: plistlib.dump(info,f)
+`, plist, settings.name, options.build, settings.scheme, JSON.stringify(callbacks)]);
+    fs.writeFileSync(path.join(appRoot, 'ios/AglitAI/AglitAIDevServer.generated.swift'), 'let AglitAIDevServerURLString: String? = nil\n');
+    fs.writeFileSync(path.join(appRoot, 'ios/AglitAI/GoogleService-Info.plist'), firebase);
+    execFileSync('python3', ['-c', `import plistlib,sys
+p=sys.argv[1]
+with open(p,'rb') as f: info=plistlib.load(f)
+info['WKAppBoundDomains']=['staging.aglit.ai','accounts.google.com','remotedesktop.google.com']
+with open(p,'wb') as f: plistlib.dump(info,f)
+`, plist]);
+    for (const extension of ['NotificationService', 'VoiceLiveActivity']) {
+      const info = path.join(appRoot, 'ios', extension, 'Info.plist');
+      if (fs.existsSync(info)) execFileSync('python3', ['-c', `import plistlib,sys
+p=sys.argv[1]
+with open(p,'rb') as f: info=plistlib.load(f)
+info['CFBundleVersion']=sys.argv[2]
+info['CFBundleShortVersionString']=sys.argv[3]
+with open(p,'wb') as f: plistlib.dump(info,f)
+`, info, options.build, JSON.parse(fs.readFileSync(path.join(appRoot, 'app.json'), 'utf8')).expo.version]);
+    }
+    const scheme = path.join(appRoot, 'ios/AglitAI.xcodeproj/xcshareddata/xcschemes/AglitAI.xcscheme');
+    if (!/<ArchiveAction\s+buildConfiguration = "Release"/.test(fs.readFileSync(scheme, 'utf8')))
+      throw Error('Staging archives must use Release, with embedded JavaScript and no Metro');
+  } else {
+    const gradle = path.join(appRoot, 'android/app/build.gradle');
+    const original = fs.readFileSync(gradle, 'utf8');
+    if (original.split("applicationId 'ai.aglit.mobile'").length !== 2) throw Error('Expected one native Android application ID');
+    fs.writeFileSync(gradle, original.replace("applicationId 'ai.aglit.mobile'", `applicationId '${settings.bundleId}'`));
+    const manifest = path.join(appRoot, 'android/app/src/main/AndroidManifest.xml');
+    fs.writeFileSync(manifest, fs.readFileSync(manifest, 'utf8').replaceAll('console.aglit.ai', 'staging.aglit.ai').replaceAll('android:scheme="aglit-ai"', `android:scheme="${settings.scheme}"`));
+    const strings = path.join(appRoot, 'android/app/src/main/res/values/strings.xml');
+    fs.writeFileSync(strings, fs.readFileSync(strings, 'utf8').replace('<string name="app_name">Aglit</string>', `<string name="app_name">${settings.name}</string>`));
+    fs.writeFileSync(path.join(appRoot, 'android/app/google-services.json'), firebase);
+  }
+  const app = JSON.parse(fs.readFileSync(path.join(appRoot, 'app.json'), 'utf8'));
+  app.expo.name = settings.name; app.expo.slug = 'aglit-mobile-staging'; app.expo.scheme = settings.scheme;
+  app.expo.ios.bundleIdentifier = settings.bundleId; app.expo.ios.buildNumber = options.build;
+  app.expo.android.package = settings.bundleId; app.expo.android.versionCode = Number(options.build);
+  if (options.platform === 'android') {
+    const properties=path.join(appRoot,'android/gradle.properties');
+    const current=fs.readFileSync(properties,'utf8').split('\n').filter(line=>!/^ANDROID_VERSION_(CODE|NAME)=/.test(line));
+    fs.writeFileSync(properties,current.join('\n') + `\nANDROID_VERSION_CODE=${options.build}\nANDROID_VERSION_NAME=${app.expo.version}\n`);
+  }
+  app.expo.extra = {...app.expo.extra}; delete app.expo.extra.eas;
+  const rewrite = value => typeof value === 'string' ? value.replaceAll('ai.aglit.mobile', settings.bundleId)
+    .replaceAll('console.aglit.ai', 'staging.aglit.ai').replaceAll('aglit-ai://', settings.scheme + '://') :
+    Array.isArray(value) ? value.map(rewrite) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key,item])=>[key,rewrite(item)])) : value;
+  app.expo.ios.infoPlist = rewrite(app.expo.ios.infoPlist);
+  app.expo.ios.entitlements = rewrite(app.expo.ios.entitlements);
+  app.expo.android.intentFilters = rewrite(app.expo.android.intentFilters);
+  app.expo.ios.infoPlist.WKAppBoundDomains = ['staging.aglit.ai', 'accounts.google.com', 'remotedesktop.google.com'];
+  app.expo.ios.infoPlist.CFBundleURLTypes = [{CFBundleURLSchemes: [settings.scheme,
+    ...(options.platform === 'ios' ? [registration.googleLoginIosClientId, registration.googleToolsIosClientId].map(client=>'com.googleusercontent.apps.' + client.split('.apps.googleusercontent.com')[0]) : [])]}];
+  fs.writeFileSync(path.join(appRoot, 'app.json'), JSON.stringify(app, null, 2) + '\n');
+  // Frozen JS callbacks must target this separately installed app, never Prod.
+  // mobileAppIdentity selects callbacks from the actual staging bundle ID.
+  const endpoints = {ENVIRONMENT:'staging', DOMAIN:'staging.aglit.ai', API_BASE_URL:settings.appOrigin + '/api',
+    REMOTE_ACCESS_API_URL:settings.appOrigin + '/remote-access/api', REMOTE_SURFACE_HOST_URL:settings.appOrigin,
+    GOOGLE_OAUTH_REDIRECT_URI:settings.appOrigin + '/oauth/callback', FACEBOOK_OAUTH_REDIRECT_URI:settings.appOrigin + '/oauth/callback',
+    APPLE_OAUTH_REDIRECT_URI:settings.appOrigin + '/auth/apple/callback', X_OAUTH_REDIRECT_URI:settings.scheme + '://oauth/x/callback'};
+  const environment = {NODE_ENV:'production', EXPO_NO_DOTENV:'1', AGLIT_DEV_AUTO_CONNECT_METRO:'0', APPLE_BUNDLE_ID:settings.bundleId,
+    EXPO_PUBLIC_NATIVE_RUNTIME_UI_URL:settings.appOrigin, EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID:registration.googleToolsWebClientId,
+    EXPO_PUBLIC_GOOGLE_LOGIN_WEB_CLIENT_ID:registration.googleLoginWebClientId,
+    ...(options.platform === 'ios' ? {EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID:registration.googleToolsIosClientId, EXPO_PUBLIC_GOOGLE_LOGIN_IOS_CLIENT_ID:registration.googleLoginIosClientId} :
+      {EXPO_PUBLIC_GOOGLE_ANDROID_NATIVE_CLIENT_ID:registration.googleAndroidNativeClientId, EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID:registration.googleToolsAndroidServerClientId,
+       EXPO_PUBLIC_GOOGLE_LOGIN_ANDROID_CLIENT_ID:registration.googleLoginAndroidServerClientId})};
+  for (const [key,value] of Object.entries(endpoints)) for (const suffix of ['', '_IOS', '_ANDROID']) environment[`EXPO_PUBLIC_${key}${suffix}`] = value;
+  fs.writeFileSync(path.join(output, 'staging.env'), Object.entries(environment).map(([key,value])=>key + '=' + JSON.stringify(value)).join('\n') + '\n', {mode:0o600});
+  const icon = path.join(appRoot, 'assets/icon-ios.png');
+  const sharp = require('sharp');
+  const badge = Buffer.from('<svg width="1024" height="1024" xmlns="http://www.w3.org/2000/svg"><rect x="32" y="780" width="960" height="164" rx="50" fill="#92400e"/><text x="512" y="900" font-family="Helvetica,Arial,sans-serif" font-weight="bold" font-size="112" text-anchor="middle" fill="white">STAGING</text></svg>');
+  const image = await sharp(icon).resize(1024,1024).composite([{input:badge}]).removeAlpha().png().toBuffer();
+  fs.writeFileSync(icon, image);
+  if (options.platform === 'ios') fs.writeFileSync(path.join(appRoot,'ios/AglitAI/Images.xcassets/AppIcon.appiconset/App-Icon-1024x1024@1x.png'), image);
+  else {
+    const resources=path.join(appRoot,'android/app/src/main/res');
+    for(const directory of fs.readdirSync(resources).filter(name=>name.startsWith('mipmap-')))
+      for(const name of ['ic_launcher.webp','ic_launcher_foreground.webp']){
+        const file=path.join(resources,directory,name);if(!fs.existsSync(file))continue;
+        const original=fs.readFileSync(file), dimensions=await sharp(original).metadata();
+        const overlay=await sharp(badge).resize(dimensions.width,dimensions.height).png().toBuffer();
+        fs.writeFileSync(file,await sharp(original).composite([{input:overlay}]).webp().toBuffer());
+      }
+  }
+  const receipt = {kind:'aglit-isolated-staging-client-v1', ...settings, platform:options.platform, build:options.build,
+    sourceCommit:commit, javascriptSource:'frozen-commit', releaseConfiguration:'Release', metroOrigin:null,
+    preparationScriptSha256:hash(fs.readFileSync(__filename)),
+    registrationSha256, firebaseSha256:hash(firebase), createdAt:new Date().toISOString()};
+  fs.writeFileSync(path.join(output,'staging-client.json'), JSON.stringify(receipt,null,2)+'\n',{mode:0o600});
+  return {output,appRoot,...receipt};
+}
+module.exports = {prepare, settings, readRegistration};
+if (require.main === module) {
+  const args=process.argv.slice(2), output=args.shift(), options={};
+  while(args.length){const flag=args.shift(),value=args.shift(),key={'--build':'build','--source-ref':'sourceRef','--registration':'registration','--platform':'platform'}[flag];
+    if(!key||!value||Object.hasOwn(options,key))throw Error('Usage: prepare-staging-client.cjs NEW_OUTPUT --source-ref COMMIT --build NUMBER --platform ios|android --registration JSON');options[key]=value;}
+  prepare(output,options).then(value=>console.log(JSON.stringify(value))).catch(error=>{console.error(error.message);process.exitCode=1;});
+}

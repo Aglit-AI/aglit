@@ -264,6 +264,7 @@ const HOST_SESSION_NOT_FOUND_RETRY_DELAY_MS = 100;
 const HOST_EVENT_POLL_FAILURE_LIMIT = 24;
 const HOST_EVENT_POLL_FAILURE_BASE_DELAY_MS = 500;
 const HOST_EVENT_POLL_FAILURE_MAX_DELAY_MS = 5_000;
+const HOST_EVENT_CONNECTED_IPC_POLL_GAP_MS = 1_000;
 const HOST_EVENT_HTTP_LONG_POLL_WAIT_MS = 25_000;
 const HOST_EVENT_HTTP_POLL_GAP_MS = 2_000;
 const HOST_EVENT_HTTP_HEARTBEAT_GAP_MS = 5_000;
@@ -3953,6 +3954,10 @@ export function RemoteDesktopWebRtcHostProvider({
                 receivedEvents: events.length > 0,
                 busyWaitBackoffMs: HOST_EVENT_HTTP_HEARTBEAT_GAP_MS,
               });
+            } else if (events.length === 0 && peer.connectionState === 'connected') {
+              // Media and input use peer channels. Idle signaling needs no
+              // 80 ms IPC/disk-auth loop after negotiation has completed.
+              nextPollDelayMs = HOST_EVENT_CONNECTED_IPC_POLL_GAP_MS;
             }
             const viewerLastSeenAt =
               typeof eventsPayload?.session?.viewerLastSeenAt === 'number'

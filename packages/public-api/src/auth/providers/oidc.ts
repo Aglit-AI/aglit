@@ -116,7 +116,7 @@ export function createOidcAuthProvider(config: OidcConfig, env: DeploymentEnv, a
       // Identity-provider tokens stay at this boundary. They are not Aglit API,
       // model-provider or device credentials and are never sent to the browser.
       return { provider: 'oidc', userId: createHash('sha256').update(JSON.stringify([config.issuer, payload.sub])).digest('hex'),
-        userEmail: payload.email.trim().toLowerCase(), authority: {issuer: config.issuer, subject: payload.sub},
+        userEmail: payload.email.trim().toLowerCase(), emailVerified: true, authority: {issuer: config.issuer, subject: payload.sub},
         firstName: typeof payload.given_name === 'string' ? payload.given_name.slice(0,128) : '',
         lastName: typeof payload.family_name === 'string' ? payload.family_name.slice(0,128) : '', tokenExpiresAt: payload.exp };
     },

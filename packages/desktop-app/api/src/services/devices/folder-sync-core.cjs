@@ -8,7 +8,7 @@ const os = require('node:os');
 const crypto = require('node:crypto');
 const { promisify } = require('node:util');
 const execFile = promisify(require('node:child_process').execFile);
-const {folderSyncRoot,legacyFolderSyncRoot,migrateFolderSyncStorage}=require('./folder-sync-storage.cjs');
+const {folderSyncRoot}=require('./folder-sync-storage.cjs');
 const BLOCK = 64 * 1024;
 const {deflateRawSync,inflateRawSync}=require('node:zlib');
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
@@ -89,7 +89,7 @@ async function atomic(file, bytes) {
 }
 class FolderSyncCore {
   constructor({profile, root = folderSyncRoot(), authorize, request, connection, now = Date.now}) {
-    this.root=path.resolve(root); this.legacyRoot=this.root===path.resolve(folderSyncRoot())?legacyFolderSyncRoot():null; this.storageReady=null; this.profile=hash(profile); this.authorize=authorize; this.request=request; this.now=now;
+    this.root=path.resolve(root); this.profile=hash('current-employee-layout-v2\0'+profile); this.authorize=authorize; this.request=request; this.now=now;
     this.index=path.join(this.root,'.profiles',this.profile+'.json'); this.jobs=new Map();  this.cache=new Map(); this.closed=false;
     this.queue=Promise.resolve(); this.budgetQueue=Promise.resolve(); this.connection=connection; this.documents=new Map(); this.locks=new Map(); this.sessions=new Map(); this.outbound=new Map(); this.watches=new Map(); this.dirty=new Set(); this.availableBlocks=new Set(); this.neededBlocks=new Map();
   }
@@ -99,7 +99,6 @@ class FolderSyncCore {
     return {base,source:path.join(base,'source'),state:path.join(base,'state'),recovery:path.join(base,'recovery'),blocks:path.join(base,'blocks'),logs:path.join(base,'logs'),config:path.join(base,'state','config.json'),receipt:path.join(base,'state','receipt.json')};
   }
   async records() {
-    if(this.legacyRoot)await (this.storageReady??=migrateFolderSyncStorage(this.root,this.legacyRoot).catch(error=>{this.storageReady=null;throw error;}));
     const index=await json(this.index,[]);
     if (!Array.isArray(index) || index.length > 256) throw Error('Invalid sync index');
     const records=[];
@@ -107,7 +106,7 @@ class FolderSyncCore {
       const location=this.locations(key.employeeId,key.folderId);
       const record=await json(location.config,null);
       if (!record || record.profile !== this.profile || record.employeeId !== key.employeeId || record.folder.id !== key.folderId) throw Error('Sync configuration binding changed');
-      if(Object.hasOwn(record.scope,'workspaceId')||Object.hasOwn(record.folder.source??{},'workspace_id'))throw Error('Legacy project team metadata requires explicit migration');
+      if(Object.hasOwn(record.scope,'workspaceId')||Object.hasOwn(record.folder.source??{},'workspace_id'))throw Error('Outdated project state; create a new synchronized folder');
       records.push(record);
     }
     return records;
@@ -128,6 +127,10 @@ class FolderSyncCore {
             const privateRoot=path.join(os.homedir(),privateName);
             if(path.resolve(folder.path)===privateRoot||path.resolve(folder.path).startsWith(privateRoot+path.sep))throw Error('Private application and credential directories cannot be shared');
           }
+        } else if(folder.path!==undefined && (typeof folder.path!=='string' || !path.isAbsolute(folder.path) ||
+          await fs.realpath(folder.path)!==path.resolve(folder.path) || !(await fs.lstat(folder.path)).isDirectory() ||
+          path.dirname(path.dirname(path.dirname(path.resolve(folder.path))))!==this.root || path.basename(folder.path)!=='source')) {
+          throw Error('A replica path must be an existing canonical managed source directory');
         } else if(!folder.source || !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(folder.source.device_id||'') || !id(folder.source.employee_id) || !id(folder.source.folder_id) || !/^[a-f0-9]{64}$/.test(folder.source.identity_fingerprint||'')) throw Error('Valid source connection details are required');
       }
       const records=await this.records();
@@ -167,7 +170,7 @@ class FolderSyncCore {
     return Promise.all(records.map(async record=>{
       const location=this.locations(scope.employeeId,record.folder.id), receipt=await json(location.receipt,{});
       const stale=receipt.configuration_hash!==hash(JSON.stringify(record.folder));
-      return {...record.folder,local_path:record.folder.role==='share'?record.folder.path:location.source,
+      return {...record.folder,local_path:record.folder.path||location.source,
         status:record.folder.enabled?(this.jobs.has(scope.employeeId+'/'+record.folder.id)?'syncing':stale?'pending':receipt.status||'pending'):'paused',
         message:stale?'':receipt.message||'',revision:receipt.revision||'',last_synced_at:receipt.last_synced_at||'',transferred_bytes:transferred,
         ...(receipt.conflict_paths?{conflict_paths:receipt.conflict_paths}:{}),...(receipt.auth_challenge_id&&!stale?{auth_challenge_id:receipt.auth_challenge_id}:{}),...(receipt.console_url&&!stale?{console_url:receipt.console_url}:{})};
@@ -231,7 +234,7 @@ class FolderSyncCore {
         document=new FolderDocument(bytes);this.documents.set(key,document);
       }
       const receipt=await json(location.receipt,{files:{}});receipt.files=Object.assign(Object.create(null),receipt.files||{});
-      return action({document,receipt,location,root:record.folder.role==='share'?record.folder.path:location.source});
+      return action({document,receipt,location,root:record.folder.path||location.source});
     });
     this.locks.set(key,operation);try{return await operation;}finally{if(this.locks.get(key)===operation)this.locks.delete(key);}
   }
@@ -576,7 +579,7 @@ class FolderSyncCore {
       try{await this.authorize(record.scope);}catch{continue;}
       const key=record.employeeId+'/'+record.folder.id,signature=hash(JSON.stringify(record));active.add(key);
       if(this.watches.get(key)?.signature===signature)continue;this.watches.get(key)?.watcher.close();
-      const root=record.folder.role==='share'?record.folder.path:this.locations(record.employeeId,record.folder.id).source;
+      const root=record.folder.path||this.locations(record.employeeId,record.folder.id).source;
       try{const watcher=require('node:fs').watch(root,{recursive:true,persistent:false},(_event,name)=>{
         if(name){const relativeName=String(name).split(path.sep).join('/');if(ignored(relativeName,record.folder.excludes))return;}
         this.dirty.add(key);this.wake();

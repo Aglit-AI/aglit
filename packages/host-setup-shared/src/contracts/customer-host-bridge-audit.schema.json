@@ -90,8 +90,8 @@
     },
     "toolName": {
       "enum": [
-        "p1_codex_computer",
-        "p1_codex_browser",
+        "p1_computer_use",
+        "p1_browser_use",
         "p1_terminal"
       ]
     },

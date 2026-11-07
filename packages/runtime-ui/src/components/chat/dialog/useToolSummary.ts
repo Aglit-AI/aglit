@@ -1,3 +1,4 @@
+import { createToolPresentation } from '@aglit-ai/types';
 import { useMemo } from 'react';
 
 import type { ExtendedJSONSchema, ToolExecutionRecord } from '@aglit-ai/types';
@@ -171,6 +172,8 @@ export function useToolSummary({
       } else if (operationLabel) {
         displayName = `${operationLabel} ${displayName}`;
       }
+
+      displayName = createToolPresentation({ toolName: name, displayName }).displayName;
 
       const icon = presentation.icon;
 

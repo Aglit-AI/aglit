@@ -4,12 +4,13 @@ import { UserInformationService } from '../core/services/user-information-servic
 import { createAuthorizationService } from '../services/authorization-service';
 import { accountPasskeyPolicy, type PasskeyEnv } from '../services/passkey-service';
 import { accountLoginAllowed } from '../worker/account-login-access';
-import { deploymentPolicy, type DeploymentEnv } from './deployment';
+import { deploymentPolicy, selfHostedIdentityProvisioningAllowed, type DeploymentEnv } from './deployment';
 import { AuthProviderError, type AccountAuthIdentity } from './provider-spi';
 
 export type FederatedLoginEnv = DeploymentEnv & PasskeyEnv & {
   AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY?:string;
   __aglitReportLogin?: (email: string) => Promise<void>;
+  __aglitLoginReporting?: { enabled: boolean; localRetentionDays: number; remoteCollector: boolean };
   AGLIT_ARTIFACTS?: import('@cloudflare/workers-types').R2Bucket;
   USER_REGISTRY: KVNamespace; USER_SESSIONS: KVNamespace; EMAIL_TO_USER_ID?: KVNamespace;
 };
@@ -29,7 +30,7 @@ export async function completeFederatedLogin(env: FederatedLoginEnv, identity: A
   if (byEmail && byEmail.id !== internalId) throw new AuthProviderError('explicit_account_link_required', 409);
   let user = await env.USER_REGISTRY.get('user:' + internalId) ? (await users.getUser(internalId)).user : null;
   if (!user) {
-    if (!policy.loginDomains.includes(domain) && !await accountLoginAllowed(env, email))
+    if (!selfHostedIdentityProvisioningAllowed(env, email, identity.emailVerified === true) && !await accountLoginAllowed(env, email))
       throw new AuthProviderError('invitation_required', 403);
     user = (await users.createUser({ email, firstName: identity.firstName ?? '', lastName: identity.lastName ?? '', provider: 'oidc' }, 'oidc', subjectId)).user;
   } else if (user.provider !== 'oidc' || user.id !== internalId) {

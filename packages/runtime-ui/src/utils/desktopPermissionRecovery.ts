@@ -40,7 +40,7 @@ export const resolveMacOSPermissionRecovery = (
 
   // Native Codex grants belong to the signed native runtime, not Aglit AI.
   // Opening Aglit's permission settings would direct the user to the wrong app.
-  if (normalizedToolName === 'p1_codex_computer' || normalizedToolName === 'p1_codex_browser') {
+  if (normalizedToolName === 'p1_computer_use' || normalizedToolName === 'p1_browser_use') {
     return null;
   }
 

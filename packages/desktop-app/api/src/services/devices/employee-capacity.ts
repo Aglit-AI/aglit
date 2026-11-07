@@ -1,24 +1,14 @@
 import type { P1EmployeeCapacityAvailable } from '@aglit-ai/types/generated/tool-schemas';
-import { randomUUID } from 'node:crypto';
 import { container } from 'tsyringe';
 import type {
-  EmployeeCapacityRequest,
   EmployeeCapacityScope,
 } from '@aglit-ai/types/employee-task-delegation';
-import {
-  readManagedDeviceIdentity,
-  signedManagedDeviceRequest,
-} from '@aglit-ai/crypto/managed-device-request';
-import { getPublicApiBaseUrl } from '../../config/remote-config';
-import { FileStorageManager } from '../core/file-storage-manager';
 import { ComputerMetricsService } from '../core/computer-metrics-service';
 import { DurableTaskRuntimeStore } from '../../runtime/desktop-task-runtime';
 import { TaskService } from '../task/task-service';
 import { getTaskDefinitionEmployeeId } from '../task/task-definition-contract';
 import { getAutomaticProviderCapacity } from '../chat/chat-orchestrator-service';
 import { evaluateProviderDispatchResourcePressure } from '../chat/resource-pressure';
-import { getManagedWorkspaceDeviceAssignments } from '../workspace/workspace-service';
-import type { ToolExecutionContext } from '../tool/tool-provider-types';
 
 /** Called only with a request-object principal installed by consolidated authentication. */
 export async function readEmployeeCapacity(
@@ -119,96 +109,3 @@ export async function readLocalEmployeeCapacity(employeeId: string): Promise<P1E
   };
 }
 
-/** Explicit teammate admission read; never invoked by ordinary UI roster polling. */
-export async function fetchEmployeeCapacity(
-  workspaceId: string,
-  managerEmployeeId: string,
-  sourceDeviceId: string,
-  employeeId: string,
-  context?: ToolExecutionContext
-): Promise<Record<string, unknown>> {
-  try {
-    if (context?.employeeTaskDelegation)
-      throw new Error('Nested employee capacity reads are forbidden');
-    const storage = container.resolve(FileStorageManager);
-    const assignments = await getManagedWorkspaceDeviceAssignments(
-      storage,
-      workspaceId,
-      sourceDeviceId
-    );
-    const managers = assignments.filter(
-      entry => entry.employeeId === managerEmployeeId && entry.primaryLaptopDeviceId === sourceDeviceId
-    );
-    if (managers.length !== 1) throw new Error('Sending teammate assignment unavailable');
-    const caller = managers[0];
-    const peers = assignments.filter(
-      entry => entry.employeeId === employeeId && entry.employeeId !== caller.employeeId
-    );
-    const employee = peers.length === 1 ? peers[0] : null;
-    if (employee && !employee.primaryLaptopDeviceId) return {
-      status: 'unavailable',
-      observed_at: new Date().toISOString(),
-      advisory: 'This employee has no assigned task computer.',
-    };
-    if (!employee || !employee.primaryLaptopDeviceId || !employee.primaryLaptopPublicKey ||
-        employee.primaryLaptopDeviceId === sourceDeviceId)
-      throw new Error('Teammate assignment unavailable');
-    const identity = readManagedDeviceIdentity(storage.userDataPath, sourceDeviceId);
-    const body: EmployeeCapacityRequest = {
-      method: 'employee/capacity',
-      delegation: {
-        version: 1,
-        managerEmployeeId: caller.employeeId,
-
-        sourceDeviceId,
-        targetDeviceId: employee.primaryLaptopDeviceId,
-        employeeId: employee.employeeId,
-        requestId: randomUUID(),
-      },
-    };
-    context?.abortSignal?.throwIfAborted();
-    const response = await signedManagedDeviceRequest({
-      baseUrl: getPublicApiBaseUrl(),
-      path: `/remote-access/api/agents/${encodeURIComponent(employee.employeeId)}/tools/execute`,
-      method: 'POST',
-      deviceId: identity.deviceId,
-      privateKey: identity.privateKey,
-      targetPublicKey: employee.primaryLaptopPublicKey,
-      targetDeviceId: employee.primaryLaptopDeviceId,
-      body: { ...body },
-      timeoutMs: 8000,
-      ...(context?.abortSignal
-        ? {
-            fetchImpl: ((url, init) =>
-              fetch(url, {
-                ...init,
-                signal: AbortSignal.any([
-                  context.abortSignal!,
-                  ...(init?.signal ? [init.signal] : []),
-                ]),
-              })) as typeof fetch,
-          }
-        : {}),
-    });
-    const snapshot = response.capacity as Record<string, unknown> | undefined;
-    const observedAt =
-      typeof snapshot?.observed_at === 'string' ? Date.parse(snapshot.observed_at) : NaN;
-    if (
-      response.error ||
-      snapshot?.status !== 'available' ||
-      !Number.isFinite(observedAt) ||
-      Date.now() - observedAt > 30_000 ||
-      observedAt - Date.now() > 5000
-    )
-      throw new Error('Fresh employee snapshot unavailable');
-    return snapshot;
-  } catch {
-    context?.abortSignal?.throwIfAborted();
-    return {
-      status: 'unavailable',
-      observed_at: new Date().toISOString(),
-      advisory:
-        'Employee capacity is unknown. Obtain a fresh health update before allocating expensive work; do not infer idle from cached delegated tasks.',
-    };
-  }
-}

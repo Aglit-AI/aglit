@@ -1,3 +1,4 @@
+import {MOBILE_OAUTH_DEEP_LINK_PREFIX, MOBILE_PINNED_APP_ORIGIN} from './mobileAppIdentity';
 import {readMobileAccountServer} from './accountServerSelection';
 import * as Device from 'expo-device';
 import { NativeModules, Platform } from 'react-native';
@@ -77,8 +78,18 @@ const normalizeLocalhostForAndroid = (value: string): string => {
   return value;
 };
 
+const pinnedDevEnvironment: Partial<Record<PublicRuntimeEnvironmentKey, string>> = MOBILE_PINNED_APP_ORIGIN ? {
+  ENVIRONMENT: 'development',
+  DOMAIN: 'dev.aglit.ai',
+  API_BASE_URL: `${MOBILE_PINNED_APP_ORIGIN}/api`,
+  REMOTE_ACCESS_API_URL: `${MOBILE_PINNED_APP_ORIGIN}/remote-access/api`,
+  REMOTE_SURFACE_HOST_URL: MOBILE_PINNED_APP_ORIGIN,
+  GOOGLE_OAUTH_REDIRECT_URI: `${MOBILE_PINNED_APP_ORIGIN}/oauth/callback`,
+  FACEBOOK_OAUTH_REDIRECT_URI: `${MOBILE_PINNED_APP_ORIGIN}/oauth/callback`,
+  APPLE_OAUTH_REDIRECT_URI: `${MOBILE_PINNED_APP_ORIGIN}/auth/apple/callback`,
+} : {};
 export const resolvePlatformEnv = (key: PublicRuntimeEnvironmentKey, fallback?: string): string =>
-  resolvePublicRuntimeEnvironment(key, Platform.OS, fallback);
+  pinnedDevEnvironment[key] ?? resolvePublicRuntimeEnvironment(key, Platform.OS, fallback);
 
 const stripTrailingSlashes = (value: string): string => value.replace(/\/+$/, '');
 
@@ -151,7 +162,7 @@ try {
 const shouldForceAndroidLocalhost =
   process.env.EXPO_PUBLIC_ANDROID_FORCE_LOCALHOST === '1' ||
   process.env.AGLIT_ANDROID_FORCE_LOCALHOST === '1';
-if (Platform.OS === 'android' && __DEV__ && shouldForceAndroidLocalhost) {
+if (!MOBILE_PINNED_APP_ORIGIN && Platform.OS === 'android' && __DEV__ && shouldForceAndroidLocalhost) {
   resolvedApiBaseUrl = forceLocalhostForAndroidDev(resolvedApiBaseUrl);
   resolvedAppHostUrl = forceLocalhostForAndroidDev(resolvedAppHostUrl);
 }
@@ -189,6 +200,7 @@ const resolveRemoteAccessApiUrl = (
 };
 
 const resolveRemoteSurfaceHostUrl = (remoteAccessApiUrl: string, appHostUrl: string): string => {
+  if (MOBILE_PINNED_APP_ORIGIN) return MOBILE_PINNED_APP_ORIGIN;
   // Expo only replaces EXPO_PUBLIC_* references when they use static dot notation.
   // Keep these accesses explicit so a physical dev client honors the local shared-UI
   // origin instead of silently falling back to production.
@@ -296,16 +308,28 @@ export const resolveRemoteRuntimeBaseUrlForDevice = (
   }
 };
 
+// Dev22 uses the public registrations compiled into its native shell even when
+// the shared Metro process retains the legacy Dev21 environment.
+const pinnedDevGoogle = MOBILE_PINNED_APP_ORIGIN ? {
+  "loginWeb": "457287340016-ntr8frigtmufmc7ha60f485njqfrp2qk.apps.googleusercontent.com",
+  "toolsWeb": "457287340016-0a5efel5gcvvn41d1fkmlg5a7dl145h5.apps.googleusercontent.com",
+  "loginIos": "457287340016-f4hdqitv8td2mflquvcvcn0ipib458oi.apps.googleusercontent.com",
+  "toolsIos": "457287340016-scdqvdcpqillhhfp0bog5uq0nc3ekpe7.apps.googleusercontent.com"
+} : null;
+
 export const GOOGLE_WEB_CLIENT_ID =
+  pinnedDevGoogle?.toolsWeb ||
   process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID ||
   '457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com';
-export const GOOGLE_LOGIN_WEB_CLIENT_ID = process.env.EXPO_PUBLIC_GOOGLE_LOGIN_WEB_CLIENT_ID || '';
+export const GOOGLE_LOGIN_WEB_CLIENT_ID = pinnedDevGoogle?.loginWeb || process.env.EXPO_PUBLIC_GOOGLE_LOGIN_WEB_CLIENT_ID || '';
 export const GOOGLE_IOS_CLIENT_ID =
+  pinnedDevGoogle?.toolsIos ||
   process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID ||
   '457287340016-jq2uocq663hbpssls1ni2teokkgbdkn3.apps.googleusercontent.com';
 // Public login-only client registered for this bundle and its native callback.
 // Releases must not depend on a private env backup containing this public ID.
 export const GOOGLE_LOGIN_IOS_CLIENT_ID =
+  pinnedDevGoogle?.loginIos ||
   process.env.EXPO_PUBLIC_GOOGLE_LOGIN_IOS_CLIENT_ID ||
   '457287340016-t3q5764gajh0ra0rs3psj9tosltjpn92.apps.googleusercontent.com';
 export const GOOGLE_ANDROID_CLIENT_ID =
@@ -327,12 +351,12 @@ export const IOS_GA_MEASUREMENT_ID =
 export const ANDROID_GA_MEASUREMENT_ID =
   process.env.EXPO_PUBLIC_GA_MEASUREMENT_ID_ANDROID || WEB_GA_MEASUREMENT_ID;
 export const GOOGLE_NATIVE_STATE_MARKER = '::native::';
-export const GOOGLE_NATIVE_CALLBACK_URL = 'aglit-ai://oauth/google/callback';
+export const GOOGLE_NATIVE_CALLBACK_URL = `${MOBILE_OAUTH_DEEP_LINK_PREFIX}oauth/google/callback`;
 export const GOOGLE_NATIVE_OAUTH_STATE_TTL_MS = 5 * 60 * 1000;
 export const FACEBOOK_NATIVE_STATE_MARKER = '::facebook-native::';
-export const FACEBOOK_NATIVE_CALLBACK_URL = 'aglit-ai://oauth/facebook/callback';
+export const FACEBOOK_NATIVE_CALLBACK_URL = `${MOBILE_OAUTH_DEEP_LINK_PREFIX}oauth/facebook/callback`;
 export const FACEBOOK_NATIVE_OAUTH_STATE_TTL_MS = 5 * 60 * 1000;
-export const X_NATIVE_CALLBACK_URL = 'aglit-ai://oauth/x/callback';
+export const X_NATIVE_CALLBACK_URL = `${MOBILE_OAUTH_DEEP_LINK_PREFIX}oauth/x/callback`;
 export const X_OAUTH_REQUEST_TTL_MS = 5 * 60 * 1000;
 export const DEFAULT_FACEBOOK_APP_ID = '1457037565868722';
 export const FACEBOOK_APP_ID =

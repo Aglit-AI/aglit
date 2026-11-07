@@ -1,5 +1,5 @@
 import { createPublicApiClient } from '@aglit-ai/public-api-client';
-export type AccountServerProvider={id:string;displayName:string;protocol:'oidc';iconUrl?:string};
+export type AccountServerProvider={id:string;displayName:string;protocol:'oidc'|'native';iconUrl?:string};
 export type AccountServerSelection={origin:string|null;revision:string;workerIdentityPublicKey?:string};
 export type NativeAccountSession={sessionId:string;csrfToken:string;user:Record<string,unknown>;expiresAt:string};
 export type AccountServerAction={action:'get_account_server'|'inspect_account_server'|'set_account_server'|'sign_in_account_server';server_url?:string;provider_id?:string};
@@ -30,10 +30,10 @@ export function createAccountServerController(adapter:{
   if(text.length>65536)throw Error('Server discovery was too large.');
   const data=JSON.parse(text);
   if(data.version!==1||data.deploymentMode!=='self-hosted'||!Array.isArray(data.providers)||data.providers.length>16)throw Error('This endpoint is not an Aglit self-hosted server.');
-  const providers:AccountServerProvider[]=data.providers.filter((p:any)=>p.protocol==='oidc').map((p:any)=>{
+  const providers:AccountServerProvider[]=data.providers.filter((p:any)=>p.protocol==='oidc'||p.protocol==='native'&&['google','apple'].includes(p.id)).map((p:any)=>{
    if(typeof p.id!=='string'||!/^[a-z][a-z0-9-]{0,47}$/.test(p.id)||typeof p.displayName!=='string'||!p.displayName.trim()||p.displayName.length>80)throw Error('Invalid sign-in provider metadata.');
    let iconUrl:string|undefined;if(p.iconUrl!==undefined){const u=new URL(p.iconUrl);if(u.protocol!=='https:'||u.username||u.password||u.search||u.hash)throw Error('Invalid provider icon.');iconUrl=u.href;}
-   return {id:p.id,displayName:p.displayName,protocol:'oidc' as const,...(iconUrl?{iconUrl}:{})};
+   return {id:p.id,displayName:p.displayName,protocol:p.protocol as 'oidc'|'native',...(iconUrl?{iconUrl}:{})};
   });
   if(!providers.length||new Set(providers.map(p=>p.id)).size!==providers.length)throw Error('The server has no supported company sign-in provider.');
   const workerIdentityPublicKey=data.workerIdentityPublicKey;
@@ -58,13 +58,14 @@ export function createAccountServerController(adapter:{
    return {action:args.action,success:true,origin:next?.origin??adapter.defaultOrigin,custom:Boolean(next),providers:next?.providers??[],billingEnabled:next?.billingEnabled??true,restartRequired:typeof adapter.restartRequired==='function'?adapter.restartRequired():adapter.restartRequired??false};
   }
   if(args.action!=='sign_in_account_server'||typeof args.provider_id!=='string'||args.server_url!==undefined||!selected.origin)throw Error('Select a company server and sign-in provider first.');
+  const providerId=args.provider_id;
   if(pending)throw Error('Sign-in is already in progress.');
   if(await adapter.hasAccount())throw Error('Already signed in.');
-  const discovery=await discover(selected.origin);if(discovery.workerIdentityPublicKey!==selected.workerIdentityPublicKey)throw Error('Server signing key changed. Sign out and select the server again.');if(!discovery.providers.some(p=>p.id===args.provider_id))throw Error('The sign-in provider is no longer available.');
+  const discovery=await discover(selected.origin);if(discovery.workerIdentityPublicKey!==selected.workerIdentityPublicKey)throw Error('Server signing key changed. Sign out and select the server again.');if(!discovery.providers.some(p=>p.id===providerId))throw Error('The sign-in provider is no longer available.');
   const verifier=adapter.random(),challenge=await adapter.challenge(verifier);
   const client=clientFor(selected.origin);
-  const started=await withAccountRequestTimeout(signal=>client.invoke('/auth/native/start',{providerId:args.provider_id,codeChallenge:challenge},{signal}));
-  const destination=new URL(started.authorizationUrl);if(typeof started.requestId!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(started.requestId)||!Number.isFinite(Date.parse(started.expiresAt))||Date.parse(started.expiresAt)<=Date.now()||Date.parse(started.expiresAt)>Date.now()+360000||destination.origin!==selected.origin||destination.pathname!=='/auth/providers/'+args.provider_id+'/start'||destination.searchParams.get('native_request')!==started.requestId)throw Error('Invalid sign-in destination.');
+  const started=await withAccountRequestTimeout(signal=>client.invoke('/auth/native/start',{providerId,codeChallenge:challenge},{signal}));
+  const destination=new URL(started.authorizationUrl);if(typeof started.requestId!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(started.requestId)||!Number.isFinite(Date.parse(started.expiresAt))||Date.parse(started.expiresAt)<=Date.now()||Date.parse(started.expiresAt)>Date.now()+360000||destination.origin!==selected.origin||destination.pathname!=='/auth/providers/'+providerId+'/start'||destination.searchParams.get('native_request')!==started.requestId)throw Error('Invalid sign-in destination.');
   if(adapter.openAuthorization&&options.openBrowser!==false)await adapter.openAuthorization(destination.href);
   pending=true;error=null;const generation=++active;
   void (async()=>{

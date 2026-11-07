@@ -214,7 +214,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     const validToolIds = getAllToolIds();
     const missingTools = validToolIds.filter((id: string) => {
       if (!id.startsWith('p1_')) return false;
-      if (FirstPartyToolsProviderService.DISABLED_FIRST_PARTY_TOOL_IDS.has(id)) return false;
+      if (id.startsWith('p1_codex') || FirstPartyToolsProviderService.DISABLED_FIRST_PARTY_TOOL_IDS.has(id)) return false;
       if (this.tools.has(id)) return false;
       // Skip remote-MCP-only tools - they're handled by the remote MCP router, not first-party providers
       const schema = getToolSchema(id);
@@ -310,7 +310,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
         throw new Error(`First-party tool ids must start with 'p1_': ${toolId}`);
       }
 
-      if (FirstPartyToolsProviderService.DISABLED_FIRST_PARTY_TOOL_IDS.has(toolId) || getToolSchema(toolId)?.isRetired) {
+      if (toolId.startsWith('p1_codex') || FirstPartyToolsProviderService.DISABLED_FIRST_PARTY_TOOL_IDS.has(toolId) || getToolSchema(toolId)?.isRetired) {
         console.log(`🚫 [FirstPartyTools] Skipping disabled tool ${toolId}`);
         continue;
       }
@@ -534,7 +534,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     }
 
     if (FirstPartyToolsProviderService.DISABLED_FIRST_PARTY_TOOL_IDS.has(toolName) || getToolSchema(toolName)?.isRetired) {
-      throw new Error(`Tool ${toolName} is retired. Use p1_codex_browser for Chrome or p1_codex_computer for native apps.`);
+      throw new Error(`Tool ${toolName} is retired. Use p1_browser_use for Chrome or p1_computer_use for native apps.`);
     }
 
     await this.ensureInitialized();

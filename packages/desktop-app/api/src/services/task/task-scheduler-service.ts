@@ -9494,8 +9494,8 @@ export class TaskSchedulerService {
     // registry IDs remain denied; every generated native call uses this node's
     // existing authenticated execution context and permission profile.
     const storedNativeToolId = scheduledToolId === 'p1_browser'
-      ? 'p1_codex_browser'
-      : scheduledToolId === 'p1_desktop' ? 'p1_codex_computer' : undefined;
+      ? 'p1_browser_use'
+      : scheduledToolId === 'p1_desktop' ? 'p1_computer_use' : undefined;
     const invokeNodeTool = (toolId: string, args: Record<string, unknown>) =>
       this.toolsProviderService.executeTool(toolId, args, {
         ...nodeExecutionContext,

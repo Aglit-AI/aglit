@@ -1,5 +1,6 @@
 import {browserAccountServerOrigin,browserAccountServerHeaders} from './browserAccountServer';
 import { isNativeRemoteSessionContext } from '@aglit-ai/public-api-client/browser-native-bootstrap';
+import { getRemoteDeviceId } from './api';
 export const PUBLIC_CHAT_AUTH_CHANGED_EVENT = 'aglit:public-chat-auth-changed';
 let publicChatAuthGeneration = 0;
 const publicAuthValues = new Map<string, string | null>();
@@ -37,6 +38,58 @@ export const REMOTE_SESSION_BINDING_STORAGE_KEY = 'aglit.remoteSession.binding.v
 const REMOTE_USER_EMAIL_STORAGE_KEY = 'aglit.remoteUser.email';
 const ACCESS_TOKEN_COOKIE = 'aglit_access_token';
 
+// Browser credentials belong to one account/client/device. An origin-wide slot
+// lets another tab replace a token while this tab retains the first device's keys.
+const browserRemoteSessionScope = (): string | null => {
+  if (typeof window === 'undefined' || isNativeRemoteSessionContext()) return null;
+  const account = getRemoteUserEmail()?.trim().toLowerCase();
+  const deviceId = getRemoteDeviceId();
+  return account && deviceId
+    ? JSON.stringify([account, deviceId, getRemoteSessionClientId()]) : null;
+};
+const remoteSessionStorageKey = (name: string): string | null => {
+  if (isNativeRemoteSessionContext()) return name;
+  const scope = browserRemoteSessionScope();
+  return scope ? `${name}.scope.v2.${encodeURIComponent(scope)}` : null;
+};
+const readBrowserSessionCredential = (name: string, field: string): string | null => {
+  const scope = browserRemoteSessionScope();
+  if (!scope) return null;
+  const target = window as any;
+  const hasCachedScope = target[field + '_STORAGE_SCOPE'] === scope;
+  let cached = hasCachedScope ? sanitizeToken(target[field]) : null;
+  try {
+    const raw = window.localStorage.getItem(`${name}.scope.v2.${encodeURIComponent(scope)}`);
+    if (raw !== null) {
+      const stored = sanitizeToken(raw);
+      target[field] = stored;
+      target[field + '_STORAGE_SCOPE'] = scope;
+      if (cached !== stored) notifyRemoteSessionCredentialsChanged(name);
+      cached = stored;
+      if (stored) return stored;
+    }
+  } catch { /* The current document can retain its exact scoped handoff. */ }
+  if (cached) return cached;
+  // A local clear is not a server revocation. An exact legacy binding may still
+  // be presented for protected revalidation; revoked grants or removed keys fail.
+  // The old binding is only a candidate for the protected, signed auth check.
+  // Its existing account/device keys and server proof still gate publication.
+  const legacy = readLegacyRemoteSessionCandidate();
+  return name === REMOTE_SESSION_TOKEN_STORAGE_KEY ? legacy?.sessionToken ?? null : legacy?.sessionId ?? null;
+};
+const writeBrowserSessionCredential = (name: string, field: string, value: string | null): void => {
+  const scope = browserRemoteSessionScope();
+  if (!scope) return;
+  const target = window as any;
+  target[field] = value;
+  target[field + '_STORAGE_SCOPE'] = scope;
+  try {
+    const key = `${name}.scope.v2.${encodeURIComponent(scope)}`;
+    if (value) window.localStorage.setItem(key, value);
+    else window.localStorage.setItem(key, '');
+  } catch { /* Storage denial does not move credentials to another scope. */ }
+};
+
 export const REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT = 'aglit:remote-session-credentials-changed';
 
 export interface RemoteSessionBinding {
@@ -51,12 +104,37 @@ export interface RemoteSessionBinding {
 const readRequiredBindingString = (value: unknown): string | null =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
 
+let lastLegacyCandidateDebug = '';
+const readLegacyRemoteSessionCandidate = (): RemoteSessionBinding | null => {
+  if (typeof window === 'undefined' || isNativeRemoteSessionContext()) return null;
+  try {
+    const account = getRemoteUserEmail()?.trim().toLowerCase();
+    if (!account || window.localStorage.getItem(REMOTE_USER_EMAIL_STORAGE_KEY)?.trim().toLowerCase() !== account)
+      return null;
+    const raw = window.localStorage.getItem(REMOTE_SESSION_BINDING_STORAGE_KEY);
+    if (!raw) return null;
+    const value = JSON.parse(raw) as Partial<RemoteSessionBinding>;
+    const sessionId = readRequiredBindingString(value.sessionId);
+    const sessionToken = readRequiredBindingString(value.sessionToken);
+    if (import.meta.env.DEV) {
+      const state = JSON.stringify({ versionValid: value.version === 1, deviceMatches: value.deviceId === getRemoteDeviceId(),
+        clientMatches: value.clientInstanceId === getRemoteSessionClientId(), hasSessionId: Boolean(sessionId), hasSessionToken: Boolean(sessionToken) });
+      if (state !== lastLegacyCandidateDebug) { lastLegacyCandidateDebug = state; console.info('[RemoteSessionRestore] legacy candidate ' + state); }
+    }
+    if (value.version !== 1 || value.deviceId !== getRemoteDeviceId() ||
+        value.clientInstanceId !== getRemoteSessionClientId() || !sessionId || !sessionToken) return null;
+    return { version: 1, deviceId: value.deviceId, clientInstanceId: value.clientInstanceId, sessionId, sessionToken };
+  } catch { return null; }
+};
+
 export const getRemoteSessionBinding = (): RemoteSessionBinding | null => {
   if (typeof window === 'undefined') {
     return null;
   }
   try {
-    const raw = window.localStorage.getItem(REMOTE_SESSION_BINDING_STORAGE_KEY);
+    const key = remoteSessionStorageKey(REMOTE_SESSION_BINDING_STORAGE_KEY);
+    const raw = key ? window.localStorage.getItem(key) : null;
+    if (!raw && !isNativeRemoteSessionContext()) return readLegacyRemoteSessionCandidate();
     if (!raw) {
       return null;
     }
@@ -74,6 +152,8 @@ export const getRemoteSessionBinding = (): RemoteSessionBinding | null => {
     ) {
       return null;
     }
+    if (!isNativeRemoteSessionContext() &&
+        (deviceId !== getRemoteDeviceId() || clientInstanceId !== getRemoteSessionClientId())) return null;
     return { version: 1, deviceId, clientInstanceId, sessionId, sessionToken };
   } catch {
     return null;
@@ -85,11 +165,16 @@ export const setRemoteSessionBinding = (binding: RemoteSessionBinding | null): v
     return;
   }
   try {
+    const key = remoteSessionStorageKey(REMOTE_SESSION_BINDING_STORAGE_KEY);
+    if (!key) return;
+    if (binding && !isNativeRemoteSessionContext() &&
+        (binding.deviceId !== getRemoteDeviceId() || binding.clientInstanceId !== getRemoteSessionClientId())) return;
     if (!binding) {
-      window.localStorage.removeItem(REMOTE_SESSION_BINDING_STORAGE_KEY);
+      if (isNativeRemoteSessionContext()) window.localStorage.removeItem(key);
+      else window.localStorage.setItem(key, '');
       return;
     }
-    window.localStorage.setItem(REMOTE_SESSION_BINDING_STORAGE_KEY, JSON.stringify(binding));
+    window.localStorage.setItem(key, JSON.stringify(binding));
   } catch (error) {
     console.warn('⚠️ Failed to persist remote session binding:', error);
   }
@@ -982,6 +1067,10 @@ export const setRemoteSessionToken = (token: string | null | undefined): void =>
   if (typeof window === 'undefined') {
     return;
   }
+  if (!isNativeRemoteSessionContext()) {
+    writeBrowserSessionCredential(REMOTE_SESSION_TOKEN_STORAGE_KEY, '__AGLIT_REMOTE_SESSION_TOKEN__', sanitizeToken(token));
+    return;
+  }
 
   if (typeof token === 'string' && token.trim().length > 0) {
     const trimmed = token.trim();
@@ -1010,6 +1099,7 @@ export const getRemoteSessionToken = (): string | null => {
   if (typeof window === 'undefined') {
     return null;
   }
+  if (!isNativeRemoteSessionContext()) return readBrowserSessionCredential(REMOTE_SESSION_TOKEN_STORAGE_KEY, '__AGLIT_REMOTE_SESSION_TOKEN__');
 
   const cached = sanitizeToken((window as any).__AGLIT_REMOTE_SESSION_TOKEN__);
   try {
@@ -1087,6 +1177,10 @@ export const clearRemoteSessionToken = (): void => {
   if (typeof window === 'undefined') {
     return;
   }
+  if (!isNativeRemoteSessionContext()) {
+    writeBrowserSessionCredential(REMOTE_SESSION_TOKEN_STORAGE_KEY, '__AGLIT_REMOTE_SESSION_TOKEN__', null);
+    return;
+  }
 
   delete (window as any).__AGLIT_REMOTE_SESSION_TOKEN__;
   try {
@@ -1098,6 +1192,10 @@ export const clearRemoteSessionToken = (): void => {
 
 export const setRemoteSessionId = (sessionId: string | null | undefined): void => {
   if (typeof window === 'undefined') {
+    return;
+  }
+  if (!isNativeRemoteSessionContext()) {
+    writeBrowserSessionCredential(REMOTE_SESSION_ID_STORAGE_KEY, '__AGLIT_REMOTE_SESSION_ID__', sanitizeToken(sessionId));
     return;
   }
 
@@ -1127,6 +1225,7 @@ export const getRemoteSessionId = (): string | null => {
   if (typeof window === 'undefined') {
     return null;
   }
+  if (!isNativeRemoteSessionContext()) return readBrowserSessionCredential(REMOTE_SESSION_ID_STORAGE_KEY, '__AGLIT_REMOTE_SESSION_ID__');
 
   const cached = sanitizeToken((window as any).__AGLIT_REMOTE_SESSION_ID__);
   try {
@@ -1152,6 +1251,10 @@ export const getRemoteSessionId = (): string | null => {
 
 export const clearRemoteSessionId = (): void => {
   if (typeof window === 'undefined') {
+    return;
+  }
+  if (!isNativeRemoteSessionContext()) {
+    writeBrowserSessionCredential(REMOTE_SESSION_ID_STORAGE_KEY, '__AGLIT_REMOTE_SESSION_ID__', null);
     return;
   }
 

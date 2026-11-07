@@ -1,5 +1,6 @@
+import type { NativeBuiltinContext } from '../auth/native-builtin-context';
 import { accountAuthProviders, AuthProviderError, type AccountAuthIdentity } from '../auth/provider-spi';
-import { deploymentPolicy, secureAuthUrl, type DeploymentEnv } from '../auth/deployment';
+import { deploymentPolicy, secureAuthUrl, selfHostedIdentityProvisioningAllowed, type DeploymentEnv } from '../auth/deployment';
 import { accountFolderDeviceIds, listAccountFolders, saveAccountFolder } from './account-folder-sync-registry';
 import { gatePasskeyLogin, handlePasskeyPublic, handlePasskeyAccount } from './passkey-routes';
 import { accountPasskeyPolicy } from '../services/passkey-service';
@@ -143,6 +144,8 @@ type Variables = {
 };
 
 interface Env extends DatadogMetricsEnv, DatadogLogsEnv, DeploymentEnv {
+  /** Server-owned unlicensed login ledger; absent for hosted or licensed runtimes. */
+  __aglitReportLogin?: (email: string) => Promise<void>;
   PASSKEY_STATE?: DurableObjectNamespace;
   REALTIME_SESSION_STATE?: DurableObjectNamespace;
   USER_CHAT_STARS?: DurableObjectNamespace;
@@ -160,6 +163,7 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv, DeploymentEnv {
   GOOGLE_LOGIN_CLIENT_ID?: string;
   GOOGLE_LOGIN_CLIENT_SECRET?: string;
   GOOGLE_LOGIN_IOS_CLIENT_ID?: string;
+  __aglitNativeBuiltin?: NativeBuiltinContext;
   GOOGLE_LOGIN_ANDROID_CLIENT_ID?: string;
   GOOGLE_CLIENT_ID: string;
   GOOGLE_CLIENT_SECRET: string;
@@ -2787,6 +2791,10 @@ const ALLOWED_CUSTOM_OAUTH_REDIRECT_URIS = new Set([
   'aglit-ai-dev://oauth/facebook/callback',
   'aglit-ai-dev://oauth/microsoft/callback',
   'aglit-ai-dev://oauth/x/callback',
+  'aglit-ai-staging://oauth/google/callback',
+  'aglit-ai-staging://oauth/facebook/callback',
+  'aglit-ai-staging://oauth/microsoft/callback',
+  'aglit-ai-staging://oauth/x/callback',
 ]);
 
 const normalizeCustomOauthRedirectUri = (parsed: URL): string =>
@@ -2802,7 +2810,7 @@ const isAllowedOauthRedirectUri = (redirectUri: string, env: Env): boolean => {
     if (matchesAllowedOrigin) {
       return true;
     }
-    if (parsed.protocol === 'aglit-ai:' || parsed.protocol === 'aglit-ai-dev:') {
+    if (parsed.protocol === 'aglit-ai:' || parsed.protocol === 'aglit-ai-dev:' || parsed.protocol === 'aglit-ai-staging:') {
       return ALLOWED_CUSTOM_OAUTH_REDIRECT_URIS.has(normalizeCustomOauthRedirectUri(parsed));
     }
     return false;
@@ -3019,6 +3027,22 @@ app.use('*', async (c,next) => {
       (policy.selfHosted && /^(?:\/api\/users)?\/refresh-token$/.test(c.req.path) && policy.builtinIds.length===0))
     return c.json({error:'use_configured_auth_provider'},403);
   return next();
+});
+// Outer response middleware observes the final canonical passkey outcome. Failed
+// persistence and incomplete verification must never be reported as successful login.
+app.use('*', async (c, next) => {
+  await next();
+  if (!c.env.__aglitReportLogin || c.req.method !== 'POST' ||
+      c.req.path.replace(/^\/api\/users/, '') !== '/create-with-oauth' || c.res.status !== 201) return;
+  const payload = await Promise.resolve().then(() => c.res.clone().json()).catch(() => null) as {
+    user?: {email?: unknown}; sessionId?: unknown; csrfToken?: unknown;
+  } | null;
+  if (!payload || typeof payload.user?.email !== 'string' || !payload.user.email.trim() ||
+      typeof payload.sessionId !== 'string' || !payload.sessionId ||
+      typeof payload.csrfToken !== 'string' || !payload.csrfToken) return;
+  const email = payload.user.email;
+  const report = Promise.resolve().then(() => c.env.__aglitReportLogin!(email)).catch(() => {});
+  try { c.executionCtx.waitUntil(report); } catch { await report; }
 });
 app.use('*', gatePasskeyLogin);
 app.get('/auth/passkeys/page', handlePasskeyPublic);
@@ -3279,7 +3303,7 @@ app.get('/oauth/x/client-config', async c => {
 
   return c.json({
     clientId,
-    redirectUris: ['aglit-ai://oauth/x/callback', 'aglit-ai-dev://oauth/x/callback'],
+    redirectUris: ['aglit-ai://oauth/x/callback', 'aglit-ai-dev://oauth/x/callback', 'aglit-ai-staging://oauth/x/callback'],
   });
 });
 
@@ -3540,6 +3564,7 @@ app.post('/create-with-oauth', async c => {
     const verifyNative = async (): Promise<AccountAuthIdentity | Response> => {
     // Resolve user info based on provider
     let userEmail: string;
+    let verifiedEmail = false;
     let userId: string;
     let firstName: string | undefined;
     let lastName: string | undefined;
@@ -3583,7 +3608,8 @@ app.post('/create-with-oauth', async c => {
       ].filter((s): s is string => Boolean(s));
       const appleUserInfo = await authService.verifyAppleIdentityToken(
         identityToken,
-        validAudiences
+        c.env.__aglitNativeBuiltin?.provider === 'apple' ? [c.env.APPLE_CLIENT_ID].filter((s): s is string => Boolean(s)) : validAudiences,
+        c.env.__aglitNativeBuiltin?.provider === 'apple' ? c.env.__aglitNativeBuiltin.nonce : undefined
       );
 
       if (!appleUserInfo) {
@@ -3597,6 +3623,7 @@ app.post('/create-with-oauth', async c => {
       }
 
       userEmail = appleUserInfo.email;
+      verifiedEmail = appleUserInfo.emailVerified === true;
       userId = appleUserInfo.id;
       appleSignInClientId = appleUserInfo.matchedClientId || undefined;
       // Apple only provides name on first sign-in
@@ -3713,6 +3740,7 @@ app.post('/create-with-oauth', async c => {
         }
 
         userEmail = googleUserInfo.email;
+        verifiedEmail = googleUserInfo.verified_email === true;
         userId = googleUserInfo.id;
         firstName = googleUserInfo.given_name;
         lastName = googleUserInfo.family_name;
@@ -3735,6 +3763,7 @@ app.post('/create-with-oauth', async c => {
         }
 
         userEmail = googleUserInfo.email;
+        verifiedEmail = googleUserInfo.verified_email === true;
         userId = googleUserInfo.id;
         firstName = googleUserInfo.given_name;
         lastName = googleUserInfo.family_name;
@@ -3783,7 +3812,9 @@ app.post('/create-with-oauth', async c => {
           authorizationCode!,
           googleLoginCredentials.clientId,
           googleLoginCredentials.clientSecret,
-          normalizedRedirectUri ?? undefined
+          normalizedRedirectUri ?? undefined,
+          c.env.__aglitNativeBuiltin?.provider === 'google' ? c.env.__aglitNativeBuiltin.codeVerifier : undefined,
+          c.env.__aglitNativeBuiltin?.provider === 'google' ? c.env.__aglitNativeBuiltin.nonce : undefined
         );
 
         if (!tokenResult) {
@@ -3798,6 +3829,7 @@ app.post('/create-with-oauth', async c => {
 
         const googleUserInfo = tokenResult.userInfo;
         userEmail = googleUserInfo.email;
+        verifiedEmail = googleUserInfo.verified_email === true;
         userId = googleUserInfo.id;
         firstName = googleUserInfo.given_name;
         lastName = googleUserInfo.family_name;
@@ -4172,7 +4204,7 @@ app.post('/create-with-oauth', async c => {
       );
     }
 
-    return { provider, userEmail, userId, firstName, lastName, accessToken, refreshToken, expiresIn, scopes,
+    return { provider, userEmail, emailVerified: verifiedEmail, userId, firstName, lastName, accessToken, refreshToken, expiresIn, scopes,
       appleSignInClientId, xUsername, usedNativeGoogleLoginIdentityToken };
     };
     const providerAdapter = accountAuthProviders(c.env, async () => verifyNative()).get(requestBody.provider);
@@ -4193,7 +4225,8 @@ app.post('/create-with-oauth', async c => {
       );
     }
     userEmail = normalizedUserEmail;
-    if (!await accountLoginAllowed(c.env, userEmail))
+    if (!await accountLoginAllowed(c.env, userEmail) &&
+        !selfHostedIdentityProvisioningAllowed(c.env, userEmail, authenticated.emailVerified === true))
       return c.json({ error: 'Invitation required', message: 'Ask a team administrator for an invitation.' }, 403);
 
     // Check if user already exists
@@ -4595,6 +4628,7 @@ app.post('/create-with-oauth', async c => {
         expiresAt: nativeGoogleSessionRefresh?.expiresAt || effectiveAccessTokenExpiresAt,
       })
       .catch(error => {
+        if (c.env.__aglitNativeBuiltin) throw Error('native_session_persistence_failed');
         console.warn('[Hono] Failed to persist session tokens for user', user.email, error);
       });
 
@@ -4603,6 +4637,16 @@ app.post('/create-with-oauth', async c => {
     } else {
       await persistSessionTokens;
     }
+    if (c.env.__aglitNativeBuiltin) {
+      // The browser callback enters through the ordinary verifier/admission/passkey
+      // path above. Capture only; the outer callback must await the full passkey
+      // response middleware before approving its native transaction.
+      await persistSessionTokens;
+      if (provider !== c.env.__aglitNativeBuiltin.provider) throw Error('native_provider_mismatch');
+      await c.env.__aglitNativeBuiltin.capture({sessionId: authService.toSessionCookieValue(session),
+        csrfToken: session.csrfToken, user: {id: user.id, email: user.email, firstName: user.firstName ?? '', lastName: user.lastName ?? '', provider}, expiresAt: session.expiresAt});
+    }
+
     // Use SameSite=Lax to allow cookies to be sent on OAuth redirects
     // Strict would block cookies from being sent when redirecting from OAuth providers
     // Secure flag depends on request protocol (same code path for dev/prod)
@@ -5996,8 +6040,11 @@ app.get('/me/devices', requireAuth, async c => {
     };
     return c.json({
       success: true,
-      devices: devices.map(d => ({
+      devices: await Promise.all(devices.map(async d => {
+        const identity = await enrolledComputerIdentity(c.env, d.deviceId, { requireEnabled: true });
+        return {
         deviceId: d.deviceId,
+        ...(identity ? { publicKey: identity.publicKey, publicKeyFingerprint: identity.publicKeyFingerprint } : {}),
         employeeTeam: teamFor(d.deviceId),
         deviceName: d.deviceName,
         desktopLabel: teamFor(d.deviceId)
@@ -6017,7 +6064,7 @@ app.get('/me/devices', requireAuth, async c => {
         lastDesktopFrameUpdatedAt: d.lastDesktopFrameUpdatedAt ?? d.lastSeen ?? d.lastUpdated,
         isHealthy: d.isHealthy,
         managedWorkspaces: d.managedWorkspaces,
-      })),
+      }; })),
       totalDevices: devices.length,
     });
   } catch (error) {

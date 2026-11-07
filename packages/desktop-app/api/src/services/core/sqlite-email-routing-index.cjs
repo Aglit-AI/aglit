@@ -36,6 +36,13 @@ module.exports = function createEmailRoutingIndex(database, startup = sql => dat
         AND json_extract(value, '$.pausedType') = 'manual';
   `);
 
+  // This derived index is disposable; rebuild an obsolete development schema.
+  const columns = new Set(database.prepare('PRAGMA table_info(email_relay_routes)').all().map(column => column.name));
+  if (!columns.has('employee_id')) {
+    startup('DROP TABLE email_relay_references; DROP TABLE email_relay_routes; DROP TABLE email_route_migrations');
+    return module.exports(database, startup);
+  }
+
   const pending = `(EXISTS (
     SELECT 1 FROM storage_entries approval INDEXED BY email_pending_session
     WHERE approval.namespace = 'tool-approvals' AND approval.deleted = 0

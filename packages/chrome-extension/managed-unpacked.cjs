@@ -6,13 +6,26 @@ const { execFileSync } = require('node:child_process');
 const derive = key => [...crypto.createHash('sha256').update(key).digest().subarray(0, 16)]
   .map(byte => String.fromCharCode(97 + (byte >> 4), 97 + (byte & 15))).join('');
 
-function prepare(resources, userData, managed) {
+function prepare(resources, userData, managed, existingExtensionId) {
   const root = path.join(userData, 'deploy', 'chrome-extension-managed');
   const metadataPath = path.join(root, 'metadata.json');
   const keyPath = path.join(root, 'managed-extension.pem');
   const manifest = JSON.parse(fs.readFileSync(path.join(resources, 'manifest.json'), 'utf8'));
   fs.mkdirSync(root, { recursive: true, mode: 0o700 });
   let publicKey = Buffer.from(manifest.key, 'base64');
+  const store = require('./store-identity.json');
+  const ordinaryTarget = path.join(userData, 'chrome-extension');
+  if (existingExtensionId !== undefined && existingExtensionId !== store.extensionId)
+    throw new Error('Only the original verified Aglit store identity may be retained.');
+  if (!managed && !fs.existsSync(metadataPath)) {
+    let retained;
+    try {
+      const current = JSON.parse(fs.readFileSync(path.join(ordinaryTarget, 'manifest.json'), 'utf8'));
+      if (current.name === manifest.name && current.key === store.publicKey) retained = store.extensionId;
+    } catch {}
+    if (existingExtensionId || retained) publicKey = Buffer.from(store.publicKey, 'base64');
+  }
+
   const existing = fs.existsSync(metadataPath);
   if (managed || existing) {
     if (existing && !fs.existsSync(keyPath)) throw new Error('Existing managed extension key is missing; identity must be recovered in place.');
@@ -43,7 +56,7 @@ function prepare(resources, userData, managed) {
   fs.writeFileSync(fd, String(process.pid));
   const stage = path.join(root, `.unpacked-stage-${crypto.randomUUID()}`);
   const hash = crypto.createHash('sha256');
-  const browserFiles = ["assets/codex-work-sidepanel-5HNvaIW9.css", "assets/edge-ss8wdWNR.svg", "assets/microphone-permission-ku1E_AUN.css", "assets/waiting-room-B8ErwGS9.css", "assets/zxing_reader-vui-RP1A.wasm", "background.js", "chunks/_virtual_wxt-html-plugins-vINxzu2L.js", "chunks/browser-accessibility-xrpAC-cb.js", "chunks/chunk-BbOYAc3o.js", "chunks/codex-work-sidepanel-CCrbBg1a.js", "chunks/google-workspace-BnXIlG7d.js", "chunks/js-kernel-BCcxYUuj.js", "chunks/js-kernel-host-B4ilWFF8.js", "chunks/js-kernel-offscreen-7jIPJNl2.js", "chunks/microphone-permission-KvJdhEAR.js", "chunks/protocol-DmTED-28.js", "chunks/sentry-DA6_M-2w.js", "chunks/src-B7kAvDDE.js", "chunks/waiting-room-CDU_ZquZ.js", "codex-background.js", "codex-work-sidepanel.html", "codex/build-info.json", "content-scripts/chatgpt-website.js", "content-scripts/codex-work-preload.js", "content-scripts/codex.js", "content-scripts/foreign-frame-monitor.js", "content-scripts/side-chat-tab-mentions.js", "images/app-icon.png", "images/cursor-chat.png", "images/icon128.png", "images/icon16.png", "images/icon32.png", "images/icon48.png", "js-kernel-host.html", "js-kernel-offscreen.html", "js-kernel.html", "managed-update.html", "managed-update.js", "microphone-permission.html", "popup.html", "popup.js", "scripts.html", "scripts.js", "side-panel-loading.html", "user-scripts.js", "waiting-room.html"];
+  const browserFiles = ["OPEN-BROWSER-USE-LICENSE", "background.js", "content-cursor.js", "content-webmcp-bridge.js", "content-webmcp-main.js", "managed-update.html", "managed-update.js", "open-browser-use-background.js", "open-browser-use-cursor.png", "open-browser-use-receipt.json", "popup.html", "popup.js", "scripts.html", "scripts.js", "user-scripts.js"];
   try {
     fs.mkdirSync(stage, { mode: 0o700 });
     for (const name of browserFiles) {
@@ -111,7 +124,7 @@ function inspectManagedExtensionNative(options) {
     } finally { fs.closeSync(fd); }
   };
   const resource = path.join(options.resourcesPath,'chrome-extension'); directory(resource);
-  const names = ["README.md", "assets/codex-work-sidepanel-5HNvaIW9.css", "assets/edge-ss8wdWNR.svg", "assets/microphone-permission-ku1E_AUN.css", "assets/waiting-room-B8ErwGS9.css", "assets/zxing_reader-vui-RP1A.wasm", "background.js", "browser-host.cjs", "chunks/_virtual_wxt-html-plugins-vINxzu2L.js", "chunks/browser-accessibility-xrpAC-cb.js", "chunks/chunk-BbOYAc3o.js", "chunks/codex-work-sidepanel-CCrbBg1a.js", "chunks/google-workspace-BnXIlG7d.js", "chunks/js-kernel-BCcxYUuj.js", "chunks/js-kernel-host-B4ilWFF8.js", "chunks/js-kernel-offscreen-7jIPJNl2.js", "chunks/microphone-permission-KvJdhEAR.js", "chunks/protocol-DmTED-28.js", "chunks/sentry-DA6_M-2w.js", "chunks/src-B7kAvDDE.js", "chunks/waiting-room-CDU_ZquZ.js", "codex-background.js", "codex-work-sidepanel.html", "codex/build-info.json", "content-scripts/chatgpt-website.js", "content-scripts/codex-work-preload.js", "content-scripts/codex.js", "content-scripts/foreign-frame-monitor.js", "content-scripts/side-chat-tab-mentions.js", "icons/icon-128x128.png", "icons/icon-16x16.png", "icons/icon-32x32.png", "icons/icon-48x48.png", "images/app-icon.png", "images/cursor-chat.png", "images/icon128.png", "images/icon16.png", "images/icon32.png", "images/icon48.png", "install.cjs", "js-kernel-host.html", "js-kernel-offscreen.html", "js-kernel.html", "managed-unpacked.cjs", "managed-update.html", "managed-update.js", "manifest.json", "microphone-permission.html", "native-host.cjs", "popup.html", "popup.js", "scripts.html", "scripts.js", "side-panel-loading.html", "store-identity.json", "upstream-receipt.json", "user-scripts.js", "waiting-room.html"];
+  const names = ["OPEN-BROWSER-USE-LICENSE", "README.md", "background.js", "browser-host.cjs", "content-cursor.js", "content-webmcp-bridge.js", "content-webmcp-main.js", "icons/icon-128x128.png", "icons/icon-16x16.png", "icons/icon-32x32.png", "icons/icon-48x48.png", "install.cjs", "managed-unpacked.cjs", "managed-update.html", "managed-update.js", "manifest.json", "native-host.cjs", "open-browser-use-background.js", "open-browser-use-cursor.png", "open-browser-use-native-host.cjs", "open-browser-use-receipt.json", "open-browser-use-windows.cjs", "popup.html", "popup.js", "scripts.html", "scripts.js", "store-identity.json", "user-scripts.js"];
   const closure = (root, expected) => {
     directory(root); const before = fs.lstatSync(root), entries = fs.readdirSync(root);
     if (entries.length !== expected.length || entries.some(n => !expected.includes(n)) || !same(before,fs.lstatSync(root))) deny();
@@ -130,7 +143,7 @@ function inspectManagedExtensionNative(options) {
       receipt.kind !== 'aglit-shared-packaged-chrome-extension-v1' || typeof receipt.sourceCommit !== 'string' || !/^[0-9a-f]{40}$/.test(receipt.sourceCommit) ||
       typeof receipt.extensionTreeOid !== 'string' || !/^[0-9a-f]{40}$/.test(receipt.extensionTreeOid) || !Number.isSafeInteger(receipt.revisionCount) ||
       receipt.revisionCount < 1 || receipt.revisionCount > 65535 || typeof receipt.version !== 'string' || !/^\d+(\.\d+){3}$/.test(receipt.version) ||
-      !Array.isArray(receipt.files) || receipt.files.length !== names.length || new Set(receipt.files.map(r=>r.path)).size !== 17) deny();
+      !Array.isArray(receipt.files) || receipt.files.length !== names.length || new Set(receipt.files.map(r=>r.path)).size !== names.length) deny();
   const versionParts=receipt.version.split('.');
   if (versionParts.some(p=>!/^(0|[1-9][0-9]*)$/.test(p)||Number(p)>65535) || versionParts[3]!==String(receipt.revisionCount)) deny();
   const blobs = new Map();
@@ -152,7 +165,7 @@ function inspectManagedExtensionNative(options) {
       metadata.version !== receipt.version || typeof metadata.sourceHash !== 'string' || !/^[0-9a-f]{64}$/.test(metadata.sourceHash) ||
       typeof metadata.generatedAt !== 'string' || !Number.isFinite(Date.parse(metadata.generatedAt))) deny();
   const unpacked = path.join(root,'unpacked'); directory(unpacked);
-  const browserFiles = ["assets/codex-work-sidepanel-5HNvaIW9.css", "assets/edge-ss8wdWNR.svg", "assets/microphone-permission-ku1E_AUN.css", "assets/waiting-room-B8ErwGS9.css", "assets/zxing_reader-vui-RP1A.wasm", "background.js", "chunks/_virtual_wxt-html-plugins-vINxzu2L.js", "chunks/browser-accessibility-xrpAC-cb.js", "chunks/chunk-BbOYAc3o.js", "chunks/codex-work-sidepanel-CCrbBg1a.js", "chunks/google-workspace-BnXIlG7d.js", "chunks/js-kernel-BCcxYUuj.js", "chunks/js-kernel-host-B4ilWFF8.js", "chunks/js-kernel-offscreen-7jIPJNl2.js", "chunks/microphone-permission-KvJdhEAR.js", "chunks/protocol-DmTED-28.js", "chunks/sentry-DA6_M-2w.js", "chunks/src-B7kAvDDE.js", "chunks/waiting-room-CDU_ZquZ.js", "codex-background.js", "codex-work-sidepanel.html", "codex/build-info.json", "content-scripts/chatgpt-website.js", "content-scripts/codex-work-preload.js", "content-scripts/codex.js", "content-scripts/foreign-frame-monitor.js", "content-scripts/side-chat-tab-mentions.js", "images/app-icon.png", "images/cursor-chat.png", "images/icon128.png", "images/icon16.png", "images/icon32.png", "images/icon48.png", "js-kernel-host.html", "js-kernel-offscreen.html", "js-kernel.html", "managed-update.html", "managed-update.js", "microphone-permission.html", "popup.html", "popup.js", "scripts.html", "scripts.js", "side-panel-loading.html", "user-scripts.js", "waiting-room.html"];
+  const browserFiles = ["OPEN-BROWSER-USE-LICENSE", "background.js", "content-cursor.js", "content-webmcp-bridge.js", "content-webmcp-main.js", "managed-update.html", "managed-update.js", "open-browser-use-background.js", "open-browser-use-cursor.png", "open-browser-use-receipt.json", "popup.html", "popup.js", "scripts.html", "scripts.js", "user-scripts.js"];
   treeClosure(unpacked,[...browserFiles,'icons/icon-128x128.png','icons/icon-16x16.png','icons/icon-32x32.png','icons/icon-48x48.png','manifest.json']);
   const icons = ['icons/icon-128x128.png','icons/icon-16x16.png','icons/icon-32x32.png','icons/icon-48x48.png'];
   closure(path.join(unpacked,'icons'),icons.map(n=>n.slice(6)));

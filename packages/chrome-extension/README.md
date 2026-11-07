@@ -1,6 +1,14 @@
 # Aglit scripts and FIDO2 extension
 
-The default extension combines Aglit website userscripts and FIDO2 desktop-stream forwarding with the bundled ChatGPT browser-control implementation (upstream 1.26.1020.11845). One Aglit extension identity runs both background components. Upstream assets and hashes are recorded in `upstream-receipt.json`; their redistribution license remains unverified. Browser control continues through the existing native host and runtime authorization. There is no additional Aglit HTTP bridge.
+The extension combines Aglit website userscripts and FIDO2 desktop-stream forwarding with the MIT-licensed iFurySt/open-browser-use browser backend, pinned to revision `97ca258065fc285991c46a65007d823de2996fd9`. The existing Aglit extension key and identity are retained. `open-browser-use-receipt.json` records upstream and adapted file hashes; `OPEN-BROWSER-USE-LICENSE` contains the redistribution license.
+
+Browser actions use the exact published `open-browser-use-sdk@1.1.0` transport through the Aglit-owned `ai.aglit.browser_use` native host. Installation remains in the existing authorized extension installer. The host verifies the original Chrome process, enabled extension and unique installed profile, then exposes a private authenticated local socket. Windows uses an explicitly user-only named-pipe DACL and private connection-file ACL; POSIX uses owner-only directories, records and sockets. Native socket credentials never enter browser pages or the JavaScript facade. No public listener, second browser profile or second extension is created.
+
+The canonical `p1_browser_use` provider retains employee/session admission and approvals. The host revalidates admission before each SDK action and awaits its per-action audit callback. Original screenshot bytes are hashed with the verified browser identity and exact SDK tab ID for chat thumbnails, previews and continuous frame projection. JavaScript runs in a bounded-lifetime Node worker under the provider's approved unrestricted code policy; it is not a security sandbox. Cancellation never reconnects or replays an interrupted action. Closing a session releases its owned debugger and group claims without closing its tabs, clearing site storage or changing accounts.
+
+The adapter rejects browser-wide and cross-target CDP commands. The pinned upstream download watcher reports browser-global events, so this adapter does not expose download waiting or path lookup without exact-tab provenance.
+
+Source compilation, archive qualification and transport ACL checks do not establish installed-browser or chat-display acceptance. Verify the actual authorized Dev employee chat's previews, advancing live frames, focus, stop and revocation before retiring the historical proprietary payload from source.
 
 Open **Manage website scripts** in the popup to add, edit, enable, or delete JavaScript. Choose HTTP/HTTPS match patterns and grant access on save. Scripts run in Chrome's isolated USER_SCRIPT world, without extension messaging or native-host access. Changes apply on the next page load. This basic manager does not implement Tampermonkey GM_* functions, metadata import, or @require. Chrome 138+ requires **Allow User Scripts** in extension details; Chrome 136–137 requires Developer mode. Stored scripts use local Chrome storage and do not leave the profile.
 
@@ -28,7 +36,7 @@ Enable **Allow access to file URLs** in Chrome extension details for the combine
 optional host permission so Chrome exposes its file-access control. Website
 scripts continue to require their existing HTTP/HTTPS site grants.
 
-Managed setup grants file URL navigation to the combined Aglit identity and preserves compatibility grants for existing Codex copies. Chrome navigation policy does not set its separate profile file-access switch. Aglit’s private update page checks live file access and shows a setup link until enabled.
+Managed setup grants file URL navigation to the existing Aglit identity. Chrome navigation policy does not set its separate profile file-access switch. Aglit’s private update page checks live file access and shows a setup link until enabled.
 
 
 # Native tab focus

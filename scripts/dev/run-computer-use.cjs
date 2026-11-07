@@ -7,7 +7,7 @@ const os = require('node:os');
 const { spawn } = require('node:child_process');
 const { parseArgs } = require('node:util');
 const sourceRoot = path.resolve(__dirname, '../..');
-const {values} = parseArgs({options:{root:{type:'string'},entry:{type:'string'},executable:{type:'string'},port:{type:'string'},helper:{type:'string'},'prepare-only':{type:'boolean'},'relocate-source-from':{type:'string'}}});
+const {values} = parseArgs({options:{root:{type:'string'},entry:{type:'string'},executable:{type:'string'},port:{type:'string'},helper:{type:'string'},'prepare-only':{type:'boolean'}}});
 if (!values.root || !values.entry || !values.executable) throw Error('Use --root ABSOLUTE_ISOLATED_ROOT --entry ABSOLUTE_SOURCE_MAIN --executable ABSOLUTE_ELECTRON [--port 57317] [--prepare-only]');
 if (['AGLIT_MANAGED_DEVICE','AGLIT_LOCAL_GUEST','AGLIT_MANAGED_RUNTIME'].some(key=>process.env[key]==='1')) throw Error('Source Computer Use requires an original development host');
 for (const name of ['root','entry','executable']) if (!path.isAbsolute(values[name])) throw Error('Absolute source paths required');
@@ -19,15 +19,10 @@ const base = process.platform==='darwin'?path.join(os.homedir(),'Library/Applica
 const {assertIsolatedDevUserDataPath}=require('../../packages/desktop-app/shared/user-data-isolation');
 for(const name of ['Aglit Computer Use','Aglit AI'])assertIsolatedDevUserDataPath(root,path.join(base,name));
 if(fs.realpathSync(path.dirname(root))!==path.dirname(root) || fs.existsSync(root)&&fs.realpathSync(root)!==root)throw Error('Canonical source parent required');
-if(values['relocate-source-from']&&(!values['prepare-only']||!fs.existsSync(path.join(root,'installation.json'))||!fs.existsSync(profile)))throw Error('Relocation requires original existing receipt/profile and --prepare-only');
 fs.mkdirSync(profile,{recursive:true,mode:0o700});fs.chmodSync(root,0o700);
 const receipt={kind:'aglit-computer-use-development-v1',root,profile,sourceRoot,executable,ports:Array.from({length:5},(_,i)=>port+i),sha256:crypto.createHash('sha256').update(fs.readFileSync(executable)).digest('hex')};
 const file=path.join(root,'installation.json');
-if(values['relocate-source-from']&&!values['prepare-only'])throw Error('Source relocation requires --prepare-only after original native shutdown');
-if(fs.existsSync(file)){const previous=JSON.parse(fs.readFileSync(file,'utf8'));if(JSON.stringify(previous)!==JSON.stringify(receipt)){
- if(!values['relocate-source-from'])throw Error('Existing development receipt differs; preserve it and use explicit source relocation');
- require('./relocate-computer-use-receipt.cjs').relocateReceipt({file,previous,receipt,from:values['relocate-source-from']});
-}}
+if(fs.existsSync(file)){const previous=JSON.parse(fs.readFileSync(file,'utf8'));if(JSON.stringify(previous)!==JSON.stringify(receipt))throw Error('Development receipt differs; choose a fresh isolated development root');}
 else fs.writeFileSync(file,JSON.stringify(receipt),{flag:'wx',mode:0o600});
 const publicOrigin=require('../../packages/desktop-app/shared/computer-use-development.cjs').resolveComputerUseDevelopmentPublicOrigin();
 const tailscaleOrigin=require('../../packages/desktop-app/shared/computer-use-development.cjs').resolveComputerUseDevelopmentTailscaleOrigin();
@@ -47,7 +42,9 @@ if(['https://console.aglit.app','https://console.aglit.app/api','http://127.0.0.
   env.AGLIT_REMOTE_DOMAIN??='aglit.app';
   env.AGLIT_REMOTE_APP_HOST??='console.aglit.app';
 }
-require('../../packages/desktop-app/shared/computer-use-development.cjs').readComputerUseDevelopment(env);
+const developmentConfiguration = require('../../packages/desktop-app/shared/computer-use-development.cjs');
+developmentConfiguration.readComputerUseDevelopment(env);
+Object.assign(env, developmentConfiguration.resolveComputerUseDevelopmentNativeEnvironment(env));
 const dist = path.resolve(path.dirname(entry), '../..');
 if (path.join(dist,'desktop-app','electron','main.js') !== entry) throw Error('Use the canonical compiled Electron main entry');
 // Use the same provider dependency closure and runtime resolver as launch-electron.
@@ -59,16 +56,19 @@ env.AGLIT_DEV_RUNTIME_ROOT_BASE = runtimeBase;
 env.AGLIT_RUNTIME_ROOT = runtime.runtimeRoot;
 env.AGLIT_AI_PATH = runtime.resourcesRoot;
 
-if(values.helper){
- require('../../packages/desktop-app/scripts/utils/codex-computer-use-bundle.cjs').inspect(values.helper);
- env.AGLIT_DEV_CODEX_COMPUTER_USE_BUNDLE=values.helper;
+if (values.helper) env.AGLIT_DEV_CODEX_COMPUTER_USE_BUNDLE = values.helper;
+if(env.AGLIT_DEV_CODEX_COMPUTER_USE_BUNDLE){
+ const helper = env.AGLIT_DEV_CODEX_COMPUTER_USE_BUNDLE;
+ require('../../packages/desktop-app/scripts/utils/codex-computer-use-bundle.cjs').inspect(helper);
+ env.AGLIT_DEV_CODEX_COMPUTER_USE_BUNDLE=helper;
  // Reuse the input helper paired with this installed native generation.
  // Preparing the JS runtime alone does not provision native input binaries.
- const inputHelper=path.join(path.dirname(path.dirname(values.helper)),'app.asar.unpacked','dist-electron','desktop-app','bin','screen-capture-helper.app','Contents','MacOS','screen-capture-helper');
+ const inputHelper=path.join(path.dirname(path.dirname(helper)),'app.asar.unpacked','dist-electron','desktop-app','bin','screen-capture-helper.app','Contents','MacOS','screen-capture-helper');
  if(!env.AGLIT_SCK_HELPER_PATH&&fs.existsSync(inputHelper))env.AGLIT_SCK_HELPER_PATH=inputHelper;
 
 
 }
+require('./computer-use-native-helpers.cjs').prepareNativeHelpers({env, sourceRoot, dist});
 const app=path.join(root,'source-app');fs.mkdirSync(app,{recursive:true,mode:0o700});if(fs.realpathSync(app)!==app)throw Error('Canonical source app required');fs.writeFileSync(path.join(app,'package.json'),JSON.stringify({name:'aglit-computer-use-source',version:'5.0.0-local.1',main:entry}),{mode:0o600});
 process.stdout.write(JSON.stringify({root,profile,ports:receipt.ports,entry,runtimeRoot:runtime.runtimeRoot,resourcesRoot:runtime.resourcesRoot,cliEnvironment:{NODE_ENV:'development',AGLIT_DEV_SOURCE_ROOT:sourceRoot,AGLIT_DEV_COMPUTER_USE_ROOT:root}},null,2)+'\n');
 if(!values['prepare-only']){
@@ -84,11 +84,11 @@ if(!values['prepare-only']){
  const publicEnvironment=['PATH','NODE_PATH','NODE_ENV','AGLIT_DEV_SOURCE_ROOT','AGLIT_DEV_COMPUTER_USE_ROOT',
   'AGLIT_DEV_USER_DATA_PATH','AGLIT_DEV_ELECTRON_USER_DATA_PATH','AGLIT_DEV_USE_PACKAGED_USER_DATA',
   'AGLIT_ELECTRON_DIST_DIR','AGLIT_DEV_RUNTIME_ROOT_BASE','AGLIT_RUNTIME_ROOT','AGLIT_AI_PATH',
-  'AGLIT_DEV_CODEX_COMPUTER_USE_BUNDLE','AGLIT_SCK_HELPER_PATH','AGLIT_PUBLIC_API_URL',
+  'AGLIT_DEV_CODEX_COMPUTER_USE_BUNDLE','AGLIT_SCK_HELPER_PATH','AGLIT_WINDOWS_INPUT_HELPER_PATH','AGLIT_PUBLIC_API_URL',
   'AGLIT_PUBLIC_API_BASE_URL','AGLIT_LOCAL_PUBLIC_API_ORIGIN','AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN',
   'AGLIT_DEV_TAILSCALE_ORIGIN','AGLIT_REMOTE_ACCESS_ENABLED','AGLIT_REMOTE_TUNNELS_ENABLED','AGLIT_TUNNEL_PROVIDER','AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY','AGLIT_REMOTE_DOMAIN',
   'AGLIT_REMOTE_APP_HOST','VITE_DEV_SERVER_URL','VITE_DESKTOP_APP_PORT','AGLIT_VENV_DEST_PATH',
-  'AGLIT_LOG_FILE_LEVEL','AGLIT_LOG_CONSOLE_LEVEL','AGLIT_FOLDER_SYNC_PAUSED','AGLIT_ACCOUNT_ALLOW_LOOPBACK_HTTP','MODEL_PROXY_PORT','AGLIT_MANAGED_CREATE_LOCAL_WINDOW'];
+  'AGLIT_LOG_FILE_LEVEL','AGLIT_LOG_CONSOLE_LEVEL','AGLIT_ACCOUNT_ALLOW_LOOPBACK_HTTP','MODEL_PROXY_PORT','AGLIT_MANAGED_CREATE_LOCAL_WINDOW'];
  const guiArgs=['-n','-W','-a',path.resolve(executable,'../../..')];
  if(env.AGLIT_DEV_CAPTURE_STARTUP==='1')guiArgs.push('--stdout',path.join(profile,'logs','source-stdout.log'),'--stderr',path.join(profile,'logs','source-stderr.log'));
  for(const key of publicEnvironment)if(env[key]!==undefined)guiArgs.push('--env',`${key}=${env[key]}`);

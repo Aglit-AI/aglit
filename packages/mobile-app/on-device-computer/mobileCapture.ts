@@ -24,7 +24,7 @@ const native = NativeModules.MobileComputerCaptureModule as CaptureModule | unde
 export const mobileCaptureCapabilities = {
   app: Platform.OS === 'ios' && Boolean(native?.linked) && !native?.simulator,
   diagnostic: Platform.OS === 'ios' && Boolean(native?.diagnosticAvailable),
-  'view-render': Platform.OS === 'ios' && Boolean(native?.viewRenderAvailable),
+  'view-render': Boolean(native?.viewRenderAvailable),
 };
 
 /** Caller owns foreground mini-computer/viewer consent and the peer connection.
@@ -33,7 +33,7 @@ export const mobileCaptureCapabilities = {
 export async function startMobileComputerCapture(mode: CaptureMode = 'app', viewTag?: number) {
   if (!native || !mobileCaptureCapabilities[mode]) {
     throw new Error(mode === 'view-render'
-      ? 'Desktop view rendering requires a native iOS build with WebRTC.'
+      ? 'Desktop view rendering requires a native capture build with WebRTC.'
       : mode === 'app'
       ? 'Live app capture requires a native build on a physical iPhone.'
       : 'Diagnostic video requires a debug iOS simulator build.');
@@ -65,7 +65,7 @@ export function startMobileDesktopViewCapture(viewTag: number) {
 /** One bounded real UIView/WebKit frame; independent of any RTC publisher. */
 export async function snapshotMobileDesktopView(viewTag: number): Promise<MobileDesktopSnapshot> {
   if (!native || !mobileCaptureCapabilities['view-render'] || typeof native.snapshotDesktopView !== 'function') {
-    throw new Error('Desktop snapshots require the native iOS renderer.');
+    throw new Error('Desktop snapshots require the native desktop renderer.');
   }
   if (!Number.isSafeInteger(viewTag) || viewTag <= 0) throw new Error('An owned native desktop view tag is required.');
   const snapshot = await native.snapshotDesktopView(viewTag);

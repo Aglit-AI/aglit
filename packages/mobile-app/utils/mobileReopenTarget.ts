@@ -12,11 +12,11 @@ export function serializeMobileReopenTarget(
   const account = normalize(email).toLowerCase();
   const deviceId = normalize(target.deviceId);
   const sessionId = normalize(target.sessionId);
-  if (!account || !deviceId || !sessionId || sessionId.startsWith('stream-only-')) return null;
+  if (!account || !deviceId || sessionId.startsWith('stream-only-')) return null;
   return JSON.stringify({
     account,
     deviceId,
-    sessionId,
+    sessionId: sessionId || null,
     employeeId: normalize(target.employeeId),
     savedAt: now,
   });
@@ -39,10 +39,11 @@ export function readMobileReopenTarget(
       return null;
     const deviceId = normalize(saved.deviceId);
     const sessionId = normalize(saved.sessionId);
-    if (!deviceId || !sessionId || sessionId.startsWith('stream-only-')) return null;
+    if (!deviceId || (saved.sessionId != null && typeof saved.sessionId !== 'string') ||
+        sessionId.startsWith('stream-only-')) return null;
     return {
       deviceId,
-      sessionId,
+      ...(sessionId ? { sessionId } : {}),
       employeeId: normalize(saved.employeeId),
       title: 'Chat',
       surface: 'chat',

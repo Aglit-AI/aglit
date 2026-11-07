@@ -17,6 +17,43 @@ const referenceTargets = [
 ];
 const disabledProviderSchemaFiles = new Set([]);
 
+// Presentation metadata only: never flatten or rewrite execution validation.
+const readableActionName = action => String(action)
+  .replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ')
+  .replace(/\b(api|mcp|ssh|url|id|vm|js|pdf|ios)\b/gi, word =>
+    word.toLowerCase() === 'ios' ? 'iOS' : word.toUpperCase())
+  .replace(/^./, letter => letter.toUpperCase());
+const collectActionDisplayNames = (schema, overrides = {}, toolDisplayName) => {
+  const names = {};
+  const visit = node => {
+    if (!node || typeof node !== 'object') return;
+    const field = node.properties?.action;
+    for (const action of field?.const ? [field.const] : field?.enum || []) {
+      const presentation = field.x_aglit_ai_action_presentation?.[action];
+      const explicit = overrides[action] || presentation?.actionLabel || presentation?.displayName;
+      names[action] = typeof explicit === 'string' && explicit.trim() && explicit !== toolDisplayName
+        ? explicit.trim() : readableActionName(action);
+    }
+    for (const key of ['oneOf', 'anyOf', 'allOf']) for (const branch of node[key] || []) visit(branch);
+  };
+  visit(schema);
+  return names;
+};
+
+const applyActionDisplayNames = (schema, names) => {
+  if (!schema || typeof schema !== 'object') return;
+  const field = schema.properties?.action;
+  for (const action of field?.const ? [field.const] : field?.enum || []) {
+    field.x_aglit_ai_action_presentation ||= {};
+    const current = field.x_aglit_ai_action_presentation[action] || {};
+    field.x_aglit_ai_action_presentation[action] = {
+      ...current, actionLabel: current.actionLabel || names[action],
+    };
+  }
+  for (const key of ['oneOf', 'anyOf', 'allOf'])
+    for (const branch of schema[key] || []) applyActionDisplayNames(branch, names);
+};
+
 const optional = (property, schema) => !(schema.required || []).includes(property);
 
 const buildType = (schema, schemas) => {
@@ -772,6 +809,15 @@ const generateToolSchemas = () => {
         }
       }
 
+      const actionDisplayNames = collectActionDisplayNames(runtimeInputSchema,
+        toolDef.x_aglit_ai_action_display_names, toolDef.displayName);
+      // Discriminator aliases can name an action whose schema shares another literal.
+      for (const action of Object.keys(actionInputSchemas))
+        actionDisplayNames[action] ||= toolDef.x_aglit_ai_action_display_names?.[action] || readableActionName(action);
+      applyActionDisplayNames(runtimeInputSchema, actionDisplayNames);
+      for (const schema of Object.values(actionInputSchemas))
+        applyActionDisplayNames(schema, actionDisplayNames);
+
       allTools[toolId] = {
         displayName: toolDef.displayName || toolId,
         description: toolDef.description || undefined,
@@ -792,6 +838,7 @@ const generateToolSchemas = () => {
         inputSchema: runtimeInputSchema,
         actionInputSchemas:
           Object.keys(actionInputSchemas).length > 0 ? actionInputSchemas : undefined,
+        actionDisplayNames,
         outputSchema: runtimeOutputSchema,
         provider: providerName,
         isReadOnly: toolDef.x_aglit_ai_autoexecute ?? undefined,
@@ -982,6 +1029,8 @@ const generateToolSchemas = () => {
     '  inputSchema: Record<string, any> | null;',
     '  /** Exact generated input schema for each discriminated action. */',
     '  actionInputSchemas?: Record<string, Record<string, any>>;',
+    '  /** Human-readable names for every declared action, independent of the tool reason. */',
+    '  actionDisplayNames?: Record<string, string>;',
     '  outputSchema: Record<string, any> | null;',
     '  provider: string;',
     '  /** If true, this tool is only available via remote MCP and should not be included in local agent toolIds */',
@@ -1014,6 +1063,11 @@ const generateToolSchemas = () => {
     ' */',
     'export const getToolSchema = (toolId: string): ToolSchemaDefinition | undefined => {',
     '  return TOOL_SCHEMAS[toolId];',
+    '};',
+    '',
+    '/** Get a human-readable action name without replacing its audited tool reason. */',
+    'export const getToolActionDisplayName = (toolId: string, action: string): string | undefined => {',
+    '  return TOOL_SCHEMAS[toolId]?.actionDisplayNames?.[action];',
     '};',
     '',
     '/** Get the exact generated input schema for one tool action. */',
@@ -1059,6 +1113,10 @@ const generateToolSchemas = () => {
  * e.g., p1_browser_profile -> browserProfile (keep both parts for disambiguation)
  */
 const toolIdToMethodName = toolId => {
+  // Consolidated open automation tools retain clear convenience method names.
+  if (toolId === 'p1_computer_use') return 'computer';
+  if (toolId === 'p1_browser_use') return 'browser';
+
   // Match p1_<provider>_<rest> or just p1_<provider>
   const match = toolId.match(/^p1_([a-z]+)(?:_(.+))?$/);
   if (!match) return toolId;

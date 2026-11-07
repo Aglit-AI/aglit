@@ -18,21 +18,41 @@ function desktopContractPrebundle(root) {
       deps.include = [...new Set([...(deps.include || []), '@aglit-ai/types'])];
     },
     configureServer(server) {
+      const {createHash} = require('node:crypto');
+      const {build} = require('esbuild');
+      // Compare executable contracts; type-only/identical writes need no restart.
+      const fingerprint = async () => {
+        const result = await build({
+          entryPoints: [path.join(source, 'index.ts')], bundle: true, write: false,
+          platform: 'browser', format: 'esm', packages: 'external', logLevel: 'silent',
+        });
+        return createHash('sha256').update(result.outputFiles[0].contents).digest('hex');
+      };
+      let currentFingerprint = fingerprint();
+      currentFingerprint.catch(error => server.config.logger.error(error.message));
       let timer;
+      let closed = false;
+      let pending = Promise.resolve();
       const changed = (event, file) => {
         if (!['add', 'change', 'unlink'].includes(event) || !file.startsWith(source + path.sep)) return;
         clearTimeout(timer);
         timer = setTimeout(() => {
-          // Linked optimized dependencies need a new fingerprint after source edits.
-          void server.restart(true).then(() => {
-            // A lazy settings import must not mix a newly optimized React with the mounted renderer.
+          pending = pending.catch(() => {}).then(async () => {
+            const previous = await currentFingerprint.catch(() => null);
+            const next = await fingerprint();
+            if (closed) return;
+            if (next === previous) return;
+            // Runtime changes still need a new optimized dependency generation.
+            await server.restart(true);
+            currentFingerprint = Promise.resolve(next);
             server.ws.send({type:'full-reload',path:'*'});
           }).catch(error => server.config.logger.error(error.message));
-        }, 100);
+        }, 500);
       };
       server.watcher.add(source);
       server.watcher.on('all', changed);
       server.httpServer?.once('close', () => {
+        closed = true;
         clearTimeout(timer);
         server.watcher.off('all', changed);
       });
@@ -42,6 +62,8 @@ function desktopContractPrebundle(root) {
 
 async function start() {
   const root = path.resolve(__dirname, '../..');
+  const origins = require('./private-dev-origins.cjs').privateDevOrigins();
+  const account = require('./private-dev-account-config.cjs').loadPrivateDevAccountConfig({publicOnly: true, optional: true});
   const state = path.join(os.homedir(), '.aglit-ai/development/private-dev-web');
   fs.mkdirSync(state, {recursive: true, mode: 0o700});
   if (fs.realpathSync(state) !== state) throw Error('Canonical development web state required');
@@ -50,8 +72,8 @@ async function start() {
     NODE_ENV: 'development', PUBLIC_API_URL: 'http://127.0.0.1:58887',
     AGLIT_LOCAL_PUBLIC_API_ORIGIN: 'http://127.0.0.1:58887',
     AGLIT_PUBLIC_API_PROXY_TARGET: 'local',
-    AGLIT_LOCAL_APP_HOSTNAME: 'console.aglit.app',
-    AGLIT_LOCAL_APP_PUBLIC_ORIGIN: 'https://console.aglit.app',
+    AGLIT_LOCAL_APP_HOSTNAME: origins.appHost, AGLIT_LOCAL_DEV_DOMAIN_ROOT: origins.domainRoot,
+    AGLIT_LOCAL_APP_PUBLIC_ORIGIN: origins.appOrigin,
     AGLIT_LOCAL_DESKTOP_RUNTIME_ORIGIN: 'http://127.0.0.1:58817',
     AGLIT_LOCAL_APP_VITE_PORT: '58888', AGLIT_LOCAL_WEB_VITE_PORT: '58889',
     VITE_DESKTOP_APP_PORT: '58884', SERVER_PORT: '58817', AGLIT_DEV_SERVER_PORT: '58817',
@@ -63,20 +85,22 @@ async function start() {
   const servers = [];
   try {
     for (const [surface, filename, port, hostname] of [
-      ['app', 'vite.config.app.ts', 58888, 'console.aglit.app'],
-      ['website', 'vite.config.ts', 58889, 'aglit.app'],
-      ['desktop', '../desktop-app/vite.config.ts', 58884, 'console.aglit.app'],
+      ['app', 'vite.config.app.ts', 58888, origins.appHost],
+      ['website', 'vite.config.ts', 58889, origins.webHost],
+      ['desktop', '../desktop-app/vite.config.ts', 58884, origins.appHost],
     ]) {
       let configReloadTimer;
       const listener = await listenLazyVite({port, create: async () => {
         const loaded = await loadConfigFromFile({command: 'serve', mode: 'development'}, path.join(root, 'packages/web-app', filename), undefined, 'warn', undefined, 'bundle');
         if (!loaded) throw Error('Existing web development configuration required');
         delete loaded.config.server?.proxy?.['/__aglit-prod'];
+        // Both private hostnames share this listener; HMR follows the requesting document.
+        if (loaded.config.server?.hmr && typeof loaded.config.server.hmr === 'object') delete loaded.config.server.hmr.host;
         if (surface === 'desktop') delete loaded.config.server?.proxy?.['/remote-access/assets'];
         if (surface === 'desktop') loaded.config.plugins.push(desktopContractPrebundle(root));
         for (const proxy of Object.values(loaded.config.server?.proxy || {})) {
           const target = typeof proxy === 'string' ? proxy : proxy.target;
-          if (target && !['127.0.0.1', 'localhost', 'console.aglit.app'].includes(new URL(String(target)).hostname)) throw Error('Private web development cannot proxy to production');
+          if (target && !['127.0.0.1', 'localhost', 'console.aglit.app', origins.appHost].includes(new URL(String(target)).hostname)) throw Error('Private web development cannot proxy to production');
         }
         const packageRoot = path.dirname(path.join(root, 'packages/web-app', filename));
         const configDependencies = new Set([path.resolve(packageRoot, filename), ...loaded.dependencies].map(file => path.resolve(file)));
@@ -149,13 +173,17 @@ async function start() {
         ]},
         define: {
           __AGLIT_HOSTED_LOCAL_APP__: 'true',
-          'import.meta.env.VITE_DOMAIN_NAME': JSON.stringify('aglit.app'),
-          'import.meta.env.VITE_APP_HOST': JSON.stringify('https://console.aglit.app'),
-          'import.meta.env.VITE_PUBLIC_API_BASE_URL': JSON.stringify(surface === 'desktop' ? 'https://console.aglit.app/api' : '/api'),
-          'import.meta.env.VITE_PUBLIC_CHAT_BASE_URL': JSON.stringify('https://console.aglit.app'),
+          // JSON public configuration only; secrets never enter Vite defines.
+          __AGLIT_PRIVATE_DEV_PUBLIC_CONFIG__: account ? JSON.stringify({appOrigin: 'https://dev.aglit.ai', apiBaseUrl: '/api', domainRoot: 'dev.aglit.ai',
+            googleLoginClientId: account.GOOGLE_LOGIN_CLIENT_ID, googleToolsClientId: account.GOOGLE_CLIENT_ID,
+            appleClientId: 'ai.aglit.signin'}) : 'undefined',
+          'import.meta.env.VITE_DOMAIN_NAME': JSON.stringify(origins.domainRoot),
+          'import.meta.env.VITE_APP_HOST': JSON.stringify(origins.appOrigin),
+          'import.meta.env.VITE_PUBLIC_API_BASE_URL': JSON.stringify(surface === 'desktop' ? `${origins.appOrigin}/api` : '/api'),
+          'import.meta.env.VITE_PUBLIC_CHAT_BASE_URL': JSON.stringify(origins.appOrigin),
         },
-        server: {host: '127.0.0.1', port: 0, strictPort: false, origin: `https://${hostname}`,
-          hmr: {host: hostname, protocol: 'wss', clientPort: 443, path: `/__vite_hmr_${surface}`}},
+        server: {host: '127.0.0.1', allowedHosts: ['aglit.app', '.aglit.app', 'dev.aglit.ai', '.dev.aglit.ai'], port: 0, strictPort: false, origin: `https://${hostname}`,
+          hmr: {protocol: 'wss', clientPort: 443, path: `/__vite_hmr_${surface}`}},
       }));
       return server;
       }});

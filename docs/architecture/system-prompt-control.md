@@ -2,7 +2,7 @@
 
 The active computer tool exposes a shared Mac/Windows interface:
 
-- `p1_codex_computer action=inspect_system_prompt` inspects a pending OS dialog.
+- `p1_computer_use action=inspect_system_prompt` inspects a pending OS dialog.
 - `respond_system_prompt` accepts only `challenge_id` and `response: allow_once | deny`, plus ordinary tool metadata.
 
 Registry/session authorization and unrestricted computer profiles apply before native access and again before input. Browser-only and phone calls cannot use these actions. A challenge identifies an observation, never an authorization grant.

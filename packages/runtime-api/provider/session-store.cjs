@@ -184,10 +184,18 @@ class NativeSessionStore {
                 throw new Error('Invalid saved sessions');
             for (const entry of snapshot.sessions) {
                 const conversation = entry?.conversation;
+                // Rename the stored contract only for this exact original employee.
+                // Never translate an identity or adopt another employee's history.
+                if (conversation && conversation.employeeId === undefined && conversation.agentId === options.employeeId) {
+                    conversation.employeeId = conversation.agentId;
+                    delete conversation.agentId;
+                    recoveredInterruption = true;
+                }
                 if (!conversation || typeof conversation.id !== 'string' || conversation.employeeId !== options.employeeId ||
                     conversation.sessionContext?.deviceId !== options.deviceId || !Array.isArray(conversation.messages) || !Array.isArray(conversation.toolExecutions) ||
-                    (entry.threadId !== undefined && typeof entry.threadId !== 'string') || store.sessions.has(conversation.id))
+                    (entry.threadId !== undefined && typeof entry.threadId !== 'string') || store.sessions.has(conversation.id)) {
                     throw new Error('Saved session scope is invalid');
+                }
                 if (entry.todos !== undefined && (!Array.isArray(entry.todos) || entry.todos.length > 500 ||
                     new Set(entry.todos.map(item => item?.id)).size !== entry.todos.length ||
                     entry.todos.some(item => !item || typeof item.id !== 'string' || !item.id || typeof item.content !== 'string' || !item.content.trim() || item.content.length > 4000 || !['pending', 'in_progress', 'completed', 'cancelled'].includes(item.status) || typeof item.createdAt !== 'string' || typeof item.updatedAt !== 'string')))
@@ -264,7 +272,46 @@ class NativeSessionStore {
             return restore(conversation);
         });
     }
-    async requestToolApproval(sessionId, id, input, signal) {
+    async runLocalTool(input, signal, execute, onPending) {
+        if (signal.aborted || this.closed) throw new Error('Computer action cancelled');
+        if (this.localToolRunning) throw new Error('Wait for the current computer action to finish');
+        this.localToolRunning = true;
+        try {
+            const snapshot = clone(input);
+            let conversation = [...this.sessions.values()].map(entry => entry.conversation)
+                .find(item => item.sessionContext?.localComputerActions === true);
+            if (!conversation) {
+                const created = await this.create();
+                await this.mutate(() => {
+                    const item = this.entry(created.id).conversation;
+                    item.title = 'Computer actions'; item.sessionContext.localComputerActions = true;
+                });
+                conversation = this.entry(created.id).conversation;
+            }
+            if (signal.aborted || this.closed) throw new Error('Computer action cancelled');
+            const sessionId = conversation.id, id = this.uuid();
+            const tool = { id, toolName: 'mini_computer.local_tool', arguments: snapshot,
+                result: null, isError: false, timestamp: new Date(), filePath: '',
+                presentation: { resolvedToolId: 'mini_computer.local_tool',
+                    displayName: snapshot.action === 'terminal_execute' ? 'Terminal' : 'Computer' },
+                metadata: { status: 'executing', isExecuting: true } };
+            await this.publish(sessionId, { type: 'tool_start', tool });
+            try {
+                if (signal.aborted || this.closed) throw new Error('Computer action cancelled');
+                const result = await execute(snapshot, (approved, approvalSignal) =>
+                    this.requestToolApproval(sessionId, id, approved, approvalSignal, () => onPending(sessionId, id)));
+                await this.publish(sessionId, { type: 'tool_complete', tool: { ...tool, result,
+                    metadata: { ...tool.metadata, status: 'completed', isExecuting: false } } });
+                return result;
+            } catch (error) {
+                await this.publish(sessionId, { type: 'tool_error', tool: { ...tool, isError: true,
+                    result: { error: error instanceof Error ? error.message : 'Computer action failed' },
+                    metadata: { ...tool.metadata, status: 'error', isExecuting: false } } });
+                throw error;
+            }
+        } finally { this.localToolRunning = false; }
+    }
+    async requestToolApproval(sessionId, id, input, signal, onPending) {
         if (signal.aborted || this.approvals.has(id))
             return false;
         const conversation = this.entry(sessionId).conversation;
@@ -286,6 +333,7 @@ class NativeSessionStore {
                 conversation.pendingApprovals = [conversation.pausedAction];
             });
             this.emit(sessionId, 'tool_start', { data: clone(tool) });
+            if (!signal.aborted) onPending?.();
             if (signal.aborted)
                 reject();
             const approved = await decision;

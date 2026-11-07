@@ -1,5 +1,7 @@
+import { buildPresentationToolReason } from '../../tool-reason';
 import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { DesktopService } from '../../../core/desktop-automation-service';
+import { resolveNativeWindowsApp } from '../../../core/window/windows-native-app';
 import { readManagedSystemCredential } from '../system/tools/passwords-tool';
 import { container, singleton } from 'tsyringe';
 import { COMPUTER_APP_ICONS, COMPUTER_TOOL_ICONS, getToolSchema, DEFAULT_BROWSER_PROFILE_IDS, DEFAULT_DESKTOP_APP_PROFILE_IDS } from '@aglit-ai/types';
@@ -8,18 +10,15 @@ import { deriveProviderMetadata, type ProviderTool, type ToolExecutionContext } 
 import { EmployeeManagementService } from '../../../agent/employee-management-service';
 import { BrowserProfileService } from '../../../profile/browser-profile-service';
 import { DesktopAppProfileService } from '../../../profile/desktop-app-profile-service';
-import { CodexComputerService } from '../../../core/codex-computer-service';
+import { OpenComputerUseService } from '../../../core/open-computer-use-service';
 import { MobileComputerService } from '../../../core/mobile-computer-service';
-import { CodexBrowserService } from '../../../core/browser/codex-browser-service';
-import { getCodexNativeControlService, nativeControlContext } from '../../../provider/adapters/codex-native-control-mirror';
+import { OpenBrowserUseService } from '../../../core/open-browser-use-service';
+import { getCodexNativeControlService, nativeControlContext, recordOpenAutomationNativeCall } from '../../../provider/adapters/codex-native-control-mirror';
 import { PathManager } from '../../../../utils/path-manager';
 import * as path from 'path';
 import { randomUUID } from 'crypto';
 import { nativeTabId, nativeRecord } from '../../../core/browser/codex-browser-extension-service';
 import type { CustomerGuestConsolePrincipal } from '../../../sdk/customer-guest-console-principal';
-import {focusWindowsCodexChromeTab} from '../../../provider/adapters/windows-codex-chrome-focus';
-import {resolveNativeWindowsApp} from '../../../core/window/windows-native-app';
-import {ensureCustomerWindowsNativePublicAssets} from '../../../core/browser/customer-windows-native-public-assets';
 import { SystemPromptService } from '../../../core/system-prompt/system-prompt-service';
 
 const activeProviders = new Set<CodexComputerProvider>();
@@ -30,10 +29,31 @@ export async function disposeAllCodexComputerProviders(): Promise<void> {
 @singleton()
 export class CodexComputerProvider implements FirstPartyToolProvider {
   name = 'codex-computer'; requiresAuth = false;
-  private service = new CodexComputerService();
+  private service = new OpenComputerUseService({ onNativeCall: recordOpenAutomationNativeCall,
+    focusWindow: async (target, assertCurrent) => {
+      const desktop = this.desktop ??= container.resolve(DesktopService);
+      const numericId = Number(target.windowId);
+      if (process.platform === 'win32') {
+        const app = await resolveNativeWindowsApp(numericId, target.appId);
+        if (!app) throw Object.assign(Error('Original native window is unavailable.'), {code:'native_target_unavailable'});
+        target.appName = app.processName;
+        target.windowName = '';
+        await assertCurrent();
+        if (!await desktop.focusWindow(app.executablePath, numericId, app.processName, app.pid)) throw Error('Native window focus failed.');
+        return {processId:app.pid};
+      } else {
+        const window = (await desktop.getWindows(target.appId)).find(item => item.id === numericId && item.appId === target.appId);
+        if (!window) throw Object.assign(Error('Original native window is unavailable.'), {code:'native_target_unavailable'});
+        target.appName = window.ownerName;
+        target.windowName = window.title;
+        await assertCurrent();
+        if (!await desktop.focusWindow(target.appId, numericId, window.ownerName, window.ownerProcessId)) throw Error('Native window focus failed.');
+        return {processId:window.ownerProcessId,bounds:window.bounds};
+      }
+    } });
   private desktop?: DesktopService;
-  private mobileService = new MobileComputerService(context => this.authorize('p1_codex_computer', context));
-  private browserService = new CodexBrowserService();
+  private mobileService = new MobileComputerService(context => this.authorize('p1_computer_use', context));
+  private browserService = new OpenBrowserUseService({ onNativeCall: recordOpenAutomationNativeCall });
   private systemPrompts = new SystemPromptService();
   private knownStreams = new Map<string, Set<string>>();
   private scopes = new Set<string>();
@@ -50,12 +70,12 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
     } finally { this.mobileService.dispose(); activeProviders.delete(this); }
   }
   getTools(): ProviderTool[] {
-    return ['p1_codex_computer', 'p1_codex_browser'].flatMap(id => {
+    return ['p1_computer_use', 'p1_browser_use'].flatMap(id => {
     const schema = getToolSchema(id as any);
     if (!schema) return [];
     return [{ id, name: id, displayName: schema.displayName,
       description: schema.description, categories: schema.categories,
-      appIcon: id === 'p1_codex_browser' ? COMPUTER_APP_ICONS.chrome : process.platform === 'darwin'
+      appIcon: id === 'p1_browser_use' ? COMPUTER_APP_ICONS.chrome : process.platform === 'darwin'
         ? COMPUTER_APP_ICONS.apple : process.platform === 'win32' ? COMPUTER_APP_ICONS.windows : COMPUTER_TOOL_ICONS.desktop,
       ...deriveProviderMetadata(id), providerId: 'first-party', requiresAuth: false,
       inputSchema: schema.inputSchema as any, outputSchema: schema.outputSchema as any,
@@ -70,13 +90,13 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
       const security = agent.securityConfig ?? (agent as any).security;
       const [browser, desktop] = await Promise.all([
         container.resolve(BrowserProfileService).getProfile(security?.browserProfileId ?? DEFAULT_BROWSER_PROFILE_IDS.NO_SANDBOX),
-        name === 'p1_codex_computer' ? container.resolve(DesktopAppProfileService).getProfile(
+        name === 'p1_computer_use' ? container.resolve(DesktopAppProfileService).getProfile(
           security?.desktopAppProfileId ?? DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP) : Promise.resolve(null),
       ]);
       if (!browser || (browser.settings.securitySettings?.allowedOrigins?.length ?? 0) > 0 ||
         (browser.settings.networkAccessControls?.allowedDomains?.length ?? 0) > 0 ||
         browser.settings.networkAccessControls?.allowAllByDefault === false ||
-        (name === 'p1_codex_computer' && (!desktop || !desktop.settings.securitySettings.allowedAppIds.includes('*')))) {
+        (name === 'p1_computer_use' && (!desktop || !desktop.settings.securitySettings.allowedAppIds.includes('*')))) {
         throw new Error('Native code requires unrestricted control profiles.');
       }
     } catch (error) {
@@ -89,19 +109,20 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
   }
   async executeTool(name: string, args: Record<string, any>, context?: ToolExecutionContext) {
     try {
-      if (!['p1_codex_computer', 'p1_codex_browser'].includes(name) || !context?.employeeId || !context.sessionId) {
+      if (!['p1_computer_use', 'p1_browser_use'].includes(name) || !context?.employeeId || !context.sessionId) {
         throw new Error('Native computer control requires a scoped registry execution.');
       }
       const allowed = args.action === 'execute' ? ['action', 'code', 'title', 'x_aglit_ai_tool_reason']
         : args.action === 'start_stream' ? ['action', 'target_variable', 'duration_seconds', 'x_aglit_ai_tool_reason']
         : args.action === 'capture' ? ['action', 'target_variable', 'x_aglit_ai_tool_reason']
         : args.action === 'focus' ? ['action', 'stream_id', 'x_aglit_ai_tool_reason']
+        : args.action === 'focus_window' ? ['action', 'app_id', 'window_id', 'x_aglit_ai_tool_reason']
         : args.action === 'respond_system_prompt' ? ['action', 'challenge_id', 'response', 'x_aglit_ai_tool_reason']
         : ['action', 'x_aglit_ai_tool_reason'];
       const approvalMetadata = ['x_aglit_ai_risk_score', 'x_aglit_ai_approval_request', 'x_aglit_ai_tool_approval_image'];
-      if (name === 'p1_codex_computer' && ['execute', 'capture', 'close', 'stop_stream'].includes(args.action)) allowed.push('device_id');
-      if (!['execute', 'capture', 'focus', 'start_stream', 'stop_stream', 'close', 'inspect_system_prompt', 'respond_system_prompt'].includes(args.action) ||
-        (name !== 'p1_codex_computer' && ['inspect_system_prompt', 'respond_system_prompt'].includes(args.action)) ||
+      if (name === 'p1_computer_use' && ['execute', 'capture', 'close', 'stop_stream'].includes(args.action)) allowed.push('device_id');
+      if (!['execute', 'capture', 'focus', 'focus_window', 'start_stream', 'stop_stream', 'close', 'inspect_system_prompt', 'respond_system_prompt'].includes(args.action) ||
+        (name !== 'p1_computer_use' && ['inspect_system_prompt', 'respond_system_prompt', 'focus_window'].includes(args.action)) ||
         Object.keys(args).some(key => !allowed.includes(key) && !approvalMetadata.includes(key)) ||
         (args.x_aglit_ai_risk_score !== undefined && (!Number.isInteger(args.x_aglit_ai_risk_score) ||
           args.x_aglit_ai_risk_score < 0 || args.x_aglit_ai_risk_score > 100))) {
@@ -112,8 +133,8 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
         throw new Error('Native execution requires bounded code and a title.');
       }
       if (args.device_id !== undefined) return await this.mobileService.execute(args, context);
-      if (name === 'p1_codex_computer' && args.action === 'close') this.mobileService.closeSession(context.employeeId, context.sessionId);
-      const service = name === 'p1_codex_browser' ? this.browserService : this.service;
+      if (name === 'p1_computer_use' && args.action === 'close') this.mobileService.closeSession(context.employeeId, context.sessionId);
+      const service = name === 'p1_browser_use' ? this.browserService : this.service;
       const key = `${name}/${context.employeeId}/${context.sessionId}`;
       const scoped = nativeControlContext({ employeeId: context.employeeId, sessionId: context.sessionId,
         sessionPath: employeeStoragePath(PathManager.getUserDataPath(), context.employeeId, 'sessions', context.sessionId) });
@@ -126,7 +147,7 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
       };
       // Cleanup remains possible after access is revoked. It grants no new UI action.
       if (args.action === 'close' || args.action === 'stop_stream') {
-        if (name === 'p1_codex_computer' && args.action === 'close') {
+        if (name === 'p1_computer_use' && args.action === 'close') {
           this.systemPrompts.close({ employeeId: context.employeeId, sessionId: context.sessionId });
         }
         await stop();
@@ -177,13 +198,8 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
           () => this.authorize(name, context), context.abortSignal);
         return { content: [{ type: 'text' as const, text: JSON.stringify(result) }], structuredContent: result };
       }
-      if(process.platform==='win32'&&process.env.AGLIT_LOCAL_GUEST==='1'){
-        const receipt=await ensureCustomerWindowsNativePublicAssets({employeeId:context.employeeId,sessionId:context.sessionId,signal:context.abortSignal});
-        await service.reconcileCustomerWindowsNativeAssets(context.employeeId,context.sessionId,receipt,context.abortSignal);
-        await this.authorize(name,context);
-      }
-      if (args.action === 'focus') {
-        if (typeof args.stream_id !== 'string' || !args.stream_id.trim() || args.stream_id.length > 240) {
+      if (args.action === 'focus' || args.action === 'focus_window') {
+        if (args.action === 'focus' && (typeof args.stream_id !== 'string' || !args.stream_id.trim() || args.stream_id.length > 240)) {
           throw new Error('Invalid native focus stream.');
         }
         const native=context.metadata?.nativeConsoleAuthority as CustomerGuestConsolePrincipal|undefined;
@@ -195,49 +211,34 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
           await native.assertCurrent();
         }:undefined;
         await assertFocusOwner?.();
-        const activateOriginalWindow=async(original:{id:number;pid:number},authorizeWindow:()=>Promise<void>)=>{
-          this.scopes.add(`p1_codex_computer/${context.employeeId}/${context.sessionId}`);
-          await authorizeWindow();context.abortSignal?.throwIfAborted();
-          const initialized=await this.service.execute(context.employeeId!,context.sessionId!,
-            'await cua.getState();','Initialize the native window management client',context.abortSignal);
-          if(initialized.result.isError||nativeRecord(initialized.result._meta).nativeApprovalDenied!==undefined)
-            throw Error('Native window activation client unavailable');
-          await authorizeWindow();context.abortSignal?.throwIfAborted();
-          const activated=await this.service.execute(context.employeeId!,context.sessionId!,`await (async()=>{
-            if(cua.computer.target!=="windows")throw Error("Original Windows window client required");
-            const inventory=await cua.computer.list_windows();
-            const matches=inventory.filter(window=>window.id===${original.id});
-            if(matches.length!==1)throw Error("Original native window is missing or ambiguous");
-            const window=await cua.computer.get_window({id:matches[0].id,app:matches[0].app});
-            if(window.id!==${original.id})throw Error("Original native window changed");
-            await cua.computer.activate_window({window});
-          })()`,'Activate only the original native window',context.abortSignal);
-          if(activated.result.isError||nativeRecord(activated.result._meta).nativeApprovalDenied!==undefined)
-            throw Error('Native window activation unavailable');
-        };
-        const focused = await getCodexNativeControlService().focusStream(scoped, args.stream_id, name === 'p1_codex_browser',
-          process.platform==='win32'?target=>{
+        if (args.action === 'focus_window') {
+          if (typeof args.app_id !== 'string' || !args.app_id.trim() || args.app_id.length > 1024 ||
+              /[\x00-\x1f\x7f]/.test(args.app_id) || typeof args.window_id !== 'string' ||
+              !/^[1-9]\d{0,15}$/.test(args.window_id) || !Number.isSafeInteger(Number(args.window_id))) {
+            throw Error('Exact live native app and window identity required.');
+          }
+          this.scopes.add(key);
+          const target = await this.service.focusWindow(context.employeeId!, context.sessionId!, {
+            appId:args.app_id, appName:args.app_id, windowName:'', windowId:args.window_id,
+          }, context.abortSignal, async () => { await this.authorize(name, context); await assertFocusOwner?.(); }, buildPresentationToolReason(args.x_aglit_ai_tool_reason, args.action, { toolId: name }));
+          return {content:[{type:'text' as const,text:'Focused the verified native window.'}],
+            structuredContent:{success:true,...target},_meta:{action:'focus_window',...target}};
+        }
+        const focused = await getCodexNativeControlService().focusStream(
+          scoped, args.stream_id, name === 'p1_browser_use',
+          async target => {
+            if (!target.tabId) throw new Error('An exact browser tab is required for focus.');
             this.scopes.add(key);
-            const authorizeChrome=async()=>{
-              await this.authorize('p1_codex_browser',context);
-              await this.authorize('p1_codex_computer',context);
-            };
-            return focusWindowsCodexChromeTab(target,
-              (code,title)=>service.execute(context.employeeId!,context.sessionId!,code,title,context.abortSignal),
-              original=>activateOriginalWindow(original,authorizeChrome),authorizeChrome,context.abortSignal);
-          }:undefined,assertFocusOwner,
-          process.platform==='win32'?async target=>{
-            const authorizeApp=()=>this.authorize('p1_codex_computer',context);
-            await authorizeApp();context.abortSignal?.throwIfAborted();
-            const before=await resolveNativeWindowsApp(Number(target.windowId),target.appId);
-            if(!before)throw Object.assign(Error('Original native Windows app is unavailable.'),{code:'native_target_unavailable'});
-            await activateOriginalWindow({id:before.windowId,pid:before.pid},authorizeApp);
-            await authorizeApp();context.abortSignal?.throwIfAborted();
-            const after=await resolveNativeWindowsApp(before.windowId,target.appId,true);
-            context.abortSignal?.throwIfAborted();
-            if(!after||after.pid!==before.pid||after.executablePath!==before.executablePath||after.appId!==before.appId)
-              throw Error('Original native Windows app foreground could not be verified.');
-          }:undefined);
+            return this.browserService.focusTab(context.employeeId!, context.sessionId!,
+              target.tabId, context.abortSignal, () => this.authorize('p1_browser_use', context), buildPresentationToolReason(args.x_aglit_ai_tool_reason, args.action, { toolId: name }));
+          },
+          assertFocusOwner,
+          async target => {
+            this.scopes.add(key);
+            await this.service.focusWindow(context.employeeId!, context.sessionId!, target,
+              context.abortSignal, async () => { await this.authorize(name, context); await assertFocusOwner?.(); }, buildPresentationToolReason(args.x_aglit_ai_tool_reason, args.action, { toolId: name }));
+          }
+        );
         return { content: [{ type: 'text' as const, text: 'Focused the native stream target.' }],
           structuredContent: focused, _meta: { ...focused, action: 'focus' } };
       }
@@ -245,7 +246,7 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
       const capture = async (code: string, title: string, signal?: AbortSignal, nativeFrameStream = false, receiptPrefix?: string) => {
         await this.authorize(name, context); // Revalidate background capture after profile changes.
         const started = performance.now();
-        const { result, invocationId } = await service.execute(context.employeeId!, context.sessionId!, code, title, signal, Boolean(receiptPrefix), () => this.authorize(name, context));
+        const { result, invocationId } = await service.execute(context.employeeId!, context.sessionId!, code, buildPresentationToolReason(args.x_aglit_ai_tool_reason, args.action, { toolId: name, title }), signal, Boolean(receiptPrefix), () => this.authorize(name, context));
         if (signal?.aborted) throw new Error('Native capture cancelled.');
         let capturedTabId: string | undefined;
         let capturedWindowName: string | undefined;
@@ -262,7 +263,7 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
               !(result._meta as any)?.['aglit/windowsNativeCapture'] && !capturedTabId) {
             throw new Error('Native browser capture requires an exact tab identity.');
           }
-          result.content = result.content.filter(item => !receipts.includes(item));
+          result.content = result.content.filter((item: unknown) => !receipts.includes(item));
         }
         const evidence = await getCodexNativeControlService().projectRegistryResult({ ...scoped, invocationId, nativeFrameStream, capturedTabId, capturedWindowName },
           { type: 'mcp_tool_call', server: 'cua_repl', tool: 'js', id: context.id,
@@ -288,7 +289,7 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
         removeAbort: undefined as (() => void) | undefined };
       const target = args.target_variable;
       const receiptPrefix = `aglit-native-capture:${randomUUID()}:`;
-      const code = `{ const target = ${target}; let windowName = null; if (typeof target.screenshot === "function") { await nodeRepl.emitImage(await target.screenshot()); } else { const ax = await target.getAXState({emit:false, disableDiffing:true}); windowName = /^Window: "(.*)", App:/m.exec(ax)?.[1] ?? null; await target.getScreenshot(); } nodeRepl.write(${JSON.stringify(receiptPrefix)} + JSON.stringify({tabId: typeof target.id === "string" ? target.id : null, windowName})); }`;
+      const code = `(async () => { const target = ${target}; let windowName = null; if (typeof target.screenshot === "function") { await nodeRepl.emitImage(await target.screenshot()); } else { const ax = await target.getAXState({emit:false, disableDiffing:true}); windowName = /^Window: "(.*)", App:/m.exec(ax)?.[1] ?? null; await target.getScreenshot(); } nodeRepl.write(${JSON.stringify(receiptPrefix)} + JSON.stringify({tabId: typeof target.id === "string" ? target.id : null, windowName})); })()`;
       const first = await capture(code, 'Native target screenshot', context.abortSignal, args.action === 'start_stream', receiptPrefix);
       if (first.isError) return first;
       if (!first.structuredContent?.imageAssetUri) {

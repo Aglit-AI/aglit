@@ -58,6 +58,10 @@ export async function runAvatarAction(input: Record<string, unknown>, scope: { e
     let extra: Record<string, unknown> = {};
     switch (input.action) {
       case 'get': break;
+      case 'set_enabled': {
+        if (typeof input.enabled !== 'boolean') throw Error('enabled must be a boolean.');
+        state.enabled = input.enabled; break;
+      }
       case 'set_avatar': state.avatar = avatar(input.avatar); break;
       case 'set_background': {
         const bg = input.background as StorybookSettings['background'];

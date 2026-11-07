@@ -1,12 +1,12 @@
 ## Native Codex proof
 
-- Prefer `p1_codex_browser`/`p1_codex_computer` for registry-backed native control. Use the returned API documentation; keep bound targets in that tool's runtime. Native approval mapping must verify thread/operation metadata and the typed connector/action, after registry authorization. Browser runtimes must deny app access. Unknown native approval kinds remain denied.
+- Prefer `p1_browser_use`/`p1_computer_use` for registry-backed native control. Use the returned API documentation; keep bound targets in that tool's runtime. Native approval mapping must verify thread/operation metadata and the typed connector/action, after registry authorization. Browser runtimes must deny app access. Unknown native approval kinds remain denied.
 - `start_stream` publishes bounded continuous original screenshots through the existing stream contract; it does not establish WebRTC playback. Check the authenticated stream API, original image hashes, expiry status, and actual viewer separately. Agle's installed macOS API rejected `getApp({windowId})`; do not assume Linux/Windows targeting applies to that native version.
 
 - Native `toolSurface` URLs can be sanitized to an origin and omit a local port. Prefer the full native `browser_use.url` for unique screenshot binding; never infer it from executable code. In the Agle concurrent experiment, this restored all five correctly scoped proof frames.
 - Use documented `browser.nameSession` for task-ticket/title group labels and verify the native `tabGroup` inventory. Continuous window capture is independent of native control; tabs sharing a Chrome window do not have isolated video. Native app selectors require one verified OS window or remain snapshot-only. Capture-frame progression is not WebRTC viewer acceptance.
 
-When measuring native Codex browser/CUA, inspect the original result's target metadata and image before recapturing through `p1_codex_browser` or `p1_codex_computer`. Keep the exact tab/app and agent/session binding; never substitute the active tab or treat an app selector as an OS window ID. Native item IDs need a provider-turn namespace. See [the native control result bridge](../../../docs/architecture/codex-native-control-streams.md).
+When measuring native Codex browser/CUA, inspect the original result's target metadata and image before recapturing through `p1_browser_use` or `p1_computer_use`. Keep the exact tab/app and agent/session binding; never substitute the active tab or treat an app selector as an OS window ID. Native item IDs need a provider-turn namespace. See [the native control result bridge](../../../docs/architecture/codex-native-control-streams.md).
 
 Measure native action time, proof projection, frame publication, and viewer delivery separately. A fast capture or replay does not establish live-stream continuity or a successful runtime migration.
 
@@ -30,7 +30,7 @@ Measure native action time, proof projection, frame publication, and viewer deli
   - Texturing output must resolve from created task URL or fresh library snapshot only (never source task ID fallback).
   - Keep `installNoNewTabGuard` as no-op.
   - Reuse/validate Meshy window safely; normalize string/number tab IDs.
-- Search engines, news sites and other website-only workflows use `p1_codex_browser` directly. Treat HTML as a hint; prefer scoped visible text/link extraction. Do not introduce a custom wrapper when no service API is used.
+- Search engines, news sites and other website-only workflows use `p1_browser_use` directly. Treat HTML as a hint; prefer scoped visible text/link extraction. Do not introduce a custom wrapper when no service API is used.
 - `custom_web_gmail`: verify attachments by exact filename evidence and pre-upload baseline.
 - `custom_web_linkedin`: prefer OAuth API reads when token exists; keep browser fallback for unsupported paths.
 - `custom_web_datadog`:

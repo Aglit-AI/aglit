@@ -24,6 +24,11 @@ test('actual avatar actions persist female defaults, Happy, and explicit voice',
   const initial = await runAvatarAction({action:'get'},scope);
   assert.equal(initial.configured,false);
   assert.equal(fs.existsSync(path.join(sessionRoot,'storybook.json')),false);
+  await assert.rejects(runAvatarAction({action:'set_enabled',enabled:'yes'},scope),/boolean/);
+  await runAvatarAction({action:'set_enabled',enabled:true},scope);
+  assert.equal((await runAvatarAction({action:'get'},scope)).state.enabled,true);
+  await runAvatarAction({action:'set_enabled',enabled:false},scope);
+  assert.equal((await runAvatarAction({action:'get'},scope)).state.enabled,false);
   const changed = await runAvatarAction({action:'set_voice',voice:'juniper'},scope);
   assert.equal(changed.configured,true);
   assert.equal(changed.state.avatar.url,'/models/lucas-female-idle-v1.gif');

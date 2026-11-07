@@ -1167,8 +1167,12 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           if (managedDevice && !registeredEmployee) {
             return res.status(403).json({error:'The device employee configuration is unavailable.'});
           }
-          installedEmployeeId = registeredEmployee?.employeeId ??
-            (await getAgentManagementService()?.getInstalledEmployeeScope(requestedDeviceId))?.employeeId ?? null;
+          // The verified installation owns its current employee identity. Team
+          // enrollment may retain an obsolete profile ID after native migration;
+          // it must not select that deleted profile over the installation.
+          // This does not translate old IDs or bypass the channel/account checks.
+          installedEmployeeId = (await getAgentManagementService()?.getInstalledEmployeeScope(requestedDeviceId))?.employeeId ??
+            registeredEmployee?.employeeId ?? null;
           if (!installedEmployeeId) {
             return res.status(403).json({error:'The device employee configuration is unavailable.'});
           }

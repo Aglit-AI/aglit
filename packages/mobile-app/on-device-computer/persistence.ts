@@ -1,3 +1,4 @@
+import { retainMobileRuntimeState } from '../voice/retainMobileRuntimeState';
 import { folderSyncStorage, mobileFolderSyncAvailable } from './folderSyncStorage';
 import { readMobileModelSelection, type MobileModelSelection } from './mobileModelSelection';
 import { writeComputerRecord } from './computerStorage';
@@ -63,8 +64,12 @@ function nativeSnapshot(root: string, kind: MissingSnapshotKind | 'previews' | '
   };
 }
 
-/** Upgrade the storage key once; the original employee UUID must not change. */
-async function employeeIdentity(readValue: (key: string) => Promise<string | null>, writeValue: (key: string, value: string | null) => Promise<void>) {
+const identityState = retainMobileRuntimeState('computer-identity-writes:v1', () => ({
+  pending: Promise.resolve() as Promise<unknown>,
+}));
+/** Serialize first-open/key upgrades so concurrent callers retain one employee UUID. */
+function employeeIdentity(readValue: (key: string) => Promise<string | null>, writeValue: (key: string, value: string | null) => Promise<void>): Promise<string> {
+  const pending = identityState.pending.catch(() => undefined).then(async () => {
   const previous = await readValue('agent_id');
   if (previous) {
     await writeValue('employee_id', previous);
@@ -76,6 +81,9 @@ async function employeeIdentity(readValue: (key: string) => Promise<string | nul
   const created = Crypto.randomUUID();
   await writeValue('employee_id', created);
   return created;
+  });
+  identityState.pending = pending;
+  return pending;
 }
 
 export async function openComputerPersistence(computer?: LocalComputerRef, onMissing?: MissingSnapshotHandler): Promise<ComputerPersistence> {
@@ -194,13 +202,31 @@ export async function openNativeSessionPersistence(computer?: LocalComputerRef, 
   const key = (value: string) => (binding?.keyPrefix ?? '') + value;
   const readValue = (value: string) => { if (computer) computerStorageBinding(computer); return read(key(value)); };
   const writeValue = (value: string, text: string | null) => writeComputerRecord(computer, value, () => write(key(value), text));
-  const employeeId = await employeeIdentity(readValue, writeValue);
+  let employeeId = await employeeIdentity(readValue, writeValue);
   const root = binding?.directory ?? `${FileSystem.documentDirectory}on-device-computer/`;
   if (Platform.OS !== 'web') {
     if (!FileSystem.documentDirectory) throw new Error('Native document storage is unavailable');
     await FileSystem.makeDirectoryAsync(root, { intermediates: true });
   }
   const sessions = nativeSnapshot(root, 'sessions', readValue, writeValue, onMissing);
+  if (computer && Platform.OS !== 'web') {
+    const saved = await sessions.load() as import('./sessionStore').NativeSessionSnapshot | null;
+    const originalDeviceId = await readValue('device_id');
+    if (saved?.version === 1 && Array.isArray(saved.sessions) && saved.sessions.length > 0 && saved.sessions.length <= 100) {
+      const owners = new Set(saved.sessions.map(entry => {
+        const conversation = entry.conversation as typeof entry.conversation & {agentId?: string};
+        return conversation?.employeeId ?? conversation?.agentId;
+      }));
+      const original = owners.size === 1 ? [...owners][0] : undefined;
+      if (original && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(original) &&
+          saved.sessions.every(entry => entry.conversation?.sessionContext?.deviceId === originalDeviceId) && original !== employeeId) {
+        // This exact native account/computer still owns its original device and
+        // saved chats. Repair the identity key; never reassign those chats.
+        await writeValue('employee_id', original);
+        employeeId = original;
+      }
+    }
+  }
   return {
     employeeId,
     async load(): Promise<unknown> {

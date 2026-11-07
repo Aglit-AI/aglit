@@ -38,12 +38,11 @@ export function MobileProviderAccountSettings({ employeeId }: { employeeId: stri
   const readCatalog = async (shared?:boolean,id?:string|null) => (await modelProxyAction({
     model_action:'catalog',employee_id:employeeId,...(shared===undefined?{}:{use_model_proxy:shared}),...(shared&&id?{connection_id:id}:{}),
   })).catalog_result;
-  const loadLocal = async (provider?: MobileOAuthProvider, savedShared = saved?.useModelProxy === true) => {
-    // Setup follows the saved source; do not present shared status as local OAuth.
-    if (!savedShared) {
-      const next = parseMobileAgentSetupState(await adapter!.getState(provider ? { provider } : undefined));
-      if (alive.current) setState(next);
-    }
+  const loadLocal = async (provider?: MobileOAuthProvider) => {
+    // Read the selected local source even when the saved source is still shared.
+    // Otherwise switching to local leaves capabilities unset and shows only Codex.
+    const next = parseMobileAgentSetupState(await adapter!.getState(provider ? { provider } : undefined));
+    if (alive.current) setState(next);
     const value = await readCatalog(false);
     if (alive.current) setCatalog(value);
   };
@@ -60,7 +59,7 @@ export function MobileProviderAccountSettings({ employeeId }: { employeeId: stri
     setSaved(value.settings); setCatalog(value);
     setUseModelProxy(value.settings.useModelProxy === true);
     setConnectionId(value.settings.connectionId ?? null); setModel(value.settings.model ?? '');
-    if (!value.settings.useModelProxy) await loadLocal(value.settings.provider as MobileOAuthProvider, false);
+    if (!value.settings.useModelProxy) await loadLocal(value.settings.provider as MobileOAuthProvider);
   };
   useEffect(() => {
     alive.current = true;
@@ -84,7 +83,7 @@ export function MobileProviderAccountSettings({ employeeId }: { employeeId: stri
     if (alive.current) setCatalog(value);
   });
   return <div className="space-y-5">
-    <p className="text-sm text-neutral-500">Choose the provider and model for new chats. <ExistingModelsLoginLink />.</p>
+    <p className="text-sm text-neutral-500">Choose the provider and model for new chats. <ExistingModelsLoginLink /></p>
     <label className="block space-y-2 text-sm font-medium">Model source
       <GlassSelectMenu ariaLabel="Model source" value={useModelProxy ? 'shared' : 'local'}
         options={[{ value: 'local', label: 'This phone’s accounts' }, { value: 'shared', label: 'Shared models', disabled: saved?.provider !== 'codex',
@@ -143,7 +142,7 @@ export function MobileProviderAccountSettings({ employeeId }: { employeeId: stri
           (value.settings.connectionId ?? null) !== (useModelProxy ? connectionId : null)) throw new Error('Model settings could not be confirmed. Reopen settings to check the saved selection.');
       if (alive.current) {
         setSaved(value.settings); setCatalog(value);
-        if (!useModelProxy) await loadLocal(provider, false);
+        if (!useModelProxy) await loadLocal(provider);
         if (alive.current) setMessage('Model saved for new chats.');
       }
     })}>Save model</button>

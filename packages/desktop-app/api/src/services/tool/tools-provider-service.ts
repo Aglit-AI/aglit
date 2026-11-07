@@ -294,7 +294,7 @@ export class ToolsProviderService extends ToolRegistry {
     if (retiredToolId) return { isError: true, content: [{ type: 'text', text: retiredCustomToolMessage(retiredToolId) }] };
     this.prepareTools();
     if (getToolSchema(toolId)?.isRetired) {
-      return { isError: true, content: [{ type: 'text', text: `Tool ${toolId} is retired. Use p1_codex_browser for Chrome or p1_codex_computer for native apps.` }] };
+      return { isError: true, content: [{ type: 'text', text: `Tool ${toolId} is retired. Use p1_browser_use for Chrome or p1_computer_use for native apps.` }] };
     }
 
     // Parse the tool ID to extract provider information
