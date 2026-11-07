@@ -16,6 +16,10 @@ When incoming user text is received, briefly show the listening GIF to acknowled
 
 Inspect the installed renderer and tool schema before binding states. When the installed schema exposes avatar.states, use its idle, looking, listening, thinking, happy, frowning and surprised entries, each with a URL and optional calibrated mouth. The shared scene uses actual user-input/listening and assistant-processing signals; talking/output takes precedence over idle or thinking. List playable named reactions from get.state.actions and use play_action. Older runtimes may lack state bindings: if absent, report the limitation rather than inventing fields or claiming that authored GIFs wired automatic behavior. Verify transitions using real incoming text, user speech, processing and assistant output.
 
+## Emotion ownership
+
+Idle is emotionally neutral: use only neutral blink, breathing or small gaze frames. Never mix Happy, sad/frowning or surprised faces into ambient GIFs or choose them with random timers. Listening and thinking acknowledge real input/work without changing the character's mood. Reserve emotion artwork for an explicit agent-selected named action: read `p1_avatar get`, list `state.actions`, then use `play_action` with the appropriate existing name. An action expires back to the neutral ambient state; do not cycle emotions to fill silence. Custom emotional GIFs must follow the same rule.
+
 ## Default expression set
 
 For each newly authored avatar, provide neutral/idle, smiling/Happy, frowning and surprised expressions by default, together with looking, listening, thinking and talking variants. Preserve the requested character across the whole set; do not substitute a generic face. Treat expressions and speech as composable where the renderer supports it: each expression needs a compatible closed mouth and speaking treatment, with aligned eyes, jaw and canvas. A Happy bounce alone is not a smiling expression.
