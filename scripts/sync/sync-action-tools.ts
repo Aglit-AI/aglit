@@ -27,15 +27,15 @@ const { withWorkspaceDistLock } = require('../build/workspace-dist-lock.cjs');
 const monorepoRoot = path.resolve(__dirname, '..', '..');
 const packagesRoot = path.join(monorepoRoot, 'packages');
 
-const defaultWorkspaceToolsRoot = path.join(packagesRoot, 'root-workspace', 'src', 'tools');
-const defaultWorkspaceDistToolsRoot = path.join(packagesRoot, 'pipeline-app', 'workspaces', 'defaults', 'dist', 'tools');
+const sourceToolsRoot = path.join(packagesRoot, 'root-workspace', 'src', 'tools');
+const distToolsRoot = path.join(packagesRoot, 'root-workspace', 'dist', 'tools');
 
 // Shared utilities and generated types are stored in root-workspace/src/tools
-const sharedRoot = path.join(defaultWorkspaceToolsRoot, 'shared-runtime');
+const sharedRoot = path.join(sourceToolsRoot, 'shared-runtime');
 // One authored native adapter is packaged into dependency-free custom runtimes.
 const nativeAdapterSource = path.join(packagesRoot, 'sdk', 'src', 'native-control-adapter.ts');
 const generatedTypesPath = path.join(
-  defaultWorkspaceToolsRoot,
+  sourceToolsRoot,
   'generated',
   'action-tool-types.ts'
 );
@@ -52,22 +52,22 @@ type ToolPackage = {
 const toolPackages: ToolPackage[] = [
   {
     id: 'tools',
-    toolsRoot: defaultWorkspaceToolsRoot,
-    distToolsRoot: defaultWorkspaceDistToolsRoot,
+    toolsRoot: sourceToolsRoot,
+    distToolsRoot: distToolsRoot,
     sessionId: 'tools',
     storagePrefix: 'tools',
   },
   {
     id: 'app-tools',
-    toolsRoot: path.join(defaultWorkspaceToolsRoot, 'app-tools', 'tools'),
-    distToolsRoot: path.join(defaultWorkspaceDistToolsRoot, 'app-tools', 'tools'),
+    toolsRoot: path.join(sourceToolsRoot, 'app-tools', 'tools'),
+    distToolsRoot: path.join(distToolsRoot, 'app-tools', 'tools'),
     sessionId: 'app-tools',
     storagePrefix: 'app-tools',
   },
   {
     id: 'device-tools',
-    toolsRoot: path.join(defaultWorkspaceToolsRoot, 'device-tools', 'tools'),
-    distToolsRoot: path.join(defaultWorkspaceDistToolsRoot, 'device-tools', 'tools'),
+    toolsRoot: path.join(sourceToolsRoot, 'device-tools', 'tools'),
+    distToolsRoot: path.join(distToolsRoot, 'device-tools', 'tools'),
     sessionId: 'device-tools',
     storagePrefix: 'device-tools',
   },
@@ -103,12 +103,12 @@ const remapSourcePathForOutput = (resolvedPath: string, outputFilePath: string):
   const normalizedOutputPath = path.resolve(outputFilePath);
 
   if (
-    normalizedOutputPath.startsWith(defaultWorkspaceDistToolsRoot) &&
-    normalizedResolvedPath.startsWith(defaultWorkspaceToolsRoot)
+    normalizedOutputPath.startsWith(distToolsRoot) &&
+    normalizedResolvedPath.startsWith(sourceToolsRoot)
   ) {
     return path.join(
-      defaultWorkspaceDistToolsRoot,
-      path.relative(defaultWorkspaceToolsRoot, normalizedResolvedPath)
+      distToolsRoot,
+      path.relative(sourceToolsRoot, normalizedResolvedPath)
     );
   }
 
@@ -621,7 +621,7 @@ const writeToolWebSdkReExport = (targetDir: string, sourceMode: boolean) => {
   if (!fs.existsSync(webSdkTsPath)) return;
 
   const workspaceWebSdkPath = path.join(
-    sourceMode ? defaultWorkspaceToolsRoot : defaultWorkspaceDistToolsRoot,
+    sourceMode ? sourceToolsRoot : distToolsRoot,
     'web-sdk'
   );
   const relativeSpecifier = normalizePath(path.relative(targetDir, workspaceWebSdkPath));
@@ -688,10 +688,10 @@ const ensureWebToolsRuntimeBridge = (toolPackage: ToolPackage) => {
   const bridgeTargetPath = path.join(toolPackage.distToolsRoot, 'web-sdk.js');
   const bridgeIndexDir = path.join(toolPackage.distToolsRoot, 'web-sdk');
   const bridgeIndexPath = path.join(bridgeIndexDir, 'index.js');
-  const webActionsSourcePath = path.join(defaultWorkspaceToolsRoot, 'web-sdk', 'web-actions.ts');
+  const webActionsSourcePath = path.join(sourceToolsRoot, 'web-sdk', 'web-actions.ts');
   const webActionsTargetPath = path.join(toolPackage.distToolsRoot, 'web-actions.js');
   const suppliedTextSourcePath = path.join(
-    defaultWorkspaceToolsRoot,
+    sourceToolsRoot,
     'web-sdk',
     'supplied-text.ts'
   );
@@ -724,7 +724,7 @@ const ensureWebToolsRuntimeBridge = (toolPackage: ToolPackage) => {
 // whole-SDK copy also pulled in unrelated browser/remote npm dependencies.
 const removeLegacySdkCopy = (targetDir: string) => {
   const sdkTarget = path.resolve(targetDir, 'sdk');
-  const relative = path.relative(defaultWorkspaceDistToolsRoot, sdkTarget);
+  const relative = path.relative(distToolsRoot, sdkTarget);
   if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) {
     throw new Error('Generated tool SDK copy must remain inside the workspace dist');
   }
@@ -1111,7 +1111,7 @@ const run = () => {
   if (!selectedTool || selectedTool === 'custom_web_gmail') {
     require('node:child_process').execFileSync(process.execPath, [path.join(monorepoRoot, 'scripts/sync/sync-email-template-assets.mjs')]);
     const gmailPresentationRoot = path.join(
-      defaultWorkspaceToolsRoot, 'custom_web_gmail', 'shared', 'email-presentation'
+      sourceToolsRoot, 'custom_web_gmail', 'shared', 'email-presentation'
     );
     ensureDir(gmailPresentationRoot);
     const emailAssetsRoot = path.join(packagesRoot, 'types', 'assets', 'email-templates');

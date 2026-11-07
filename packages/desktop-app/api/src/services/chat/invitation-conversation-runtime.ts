@@ -2,7 +2,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import type { TaskService } from '../task/task-service';
-import { managedInvitationTeam as teamDefinition } from './managed-invitation-team';
+import type { TeamDefinition } from '../../../../../public-api/src/worker/team-access-catalog-shared';
 import { resolveInvitationConversationScope } from '../../../../../public-api/src/worker/team-invitation-scope-shared';
 import type { PersistedInvitationChat } from '../../../../../public-api/src/worker/team-access-bootstrap';
 import type { InvitationConversationScope } from '../../../../../public-api/src/worker/team-access-state';
@@ -37,21 +37,21 @@ export class InvitationRuntimeError extends Error {
 /** Unknown inputs are rejected before paths, history or tasks are touched. Signature verification happens at the parent route. */
 export function validateInvitationRuntimeInput(
   body: unknown,
-  localDeviceId: string
+  localDeviceId: string,
+  installedEmployeeId: string
 ): InvitationRuntimeInput {
   if (!body || typeof body !== 'object' || Array.isArray(body))
     throw new InvitationRuntimeError('Invalid inputs', 400);
-  const record = Object.fromEntries(
-    Object.entries(body).filter(([key]) => !['workspaceId', 'workspace_id'].includes(key))
-  ) as Record<string, unknown>;
+  const record = body as Record<string, unknown>;
   const requiredKeys = [...scopeKeys, 'action', 'inviterEmail', 'inviterName', 'welcome'];
   const keys = [
     ...requiredKeys,
+    'team',
     ...(record.action === 'deliver' ? ['environment', 'deliveryAttempt'] : []),
   ];
   if (
     Object.keys(record).some(key => !keys.includes(key as never)) ||
-    keys.some(key => typeof record[key] !== 'string') ||
+    keys.filter(key => key !== 'team').some(key => typeof record[key] !== 'string') ||
     !['read', 'prepare', 'deliver'].includes(record.action as string) ||
     (record.action === 'deliver' &&
       (!['development', 'production'].includes(record.environment as string) ||
@@ -74,8 +74,8 @@ export function validateInvitationRuntimeInput(
   )
     throw new InvitationRuntimeError('Invalid or unknown inputs', 400);
   const input = record as InvitationRuntimeInput;
-  const team = teamDefinition(input.teamId);
-  if (!team || input.companyId !== team.companyId || input.deviceId !== localDeviceId)
+  const team = invitationTeam(input);
+  if (input.employeeId !== installedEmployeeId || input.deviceId !== localDeviceId)
     throw new InvitationRuntimeError('Canonical invitation target required', 403);
   const expected = resolveInvitationConversationScope(team, input.recipientEmail);
   if (
@@ -88,6 +88,22 @@ export function validateInvitationRuntimeInput(
     throw new InvitationRuntimeError('Canonical invitation target required', 403);
   return input;
 }
+/** Presentation and mailbox metadata from the already verified worker request.
+ * Device authority comes from the current installed identity, checked at the route. */
+export function invitationTeam(input: InvitationRuntimeInput): TeamDefinition {
+  const team = input.team;
+  if (!team || typeof team !== 'object' || Array.isArray(team) ||
+      Object.keys(team).some(key => !['teamName','managerName','managerEmail','managerMailboxEmail'].includes(key)) ||
+      typeof team.teamName !== 'string' || !team.teamName.trim() || team.teamName.length > 254 ||
+      typeof team.managerName !== 'string' || !team.managerName.trim() || team.managerName.length > 120 ||
+      [team.managerEmail, ...(team.managerMailboxEmail === undefined ? [] : [team.managerMailboxEmail])]
+        .some(email => typeof email !== 'string' || email.length > 254 || !/^[^\s@<>,;:"]+@[^\s@<>,;:"]+\.[^\s@<>,;:"]+$/.test(email)))
+    throw new InvitationRuntimeError('Verified invitation team metadata required', 403);
+  return { ...team, teamId: input.teamId, companyId: input.companyId,
+    managerDeviceId: input.deviceId, managerEmployeeId: input.employeeId,
+    deviceIds: [input.deviceId], initialAdmins: [] };
+}
+
 function assertBinding(config: Record<string, unknown>, input: InvitationRuntimeInput) {
   const binding = config.invitationBootstrap as Record<string, unknown> | undefined;
   if (
@@ -241,7 +257,7 @@ async function prepareInvitationConversationSerial(
       employeeId: input.employeeId,
       deviceId: input.deviceId,
       sessionId: input.sessionId,
-      title: 'Meet ' + teamDefinition(input.teamId)!.managerName,
+      title: 'Meet ' + input.team.managerName,
       createdAt: timestamp,
       requestedByEmail: input.recipientEmail,
       remoteAuth: { authMode: 'email', userEmail: input.recipientEmail },
@@ -269,7 +285,7 @@ async function prepareInvitationConversationSerial(
       : await deps.tasks.ensureTaskForChatSession({
           sessionId: input.sessionId,
           employeeId: input.employeeId,
-          title: 'Meet ' + teamDefinition(input.teamId)!.managerName,
+          title: 'Meet ' + input.team.managerName,
           // A linked task may contain deliberate requester edits. Repair only its
           // missing ticket/config link; seed a new task from the preserved config.
           ...(!linked && typeof config.requestedByEmail === 'string'

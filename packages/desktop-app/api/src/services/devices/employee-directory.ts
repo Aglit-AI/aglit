@@ -3,13 +3,13 @@ import { container } from 'tsyringe';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { FileStorageManager } from '../core/file-storage-manager';
 import type { ToolExecutionContext } from '../tool/tool-provider-types';
-import type { getManagedWorkspaceDeviceAssignments } from '../workspace/workspace-service';
+import type { EmployeeDeviceAssignment } from '@aglit-ai/types/device-registration';
 import { readLocalEmployeeCapacity } from './employee-capacity';
 import { privateEmployeeRoster, executePrivateEmployeeTool, type PrivateEmployee } from './private-employee-tools';
 import { customerPhoneScope } from './customer-phone-scope';
 import { resolveEmployeeDeviceInventory } from './registered-device-service';
 
-type Assignment = Awaited<ReturnType<typeof getManagedWorkspaceDeviceAssignments>>[number];
+type Assignment = EmployeeDeviceAssignment;
 type Host = Assignment & {primaryLaptopDeviceId:string};
 /** Legacy metadata lookup; it is not a private-channel authorization decision. */
 export function resolveEmployeeActor(assignments: Assignment[], employeeId: string, sourceDeviceId: string): Host | undefined {

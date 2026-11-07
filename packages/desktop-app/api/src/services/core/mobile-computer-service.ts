@@ -8,13 +8,10 @@ import { container } from 'tsyringe';
 import { createComputer, type MobileFrame } from '../../../../scripts/mobile-employee/computer.cjs';
 import { createPhoneController } from '../../../../scripts/mobile-employee/phone.cjs';
 import { FileStorageManager } from './file-storage-manager';
-import { managedRuntimeCatalog } from './managed-runtime-data';
 import { PathManager } from '../../utils/path-manager';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { customerPhoneScope } from '../devices/customer-phone-scope';
-import { resolveKeyBoundEmployeeScope } from '../devices/employee-device-scope';
 import { resolveAssignedDeviceConnection } from '../devices/registered-device-service';
-import { getManagedWorkspaceDeviceAssignments } from '../workspace/workspace-service';
 import { rewriteTartGuestBridgeUrl } from '../tool/first-party-providers/common/tart-guest-gateway';
 import { registerIphoneToolStream } from '../devices/iphone-tool-stream';
 import { getBridgeToken } from '../tool/first-party-providers/iphone/tools/iphone-bridge-request';
@@ -46,11 +43,9 @@ export class MobileComputerService {
     const storage = container.resolve(FileStorageManager);
     const primaryLaptopDeviceId = getLocalSessionDeviceId();
     const local = await customerPhoneScope(storage, context.employeeId!);
-    const employee = local ? { employeeId: local.scope.employeeId, workspaceId: local.scope.workspaceId } : await resolveKeyBoundEmployeeScope(storage, primaryLaptopDeviceId);
-    if (!employee || employee.employeeId !== context.employeeId) throw Error('The original employee VM is required for phone control.');
-    const assignments = local?.assignments ?? await getManagedWorkspaceDeviceAssignments(storage, employee.workspaceId);
-    const registry = local?.registry ?? managedRuntimeCatalog;
-    const scope = { workspaceId: employee.workspaceId, employeeId: employee.employeeId, primaryLaptopDeviceId };
+    if (!local || local.scope.employeeId !== context.employeeId)
+      throw Error('The original enrolled employee is required for phone control.');
+    const { assignments, registry, scope } = local;
     const connection = resolveAssignedDeviceConnection(registry, assignments, scope,
       deviceId, 'screen_view', primaryLaptopDeviceId);
     const action = input?.action;
@@ -60,6 +55,7 @@ export class MobileComputerService {
     if (capability) resolveAssignedDeviceConnection(registry, assignments, scope,
       deviceId, capability, primaryLaptopDeviceId);
     if (connection.transport !== 'ios_bridge') throw Error('Select an attached iPhone.');
+    await local.scope.assertCurrent();
     return connection;
   }
   async execute(args: Record<string, any>, context: ToolExecutionContext) {

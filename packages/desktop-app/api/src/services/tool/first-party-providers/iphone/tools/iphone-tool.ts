@@ -11,8 +11,6 @@ import { CallToolResult } from '@aglit-ai/types';
 import { BaseTool } from '../../base-tool';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { rewriteTartGuestBridgeUrl } from '../../common/tart-guest-gateway';
-import { managedRuntimeCatalog as registeredDeviceCatalog } from '../../../../core/managed-runtime-data';
-import { normalizeRegisteredDeviceCatalog } from '@aglit-ai/types/device-registration';
 import {
   buildHostIphoneVideoUrl,
   hostIphoneVideoOperation,
@@ -715,18 +713,14 @@ export class IphoneTool extends BaseTool {
       configuredDevices,
       note:
         Array.isArray(payload.devices) && payload.devices.length === 0
-          ? 'No connected iPhone was listed by the host bridge. Configured managed-device iPhones are included for direct retry diagnostics only.'
+          ? 'No connected iPhone was listed by the host bridge. Explicitly configured iPhones are included for direct retry diagnostics only.'
           : payload.note,
     };
   }
 
   private getConfiguredIosDevices(bridgeUrl: string): BridgeDevice[] {
-    const iosDevices = this.getRegisteredIosDevices();
     const normalizedBridgeUrl = normalizeBridgeUrl(bridgeUrl);
-    const configuredIosDevices =
-      iosDevices.length > 0
-        ? iosDevices
-        : this.getEnvironmentConfiguredIosDevices(normalizedBridgeUrl);
+    const configuredIosDevices = this.getEnvironmentConfiguredIosDevices(normalizedBridgeUrl);
     return configuredIosDevices
       .filter(device => device && typeof device === 'object')
       .filter(device => {
@@ -759,44 +753,7 @@ export class IphoneTool extends BaseTool {
         normalizeBridgeUrl(configuredBridgeUrl)
       );
     }
-    const bridgeUrls = [...new Set(this.getRegisteredIosDevices().map(device => device.bridgeUrl))];
-    if (bridgeUrls.length > 1) {
-      throw new Error(
-        'Multiple registered iOS bridges are available; select an explicit bridge URL.'
-      );
-    }
-    return rewriteTartGuestBridgeUrl(normalizeBridgeUrl(bridgeUrls[0]));
-  }
-
-  private getManagedDeviceId(): string {
-    return (process.env.AGLIT_MANAGED_DEVICE_ID || process.env.AGLIT_DEVICE_ID || '').trim();
-  }
-
-  private getRegisteredIosDevices(): Array<{
-    udid: string;
-    name: string;
-    bridgeUrl: string;
-    bundleId: string;
-  }> {
-    const hostDeviceId = this.getManagedDeviceId();
-    if (!hostDeviceId) return [];
-    const registry = normalizeRegisteredDeviceCatalog(registeredDeviceCatalog);
-    return registry.runtimeRegistrations.flatMap(runtime => {
-      const connection = runtime.connection;
-      if (connection.transport !== 'ios_bridge' || connection.simulatorRuntimeId || connection.hostDeviceId !== hostDeviceId)
-        return [];
-      const device = registry.devices.find(
-        entry => entry.descriptor.deviceId === runtime.deviceId
-      )!;
-      return [
-        {
-          udid: connection.udid,
-          name: device.descriptor.displayName,
-          bridgeUrl: connection.bridgeUrl,
-          bundleId: DEFAULT_IOS_BUNDLE_ID,
-        },
-      ];
-    });
+    return rewriteTartGuestBridgeUrl(normalizeBridgeUrl(undefined));
   }
 
   private getEnvironmentConfiguredIosDevices(bridgeUrl: string): Array<Record<string, unknown>> {

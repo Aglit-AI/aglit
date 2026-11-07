@@ -1,7 +1,7 @@
 import { checkTeamEmailAccess } from '../auth/team-email-access';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import type { InvitationRuntimeInput } from './invitation-conversation-runtime';
-import { managedInvitationTeam as teamDefinition } from './managed-invitation-team';
+import { invitationTeam } from './invitation-conversation-runtime';
 import { buildTeamWelcomeEmail } from '../../../../../public-api/src/worker/team-welcome-email';
 import { UserOAuthRouter } from '../../routers/user-oauth-router';
 import type { components } from '../../../../../types/src/generated/invitation-runtime-api';
@@ -18,7 +18,7 @@ export async function sendInvitationEmail(
   storage: FileStorageManager,
   dependencies?: SenderDependencies
 ): Promise<InvitationDeliveryResult> {
-  const team = teamDefinition(input.teamId);
+  const team = invitationTeam(input);
   if (!team?.managerMailboxEmail)
     return { delivery: 'failed', error: 'The team manager has no assigned sender mailbox.' };
   const message = buildTeamWelcomeEmail(

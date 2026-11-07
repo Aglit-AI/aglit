@@ -83,7 +83,6 @@ export async function registerIphoneToolStream(
     !context?.employeeId ||
     !context.sessionId ||
     context.sessionId === 'hidden' ||
-    undefined ||
     context.persistExecution === false ||
     context.abortSignal?.aborted
   )
@@ -91,27 +90,16 @@ export async function registerIphoneToolStream(
   try {
     const { container } = await import('tsyringe');
     const { FileStorageManager } = await import('../core/file-storage-manager');
-    const { resolveWorkspaceScope } =
-      await import('../tool/first-party-providers/system/tools/workspace-scope');
-    const { getManagedWorkspaceDeviceAssignments } = await import('../workspace/workspace-service');
-    const { managedRuntimeCatalog : registry } = await import('../core/managed-runtime-data');
     const { LiveStreamControllerService } =
       await import('../live-stream/live-stream-controller-service');
     const storage = container.resolve(FileStorageManager);
     const local = await customerPhoneScope(storage, context.employeeId);
-    const scope = local ? { workspaceId: local.scope.workspaceId, workspaceIdSource: 'device' } :
-      await resolveWorkspaceScope(storage, {}, context);
-    if (scope.workspaceIdSource !== 'device' || !scope.workspaceId) return null;
+    if (!local) return null;
     const primaryLaptopDeviceId = getLocalSessionDeviceId();
-    const assignments = local?.assignments ?? await getManagedWorkspaceDeviceAssignments(storage, scope.workspaceId);
     const device = selectIphoneToolStreamDevice(
-      local?.registry ?? registry,
-      assignments,
-      {
-        workspaceId: scope.workspaceId,
-        employeeId: context.employeeId,
-        primaryLaptopDeviceId,
-      },
+      local.registry,
+      local.assignments,
+      local.scope,
       target
     );
     if (!device || context.abortSignal?.aborted) return null;
@@ -123,6 +111,7 @@ export async function registerIphoneToolStream(
       },
       framePath
     );
+    await local.scope.assertCurrent();
     const controller = container.resolve(LiveStreamControllerService);
     await controller.publishEvent(context.employeeId, context.sessionId, stream);
     await controller.persistStreamSnapshot({
