@@ -7042,7 +7042,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           <AvatarRoom background={avatarSettings.background}
             avatar={<AvatarScene actions={avatarSettings.actions} activeAction={avatarSettings.activeAction} asset={avatarSettings.avatar} background={{ color: 'transparent' }} speaking={effectiveTTSPlaying} listening={recordingState === 'recording' && micAudioLevel > 0.08 && !effectiveTTSPlaying} processing={effectiveLoading && !effectiveTTSPlaying} inputActivityAt={avatarInputActivityAt} audioLevel={outputAudioLevel} />}
             desktop={desktopStream ? <LiveStreamWindow event={desktopStream} deviceId={effectiveRemoteDeviceId ?? undefined} attachmentSessionId={sessionIdForStreams ?? undefined} signalingSessionId={sessionIdForStreams ?? undefined} variant="preview" allowPreviewWebRtc compact borderless showControls={false} showFooter={false} hideWindowHeader suppressStatusOverlay suppressInteractionBlockedNotice interactionBlocked className="h-full w-full overflow-hidden border-0 bg-transparent shadow-none" /> : undefined}
-            onOpenComputer={() => { void handleOpenComputerWithSplitReveal(); }}
+            onOpenComputer={() => { if (desktopStream) handleCollapsedPreviewExpand(desktopStream.sessionId || sessionIdForStreams || sessionId || '', desktopStream); else void handleOpenComputerWithSplitReveal(); }}
           />
         </div>
       )}

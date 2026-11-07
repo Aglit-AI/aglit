@@ -91,6 +91,7 @@ export async function runAvatarAction(input: Record<string, unknown>, scope: { e
       case 'set_background': {
         const bg = input.background as StorybookSettings['background'];
         if (!bg || !/^#[0-9a-f]{6}$/i.test(bg.color)) throw Error('Choose a six-digit background color.');
+        if (bg.mobile && !bg.mobile.url) throw Error('A portrait layout needs a background image.');
         state.background = { color: bg.color, ...backgroundLayout(bg), ...(bg.mobile ? { mobile: backgroundLayout(bg.mobile) } : {}) }; break;
       }
       case 'set_voice': {
