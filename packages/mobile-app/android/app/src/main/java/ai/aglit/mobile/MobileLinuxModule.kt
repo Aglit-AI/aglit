@@ -106,11 +106,29 @@ class MobileLinuxModule(private val context: ReactApplicationContext) : ReactCon
           children.forEach { copy("$asset/$it", File(target, it)) }
         } else {
           check(target.parentFile!!.mkdirs() || target.parentFile!!.isDirectory)
-          context.assets.open(asset).use { input -> target.outputStream().use { input.copyTo(it) } }
-          if (target.parentFile?.name == "bin") target.setExecutable(true, true)
+          val pending = File(target.parentFile, target.name + ".aglit-pending")
+          try {
+            context.assets.open(asset).use { input -> pending.outputStream().use { input.copyTo(it) } }
+            if (target.parentFile?.name == "bin") pending.setExecutable(true, true)
+            pending.setReadOnly()
+            Os.rename(pending.path, target.path)
+          } finally { pending.delete() }
         }
       }
       copy("NativeComputer/usr", directory)
+    }
+    for (name in manifest.getJSONArray("scripts").let { values -> (0 until values.length()).map { values.getString(it) } }) {
+      require(!name.startsWith("/") && name.split('/').none { it == ".." })
+      File(directory, name).setExecutable(true, true)
+    }
+    val dataLinks = manifest.getJSONObject("links")
+    for (name in dataLinks.keys()) {
+      val destination = dataLinks.getString(name)
+      require(listOf(name, destination).all { !it.startsWith("/") && it.split('/').none { part -> part == ".." } })
+      val target = File(directory, name)
+      target.parentFile!!.mkdirs()
+      Files.deleteIfExists(target.toPath())
+      Os.symlink(File(directory, destination).path, target.path)
     }
     // APK installation may move nativeLibraryDir; always refresh these links.
     val executables = manifest.getJSONObject("executables")
@@ -124,6 +142,11 @@ class MobileLinuxModule(private val context: ReactApplicationContext) : ReactCon
       target.parentFile!!.mkdirs()
       Files.deleteIfExists(target.toPath())
       Os.symlink(source.path, target.path)
+    }
+    for ((name, source) in mapOf("env" to "/system/bin/env", "sh" to File(nativeDirectory, "libaglit_tool_bin_bash.so").path)) {
+      val target = File(directory, "bin/$name")
+      Files.deleteIfExists(target.toPath())
+      Os.symlink(source, target.path)
     }
     ready.writeText(id)
     tools = directory
@@ -166,11 +189,10 @@ class MobileLinuxModule(private val context: ReactApplicationContext) : ReactCon
     require(text.length <= 262144) { "Open a file of at most 256K characters" }
     return text
   }
-  private fun stop(computer: Computer, token: String) {
-    val group = computer.groups[token] ?: return
+  private fun groupAlive(group: Int, token: String): Boolean {
     // Check the retained group still has one of our tagged, same-UID children.
     // Never send a signal to an arbitrary caller-supplied or recycled PID.
-    val member = File("/proc").listFiles().orEmpty().any { directory ->
+    return File("/proc").listFiles().orEmpty().any { directory ->
       directory.name.toIntOrNull() != null && runCatching {
         if (Os.stat(directory.path).st_uid != Os.getuid()) false else {
           val stat = File(directory, "stat").readText().substringAfterLast(") ").split(' ')
@@ -178,16 +200,20 @@ class MobileLinuxModule(private val context: ReactApplicationContext) : ReactCon
         }
       }.getOrDefault(false)
     }
-    if (member) runCatching { Os.kill(-group, OsConstants.SIGKILL) }
+  }
+  private fun stop(computer: Computer, token: String) {
+    val group = computer.groups[token] ?: return
+    if (groupAlive(group, token)) runCatching { Os.kill(-group, OsConstants.SIGKILL) }
     computer.jobs[token]?.process?.destroy()
     computer.groups.remove(token)
   }
   private fun execute(computer: Computer, request: JSONObject): JSONObject {
+    computer.groups.entries.removeAll { (token, group) -> !computer.jobs.containsKey(token) && !groupAlive(group, token) }
     require(computer.jobs.size < 8 && computer.groups.size < 64) { "Finish existing commands before starting more" }
     val command = request.getString("command")
     require(command.isNotBlank() && command.length <= 16000 && !command.contains('\u0000')) { "Bounded command required" }
     val cwd = request.getString("cwd")
-    require(workspace(computer, cwd).isDirectory) { "Working directory not found" }
+    require(cwd.startsWith("/") && cwd.length <= 512 && cwd.none { it.code < 32 }) { "Absolute working directory required" }
     val token = UUID.randomUUID().toString().replace("-", "")
     val cwdFile = File(computer.temporary, ".cwd-$token")
     val usr = installTools()
@@ -201,7 +227,8 @@ class MobileLinuxModule(private val context: ReactApplicationContext) : ReactCon
     builder.environment().apply {
       clear()
       putAll(mapOf("HOME" to "/home/mobile", "USER" to "mobile", "LOGNAME" to "mobile",
-        "PATH" to "/usr/bin:/system/bin", "LANG" to "C.UTF-8", "TERM" to "dumb", "TMPDIR" to "/tmp",
+        "PATH" to "/home/mobile/.local/bin:/usr/bin:/system/bin",
+        "NPM_CONFIG_PREFIX" to "/home/mobile/.local", "NPM_CONFIG_CACHE" to "/home/mobile/.npm", "LANG" to "C.UTF-8", "TERM" to "dumb", "TMPDIR" to "/tmp",
         "ANDROID_ROOT" to "/system", "ANDROID_DATA" to "/data",
         "LD_LIBRARY_PATH" to "${usr.path}/lib:${nativeDirectory.path}",
         "LD_PRELOAD" to File(nativeDirectory, "libaglit_computer_ports.so").path,
@@ -236,7 +263,7 @@ class MobileLinuxModule(private val context: ReactApplicationContext) : ReactCon
     if (request.getString("action") == "cancel" || android.os.SystemClock.elapsedRealtime() - job.started > 600000) stop(computer, token)
     val code = if (job.drained) job.exit else null
     val cwd = if (code != null && job.cwdFile.isFile) runCatching {
-      job.cwdFile.readText().trim().also { workspace(computer, it) }
+      job.cwdFile.readText().trim().also { require(it.startsWith("/") && it.length <= 512 && it.none { c -> c.code < 32 }) }
     }.getOrDefault(job.cwd) else job.cwd
     val result = synchronized(job) {
       JSONObject().put("text", job.output).put("exit_code", code ?: JSONObject.NULL)
@@ -306,13 +333,21 @@ class MobileLinuxModule(private val context: ReactApplicationContext) : ReactCon
     val id = request.getString("id")
     require(id.matches(Regex("[a-zA-Z0-9-]{1,64}")) && request.getInt("version") == 1)
     val response = JSONObject().put("version", 1).put("id", id)
-    try { response.put("result", handle(computer, request)) }
+    try { response.put("result", this.handle(computer, request)) }
     catch (error: Exception) { response.put("error", (error.message ?: "Native computer operation failed").take(1024)) }
     response.toString()
   }
+  private fun connectProject(computer: Computer): Socket {
+    var failure: java.io.IOException? = null
+    for (host in listOf("127.0.0.1", "::1")) {
+      val socket = Socket()
+      try { socket.connect(java.net.InetSocketAddress(host, computer.port), 1000); return socket }
+      catch (error: java.io.IOException) { failure = error; socket.close() }
+    }
+    throw failure ?: java.io.IOException("Start a web server on port 8000")
+  }
   @ReactMethod fun waitForPreview(handle: String, promise: Promise) = submit(promise) {
-    val computer = owned(handle)
-    Socket().use { it.connect(java.net.InetSocketAddress("127.0.0.1", computer.port), 1000) }
+    connectProject(owned(handle)).close()
     null
   }
   @ReactMethod fun deleteComputerAssets(namespace: String, computer: String, promise: Promise) = submit(promise) {
@@ -331,12 +366,14 @@ class MobileLinuxModule(private val context: ReactApplicationContext) : ReactCon
     client.soTimeout = 30000
     val input = client.getInputStream()
     val header = ByteArrayOutputStream()
+    var ending = 0
     while (header.size() < 65536) {
       val byte = input.read(); if (byte < 0) return
       header.write(byte)
-      val bytes = header.toByteArray()
-      if (bytes.size >= 4 && bytes.takeLast(4) == listOf<Byte>(13, 10, 13, 10)) break
+      ending = (ending shl 8) or byte
+      if (ending == 0x0d0a0d0a) break
     }
+    if (ending != 0x0d0a0d0a) return
     val lines = header.toString("ISO-8859-1").split("\r\n")
     val cookieName = "aglit_container_${computer.slot}"
     val cookies = lines.filter { it.startsWith("Cookie:", true) }.flatMap { it.substringAfter(':').split(';') }.map { it.trim() }
@@ -345,8 +382,7 @@ class MobileLinuxModule(private val context: ReactApplicationContext) : ReactCon
       client.getOutputStream().write("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray()); return
     }
     try {
-      Socket().use { upstream ->
-        upstream.connect(java.net.InetSocketAddress("127.0.0.1", computer.port), 1500)
+      connectProject(computer).use { upstream ->
         upstream.soTimeout = 30000
         val sanitized = lines.filterNot { it.startsWith("Cookie:", true) }.toMutableList()
         val projectCookies = cookies.filterNot { it.startsWith("$cookieName=") }.joinToString("; ")

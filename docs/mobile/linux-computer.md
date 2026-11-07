@@ -1,6 +1,8 @@
 # Linux on the mobile computer
 
-Status: development-only integration; normal builds still use just-bash.
+This document describes the iOS Linux guest and historical evaluation results.
+Android now uses the [native shell and Node backend](android-native-computer.md).
+The iOS guest remains a development-only integration.
 The existing mobile computer now has an optional iOS guest adapter, asynchronous
 file tools and Linux command execution. Its existing Browser icon opens the
 owned phone-loopback forward to guest port 8000. The real app compiled, bundled
@@ -58,97 +60,26 @@ inside the guest. It requires the existing `mobile` user, Python 3 and
 `/usr/local/bin/node`; it enables the two services without starting a control
 agent outside the actual app's private virtio transport.
 
-## Android Linux development integration
+## Android
 
-Android has an opt-in `MobileLinuxModule` implementing the shared v2 container
-protocol, persistent backup-excluded disk, native-only handles and exact-origin
-browser previews. It uses the same unprivileged guest agent and container broker
-as iOS; provider credentials and native storage stay outside Linux. Preview
-readiness has a separate worker so it cannot block commands or cancellation.
-Normal builds retain their fallback until release acceptance is qualified.
+The Android VM backend has been replaced by the
+[native Android computer](android-native-computer.md). Its existing terminal,
+file, approval, browser and employee-deletion flows use native processes and
+per-computer folders. The old QEMU image preparer is historical development
+support, not an input to current Android builds.
 
-Direct Terminal actions use the same persisted tool-approval records and shared
-product approval dialog as chat tools. A native-owned local action session binds
-approval to the exact input, employee, device and tool execution; rejection,
-expiration or host invalidation cancels the action. No raw Android alert or
-implicit approval substitutes for that dialog. Capability opening runs separately
-from serialized guest command I/O so a cold boot cannot block reopening the UI.
-
-```mermaid
-flowchart LR
-  App[Existing mobile tools] --> Native[Android private Linux capability]
-  Native --> QEMU[Packaged ARM64 QEMU]
-  QEMU --> Broker[Shared virtio container broker]
-  Broker --> Worker[Unprivileged per-computer Bash / Node / files]
-  Worker --> Preview[Project server on guest port 8000]
-  Preview --> Browser[Native cookie-bound loopback preview]
-```
-
-`native/linux/android-runtime.lock.json` pins official Termux package versions,
-URLs and SHA256 values. `scripts/mobile/prepare-android-linux.py` verifies them,
-resolves the actual ELF dependency closure and stages generated inputs outside
-source. QEMU is an extracted APK native executable; its versioned libraries and
-firmware are packaged assets. No native executable is downloaded on the phone.
-Use `--build-dir`, `--linux-image` and `--image-sha256` with an admitted standalone
-QCOW2 v3 image, plus `--kernel`, `--kernel-sha256`, `--initrd` and
-`--initrd-sha256` from that image. Android boots the verified ARM64 kernel and
-initramfs directly rather than waiting for firmware/GRUB. Their hashes select
-versioned private cache files and are checked before execution. The preparer rejects backing/external or encrypted image files.
-QEMU GPL source-offer obligations and full native provenance require separate
-production release qualification; local preparation does not establish it.
-
-Provision a fresh sufficiently sized Debian ARM64 guest with
-`scripts/mobile/provision-linux-container-image.sh`, reviewed same-source inputs
-for the shared installer/guest scripts, and the pinned Node 24.22.2 Linux archive.
-Include `configure-linux-appliance.sh` with those inputs. It uses QEMU DNS
-without a separate resolver daemon and omits interactive login/time services;
-D-Bus, machined and native container namespaces remain enabled. Retain the
-base-image checksum and guest-source hashes alongside the generated image.
-The recipe locks root, removes SSH host keys and disables serial login.
-
-New containers share the immutable template `/usr` through a read-only bind
-mount. Each employee keeps its own configuration, home, temporary files and other
-writable directories in a private user/mount/PID/network namespace. Package
-installs under the employee home remain persistent. Existing admitted full roots
-keep their previous layout.
-
-First creation prepares the small private root in a staging directory and admits
-it only after success. One interrupted staging tree is preserved as
-`rootfs.interrupted` before rebuilding from the original template. An existing
-admitted root is never replaced; a second interrupted copy requires recovery.
-The private configuration copy is bounded to three minutes.
-
-Android also supplies the shared desktop viewer with a foreground-only native
-view-render stream and JPEG snapshots. It captures the registered mini-computer
-subtree, with a maximum 1024-pixel dimension, three frames per second and at most
-two owned streams. Track registration and disposal use the pinned React Native
-WebRTC module; backgrounding or detaching the view ends capture.
-Do not provision inside the phone or host operating system.
-
-Build using `-PaglitLinuxEnabled=true`; `-PAGLIT_ANDROID_LINUX_ROOT=/absolute/input/root` selects the
-prepared inputs. Linux debug builds use `ai.aglit.mobile.linuxdev`, preserving
-the production installation. `scripts/mobile/android-linux-dev.init.gradle`
-reuses the existing public Firebase options for this isolated development package;
-it creates no cloud app and does not qualify Google/provider sign-in. Preserve
-native engine source/ABI/cache verification rather than bypassing its guards.
-
-Acceptance requires actual app terminal execution, file readback after restart,
-a project HTTP server rendered in the native browser, cancellation, employee
-isolation and rejection of foreign/expired preview capabilities. Compilation or
-standalone QEMU execution alone does not establish app acceptance.
-
-## Architecture to ship
+## iOS guest architecture
 
 Keep the existing React Native desktop, Terminal, Files, editor and native browser.
-Use one ARM64 Linux guest implementation on both iOS and Android, with small
-platform adapters for the emulator lifecycle, sandbox storage and native sockets.
+The iOS backend uses an ARM64 Linux guest with a native adapter for the
+emulator lifecycle, sandbox storage and native sockets.
 Keep the existing native Codex agent and account/provider credentials outside the
 guest. The agent's existing tool capability invokes the guest backend.
 
 ```mermaid
 flowchart TB
   UI[Existing mobile Terminal, Files and Browser controls] --> Tools[Owned native computer capability]
-  Tools --> Adapter[iOS / Android lifecycle and socket adapter]
+  Tools --> Adapter[iOS lifecycle and socket adapter]
   Adapter --> QEMU[Interpreter QEMU ARM64, no JIT required]
   QEMU --> Linux[Persistent ARM64 Linux disk]
   Linux --> Agent[Shared unprivileged guest agent]

@@ -34,11 +34,3 @@ add_library(aglit_mobile_proxy SHARED IMPORTED)
 set_target_properties(aglit_mobile_proxy PROPERTIES IMPORTED_LOCATION "${PROXY_ARCHIVE}" IMPORTED_NO_SONAME TRUE)
 target_compile_definitions(aglit_mobile_codex_jni PRIVATE AGLIT_PROXY_EMBEDDED=1)
 target_link_libraries(aglit_mobile_codex_jni aglit_mobile_proxy)
-
-# Packaged native executables run from Android's extracted read-only APK directory.
-add_executable(aglit_computer_launcher native-computer/launcher.c)
-set_target_properties(aglit_computer_launcher PROPERTIES OUTPUT_NAME "libaglit_computer_launcher" SUFFIX ".so")
-target_link_options(aglit_computer_launcher PRIVATE "-Wl,-z,max-page-size=16384")
-add_library(aglit_computer_ports SHARED native-computer/ports.c)
-target_link_options(aglit_computer_ports PRIVATE "-Wl,-z,max-page-size=16384")
-target_link_libraries(aglit_computer_ports dl)
