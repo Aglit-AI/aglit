@@ -28,6 +28,24 @@ function isIdleUnavailableRun(run, gates = {}) {
   }
   return pending.every(command => unavailable.has(command.id));
 }
+// A newer source may replace a fully staged candidate that was never approved.
+// Never retire an admitted production attempt or any unresolved native owner.
+function isIdleApprovalRun(run, gates = {}) {
+  if(run.imported||run.historicalOnly||run.commands.some(command=>
+    !['pending','succeeded'].includes(command.status)||command.retryAt||command.capacityRetryAt||
+    command.resourceRepair||require('./pipeline-automatic-repair.cjs').isRepairActive(command.repair)||
+    command.attempts.some(attempt=>attempt.closureConfirmed!==true)||
+    command.status==='pending'&&command.attempts.length))return false;
+  const commands=new Map(run.commands.map(command=>[command.id,command]));
+  const held=new Set(run.nodes.filter(node=>node.manualApproval===true&&
+    commands.get(node.key)?.status==='pending'&&(gates[node.key]??node.enabledByDefault)===false).map(node=>node.key));
+  let changed=true;
+  while(changed){changed=false;for(const node of run.nodes)if(!held.has(node.key)&&
+    commands.get(node.key)?.status==='pending'&&node.needs.some(key=>held.has(key))&&
+    node.needs.every(key=>held.has(key)||commands.get(key)?.status==='succeeded')){held.add(node.key);changed=true;}}
+  const pending=run.commands.filter(command=>command.status==='pending');
+  return pending.length>0&&pending.every(command=>held.has(command.id));
+}
 function retireIdleRun(run, now, reason) {
   for (const command of run.commands) if (command.status === 'pending') {
     command.status = 'skipped'; command.reason = reason;
@@ -79,6 +97,8 @@ function createPipelineControls({pipeline,getRunRecord,reconcile,saveRun,save,sa
       if(typeof enabled!=='boolean'||!value.nodes.some(node=>node.key===stageId))throw Error('Invalid pipeline stage gate');
       if(!Number.isSafeInteger(revision)||revision<0||revision===Number.MAX_SAFE_INTEGER)throw conflict('Pipeline control revision is unavailable');
       if(expectedRevision!==undefined&&expectedRevision!==revision)throw conflict('Pipeline progression changed; refresh before changing it');
+      const node=(value.activeRunId?getRunRecord(id,value.activeRunId).nodes:value.nodes).find(item=>item.key===stageId);
+      if(enabled&&node?.manualApproval===true&&(!value.activeRunId||expectedRevision===undefined))throw conflict('Approve the current candidate with its current progression revision');
       value.gates[stageId]=enabled;value.gateRevision=revision+1;save();return safePublicPipeline(value);
     },
     async retryCommand(id,runId,commandId,attemptId,expectedCurrentRunId) {
@@ -119,4 +139,4 @@ function createPipelineControls({pipeline,getRunRecord,reconcile,saveRun,save,sa
     },
   };
 }
-module.exports={createPipelineControls,isIdleUnavailableRun,retireIdleRun};
+module.exports={createPipelineControls,isIdleUnavailableRun,isIdleApprovalRun,retireIdleRun};

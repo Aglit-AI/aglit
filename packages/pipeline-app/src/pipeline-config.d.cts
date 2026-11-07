@@ -6,7 +6,7 @@ export type PipelineNode = {
   command?:string; agent?:string; platform?:'darwin'|'win32'|'linux'; employeeId?:string;
   agentModel?:import('./device-pipeline-service.cjs').PipelineAgentModel;
   acceptance?:import('./device-pipeline-service.cjs').PipelineAgentAcceptance;
-  workflow?:boolean; retry:'manual'|'automatic'; enabledByDefault?:boolean;
+  workflow?:boolean; retry:'manual'|'automatic'; enabledByDefault?:boolean; manualApproval?:boolean;
 };
 export function parsePipelineConfig(value:unknown):ParsedPipelinePackageConfig;
 export function compilePipelineConfig(value:unknown):{config:ParsedPipelinePackageConfig;nodes:PipelineNode[]};

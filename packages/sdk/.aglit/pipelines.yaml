@@ -1,4 +1,6 @@
 version: 1
+repair:
+  enabled: false
 name: SDK
 cache:
   directory: ~/.aglit-ai/pipelines/sdk
@@ -17,6 +19,7 @@ stages:
     runner:
       platform: darwin
   - id: default
+    manualApproval: true
     name: Publish npm
     command: deploy
     metadata:

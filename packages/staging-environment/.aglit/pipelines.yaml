@@ -1,4 +1,6 @@
 version: 1
+repair:
+  enabled: false
 name: Staging bootstrap
 selfUpdate: false
 cache:
