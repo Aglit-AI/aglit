@@ -105,9 +105,12 @@ function embeddedRelease(platform, packageDirectory = path.resolve(__dirname, '.
   if (!validAsset(asset) || Object.keys(asset).sort().join(',') !== 'name,sha256,sha512,size' || asset.name !== 'desktop.zip')
     throw Error('Invalid bundled Desktop archive');
   const chunks = [];
+  const normalDescriptorVersion = value.version + '-runtime.' + (platform === 'mac' ? 'darwin-arm64' : 'win32-x64');
+  const stagedDescriptorVersion = normalDescriptorVersion + '.staging.' + value.sourceCommit.slice(0,12);
+  const selectedDescriptorVersion = value.chunks?.[0]?.version === stagedDescriptorVersion + '.part-00' ? stagedDescriptorVersion : normalDescriptorVersion;
   if (aliased) {
     const descriptor = JSON.parse(fs.readFileSync(path.join(path.dirname(directory), 'package.json'), 'utf8'));
-    const descriptorVersion = value.version + '-runtime.' + (platform === 'mac' ? 'darwin-arm64' : 'win32-x64');
+    const descriptorVersion = selectedDescriptorVersion;
     if (descriptor.name !== '@aglit-ai/cli' || descriptor.version !== descriptorVersion || !descriptor.dependencies ||
         Object.keys(descriptor.dependencies).length !== value.chunks?.length) throw Error('Desktop descriptor package differs');
     for (const part of value.chunks || []) if (descriptor.dependencies[part.installName] !== 'npm:@aglit-ai/cli@' + part.version)
@@ -119,7 +122,7 @@ function embeddedRelease(platform, packageDirectory = path.resolve(__dirname, '.
     for (let index = 0; index < value.chunks.length; index++) {
       const part = value.chunks[index];
       const name = packageName + '-part-' + String(index).padStart(2, '0');
-      const internalVersion = value.version + '-runtime.' + (platform === 'mac' ? 'darwin-arm64' : 'win32-x64') + '.part-' + String(index).padStart(2, '0');
+      const internalVersion = selectedDescriptorVersion + '.part-' + String(index).padStart(2, '0');
       const expectedFields = aliased ? 'file,installName,package,sha256,sha512,size,version' : 'file,package,sha256,sha512,size,version';
       if (!validAsset(part) || Object.keys(part).sort().join(',') !== expectedFields ||
           part.package !== (aliased ? '@aglit-ai/cli' : name) || part.version !== (aliased ? internalVersion : value.version) ||
