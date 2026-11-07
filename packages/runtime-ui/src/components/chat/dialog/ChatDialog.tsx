@@ -3806,7 +3806,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   );
 
   const [voiceInputDetected, setVoiceInputDetected] = useState(false);
-  useEffect(() => { setVoiceInputDetected(false); }, [isVoiceMode, employeeId, sessionIdForStreams]);
+  const [avatarInputActivityAt, setAvatarInputActivityAt] = useState(0);
+  useEffect(() => { setVoiceInputDetected(false); setAvatarInputActivityAt(0); }, [isVoiceMode, employeeId, sessionIdForStreams]);
   const {
     recordingState,
     speakText: speakOAuthText,
@@ -3839,11 +3840,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     wakeWords: resolvedWakeWords, // Prefer prop (from overlay init) over agent config
     summonedViaWakeWord,
     onRealtimeTranscript: text => {
-      if (text.trim()) setVoiceInputDetected(true);
+      if (text.trim()) { setVoiceInputDetected(true); setAvatarInputActivityAt(Date.now()); }
       setVoiceTranscription(text.trim() || null);
     },
     onRealtimeTurn: text => {
-      if (text.trim()) setVoiceInputDetected(true);
+      if (text.trim()) { setVoiceInputDetected(true); setAvatarInputActivityAt(Date.now()); }
       const trimmed = text.trim();
       if (!trimmed) return;
       setVoiceTranscription(trimmed);
@@ -3860,7 +3861,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       }
     },
     onTranscription: text => {
-      if (text.trim()) setVoiceInputDetected(true);
+      if (text.trim()) { setVoiceInputDetected(true); setAvatarInputActivityAt(Date.now()); }
       const trimmed = text.trim();
       if (!trimmed || trimmed.length < 2) {
         return;
@@ -3940,7 +3941,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       }
     },
     onPartialTranscription: text => {
-      if (text.trim()) setVoiceInputDetected(true);
+      if (text.trim()) { setVoiceInputDetected(true); setAvatarInputActivityAt(Date.now()); }
       const trimmed = text.trim();
       if (!trimmed) {
         return;
@@ -6316,6 +6317,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         return;
       }
 
+      if (trimmedMessage) { setAvatarInputActivityAt(Date.now()); setVoiceInputDetected(true); }
       const existingSessionId = sessionIdForStreams ?? currentSession?.id ?? sessionId;
       if (
         existingSessionId &&
@@ -7037,7 +7039,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       )}
       {isVoiceMode && avatarVisible && (
         <div className="absolute inset-0 z-10 flex flex-col overflow-hidden">
-          <LucasAvatarScene actions={avatarSettings.actions} activeAction={avatarSettings.activeAction} asset={avatarSettings.avatar} background={{ color: 'transparent' }} speaking={effectiveTTSPlaying} listening={recordingState === 'recording'} audioLevel={outputAudioLevel} />
+          <LucasAvatarScene actions={avatarSettings.actions} activeAction={avatarSettings.activeAction} asset={avatarSettings.avatar} background={{ color: 'transparent' }} speaking={effectiveTTSPlaying} listening={recordingState === 'recording' && micAudioLevel > 0.08 && !effectiveTTSPlaying} processing={effectiveLoading && !effectiveTTSPlaying} inputActivityAt={avatarInputActivityAt} audioLevel={outputAudioLevel} />
         </div>
       )}
       <div className={isVoiceMode && avatarVisible ? 'invisible pointer-events-none relative flex flex-1 min-h-0 flex-col' : 'relative flex flex-1 min-h-0 flex-col'} aria-hidden={isVoiceMode && avatarVisible || undefined} inert={isVoiceMode && avatarVisible || undefined}>
