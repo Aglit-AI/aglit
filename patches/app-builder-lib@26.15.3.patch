@@ -14,9 +14,9 @@ diff --git a/out/node-module-collector/pnpmNodeModulesCollector.js b/out/node-mo
      }
      getArgs() {
 -        return ["list", "--prod", "--json", "--depth", "Infinity", "--silent", "--loglevel=error"];
-+        // pnpm 11 otherwise lists the entire workspace and can exhaust Windows file handles.
-+        const packageName = require(path.join(this.rootDir, "package.json")).name;
-+        return ["--filter", packageName, "list", "--prod", "--json", "--depth", "Infinity", "--silent", "--loglevel=error"];
++        // Select this exact directory: the workspace root can share the app name.
++        // A name filter also includes that unrelated importer.
++        return ["--filter", "./", "list", "--prod", "--json", "--depth", "Infinity", "--silent", "--loglevel=error"];
      }
      /**
       * Locate a package version, preferring the dep's own reported path before falling back to rootDir.
