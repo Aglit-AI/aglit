@@ -3,6 +3,8 @@ name: aglit-pr-delivery
 description: Review and integrate an Aglit task PR with focused evidence and existing repository protections.
 ---
 
+Default to one self-contained proof comment per coherent change, with actual media and results. The overview may stay short and link to those comments; no shared table or duplicate media is required.
+
 # Aglit PR delivery
 
 Follow the current [Agentic Dev Swarm Setup](../agentic-dev-swarm/SKILL.md): author on canonical Agle `dev`, push regularly and add code-linked before/after UI evidence directly to the current open dev-to-master PR (discover it on GitHub before posting). Do not create per-feature branches/PRs or proof/status documents. Keep work in the existing task and rolling PR. Reuse the existing checkout and shared dev branch; create a worktree only when explicitly requested. Inspect the current base and remote state, preserve other owners’ edits and avoid rewriting shared history. Follow AGENTS.md and the relevant validation skill. Verify author identity and authenticated push authority; never transfer credentials.
