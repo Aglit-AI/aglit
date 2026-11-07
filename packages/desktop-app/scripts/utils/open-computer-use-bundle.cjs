@@ -23,6 +23,10 @@ function inspect(root,platform=process.platform,arch=process.arch){
 }
 function configure(config,packageDirectory){
  const root=path.dirname(require.resolve('open-computer-use/package.json',{paths:[packageDirectory]}));
+ // Native executables are copied once to the verified resource below. A second
+ // node_modules copy gets re-signed by electron-builder and loses upstream identity.
+ const existingFiles=config.files;
+ config.files=[...(existingFiles===undefined?['**/*']:Array.isArray(existingFiles)?existingFiles:[existingFiles]),'!node_modules/open-computer-use/dist/**/*'];
  const load=value=>{if(value===undefined)return async()=>{};const result=typeof value==='function'?value:require(path.resolve(packageDirectory,value));
   const fn=typeof result==='function'?result:result.default;if(typeof fn!=='function')throw Error('Callable Desktop packaging hook required');return fn;};
  const before=load(config.beforePack),after=load(config.afterPack),signed=load(config.afterSign);
