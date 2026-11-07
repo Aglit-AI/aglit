@@ -68,6 +68,7 @@ async function main() {
   const verifyStage = Number.isInteger(gateway.stagingPort);
   if (verifyStage && (gateway.stagingCertFile !== certPath || gateway.stagingKeyFile !== keyPath))
     throw Error('Enabled staging must use the same wildcard pair');
+  const consoleCertificate = await require('./renew-console-certificate.cjs').refreshConsoleCertificate(process.argv[2], gateway);
   const current = pair(certPath, keyPath);
   const receipt = value => {
     const receiptPath = path.join(STATE, 'lego-renewal-receipt.json');
@@ -75,9 +76,9 @@ async function main() {
     replace(receiptPath, Buffer.from(JSON.stringify({version: 1, at: new Date().toISOString(), ...value}, null, 2)));
     return value;
   };
-  if (process.argv[2] === '--check') return {action: 'check', ...current};
+  if (process.argv[2] === '--check') return {action: 'check', ...current, consoleCertificate};
   // Exit before credentials, provider setup, account network calls or gateway work.
-  if (!current.due) return receipt({action: 'not-due', ...current});
+  if (!current.due) return receipt({action: 'not-due', ...current, consoleCertificate});
   fs.mkdirSync(LEASE, {mode: 0o700}); // Never steal a prior/crashed lease.
   fs.writeFileSync(path.join(LEASE, 'owner.json'), JSON.stringify({pid: process.pid, at: new Date().toISOString()}), {mode: 0o600});
   let success = false;
