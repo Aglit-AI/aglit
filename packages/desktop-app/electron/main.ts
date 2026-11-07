@@ -8067,8 +8067,9 @@ async function initializeServices() {
       container.registerInstance(ProviderProcessManagerService, providerProcessManager);
       console.log('✅ Provider process manager service initialized and registered');
 
-      // Internal environment packages have no qualified update feed. Never install a production update into them.
-      if (isElectronContext && !desktopEnvironment) {
+      // All installed environments qualify their own Pipeline parent. Scoped
+      // environments still have no production update feed.
+      if (isElectronContext) {
         autoUpdaterService = new AutoUpdaterService(storageManager);
         // Clear cache if app version changed (prevents stale asset issues after updates)
         autoUpdaterService.checkAndClearCacheOnVersionChange();
@@ -8082,7 +8083,7 @@ async function initializeServices() {
         pipelineRuntime.configureDevicePipelineInstalledRuntimeUpdater(autoUpdaterService.createPipelineControllerUpdateAdapter());
         autoUpdaterService.setPipelineControllerActivationGuard(() => pipelineRuntime.prepareDevicePipelineInstalledPromotion());
         // Computer Use updates are coordinated by the private npm CLI updater.
-        if (!isComputerUse()) autoUpdaterService.enableAutoUpdater();
+        if (!desktopEnvironment && !isComputerUse()) autoUpdaterService.enableAutoUpdater();
         console.log('✅ Auto-updater service initialized');
       }
 

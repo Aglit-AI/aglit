@@ -91,7 +91,8 @@ export class AutoUpdaterService extends EventEmitter {
       qualify: () => this.qualifyPipelineControllerParent(),
       current: () => ({version:app.getVersion(),sourceCommit:getDesktopBuildInfo()?.gitCommit ?? undefined}),
       stage: async () => {
-        if (!this.autoUpdaterEnabled || !this.isSupervisedRuntimeUpdate() || !await this.isServingUpdaterOwner())
+        if (!this.autoUpdaterEnabled) return null;
+        if (!this.isSupervisedRuntimeUpdate() || !await this.isServingUpdaterOwner())
           throw new Error('Original serving native supervisor is required for controller bootstrap adoption.');
         await this.downloadUpdate();
         const update = this.managedPublicUpdate;
