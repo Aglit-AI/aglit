@@ -19,6 +19,8 @@ p1_employee:
     - get_run
   inputSchema:
     oneOf:
+      - $ref: ./team_setup.yaml#/$defs/TeamSetupOptionsInput
+      - $ref: ./team_setup.yaml#/$defs/CreateTeamInput
       - $ref: ./registration.yaml#/$defs/P1EmployeeRemoveRegistrationInput
       - $ref: ./device_settings.yaml#/$defs/P1EmployeeListDeviceInterfacesInput
       - $ref: ./device_settings.yaml#/$defs/P1EmployeeRegisterDeviceInput
@@ -46,6 +48,8 @@ p1_employee:
     discriminator:
       propertyName: action
       mapping:
+        team_setup_options: ./team_setup.yaml#/$defs/TeamSetupOptionsInput
+        create_team: ./team_setup.yaml#/$defs/CreateTeamInput
         remove_registration: ./registration.yaml#/$defs/P1EmployeeRemoveRegistrationInput
         list_device_interfaces: ./device_settings.yaml#/$defs/P1EmployeeListDeviceInterfacesInput
         register_device: ./device_settings.yaml#/$defs/P1EmployeeRegisterDeviceInput
@@ -72,6 +76,8 @@ p1_employee:
         pause_until: ./pause_until.yaml#/$defs/P1EmployeePauseUntilInput
   outputSchema:
     oneOf:
+      - $ref: ./team_setup.yaml#/$defs/TeamSetupOptionsOutput
+      - $ref: ./team_setup.yaml#/$defs/CreateTeamOutput
       - $ref: ./registration.yaml#/$defs/P1EmployeeRemoveRegistrationOutput
       - $ref: ./device_settings.yaml#/$defs/P1EmployeeListDeviceInterfacesOutput
       - $ref: ./device_settings.yaml#/$defs/P1EmployeeDeviceSettingsOutput

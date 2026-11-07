@@ -4698,6 +4698,14 @@ export class RemoteAccessService extends EventEmitter {
   /**
    * Call verification service with rate limiting detection and backoff
    */
+  async createAccountTeam(input: { name: string; workspaceId: string; requestId: string }) {
+    const { createAccountTeam } = await import('./account-team-setup');
+    const settings = await this.resolveSystemSettingsService();
+    if (!settings) throw Error('Managing computer settings unavailable');
+    return createAccountTeam(this.storageManager, settings, input,
+      body => this.callManagementService('team/setup', body, 3));
+  }
+
   private async callManagementService<T>(
     endpoint: string,
     payload: any,
@@ -4718,6 +4726,7 @@ export class RemoteAccessService extends EventEmitter {
     const baseHeaders: Record<string, string> = {
       'Content-Type': 'application/json',
       'User-Agent': 'aglit-ai-desktop/1.0.0',
+      ...(endpoint === 'team/setup' ? { Origin: new URL(url).origin } : {}),
     };
 
     let unifiedStorage: UnifiedOAuthStorage | null = null;

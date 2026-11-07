@@ -38,7 +38,7 @@ import {
   CheckCircle,
   ChevronDown,
   CreditCard,
-  Crown,
+  User,
   Download,
   Earth,
   Eye,
@@ -87,7 +87,6 @@ interface SettingsDialogProps {
 
 type SettingsSidebarTab =
   | 'account-management'
-  | 'emergency'
   | 'computer-metrics'
   | 'devices'
   | 'billing'
@@ -664,7 +663,6 @@ export const SettingsDialog = memo(function SettingsDialog({
     }
     if (
       tab === 'account-management' ||
-      tab === 'emergency' ||
       tab === 'computer-metrics' ||
       tab === 'devices' ||
       tab === 'billing' ||
@@ -692,15 +690,9 @@ export const SettingsDialog = memo(function SettingsDialog({
     }> = [
       {
         id: 'account-management',
-        label: 'Account Management',
+        label: 'Account',
         description: 'Identity, sign-out, and account deletion.',
-        Icon: Crown,
-      },
-      {
-        id: 'emergency',
-        label: 'Emergency Kill Switch',
-        description: 'Stop computers, sessions, and remote access quickly.',
-        Icon: AlertOctagon,
+        Icon: User,
       },
       {
         id: 'computer-metrics',
@@ -759,7 +751,6 @@ export const SettingsDialog = memo(function SettingsDialog({
   const [builderAccessEnabled, setBuilderAccessEnabled] = useState(false);
   const [builderAccessDeviceId, setBuilderAccessDeviceId] = useState('');
   const [isDeletingAccount, setIsDeletingAccount] = useState(false);
-  const [isActivatingEmergencyKillSwitch, setIsActivatingEmergencyKillSwitch] = useState(false);
   const [isLoginDialogOpen, setIsLoginDialogOpen] = useState(false);
   const [companyServerCustom,setCompanyServerCustom]=useState(false);
   const [companyBillingEnabled,setCompanyBillingEnabled]=useState(true);
@@ -1014,33 +1005,6 @@ export const SettingsDialog = memo(function SettingsDialog({
     }
   };
 
-  const activateEmergencyKillSwitch = useCallback(async () => {
-    const confirmed = window.confirm(t('settingsDialog.emergencyKillSwitchConfirm'));
-    if (!confirmed) return;
-
-    setIsActivatingEmergencyKillSwitch(true);
-    try {
-      const response = await typedApi.call<{
-        success?: boolean;
-        error?: string;
-      }>({
-        method: 'POST',
-        path: '/system/emergency-kill-switch',
-      });
-
-      if (!response?.success) {
-        throw new Error(response?.error || t('settingsDialog.emergencyKillSwitchRequestFailed'));
-      }
-
-      alert(t('settingsDialog.emergencyKillSwitchActivated'));
-    } catch (error) {
-      console.error('Failed to activate emergency kill switch:', error);
-      alert(t('settingsDialog.emergencyKillSwitchFailed'));
-    } finally {
-      setIsActivatingEmergencyKillSwitch(false);
-    }
-  }, [t]);
-
   const openSetupStepper = useCallback(
     async (step?: string) => {
       await refreshSetupStatus();
@@ -1250,9 +1214,9 @@ export const SettingsDialog = memo(function SettingsDialog({
         return [
           {
             id: 'account-management-profile',
-            label: 'Account Management',
+            label: 'Account',
             description: 'Signed-in identity, account security, sign-out, and account deletion safeguards.',
-            Icon: Crown,
+            Icon: User,
             status: hasEffectiveAccount ? 'Signed in' : 'Signed out',
           },
           ...(!getRemoteRuntime().enabled && typeof window.electronAPI?.invoke === 'function' ? [{
@@ -1273,31 +1237,9 @@ export const SettingsDialog = memo(function SettingsDialog({
             description: 'Manage provider accounts, account pools, and private endpoints.',
             Icon: BrainCircuit,
           },
-          {
-            id: 'mobile-download',
-            label: 'Mobile Download',
-            description: 'Take Aglit AI with you on iOS and Android.',
-            Icon: Smartphone,
-            status: 'iOS · Android',
-          },
-          {
-            id: 'emergency-kill-switch',
-            label: 'Emergency Kill Switch',
-            description: 'Stop active Aglit computers, sessions, and remote access.',
-            Icon: AlertOctagon,
-          },
           ...(!companyServerCustom||companyBillingEnabled?[{
             id: 'billing-overview',label:'Billing',description:'Your plan and subscription.',Icon:CreditCard,status:undefined,
           }]:[]),
-        ];
-      case 'emergency':
-        return [
-          {
-            id: 'emergency-kill-switch',
-            label: 'Emergency Kill Switch',
-            description: 'Stop active Aglit computers, sessions, and remote access.',
-            Icon: AlertOctagon,
-          },
         ];
       case 'computer-metrics':
         return [
@@ -1445,7 +1387,7 @@ export const SettingsDialog = memo(function SettingsDialog({
           {
             id: 'system-health',
             label: 'Computer Metrics',
-            description: 'Local system metrics and emergency controls.',
+            description: 'Local system metrics and runtime health.',
             Icon: Earth,
           },
           {
@@ -2101,13 +2043,13 @@ export const SettingsDialog = memo(function SettingsDialog({
       case 'account-management-profile':
         return (
           <div className="space-y-4">
-            <div className="rounded-xl border border-neutral-200 bg-white p-4 shadow-sm">
-              <div className="flex items-start gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-neutral-200 bg-white p-4">
+              <div className="flex min-w-0 flex-1 items-center gap-3">
                 <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-neutral-100 text-neutral-800">
-                  <Crown size={18} />
+                  <User size={18} />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <p className="text-sm font-medium text-neutral-950">Account Management</p>
+                  <p className="text-sm font-medium text-neutral-950">Account</p>
                   <p className="mt-1 truncate text-[11px] leading-5 text-neutral-600">
                     {effectiveAccountEmail || 'Not signed in'}
                   </p>
@@ -2124,7 +2066,7 @@ export const SettingsDialog = memo(function SettingsDialog({
                     }
                     onClose();
                   }}
-                  className="mt-5 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm font-medium text-neutral-800 transition-colors hover:bg-neutral-50"
+                  className="shrink-0 rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm font-medium text-neutral-800 transition-colors hover:bg-neutral-50"
                 >
                   Sign out
                 </button>
@@ -2133,7 +2075,7 @@ export const SettingsDialog = memo(function SettingsDialog({
                   type="button"
                   onClick={() => setIsLoginDialogOpen(true)}
                   disabled={isSigningIn}
-                  className="mt-5 w-full rounded-lg bg-neutral-950 px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-neutral-800 disabled:opacity-60"
+                  className="shrink-0 rounded-lg bg-neutral-950 px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-neutral-800 disabled:opacity-60"
                 >
                   Sign in or sign up
                 </button>
@@ -2141,13 +2083,13 @@ export const SettingsDialog = memo(function SettingsDialog({
             </div>
 
             {hasEffectiveAccount && !companyServerCustom && <PasskeySettings openExternal={isCustomerHostGuestView() || typeof window.electronAPI?.invoke === 'function' ? handleOpenExternalUrl : undefined} />}
-            <div className="rounded-xl border border-red-200 bg-white p-4 shadow-sm">
-              <div className="flex items-start gap-3">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-red-200 bg-white">
-                  <Trash2 size={18} className="text-red-700" />
+            <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-neutral-200 bg-white p-4">
+              <div className="flex min-w-0 flex-1 items-center gap-3">
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-neutral-200 bg-white">
+                  <Trash2 size={18} className="text-neutral-950" />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <p className="text-sm font-medium text-red-700">{t('settings.deleteAccount')}</p>
+                  <p className="text-sm font-medium text-neutral-950">{t('settings.deleteAccount')}</p>
                   <p className="mt-1 text-[11px] leading-5 text-neutral-700">
                     {t('settingsDialog.deleteAccountDescription')}
                   </p>
@@ -2157,7 +2099,7 @@ export const SettingsDialog = memo(function SettingsDialog({
                 type="button"
                 onClick={handleDeleteAccount}
                 disabled={isDeletingAccount || !user}
-                className="mt-5 w-full rounded-lg border border-red-300 bg-white px-3 py-2 text-sm font-medium text-red-700 transition-colors hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-60"
+                className="shrink-0 rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm font-medium text-neutral-950 transition-colors hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {isDeletingAccount ? t('common.status.deleting') : t('settings.deleteAccount')}
               </button>
@@ -2240,30 +2182,6 @@ export const SettingsDialog = memo(function SettingsDialog({
                 Download for Android
               </button>
             </div>
-          </div>
-        );
-      case 'emergency-kill-switch':
-        return (
-          <div className={settingsCardClassName}>
-            <div className="flex items-start gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-red-500/10">
-                <AlertOctagon size={18} className="text-red-300" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <p className="text-sm font-medium text-slate-100">Emergency Kill Switch</p>
-                <p className="mt-1 text-[11px] leading-5 text-slate-400">
-                  {t('settingsDialog.emergencyKillSwitchDescription')}
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={activateEmergencyKillSwitch}
-              disabled={isActivatingEmergencyKillSwitch}
-              className="mt-5 w-full rounded-lg border border-red-500/30 bg-red-500/20 px-3 py-2 text-sm font-medium text-red-100 transition-colors hover:bg-red-500/30 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {isActivatingEmergencyKillSwitch ? 'Stopping...' : 'Activate Emergency Kill Switch'}
-            </button>
           </div>
         );
       case 'computer-metrics-overview':
@@ -2871,21 +2789,7 @@ export const SettingsDialog = memo(function SettingsDialog({
         return (
           <div className={settingsCardClassName}>
             <ComputerMetricsCards containerClassName="mb-0" />
-            <div className="mt-4 border-t border-slate-700/40 pt-4">
-              <p className="mb-3 text-[11px] text-slate-400">
-                {t('settingsDialog.emergencyKillSwitchDescription')}
-              </p>
-              <button
-                type="button"
-                disabled={isActivatingEmergencyKillSwitch}
-                onClick={() => void activateEmergencyKillSwitch()}
-                className="w-full rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm font-medium text-red-300 transition-colors hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {isActivatingEmergencyKillSwitch
-                  ? t('settingsDialog.activating')
-                  : t('settingsDialog.activateEmergencyKillSwitch')}
-              </button>
-            </div>
+
           </div>
         );
       case 'system-updates':
