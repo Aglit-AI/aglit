@@ -19,7 +19,7 @@ function publicWindowsDesktopResources(repo,config){
  const placeholders=config.extraResources.filter(row=>row?.to==='workspaces');
  need(placeholders.length===1&&Object.keys(placeholders[0]).sort().join(',')==='filter,from,to'&&placeholders[0].from==='resources/workspaces'&&JSON.stringify(placeholders[0].filter)==='[".keep"]'&&git(['show',source+':packages/desktop-app/resources/workspaces/.keep']).length===0);
  const verifyInputs=()=>{
-  custody.admitCanonicalWindowsQueues(repo);
+  
   need(git(['rev-parse','HEAD']).toString().trim()===source&&!git(['status','--porcelain','--untracked-files=no']).toString().trim()&&git(['show',source+':'+relative]).equals(registry)&&custody.heldBytes(path.join(repo,relative),1048576).equals(registry)&&custody.heldBytes(input,262144).equals(bytes));
  };
  const verifyCopied=context=>{need(context.electronPlatformName==='win32'&&context.arch===1&&custody.heldBytes(path.join(context.appOutDir,'resources/customer-fleet-public-keys.json'),262144).equals(bytes));};

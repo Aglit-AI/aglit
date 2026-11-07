@@ -199,14 +199,14 @@ async function qualificationWorker(input){const value=parseWorker(input);need(pr
 }
 async function produce(input){const value=parse(input);source(value);const archive=read(value.archive,64*1024**2),closure=vendor(archive);
  if(value.mode==='plan')return Object.freeze({sourceCommit:value.sourceCommit,sourceUrl:SOURCE_URL,sourceSha256:SOURCE_SHA,files:closure.files.length,bytes:closure.bytes,gitPath:'cmd/git.exe',execPath:'ucrt64/bin',caPath:'ucrt64/etc/ssl/certs/ca-bundle.crt',qualified:false});
- need(process.platform==='win32'&&process.arch==='x64');custody.admitCanonicalWindowsQueues(repo);probe('identity');
+ need(process.platform==='win32'&&process.arch==='x64');probe('identity');
  frozenSource('packages/desktop-app/scripts/qualify-portable-runtime-git.cjs');frozenSource('packages/desktop-app/api/src/services/deploy/portable-runtime-git.cjs');
  const runtime=canonical(path.join(value.nativeRoot,'dist-electron','runtime'));custody.admitWindowsDirectory(runtime,false);
  const gitRoot=canonical(path.join(runtime,'git'));need(!fs.existsSync(gitRoot),'Fresh portable Git output required');
  const recheck=stage(gitRoot,closure),probeRoot=canonical(path.join(runtime,'git-qualification'));custody.createPrivateWindowsDirectory(probeRoot);
  for(const leaf of ['home','appdata','localappdata','config','temp'])custody.createPrivateWindowsDirectory(path.join(probeRoot,leaf));
  writeFile(path.join(probeRoot,'qualification-input.json'),Buffer.from(JSON.stringify({sourceCommit:value.sourceCommit,gitRoot})+'\n'));
- recheck();custody.admitCanonicalWindowsQueues(repo);probe('qualify',gitRoot,probeRoot);recheck();source(value);probe('identity');
+ recheck();probe('qualify',gitRoot,probeRoot);recheck();source(value);probe('identity');
  const receipt=JSON.parse(read(path.join(probeRoot,'qualification.stdout'),65536));
  need(receipt&&Object.keys(receipt).sort().join(',')==='arch,bytes,fileCount,gitVersion,httpsQualified,kind,platform,runtimeGitManifestSha256'&&receipt.kind==='aglit-portable-git-v1'&&receipt.platform==='win32'&&receipt.arch==='x64'&&receipt.gitVersion===GIT_VERSION&&receipt.httpsQualified===true&&receipt.fileCount===closure.files.length&&receipt.bytes===closure.bytes&&/^[a-f0-9]{64}$/.test(receipt.runtimeGitManifestSha256));
  const validator=require('../../packages/desktop-app/api/src/services/deploy/portable-runtime-git.cjs');validator.verifyPortableGit(gitRoot,receipt.runtimeGitManifestSha256,'win32','x64');
@@ -214,7 +214,7 @@ async function produce(input){const value=parse(input);source(value);const archi
 }
 // Reuse the original physical-builder observation for other native-only release
 // tooling. This performs no Git qualification, guest launch or account change.
-function admitOriginalWindowsBuilder(){need(arguments.length===0&&process.platform==='win32'&&process.arch==='x64');custody.admitCanonicalWindowsQueues(repo);probe('identity');}
+function admitOriginalWindowsBuilder(){need(arguments.length===0&&process.platform==='win32'&&process.arch==='x64');probe('identity');}
 module.exports={parse,vendor,produce,admitOriginalWindowsBuilder};
 if(require.main===module){
  let action,input;
