@@ -223,7 +223,7 @@ export async function handleBuiltinNativeCallback(request: Request, env: Federat
     let body:Record<string,unknown>;
     if(provider==='google'){
       const code=input.get('code');if(!code||code.length>4096)throw new AuthProviderError('authorization_code_required',400);
-      body={provider,authorizationCode:code,redirectUri};
+      body={provider,authorizationCode:code,redirectUri,oauthClientId:(env as FederatedLoginEnv & {GOOGLE_LOGIN_CLIENT_ID?:string}).GOOGLE_LOGIN_CLIENT_ID,oauthCredentialSource:'login_explicit'};
     }else{
       const token=input.get('id_token');if(!token||token.length>16384)throw new AuthProviderError('identity_token_required',400);
       const code=input.get('code');if(code&&code.length>4096)throw new AuthProviderError('invalid_native_login');
