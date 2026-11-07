@@ -152,6 +152,31 @@ def macho_source_record(stream, length, full_sha256):
     stream.seek(0)
     header = stream.read(32)
     require(len(header) == 32)
+    if (header[:4] == b'\xca\xfe\xba\xbe' and length == 7220048 and
+            full_sha256 == '9bf809577824ffe38b36c35270e73c864581e2314d964aa639e329019b1b2dc0'):
+        # The two slices of this exact public open-computer-use 1.1.3 member
+        # remain universal after signing; prove each with the existing thin parser.
+        stream.seek(0)
+        body = stream.read(length + 1)
+        require(len(body) == length and hashlib.sha256(body).hexdigest() == full_sha256
+                and struct.unpack_from('>II', body) == (0xcafebabe, 2))
+        shapes = ((16777223, 3, 16384, 3706816, 14),
+                  (16777228, 0, 3735552, 3484496, 14))
+        rows = []
+        cursor = 48
+        for index, shape in enumerate(shapes):
+            require(struct.unpack_from('>IIIII', body, 8 + 20 * index) == shape)
+            cpu, subtype, offset, size, alignment = shape
+            require(not any(body[cursor:offset]))
+            part = body[offset:offset + size]
+            row = macho_source_record(io.BytesIO(part), size, hashlib.sha256(part).hexdigest())
+            require((row['cpu'], row['subtype']) == (cpu, subtype))
+            rows.append({'shape': shape, 'native': row})
+            cursor = offset + size
+        require(cursor == length)
+        return {'format': 'macho-fat-open-computer-use-1.1.3',
+                'sourceBytes': length, 'sourceSha256': full_sha256, 'slices': rows,
+                'originalSignatureBytes': b''.join(row['native']['originalSignatureBytes'] for row in rows)}
     if header[:4] == b'\xca\xfe\xba\xbe':
         # Only this immutable public fsevents 2.3.3 FAT member is projected.
         # The ARM64 archive stages its exact ARM slice before ASAR/signing.
@@ -200,6 +225,35 @@ def macho_source_record(stream, length, full_sha256):
     require(observed == offset)
     return row | {'codePrefixSha256': digest, 'originalSignatureBytes': original,
                   'sourceBytes': length, 'sourceSha256': full_sha256}
+
+def macho_universal_profile_ranges(stream, length, expected):
+    """Only upstream build-path spans in the exact signed public universal helper."""
+    require(expected.get('format') == 'macho-fat-open-computer-use-1.1.3'
+            and expected.get('sourceBytes') == 7220048
+            and expected.get('sourceSha256') ==
+                '9bf809577824ffe38b36c35270e73c864581e2314d964aa639e329019b1b2dc0'
+            and 7220048 <= length <= 7220048 + 131072 and len(expected['slices']) == 2)
+    stream.seek(0)
+    body = stream.read(length + 1)
+    require(len(body) == length and struct.unpack_from('>II', body) == (0xcafebabe, 2))
+    cursor, ranges = 48, []
+    pattern = re.compile(rb'(?:/Users/|/home/|[A-Z]:\\Users\\)[^\s/\\"\'<>]{1,128}[\\/]', re.I)
+    for index, original in enumerate(expected['slices']):
+        cpu, subtype, offset, size, alignment = struct.unpack_from('>IIIII', body, 8 + index * 20)
+        old_cpu, old_subtype, old_offset, old_size, old_alignment = original['shape']
+        require((cpu, subtype, offset, alignment) == (old_cpu, old_subtype, old_offset, old_alignment)
+                and old_size <= size <= old_size + 65536 and offset >= cursor
+                and offset + size <= length and not any(body[cursor:offset]))
+        row = original['native']
+        digest, prefix = macho_prefix(io.BytesIO(body[offset:offset + size]), size, row,
+                                      original_signature_bytes=row['originalSignatureBytes'])
+        require(digest == row['codePrefixSha256'] and prefix == row['codePrefixBytes'])
+        ranges.extend((offset + item.start(), offset + item.end())
+                      for item in pattern.finditer(body[offset:offset + prefix]))
+        cursor = offset + size
+    require(cursor == length and 0 < len(ranges) <= 4096)
+    return tuple(ranges)
+
 
 def original_signature(row):
     key = row['originalSha256']
