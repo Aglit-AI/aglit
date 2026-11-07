@@ -228,6 +228,25 @@ async function main() {
     if (check) { console.log(JSON.stringify({...receipt, published: false})); return; }
     need(staging || run('git', ['rev-parse', 'HEAD'], {cwd: root}).trim() === revision, 'RELEASE_SOURCE_CHANGED');
     // Publish the CLI only after the same-source qualified Desktop runtimes.
+    async function exposeCanaryCandidate() {
+      if (!candidate) return;
+      const beforeResponse = await fetch(registry + '@aglit-ai%2fcli', {signal:AbortSignal.timeout(15000)});
+      need(beforeResponse.ok, 'RELEASE_REGISTRY_READBACK');
+      const before = await beforeResponse.json(); verifyMetadata(before);
+      const current = before['dist-tags']?.canary;
+      const core = value => /^\d+\.\d+\.\d+$/.test(value || '') ? value.split('.').map(Number) : null;
+      const old = core(current), next = core(manifest.version);
+      need(next, 'RELEASE_CANDIDATE_VERSION');
+      if (current === manifest.version || old && old.some((value,index) => value > next[index] && old.slice(0,index).every((part,i) => part === next[i]))) return;
+      const token = require('../dev/deployer-secrets.cjs').readSecretText('npm-publish-token');
+      need(/^npm_[A-Za-z0-9_]{20,1000}$/.test(token), 'RELEASE_PUBLISHING_CREDENTIAL');
+      fs.appendFileSync(config, '//registry.npmjs.org/:_authToken=' + token + '\n');
+      run('npm', ['dist-tag','add',manifest.name + '@' + manifest.version,'canary','--registry',registry,'--logs-max=0'], options);
+      const afterResponse = await fetch(registry + '@aglit-ai%2fcli', {signal:AbortSignal.timeout(15000)});
+      need(afterResponse.ok, 'RELEASE_REGISTRY_READBACK');
+      const after = await afterResponse.json();
+      need(after['dist-tags']?.canary === manifest.version && after['dist-tags']?.latest === before['dist-tags']?.latest, 'RELEASE_CANARY_TAG_READBACK');
+    }
     const existing = await fetch(registry + '@aglit-ai%2fcli', {signal: AbortSignal.timeout(15000)});
     if (existing.ok) {
       const value = await existing.json();
@@ -238,7 +257,7 @@ async function main() {
           const readback = await fetch(registry + '@aglit-ai%2fcli', {signal: AbortSignal.timeout(15000)});
           need(readback.ok, 'RELEASE_REGISTRY_READBACK'); registryMetadata(await readback.json(), manifest, receipt);
         } else verifyMetadata(value);
-        if (candidate) candidateResult(manifest, receipt, revision);
+        if (candidate) { await exposeCanaryCandidate(); candidateResult(manifest, receipt, revision); }
         console.log(JSON.stringify({...receipt, sourceCommit: revision, candidate, tag, runtimePins: manifest.aglitDesktopRuntimeVersions, published: true, reused: true})); return;
       }
     } else need(!staging && existing.status === 404, 'RELEASE_REGISTRY_READBACK');
@@ -269,7 +288,7 @@ async function main() {
         const value = await response.json();
         if (value.versions?.[manifest.version]) {
           verifyMetadata(value);
-          if (candidate) candidateResult(manifest, receipt, revision);
+          if (candidate) { await exposeCanaryCandidate(); candidateResult(manifest, receipt, revision); }
           console.log(JSON.stringify({...receipt, sourceCommit: revision, candidate, tag, runtimePins: manifest.aglitDesktopRuntimeVersions, accepted: true, published: true})); return;
         }
       } else need(response.status === 404, 'RELEASE_REGISTRY_READBACK');

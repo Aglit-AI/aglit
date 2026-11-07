@@ -11,10 +11,6 @@ function ensurePackageDependencies(directory){
  // The Windows Desktop producer prepares its complete workspace closure once.
  // Nested library prebuilds must not replace links held by the running build.
  if(process.platform==='win32'&&process.env.AGLIT_WINDOWS_DESKTOP_DEPENDENCIES_ROOT===root)return;
- if(process.platform==='darwin'&&manifest.name==='@aglit-ai/desktop-app'&&relative===path.join('packages','desktop-app')&&/^[a-f0-9]{40}$/.test(process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT||'')){
-  const checked=spawnSync(process.execPath,[path.join(__dirname,'npm-desktop-runtime-release.cjs'),'--publisher-ready'],{cwd:root,stdio:'pipe',shell:false,env:process.env});
-  if(checked.error||checked.status!==0)throw Error('Company npm publisher unavailable; dependency preparation has not started.');
- }
  const pnpm=nativePackageManager('pnpm');
  // pnpm's frozen shared-lockfile install restores unrelated workspace/root
  // dependencies despite --filter. Model builds need only their native protocol
@@ -38,11 +34,9 @@ function ensurePackageDependencies(directory){
     'install',...(cli?['--workspace-packages','packages/cli','--filter',manifest.name+'...','--node-linker=isolated']:['--filter',manifest.name+'...',...(desktop?['--filter','@aglit-ai/model-proxy-service...']:[])]),...(mobile?['--node-linker=isolated']:[]),'--frozen-lockfile','--ignore-scripts',...(windowsDesktop?['--node-linker=isolated']:[]),...(windowsDesktop||windowsHost?['--package-import-method=copy']:[]),...(process.platform==='darwin'?['--package-import-method=clone']:[])];
   // The mobile predicate above already requires Darwin and admitted normal CD.
   // Other platforms and direct/manual installs retain their original command.
-  const nativeStore=process.platform==='darwin'&&['packages/desktop-app','packages/mobile-app','packages/public-api','packages/web-app','packages/model-proxy-service'].includes(relative)&&/^[a-f0-9]{40}$/.test(process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT||'');
-  const command=nativeStore?
-    [process.execPath,path.join(root,'scripts/deploy/native-pnpm-store.cjs'),'--install',...installArgs]:[pnpm.executable,...pnpm.args,...installArgs];
+  const command=[pnpm.executable,...pnpm.args,...installArgs];
   const args=[path.join(root,'scripts/deploy/with-heavy-deploy-lease.js'),'--label','package-build-dependencies','--',process.execPath,path.join(root,'scripts/dev/low-resource-run.js'),'--',...command];
-  const result=spawnSync(process.execPath,args,{cwd,stdio:'inherit',shell:false,env:process.env});
+  const result=spawnSync(process.execPath,args,{cwd,stdio:'inherit',shell:false,env:{...process.env,CI:'1'}});
   if(result.error||result.status!==0)throw Object.assign(Error('Package dependency preparation failed; preserve the command output.'),
    {exitCode:result.status===75?75:1});
  }

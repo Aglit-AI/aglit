@@ -11,7 +11,7 @@ function main(){
   // These fields identify a pipeline occurrence, not dependency installation.
   // Remove them from both the real installer and the proof collector so no
   // lifecycle hook can observe an input omitted from the cache fingerprint.
-  const environment={...process.env,NX_DAEMON:'false'};
+  const environment={...process.env,NX_DAEMON:'false',CI:'1'};
   for(const key of ['AGLIT_PIPELINE_RUN_ID','AGLIT_PIPELINE_SOURCE_COMMIT','AGLIT_PIPELINE_CONFIG_REVISION'])delete environment[key];
   const cache=process.env.AGLIT_PIPELINE_CACHE_DIRECTORY;
   if(!cache||!path.isAbsolute(cache)||fs.realpathSync(cache)!==path.resolve(cache)||fs.lstatSync(cache).isSymbolicLink())throw Error('Owned pipeline cache directory required');
