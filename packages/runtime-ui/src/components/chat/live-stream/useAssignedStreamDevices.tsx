@@ -1,3 +1,5 @@
+import { p1_employeeTools } from '../../../generated/tool-client';
+import { selectEmployeeDeviceInventory } from '../../aglit/employee-device-menu.model';
 import type { CurrentDeviceSummary } from './CurrentDevicePill';
 import { readDeviceViewLaunchIntent } from '../../../utils/deviceViewLaunchIntent';
 import { useEffect, useMemo, useState } from 'react';
@@ -110,14 +112,30 @@ export function useAssignedStreamDevices(scope: {
                   primaryLaptopDeviceId: result.devices.find(device => device.kind === 'laptop')?.deviceId } };
               }
               if (!deviceId) throw Error('Original desktop device required');
-              return await getRuntimeAPI().requestEndpoint(
-                RuntimeApiEndpoint.LIST_EMPLOYEE_STREAM_DEVICES,
-                {
-                  input: { sessionId, employeeId, deviceId },
-                  transport: 'http',
-                  signal: requestController.signal,
-                }
-              );
+              try {
+                return await getRuntimeAPI().requestEndpoint(
+                  RuntimeApiEndpoint.LIST_EMPLOYEE_STREAM_DEVICES,
+                  {
+                    input: { sessionId, employeeId, deviceId },
+                    transport: 'http',
+                    signal: requestController.signal,
+                  }
+                );
+              } catch (error) {
+                // A chat lookup cannot hide the employee's own saved registry.
+                // The canonical tool still admits the exact employee and host;
+                // stream capture/input keep their existing session checks.
+                const own = await p1_employeeTools.employee(
+                  { action: 'list_devices', employee_id: employeeId },
+                  'Read saved devices for the selected employee',
+                  { deviceId, employeeId, persistExecution: false }
+                );
+                if (!own.success || own.isError) throw error;
+                const devices = selectEmployeeDeviceInventory(own.data, { employeeId, deviceId });
+                return { devices, participants: [], assignment: { employeeId,
+                  primaryLaptopDeviceId: devices.find(device =>
+                    device.deviceId === deviceId && device.kind === 'laptop')?.deviceId } };
+              }
             } finally {
               clearTimeout(timeout);
             }
