@@ -9,7 +9,7 @@ import { createComputerDocumentBridge } from './computerDocumentBridge';
 import { MOBILE_WEB_SURFACE_CSS } from '../utils/mobileWebSurface';
 import type { MobileComputersBridge } from '../../host-setup-shared/src/contracts/mobile-computers';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, AppState, BackHandler, Keyboard, KeyboardAvoidingView, Linking, NativeEventEmitter, NativeModules, Platform, StyleSheet, View } from 'react-native';
+import { Alert, AppState, BackHandler, Keyboard, Linking, NativeEventEmitter, NativeModules, Platform, StyleSheet, View } from 'react-native';
 import * as WebRTC from 'react-native-webrtc';
 import { LocalCodexNativeVoice } from '../voice/localCodexNativeVoice';
 import type { NativeWebRTCModule } from '../voice/nativeRealtimeVoiceEnvironment';
@@ -549,13 +549,7 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
 
   const documentBootstrap = bootstrap(origin, secret, Boolean(onOpenComputer), Boolean(nativeRuntime.connect), Boolean(onViewerDiagnostic), Boolean(nativeRuntime.setup), Boolean(nativeRuntime.voice), Boolean(onSignIn)) +
     computerBootstrap;
-  // Edge-to-edge Android windows can keep the WebView behind the keyboard
-  // despite adjustResize. Resize its native bounds so the shared chat viewport
-  // receives the visible height, including on keyboard dismissal.
-  return <KeyboardAvoidingView style={{ flex: 1 }}
-    behavior={Platform.OS === 'android' ? 'padding' : undefined}
-    enabled={Platform.OS === 'android' && active}
-  ><WebView limitsNavigationsToAppBoundDomains={mobileAppBoundDomains} ref={ref} style={styles.webview} source={documentSource.current} webviewDebuggingEnabled={__DEV__}
+  return <View style={{ flex: 1 }}><WebView limitsNavigationsToAppBoundDomains={mobileAppBoundDomains} ref={ref} style={styles.webview} source={documentSource.current} webviewDebuggingEnabled={__DEV__}
     originWhitelist={['*']} injectedJavaScriptBeforeContentLoaded={documentBootstrap}
     injectedJavaScriptBeforeContentLoadedForMainFrameOnly injectedJavaScriptForMainFrameOnly
     onLoadEnd={() => { diagnostic('load-end'); ref.current?.injectJavaScript(documentBootstrap); ref.current?.injectJavaScript(accountAvailabilityScript); settingsDocumentLoaded.current = true; requestAgentSettings(); applyPendingRoute(); }}
@@ -636,6 +630,6 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
         retainedDocumentReady.current = false; reset(); ref.current?.reload();
       }} />
     </View>}
-  </KeyboardAvoidingView>;
+  </View>;
 }
 const styles = StyleSheet.create({ webview: { flex: 1, backgroundColor: '#fff' } });
