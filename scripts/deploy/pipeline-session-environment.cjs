@@ -13,7 +13,9 @@ const sessionNames = [
 const windowsNames = [
   'SystemRoot', 'SystemDrive', 'WINDIR', 'COMSPEC', 'PATHEXT',
   'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'APPDATA', 'LOCALAPPDATA',
-  'ProgramData', 'PUBLIC', 'USERNAME', 'USERDOMAIN',
+  // NuGet/MSBuild use these Windows installation roots during native restore.
+  'ProgramData', 'ProgramFiles', 'ProgramFiles(x86)', 'ProgramW6432',
+  'ALLUSERSPROFILE', 'PUBLIC', 'USERNAME', 'USERDOMAIN',
 ];
 
 /** Construct a fresh bounded environment; never inherit API/runtime variables. */
