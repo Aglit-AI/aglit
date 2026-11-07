@@ -1,6 +1,6 @@
 import type { NativeBuiltinContext } from '../auth/native-builtin-context';
 import { accountAuthProviders, AuthProviderError, type AccountAuthIdentity } from '../auth/provider-spi';
-import { deploymentPolicy, secureAuthUrl, type DeploymentEnv } from '../auth/deployment';
+import { deploymentPolicy, secureAuthUrl, selfHostedIdentityProvisioningAllowed, type DeploymentEnv } from '../auth/deployment';
 import { accountFolderDeviceIds, listAccountFolders, saveAccountFolder } from './account-folder-sync-registry';
 import { gatePasskeyLogin, handlePasskeyPublic, handlePasskeyAccount } from './passkey-routes';
 import { accountPasskeyPolicy } from '../services/passkey-service';
@@ -3564,6 +3564,7 @@ app.post('/create-with-oauth', async c => {
     const verifyNative = async (): Promise<AccountAuthIdentity | Response> => {
     // Resolve user info based on provider
     let userEmail: string;
+    let verifiedEmail = false;
     let userId: string;
     let firstName: string | undefined;
     let lastName: string | undefined;
@@ -3622,6 +3623,7 @@ app.post('/create-with-oauth', async c => {
       }
 
       userEmail = appleUserInfo.email;
+      verifiedEmail = appleUserInfo.emailVerified === true;
       userId = appleUserInfo.id;
       appleSignInClientId = appleUserInfo.matchedClientId || undefined;
       // Apple only provides name on first sign-in
@@ -3738,6 +3740,7 @@ app.post('/create-with-oauth', async c => {
         }
 
         userEmail = googleUserInfo.email;
+        verifiedEmail = googleUserInfo.verified_email === true;
         userId = googleUserInfo.id;
         firstName = googleUserInfo.given_name;
         lastName = googleUserInfo.family_name;
@@ -3760,6 +3763,7 @@ app.post('/create-with-oauth', async c => {
         }
 
         userEmail = googleUserInfo.email;
+        verifiedEmail = googleUserInfo.verified_email === true;
         userId = googleUserInfo.id;
         firstName = googleUserInfo.given_name;
         lastName = googleUserInfo.family_name;
@@ -3825,6 +3829,7 @@ app.post('/create-with-oauth', async c => {
 
         const googleUserInfo = tokenResult.userInfo;
         userEmail = googleUserInfo.email;
+        verifiedEmail = googleUserInfo.verified_email === true;
         userId = googleUserInfo.id;
         firstName = googleUserInfo.given_name;
         lastName = googleUserInfo.family_name;
@@ -4199,7 +4204,7 @@ app.post('/create-with-oauth', async c => {
       );
     }
 
-    return { provider, userEmail, userId, firstName, lastName, accessToken, refreshToken, expiresIn, scopes,
+    return { provider, userEmail, emailVerified: verifiedEmail, userId, firstName, lastName, accessToken, refreshToken, expiresIn, scopes,
       appleSignInClientId, xUsername, usedNativeGoogleLoginIdentityToken };
     };
     const providerAdapter = accountAuthProviders(c.env, async () => verifyNative()).get(requestBody.provider);
@@ -4220,7 +4225,8 @@ app.post('/create-with-oauth', async c => {
       );
     }
     userEmail = normalizedUserEmail;
-    if (!await accountLoginAllowed(c.env, userEmail))
+    if (!await accountLoginAllowed(c.env, userEmail) &&
+        !selfHostedIdentityProvisioningAllowed(c.env, userEmail, authenticated.emailVerified === true))
       return c.json({ error: 'Invitation required', message: 'Ask a team administrator for an invitation.' }, 403);
 
     // Check if user already exists

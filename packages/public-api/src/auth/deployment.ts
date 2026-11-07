@@ -93,6 +93,16 @@ export function deploymentPolicy(env: DeploymentEnv) {
   return { mode, selfHosted, billing, allowLoopback, builtinIds, oidc, loginDomains, clientOrigins };
 
 }
+/** Operator-owned installation domains admit only a provider-verified new human
+ * account. Existing account linking, team/device grants and hosted invites stay separate. */
+export function selfHostedIdentityProvisioningAllowed(env: DeploymentEnv, email: string, emailVerified: boolean): boolean {
+  const policy = deploymentPolicy(env);
+  if (!policy.selfHosted || !emailVerified) return false;
+  const normalized = email.trim().toLowerCase();
+  const separator = normalized.lastIndexOf('@');
+  return separator > 0 && policy.loginDomains.includes(normalized.slice(separator + 1));
+}
+
 export function validateDeploymentEnvironment(env: DeploymentEnv): string[] {
   const policy = deploymentPolicy(env);
   const required: string[] = [];
