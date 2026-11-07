@@ -44,5 +44,14 @@ export async function proxyAccountFolderExchange(c: Context): Promise<Response|n
     stage='private-transport';
     const request=new Request('https://private-device.invalid'+path,{method:'POST',headers:c.req.raw.headers,body:raw,redirect:'manual'});
     return await fetchDeviceRequest(c.env,envelope.targetDeviceId,request);
-  }catch{return deny();}
+  }catch{
+    // Admission has already verified both enrolled identities and group membership.
+    // A failed private connection must remain retryable, not masquerade as a
+    // revoked device grant. Do not disclose transport errors or envelope data.
+    if(stage==='private-transport'){
+      console.warn('[folder-sync] private device transport unavailable');
+      return c.json({error:'account_folder_device_transport_unavailable'},502);
+    }
+    return deny();
+  }
 }
