@@ -9,13 +9,13 @@ export type AvatarAsset = { name: string; format: AvatarFormat; url: string; tal
 export type AvatarClip = { name: string; url?: string; durationMs: number; motion: 'wave' | 'nod' | 'bounce' | 'none' };
 export type StorybookSettings = { version: 1; enabled?: boolean; avatar: AvatarAsset; background: { color: string; url?: string }; actions: AvatarClip[]; activeAction?: { name: string; at: number }; voice?: string };
 export const LUCAS_MALE_STATES: Partial<Record<AvatarState, AvatarStateAsset>> = {
-  idle: { url: '/models/lucas-male-idle-v3.gif' },
-  looking: { url: '/models/lucas-male-looking-v3.gif' },
-  listening: { url: '/models/lucas-male-listening-v3.gif' },
-  thinking: { url: '/models/lucas-male-thinking-v3.gif' },
-  happy: { url: '/models/lucas-male-happy-v3.gif' },
-  frowning: { url: '/models/lucas-male-frowning-v3.gif' },
-  surprised: { url: '/models/lucas-male-surprised-v3.gif' },
+  idle: { url: '/models/lucas-male-idle-v5.gif' },
+  looking: { url: '/models/lucas-male-looking-v5.gif' },
+  listening: { url: '/models/lucas-male-listening-v5.gif' },
+  thinking: { url: '/models/lucas-male-thinking-v5.gif' },
+  happy: { url: '/models/lucas-male-happy-v5.gif' },
+  frowning: { url: '/models/lucas-male-frowning-v5.gif' },
+  surprised: { url: '/models/lucas-male-surprised-v5.gif' },
 };
 export const LUCAS_FEMALE_STATES: Partial<Record<AvatarState, AvatarStateAsset>> = {
   idle: { url: '/models/lucas-female-idle-v3.gif' },
@@ -27,7 +27,7 @@ export const LUCAS_FEMALE_STATES: Partial<Record<AvatarState, AvatarStateAsset>>
   surprised: { url: '/models/lucas-female-surprised-v3.gif' },
 };
 export const STORYBOOK_AVATAR_PRESETS: readonly AvatarAsset[] = [
-  { name: 'Lucas', format: 'gif', url: '/models/lucas-male-idle-v3.gif', states: LUCAS_MALE_STATES, mouth: { x: 51.5, y: 67, width: 6, height: 3 } },
+  { name: 'Lucas', format: 'gif', url: '/models/lucas-male-idle-v5.gif', states: LUCAS_MALE_STATES, mouth: { x: 48.5, y: 38.1, width: 7, height: 2.2 } },
   { name: 'Lucas · female', format: 'gif', url: '/models/lucas-female-idle-v3.gif', states: LUCAS_FEMALE_STATES, mouth: { x: 50.2, y: 66, width: 6, height: 3 } },
   { name: 'Lucas · animated sprite', format: 'image', url: '/models/lucas-transparent-sheet-v2.png', spriteSheet: { columns: 2, rows: 1, idleFrame: 0, blinkFrames: [1] }, mouth: { x: 52.7, y: 68.1, width: 6, height: 3 } },
   { name: 'Lucas · portrait', format: 'image', url: '/models/lucas-transparent-v2.png', mouth: { x: 52.7, y: 68.1, width: 6, height: 3 } },
