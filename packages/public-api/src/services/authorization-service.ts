@@ -16,8 +16,10 @@ const googleNativeJwks = createRemoteJWKSet(new URL(googleNativeJwksUrl), {
   timeoutDuration: 5000,
   [customFetch]: async (url, init) => {
     if (new URL(url).href !== googleNativeJwksUrl) throw Error('invalid_google_jwks_endpoint');
-    const response = await fetch(googleNativeJwksUrl, {...init, redirect: 'error', signal: AbortSignal.timeout(5000)});
-    if (!response.ok) { await response.body?.cancel(); throw Error('google_jwks_unavailable'); }
+    // Workerd rejects redirect:error. Manual mode never follows a redirect;
+    // accepting only HTTP 200 preserves the fixed official signing-key origin.
+    const response = await fetch(googleNativeJwksUrl, {...init, redirect: 'manual', signal: AbortSignal.timeout(5000)});
+    if (response.status !== 200) { await response.body?.cancel(); throw Error('google_jwks_unavailable'); }
     return response;
   },
 });
