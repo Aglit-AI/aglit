@@ -430,6 +430,19 @@ export async function resolveNativeSessionHistory(storage: FileStorageManager, s
   return { scope, binding };
 }
 
+/** Presentation state follows the admitted native thread, not its delivery/audit alias. */
+export async function resolveNativeChatPresentationScope(storage: FileStorageManager, employeeId: string, sessionId: string): Promise<{ sessionId: string; legacySessionId?: string }> {
+  if (!safeId(employeeId) || !safeId(sessionId)) throw Error('Invalid chat presentation scope');
+  const pointer = await resolveNativeSessionHistory(storage, sessionId, employeeId);
+  if (pointer) return { sessionId: pointer.binding.threadId, legacySessionId: isNativeHistoryDeliveryTarget(pointer.scope, pointer.binding) ? pointer.scope.sourceSessionId : undefined };
+  const config = readConfig(path.join(resolveSessionPath(storage, { employeeId, sessionId }), 'session-config.json'));
+  if (!config?.nativeCodexHistory) return { sessionId };
+  const scope = await admitNativeSessionHistory(storage, employeeId, sessionId);
+  const binding = validateCodexHistoryBinding(config.nativeCodexHistory, scope);
+  await scope.assertCurrent();
+  return { sessionId: binding.threadId, legacySessionId: sessionId };
+}
+
 const nativeThreadBinding = (scope: NativeSessionHistoryScope, id: string, rolloutPath?: string): CodexHistoryBinding => ({
   version: 1, originalDeviceId: scope.originalDeviceId, employeeId: scope.employeeId,
   accountNamespace: scope.accountNamespace, threadId: id, originalCodexHome: scope.originalCodexHome,
