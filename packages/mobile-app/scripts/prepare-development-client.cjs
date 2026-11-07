@@ -122,6 +122,13 @@ with open(p,'rb') as f: info=plistlib.load(f)
 info['UIApplicationSceneManifest']={'UIApplicationSupportsMultipleScenes':False,'UISceneConfigurations':{'UIWindowSceneSessionRoleApplication':[{'UISceneConfigurationName':'Aglit Development','UISceneClassName':'UIWindowScene','UISceneDelegateClassName':'$(PRODUCT_MODULE_NAME).AglitDevSceneDelegate'}]}}
 with open(p,'wb') as f: plistlib.dump(info,f)
 `, info]);
+  execFileSync('python3', ['-c', `import plistlib,sys
+p=sys.argv[1]
+with open(p,'rb') as f: values=plistlib.load(f)
+if sys.argv[2]: values['AglitPrivateDevEnvironmentRegistration']=sys.argv[2]
+else: values.pop('AglitPrivateDevEnvironmentRegistration',None)
+with open(p,'wb') as f: plistlib.dump(values,f)
+`, info, options.domainRoot === 'dev.aglit.ai' && registration ? 'dev.aglit.ai:' + registration.registrationSha256 : '']);
   // Keep Dev app links separate, while retaining the Google SDK callback schemes
   // required by the same admitted native login/tools clients. Removing these makes
   // GoogleSignin reject before it can present the provider authorization page.

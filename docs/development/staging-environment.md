@@ -6,6 +6,12 @@
 
 The separate [Staging bootstrap package](../../packages/staging-environment/README.md) provides the initial Dependencies → Build → Deploy staging → Verify readiness path through the normal controller. It has `selfUpdate: false` and no production command, so no global production gate needs to be changed to bring up the first staging candidate. Normal native account/device pairing, runner qualification and explicit New build admission still apply. It cannot run until those boundaries are ready. Readiness leaves the candidate lease held for real acceptance and does not activate the production gate.
 
+## Daily use and production pool
+
+Staging is the intended everyday environment. The desired production device pool contains only the two designated original installer canaries: Miki (Mac) and Joe (Windows). Production rollout must verify those exact device identities and existing canary acceptance before its separate gate is enabled. A source merge, package build or staging health check does not prove that rollout policy is active.
+
+This setup does not unenroll existing devices, remove accounts or interrupt current profiles and tasks. Moving other daily-use devices to staging requires normal isolated profile enrollment and observed staging access; do not copy production identities, credentials or state. Keep the existing production pipeline gates and publication owners until the explicitly reviewed canary-only activation is ready.
+
 ## Pipeline progression
 
 The proposed Public API gate runs Build → Staging deployment → source/health check → real staging account/device acceptance → close candidate lease → Production. `deploy:staging` no longer aliases the production Cloudflare deploy command. The gate definition is a separate activation change after staging is provisioned; the additive environment implementation alone does not insert a blocking production stage. Existing production commands, explicit holds and release ownership remain authoritative.

@@ -31,8 +31,9 @@ async function install(){
  fs.mkdirSync(installRoot,{mode:0o700});
  fs.writeFileSync(path.join(installRoot,'package.json'),JSON.stringify({name:'aglit-staging-server-install',version:'1.0.0',private:true}),{mode:0o600});
  const npm=path.join(path.dirname(process.execPath),'npm');
- const empty=path.join(installRoot,'empty.npmrc');fs.writeFileSync(empty,'',{mode:0o600});
- const environment={HOME:os.homedir(),PATH:path.dirname(process.execPath)+':/opt/homebrew/bin:/usr/bin:/bin',NPM_CONFIG_USERCONFIG:empty,NPM_CONFIG_GLOBALCONFIG:empty,NPM_CONFIG_CACHE:path.join(os.homedir(),'.npm'),NO_COLOR:'1'};
+ const userConfig=path.join(installRoot,'user.npmrc'),globalConfig=path.join(installRoot,'global.npmrc');
+ fs.writeFileSync(userConfig,'',{mode:0o600});fs.writeFileSync(globalConfig,'',{mode:0o600});
+ const environment={HOME:os.homedir(),PATH:path.dirname(process.execPath)+':/opt/homebrew/bin:/usr/bin:/bin',NPM_CONFIG_USERCONFIG:userConfig,NPM_CONFIG_GLOBALCONFIG:globalConfig,NPM_CONFIG_CACHE:path.join(os.homedir(),'.npm'),NO_COLOR:'1'};
  execFileSync(npm,['install','--ignore-scripts','--no-audit','--no-fund','--package-lock=true',path.join(next,'server.tgz')],{cwd:installRoot,env:environment,stdio:'inherit',timeout:600000});
  const installed=path.join(installRoot,'node_modules/@aglit-ai/server');
  if(fs.realpathSync(installed)!==installed||JSON.parse(fs.readFileSync(path.join(installed,'package.json'),'utf8')).name!=='@aglit-ai/server')throw Error('Actual installed server package required');
