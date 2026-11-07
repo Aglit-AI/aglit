@@ -2,7 +2,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { performance } from 'node:perf_hooks';
 import { PathManager } from '../../utils/path-manager';
-import { createDevicePipelineService } from '@aglit-ai/pipeline-app/device-service';
+import type { createDevicePipelineService } from '@aglit-ai/pipeline-app/device-service';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { container } from 'tsyringe';
@@ -17,7 +17,7 @@ import { revalidateNativePipelineAuthorization } from '../../middleware/native-p
 import { readLocalPipelineExecution } from '@aglit-ai/pipeline-app/local-execution';
 import { createControllerSupervisor } from '@aglit-ai/pipeline-app/controller-supervisor';
 import { createAutomaticControllerAdoption, type InstalledControllerUpdater } from '@aglit-ai/pipeline-app/controller-adoption';
-import { getInstalledControllerCandidate, holdControllerGenerationFiles } from './pipeline-controller-installed';
+import { getInstalledControllerCandidate, holdControllerGenerationFiles, getDevelopmentControllerCandidate, holdDevelopmentControllerGenerationFiles } from './pipeline-controller-installed';
 
 type Service = ReturnType<typeof createDevicePipelineService>;
 type HostProtocol = NonNullable<NonNullable<Parameters<typeof createDevicePipelineService>[0]>['hostProtocol']>;
@@ -121,12 +121,29 @@ export function getDevicePipelineRuntime(): Service {
   if (runtime) return runtime;
   const developmentProfile = sourceDevelopmentProfile();
   if (developmentProfile) {
-    runtime = createDevicePipelineService({
-      stateRoot: path.join(developmentProfile, 'pipelines'),
-      admissionPolicy: () => ({ allowed: sourceDevelopmentProfile() === developmentProfile }),
-      externalAdmissionPolicy: () => ({ allowed: false, reason: 'Source development cannot admit cross-device execution' }),
-      onError: error => console.error('[Pipelines development]', error),
+    // Native custody checks and source preparation may block for seconds on
+    // Windows. Keep them in the existing scheduler worker, never Electron's
+    // event loop that also serves stream signaling, auth and desktop input.
+    const stateRoot = path.join(developmentProfile, 'pipelines');
+    const onError = () => console.warn('[Pipelines development] Controller is waiting; existing work is preserved.');
+    controller = createControllerSupervisor({
+      stateRoot,
+      workerExecPath: PathManager.getNodeExecutablePath(),
+      selectionFile: path.join(stateRoot, 'controller-selection.json'),
+      holdGenerationFiles: holdDevelopmentControllerGenerationFiles,
+      onError,
+      options: {
+        admissionPolicy: () => ({ allowed: sourceDevelopmentProfile() === developmentProfile }),
+        externalAdmissionPolicy: () => ({ allowed: false, reason: 'Source development cannot admit cross-device execution' }),
+        onError,
+      },
     });
+    controllerAdoption = createAutomaticControllerAdoption({
+      supervisor: controller,
+      initialCandidate: getDevelopmentControllerCandidate,
+      onError,
+    });
+    runtime = controller.service;
     sourceDevelopmentRuntime = true;
     return runtime;
   }
@@ -200,8 +217,8 @@ export function startDevicePipelineRuntime(): void {
   try {
     const service = getDevicePipelineRuntime();
     service.start();
-    if (sourceDevelopmentRuntime) return;
     controllerAdoption?.start();
+    if (sourceDevelopmentRuntime) return;
     void controllerAdoption!.tick().then(() => retireLegacyAdmissionHolds(service)).then(scheduleLegacyHistoryArchive).catch(error => {
       console.error('[Pipelines] Unable to retire automatic migration hold', error);
       if (!stopped && !closing && !startRetry) {
@@ -223,7 +240,6 @@ export function startDevicePipelineRuntime(): void {
 /** Reads may arrive on the same request that lazily starts the controller.
  * Other lifecycle phases remain subject to the original facade's custody guards. */
 export async function waitForDevicePipelineStartup(): Promise<void> {
-  if (sourceDevelopmentRuntime && runtime && !closing && !stopped) return;
   const deadline = performance.now() + 5000;
   while (!closing && !stopped) {
     const status = controller?.inspect();
