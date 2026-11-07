@@ -135,7 +135,6 @@
   "api/src/services/tool/tools-provider-service.ts",
   "api/src/services/voice/voice-tts-service.ts",
   "api/src/services/voice/voice-websocket-service.ts",
-  "api/src/services/workspace/workspace-service.ts",
   "api/src/standalone/mcp-stdio-server.ts",
   "api/src/utils/base-router.ts",
   "api/src/utils/path-manager.ts",

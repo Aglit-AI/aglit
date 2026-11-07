@@ -89,7 +89,6 @@ Common options:
   --chunk-size-mb <megabytes>
   --processor-count <guest-vcpus>
   --host-processor-reserve <logical-processors; default 2>
-  --bootstrap
   --via-r2
   --stream-export (Mac source-only archive; no full temporary export file)
   --stream-import (Mac target-only restore; verify a private stopped import before promotion)
@@ -97,11 +96,8 @@ Common options:
   --resume-part-prefix <prefix> (stream export: compare every regenerated chunk before reuse)
   --prepared-export-path <path> (stream export: retain one verified archive for stable retries)
 
-Bootstrap an existing Mac guest from repo root (no image restore):
-  pnpm run bootstrap:managed-mac -- --host-id <host>
-
 Managed Mac restore command:
-  pnpm --filter @aglit-ai/host-app run vm:restore:mac -- --target-host <host> --target-path Projects/aglit-mac/tahoe-base --replace --bootstrap --via-r2`);
+  pnpm --filter @aglit-ai/host-app run vm:restore:mac -- --target-host <host> --target-path Projects/aglit-mac/tahoe-base --replace --via-r2`);
 };
 
 const resolveLocalPath = image =>
@@ -1520,8 +1516,8 @@ const restoreMacImage = (manifest, image, args) => {
     throw new Error('--stream-import requires --via-r2 and --target-only; source capture is a separate operation');
   }
   if (args['follow-part-prefix']) {
-    if (args['stream-import'] !== '1' || args.bootstrap === '1') {
-      throw new Error('--follow-part-prefix requires --stream-import without --bootstrap; live candidates must remain stopped');
+    if (args['stream-import'] !== '1') {
+      throw new Error('--follow-part-prefix requires --stream-import; live candidates must remain stopped');
     }
     const escapedKey = image.objectKey.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     if (!new RegExp(`^${escapedKey}\\.parts/[0-9a-f-]{36}$`).test(args['follow-part-prefix'])) {
@@ -2256,52 +2252,7 @@ const restoreImages = (manifest, images, args) => {
     }
   }
 
-  if (args.bootstrap === '1') {
-    const platforms = new Set(images.map(image => image.platform));
-    if (platforms.size > 1) {
-      throw new Error('--bootstrap restore only supports one platform at a time');
-    }
-    const hostId = normalizeString(args['host-id']);
-    const deviceId = normalizeString(args['device-id']);
-    const targetDeviceId = normalizeString(args['target-device-id']);
-    const targetHost = normalizeString(args['target-host'] || args.host);
-    const platform = images[0]?.platform;
-    const bootstrapArgs =
-      platform === 'mac'
-        ? hostId
-          ? ['--host-id', hostId]
-          : deviceId
-            ? ['--device-id', deviceId]
-            : targetHost && images.length === 1
-              ? ['--ssh-host', targetHost, '--vm-name', images[0].vmName]
-              : []
-        : hostId
-          ? ['--host-id', hostId]
-          : targetDeviceId
-            ? ['--device-id', targetDeviceId]
-            : deviceId
-              ? ['--device-id', deviceId]
-              : [];
-    if (bootstrapArgs.length === 0) {
-      throw new Error(
-        platform === 'mac'
-          ? '--bootstrap requires --host-id, --device-id, or one --target-host image'
-          : '--bootstrap for Windows requires --host-id or --device-id'
-      );
-    }
-    if (platform === 'mac' && (args['skip-app-install'] === '1' || targetHost)) {
-      bootstrapArgs.push('--skip-app-install');
-    }
-    run(
-      path.join(
-        repoRoot,
-        platform === 'win'
-          ? 'scripts/deploy/bootstrap-remote-windows-guest.sh'
-          : 'scripts/deploy/bootstrap-remote-mac-vm.sh'
-      ),
-      bootstrapArgs
-    );
-  }
+  
 };
 
 const quoteShell = value => `'${String(value).replace(/'/g, `'\\''`)}'`;
@@ -2314,6 +2265,7 @@ const quoteScpWindowsPath = value => {
 
 const command = process.argv[2] || 'list';
 const args = parseArgs();
+if (args.bootstrap === '1') throw new Error('Registry-driven guest bootstrap is retired; use the current Host setup and aglit install.');
 if (command === 'help' || args.help === '1' || args.h === '1') {
   printUsage();
   process.exit(0);

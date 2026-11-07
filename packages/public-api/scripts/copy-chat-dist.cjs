@@ -39,14 +39,6 @@ const targetDirName =
 const targetDir = path.resolve(__dirname, '..', targetDirName);
 const stagingDir = path.resolve(__dirname, '..', `${targetDirName}.__staging__`);
 const backupDir = path.resolve(__dirname, '..', `${targetDirName}.__backup__`);
-const generatedWorkspacesPath = path.resolve(
-  __dirname,
-  '../../pipeline-app/data/team-device-roster.json'
-);
-const publicApiCompanyAssetsRoot = path.resolve(__dirname, '../company-assets');
-const standaloneWorkspaceRoots = {
-};
-
 const removeDirectoryWithRetry = targetPath => {
   for (let attempt = 0; attempt < 5; attempt += 1) {
     try {
@@ -599,70 +591,6 @@ if (existsSync(oauthCallbackBridgeSrc)) {
 const startupBootstrapSrc = path.join(webAppPublicDir, 'startup-bootstrap.js');
 if (existsSync(startupBootstrapSrc)) {
   cpSync(startupBootstrapSrc, path.join(activeOutputDir, 'startup-bootstrap.js'));
-}
-
-const generatedWorkspaces = require(generatedWorkspacesPath);
-rmSync(path.join(activeOutputDir, 'company-assets'), { recursive: true, force: true });
-const staticCompanyAssetsDir = path.join(activeOutputDir, 'assets', 'company-assets');
-rmSync(staticCompanyAssetsDir, { recursive: true, force: true });
-mkdirSync(staticCompanyAssetsDir, { recursive: true });
-
-const copyWorkspaceCompanyAssets = (workspaceEntry, assetSourceDir) => {
-  if (
-    !workspaceEntry ||
-    !Array.isArray(workspaceEntry.vanitySubdomains) ||
-    workspaceEntry.vanitySubdomains.length === 0 ||
-    !existsSync(assetSourceDir)
-  ) {
-    return false;
-  }
-  const destinationDir = path.join(staticCompanyAssetsDir, workspaceEntry.vanitySubdomains[0]);
-  mkdirSync(destinationDir, { recursive: true });
-  let copied = false;
-  for (const entry of readdirSync(assetSourceDir, { withFileTypes: true })) {
-    if (!entry.isFile()) {
-      continue;
-    }
-    cpSync(path.join(assetSourceDir, entry.name), path.join(destinationDir, entry.name), {
-      force: true,
-    });
-    copied = true;
-  }
-  return copied;
-};
-
-for (const workspaceEntry of generatedWorkspaces.workspaces || []) {
-  const workspaceKey =
-    typeof workspaceEntry.workspaceKey === 'string' ? workspaceEntry.workspaceKey.trim() : '';
-  const workspaceSlug =
-    typeof workspaceEntry.slug === 'string' ? workspaceEntry.slug.trim() : '';
-  if (workspaceKey && standaloneWorkspaceRoots[workspaceKey]) {
-    copyWorkspaceCompanyAssets(
-      workspaceEntry,
-      path.join(standaloneWorkspaceRoots[workspaceKey], 'assets')
-    );
-    continue;
-  }
-
-}
-
-if (existsSync(publicApiCompanyAssetsRoot)) {
-  for (const entry of readdirSync(publicApiCompanyAssetsRoot, { withFileTypes: true })) {
-    if (!entry.isDirectory()) {
-      continue;
-    }
-    const sourceDir = path.join(publicApiCompanyAssetsRoot, entry.name);
-    const destinationDir = path.join(staticCompanyAssetsDir, entry.name);
-    mkdirSync(destinationDir, { recursive: true });
-    for (const assetEntry of readdirSync(sourceDir, { withFileTypes: true })) {
-      if (!assetEntry.isFile() || !assetEntry.name.startsWith('company-logo.')) {
-        continue;
-      }
-      cpSync(path.join(sourceDir, assetEntry.name), path.join(destinationDir, assetEntry.name), {
-        force: true,
-      });
-    }
-  }
 }
 
 if (!reuseExistingChatDist) {

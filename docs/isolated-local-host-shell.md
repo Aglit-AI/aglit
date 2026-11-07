@@ -218,9 +218,8 @@ The existing host-resident API is scoped by
 `GET /device-video` for an exact registered iPhone. That service's bridge bearer
 and host-only network exception authorize the phone transport; they do not
 authorize installation, process launch or task-session registration for this
-shell. The managed rollout's `run_host_shell` in
-`scripts/deploy/deploy-remote-mac-app.sh` is SSH deployment orchestration, not
-a callable audited host controller.
+shell. Installation and updates use the current Host setup and CLI; they do
+not create a callable audited host controller.
 
 A separate host-controller candidate now implements that boundary in source.
 `packages/types/schema/local-host-controller.openapi.json` defines its closed

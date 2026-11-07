@@ -1761,7 +1761,7 @@ def inspect_customer_capture_scope():
 def bootstrap_customer_guest_permissions(development=False):
     owner_file, owner_bytes, app, requirement = customer_guest_capture_scope()
     ensure_guest_keepawake()
-    # Same guest power policy as bootstrap-remote-mac-vm.sh. Never apply it to
+    # Guest power policy is scoped to the verified VM. Never apply it to
     # the physical Host or weaken password/remote-login policy.
     run(["sudo", "-n", "/usr/bin/pmset", "-a", "sleep", "0", "disksleep", "0", "displaysleep", "0",
          "powernap", "0", "standby", "0", "autopoweroff", "0", "hibernatemode", "0"])
