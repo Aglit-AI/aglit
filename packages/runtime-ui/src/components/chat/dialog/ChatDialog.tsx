@@ -1,4 +1,4 @@
-import { AvatarBackdrop } from '../avatar/AvatarBackdrop';
+import { AvatarRoom } from '../avatar/AvatarRoom';
 import { resolveAvatarVoice } from '../avatar/resolveAvatarVoice';
 import { defaultStorybookForEmployee, withStorybookVoiceDefaults } from '@aglit-ai/types';
 import { AvatarScene } from '../avatar/AvatarScene';
@@ -6947,9 +6947,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const chatPaneContent = (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       <div className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-      {isVoiceMode && avatarVisible && <AvatarBackdrop background={avatarSettings.background} />}
+
         {/* Keep previews above the same continuous avatar backdrop. */}
-        {visibleCollapsedStreams.length > 0 || props.additionalStreamPreview ? (
+        {!(isVoiceMode && avatarVisible) && (visibleCollapsedStreams.length > 0 || props.additionalStreamPreview) ? (
           <div
             className={
               isPublicLayout || windowed
@@ -7039,7 +7039,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       )}
       {isVoiceMode && avatarVisible && (
         <div className="absolute inset-0 z-10 flex flex-col overflow-hidden">
-          <AvatarScene actions={avatarSettings.actions} activeAction={avatarSettings.activeAction} asset={avatarSettings.avatar} background={{ color: 'transparent' }} speaking={effectiveTTSPlaying} listening={recordingState === 'recording' && micAudioLevel > 0.08 && !effectiveTTSPlaying} processing={effectiveLoading && !effectiveTTSPlaying} inputActivityAt={avatarInputActivityAt} audioLevel={outputAudioLevel} />
+          <AvatarRoom background={avatarSettings.background}
+            avatar={<AvatarScene actions={avatarSettings.actions} activeAction={avatarSettings.activeAction} asset={avatarSettings.avatar} background={{ color: 'transparent' }} speaking={effectiveTTSPlaying} listening={recordingState === 'recording' && micAudioLevel > 0.08 && !effectiveTTSPlaying} processing={effectiveLoading && !effectiveTTSPlaying} inputActivityAt={avatarInputActivityAt} audioLevel={outputAudioLevel} />}
+            desktop={desktopStream ? <LiveStreamWindow event={desktopStream} deviceId={effectiveRemoteDeviceId ?? undefined} attachmentSessionId={sessionIdForStreams ?? undefined} signalingSessionId={sessionIdForStreams ?? undefined} variant="preview" allowPreviewWebRtc compact borderless showControls={false} showFooter={false} hideWindowHeader suppressStatusOverlay suppressInteractionBlockedNotice interactionBlocked className="h-full w-full overflow-hidden border-0 bg-transparent shadow-none" /> : undefined}
+            onOpenComputer={() => { void handleOpenComputerWithSplitReveal(); }}
+          />
         </div>
       )}
       <div className={isVoiceMode && avatarVisible ? 'invisible pointer-events-none relative flex flex-1 min-h-0 flex-col' : 'relative flex flex-1 min-h-0 flex-col'} aria-hidden={isVoiceMode && avatarVisible || undefined} inert={isVoiceMode && avatarVisible || undefined}>

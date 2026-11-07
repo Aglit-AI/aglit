@@ -27,11 +27,15 @@ The default runtime mouth combines output amplitude with articulation, a quick a
 
 Known current asset calibrations: male Lucas mouth center (52.7%, 68.1%), maximum width 6%, height 3%; female Lucas center (51.3%, 64.2%), width 7%, height 3%. These values apply only to their matching original canvases. Remeasure after resizing with padding, cropping, changing the face or switching sources.
 
+## Background generation
+
+For landscape/portrait sizes, required black monitor placement, measured screen/character rectangles and actual live-video acceptance, read [background monitor authoring](references/background-monitor-authoring.md). Author both orientations for a new room; preserve customized rooms unless asked to replace them.
+
 ## Defaults, actions and UI
 
-New generated names use an explicit masculine/feminine catalog; do not infer gender from arbitrary names. Match new profile defaults to the selected catalog and preserve explicit voice choices. Current Codex defaults are masculine Cove and feminine Juniper, subject to the installed voice catalog.
+New generated names use an explicit masculine/feminine catalog; do not infer gender from arbitrary names. Match new profile defaults to the selected catalog and preserve explicit voice choices. Current Codex defaults are masculine Breeze and feminine Maple, subject to the installed voice catalog.
 
-The default backdrop is the bundled office scene. Keep character GIFs transparent and the background separate. The background spans the avatar and live-stream thumbnail area, ending before the standard chat input. Use the normal header and composer. The opt-in person switch sits just above the input and appears only in voice mode.
+The default backdrop has landscape and portrait office assets. Keep character GIFs transparent and the room separate. Avatar mode hides floating stream thumbnails and puts the existing desktop stream inside the measured monitor opening; tapping it expands the normal computer view. The scene ends before the standard chat input. Use the normal header and composer. The opt-in person switch sits just above the input and appears only in voice mode.
 
 Happy is a bounded bounce action. Procedural wave/nod/bounce moves the character; it is not a skeletal or facial animation. GIF/image action replacements should preserve mouth calibration or supply their own speech frames. Do not add action buttons or replay expired actions on reopening. Honor reduced motion: disable decorative movement while retaining speech mouth feedback.
 
@@ -39,4 +43,4 @@ Happy is a bounded bounce action. Procedural wave/nod/bounce moves the character
 
 Verify on https://dev.aglit.ai through its normal signed-in Console, or the actual requested native app. A component preview does not establish acceptance. Preserve accounts, device identity, trust prompts, OS permissions and other sessions.
 
-Check idle, real assistant speech, silent intervals, interruption, end-call closure, action expiry and asset replacement. Confirm the old asset is restored when appropriate, the input stays standard and live thumbnails remain visible. For speech evidence, capture multiple mouth states during actual output and a closed mouth afterward; one static screenshot does not prove animation. Report source tests, product rendering, audio playback and physical mobile acceptance separately.
+Check idle, real assistant speech, silent intervals, interruption, end-call closure, action expiry and asset replacement. Confirm the old asset is restored when appropriate, the input stays standard and the live monitor remains visible. For speech evidence, capture multiple mouth states during actual output and a closed mouth afterward; one static screenshot does not prove animation. Report source tests, product rendering, audio playback and physical mobile acceptance separately.

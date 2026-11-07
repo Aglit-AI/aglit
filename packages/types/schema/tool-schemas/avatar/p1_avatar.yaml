@@ -1,7 +1,7 @@
 {
   "p1_avatar": {
     "displayName": "Avatar",
-    "description": "Customize the current chat’s live storybook avatar, voice, background and actions. Import local image/GIF/VRM assets, download public HTTPS assets, and export settings. The same scoped actions serve user controls and agents. Read get.state.actions to list available emotion/animation clips; use play_action with an existing name. set_enabled records the user presentation switch, not a voice permission.",
+    "description": "Customize the current chat\u2019s live storybook avatar, voice, background and actions. Import local image/GIF/VRM assets, download public HTTPS assets, and export settings. The same scoped actions serve user controls and agents. Read get.state.actions to list available emotion/animation clips; use play_action with an existing name. set_enabled records the user presentation switch, not a voice permission.",
     "categories": [
       "System",
       "Avatar",
@@ -444,6 +444,151 @@
             },
             "url": {
               "type": "string"
+            },
+            "monitor": {
+              "type": "object",
+              "description": "Rectangle in percentages of the complete background image, measured after export. Front-facing monitor screen interior only.",
+              "properties": {
+                "x": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100
+                },
+                "y": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100
+                },
+                "width": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100
+                },
+                "height": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100
+                }
+              },
+              "required": [
+                "x",
+                "y",
+                "width",
+                "height"
+              ],
+              "additionalProperties": false
+            },
+            "character": {
+              "type": "object",
+              "description": "Character placement rectangle in percentages of the background image.",
+              "properties": {
+                "x": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100
+                },
+                "y": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100
+                },
+                "width": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100
+                },
+                "height": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100
+                }
+              },
+              "required": [
+                "x",
+                "y",
+                "width",
+                "height"
+              ],
+              "additionalProperties": false
+            },
+            "mobile": {
+              "type": "object",
+              "description": "Optional portrait room for containers narrower than 520px. Same normalized coordinates, separate asset.",
+              "properties": {
+                "url": {
+                  "type": "string"
+                },
+                "monitor": {
+                  "type": "object",
+                  "description": "Rectangle in percentages of the complete background image, measured after export. Front-facing monitor screen interior only.",
+                  "properties": {
+                    "x": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "y": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "width": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "height": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y",
+                    "width",
+                    "height"
+                  ],
+                  "additionalProperties": false
+                },
+                "character": {
+                  "type": "object",
+                  "description": "Character placement rectangle in percentages of the background image.",
+                  "properties": {
+                    "x": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "y": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "width": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "height": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y",
+                    "width",
+                    "height"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "url"
+              ],
+              "additionalProperties": false
             }
           },
           "required": [

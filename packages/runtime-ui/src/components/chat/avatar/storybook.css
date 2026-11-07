@@ -32,3 +32,15 @@
 @media(prefers-reduced-motion:reduce){.storybook-character{animation:none!important}}
 
 .storybook-mode-bar-plain{position:static;align-self:flex-end;padding:4px 12px}.storybook-mode-bar-plain button{color:inherit;background:transparent}
+
+.avatar-room{position:relative;display:flex;align-items:center;justify-content:center;width:100%;height:100%;overflow:hidden}
+.avatar-room-canvas{position:relative;flex:none;overflow:hidden}
+.avatar-room-background{position:absolute;inset:0;width:100%;height:100%;object-fit:fill;pointer-events:none}
+.avatar-room-character{position:absolute;pointer-events:none;z-index:1;display:flex}
+.avatar-room-character .storybook-stage{width:100%;height:100%;min-height:0}
+.avatar-room-character .storybook-character{inset:0}
+.avatar-room-character .storybook-stage::before{display:none}
+.avatar-room-monitor{position:absolute;z-index:2;overflow:hidden;background:#14243c}
+.avatar-room-video{position:absolute;inset:0;pointer-events:none}
+.avatar-room-open{position:absolute;inset:0;width:100%;height:100%;background:transparent;border:0;cursor:pointer;z-index:3}
+.avatar-room-open:focus-visible{outline:3px solid #62b5ff;outline-offset:-3px}
