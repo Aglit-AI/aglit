@@ -54,7 +54,7 @@ function assertPublicationAncestor(pid){
   need(current.parent>1&&current.parent!==current.pid);current=processIdentity(current.parent);
  }throw Error('package-publication-owner-ancestry-unavailable');
 }
-function assertPublicationStageRole(pid,input){
+function observeWindowsRole(pid){
  need(process.platform==='win32');const ancestor=assertPublicationAncestor(pid);
  const script=String.raw`$ErrorActionPreference='Stop';Add-Type -TypeDefinition @'
 using System;using System.Runtime.InteropServices;
@@ -65,12 +65,31 @@ public static class AglitPublicationArguments {
 }
 '@;$p=Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}';if(!$p){throw 'stage'};[Console]::Write((@{pid=[int]$p.ProcessId;birth=$p.CreationDate.ToUniversalTime().ToString('o');sid=(Invoke-CimMethod -InputObject $p -MethodName GetOwnerSid).Sid;executable=$p.ExecutablePath;argv=@([AglitPublicationArguments]::Read($p.CommandLine))}|ConvertTo-Json -Depth 3 -Compress))`;
  const row=JSON.parse(execFileSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-Command',script],{env:nativeWindowsEnvironment(),encoding:'utf8',windowsHide:true,timeout:20000,maxBuffer:32768,stdio:['ignore','pipe','ignore']}));
- closed(row,['pid','birth','sid','executable','argv']);const native=file=>fs.realpathSync(file).toLowerCase();
+ closed(row,['pid','birth','sid','executable','argv']);
+ need(row.pid===pid&&row.birth===ancestor.birth&&row.sid===ancestor.sid&&Array.isArray(row.argv));
+ return {row,ancestor};
+}
+function assertPublicationStageRole(pid,input){
+ const {row,ancestor}=observeWindowsRole(pid),native=file=>fs.realpathSync(file).toLowerCase();
  need(row.pid===pid&&row.birth===ancestor.birth&&row.sid===ancestor.sid&&native(row.executable)===native(process.execPath)&&Array.isArray(row.argv)&&row.argv.length>=3&&native(row.argv[0])===native(process.execPath)&&native(row.argv[1])===native(path.join(__dirname,'github-package-release.cjs'))&&row.argv[2]===input.package);
  const options={};for(let i=3;i<row.argv.length;i+=2){const key=row.argv[i],value=row.argv[i+1];need(['--mode','--platform','--release-dir','--source','--version','--channel','--windows-signing-policy','--resume-authority','--resume-release-id'].includes(key)&&!Object.hasOwn(options,key)&&typeof value==='string');options[key]=value;}
  const stage=JSON.parse(held(input.stageEvidence).bytes);
  need(options['--mode']==='deploy'&&options['--platform']===input.platform&&options['--release-dir']===stage.originalDirectory&&options['--source']===input.source&&options['--version']===input.version&&(options['--channel']??'stable')===input.channel&&(options['--windows-signing-policy']??'signed')===(input.receipt.windowsSigningPolicy??'signed'));
  need((options['--resume-authority']??null)===(input.resume?.authority.file??null)&&(options['--resume-release-id']??null)===(input.resume?String(input.resume.releaseId):null));
+ return ancestor;
+}
+function assertPipelineSupervisorRole(pid,input){
+ closed(input,['executable','entry','launchPath']);
+ for(const file of Object.values(input))canonical(file);
+ const native=file=>fs.realpathSync(file),ancestor=assertPublicationAncestor(pid);
+ if(process.platform==='win32'){
+  const {row,ancestor:observed}=observeWindowsRole(pid),same=(a,b)=>native(a).toLowerCase()===native(b).toLowerCase();
+  need(observed.birth===ancestor.birth&&same(row.executable,input.executable)&&row.argv.length===3&&same(row.argv[0],input.executable)&&same(row.argv[1],input.entry)&&same(row.argv[2],input.launchPath));
+ }else{
+  need(process.platform==='darwin');
+  const read=field=>execFileSync('/bin/ps',['-p',String(pid),'-o',field+'='],{encoding:'utf8',timeout:5000,maxBuffer:32768,stdio:['ignore','pipe','ignore']}).trim();
+  need(Number(read('uid'))===process.getuid()&&native(read('comm'))===native(input.executable)&&read('command')===[input.executable,input.entry,input.launchPath].join(' '));
+ }
  return ancestor;
 }
 function binding(input){return{packageName:input.package,channel:input.channel,platform:input.platform,source:input.source,version:input.version,receiptSha256:input.receiptSha256,operationId:input.operationId};}
@@ -516,5 +535,5 @@ async function main(){const a=process.argv.slice(2);
   need(['darwin','win32'].includes(process.platform)&&fs.readFileSync(0,'utf8')==='run\n');const args=a[0]==='--verify-gate'?['--native-verify',a[1]]:['--native-write',a[1],a[2]];const result=spawnSync(process.execPath,[path.join(__dirname,'github-package-release.cjs'),...args],{cwd:ROOT,env:process.env,stdio:'inherit',windowsHide:true});need(!result.error&&result.status===0&&!result.signal);return;
  }throw Error('package-publication-arguments-denied');
 }
-module.exports={incompleteDraft,preflightWindowsDraft,resumeWindowsDraft,readWindowsDraftResume,prepareWindowsDraft:unpublished,nativePublicationFailure,authorizePackagePublication,assertPublicationAncestor,assertPublicationStageRole};
+module.exports={incompleteDraft,preflightWindowsDraft,resumeWindowsDraft,readWindowsDraftResume,prepareWindowsDraft:unpublished,nativePublicationFailure,authorizePackagePublication,assertPublicationAncestor,assertPublicationStageRole,assertPipelineSupervisorRole};
 if(require.main===module)main().then(value=>{if(value)process.stdout.write(JSON.stringify(value)+'\n');}).catch(error=>{console.error(/^[a-z0-9-]{1,80}$/.test(error.message)?error.message:'package-publication-owner-held');process.exitCode=1;});

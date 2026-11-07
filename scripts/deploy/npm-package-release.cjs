@@ -188,7 +188,14 @@ async function main() {
   const revision = staging ? process.env.AGLIT_CLI_STAGING_SOURCE_COMMIT || head : head;
   need(/^[a-f0-9]{40}$/.test(revision), 'RELEASE_SOURCE_REVISION');
   let stagingSourceSelection;
-  if (staging) {
+  const authority=require('./pipeline-publication-source-admission.cjs');
+  const supervised=staging&&authority.hasPipelineContext();
+  if(supervised){
+    const live=authority.supervisedStaging({root,packageName:'cli',platform:'mac',source:revision});
+    const tooling=require('./npm-desktop-runtime-release.cjs').capturePublicationSource(root,revision,process.env.AGLIT_DEPLOY_CONFIG_ROOT||root,false,true);
+    stagingSourceSelection={assertUnchanged(){live.assertUnchanged();tooling();}};
+  }
+  if (staging && !supervised) {
     // Every package byte is read from this pushed revision, so unrelated shared
     // checkout edits are preserved and cannot enter the publication.
     const remote = run('git', ['ls-remote', 'origin', 'refs/heads/dev'], {cwd: root}).split(/\s/)[0];
@@ -199,7 +206,7 @@ async function main() {
       need(fs.readFileSync(path.join(__dirname, name)).equals(run('git', ['show', remote + ':scripts/deploy/' + name], {cwd: root, encoding: null})), 'RELEASE_STAGING_TOOLING_CHANGED');
     }
   }
-  if (!check && !verify && !staging) {
+  if (supervised || !check && !verify && !staging) {
     need(!run('git', ['status', '--porcelain', '--untracked-files=no'], {cwd: root}).trim(), 'RELEASE_CLEAN_SOURCE_REQUIRED');
     for (const name of ['npm-package-release.cjs', 'scan-npm-release.py', 'release-privacy-policy.cjs', 'release.cjs']) {
       run('git', ['ls-files', '--error-unmatch', 'scripts/deploy/' + name], {cwd: root});
@@ -243,6 +250,7 @@ async function main() {
     manifestForReadback = manifest; receiptForReadback = receipt;
     const checked = {kind: 'aglit-npm-cli-publication-v1', sourceCommit: revision, directory, artifact, manifest, receipt};
     fs.writeFileSync(path.join(directory, 'checked-package.json'), JSON.stringify(checked) + '\n', {flag: 'wx', mode: 0o600});
+    stagingSourceSelection?.assertUnchanged();
     if (check) { console.log(JSON.stringify({...receipt, published: false})); return; }
     need(staging || run('git', ['rev-parse', 'HEAD'], {cwd: root}).trim() === revision, 'RELEASE_SOURCE_CHANGED');
     // Publish the CLI only after the same-source qualified Desktop runtimes.

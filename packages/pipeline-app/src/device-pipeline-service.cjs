@@ -612,11 +612,12 @@ function createDevicePipelineService(options = {}) {
       if(state.controllerDrain){command.attempts.pop();command.status='pending';command.waitReason='Pipeline controller is updating';saveRun(run);return;}
         attempt.token=crypto.randomUUID();
         const launchPath=path.join(directory,'launch.json');
-        atomic(launchPath,{token:attempt.token,script:node.command,cwd:context.cwd,cacheDirectory:context.cacheDirectory,
+        const supervisorEntry=fs.realpathSync(supervisorPath()),supervisorEntrySha256=digest(fs.readFileSync(supervisorEntry));
+        atomic(launchPath,{supervisorEntry,supervisorEntrySha256,token:attempt.token,script:node.command,cwd:context.cwd,cacheDirectory:context.cacheDirectory,
           buildDirectory:context.buildDirectory,nativeEnvironment,commandContext:executionContext.context,stateDirectory:stateRoot,runId:run.id,sourceCommit:run.sourceCommit,configRevision:run.configRevision,logPath:path.join(directory,'log.json'),receiptPath:path.join(directory,'receipt.json')});
         saveRun(run);
         admissionStarted=true;
-        const child=spawn(executionContext.executable,[supervisorPath(),launchPath],{cwd:buildDirectory,detached:true,stdio:'ignore',windowsHide:true,
+        const child=spawn(executionContext.executable,[supervisorEntry,launchPath],{cwd:buildDirectory,detached:true,stdio:'ignore',windowsHide:true,
           env:{...executionContext.environment,...(executionContext.context?{}:{ELECTRON_RUN_AS_NODE:'1'})}});
         await new Promise((resolve,reject)=>{child.once('spawn',resolve);child.once('error',reject);});
         attempt.supervisorPid=child.pid;child.unref();saveRun(run);

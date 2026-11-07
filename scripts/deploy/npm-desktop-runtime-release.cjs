@@ -35,7 +35,8 @@ async function publisherReady() {
 }
 // Native bytes keep their original clean Git source. Publication-only tooling
 // may be reloaded from an exact committed revision of this same repository.
-function capturePublicationSource(directory, source, reviewDirectory = directory, staging = false) {
+function capturePublicationSource(directory, source, reviewDirectory = directory, staging = false, strict = false) {
+  need(typeof strict === 'boolean', 'NPM_RUNTIME_CLEAN_SOURCE_REQUIRED');
   const git = (cwd, args) => execFileSync('git', args, {cwd, encoding:'utf8', timeout:15000, stdio:['ignore','pipe','ignore']}).trim();
   const changed = () => git(directory, ['diff','--name-only','-z','HEAD']).split('\0').filter(Boolean).sort();
   need(git(directory,['rev-parse','HEAD']) === source, 'NPM_RUNTIME_CLEAN_SOURCE_REQUIRED');
@@ -57,7 +58,9 @@ function capturePublicationSource(directory, source, reviewDirectory = directory
     'scripts/deploy/public_vendor_provenance.py',
     'scripts/deploy/windows-release-inspector.cjs',
     'scripts/deploy/verify-native-elicitation.cjs',
-    'scripts/deploy/pipeline-publication-source-admission.cjs'];
+    'scripts/deploy/pipeline-publication-source-admission.cjs','scripts/deploy/package-publication-owner.cjs',
+    'scripts/deploy/package-receipt-files.cjs','scripts/deploy/pipeline-windows-private.cjs',
+    'scripts/deploy/customer-controller-windows-custody.cjs','scripts/deploy/pipeline-resource-windows-occurrence.cjs'];
   const held = new Map(), absent = [];
   function codeSnapshot(file) {
     files.canonical(file); const before = fs.lstatSync(file,{bigint:true});
@@ -83,6 +86,8 @@ function capturePublicationSource(directory, source, reviewDirectory = directory
   const added = !sourceHas(addedPath) && fs.existsSync(path.join(directory,addedPath));
   need(paths.length <= allowed.length && paths.every(name => allowed.includes(name)), 'NPM_RUNTIME_CLEAN_SOURCE_REQUIRED');
   const overrides = new Set(paths.concat(added ? [addedPath] : []));
+  const strictSource = () => need(!strict || !paths.length && !added && !git(directory,['status','--porcelain','--untracked-files=normal']), 'NPM_RUNTIME_CLEAN_SOURCE_REQUIRED');
+  strictSource();
   let reviewed;
   if(overrides.size) {
     files.directory(reviewDirectory);
@@ -103,6 +108,7 @@ function capturePublicationSource(directory, source, reviewDirectory = directory
   }
   if(overrides.size) console.log(JSON.stringify({phase:'publication-tooling-source',sourceCommit:source,toolingCommit:reviewed,files:[...overrides].sort()}));
   return () => {
+    strictSource();
     need(git(directory,['rev-parse','HEAD']) === source && JSON.stringify(changed()) === JSON.stringify(paths) &&
       (!sourceHas(addedPath) && fs.existsSync(path.join(directory,addedPath))) === added, 'NPM_RUNTIME_CLEAN_SOURCE_REQUIRED');
     need(absent.every(file => !fs.existsSync(file)), 'NPM_RUNTIME_TOOLING_SOURCE');
@@ -193,17 +199,20 @@ async function original({publication = true, channel, acceptance} = {}) {
   need(built.windowsSigningPolicy === 'signed' || native === 'win' && (built.windowsSigningPolicy === 'unsigned-user-accepted' || acceptedPolicy === 'unsigned-user-accepted'), 'NPM_RUNTIME_RELEASE_BUILD_REQUIRED');
   need(require('./package-release-version.cjs').packageVersion(root, 'desktop-app', built.source, built.continuous) === built.version, 'NPM_RUNTIME_SELECTED_VERSION');
   const staging = channel === 'staging';
-  const selected = staging ? stagingBuildSelection(built.source,built,held) : undefined;
-  const sourceUnchanged = capturePublicationSource(root, built.source, process.env.AGLIT_DEPLOY_CONFIG_ROOT || root, staging);
-  if (staging) need(!process.env.AGLIT_PIPELINE_RUN_ID && !process.env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION, 'NPM_RUNTIME_STAGING_CONTEXT');
-  const admission = staging ? selected : require('./package-source-policy.cjs').publication(root, 'desktop-app', native, built.source, built);
-  const sourceAdmission = admission ?? (!staging && publication ? require('./pipeline-publication-source-admission.cjs').admitPipelinePublication({root,packageName:'desktop-app',platform:native,source:built.source}) : undefined);
-  const assert = () => { files.unchanged(file, held); sourceUnchanged(); sourceAdmission?.assertUnchanged();
+  const authority = require('./pipeline-publication-source-admission.cjs');
+  const supervised = staging && authority.hasPipelineContext();
+  const live = supervised ? authority.supervisedStaging({root,packageName:'desktop-app',platform:native,source:built.source}) : undefined;
+  const selected = staging && !supervised ? stagingBuildSelection(built.source,built,held) : undefined;
+  const sourceUnchanged = capturePublicationSource(root, built.source, process.env.AGLIT_DEPLOY_CONFIG_ROOT || root, staging && !supervised, supervised);
+  if (staging && !supervised) need(!process.env.AGLIT_PIPELINE_RUN_ID && !process.env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION, 'NPM_RUNTIME_STAGING_CONTEXT');
+  const admission = staging && !supervised ? selected : require('./package-source-policy.cjs').publication(root, 'desktop-app', native, built.source, built);
+  const sourceAdmission = live ?? admission ?? (!staging && publication ? require('./pipeline-publication-source-admission.cjs').admitPipelinePublication({root,packageName:'desktop-app',platform:native,source:built.source}) : undefined);
+  const assert = () => { files.unchanged(file, held); sourceUnchanged(); admission?.assertUnchanged(); sourceAdmission?.assertUnchanged();
     if (acceptedPolicy) require('./package-windows-publication-acceptance.cjs').publicationPolicy(acceptance, acceptanceContext);
   };
   assert();
   // Re-inspection of retained bytes grants no publication authority.
-  if (publication && !staging) release.latestSourceAdmission('desktop-app', native, built.source, sourceAdmission);
+  if (publication && (!staging || supervised)) release.latestSourceAdmission('desktop-app', native, built.source, sourceAdmission);
   // Project consent for inspection/publication without changing the immutable
   // original build receipt or the source-admission input.
   return {file, held, staging, built: acceptedPolicy ? {...built, windowsSigningPolicy:acceptedPolicy} : built, admission:sourceAdmission, assert};
