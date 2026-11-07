@@ -82,3 +82,31 @@ export async function holdControllerGenerationFiles(candidate:ControllerCandidat
  const manifest=validateManifest(candidate.manifest);
  return holdPosixFiles(manifest.files.map(file=>path.join(candidate.root,file.path)));
 }
+
+/** Source Dev uses the same separate scheduler process, but its own profile and
+ * compiled worker closure. It cannot adopt installed release state or grants. */
+function developmentRoot(): string {
+ const {app}=require('electron') as typeof import('electron');
+ const receipt=require('../../../../shared/computer-use-development.cjs').readComputerUseDevelopment();
+ if(!app||app.isPackaged||process.env.NODE_ENV!=='development'||!receipt||
+    fs.realpathSync(process.execPath)!==receipt.executable||
+    crypto.createHash('sha256').update(fs.readFileSync(receipt.executable)).digest('hex')!==receipt.sha256)
+  throw Error('Original source development runtime required.');
+ return installedRoot();
+}
+export async function holdDevelopmentControllerGenerationFiles(candidate:ControllerCandidate) {
+ const root=developmentRoot();
+ if(path.resolve(candidate.root)!==root)throw Error('Source controller must belong to the executing Dev generation.');
+ const actual=validateManifest(boundedJson(path.join(root,'pipeline-controller-manifest.json')));
+ if(JSON.stringify(actual)!==JSON.stringify(candidate.manifest))throw Error('Source controller manifest changed.');
+ const files=[...actual.files.map(file=>path.join(root,file.path)),path.join(root,'pipeline-controller-manifest.json')];
+ if(process.platform==='win32')return await holdPublicFiles(path.dirname(root),files) as {assertCurrent():void;close():Promise<void>};
+ return holdPosixFiles(files);
+}
+export async function getDevelopmentControllerCandidate():Promise<ControllerCandidate> {
+ const root=developmentRoot();
+ const candidate={root,manifest:validateManifest(boundedJson(path.join(root,'pipeline-controller-manifest.json')))};
+ const custody=await holdDevelopmentControllerGenerationFiles(candidate);
+ try{verifyManifest(root,candidate.manifest,{nativeCustody:custody});return candidate;}
+ finally{await custody.close();}
+}
