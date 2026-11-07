@@ -114,8 +114,20 @@ export function attachAgentDevice(storage: FileStorageManager, scope: DeviceSett
     await scope.assertCurrent();
     const assignments = await loadAssignments();
     const inventory = resolveEmployeeDeviceInventory(registry, assignments, scope);
-    const phone = (await discoverAgentPhones(scope, registry)).phones.find(entry => entry.device.deviceId === deviceId);
-    if (!phone) throw new DeviceSettingsError('Reconnect this phone to the employee’s original host.', 409);
+    // A saved app surface remains a registered device while its window is closed.
+    // Explicit reattachment keeps its exact original route; live capture/input
+    // still revalidate that window through registeredAppWindow.
+    const retained = (await read(storage, scope.workspaceId)).find(entry => entry.device.deviceId === deviceId);
+    const app = retained?.connection.transport === 'app' &&
+      retained.primaryLaptopDeviceId === scope.primaryLaptopDeviceId &&
+      retained.connection.hostDeviceId === scope.primaryLaptopDeviceId &&
+      retained.device.platform === 'other' && ['printer', 'peripheral'].includes(retained.device.kind) &&
+      typeof retained.connection.appId === 'string' && retained.connection.appId.length > 0 &&
+      retained.connection.appId.length <= 1024 && ![...retained.connection.appId].some(character => character.charCodeAt(0) < 32) &&
+      typeof retained.connection.windowId === 'string' && /^[1-9][0-9]{0,15}$/.test(retained.connection.windowId)
+      ? { ...retained, device: projectRegisteredDevice(retained.device) } : undefined;
+    const phone = app ?? (await discoverAgentPhones(scope, registry)).phones.find(entry => entry.device.deviceId === deviceId);
+    if (!phone) throw new DeviceSettingsError('Reconnect this device to the original host.', 409);
     if (assignments.some(entry => entry.employeeId !== inventory.assignment.employeeId && entry.additionalDeviceIds.includes(deviceId)))
       throw new DeviceSettingsError('This phone is already assigned to another employee.', 409);
     {
