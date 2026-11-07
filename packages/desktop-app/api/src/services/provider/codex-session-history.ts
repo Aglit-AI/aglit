@@ -19,6 +19,7 @@ import { EmployeeManagementService } from '../agent/employee-management-service'
 import { container } from 'tsyringe';
 import { resolveKeyBoundEmployeeScope } from '../devices/employee-device-scope';
 import { readComputerUseHistoryOwner } from './computer-use-history-owner';
+import { readInstalledDesktopOwner } from './installed-desktop-owner';
 import { acquireOwnedCodexHistoryLease, hasOwnedCodexHistoryOwner } from './codex-native-invocation';
 import { resolveCodexNativeCommand } from './codex-native-command';
 import { withColdCodexHistoryHome, registerColdCodexHistoryCloser } from './codex-history-home-custody';
@@ -81,6 +82,17 @@ async function nativeHistoryOwner(storage: FileStorageManager, employeeId: strin
   if (isSourceDevelopmentSdkRuntime()) {
     assertSourceDevelopmentSdkOwner();
     return { namespace: `source:${digest(profileRoot + ':' + originalDeviceId)}`, evidence: profileRoot };
+  }
+  // Ordinary Desktop has the same native enrollment/account boundary as its
+  // settings tools. It does not need a managed workspace assignment to read its
+  // own provider history. Keep the original device, employee and fresh owner
+  // capability mandatory; saved chat metadata cannot create this grant.
+  const installed = await readInstalledDesktopOwner(storage, originalDeviceId, employeeId);
+  if (installed) {
+    return {
+      namespace: `desktop:${digest(JSON.stringify([profileRoot, originalDeviceId, installed.ownerId]))}`,
+      evidence: JSON.stringify(installed),
+    };
   }
   const managed = await resolveKeyBoundEmployeeScope(storage, originalDeviceId);
   if (!managed || managed.employeeId !== employeeId || config.workspaceId && config.workspaceId !== managed.workspaceId)
