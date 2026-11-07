@@ -123,6 +123,7 @@ export declare class NativeSessionStore {
     observeNativeVoiceTurn(sessionId: string, threadId: string, turnId: string): Promise<void>;
     publishNativeVoiceTranscript(sessionId: string, threadId: string, transcript: import('./codex-voice.cjs').CodexVoiceTranscript): Promise<void>;
     releaseNativeVoiceThread(sessionId: string): void;
+    private attention;
     summaries(): {
         id: string;
         sessionId: string;
@@ -135,6 +136,9 @@ export declare class NativeSessionStore {
         messageCount: number;
         toolExecutionCount: number;
         hasErrors: boolean;
+        awaitingUserMessage: boolean;
+        hasPendingApproval: boolean;
+        pausedAction: import("@aglit-ai/types").SessionPausedAction | null;
         status: string;
         executionStatus: string;
         sessionContext: import("@aglit-ai/types").SessionContext;
