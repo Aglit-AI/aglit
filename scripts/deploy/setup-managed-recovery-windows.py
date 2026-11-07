@@ -32,12 +32,7 @@ def windows_setup(args, root):
         args.resume = True
     password = os.environ.get('AGLIT_MANAGED_WINDOWS_GUEST_PASSWORD')
     if not password:
-        # Use the same configured guest bootstrap credential as the existing deploy path.
-        deploy = (root / 'scripts/deploy/deploy-remote-windows-app.sh').read_text()
-        match = re.search(r'GUEST_PASSWORD="\$\{AGLIT_MANAGED_WINDOWS_GUEST_PASSWORD:-(.*?)\}"', deploy)
-        if not match:
-            raise ValueError('Existing Windows guest bootstrap credential unavailable')
-        password = match.group(1)
+        raise ValueError('The exact authorized Windows guest credential must be supplied privately')
     base_ssh = BASE_SSH
     transport = ManagerTransport(args, manager, args.windows_target_host)
     alias = transport.alias

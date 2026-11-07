@@ -294,7 +294,6 @@ const WINDOWS_INSPECTION_INPUTS=Object.freeze([
 const WINDOWS_DESKTOP_PIPELINE_INPUTS=Object.freeze([
  'packages/pipeline-app/package.json',
  'packages/pipeline-app/presets',
- 'packages/pipeline-app/runtime-device-data.cjs',
  'packages/pipeline-app/scripts/build-remote-browser.cjs',
  'packages/pipeline-app/scripts/package-cd-command-log.cjs',
  'packages/pipeline-app/scripts/package-cd-dispatcher.cjs',
