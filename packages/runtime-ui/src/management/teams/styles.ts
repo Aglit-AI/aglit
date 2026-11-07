@@ -11,7 +11,7 @@ export const navigationStyle = `
 export const teamSecurityNoteStyle = `.team-security-note{margin:16px 0 24px;padding:12px 16px;border:1px solid var(--line);border-radius:10px;font-size:12px;line-height:1.6;color:var(--muted)}.team-security-note p{max-width:80ch;margin:0 0 8px}.team-security-note p:last-child{margin-bottom:0}`;
 
 export const teamLayoutStyle = `
-.access-page header{align-items:flex-start}.access-page header .refresh-tools{padding-top:3px}
+main header{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start}main header>div:first-child{min-width:0}main header .refresh-tools{padding-top:3px}
 .team-list details>summary{list-style:none}.team-list details>summary::-webkit-details-marker{display:none}
 .team-list details[open]>summary{border-bottom:1px solid var(--line)}.team-list details[open] .team-list-arrow{transform:rotate(90deg)}
 .team-personal-content{padding:16px 24px}.team-personal-content ul{padding-left:20px}.team-personal-content p:first-child{margin-top:0}
