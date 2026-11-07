@@ -275,7 +275,11 @@ export async function executeTool<
     typeof sessionId === 'string' && sessionId.trim().length > 0 ? sessionId.trim() : null;
   // Keep hidden session defaults for local desktop UI tooling, but in remote chat
   // contexts do not force "hidden" so server-side auth/session routing can apply.
-  const effectiveSessionId = normalizedSessionId ?? (isRemoteChatMode ? undefined : 'hidden');
+  // Schema discovery reads a tool contract, not a chat. Do not invent a hidden
+  // session for this non-persisted query; explicit sessions retain their scope.
+  const schemaDiscovery = !persistExecution && toolName === 'p1_system' &&
+    (args as Record<string, unknown> | undefined)?.action === 'view_action_input_schema';
+  const effectiveSessionId = normalizedSessionId ?? (isRemoteChatMode || schemaDiscovery ? undefined : 'hidden');
 
   const request: ToolExecutionRequest<TToolId, TArgs> = {
     jsonrpc: '2.0',
