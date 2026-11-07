@@ -3337,13 +3337,24 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     });
   }, []);
 
+  const [deviceApprovalRecheckPending, setDeviceApprovalRecheckPending] = useState(false);
+  useEffect(() => {
+    if (!deviceApprovalRecheckPending || showTwoFactorPage || showLoginDialog) return;
+    setDeviceApprovalRecheckPending(false);
+    // Recheck only after the closed dialog has committed. Calling the completion
+    // render's callback synchronously sees showTwoFactorPage=true and skips auth
+    // hydration, leaving the newly paired device stuck at "Contacting...".
+    // The latest callback still performs every normal account/device check.
+    void runAuthCheckRef.current();
+  }, [deviceApprovalRecheckPending, showTwoFactorPage, showLoginDialog]);
+
   const handleTwoFactorComplete = useCallback(() => {
     setShowTwoFactorPage(false);
     setShowLoginDialog(false);
     setRemoteRuntimeAuthReady(false);
     setIsInitializing(true);
-    void runAuthCheck();
-  }, [runAuthCheck]);
+    setDeviceApprovalRecheckPending(true);
+  }, []);
 
   const openNormalSignIn = useCallback(() => {
     window.location.assign(buildRemoteOAuthRecoveryLoginUrl(window.location.href));
