@@ -72,6 +72,13 @@ path resolution and stored-data redaction are runtime responsibilities, applied
 after transport admission. This Node implementation is not a React Native module;
 mobile continues to use the portable provider session store and history policies.
 
+`provider/session-todos` owns todo state transitions, proof-review/reopen records,
+summary and finalization checks over a device-supplied persistence capability.
+The Node todo store supplies files and UUIDs; Desktop only registers that store.
+The native session store uses the same todo creation/counting functions. Executor
+proof admission remains at the original tool boundary; persisted cards do not
+authorize execution or create successful evidence.
+
 `provider/session-store` owns the portable session state, tool-record projection and
 merge rules, and bounded event replay. Mobile binds its persistence and native turn
 runner to `NativeSessionStore`; Desktop uses the shared projection and event stream

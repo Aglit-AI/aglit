@@ -2,7 +2,8 @@ import { canonicalStoredEmployeeId } from '../identity/installed-employee-identi
 import * as fs from 'fs';
 import * as path from 'path';
 
-import type { HistoryStorage as FileStorageManager } from './history-runtime-bindings';
+import type { HistoryStorage } from './history-runtime-bindings';
+type FileStorageManager = Pick<HistoryStorage, 'userDataPath' | 'getFullFilePath'>;
 import { hasSessionTimelineEntries } from './session-timeline-log';
 
 type SessionPathCacheEntry = { path: string; found: boolean; expiresAt: number };

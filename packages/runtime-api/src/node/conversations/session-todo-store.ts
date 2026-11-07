@@ -1,0 +1,25 @@
+import { randomUUID } from 'node:crypto';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { SessionTodoService as TodoRuntime } from '../../../provider/session-todos.cjs';
+import type { HistoryStorage } from './history-runtime-bindings';
+import { resolveSessionPath } from './session-path-resolver';
+export type { TodoListSummary, TodoCompletionCheck } from '../../../provider/session-todos.cjs';
+
+/** Device-local persistence for the portable todo state machine. */
+export class SessionTodoService extends TodoRuntime {
+  constructor(private storage: Pick<HistoryStorage, 'userDataPath' | 'getFullFilePath'>) {
+    super({
+      key: (employeeId, sessionId) => path.join(resolveSessionPath(storage, { employeeId, sessionId, ensureDirectory: false }), 'todo-list.json'),
+      read: key => fs.promises.readFile(key, 'utf8'),
+      readSync: key => fs.readFileSync(key, 'utf8'),
+      write: async (key, serialized) => {
+        await fs.promises.mkdir(path.dirname(key), { recursive: true });
+        await fs.promises.writeFile(key, serialized, 'utf8');
+      },
+    }, randomUUID);
+  }
+  getSessionPath(employeeId: string, sessionId: string): string {
+    return resolveSessionPath(this.storage, { employeeId, sessionId, ensureDirectory: false });
+  }
+}

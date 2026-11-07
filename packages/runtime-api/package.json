@@ -111,6 +111,10 @@
       "types": "./provider/codex-history.d.cts",
       "default": "./provider/codex-history.cjs"
     },
+    "./provider/session-todos": {
+      "types": "./provider/session-todos.d.cts",
+      "default": "./provider/session-todos.cjs"
+    },
     "./provider/session-lifecycle": {
       "types": "./provider/session-lifecycle.d.cts",
       "default": "./provider/session-lifecycle.cjs"
@@ -190,6 +194,9 @@
       ],
       "provider/history-import": [
         "provider/history-import/import-provider-codex.d.cts"
+      ],
+      "provider/session-todos": [
+        "provider/session-todos.d.cts"
       ],
       "provider/session-lifecycle": [
         "provider/session-lifecycle.d.cts"

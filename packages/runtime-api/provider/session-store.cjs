@@ -1,3 +1,4 @@
+const { createTodoItem, countTodoStatuses } = require('./session-todos.cjs');
 Object.assign(exports, require('./delegation-notices.cjs'));
 const { resolveCodexUserInput } = require('./codex-adapter.cjs');
 /** Bounded transport replay. Cursors select data only; the host authorizes the session. */
@@ -440,7 +441,8 @@ class NativeSessionStore {
             const all = this.entry(sessionId).todos ?? [];
             const filter = input.statusFilter;
             const items = all.filter(item => !filter || (filter === 'unresolved' ? ['pending', 'in_progress'].includes(item.status) : filter === 'resolved' ? ['completed', 'cancelled'].includes(item.status) : filter === 'not_possible' ? item.cancelledType === filter : item.status === filter));
-            return { action: input.action, success: true, items: clone(items), summary: { total: all.length, pending: all.filter(x => x.status === 'pending').length, inProgress: all.filter(x => x.status === 'in_progress').length, completed: all.filter(x => x.status === 'completed').length, cancelled: all.filter(x => x.status === 'cancelled').length } };
+            const { processing: _processing, ...summary } = countTodoStatuses(all);
+            return { action: input.action, success: true, items: clone(items), summary };
         };
         if (input.action === 'view') {
             if (input.statusFilter !== undefined && !['pending', 'in_progress', 'completed', 'not_possible', 'unresolved', 'resolved'].includes(input.statusFilter)) throw new Error('Invalid todo filter');
@@ -453,7 +455,7 @@ class NativeSessionStore {
             if (input.action === 'add') {
                 if (!Array.isArray(input.items) || !input.items.length || input.items.length > 100 || input.items.some(item => typeof item !== 'string' || !item.trim() || item.length > 4000) || entry.todos.length + input.items.length > 500) throw new Error('Invalid todo items');
                 const offset = entry.todos.length;
-                entry.todos.push(...input.items.map((content, index) => ({ id: this.uuid(), content: content.trim(), type: 'todo', status: 'pending', createdAt: now, updatedAt: now, order: offset + index })));
+                entry.todos.push(...input.items.map((content, index) => createTodoItem(this.uuid(), content.trim(), offset + index, now)));
                 const { summary } = snapshot();
                 return { action: 'add', success: true, addedCount: input.items.length, addedItems: entry.todos.slice(offset).map(item => ({ id: item.id, content: item.content, completionGuidance: 'Verify the outcome, then mark_done with completionSummary and proof.toolExecutionId from a successful source tool in this chat.' })), summary };
             } else {
