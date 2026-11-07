@@ -28,7 +28,7 @@ not changed without a separately authorized release.
 
 Small device-hosted proxy for provider-compatible model endpoints.
 
-The public API owns auth, allowlisting, and quota. This service runs on a trusted device such as Mike, verifies public API dispatches signed by `AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY`, and forwards the raw provider-native request to a local upstream.
+The public API owns auth, allowlisting, and quota. This service runs on a trusted device selected by its owner, verifies public API dispatches signed by `AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY`, and forwards the raw provider-native request to a local upstream.
 
 ## Customer-local account scope (opt-in)
 
@@ -85,9 +85,9 @@ Useful environment variables:
 - `MODEL_PROXY_CODEX_ACCOUNT_HOMES_JSON`: optional JSON object mapping Codex account ids to auth directories. Account ids should be the account email, for example `{"person@example.com":"/Users/aglit/.codex-person"}`.
 - `MODEL_PROXY_CODEX_ACCOUNT_POOLS_JSON`: optional JSON object mapping pool ids to account email arrays, for example `{"default":["person@example.com"],"demo":["demo@example.com"]}`. Unknown or missing pools fall back to `default`, which is synthesized from `MODEL_PROXY_CODEX_HOMES` when no JSON pool is configured.
 - `MODEL_PROXY_GROK_HOME`: Grok/xAI auth directory for the service host, default `~/.grok`. The proxy reads `auth.json` (`key` / `refresh_token`) and can refresh the OIDC token against `auth.x.ai`.
-- `MODEL_PROXY_GROK_HOMES`: optional path-list of Grok auth directories. Grok accounts are listed first in `/status` pool account ids, ahead of Codex homes. On Mike this is `/Users/aglit/grok-shiki:/Users/aglit/.grok`. These files are the proxy's xAI credentials. They are not employee session `.grok-home` directories and must not be copied onto other devices.
+- `MODEL_PROXY_GROK_HOMES`: optional path-list of Grok auth directories. Grok accounts are listed first in `/status` pool account ids, ahead of Codex homes. These files are the proxy's xAI credentials. They are not employee session `.grok-home` directories and must not be copied onto other devices.
 - `MODEL_PROXY_GROK_API_KEY` or `XAI_API_KEY`: optional xAI API key used when `auth.json` is absent. When both an API key and `auth.json` exist, the API key still wins; `auth.json` selection prefers `auth.x.ai` issuers and `xai-` keys over grok.com consumer OIDC.
-- If a Mike Grok home JWT is expired, copy a live **auth.x.ai** `auth.json` from the Dev-Box operator `~/.grok` onto that expired home only: backup `auth.json.bak-<date>-expired`, `chmod 600`, do not overwrite a home whose `exp` is later, and never print tokens. grok.com consumer OIDC is rejected by `api.x.ai`. Employee laptops stay on the public proxy via `AGLIT_PUBLIC_API_ACCESS_TOKEN` and `models_base_url`; they do not get a personal grok.com login as recovery. Contract: [Model proxy inference routing](../../docs/model-proxy-inference-routing.md).
+- If a configured Grok home JWT is expired, copy a live **auth.x.ai** `auth.json` from the Dev-Box operator `~/.grok` onto that expired home only: backup `auth.json.bak-<date>-expired`, `chmod 600`, do not overwrite a home whose `exp` is later, and never print tokens. grok.com consumer OIDC is rejected by `api.x.ai`. Employee laptops stay on the public proxy via `AGLIT_PUBLIC_API_ACCESS_TOKEN` and `models_base_url`; they do not get a personal grok.com login as recovery. Contract: [Model proxy inference routing](../../docs/model-proxy-inference-routing.md).
 - `MODEL_PROXY_GROK_API_BASE_URL`: xAI API base URL, default `https://api.x.ai/v1`.
 - `MODEL_PROXY_GLM_FALLBACK_SPEND_LIMIT_USD`: Cloudflare GLM spend cap, default `1000`. Combined with the fixed GLM expiry date.
 - `MODEL_PROXY_GLM_FALLBACK_SPEND_PATH`: JSON file that persists observed GLM spend, default `~/.aglit-ai/runtime/model-proxy-glm-spend.json`.
@@ -98,9 +98,9 @@ Requests whose `model` starts with `grok-` are forwarded to xAI. Codex/GPT model
 - `MODEL_PROXY_CODEX_REFRESH_PROBE_ENABLED`: set to `1` only for manual auth repair. When unset, failed direct token refresh marks that Codex home unusable and rotates instead of running a quota-consuming `codex exec` probe.
 - `MODEL_PROXY_CODEX_RETRY_AFTER_QUOTA_ROTATION`: set to `1` to retry the same inbound request against another Codex home after a quota or rate-limit response. The default is off so each inbound model request produces at most one upstream Codex inference attempt.
 - `MODEL_PROXY_CODEX_DISABLE_FAST_PRIORITY_SERVICE_TIER`: defaults to `0`, preserving requested `service_tier: "priority"` or `service_tier: "fast"` for every Codex account route. Set to `1` for an explicit emergency disable: the proxy removes those tiers and uses normal speed in the CLI fallback. This policy does not change models, reasoning, credentials, or account pools. Request logs include `serviceTierRewrite` for auditing; upstream eligibility determines the actual tier.
-- `MODEL_PROXY_RESPONSES_STATEFUL_REWRITE`: experimental and disabled by default. The current ChatGPT Codex backend requires `store: false` and rejects `previous_response_id`, so this must remain off for Mike. If a future compatible Responses backend is used, setting this to `1` enables account-isolated exact-prefix continuation with a transparent full-transcript fallback.
-- `MODEL_PROXY_CODEX_RESPONSES_COMPACT_THRESHOLD_TOKENS`: optional positive token threshold for Responses automatic context management. When set, the proxy adds `context_management: [{"type":"compaction","compact_threshold":...}]` only when the client did not already supply context management. Leave this unset for the ChatGPT Codex Lite backend used by Mike: that backend rejects server-side compaction with `unsupported_value`.
-- Signed HTTP/2 device proxies automatically send only the appended Responses `input[]` items after the first request for a `prompt_cache_key`. Mike reconstructs and verifies the exact full request required by ChatGPT. Cache misses transparently retry one signed full body; request logs compare `transportBodyByteLength` with `bodyByteLength` and report `responsesTransportMode`.
+- `MODEL_PROXY_RESPONSES_STATEFUL_REWRITE`: experimental and disabled by default. The current ChatGPT Codex backend requires `store: false` and rejects `previous_response_id`, so this must remain off for this backend. If a future compatible Responses backend is used, setting this to `1` enables account-isolated exact-prefix continuation with a transparent full-transcript fallback.
+- `MODEL_PROXY_CODEX_RESPONSES_COMPACT_THRESHOLD_TOKENS`: optional positive token threshold for Responses automatic context management. When set, the proxy adds `context_management: [{"type":"compaction","compact_threshold":...}]` only when the client did not already supply context management. Leave this unset for the ChatGPT Codex Lite backend used by this instance: that backend rejects server-side compaction with `unsupported_value`.
+- Signed HTTP/2 device proxies automatically send only the appended Responses `input[]` items after the first request for a `prompt_cache_key`. The proxy reconstructs and verifies the exact full request required by ChatGPT. Cache misses transparently retry one signed full body; request logs compare `transportBodyByteLength` with `bodyByteLength` and report `responsesTransportMode`.
 - `MODEL_PROXY_HOURLY_TOKEN_LIMIT`: optional local hourly token limit. When set, `/status` reports observed rolling hourly token usage and remaining tokens for the current proxy process.
 - `MODEL_PROXY_WEEKLY_TOKEN_LIMIT`: optional local weekly token limit. When set, `/status` reports observed rolling weekly token usage and remaining tokens for the current proxy process.
 - `MODEL_PROXY_REQUEST_LOG_PATH`: optional JSONL request log path. When set, each completed model request is appended as metadata only; raw request bodies, prompts, and tokens are not written.
@@ -146,7 +146,7 @@ Summarize a service log by device, user, and model:
 pnpm --filter @aglit-ai/model-proxy-service run summarize:usage -- --since-minutes 30 < service.log
 ```
 
-## Deploying Mike
+## Deploying a configured instance
 
 Use the versioned deploy command:
 
@@ -186,11 +186,11 @@ sequenceDiagram
     Deploy->>Old: Retire only after callers and streams finish
 ```
 
-Mike migration on 2026-09-07: the active public tunnel and Tailscale Serve HTTPS origins now use `http://127.0.0.1:49380`, served by `ai.aglit.model-proxy-green` from `/Users/aglit/aglit-model-proxy-service-green` (HTTP/2 `49382`). The original `ai.aglit.model-proxy` remains on `49280`/`49282` for existing direct clients. Specify the green directory/label/ports when targeting that instance; default deployment arguments still select the original instance. Do not perform an in-place replacement while either instance has active streams.
+Deployment host, user and service directory must be configured with `MODEL_PROXY_DEPLOY_HOST`, `MODEL_PROXY_DEPLOY_USER` and `MODEL_PROXY_DEPLOY_SERVICE_DIR`. Preserve active streams when changing the selected instance.
 
 Migration proof: source-backed local signed Astra/medium/priority streaming and unsigned `401` passed; candidate HTTP and HTTP/2 and both stable HTTPS paths passed. The old signed stream started at `2026-09-07T22:11:57.500Z` completed after the Tailscale handler switch (`responseCompleted: true`, 210 SSE events). A new stable-path diagnostic at `22:12:28.173Z` completed on private-relay with Astra/medium/priority. These were explicit diagnostics attributed to an existing task, not proof that the task's autonomous workload had migrated. Existing direct clients must retire naturally before removing the original process.
 
-New shell-wrapper installations default to the stable authenticated upstream `https://mike.tailnet.ts.net`, which negotiates HTTP/2 and forwards to the active relay. Device-signed authentication remains required (`POST /backend-api/codex/responses` without a signature returns `401`). `MODEL_WORKER_BASE_URL` and `AGLIT_CODEX_MODEL_WORKER_BASE_URL` still explicitly override that default; HTTP/2 transport overrides remain supported. Keep normal clients on the stable origin so later ingress changes apply to their new requests without embedding a relay listener port.
+Shell-wrapper installations require an explicit `MODEL_WORKER_BASE_URL` (or `AGLIT_CODEX_MODEL_WORKER_BASE_URL`). Configure the original authenticated proxy endpoint; there is no machine-specific default.
 
 Changing installer defaults does not migrate running local signers. The wrapper reuses a healthy signer, and the installer restarts its LaunchAgent with `bootout` / `kickstart -k`; the signer has no graceful drain or live configuration reload. Do not rerun that restart path while it serves active sessions. The existing local signer on `49281` and its old upstream must remain running until their callers have naturally retired. Installer configuration changes and diagnostic streams alone are not proof of autonomous task migration.
 

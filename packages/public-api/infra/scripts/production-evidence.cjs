@@ -4,6 +4,7 @@
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {execFileSync}=require('node:child_process');
 const files=require('../../../../scripts/deploy/package-receipt-files.cjs');
+const {deploymentConfiguration}=require('../../../../scripts/deploy/private-device-deployment.cjs');
 const {resolveCloudflareDeployToken}=require('../../../../scripts/deploy/cloudflare-deploy-auth.cjs');
 const root=path.resolve(__dirname,'../../../..'),packageRoot=path.join(root,'packages/public-api');
 const accountId='8ccd8a0c0c37fbe50594937c55680004';
@@ -77,12 +78,15 @@ function snapshot(){
   const manifest=JSON.parse(committed('packages/public-api/package.json'));
   if(manifest.name!=='@aglit-ai/public-api'||manifest.scripts?.deploy!=='pnpm run security-scan && node infra/scripts/deploy-hybrid.js'||
       manifest.scripts?.['deploy:verify-production']!=='node infra/scripts/verify-production.cjs'||manifest.scripts.predeploy!==undefined||manifest.scripts.postdeploy!==undefined)fail();
+  committed('scripts/deploy/private-device-deployment.cjs');
   for(const name of ['deploy-hybrid.js','deployment-error.cjs','production-evidence.cjs','public-http-failure.schema.json','production-receipt.cjs','verify-production.cjs','verify-remote-ui.cjs','reconcile-cli-production.cjs','cli-publication-quiescence.cjs'])committed('packages/public-api/infra/scripts/'+name);
   const workers=bindings.map(binding=>{
     const config=committed('packages/public-api/'+binding.config),top=config.toString('utf8').split(/^\s*\[/m)[0];
     if(top.match(/^name\s*=\s*"([^"]+)"\s*(?:#.*)?$/m)?.[1]!==binding.name||top.match(/^account_id\s*=\s*"([^"]+)"\s*(?:#.*)?$/m)?.[1]!==accountId)fail();
     const {variableNames,apnsBundleConfigured}=configurationVariables(config.toString('utf8'));
-    const held=artifact(path.join(root,binding.bundle));return {...binding,variableNames:[...variableNames].sort(),apnsBundleConfigured,configSha256:files.hash(config),bundleSha256:held.sha256,bundleBytes:held.bytes.length,bundleCustody:held.custody};
+    const prepared=deploymentConfiguration(binding.config,config,packageRoot);
+    if(prepared){variableNames.add('AGLIT_PRIVATE_DEVICE_PORTS');variableNames.add('AGLIT_HOSTED_SITES');}
+    const held=artifact(path.join(root,binding.bundle));return {...binding,...(prepared?{deploymentConfig:prepared.file,deploymentConfigSha256:prepared.sha256,routingSetupSha256:prepared.setupSha256}:{}),variableNames:[...variableNames].sort(),apnsBundleConfigured,configSha256:files.hash(config),bundleSha256:held.sha256,bundleBytes:held.bytes.length,bundleCustody:held.custody};
   });
   const uiRoot=path.join(packageRoot,'remote-access-dist'),uiEntries=['index.html','chat.html'].map(name=>{
     const held=artifact(path.join(uiRoot,name),2*1024*1024);return {name,sha256:held.sha256,size:held.bytes.length,custody:held.custody};

@@ -8,8 +8,8 @@ encryption and device authorization remain mandatory. No viewer VPN is needed.
 
 `AGLIT_DEVICE_TRANSPORT=private` selects Workers VPC. Production code defaults to
 private when this setting is absent. Production Wrangler files now select
-private and retain bindings/ports for the 18 existing device tunnels. These
-source settings still require Worker publication; see live shutdown below.
+private. Device bindings and ports now come from explicit protected operator
+setup rather than a checked-in roster; see Operator setup below.
 Production rejects an explicit `public` mode rather than restoring public fetch
 fallback. Development may still use local transport for HMR.
 
@@ -56,8 +56,7 @@ returns a status-only result after reaching the actual device health handler.
     <device-id> [<device-id> ...]
   ```
 
-  This reads Cloudflare and writes three complete private Wrangler JSON configs
-  plus a manifest. It does not deploy or mutate DNS/tunnels. Discovery selects
+  This reads Cloudflare and writes a protected `routing.json` operator setup file. It does not deploy or mutate DNS/tunnels. Discovery selects
   the configured production hostname exactly: a tunnel can also carry a dev
   hostname on a different local port. Never infer the port from the first rule.
 - Bindings are currently deployed per device. New enrollment needs its binding
@@ -235,3 +234,40 @@ Node's shell fallback could report the version while the native Pipeline child
 could not execute it. Run the installed vendor's `install.js`, verify the actual
 native command/closure, and give the admitted executable a private byte-identical
 copy when its installer hardlinks the download. Preserve prior failed evidence.
+
+## Operator setup
+
+
+Device enrollment and authorization remain mandatory. Source has no device roster,
+API port map, site registration or artifact-builder identity pins.
+
+On the original publisher, configure the protected owner-only file
+`~/.aglit-ai/deployment/public-api/routing.json` (or select an absolute file with
+`AGLIT_PUBLIC_API_ROUTING_CONFIG`). It contains `version: 1` and `workers`, keyed
+by the selected Wrangler config filename. Each entry has `ports` (device ID to
+local API port), `bindings` (existing `DEVICE_VPC_...` names and tunnel IDs),
+`sites` and `routes`. Empty entries are explicit empty setup. Unknown devices
+have no fallback.
+
+`node scripts/deploy/prepare-private-device-routing.cjs --output <private-dir>
+<enrolled-device-id> ...` reads existing tunnels and writes a new `routing.json`;
+it never enrolls a device, changes tunnels, deploys, or creates resources.
+After removing public ingress, discovery requires the exact previously configured
+tunnel/port pair. Install the reviewed file on its original publisher with mode
+0600. Site entries must match the original device's separate private site setup.
+Keep all private setup outside source and public archives. New Cloudflare
+resources still require explicit human approval.
+
+Normal production publication materializes an owner-only effective Wrangler
+config, retaining the source configuration plus this setup. The publication
+snapshot binds the setup and effective config digests; provider-secret collision
+checks and original publication/lease/source checks remain in force. Missing or
+invalid setup stops before upload. Historical receipts keep their original
+commands and are not rewritten. Direct source Wrangler configs intentionally
+contain no installed-device bindings; use the normal guarded publication path.
+
+Artifact handoff uses `~/.aglit-ai/deployment/public-api/builders.json`, optionally
+selected by `AGLIT_PUBLIC_API_BUILDERS_CONFIG`. Set `version: 1`, `defaultBuilder`
+and a `builders` map. Each configured builder retains its exact host, OS user/uid,
+hardware UUID, SSH host fingerprint and absolute source/config/capsule/Node paths.
+Those checks remain mandatory; network reachability never grants access.

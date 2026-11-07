@@ -1,4 +1,3 @@
-import sites from '../../../pipeline-app/data/hosted-sites.json';
 /** Device-local applications explicitly admitted by reviewed deployment metadata.
  * The hostname and port are routing context, never access grants. */
 import type { DeviceHostedSite } from '@aglit-ai/types';
@@ -6,13 +5,19 @@ export type PrivateSite = DeviceHostedSite;
 
 export const SITES_LOGIN_ORIGIN = 'https://sites.aglit.ai';
 // Server deployment metadata must never enter shared contracts or customer runtimes.
-export const PRIVATE_SITES: readonly PrivateSite[] = sites;
+export type SitesCatalogEnv = { AGLIT_HOSTED_SITES?: readonly PrivateSite[] };
+export function configuredPrivateSites(env: SitesCatalogEnv): readonly PrivateSite[] {
+  const sites=env.AGLIT_HOSTED_SITES;
+  if(sites===undefined)return [];
+  if(!Array.isArray(sites)||sites.length>64)throw Error('Invalid site deployment setup');
+  return sites;
+}
 
 export const privateSiteHostname = (site: PrivateSite): string =>
   `${site.name}.${site.deviceId}.sites.aglit.ai`;
 
 /** Unknown, duplicate, malformed or ambiguous registrations stay unavailable. */
-export function resolvePrivateSite(hostname: string, sites = PRIVATE_SITES): PrivateSite | undefined {
+export function resolvePrivateSite(hostname: string, sites: readonly PrivateSite[] = []): PrivateSite | undefined {
   const matches = sites.filter(site =>
     /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(site.name) &&
     /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(site.deviceId) &&

@@ -29,7 +29,7 @@ export function ProviderModelSelector({ employeeId, provider, model, onChange, c
   const { user } = useAuth();
   const settingsDeviceId = useAgentSettingsDeviceId();
   const agentSettingsAction = useAgentSettingsAction();
-  const modelProxyAction = (args: Parameters<typeof executeModelProxyAction>[0]) => executeModelProxyAction({...args,employee_id:args.employee_id??employeeId},settingsDeviceId);
+  const modelProxyAction = (args: Parameters<typeof executeModelProxyAction>[0]) => executeModelProxyAction(args,settingsDeviceId,employeeId);
   const [proxyOpen, setProxyOpen] = useState(false);
   const [accountsOpen, setAccountsOpen] = useState(false);
   const localDesktop = !settingsDeviceId && !getRemoteRuntime().enabled && typeof window !== 'undefined' && typeof (window as unknown as { electronAPI?: { invoke?: unknown } }).electronAPI?.invoke === 'function';

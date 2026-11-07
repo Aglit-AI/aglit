@@ -1,3 +1,4 @@
+import { remoteSecurityBridge } from './utils/remoteSecurityBridge';
 import { captureDeviceViewLaunchIntent } from './utils/deviceViewLaunchIntent';
 import { installMobileDevRefresh } from './config/mobile-dev-refresh';
 import { mobileNativeRuntimeBridge, privateNativeRuntimeBridge } from './api/private-native-runtime';
@@ -273,7 +274,7 @@ root.render(
   <StartupErrorBoundary>
     <QueryClientProvider client={queryClient}>
       {window.location.pathname==='/account/server'?<Suspense fallback={<div role="status">Loading account setup…</div>}><AccountServerPage/></Suspense>:startupSearchParams.get('aglitSecurityCodeWindow') === '1' ? (
-        typeof (window as unknown as { aglitRemoteSecurity?: { request?: unknown } }).aglitRemoteSecurity?.request === 'function'
+        Boolean(remoteSecurityBridge())
           ? <Suspense fallback={null}><RemoteSecurityWindow /></Suspense>
           : <main role="status">Device approval is unavailable. Reopen this request from Aglit on this computer.</main>
       ) : isDedicatedLocalRemoteDesktopHostPath ? (

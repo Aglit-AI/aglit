@@ -66,7 +66,7 @@ run for this change. Chrome was not touched.
 
 `node --check` and `bash -n` passed (`LIFECYCLE_SYNTAX_OK`, execution
 `8e1c8d81-df3b-431f-ba6b-c1e2244d1894`); scoped `git diff --check` passed.
-An unsigned request to `https://mike.tailnet.ts.net/v1/models` returned HTTP
+An unsigned request to `the configured HTTPS upstream/v1/models` returned HTTP
 401 (execution `8083885e-bf19-470d-b60c-352a9a9f43fe`). Live signer state was
 read in execution `e88fe9e7-d306-421b-95ae-febff15a8af4`.
 
@@ -101,17 +101,4 @@ to this trial.
 
 ### Isolated real-upstream diagnostic
 
-Run `node scripts/tools/aglit-codex-signed-proxy-handoff.cjs` for an opt-in
-real-model check. It starts the unchanged signer script with a private Unix
-socket and isolated config/startup-state files, using the existing signing
-credentials without printing them. Only filesystem config/state paths and the
-local listener are redirected by the diagnostic preload; signing, request
-handling, HTTP/2 sessions, remote inference and reload logic remain the actual
-signer implementation. The diagnostic adds no TCP listener and never signals
-the existing signer. It records its child PID and removes its private files
-after terminating that owned child.
-
-It requests Astra with medium reasoning and priority service, changes the
-isolated config during the first stream, and requires both old and stable-route
-responses to complete. This is evidence of signed diagnostic handoff only; it
-does not prove an existing named task migrated or install the new signer.
+Use the configured authenticated upstream and the normal signer lifecycle. The old machine-specific handoff diagnostic is retired.

@@ -1,6 +1,18 @@
-'use strict';
-// Public pins constrain existing authenticated originals; they never grant access.
-const brian=Object.freeze({host:'brian.tailnet.ts.net',user:'aglit',uid:501,hardwareUuid:'C006F342-8736-5BF1-8640-026996E0F51F',sshHostKeySha256:'SHA256:oxunESrYuKV1409wHJoeeYJ8QxfkW+pjlD/Ayct6Xu8',sourceRoot:'/Users/aglit/.aglit-ai/pipelines/public-api/builds/darwin-arm64-node127/reusable-v1/source',configurationRoot:'/Users/aglit/.aglit-ai/pipelines/',capsuleRoot:'/Users/aglit/.aglit-ai/pipelines/public-api/artifact-handoffs',node:'/Users/aglit/.local/bin/node'});
-const mike=Object.freeze({host:'mike.tailnet.ts.net',user:'aglit',uid:501,hardwareUuid:'19DFE615-B38A-5E74-9673-5221EB227312',sshHostKeySha256:'SHA256:tm3Me50nxPbA6WoyitwIuZ1e1AQHxPKG2h8vOwJtOkw',sourceRoot:'/Users/aglit/.aglit-ai/pipelines/public-api/builds/darwin-arm64-node127/reusable-v1/source',configurationRoot:'/Users/aglit/.aglit-ai/pipelines/',capsuleRoot:'/Users/aglit/.aglit-ai/pipelines/public-api/artifact-handoffs',node:'/Users/aglit/.local/bin/node'});
-// The flat Brian policy remains the backwards-compatible default.
-module.exports=Object.freeze({...brian,builders:Object.freeze({mike})});
+"use strict";
+// Trust pins belong to explicitly configured original builders, never a source roster.
+const path=require('node:path'),os=require('node:os');
+const {readOperatorFile}=require('./pipeline-operator-config.cjs');
+const file=process.env.AGLIT_PUBLIC_API_BUILDERS_CONFIG||path.join(os.homedir(),'.aglit-ai/deployment/public-api/builders.json');
+if(!path.isAbsolute(file))throw Error('Absolute builder setup file required');
+const saved=JSON.parse(readOperatorFile(file,{bound:true,optional:false}));
+const selector=/^[a-z0-9][a-z0-9-]{0,63}$/;
+const fail=()=>{throw Error('Configure the original authenticated artifact builder before handoff');};
+if(saved?.version!==1||!selector.test(saved.defaultBuilder)||!saved.builders||typeof saved.builders!=='object'||Array.isArray(saved.builders)||!Object.hasOwn(saved.builders,saved.defaultBuilder))fail();
+for(const [name,policy] of Object.entries(saved.builders)){
+ if(!selector.test(name)||!policy||typeof policy!=='object'||Array.isArray(policy)||Object.keys(policy).sort().join(',')!==['host','user','uid','hardwareUuid','sshHostKeySha256','sourceRoot','configurationRoot','capsuleRoot','node'].sort().join(',')||
+   typeof policy.host!=='string'||!/^[a-z0-9][a-z0-9.-]*$/.test(policy.host)||typeof policy.user!=='string'||!/^[a-z_][a-z0-9_-]*$/.test(policy.user)||!Number.isSafeInteger(policy.uid)||policy.uid<0||
+   typeof policy.hardwareUuid!=='string'||!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(policy.hardwareUuid)||!/^SHA256:[A-Za-z0-9+/]{43}$/.test(policy.sshHostKeySha256)||
+   !['sourceRoot','configurationRoot','capsuleRoot','node'].every(k=>typeof policy[k]==='string'&&path.isAbsolute(policy[k])&&!policy[k].includes('\0')))fail();
+ Object.freeze(policy);
+}
+module.exports=Object.freeze({...saved.builders[saved.defaultBuilder],defaultBuilder:saved.defaultBuilder,builders:Object.freeze(saved.builders)});

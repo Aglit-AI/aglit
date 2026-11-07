@@ -3,12 +3,12 @@ import type { DurableObjectNamespace } from '@cloudflare/workers-types';
 import { teamForDevice, type TeamDefinition } from './team-access-catalog';
 import { requestTeamPolicy, type TeamAccessEnv } from './team-access-state';
 import {
-  PRIVATE_SITES, SITES_LOGIN_ORIGIN, isSitesHostname, privateSiteHostname,
+  configuredPrivateSites, type SitesCatalogEnv, SITES_LOGIN_ORIGIN, isSitesHostname, privateSiteHostname,
   resolvePrivateSite, type PrivateSite,
 } from './sites-catalog';
 import type { SitesPrincipal, SitesSession } from './sites-state';
 
-export type SitesEnv = TeamAccessEnv & { SITES_STATE?: DurableObjectNamespace };
+export type SitesEnv = TeamAccessEnv & SitesCatalogEnv & { SITES_STATE?: DurableObjectNamespace };
 export type AuthorizedPrivateSite = PrivateSite & { team: TeamDefinition; hostname: string; employeeId: string };
 export type SitesGatewayDependencies = {
   /** Consolidated Aglit authentication; may render its metadata-free login UI. */
@@ -126,12 +126,13 @@ function sanitizeRequest(request: Request): Request {
 const html = (value: string) => value.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]!));
 
 /** Install before any tunnel, shell or asset fallback. Non-sites hosts return undefined. */
-export function createSitesGateway(deps: SitesGatewayDependencies, sites: readonly PrivateSite[] = PRIVATE_SITES) {
+export function createSitesGateway(deps: SitesGatewayDependencies, explicitSites?: readonly PrivateSite[]) {
   return async (c: Context): Promise<Response | undefined> => {
     const url = new URL(c.req.url);
     if (!isSitesHostname(url.hostname)) return;
     if (url.protocol !== 'https:') return error(400);
     try {
+      const sites=explicitSites??configuredPrivateSites(c.env as SitesEnv);
       if (url.origin === SITES_LOGIN_ORIGIN) {
         if (c.req.method !== 'GET' || !['/', '/login'].includes(url.pathname)) return error(404);
         const isLogin = url.pathname === '/login';

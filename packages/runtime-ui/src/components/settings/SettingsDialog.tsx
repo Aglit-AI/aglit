@@ -837,7 +837,7 @@ export const SettingsDialog = memo(function SettingsDialog({
 
     const fetchUserSettings = async () => {
       try {
-        const response = await typedApi.get('/system/settings');
+        const response = await typedApi.get('/system/user-settings');
 
         if (response.success && response.settings) {
           const rawProvider =

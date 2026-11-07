@@ -22,7 +22,7 @@ members of its registered team after Aglit login.
    preserve existing user sessions and other sites. Keep its configured local
    destination fixed rather than accepting a visitor-supplied port or URL.
 3. Site registration in v1 is private deployment data: prepare a reviewed entry in
-   `packages/public-api/src/worker/sites-catalog.ts`'s server-only `PRIVATE_SITES` catalog
+   the publisher's protected `routing.json` operator configuration (`AGLIT_PUBLIC_API_ROUTING_CONFIG`)
    with hostname slug `name`, human-readable `displayName`, a short `description`,
    original `deviceId`, and fixed loopback `port`. Shared contracts and public SDK
    examples must contain no actual device, employee, chat or window bindings.
@@ -35,8 +35,8 @@ members of its registered team after Aglit login.
    Prepare the catalog/configuration changes and focused evidence for the
    authorized release; editing source does not prove the private seed or make
    the site live. The backend derives the
-   team and workspace from its trusted device registration. A hostname,
-   workspace ID, claimed role, or caller-supplied identity never grants access.
+   team from its enrolled device registration. A hostname,
+   claimed role, or caller-supplied identity never grants access.
    Do not expose a local server or tunnel as an alternative public URL.
 4. Use the existing generated Aglit SDK client unchanged, with the site origin
    as its base URL and retain the generated `/remote-access/api`

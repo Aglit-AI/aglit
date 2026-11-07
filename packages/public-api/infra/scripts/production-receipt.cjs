@@ -77,7 +77,7 @@ function sourceCheckFailure(held,args,startedAt){
 }
 const rejectedOutput=(held,args)=>inactiveOutput(held,args)==='rejected';
 const reconciliationStatus=outcome=>outcome==='unhealthy'?'reconciled-unhealthy':outcome==='complete'?'reconciled-complete':outcome==='unchanged'?'reconciled-unchanged':outcome==='rejected'?'reconciled-rejected':'reconciled-partial';
-const deploymentArgs=worker=>['deploy',worker.bundle.replace('packages/public-api/',''),'--no-bundle','--config',worker.config];
+const deploymentArgs=worker=>['deploy',worker.bundle.replace('packages/public-api/',''),'--no-bundle','--config',worker.deploymentConfig||worker.config];
 async function run(args,credential,outputFile,logFile,sourceCommit){
   if(!proof.sha.test(sourceCommit)||process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT&&process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==sourceCommit)proof.fail();
   const manager=nativePackageManager('pnpm');
