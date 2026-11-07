@@ -183,7 +183,11 @@ async function start() {
           'import.meta.env.VITE_PUBLIC_API_BASE_URL': JSON.stringify(surface === 'desktop' ? `${origins.appOrigin}/api` : '/api'),
           'import.meta.env.VITE_PUBLIC_CHAT_BASE_URL': JSON.stringify(origins.appOrigin),
         },
-        server: {host: '127.0.0.1', allowedHosts: ['aglit.app', '.aglit.app', 'dev.aglit.ai', '.dev.aglit.ai'], port: 0, strictPort: false, origin: `https://${hostname}`,
+        server: {host: '127.0.0.1', allowedHosts: ['aglit.app', '.aglit.app', 'dev.aglit.ai', '.dev.aglit.ai'], port: 0, strictPort: false,
+          // These listeners serve both retained and current Dev hostnames. Keep
+          // CSS/font assets on the requesting origin instead of pinning them to
+          // the legacy hostname (which violates font-src 'self' on dev.aglit.ai).
+          origin: '',
           hmr: {protocol: 'wss', clientPort: 443, path: `/__vite_hmr_${surface}`}},
       }));
       return server;
