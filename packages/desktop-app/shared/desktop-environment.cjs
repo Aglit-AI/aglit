@@ -8,6 +8,7 @@ function validate(value){const expected=descriptor(value?.environment);if(!value
 function runtimePorts(environment) {
  const {apiPort}=descriptor(environment);
  return {SERVER_PORT:String(apiPort),REMOTE_ACCESS_SERVER_PORT:String(apiPort+1),
+  AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN:'http://127.0.0.1:'+(apiPort+1),VITE_REMOTE_ACCESS_SERVER_PORT:String(apiPort+1),
   REMOTE_CHAT_PORT:String(apiPort+2),REMOTE_WEBHOOK_PORT:String(apiPort+3),ELECTRON_BRIDGE_PORT:String(apiPort+4),
   VITE_API_PORT:String(apiPort),VITE_API_BASE_URL:'http://127.0.0.1:'+apiPort,
   VITE_WEB_APP_PORT:String(apiPort+10),VITE_DESKTOP_APP_PORT:String(apiPort+10)};
