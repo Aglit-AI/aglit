@@ -367,7 +367,10 @@ export class EmployeeManagementService {
       if (!defaults) throw new Error('Installed employee defaults unavailable');
       const employeeId = crypto.randomUUID();
       // A fresh local assignment starts with current defaults, never converted history.
-      await this.storageManager.put('agents', 'list', [{...defaults,id:employeeId}]);
+      const existingProfiles = await this.storageManager.get<AgentConfig[]>('agents', 'list');
+      if (existingProfiles != null && !Array.isArray(existingProfiles))
+        throw new Error('Existing local employee profiles are invalid');
+      await this.storageManager.put('agents', 'list', [...(existingProfiles ?? []), {...defaults,id:employeeId}]);
       identity = writeInstalledEmployeeIdentity(this.storageManager.userDataPath,deviceId,fingerprint,employeeId);
     }
     await this.loadAgentsFromDisk();
