@@ -565,8 +565,9 @@ class FolderSyncCore {
       // offline. Rotate the remaining peers across existing bounded passes.
       const selected=primary?[primary]:[];
       for(let i=0;i<Math.min(primary?1:2,others.length);i++)selected.push(others[(cursor+i)%others.length]);
-      this.peerCursors.set(peerKey,others.length?(cursor+selected.length-(primary?1:0))%others.length:0);
-      const failures=[];let connected=0,pending=selected.length<peers.length;
+      const nextCursor=others.length?(cursor+selected.length-(primary?1:0))%others.length:0;
+      this.peerCursors.set(peerKey,nextCursor);
+      const failures=[];let connected=0,pending=selected.length<peers.length&&nextCursor!==0;
       for(const peer of selected){try{pending=await this.synchronize(record,peer,authentication)||pending;connected++;}catch(error){failures.push(error);}}
       if(failures.length&&!connected)throw failures[0];
       await this.locked(record,async context=>{await this.apply(record,context);context.receipt.failures=0;context.receipt.retry_at=0;
