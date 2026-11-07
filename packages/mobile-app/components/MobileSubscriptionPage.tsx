@@ -1,3 +1,4 @@
+import { MOBILE_TERMS_URL, MOBILE_PRIVACY_URL } from '../config/mobileRuntimeConfig';
 import type { PublicApiSchema } from '@aglit-ai/types';
 import { useState } from 'react';
 import { useMobileLegalDocuments } from './MobileLegalDocuments';
@@ -74,7 +75,7 @@ export function MobileSubscriptionPage({ accountEmail, accessStatus, checking, b
     <Text style={s.details}>{subscriptionCopy.accountTrial} The account trial and any eligible store trial are separate.</Text>
     <TouchableOpacity accessibilityRole="link" style={s.action} onPress={() => void open(Platform.OS === 'ios' ? 'https://apps.apple.com/account/subscriptions' : 'https://play.google.com/store/account/subscriptions')}><Text style={s.actionText}>Manage or cancel subscription</Text></TouchableOpacity>
     {Platform.OS === 'ios' ? <Text accessibilityRole="link" style={[s.legal, s.legalLink]} onPress={() => void open('https://www.apple.com/legal/internet-services/itunes/dev/stdeula/')}>Apple EULA</Text> : null}
-    <Text style={s.legal}>Read our <Text accessibilityRole="link" style={s.legalLink} onPress={() => void open('https://aglit.ai/terms/')}>Aglit Terms</Text> and <Text accessibilityRole="link" style={s.legalLink} onPress={() => void open('https://aglit.ai/privacy/')}>Privacy Policy</Text>.</Text>
+    <Text style={s.legal}>Read our <Text accessibilityRole="link" style={s.legalLink} onPress={() => void open(MOBILE_TERMS_URL)}>Aglit Terms</Text> and <Text accessibilityRole="link" style={s.legalLink} onPress={() => void open(MOBILE_PRIVACY_URL)}>Privacy Policy</Text>.</Text>
     {linkError ? <Text accessibilityRole="alert" style={s.error}>{linkError}</Text> : null}
   </ScrollView></SafeAreaView>;
 }

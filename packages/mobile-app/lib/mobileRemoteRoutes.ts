@@ -203,12 +203,7 @@ export const buildMobileRemoteChatPath = (
   return query ? `${path}?${query}` : path;
 };
 
-const resolveMobileRemoteSurfaceHost = (): string => {
-  const host = getRemoteSurfaceHostUrl().replace(/\/+$/, '').trim();
-  return host.length > 0 ? host : 'https://console.aglit.app';
-};
-
 export const buildMobileRemoteChatUrl = (
   employeeId: string,
   options?: string | MobileRemoteChatPathOptions
-): string => `${resolveMobileRemoteSurfaceHost()}${buildMobileRemoteChatPath(employeeId, options)}`;
+): string => `${getRemoteSurfaceHostUrl()}${buildMobileRemoteChatPath(employeeId, options)}`;
