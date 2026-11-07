@@ -606,8 +606,8 @@ async function startSetupTerminalSession(params: {
   const employeeManagementService = container.resolve<any>('EmployeeManagementService');
   const teamId = await getConfiguredTeamId(storageManager);
   if (!teamId) throw new Error('Configured team is required for a setup terminal');
-  const employeeId = await resolveInitSessionEmployeeId(employeeManagementService, storageManager, null, teamId);
-  if (!employeeId || !(await employeeManagementService.getAgent(employeeId, { skipProviderHydration: true }))) throw new Error('Installed team primary agent is required for setup');
+  const employeeId = await resolveInitSessionEmployeeId(employeeManagementService, null);
+  if (!employeeId || !(await employeeManagementService.getAgent(employeeId, { skipProviderHydration: true }))) throw new Error('Installed employee is required for setup');
   const initialized = await initializeAgentSession({ employeeId, purpose: 'setup-terminal',
     context: 'setup-terminal', userInitiated: true }, {
     employeeManagementService, storageManager,
