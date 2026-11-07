@@ -101,6 +101,10 @@ blocker, or create multiple profiles to reproduce its historical name.
 
 ## Shared physical iPhone ownership
 
+- November 06, 2026 19:18 PST: settings/providers chat `01a1b3d3-00ae-7600-a9eb-c5e6f39dd6c6` RELEASED QA iPhone `00000000-0000000000000000` directly to voice child `01a1b3f9-9dd1-7990-b7dc-dc80e3822189`. Physical Agent Settings overview400 reproduced; source correction pushed in PR3414, post-fix native acceptance pending source binding. Original account/model/history/pairing and pending Mac approval untouched. Dev PID67504 foreground restored; no install/reset/bridge restart. No phone input retained.
+
+- November 06, 2026 19:07 PST: settings/providers chat `01a1b3d3-00ae-7600-a9eb-c5e6f39dd6c6` ACQUIRED QA iPhone `00000000-0000000000000000` after voice owner explicitly released input. Scope: existing Dev22 native settings, provider/source switching and save/close/reopen. Preserve original model/account selection, chats, pairing and pending approvals; no install/reset/bridge restart. Serial input until release.
+
 - November 06, 2026 17:28 PST: chat 01a1b2ee-5fed-7070-8379-9c183f7acd72 RELEASED QA iPhone 00000000-0000000000000000 after native refresh-boundary check. Native update was deferred with keyboard visible; after employee-screen interaction, fresh secure storage/trust/keys/session bootstrap was observed and phone returned to original Agle (Local) remote desktop without code entry. Local saved-chat acceptance not claimed. Original accounts, identities, keys, history, and pending approvals preserved; no install/reset/bridge restart. Task input released; source proof /tmp/aglit-hmr-auth-01a1b2ee/native-refresh-boundary.json.
 
 - November 06, 2026 17:22 PST: chat 01a1b2ee-5fed-7070-8379-9c183f7acd72 REACQUIRED QA iPhone 00000000-0000000000000000 after its recorded release for native reload-boundary verification. Preserve existing This Phone employee, eight saved chats, identities/accounts/keys/approvals; no install/reset/bridge restart.
