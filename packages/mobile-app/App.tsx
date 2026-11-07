@@ -1,5 +1,5 @@
 import { MobileRuntimeBootstrap } from './components/MobileRuntimeBootstrap';
-import { MobileStartupBoundary, MobileStartupStatus } from './components/MobileStartupStatus';
+import { MobileStartupBoundary } from './components/MobileStartupStatus';
 import { getInitialMobileLaunchURL, mobileBrowserLinkURL } from './on-device-computer/browserLinks';
 import { createMobileEmployeeTool } from './on-device-computer/employeeTool';
 import { BrowserAccount, browserAccountOrigin } from './on-device-computer/browserAccount';
@@ -3171,9 +3171,8 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   const renderSurface = () => {
   if (!remoteAuthBootstrapReady || !pendingInvitation.ready || isSwitchingAccount) {
     return (
-      <View style={[styles.safeArea, styles.mobileWebShellLoading]}>
-        <StatusBar style="dark" backgroundColor="#f3f4f7" />
-        <MobileStartupStatus stage={isSwitchingAccount ? 'Switching account' : !remoteAuthBootstrapReady ? 'Restoring your account' : 'Checking invitations'} />
+      <View style={[styles.safeArea, { backgroundColor: '#ffffff' }]}>
+        <StatusBar style="dark" backgroundColor="#ffffff" />
       </View>
     );
   }
