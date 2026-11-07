@@ -6,6 +6,7 @@
   "types": "dist/index.d.ts",
   "aglitPipeline": { "retryScripts": ["build:raw", "deploy:verify-production"] },
   "scripts": {
+    "dependencies:staging": "node ../../scripts/deploy/with-heavy-deploy-lease.js --label public-api-staging-dependencies -- node ../pipeline-app/scripts/install-pipeline-dependencies.cjs --package @aglit-ai/staging-environment",
     "preinstall": "node ../../scripts/install/ensure-pnpm.js",
     "generate:public-api-types": "pnpm --filter @aglit-ai/types run generate:public-api-types",
     "prepare-chat": "node scripts/copy-chat-dist.cjs",
