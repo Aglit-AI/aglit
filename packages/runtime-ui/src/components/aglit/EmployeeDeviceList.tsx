@@ -1,11 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Laptop, MonitorSmartphone, Printer, Smartphone, Tablet } from 'lucide-react';
 import type { RegisteredDeviceDescriptor } from '@aglit-ai/types/device-registration';
 
-import { p1_employeeTools } from '../../generated/tool-client';
-import { useRemoteScopeStore } from '../../stores/remoteScopeStore';
-import { resolveEmployeeSettingsTarget } from './employee-settings-target';
-import { selectEmployeeDeviceInventory } from './employee-device-menu.model';
+import { selectEmployeeHostDeviceInventory } from './employee-device-menu.model';
+import type { EmployeeDeviceInventoryState } from './useEmployeeDeviceInventory';
 
 type DeviceSummary = Pick<RegisteredDeviceDescriptor, 'deviceId' | 'displayName'> & { platform?: string } &
   Partial<Pick<RegisteredDeviceDescriptor, 'kind' | 'icon' | 'availability' | 'capabilities'>>;
@@ -21,41 +19,24 @@ function DeviceIcon({ device }: { device: DeviceSummary }) {
 }
 
 /** Device names and icons share the existing computer model row. */
-export function EmployeeDeviceList({ deviceId, employeeName, selected, knownDevices = [] }: {
+export function EmployeeDeviceList({ deviceId, employeeName, inventory, knownDevices = [], includePrimary = false }: {
   deviceId: string;
   employeeName: string;
-  selected: boolean;
+  inventory?: EmployeeDeviceInventoryState;
+  includePrimary?: boolean;
   knownDevices?: readonly DeviceSummary[];
 }) {
-  const [inventory, setInventory] = useState<{ key: string; devices: RegisteredDeviceDescriptor[] } | null>(null);
-  const epoch = useRemoteScopeStore(state => state.cacheEpoch);
-  const scopeKey = JSON.stringify([deviceId, epoch]);
-
-  useEffect(() => {
-    // Opening the employee menu must not start pairing with every other host.
-    if (!selected) return;
-    let active = true;
-    void (async () => {
-      const scope = await resolveEmployeeSettingsTarget(deviceId);
-      if (!active) return;
-      const result = await p1_employeeTools.employee(
-        { action: 'list_devices', employee_id: scope.employeeId },
-        'Show registered devices on the employee computer row',
-        { deviceId, employeeId: scope.employeeId, persistExecution: false }
-      );
-      if (!active || !result.success || result.isError) return;
-      setInventory({ key: scopeKey, devices: selectEmployeeDeviceInventory(result.data, scope) });
-    })().catch(() => { /* Retain the already-authorized roster summary. */ });
-    return () => { active = false; };
-  }, [deviceId, selected, scopeKey]);
-
-  const devices = (inventory?.key === scopeKey ? inventory.devices : knownDevices)
-    .filter(device => device.deviceId !== deviceId);
+  const saved=selectEmployeeHostDeviceInventory(inventory?.value,deviceId);
+  const devices=(saved ?? knownDevices).filter(device => includePrimary || device.deviceId !== deviceId);
+  const failures=(inventory?.value as {unavailable_devices?:Array<{device_id?:string}>}|undefined)?.unavailable_devices;
+  const unavailable=Array.isArray(failures) && failures.some(device => device.device_id === deviceId);
+  if (!devices.length && (unavailable || inventory?.error))
+    return <span role="status" className="shrink-0 text-neutral-500" title="Saved devices could not be read">Devices unavailable</span>;
   if (!devices.length) return null;
-  return <span aria-label={`Other devices for ${employeeName}`} className="contents">
+  return <span className="contents">
     {devices.map(device => {
       const label = device.displayName + (device.availability === 'offline' ? ' (Offline)' : '');
-      return <span key={device.deviceId} title={label} aria-label={label}
+      return <span key={device.deviceId} title={label} aria-label={`${label}, ${employeeName}`}
         className={`inline-flex shrink-0 items-center gap-1.5 ${device.availability === 'offline' ? 'opacity-40' : ''}`}>
         <DeviceIcon device={device} />
         <span>{label}</span>

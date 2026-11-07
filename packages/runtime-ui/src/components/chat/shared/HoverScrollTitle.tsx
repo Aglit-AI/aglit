@@ -6,11 +6,13 @@ export function HoverScrollTitle({
   className = '',
   holdToScroll = false,
   pixelsPerSecond = 30,
+  label,
 }: {
   children: ReactNode;
   className?: string;
   holdToScroll?: boolean;
   pixelsPerSecond?: number;
+  label?: string;
 }) {
   const viewport = useRef<HTMLSpanElement>(null);
   const text = useRef<HTMLSpanElement>(null);
@@ -93,6 +95,9 @@ export function HoverScrollTitle({
   return (
     <span
       ref={viewport}
+      role={label ? 'group' : undefined}
+      aria-label={label}
+      tabIndex={label ? 0 : undefined}
       className={`block min-w-0 overflow-hidden whitespace-nowrap ${className}`}
       style={
         {

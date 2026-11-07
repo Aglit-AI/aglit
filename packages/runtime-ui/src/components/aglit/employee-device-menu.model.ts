@@ -31,3 +31,16 @@ export function employeeDeviceViewHref(
   url.searchParams.delete('desktopFullscreen');
   return url.pathname + url.search;
 }
+
+/** A host row can only use its unique, authenticated employee inventory. */
+export function selectEmployeeHostDeviceInventory(value: unknown, deviceId: string): RegisteredDeviceDescriptor[] | undefined {
+  const result = value as {success?:unknown;action?:unknown;employees?:Array<{
+    employee_id?:unknown;device_id?:unknown;devices?:RegisteredDeviceDescriptor[];
+  }>} | undefined;
+  if (result?.success !== true || result.action !== 'list_devices' || !Array.isArray(result.employees))
+    return undefined;
+  const matches=result.employees.filter(employee => employee.device_id === deviceId);
+  if(matches.length!==1 || typeof matches[0].employee_id!=='string' || !Array.isArray(matches[0].devices))
+    return undefined;
+  return [...new Map(matches[0].devices.map(device => [device.deviceId,device])).values()];
+}

@@ -1,3 +1,4 @@
+import { listEmployeeDevices } from '../../../../devices/employee-device-inventory';
 import { EmployeeManagementService } from '../../../../agent/employee-management-service';
 import { RemoteAccessService } from '../../../../remote/remote-access-service';
 import { employeeDeviceSettings } from '../../../../devices/employee-device-settings';
@@ -136,16 +137,8 @@ export class EmployeeTool extends BaseTool {
       );
     }
     if (action === 'list_devices') {
-      const roster = await listManagedEmployees(context);
-      const entries = [roster.self, ...(Array.isArray(roster.teammates) ? roster.teammates : [])]
-        .filter((value): value is Record<string, unknown> => Boolean(value && typeof value === 'object'));
-      const selected = typeof args.employee_id === 'string'
-        ? entries.filter(entry => entry.employee_id === args.employee_id) : entries;
-      if (args.employee_id && selected.length !== 1) return this.createErrorResult('Employee is not in the authenticated roster.');
-      return this.createSuccessResult({ success: true, action, employees: selected.map(entry => ({
-         employee_id: entry.employee_id, device_id: entry.device_id, name: entry.name,
-        devices: Array.isArray(entry.registered_devices) ? entry.registered_devices : [],
-      })) });
+      return this.createSuccessResult(await listEmployeeDevices(context,
+        typeof args.employee_id === 'string' ? args.employee_id : undefined));
     }
     if (action === 'list') {
       const roster = await listManagedEmployees(context, args.include_capacity === true);
