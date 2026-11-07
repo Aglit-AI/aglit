@@ -97,6 +97,8 @@ function ensureBinary() {
   }
 
   const buildArgs = ['publish', '-c', buildConfig, '-r', 'win-x64', '--self-contained', 'true'];
+  // Release PDB records embed the native build account's absolute source path.
+  if (!isDevBuild) buildArgs.push('-p:DebugType=None', '-p:DebugSymbols=false');
   log(`Building helper via "dotnet ${buildArgs.join(' ')}"...`);
   const buildResult = spawnSync(dotnetPath, buildArgs, {
     cwd: helperSourceDir,
