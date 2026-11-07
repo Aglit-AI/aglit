@@ -82,7 +82,10 @@ async function command(action){
   }finally{if(fs.existsSync(bundle))fs.unlinkSync(bundle);}
  }
  for(const [local,name] of [[__filename,'entry.cjs'],[path.join(root,'packages/pipeline-app/src/pipeline-build-source.cjs'),'pipeline-build-source.cjs'],[path.join(root,'packages/pipeline-app/src/pipeline-build-source.schema.json'),'pipeline-build-source.schema.json']]){
-  await run('scp',['-q','-o','BatchMode=yes','-o','ConnectTimeout=8','-o','StrictHostKeyChecking=yes',local,config.sshTarget+':'+win.join(bootstrap,name).replaceAll('\\','/')]);
+  const temporary=fs.mkdtempSync(path.join(os.tmpdir(),'aglit-windows-bootstrap-')),file=path.join(temporary,name);
+  try{fs.writeFileSync(file,execFileSync('git',['show',source+':'+path.relative(root,local).split(path.sep).join('/')],{cwd:root}));
+   await run('scp',['-q','-o','BatchMode=yes','-o','ConnectTimeout=8','-o','StrictHostKeyChecking=yes',file,config.sshTarget+':'+win.join(bootstrap,name).replaceAll('\\','/')]);
+  }finally{if(fs.existsSync(file))fs.unlinkSync(file);fs.rmdirSync(temporary);}
  }
  const sourcePaths=execFileSync('git',['ls-tree','-d','--name-only',source],{cwd:root,encoding:'utf8'}).trim().split('\n').filter(p=>!p.startsWith('.'));
  const plan={source,action,runId,configRevision:process.env.AGLIT_PIPELINE_CONFIG_REVISION||sha(source),repository:config.repository,cache:config.cache,sourceOwner:config.sourceOwner,sourceRoot,sourcePaths,bootstrap};
