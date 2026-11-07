@@ -12,7 +12,9 @@ import { teamManagementBrowser } from '../../management/teams/browser';
 import { pipelineShell } from '../../management/pipelines';
 import { pipelineBrowser } from '../../management/pipelines/browser';
 import { mountPipelineRemote } from '../../management/pipelines/remote-browser.mjs';
-import { requestScopedRemoteJson, requestScopedRemoteRaw } from '../../api/scoped-remote-request';
+import { requestScopedRemoteRaw } from '../../api/scoped-remote-request';
+import { useRemoteScopeStore } from '../../stores/remoteScopeStore';
+import { getRemoteUserEmail } from '../../config/api-auth-storage';
 
 /** The existing administration views share the app's origin, session and device-key store. */
 export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
@@ -32,7 +34,7 @@ export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
     root.append(compact, documentModel.querySelector('main')!.cloneNode(true));
     const components = () => managementComponents(root);
     if (view === 'pipelines') {
-      const connection = mountPipelineRemote(root, getRemotePublicApiAuthHeaders, { requestScopedRemoteJson, requestScopedRemoteRaw });
+      const connection = mountPipelineRemote(root, { executeTool, requestScopedRemoteRaw, scopeIdentity: () => JSON.stringify([getRemoteUserEmail(), useRemoteScopeStore.getState().cacheEpoch]) });
       const dispose = pipelineBrowser([], components, root);
       return () => { dispose(); connection.dispose(); root.replaceChildren(); };
     }
