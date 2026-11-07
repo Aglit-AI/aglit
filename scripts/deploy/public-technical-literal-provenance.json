@@ -480,6 +480,18 @@
       "matchOffset": 54,
       "matchBytes": 44,
       "matchSha256": "3c70b65083c7911a093e5c1e8baecb62540f3694417a574b886b7d25f5e0febd"
+    },
+    {
+      "role": "connection-guide-account-example",
+      "category": "email-address",
+      "sourcePath": "packages/root-workspace/skills/aglit-connect-devices/references/connection-guide.md",
+      "sourceSnippet": "For non-interactive callers:\n\n```sh\naglit init --json --name \"Office Mac\" --provider codex --account owner@example.com\n```\n\nReplace the example email with the user's actual account.",
+      "sourceSnippetSha256": "5ab52adc3bceeb87727c608bbb7496292b39f2f0b4ae913774632f8430c12815",
+      "context": "aglit init --json --name \"Office Mac\" --provider codex --account owner@example.com\n",
+      "contextSha256": "bb58fb837676ab38ce6dfadecd57ab40e8f2c9af5865abda394ecde2528c841a",
+      "matchOffset": 65,
+      "matchBytes": 17,
+      "matchSha256": "c8cd3c6427301eaf6665bccacd65ddb614527acc843a15463e3faba57124c351"
     }
   ]
 }
