@@ -38,28 +38,20 @@ function createExternalNodeService(deps,options){
     try{await handle.close();held.delete(row.id);delete row.custodyReleasePending;return true;}
     catch{row.custodyReleasePending=true;row.reason='Actual native command closed but its original parent lease release remains unconfirmed';saveRow(row);return false;}
   }
-  async function repairOnOriginalDevice(row){
-    if(row.hostExecution||row.kind!=='command'||!row.repairContext||row.repairFinished)return false;
-    const policy=row.repairContext.policy??{enabled:true,notify:true};
-    if((policy.enabled!==true||deps.isDraining())&&!isRepairActive(row.repair))return false;
-    if(!row.repairNativeReceipt){
-      if(!['failed','interrupted'].includes(row.status))return false;
-      const key=sha([row.sourceDeviceId,row.pipelineId,row.runId,row.nodeKey,row.sourceCommit].join('\0'));
-      index.repairClaims||={};if(index.repairClaims[key]&&index.repairClaims[key]!==row.id)return false;
-      index.repairClaims[key]=row.id;save();
-      row.repairNativeReceipt=Object.fromEntries(['status','completedAt','exitCode','closureConfirmed','executionStarted','reason'].filter(key=>row[key]!==undefined).map(key=>[key,row[key]]));saveRow(row);
-    }
+  async function observeRetainedRepair(row){
+    if(row.hostExecution||row.kind!=='command'||!row.repair||!row.repairContext||!row.repairNativeReceipt||row.repairFinished)return false;
+    const policy={enabled:false,notify:false};
     const context={...row.repairContext,reason:row.repairNativeReceipt.reason||'Native command failed; inspect its original log',readOnly:row.repairNativeReceipt.closureConfirmed!==true,attemptId:row.id};
     const result=await stepRepair({holder:row,policy,context,adapter:options.agentAdapter,save:()=>saveRow(row),now:instant});
     if(row.repair?.task)row.task=copy(row.repair.task);
-    if(result.active){row.status='running';row.closureConfirmed=false;row.reason='Automatic repair is running on the original execution device';saveRow(row);return true;}
+    if(result.active){row.status='running';row.closureConfirmed=false;row.reason='Waiting for the previously started repair task';saveRow(row);return true;}
     Object.assign(row,row.repairNativeReceipt);row.repairFinished=true;
     const outcome=row.repair?.result||{kind:'aglit-pipeline-repair-v1',sourceCommit:row.sourceCommit,commandId:row.nodeKey,outcome:'blocked',retrySafe:false,summary:row.repair?.summary||'Original-device repair unavailable',evidence:[]};
     // Keep the original native receipt/exit. The origin separately admits a fresh retry.
     row.result={message:JSON.stringify(outcome),truncated:false};row.reason=outcome.summary;saveRow(row);return false;
   }
   async function observe(row){
-    if(row.repairNativeReceipt){if(!row.repairFinished&&await repairOnOriginalDevice(row))return;if(row.repairFinished){if(row.closureConfirmed===true&&await releaseParentCustody(row)){index.active=index.active.filter(id=>id!==row.id);save();}return;}}
+    if(row.repairNativeReceipt){if(!row.repairFinished&&await observeRetainedRepair(row))return;if(row.repairFinished){if(row.closureConfirmed===true&&await releaseParentCustody(row)){index.active=index.active.filter(id=>id!==row.id);save();}return;}}
     if(row.custodyReleasePending){if(await releaseParentCustody(row)){if(row.closureConfirmed===true&&(row.status!=='waiting'||row.executionStarted===true&&row.exitCode===0&&row.result))index.active=index.active.filter(id=>id!==row.id);saveRow(row);save();}else return;}
     if(row.hostExecution)return;
     if(!['running','interrupted'].includes(row.status)||!row.attemptDirectory)return;
@@ -81,7 +73,7 @@ function createExternalNodeService(deps,options){
       row.completedAt=receipt.completedAt;
       if(Number.isInteger(receipt.exitCode))row.exitCode=receipt.exitCode;
       if(receipt.error)row.reason=receipt.error;
-      if(row.status==='failed'||row.status==='interrupted'){if(await repairOnOriginalDevice(row)){saveRow(row);return;}}
+      if(row.status==='failed'||row.status==='interrupted'){if(await observeRetainedRepair(row)){saveRow(row);return;}}
       if(row.closureConfirmed){if(!await releaseParentCustody(row)){saveRow(row);return;}if(row.status==='waiting'&&!(receipt.executionStarted===true&&receipt.exitCode===0&&receipt.result))row.notBefore=Date.now()+30000;else index.active=index.active.filter(id=>id!==row.id);save();}
       saveRow(row);
     }else if(receipt.status==='running'){saveRow(row);}
@@ -222,7 +214,7 @@ function createExternalNodeService(deps,options){
       if(error.pipelineControllerDraining===true){row.status='waiting';row.executionStarted=false;row.closureConfirmed=true;row.reason='Pipeline controller is updating before native execution';row.notBefore=Date.now()+5000;saveRow(row);await releaseParentCustody(row);return publicReceipt(row);}
       const closed=error.pipelineNativeExecutionNotStarted===true||!admissionStarted&&!error.nativeClosureUnconfirmed;
       if(closed)row.executionStarted=false;row.status=closed?'failed':'interrupted';row.reason=String(error.message||error).slice(0,1000);row.closureConfirmed=closed;row.completedAt=instant();saveRow(row);
-      if(handle&&!held.has(row.id))held.set(row.id,handle);if(await repairOnOriginalDevice(row))return publicReceipt(row);
+      if(handle&&!held.has(row.id))held.set(row.id,handle);if(await observeRetainedRepair(row))return publicReceipt(row);
       if(closed){if(await releaseParentCustody(row)){index.active=index.active.filter(id=>id!==row.id);save();}}
       return publicReceipt(row);
     }
