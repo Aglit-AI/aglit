@@ -29,8 +29,9 @@ VRM uses its aa expression. Null amplitude uses the default mouth envelope.
 The renderer honors reduced motion and uses authenticated SecureMedia loading.
 No separate microphone, TTS connection or speech session is created.
 
-LucasAvatarScene is the default adapter, exporting LUCAS_AVATAR and accepting an
-optional asset override. Replace that asset prop to connect another character.
+ChatDialog uses AvatarScene directly and passes the selected asset from its
+scoped storybook settings. Default Lucas assets belong to the preset catalog,
+not to a character-specific scene component.
 For persisted agent-controlled changes the existing p1_avatar tool supports
 get/set_avatar/set_background/set_voice/create_action/play_action, import_asset,
 download_asset and export;

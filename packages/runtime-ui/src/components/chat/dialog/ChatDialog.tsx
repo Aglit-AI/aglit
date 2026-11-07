@@ -1,7 +1,7 @@
 import { AvatarBackdrop } from '../avatar/AvatarBackdrop';
 import { resolveAvatarVoice } from '../avatar/resolveAvatarVoice';
 import { defaultStorybookForEmployee, withStorybookVoiceDefaults } from '@aglit-ai/types';
-import { LucasAvatarScene } from '../avatar/LucasAvatarScene';
+import { AvatarScene } from '../avatar/AvatarScene';
 import { useStorybook } from '../avatar/useStorybook';
 import { useCodexVoiceAvailability } from '../../../hooks/useCodexVoiceAvailability';
 import { ToolPreviewScopeContext } from '../tool-previews/ToolPreviewScopeContext';
@@ -7039,7 +7039,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       )}
       {isVoiceMode && avatarVisible && (
         <div className="absolute inset-0 z-10 flex flex-col overflow-hidden">
-          <LucasAvatarScene actions={avatarSettings.actions} activeAction={avatarSettings.activeAction} asset={avatarSettings.avatar} background={{ color: 'transparent' }} speaking={effectiveTTSPlaying} listening={recordingState === 'recording' && micAudioLevel > 0.08 && !effectiveTTSPlaying} processing={effectiveLoading && !effectiveTTSPlaying} inputActivityAt={avatarInputActivityAt} audioLevel={outputAudioLevel} />
+          <AvatarScene actions={avatarSettings.actions} activeAction={avatarSettings.activeAction} asset={avatarSettings.avatar} background={{ color: 'transparent' }} speaking={effectiveTTSPlaying} listening={recordingState === 'recording' && micAudioLevel > 0.08 && !effectiveTTSPlaying} processing={effectiveLoading && !effectiveTTSPlaying} inputActivityAt={avatarInputActivityAt} audioLevel={outputAudioLevel} />
         </div>
       )}
       <div className={isVoiceMode && avatarVisible ? 'invisible pointer-events-none relative flex flex-1 min-h-0 flex-col' : 'relative flex flex-1 min-h-0 flex-col'} aria-hidden={isVoiceMode && avatarVisible || undefined} inert={isVoiceMode && avatarVisible || undefined}>
