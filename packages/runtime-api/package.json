@@ -111,6 +111,10 @@
       "types": "./provider/codex-history.d.cts",
       "default": "./provider/codex-history.cjs"
     },
+    "./provider/session-lifecycle": {
+      "types": "./provider/session-lifecycle.d.cts",
+      "default": "./provider/session-lifecycle.cjs"
+    },
     "./provider/conversation-history": {
       "types": "./provider/conversation-history.d.cts",
       "default": "./provider/conversation-history.cjs"
@@ -182,6 +186,9 @@
       ],
       "provider/history-import": [
         "provider/history-import/import-provider-codex.d.cts"
+      ],
+      "provider/session-lifecycle": [
+        "provider/session-lifecycle.d.cts"
       ],
       "provider/conversation-history": [
         "provider/conversation-history.d.cts"
