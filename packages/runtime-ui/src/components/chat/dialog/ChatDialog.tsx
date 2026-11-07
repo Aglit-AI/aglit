@@ -3778,15 +3778,44 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     isVoiceMode && avatarVisible,
     avatarDefaults
   );
-  useEffect(() => { setAvatarVisible(false); }, [employeeId, sessionIdForStreams, isVoiceMode]);
-  const avatarMonitorActive = isVoiceMode && avatarVisible && Boolean(avatarSettings.background.monitor || avatarSettings.background.mobile?.monitor);
-  const avatarPresentationWasEnabled = useRef(false);
+  const avatarScopeKey = JSON.stringify([employeeId, sessionIdForStreams, effectiveRemoteDeviceId]);
+  const avatarVisibilityScope = useRef({ key: avatarScopeKey, voice: isVoiceMode });
   useEffect(() => {
-    if (!sessionIdForStreams || (!isVoiceMode && !avatarPresentationWasEnabled.current)) return;
-    avatarPresentationWasEnabled.current = isVoiceMode && avatarVisible;
-    void runAvatarTool({ action: 'set_enabled', enabled: isVoiceMode && avatarVisible }).catch(() => {});
-    return () => { if (isVoiceMode && avatarVisible) void runAvatarTool({ action: 'set_enabled', enabled: false }).catch(() => {}); };
-  }, [runAvatarTool, sessionIdForStreams, isVoiceMode, avatarVisible]);
+    const previous = avatarVisibilityScope.current;
+    if (previous.key !== avatarScopeKey || previous.voice !== isVoiceMode) setAvatarVisible(false);
+    avatarVisibilityScope.current = { key: avatarScopeKey, voice: isVoiceMode };
+  }, [avatarScopeKey, isVoiceMode]);
+  const avatarMonitorActive = isVoiceMode && avatarVisible && Boolean(avatarSettings.background.monitor || avatarSettings.background.mobile?.monitor);
+  const avatarPresentation = useRef<{
+    key: string;
+    enabled: boolean;
+    run: typeof runAvatarTool;
+    cleanup?: ReturnType<typeof setTimeout>;
+  } | null>(null);
+  useEffect(() => {
+    const previous = avatarPresentation.current;
+    if (previous?.cleanup) clearTimeout(previous.cleanup);
+    if (previous?.key !== avatarScopeKey && previous?.enabled) {
+      void previous.run({ action: 'set_enabled', enabled: false }).catch(() => {});
+    }
+    const enabled = isVoiceMode && avatarVisible;
+    // Refresh reruns effects with preserved state. Publish only real mode/scope changes.
+    if (sessionIdForStreams && (
+      previous?.key === avatarScopeKey ? previous.enabled !== enabled : enabled
+    )) void runAvatarTool({ action: 'set_enabled', enabled }).catch(() => {});
+    const presentation = { key: avatarScopeKey, enabled, run: runAvatarTool } as NonNullable<typeof avatarPresentation.current>;
+    avatarPresentation.current = presentation;
+    return () => {
+      // A same-instance setup cancels this during Refresh/StrictMode. A real unmount
+      // still clears the hint through the original, explicitly scoped avatar tool.
+      presentation.cleanup = setTimeout(() => {
+        if (avatarPresentation.current === presentation && presentation.enabled) {
+          void presentation.run({ action: 'set_enabled', enabled: false }).catch(() => {});
+          presentation.enabled = false;
+        }
+      }, 0);
+    };
+  }, [runAvatarTool, avatarScopeKey, sessionIdForStreams, isVoiceMode, avatarVisible]);
   const resolveVoiceProviderSettings = useCallback(
     async () => {
       const provider = await resolveTeamRealtimeVoiceSettings(

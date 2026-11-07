@@ -234,8 +234,16 @@ export function useOAuthRealtimeVoice(
     },
     [stop, readPreference]
   );
+  const mountedVoiceDevice = useRef(options.runtimeDeviceId);
+  const voiceDisposal = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
-    return stop;
+    if (voiceDisposal.current !== null) clearTimeout(voiceDisposal.current);
+    voiceDisposal.current = null;
+    if (mountedVoiceDevice.current !== options.runtimeDeviceId) stop();
+    mountedVoiceDevice.current = options.runtimeDeviceId;
+    // Preserve the same call across React Refresh/StrictMode effect replay.
+    // A real unmount still releases microphone and native ownership promptly.
+    return () => { voiceDisposal.current = setTimeout(stop, 0); };
   }, [options.runtimeDeviceId, stop]);
   useEffect(() => {
     const nativeFailed = (event: Event) => {
@@ -268,7 +276,6 @@ export function useOAuthRealtimeVoice(
     return () => {
       window.removeEventListener('pagehide', endBrowserPage);
       document.removeEventListener('visibilitychange', endWhenHidden);
-      stop();
     };
   }, [stop]);
   useEffect(() => {
