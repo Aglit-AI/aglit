@@ -222,7 +222,7 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
       if(typeof section!=='string'||!fields[section]||Object.keys(args).some(key=>!['action','employee_id','section',...(write?fields[section]:[])].includes(key)))throw Error('Invalid native settings fields');
       if(write&&section==='overview')throw Error('Agent overview is read-only');
       if(!write){
-        if(section==='overview'){const input:PrivateNativeRuntimeRequest={version:1,operationId:'getAgent',pathParams:{employeeId:sessions.employeeId},query:{}};admit(input);return {action:args.action,success:true,employeeId:sessions.employeeId,...await nativeSettingsOperation(input)};}
+        if(section==='overview'){const input:PrivateNativeRuntimeRequest={version:1,operationId:'getAgent',pathParams:{employeeId:sessions.employeeId},query:{}};admit(input);return {action:args.action,success:true,employeeId:sessions.employeeId,agent:agent()};}
         if(section==='name')return {action:args.action,success:true,employeeId:sessions.employeeId,name:options.state().assistant_name};
         if(section==='prompt')return {action:args.action,success:true,employeeId:sessions.employeeId,systemPrompt:options.state().system_prompt??''};
         if(section==='approvals')return {action:args.action,success:true,employeeId:sessions.employeeId,settings:{enableAutopilotByDefault:options.settings?.().enableAutopilotByDefault??false,riskInstructions:options.settings?.().riskInstructions??''}};
