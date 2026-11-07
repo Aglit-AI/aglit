@@ -98,7 +98,7 @@ function selectStagingSource(owner) {
   fs.mkdirSync(directory,{recursive:true,mode:0o700}); files.directory(directory,true);
   const value = {kind:'build-only-immutable-input-projection',owner,sourceCommit:source,canonicalAuthoringRoot:root,
     sourceRoot:path.join(directory,'source'),createdAtUnix:Date.now()/1000,
-    nativeVersion:require('./package-release-version.cjs').packageVersion(root,'desktop-app',source,false),role:'operator-authorized-npm-staging',
+    nativeVersion:require('./package-release-version.cjs').packageVersion(root,'desktop-app',source,true),role:'operator-authorized-npm-staging',
     sourceTree:git(['rev-parse',source+'^{tree}']),masterAtSelection:entries.get('refs/heads/master')};
   files.exclusive(path.join(directory,'selection.json'),json(value));
   return {sourceCommit:source,sourceTree:value.sourceTree,selected:true,productionAccepted:false};

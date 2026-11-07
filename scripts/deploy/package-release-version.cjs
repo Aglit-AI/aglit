@@ -16,4 +16,10 @@ function packageVersion(root,packageName,source,continuous=false){
  if(git(['rev-parse','--is-shallow-repository'])!=='false')throw Error('release-version-history');
  return continuousVersion(manifest.version,Number(git(['rev-list','--count',source])));
 }
-module.exports={continuousVersion,packageVersion};
+// Version selection is separate from native build/publication authority.
+function continuousSource(source,environment=process.env){
+ return environment.AGLIT_PACKAGE_CD_SOURCE_COMMIT===source ||
+  environment.AGLIT_STAGING_QUALIFICATION_REF==='refs/heads/dev' &&
+  environment.AGLIT_STAGING_QUALIFICATION_COMMIT===source;
+}
+module.exports={continuousVersion,packageVersion,continuousSource};

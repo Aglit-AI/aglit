@@ -1103,7 +1103,7 @@ def inspect_entry(name, stream, length, depth, asar_context=None):
 
 def _inspect_entry(name, stream, length, depth, asar_context=None):
     public_path(name)
-    if name == 'dist/models/aglit-original.vrm' and TECHNICAL_LITERAL_PROVENANCE is not None:
+    if name in ('dist/models/aglit-original.vrm', 'dist/models/lucas-transparent-v2.png') and TECHNICAL_LITERAL_PROVENANCE is not None:
         need(0 < length <= 32 * 1024**2, 'source-vrm-proof')
         body = stream.read(length + 1)
         need(len(body) == length, 'entry-size')

@@ -334,7 +334,7 @@ class Provenance:
                             if rule['_snippet'] in blobs.get(rule['sourcePath'], b''))
 
     def vrm_ranges(self, member, body):
-        return _vrm_png_ranges(self._source, member, body)
+        return _vrm_png_ranges(self._source, member, body) or _png_source_ranges(self._source, member, body)
 
     def applies(self, member, platform):
         return any(_member_matches(rule['sourcePath'], member, platform, rule['role'])
@@ -451,3 +451,54 @@ def _vrm_png_ranges(source, member, body):
                 or len(decoded) != expected_size or any(value > 4 for value in decoded[::4096 * 4 + 1])):
             raise ValueError('Original decoded texture framing required')
     return tuple((start, end) for start, end, *_ in spans)
+
+
+def _png_source_ranges(source, member, body):
+    # One further measured compressed IDAT occurrence in the original image.
+    # This is an exact source/context span proof, never a PNG/hash exemption.
+    if (member != 'dist/models/lucas-transparent-v2.png' or len(body) != 244699
+            or _sha(body) != '498234dee3c8aa80bf3331d3c0a8fbad0d569b72ca0d6e9baf39e1f01bf2a99c'):
+        return ()
+    import os
+    import struct
+    import subprocess
+    import zlib
+    asset, oid = 'packages/desktop-app/public/models/lucas-transparent-v2.png', '75b6e9d4b5336f95b1f942fb413e98445195c6ad'
+    found = subprocess.run(['git', '--no-replace-objects', 'ls-tree', '-z', source, '--', asset],
+                           cwd=pathlib.Path(__file__).resolve().parents[2], stdin=subprocess.DEVNULL,
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20,
+                           env={**os.environ, 'GIT_NO_LAZY_FETCH': '1', 'GIT_OPTIONAL_LOCKS': '0'})
+    if (found.returncode != 0 or found.stdout != ('100644 blob ' + oid + '\t' + asset + '\0').encode()
+            or hashlib.sha1(b'blob ' + str(len(body)).encode() + b'\0' + body).hexdigest() != oid
+            or body[:8] != b'\x89PNG\r\n\x1a\n'):
+        raise ValueError('Original image source required')
+    start, end = 50377, 50383
+    if (_sha(body[start:end]) != 'c635bfede595339f63922f72cea81181af070070af7b7cba85dca70a29842a89'
+            or _sha(body[start-32:end+32]) != '81a3d748cfaa05eb982a1b10ae5b8f66bee2aded8fecc29ece047d72802cfe87'):
+        raise ValueError('Original compressed image context required')
+    position, parts, inside, ended = 8, [], False, False
+    while position < len(body):
+        size = struct.unpack('>I', body[position:position+4])[0]
+        kind, chunk = body[position+4:position+8], body[position+8:position+8+size]
+        if position + size + 12 > len(body):
+            raise ValueError('Closed image framing required')
+        crc = struct.unpack('>I', body[position+8+size:position+12+size])[0]
+        if zlib.crc32(kind+chunk) & 0xffffffff != crc:
+            raise ValueError('Original image CRC required')
+        if position == 8 and (kind != b'IHDR' or struct.unpack('>IIBBBBB',chunk) != (480,480,8,6,0,0,0)):
+            raise ValueError('Original image dimensions required')
+        if kind == b'IDAT':
+            parts.append(chunk)
+            inside |= position+8 <= start < end <= position+8+size
+        if kind == b'IEND':
+            if size != 0 or position+12 != len(body):
+                raise ValueError('Closed image required')
+            ended = True
+        position += size+12
+    decoder = zlib.decompressobj()
+    expected_size = 480 * (480*4+1)
+    decoded = decoder.decompress(b''.join(parts),expected_size+1)
+    if (not inside or not ended or not decoder.eof or decoder.unused_data or decoder.unconsumed_tail
+            or len(decoded) != expected_size or any(value>4 for value in decoded[::480*4+1])):
+        raise ValueError('Original decoded image required')
+    return ((start,end),)
