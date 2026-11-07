@@ -10,6 +10,7 @@
     "verify": "pnpm --dir ../public-api run deploy:verify-staging"
   },
   "dependencies": {
-    "@aglit-ai/public-api": "workspace:*"
+    "@aglit-ai/public-api": "workspace:*",
+    "@aglit-ai/server": "workspace:*"
   }
 }

@@ -10,6 +10,8 @@ const {deploymentPolicy,validateDeploymentEnvironment}=require('../../public-api
 const {accountAuthProviders}=require('../../public-api/src/auth/provider-spi.ts');
 const {readPrivate,privateDirectory,createPrivate}=require('./private-files.cjs');
 const {verifyLicense}=require('./license.cjs');
+const {providerSettings,bindProviderSecrets}=require('./provider-settings.cjs');
+const {developmentTailscaleOrigin}=require('../../public-api/src/worker/remote-access/private-device-transport.ts');
 async function main(){
  const {values,positionals}=parseArgs({allowPositionals:true,options:{config:{type:'string'},'state-dir':{type:'string'},'secrets-file':{type:'string'},license:{type:'string'},'probe-auth':{type:'boolean'},help:{type:'boolean'}}});
  if(values.help){console.log('aglit-server connect --config PRIVATE-CONNECTOR-FILE\naglit-server <start|check> --config FILE --state-dir DIRECTORY [--license FILE] [--secrets-file FILE]\nOptional enterprise license disables login reporting. Unix, Node24+. Listener is loopback-only.');return;}
@@ -18,9 +20,9 @@ async function main(){
  if(command==='connect'){if(positionals.length!==1||!values.config||Object.keys(values).some(k=>k!=='config'))throw Error('server_arguments_required');await connectDevice(values.config);return;}
  if(positionals.length!==1||!['start','check'].includes(command)||!values.config||!values['state-dir'])throw Error('server_arguments_required');
  const source=JSON.parse(fs.readFileSync(path.resolve(values.config),'utf8'));
- if(!source||Object.keys(source).some(k=>!['publicOrigin','port','deviceTransport','deviceApiOrigin','allowLoopbackHttp','allowedLoginDomains','authProviders','clientOrigins','loginReporting'].includes(k))||typeof source.publicOrigin!=='string'||!Number.isSafeInteger(source.port)||source.port<1024||source.port>65535||source.allowLoopbackHttp!==undefined&&typeof source.allowLoopbackHttp!=='boolean'||!Array.isArray(source.authProviders)||!Array.isArray(source.allowedLoginDomains)||source.allowedLoginDomains.some(d=>typeof d!=='string'))throw Error('invalid_server_config');
+ if(!source||Object.keys(source).some(k=>!['publicOrigin','port','deviceTransport','deviceApiOrigin','allowLoopbackHttp','allowedLoginDomains','authProviders','clientOrigins','loginReporting','builtinAuth','billing','environment','tailscaleOrigins'].includes(k))||typeof source.publicOrigin!=='string'||!Number.isSafeInteger(source.port)||source.port<1024||source.port>65535||source.allowLoopbackHttp!==undefined&&typeof source.allowLoopbackHttp!=='boolean'||!Array.isArray(source.authProviders)||!Array.isArray(source.allowedLoginDomains)||source.allowedLoginDomains.some(d=>typeof d!=='string'))throw Error('invalid_server_config');
  const relayEnabled=source.deviceTransport===undefined||source.deviceTransport==='relay';
- if(!relayEnabled&&(source.deviceTransport!=='public'||typeof source.deviceApiOrigin!=='string'))throw Error('invalid_device_ingress');
+ if(!relayEnabled&&!['public','tailscale'].includes(source.deviceTransport)||source.deviceTransport==='public'&&typeof source.deviceApiOrigin!=='string')throw Error('invalid_device_ingress');
  const origin=new URL(source.publicOrigin);
  if(origin.origin!==source.publicOrigin||origin.username||origin.password)throw Error('invalid_server_origin');
  const packageRoot=path.resolve(__dirname,'..');
@@ -28,6 +30,15 @@ async function main(){
  sensitivePath(values['state-dir']);if(values['secrets-file'])sensitivePath(values['secrets-file']);
  const license=values.license?verifyLicense(sensitivePath(values.license),source.publicOrigin):null;
  const vars={AGLIT_DEPLOYMENT_MODE:'self-hosted',AGLIT_BILLING_PROVIDER:'disabled',AGLIT_APP_ORIGIN:source.publicOrigin,AGLIT_AUTH_ALLOW_LOOPBACK_HTTP:source.allowLoopbackHttp?'1':'0',AGLIT_SELF_HOSTED_LOGIN_DOMAINS:source.allowedLoginDomains.join(','),AGLIT_AUTH_PROVIDERS:JSON.stringify(source.authProviders),DOMAIN_NAME:origin.hostname,ENVIRONMENT:origin.protocol==='https:'?'production':'development',AGLIT_DEVICE_TRANSPORT:'public',AGLIT_DATADOG_LOGS_ENABLED:'0',AGLIT_DATADOG_METRICS_ENABLED:'0'};
+ const configured=providerSettings(source);Object.assign(vars,configured.vars);
+ if(source.environment!==undefined){if(!['production','staging','development'].includes(source.environment))throw Error('invalid_server_config');vars.ENVIRONMENT=source.environment;}
+ const classification=JSON.parse(fs.readFileSync(path.join(__dirname,'build-classification.json'),'utf8'));
+ if(classification.version!==1||typeof classification.qualificationOnly!=='boolean'||classification.qualificationOnly&&!['development','staging'].includes(vars.ENVIRONMENT))throw Error('invalid_server_config');
+ if(source.deviceTransport==='tailscale'){
+  if(!['staging','development'].includes(vars.ENVIRONMENT)||!source.tailscaleOrigins||typeof source.tailscaleOrigins!=='object'||Array.isArray(source.tailscaleOrigins)||Object.keys(source.tailscaleOrigins).length>128)throw Error('invalid_device_ingress');
+  vars.AGLIT_DEVICE_TRANSPORT='private';vars.AGLIT_DEV_TAILSCALE_ORIGINS=source.tailscaleOrigins;
+  for(const id of Object.keys(source.tailscaleOrigins)){if(!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(id)||!developmentTailscaleOrigin(vars,id))throw Error('invalid_device_ingress');}
+ }else if(source.tailscaleOrigins!==undefined)throw Error('invalid_device_ingress');
  if(source.deviceApiOrigin!==undefined){if(typeof source.deviceApiOrigin!=='string'||!source.deviceApiOrigin.includes('{deviceId}'))throw Error('invalid_device_ingress');const u=new URL(source.deviceApiOrigin.replaceAll('{deviceId}','device'));if(u.username||u.password||u.search||u.hash||u.pathname!=='/'||(u.protocol!=='https:'&&!(source.allowLoopbackHttp&&u.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(u.hostname))))throw Error('invalid_device_ingress');vars.AGLIT_DEVICE_API_ORIGIN=source.deviceApiOrigin;}
  const reporting=source.loginReporting;
  if(reporting!==undefined){
@@ -40,14 +51,15 @@ async function main(){
  const policy=deploymentPolicy(vars);
  if(policy.oidc.some(p=>p.clientSecretEnv&&(!/^AUTH_[A-Z][A-Z0-9_]*$/.test(p.clientSecretEnv)||p.clientSecretEnv in vars||p.clientSecretEnv.startsWith('AGLIT_')||['SESSION_HMAC_SECRET','ENVIRONMENT','DOMAIN_NAME','PUBLIC_API_HTTP_CONFIG'].includes(p.clientSecretEnv))))throw Error('invalid_provider_secret_binding');
  const secrets=values['secrets-file']?parse(readPrivate(path.resolve(values['secrets-file']))):{};
- const allowed=new Set(policy.oidc.map(p=>p.clientSecretEnv).filter(Boolean));if(reporting)allowed.add(reporting.tokenEnv);
+ const allowed=new Set([...policy.oidc.map(p=>p.clientSecretEnv).filter(Boolean),...configured.secretNames]);if(reporting)allowed.add(reporting.tokenEnv);
  for(const [name,value]of Object.entries(secrets))if(!allowed.has(name)||!value.trim())throw Error('unexpected_or_empty_secret_binding');
+ const builtinSecrets=bindProviderSecrets(configured,secrets);
  if(!license&&reporting&&!secrets[reporting.tokenEnv])throw Error('login_reporting_secret_required');
  const state=path.resolve(values['state-dir']);
  if(command==='check'){
   const missing=policy.oidc.filter(p=>p.clientSecretEnv&&!secrets[p.clientSecretEnv]);
   if(missing.length)throw Error('provider_secret_required');
-  if(values['probe-auth']){for(const provider of accountAuthProviders(vars).describe()){try{await accountAuthProviders(vars).get(provider.id).authorizationUrl({redirectUri:source.publicOrigin+'/auth/providers/'+provider.id+'/callback',state:crypto.randomBytes(32).toString('base64url'),nonce:crypto.randomBytes(32).toString('base64url'),codeChallenge:crypto.randomBytes(32).toString('base64url')});}catch{throw Error('auth_discovery_probe_failed');}}console.log('Configured auth discovery endpoints verified. No credentials transmitted.');}
+  if(values['probe-auth']){for(const provider of accountAuthProviders(vars).describe()){if(provider.protocol!=='oidc')continue;try{await accountAuthProviders(vars).get(provider.id).authorizationUrl({redirectUri:source.publicOrigin+'/auth/providers/'+provider.id+'/callback',state:crypto.randomBytes(32).toString('base64url'),nonce:crypto.randomBytes(32).toString('base64url'),codeChallenge:crypto.randomBytes(32).toString('base64url')});}catch{throw Error('auth_discovery_probe_failed');}}console.log('Configured OIDC discovery endpoints verified; native login remains an acceptance check. No credentials transmitted.');}
   console.log('Configuration valid. No credentials displayed.');return;
  }
  // Validate before creating keys, storage or a listener. Ambient secrets are never bindings.
@@ -65,15 +77,24 @@ async function main(){
   const keys=JSON.parse(readPrivate(file));
   if(Object.keys(keys).sort().join(',')!=='AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY,AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY,SESSION_HMAC_SECRET'||typeof keys.SESSION_HMAC_SECRET!=='string'||keys.SESSION_HMAC_SECRET.length<32)throw Error('installation_keys_invalid');
   try{const key=crypto.createPrivateKey({key:Buffer.from(keys.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY,'base64'),format:'der',type:'pkcs8'});if(key.asymmetricKeyType!=='rsa'||key.asymmetricKeyDetails.modulusLength<2048||crypto.createPublicKey(key).export({format:'der',type:'spki'}).toString('base64')!==keys.AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY)throw Error();}catch{throw Error('installation_keys_invalid');}
-  if(validateDeploymentEnvironment({...vars,...secrets,...keys}).length)throw Error('server_configuration_incomplete');
+  if(validateDeploymentEnvironment({...vars,...secrets,...builtinSecrets,...keys}).length)throw Error('server_configuration_incomplete');
   const manifest=JSON.parse(fs.readFileSync(path.join(__dirname,'bindings.json'),'utf8'));
   relay=createRelay({Response:RelayResponse,WebSocketPair,fetch:relayFetch,getIdentity:async id=>{
     const kv=await mf.getKVNamespace('SCOPED_REMOTE_DEVICES');
     const row=await kv.get('workspace-device:global:device:'+encodeURIComponent(id),'json');
     return row&&row.deviceId===id&&row.enabled===true&&row.ownerUserId&&row.publicKeyFingerprint?row:null;
   }});
-  mf=new Miniflare({name:'aglit-enterprise-server',modules:true,modulesRoot:__dirname,scriptPath:path.join(__dirname,'worker.js'),compatibilityDate:manifest.compatibilityDate,compatibilityFlags:manifest.compatibilityFlags,host:'127.0.0.1',port:source.port,upstream:source.publicOrigin,cf:false,log:new Log(LogLevel.NONE),verbose:false,serviceBindings:relayEnabled?{AGLIT_REVERSE_RELAY:request=>relay.fetch(request)}:{},bindings:{...vars,...secrets,...keys,...(license?{AGLIT_ENTERPRISE_LICENSE:license.envelope}:{})},kvNamespaces:manifest.kv,r2Buckets:manifest.r2,durableObjects:manifest.durableObjects,kvPersist:path.join(state,'kv'),r2Persist:path.join(state,'r2'),durableObjectsPersist:path.join(state,'do'),cachePersist:path.join(state,'cache')});
+  const bindings={...vars,...secrets,...builtinSecrets,...keys,...(license?{AGLIT_ENTERPRISE_LICENSE:license.envelope}:{})};
+  const workerOptions={modules:true,modulesRoot:__dirname,compatibilityDate:manifest.compatibilityDate,compatibilityFlags:manifest.compatibilityFlags};
+  const notifications=Object.fromEntries(['AGLIT_APP_ORIGIN','DOMAIN_NAME','ENVIRONMENT','AGLIT_DEVICE_TRANSPORT','AGLIT_DEVICE_API_ORIGIN','AGLIT_DEV_TAILSCALE_ORIGINS','AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY'].filter(k=>bindings[k]!==undefined).map(k=>[k,bindings[k]]));
+  mf=new Miniflare({host:'127.0.0.1',port:source.port,upstream:source.publicOrigin,cf:false,log:new Log(LogLevel.NONE),verbose:false,
+   kvPersist:path.join(state,'kv'),r2Persist:path.join(state,'r2'),durableObjectsPersist:path.join(state,'do'),cachePersist:path.join(state,'cache'),
+   workers:[{...workerOptions,name:'aglit-enterprise-server',scriptPath:path.join(__dirname,'worker.js'),bindings,kvNamespaces:manifest.kv,r2Buckets:manifest.r2,durableObjects:manifest.durableObjects,
+    serviceBindings:{...(relayEnabled?{AGLIT_REVERSE_RELAY:request=>relay.fetch(request)}:{}),NOTIFICATION_CAPABILITIES:'aglit-enterprise-notification'}},
+    {...workerOptions,name:'aglit-enterprise-notification',scriptPath:path.join(__dirname,'notification-worker.js'),bindings:notifications}]});
   await mf.ready;
+  const notification=await mf.getWorker('aglit-enterprise-notification');
+  if((await notification.fetch(source.publicOrigin+'/__server_service_probe')).status!==404)throw Error('server_configuration_incomplete');
   console.log('Aglit enterprise server listening on 127.0.0.1:'+source.port+'. Public origin: '+source.publicOrigin);
   const expiry=()=>{const remaining=license.expiresAt*1000-Date.now();if(remaining<=0)requestStop();else timer=setTimeout(expiry,Math.min(30000,remaining));};if(license)expiry();
   await stopped;

@@ -20,7 +20,9 @@
     "LICENSE",
     "examples/server.json",
     "examples/google.json",
-    "examples/secrets.env.example"
+    "examples/secrets.env.example",
+    "dist/notification-worker.js",
+    "dist/build-classification.json"
   ],
   "scripts": {
     "build": "node scripts/build.cjs",

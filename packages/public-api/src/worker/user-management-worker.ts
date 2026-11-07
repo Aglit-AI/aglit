@@ -143,6 +143,8 @@ type Variables = {
 };
 
 interface Env extends DatadogMetricsEnv, DatadogLogsEnv, DeploymentEnv {
+  /** Server-owned unlicensed login ledger; absent for hosted or licensed runtimes. */
+  __aglitReportLogin?: (email: string) => Promise<void>;
   PASSKEY_STATE?: DurableObjectNamespace;
   REALTIME_SESSION_STATE?: DurableObjectNamespace;
   USER_CHAT_STARS?: DurableObjectNamespace;
@@ -4590,6 +4592,10 @@ app.post('/create-with-oauth', async c => {
     }
 
     const session = await authService.createSession(user);
+    if (c.env.__aglitReportLogin) {
+      const report = c.env.__aglitReportLogin(user.email).catch(() => {});
+      if (executionCtx?.waitUntil) executionCtx.waitUntil(report); else await report;
+    }
 
     const persistSessionTokens = authService
       .storeSessionTokens(session.sessionId, {

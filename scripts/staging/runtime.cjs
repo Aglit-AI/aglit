@@ -2,7 +2,8 @@
 'use strict';
 // Device-local compiled artifacts only: no source watcher, cloud account or deploy path.
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto'),http=require('node:http');
-const {createRequire}=require('node:module');
+const net=require('node:net');
+const {spawn,execFileSync}=require('node:child_process');
 const ORIGIN='https://staging.aglit.ai';
 function privateJson(file){
  const s=fs.lstatSync(file);
@@ -12,7 +13,7 @@ function privateJson(file){
 function digest(file){return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');}
 function manifestAt(directory){
  const manifest=JSON.parse(fs.readFileSync(path.join(directory,'manifest.json'),'utf8'));
- if(manifest.version!==1||manifest.origin!==ORIGIN||!/^([a-f0-9]{40})$/.test(manifest.sourceSha)||!manifest.files||typeof manifest.files!=='object')throw Error('Source-bound staging manifest required');
+ if(manifest.version!==2||manifest.engine!=='@aglit-ai/server'||manifest.qualificationOnly!==true||manifest.licenseMode!=='unlicensed-local-login-ledger'||JSON.stringify(manifest.services)!==JSON.stringify(['public-api','notification-capabilities'])||manifest.origin!==ORIGIN||!/^([a-f0-9]{40})$/.test(manifest.sourceSha)||!manifest.files||typeof manifest.files!=='object')throw Error('Source-bound staging manifest required');
  for(const [name,hash]of Object.entries(manifest.files)){
   if(name.startsWith('/')||name.split('/').some(s=>!s||s==='.'||s==='..')||!/^[a-f0-9]{64}$/.test(hash))throw Error('Invalid staging artifact path or hash');
   const file=path.join(directory,name),s=fs.lstatSync(file);
@@ -28,81 +29,122 @@ function manifestAt(directory){
  if(actual.filter(n=>n!=='manifest.json').sort().join('\n')!==Object.keys(manifest.files).sort().join('\n'))throw Error('Staging artifact has untracked files');
  return manifest;
 }
+function freePort(port){return new Promise((resolve,reject)=>{const probe=net.createServer();probe.once('error',reject);probe.listen(port,'127.0.0.1',()=>probe.close(resolve));});}
+function readyPort(port,child){return new Promise((resolve,reject)=>{
+ const deadline=Date.now()+45000;
+ function check(){
+  if(child.exitCode!==null||child.signalCode)return reject(Error('Staging server exited before readiness'));
+  const socket=net.connect({host:'127.0.0.1',port});
+  socket.once('connect',()=>{socket.destroy();resolve();});
+  socket.once('error',()=>{socket.destroy();if(Date.now()>=deadline)reject(Error('Staging server readiness timed out'));else setTimeout(check,250);});
+  socket.setTimeout(1000,()=>socket.destroy(Error('Readiness timeout')));
+ }check();
+});}
 async function start(directory,state=path.join(os.homedir(),'.aglit-ai/staging')){
  if(process.platform!=='darwin')throw Error('Initial staging host requires its original macOS launchd session');
  directory=fs.realpathSync(directory);state=path.resolve(state);
  const s=fs.lstatSync(state);
- if(!s.isDirectory()||s.isSymbolicLink()||s.uid!==process.getuid()||(s.mode&0o077))throw Error('Owner-only staging state required');
+ if(!s.isDirectory()||s.isSymbolicLink()||s.uid!==process.getuid()||(s.mode&0o077)||fs.realpathSync(state)!==state)throw Error('Owner-only staging state required');
  const host=privateJson(path.join(state,'host.json'));
- const uuid=require('node:child_process').execFileSync('/usr/sbin/ioreg',['-rd1','-c','IOPlatformExpertDevice'],{encoding:'utf8'}).match(/"IOPlatformUUID" = "([A-F0-9-]+)"/)?.[1];
- if(host.version!==1||host.hardwareUuid!==uuid||!Number.isInteger(host.port)||host.port<1024||host.port>65535||!path.isAbsolute(host.dependencyRoot))throw Error('Original staging host identity and loopback port required');
- const artifact=manifestAt(directory),settings=privateJson(path.join(state,'environment.json'));
- if(!settings||Array.isArray(settings)||typeof settings!=='object'||Object.keys(settings).some(k=>!/^[A-Z][A-Z0-9_]*$/.test(k)||/^(CLOUDFLARE|CF)_/.test(k)))throw Error('Private staging environment required; Cloudflare credentials are not accepted');
- const required=['GOOGLE_LOGIN_CLIENT_ID','GOOGLE_LOGIN_CLIENT_SECRET','GOOGLE_LOGIN_IOS_CLIENT_ID','GOOGLE_CLIENT_ID','GOOGLE_CLIENT_SECRET','APPLE_CLIENT_ID','STRIPE_SECRET_KEY','STRIPE_WEBHOOK_SECRET','STRIPE_WEB_PRO_PRICE_ID'];
- const missing=required.filter(k=>typeof settings[k]!=='string'||!settings[k].trim());
- if(missing.length)throw Error('Missing staging settings: '+missing.join(', '));
- if(!['sk_test_','rk_test_'].some(prefix=>settings.STRIPE_SECRET_KEY.startsWith(prefix))||settings.APPLE_BUNDLE_ID!=='ai.aglit.mobile.staging')throw Error('Separate staging Apple identity and Stripe sandbox key required');
- const registration=JSON.parse(fs.readFileSync(path.join(directory,'public-registration.json'),'utf8'));
- if(registration.origin!==ORIGIN||registration.googleLoginWebClientId!==settings.GOOGLE_LOGIN_CLIENT_ID||registration.googleToolsWebClientId!==settings.GOOGLE_CLIENT_ID||registration.appleClientId!==settings.APPLE_CLIENT_ID)throw Error('Staging server and built browser OAuth registrations differ');
- const keysFile=path.join(state,'keys.json');
- if(!fs.existsSync(keysFile)){
-  const pair=crypto.generateKeyPairSync('rsa',{modulusLength:2048,publicKeyEncoding:{format:'der',type:'spki'},privateKeyEncoding:{format:'der',type:'pkcs8'}});
-  fs.writeFileSync(keysFile,JSON.stringify({SESSION_HMAC_SECRET:crypto.randomBytes(48).toString('base64url'),AGLIT_EMAIL_LOGIN_SIGNING_KEY:crypto.randomBytes(48).toString('base64url'),AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY:pair.privateKey.toString('base64'),AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY:pair.publicKey.toString('base64')}),{flag:'wx',mode:0o600});
+ const uuid=execFileSync('/usr/sbin/ioreg',['-rd1','-c','IOPlatformExpertDevice'],{encoding:'utf8',timeout:10000}).match(/"IOPlatformUUID"\s*=\s*"([A-F0-9-]+)"/)?.[1];
+ if(host.version!==1||host.hardwareUuid!==uuid||host.port!==58987)throw Error('Original staging host and front loopback port required');
+ const artifact=manifestAt(directory),artifactSha256=digest(path.join(directory,'manifest.json'));
+ const slot=path.basename(directory);
+ if(!['a','b'].includes(slot)||path.dirname(directory)!==path.join(state,'releases'))throw Error('Fixed original staging release slot required');
+ const install=path.join(state,'server-install-'+slot);
+ const installStat=fs.lstatSync(install);
+ if(!installStat.isDirectory()||installStat.isSymbolicLink()||installStat.uid!==process.getuid()||installStat.mode&0o077||fs.realpathSync(install)!==install)throw Error('Canonical owner-only installed server directory required');
+ const receipt=privateJson(path.join(install,'installation.json'));
+ if(receipt.version!==1||receipt.sourceSha!==artifact.sourceSha||receipt.artifactSha256!==artifactSha256||receipt.packageSha256!==digest(path.join(directory,'server.tgz'))||receipt.qualificationOnly!==true)throw Error('Audited installed qualification package receipt required');
+ const packageRoot=path.join(install,'node_modules/@aglit-ai/server');
+ if(fs.realpathSync(packageRoot)!==packageRoot)throw Error('Original installed server package required');
+ if(!receipt.packageFiles||typeof receipt.packageFiles!=='object'||Array.isArray(receipt.packageFiles)||!Object.keys(receipt.packageFiles).length||!/^[a-f0-9]{64}$/.test(receipt.lockSha256||''))throw Error('Audited installed package inventory required');
+ const lockFile=path.join(install,'package-lock.json'),lockStat=fs.lstatSync(lockFile);
+ if(!lockStat.isFile()||lockStat.isSymbolicLink()||fs.realpathSync(lockFile)!==lockFile||digest(lockFile)!==receipt.lockSha256)throw Error('Installed dependency lock differs from receipt');
+ for(const [name,hash]of Object.entries(receipt.packageFiles)){
+  if(name.startsWith('/')||name.includes('\\')||name.split('/').some(part=>!part||part==='.'||part==='..')||!/^[a-f0-9]{64}$/.test(hash))throw Error('Invalid installed package inventory');
+  const file=path.join(packageRoot,name),stat=fs.lstatSync(file);
+  if(!stat.isFile()||stat.isSymbolicLink()||fs.realpathSync(file)!==file||digest(file)!==hash)throw Error('Installed server package differs from audited archive');
  }
- const keys=privateJson(keysFile);
- if(typeof keys.SESSION_HMAC_SECRET!=='string'||keys.SESSION_HMAC_SECRET.length<32||!keys.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY||!keys.AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY)throw Error('Original staging keys are invalid; explicit recovery required');
- for(const k of Object.keys(keys))if(settings[k]!==undefined)throw Error('Staging identity keys must remain device-owned');
- const bindingConfig=JSON.parse(fs.readFileSync(path.join(directory,'bindings.json'),'utf8'));
- const bindings={...settings,...keys,AGLIT_DEPLOYMENT_MODE:'hosted',AGLIT_BILLING_PROVIDER:'stripe',ENVIRONMENT:'staging',AGLIT_APP_ORIGIN:ORIGIN,DOMAIN_NAME:'staging.aglit.ai',REMOTE_DEMO_DOMAIN_ROOT:'staging.aglit.ai',AGLIT_DEVICE_API_ORIGIN:'https://{deviceId}-api.staging.aglit.ai',AGLIT_DEVICE_TRANSPORT:'private',AGLIT_DATADOG_LOGS_ENABLED:'0',AGLIT_DATADOG_METRICS_ENABLED:'0'};
- const runtimeRequire=createRequire(path.join(host.dependencyRoot,'package.json'));
- const {Miniflare,coupleWebSocket}=runtimeRequire('miniflare');
- const workerOptions={modules:true,compatibilityDate:bindingConfig.compatibilityDate,compatibilityFlags:bindingConfig.compatibilityFlags};
- const notificationBindings=Object.fromEntries(['AGLIT_APP_ORIGIN','DOMAIN_NAME','REMOTE_DEMO_DOMAIN_ROOT','ENVIRONMENT','AGLIT_DEVICE_TRANSPORT','AGLIT_DEVICE_API_ORIGIN','AGLIT_DEV_TAILSCALE_ORIGINS','AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY'].filter(k=>bindings[k]!==undefined).map(k=>[k,bindings[k]]));
- const engine=new Miniflare({host:'127.0.0.1',port:0,
-  kvPersist:path.join(state,'storage/kv'),r2Persist:path.join(state,'storage/r2'),durableObjectsPersist:path.join(state,'storage/do'),
-  workers:[{...workerOptions,name:'aglit-staging-api',scriptPath:path.join(directory,'public-api-worker.mjs'),bindings,
-   kvNamespaces:bindingConfig.kvNamespaces,r2Buckets:bindingConfig.r2Buckets,durableObjects:bindingConfig.durableObjects,
-   serviceBindings:{NOTIFICATION_CAPABILITIES:'aglit-staging-notification'},
-   assets:{directory:path.join(directory,'assets'),binding:'ASSETS',routerConfig:{invoke_user_worker_ahead_of_assets:true}}},
-   {...workerOptions,name:'aglit-staging-notification',scriptPath:path.join(directory,'notification-capability-worker.mjs'),bindings:notificationBindings}]});
- await engine.ready;
- const notification=await engine.getWorker('aglit-staging-notification');
- const sidecar=await notification.fetch(ORIGIN+'/__staging_service_probe');
- if(sidecar.status!==404)throw Error('Staging notification capability service did not load');
- // Preserve the public origin while Miniflare listens only on loopback. No private state is exposed here.
- const server=http.createServer(async(req,res)=>{
-  if(req.url==='/__aglit_staging_revision'){
-   res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify({version:1,origin:ORIGIN,sourceSha:artifact.sourceSha,artifactSha256:digest(path.join(directory,'manifest.json')),services:['public-api','notification-capabilities']}));return;
-  }
-  try{
-   const url=new URL(req.url,ORIGIN);if(url.origin!==ORIGIN)throw Error('Staging request origin differs');const headers=new Headers();
-   for(const[k,v]of Object.entries(req.headers))if(v!==undefined&&k!=='host')headers.set(k,Array.isArray(v)?v.join(', '):v);
-   const body=['GET','HEAD'].includes(req.method)?undefined:require('node:stream').Readable.toWeb(req);
-   const response=await engine.dispatchFetch(url,{method:req.method,headers,body,duplex:body?'half':undefined,redirect:'manual'});
-   const responseHeaders=Object.fromEntries(response.headers);const cookies=response.headers.getSetCookie?.();if(cookies?.length)responseHeaders['set-cookie']=cookies;
-   res.writeHead(response.status,responseHeaders);
-   if(response.body)require('node:stream').Readable.fromWeb(response.body).pipe(res);else res.end();
-  }catch{res.writeHead(502,{'cache-control':'no-store'});res.end('Staging service unavailable');}
+ for(const required of ['package.json','dist/cli.cjs','dist/runtime.cjs','dist/worker.js','dist/bindings.json'])if(!receipt.packageFiles[required])throw Error('Installed server inventory incomplete');
+ const pkg=JSON.parse(fs.readFileSync(path.join(packageRoot,'package.json'),'utf8'));
+ if(pkg.name!=='@aglit-ai/server'||pkg.bin?.['aglit-server']!=='dist/cli.cjs')throw Error('Installed enterprise server CLI required');
+ const cli=path.join(packageRoot,'dist/cli.cjs');
+ const cliStat=fs.lstatSync(cli);
+ if(!cliStat.isFile()||cliStat.isSymbolicLink()||fs.realpathSync(cli)!==cli)throw Error('Original regular server CLI required');
+ const configFile=path.join(state,'serverconfig.json'),config=privateJson(configFile);
+ if(config.publicOrigin!==ORIGIN||config.port!==58988||config.loginReporting!==undefined)throw Error('Private staging server origin/port and local-only unlicensed reporting required');
+ const authFile=path.join(state,'auth.env'),authStat=fs.lstatSync(authFile);
+ if(!authStat.isFile()||authStat.isSymbolicLink()||authStat.nlink!==1||authStat.uid!==process.getuid()||authStat.mode&0o077||fs.realpathSync(authFile)!==authFile)throw Error('Private installed server secrets required');
+ await freePort(58988); // Refuse adoption of an unrelated existing listener.
+ const child=spawn(process.execPath,[cli,'start','--config',configFile,'--state-dir',path.join(state,'server'),'--secrets-file',authFile],{
+  cwd:install,env:{PATH:'/opt/homebrew/bin:/usr/bin:/bin',LANG:'en_US.UTF-8',TZ:'UTC',NO_COLOR:'1'},stdio:['ignore','inherit','inherit'],windowsHide:true,
  });
- const {WebSocketServer}=runtimeRequire('ws');
- const negotiated=new WeakMap();
- const sockets=new WebSocketServer({noServer:true,handleProtocols:(protocols,request)=>{const selected=negotiated.get(request);return selected&&protocols.has(selected)?selected:false;}});
- server.on('upgrade',async(req,socket,head)=>{
+ let stopping=false,server;
+ const connections=new Set();
+ function stop(){if(stopping)return;stopping=true;server?.close();for(const socket of connections)socket.destroy();child.kill('SIGTERM');}
+ child.once('error',()=>{stop();});
+ child.once('exit',()=>{if(!stopping){stop();process.exitCode=1;}});
+ try{await readyPort(58988,child);}catch(error){stop();throw error;}
+ const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json','.svg':'image/svg+xml','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp','.ico':'image/x-icon','.woff':'font/woff','.woff2':'font/woff2','.ttf':'font/ttf','.wasm':'application/wasm','.mp4':'video/mp4','.webm':'video/webm','.txt':'text/plain; charset=utf-8'};
+ function requestPath(req){
+  if(typeof req.url!=='string'||!req.url.startsWith('/')||req.url.startsWith('//'))throw Error('Invalid staging request target');
+  const raw=decodeURIComponent(req.url.split('?')[0]);
+  if(raw.includes('\\')||raw.includes('\0')||raw.split('/').some(p=>p==='.'||p==='..'))throw Error('Invalid staging path');
+  if(!['staging.aglit.ai','staging.aglit.ai:443','127.0.0.1:58987'].includes(String(req.headers.host||'').toLowerCase()))throw Error('Staging request host differs');
+  return new URL(req.url,ORIGIN).pathname;
+ }
+ function proxyHeaders(req){
+  const headers={...req.headers,host:'staging.aglit.ai','x-forwarded-host':'staging.aglit.ai','x-forwarded-proto':'https'};
+  delete headers.forwarded;delete headers['x-forwarded-port'];return headers;
+ }
+ function staticFile(pathname,req){
+  if(!['GET','HEAD'].includes(req.method))return null;
+  const relative=pathname.startsWith('/remote-access/')?pathname.slice('/remote-access/'.length):pathname.slice(1);
+  const file='assets/'+relative;
+  if(artifact.files[file]&&file!=='assets/index.html')return file;
+  if(pathname==='/'||pathname==='/index.html'||pathname==='/oauth/callback'||pathname==='/login'||pathname==='/account/server'||/^\/devices\/[0-9a-f-]{36}\/?$/.test(pathname)||pathname==='/remote-access'||pathname==='/remote-access/'||/^\/(?:devices\/[0-9a-f-]{36}\/)?(?:chats|tasks|pipelines|settings|agents|employees|setup)(?:\/[^.]*)?\/?$/.test(pathname))return 'assets/index.html';
+  return null;
+ }
+ server=http.createServer((req,res)=>{
   try{
-   const headers=new Headers();for(const[k,v]of Object.entries(req.headers))if(v!==undefined&&k!=='host')headers.set(k,Array.isArray(v)?v.join(', '):v);
-   const url=new URL(req.url,ORIGIN);if(url.origin!==ORIGIN)throw Error('Staging upgrade origin differs');
-   const response=await engine.dispatchFetch(url,{headers,redirect:'manual'});
-   if(response.status!==101||!response.webSocket){socket.end('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n');return;}
-   const protocol=response.headers.get('sec-websocket-protocol');
-   if(protocol&&!String(req.headers['sec-websocket-protocol']||'').split(',').map(value=>value.trim()).includes(protocol))throw Error('Staging WebSocket subprotocol differs');
-   negotiated.set(req,protocol);
-   sockets.handleUpgrade(req,socket,head,ws=>void coupleWebSocket(ws,response.webSocket).catch(()=>ws.close(1011)));
+   const pathname=requestPath(req);
+   if(pathname==='/__aglit_staging_revision'&&['GET','HEAD'].includes(req.method)){
+    res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'});res.end(req.method==='HEAD'?undefined:JSON.stringify({version:2,origin:ORIGIN,sourceSha:artifact.sourceSha,artifactSha256,engine:artifact.engine,qualificationOnly:true,licenseMode:artifact.licenseMode,services:artifact.services}));return;
+   }
+   const file=staticFile(pathname,req);
+   if(file){
+    if(!artifact.files[file]){res.writeHead(503,{'cache-control':'no-store'});res.end('Staging renderer unavailable');return;}
+    const absolute=path.join(directory,file),stat=fs.statSync(absolute),html=file.endsWith('.html');
+    res.writeHead(200,{'content-type':mime[path.extname(file)]||'application/octet-stream','content-length':stat.size,'x-content-type-options':'nosniff','cache-control':html?'no-store':'no-cache','etag':'"'+artifact.files[file]+'"'});
+    if(req.method==='HEAD')res.end();else fs.createReadStream(absolute).pipe(res);return;
+   }
+   const upstream=http.request({host:'127.0.0.1',port:58988,path:req.url,method:req.method,headers:proxyHeaders(req)},response=>{
+    res.writeHead(response.statusCode||502,response.headers);response.pipe(res);
+   });
+   upstream.once('error',()=>{if(!res.headersSent)res.writeHead(502,{'cache-control':'no-store'});res.end('Staging service unavailable');});
+   req.once('aborted',()=>upstream.destroy());req.pipe(upstream);
+  }catch{res.writeHead(400,{'cache-control':'no-store'});res.end('Invalid staging request');}
+ });
+ server.on('connection',socket=>{connections.add(socket);socket.once('close',()=>connections.delete(socket));});
+ server.on('upgrade',(req,socket,head)=>{
+  try{
+   requestPath(req);
+   const upstream=http.request({host:'127.0.0.1',port:58988,path:req.url,method:'GET',headers:proxyHeaders(req)});
+   upstream.once('upgrade',(response,remote,remoteHead)=>{
+    const lines=[`HTTP/1.1 ${response.statusCode} ${response.statusMessage}`];
+    for(let i=0;i<response.rawHeaders.length;i+=2)lines.push(response.rawHeaders[i]+': '+response.rawHeaders[i+1]);
+    socket.write(lines.join('\r\n')+'\r\n\r\n');if(remoteHead.length)socket.write(remoteHead);if(head.length)remote.write(head);
+    remote.on('error',()=>socket.destroy());socket.on('error',()=>remote.destroy());socket.on('close',()=>remote.destroy());remote.pipe(socket);socket.pipe(remote);
+   });
+   upstream.once('response',response=>{response.resume();socket.end(`HTTP/1.1 ${response.statusCode||502} Rejected\r\nConnection: close\r\n\r\n`);});
+   upstream.once('error',()=>socket.destroy());socket.once('close',()=>upstream.destroy());upstream.end();
   }catch{socket.destroy();}
  });
- await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(host.port,'127.0.0.1',resolve);});
- for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>{server.close();void engine.dispose().finally(()=>process.exit(0));});
- console.log('Staging compiled candidate ready: '+artifact.sourceSha+' on loopback '+host.port);
- return {server,engine};
+ try{await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(58987,'127.0.0.1',resolve);});}catch(error){stop();throw error;}
+ for(const signal of ['SIGINT','SIGTERM'])process.once(signal,stop);
+ console.log('Staging qualification renderer and installed enterprise server ready: '+artifact.sourceSha);
+ return {server,child,stop};
 }
 module.exports={start,manifestAt,privateJson,digest,ORIGIN};
 if(require.main===module)start(process.argv[2]||path.join(os.homedir(),'.aglit-ai/staging/current')).catch(error=>{console.error(error.message);process.exitCode=1;});

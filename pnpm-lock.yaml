@@ -1843,6 +1843,9 @@ importers:
       '@aglit-ai/public-api':
         specifier: workspace:*
         version: link:../public-api
+      '@aglit-ai/server':
+        specifier: workspace:*
+        version: link:../server
 
   packages/store-screenshots: {}
 

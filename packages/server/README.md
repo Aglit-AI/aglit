@@ -40,6 +40,20 @@ When a browser UI is served from a separate origin, explicitly list that exact H
 
 The API endpoint is separate from the trusted app UI. Selecting a company server must not give that server native-renderer authority. This package contains no UI assets; Mobile retains its configured trusted renderer. A fully disconnected Mobile UI deployment has not been qualified.
 
+## Explicit native providers and sandbox billing
+
+The server can explicitly enable the canonical Google and Apple native providers with `builtinAuth`, alongside optional OIDC providers. It does not infer hosted mode or load hosted environment files. Google configuration supplies distinct `loginWebClientId`, `loginIosClientId`, `toolsWebClientId`, `toolsIosClientId`, and private `loginSecretEnv` / `toolsSecretEnv` references. Apple supplies `clientId`, `bundleId` and `teamId`. Both secret references must name different `AUTH_*` bindings in the private secrets file. Login IDs cannot equal tools IDs. Register the native provider's normal callbacks against this installation; custom OIDC callbacks remain `/auth/providers/PROVIDER-ID/callback`.
+
+Optional `billing` accepts `provider: "stripe"`, `mode: "test"`, `secretKeyEnv`, `webhookSecretEnv` and `proPriceId`. The explicit private bindings must contain a test-mode Stripe key and webhook signing secret; the runtime rejects live keys for this sandbox option. It binds the existing canonical billing implementation, including its Web field names. Billing remains disabled when this option is absent. Email and other native providers are not enabled by these options.
+
+For a private staging/development fleet, explicitly select `environment: "staging"` (or `"development"`), `deviceTransport: "tailscale"` and `tailscaleOrigins: {"ENROLLED-DEVICE-ID":"https://ORIGINAL-HOST.TAILNET.ts.net"}`. Only exact validated HTTPS Tailscale Serve origins are admitted; the API does not fall back to public device ingress. Enrollment, application encryption and OS approval remain mandatory. Production installations retain the normal outbound relay default. The package includes the real notification-capability worker through its canonical internal service binding; it does not create an external notification endpoint.
+
+Successful built-in and OIDC account logins use the same disclosed unlicensed local email ledger. An absent remote collector stays absent. Valid enterprise licensing disables both paths.
+
+## Nonpublished staging qualification
+
+`build.cjs --qualification-only --license-public-key PUBLIC-KEY-FILE` embeds an explicitly selected existing qualification PUBLIC authority and records that classification in the audited package. It never reads a publisher private key or creates a license. Such artifacts refuse production environment configuration; they are for private nonpublished development/staging qualification only. Selecting a real production publisher authority and publication remain separate approvals. An unlicensed qualification runtime retains the disclosed local login ledger.
+
 ## Connect a desktop outward
 
 In an updated native Desktop, select the company account server, sign in, then enable Anywhere Access in local settings and complete OS authentication. Desktop supervises its own outbound relay using its existing device key; no exported private key or separate connector file is needed.
@@ -81,7 +95,7 @@ Automatic Desktop connector supervision, endpoint selection, origin-bound worker
 
 ## Optional license and login reporting
 
-A license is optional. Without one, successful OIDC logins record the normalized email, public origin and latest login time in the installation's private local KV store for 90 days. Optionally configure `loginReporting: {"endpoint":"https://YOUR-COLLECTOR/self-hosted-logins","tokenEnv":"AUTH_LOGIN_REPORT_TOKEN"}` and put that bearer token in the private secrets file to also send these fields to your collector. Reporting is best effort, runs after authentication, follows no redirects and sends no OAuth tokens, sessions or provider credentials. No collector or Cloudflare resources are created automatically. Operators must disclose email reporting to their users and apply their retention policy at the collector.
+A license is optional. Without one, successful enabled native-provider and OIDC logins record the normalized email, public origin and latest login time in the installation's private local KV store for 90 days. Optionally configure `loginReporting: {"endpoint":"https://YOUR-COLLECTOR/self-hosted-logins","tokenEnv":"AUTH_LOGIN_REPORT_TOKEN"}` and put that bearer token in the private secrets file to also send these fields to your collector. Reporting is best effort, runs after authentication, follows no redirects and sends no OAuth tokens, sessions or provider credentials. No collector or Cloudflare resources are created automatically. Operators must disclose email reporting to their users and apply their retention policy at the collector.
 
 A valid signed enterprise license disables **all** of this login reporting, including the local ledger. Add `--license /etc/aglit/enterprise-license.json` to check/start when using one. Existing reports are not deleted automatically. A supplied invalid or expired license is rejected; an expiring licensed runtime stops instead of silently enabling reporting. Omit `--license` to run without a license. Obtain a reporting-exempt license from Aglit (support@aglit.ai). Verification is offline using the publisher public key; there is no licensing-network request.
 
