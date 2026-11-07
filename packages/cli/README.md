@@ -218,8 +218,11 @@ production device acceptance or promote production.
 Maintainers use `pnpm deploy:staging` from this package at the current pushed dev
 revision. Capture that actual pushed revision before native builds, and keep
 `AGLIT_CLI_STAGING_SOURCE_COMMIT` set to it when dev advances during the build.
-The selected revision must remain a pushed dev ancestor with matching committed
-publisher tooling. Runtime versions default to the Desktop version derived from that
+Keep the original private source selection made while that revision is the
+pushed dev tip. Native publication checks that snapshot predates the original
+selected build operation and holds both records unchanged. It remains valid for
+24 hours across a dev history reconciliation. Publisher tooling must match the
+current pushed dev revision; this tooling update never relabels native bytes. Runtime versions default to the Desktop version derived from that
 source. To select explicitly, set `AGLIT_CLI_STAGING_RUNTIME_VERSIONS` to a JSON
 object with `mac` and `win` exact runtime versions. Both require public company-published parts and
 qualifications bound to that same source revision. Missing or unrelated runtimes
@@ -237,3 +240,10 @@ retains full native inspection, privacy checks, company publishing and Windows
 unsigned-byte consent. This operator route creates no Pipeline authority and
 moves no runtime latest/canary selector. Qualification packages describe actual
 inspected bytes; they do not grant production acceptance.
+
+Before preparing native inputs, run the native runtime helper with
+`--select-staging-source --owner CHAT_ID` from the source checkout. It verifies
+the actual pushed dev tip and records a private source snapshot. Transfer that
+unchanged snapshot to each native runner before its build. Its native file birth
+time must predate the original build operation. The source snapshot grants no
+Pipeline identity, production acceptance, signing result or unsigned-byte consent.

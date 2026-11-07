@@ -35,12 +35,12 @@ async function publisherReady() {
 }
 // Native bytes keep their original clean Git source. Publication-only tooling
 // may be reloaded from an exact committed revision of this same repository.
-function capturePublicationSource(directory, source, reviewDirectory = directory) {
+function capturePublicationSource(directory, source, reviewDirectory = directory, staging = false) {
   const git = (cwd, args) => execFileSync('git', args, {cwd, encoding:'utf8', timeout:15000, stdio:['ignore','pipe','ignore']}).trim();
   const changed = () => git(directory, ['diff','--name-only','-z','HEAD']).split('\0').filter(Boolean).sort();
   need(git(directory,['rev-parse','HEAD']) === source, 'NPM_RUNTIME_CLEAN_SOURCE_REQUIRED');
   const paths = changed(), allowed = ['scripts/deploy/npm-desktop-runtime-release.cjs','scripts/deploy/scan-npm-runtime.py',
-    'scripts/deploy/npm-runtime-readiness.cjs',
+    'scripts/deploy/npm-runtime-readiness.cjs','scripts/deploy/npm-package-release.cjs',
     'scripts/deploy/npm-runtime-contract.cjs','scripts/deploy/npm-desktop-runtime.schema.json',
     'scripts/deploy/github-package-release.cjs','scripts/deploy/scan-github-release.py',
     'scripts/deploy/public_technical_literal_provenance.py','scripts/deploy/public-technical-literal-provenance.json',
@@ -66,9 +66,9 @@ function capturePublicationSource(directory, source, reviewDirectory = directory
     files.directory(reviewDirectory);
     const {repositoryIdentity} = require('../../packages/pipeline-app/src/device-pipeline-repository.cjs');
     need(repositoryIdentity(git(directory,['remote','get-url','origin'])) === repositoryIdentity(git(reviewDirectory,['remote','get-url','origin'])), 'NPM_RUNTIME_TOOLING_REPOSITORY');
-    const reviewed = git(reviewDirectory,['rev-parse','refs/remotes/origin/master']);
+    const reviewed = staging ? git(reviewDirectory,['ls-remote','origin','refs/heads/dev']).split(/\s/)[0] : git(reviewDirectory,['rev-parse','refs/remotes/origin/master']);
     need(/^[a-f0-9]{40}$/.test(reviewed), 'NPM_RUNTIME_TOOLING_SOURCE');
-    execFileSync('git',['merge-base','--is-ancestor',source,reviewed],{cwd:directory,timeout:15000,stdio:'ignore'});
+    if (!staging) execFileSync('git',['merge-base','--is-ancestor',source,reviewed],{cwd:directory,timeout:15000,stdio:'ignore'});
     for(const name of paths) {
       const file = path.join(directory,name), current = codeSnapshot(file);
       const expected = execFileSync('git',['show',reviewed+':'+name],{cwd:directory,timeout:15000,maxBuffer:1024**2});
@@ -82,6 +82,65 @@ function capturePublicationSource(directory, source, reviewDirectory = directory
     for(const [file,snapshot] of held) { const current = codeSnapshot(file); need(current.stamp === snapshot.stamp && current.bytes.equals(snapshot.bytes), 'NPM_RUNTIME_TOOLING_SOURCE'); }
   };
 }
+// This is the operator's real pre-build source snapshot, not a Pipeline grant.
+// Keep it unchanged through native inspection and prerelease publication.
+function selectStagingSource(owner) {
+  need(typeof owner === 'string' && /^[a-f0-9-]{36}$/.test(owner) &&
+    !process.env.AGLIT_PIPELINE_RUN_ID && !process.env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION, 'NPM_RUNTIME_STAGING_CONTEXT');
+  const git = args => execFileSync('git',args,{cwd:root,encoding:'utf8',timeout:30000,stdio:['ignore','pipe','pipe']}).trim();
+  need(['git@github.com:Aglit-AI/monorepo.git','https://github.com/Aglit-AI/monorepo.git'].includes(git(['remote','get-url','origin'])), 'NPM_RUNTIME_STAGING_REPOSITORY');
+  const source = git(['rev-parse','HEAD']), refs = () => git(['ls-remote','origin','refs/heads/dev','refs/heads/master']);
+  const before = refs(), entries = new Map(before.split('\n').map(line => line.split(/\s+/).reverse()));
+  need(entries.get('refs/heads/dev') === source && /^[a-f0-9]{40}$/.test(entries.get('refs/heads/master') || ''), 'NPM_RUNTIME_STAGING_PUSHED_SOURCE');
+  git(['merge-base','--is-ancestor',entries.get('refs/heads/master'),source]);
+  need(refs() === before, 'NPM_RUNTIME_STAGING_SOURCE_CHANGED');
+  const directory = path.join(os.homedir(), '.aglit-ai/pipelines/npm-cli-staging');
+  fs.mkdirSync(directory,{recursive:true,mode:0o700}); files.directory(directory,true);
+  const value = {kind:'build-only-immutable-input-projection',owner,sourceCommit:source,canonicalAuthoringRoot:root,
+    sourceRoot:path.join(directory,'source'),createdAtUnix:Date.now()/1000,
+    nativeVersion:require('./package-release-version.cjs').packageVersion(root,'desktop-app',source,false),role:'operator-authorized-npm-staging',
+    sourceTree:git(['rev-parse',source+'^{tree}']),masterAtSelection:entries.get('refs/heads/master')};
+  files.exclusive(path.join(directory,'selection.json'),json(value));
+  return {sourceCommit:source,sourceTree:value.sourceTree,selected:true,productionAccepted:false};
+}
+function stagingSelection(source) {
+  const file = path.join(os.homedir(), '.aglit-ai/pipelines/npm-cli-staging/selection.json');
+  const held = files.read(file); need(held, 'NPM_RUNTIME_STAGING_SELECTION_REQUIRED');
+  const value = JSON.parse(held.bytes);
+  need(value?.kind === 'build-only-immutable-input-projection' && value.role === 'operator-authorized-npm-staging' &&
+    value.sourceCommit === source && /^[a-f0-9]{40}$/.test(source) &&
+    typeof value.canonicalAuthoringRoot === 'string' && path.posix.isAbsolute(value.canonicalAuthoringRoot) &&
+    typeof value.owner === 'string' && /^[a-f0-9-]{36}$/.test(value.owner) &&
+    Number.isFinite(value.createdAtUnix) && value.createdAtUnix * 1000 <= Date.now() &&
+    Date.now() - value.createdAtUnix * 1000 <= 86400000, 'NPM_RUNTIME_STAGING_SELECTION_INVALID');
+  const tree = execFileSync('git', ['rev-parse', source + '^{tree}'], {cwd:root,encoding:'utf8',timeout:10000}).trim();
+  need(/^[a-f0-9]{40}$/.test(tree) && (value.sourceTree === undefined || value.sourceTree === tree), 'NPM_RUNTIME_STAGING_SELECTION_SOURCE');
+  return {value, birthtimeMs: fs.lstatSync(file).birthtimeMs, assertUnchanged: () => files.unchanged(file, held)};
+}
+function stagingBuildSelection(source, built, held) {
+  const selected = stagingSelection(source);
+  need(selected.value.nativeVersion === built.version, 'NPM_RUNTIME_STAGING_SELECTION_VERSION');
+  const directory = path.join(os.homedir(), '.aglit-ai/pipelines/release-artifacts/.package-operations-desktop-app');
+  files.directory(directory, true);
+  const names = built.platform === 'win' ? [path.basename(path.dirname(built.directory)).replace(/^github-build-/, '')] : fs.readdirSync(directory);
+  need(names.length <= 65536, 'NPM_RUNTIME_STAGING_OPERATION_BUDGET');
+  let found;
+  for (const name of names) {
+    if (!/^[a-f0-9-]{36}$/.test(name)) continue;
+    const file = path.join(directory,name,'operation.json'), original = files.read(file);
+    if (!original) continue;
+    const operation = JSON.parse(original.bytes);
+    if (operation.sourceRoot !== root || operation.source !== source || operation.selectedReceiptSha256 !== held.sha256) continue;
+    need(!found && operation.kind === 'aglit-native-package-build-operation-v1' && operation.state === 'built' &&
+      operation.packageName === 'desktop-app' && operation.platform === built.platform &&
+      operation.selectedReceiptPublished === true && operation.builtReceiptSha256 === held.sha256 &&
+      operation.plannedOutputs.outputDirectory === built.directory &&
+      selected.value.createdAtUnix * 1000 <= Date.parse(operation.createdAt) && selected.birthtimeMs <= Date.parse(operation.createdAt), 'NPM_RUNTIME_STAGING_ORIGINAL_BUILD');
+    found = {file, original};
+  }
+  need(found, 'NPM_RUNTIME_STAGING_ORIGINAL_BUILD');
+  return {assertUnchanged() { selected.assertUnchanged(); files.unchanged(found.file,found.original); }};
+}
 async function original({publication = true, channel, acceptance} = {}) {
   need(typeof publication === 'boolean', 'NPM_RUNTIME_PREPARATION_MODE');
   const native = platform(); need(native, 'NPM_RUNTIME_NATIVE_PLATFORM');
@@ -93,18 +152,11 @@ async function original({publication = true, channel, acceptance} = {}) {
     ? require('./package-windows-publication-acceptance.cjs').publicationPolicy(acceptance, acceptanceContext) : null;
   need(built.windowsSigningPolicy === 'signed' || native === 'win' && (built.windowsSigningPolicy === 'unsigned-user-accepted' || acceptedPolicy === 'unsigned-user-accepted'), 'NPM_RUNTIME_RELEASE_BUILD_REQUIRED');
   need(require('./package-release-version.cjs').packageVersion(root, 'desktop-app', built.source, built.continuous) === built.version, 'NPM_RUNTIME_SELECTED_VERSION');
-  const sourceUnchanged = capturePublicationSource(root, built.source, process.env.AGLIT_DEPLOY_CONFIG_ROOT || root);
   const staging = channel === 'staging';
-  if (staging) {
-    // Operator-authorized prereleases use a real pushed dev source and native
-    // inspection. This is not a Pipeline or production source admission.
-    need(!process.env.AGLIT_PIPELINE_RUN_ID && !process.env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION, 'NPM_RUNTIME_STAGING_CONTEXT');
-    await require('../staging/source.cjs').verifyStagingSource(root, {
-      AGLIT_STAGING_QUALIFICATION_REF: 'refs/heads/dev',
-      AGLIT_STAGING_QUALIFICATION_COMMIT: built.source,
-    });
-  }
-  const admission = staging ? undefined : require('./package-source-policy.cjs').publication(root, 'desktop-app', native, built.source, built);
+  const selected = staging ? stagingBuildSelection(built.source,built,held) : undefined;
+  const sourceUnchanged = capturePublicationSource(root, built.source, process.env.AGLIT_DEPLOY_CONFIG_ROOT || root, staging);
+  if (staging) need(!process.env.AGLIT_PIPELINE_RUN_ID && !process.env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION, 'NPM_RUNTIME_STAGING_CONTEXT');
+  const admission = staging ? selected : require('./package-source-policy.cjs').publication(root, 'desktop-app', native, built.source, built);
   const sourceAdmission = admission ?? (!staging && publication ? require('./pipeline-publication-source-admission.cjs').admitPipelinePublication({root,packageName:'desktop-app',platform:native,source:built.source}) : undefined);
   const assert = () => { files.unchanged(file, held); sourceUnchanged(); sourceAdmission?.assertUnchanged();
     if (acceptedPolicy) require('./package-windows-publication-acceptance.cjs').publicationPolicy(acceptance, acceptanceContext);
@@ -554,11 +606,12 @@ async function preflight(channel = 'stable') {
     return {platform: context.built.platform, version: context.built.version, sourceCommit: context.built.source, buildReceiptSha256: context.held.sha256, archiveSha256: zip.sha256, nativeInspection: 'required-during-prepare', published: false};
   });
 }
-module.exports = {splitArchive, prepare, publish, verify, preflight, publisherReady, capturePublicationSource};
+module.exports = {splitArchive, prepare, publish, verify, preflight, publisherReady, capturePublicationSource, stagingSelection, selectStagingSource};
 if (require.main === module) {
   const args = process.argv.slice(2).filter(value => value !== '--');
   (async () => {
-    if (args.length === 1 && args[0] === '--publisher-ready') console.log(JSON.stringify(await publisherReady()));
+    if (args.length === 3 && args[0] === '--select-staging-source' && args[1] === '--owner') console.log(JSON.stringify(selectStagingSource(args[2])));
+    else if (args.length === 1 && args[0] === '--publisher-ready') console.log(JSON.stringify(await publisherReady()));
     else if (['--preflight','--prepare'].includes(args[0]) && (args.length === 1 || args.length === 3 && args[1] === '--channel' && ['canary','stable','staging'].includes(args[2]))) {
       const channel = args[2] ?? 'stable';
       if (args[0] === '--preflight') console.log(JSON.stringify(await preflight(channel)));
