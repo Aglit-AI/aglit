@@ -1,6 +1,7 @@
+import { getMobileDevelopmentSourceUrl } from '../config/mobileRuntimeConfig';
 // The TestFlight Dev shell can load development JS without native DevSettings
 // initializing/enabling Fast Refresh. Reuse RN's one HMR client in that case.
-import { Alert, AppState, Keyboard, NativeModules, Platform } from 'react-native';
+import { Alert, AppState, Keyboard, Platform } from 'react-native';
 import { reloadAppAsync } from 'expo';
 import { reportMobileDevVoice } from './devVoiceDiagnostics';
 
@@ -21,15 +22,8 @@ export function holdPrivateMetroRefresh() {
 
 export function connectPrivateMetroRefresh() {
   if (!__DEV__) return;
-  const raw = NativeModules.SourceCode?.scriptURL ?? NativeModules.SourceCode?.getConstants?.()?.scriptURL;
-  let source;
-  try { source = new URL(raw); } catch { return; }
-  // Signed simulator clients can use the authorized local Metro listener too.
-  // They have the same no-op native DevSettings as the private HTTPS shell.
-  const privateMetro = source.protocol === 'https:' && source.hostname === 'metro.aglit.app';
-  const loopbackMetro = ['http:', 'https:'].includes(source.protocol) &&
-    ['localhost', '127.0.0.1', '[::1]', '::1'].includes(source.hostname);
-  if (!privateMetro && !loopbackMetro) return;
+  let source = getMobileDevelopmentSourceUrl();
+  if (!source) return;
   // The native loader's cached URL can differ from the graph Metro evaluated.
   // Metro's sourceURL preserves the actual entry and every transform/graph flag.
   // Capture the outer entry frame once; later HMR frames name individual modules.

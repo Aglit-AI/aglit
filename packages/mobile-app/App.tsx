@@ -1,3 +1,4 @@
+import { MOBILE_TERMS_URL, MOBILE_PRIVACY_URL, NATIVE_RUNTIME_UI_HOST_URL, QA_NATIVE_RUNTIME_UI_ORIGIN } from './config/mobileRuntimeConfig';
 import { MobileRuntimeBootstrap } from './components/MobileRuntimeBootstrap';
 import { MobileStartupBoundary } from './components/MobileStartupStatus';
 import { getInitialMobileLaunchURL, mobileBrowserLinkURL } from './on-device-computer/browserLinks';
@@ -100,7 +101,6 @@ import {
   resolveRemoteAccessApiUrlForDevice,
   resolveRemoteRuntimeBaseUrlForDevice,
 } from './config/mobileRuntimeConfig';
-import { NATIVE_RUNTIME_UI_HOST_URL, QA_NATIVE_RUNTIME_UI_ORIGIN } from './config/nativeRuntimeUiSource';
 import { fetchWithRetry } from './hooks/core/fetchWithRetry';
 import { type MobileAuthRefreshResult, useAuthSession } from './hooks/core/useAuthSession';
 import { useLoginPageState } from './hooks/pages/useLoginPageState';
@@ -1121,10 +1121,10 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       onFacebookSignIn: handleFacebookSignIn,
       onAppleSignIn: handleAppleSignIn,
       onOpenTerms: () => {
-        openLegalDocument('https://aglit.ai/terms');
+        openLegalDocument(MOBILE_TERMS_URL);
       },
       onOpenPrivacy: () => {
-        openLegalDocument('https://aglit.ai/privacy');
+        openLegalDocument(MOBILE_PRIVACY_URL);
       },
     },
     { enabled: shouldShowNativeLogin }

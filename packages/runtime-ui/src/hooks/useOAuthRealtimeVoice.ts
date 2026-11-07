@@ -96,10 +96,13 @@ export function useOAuthRealtimeVoice(
         nativeVoice: Boolean(privateWindow.aglitNativeRuntime?.voice),
         nativeAudio: Boolean(window.__AGLIT_NATIVE_REALTIME_VOICE__),
         hostRevision: privateWindow.__AGLIT_NATIVE_VOICE_HOST_REVISION__ ?? null });
-      if (['console.aglit.app', 'dev.aglit.ai'].includes(location.hostname) && privateWindow.aglitNativeRuntime?.voice &&
-          ((privateWindow.__AGLIT_NATIVE_VOICE_HOST_REVISION__ ?? 0) < 6 || !window.__AGLIT_NATIVE_REALTIME_VOICE__)) {
-        const error = new Error('Native voice source has not updated. Fully close Aglit (Dev), reopen it, then start Voice again.');
-        reportDevVoice('native-source-stale', { expectedRevision: 6,
+      const nativeAudio = window.__AGLIT_NATIVE_REALTIME_VOICE__;
+      // The native bridge is installed on the app-pinned origin. A hostname or
+      // diagnostic revision marker does not establish whether audio is usable.
+      if (privateWindow.aglitNativeRuntime?.voice &&
+          (typeof nativeAudio?.start !== 'function' || typeof nativeAudio?.stop !== 'function')) {
+        const error = new Error('Native microphone connection is unavailable. Please try Voice again after the app reconnects.');
+        reportDevVoice('native-audio-unavailable', {
           hostRevision: privateWindow.__AGLIT_NATIVE_VOICE_HOST_REVISION__ ?? null });
         setError(error.message);
         setRecordingState('error');

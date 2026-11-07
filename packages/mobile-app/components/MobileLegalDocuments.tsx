@@ -47,7 +47,8 @@ export function MobileLegalDocuments({ children }: { children: ReactNode }) {
               void Linking.openURL(request.url).catch(() => {});
               return false;
             }
-            try { const url = new URL(request.url); return url.origin === 'https://aglit.ai' && !url.username && !url.password; } catch { return false; }
+            if (!document) return false;
+            try { const url = new URL(request.url); return url.origin === new URL(document.url).origin && !url.username && !url.password; } catch { return false; }
           }}
           onLoadStart={() => setLoading(true)} onLoadEnd={() => setLoading(false)}
           onError={() => { setLoading(false); setFailed(true); }}

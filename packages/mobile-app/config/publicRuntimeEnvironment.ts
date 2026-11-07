@@ -41,6 +41,13 @@ export const resolvePublicRuntimeEnvironment = (
       macos: process.env.EXPO_PUBLIC_REMOTE_SURFACE_HOST_URL_MACOS,
       windows: process.env.EXPO_PUBLIC_REMOTE_SURFACE_HOST_URL_WINDOWS,
     },
+    NATIVE_RUNTIME_UI_URL: {
+      shared: process.env.EXPO_PUBLIC_NATIVE_RUNTIME_UI_URL,
+      ios: process.env.EXPO_PUBLIC_NATIVE_RUNTIME_UI_URL_IOS,
+      android: process.env.EXPO_PUBLIC_NATIVE_RUNTIME_UI_URL_ANDROID,
+      macos: process.env.EXPO_PUBLIC_NATIVE_RUNTIME_UI_URL_MACOS,
+      windows: process.env.EXPO_PUBLIC_NATIVE_RUNTIME_UI_URL_WINDOWS,
+    },
     GOOGLE_OAUTH_REDIRECT_URI: {
       shared: process.env.EXPO_PUBLIC_GOOGLE_OAUTH_REDIRECT_URI,
       ios: process.env.EXPO_PUBLIC_GOOGLE_OAUTH_REDIRECT_URI_IOS,
@@ -85,6 +92,7 @@ export type PublicRuntimeEnvironmentKey =
   | 'REMOTE_ACCESS_API_URL'
   | 'DOMAIN'
   | 'REMOTE_SURFACE_HOST_URL'
+  | 'NATIVE_RUNTIME_UI_URL'
   | 'GOOGLE_OAUTH_REDIRECT_URI'
   | 'FACEBOOK_OAUTH_REDIRECT_URI'
   | 'APPLE_OAUTH_REDIRECT_URI'

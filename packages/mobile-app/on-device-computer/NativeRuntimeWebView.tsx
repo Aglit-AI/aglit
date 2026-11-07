@@ -1,3 +1,4 @@
+import { NATIVE_RUNTIME_UI_HOST_URL } from '../config/mobileRuntimeConfig';
 import {mobileAccountServerController} from './accountServer';
 import {readMobileAccountServer} from '../config/accountServerSelection';
 import { MobileStartupStatus } from '../components/MobileStartupStatus';
@@ -52,7 +53,7 @@ function bytes(text: string) {
 }
 function pinnedOrigin(sourceUrl: string) {
   const url = new URL(sourceUrl);
-  const developmentOrigin = __DEV__ ? process.env.EXPO_PUBLIC_NATIVE_RUNTIME_UI_URL : undefined;
+  const developmentOrigin = __DEV__ ? NATIVE_RUNTIME_UI_HOST_URL : undefined;
   const configuredDevelopmentOrigin = developmentOrigin ? new URL(developmentOrigin).origin : null;
   const localDevelopment = __DEV__ && url.protocol === 'http:' &&
     (['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) ||
@@ -65,7 +66,6 @@ function record(value: unknown): value is Record<string, unknown> { return value
 function bootstrap(origin: string, secret: string, openComputer: boolean, connect: boolean, diagnostics: boolean, setup: boolean, voice: boolean, signIn: boolean) {
   return `(function(){
     if(window!==window.top||location.origin!==${JSON.stringify(origin)})return;
-    if(location.hostname==='console.aglit.app')window.__AGLIT_NATIVE_VOICE_HOST_REVISION__=7;
     if(!Object.prototype.hasOwnProperty.call(window,'__AGLIT_NATIVE_ACCOUNT_ORIGIN__'))Object.defineProperty(window,'__AGLIT_NATIVE_ACCOUNT_ORIGIN__',{value:${JSON.stringify(readMobileAccountServer().origin)},writable:false,configurable:false});
     if(window.aglitNativeRuntime){dispatchEvent(new CustomEvent('aglitNativeRuntimeBootstrap',{detail:${JSON.stringify(secret)}}));return;}
     function mobileViewport(){if(!document.documentElement)return;document.documentElement.style.setProperty('--aglit-native-webview-height',Math.max(1,window.visualViewport?.height||innerHeight)+'px');}
@@ -128,7 +128,8 @@ function bootstrap(origin: string, secret: string, openComputer: boolean, connec
     Object.defineProperty(bridge,'signIn',{enumerable:true,get:function(){return signInAvailable?function(){return call('signIn');}:undefined;}});
     Object.defineProperty(bridge,'signInWithProvider',{enumerable:true,get:function(){return signInAvailable?function(provider){return call('signInWithProvider',{provider:provider});}:undefined;}});
     addEventListener('aglitNativeAccountAvailability',function(event){if(event.detail?.token===token)signInAvailable=event.detail.available===true;});
-    ${voice ? `window.__AGLIT_NATIVE_REALTIME_VOICE__=Object.freeze({
+    ${voice ? `window.__AGLIT_NATIVE_VOICE_HOST_REVISION__=7;
+    window.__AGLIT_NATIVE_REALTIME_VOICE__=Object.freeze({
       start:function(ownerId,scope){return call('nativeVoiceStart',{ownerId:ownerId,employeeId:scope.employeeId,sessionId:scope.sessionId,voice:scope.voice});},
       stop:function(ownerId){void call('nativeVoiceStop',{ownerId:ownerId}).catch(function(){});}
     });` : ''}

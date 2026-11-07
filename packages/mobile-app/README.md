@@ -231,3 +231,46 @@ configuration, rather than computing checksums with standalone `pod ipc spec`.
 First launch shows the versioned Aglit Terms of Service and Privacy Policy before provider setup. The user must check acceptance and choose **Agree and continue**. Native code saves a device-only SecureStore receipt before mounting the computer or provider bridge; the host-opening boundary checks that receipt too. Later launches reuse the current receipt, while a terms-version change asks again. This acceptance grants no cloud or account access.
 
 Initial setup has no Back button or account icon that opens Aglit sign-in. Provider-step Back returns to the first-launch terms without opening sign-in. Terms and Privacy open immediately in a separate in-app reader with their URL, a Back control, and retry feedback; returning preserves the underlying setup or chat. After the computer is configured, the account icon opens optional sign-in and the login screen's Back button returns to the computer. Setup does not offer **Open computer** before completion. Desktop access after setup continues through the existing product controls. Native safe-area insets keep setup clear of the Android status bar and iPhone cutouts. Mobile terms are defined in `packages/host-setup-shared/src/contracts/mobile-computer-terms.ts`; macOS and Windows VM license agreements remain specific to those platforms.
+
+### Enterprise mobile endpoints
+
+Set these public build-time variables before Metro or the release JS bundle is
+built. They contain URLs, never provider secrets. iOS and Android can override each
+shared value with the `_IOS` or `_ANDROID` suffix; a platform value wins.
+
+```dotenv
+EXPO_PUBLIC_ENVIRONMENT=production
+EXPO_PUBLIC_API_BASE_URL=https://aglit.example.com/api
+EXPO_PUBLIC_REMOTE_ACCESS_API_URL=https://aglit.example.com/remote-access/api
+EXPO_PUBLIC_REMOTE_SURFACE_HOST_URL=https://aglit.example.com
+EXPO_PUBLIC_NATIVE_RUNTIME_UI_URL=https://aglit.example.com
+EXPO_PUBLIC_DOMAIN=aglit.example.com
+```
+
+The remote-access URL defaults to the configured API origin plus
+`/remote-access/api`, including production enterprise builds. The renderer uses
+`NATIVE_RUNTIME_UI_URL` when set, otherwise `REMOTE_SURFACE_HOST_URL`. Production
+renderer origins require HTTPS; native bridge injection remains restricted to
+the exact configured origin and top-level document. Voice uses the admitted
+native audio bridge on that origin, without a hosted-domain version check.
+
+A company account server selected through normal setup still owns account and
+remote-device API routing; it cannot replace the trusted native renderer origin.
+Changing servers retains the existing credential invalidation, enrollment and
+verification flow. The registered private Dev shell and native QA shell retain
+their explicit native origin pins. Use an enterprise build configuration, rather
+than repointing those registered QA identities. Endpoint configuration does not
+change OAuth client/callback registration, grant device access, or select the
+server's enterprise deployment mode; configure self-hosted authentication using
+[the server environment contract](../../docs/development/enterprise-self-hosting.md).
+
+`config/mobileRuntimeConfig.ts` is the mobile endpoint authority. Route builders,
+WebViews, voice and dev diagnostics consume it. The separate renderer resolver
+and legacy host-rewrite module have been removed. There are no automatic USB-IP, emulator-host,
+local-proxy or hosted-domain rewrites. Configure the actual reachable HTTPS
+origin explicitly. Dev-only HTTP renderer/API origins require an explicit build
+configuration; production rejects HTTP, credentials, URL queries and fragments.
+Native QA and registered private Dev pins take precedence over generic env.
+Dev diagnostics and HMR derive their server from the native loader's current
+bundle URL; they do not use a separate hardcoded Metro endpoint. Legal links
+reuse the shared versioned mobile-computer terms contract.
