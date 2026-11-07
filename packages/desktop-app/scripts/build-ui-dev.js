@@ -7,7 +7,6 @@ const projectRoot = path.resolve(__dirname, '..');
 const repoRoot = path.resolve(projectRoot, '..', '..');
 const args = new Set(process.argv.slice(2));
 const watch = args.has('--watch');
-const syncCurrent = args.has('--current');
 const pnpm = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
 const node = process.execPath;
 
@@ -45,11 +44,6 @@ const run = (command, commandArgs, cwd = projectRoot) => {
     process.exit(result.status ?? 1);
   }
 };
-
-run(pnpm, [
-  'run',
-  syncCurrent ? 'sync:bundled-workspaces:current' : 'sync:bundled-workspaces',
-]);
 
 run(node, ['scripts/sync-public-company-assets.js']);
 

@@ -301,11 +301,8 @@ const WINDOWS_DESKTOP_PIPELINE_INPUTS=Object.freeze([
  'packages/pipeline-app/scripts/package-cd-storage.cjs',
  'packages/pipeline-app/scripts/package-cd-windows-runner.cjs',
  'packages/pipeline-app/scripts/package-pipeline-definition.cjs',
- 'packages/pipeline-app/scripts/workspaces.cjs',
  'packages/pipeline-app/src',
  'packages/pipeline-app/tsconfig.app.json',
- 'packages/pipeline-app/workspaces',
- 'packages/pipeline-app/workspaces.config.json',
 ]);
 function releaseInputs(packageName,platform,readManifest){
  if(!['host-app','desktop-app'].includes(packageName)||!['mac','win'].includes(platform)||typeof readManifest!=='function')throw Error('release-input-scope');
@@ -339,7 +336,7 @@ function releaseInputs(packageName,platform,readManifest){
   paths.add('packages/cli/src/control.cjs');
   paths.add('packages/cli/src/mini-computer-installation.cjs');
   // Native runtime/workspace inputs already watched by normal package CD.
-  for(const relative of ['packages/public-api/src/worker','packages/public-api/src/auth/deployment.ts','packages/host-app/electron','packages/host-app/src/managed-viewer-route-policy.ts','packages/host-app/schema/customer-windows-guest-credential-policy.schema.json','packages/host-app/schema/host-generation.schema.json','packages/pipeline-app/data/managed-device-registry.json','packages/pipeline-app/workspaces','packages/model-proxy-service/src','packages/host-setup-shared/src/contracts/oauth-proxy-release.cjs','packages/host-setup-shared/src/contracts/oauth-proxy-release.d.cts'])paths.add(relative);
+  for(const relative of ['packages/public-api/src/worker','packages/public-api/src/auth/deployment.ts','packages/host-app/electron','packages/host-app/src/managed-viewer-route-policy.ts','packages/host-app/schema/customer-windows-guest-credential-policy.schema.json','packages/host-app/schema/host-generation.schema.json','packages/pipeline-app/data/managed-device-registry.json','packages/model-proxy-service/src','packages/host-setup-shared/src/contracts/oauth-proxy-release.cjs','packages/host-setup-shared/src/contracts/oauth-proxy-release.d.cts'])paths.add(relative);
   for(const relative of platform==='win'?[...WINDOWS_DEPLOY_INPUTS,...WINDOWS_INSPECTION_INPUTS,'scripts/build','scripts/dev','scripts/install','scripts/sync','scripts/tools','scripts/vm/mac/customer-vendor-consumer.schema.json','packages/chrome-extension',
    'packages/host-app/src/managed-viewer-route-policy.ts',
    'packages/host-app/windows-store-identity.json',

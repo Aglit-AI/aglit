@@ -6,8 +6,6 @@
   "files": [
     "data",
     "runtime-device-data.cjs",
-    "workspaces.config.json",
-    "workspaces",
     "scripts",
     "dist",
     "src/device-pipeline-*.cjs",
@@ -51,25 +49,17 @@
     "src/original-windows-agle-receipt.d.cts"
   ],
   "scripts": {
-    "build:managed-workspaces": "node scripts/workspaces.cjs build",
     "build": "pnpm --dir ../public-api run build",
-    "workspaces:defaults:build": "node scripts/workspaces.cjs build defaults",
-    "workspaces:defaults:export": "node scripts/workspaces.cjs export defaults",
-    "workspaces:defaults:watch": "node scripts/workspaces.cjs watch defaults",
     "recovery:ssh:setup": "python3 ../../scripts/deploy/setup-managed-recovery-ssh.py",
     "accounts:download": "node ../../scripts/deploy/managed-device-account-secrets.mjs download",
     "accounts:upload": "node ../../scripts/deploy/managed-device-account-secrets.mjs upload",
     "accounts:check": "node ../../scripts/deploy/managed-device-account-secrets.mjs check",
     "secrets:check:canary": "pnpm run accounts:check -- --tags canary",
-    "export:defaults": "node scripts/workspaces.cjs export",
-    "workspaces:defaults:build-dev": "node scripts/workspaces.cjs build-dev defaults",
-    "workspaces:defaults:deploy-dev": "node scripts/workspaces.cjs deploy-dev defaults",
-    "workspaces:defaults:deploy": "node scripts/workspaces.cjs deploy defaults",
     "deploy": "node scripts/deploy.cjs",
     "build:ui": "pnpm --dir ../runtime-ui run build:management && tsc -p tsconfig.app.json && node -e \"for (const file of ['package-cd-report.cjs', 'package-cd-report.d.cts']) require('node:fs').copyFileSync('src/' + file, 'dist/' + file)\" && node scripts/build-remote-browser.cjs && node ../../scripts/build/fix-esm-imports.js",
     "dev:ui": "tsc -p tsconfig.app.json",
     "watch:ui": "tsc -p tsconfig.app.json --watch --preserveWatchOutput",
-    "build:assets": "pnpm run build:managed-workspaces && pnpm run build:ui",
+    "build:assets": "pnpm run build:ui",
     "pipelines:poll": "node scripts/poll-repository-pipelines.cjs",
     "pipelines:validate": "node scripts/package-pipeline-config.cjs --validate"
   },
@@ -147,10 +137,6 @@
       "types": "./src/original-windows-agle-receipt.d.cts",
       "import": "./src/original-windows-agle-receipt.cjs",
       "require": "./src/original-windows-agle-receipt.cjs"
-    },
-    "./workspaces/defaults": {
-      "types": "./workspaces/defaults/dist/src/index.d.ts",
-      "import": "./workspaces/defaults/dist/src/index.js"
     }
   },
   "dependencies": {
@@ -219,9 +205,6 @@
       ],
       "original-windows-agle-handoff": [
         "src/original-windows-agle-receipt.d.cts"
-      ],
-      "workspaces/defaults": [
-        "workspaces/defaults/dist/src/index.d.ts"
       ]
     }
   },
