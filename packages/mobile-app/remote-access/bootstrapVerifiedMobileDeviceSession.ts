@@ -138,10 +138,9 @@ export async function bootstrapVerifiedMobileDeviceSession(
     resume = { sessionToken: previous.sessionToken, nonce, timestamp, signature };
   }
 
-  let response: Response;
-  try {
+  const authenticate = async () => {
     assertCurrent();
-    response = await input.authenticate(deviceId, {
+    const response = await input.authenticate(deviceId, {
       headers,
       credentials: 'include',
       signal: input.signal,
@@ -151,6 +150,23 @@ export async function bootstrapVerifiedMobileDeviceSession(
       },
     });
     assertCurrent();
+    return response;
+  };
+  let response: Response;
+  try {
+    response = await authenticate();
+    if (resume && enrollment && response.status === 401) {
+      const failure = await response.clone().json().catch(() => null);
+      assertCurrent();
+      // A short-lived session can expire independently of the saved pairing.
+      // Retry once using its signed certificate; the server still checks current
+      // account access, key possession, destination and enrollment revocation.
+      // Scope, key and signature failures must retain the normal verification flow.
+      if (failure?.reason === 'session_resume_denied_session') {
+        resume = undefined;
+        response = await authenticate();
+      }
+    }
   } catch (error) {
     assertCurrent();
     throw sessionError('Native device authentication transport failed',
