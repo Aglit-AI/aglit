@@ -1,8 +1,4 @@
-/** Existing store-review credentials; QA credentials are separately secret-configured. */
-export const APP_REVIEW_LOGIN_EMAIL = 'app-review@aglit.ai';
-export const NO_DEVICE_REVIEW_LOGIN_EMAIL = 'no-device@aglit.ai';
-export const REVIEW_LOGIN_CODE = '894567';
-
+// Review login is disabled unless private runtime bindings are explicitly configured.
 // Reserved identities cannot authenticate as a real mailbox or expand domain access.
 export const INVITE_QA_LOGIN_EMAILS = [
   'invite-member@qa.aglit.invalid',
@@ -11,6 +7,9 @@ export const INVITE_QA_LOGIN_EMAILS = [
 
 type ReviewLoginEnv = {
   ENVIRONMENT?: string;
+  AGLIT_APP_REVIEW_LOGIN_EMAILS?: string;
+  AGLIT_APP_REVIEW_LOGIN_CODE?: string;
+  AGLIT_APP_REVIEW_NO_DEVICE_LOGIN_EMAIL?: string;
   /** Private JSON: { issuedAt, expiresAt, accounts: { exactEmail: sixDigitCode } }. */
   AGLIT_INVITE_QA_LOGIN_ACCOUNTS?: string;
 };
@@ -34,13 +33,23 @@ const configuredQaCode = (env: ReviewLoginEnv, email: string): string | null => 
   }
 };
 
+const configuredReviewEmails = (env: ReviewLoginEnv): string[] => {
+  if (env.ENVIRONMENT?.trim().toLowerCase() !== 'production' ||
+      !/^\d{6}$/.test(env.AGLIT_APP_REVIEW_LOGIN_CODE || '')) return [];
+  return (env.AGLIT_APP_REVIEW_LOGIN_EMAILS || '').split(',')
+    .map(value => value.trim().toLowerCase()).filter(value => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value));
+};
+
+export const isNoDeviceReviewLoginEmail = (env: ReviewLoginEnv, email: string): boolean => {
+  const configured = env.AGLIT_APP_REVIEW_NO_DEVICE_LOGIN_EMAIL?.trim().toLowerCase();
+  return Boolean(configured && email === configured && configuredReviewEmails(env).includes(email));
+};
+
 export const isInviteQaLoginEmail = (env: ReviewLoginEnv, email: string): boolean =>
   env.ENVIRONMENT?.trim().toLowerCase() === 'production' && configuredQaCode(env, email) !== null;
 
 export const isFixedReviewLoginEmail = (env: ReviewLoginEnv, email: string): boolean =>
-  env.ENVIRONMENT?.trim().toLowerCase() === 'production' &&
-  (email === APP_REVIEW_LOGIN_EMAIL || email === NO_DEVICE_REVIEW_LOGIN_EMAIL ||
-    configuredQaCode(env, email) !== null);
+  configuredReviewEmails(env).includes(email) || isInviteQaLoginEmail(env, email);
 
 export const isFixedReviewLoginCode = (
   env: ReviewLoginEnv,
@@ -48,8 +57,8 @@ export const isFixedReviewLoginCode = (
   code: string
 ): boolean => {
   if (!isFixedReviewLoginEmail(env, email)) return false;
-  const expectedCode = email === APP_REVIEW_LOGIN_EMAIL || email === NO_DEVICE_REVIEW_LOGIN_EMAIL
-    ? REVIEW_LOGIN_CODE : configuredQaCode(env, email);
+  const expectedCode = configuredReviewEmails(env).includes(email)
+    ? env.AGLIT_APP_REVIEW_LOGIN_CODE : configuredQaCode(env, email);
   if (!expectedCode || code.length !== expectedCode.length) return false;
   let mismatch = 0;
   for (let index = 0; index < code.length; index += 1) {
