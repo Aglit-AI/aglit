@@ -333,6 +333,7 @@ class NativeSessionStore {
                 conversation.pendingApprovals = [conversation.pausedAction];
             });
             this.emit(sessionId, 'tool_start', { data: clone(tool) });
+            this.emit(sessionId, 'active_chats_changed');
             if (!signal.aborted) onPending?.();
             if (signal.aborted)
                 reject();
@@ -349,6 +350,7 @@ class NativeSessionStore {
                 tool.metadata = { ...tool.metadata, status: 'executing', isExecuting: true };
             });
             this.emit(sessionId, 'tool_start', { data: clone(tool) });
+            this.emit(sessionId, 'active_chats_changed');
         }
     }
     async requestUserInput(sessionId, request, signal) {
@@ -372,6 +374,7 @@ class NativeSessionStore {
                         conversation.pendingApprovals = [conversation.pausedAction];
                     });
                     this.emit(sessionId, 'history_refresh');
+                    this.emit(sessionId, 'active_chats_changed');
                     if (signal.aborted) abort();
                     const response = await decision;
                     if (!response || signal.aborted) throw new Error('User input cancelled');
@@ -384,6 +387,7 @@ class NativeSessionStore {
                         conversation.pendingApprovals = (conversation.pendingApprovals ?? []).filter(item => item.id !== id);
                     });
                     this.emit(sessionId, 'history_refresh');
+                    this.emit(sessionId, 'active_chats_changed');
                 }
             },
         });
@@ -596,6 +600,17 @@ class NativeSessionStore {
             this.voiceRunners.delete(sessionId); owner.controller?.abort(); owner.runner.releaseVoice?.();
         }
     }
+    attention(sessionId) {
+        const conversation = this.entry(sessionId).conversation;
+        const action = conversation.pausedAction;
+        const pending = action?.status === 'pending' ? this.approvals.get(action.id) : undefined;
+        const live = pending?.sessionId === sessionId && !pending.signal?.aborted;
+        return {
+            awaitingUserMessage: Boolean(live && pending.kind === 'user-input'),
+            hasPendingApproval: Boolean(live && pending.kind !== 'user-input'),
+            pausedAction: live ? clone(action) : null,
+        };
+    }
     summaries() {
         return [...this.sessions.values()].filter(({ conversation }) => conversation.messages.length ||
             conversation.toolExecutions.length || conversation.taskId || this.active.has(conversation.id))
@@ -605,7 +620,8 @@ class NativeSessionStore {
             updatedAt: conversation.lastActivity, messageCount: conversation.messages.length, toolExecutionCount: conversation.toolExecutions.length,
             hasErrors: Boolean(conversation.sessionContext.hasError), status: this.active.has(conversation.id) ? 'active' : 'completed',
             executionStatus: this.active.has(conversation.id) ? 'running' : interrupted ? 'interrupted' : 'completed',
-            sessionContext: conversation.sessionContext,
+            ...this.attention(conversation.id),
+            sessionContext: { ...conversation.sessionContext, awaitingUserMessage: this.attention(conversation.id).awaitingUserMessage },
         })).sort((a, b) => new Date(b.lastActivity).getTime() - new Date(a.lastActivity).getTime());
     }
     activeSummaries() {
@@ -613,6 +629,8 @@ class NativeSessionStore {
             streamId: `mobile:${summary.id}`, sessionId: summary.id, employeeId: this.employeeId, agentName: summary.agentName,
             title: summary.title, startTime: new Date(summary.createdAt).getTime(), lastActivity: new Date(summary.lastActivity).getTime(),
             status: 'active', executionStatus: 'running', hasErrors: summary.hasErrors, provider: 'codex',
+            awaitingUserMessage: summary.awaitingUserMessage, hasPendingApproval: summary.hasPendingApproval,
+            pausedAction: summary.pausedAction,
         }));
     }
     isActive(sessionId) { return this.active.has(sessionId); }

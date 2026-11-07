@@ -136,6 +136,16 @@ const isSummaryActive = (summary: P1ChatConversationSummary): boolean => {
   }).isRunActive;
 };
 
+const conversationAttentionLabel = (
+  summary: P1ChatConversationSummary,
+  activeEntry?: ActiveSessionEntry
+): string | null => {
+  if (summary.awaitingUserMessage || summary.sessionContext?.awaitingUserMessage === true || activeEntry?.awaitingUserMessage) {
+    return 'Needs input';
+  }
+  return summary.hasPendingApproval || activeEntry?.hasPendingApproval ? 'Approval needed' : null;
+};
+
 export type CustomConversationTag =
   | 'agent-test'
   | 'tool-test'
@@ -2459,6 +2469,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                 const displayTitle =
                   resolveRowTitle(summary) ||
                   (isActive ? sanitizeTitle(summary.agentName, 'Active chat') : '');
+                const attentionLabel = conversationAttentionLabel(summary, activeEntry);
                 const previewFrameSrc = resolveRenderablePreviewFrameSrc(summary.id);
                 const sessionConversation = conversations[summary.id];
                 const previewParts = resolveRecentConversationPreviewParts(
@@ -2473,7 +2484,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                   selectedConversationId === summary.id || isHighlightedConversation;
                 const isOpenInDock = dockChats.some(chat => chat.sessionId === summary.id);
                 const isUnread = isUnreadConversation(summary.id);
-                const tooltipParts = [displayTitle];
+                const tooltipParts = [displayTitle, attentionLabel].filter(Boolean);
                 if (assistantPreviewText) {
                   tooltipParts.push(stripPastedTags(assistantPreviewText));
                 }
@@ -2527,16 +2538,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                             />
                           ) : (
                             <div className="flex h-full w-full items-center justify-center bg-[radial-gradient(circle_at_top,rgba(51,65,85,0.8),rgba(15,23,42,0.98))]">
-                              {summary.awaitingUserMessage ||
-                              summary.sessionContext?.awaitingUserMessage === true ||
-                              (summary.hasPendingApproval &&
-                                summary.sessionContext?.autoApproveTools === false) ? (
-                                <AlertTriangle
-                                  size={13}
-                                  className="text-amber-300"
-                                  aria-label="Input or approval needed"
-                                />
-                              ) : customTag === 'tool-test' ? (
+                              {customTag === 'tool-test' ? (
                                 <FlaskConical size={13} className="text-sky-300" />
                               ) : customTag === 'delegation-child' ||
                                 customTag === 'delegation-parent' ? (
@@ -2546,6 +2548,14 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                               )}
                             </div>
                           )}
+                          {attentionLabel ? (
+                            <span
+                              className="absolute left-0 top-0 rounded-full bg-slate-950/95 p-0.5"
+                              title={attentionLabel}
+                            >
+                              <AlertTriangle size={13} className="text-amber-300" aria-label={attentionLabel} />
+                            </span>
+                          ) : null}
                           {isUnread ? (
                             <span
                               className="absolute right-0 top-0 h-2.5 w-2.5 rounded-full border border-slate-950 bg-blue-500"
@@ -3173,6 +3183,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                 const displayTitle =
                   resolveRowTitle(summary) ||
                   (isActive ? sanitizeTitle(summary.agentName, 'Active chat') : '');
+                const attentionLabel = conversationAttentionLabel(summary, activeEntry);
                 const previewFrameSrc = resolveRenderablePreviewFrameSrc(summary.id);
                 const sessionConversation = conversations[summary.id];
                 const previewParts = resolveRecentConversationPreviewParts(
@@ -3269,15 +3280,11 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                                 />
                               ) : null}
                               {isActive ? <ActiveChatIndicator compact /> : null}
-                              {summary.awaitingUserMessage ||
-                              summary.sessionContext?.awaitingUserMessage === true ||
-                              (summary.hasPendingApproval &&
-                                summary.sessionContext?.autoApproveTools === false) ? (
-                                <AlertTriangle
-                                  size={14}
-                                  className="shrink-0 text-amber-500"
-                                  aria-label="Input or approval needed"
-                                />
+                              {attentionLabel ? (
+                                <span className="inline-flex shrink-0 items-center gap-1 text-xs text-amber-600" role="status">
+                                  <AlertTriangle size={14} aria-hidden="true" />
+                                  {attentionLabel}
+                                </span>
                               ) : null}
                               {metadata?.badge ? (
                                 <span className="flex-shrink-0 text-[10px] uppercase tracking-wide text-blue-300 bg-blue-500/10 border border-blue-400/30 rounded-full px-2 py-[2px]">
