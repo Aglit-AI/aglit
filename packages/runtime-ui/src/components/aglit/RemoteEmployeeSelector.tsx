@@ -1,3 +1,4 @@
+import { EmployeeRemovalDialog } from './EmployeeRemovalDialog';
 import { useEmployeeDeviceInventory } from './useEmployeeDeviceInventory';
 import { HoverScrollTitle } from '../chat/shared/HoverScrollTitle';
 import { EmployeeDeviceList } from './EmployeeDeviceList';
@@ -178,6 +179,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
       if (!(target instanceof Node)) {
         return;
       }
+      if (target instanceof Element && target.closest('.employee-removal-overlay')) return;
       if (containerRef.current?.contains(target)) {
         return;
       }
@@ -726,7 +728,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
                               event.preventDefault();
                               event.stopPropagation();
                               setActionError('');
-                              if (onDeleteDevice && !removing) setRemovalTarget({deviceId:device.deviceId,name:option.label});
+                              if (onDeleteDevice && !removing) { setRemovalTarget({deviceId:device.deviceId,name:option.label}); setIsOpen(false); }
                             }}
                             className="absolute right-2 top-1/2 inline-grid h-8 w-8 -translate-y-1/2 place-items-center rounded-[10px] text-neutral-500 transition hover:bg-red-50 hover:text-red-600 focus:bg-red-50 focus:text-red-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500/20"
                           >
@@ -740,24 +742,19 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
                 </section>
               ))}
             </div>
-            {removalTarget && <div role="alertdialog" aria-label={`Remove ${removalTarget.name}?`} className="m-2 rounded-xl border border-red-200 bg-white p-3 text-sm">
-              <p>Remove {removalTarget.name} from your employees and disconnect its remote access? Its files, chats and saved computer data will be kept. Other employees are unaffected.</p>
-              <div className="mt-3 flex gap-3">
-                <button type="button" disabled={removing} className="min-h-11 rounded-lg bg-red-700 px-3 font-semibold text-white" onClick={() => {
-                  if (!onDeleteDevice || removing) return;
-                  const target = removalTarget; setRemoving(true); setActionError('');
-                  void Promise.resolve().then(()=>onDeleteDevice(target.deviceId)).then(()=>setRemovalTarget(null))
-                    .catch(error=>setActionError(error instanceof Error?error.message:'Employee removal failed'))
-                    .finally(()=>setRemoving(false));
-                }}>{removing?'Removing…':'Remove employee'}</button>
-                <button type="button" disabled={removing} className="min-h-11 px-3" onClick={()=>setRemovalTarget(null)}>Cancel</button>
-              </div>
-              {actionError && <p role="alert" className="mt-2 text-xs text-red-700">{actionError}</p>}
-            </div>}
             <MobileEmployeeLoginFooter onClose={() => setIsOpen(false)} />
           </div>
         ) : null}
 
+        {removalTarget && <EmployeeRemovalDialog name={removalTarget.name} busy={removing} error={actionError}
+          onCancel={() => setRemovalTarget(null)}
+          onConfirm={() => {
+            if (!onDeleteDevice || removing) return;
+            const target = removalTarget; setRemoving(true); setActionError('');
+            void Promise.resolve().then(() => onDeleteDevice(target.deviceId)).then(() => setRemovalTarget(null))
+              .catch(error => setActionError(error instanceof Error ? error.message : 'Employee removal failed'))
+              .finally(() => setRemoving(false));
+          }} />}
       </div>
     );
   }
