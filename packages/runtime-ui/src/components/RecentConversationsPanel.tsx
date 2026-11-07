@@ -3069,12 +3069,14 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                         <Search size={16} className="text-neutral-500" />
                       </div>
                       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                        <div
-                          className={`truncate text-sm normal-case tracking-normal text-neutral-950 ${isUnread ? 'font-bold' : 'font-medium'}`}
-                        >
-                          {resultDisplayTitle}
+                        <div className="flex min-w-0 items-center gap-2">
+                          <div
+                            className={`min-w-0 flex-1 truncate text-sm normal-case tracking-normal text-neutral-950 ${isUnread ? 'font-bold' : 'font-medium'}`}
+                          >
+                            {resultDisplayTitle}
+                          </div>
                           {attentionLabel ? (
-                            <span className="ml-2 inline-flex items-center gap-1 text-xs text-amber-600" role="status">
+                            <span className="inline-flex shrink-0 items-center gap-1 text-xs text-amber-600" role="status">
                               <AlertTriangle size={13} aria-hidden="true" />{attentionLabel}
                             </span>
                           ) : null}
