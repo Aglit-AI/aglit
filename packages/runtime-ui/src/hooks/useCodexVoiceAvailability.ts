@@ -8,7 +8,7 @@ export function useCodexVoiceAvailability(provider: string | null | undefined, n
   const [capability, setCapability] = useState<{ employeeId: string | null | undefined; deviceId: string | null; provider: string | null | undefined; available: boolean }>();
   useEffect(() => {
     setCapability(undefined);
-    if (nativeAvailable !== undefined || provider !== 'codex' || !employeeId) return;
+    if (nativeAvailable !== undefined || !employeeId) return;
     const controller = new AbortController();
     let revision = 0;
     const refresh = async () => {
@@ -21,7 +21,7 @@ export function useCodexVoiceAvailability(provider: string | null | undefined, n
           deviceId: deviceId ?? undefined,
           userHidden: true,
           persistExecution: false,
-          x_aglit_ai_tool_reason: 'UI: read selected account voice capability',
+          x_aglit_ai_tool_reason: 'Checking voice availability',
         });
         if (!result.success) throw Error(result.error ?? 'Voice capability unavailable');
         let data: unknown = result.data;
@@ -47,5 +47,7 @@ export function useCodexVoiceAvailability(provider: string | null | undefined, n
     return () => { controller.abort(); window.removeEventListener('focus', refresh); };
   }, [provider, nativeAvailable, deviceId, employeeId]);
   const available = capability?.employeeId === employeeId && capability?.deviceId === deviceId && capability?.provider === provider && capability.available;
-  return provider === 'codex' && (nativeAvailable ?? Boolean(available));
+  // Account selection is authoritative. The legacy provider hint can be unset
+  // for an inherited/default account; it must not hide an advertised capability.
+  return nativeAvailable ?? Boolean(available);
 }
