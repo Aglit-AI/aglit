@@ -3356,6 +3356,16 @@ const handleChatRequest = async (c: HonoRequestContext) => {
             });
           return response;
         } catch (error) {
+          if (localDevRemoteProxyBaseUrl) {
+            const code = (error as { cause?: { code?: unknown }; code?: unknown } | null)?.cause?.code ?? (error as { code?: unknown } | null)?.code;
+            console.warn('[RemoteChatProxy] Local upstream transport failure', {
+              method, forwardedPath: forwardedPath.split('?')[0],
+              elapsedMs: elapsedMs(fetchStartedAt),
+              errorName: error instanceof Error ? error.name : 'UnknownError',
+              code: typeof code === 'string' && /^[A-Z_]{1,48}$/.test(code) ? code : 'unknown',
+              timedOut: abortController.signal.aborted,
+            });
+          }
           if (!localDevRemoteProxyBaseUrl)
             infoLog('[RemoteChatProxy] Upstream fetch timing', {
               method,
@@ -3489,6 +3499,12 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         if (!encryptedHeader || !contentType.includes('application/json') &&
             !(contentType.includes('text/event-stream') && !isEncryptedNotificationAsset) ||
             [204, 205, 304].includes(response.status)) {
+          if (localDevRemoteProxyBaseUrl) console.warn('[RemoteChatProxy] Local upstream channel rejected', {
+            method, forwardedPath: forwardedPath.split('?')[0],
+            status: response.status, encrypted: encryptedHeader,
+            contentType: contentType.includes('text/event-stream') ? 'text/event-stream'
+              : contentType.includes('application/json') ? 'application/json' : 'other',
+          });
           await response.body?.cancel();
           const status = response.status === 401 || response.status === 403
             ? response.status : 502;

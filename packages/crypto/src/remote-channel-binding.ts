@@ -98,9 +98,14 @@ export function createRemoteFrameDecoder(binding: RemoteFrameBinding) {
       return frame.done ? { done: true } : { done: false, payload: frame.payload };
     },
     assertComplete(): void {
-      if (failed || !closed) {
+      if (failed) fail();
+      if (!closed) {
         failed = true;
-        fail();
+        // Still reject truncation. A missing close after a transport shutdown is
+        // distinct from an invalid authenticated frame; stream clients reconnect.
+        throw Object.assign(new Error('Remote channel authentication failed: missing authenticated close'), {
+          code: 'REMOTE_CHANNEL_INCOMPLETE',
+        });
       }
     },
   };
