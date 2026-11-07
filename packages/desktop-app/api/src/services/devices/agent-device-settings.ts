@@ -87,20 +87,45 @@ export function getAgentAssignedDevices(scope: RegisteredDeviceScope,
   return resolveEmployeeDeviceInventory(registry, assignments, scope).devices;
 }
 
+/** Retain an existing app route; this neither opens its window nor grants input. */
+function retainedAppDevice(entry: Attachment | undefined, scope: DeviceSettingsScope): Attachment | undefined {
+  if (entry?.connection?.transport !== 'app' ||
+      entry.primaryLaptopDeviceId !== scope.primaryLaptopDeviceId ||
+      entry.connection.hostDeviceId !== scope.primaryLaptopDeviceId ||
+      entry.device?.platform !== 'other' || !['printer', 'peripheral'].includes(entry.device.kind) ||
+      typeof entry.connection.appId !== 'string' || !entry.connection.appId.length ||
+      entry.connection.appId.length > 1024 || [...entry.connection.appId].some(character => character.charCodeAt(0) < 32) ||
+      typeof entry.connection.windowId !== 'string' || !/^[1-9][0-9]{0,15}$/.test(entry.connection.windowId))
+    return undefined;
+  return { ...entry, device: projectRegisteredDevice(entry.device) };
+}
+
 export async function getAgentDeviceSettings(storage: FileStorageManager, scope: DeviceSettingsScope,
   assignments: readonly EmployeeDeviceAssignment[], registry: RegisteredDeviceCatalog = catalog): Promise<RuntimeApi.AgentDeviceSettings> {
   await scope.assertCurrent();
   const discovery = await discoverAgentPhones(scope, registry);
+  const retained = await read(storage, scope.workspaceId);
   await scope.assertCurrent();
   const connected = discovery.phones;
   const inventory = resolveEmployeeDeviceInventory(registry, assignments, scope);
+  const available = new Map(connected
+    .filter(entry => !assignments.some(owner => owner.additionalDeviceIds.includes(entry.device.deviceId)))
+    .map(entry => [entry.device.deviceId, {
+      ...projectRegisteredDevice(entry.device), availability: entry.device.availability ?? 'online' as const,
+    }]));
+  for (const entry of retained) {
+    const app = retainedAppDevice(entry, scope);
+    if (!app || available.has(app.device.deviceId) ||
+        assignments.some(owner => owner.additionalDeviceIds.includes(app.device.deviceId)) ||
+        !canReplaceDeviceAttachment(entry, scope, assignments)) continue;
+    available.set(app.device.deviceId, { ...app.device, availability: 'offline' });
+  }
   const online = new Set(connected.filter(entry => entry.device.availability !== 'offline').map(entry => entry.device.deviceId));
   return {
     connections: discovery.connections,
     devices: inventory.devices.map(device => ['ios', 'android'].includes(device.platform ?? '') || ['printer', 'peripheral'].includes(device.kind)
       ? { ...device, availability: online.has(device.deviceId) ? 'online' as const : 'offline' as const } : device),
-    available: connected.filter(phone => !assignments.some(entry => entry.additionalDeviceIds.includes(phone.device.deviceId)))
-      .map(phone => ({ ...projectRegisteredDevice(phone.device), availability: phone.device.availability ?? 'online' as const })),
+    available: [...available.values()],
   };
 }
 
@@ -118,14 +143,7 @@ export function attachAgentDevice(storage: FileStorageManager, scope: DeviceSett
     // Explicit reattachment keeps its exact original route; live capture/input
     // still revalidate that window through registeredAppWindow.
     const retained = (await read(storage, scope.workspaceId)).find(entry => entry.device.deviceId === deviceId);
-    const app = retained?.connection.transport === 'app' &&
-      retained.primaryLaptopDeviceId === scope.primaryLaptopDeviceId &&
-      retained.connection.hostDeviceId === scope.primaryLaptopDeviceId &&
-      retained.device.platform === 'other' && ['printer', 'peripheral'].includes(retained.device.kind) &&
-      typeof retained.connection.appId === 'string' && retained.connection.appId.length > 0 &&
-      retained.connection.appId.length <= 1024 && ![...retained.connection.appId].some(character => character.charCodeAt(0) < 32) &&
-      typeof retained.connection.windowId === 'string' && /^[1-9][0-9]{0,15}$/.test(retained.connection.windowId)
-      ? { ...retained, device: projectRegisteredDevice(retained.device) } : undefined;
+    const app = retainedAppDevice(retained, scope);
     const phone = app ?? (await discoverAgentPhones(scope, registry)).phones.find(entry => entry.device.deviceId === deviceId);
     if (!phone) throw new DeviceSettingsError('Reconnect this device to the original host.', 409);
     if (assignments.some(entry => entry.employeeId !== inventory.assignment.employeeId && entry.additionalDeviceIds.includes(deviceId)))

@@ -24,7 +24,7 @@ loaded.require=name=>{
 loaded._compile(ts.transpileModule(fs.readFileSync(sourcePath,'utf8'),{compilerOptions:{
  module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,
 }}).outputText,sourcePath);
-const {attachAgentDevice}=loaded.exports;
+const {attachAgentDevice,getAgentDeviceSettings}=loaded.exports;
 function reset(value=app){stored={version:1,phones:[structuredClone(value)]};writes=0;assignments=[current]}
 const attach=()=>attachAgentDevice(storage,scope,async()=>assignments,{device_id:'printer'},{});
 test('explicitly restores a saved offline app surface without launching or changing its native route',async()=>{
@@ -45,5 +45,24 @@ test('malformed native window and app identities remain unavailable',async()=>{
  for(const connection of [{...app.connection,windowId:'not-a-window'},
   {...app.connection,appId:'bad'+String.fromCharCode(10)+'app'}]){
   reset({...app,connection});await assert.rejects(attach,/Reconnect/);assert.equal(writes,0);
+ }
+});
+
+test('discovery offers an eligible retained app without assigning or opening it',async()=>{
+ reset();
+ const result=await getAgentDeviceSettings(storage,scope,assignments,{});
+ assert.deepEqual(result.available,[{...app.device,availability:'offline'}]);
+ assert.equal(writes,0);assert.equal(stored.phones[0].employeeId,'retired');
+});
+test('discovery hides an app retained by a current owner, another host or malformed route',async()=>{
+ for(const value of [
+  app,
+  {...app,connection:{...app.connection,hostDeviceId:'other-host'}},
+  {...app,connection:{...app.connection,windowId:'bad'}},
+ ]){
+  reset(value);
+  if(value===app)assignments=[current,{employeeId:'retired',primaryLaptopDeviceId:'host',additionalDeviceIds:['printer']}];
+  const result=await getAgentDeviceSettings(storage,scope,assignments,{});
+  assert.deepEqual(result.available,[]);assert.equal(writes,0);
  }
 });
