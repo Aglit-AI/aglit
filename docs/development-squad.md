@@ -11,13 +11,16 @@ manifest, including its harness configuration and role defaults; employee select
 does not select or create a separate workspace. The backend resolves the workspace
 and employee profile from the registered device and its installed identity key.
 Public navigation uses `/devices/<deviceId>/chats` without workspace identifiers.
-The normal local launcher supplies `AGLIT_APP_ORIGIN` (`https://console.aglit.app`) as the
+Legacy runtime bindings remain a retirement dependency until their original owners
+adopt and verify the current Dev origin through an idle owned restart. Do not
+assume a browser origin change updates a background publisher.
+The legacy local launcher supplies `AGLIT_APP_ORIGIN` (`https://console.aglit.app`) as the
 publisher callback origin. Device tunnels use `AGLIT_DEVICE_API_ORIGIN`
 (`https://{deviceId}-api.aglit.app`). Set those env values to choose the endpoint.
 
 ## Start the coordinator
 
-Use the existing authenticated `https://console.aglit.app/` surface on the coordinator.
+Use the existing authenticated `https://dev.aglit.ai/` surface on the coordinator.
 Create an untracked `.dev-locks/development-squad.json` configuration. Every device
 must already exist in the managed-device registry, and the coordinator's installed
 development key must match its registry identity. Example for Agle and Mike:
@@ -104,8 +107,10 @@ idle development launcher. A health response alone does not verify this trust:
 an actual authenticated scoped request must pass the existing Worker identity
 middleware. A mismatch correctly returns `REMOTE_WORKER_IDENTITY_INVALID`.
 
-Use the coordinator's `console.aglit.app` browser surface for the initial cross-device
-gate. To use a participant's browser, set its optional `ssh.webProxyPort` to the
+Use the coordinator's `dev.aglit.ai` browser surface for the initial cross-device
+gate through the existing private gateway. The following participant loopback
+forwarding procedure is legacy compatibility guidance; it does not migrate that
+gateway or existing runtime bindings. To use a legacy participant's browser, set its optional `ssh.webProxyPort` to the
 local HTTPS proxy port used by its existing `console.aglit.app` setup (normally 8788).
 First coordinate stopping that participant's idle local Worker/proxy; keep its
 development desktop runtime and production services running. The same SSH
@@ -134,7 +139,7 @@ the inference path; this feature does not change provider credentials or speed.
 
 ```mermaid
 sequenceDiagram
-  participant UI as console.aglit.app
+  participant UI as dev.aglit.ai
   participant W as Local Worker with isolated KV
   participant M as Mike development runtime
   participant E as Employee development runtime

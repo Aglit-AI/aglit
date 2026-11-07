@@ -132,9 +132,9 @@ bundle and does not start its builder. Native mobile Metro fallback is separate.
 
 For an explicitly authorized simulator on another laptop, keep Metro's native
 bundle on that laptop while using the existing private development endpoints:
-`EXPO_PUBLIC_API_BASE_URL_IOS=https://console.aglit.app/api`,
-`EXPO_PUBLIC_REMOTE_SURFACE_HOST_URL_IOS=https://console.aglit.app`, and
-`EXPO_PUBLIC_NATIVE_RUNTIME_UI_URL=https://console.aglit.app`. Verify the actual
+`EXPO_PUBLIC_API_BASE_URL_IOS=https://dev.aglit.ai/api`,
+`EXPO_PUBLIC_REMOTE_SURFACE_HOST_URL_IOS=https://dev.aglit.ai`, and
+`EXPO_PUBLIC_NATIVE_RUNTIME_UI_URL=https://dev.aglit.ai`. Verify the actual
 runtime URLs and the served shared source. A missing localhost listener or the
 website's setup fallback is an incomplete simulator setup. Native account deep
 links and direct handler invocation do not verify the user-icon navigation:
@@ -240,10 +240,10 @@ The initial certificate expires January 30, 2027. Renewal is not automated;
 TestFlight builds also require periodic replacement before their normal expiry.
 
 
-## Additional dev.aglit.ai origin
+## Canonical Dev Console origin
 
-The same private development stack can also serve `https://dev.aglit.ai` as its
-Console/API origin. Metro retains `https://metro.aglit.app`, and the website
+Use `https://dev.aglit.ai` as the canonical development Console/API entry point
+through the existing private development stack. Metro retains `https://metro.aglit.app`, and the website
 retains `https://aglit.app`; the wildcard certificate does not cover nested Dev
 HTTPS names. Device/workspace operations use the canonical scoped Console paths.
 Nested aliases are not active merely because private DNS resolves them. This is the live source/HMR environment, not staging.

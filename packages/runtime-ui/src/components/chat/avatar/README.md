@@ -125,4 +125,4 @@ uses the base avatar/talkingUrl and its output amplitude mouth, even with a live
 No new controls, voice transport or animation dependencies are added.
 
 Source/asset inspection and bounded compilation do not establish product acceptance.
-Record actual aglit.app evidence and remaining gaps in the current rolling dev PR.
+Record actual dev.aglit.ai evidence and remaining gaps in the current rolling dev PR.

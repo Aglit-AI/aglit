@@ -9,7 +9,7 @@ environment explicitly. It does not establish physical-phone acceptance.
 
 1. Use the existing signed-in QA app and normally paired target. Confirm the
    exact employee/device URL before input. For local development, use its
-   configured `aglit.app` route and existing private transport; do not provision
+   configured `dev.aglit.ai` route and existing private transport; do not provision
    cloud resources or deploy a production build to obtain proof.
 2. Have the mobile agent use its actual browser MCP tools to open that target's
    employee home, wait for live video, and enter fullscreen. A successful

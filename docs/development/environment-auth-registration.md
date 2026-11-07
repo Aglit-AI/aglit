@@ -80,3 +80,28 @@ identifier, exact allowed origins/callbacks, bundle/package binding, source/buil
 revision and real sign-in result. Never record passwords, authorization codes,
 provider secrets, signing keys or session material. An unavailable provider or
 unissued certificate is a blocked activation, not a successful migration.
+
+
+## Retiring legacy development origins
+
+Use `https://dev.aglit.ai` for new development instructions and normal Console
+sign-in. Keep historical evidence URLs unchanged. This operator entry point does
+not change the origins compiled into installed native clients or the defaults of
+existing background services.
+
+Retain `aglit.app` routes, TLS material and provider callbacks while any installed
+client or background service still depends on them. Before retirement, migrate
+and verify installed mobile API, renderer and Metro URLs through the normal signed
+native build path; verify real native reload and HMR adoption. Inspect the actual
+background publisher and device API configuration after an owned restart.
+
+Verify fresh sign-in, device approval, reload and reconnect on the new Console
+origin, and read back each enabled provider's exact callback/origin registration.
+Browser sessions and WebAuthn credentials do not transfer between these domains;
+use normal sign-in and enrollment without copying account material. Preserve old
+callbacks until their remaining consumers are migrated. A trusted HTTPS page or
+DNS alias alone does not establish retirement readiness.
+
+Retiring a domain also requires checking its website and other non-development
+consumers. Changing development instructions does not authorize deleting DNS,
+certificates, routes, accounts or provider registrations.

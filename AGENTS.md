@@ -5,7 +5,7 @@ For device control interfaces, toolbar actions or simulator input setup, use [de
 
 ## Browser UI validation
 
-Open https://aglit.app in the built-in browser and follow the normal Console
+Open https://dev.aglit.ai in the built-in browser and follow the normal Console
 and sign-in flow. Test the actual authorized employee UI. Do not substitute a
 localhost Vite browser bridge, isolated Computer Use profile or component preview
 for product acceptance. Preserve authentication and device authorization.
@@ -14,7 +14,7 @@ than creating another endpoint or copying credentials.
 
 ## Browser development and control
 
-- Use https://aglit.app with normal sign-in and the Console for browser-based development and device control. Preserve the selected device, account and existing approval boundaries.
+- Use https://dev.aglit.ai with normal sign-in and the Console for browser-based development and device control. Preserve the selected device, account and existing approval boundaries.
 
 ## Computer-use tool preference and recovery
 

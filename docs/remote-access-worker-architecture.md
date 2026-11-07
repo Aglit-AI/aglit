@@ -121,7 +121,7 @@ flowchart LR
     Capture[One device/display capture] --> Publisher[Persistent publisher]
     Publisher --> SFU[Realtime transport]
     SFU --> Prod[One active console.aglit.ai viewer]
-    SFU --> Dev[One independent console.aglit.app viewer]
+    SFU --> Dev[One independent dev.aglit.ai viewer]
     Prod -. focus handoff .-> ProdTabs[Other production tabs]
     Dev -. focus handoff .-> DevTabs[Other development tabs]
 ```

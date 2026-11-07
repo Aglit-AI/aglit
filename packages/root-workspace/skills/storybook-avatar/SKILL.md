@@ -37,6 +37,6 @@ Happy is a bounded bounce action. Procedural wave/nod/bounce moves the character
 
 ## Acceptance
 
-Verify on https://aglit.app through its normal signed-in Console, or the actual requested native app. A component preview does not establish acceptance. Preserve accounts, device identity, trust prompts, OS permissions and other sessions.
+Verify on https://dev.aglit.ai through its normal signed-in Console, or the actual requested native app. A component preview does not establish acceptance. Preserve accounts, device identity, trust prompts, OS permissions and other sessions.
 
 Check idle, real assistant speech, silent intervals, interruption, end-call closure, action expiry and asset replacement. Confirm the old asset is restored when appropriate, the input stays standard and live thumbnails remain visible. For speech evidence, capture multiple mouth states during actual output and a closed mouth afterward; one static screenshot does not prove animation. Report source tests, product rendering, audio playback and physical mobile acceptance separately.

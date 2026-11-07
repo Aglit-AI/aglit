@@ -59,7 +59,7 @@ Metro's transform cache also includes the sorted `EXPO_PUBLIC_*` environment. Ot
 Inspect the generated JavaScript before signing or compiling Hermes bytecode; build arguments alone do not establish the installed configuration:
 
 ```sh
-node scripts/mobile/inspect-runtime-environment.cjs /absolute/path/index.android.bundle android https://console.aglit.app development
+node scripts/mobile/inspect-runtime-environment.cjs /absolute/path/index.android.bundle android https://dev.aglit.ai development
 ```
 
 The inspector reads only the compiled public configuration module in an isolated VM and rejects missing or mismatched environment, account API, remote API or UI origins. It rejected the retained mixed-environment QA bundle. Passing this artifact check does not establish phone login, pairing, SSH or tool acceptance.

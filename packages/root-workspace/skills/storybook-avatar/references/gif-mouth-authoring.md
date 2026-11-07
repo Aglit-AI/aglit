@@ -55,4 +55,4 @@ Keep small openings subtle, widen only slightly for stressed vowels, and close b
 
 ## Verify through the installed tool
 
-Read the current scene, import the asset, set_avatar with its calibrated mouth or talkingUrl, then get the same scoped state. Test in actual voice mode on aglit.app. Record open/medium/closed frames from real assistant output, interruption closure, Happy expiry, GIF/VRM replacement and live thumbnails. Preserve original evidence; label isolated rendering tests separately from live audio verification.
+Read the current scene, import the asset, set_avatar with its calibrated mouth or talkingUrl, then get the same scoped state. Test in actual voice mode on dev.aglit.ai. Record open/medium/closed frames from real assistant output, interruption closure, Happy expiry, GIF/VRM replacement and live thumbnails. Preserve original evidence; label isolated rendering tests separately from live audio verification.

@@ -10,7 +10,7 @@ this standalone entry imports only the previewed components and styles, not
 `packages/desktop-app/src/component-preview/ComponentPreview.tsx` or its
 imported components to get Vite Fast Refresh without a whole-app reload.
 The local preview is not an authenticated product substitute: validate product
-changes separately on https://console.aglit.app/ when that route is healthy.
+changes separately on https://dev.aglit.ai/ when that route is healthy.
 
 For an hourly check:
 
@@ -31,7 +31,7 @@ For an hourly check:
    image current. Detailed fixture rows do not prove the live product. Load
    `index.css` before
    `component-preview.css`; the reverse order hides overflow and clips rows.
-3. For the full local product, inspect https://console.aglit.app/ separately.
+3. For the full local product, inspect https://dev.aglit.ai/ separately.
    A `Found. Redirecting to /chats` remote-agent error at `/` is a failed
    proxy redirect, not proof of a dead renderer: inspect `/chats` on that same
    origin. If it opens setup, the UI is running but the requested authenticated

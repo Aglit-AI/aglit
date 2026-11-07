@@ -11,7 +11,14 @@ The Enterprise Desktop application now includes a comprehensive development watc
 pnpm run dev
 ```
 
-## Windows Hosted Development
+## Canonical development entry
+
+Use `https://dev.aglit.ai/` through the existing private development gateway and
+normal Console sign-in. See [private development access](docs/development/private-tailscale-dev-client.md)
+for the original services, source/HMR transport and installed native-client limits.
+Do not create another endpoint or change an existing device identity for validation.
+
+## Legacy Windows-local hosted compatibility
 
 Use the existing checkout and the approved `.env.development`, with device-specific overrides
 in `.env.development.windows`. Do not copy production credentials, signing keys, or another
@@ -68,8 +75,10 @@ flowchart LR
   Proxy --> Shared[Shared renderer Vite 5174]
 ```
 
-Open only `https://console.aglit.app/` for product validation and sign in with the configured Google
-account. This setup does not bypass authentication or use renderer origins as product URLs.
+The legacy Windows-local setup uses `https://console.aglit.app/` with its configured Google
+account. Current product validation uses `https://dev.aglit.ai/` as described above.
+These are distinct routing setups; replacing the hostname in a loopback hosts entry
+does not migrate the private gateway. Neither setup bypasses authentication.
 The app and device endpoints are the env values `AGLIT_APP_ORIGIN` and
 `AGLIT_DEVICE_API_ORIGIN` (`https://{deviceId}-api.aglit.app` locally,
 `https://{deviceId}-api.aglit.ai` in production). Code does not insert an `api-dev` hostname.
