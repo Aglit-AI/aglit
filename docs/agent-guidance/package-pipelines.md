@@ -40,6 +40,20 @@ Each independently deployed package owns one `.aglit/pipelines.yaml`. The versio
 
 Self-update defaults to true for every version-one config: omitting `selfUpdate` enables automatic runs when the registered Git branch changes this package or its config. The parser persists the normalized boolean, so no package needs an explicit opt-in. An admitted run keeps its frozen source/config; later observations coalesce to the latest pending source for that package while independent packages continue. Setting it false disables automatic new runs, while the current definition remains visible and an explicit New build can request it. Device controller software comes from the verified installed Desktop generation and its signed updater. The legacy PackageCD service runs its configured installed entry. Pipeline never creates controller source generations or Git worktrees; registering another repository never changes controller authority.
 
+## Queue execution
+
+The scheduler observes each active run once per tick, records completed job
+results, and starts pending jobs whose dependencies have succeeded and whose
+gates are open. A failed job affects its dependants. An uncertain execution
+waits for its original result; independent ready branches keep running. The
+scheduler never retries an uncertain execution or marks it complete without its
+result. Existing build outputs, logs and run history remain in place.
+
+Queue failures do not create repair or cleanup agents. Previously admitted repair
+tasks are observed until they finish, without new repair admissions or automatic
+repair retries. Explicit retries and per-candidate production approval use the
+existing controls.
+
 ## Staging and explicit production approval
 
 Package definitions disable automatic blocked-command repair with
