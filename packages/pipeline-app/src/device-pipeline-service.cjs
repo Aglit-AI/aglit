@@ -664,7 +664,7 @@ function createDevicePipelineService(options = {}) {
       if(predecessors.some(item=>['failed','interrupted','skipped'].includes(item.status)&&!uncertain(item)&&!item.retryAt&&!isRepairActive(item.repair))){command.status='skipped';command.reason='Dependency did not succeed';changed=true;}
     }}
     if(!state.controllerDrain&&!repo(value.repositoryId).admissionHold&&value.status!=='configuration-error'&&value.pendingSourceCommit&&
-      value.pendingSourceCommit!==run.sourceCommit&&(isIdleUnavailableRun(run,value.gates)||isIdleApprovalRun(run,value.gates))){
+      value.pendingSourceCommit!==run.sourceCommit&&(isIdleUnavailableRun(run,value.gates,value.nodes)||isIdleApprovalRun(run,value.gates))){
       retireIdleRun(run,now,isIdleApprovalRun(run,value.gates)?'Superseded by newer source before production approval':'Superseded by newer source while required native runner unavailable');
       value.lastRunId=run.id;delete value.activeRunId;value.status=run.status;saveRun(run);save();return;
     }
