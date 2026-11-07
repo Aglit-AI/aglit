@@ -8048,8 +8048,8 @@ async function initializeServices() {
       container.registerInstance(ProviderProcessManagerService, providerProcessManager);
       console.log('✅ Provider process manager service initialized and registered');
 
-      // Initialize auto-updater service (only in Electron context)
-      if (isElectronContext) {
+      // Internal environment packages have no qualified update feed. Never install a production update into them.
+      if (isElectronContext && !desktopEnvironment) {
         autoUpdaterService = new AutoUpdaterService(storageManager);
         // Clear cache if app version changed (prevents stale asset issues after updates)
         autoUpdaterService.checkAndClearCacheOnVersionChange();
