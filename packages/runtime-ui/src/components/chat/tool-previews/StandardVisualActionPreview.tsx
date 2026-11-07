@@ -1,3 +1,4 @@
+import { createToolPresentation } from '@aglit-ai/types';
 import { memo } from 'react';
 
 import { getToolActionInputSchema, getToolSchema, type LiveStream, type VisualFrame } from '@aglit-ai/types';
@@ -103,7 +104,7 @@ export const StandardVisualActionPreview = memo(function StandardVisualActionPre
     return null;
   }
 
-  const displayName = toString(presentation?.displayName);
+  const displayName = createToolPresentation({ toolName: toolId, displayName: presentation?.displayName }).displayName;
   const actionLabel = toString(presentation?.actionLabel);
   const appIcon = toString(presentation?.appIcon) ?? streamIcon ?? undefined;
   const title = displayName ?? definition.fallbackTitle;

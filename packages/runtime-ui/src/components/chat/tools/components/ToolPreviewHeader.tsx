@@ -56,20 +56,18 @@ export const ToolPreviewHeader = memo(
     ) : (
       icon
     );
-    const resolvedTitle = presentation?.displayName || title;
-    const resolvedOperationLabel = presentation?.operationLabel?.trim();
-    const resolvedStatus = resolvedOperationLabel ? (
-      <span className="text-[10px] font-normal text-neutral-400">({resolvedOperationLabel})</span>
-    ) : (
-      status
-    );
+    const resolvedTitle = presentation ? (presentation.reason || 'Tool reason unavailable') : title;
+    const displayName = presentation ? [presentation.displayName, presentation.operationLabel].filter(Boolean).join(' · ') : null;
+    const resolvedStatus = status;
+    const resolvedSubtitle = displayName && normalizedText(displayName) !== normalizedText(resolvedTitle)
+      ? displayName : null;
     const candidateReason = presentation?.reason?.trim() || reason;
     const reasonText = normalizedText(candidateReason);
     const resolvedReason =
       !hideReason &&
       reasonText &&
       reasonText !== normalizedText(resolvedTitle) &&
-      reasonText !== normalizedText(resolvedOperationLabel)
+      reasonText !== normalizedText(displayName)
         ? candidateReason
         : null;
 
@@ -137,6 +135,11 @@ export const ToolPreviewHeader = memo(
             </span>
           ) : null}
         </div>
+        {resolvedSubtitle ? (
+          <div className="mt-0.5 truncate text-[10px] text-neutral-500" data-tool-preview-header-subtitle>
+            {resolvedSubtitle}
+          </div>
+        ) : null}
         {resolvedReason ? (
           <div
             className="mt-0.5 truncate text-[10px] italic text-neutral-500"

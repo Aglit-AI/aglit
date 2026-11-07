@@ -1,3 +1,4 @@
+import { createToolPresentation } from '@aglit-ai/types';
 import { SecureImage, resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
 
@@ -414,7 +415,7 @@ const ToolCard = memo(({ tool }: { tool: CustomToolEntry }) => {
           <ChevronRight size={10} className="shrink-0 text-black/55" />
         )}
         <Box size={10} className="shrink-0 text-black" />
-        <span className="truncate text-[10px] font-medium text-black">{tool.name}</span>
+        <span className="truncate text-[10px] font-medium text-black">{createToolPresentation({ toolName: tool.name }).displayName}</span>
         <span className="ml-auto shrink-0 text-[9px] text-black/55">
           {tool.actions.length} action{tool.actions.length !== 1 ? 's' : ''}
         </span>

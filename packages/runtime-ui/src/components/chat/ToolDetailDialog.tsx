@@ -32,7 +32,6 @@ import { ToolLiveStreamPreview } from './live-stream/ToolLiveStreamPreview';
 import { isTerminalTranscriptPath } from './live-stream/terminalAssetPath';
 import { isToolExecutionHiddenFromPill } from './shared/ToolExecutionPill';
 import { ToolPillDisplay } from './shared/ToolPillDisplay';
-import { formatToolPresentationCaption } from './shared/ToolTitle';
 import {
   buildExecuteToolsChildren,
   executeToolsChildRequiresApproval,
@@ -491,18 +490,7 @@ function ToolDetailDialogComponent({
     () => (toolResult ? JSON.stringify(toolResult, null, 2) : null),
     [toolResult]
   );
-  const summaryText =
-    proposalReason ??
-    fallbackToolReason ??
-    (!hasResult && !isApprovalMode
-      ? 'Tool execution is in progress.'
-      : responseExecution?.isError
-        ? 'The tool reported an error.'
-        : 'Review the tool request and response.');
-  const headerDescriptionCandidate = isApprovalMode
-    ? (proposalReason ?? fallbackToolReason ?? undefined)
-    : summaryText;
-  const headerDescription = headerDescriptionCandidate;
+  const headerDescription = [presentation.displayName, presentation.operationLabel].filter(Boolean).join(' · ');
   const dialogId = pendingApproval?.id ?? execution?.id ?? null;
   const pendingMetadataRecord =
     pendingApproval?.tool?.metadata && typeof pendingApproval.tool.metadata === 'object'
@@ -678,14 +666,6 @@ function ToolDetailDialogComponent({
     </div>
   );
   const headerToolExecution = isExecuteToolsBatch ? previewExecution : detailExecution;
-  const dialogHeaderPresentation = !isExecuteToolsBatch
-    ? {
-        label: formatToolPresentationCaption({
-          displayName: presentation.displayName,
-        }),
-        icon: presentation.icon,
-      }
-    : undefined;
   const headerTitle = (
     <span className="inline-flex flex-col items-start gap-1 min-w-0">
       <span className="inline-flex items-center gap-2 min-w-0">
@@ -695,7 +675,6 @@ function ToolDetailDialogComponent({
             pendingToolApproval={isExecuteToolsBatch ? null : pendingApproval}
             executeToolsChildren={visibleExecuteToolsChildren}
             maxLabelLength={96}
-            presentationOverride={dialogHeaderPresentation}
           />
         ) : null}
       </span>

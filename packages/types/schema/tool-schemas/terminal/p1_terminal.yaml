@@ -1,5 +1,12 @@
 p1_terminal:
   displayName: Terminal
+  x_aglit_ai_action_display_names:
+    open: "Open terminal"
+    type: "Run command"
+    list: "List terminals"
+    view: "Read terminal output"
+    snapshot: "Capture terminal screenshot"
+    close: "Close terminal"
   description: >-
     Terminal session management. Use 'list' to get terminal window IDs for the
     current session, 'view' to read output from a specific terminal window,

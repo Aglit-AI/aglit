@@ -1,3 +1,4 @@
+import { createToolPresentation } from '@aglit-ai/types';
 /**
  * ElementBorder
  *
@@ -165,7 +166,7 @@ export function ElementBorder({
         }}
       >
         {getActionLabel()}
-        {toolName && <span style={{ marginLeft: 4, opacity: 0.8 }}>• {toolName}</span>}
+        {toolName && <span style={{ marginLeft: 4, opacity: 0.8 }}>• {createToolPresentation({ toolName }).displayName}</span>}
       </div>
     </div>
   );

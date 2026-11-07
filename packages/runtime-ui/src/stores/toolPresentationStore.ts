@@ -6,6 +6,7 @@ import {
   type ToolPresentation,
   createToolPresentation,
   getToolActionInputSchema,
+  getToolActionDisplayName,
 } from '@aglit-ai/types';
 import { create } from 'zustand';
 
@@ -52,25 +53,17 @@ const normalizeOptionalString = (value: unknown): string | null => {
 };
 
 const resolveCanonicalSchemaActionLabel = (toolName: string, args: unknown): string | null => {
-  if (!args || typeof args !== 'object' || Array.isArray(args)) {
-    return null;
-  }
-  const action = normalizeOptionalString((args as Record<string, unknown>).action);
-  if (!action) {
-    return null;
-  }
-  const schema = getToolActionInputSchema(toolName, action) as
-    | {
-        properties?: {
-          action?: {
-            x_aglit_ai_action_presentation?: Record<string, { actionLabel?: unknown }>;
-          };
-        };
-      }
-    | undefined;
-  return normalizeOptionalString(
-    schema?.properties?.action?.x_aglit_ai_action_presentation?.[action]?.actionLabel
-  );
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return null;
+  const input = args as Record<string, unknown>;
+  const nativeAction = normalizeOptionalString(input.native_tool);
+  const action = nativeAction ?? normalizeOptionalString(input.action);
+  if (!action) return null;
+  const catalogName = getToolActionDisplayName(toolName, action);
+  if (catalogName) return catalogName;
+  const schema = getToolActionInputSchema(toolName, action) as Record<string, any> | undefined;
+  const named = schema?.properties?.action?.x_aglit_ai_action_presentation?.[action];
+  return createToolPresentation({ toolName: action,
+    displayName: named?.actionLabel ?? named?.displayName }).displayName;
 };
 
 /**
@@ -167,13 +160,11 @@ export const resolveToolPresentationModel = ({
     rawToolName,
     normalizedExecution.arguments
   );
-  const operationLabel =
-    persistedActionLabel &&
-    reason &&
-    persistedActionLabel.toLowerCase() === reason.trim().toLowerCase()
-      ? canonicalSchemaActionLabel
-      : (persistedActionLabel ?? canonicalSchemaActionLabel);
-  const actionTitle = operationLabel ?? displayName;
+  const operationLabel = canonicalSchemaActionLabel ?? (
+    persistedActionLabel && persistedActionLabel !== reason
+      ? createToolPresentation({ toolName: persistedActionLabel }).displayName : null
+  );
+  const actionTitle = reason ?? 'Tool reason unavailable';
 
   return {
     execution: normalizedExecution,

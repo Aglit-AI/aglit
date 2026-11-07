@@ -1,3 +1,4 @@
+import { resolveToolPresentationModel } from '@/stores/toolPresentationStore';
 // Additional system response components - inline for efficiency
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { TaskChatLink } from '@/components/tasks/TaskChatLink';
@@ -397,13 +398,11 @@ export const ExecuteToolsResponse = memo(({ args, isError, result, _meta }: Tool
   const count = groupedToolChildren.length || tools.length || results.length;
   const childPreviewItems = groupedToolChildren.map((child, index) => {
     const childRecord = child as Record<string, unknown>;
-    const childArguments = toRecord(childRecord.arguments);
     const childResult = toRecord(childRecord.result);
     const childResultText =
       extractContentText(childResult?.content) ??
       formatInlineValue(childResult, 220) ??
       formatInlineValue(childRecord.result, 220);
-    const childAction = readStringField(childArguments, 'action');
     const childToolName =
       readStringField(childRecord, 'displayName') ||
       readStringField(childRecord, 'toolName') ||
@@ -418,10 +417,10 @@ export const ExecuteToolsResponse = memo(({ args, isError, result, _meta }: Tool
         readStringField(childRecord, 'id') ||
         readStringField(childRecord, 'toolUseId') ||
         `${childToolName}-${index}`,
-      action: childAction,
+      reason: resolveToolPresentationModel({ execution: child }).reason || 'Tool reason unavailable',
       errored: childErrored,
       resultText: childResultText,
-      toolName: childToolName,
+      toolName: resolveToolPresentationModel({ execution: child }).displayName,
     };
   });
   return (
@@ -463,14 +462,12 @@ export const ExecuteToolsResponse = memo(({ args, isError, result, _meta }: Tool
                     <CheckCircle2 size={12} className="shrink-0 text-emerald-700" />
                   )}
                   <span className="min-w-0 truncate text-xs font-semibold text-black">
-                    {child.toolName}
+                    {child.reason}
                   </span>
                 </div>
-                {child.action ? (
-                  <div className="mt-1 text-[10px] font-medium uppercase tracking-wide text-black/55">
-                    {child.action}
-                  </div>
-                ) : null}
+                <div className="mt-1 text-[10px] font-medium text-black/55">
+                  {child.toolName}
+                </div>
                 {child.resultText ? (
                   <div className="mt-1 line-clamp-4 whitespace-pre-wrap break-words text-[11px] leading-snug text-black/75">
                     {child.resultText}

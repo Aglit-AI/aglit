@@ -44,11 +44,10 @@ const ToolPillDisplayBase: React.FC<ToolPillDisplayBaseProps> = ({
         operationLabel: null,
         actionTitle: overrideLabel,
         label: overrideLabel,
-        reason: null,
+        reason: model.presentation.reason,
         ...(presentationOverride?.icon ? { icon: presentationOverride.icon, glyph: null } : {}),
       }
     : model.presentation;
-  const secondaryLabel = presentationOverride?.secondaryLabel?.trim() ?? '';
   const primaryMetadata = toRecord(model.primaryTool.metadata);
   const sessionIdCandidate =
     typeof primaryMetadata?.sessionId === 'string' ? primaryMetadata.sessionId.trim() : '';
@@ -89,17 +88,7 @@ const ToolPillDisplayBase: React.FC<ToolPillDisplayBaseProps> = ({
           tone="dark"
         />
       )}
-      {model.isExecuteToolsGroup ? (
-        <span className="font-medium">
-          {model.executeToolsChildren.length} tool
-          {model.executeToolsChildren.length === 1 ? '' : 's'}
-        </span>
-      ) : (
-        <ToolTitle presentation={presentation} maxLength={maxLabelLength} isPending={isPending} />
-      )}
-      {!model.isExecuteToolsGroup && secondaryLabel ? (
-        <span className="font-normal text-neutral-400">({secondaryLabel})</span>
-      ) : null}
+      <ToolTitle presentation={presentation} maxLength={maxLabelLength} isPending={isPending} />
     </>
   );
 };

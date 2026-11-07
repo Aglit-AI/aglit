@@ -1,3 +1,4 @@
+import { createToolPresentation } from '@aglit-ai/types';
 import { useEffect, useRef, useState } from 'react';
 
 import { Dialog } from './Dialog';
@@ -156,7 +157,7 @@ export function ApprovalOversightDialog({
                           <p className="whitespace-pre-wrap break-words">{row.reason}</p>
                           {details === key && (
                             <div className="mt-2 space-y-1">
-                              <p>{row.toolName}</p>
+                              <p>{createToolPresentation({ toolName: row.toolName }).displayName}</p>
                               <p>{row.requestedAt}</p>
                               {row.denialReason && <p>{row.denialReason}</p>}
                             </div>
