@@ -1,0 +1,29 @@
+$defs:
+  TeamSecurityStatusInput:
+    type: object
+    additionalProperties: false
+    required: [action, team_id]
+    properties:
+      action: {type: string, const: team_security_status}
+      team_id: {type: string, pattern: '^[A-Za-z0-9._:-]{1,128}$'}
+  TeamSecurityApplyInput:
+    type: object
+    additionalProperties: false
+    required: [action, certificate]
+    properties:
+      action: {type: string, const: apply_team_security}
+      certificate:
+        $ref: ../../runtime-api.openapi.yaml#/components/schemas/RemoteClientEnrollment
+  TeamSecurityOutput:
+    type: object
+    additionalProperties: true
+    required: [action, teamId, deviceId, requireTwoFactor, revision, pending, proposal]
+    properties:
+      action: {type: string, const: team_security}
+      teamId: {type: string}
+      deviceId: {type: string}
+      requireTwoFactor: {type: boolean}
+      revision: {type: integer, minimum: 0}
+      pending: {type: [object, 'null']}
+      proposal:
+        $ref: ../../runtime-api.openapi.yaml#/components/schemas/TeamEnrollmentProposal

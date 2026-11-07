@@ -2,6 +2,7 @@ p1_employee:
   displayName: Employee
   description: Discover employees and operate their canonical tasks over the existing paired private-device channels. Use list_tasks to find tasks and continue their original task and chat IDs. Enrolled device-key signatures, encryption and runtime approvals remain enforced. No company package, reporting-line ACL, mirrored manager task or extra workspace setup is required. Local tasks stay on p1_task.
   x_aglit_ai_autoexecute:
+    - team_security_status
     - team_setup_options
     - list_pending_approvals
     - approve_pending_tool
@@ -20,6 +21,8 @@ p1_employee:
     - get_run
   inputSchema:
     oneOf:
+      - $ref: ./team_security.yaml#/$defs/TeamSecurityStatusInput
+      - $ref: ./team_security.yaml#/$defs/TeamSecurityApplyInput
       - $ref: ./team_setup.yaml#/$defs/TeamSetupOptionsInput
       - $ref: ./team_setup.yaml#/$defs/CreateTeamInput
       - $ref: ./registration.yaml#/$defs/P1EmployeeRemoveRegistrationInput
@@ -49,6 +52,8 @@ p1_employee:
     discriminator:
       propertyName: action
       mapping:
+        team_security_status: ./team_security.yaml#/$defs/TeamSecurityStatusInput
+        apply_team_security: ./team_security.yaml#/$defs/TeamSecurityApplyInput
         team_setup_options: ./team_setup.yaml#/$defs/TeamSetupOptionsInput
         create_team: ./team_setup.yaml#/$defs/CreateTeamInput
         remove_registration: ./registration.yaml#/$defs/P1EmployeeRemoveRegistrationInput
@@ -77,6 +82,7 @@ p1_employee:
         pause_until: ./pause_until.yaml#/$defs/P1EmployeePauseUntilInput
   outputSchema:
     oneOf:
+      - $ref: ./team_security.yaml#/$defs/TeamSecurityOutput
       - $ref: ./team_setup.yaml#/$defs/TeamSetupOptionsOutput
       - $ref: ./team_setup.yaml#/$defs/CreateTeamOutput
       - $ref: ./registration.yaml#/$defs/P1EmployeeRemoveRegistrationOutput
