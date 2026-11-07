@@ -82,7 +82,7 @@ function capturePublicationSource(directory, source, reviewDirectory = directory
     for(const [file,snapshot] of held) { const current = codeSnapshot(file); need(current.stamp === snapshot.stamp && current.bytes.equals(snapshot.bytes), 'NPM_RUNTIME_TOOLING_SOURCE'); }
   };
 }
-function original({publication = true, channel, acceptance} = {}) {
+async function original({publication = true, channel, acceptance} = {}) {
   need(typeof publication === 'boolean', 'NPM_RUNTIME_PREPARATION_MODE');
   const native = platform(); need(native, 'NPM_RUNTIME_NATIVE_PLATFORM');
   const file = path.join(root, '.deploy-state/desktop-app-package.json'), held = files.read(file);
@@ -94,17 +94,27 @@ function original({publication = true, channel, acceptance} = {}) {
   need(built.windowsSigningPolicy === 'signed' || native === 'win' && (built.windowsSigningPolicy === 'unsigned-user-accepted' || acceptedPolicy === 'unsigned-user-accepted'), 'NPM_RUNTIME_RELEASE_BUILD_REQUIRED');
   need(require('./package-release-version.cjs').packageVersion(root, 'desktop-app', built.source, built.continuous) === built.version, 'NPM_RUNTIME_SELECTED_VERSION');
   const sourceUnchanged = capturePublicationSource(root, built.source, process.env.AGLIT_DEPLOY_CONFIG_ROOT || root);
-  const admission = require('./package-source-policy.cjs').publication(root, 'desktop-app', native, built.source, built);
-  const sourceAdmission = admission ?? (publication ? require('./pipeline-publication-source-admission.cjs').admitPipelinePublication({root,packageName:'desktop-app',platform:native,source:built.source}) : undefined);
+  const staging = channel === 'staging';
+  if (staging) {
+    // Operator-authorized prereleases use a real pushed dev source and native
+    // inspection. This is not a Pipeline or production source admission.
+    need(!process.env.AGLIT_PIPELINE_RUN_ID && !process.env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION, 'NPM_RUNTIME_STAGING_CONTEXT');
+    await require('../staging/source.cjs').verifyStagingSource(root, {
+      AGLIT_STAGING_QUALIFICATION_REF: 'refs/heads/dev',
+      AGLIT_STAGING_QUALIFICATION_COMMIT: built.source,
+    });
+  }
+  const admission = staging ? undefined : require('./package-source-policy.cjs').publication(root, 'desktop-app', native, built.source, built);
+  const sourceAdmission = admission ?? (!staging && publication ? require('./pipeline-publication-source-admission.cjs').admitPipelinePublication({root,packageName:'desktop-app',platform:native,source:built.source}) : undefined);
   const assert = () => { files.unchanged(file, held); sourceUnchanged(); sourceAdmission?.assertUnchanged();
     if (acceptedPolicy) require('./package-windows-publication-acceptance.cjs').publicationPolicy(acceptance, acceptanceContext);
   };
   assert();
   // Re-inspection of retained bytes grants no publication authority.
-  if (publication) release.latestSourceAdmission('desktop-app', native, built.source, sourceAdmission);
+  if (publication && !staging) release.latestSourceAdmission('desktop-app', native, built.source, sourceAdmission);
   // Project consent for inspection/publication without changing the immutable
   // original build receipt or the source-admission input.
-  return {file, held, built: acceptedPolicy ? {...built, windowsSigningPolicy:acceptedPolicy} : built, admission:sourceAdmission, assert};
+  return {file, held, staging, built: acceptedPolicy ? {...built, windowsSigningPolicy:acceptedPolicy} : built, admission:sourceAdmission, assert};
 }
 async function withOriginal(channel, options, action) {
   let acceptance;
@@ -117,7 +127,7 @@ async function withOriginal(channel, options, action) {
         packageName:'desktop-app',sourceRoot:root,source:built.source,version:built.version,channel,buildReceiptPath:file,
       });
     }
-    return await action(original({...options,channel,acceptance}));
+    return await action(await original({...options,channel,acceptance}));
   } finally { acceptance?.close(); }
 }
 function payload(directory, relative, bytes) {
@@ -280,7 +290,10 @@ async function waitPublishedPackages(packages, context) {
     for (const item of packages) {
       const value = await registry.manifest(item.version);
       if (!value) waiting.push(item);
-      else need(value.dist.integrity === item.integrity, 'NPM_RUNTIME_PUBLIC_INTEGRITY');
+      else {
+        need(value.dist.integrity === item.integrity, 'NPM_RUNTIME_PUBLIC_INTEGRITY');
+        if (context.staging) require('./npm-package-release.cjs').registryMetadata({versions: {[value.version]: value}}, {version: value.version}, {integrity: item.integrity}, null);
+      }
     }
     if (!waiting.length) { context.assert(); return; }
     await new Promise(resolve => setTimeout(resolve, 15000)); context.assert();
@@ -298,6 +311,7 @@ async function publishPackage(item, context, token, native, deferReadback = fals
   const metadata = await registry.manifest(item.manifest.version);
   try {
     if (metadata) {
+      if (context.staging) require('./npm-package-release.cjs').registryMetadata({versions: {[metadata.version]: metadata}}, item.manifest, {integrity: metadata.dist.integrity}, null);
       const saved = path.join(item.directory, 'registry-source.tgz');
       if (!fs.existsSync(saved)) await download(metadata, saved);
       const receipt = scan(saved, item); unchangedPackage(item); need(receipt.integrity === metadata.dist.integrity, 'NPM_RUNTIME_EXISTING_CONTENT_DIFFERS');
@@ -324,7 +338,7 @@ async function publishPackage(item, context, token, native, deferReadback = fals
       // npm versions cannot be overwritten. Reuse only the exact inspected tarball;
       // an ambiguous response still requires authoritative registry integrity.
       try {
-        npm.run(packageRoot, ['publish', path.join(item.directory, packed[0].filename), '--ignore-scripts', '--access', 'public', '--registry=https://registry.npmjs.org/', '--tag', 'runtime-' + contract.platformKey(native) + '-staged', '--logs-max=0', '--json'], options);
+        npm.run(packageRoot, ['publish', '.', '--ignore-scripts', '--access', 'public', '--registry=https://registry.npmjs.org/', '--tag', 'runtime-' + contract.platformKey(native) + '-staged', '--logs-max=0', '--json'], options);
       } catch (error) {
         const observed = await registry.manifest(item.manifest.version);
         if (!observed) throw error;
@@ -340,7 +354,7 @@ async function publishPackage(item, context, token, native, deferReadback = fals
   } finally { fs.writeFileSync(config, 'registry=https://registry.npmjs.org/\n', {mode: 0o600}); }
 }
 async function publish(channel) {
-  contract.runtimeTag(platform(), channel);
+  if (channel !== 'staging') contract.runtimeTag(platform(), channel);
   return withOriginal(channel, {}, context => publishOriginal(context, channel));
 }
 async function publishOriginal(context, channel) {
@@ -350,9 +364,9 @@ async function publishOriginal(context, channel) {
   catch (error) { need(['NPM_RUNTIME_CHANNEL_UNAVAILABLE', 'NPM_RUNTIME_QUALIFICATION_UNAVAILABLE'].includes(error.message), error.message); }
   if (existing) {
     need(existing.sourceCommit === context.built.source && existing.archiveSha256 === context.built.assets.find(asset => asset.name.endsWith('.zip'))?.sha256, 'NPM_RUNTIME_EXISTING_QUALIFICATION_DIFFERS');
-    const result = await promote(context, channel, version);
+    const result = channel === 'staging' ? {...existing, channel} : await promote(context, channel, version);
     recordPublished(context, channel, result, false);
-    const closed = await finalizePublished(context, version, undefined, undefined, true);
+    const closed = channel === 'staging' ? false : await finalizePublished(context, version, undefined, undefined, true);
     if (closed) recordPublished(context, channel, result);
     return result;
   }
@@ -378,7 +392,7 @@ async function publishOriginal(context, channel) {
   }
   await publishPackage(qpackage, context, token, context.built.platform);
   context.assert(); files.unchanged(prepared.file, prepared.original);
-  const result = await promote(context, channel, qualification.runtimeVersion);
+  const result = channel === 'staging' ? {...await registry.qualifiedVersion(context.built.platform, qualification.runtimeVersion), channel} : await promote(context, channel, qualification.runtimeVersion);
   recordPublished(context, channel, result);
   await finalizePublished(context, qualification.runtimeVersion, prepared, qpackage, false);
   console.log(JSON.stringify({phase: 'npm-runtime-published', ...result})); return result;
@@ -526,7 +540,7 @@ function cleanup(packages, directory) {
 }
 async function verify(channel) {
   return withOriginal(channel, {}, async context => {
-    const result = await registry.ready(context.built.platform, channel);
+    const result = channel === 'staging' ? {...await registry.qualifiedVersion(context.built.platform, contract.runtimeVersion(context.built.version, context.built.platform)), channel} : await registry.ready(context.built.platform, channel);
     need(result.sourceCommit === context.built.source && result.version === context.built.version, 'NPM_RUNTIME_PUBLIC_SOURCE_DIFFERS');
     const zip = context.built.assets.find(asset => asset.name.endsWith('.zip')); need(result.archiveSha256 === zip?.sha256, 'NPM_RUNTIME_PUBLIC_ARCHIVE_DIFFERS');
     context.assert(); return result;
@@ -545,12 +559,12 @@ if (require.main === module) {
   const args = process.argv.slice(2).filter(value => value !== '--');
   (async () => {
     if (args.length === 1 && args[0] === '--publisher-ready') console.log(JSON.stringify(await publisherReady()));
-    else if (['--preflight','--prepare'].includes(args[0]) && (args.length === 1 || args.length === 3 && args[1] === '--channel' && ['canary','stable'].includes(args[2]))) {
+    else if (['--preflight','--prepare'].includes(args[0]) && (args.length === 1 || args.length === 3 && args[1] === '--channel' && ['canary','stable','staging'].includes(args[2]))) {
       const channel = args[2] ?? 'stable';
       if (args[0] === '--preflight') console.log(JSON.stringify(await preflight(channel)));
       else { const prepared = await withOriginal(channel, {publication: false}, prepare); console.log(JSON.stringify({prepared: true, file: prepared.file, published: false})); }
     }
-    else if (args.length === 3 && ['--publish', '--verify'].includes(args[0]) && args[1] === '--channel' && ['canary', 'stable'].includes(args[2])) console.log(JSON.stringify(await (args[0] === '--publish' ? publish(args[2]) : verify(args[2]))));
-    else throw Error('Use --publisher-ready, --preflight|--prepare [--channel canary|stable], or --publish|--verify --channel canary|stable');
+    else if (args.length === 3 && ['--publish', '--verify'].includes(args[0]) && args[1] === '--channel' && ['canary', 'stable', 'staging'].includes(args[2])) console.log(JSON.stringify(await (args[0] === '--publish' ? publish(args[2]) : verify(args[2]))));
+    else throw Error('Use --publisher-ready, --preflight|--prepare [--channel canary|stable|staging], or --publish|--verify --channel canary|stable|staging');
   })().catch(error => { console.error(error.message); process.exitCode = 1; });
 }
