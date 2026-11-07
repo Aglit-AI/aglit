@@ -54,9 +54,7 @@ import { isMcpHttpHealthReady } from '../../standalone/mcp-http-discovery';
 import { getRemoteInfraConfig } from '../../config/remote-config';
 import { getFetch } from '../../utils/fetch';
 import { PathManager } from '../../utils/path-manager';
-import { selectDeployCanaryAgentFromManagedResources } from '../../utils/mcp-deploy-canary-policy';
-import { getManagedResourcesSnapshot } from '../workspace/workspace-service';
-import { resolveKeyBoundEmployeeScope } from '../devices/employee-device-scope';
+import { readInstalledDeviceEmployee } from '../devices/installed-device-employee';
 import { isProviderCliCommand } from '../../utils/provider-cli-process';
 import { configureRemoteAccessServerTimeouts } from '../../utils/remote-access-server-timeouts';
 import { TryCloudflareTunnelProvider } from '../remote/tunnel-providers/try-cloudflare-tunnel-provider';
@@ -6016,13 +6014,13 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
 
       const customerGuest = this.getCustomerGuestService();
       let verifiedOrdinaryDefault = false;
-      let managedScope: Awaited<ReturnType<typeof resolveKeyBoundEmployeeScope>> = null;
+      let managedScope: Awaited<ReturnType<typeof readInstalledDeviceEmployee>> = null;
       const assertManagedCanaryScope = async () => {
         if (!managedScope) return;
-        const current = await resolveKeyBoundEmployeeScope(this.storageManager, managedScope.deviceId);
+        const current = await readInstalledDeviceEmployee(this.storageManager, managedScope.deviceId);
         if (getManagedRemoteAccessDeviceId() !== managedScope.deviceId ||
             !current || current.deviceId !== managedScope.deviceId ||
-            current.workspaceId !== managedScope.workspaceId || current.employeeId !== managedScope.employeeId) {
+            current.employeeId !== managedScope.employeeId || current.deviceIdentityFingerprint !== managedScope.deviceIdentityFingerprint) {
           throw new Error('Managed canary employee selection changed during verification');
         }
       };
@@ -6052,23 +6050,12 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         }
       }
       if (!employeeId) {
-        // Code-owned workspace resources are authoritative. The canary is launched below with
-        // an explicit read-only agent config, so it must not require a duplicate mutable agent
-        // record merely to select a visible managed employee.
         const localDeviceId = getManagedRemoteAccessDeviceId();
-        if (!localDeviceId) {
-          throw new Error('Managed device identity is required for deployment MCP verification');
-        }
-        const scope = await resolveKeyBoundEmployeeScope(this.storageManager, localDeviceId);
-        if (!scope) {
-          throw new Error('Unique key-bound employee is required for deployment MCP verification');
-        }
+        if (!localDeviceId) throw new Error('Original device identity is required for deployment MCP verification');
+        const scope = await readInstalledDeviceEmployee(this.storageManager, localDeviceId);
+        if (!scope) throw new Error('Installed employee is required for deployment MCP verification');
         managedScope = scope;
-        const snapshot = await getManagedResourcesSnapshot(this.storageManager, { readOnly: true });
-        employeeId = selectDeployCanaryAgentFromManagedResources(
-          snapshot.agents.filter(entry => entry.source.workspaceId === scope.workspaceId),
-          new Set([scope.employeeId])
-        );
+        employeeId = scope.employeeId;
         await assertTargetGeneration();
       }
       if (employeeId === 'root-agent' && !verifiedOrdinaryDefault)

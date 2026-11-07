@@ -2425,7 +2425,7 @@ export class ChatTool extends ChatInvocationTool {
       examplePhrases?: Array<string | { phrase?: string | null } | null>;
     } | null;
     const workspaceLink = await emailRelayService
-      .createWorkspaceLink(options.employeeId)
+      .createDeviceLink(options.employeeId)
       .catch(() => null);
     const auditLink = await emailRelayService
       .createAuditLink(options.employeeId, options.sessionId, { workspaceUrl: workspaceLink })

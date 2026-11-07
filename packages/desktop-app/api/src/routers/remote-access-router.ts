@@ -47,10 +47,6 @@ import {
   RemoteSessionService,
 } from '../services/remote/remote-session-service';
 import {
-  getManagedResourcesSnapshot,
-  resolveManagedWorkspacePrimaryEmployeeId,
-} from '../services/workspace/workspace-service';
-import {
   handleCreatePublicRouteAuthSession,
   handleGetEstablishedRemoteAuthSession,
   handleGetPublicRouteAuthState,
@@ -68,7 +64,7 @@ import {
  * SINGLE CONSOLIDATED auth middleware for remote access.
  *
  * It handles (in one place):
- *  - Remote runtime context (device/workspace scoping)
+ *  - Remote runtime context (authenticated device scoping)
  *  - Public chat / user email sessions
  *  - Remote session token validation + attachment (X-Aglit-Remote-Session)
  *  - E2E encryption key derivation + req/res wrapping (the ECDH AES-GCM material)
@@ -326,24 +322,7 @@ const getBooleanQueryValue = (query: Request['query'], key: string): boolean | u
   return undefined;
 };
 
-const getRemoteWorkspaceIdFromRequest = (req: Request): string | null => {
-  const normalizeWorkspaceId = (value: string | null | undefined): string | null => {
-    const normalized = value?.trim() ?? '';
-    if (!normalized) {
-      return null;
-    }
-    const lower = normalized.toLowerCase();
-    return lower === 'personal' || lower === 'default' || lower === 'all' ? null : normalized;
-  };
-  const queryWorkspaceId = getFirstQueryValue(req.query?.workspaceId);
-  if (queryWorkspaceId) {
-    return normalizeWorkspaceId(queryWorkspaceId);
-  }
-  const aglitAccess = (req as Request & { aglitAccess?: { workspaceId?: unknown } }).aglitAccess;
-  return typeof aglitAccess?.workspaceId === 'string'
-    ? normalizeWorkspaceId(aglitAccess.workspaceId)
-    : null;
-};
+
 
 const normalizeRemoteString = (value: unknown): string => (typeof value === 'string' ? value : '');
 
@@ -571,27 +550,6 @@ const resolveRemoteToolExecutionEmployeeId = async (req: Request): Promise<strin
     normalizeRequestString(req.query?.employeeId);
   if (explicitEmployeeId) {
     return explicitEmployeeId;
-  }
-
-  const workspaceId = getRemoteWorkspaceIdFromRequest(req);
-  if (workspaceId) {
-    try {
-      const storageManager =
-        tryResolve<FileStorageManager>('FileStorageManager') ??
-        container.resolve<FileStorageManager>('StorageManager');
-      const primaryEmployeeId = await resolveManagedWorkspacePrimaryEmployeeId(
-        storageManager,
-        workspaceId
-      );
-      if (primaryEmployeeId?.trim()) {
-        return primaryEmployeeId.trim();
-      }
-    } catch (error) {
-      console.warn('[RemoteAccess] Failed to resolve workspace primary agent for tool execution', {
-        workspaceId,
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
   }
 
   const remoteReq = req as RemoteAccessRequest;
@@ -1136,40 +1094,8 @@ const createSurfaceApiRouter = (): Router => {
   router.get('/agents/:employeeId/devices', deviceSettings.get);
   router.post('/agents/:employeeId/devices', deviceSettings.attach);
   router.get('/agents', async (req, res) => {
-    const storageManager = container.resolve<FileStorageManager>('StorageManager');
-    const workspaceId = getRemoteWorkspaceIdFromRequest(req);
-    const agents = await (async () => {
-      if (!workspaceId) {
-        return container
-          .resolve<EmployeeManagementService>('EmployeeManagementService')
-          .getAllAgents(true);
-      }
-      const snapshot = await getManagedResourcesSnapshot(storageManager);
-      const scopedAgents = snapshot.agents
-        .filter(entry => entry.source.workspaceId === workspaceId)
-        .map(entry => entry.agent);
-      const primaryEmployeeId = await resolveManagedWorkspacePrimaryEmployeeId(
-        storageManager,
-        workspaceId
-      );
-      if (scopedAgents.length === 0) {
-        if (!primaryEmployeeId) {
-          return [];
-        }
-        const primaryAgent = await container
-          .resolve<EmployeeManagementService>('EmployeeManagementService')
-          .getAgent(primaryEmployeeId, { skipProviderHydration: true });
-        return primaryAgent ? [primaryAgent] : [];
-      }
-      if (!primaryEmployeeId) {
-        return scopedAgents;
-      }
-      return [...scopedAgents].sort((a, b) => {
-        if (a.id === primaryEmployeeId) return -1;
-        if (b.id === primaryEmployeeId) return 1;
-        return 0;
-      });
-    })();
+    const agents = await container.resolve<EmployeeManagementService>('EmployeeManagementService')
+      .getAllAgents(true);
     res.json({
       success: true,
       agents: agents.map(serializeRemoteAgent),
@@ -1182,22 +1108,7 @@ const createSurfaceApiRouter = (): Router => {
       return res.status(400).json({ success: false, error: 'employeeId is required' });
     }
     const agentService = container.resolve<EmployeeManagementService>('EmployeeManagementService');
-    const workspaceId = getRemoteWorkspaceIdFromRequest(req);
-    // Workspace package resources are authoritative and are intentionally not copied into the
-    // mutable global agent registry. Resolve the scoped code-backed agent first so a registry
-    // refresh or app restart cannot turn a valid Tasks -> New Chat transition into a 404.
-    // Use the same cached authoritative snapshot as the collection route. Re-hydrating a managed
-    // agent here can rebuild inherited tool/prompt state and block remote bootstrap for tens of
-    // seconds even though this endpoint only serializes presentation metadata.
-    const managedAgent = workspaceId
-      ? ((
-          await getManagedResourcesSnapshot(container.resolve<FileStorageManager>('StorageManager'))
-        ).agents.find(
-          entry => entry.source.workspaceId === workspaceId && entry.agent.id === employeeId
-        )?.agent ?? null)
-      : null;
-    const agent =
-      managedAgent ?? (await agentService.getAgent(employeeId, { skipProviderHydration: true }));
+    const agent = await agentService.getAgent(employeeId, { skipProviderHydration: true });
     if (!agent) {
       return res.status(404).json({ success: false, error: 'Agent not found' });
     }
