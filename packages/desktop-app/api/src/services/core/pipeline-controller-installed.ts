@@ -3,7 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import type {ControllerCandidate} from '@aglit-ai/pipeline-app/controller-supervisor';
 import {validateManifest,verifyManifest} from '@aglit-ai/pipeline-app/controller-manifest';
-const {holdPublicFiles}=require('../deploy/runtime-release-windows-custody.cjs');
+const {holdPublicFiles,holdPrivateFiles}=require('../deploy/runtime-release-windows-custody.cjs');
 
 function installedRoot():string {
  // Managed signed generations may execute outside the native baseline's
@@ -95,14 +95,42 @@ function developmentRoot(): string {
  return installedRoot();
 }
 export async function holdDevelopmentControllerGenerationFiles(candidate:ControllerCandidate) {
- const root=developmentRoot();
- if(path.resolve(candidate.root)!==root)throw Error('Source controller must belong to the executing Dev generation.');
- const actual=validateManifest(boundedJson(path.join(root,'pipeline-controller-manifest.json')));
- if(JSON.stringify(actual)!==JSON.stringify(candidate.manifest))throw Error('Source controller manifest changed.');
- const files=[...actual.files.map(file=>path.join(root,file.path)),path.join(root,'pipeline-controller-manifest.json')];
- if(process.platform==='win32')return await holdPublicFiles(path.dirname(root),files) as {assertCurrent():void;close():Promise<void>};
- return holdPosixFiles(files);
+ const executingRoot=developmentRoot(),root=fs.realpathSync(candidate.root);
+ let selectionCustody: {assertCurrent():void;close():Promise<void>|void}|undefined;
+ try {
+  if(root!==executingRoot) {
+   // A fresh source parent must reopen its exact original committed worker before
+   // draining to today's generation. The saved private selection is authority for
+   // this restore only; it cannot nominate a new source or an installed runtime.
+   const receipt=require('../../../../shared/computer-use-development.cjs').readComputerUseDevelopment();
+   const selectionFile=path.join(receipt.profile,'pipelines','controller-selection.json');
+   if(root!==path.resolve(candidate.root)||/(?:\.app\/Contents\/Resources|resources\/app(?:\.asar\.unpacked)?)\//i.test(root.replace(/\\/g,'/')))
+    throw Error('Source restoration cannot adopt an installed controller.');
+   if(process.platform==='win32')selectionCustody=await holdPrivateFiles(receipt.profile,[selectionFile],receipt.profile);
+   else {
+    for(const file of [path.dirname(selectionFile),selectionFile]) {
+     const stat=fs.lstatSync(file);
+     if(fs.realpathSync(file)!==file||stat.isSymbolicLink()||stat.uid!==process.getuid?.()||(stat.mode&0o077))
+      throw Error('Private original source selection required.');
+    }
+    selectionCustody=holdPosixFiles([selectionFile]);
+   }
+   const selected=boundedJson(selectionFile) as {version?:number;phase?:string;candidate?:ControllerCandidate};
+   if(selected.version!==1||!['ready','prepared','closed','installing'].includes(selected.phase||'')||
+      selected.candidate?.root!==root||JSON.stringify(validateManifest(selected.candidate.manifest))!==JSON.stringify(validateManifest(candidate.manifest)))
+    throw Error('Exact original source controller selection required.');
+  }
+  const actual=validateManifest(boundedJson(path.join(root,'pipeline-controller-manifest.json')));
+  if(JSON.stringify(actual)!==JSON.stringify(candidate.manifest))throw Error('Source controller manifest changed.');
+  const files=[...actual.files.map(file=>path.join(root,file.path)),path.join(root,'pipeline-controller-manifest.json')];
+  const custody=process.platform==='win32'
+   ? await holdPublicFiles(path.dirname(root),files) as {assertCurrent():void;close():Promise<void>}
+   : holdPosixFiles(files);
+  try {selectionCustody?.assertCurrent();return custody;}
+  catch(error){await custody.close();throw error;}
+ } finally {await selectionCustody?.close();}
 }
+
 export async function getDevelopmentControllerCandidate():Promise<ControllerCandidate> {
  const root=developmentRoot();
  const candidate={root,manifest:validateManifest(boundedJson(path.join(root,'pipeline-controller-manifest.json')))};
