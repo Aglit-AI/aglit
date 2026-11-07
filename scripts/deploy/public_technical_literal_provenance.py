@@ -273,11 +273,11 @@ def _member_matches(source_path, member, platform, role=None):
                 and member == ('Contents/Resources/' if platform == 'mac' else 'resources/') + 'chrome-extension/' + leaf)
     if role.startswith('npm-runtime-diagnostic-'):
         leaves = ('main.js', 'public-desktop-activation-worker.js') if role == 'npm-runtime-diagnostic-retry' else ('main.js',) if role.startswith('npm-runtime-diagnostic-main-') else ('public-desktop-activation-worker.js',)
-        return (platform == 'mac' and source_path == 'scripts/deploy/npm-runtime-readiness.cjs'
+        return (platform in ('mac', 'win') and source_path == 'scripts/deploy/npm-runtime-readiness.cjs'
                 and member in tuple(root + 'dist-electron/desktop-app/electron/' + leaf for leaf in leaves))
     if role in ('public-npm-publisher-main', 'public-npm-publisher-activation'):
         leaf = 'main.js' if role == 'public-npm-publisher-main' else 'public-desktop-activation-worker.js'
-        return (platform == 'mac' and source_path == 'scripts/deploy/npm-runtime-readiness.cjs'
+        return (platform in ('mac', 'win') and source_path == 'scripts/deploy/npm-runtime-readiness.cjs'
                 and member == root + 'dist-electron/desktop-app/electron/' + leaf)
     if role == 'mobile-workspace-preview-uri':
         return (source_path == 'packages/types/schema/runtime-api.openapi.yaml'
