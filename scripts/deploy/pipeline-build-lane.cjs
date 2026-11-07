@@ -201,7 +201,7 @@ async function checkout(config, source, sha, run, { hostApp = false, modelProxy 
     '/packages/desktop-app/scripts/utils/build-info-fingerprint.js',
     '/packages/desktop-app/scripts/utils/build-info-fingerprint.d.ts',
     '/packages/desktop-app/scripts/utils/managed-macos-signing-keychain.js',
-  ] : modelProxy ? ['/packages/model-proxy-service/','/'+pipelineSourcePackage+'/data/managed-device-registry.json'] : ['/packages/'];
+  ] : modelProxy ? ['/packages/model-proxy-service/'] : ['/packages/'];
   const patterns = [...profile.rootFiles.map(p => '/' + p), ...profile.workspaceManifests.map(p => '/' + p), ...packageSources, '/scripts/', '/patches/', '/skills/aglit-computer-cleanup/', ...(hostApp ? ['/assets/icons/icon.icns','/assets/icons/icon.ico'] : []), ...profile.alwaysExcludes.map(p => '!' + p), ...profile.mediaExcludes.map(p => '!/' + p + '/')];
   if(preservedHostSource){
     // A v2 lane keeps its original full package profile and index. Only a new

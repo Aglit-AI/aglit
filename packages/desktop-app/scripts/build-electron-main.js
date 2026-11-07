@@ -116,7 +116,6 @@ function stageMainRuntimeResources(outputDir) {
 
   assertWindowsReleaseInputCoverage(packageDir, [
     ...rootSkillRuntimeResources.map(relative => path.resolve(packageDir, '../root-workspace', relative)),
-    path.resolve(packageDir, '../../scripts/deploy/original-launch-context.py'),
     path.resolve(packageDir, '../../scripts/deploy/pipeline-host-capacity-sdk.cjs'),
     ...['create-task-worktree.py', 'task-worktree-profile.json'].map(name => path.resolve(packageDir, '../../scripts/dev', name)),
   ]);
@@ -128,11 +127,8 @@ function stageMainRuntimeResources(outputDir) {
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.copyFileSync(source, target);
   }
-  // Original managed Agle environment capture uses this exact packaged helper;
-  // bundled __dirname cannot resolve a repository scripts/ directory.
-  const contextTarget=path.join(outputDir,'pipeline-resources','original-launch-context.py');
-  fs.mkdirSync(path.dirname(contextTarget),{recursive:true});
-  fs.copyFileSync(path.resolve(packageDir,'../../scripts/deploy/original-launch-context.py'),contextTarget);
+  fs.mkdirSync(path.join(outputDir,'pipeline-resources'),{recursive:true});
+  fs.rmSync(path.join(outputDir,'pipeline-resources','original-launch-context.py'),{force:true});
   fs.copyFileSync(path.resolve(packageDir,'../../scripts/deploy/pipeline-host-capacity-sdk.cjs'),path.join(outputDir,'pipeline-resources','pipeline-host-capacity-sdk.cjs'));
   // The canonical Python helper applies source-only sparse rules before any
   // checkout. A packaged runtime cannot assume a source checkout around main.js.
@@ -178,7 +174,6 @@ function stagePipelineControllerManifest(outputDir) {
   const manifest=createManifest({root:outputDir,sourceCommit,entry:'pipeline-controller-worker.js',files:[
     'pipeline-controller-worker.js','device-pipeline-command.js',
     'pipeline-resources/create-task-worktree.py','pipeline-resources/task-worktree-profile.json',
-    'pipeline-resources/original-launch-context.py',
     'pipeline-resources/pipeline-host-capacity-sdk.cjs',
   ]});
   fs.writeFileSync(path.join(outputDir,'pipeline-controller-manifest.json'),JSON.stringify(manifest),{mode:0o600});

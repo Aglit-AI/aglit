@@ -52,7 +52,7 @@ function appInfo(app,source){
   require('../../desktop-app/scripts/utils/packaged-runtime-module-closure.cjs').assertPackagedRuntimeModuleClosure(path.join(resources,'app.asar.unpacked'));
   for(const name of ['dist-electron/runtime/node','node_modules/better-sqlite3/prebuilds/darwin-arm64.node','dist-electron/desktop-app/bin/camera-capture-helper']){const h=native.held(path.join(resources,'app.asar.unpacked',name),268435456);try{h.assertCurrent()}finally{h.close()}}
   const codex=['node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/bin/codex','node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/codex/codex'].filter(name=>fs.existsSync(path.join(resources,'app.asar.unpacked',name)));need(codex.length===1);
-  require('../../../scripts/deploy/managed-chrome-extension-version.cjs').inspectPackagedExtension({directory:path.join(resources,'chrome-extension')});native.verifyCopiedFleet(app);file.assertCurrent();return info;
+  require('../../../scripts/deploy/managed-chrome-extension-version.cjs').inspectPackagedExtension({directory:path.join(resources,'chrome-extension')});file.assertCurrent();return info;
  }finally{file.close();}
 }
 function readState(file){
@@ -67,7 +67,6 @@ async function build(input){
  physical();const value=parse(input);frozen(value.sourceCommit);const location=paths(value);need(!fs.existsSync(location.stage));fs.mkdirSync(location.stage,{recursive:true,mode:0o700});native.directory(location.stage);
  const original=publicInputs(value);let phase='public-reference',privacyCategory;
  try{
- const fleet=native.publicFleet();try{fs.writeFileSync(location.fleet,fleet.bytes,{flag:'wx',mode:0o400});fleet.assertCurrent();}finally{fleet.close();}
  write(location.state,{kind:'aglit-local-customer-guest-build-state-v1',sourceCommit:value.sourceCommit,input:value});
  const pnpm=path.join(root,'packages/host-app/.dev/pnpm');need(digest(fs.readFileSync(pnpm))==='3a4b2674fc12ff655113b32ea58ef25d83fff48fc9bb217789a50de316a822d4');
  const version=require(path.join(desktop,'package.json')).version;

@@ -17,14 +17,14 @@ export type CustomerGuestModelTransportDependencies = {
   provider: 'codex' | 'grok';
   /** Separate native-approved ChatGPT account when the model provider is not Codex. */
   browserSelectedAccountId?: string;
-  assertOwner: () => Promise<unknown>; isManagedHost: () => boolean; fleetPublicKeys: readonly string[];
+  assertOwner: () => Promise<unknown>; isManagedHost: () => boolean;
   accounts: { credential: (ownerId: string, accountId: string, provider: 'codex' | 'grok') => Buffer;
     rotateCredential: (ownerId: string, accountId: string, credential: Buffer, provider: 'codex' | 'grok') => void };
 };
 
 /** Starts only the separately approved browser authority; never invokes inference. */
-export async function startCustomerGuestBrowserTransport(deps: Omit<CustomerGuestModelTransportDependencies, 'provider' | 'selectedAccountId' | 'model' | 'codexCliPath' | 'isManagedHost' | 'fleetPublicKeys'> & { browserSelectedAccountId: string }) {
-  const result = await startTransport({ ...deps, provider: 'codex', selectedAccountId: deps.browserSelectedAccountId, model: '', codexCliPath: '', isManagedHost: () => false, fleetPublicKeys: [] }, true);
+export async function startCustomerGuestBrowserTransport(deps: Omit<CustomerGuestModelTransportDependencies, 'provider' | 'selectedAccountId' | 'model' | 'codexCliPath' | 'isManagedHost'> & { browserSelectedAccountId: string }) {
+  const result = await startTransport({ ...deps, provider: 'codex', selectedAccountId: deps.browserSelectedAccountId, model: '', codexCliPath: '', isManagedHost: () => false }, true);
   return { close: result.close };
 }
 
@@ -74,7 +74,6 @@ async function startTransport(deps: CustomerGuestModelTransportDependencies, bro
   const inference = browserOnly ? undefined : await createCustomerLocalInference({
     ownerId: deps.ownerId, accountId: deps.selectedAccountId, model: deps.model, provider: proxyProvider,
     codexCliPath: deps.codexCliPath, assertOwner: deps.assertOwner, isManagedHost: deps.isManagedHost,
-    fleetPublicKeys: deps.fleetPublicKeys,
     credential: () => deps.accounts.credential(deps.ownerId, deps.selectedAccountId, proxyProvider),
     rotateCredential: bytes => deps.accounts.rotateCredential(deps.ownerId, deps.selectedAccountId, bytes, proxyProvider),
     authorizeGuestSession: authorize,

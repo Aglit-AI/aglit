@@ -1,31 +1,17 @@
 const fs = require('node:fs');
-const path = require('node:path');
 const crypto = require('node:crypto');
+const path = require('node:path');
 
-// Routing claims must come from the key installed in the isolated development
-// profile, never from the packaged application's inherited environment.
-function resolveDevManagedDeviceId(userDataPath) {
-  const keyPath = path.join(userDataPath, 'app-rsa-key.pem');
-  if (!fs.existsSync(keyPath)) return '';
-  const installed = crypto
-    .createPublicKey(fs.readFileSync(keyPath))
-    .export({ format: 'der', type: 'spki' });
-  const registry = JSON.parse(
-    fs.readFileSync(
-      path.resolve(__dirname, '../../pipeline-app/data/managed-device-registry.json'),
-      'utf8'
-    )
-  );
-  const matches = registry.filter(
-    device =>
-      device.remoteAccess?.enabled !== false &&
-      device.deviceIdentity?.publicKey &&
-      crypto
-        .createPublicKey(device.deviceIdentity.publicKey)
-        .export({ format: 'der', type: 'spki' })
-        .equals(installed)
-  );
-  return matches.length === 1 ? matches[0].deviceId : '';
+// Explicit local development routing; authorization still belongs to enrollment.
+function resolveDevManagedDeviceId(userDataPath, env = process.env) {
+  if (!env.AGLIT_DEV_SQUAD_CONFIG) return '';
+  const config = JSON.parse(fs.readFileSync(env.AGLIT_DEV_SQUAD_CONFIG, 'utf8'));
+  const installed = crypto.createPublicKey(fs.readFileSync(path.join(userDataPath, 'app-rsa-key.pem')))
+    .export({format:'der',type:'spki'});
+  const matches = (config.devices || []).filter(device => device.publicKey &&
+    crypto.createPublicKey(device.publicKey).export({format:'der',type:'spki'}).equals(installed));
+  if (matches.length !== 1 || typeof matches[0].deviceId !== 'string' || !matches[0].deviceId.trim())
+    throw Error('Set up this development device with its installed key and explicit device ID');
+  return matches[0].deviceId.trim();
 }
-
-module.exports = { resolveDevManagedDeviceId };
+module.exports = {resolveDevManagedDeviceId};

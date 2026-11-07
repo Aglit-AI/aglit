@@ -2409,41 +2409,6 @@ const clearCodexHomeFailure = (state: RuntimeState, codexHome: string): void => 
 };
 
 
-const loadManagedDevicePublicKeys = (): Map<string, string> => {
-  const keys = new Map<string, string>();
-  const candidates = [
-    process.env.AGLIT_MANAGED_DEVICE_REGISTRY_PATH?.trim(),
-    join(process.cwd(), 'managed-device-registry.json'),
-    join(process.cwd(), 'packages/public-api/src/worker/managed-device-registry.json'),
-  ].filter((value): value is string => Boolean(value));
-  for (const candidate of candidates) {
-    if (!existsSync(candidate)) {
-      continue;
-    }
-    try {
-      const parsed = JSON.parse(readFileSync(candidate, 'utf8')) as Array<{
-        deviceId?: string;
-        deviceIdentity?: { publicKey?: string };
-      }>;
-      for (const entry of parsed) {
-        const deviceId = entry.deviceId?.trim();
-        const publicKey = entry.deviceIdentity?.publicKey?.trim();
-        if (deviceId && publicKey) {
-          keys.set(deviceId, publicKey);
-        }
-      }
-      if (keys.size > 0) {
-        return keys;
-      }
-    } catch {
-      // Try the next candidate.
-    }
-  }
-  return keys;
-};
-
-const managedDevicePublicKeys = loadManagedDevicePublicKeys();
-
 const normalizeDispatchSignature = (signature: string): string => {
   const restored = signature.replace(/-/g, '+').replace(/_/g, '/');
   const pad = restored.length % 4 === 0 ? '' : '='.repeat(4 - (restored.length % 4));
@@ -2513,24 +2478,7 @@ const verifyDispatch = (
 
   const path = signedPath ?? requestUrl;
   const normalizedSignature = normalizeDispatchSignature(signature);
-  if (deviceId && !workerId) {
-    const devicePublicKey = managedDevicePublicKeys.get(deviceId);
-    if (!devicePublicKey) {
-      return { ok: false, status: 401, message: 'Unknown managed device.' };
-    }
-    const deviceCanonical = [
-      `method=${req.method || 'GET'}`,
-      `path=${path}`,
-      `timestamp=${timestamp}`,
-      `nonce=${nonce}`,
-      `deviceId=${deviceId}`,
-      `bodySha256=${actualBodySha}`,
-    ].join('\n');
-    if (!verifyRsaSha256(devicePublicKey, deviceCanonical, normalizedSignature)) {
-      return { ok: false, status: 401, message: 'Invalid device dispatch signature.' };
-    }
-    return { ok: true };
-  }
+  if (deviceId) return { ok: false, status: 401, message: 'Configure a device-local signer and owner grant before dispatch.' };
 
   const canonical = buildCanonicalDispatch({
     method: req.method || 'GET',

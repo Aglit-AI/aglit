@@ -22,15 +22,11 @@
       "additionalProperties": false,
       "required": [
         "AGLIT_CUSTOMER_GUEST_BASELINE_MANIFEST",
-        "AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS",
         "AGLIT_CUSTOMER_VENDOR_BOOTSTRAP_MANIFEST",
         "AGLIT_CUSTOMER_RESTORE_HELPER_MANIFEST"
       ],
       "properties": {
         "AGLIT_CUSTOMER_GUEST_BASELINE_MANIFEST": {
-          "$ref": "#/$defs/input"
-        },
-        "AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS": {
           "$ref": "#/$defs/input"
         },
         "AGLIT_CUSTOMER_RESTORE_HELPER_MANIFEST": {

@@ -10,7 +10,7 @@ const { execFileSync, spawn } = require('node:child_process');
 const { ISOLATED_DEV_PORTS } = require('../../../desktop-app/scripts/dev-user-data');
 const FIRST_DEV_PORT = Number(ISOLATED_DEV_PORTS.SERVER_PORT);
 
-function readDevelopmentSquad(filename, registry, localDeviceId) {
+function readDevelopmentSquad(filename, localDeviceId) {
   if (!filename) return null;
   const config = JSON.parse(fs.readFileSync(filename, 'utf8'));
   if (!Array.isArray(config.devices) || !config.devices.length) {
@@ -19,13 +19,13 @@ function readDevelopmentSquad(filename, registry, localDeviceId) {
   const ids = new Set();
   const origins = new Set();
   for (const target of config.devices) {
-    const device = registry.find(entry => entry.deviceId === target.deviceId);
+    const device = target;
     if (
-      !device?.deviceIdentity?.publicKey ||
+      !device?.publicKey ||
       device.remoteAccess?.enabled === false ||
       ids.has(target.deviceId)
     ) {
-      throw new Error('Development Squad requires unique registered managed devices');
+      throw new Error('Development Squad requires unique explicitly configured device IDs and public keys');
     }
     const url = new URL(target.origin);
     if (
@@ -79,15 +79,15 @@ function readDevelopmentSquad(filename, registry, localDeviceId) {
   return config;
 }
 
-function registerDevelopmentSquad(config, registry, packageDir, persistPath) {
+function registerDevelopmentSquad(config, packageDir, persistPath) {
   const now = new Date().toISOString();
   // Overwrite every managed alias locally, including removed targets, so a stale
   // previous development registration cannot silently remain reachable.
-  const entries = registry
-    .filter(device => device.deviceIdentity?.publicKey)
+  const entries = config.devices
+    .filter(device => device.publicKey)
     .map(device => {
       const target = config.devices.find(entry => entry.deviceId === device.deviceId);
-      const publicKey = device.deviceIdentity.publicKey;
+      const publicKey = device.publicKey;
       const subdomainHash = `${device.deviceId}-api`;
       return {
         key: subdomainHash,
@@ -102,7 +102,7 @@ function registerDevelopmentSquad(config, registry, packageDir, persistPath) {
           registeredAt: now,
           accessCount: 0,
           verificationMethod: 'rsa-sha256',
-          managedByRegistry: true,
+          
           routeKind: 'tunnel',
           status: target ? 'active' : 'suspended',
           mcpServerInfo: {

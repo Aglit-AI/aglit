@@ -1,8 +1,7 @@
-import type {OriginalLaunchContextReference} from './original-agle-launch-context.cjs';
-export type PipelineCommandContext = {kind:'original-agle'|'original-windows';reference:OriginalLaunchContextReference;reviewedNamesSha256:string}|import('./device-pipeline-local-execution.cjs').LocalPipelineCommandContext;
+export type PipelineCommandContext = import('./device-pipeline-local-execution.cjs').LocalPipelineCommandContext;
 export type PipelineExecutionStatus = 'pending' | 'running' | 'succeeded' | 'failed' | 'interrupted' | 'skipped';
 export type PipelineTaskReference = {taskId:string;runId:string;sessionId?:string;status?:string;nativeStatus?:string;ownerEmail?:string;employeeId?:string;deviceId?:string};
-export type PipelineAgentAcceptance = {target:'iris'} | {target:'miki'|'joe'|'ios'|'android';feature:'version'|'cold-launch'|'chat'|'follow-up'|'tools'|'approvals'|'clarification'|'stream-input'|'reconnect'|'pipelines'|'google-oauth'|'company-email'|'apple-login'|'two-factor'|'send-message'|'browser-proof'|'terminal-proof'|'agent-settings';candidate:string};
+export type PipelineAgentAcceptance = {target:'cli'} | {target:'mac'|'windows'|'ios'|'android';feature:'version'|'cold-launch'|'chat'|'follow-up'|'tools'|'approvals'|'clarification'|'stream-input'|'reconnect'|'pipelines'|'google-oauth'|'company-email'|'apple-login'|'two-factor'|'send-message'|'browser-proof'|'terminal-proof'|'agent-settings';candidate:string};
 export type PipelineAgentModel = {provider:'aglit'|'claude'|'codex'|'gemini'|'grok'|'qwen'|'copilot'|'ollama'|'custom';model:string;reasoningEffort:'low'|'medium'|'high'|'xhigh'};
 export type PipelineNode = {key:string;branch:string;stageId:string;command?:string;agent?:string;agentModel?:PipelineAgentModel;acceptance?:PipelineAgentAcceptance;name:string;needs:string[];platform?:'darwin'|'win32'|'linux';employeeId?:string;workflow?:boolean;retry?:'automatic'|'manual'};
 export type DevicePipelineRepository = {id:string;repositoryUrl:string;branch:string;name:string;createdAt:string;updatedAt:string;sourceCommit?:string;pipelineIds:string[];configurationErrors:{configPath:string;message:string}[];lastError?:string;admissionHold?:string;admissionHoldRevision?:number};
@@ -93,13 +92,8 @@ export interface DevicePipelineService {
   start():void;
   close():Promise<void>;
   getNativeSupervisorCustody():Promise<{pid:number;birth:string;launchPath:string;pipelineId:string;runId:string;attemptId:string}[]>;
-  getLegacyAdoptionDefinitions(id:string,bindings:Record<string,import('./legacy-pipeline-adoption.cjs').LegacyTargetBinding[]>):Promise<(DevicePipeline & {nodes:PipelineNode[];legacyTargets:import('./legacy-pipeline-adoption.cjs').LegacyTargetBinding[]})[]>;
-  applyLegacyAdoption(input:{repositoryId:string;legacyTargetsByPipeline:Record<string,import('./legacy-pipeline-adoption.cjs').LegacyTargetBinding[]>;configurationSha256:string;configuration:unknown;configurationText:string;snapshot:import('./legacy-pipeline-snapshot.cjs').LegacyPipelineSnapshot;remoteEvidence:import('./legacy-pipeline-adoption.cjs').LegacyRemoteEvidence}):Promise<LegacyAdoptionReceipt>;
-  applyLegacyCompanionAdoption(input:{repositoryId:string;owner:PhysicalHostPipelineOwner;certificateSha256:string;configurationSha256:string;configuration:unknown;configurationText:string;snapshot:import('./original-windows-pipeline-snapshot.cjs').OriginalWindowsPipelineSnapshot;remoteEvidence:import('./legacy-pipeline-adoption.cjs').LegacyRemoteEvidence}):Promise<LegacyAdoptionReceipt & {runnerId:'eglit';owner:PhysicalHostPipelineOwner;certificateSha256:string}>;
   getLegacyCompanionAdoptionReceipt(id:string):Promise<(LegacyAdoptionReceipt & {runnerId:'eglit';owner:PhysicalHostPipelineOwner;certificateSha256:string})|null>;
   getLegacyAdoptionReceipt(id:string):Promise<LegacyAdoptionReceipt|null>;
-  getLegacyHistoryArchiveRequest(id:string):Promise<LegacyHistoryArchiveRequest|null>;
-  appendLegacyHistoryPage(input:{request:LegacyHistoryArchiveRequest;remoteEvidence:import('./legacy-pipeline-adoption.cjs').LegacyRemoteEvidence}):Promise<{pageSha256:string;importedRuns:number;enrichedRuns:number;enumerationComplete:boolean}>;
   adoptRepository(input:{directory:string;repositoryUrl:string;branch:string;name?:string;holdReason?:string}):Promise<DevicePipelineRepository>;
   setAdmissionHold(id:string,reason:string|null):Promise<DevicePipelineRepository>;
   releaseAdmissionHold(id:string,expected:{expectedRevision:number;expectedHold:string}):Promise<DevicePipelineRepository>;

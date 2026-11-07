@@ -5,11 +5,10 @@ export interface WindowsPublicPublisher {
 export interface WindowsNativeInputPin { path: string; sha256: string; }
 type PackageInputs = {
   package: 'desktop-app';
-  inputs: { AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS: WindowsNativeInputPin };
+  inputs: Record<string, never>;
 } | {
   package: 'host-app';
   inputs: {
-    AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS: WindowsNativeInputPin;
     AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST: WindowsNativeInputPin;
     AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE: WindowsNativeInputPin;
   };

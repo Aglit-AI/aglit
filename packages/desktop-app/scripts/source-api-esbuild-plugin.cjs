@@ -18,13 +18,6 @@ function sourceApiPlugin(packageDir) {
       // remains bundled because sandboxed preloads cannot load Node packages.
       build.onResolve({filter: /^(?:electron-log(?:\/main)?|tsyringe|reflect-metadata)$/}, args =>
         ({path: args.path, external: true}));
-      // This private source-owner check belongs to the original repository,
-      // including its key verification. Never copy its registry into a bundle.
-      build.onResolve({filter: /original-agle-pipeline-identity\.cjs$/}, args => {
-        const file = path.resolve(args.resolveDir, args.path);
-        return file === path.resolve(packageDir, '../pipeline-app/src/original-agle-pipeline-identity.cjs')
-          ? {path: file, external: true} : undefined;
-      });
       build.onResolve({filter: /^(?:\.\.?\/|@api\/)/}, async args => {
         if (args.pluginData?.nativeSourceResolved || args.kind === 'entry-point' ||
             args.importer !== path.join(packageDir, 'electron/main.ts')) return;
@@ -66,15 +59,12 @@ async function recordSourceApiInputs(esbuild, result, packageDir, external) {
       entry.path.startsWith(sourceRoot + path.sep) && !entry.path.split(path.sep).includes('node_modules'))
       .map(entry => entry.path)))];
   if (!entries.length) throw Error('Native source API input graph unavailable');
-  const graphEntries = entries.filter(file => !file.endsWith('/original-agle-pipeline-identity.cjs'));
+  const graphEntries = entries;
   const options = {entryPoints: graphEntries, absWorkingDir: sourceRoot, bundle: true,
     write: false, metafile: true, packages: 'external', platform: 'node', format: 'cjs',
     target: 'node20', outdir: path.join(sourceRoot, '.unused-source-graph'), outbase: sourceRoot,
     loader: {'.py': 'text', '.sh': 'text', '.ps1': 'text'}, external,
-    plugins: [{name: 'source-graph-native-owner-boundary', setup(build) {
-      build.onResolve({filter: /original-agle-pipeline-identity\.cjs$/}, args =>
-        ({path: path.resolve(args.resolveDir, args.path), external: true}));
-    }}], logLevel: 'silent'};
+ logLevel: 'silent'};
   const graph = await esbuild.build(options);
   require('../../../scripts/dev/development-source-inputs.cjs').recordDevelopmentInputs(graph, options);
 }

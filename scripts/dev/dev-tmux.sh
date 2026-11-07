@@ -85,18 +85,6 @@ append_node_old_space_limit() {
 
 append_node_old_space_limit "$AGLIT_DEV_NODE_OLD_SPACE_MB"
 
-# Local dev uses isolated settings, but a managed demo VM must retain the same per-device remote
-# access policy as its packaged bridge. Read the checked-in managed-device registry using the
-# packaged VM's stable device id and pass only the 2FA policy into the dev API. Do not enable the
-# managed lifecycle flags here: the packaged app remains the control bridge and tunnel owner.
-managed_dev_policy="$(node "$PROJECT_ROOT/scripts/dev/resolve-managed-device-dev-policy.js" 2>/dev/null || true)"
-if [[ -n "$managed_dev_policy" ]]; then
-  IFS=$'\t' read -r managed_dev_device_id managed_dev_require_two_factor <<< "$managed_dev_policy"
-  if [[ -n "$managed_dev_device_id" && "$managed_dev_require_two_factor" =~ ^[01]$ ]]; then
-    export AGLIT_MANAGED_REQUIRE_TWO_FACTOR="$managed_dev_require_two_factor"
-  fi
-fi
-
 is_port_listening() {
   lsof -tiTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1
 }

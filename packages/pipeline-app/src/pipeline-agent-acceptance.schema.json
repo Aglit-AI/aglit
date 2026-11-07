@@ -23,8 +23,8 @@
     },
     "target": {
       "enum": [
-        "miki",
-        "joe",
+        "mac",
+        "windows",
         "ios",
         "android"
       ]

@@ -29,10 +29,10 @@ function candidateForNode(run,node,readResult){
  return candidate;
 }
 function resolve(run,node,attempt,receipt,readResult){
- need(run&&!run.imported&&run.packagePath==='packages/cli'&&node?.acceptance?.target==='iris');
+ need(run&&!run.imported&&run.packagePath==='packages/cli'&&node?.acceptance?.target==='cli');
  need(attempt?.kind==='remote'&&receipt?.status==='succeeded'&&receipt.closureConfirmed===true);
  const ref=attempt.execution;need(ref&&ref.kind==='agent'&&/^[a-f0-9]{64}$/.test(run.configRevision||'')&&ref.authorizationId===ref.binding?.authorizationId&&ref.runId===run.id&&ref.pipelineId===run.pipelineId&&ref.nodeKey===node.key&&ref.sourceCommit===run.sourceCommit&&ref.configRevision===run.configRevision&&ref.sourceAttemptId===attempt.id&&ref.receiptId&&ref.binding?.targetDeviceId&&ref.binding.nodeKey===node.key&&ref.platform==='win32');
- const target=require('../../packages/pipeline-app/src/pipeline-cli-target.cjs');target.assertBinding(target.read(run.buildDirectory,run.sourceCommit),ref.binding);
+ const target=require('../../packages/pipeline-app/src/pipeline-cli-target.cjs');target.assertBinding(ref.binding);
  const candidate=candidateForNode(run,node,readResult);
  const context={candidate,runId:run.id,attemptId:attempt.id,deviceId:ref.binding.targetDeviceId,executionId:ref.receiptId};
  return {context,report:admitReport(message(receipt.result),context)};
@@ -54,7 +54,7 @@ function admitLocal(options){
   const promotion=promotions[0],promotionAttempt=promotion.attempts.at(-1);need(promotionAttempt?.kind==='command'&&promotionAttempt.status==='running'&&/^[a-f0-9-]{36}$/.test(promotionAttempt.id||'')&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(promotionAttempt.token||''));
   const promotionLaunch=read(path.join(root,'commands',pipelineId,runId,promotionAttempt.id,'launch.json'));
   need(promotionLaunch.token===promotionAttempt.token&&promotionLaunch.runId===runId&&promotionLaunch.sourceCommit===source&&promotionLaunch.configRevision===run.configRevision&&promotionLaunch.script==='deploy'&&promotionLaunch.buildDirectory===sourceRoot&&promotionLaunch.cwd===path.join(sourceRoot,'packages/cli'));
-  const nodes=run.nodes.filter(node=>node.acceptance?.target==='iris');need(nodes.length===1);const node=nodes[0],command=run.commands.find(value=>value.key===node.key),attempt=command?.attempts.at(-1);need(command?.status==='succeeded'&&attempt?.status==='succeeded'&&attempt.closureConfirmed===true);
+  const nodes=run.nodes.filter(node=>node.acceptance?.target==='cli');need(nodes.length===1);const node=nodes[0],command=run.commands.find(value=>value.key===node.key),attempt=command?.attempts.at(-1);need(command?.status==='succeeded'&&attempt?.status==='succeeded'&&attempt.closureConfirmed===true);
   const result=a=>read(path.join(root,'commands',pipelineId,runId,a.id,'result.json'));
   const resolved=resolve(run,node,attempt,{status:attempt.status,closureConfirmed:attempt.closureConfirmed,result:result(attempt)},result);
   need(resolved.context.candidate.version===version&&resolved.context.candidate.integrity===integrity&&same(resolved.context.candidate.runtimePins,runtimePins));
@@ -64,7 +64,7 @@ function admitLocal(options){
     const currentPromotion=value.commands.find(command=>command.key===promotion.key),currentAttempt=currentPromotion?.attempts.at(-1);
     need(currentPromotion?.status==='running'&&currentAttempt?.status==='running'&&currentAttempt.id===promotionAttempt.id&&currentAttempt.kind===promotionAttempt.kind&&currentAttempt.token===promotionAttempt.token&&same(currentAttempt.execution,promotionAttempt.execution));
     for(const key of [node.key,...node.needs]){const before=run.commands.find(item=>item.key===key),after=value.commands.find(item=>item.key===key);need(before&&after&&same(before,after));}
-    const target=require('../../packages/pipeline-app/src/pipeline-cli-target.cjs');target.assertBinding(target.read(sourceRoot,source),value.commands.find(item=>item.key===node.key).attempts.at(-1).execution.binding);
+    const target=require('../../packages/pipeline-app/src/pipeline-cli-target.cjs');target.assertBinding(value.commands.find(item=>item.key===node.key).attempts.at(-1).execution.binding);
   };
   const close=()=>{if(!closed){closed=true;for(const fd of fds)fs.closeSync(fd);}};
   verify();return Object.freeze({verify,close});

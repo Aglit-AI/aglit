@@ -63,7 +63,11 @@ import_proxy_secrets() {
 }
 
 write_proxy_config() {
-  local default_model_worker_base_url="${AGLIT_CODEX_MODEL_WORKER_BASE_URL:-https://mike.tailnet.ts.net}"
+  local default_model_worker_base_url="${AGLIT_CODEX_MODEL_WORKER_BASE_URL:-}"
+  if [[ -z "${MODEL_WORKER_BASE_URL:-$default_model_worker_base_url}" ]]; then
+    echo "Configure MODEL_WORKER_BASE_URL before installing the proxy wrapper." >&2
+    return 1
+  fi
   local config_tmp
   config_tmp="$(mktemp "$config_file.XXXXXX")"
   {

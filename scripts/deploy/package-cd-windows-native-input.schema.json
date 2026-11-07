@@ -47,13 +47,8 @@
     "inputs": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS"
-      ],
+      "required": [],
       "properties": {
-        "AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS": {
-          "$ref": "#/$defs/input"
-        },
         "AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST": {
           "$ref": "#/$defs/input"
         },

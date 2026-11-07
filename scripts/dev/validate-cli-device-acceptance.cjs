@@ -7,9 +7,9 @@ const runId='11111111-1111-1111-1111-111111111111',attemptId='22222222-2222-2222
 const {sourceRoot,sourceCommit:source}=require('./cli-acceptance-target-fixture.cjs').create(path.join(root,'source'),deviceId,'f'.repeat(64));
 const candidate={sourceCommit:source,version:'1.0.99999',integrity:'sha512-YWJjZA==',sha256:'b'.repeat(64),candidate:true,tag:'cli-candidate',runtimePins:{'darwin-arm64':'5.0.99999-runtime.darwin-arm64','win32-x64':'5.0.99999-runtime.win32-x64'}};
 const context={candidate,runId,attemptId,deviceId,executionId};
-const report={kind:'aglit-cli-device-acceptance-v1',target:'iris',...context,cases:['install','runtime-status','tool-action','uninstall','reinstall'].map(id=>({id,status:'passed',evidence:['native-command://fixture/'+id]}))};
+const report={kind:'aglit-cli-device-acceptance-v1',target:'cli',...context,cases:['install','runtime-status','tool-action','uninstall','reinstall'].map(id=>({id,status:'passed',evidence:['native-command://fixture/'+id]}))};
 const result=value=>({message:JSON.stringify(value),truncated:false});
-const node={key:'cli-device-journeys',acceptance:{target:'iris'},needs:['candidate']};
+const node={key:'cli-device-journeys',acceptance:{target:'cli'},needs:['candidate']};
 const previous={id:'55555555-5555-5555-5555-555555555555',kind:'command',status:'succeeded',closureConfirmed:true,exitCode:0};
 const attempt={id:attemptId,kind:'remote',status:'succeeded',closureConfirmed:true,execution:{kind:'agent',authorizationId:'native-grant',configRevision:'e'.repeat(64),pipelineId:'cli',runId,nodeKey:node.key,sourceCommit:source,sourceAttemptId:attemptId,receiptId:executionId,platform:'win32',binding:{scopeKind:'owner-account',targetKeyFingerprint:'f'.repeat(64),authorizationId:'native-grant',targetDeviceId:deviceId,nodeKey:node.key}}};
 const run={id:runId,pipelineId:'cli',configRevision:'e'.repeat(64),sourceCommit:source,packagePath:'packages/cli',buildDirectory:sourceRoot,nodes:[{key:'candidate',command:'deploy:candidate'},node,{key:'default',command:'deploy',needs:[node.key]}],commands:[{key:'candidate',status:'succeeded',attempts:[previous]},{key:node.key,status:'succeeded',attempts:[attempt]},{key:'default',status:'running',attempts:[{id:'66666666-6666-6666-6666-666666666666',kind:'command',status:'running',token:'77777777-7777-7777-7777-777777777777'}]}]};
@@ -46,6 +46,6 @@ try{
  const plan=compilePipelineConfig(require('yaml').parse(fs.readFileSync(path.resolve(__dirname,'../../packages/cli/.aglit/pipelines.yaml'),'utf8')));
  assert.deepEqual(plan.nodes.find(n=>n.key==='default').needs,[node.key]);assert.equal(plan.nodes.find(n=>n.key===node.key).platform,'win32');assert.equal(plan.nodes.find(n=>n.key==='candidate').command,'deploy:candidate');
  const {admitAgentAcceptance}=require('../../packages/pipeline-app/src/pipeline-agent-acceptance.cjs');
- assert.equal(admitAgentAcceptance({target:'iris'},nativeReceipt,source).status,'waiting');assert.equal(admitAgentAcceptance({target:'iris'},nativeReceipt,source,context).status,'succeeded');
+ assert.equal(admitAgentAcceptance({target:'cli'},nativeReceipt,source).status,'waiting');assert.equal(admitAgentAcceptance({target:'cli'},nativeReceipt,source,context).status,'succeeded');
  console.log('PASS: actual backend resolver with native-reference fixtures, exact candidate/runtime/device/run binding, five real-evidence cases, withheld promotion, closed/changed proof rejection; no live device action or publication');
 }finally{for(const [key,value]of [['AGLIT_PIPELINE_RUN_ID',env.run],['AGLIT_PIPELINE_SOURCE_COMMIT',env.source]])if(value===undefined)delete process.env[key];else process.env[key]=value;fs.rmSync(root,{recursive:true,force:true});}

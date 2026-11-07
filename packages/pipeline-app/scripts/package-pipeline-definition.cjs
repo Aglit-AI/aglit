@@ -41,11 +41,11 @@ function parsePipelineConfig(value) {
     }
     if(item.acceptance!==undefined){
       const policy=item.acceptance;
-      object(policy,policy?.target==='iris'?['target']:['target','feature','candidate'],'agent acceptance');
-      if(!workflow||!item.agent||!['miki','joe','ios','android','iris'].includes(policy.target))throw Error('Invalid pipeline agent acceptance');
-      if(policy.target!=='iris'){
+      object(policy,policy?.target==='cli'?['target']:['target','feature','candidate'],'agent acceptance');
+      if(!workflow||!item.agent||!['mac','windows','ios','android','cli'].includes(policy.target))throw Error('Invalid pipeline agent acceptance');
+      if(policy.target!=='cli'){
         if(!require('../src/pipeline-agent-acceptance.schema.json').properties.cases.items.properties.id.enum.includes(policy.feature)||typeof policy.candidate!=='string'||!id.test(policy.candidate)||!candidateCommands.has(scope+'/'+policy.candidate))throw Error('Acceptance requires one feature and an earlier native candidate command in the same branch');
-        if(policy.feature==='apple-login'&&policy.target!=='ios'||policy.feature==='agent-settings'&&!['miki','joe'].includes(policy.target))throw Error('QA feature is unsupported on this native target');
+        if(policy.feature==='apple-login'&&policy.target!=='ios'||policy.feature==='agent-settings'&&!['mac','windows'].includes(policy.target))throw Error('QA feature is unsupported on this native target');
       }
     }
     if (item.retry !== undefined && !['manual','automatic'].includes(item.retry)) throw Error('Invalid pipeline retry policy');

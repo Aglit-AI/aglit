@@ -25,7 +25,6 @@ inputs:
   - ../model-proxy-service/src
   - ../public-api/src/worker
   - ../public-api/company-assets
-  - ../pipeline-app/data/managed-device-registry.json
   - ../../patches
   - ../../scripts/deploy
   - ../../scripts/dev/deployer-secrets.cjs
@@ -52,7 +51,7 @@ stages:
         runner:
           platform: win32
         acceptance:
-          target: iris
+          target: cli
         agent: |
           Read skills/aglit-remote-qa/SKILL.md and its
           references/pipeline-canary-acceptance.md CLI lifecycle section.

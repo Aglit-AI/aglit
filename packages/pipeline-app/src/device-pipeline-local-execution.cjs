@@ -62,4 +62,5 @@ function resolveLocalPipelineContext(context,nativeEnvironment){
  need(!actual.electron&&fs.realpathSync(actual.executable)===config.value.nodeExecutable&&/^\d+\.\d+\.\d+$/.test(actual.node||'')&&Number(actual.node.split('.')[0])>=22,'Standalone supported Pipeline Node required');
  return {executable:config.value.nodeExecutable,environment:Object.freeze({...session,...(config.value.macNotaryProfile?{APPLE_NOTARY_PROFILE:config.value.macNotaryProfile}:{})}),context};
 }
-module.exports={readLocalPipelineExecution,resolveLocalPipelineContext};
+function assertLocalPipelineExecutionConfigured(){if(!configuration())throw Error('Set up device-local Pipeline execution before using native maintenance');}
+module.exports={assertLocalPipelineExecutionConfigured,readLocalPipelineExecution,resolveLocalPipelineContext};

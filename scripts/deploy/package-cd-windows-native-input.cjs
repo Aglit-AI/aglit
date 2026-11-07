@@ -18,11 +18,8 @@ async function admit({sourceRoot,source,packageName,selector=process.env.AGLIT_P
  const original=files.read(selector);if(!original)fail();const value=parse(original.bytes);
  if(value.package!==packageName||typeof source!=='string'||!/^[a-f0-9]{40}$/.test(source)||require('./package-build-receipt.cjs').sourceHead(sourceRoot)!==source||process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==undefined&&process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==source)fail();
  const custody=require('./customer-controller-windows-custody.cjs');
- const inputs=Object.entries(value.inputs),proofs=custody.admitWindowsArtifactFiles(inputs.map(([,pin])=>pin.path));
+ const inputs=Object.entries(value.inputs),proofs=inputs.length?custody.admitWindowsArtifactFiles(inputs.map(([,pin])=>pin.path)):[];
  for(let i=0;i<inputs.length;i++)if(proofs[i].sha256!==inputs[i][1].sha256)fail();
- const fleet=value.inputs.AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS,fleetBytes=custody.heldBytes(fleet.path,262144);
- const registry=path.join(require('./pipeline-package-root.cjs').pipelinePackageRoot(sourceRoot),'data/managed-device-registry.json');
- if(hash(fleetBytes)!==fleet.sha256||!fleetBytes.equals(require('./customer-guest-public-fleet.cjs').derivePublicFleetExclusions(custody.heldBytes(registry,1048576))))fail();
  if(packageName==='host-app'){
   const transport=require('../../packages/host-setup-shared/src/contracts/customer-windows-host-transport.json').node;
   const transportPin=value.inputs.AGLIT_CUSTOMER_WINDOWS_TRANSPORT_NODE,transportProof=proofs[inputs.findIndex(([name])=>name==='AGLIT_CUSTOMER_WINDOWS_TRANSPORT_NODE')];
@@ -47,14 +44,14 @@ async function admit({sourceRoot,source,packageName,selector=process.env.AGLIT_P
   // public signing policy, privacy result, native publisher or VM qualification.
  }
  files.unchanged(selector,original);
- const env=Object.fromEntries(inputs.map(([key,pin])=>[key,pin.path]));env.AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS_SHA256=fleet.sha256;
+ const env=Object.fromEntries(inputs.map(([key,pin])=>[key,pin.path]));
  if(value.publisher)Object.assign(env,{WIN_CERT_SHA1:value.publisher.certificateThumbprint,AGLIT_CUSTOMER_WINDOWS_PUBLISHER_SUBJECT:value.publisher.subject,AGLIT_CUSTOMER_WINDOWS_CERTIFICATE_THUMBPRINT:value.publisher.certificateThumbprint});
  return {identity:original.sha256,policy:value.windowsSigningPolicy,environment:env,async verify(){const current=await admit({sourceRoot,source,packageName,selector});if(current.identity!==original.sha256)fail();}};
 }
 function binding({sourceRoot,source,packageName,buildReceiptPath,identity}){
- if(buildReceiptPath!==path.join(sourceRoot,'.deploy-state',packageName+'-package.json')||!/^[a-f0-9]{64}$/.test(identity))fail();
+ if(path.dirname(buildReceiptPath)!==path.join(sourceRoot,'.deploy-state')||![packageName+'-package.json',packageName+'-dev-package.json',packageName+'-staging-package.json'].includes(path.basename(buildReceiptPath))||!/^[a-f0-9]{64}$/.test(identity))fail();
  const original=files.read(buildReceiptPath);if(!original)fail();
- const built=JSON.parse(original.bytes);require('./package-build-receipt.cjs').validateBuild(built,packageName,'win');if(built.source!==source)fail();
+ const built=JSON.parse(original.bytes);require('./package-build-receipt.cjs').validateBuild(built,packageName,'win');if(built.source!==source||buildReceiptPath!==path.join(sourceRoot,'.deploy-state',packageName+(built.aglitDesktopEnvironment?'-'+built.aglitDesktopEnvironment.environment:'')+'-package.json'))fail();
  return{file:path.join(path.dirname(buildReceiptPath),'windows-native-inputs-'+original.sha256+'.json'),bytes:Buffer.from(JSON.stringify({kind:schema.$defs.buildBinding.properties.kind.const,package:packageName,sourceCommit:source,buildReceiptSha256:original.sha256,nativeBuildInputSha256:identity})+'\n')};
 }
 function sealBuild(options){const value=binding(options);files.exclusive(value.file,value.bytes);}

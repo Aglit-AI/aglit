@@ -155,7 +155,6 @@ function parseWindowsGuestBaseline(value:unknown,development:boolean):WindowsGue
     total+=row.bytes;if(total>17179869184)throw Error('Native baseline expansion budget exceeded');files.set(row.path.toLowerCase(),Object.freeze({...row}));}
   for(const file of [v.launcher,v.supervisor,'resources/app.asar','resources/app.asar.unpacked/dist-electron/desktop-app/build-info.json',
     'resources/app.asar.unpacked/dist-electron/desktop-app/native/WindowsInputHelper.exe','resources/app.asar.unpacked/dist-electron/runtime/node.exe','resources/chrome-extension/manifest.json',
-    ...(!development?['resources/customer-fleet-public-keys.json']:[]),
     ...(legacy?['resources/app.asar.unpacked/dist-electron/runtime/git/portable-git.json',legacy.gitBinary]:[]),
     'resources/app.asar.unpacked/dist-electron/desktop-app/electron/customer-windows-guest-worker.js',
     v.codexBinary])

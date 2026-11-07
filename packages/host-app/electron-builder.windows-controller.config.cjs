@@ -39,7 +39,7 @@ if(managed&&process.env.ELECTRON_BUILDER_COMPRESSION_LEVEL!==undefined)throw Err
 const controller=admit(input('AGLIT_CUSTOMER_CONTROLLER_BUILD'),entry.sourceCommit,repo);
 const releaseVersion=process.env.AGLIT_PACKAGE_RELEASE_VERSION||require('./package.json').version;
 if(!/^\d+\.\d+\.\d+$/.test(releaseVersion)||releaseVersion.split('.').some(part=>Number(part)>65535)||entry.version!==releaseVersion||controller.manifest.version!==entry.version)throw Error('Controller release source/version differ');
-if(managed&&[process.env.AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST,process.env.AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE,process.env.AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS,process.env.AGLIT_CUSTOMER_GUEST_RELEASE_TRUST,process.env.AGLIT_CUSTOMER_WINDOWS_OPENVMM_ASSETS,process.env.AGLIT_CUSTOMER_WINDOWS_CODEX_MSIX,process.env.AGLIT_CUSTOMER_WINDOWS_TRANSPORT_NODE].some(Boolean))throw Error('Managed existing-VM artifact cannot contain fresh setup resources');
+if(managed&&[process.env.AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST,process.env.AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE,process.env.AGLIT_CUSTOMER_GUEST_RELEASE_TRUST,process.env.AGLIT_CUSTOMER_WINDOWS_OPENVMM_ASSETS,process.env.AGLIT_CUSTOMER_WINDOWS_CODEX_MSIX,process.env.AGLIT_CUSTOMER_WINDOWS_TRANSPORT_NODE].some(Boolean))throw Error('Managed existing-VM artifact cannot contain fresh setup resources');
 const baselinePath=managed?null:input('AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST'),baselineBytes=managed?null:read(baselinePath,3*1024**2);
 const baseline=managed?null:require(path.join(controller.app,'controller/baseline-admission.cjs')).parseCustomerWindowsGuestBaseline(JSON.parse(baselineBytes));
 if(!managed&&baseline.fastGitUpdates!==false)throw Error('Unqualified Windows Git updates denied');
@@ -48,10 +48,7 @@ const trustBytes=trustPath?read(trustPath,16384):null;
 if(trustBytes)require(path.join(controller.app,'controller/baseline-admission.cjs')).parseCustomerGuestReleaseTrust(JSON.parse(trustBytes));
 
 // Guest release bytes are acquired separately under private native custody; never bundled in the host.
-const exclusionsPath=managed?null:input('AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS'),exclusionsBytes=managed?null:read(exclusionsPath,262144),exclusions=managed?null:JSON.parse(exclusionsBytes);
 if(!managed){
-if(!exclusions||Object.keys(exclusions).sort().join(',')!=='kind,publicKeys'||exclusions.kind!=='aglit-fleet-public-key-exclusions-v1'||!Array.isArray(exclusions.publicKeys)||exclusions.publicKeys.length<1||exclusions.publicKeys.length>100||new Set(exclusions.publicKeys).size!==exclusions.publicKeys.length)throw Error('Actual public fleet exclusions required');
-for(const key of exclusions.publicKeys)if(typeof key!=='string'||key.length>16384||!/^-----BEGIN PUBLIC KEY-----\r?\n(?:[A-Za-z0-9+/]{1,64}\r?\n)*[A-Za-z0-9+/]{1,64}={0,2}\r?\n-----END PUBLIC KEY-----(?:\r?\n)?$/.test(key)||createPublicKey(key).asymmetricKeyType!=='rsa')throw Error('Public RSA exclusions required');
 }
 const templates=managed?[]:[['customer-windows-unattended.xml','bdef4f93602f321f73d8b956663ce124d6f2cd19b20cc524f01569d654a187aa'],['customer-windows-postinstall.cmd','6d0a0fd90aa6582d63ecc6a3549ce595a44c125ebef1b2e32348ba6fd90553c9']].map(([name,sha256])=>{const from=path.join(__dirname,'electron',name),bytes=read(from,65536);if(hash(bytes)!==sha256)throw Error('Reviewed Windows guest template changed');return{name,from,bytes};});
 const output=input('AGLIT_CUSTOMER_OUTPUT_DIR'),relative=path.relative(repo,output);
@@ -139,7 +136,7 @@ if(oauthResources)process.once('exit',oauthResources.close);
 const oauthPublicResources=(oauthResources?.extraResources??[]).map(({to,from})=>{const bytes=read(from,128*1024**2);pinnedVendorResourceBytes.set(to,bytes);return[to,from,bytes];});
 const cliBootstrap=managed?null:require('../../scripts/deploy/prepare-mini-computer-cli.cjs').prepareHostCliBootstrap(repo);
 const cliResources=(cliBootstrap?.resources??[]).map(({from,to})=>[to,from,read(from,64*1024**2)]);
-const publicResources=[...cliResources,...oauthPublicResources,...transportResources,[controller.manifest.windowsProfileAcl.path,controller.profileAclFile,controller.profileAclBytes],...openVmmResources,...billingResources,...updateResources,...managedResources,['customer-host-entry.json',entryPath,entryBytes],...(!managed?[['customer-windows-guest-baseline.json',baselinePath,baselineBytes],['customer-fleet-public-keys.json',exclusionsPath,exclusionsBytes]]:[]),...templates.map(v=>[v.name,v.from,v.bytes]),...(trustPath?[['customer-guest-release-trust.json',trustPath,trustBytes]]:[])];
+const publicResources=[...cliResources,...oauthPublicResources,...transportResources,[controller.manifest.windowsProfileAcl.path,controller.profileAclFile,controller.profileAclBytes],...openVmmResources,...billingResources,...updateResources,...managedResources,['customer-host-entry.json',entryPath,entryBytes],...(!managed?[['customer-windows-guest-baseline.json',baselinePath,baselineBytes]]:[]),...templates.map(v=>[v.name,v.from,v.bytes]),...(trustPath?[['customer-guest-release-trust.json',trustPath,trustBytes]]:[])];
 const resourceLimit=name=>name==='customer-cli-bootstrap.zip'?64*1024**2:(name.startsWith('windows-openvmm/')||name.startsWith('windows-host-transport/')||name.startsWith('cli-proxy-api/'))?128*1024**2:4*1024**2;
 const verifyInputs=()=>{oauthResources?.verifyInputs();controller.verify();codexResource?.verify();for(const [name,file,bytes] of publicResources)if(!read(file,resourceLimit(name)).equals(bytes))throw Error('Windows controller public input changed: '+name);};
 const preparedElevateHelpers=new Map();

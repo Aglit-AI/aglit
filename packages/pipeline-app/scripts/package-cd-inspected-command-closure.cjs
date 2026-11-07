@@ -24,7 +24,7 @@ function readInspectedCommandClosure(config,target,state,original){
   const stateFile=path.join(directory,'original-state.json'),old=files.read(stateFile);need(old&&old.sha256===r.stateSha256);
   if(!same(withoutGates(JSON.parse(old.bytes)),withoutGates(state)))continue;
   need(!admitted&&original&&Buffer.isBuffer(original.bytes)&&files.hash(original.bytes)===original.sha256&&same(JSON.parse(original.bytes),state));
-  require('./package-cd-native-identity.cjs').assertOriginalAglePipelineIdentity();
+  require('../src/device-pipeline-local-execution.cjs').assertLocalPipelineExecutionConfigured();
   const configFile=path.join(directory,'original-config.json'),archivedConfig=files.read(configFile),bindingFile=path.join(directory,'binding.json'),binding=files.read(bindingFile),nativeFile=path.join(directory,'native-inspection.json'),native=files.read(nativeFile);
   need(archivedConfig&&archivedConfig.sha256===r.configSha256&&binding&&binding.sha256===r.bindingSha256&&native&&native.sha256===r.nativeInspectionSha256);
   const b=JSON.parse(binding.bytes),c=JSON.parse(archivedConfig.bytes),n=JSON.parse(native.bytes),a=b.attempt;

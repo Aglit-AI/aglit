@@ -67,7 +67,7 @@
           "const": "aglit-cli-device-acceptance-v1"
         },
         "target": {
-          "const": "iris"
+          "const": "cli"
         },
         "candidate": {
           "type": "object",

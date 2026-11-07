@@ -195,29 +195,6 @@ const HOST_IOS_DEVICE_CLIENT_PATH = path.join(
   'host-ios-device-client.js'
 );
 
-function readManagedHostIosBridgeUrl() {
-  const managedDeviceId = (
-    process.env.AGLIT_MANAGED_DEVICE_ID ||
-    process.env.AGLIT_DEVICE_ID ||
-    ''
-  ).trim();
-  if (!managedDeviceId) return null;
-  const registryPath =
-    process.env.AGLIT_MANAGED_DEVICE_REGISTRY_PATH ||
-    path.join(ROOT_DIR, 'packages', 'pipeline-app', 'data', 'managed-device-registry.json');
-  try {
-    const registry = JSON.parse(fs.readFileSync(registryPath, 'utf8'));
-    const device = Array.isArray(registry)
-      ? registry.find(entry => entry?.deviceId === managedDeviceId)
-      : null;
-    const bridgeUrl = device?.iosDevices?.find(
-      entry => typeof entry?.bridgeUrl === 'string' && entry.bridgeUrl.trim()
-    )?.bridgeUrl;
-    return typeof bridgeUrl === 'string' ? bridgeUrl.trim().replace(/\/$/, '') : null;
-  } catch {
-    return null;
-  }
-}
 const {
   deviceName,
   deviceUdid,
@@ -264,7 +241,7 @@ const SHOULD_SKIP_SERVER = process.env.EXPO_SKIP_AUTO_DEV_SERVER === '1';
 const HOST_TYPE = process.env.EXPO_DEV_SERVER_HOST ?? 'localhost';
 const EXPLICIT_DEVICE = process.env.EXPO_IOS_DEVICE ?? process.env.EXPO_DEVICE ?? null;
 const HOST_IOS_BRIDGE_URL =
-  process.env.AGLIT_HOST_IOS_DEVICE_BRIDGE_URL || readManagedHostIosBridgeUrl();
+  process.env.AGLIT_HOST_IOS_DEVICE_BRIDGE_URL || null;
 const IOS_BUILD_CONFIGURATION =
   process.env.AGLIT_IOS_BUILD_CONFIGURATION ||
   (process.env.AGLIT_IOS_EMBEDDED_BUNDLE === '1' ? 'Release' : 'Debug');

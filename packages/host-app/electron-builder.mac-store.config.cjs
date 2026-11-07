@@ -49,7 +49,6 @@ const publicInputs=[
   ...cliBootstrap.resources.map(({to,from})=>[to,from]),
   ['customer-host-entry.json',entryPath,entryBytes],
   ['customer-guest-baseline.json',input('AGLIT_CUSTOMER_GUEST_BASELINE_MANIFEST')],
-  ['customer-fleet-public-keys.json',input('AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS')],
   ...(process.env.AGLIT_CUSTOMER_GUEST_RELEASE_TRUST?[['customer-guest-release-trust.json',input('AGLIT_CUSTOMER_GUEST_RELEASE_TRUST')]]:[]),
   ['PrivacyInfo.xcprivacy',path.join(__dirname,'resources/PrivacyInfo.xcprivacy')],
 ].map(([to,from,bytes])=>({to,from,bytes:bytes||read(from,publicResourceLimit(to))}));
@@ -67,9 +66,6 @@ const admittedCatalog=catalog.parseCatalog(require('../host-setup-shared/src/con
 if(!catalog.includesBaseline(admittedCatalog,currentBaseline))throw Error('Current MAS guest baseline must be retained in its source-owned catalog');
 const trust=publicInputs.find(row=>row.to==='customer-guest-release-trust.json');
 if(trust)baseline.parseCustomerGuestReleaseTrust(JSON.parse(trust.bytes));
-const fleet=JSON.parse(publicInputs.find(row=>row.to==='customer-fleet-public-keys.json').bytes);
-if(!fleet||Object.keys(fleet).sort().join(',')!=='kind,publicKeys'||fleet.kind!=='aglit-fleet-public-key-exclusions-v1'||!Array.isArray(fleet.publicKeys)||fleet.publicKeys.length<1||fleet.publicKeys.length>100||new Set(fleet.publicKeys).size!==fleet.publicKeys.length)throw Error('Public fleet exclusions required');
-for(const key of fleet.publicKeys)if(typeof key!=='string'||key.length>16384||crypto.createPublicKey(key).asymmetricKeyType!=='rsa')throw Error('Public RSA exclusions required');
 const oauth=input('AGLIT_CUSTOMER_OAUTH_PROXY_DIRECTORY'),oauthExecutable=path.join(oauth,'cli-proxy-api'),oauthLicense=path.join(oauth,'LICENSE');
 const oauthBytes=read(oauthExecutable,268435456),licenseBytes=read(oauthLicense,65536);
 if(checkOAuthProxyExecutable(oauthBytes,'darwin-arm64')!=='vendor'||crypto.createHash('sha256').update(licenseBytes).digest('hex')!==oauthProxyLibraryRelease.licenseSha256)throw Error('Pinned public OAuth library required');

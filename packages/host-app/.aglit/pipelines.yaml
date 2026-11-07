@@ -56,9 +56,8 @@ stages:
                 reasoningEffort: low
               runner:
                 platform: darwin
-                employeeId: employee-6274c588cc041450
               acceptance:
-                target: miki
+                target: mac
                 feature: version
                 candidate: upload
               agent: |
@@ -76,9 +75,8 @@ stages:
                 reasoningEffort: low
               runner:
                 platform: darwin
-                employeeId: employee-6274c588cc041450
               acceptance:
-                target: miki
+                target: mac
                 feature: cold-launch
                 candidate: upload
               agent: |
@@ -96,9 +94,8 @@ stages:
                 reasoningEffort: low
               runner:
                 platform: darwin
-                employeeId: employee-6274c588cc041450
               acceptance:
-                target: miki
+                target: mac
                 feature: send-message
                 candidate: upload
               agent: |
@@ -113,9 +110,8 @@ stages:
                 reasoningEffort: low
               runner:
                 platform: darwin
-                employeeId: employee-6274c588cc041450
               acceptance:
-                target: miki
+                target: mac
                 feature: follow-up
                 candidate: upload
               agent: |
@@ -133,9 +129,8 @@ stages:
                 reasoningEffort: low
               runner:
                 platform: darwin
-                employeeId: employee-6274c588cc041450
               acceptance:
-                target: miki
+                target: mac
                 feature: tools
                 candidate: upload
               agent: |
@@ -153,9 +148,8 @@ stages:
                 reasoningEffort: low
               runner:
                 platform: darwin
-                employeeId: employee-6274c588cc041450
               acceptance:
-                target: miki
+                target: mac
                 feature: approvals
                 candidate: upload
               agent: |
@@ -173,9 +167,8 @@ stages:
                 reasoningEffort: low
               runner:
                 platform: darwin
-                employeeId: employee-6274c588cc041450
               acceptance:
-                target: miki
+                target: mac
                 feature: clarification
                 candidate: upload
               agent: |
@@ -193,9 +186,8 @@ stages:
                 reasoningEffort: low
               runner:
                 platform: darwin
-                employeeId: employee-6274c588cc041450
               acceptance:
-                target: miki
+                target: mac
                 feature: stream-input
                 candidate: upload
               agent: |
@@ -213,9 +205,8 @@ stages:
                 reasoningEffort: low
               runner:
                 platform: darwin
-                employeeId: employee-6274c588cc041450
               acceptance:
-                target: miki
+                target: mac
                 feature: reconnect
                 candidate: upload
               agent: |
@@ -234,7 +225,7 @@ stages:
               runner:
                 platform: darwin
               acceptance:
-                target: miki
+                target: mac
                 feature: google-oauth
                 candidate: upload
               agent: |
@@ -250,7 +241,7 @@ stages:
               runner:
                 platform: darwin
               acceptance:
-                target: miki
+                target: mac
                 feature: browser-proof
                 candidate: upload
               agent: |
@@ -266,7 +257,7 @@ stages:
               runner:
                 platform: darwin
               acceptance:
-                target: miki
+                target: mac
                 feature: terminal-proof
                 candidate: upload
               agent: |
@@ -281,9 +272,8 @@ stages:
                 reasoningEffort: low
               runner:
                 platform: darwin
-                employeeId: employee-6274c588cc041450
               acceptance:
-                target: miki
+                target: mac
                 feature: two-factor
                 candidate: upload
               agent: |
@@ -299,9 +289,8 @@ stages:
                 reasoningEffort: low
               runner:
                 platform: darwin
-                employeeId: employee-6274c588cc041450
               acceptance:
-                target: miki
+                target: mac
                 feature: agent-settings
                 candidate: upload
               agent: |
@@ -313,13 +302,12 @@ stages:
               name: Pipeline result inspection
               runner:
                 platform: darwin
-                employeeId: employee-6274c588cc041450
               agentModel:
                 provider: codex
                 model: gpt-6-luna
                 reasoningEffort: low
               acceptance:
-                target: miki
+                target: mac
                 feature: pipelines
                 candidate: upload
               agent: |
@@ -363,7 +351,6 @@ stages:
               name: Upload exact AppXUpload and verify validation
               runner:
                 platform: darwin
-                employeeId: employee-6274c588cc041450
               agent: |
                 This workflow uploads a Windows Store package; it does not submit
                 certification or publish. Read README-WINDOWS-STORE.md and
@@ -419,7 +406,6 @@ stages:
               name: Submit exact validated candidate for review
               runner:
                 platform: darwin
-                employeeId: employee-6274c588cc041450
               agent: |
                 Submit only the exact candidate verified by this run's Windows
                 upload workflow. Read README-WINDOWS-STORE.md and
@@ -466,9 +452,8 @@ stages:
                 reasoningEffort: low
               runner:
                 platform: darwin
-                employeeId: employee-6274c588cc041450
               acceptance:
-                target: joe
+                target: windows
                 feature: version
                 candidate: publish
               agent: |
@@ -487,9 +472,8 @@ stages:
                 reasoningEffort: low
               runner:
                 platform: darwin
-                employeeId: employee-6274c588cc041450
               acceptance:
-                target: joe
+                target: windows
                 feature: cold-launch
                 candidate: publish
               agent: |
@@ -508,9 +492,8 @@ stages:
                 reasoningEffort: low
               runner:
                 platform: darwin
-                employeeId: employee-6274c588cc041450
               acceptance:
-                target: joe
+                target: windows
                 feature: send-message
                 candidate: publish
               agent: |
@@ -525,9 +508,8 @@ stages:
                 reasoningEffort: low
               runner:
                 platform: darwin
-                employeeId: employee-6274c588cc041450
               acceptance:
-                target: joe
+                target: windows
                 feature: follow-up
                 candidate: publish
               agent: |
@@ -546,9 +528,8 @@ stages:
                 reasoningEffort: low
               runner:
                 platform: darwin
-                employeeId: employee-6274c588cc041450
               acceptance:
-                target: joe
+                target: windows
                 feature: tools
                 candidate: publish
               agent: |
@@ -567,9 +548,8 @@ stages:
                 reasoningEffort: low
               runner:
                 platform: darwin
-                employeeId: employee-6274c588cc041450
               acceptance:
-                target: joe
+                target: windows
                 feature: approvals
                 candidate: publish
               agent: |
@@ -588,9 +568,8 @@ stages:
                 reasoningEffort: low
               runner:
                 platform: darwin
-                employeeId: employee-6274c588cc041450
               acceptance:
-                target: joe
+                target: windows
                 feature: clarification
                 candidate: publish
               agent: |
@@ -609,9 +588,8 @@ stages:
                 reasoningEffort: low
               runner:
                 platform: darwin
-                employeeId: employee-6274c588cc041450
               acceptance:
-                target: joe
+                target: windows
                 feature: stream-input
                 candidate: publish
               agent: |
@@ -630,9 +608,8 @@ stages:
                 reasoningEffort: low
               runner:
                 platform: darwin
-                employeeId: employee-6274c588cc041450
               acceptance:
-                target: joe
+                target: windows
                 feature: reconnect
                 candidate: publish
               agent: |
@@ -652,7 +629,7 @@ stages:
               runner:
                 platform: darwin
               acceptance:
-                target: joe
+                target: windows
                 feature: google-oauth
                 candidate: publish
               agent: |
@@ -668,7 +645,7 @@ stages:
               runner:
                 platform: darwin
               acceptance:
-                target: joe
+                target: windows
                 feature: browser-proof
                 candidate: publish
               agent: |
@@ -684,7 +661,7 @@ stages:
               runner:
                 platform: darwin
               acceptance:
-                target: joe
+                target: windows
                 feature: terminal-proof
                 candidate: publish
               agent: |
@@ -699,9 +676,8 @@ stages:
                 reasoningEffort: low
               runner:
                 platform: darwin
-                employeeId: employee-6274c588cc041450
               acceptance:
-                target: joe
+                target: windows
                 feature: two-factor
                 candidate: publish
               agent: |
@@ -717,9 +693,8 @@ stages:
                 reasoningEffort: low
               runner:
                 platform: darwin
-                employeeId: employee-6274c588cc041450
               acceptance:
-                target: joe
+                target: windows
                 feature: agent-settings
                 candidate: publish
               agent: |
@@ -731,13 +706,12 @@ stages:
               name: Pipeline result inspection
               runner:
                 platform: darwin
-                employeeId: employee-6274c588cc041450
               agentModel:
                 provider: codex
                 model: gpt-6-luna
                 reasoningEffort: low
               acceptance:
-                target: joe
+                target: windows
                 feature: pipelines
                 candidate: publish
               agent: |
@@ -752,7 +726,6 @@ stages:
               name: Wait for approval, verify installation and publish
               runner:
                 platform: darwin
-                employeeId: employee-6274c588cc041450
               agent: |
                 Read skills/aglit-microsoft-store-submission/SKILL.md and its
                 references/automatic-pipeline.md. Allen authorized automatic

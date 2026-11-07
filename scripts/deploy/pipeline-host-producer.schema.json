@@ -38,9 +38,6 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS": {
-          "$ref": "#/$defs/input"
-        },
         "AGLIT_CUSTOMER_GUEST_BASELINE_MANIFEST": {
           "$ref": "#/$defs/input"
         },
@@ -148,7 +145,6 @@
         "properties": {
           "inputs": {
             "required": [
-              "AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS",
               "AGLIT_CUSTOMER_GUEST_BASELINE_MANIFEST",
               "AGLIT_CUSTOMER_MAC_FACTORY_BUNDLE_MANIFEST",
               "AGLIT_CUSTOMER_RESTORE_HELPER_MANIFEST"
@@ -181,7 +177,6 @@
         "properties": {
           "inputs": {
             "required": [
-              "AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS",
               "AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST",
               "AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE"
             ],
@@ -264,7 +259,6 @@
           "buildFlavor": false,
           "inputs": {
             "required": [
-              "AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS",
               "AGLIT_CUSTOMER_GUEST_BASELINE_MANIFEST",
               "AGLIT_CUSTOMER_VENDOR_BOOTSTRAP_MANIFEST",
               "AGLIT_CUSTOMER_RESTORE_HELPER_MANIFEST"

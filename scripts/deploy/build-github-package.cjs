@@ -85,7 +85,7 @@ function buildInside(packageName,platform,policy,reservation){
   need(!vendor||platform==='mac'&&env.AGLIT_CUSTOMER_SETUP_SOURCE==='official-vendor-image');
   need(!vendor||!Object.hasOwn(env,'AGLIT_CUSTOMER_MAC_FACTORY_BUNDLE_MANIFEST'));
   need(vendor||!Object.hasOwn(env,'AGLIT_CUSTOMER_VENDOR_BOOTSTRAP_MANIFEST'));
-  const keys=platform==='mac'?['AGLIT_CUSTOMER_GUEST_BASELINE_MANIFEST','AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS',vendor?'AGLIT_CUSTOMER_VENDOR_BOOTSTRAP_MANIFEST':'AGLIT_CUSTOMER_MAC_FACTORY_BUNDLE_MANIFEST','AGLIT_CUSTOMER_RESTORE_HELPER_MANIFEST','APPLE_NOTARY_PROFILE']:['AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST','AGLIT_CUSTOMER_WINDOWS_OPENVMM_ASSETS','AGLIT_CUSTOMER_WINDOWS_CODEX_MSIX','AGLIT_CUSTOMER_WINDOWS_TRANSPORT_NODE','AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS',...(unsigned?[]:['AGLIT_CUSTOMER_WINDOWS_PUBLISHER_SUBJECT','AGLIT_CUSTOMER_WINDOWS_CERTIFICATE_THUMBPRINT'])];
+  const keys=platform==='mac'?['AGLIT_CUSTOMER_GUEST_BASELINE_MANIFEST',vendor?'AGLIT_CUSTOMER_VENDOR_BOOTSTRAP_MANIFEST':'AGLIT_CUSTOMER_MAC_FACTORY_BUNDLE_MANIFEST','AGLIT_CUSTOMER_RESTORE_HELPER_MANIFEST','APPLE_NOTARY_PROFILE']:['AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST','AGLIT_CUSTOMER_WINDOWS_OPENVMM_ASSETS','AGLIT_CUSTOMER_WINDOWS_CODEX_MSIX','AGLIT_CUSTOMER_WINDOWS_TRANSPORT_NODE',...(unsigned?[]:['AGLIT_CUSTOMER_WINDOWS_PUBLISHER_SUBJECT','AGLIT_CUSTOMER_WINDOWS_CERTIFICATE_THUMBPRINT'])];
   for(const key of keys)need(typeof env[key]==='string'&&env[key].length>0);
   const controller=outputs.controllerOutput;
   const schema=require(vendor?'./customer-controller-entry-v2.schema.json':'./customer-controller-entry.schema.json');
@@ -134,7 +134,7 @@ async function ownedWindowsBuild(packageName,platform,policy,reservation){
  let operation;
  const source=receiptCustody.sourceHead(root),continuous=require('./package-release-version.cjs').continuousSource(source);
  const version=require('./package-release-version.cjs').packageVersion(root,packageName,source,continuous);
- if(!reservation){operation=await receiptCustody.begin({packageName,platform,sourceRoot:root,source,version,stateFile:path.join(root,'.deploy-state',packageName+'-package.json'),selectReceipt:false});reservation=operation.reservation;}
+ if(!reservation){operation=await receiptCustody.begin({packageName,platform,sourceRoot:root,source,version,stateFile:receiptCustody.stateFile(root,packageName),selectReceipt:false});reservation=operation.reservation;}
  try{
   const original=receiptCustody.assertBuildReservation(reservation,packageName,platform,root,source,process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID);
   const result=require('./windows-build-output-custody.cjs').runBuild(reservation,policy);
@@ -144,7 +144,7 @@ async function ownedWindowsBuild(packageName,platform,policy,reservation){
   const records=result.stdout.split(/\r?\n/).filter(line=>line.startsWith('{')).map(line=>JSON.parse(line));
   need(records.length===1&&Object.keys(records[0]).join(',')==='releaseDirectory'&&records[0].releaseDirectory===original.outputs.outputDirectory);
   const directory=records[0].releaseDirectory;
-  if(operation){await operation.publish({source,version,platform,directory,continuous,windowsSigningPolicy:policy,assets:await receiptCustody.assets(directory,version,packageName,platform)});await operation.finish(true);}
+  if(operation){await operation.publish({source,version,platform,directory,continuous,windowsSigningPolicy:policy,...(receiptCustody.selectedEnvironment(packageName)?{aglitDesktopEnvironment:receiptCustody.selectedEnvironment(packageName)}:{}),assets:await receiptCustody.assets(directory,version,packageName,platform)});await operation.finish(true);}
   return directory;
  }catch(error){if(operation)try{await operation.finish(false);}catch{/* Preserve original operation and native job evidence. */}throw error;}
 }
@@ -153,7 +153,7 @@ async function ownedBuild(packageName,platform,policy,reservation){
  if(!reservation){
   const source=execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim();
   const version=require('./package-release-version.cjs').packageVersion(root,packageName,source,require('./package-release-version.cjs').continuousSource(source));
-  operation=await receiptCustody.begin({packageName,platform,sourceRoot:root,source,version,stateFile:path.join(root,'.deploy-state',packageName+'-package.json'),selectReceipt:false});reservation=operation.reservation;
+  operation=await receiptCustody.begin({packageName,platform,sourceRoot:root,source,version,stateFile:receiptCustody.stateFile(root,packageName),selectReceipt:false});reservation=operation.reservation;
  }
  try{
   const lifecycle=require('./package-output-lifecycle.cjs'),execution=lifecycle.beginExecution(reservation);
@@ -191,7 +191,7 @@ async function ownedBuild(packageName,platform,policy,reservation){
   need(!failure&&!result.error&&!result.signal&&result.status===0&&closure?.closed===true,'Native package build failed. See '+path.join(allocation.outputs.workspace,'build.log'));
   const records=stdout.split(/\r?\n/).filter(line=>line.startsWith('{')).map(line=>JSON.parse(line));need(records.length===1&&path.isAbsolute(records[0].releaseDirectory));
   const directory=records[0].releaseDirectory;
-  if(operation){const source=execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim(),version=require('./package-release-version.cjs').packageVersion(root,packageName,source,require('./package-release-version.cjs').continuousSource(source));await operation.publish({source,version,platform,directory,continuous:require('./package-release-version.cjs').continuousSource(source),windowsSigningPolicy:policy,assets:await receiptCustody.assets(directory,version,packageName,platform)});await operation.finish(true);}
+  if(operation){const source=execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim(),version=require('./package-release-version.cjs').packageVersion(root,packageName,source,require('./package-release-version.cjs').continuousSource(source));await operation.publish({source,version,platform,directory,continuous:require('./package-release-version.cjs').continuousSource(source),windowsSigningPolicy:policy,...(receiptCustody.selectedEnvironment(packageName)?{aglitDesktopEnvironment:receiptCustody.selectedEnvironment(packageName)}:{}),assets:await receiptCustody.assets(directory,version,packageName,platform)});await operation.finish(true);}
   return directory;
  }catch(error){closeCapacity();if(operation){try{await operation.finish(false);}catch{/* Preserve original output and custody. */}}throw error;}finally{closeCapacity();removeCancellation();}
 }
@@ -199,12 +199,12 @@ async function prepareReadBuild(packageName,platform,policy,consumer){
  need(process.platform==='darwin'&&platform==='mac'&&['github-existing-publication-input','r2-customer-input','pipeline-customer-download-input'].includes(consumer),'Exact native package read handoff required');signingPolicy(packageName,platform,policy);
  const source=execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim(),continuous=require('./package-release-version.cjs').continuousSource(source);
  const version=require('./package-release-version.cjs').packageVersion(root,packageName,source,continuous);
- const operation=await receiptCustody.begin({packageName,platform,sourceRoot:root,source,version,stateFile:path.join(root,'.deploy-state',packageName+'-package.json'),selectReceipt:false});let finished=false;
+ const operation=await receiptCustody.begin({packageName,platform,sourceRoot:root,source,version,stateFile:receiptCustody.stateFile(root,packageName),selectReceipt:false});let finished=false;
  return {reservation:operation.reservation,
   async complete(directory){
    need(!finished,'Original package read handoff already finished');
    const input=await require('./package-output-use.cjs').beginPrepared(directory,consumer,operation.reservation);
-   try{await operation.publish({source,version,platform,directory,continuous,windowsSigningPolicy:policy,assets:await receiptCustody.assets(directory,version,packageName,platform)});await operation.finish(true);finished=true;return input;}
+   try{await operation.publish({source,version,platform,directory,continuous,windowsSigningPolicy:policy,...(receiptCustody.selectedEnvironment(packageName)?{aglitDesktopEnvironment:receiptCustody.selectedEnvironment(packageName)}:{}),assets:await receiptCustody.assets(directory,version,packageName,platform)});await operation.finish(true);finished=true;return input;}
    catch(error){try{await input.close();}catch{/* Unclosed original read remains protected. */}throw error;}
   },
   async failed(){if(!finished){finished=true;try{await operation.finish(false);}catch{/* Preserve unfinished original custody. */}}},

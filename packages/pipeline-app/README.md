@@ -46,7 +46,6 @@ workflows:
     agent: Verify the public installer and a fresh computer through the actual Host.
     runner:
       platform: win32
-      employeeId: employee-ecc0ab8810cb1ebf
 ```
 
 The selector resolves only within the controller's original key-bound workspace.

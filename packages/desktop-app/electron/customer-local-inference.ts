@@ -22,7 +22,7 @@ import { ensureModelPythonRuntime } from '../api/src/utils/model-python-runtime'
 export async function createCustomerLocalInference(deps: {
   ownerId:string;accountId:string;model:string;provider:'codex'|'grok'|'muse'|'antigravity'|'claude';
   codexCliPath:string;oauthLibraryPath?:string;assertOwner():Promise<unknown>;isManagedHost():boolean;
-  fleetPublicKeys?:readonly string[];credential():Buffer;rotateCredential(bytes:Buffer):void;
+  credential():Buffer;rotateCredential(bytes:Buffer):void;
   codexSession?:CustomerCodexSession;grokSession?:CustomerGrokSession;
   authorizeGuestSession(sessionId:string):Promise<{ownerId:string;sessionId:string}>;
 }) {

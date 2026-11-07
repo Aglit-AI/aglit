@@ -34,11 +34,6 @@ function desktopManagedDataPlugin(packageDir) {
       const directory = build.initialOptions.absWorkingDir || process.cwd();
       assertWindowsReleaseInputCoverage(packageDir, inputs.map(file => path.resolve(directory, file)));
     });
-    const publicPipeline = require('./desktop-public-pipeline.cjs').publicPipelineModules(packageDir);
-    build.onLoad({ filter: /(?:legacy-pipeline-custody|legacy-pipeline-remote-evidence|original-agle-launch-context|original-windows-launch-context)\.cjs$/ }, args => {
-      const contents = publicPipeline.get(path.resolve(args.path));
-      return contents === undefined ? undefined : { contents, loader: 'js', resolveDir: path.dirname(args.path) };
-    });
     const privateDataRoot = path.resolve(packageDir, '../pipeline-app/data');
     build.onResolve({ filter: /\.json$/ }, args => {
       const resolved = path.resolve(args.resolveDir, args.path);

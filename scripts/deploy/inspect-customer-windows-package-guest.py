@@ -159,9 +159,6 @@ def main():
                     if name.startswith('dist/') and (name[5:] in roots or re.fullmatch(r'dist/assets/[^/]+\.(?:js|css)', name)):
                         data = member(name)
                         ui.append({'path': 'ui/' + name[5:], 'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()})
-            fleet = by_name['resources/customer-fleet-public-keys.json']
-            need(0 < fleet.file_size <= 262144)
-            fleet_bytes = archive.read(fleet)
             def bounded(name, maximum):
                 entry = by_name[name]
                 need(0 < entry.file_size <= maximum)
@@ -179,7 +176,7 @@ def main():
                     relative(name)
                 certificates = {name: base64.b64encode(bounded(git_prefix + name, 2097152)).decode('ascii') for name in certificate_paths if git_prefix + name in by_name}
                 git = {'manifest': manifest, 'manifestSha256': hashlib.sha256(manifest_bytes).hexdigest(), 'certificates': certificates}
-            result = {'files': files, 'info': info, 'package': {'name': package.get('name'), 'main': package['main'], 'version': package.get('version')}, 'ui': ui, 'peX64': pe_x64, 'fleetSha256': hashlib.sha256(fleet_bytes).hexdigest(), 'chrome': chrome, 'git': git}
+            result = {'files': files, 'info': info, 'package': {'name': package.get('name'), 'main': package['main'], 'version': package.get('version')}, 'ui': ui, 'peX64': pe_x64, 'chrome': chrome, 'git': git}
         held_after, path_after = os.fstat(held.fileno()), source.lstat()
         need(signature(held_before) == signature(held_after) and signature(before) == signature(path_after) and identity(held_after) == identity(path_after))
     output = json.dumps(result, separators=(',', ':'))
