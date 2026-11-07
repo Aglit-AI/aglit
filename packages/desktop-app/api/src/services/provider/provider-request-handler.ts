@@ -1,4 +1,5 @@
 import { avatarEmotionHint } from '@aglit-ai/runtime-api/node/avatar/avatar-emotion-hint';
+import { resolveAvatarChatSessionId } from '../tool/first-party-providers/avatar/avatar-session-scope';
 import { nativeHistoryRequestBinding } from '../../middleware/native-history-routing';
 import { usesResidentCodexOwner } from './codex-resident-policy';
 import { captureSessionEvent } from '../chat/chat-orchestrator-service';
@@ -4220,7 +4221,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         codexResidentDeveloperInstructions = composed.developerInstructions;
         codexAmbientContext = composed.ambientContext;
       } else systemPromptForSession = agentConfig ? buildSystemPromptWithAssets(agentConfig, promptOptions) : undefined;
-      const avatarHint = avatarEmotionHint(resolveSessionPath(storageManager, { employeeId, sessionId }), voiceMode === true);
+      const avatarSessionId = voiceMode === true
+        ? await resolveAvatarChatSessionId(storageManager, employeeId, sessionId)
+        : sessionId;
+      const avatarHint = avatarEmotionHint(resolveSessionPath(storageManager, { employeeId, sessionId: avatarSessionId }), voiceMode === true);
       if (avatarHint) {
         if (systemPromptForSession) systemPromptForSession += '\n\n' + avatarHint;
         if (codexResidentDeveloperInstructions) codexResidentDeveloperInstructions += '\n\n' + avatarHint;
