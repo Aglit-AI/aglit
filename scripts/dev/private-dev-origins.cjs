@@ -1,7 +1,8 @@
 'use strict';
-// Activation is explicit so installing source does not move existing Dev sessions.
+// Current Dev launches use the live Dev origin; retained legacy sessions may
+// explicitly select aglit.app without changing their enrollment or credentials.
 function privateDevOrigins(env = process.env) {
-  const domainRoot = env.AGLIT_PRIVATE_DEV_DOMAIN_ROOT || 'aglit.app';
+  const domainRoot = env.AGLIT_PRIVATE_DEV_DOMAIN_ROOT || 'dev.aglit.ai';
   if (!['aglit.app', 'dev.aglit.ai'].includes(domainRoot)) throw Error('Known private development domain required');
   const appHost = domainRoot === 'aglit.app' ? 'console.aglit.app' : domainRoot;
   return {domainRoot, appHost, appOrigin: `https://${appHost}`, metroHost: 'metro.aglit.app',
