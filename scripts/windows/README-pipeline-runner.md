@@ -22,3 +22,12 @@ capacity waits return to the normal queue.
 Build and canary steps run automatically. Production remains behind the Desktop
 pipeline's candidate-specific manual approval. The Windows runner does not grant
 Store approval, relax signing policy, or publish a production release on its own.
+
+When the owner enables automatic unsigned canary publication with
+`allowUnsignedCanary: true`, the native worker creates the existing private
+continuous-publication policy for **canary only**, pinned to its immutable native
+inputs. Build and canary reuse those exact input bytes and paths. A changed input
+or existing different decision is held for inspection, never overwritten.
+Native inspection, the company publisher, client unsigned-code consent and
+Windows application security remain required. Stable publication still requires
+the candidate-specific production approval and its applicable publication policy.

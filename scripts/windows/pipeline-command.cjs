@@ -32,10 +32,27 @@ async function worker(file){
    owner:plan.sourceOwner,mkdir:d=>fs.promises.mkdir(d,{recursive:true}),run:(exe,args,options)=>run(exe,args,options),assertReusable:async()=>{}});
   need(execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim()===plan.source,'Windows source differs');
   const fleet=require(path.join(root,'scripts/deploy/customer-guest-public-fleet.cjs')).derivePublicFleetExclusions(fs.readFileSync(path.join(root,'packages/pipeline-app/data/managed-device-registry.json')));
-  const fleetFile=path.join(base,'fleet.json'),nativeFile=path.join(base,'native-input.json');
-  fs.writeFileSync(fleetFile,fleet,{mode:0o600});
-  fs.writeFileSync(nativeFile,JSON.stringify({kind:'aglit-package-cd-windows-native-input-v1',package:'desktop-app',windowsSigningPolicy:'unsigned-build-only',
-   inputs:{AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS:{path:fleetFile,sha256:sha(fleet)}}}),{mode:0o600});
+  // Build and publication must use one immutable input identity, not a new
+  // job-relative path for each queue action.
+  const privateFiles=require(path.join(root,'scripts/deploy/pipeline-windows-private.cjs'));
+  const inputs=path.join(plan.cache,'inputs',sha(fleet));
+  await privateFiles.ensurePrivateDirectory(inputs);
+  const retain=(file,bytes)=>{
+   bytes=Buffer.isBuffer(bytes)?bytes:Buffer.from(bytes);
+   if(fs.existsSync(file))need(privateFiles.heldPrivateBytes(file,1048576).equals(bytes),'Retained Windows input or canary policy differs');
+   else privateFiles.writePrivateBytes(file,bytes);
+  };
+  const fleetFile=path.join(inputs,'fleet.json'),nativeFile=path.join(inputs,'native-input.json');
+  retain(fleetFile,fleet);
+  const nativeBytes=Buffer.from(JSON.stringify({kind:'aglit-package-cd-windows-native-input-v1',package:'desktop-app',windowsSigningPolicy:'unsigned-build-only',
+   inputs:{AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS:{path:fleetFile,sha256:sha(fleet)}}}));
+  retain(nativeFile,nativeBytes);
+  if(plan.allowUnsignedCanary===true){
+   const state=path.join(root,'.deploy-state');
+   await privateFiles.ensurePrivateDirectory(state);
+   retain(path.join(state,'windows-publication-policy.json'),JSON.stringify({kind:'aglit-windows-continuous-publication-policy-v1',package:'desktop-app',platform:'win',
+    sourceRoot:root,nativeBuildInputSha256:sha(nativeBytes),channels:['canary'],windowsSigningPolicy:'unsigned-user-accepted'}));
+  }
   const environment={AGLIT_PACKAGE_CD_SOURCE_COMMIT:plan.source,AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT:nativeFile,AGLIT_PACKAGE_CD_STATE_DIRECTORY:path.join(plan.cache,'state')};
   fs.mkdirSync(environment.AGLIT_PACKAGE_CD_STATE_DIRECTORY,{recursive:true});
   const launch=path.join(base,'launch.json');
@@ -56,7 +73,7 @@ async function command(action){
  const selected=files.read(path.join(os.homedir(),'.aglit-ai/pipelines/windows-runner.json'));need(selected,'Windows runner has not been configured');
  const config=JSON.parse(selected.bytes);
  need(config.version===1&&/^[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+$/.test(config.sshTarget)&&/^[A-F0-9-]{36}$/.test(config.hardwareUuid)&&
-  typeof config.sourceOwner==='string'&&config.sourceOwner.length<=256&&[config.node,config.cache,config.repository].every(v=>typeof v==='string'&&/^[A-Za-z]:[\\/][A-Za-z0-9_.\\/ -]+$/.test(v)),'Invalid private Windows runner');
+  typeof config.sourceOwner==='string'&&config.sourceOwner.length<=256&&(config.allowUnsignedCanary===undefined||typeof config.allowUnsignedCanary==='boolean')&&[config.node,config.cache,config.repository].every(v=>typeof v==='string'&&/^[A-Za-z]:[\\/][A-Za-z0-9_.\\/ -]+$/.test(v)),'Invalid private Windows runner');
  const source=execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim();
  need(/^[a-f0-9]{40}$/.test(source)&&(!process.env.AGLIT_PIPELINE_SOURCE_COMMIT||source===process.env.AGLIT_PIPELINE_SOURCE_COMMIT),'Queue source differs');
  need(fs.readFileSync(__filename).equals(execFileSync('git',['show',source+':scripts/windows/pipeline-command.cjs'],{cwd:root})), 'Windows runner must match committed source');
@@ -88,7 +105,7 @@ async function command(action){
   }finally{if(fs.existsSync(file))fs.unlinkSync(file);fs.rmdirSync(temporary);}
  }
  const sourcePaths=execFileSync('git',['ls-tree','-d','--name-only',source],{cwd:root,encoding:'utf8'}).trim().split('\n').filter(p=>!p.startsWith('.'));
- const plan={source,action,runId,configRevision:process.env.AGLIT_PIPELINE_CONFIG_REVISION||sha(source),repository:config.repository,cache:config.cache,sourceOwner:config.sourceOwner,sourceRoot,sourcePaths,bootstrap};
+ const plan={source,action,runId,configRevision:process.env.AGLIT_PIPELINE_CONFIG_REVISION||sha(source),repository:config.repository,cache:config.cache,sourceOwner:config.sourceOwner,sourceRoot,sourcePaths,bootstrap,allowUnsignedCanary:config.allowUnsignedCanary===true};
  const task='Aglit Pipeline '+attempt+' '+action;
  const ps=[
   "$ProgressPreference='SilentlyContinue';$ErrorActionPreference='Stop'",
