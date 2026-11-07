@@ -11,9 +11,14 @@ if ((findProperty('aglitLinuxEnabled') ?: 'false').toString().toBoolean()) {
 def prepareComputer = tasks.register('prepareNativeComputer', Exec) {
     inputs.file(new File(projectRoot, '../../scripts/mobile/prepare-android-computer.py'))
     inputs.file(new File(projectRoot, 'native/android-computer/runtime.lock.json'))
-    outputs.file(new File(computerRoot, 'assets/NativeComputer/runtime.json'))
-    commandLine 'python3', new File(projectRoot, '../../scripts/mobile/prepare-android-computer.py').absolutePath,
-        '--build-dir', computerRoot.absolutePath
+    inputs.files(fileTree(new File(projectRoot, 'android/app/src/main/cpp/native-computer')))
+    inputs.property('nativeComputerNdkVersion', rootProject.ext.ndkVersion)
+    outputs.dir(new File(computerRoot, 'assets/NativeComputer'))
+    outputs.dir(new File(computerRoot, 'jniLibs'))
+    doFirst {
+        commandLine 'python3', new File(projectRoot, '../../scripts/mobile/prepare-android-computer.py').absolutePath,
+            '--build-dir', computerRoot.absolutePath, '--ndk', android.ndkDirectory.absolutePath
+    }
 }
 if (computerEnabled) tasks.named('preBuild').configure { dependsOn(prepareComputer) }
 
