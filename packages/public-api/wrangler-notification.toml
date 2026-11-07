@@ -18,4 +18,3 @@ AGLIT_APP_ORIGIN = "https://console.aglit.ai"
 
 [observability]
 enabled = true
-
