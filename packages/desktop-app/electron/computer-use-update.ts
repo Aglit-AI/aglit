@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { activeFolderSyncTransfers } from '../api/src/services/devices/folder-sync-service';
 
 // Electron's require.main can name its internal `electron` bootstrap. Resolve
 // the entry from the loaded CommonJS ancestry instead of a mutable selector.
@@ -28,11 +29,13 @@ export function createComputerUseUpdateControl(deps: {
   let accepted: Record<string, unknown> | null = null;
   const readiness = async () => {
     const drain = await deps.drain();
-    const busy = !Number.isSafeInteger(drain.activeProviderInvocations) || drain.activeProviderInvocations < 0 ||
+    const syncing = process.env.NODE_ENV === 'development' && Boolean(deps.installation.sourceRoot)
+      ? activeFolderSyncTransfers(deps.profile) : 0;
+    const busy = syncing > 0 || !Number.isSafeInteger(drain.activeProviderInvocations) || drain.activeProviderInvocations < 0 ||
       drain.activeProviderInvocations > 0;
     // Viewers reconnect after an update; only executing work retains the runtime.
     const source = (process as any)[Symbol.for('aglit.native-source-router-handoff.v1')];
-    return { supported: true, busy, pid: deps.pid,
+    return { supported: true, busy, pid: deps.pid, activeFolderSyncTransfers: syncing,
       ...(process.env.NODE_ENV === 'development' && source?.version === 1 && Object.isFrozen(source)
         ? { sourceApi: source.read() } : {}),
       // Report the loaded entry, not source-app/package.json: preparation can

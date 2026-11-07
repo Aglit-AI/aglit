@@ -126,3 +126,9 @@ export function folderSync(storage: FileStorageManager) {
   if (!service) { service = new FolderSyncService(storage); services.set(storage.userDataPath, service); }
   return service;
 }
+
+/** Native source replacement must not interrupt the engine carrying its update. */
+export function activeFolderSyncTransfers(profile: string): number {
+  const service = registry[registryKey]?.get(profile);
+  return service?.engine.jobs.size ?? 0;
+}
