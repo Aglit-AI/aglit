@@ -3,6 +3,7 @@
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const updates=require('../../cli/src/updates.cjs');
 const installation=require('../../cli/src/installation.cjs');
+const {spawnSync}=require('node:child_process');
 async function main(){
  const settings=updates.settings();
  if(process.platform!=='darwin'||!settings.automatic||settings.channel!=='canary'||!fs.existsSync(path.join(installation.root,'installation.json'))){
@@ -15,7 +16,10 @@ async function main(){
  const receipt=path.join(os.homedir(),'.aglit-ai/pipelines/release-artifacts/.package-operations-desktop-app',match[1],'built-package-receipt.json');
  for(;;){
   if(updates.compareVersions(installation.readInstallation().version,built.version)>=0){console.log('Controller already has this build or newer.');return;}
-  const result=await updates.updateFromBuild(receipt);
+  // Pipeline and operator updates share the public CLI activation path.
+  const child=spawnSync(process.execPath,[path.join(root,'packages/cli/bin/aglit.cjs'),'update','--build',receipt,'--json'],{encoding:'utf8',windowsHide:true,env:process.env,maxBuffer:1024*1024});
+  if(child.error||child.status!==0)throw Error('Staging CLI update failed; original build and profile retained.');
+  const result=JSON.parse(child.stdout.trim());
   console.log(JSON.stringify(result));
   if(!result.deferred)return;
   await new Promise(resolve=>setTimeout(resolve,10000));
