@@ -2870,7 +2870,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   });
 
   useRemoteBootstrapResumeRecovery(
-    (isMobileEmbed || Boolean(effectiveDeviceId)) &&
+    (isMobileEmbed || Boolean(deviceId || routeDeviceId)) &&
       !isOAuthCallbackPending &&
       !hasOAuthCallbackFailed &&
       !showLoginDialog &&
