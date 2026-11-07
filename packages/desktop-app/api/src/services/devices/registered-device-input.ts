@@ -3,11 +3,9 @@ import { registeredAppWindow } from './app-device-surfaces';
 import { customerPhoneScope } from './customer-phone-scope';
 import { randomUUID } from 'node:crypto';
 import { container } from 'tsyringe';
-import { managedRuntimeCatalog as registry } from '../core/managed-runtime-data';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { RemoteDesktopWebRtcService } from '../core/desktop/remote-desktop-webrtc-service';
 import type { WebRtcInputMessage } from '../core/desktop/remote-desktop-webrtc-input-dispatch';
-import { getManagedWorkspaceDeviceAssignments } from '../workspace/workspace-service';
 import { IphoneTool } from '../tool/first-party-providers/iphone/tools/iphone-tool';
 import { AndroidTool } from '../tool/first-party-providers/android/tools/android-tool';
 import { getRegisteredDeviceFrameSize } from './registered-device-capture';
@@ -64,11 +62,9 @@ export async function dispatchRegisteredDeviceInput(
         ? 'hardware_buttons'
         : 'pointer_input';
   const local = await customerPhoneScope(container.resolve(FileStorageManager), employeeId);
-  if (local && (local.scope.workspaceId !== workspaceId || local.scope.primaryLaptopDeviceId !== primaryLaptopDeviceId))
+  if (!local || local.scope.workspaceId !== workspaceId || local.scope.primaryLaptopDeviceId !== primaryLaptopDeviceId)
     throw Error('Original phone enrollment required');
-  const catalog = local?.registry ?? registry;
-  const assignments = local?.assignments ?? await getManagedWorkspaceDeviceAssignments(
-    container.resolve(FileStorageManager), workspaceId);
+  const { registry: catalog, assignments } = local;
   const connection = resolveAssignedDeviceConnection(
     catalog,
     assignments,
@@ -99,7 +95,7 @@ export async function dispatchRegisteredDeviceInput(
     const window = await registeredAppWindow(connection, target.windowId);
     if (String(window.id) !== target.windowId || window.ownerProcessId !== target.appProcessId)
       throw Error('Registered control window changed; reconnect before input');
-    await local?.scope.assertCurrent();
+    await local.scope.assertCurrent();
     if (message.type === 'focus') return true;
     // Existing scoped app dispatcher owns coordinates, native input and audit.
     // Returning false never falls back to a desktop target: streamType stays app.
@@ -128,6 +124,7 @@ export async function dispatchRegisteredDeviceInput(
     if (Date.now() - start.at > POINTER_SEQUENCE_TIMEOUT_MS) pointerStarts.delete(key);
   }
   const execute = async (action: string, args: Record<string, unknown>) => {
+    await local.scope.assertCurrent();
     // Assignment resolution may yield while a viewer switches devices. Verify
     // the persisted binding again immediately before native input.
     const current = container

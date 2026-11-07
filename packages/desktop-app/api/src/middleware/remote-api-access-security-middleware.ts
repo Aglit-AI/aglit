@@ -16,12 +16,8 @@ import {
 } from '@aglit-ai/public-api-client';
 import { EncryptionKeyAlgorithm, RemoteClientSession, matchRoute, parseSessionAssetReference, ParsedSessionAssetReference } from '@aglit-ai/types';
 import { container } from 'tsyringe';
-import { managedRuntimeCatalog as registeredDeviceCatalogSource } from '../services/core/managed-runtime-data';
-import { normalizeRegisteredDeviceCatalog } from '@aglit-ai/types/device-registration';
 import { resolveAssignedDeviceConnection } from '../services/devices/registered-device-service';
-import { resolveKeyBoundEmployeeScope } from '../services/devices/employee-device-scope';
 import { readComputerUseHistoryOwner } from '../services/provider/computer-use-history-owner';
-import { listPackageReferences } from '../services/workspace/workspace-service';
 import { EmployeeManagementService } from '../services/agent/employee-management-service';
 import { ApiKeyService } from '../services/auth/api-key-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
@@ -41,7 +37,6 @@ import { validateAgentOrAglitApiKey } from '../services/package/aglit-reference-
 import { resolveAglitReferenceAccessByApiKey } from '../services/package/aglit-reference-api-key-service';
 import {
   getManagedResourcesSnapshot,
-  getManagedWorkspaceDeviceAssignments,
   resolveManagedWorkspacePrimaryEmployeeId,
 } from '../services/workspace/workspace-service';
 import {
@@ -1001,31 +996,7 @@ export async function registeredDeviceScopeMiddleware(
           primaryLaptopDeviceId: local.scope.primaryLaptopDeviceId, connection };
         next(); return;
       }
-      const scope = await resolveWorkspaceScope(storage, {});
-      if (
-        scope.workspaceIdSource !== 'device' ||
-        !scope.workspaceId ||
-        requestedDeviceId !== getLocalSessionDeviceId() ||
-        (requestedWorkspaceId && requestedWorkspaceId !== scope.workspaceId)
-      ) {
-        throw new Error('Registered device runtime scope mismatch');
-      }
-      const assignments = await getManagedWorkspaceDeviceAssignments(storage, scope.workspaceId);
-      const connection = resolveAssignedDeviceConnection(
-        registeredDeviceCatalogSource,
-        assignments,
-        { workspaceId: scope.workspaceId, employeeId, primaryLaptopDeviceId: requestedDeviceId },
-        selectedDeviceId,
-        'screen_view',
-        requestedDeviceId
-      );
-      req.employeeId = employeeId;
-      req.registeredDeviceTarget = {
-        deviceId: selectedDeviceId,
-        workspaceId: scope.workspaceId,
-        primaryLaptopDeviceId: requestedDeviceId,
-        connection,
-      };
+      throw new Error('Original authenticated device owner required');
     } catch {
       res.status(403).json({ error: 'Registered device access denied' });
       return;
@@ -1159,21 +1130,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         let installedEmployeeId: string | null = null;
         if (requestedDeviceId === getLocalSessionDeviceId() &&
             !isRemoteAuthBootstrapRoute && !allowRemoteWithoutAgent) {
-          const registeredEmployee = await resolveKeyBoundEmployeeScope(
-            container.resolve(FileStorageManager), requestedDeviceId
-          );
-          const managedDevice = normalizeRegisteredDeviceCatalog(registeredDeviceCatalogSource).devices.some(
-            device => device.descriptor.deviceId === requestedDeviceId
-          );
-          if (managedDevice && !registeredEmployee) {
-            return res.status(403).json({error:'The device employee configuration is unavailable.'});
-          }
-          // The verified installation owns its current employee identity. Team
-          // enrollment may retain an obsolete profile ID after native migration;
-          // it must not select that deleted profile over the installation.
-          // This does not translate old IDs or bypass the channel/account checks.
-          installedEmployeeId = (await getAgentManagementService()?.getInstalledEmployeeScope(requestedDeviceId))?.employeeId ??
-            registeredEmployee?.employeeId ?? null;
+          installedEmployeeId = (await getAgentManagementService()?.getInstalledEmployeeScope(requestedDeviceId))?.employeeId ?? null;
           if (!installedEmployeeId) {
             return res.status(403).json({error:'The device employee configuration is unavailable.'});
           }
@@ -2022,18 +1979,6 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
       const nextWithRegisteredDeviceScope: NextFunction = async error => {
         if (error) return next(error);
         const isActiveSessionStream = normalizedSecurityPath.replace(/\/$/, '') === '/chats/active';
-        if (
-          mode === 'remote' &&
-          req.remoteUser?.email &&
-          requestedDeviceId &&
-          !requestedWorkspaceId
-        ) {
-          const employeeScope = await resolveKeyBoundEmployeeScope(
-            container.resolve(FileStorageManager),
-            requestedDeviceId
-          );
-          requestedWorkspaceId = employeeScope?.workspaceId ?? null;
-        }
         const chatScopeMatch =
           req.method === 'GET' ? /^\/chats\/([^/]+)(?:\/|$)/.exec(normalizedSecurityPath) : null;
         if (mode === 'remote' && chatScopeMatch && employeeId) {
@@ -2099,27 +2044,6 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
             return;
           }
         }
-        try {
-          const registeredDevice = normalizeRegisteredDeviceCatalog(
-            registeredDeviceCatalogSource
-          ).devices.find(device => device.descriptor.deviceId === requestedDeviceId);
-          const workspaceAliases = getWorkspaceReferenceIdAliases(requestedWorkspaceId);
-          if (
-            registeredDevice &&
-            workspaceAliases.size > 0 &&
-            !registeredDevice.workspaceIds.some(id => workspaceAliases.has(id))
-          ) {
-            res.status(403).json({
-              error: 'Forbidden',
-              code: 'REGISTERED_DEVICE_WORKSPACE_MISMATCH',
-              message: 'The registered device is outside the requested workspace.',
-            });
-            return;
-          }
-        } catch {
-          res.status(503).json({ error: 'Device registration is unavailable' });
-          return;
-        }
         // Resolve local ownership from authenticated OAuth or key-bound managed assignment.
         // A request's routing IDs or workspace membership never establish ownership.
         const attentionStorage = container.resolve(FileStorageManager);
@@ -2145,47 +2069,24 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         if ((/^\/agents\/[^/]+\/devices\/?$/.test(normalizedSecurityPath) || isAgentSettingsOwnerRequest) && !customerGuestConsoleReceipt(req)) {
           const actorEmail = req.remoteUser?.email?.trim().toLowerCase();
           const originalDeviceId = getLocalSessionDeviceId();
-          const employee = await resolveKeyBoundEmployeeScope(attentionStorage, originalDeviceId);
-          const readPersonalOwner = async () => await readComputerUseHistoryOwner(attentionStorage.userDataPath, originalDeviceId, employeeId ?? '') ??
+          const readOwner = async () => await readComputerUseHistoryOwner(attentionStorage.userDataPath, originalDeviceId, employeeId ?? '') ??
             await readInstalledDesktopOwner(attentionStorage, originalDeviceId, employeeId ?? '');
-          const personalOwner = (isAgentSettingsOwnerRequest || /^\/agents\/[^/]+\/devices\/?$/.test(normalizedSecurityPath)) && !employee && !requestedWorkspaceId &&
-            (await listPackageReferences(attentionStorage)).filter(reference => reference.enabled !== false).length === 0
-            ? await readPersonalOwner()
-            : null;
-          if (personalOwner && mode === 'remote' && actorEmail && actorEmail !== WORKER_API_KEY_IDENTITY_EMAIL &&
-              getAuthenticatedRemoteChannel(req)?.kind === 'viewer' && localOwnerEmail &&
-              actorEmail === localOwnerEmail.trim().toLowerCase() &&
-              actorEmail === personalOwner.email.trim().toLowerCase() && requestedDeviceId === originalDeviceId) {
-            const binding = JSON.stringify(personalOwner);
-            req.authorizedAgentSettingsScope = Object.freeze({ employeeId: personalOwner.employeeId,
-              primaryLaptopDeviceId: originalDeviceId, assertCurrent: async () => {
-                if (getLocalSessionDeviceId() !== originalDeviceId ||
-                    (await listPackageReferences(attentionStorage)).some(reference => reference.enabled !== false) ||
-                    JSON.stringify(await readPersonalOwner()) !== binding)
-                  throw Error('Personal computer ownership changed.');
-              },
-            });
-          } else {
-            if (mode !== 'remote' || !actorEmail || actorEmail === WORKER_API_KEY_IDENTITY_EMAIL ||
-                getAuthenticatedRemoteChannel(req)?.kind !== 'viewer' || !localOwnerEmail ||
-                actorEmail !== localOwnerEmail.trim().toLowerCase() || !employee ||
-                requestedDeviceId !== originalDeviceId || employeeId !== employee.employeeId ||
-                !getWorkspaceReferenceIdAliases(employee.workspaceId).has(requestedWorkspaceId ?? '')) {
-              res.status(403).json({ error: 'The original employee device owner is required.' });
-              return;
-            }
-            const binding = JSON.stringify(employee);
-            req.authorizedDeviceSettingsScope = Object.freeze({ workspaceId: employee.workspaceId,
-              employeeId: employee.employeeId, primaryLaptopDeviceId: originalDeviceId,
-              assertCurrent: async () => {
-                if (getLocalSessionDeviceId() !== originalDeviceId ||
-                    JSON.stringify(await resolveKeyBoundEmployeeScope(attentionStorage, originalDeviceId)) !== binding ||
-                    (await resolveLocalAttentionOwner(attentionStorage, originalDeviceId))?.trim().toLowerCase() !== actorEmail)
-                  throw Error('Employee device ownership changed.');
-              },
-            });
+          const owner = await readOwner();
+          if (!owner || mode !== 'remote' || !actorEmail || actorEmail === WORKER_API_KEY_IDENTITY_EMAIL ||
+              getAuthenticatedRemoteChannel(req)?.kind !== 'viewer' ||
+              actorEmail !== owner.email.trim().toLowerCase() || requestedDeviceId !== originalDeviceId) {
+            res.status(403).json({ error: 'The original employee device owner is required.' });
+            return;
           }
+          const binding = JSON.stringify(owner);
+          req.authorizedAgentSettingsScope = Object.freeze({ employeeId: owner.employeeId,
+            primaryLaptopDeviceId: originalDeviceId, assertCurrent: async () => {
+              if (getLocalSessionDeviceId() !== originalDeviceId || JSON.stringify(await readOwner()) !== binding)
+                throw Error('Employee device ownership changed.');
+            },
+          });
         }
+
         if (viewedUpdateMatch) {
           const participantEmail = req.remoteUser?.email?.trim().toLowerCase();
           const employeeId = typeof req.query.employeeId === 'string' ? req.query.employeeId.trim() : '';

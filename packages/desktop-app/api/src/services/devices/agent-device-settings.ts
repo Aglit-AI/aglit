@@ -34,6 +34,52 @@ async function read(storage: FileStorageManager, workspaceId: string): Promise<A
   return stored.phones;
 }
 
+/** Preserve exact existing peripheral ownership when retiring package partitions.
+ * This copies only this employee's attachments on this original host. A package
+ * roster cannot grant devices, translate employee IDs, or replace a native route.
+ * Keep the original records intact for recovery; the current partition owns new edits. */
+export async function migrateOwnedDeviceAttachments(storage: FileStorageManager, scope: DeviceSettingsScope) {
+  const migrations = 'employee-device-attachment-migrations';
+  const operation = mutation.catch(() => {}).then(async () => {
+    await scope.assertCurrent();
+    if (await storage.get(migrations, scope.workspaceId)) return;
+    const keys = await storage.list(namespace);
+    if (keys.length > 256) throw Error('Peripheral ownership migration requires a bounded attachment store');
+    const current = await read(storage, scope.workspaceId);
+    const merged = [...current];
+    for (const key of keys) {
+      if (key === scope.workspaceId) continue;
+      const previous = await storage.get<Stored>(namespace, key);
+      if (!previous || previous.version !== 1 || !Array.isArray(previous.phones) || previous.phones.length > 160) continue;
+      for (const attachment of previous.phones) {
+        if (!attachment || typeof attachment !== 'object') continue;
+        if (attachment.employeeId !== scope.employeeId ||
+            attachment.primaryLaptopDeviceId !== scope.primaryLaptopDeviceId) continue;
+        if (attachment.connection?.hostDeviceId !== scope.primaryLaptopDeviceId ||
+            !['ios_bridge', 'adb', 'app'].includes(attachment.connection.transport))
+          throw Error('Original peripheral route required for ownership migration');
+        const existing = merged.find(entry => entry.device.deviceId === attachment.device.deviceId);
+        if (existing && JSON.stringify(existing) !== JSON.stringify(attachment))
+          throw Error('Conflicting original peripheral ownership');
+        if (!existing) merged.push(attachment);
+      }
+    }
+    if (merged.length > 160) throw Error('Peripheral attachment limit exceeded during ownership migration');
+    normalizeRegisteredDeviceCatalog({
+      devices: merged.map(entry => ({ descriptor: entry.device, workspaceIds: [scope.workspaceId] })),
+      runtimeRegistrations: merged.map(entry => ({ deviceId: entry.device.deviceId,
+        connection: entry.connection, availability: 'unknown' as const })),
+    });
+    await scope.assertCurrent();
+    if (merged.length !== current.length)
+      await storage.put<Stored>(namespace, scope.workspaceId, { version: 1, phones: merged });
+    await storage.put(migrations, scope.workspaceId, { version: 1,
+      employeeId: scope.employeeId, primaryLaptopDeviceId: scope.primaryLaptopDeviceId });
+  });
+  mutation = operation;
+  await operation;
+}
+
 /** Called on every authoritative assignment read, including input dispatch and lease checks.
  * Stored additions can extend an employee's peripherals, never replace its laptop or roster.
  */

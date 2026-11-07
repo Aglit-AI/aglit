@@ -2,10 +2,7 @@ import { container } from 'tsyringe';
 import { FileStorageManager } from '../core/file-storage-manager';
 import type { ToolExecutionContext } from '../tool/tool-provider-types';
 import { customerPhoneScope } from './customer-phone-scope';
-import { resolveKeyBoundEmployeeScope } from './employee-device-scope';
-import { getManagedWorkspaceDeviceAssignments } from '../workspace/workspace-service';
 import { SystemSettingsService } from '../system-settings-service';
-import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { attachAgentDevice, detachAgentDevice, getAgentDeviceSettings, getAgentAssignedDevices, registerAgentDevice } from './agent-device-settings';
 
 import { listDeviceInterfaces } from './app-device-surfaces';
@@ -16,26 +13,9 @@ export async function employeeDeviceSettings(args: Record<string, unknown>, cont
   if (!context?.employeeId || context.employeeTaskDelegation)
     throw Error('Original local employee session required');
   const storage = container.resolve<FileStorageManager>('StorageManager');
-  const personal = await customerPhoneScope(storage, context.employeeId);
-  const local = personal ?? await (async () => {
-    // Retain the same native, key-bound company-employee admission as the
-    // existing transport. A personal profile is not required for a team laptop.
-    const settings = container.resolve(SystemSettingsService);
-    await settings.admitLocalExecution();
-    const deviceId = getLocalSessionDeviceId();
-    const employee = await resolveKeyBoundEmployeeScope(storage, deviceId);
-    if (!employee || employee.employeeId !== context.employeeId)
-      throw Error('Original native device owner required');
-    const binding = JSON.stringify(employee);
-    const scope = { ...employee, primaryLaptopDeviceId: deviceId, assertCurrent: async () => {
-      await settings.admitLocalExecution();
-      if (getLocalSessionDeviceId() !== deviceId ||
-          JSON.stringify(await resolveKeyBoundEmployeeScope(storage, deviceId)) !== binding)
-        throw Error('Original employee device ownership changed');
-    } };
-    const loadAssignments = () => getManagedWorkspaceDeviceAssignments(storage, scope.workspaceId);
-    return { scope, loadAssignments, assignments: await loadAssignments(), registry: undefined };
-  })();
+  await container.resolve(SystemSettingsService).admitLocalExecution();
+  const local = await customerPhoneScope(storage, context.employeeId);
+  if (!local) throw Error('Original native device owner required');
   await local.scope.assertCurrent();
   if (args.action === 'list_devices')
     return {success:true, action:args.action, employees:[{

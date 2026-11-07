@@ -5,7 +5,8 @@ import { browserExtensionRuntime } from '../../../utils/browser-extension-runtim
 import { PathManager } from '../../../utils/path-manager';
 import { FileStorageManager } from '../file-storage-manager';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
-import { resolveKeyBoundEmployeeScope } from '../../devices/employee-device-scope';
+import { EmployeeManagementService } from '../../agent/employee-management-service';
+import { readInstalledEmployeeIdentity } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { readCustomerGuestLocalOwner, matchesCustomerGuestLocalConfigurationReceipt } from '../../user/customer-guest-local-owner';
 import { hasNativeBrowserExtensionFileAccess } from './native-browser-extension-file-access';
 
@@ -20,27 +21,28 @@ export class NativeBrowserExtensionFileAccessRequiredError extends Error {
  * to the existing bundled-extension installer, never to a tool request. */
 export async function ensureConfiguredNativeBrowserExtension(expectedEmployeeId?: string): Promise<boolean> {
   const storage = container.resolve(FileStorageManager);
-  const managed = await resolveKeyBoundEmployeeScope(storage, getLocalSessionDeviceId());
+  const installed = await container.resolve(EmployeeManagementService).getInstalledEmployeeScope(getLocalSessionDeviceId());
   const owner = readCustomerGuestLocalOwner();
   const configuration = owner ? await storage.get<{ employeeId?: string }>('customer-local-guest-configuration-v1', 'agent') : null;
-  const employeeId = managed?.employeeId ?? (owner && matchesCustomerGuestLocalConfigurationReceipt(configuration, owner) ? configuration?.employeeId : undefined);
+  const employeeId = installed?.employeeId ?? (owner && matchesCustomerGuestLocalConfigurationReceipt(configuration, owner) ? configuration?.employeeId : undefined);
   if (!employeeId || expectedEmployeeId !== undefined && employeeId !== expectedEmployeeId) return false;
   return ensureNativeBrowserExtension('', employeeId, true);
 }
 
 async function requireNativeBrowserInstallationOwner(employeeId: string) {
   const storage = container.resolve(FileStorageManager);
-  const managed = await resolveKeyBoundEmployeeScope(storage, getLocalSessionDeviceId());
+  const installed = await container.resolve(EmployeeManagementService).getInstalledEmployeeScope(getLocalSessionDeviceId());
   const owner = readCustomerGuestLocalOwner();
   const configuration = owner ? await storage.get<{ employeeId?: string }>('customer-local-guest-configuration-v1', 'agent') : null;
-  if (managed?.employeeId !== employeeId && (!owner || !matchesCustomerGuestLocalConfigurationReceipt(configuration, owner) || configuration?.employeeId !== employeeId))
+  if (installed?.employeeId !== employeeId && (!owner || !matchesCustomerGuestLocalConfigurationReceipt(configuration, owner) || configuration?.employeeId !== employeeId))
     throw new Error('Original native browser setup owner is unavailable.');
 }
 
 /** Inspect the actual combined extension and its registered native transport.
  * No official-extension fallback, preference edits, or machine policy changes. */
 export async function ensureNativeBrowserExtension(_source: string, employeeId: string, requireFileAccess = false): Promise<boolean> {
-  const enrolled = process.env.AGLIT_LOCAL_GUEST === '1' || process.env.AGLIT_MANAGED_DEVICE === '1';
+  const enrolled = process.env.AGLIT_LOCAL_GUEST === '1' ||
+    readInstalledEmployeeIdentity(PathManager.getUserDataPath()) !== null;
   if (enrolled) await requireNativeBrowserInstallationOwner(employeeId);
   const userData = PathManager.getUserDataPath();
   const { host, nativeHost } = browserExtensionRuntime();
