@@ -45,6 +45,7 @@ function capturePublicationSource(directory, source, reviewDirectory = directory
     'scripts/deploy/github-package-release.cjs','scripts/deploy/scan-github-release.py',
     'scripts/deploy/public_technical_literal_provenance.py','scripts/deploy/public-technical-literal-provenance.json',
     'scripts/deploy/public_renderer_literal_provenance.py',
+    'scripts/deploy/public-electron-windows-provenance.json','scripts/deploy/public-electron-windows-provenance.cjs','scripts/deploy/public_electron_windows_sources.py',
     'scripts/deploy/public_npm_provenance.py',
     'scripts/deploy/public_sdk_source_provenance.py','scripts/deploy/public-sdk-source-provenance.json',
     'scripts/deploy/public_vendor_provenance.py',
