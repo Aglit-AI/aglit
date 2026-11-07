@@ -17,7 +17,12 @@ const base = process.platform === 'darwin' ? path.join(os.homedir(), 'Library/Ap
 const development = require('../shared/computer-use-development.cjs').readComputerUseDevelopment();
 const root = development?.root ?? path.join(base, environment.rootName);
 const same = (a: string, b: string): boolean => process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
-const installedLaunch = same(process.execPath.slice(0, path.join(root, 'runtime').length + 1), path.join(root, 'runtime') + path.sep);
+const initialRuntime = path.join(root, 'runtime');
+const generationRelative = path.relative(path.join(root, 'runtimes'), process.execPath).split(path.sep);
+// Generations are created by the same npm updater. The private receipt below
+// must still select this exact executable; sibling/stale generations reject.
+const generationLaunch = /^\d+\.\d+\.\d+-[A-Za-z0-9]{6}$/.test(generationRelative[0] || '') && generationRelative[1] === 'runtime';
+const installedLaunch = same(process.execPath.slice(0, initialRuntime.length + 1), initialRuntime + path.sep) || generationLaunch;
 const requested = process.argv.includes('--computer-use');
 // Mini Computer has a different, authenticated guest bootstrap and never adopts
 // a physical CLI receipt, including when launched from a shared runtime payload.

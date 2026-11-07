@@ -232,7 +232,63 @@ function verifyRuntime(executable, release) {
     throw Error('This Desktop release does not support the mini computer CLI handoff; the existing guest was preserved');
   return {version: info.version, sourceCommit: info.gitCommit};
 }
-async function install(channel, acceptUnsignedWindows = false, confirmUnsignedWindows) {
+
+// Migration changes software ownership, never the enrolled device or account.
+// Only the selected environment's original, stopped profile may move atomically.
+async function existingProfileMigration(requested) {
+  if (!requested) return null;
+  if (!environment.identity || miniComputer || development) throw Error('Profile migration requires an explicit dev or staging installation');
+  const base = process.platform === 'darwin' ? path.join(os.homedir(), 'Library/Application Support') :
+    process.platform === 'win32' ? process.env.APPDATA || path.join(os.homedir(), 'AppData/Roaming') : path.join(os.homedir(), '.config');
+  const source = path.join(base, environment.profileName);
+  canonical(source);
+  const before = fs.lstatSync(source);
+  if (!before.isDirectory() || process.platform !== 'win32' && (before.uid !== process.getuid() || before.mode & 0o077))
+    throw Error('Original private environment profile required');
+  if (process.platform === 'win32') {
+    const script = '$ErrorActionPreference="Stop";$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;$a=(Get-Item -LiteralPath $env:AGLIT_MIGRATION_PROFILE).GetAccessControl([Security.AccessControl.AccessControlSections]"Access,Owner");if($a.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid){throw "Original profile owner differs"};foreach($r in $a.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($r.AccessControlType -eq "Allow" -and $r.IdentityReference.Value -notin @($sid,"S-1-5-18","S-1-5-32-544")){throw "Original private profile required"}}';
+    run(powershell, ['-NoLogo','-NoProfile','-NonInteractive','-Command',script], {env:{...process.env, PSModulePath:path.join(path.dirname(powershell),'Modules'),AGLIT_MIGRATION_PROFILE:source}});
+  }
+  if (fs.existsSync(profile)) throw Error('The CLI profile already exists; both original profiles were preserved');
+  const assertStopped = async () => {
+    const names = [environment.productName, 'Aglit (' + (environment.name === 'dev' ? 'Dev' : 'Staging') + ')'];
+    if (process.platform === 'darwin') {
+      const commands = run('/bin/ps', ['-axo', 'command=']).split('\n');
+      if (commands.some(command => names.some(name => command.includes('/' + name + '.app/Contents/MacOS/' + name))))
+        throw Error('Quit the original environment app normally before migration; active work was preserved');
+    } else if (process.platform === 'win32') {
+      const script = '$ErrorActionPreference="Stop";$names=ConvertFrom-Json $env:AGLIT_MIGRATION_NAMES;$rows=@(Get-CimInstance Win32_Process|Where-Object{$_.Name -in $names});if($rows.Count){exit 3}';
+      try { run(powershell, ['-NoLogo','-NoProfile','-NonInteractive','-Command',script], {env:{...process.env, AGLIT_MIGRATION_NAMES:JSON.stringify(names.map(name=>name+'.exe'))}}); }
+      catch { throw Error('Quit the original environment app normally before migration; active work was preserved'); }
+    }
+    const config = path.join(source, 'ipc/sdk-ipc.json');
+    if (fs.existsSync(config)) {
+      canonical(config); const stat = fs.lstatSync(config);
+      if (!stat.isFile() || stat.nlink !== 1 || stat.size > 65536) throw Error('Original profile IPC custody differs');
+      const value = JSON.parse(fs.readFileSync(config,'utf8'));
+      if (typeof value.endpoint !== 'string' || !value.endpoint) throw Error('Original profile IPC identity differs');
+      const active = await new Promise((resolve, reject) => {
+        const socket = require('node:net').createConnection(value.endpoint); let settled = false;
+        const finish = result => { if(settled)return;settled=true;socket.destroy();resolve(result); };
+        socket.once('connect',()=>finish(true));socket.once('error',error=>{if(['ENOENT','ECONNREFUSED'].includes(error.code))finish(false);else {settled=true;socket.destroy();reject(Error('Original profile shutdown could not be confirmed'));}});
+        socket.setTimeout(2000,()=>{if(!settled){settled=true;socket.destroy();reject(Error('Original profile shutdown could not be confirmed'));}});
+      });
+      if (active) throw Error('Original environment connection is still active; profile was preserved');
+    }
+  };
+  await assertStopped();
+  const settings = path.join(source,'system-settings.json');
+  const settingsHash = () => {if(!fs.existsSync(settings))return null;canonical(settings);const stat=fs.lstatSync(settings);if(!stat.isFile()||stat.nlink!==1||stat.size>8*1024**2)throw Error('Original settings custody differs');return crypto.createHash('sha256').update(fs.readFileSync(settings)).digest('hex');};
+  const digest = settingsHash(); let moved = false;
+  const unchanged = () => {canonical(source);const stat=fs.lstatSync(source);if(stat.dev!==before.dev||stat.ino!==before.ino||settingsHash()!==digest)throw Error('Original environment profile changed; migration stopped');};
+  return {source, settingsSha256:digest,
+    async commit() {unchanged();await assertStopped();unchanged();if(fs.existsSync(profile))throw Error('CLI profile appeared; original preserved');fs.renameSync(source,profile);moved=true;const stat=fs.lstatSync(profile);if(stat.dev!==before.dev||stat.ino!==before.ino)throw Error('Atomic profile migration custody differs');},
+    rollback() {if(moved&&!fs.existsSync(source)&&fs.existsSync(profile)){fs.renameSync(profile,source);moved=false;}},
+  };
+}
+
+async function install(channel, acceptUnsignedWindows = false, confirmUnsignedWindows, migrateExistingProfile = false) {
+  if (typeof migrateExistingProfile !== 'boolean') throw Error('Explicit profile migration decision required');
   if (confirmUnsignedWindows !== undefined && typeof confirmUnsignedWindows !== 'function') throw Error('Invalid Windows release confirmation');
   if (typeof acceptUnsignedWindows !== 'boolean' || acceptUnsignedWindows && process.platform !== 'win32') throw Error('Explicit Windows acceptance requires Windows');
   if (channel !== undefined && !['latest', 'canary', 'embedded', 'staging'].includes(channel)) throw Error('Invalid npm channel');
@@ -242,6 +298,7 @@ async function install(channel, acceptUnsignedWindows = false, confirmUnsignedWi
   if(miniComputer&&!release)throw Error('The original mini computer installation is still active; check its status before retrying');
   try {
   if (fs.existsSync(receiptPath)) return { installed: true, ...readInstallation() };
+  const migration = await existingProfileMigration(migrateExistingProfile);
   if (miniComputer && fs.existsSync(root)) {
     privateRoot();
     const attempt = require('./updates.cjs').privateJson(path.join(root,'installation-attempt.json'));
@@ -268,7 +325,10 @@ async function install(channel, acceptUnsignedWindows = false, confirmUnsignedWi
   fs.writeFileSync(path.join(root, 'installation-attempt.json'), JSON.stringify({ kind: 'aglit-computer-use-attempt-v1', root, environment: environment.name,
     ...(miniComputer ? {miniComputerOwnerSha256:miniComputer.ownerSha256} : {}) }) + '\n', { flag: 'wx', mode: 0o600 });
   const staged = await stageRuntime(bundled, path.join(root, 'runtime'), acceptUnsignedWindows);
-  if (!miniComputer) {
+  if (migration) {
+    fs.writeFileSync(path.join(root,'profile-migration.json'),JSON.stringify({kind:'aglit-cli-profile-migration-v1',environment:environment.name,source:migration.source,target:profile,settingsSha256:migration.settingsSha256})+'\n',{flag:'wx',mode:0o600});
+    try { await migration.commit(); } catch (error) { migration.rollback(); throw error; }
+  } else if (!miniComputer) {
     fs.mkdirSync(profile, { mode: 0o700 });
     fs.writeFileSync(path.join(profile, 'system-settings.json'), JSON.stringify({ settings: { enableAnywhereAccess: false, remoteAccessDeviceId: crypto.randomUUID() } }) + '\n', { flag: 'wx', mode: 0o600 });
   } else if (!fs.existsSync(path.join(profile,'system-settings.json'))) {
@@ -279,7 +339,8 @@ async function install(channel, acceptUnsignedWindows = false, confirmUnsignedWi
   // Commit a mini computer only after its verified public CLI pointer exists.
   // Interrupted software attempts remain recoverable beside the original profile.
   if (bootstrap && miniComputer) require('./updates.cjs').adoptBootstrap(bootstrap);
-  fs.writeFileSync(receiptPath, JSON.stringify(receipt) + '\n', { flag: 'wx', mode: 0o600 });
+  try { fs.writeFileSync(receiptPath, JSON.stringify(receipt) + '\n', { flag: 'wx', mode: 0o600 }); }
+  catch (error) { migration?.rollback(); throw error; }
   if (bootstrap && !miniComputer) require('./updates.cjs').adoptBootstrap(bootstrap);
   return { installed: true, ...receipt };
   } finally {release?.();}
