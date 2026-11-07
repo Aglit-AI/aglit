@@ -351,8 +351,14 @@ class MobileLinuxModule(private val context: ReactApplicationContext) : ReactCon
     null
   }
   @ReactMethod fun deleteComputerAssets(namespace: String, computer: String, promise: Promise) = submit(promise) {
-    val entry = synchronized(computers) { computers[scope(namespace, computer)] }
+    val key = scope(namespace, computer)
+    val entry = synchronized(computers) { computers[key] }
     check(entry == null || entry.deleted) { "Stop and delete this computer first" }
+    if (android.os.Build.VERSION.SDK_INT >= 26) {
+      val root = File(runtime, "computers/$key")
+      require(root.canonicalPath == root.absolutePath) { "Unsafe computer deletion path" }
+      removeTree(root)
+    }
     null
   }
   private fun acceptPreviews(computer: Computer) {

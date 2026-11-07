@@ -139,8 +139,7 @@ android {
     if (computerEnabled) {
         sourceSets { main { jniLibs.srcDir new File(computerRoot, 'jniLibs'); assets.srcDir new File(computerRoot, 'assets') } }
         packagingOptions { jniLibs { useLegacyPackaging = true } }
-        // The currently admitted native executable closure is ARM64 only.
-        defaultConfig { ndk { abiFilters 'arm64-v8a' } }
+        // Other APK ABIs retain their existing just-bash fallback until native inputs are admitted.
     }
 
     signingConfigs {
