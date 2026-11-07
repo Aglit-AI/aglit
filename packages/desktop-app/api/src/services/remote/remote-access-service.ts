@@ -1404,7 +1404,7 @@ export class RemoteAccessService extends EventEmitter {
     const userId = await this.resolveUserRemoteAccessOwnerId();
     const systemEnabled = await this.isSystemAnywhereAccessEnabled();
     const companyOrigin=selectedAccountServerOrigin();
-    if(companyOrigin)return {enabled:systemEnabled,tunnelUrl:systemEnabled&&this.companyRelay?.origin===companyOrigin&&this.companyRelay.transport.connected?companyOrigin+'/remote-access?deviceId='+encodeURIComponent(await this.getRegisteredDeviceId()):null};
+    if(companyOrigin && !this.privateEnvironmentOrigin())return {enabled:systemEnabled,tunnelUrl:systemEnabled&&this.companyRelay?.origin===companyOrigin&&this.companyRelay.transport.connected?companyOrigin+'/remote-access?deviceId='+encodeURIComponent(await this.getRegisteredDeviceId()):null};
     if (!systemEnabled && !this.isManagedRemoteAccessRuntime()) {
       return { enabled: false, tunnelUrl: null };
     }
@@ -1803,10 +1803,12 @@ export class RemoteAccessService extends EventEmitter {
     if (this.remoteInfraConfig.appHostname === 'staging.aglit.ai') {
       const identity = require('../../../../shared/desktop-environment.cjs').packagedDescriptor();
       const profile = process.env.AGLIT_USER_DATA_PATH;
+      const accountOrigin = selectedAccountServerOrigin();
       // Electron initialization already validates the original environment profile/receipt.
       // An origin variable or a source process alone cannot admit a Staging package.
       if (process.env.NODE_ENV !== 'production' || identity?.environment !== 'staging' ||
-          identity.appOrigin !== 'https://staging.aglit.ai' || !profile ||
+          identity.appOrigin !== 'https://staging.aglit.ai' ||
+          (accountOrigin && accountOrigin !== identity.appOrigin) || !profile ||
           fs.realpathSync(profile) !== this.storageManager.userDataPath)
         throw new Error('Original packaged Staging profile required');
     } else {
@@ -7141,7 +7143,7 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   private async monitorUserRemoteAccessTunnel(): Promise<void> {
-    if(selectedAccountServerOrigin()){
+    if(selectedAccountServerOrigin() && !this.privateEnvironmentOrigin()){
       if(this.userRemoteAccessMonitorRunning)return;
       const userId=this.userRemoteAccessUserId;
       if(!userId)return;
@@ -7625,7 +7627,9 @@ export class RemoteAccessService extends EventEmitter {
    * This makes remote-user-access routes accessible remotely (OAuth-authenticated full access)
    */
   private async enableUserRemoteAccess(userId: string): Promise<string> {
-    if(selectedAccountServerOrigin()){
+    // A verified private Dev/Staging route retains the selected account server
+    // for enrollment and approval, without starting its optional reverse relay.
+    if(selectedAccountServerOrigin() && !this.privateEnvironmentOrigin()){
       if(!this.ensureWorkerModeEnabled('company remote access enable'))throw new Error('Worker mode disabled');
       if(!await this.getUserRemoteAccessSetting(userId))throw new Error('Anywhere access is not enabled for this user');
       await this.ensureRemoteChatServer();
