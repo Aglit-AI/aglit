@@ -140,8 +140,12 @@ Busy runtimes defer adoption and retry after one minute. Checks preserve the com
 account, device identity and profile, and wait for an idle runtime before a native
 restart. Use `aglit update --check` to inspect available updates, `aglit update`
 to apply one, and `aglit updates off` or `aglit updates on` to change automatic
-checks. New installations follow `latest`; experimental installations can save
-an explicit channel with `aglit init --channel embedded`.
+checks. Enable the existing installation's updater once with `aglit updates on`;
+it keeps its selected channel. A separate staging installation uses
+`aglit --environment staging updates on` and follows `staging` by default.
+The CLI adopts published pairs itself; Pipelines has no separate update workflow.
+New ordinary installations follow `latest`; canary installations retain their
+canary channel.
 
 ## Current coexistence limitation
 

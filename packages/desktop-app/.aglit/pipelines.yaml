@@ -35,11 +35,6 @@ stages:
           command: build
           runner:
             platform: darwin
-        - id: update-controller
-          name: Update staging controller
-          command: deploy:update-controller
-          runner:
-            platform: darwin
         - id: canary
           name: Canary
           command: deploy:canary
