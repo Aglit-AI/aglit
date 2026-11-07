@@ -1,15 +1,5 @@
 p1_browser:
   x_aglit_ai_retired: true
-  x_aglit_ai_action_display_names:
-    execute_javascript: "Run browser JavaScript"
-    get_state: "Inspect browser state"
-    query_dom: "Find page elements"
-    attach_debugger: "Attach browser debugger"
-    type_text: "Type text"
-    press_key: "Press key"
-    navigate: "Navigate to page"
-    view: "View page"
-    list: "List browsers"
   x_aglit_ai_replacement_tool: p1_browser_use
   displayName: Browser
   x_aglit_ai_action_display_names:

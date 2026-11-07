@@ -1,14 +1,5 @@
 p1_desktop:
   x_aglit_ai_retired: true
-  x_aglit_ai_action_display_names:
-    type: "Type text"
-    key: "Press key"
-    view: "View desktop"
-    screenshot: "Capture screenshot"
-    get_menu: "View app menu"
-    update_bounds: "Move or resize window"
-    resolve_app: "Find app"
-    accessibility: "Inspect accessibility state"
   x_aglit_ai_replacement_tool: p1_computer_use
   displayName: Desktop
   x_aglit_ai_action_display_names:

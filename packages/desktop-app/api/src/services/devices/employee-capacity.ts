@@ -108,4 +108,3 @@ export async function readLocalEmployeeCapacity(employeeId: string): Promise<P1E
       'Read-only snapshot; no capacity is reserved. Task details are a bounded summary; counts include all observed runs. Null or stale measurements and incomplete counts mean unknown, not idle. No provider ceiling is configured when slots are null. Nominal measured load is not a health guarantee. Use exact task/run IDs to inspect conflicts and verify a pause before starting replacement work.',
   };
 }
-
