@@ -111,6 +111,10 @@
       "types": "./provider/codex-history.d.cts",
       "default": "./provider/codex-history.cjs"
     },
+    "./provider/codex-history-custody": {
+      "types": "./provider/codex-history-custody.d.cts",
+      "default": "./provider/codex-history-custody.cjs"
+    },
     "./provider/session-todos": {
       "types": "./provider/session-todos.d.cts",
       "default": "./provider/session-todos.cjs"
@@ -194,6 +198,9 @@
       ],
       "provider/history-import": [
         "provider/history-import/import-provider-codex.d.cts"
+      ],
+      "provider/codex-history-custody": [
+        "provider/codex-history-custody.d.cts"
       ],
       "provider/session-todos": [
         "provider/session-todos.d.cts"
