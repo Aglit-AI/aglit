@@ -1,7 +1,20 @@
 import { p1_systemTools } from '../../generated/tool-client';
 
 /** Discover the installed employee on that authenticated device. Mailboxes and labels are not ownership. */
-export async function resolveEmployeeSettingsTarget(deviceId: string): Promise<{employeeId:string;deviceId:string}> {
+export async function resolveEmployeeSettingsTarget(deviceId: string): Promise<{employeeId:string;deviceId:string;local?:true}> {
+  // A native selector can include this computer before it is remotely paired.
+  // Discover its identity through the same canonical tool on the original IPC
+  // transport, and use that result only for an exact requested-device match.
+  if (typeof window !== 'undefined' && window.electronAPI?.invoke) {
+    const local = await p1_systemTools.system({action:'get_device_metadata'},
+      'Read original desktop identity',{persistExecution:false});
+    const identity = local.data as {deviceId?:unknown;employeeId?:unknown}|undefined;
+    if (!local.success || local.isError || typeof identity?.deviceId !== 'string' ||
+        typeof identity.employeeId !== 'string' || !identity.employeeId.trim())
+      throw Error(local.error || 'Original desktop identity unavailable');
+    if (identity.deviceId === deviceId)
+      return {deviceId,employeeId:identity.employeeId,local:true};
+  }
   const result = await p1_systemTools.system({action:'get_device_metadata'},
     'Read selected employee identity',{deviceId,persistExecution:false});
   const identity = result.data as {deviceId?:unknown;employeeId?:unknown}|undefined;

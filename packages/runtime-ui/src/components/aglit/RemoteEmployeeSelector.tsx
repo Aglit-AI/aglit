@@ -662,7 +662,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
                               setActionError('');
                               void resolveEmployeeSettingsTarget(device.deviceId).then(target => {
                                 setIsOpen(false);
-                                onOpenAgentSettings({employeeId:target.employeeId,agentName:option.label,workspace,device});
+                                onOpenAgentSettings({employeeId:target.employeeId,agentName:option.label,workspace,device:target.local?undefined:device});
                               }).catch(error=>setActionError(error instanceof Error?error.message:'Employee settings unavailable'));
                             }}
                             className={`absolute top-1/2 z-10 inline-grid h-8 w-8 -translate-y-1/2 place-items-center rounded-[10px] text-neutral-500 transition hover:bg-neutral-200 hover:text-neutral-950 focus:bg-neutral-200 focus:text-neutral-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20 right-11`}
