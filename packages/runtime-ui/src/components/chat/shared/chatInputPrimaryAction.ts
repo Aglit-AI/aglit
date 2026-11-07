@@ -23,3 +23,8 @@ export function resolveChatInputPrimaryActionMode(options: {
   }
   return options.showSpeakAction ? 'speak' : 'send';
 }
+
+/** Shared empty-draft action rule for new chats and idle existing chats. */
+export function shouldShowComposerVoiceAction({ voiceAvailable, hasTextDraft, hasPendingAttachments }: { voiceAvailable: boolean; hasTextDraft: boolean; hasPendingAttachments: boolean }): boolean {
+  return voiceAvailable && !hasTextDraft && !hasPendingAttachments;
+}

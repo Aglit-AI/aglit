@@ -34,9 +34,9 @@ let loggedTemplateSource = false;
 
 const VITE_DEV_FETCH_TIMEOUT_MS = 4000;
 
-const fetchViteDev = (url: string, method = 'GET'): Promise<Response> => {
+const fetchViteDev = (url: string, method = 'GET', timeoutMs = VITE_DEV_FETCH_TIMEOUT_MS): Promise<Response> => {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), VITE_DEV_FETCH_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   return fetch(url, { method, signal: controller.signal }).finally(() => clearTimeout(timer));
 };
 
@@ -262,7 +262,9 @@ export const loadStaticChatTemplate = async (
   const expectViteDev = Boolean(viteServerUrl) && options.allowViteDev !== false;
   if (viteServerUrl && expectViteDev) {
     try {
-      const response = await fetchViteDev(`${viteServerUrl}/index.html`);
+      // A cold Vite graph can take longer than an ordinary asset request.
+      // Keep the recovery bounded without restarting a healthy renderer every four seconds.
+      const response = await fetchViteDev(`${viteServerUrl}/index.html`, 'GET', 60_000);
       if (response.ok) {
         const html = await transformViteTemplate(
           await response.text(),

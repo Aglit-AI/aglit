@@ -19,7 +19,7 @@ import {
 import { useMobileChatViewport } from '../shared/useMobileChatViewport';
 import { VoiceWaveButton } from '../voice/VoiceWaveButton';
 import { NewChatAttachmentChip } from './NewChatAttachmentChip';
-import { shouldShowNewChatSpeakAction } from './newChatComposerState';
+import { shouldShowComposerVoiceAction } from '../shared/chatInputPrimaryAction';
 
 interface NewChatComposerProps {
   employeeId: string;
@@ -92,7 +92,8 @@ export const NewChatComposer = React.memo(function NewChatComposer({
   const hasTextDraft = effectiveDraft.trim().length > 0;
   const hasPendingAttachments = pendingAttachments.length > 0;
   const canSendNow = canSend || effectiveDraft.trim().length > 0 || hasPendingAttachments;
-  const shouldShowSpeakAction = voiceAvailable && shouldShowNewChatSpeakAction({
+  const shouldShowSpeakAction = shouldShowComposerVoiceAction({
+    voiceAvailable,
     hasTextDraft,
     hasPendingAttachments,
   });
