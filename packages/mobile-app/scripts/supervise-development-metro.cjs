@@ -42,14 +42,14 @@ function superviseDevelopmentMetro(child, metroOrigin) {
     if (checking || restarting || shutdown.signal.aborted) return;
     checking = true;
     try {
-      const response = await fetch('http://127.0.0.1:57882/status', {signal: signal(5000)});
+      const response = await fetch('http://127.0.0.1:57882/status', {signal: signal(15000)});
       if (!response.ok || (await response.text()).trim() !== 'packager-status:running') throw Error('Metro not ready');
       failures = 0;
       void warmBundle();
     } catch {
       // Cold startup may take minutes. Slow bundle generation alone must never
       // trigger a restart; only a repeatedly unresponsive HTTP server does.
-      if (!shutdown.signal.aborted && Date.now() - startedAt >= 300000 && ++failures >= 3) {
+      if (!shutdown.signal.aborted && Date.now() - startedAt >= 300000 && ++failures >= 4) {
         restarting = true;
         console.error('Dev Metro HTTP server unresponsive; restarting its owned child');
         shutdown.abort();
