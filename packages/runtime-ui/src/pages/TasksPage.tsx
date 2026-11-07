@@ -26,8 +26,7 @@ import { getRuntimeAPI } from '../api/runtime-api';
 import { RecentConversationsPanel } from '../components/RecentConversationsPanel';
 import type { RemoteHeaderDeviceOption } from '../components/aglit/RemoteDeviceSelector';
 import { RemoteEmployeeSelector } from '../components/aglit/RemoteEmployeeSelector';
-import { RemoteWorkspaceHeader } from '../components/aglit/RemoteWorkspaceHeader';
-import { type AglitWorkspace, deriveWorkspaceTaskIdPrefix } from '../components/aglit/aglitWorkspaceModel';
+import { EmployeePageHeader } from '../components/aglit/EmployeePageHeader';
 import { PendingApprovalsButton } from '../components/chat/PendingApprovalsButton';
 import { ChatInputPanel } from '../components/chat/shared/ChatInputPanel';
 import { matchesRecentChatParticipants } from '../components/recentChatFilters';
@@ -61,7 +60,7 @@ import { isFloatingChatViewport } from '../constants/responsiveLayout';
 import { INITIAL_SESSION_HISTORY_PAGE_SIZE } from '../constants/sessionHistoryPagination';
 import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
 import { useAuth } from '../hooks/useAuth';
-import { useRemoteWorkspaceSelection } from '../hooks/useRemoteWorkspaceSelection';
+import { useRemoteEmployeeSelection } from '../hooks/useRemoteEmployeeSelection';
 import { useTaskEmployeeDirectory } from '../hooks/useTaskEmployeeDirectory';
 import {
   consumeTaskEmployeeVisitReset,
@@ -151,9 +150,9 @@ const normalizeEmailList = (value: string[]): string[] =>
     new Set(value.map(entry => entry.trim().toLowerCase()).filter(entry => entry.length > 0))
   );
 
-const companyUserMatchesWorkspace = (
+const companyUserMatchesScope = (
   user: CompanyUserRow,
-  workspace: Pick<AglitWorkspace, 'organizationId' | 'teamId'>
+  workspace: { organizationId?: string; teamId?: string }
 ): boolean => {
   const teamId = workspace.teamId?.trim();
   if (teamId) {
@@ -1040,7 +1039,7 @@ type NewTaskDialogProps = {
   creating: boolean;
   projects: UITask[];
   agentName: string;
-  workspaceName: string;
+  employeeName: string;
   currentUserEmail?: string | null;
   notificationRecipientOptions: TaskNotificationRecipientOption[];
   notificationRecipientsLoading: boolean;
@@ -1063,7 +1062,7 @@ export const NewTaskDialog = React.memo(function NewTaskDialog({
   creating,
   projects,
   agentName,
-  workspaceName,
+  employeeName,
   currentUserEmail,
   notificationRecipientOptions,
   notificationRecipientsLoading,
@@ -1194,7 +1193,7 @@ export const NewTaskDialog = React.memo(function NewTaskDialog({
               New task
             </h2>
             <p className="mt-1 text-xs leading-4 text-neutral-500 sm:text-sm sm:leading-5">
-              Compose a task-backed chat for {agentName} in {workspaceName}. Target:{' '}
+              Compose a task-backed chat for {agentName} in {employeeName}. Target:{' '}
               {defaultColumnLabel}.
             </p>
           </div>
@@ -1241,17 +1240,17 @@ export const NewTaskDialog = React.memo(function NewTaskDialog({
                   </div>
                   <div>
                     <span className="block text-xs font-medium text-neutral-500">
-                      Additional workspace members
+                      Additional team members
                     </span>
                     <div className="mt-1 max-h-32 overflow-y-auto rounded-lg border border-neutral-200 bg-white p-2">
                       {notificationRecipientsLoading ? (
                         <div className="flex items-center gap-2 px-1 py-2 text-xs text-neutral-500">
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                          Loading workspace members
+                          Loading team members
                         </div>
                       ) : additionalRecipientOptions.length === 0 ? (
                         <p className="px-1 py-2 text-xs text-neutral-500">
-                          No additional scoped members available for this workspace.
+                          No additional team members available.
                         </p>
                       ) : (
                         additionalRecipientOptions.map(option => {
@@ -2206,16 +2205,15 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
   const sessionTasksLoading = useSessionHistoryStore(state => state.loading);
   const loadRecentConversations = useSessionHistoryStore(state => state.loadRecentConversations);
   const {
-    selectedWorkspace,
-    refreshWorkspaces,
+    selectedEmployee,
+    refreshEmployees,
     refreshing,
-    headerWorkspaces,
     deviceId: routeTaskDeviceId,
     primaryEmployeeId: routeTaskEmployeeId,
     primaryAgentName,
     isRemoteScopedPage,
-  } = useRemoteWorkspaceSelection();
-  const teamConfigurationId = selectedWorkspace.id;
+  } = useRemoteEmployeeSelection();
+  const employeeScopeId = selectedEmployee.id;
   const employeeDirectory = useTaskEmployeeDirectory(
     {
       deviceId: routeTaskDeviceId || '',
@@ -2225,7 +2223,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
   );
   const taskDeviceId = employeeDirectory.collectionScope.deviceId || routeTaskDeviceId;
   const taskEmployeeId = employeeDirectory.collectionScope.employeeId || routeTaskEmployeeId;
-  const employeeSelectionKey = JSON.stringify([taskDeviceId, teamConfigurationId, taskEmployeeId]);
+  const employeeSelectionKey = JSON.stringify([taskDeviceId, employeeScopeId, taskEmployeeId]);
   const employeeSelection = useTasksSurfaceStore(state => state.employeeSelection);
   const setEmployeeSelection = useTasksSurfaceStore(state => state.setEmployeeSelection);
   const userPickedEmployeeRef = React.useRef(false);
@@ -2395,7 +2393,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
 
   React.useEffect(() => {
     let cancelled = false;
-    const companyId = selectedWorkspace.companyId?.trim() || '';
+    const companyId = selectedEmployee.companyId?.trim() || '';
     const setFallbackOptions = () => {
       if (cancelled) {
         return;
@@ -2438,7 +2436,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
           return;
         }
         const scopedUsers = Array.isArray(response.users)
-          ? response.users.filter(entry => companyUserMatchesWorkspace(entry, selectedWorkspace))
+          ? response.users.filter(entry => companyUserMatchesScope(entry, selectedEmployee))
           : [];
         const uniqueUsers = new Map<string, TaskNotificationRecipientOption>();
         for (const entry of scopedUsers) {
@@ -2475,10 +2473,10 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
   }, [
     currentUserEmail,
     newTaskDialogOpen,
-    selectedWorkspace,
-    selectedWorkspace.companyId,
-    selectedWorkspace.organizationId,
-    selectedWorkspace.teamId,
+    selectedEmployee,
+    selectedEmployee.companyId,
+    selectedEmployee.organizationId,
+    selectedEmployee.teamId,
   ]);
 
   React.useEffect(() => {
@@ -2514,22 +2512,10 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
         const device = remoteHeaderDevices.find(
           candidate => candidate.deviceId === employee.deviceId
         );
-        const managedWorkspace = device?.managedWorkspaces?.find(
-          workspace => workspace.workspaceId === teamConfigurationId
-        );
         return {
           ...device,
           deviceId: employee.deviceId,
           deviceName: employee.name,
-          managedWorkspaces: [
-            {
-              ...managedWorkspace,
-              workspaceId: teamConfigurationId || undefined,
-              displayName: selectedWorkspace.label,
-              primaryAssistantEmployeeId: employee.employeeId,
-              primaryAssistantName: employee.name,
-            },
-          ],
         };
       });
     }
@@ -2540,7 +2526,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       {
         deviceId: fallbackHeaderDeviceId,
         deviceName:
-          selectedWorkspace.primaryAssistantName?.trim() || selectedWorkspace.label || 'Aglit',
+          selectedEmployee.name?.trim() || selectedEmployee.label || 'Aglit',
         platform: 'mac',
         enabled: true,
         isHealthy: true,
@@ -2550,11 +2536,11 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
   }, [
     employeeDirectory.owner,
     employeeDirectory.employees,
-    teamConfigurationId,
+    employeeScopeId,
     fallbackHeaderDeviceId,
     remoteHeaderDevices,
-    selectedWorkspace.label,
-    selectedWorkspace.primaryAssistantName,
+    selectedEmployee.label,
+    selectedEmployee.name,
   ]);
   const headerSelectorSelectedDeviceId = resolveTaskHeaderSelectedDeviceId({
     selectedEmployeeDeviceId: selectedTaskEmployee?.deviceId,
@@ -2564,26 +2550,6 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     firstDeviceId: headerSelectorDevices[0]?.deviceId,
     fallbackDeviceId: fallbackHeaderDeviceId,
   });
-  const workspaceDeviceLabels = React.useMemo(
-    () =>
-      Object.fromEntries(
-        headerWorkspaces.map(workspace => [
-          workspace.id,
-          workspace.primaryAssistantName?.trim() || workspace.label,
-        ])
-      ),
-    [headerWorkspaces]
-  );
-  const workspaceDeviceDescriptions = React.useMemo(
-    () =>
-      Object.fromEntries(
-        headerWorkspaces.map(workspace => [
-          workspace.id,
-          workspace.primaryAssistantShortDescription?.trim() || '',
-        ])
-      ),
-    [headerWorkspaces]
-  );
   const devicePreviewSrcs = React.useMemo(
     () =>
       Object.fromEntries(
@@ -2599,10 +2565,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       ),
     [headerSelectorDevices]
   );
-  const taskIssuePrefix = React.useMemo(
-    () => deriveWorkspaceTaskIdPrefix(selectedWorkspace),
-    [selectedWorkspace]
-  );
+  const taskIssuePrefix = 'TASK';
   const remoteScopedAgentReady = !isRemoteScopedPage || Boolean(taskDeviceId && taskEmployeeId);
   const shouldLoadTasks = active && remoteScopedAgentReady && employeeDirectory.tasksReady;
   const taskEmployeeScopes = React.useMemo(
@@ -2628,7 +2591,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       employeeDirectory.sourceEmployee?.name,
       primaryAgentName,
       isRemoteScopedPage,
-      teamConfigurationId,
+      employeeScopeId,
     ]
   );
   const tasksQuery = useTasks({
@@ -2650,7 +2613,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       },
       ...(taskEmployeeScopes ?? []),
     ];
-  }, [isRemoteScopedPage, teamConfigurationId, taskEmployeeId, taskDeviceId, taskEmployeeScopes]);
+  }, [isRemoteScopedPage, employeeScopeId, taskEmployeeId, taskDeviceId, taskEmployeeScopes]);
   const projectsQuery = useTasks({
     enabled: shouldLoadTasks,
     live: true,
@@ -2732,7 +2695,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     const deviceKey = taskDeviceId?.trim() || 'local-device';
     const agentKey = taskEmployeeId?.trim() || 'root-agent';
     return `${deviceKey}:${agentKey}`;
-  }, [teamConfigurationId, taskEmployeeId, taskDeviceId]);
+  }, [employeeScopeId, taskEmployeeId, taskDeviceId]);
   useActiveSessionsStream(
     shouldLoadTasks && sessionHistoryMatchesCollection && Boolean(taskEmployeeId)
   );
@@ -2756,7 +2719,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     return () => window.clearTimeout(timeout);
   }, [
     loadRecentConversations,
-    teamConfigurationId,
+    employeeScopeId,
     shouldLoadTasks,
     taskEmployeeId,
     taskLoadingScopeKey,
@@ -2821,7 +2784,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       });
     }
     return labels;
-  }, [canonicalTasksById, projectLabels, teamConfigurationId]);
+  }, [canonicalTasksById, projectLabels, employeeScopeId]);
   const visibleTaskSummaries = combinedTaskSummaries;
   const issueKeyBySummaryId = React.useMemo(
     () => buildTaskIssueKeyMap(visibleTaskSummaries, taskIssuePrefix),
@@ -2967,7 +2930,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       employeeDirectory.employees,
       employeeDirectory.ready,
       employeeDirectory.owner,
-      teamConfigurationId,
+      employeeScopeId,
       sessionSummaryByTaskId,
       setCurrentView,
       taskEmployeeId,
@@ -2986,7 +2949,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
         })
       );
     },
-    [canonicalTasksById, handleTaskClick, teamConfigurationId, taskEmployeeId, tasksAgentName]
+    [canonicalTasksById, handleTaskClick, employeeScopeId, taskEmployeeId, tasksAgentName]
   );
   const handleRecentChatClick = React.useCallback(
     (summary: P1ChatConversationSummary) => {
@@ -3009,7 +2972,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       });
     }
     return '/';
-  }, [teamConfigurationId, taskDeviceId]);
+  }, [employeeScopeId, taskDeviceId]);
   const handleOpenNewChatPage = React.useCallback(
     (openEmptyChat = true) => {
       pushRemoteRoute({
@@ -3033,7 +2996,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
           .initSession({
             employeeId: taskEmployeeId,
             ...(taskDeviceId ? { deviceId: taskDeviceId } : {}),
-            ...(teamConfigurationId ? {} : {}),
+            ...(employeeScopeId ? {} : {}),
             userInitiated: true,
             focus: false,
           })
@@ -3067,7 +3030,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     [
       openMiniChat,
       pushRemoteRoute,
-      teamConfigurationId,
+      employeeScopeId,
       setCurrentView,
       showError,
       taskEmployeeId,
@@ -3245,7 +3208,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       handleTasksChanged,
       runTaskMutation,
       runningTaskId,
-      teamConfigurationId,
+      employeeScopeId,
       setCurrentView,
       showError,
     ]
@@ -3301,7 +3264,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       createTaskMutation,
       creatingTask,
       handleTasksChanged,
-      teamConfigurationId,
+      employeeScopeId,
       setFocusedTaskId,
       showError,
       showSuccess,
@@ -3322,7 +3285,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       });
     }
     return '/tasks';
-  }, [teamConfigurationId, taskDeviceId]);
+  }, [employeeScopeId, taskDeviceId]);
   const availableCycleStartDates = React.useMemo(
     () =>
       [
@@ -3464,11 +3427,8 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
         if (!onDeleteRemoteHeaderDevice) throw Error('Employee removal is unavailable');
         return onDeleteRemoteHeaderDevice(deviceId);
       }}
-      workspaces={headerWorkspaces}
-      onRefresh={refreshWorkspaces}
+      onRefresh={refreshEmployees}
       refreshing={refreshing}
-      workspaceDeviceLabels={workspaceDeviceLabels}
-      workspaceDeviceDescriptions={workspaceDeviceDescriptions}
       devicePreviewSrcs={devicePreviewSrcs}
       onOpenAgentSettings={target => {
         if (target.device && target.device.deviceId !== headerSelectorSelectedDeviceId) {
@@ -3499,7 +3459,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     <div className="aglit-new-chat-surface aglit-tasks-surface relative flex h-full min-h-full flex-col overflow-hidden text-neutral-950">
       <div className="aglit-new-chat-grain pointer-events-none fixed inset-0" />
       <div className="aglit-new-chat-main-shell aglit-new-chat-main-shell-padded relative z-20 flex h-full min-h-0 w-full min-w-0 max-w-full flex-col overflow-hidden px-2 pt-2 sm:px-7 sm:pt-4">
-        <RemoteWorkspaceHeader
+        <EmployeePageHeader
           selector={headerSelector}
           recentChatDeviceId={headerSelectorSelectedDeviceId}
           chatsOpen={chatsOpen}
@@ -3577,8 +3537,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
                 </h1>
               </div>
               <p className="mt-1 hidden line-clamp-2 text-[13px] font-medium leading-5 text-slate-700 sm:block sm:text-[15px] sm:leading-6">
-                Track work across this workspace. Manage recurring work, scheduled work, and ad hoc
-                work.
+                Manage recurring, scheduled, and ad hoc work.
               </p>
             </div>
             <div className="aglit-tasks-actions relative flex w-full min-w-0 flex-wrap items-center gap-2 lg:w-auto">
@@ -3625,7 +3584,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
                 variant="toolbar"
                 identity={JSON.stringify([
                   currentUserEmail,
-                  teamConfigurationId,
+                  employeeScopeId,
                   taskEmployeeScopes,
                 ])}
                 targets={authoritativeTaskChatEntries
@@ -3948,7 +3907,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
         projects={projects}
         creating={creatingTask}
         agentName={tasksAgentName}
-        workspaceName={selectedWorkspace.label || 'this workspace'}
+        employeeName={selectedEmployee.label || 'this employee'}
         currentUserEmail={currentUserEmail}
         notificationRecipientOptions={notificationRecipientOptions}
         notificationRecipientsLoading={notificationRecipientsLoading}

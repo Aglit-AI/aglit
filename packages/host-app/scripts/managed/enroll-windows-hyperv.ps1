@@ -52,7 +52,7 @@ $der=[Convert]::FromBase64String(($Matches[1] -replace '\s',''))
 $sha=[Security.Cryptography.SHA256]::Create()
 try{
  $fingerprint=([BitConverter]::ToString($sha.ComputeHash($der))).Replace('-','').ToLowerInvariant()
- # Same SPKI SHA-256 contract as scripts/deploy/managed-device-registry.mts.
+ # SPKI SHA-256 binds this enrollment to the original device key.
  if($device.deviceIdentity.publicKeyFingerprint -isnot [string] -or $device.deviceIdentity.publicKeyFingerprint -cnotmatch '^[a-f0-9]{64}$' -or $device.deviceIdentity.publicKeyFingerprint -cne $fingerprint){throw 'Registered public identity fingerprint mismatch'}
  $hardware=[string](Get-CimInstance Win32_ComputerSystemProduct).UUID
  if(!$hardware -or $hardware -eq '00000000-0000-0000-0000-000000000000'){throw 'Native physical identity required'}

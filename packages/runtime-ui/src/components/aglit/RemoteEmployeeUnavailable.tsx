@@ -1,7 +1,6 @@
 import { getPublicAppOrigin } from '../../config/service-endpoints';
 import { isRemoteClientUpdateRequired } from '@/utils/remoteClientCompatibility';
 import { buildRemoteAccessViewPath } from '@/config/api';
-import { useWorkspace } from '@/hooks/useWorkspace';
 import { useRemoteRouteStore } from '@/stores/remoteRouteStore';
 import { navigateToRemoteScopedChatSession } from '@/utils/remoteScopedNavigation';
 
@@ -10,7 +9,7 @@ import { useState } from 'react';
 import { RecentConversationsPanel } from '../RecentConversationsPanel';
 import type { RemoteHeaderDeviceOption } from './RemoteDeviceSelector';
 import { RemoteEmployeeSelector, toEmployeeNameFromDevice } from './RemoteEmployeeSelector';
-import { RemoteWorkspaceHeader } from './RemoteWorkspaceHeader';
+import { EmployeePageHeader } from './EmployeePageHeader';
 
 export function RemoteEmployeeUnavailable({
   devices,
@@ -37,7 +36,6 @@ export function RemoteEmployeeUnavailable({
   const routeView = useRemoteRouteStore(state => state.view);
   const routeSessionId = useRemoteRouteStore(state => state.sessionId);
   const pushRoute = useRemoteRouteStore(state => state.pushRoute);
-  const { workspaces, refreshWorkspaces, refreshing } = useWorkspace();
   const selectedDevice = devices.find(device => device.deviceId === selectedDeviceId);
   const employeeName = selectedDevice ? toEmployeeNameFromDevice(selectedDevice) : undefined;
   const updateRequired = isRemoteClientUpdateRequired(error);
@@ -70,15 +68,12 @@ export function RemoteEmployeeUnavailable({
       selectedDeviceId={selectedDeviceId ?? ''}
       onSelectDevice={selectEmployee}
       onRefreshDevices={onRefresh}
-      workspaces={workspaces}
-      onRefresh={refreshWorkspaces}
-      refreshing={refreshing}
     />
   );
   return (
     <div className="safe-area-container aglit-new-chat-surface relative flex min-h-screen flex-col overflow-hidden bg-[#fbfbfc] text-neutral-950">
       <div className="aglit-new-chat-main-shell aglit-new-chat-main-shell-padded relative z-20 flex min-h-0 w-full flex-1 flex-col px-2 pt-2 sm:px-7 sm:pt-4">
-        <RemoteWorkspaceHeader
+        <EmployeePageHeader
           selector={selector}
           recentChatDeviceId={selectedDeviceId ?? undefined}
           chatsOpen={chatsOpen}

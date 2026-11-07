@@ -787,7 +787,6 @@ export async function render2FAPage({
       window.__REMOTE_RUNTIME_API_BASE_PATH__ = ${serializedApiBasePath};
       window.__REMOTE_RUNTIME__ = {
         enabled: true,
-        workspaceId: null,
         pageBasePath: ${serializedBasePath},
         apiBasePath: ${serializedApiBasePath},
         authReady: true

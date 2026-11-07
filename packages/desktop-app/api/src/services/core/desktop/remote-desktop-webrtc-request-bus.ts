@@ -2,7 +2,7 @@ import type { RemoteDesktopWebRtcIceServer } from './remote-desktop-webrtc-servi
 
 type RemoteDesktopWebRtcRequestPayload = {
   registeredDeviceId?: string;
-  workspaceId?: string;
+  attachmentOwnerKey?: string;
   primaryLaptopDeviceId?: string;
   streamId: string;
   webrtcSessionId: string;

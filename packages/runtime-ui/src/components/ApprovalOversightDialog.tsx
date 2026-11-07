@@ -48,7 +48,7 @@ export function ApprovalOversightDialog({
   const scope =
     inventoryScope ??
     JSON.stringify(
-      [...new Set(items.map(row => JSON.stringify([row.workspaceId, row.deviceId])))].sort()
+      [...new Set(items.map(row => JSON.stringify([row.deviceId])))].sort()
     );
   useEffect(() => {
     setPage(0);

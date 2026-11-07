@@ -3,20 +3,13 @@ import { EmployeeStreamThumbnail } from '../components/aglit/EmployeeStreamThumb
 import { useCodexVoiceAvailability } from '../hooks/useCodexVoiceAvailability';
 import { isMobileNativeRuntimeView, isPrivateNativeRuntimeView, mobileNativeRuntimeBridge, mobileNativeRuntimeDeviceId, mobileNativeRuntimeVoiceAvailable } from '../api/private-native-runtime';
 import { resolvedRemoteAssistantId } from '../utils/remoteAssistantReadiness';
-import { nativeBrowserUi as p1_browserTools, nativeComputerUi as p1_desktopTools } from '../utils/native-control-ui';
 import { focusLiveStreamPreviewTarget } from '../components/chat/tool-previews/preview-focus';
 import type { RemoteHeaderDeviceOption } from '@/components/aglit/RemoteDeviceSelector';
 import { RemoteEmployeeSelector } from '@/components/aglit/RemoteEmployeeSelector';
-import { RemoteWorkspaceHeader } from '@/components/aglit/RemoteWorkspaceHeader';
-import { RemoteWorkspaceLoadingState } from '@/components/aglit/RemoteWorkspaceLoadingState';
+import { EmployeePageHeader } from '@/components/aglit/EmployeePageHeader';
+import { EmployeeLoadingState } from '@/components/aglit/EmployeeLoadingState';
 import { useMobileChatViewport } from '@/components/chat/shared/useMobileChatViewport';
-import {
-  type AglitWorkspaceDefaultStream,
-  type AglitWorkspaceStartStream,
-  isDefaultWorkspace,
-  normalizePrimaryAssistantEmployeeId,
-  resolveWorkspaceCanonicalId,
-} from '@/components/aglit/aglitWorkspaceModel';
+import { normalizePrimaryAssistantEmployeeId } from '../utils/employee-identity';
 import { type AttachmentPayload, ROOT_EMPLOYEE_ID } from '@/components/chat/dialog/types';
 import { compareStreamThumbnailOrder } from '@/components/chat/dialog/useLiveStreamUIHelpers';
 import { useLiveStreams } from '@/components/chat/dialog/useLiveStreams';
@@ -55,17 +48,9 @@ import { useDocumentVisibility } from '@/hooks/useDocumentVisibility';
 import { useIntervalRotation } from '@/hooks/useIntervalRotation';
 import { useTaskEmployeeDirectory } from '@/hooks/useTaskEmployeeDirectory';
 import { type Task as UITask, useTasks } from '@/hooks/useTasks';
-import { useWorkspace } from '@/hooks/useWorkspace';
-import { useComputerBootstrapResources } from '@/hooks/useComputerBootstrapResources';
 import { MYRA_PERSONALIZATION_EMPLOYEE_ID } from '@/personalization/personalization-tasks';
 import { useAgentConfigStore } from '@/stores/agentConfigStore';
 import { resolveTaskChatReturn, useTaskChatReturnStore } from '@/stores/taskChatReturnStore';
-import {
-  createReferencesBySlug,
-  matchesWorkspace,
-  matchesWorkspaceAgent,
-  resolveManagedTaskSource,
-} from '@/utils/aglitWorkspace';
 import {
   buildRemoteEmployeeSelectionScopeKey,
   persistRemoteEmployeeSelection,
@@ -115,11 +100,11 @@ import {
 import { isFloatingChatViewport } from '../constants/responsiveLayout';
 import {
   p1_livestreamTools,
-  p1_terminalTools,
+
   p1_todoTools,
 } from '../generated/tool-client';
 import { isSelectedDeviceUnavailableError } from '../hooks/useRemoteAppBootstrap';
-import { useRemoteWorkspaceSelection } from '../hooks/useRemoteWorkspaceSelection';
+import { useRemoteEmployeeSelection } from '../hooks/useRemoteEmployeeSelection';
 import { useToast } from '../hooks/useToast';
 import { useAgentStore } from '../stores/agentStore';
 import {
@@ -438,32 +423,10 @@ const debugNewChatStreams = (source: string, payload: Record<string, unknown>): 
   console.debug(`[NewChatPage] ${source}`, payload);
 };
 
-type WorkspaceConfiguredStream = (AglitWorkspaceDefaultStream | AglitWorkspaceStartStream) & {
-  id: string;
-  displayName: string;
-  startScript?: AglitWorkspaceStartStream['startScript'];
-};
+type DesktopPendingStream = { id: string; displayName: string; type: 'desktop'; alias: string; layout: 'focused' };
 
-const isWorkspaceConfiguredStream = (value: unknown): value is WorkspaceConfiguredStream => {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    return false;
-  }
-  const record = value as Record<string, unknown>;
-  return typeof record.id === 'string' && typeof record.displayName === 'string';
-};
-
-const getConfiguredStreamLabel = (stream: WorkspaceConfiguredStream): string =>
+const getConfiguredStreamLabel = (stream: DesktopPendingStream): string =>
   stream.displayName.trim() || stream.id;
-
-const getConfiguredStreamBrowserProfileId = (
-  stream: WorkspaceConfiguredStream
-): string | undefined =>
-  typeof stream.browserProfileId === 'string' && stream.browserProfileId.trim().length > 0
-    ? stream.browserProfileId.trim()
-    : undefined;
-
-const getConfiguredStreamKind = (stream: Pick<WorkspaceConfiguredStream, 'type'>): string =>
-  typeof stream.type === 'string' ? stream.type.trim() : '';
 
 const isTerminalLikeLiveStream = (stream: LiveStream | null | undefined): boolean => {
   if (!stream) {
@@ -508,447 +471,16 @@ const isQuietDesktopStreamAutostartError = (error: unknown): boolean => {
   );
 };
 
-const isStartScriptObject = (
-  value: unknown
-): value is AglitWorkspaceStartStream['startScript'] & {
-  id?: string;
-  command?: string;
-  macCommand?: string;
-  windowsCommand?: string;
-  linuxCommand?: string;
-  cwd?: string;
-  macCwd?: string;
-  windowsCwd?: string;
-  linuxCwd?: string;
-  healthCheckUrl?: string;
-  ptyId?: string;
-  processId?: string;
-  sourceProcessId?: string;
-} => Boolean(value && typeof value === 'object' && !Array.isArray(value));
-
-const getConfiguredStreamUrl = (stream: WorkspaceConfiguredStream): string | null => {
-  const candidates = [stream.url, stream.website];
-  for (const candidate of candidates) {
-    if (typeof candidate === 'string' && /^https?:\/\//i.test(candidate.trim())) {
-      return candidate.trim();
-    }
-  }
-  return null;
-};
-
-const getStartScriptHealthCheckUrl = (
-  script: NonNullable<AglitWorkspaceStartStream['startScript']>
-): string | null => {
-  if (!isStartScriptObject(script)) {
-    return null;
-  }
-  return typeof script.healthCheckUrl === 'string' && script.healthCheckUrl.trim()
-    ? script.healthCheckUrl.trim()
-    : null;
-};
-
-const getToolPayload = (result: { data?: unknown; raw?: unknown }): Record<string, unknown> => {
-  if (result.data && typeof result.data === 'object') {
-    return result.data as Record<string, unknown>;
-  }
-  if (result.raw && typeof result.raw === 'object') {
-    const rawRecord = result.raw as { _meta?: unknown; content?: unknown };
-    const meta = rawRecord._meta;
-    if (meta && typeof meta === 'object') {
-      const metaRecord = meta as Record<string, unknown>;
-      const nestedResult = metaRecord.result;
-      if (nestedResult && typeof nestedResult === 'object') {
-        return nestedResult as Record<string, unknown>;
-      }
-      return metaRecord;
-    }
-    if (Array.isArray(rawRecord.content)) {
-      for (const part of rawRecord.content) {
-        if (!part || typeof part !== 'object') {
-          continue;
-        }
-        const text = (part as { text?: unknown }).text;
-        if (typeof text !== 'string' || !text.trim().startsWith('{')) {
-          continue;
-        }
-        try {
-          const parsed = JSON.parse(text) as unknown;
-          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-            return parsed as Record<string, unknown>;
-          }
-        } catch {
-          // Some tools return human-readable text; ignore non-JSON content.
-        }
-      }
-    }
-  }
-  return {};
-};
-
-const normalizeToolIdValue = (value: unknown): string | null => {
-  if (typeof value === 'string') {
-    const trimmed = value.trim();
-    return trimmed.length > 0 ? trimmed : null;
-  }
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    return String(value);
-  }
-  return null;
-};
-
-const normalizeComparableUrl = (value: string): string => {
-  try {
-    const url = new URL(value);
-    url.hash = '';
-    if (url.pathname === '/') {
-      url.pathname = '';
-    }
-    return url.toString().replace(/\/$/, '');
-  } catch {
-    return value.trim().replace(/\/$/, '');
-  }
-};
-
-const urlsMatchForWorkspaceStream = (left: string, right: string): boolean => {
-  const normalizedLeft = normalizeComparableUrl(left);
-  const normalizedRight = normalizeComparableUrl(right);
-  return normalizedLeft === normalizedRight || normalizedLeft.startsWith(`${normalizedRight}/`);
-};
-
-const getMatchingBrowserTabFromListPayload = (
-  payload: Record<string, unknown>,
-  url: string
-): { tabId?: string; windowId?: string; url?: string; title?: string } | null => {
-  const tabs = Array.isArray(payload.tabs) ? payload.tabs : [];
-  for (const rawTab of tabs) {
-    if (!rawTab || typeof rawTab !== 'object') {
-      continue;
-    }
-    const tab = rawTab as Record<string, unknown>;
-    const tabUrl = typeof tab.url === 'string' ? tab.url.trim() : '';
-    if (!tabUrl || !urlsMatchForWorkspaceStream(tabUrl, url)) {
-      continue;
-    }
-    return {
-      tabId: normalizeToolIdValue(tab.tabId) || undefined,
-      windowId: normalizeToolIdValue(tab.windowId) || undefined,
-      url: tabUrl,
-      title: typeof tab.title === 'string' && tab.title.trim() ? tab.title.trim() : undefined,
-    };
-  }
-  return null;
-};
-
-const configuredStreamHasLiveMatch = (
-  configuredStream: WorkspaceConfiguredStream,
-  liveStreams: LiveStream[]
-): boolean => {
-  const configuredKind = getConfiguredStreamKind(configuredStream);
-  if (configuredKind === 'desktop') {
-    return liveStreams.some(stream => isDesktopLiveStream(stream));
-  }
-  const isVisualConfiguredStream = configuredKind === 'browser' || configuredKind === 'app';
-  const configuredId = configuredStream.id.trim();
-  const configuredLabel = getConfiguredStreamLabel(configuredStream);
-  const configuredAlias = configuredStream.alias?.trim();
-  const configuredAppId = configuredStream.appId?.trim();
-  const configuredUrl = configuredStream.url?.trim();
-  const configuredVisualIdentifiers = [
-    configuredId,
-    configuredLabel,
-    configuredAlias,
-    configuredAppId,
-  ]
-    .map(value => (typeof value === 'string' ? value.trim() : ''))
-    .filter(Boolean);
-  const configuredTerminalIdentifiers = [
-    configuredId,
-    configuredLabel,
-    configuredAlias,
-    configuredStream.ptyId,
-    configuredStream.sourceProcessId,
-    configuredStream.processId,
-    configuredStream.startScriptId,
-  ]
-    .map(value => (typeof value === 'string' ? value.trim() : ''))
-    .filter(Boolean);
-  return liveStreams.some(stream => {
-    const streamRecord = stream as LiveStream & {
-      url?: unknown;
-      tabUrl?: unknown;
-      windowId?: unknown;
-      terminalSessionId?: unknown;
-      processId?: unknown;
-      ptyId?: unknown;
-      sourceProcessId?: unknown;
-    };
-    if (isVisualConfiguredStream && isTerminalLikeLiveStream(stream)) {
-      return false;
-    }
-    if (configuredKind === 'browser') {
-      if (!isBrowserLikeLiveStream(stream)) {
-        return false;
-      }
-    }
-    if (configuredKind === 'app') {
-      const streamAppId =
-        typeof stream.appId === 'string' && stream.appId.trim().length > 0
-          ? stream.appId.trim()
-          : '';
-      if (configuredAppId && streamAppId && streamAppId !== configuredAppId) {
-        return false;
-      }
-      if (!isAppLikeLiveStream(stream)) {
-        return false;
-      }
-    }
-    const streamIdentifiers = [
-      stream.streamId,
-      stream.displayName,
-      stream.alias,
-      stream.appId,
-      stream.appName,
-      stream.windowName,
-      stream.tabName,
-      streamRecord.windowId,
-      streamRecord.terminalSessionId,
-      streamRecord.processId,
-      streamRecord.ptyId,
-      streamRecord.sourceProcessId,
-    ]
-      .map(value => (typeof value === 'string' ? value.trim() : ''))
-      .filter(Boolean);
-    const matchingConfiguredIdentifiers = isVisualConfiguredStream
-      ? configuredVisualIdentifiers
-      : configuredTerminalIdentifiers;
-    if (matchingConfiguredIdentifiers.some(identifier => streamIdentifiers.includes(identifier))) {
-      return true;
-    }
-    if (configuredAppId && stream.appId === configuredAppId) {
-      return true;
-    }
-    const streamUrl = typeof streamRecord.url === 'string' ? streamRecord.url.trim() : '';
-    const streamTabUrl = typeof streamRecord.tabUrl === 'string' ? streamRecord.tabUrl.trim() : '';
-    if (
-      configuredUrl &&
-      ((streamUrl && urlsMatchForWorkspaceStream(streamUrl, configuredUrl)) ||
-        (streamTabUrl && urlsMatchForWorkspaceStream(streamTabUrl, configuredUrl)))
-    ) {
-      return true;
-    }
-    return false;
-  });
-};
-
-const liveStreamHasVisualFrame = (stream: LiveStream): boolean =>
-  Array.isArray(stream.frames) &&
-  stream.frames.some(frame => frame?.type === 'visual' && frame.path);
-
-const configuredStreamHasActiveLiveMatch = (
-  configuredStream: WorkspaceConfiguredStream,
-  liveStreams: LiveStream[]
-): boolean => {
-  const configuredKind = getConfiguredStreamKind(configuredStream);
-  return liveStreams.some(stream => {
-    if (!configuredStreamHasLiveMatch(configuredStream, [stream])) {
-      return false;
-    }
-    if (configuredKind === 'browser' || configuredKind === 'app') {
-      return liveStreamHasVisualFrame(stream);
-    }
-    return true;
-  });
-};
-
-const getConfiguredStreamPlaceholderId = (stream: WorkspaceConfiguredStream): string =>
-  stream.ptyId ||
-  stream.sourceProcessId ||
-  stream.processId ||
-  stream.startScriptId ||
-  stream.alias ||
-  stream.appId ||
-  stream.id;
-
-const getConfiguredStreamStartKey = (stream: WorkspaceConfiguredStream): string =>
-  stream.processId || stream.sourceProcessId || stream.ptyId || stream.startScriptId || stream.id;
-
-const getConfiguredStreamAlias = (stream: WorkspaceConfiguredStream): string =>
-  stream.alias?.trim() || stream.id;
-
-const getConfiguredStreamType = (stream: WorkspaceConfiguredStream): LiveStream['type'] => {
-  const type = getConfiguredStreamKind(stream);
-  if (type === 'desktop' || type === 'browser' || type === 'app') {
-    return type;
-  }
-  if (type === 'terminal' || type === 'terminal-log') {
-    return 'terminal';
-  }
-  return 'app';
-};
-
-const mergeConfiguredStreamMetadata = (
-  liveStream: LiveStream,
-  configuredStream: WorkspaceConfiguredStream,
-  sessionId: string,
-  employeeId?: string | null
-): LiveStream => {
-  const label = getConfiguredStreamLabel(configuredStream);
-  const alias = getConfiguredStreamAlias(configuredStream);
-  const url = getConfiguredStreamUrl(configuredStream);
-  const configuredKind = getConfiguredStreamKind(configuredStream);
-  const existingRecord = liveStream as LiveStream & { url?: unknown; tabUrl?: unknown };
-  return {
-    ...liveStream,
-    displayName: label,
-    alias,
-    appName:
-      configuredKind === 'desktop' || configuredKind === 'browser' || configuredKind === 'app'
-        ? label
-        : liveStream.appName,
-    windowName:
-      configuredKind === 'desktop' || configuredKind === 'browser' || configuredKind === 'app'
-        ? label
-        : liveStream.windowName,
-    ...(configuredKind === 'browser' ? { tabName: label } : {}),
-    ...(url ? { url, tabUrl: url } : {}),
-    sessionId,
-    employeeId: employeeId || liveStream.employeeId,
-    updatedAt: liveStream.updatedAt ?? Date.now(),
-    frames: liveStream.frames ?? [],
-    annotations: liveStream.annotations ?? [],
-    ...(existingRecord.url && !url ? { url: existingRecord.url as string } : {}),
-    ...(existingRecord.tabUrl && !url ? { tabUrl: existingRecord.tabUrl as string } : {}),
-  } as LiveStream;
-};
-
-const buildConfiguredStreamPlaceholder = (
-  configuredStream: WorkspaceConfiguredStream,
-  sessionId: string,
-  employeeId: string,
+const buildDesktopPlaceholder = (
+  surface: DesktopPendingStream, sessionId: string, employeeId: string,
   overrides: Partial<LiveStream> = {}
 ): LiveStream => {
   const now = Date.now();
-  const label = getConfiguredStreamLabel(configuredStream);
-  const streamId = overrides.streamId || getConfiguredStreamPlaceholderId(configuredStream);
-  const url = getConfiguredStreamUrl(configuredStream);
-  const type = getConfiguredStreamType(configuredStream);
-  const configuredKind = getConfiguredStreamKind(configuredStream);
-  return {
-    streamId,
-    displayName: label,
-    alias: getConfiguredStreamAlias(configuredStream),
-    appId:
-      overrides.appId ||
-      (configuredKind === 'desktop'
-        ? WELL_KNOWN_APP_IDS.DESKTOP
-        : configuredKind === 'terminal' || configuredKind === 'terminal-log'
-          ? WELL_KNOWN_APP_IDS.TERMINAL
-          : configuredStream.appId || (configuredKind === 'browser' ? 'browser' : 'app')),
-    appName: overrides.appName || label,
-    appIcon: overrides.appIcon ?? null,
-    windowId: overrides.windowId || streamId,
-    windowName: overrides.windowName || label,
-    ...(overrides.tabId ? { tabId: overrides.tabId } : {}),
-    ...(configuredKind === 'browser' ? { tabName: overrides.tabName || label } : {}),
-    ...(url ? { url, tabUrl: url } : {}),
-    sessionId,
-    employeeId,
-    timestamp: overrides.timestamp ?? now,
-    createdAt: overrides.createdAt ?? now,
-    updatedAt: overrides.updatedAt ?? now,
-    status: overrides.status || 'running',
-    type,
-    frames: overrides.frames ?? [],
-    annotations: overrides.annotations ?? [],
-    ...overrides,
-  } as LiveStream;
-};
-
-const isTerminalCommandBlockedError = (value: unknown): boolean => {
-  const message =
-    value instanceof Error
-      ? value.message
-      : typeof value === 'string'
-        ? value
-        : String(value ?? '');
-  return (
-    /Terminal Command Blocked/i.test(message) || /previous command is still running/i.test(message)
-  );
-};
-
-const terminalOutputSuggestsCommandIsRunning = (output: unknown, command: string): boolean => {
-  if (typeof output !== 'string' || output.trim().length === 0 || command.trim().length === 0) {
-    return false;
-  }
-  const normalizedOutput = output.replace(/\s+/g, ' ');
-  const normalizedCommand = command.trim().replace(/\s+/g, ' ');
-  return normalizedOutput.includes(normalizedCommand);
-};
-
-const terminalPayloadIndicatesProcessRunning = (payload: Record<string, unknown>): boolean =>
-  payload.isProcessRunning === true || payload.processStatus === 'running';
-
-const scoreConfiguredLiveStreamMatch = (
-  configuredStream: WorkspaceConfiguredStream,
-  liveStream: LiveStream
-): number => {
-  let score = 0;
-  if (liveStream.status === 'running') {
-    score += 100;
-  }
-  if (Array.isArray(liveStream.frames) && liveStream.frames.length > 0) {
-    score += 1000;
-  }
-  if (liveStream.streamId !== getConfiguredStreamPlaceholderId(configuredStream)) {
-    score += 25;
-  }
-  return score;
-};
-
-const getBestConfiguredLiveStreamMatch = (
-  configuredStream: WorkspaceConfiguredStream,
-  liveStreams: LiveStream[]
-): LiveStream | null => {
-  let bestMatch: LiveStream | null = null;
-  let bestScore = Number.NEGATIVE_INFINITY;
-  for (const liveStream of liveStreams) {
-    if (!configuredStreamHasLiveMatch(configuredStream, [liveStream])) {
-      continue;
-    }
-    const score = scoreConfiguredLiveStreamMatch(configuredStream, liveStream);
-    if (!bestMatch || score > bestScore) {
-      bestMatch = liveStream;
-      bestScore = score;
-    }
-  }
-  return bestMatch;
-};
-
-const shouldAutostartConfiguredStream = (stream: WorkspaceConfiguredStream): boolean => {
-  if (stream.runPolicy === 'manual') {
-    return false;
-  }
-  return getConfiguredStreamKind(stream) === 'desktop';
-};
-
-const isVisualConfiguredStream = (stream: WorkspaceConfiguredStream): boolean =>
-  getConfiguredStreamKind(stream) === 'desktop' ||
-  getConfiguredStreamKind(stream) === 'browser' ||
-  getConfiguredStreamKind(stream) === 'app';
-
-const isSuppressedNewChatConfiguredStream = (stream: WorkspaceConfiguredStream): boolean => {
-  const identifiers = [stream.id, stream.alias, stream.displayName, stream.appId]
-    .map(value => (typeof value === 'string' ? value.trim().toLowerCase() : ''))
-    .filter(Boolean);
-  return identifiers.some(
-    identifier =>
-      identifier.includes('mobile-dev') ||
-      identifier.includes('mobile-simulator') ||
-      identifier.includes('ios-simulator') ||
-      identifier.includes('simulator') ||
-      identifier.includes('logs') ||
-      identifier.endsWith('-log')
-  );
+  return {streamId: 'initial-desktop', displayName: surface.displayName, alias: 'desktop',
+    appId: WELL_KNOWN_APP_IDS.DESKTOP, appName: 'Desktop', appIcon: null,
+    windowId: 'initial-desktop', windowName: 'Desktop', sessionId, employeeId,
+    timestamp: now, createdAt: now, updatedAt: now, status: 'running', type: 'desktop',
+    frames: [], annotations: [], ...overrides} as LiveStream;
 };
 
 const isTerminalLiveStream = (stream: LiveStream): boolean => {
@@ -961,63 +493,6 @@ const isVisualLiveStream = (stream: LiveStream): boolean => {
   }
   return isDesktopLiveStream(stream) || stream.type === 'browser' || stream.type === 'app';
 };
-
-const shouldHideLiveStreamFromNewChatStage = (
-  stream: LiveStream,
-  hiddenConfiguredStreams: WorkspaceConfiguredStream[]
-): boolean =>
-  hiddenConfiguredStreams.some(configuredStream =>
-    configuredStreamHasLiveMatch(configuredStream, [stream])
-  );
-
-const getMaxAutostartWorkspaceVisualStreams = (value: unknown): number => {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
-    return Number.POSITIVE_INFINITY;
-  }
-  return Math.floor(value);
-};
-
-const getConfiguredStreamAutostartPriority = (stream: WorkspaceConfiguredStream): number => {
-  const streamKind = getConfiguredStreamKind(stream);
-  if (streamKind === 'browser') {
-    return 0;
-  }
-  if (streamKind === 'app') {
-    return 1;
-  }
-  if (streamKind === 'desktop') {
-    return 2;
-  }
-  if (streamKind === 'terminal' || streamKind === 'terminal-log') {
-    return 3;
-  }
-  return 3;
-};
-
-const getConfiguredStreamAutostartDelayMs = (
-  stream: WorkspaceConfiguredStream,
-  index: number
-): number => {
-  if (typeof stream.autostartDelayMs === 'number' && Number.isFinite(stream.autostartDelayMs)) {
-    return Math.max(0, stream.autostartDelayMs);
-  }
-  const streamKind = getConfiguredStreamKind(stream);
-  if (streamKind === 'browser') {
-    return index === 0 ? 1000 : 3000;
-  }
-  if (streamKind === 'app') {
-    return 8000;
-  }
-  if (streamKind === 'terminal' || streamKind === 'terminal-log') {
-    return 10000 + index * 2000;
-  }
-  return 0;
-};
-
-const waitForConfiguredStreamAutostart = (delayMs: number): Promise<void> =>
-  new Promise(resolve => {
-    window.setTimeout(resolve, delayMs);
-  });
 
 const upsertLiveStreamMetadata = async ({
   sessionId,
@@ -1143,7 +618,7 @@ type NewChatFocusedStreamStageProps = {
   primaryStream: LiveStream | null;
   streamControlSessionId: string | null;
   employeeId?: string | null;
-  primaryConfiguredStream: WorkspaceConfiguredStream | null;
+  primaryConfiguredStream: DesktopPendingStream | null;
   primaryLaunchState?: 'starting' | 'error' | null;
   primaryLaunchMessage?: string | null;
   chatOpen: boolean;
@@ -1495,7 +970,7 @@ const collectEmailTriggerMailboxes = (
     });
 };
 
-type WorkspaceAssistantOption = {
+type EmployeeAssistantOption = {
   id: string;
   name?: string;
   shortDescription?: string;
@@ -1503,7 +978,7 @@ type WorkspaceAssistantOption = {
   examplePhrases?: ExamplePhraseWithTags[];
 };
 
-const toWorkspaceAssistantExamplePhrases = (phrases: unknown): ExamplePhraseWithTags[] =>
+const toEmployeeExamplePhrases = (phrases: unknown): ExamplePhraseWithTags[] =>
   normalizeExamplePhraseList(
     (() => {
       if (!Array.isArray(phrases)) {
@@ -1545,7 +1020,7 @@ const toWorkspaceAssistantExamplePhrases = (phrases: unknown): ExamplePhraseWith
 
 const matchesPrimaryAssistantEmployeeId = (
   expectedEmployeeId: string,
-  agent: Pick<WorkspaceAssistantOption, 'id'>
+  agent: Pick<EmployeeAssistantOption, 'id'>
 ): boolean => {
   const normalizedExpected = normalizePrimaryAssistantEmployeeId(expectedEmployeeId)?.toLowerCase();
   if (!normalizedExpected) {
@@ -1561,17 +1036,7 @@ const isSystemAgent = (agent: { id?: string; categories?: string[] | null | unde
   agent.id === MYRA_PERSONALIZATION_EMPLOYEE_ID ||
   (agent.categories ?? []).some(category => category === 'System');
 
-const isDefaultWorkspaceOnlyAgent = (
-  agent: { id?: string; name?: string | null | undefined },
-  isReferenceWorkspace: boolean
-): boolean => {
-  if (!isReferenceWorkspace) {
-    return false;
-  }
-  return agent.id === ROOT_EMPLOYEE_ID;
-};
-
-const stripTrailingWorkspaceSuffix = (value: string | null | undefined): string => {
+const normalizeEmployeeDisplayName = (value: string | null | undefined): string => {
   if (typeof value !== 'string') {
     return '';
   }
@@ -1653,7 +1118,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const isChatPageActive = usePageStore(state =>
     ['new-chat', 'home', 'chat'].includes(state.currentView)
   );
-  const canStartWorkspaceStreams = isDocumentVisible && isChatPageActive;
+  const canStartDesktopStream = isDocumentVisible && isChatPageActive;
   const [desktopBrowserShortcutKey, setDesktopBrowserShortcutKey] =
     React.useState<DesktopBrowserShortcutKey | null>(null);
   const remoteHeaderDevices = useRemoteBootstrapStore(state => state.remoteHeaderDevices);
@@ -1803,47 +1268,17 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const replaceRemoteRoute = useRemoteRouteStore(state => state.replaceRoute);
   const pushRemoteRoute = useRemoteRouteStore(state => state.pushRoute);
   const {
-    references,
-    refreshing: refreshingWorkspaces,
-    refreshWorkspaces,
-    selectedWorkspace,
-    isResolvingRoutedWorkspace,
-    forcedReferenceId,
-    headerWorkspaces: remoteHeaderWorkspaces,
-    selectedHeaderWorkspaceId: selectedRemoteHeaderWorkspaceId,
+    refreshEmployees,
+    selectedEmployee,
     isRemoteScopedPage,
     deviceId: taskRouteDeviceId,
     primaryEmployeeId: taskRouteEmployeeId,
-  } = useRemoteWorkspaceSelection();
-  const {
-    workspaces: allHeaderWorkspaces,
-    refreshWorkspaces: refreshAllHeaderWorkspaces,
-    refreshing: refreshingAllHeaderWorkspaces,
-  } = useWorkspace();
-  const isDefaultSelectedWorkspace = isDefaultWorkspace(selectedWorkspace);
-  const canonicalSelectedWorkspaceId = isDefaultSelectedWorkspace
-    ? null
-    : resolveWorkspaceCanonicalId(selectedWorkspace);
-  const selectedWorkspaceTaskScopeId =
-    canonicalSelectedWorkspaceId;
-  const effectiveRemoteWorkspaceTaskScopeId = React.useMemo(
-    () => selectedWorkspaceTaskScopeId, [selectedWorkspaceTaskScopeId]
-  );
+  } = useRemoteEmployeeSelection();
   const effectiveRemoteDeviceId = nativeAgent ? (isMobileNativeRuntimeView() ? mobileNativeRuntimeDeviceId() : `agent:${nativeAgent.id}`) : resolveSelectedRemoteDesktopDeviceId({
     headerDeviceId: remoteHeaderSelectedDeviceId,
     routeDeviceId,
     scopeDeviceId: remoteScopeDeviceId,
   });
-  const referencesBySlug = React.useMemo(() => createReferencesBySlug(references), [references]);
-  const computerBootstrapScopeId =
-    isRemoteScopedPage && effectiveRemoteWorkspaceTaskScopeId
-      ? effectiveRemoteWorkspaceTaskScopeId
-      : isDefaultSelectedWorkspace
-        ? null
-        : canonicalSelectedWorkspaceId;
-  const computerBootstrapResources = useComputerBootstrapResources(
-    computerBootstrapScopeId
-  );
   const [installedEmployee, setInstalledEmployee] = React.useState<{deviceId: string | null; id: string} | null>(null);
   const installedLocalEmployeeId = installedEmployee?.deviceId === (effectiveRemoteDeviceId ?? null)
     ? installedEmployee?.id ?? null : null;
@@ -1860,50 +1295,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
     }).catch(error => console.warn('[NewChatPage] Failed to discover installed employee:', error));
     return () => { active = false; };
   }, [nativeAgent, effectiveRemoteDeviceId, isRemoteScopedPage, remoteScopeAuthReady]);
-  const primaryAssistantId = React.useMemo(() => {
-    if (nativeAgent) return nativeAgent.id;
-    if (isRemoteScopedPage && installedLocalEmployeeId) return installedLocalEmployeeId;
-    const normalizedPrimaryAssistantId = normalizePrimaryAssistantEmployeeId(
-      selectedWorkspace.primaryAssistantEmployeeId
-    );
-    const resolvedRemotePrimaryAssistantId = normalizePrimaryAssistantEmployeeId(
-      remoteResolvedContext?.resolvedEmployeeId
-    );
-    const resourcePrimaryAssistantId =
-      isRemoteScopedPage && computerBootstrapResources.agents.length > 0
-        ? normalizePrimaryAssistantEmployeeId(computerBootstrapResources.agents[0]?.id)
-        : null;
-    if (!isDefaultSelectedWorkspace) {
-      // The authenticated runtime resolves the assistant for the selected device.
-      // A workspace's first agent is its default, not the owner of every device.
-      // Code resources still take precedence over stale stored workspace defaults.
-      return (
-        resolvedRemotePrimaryAssistantId ||
-        resourcePrimaryAssistantId ||
-        normalizedPrimaryAssistantId ||
-        ROOT_EMPLOYEE_ID
-      );
-    }
-    if (isRemoteScopedLocation()) {
-      // Personal devices have an installed employee, independently of company
-      // metadata. Never dispatch a template ID while native discovery loads.
-      return [installedLocalEmployeeId, resolvedRemotePrimaryAssistantId,
-        normalizedPrimaryAssistantId, resourcePrimaryAssistantId]
-        .find(id => id && id !== ROOT_EMPLOYEE_ID) || '';
-    }
-    // The template ID is not a native employee identity. Wait for the runtime's
-    // installed metadata rather than dispatching requests with a stale default.
-    if (isElectronDesktopContext()) return installedLocalEmployeeId || '';
-    return normalizedPrimaryAssistantId || ROOT_EMPLOYEE_ID;
-  }, [
-    installedLocalEmployeeId,
-    nativeAgent,
-    isDefaultSelectedWorkspace,
-    isRemoteScopedPage,
-    remoteResolvedContext?.resolvedEmployeeId,
-    selectedWorkspace,
-    computerBootstrapResources.agents,
-  ]);
+  const primaryAssistantId = nativeAgent?.id || installedLocalEmployeeId ||
+    (remoteResolvedContext?.deviceId === effectiveRemoteDeviceId ? remoteResolvedContext.resolvedEmployeeId : null) || '';
   const [remotePrimaryAssistant, setRemotePrimaryAssistant] = React.useState<ApiAgent | null>(null);
   const endpointAssistantId = resolvedRemoteAssistantId({
     authReady: remoteScopeAuthReady,
@@ -1913,7 +1306,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const endpointRootAssistantReady = isRemoteScopedPage &&
     endpointAssistantId === ROOT_EMPLOYEE_ID && remotePrimaryAssistant?.id === ROOT_EMPLOYEE_ID;
   React.useEffect(() => {
-    if (!isRemoteScopedLocation() || isDefaultSelectedWorkspace) {
+    if (!isRemoteScopedLocation()) {
       setRemotePrimaryAssistant(null);
       return;
     }
@@ -1935,135 +1328,16 @@ export const NewChatPage = React.memo(function NewChatPage() {
     return () => {
       cancelled = true;
     };
-  }, [endpointAssistantId, isDefaultSelectedWorkspace, primaryAssistantId, selectedWorkspace.id]);
-  const workspaceAgents = React.useMemo<WorkspaceAssistantOption[]>(() => {
+  }, [endpointAssistantId, primaryAssistantId, selectedEmployee.id]);
+  const availableEmployees = React.useMemo<EmployeeAssistantOption[]>(() => {
     if (nativeAgent) return [{
       id: nativeAgent.id,
       name: nativeAgent.name,
-      examplePhrases: toWorkspaceAssistantExamplePhrases(nativeAgent.examplePhrases),
+      examplePhrases: toEmployeeExamplePhrases(nativeAgent.examplePhrases),
       ...(nativeAgent.shortDescription ? {shortDescription: nativeAgent.shortDescription} : {}),
       ...(nativeAgent.description ? {description: nativeAgent.description} : {}),
     }];
-    const shouldUseWorkspaceResourceAgents =
-      !isDefaultSelectedWorkspace ||
-      (isRemoteScopedPage &&
-        computerBootstrapScopeId &&
-        computerBootstrapResources.agents.length > 0);
-    if (shouldUseWorkspaceResourceAgents) {
-      const resourceAgents = computerBootstrapResources.agents.map(resource => {
-        const isPrimaryAssistant = matchesPrimaryAssistantEmployeeId(primaryAssistantId, {
-          id: resource.id,
-        });
-        const description = isPrimaryAssistant
-          ? remoteResolvedContext?.resolvedAgentShortDescription?.trim() ||
-            selectedWorkspace.primaryAssistantShortDescription?.trim() ||
-            remotePrimaryAssistant?.shortDescription?.trim() ||
-            remotePrimaryAssistant?.description?.trim() ||
-            resource.description
-          : resource.description;
-        const examplePhrases = isPrimaryAssistant
-          ? Array.isArray(remoteResolvedContext?.resolvedAgentExamplePhrases)
-            ? remoteResolvedContext.resolvedAgentExamplePhrases
-            : Array.isArray(selectedWorkspace.primaryAssistantExamplePhrases)
-              ? selectedWorkspace.primaryAssistantExamplePhrases
-              : remotePrimaryAssistant?.examplePhrases || resource.examplePhrases
-          : resource.examplePhrases;
-        return {
-          id: resource.id,
-          name:
-            (isPrimaryAssistant ? remoteResolvedContext?.resolvedAgentName?.trim() : null) ||
-            (isPrimaryAssistant ? selectedWorkspace.primaryAssistantName?.trim() : null) ||
-            (isPrimaryAssistant ? remotePrimaryAssistant?.name?.trim() : null) ||
-            resource.name,
-          ...(description ? { shortDescription: description, description } : {}),
-          ...(examplePhrases
-            ? { examplePhrases: toWorkspaceAssistantExamplePhrases(examplePhrases) }
-            : {}),
-        };
-      });
-      if (
-        remotePrimaryAssistant &&
-        resourceAgents.length === 0 &&
-        primaryAssistantId.trim().length > 0
-      ) {
-        const description =
-          selectedWorkspace.primaryAssistantShortDescription?.trim() ||
-          remotePrimaryAssistant.shortDescription?.trim() ||
-          remotePrimaryAssistant.description?.trim();
-        resourceAgents.push({
-          id: primaryAssistantId,
-          name:
-            selectedWorkspace.primaryAssistantName?.trim() ||
-            remotePrimaryAssistant.name?.trim() ||
-            'Assistant',
-          ...(description ? { shortDescription: description, description } : {}),
-          ...((
-            Array.isArray(selectedWorkspace.primaryAssistantExamplePhrases)
-              ? selectedWorkspace.primaryAssistantExamplePhrases
-              : remotePrimaryAssistant.examplePhrases
-          )
-            ? {
-                examplePhrases: toWorkspaceAssistantExamplePhrases(
-                  Array.isArray(selectedWorkspace.primaryAssistantExamplePhrases)
-                    ? selectedWorkspace.primaryAssistantExamplePhrases
-                    : remotePrimaryAssistant.examplePhrases
-                ),
-              }
-            : {}),
-        });
-      }
-      const hasPrimaryResourceAgent = resourceAgents.some(agent =>
-        matchesPrimaryAssistantEmployeeId(primaryAssistantId, agent)
-      );
-      if (
-        !hasPrimaryResourceAgent &&
-        isRemoteScopedLocation() &&
-        primaryAssistantId.trim().length > 0
-      ) {
-        const description =
-          remoteResolvedContext?.resolvedAgentShortDescription?.trim() ||
-          selectedWorkspace.primaryAssistantShortDescription?.trim() ||
-          remotePrimaryAssistant?.shortDescription?.trim() ||
-          remotePrimaryAssistant?.description?.trim();
-        const examplePhrases = Array.isArray(remoteResolvedContext?.resolvedAgentExamplePhrases)
-          ? remoteResolvedContext.resolvedAgentExamplePhrases
-          : Array.isArray(selectedWorkspace.primaryAssistantExamplePhrases)
-            ? selectedWorkspace.primaryAssistantExamplePhrases
-            : remotePrimaryAssistant?.examplePhrases;
-        resourceAgents.unshift({
-          id: primaryAssistantId,
-          name:
-            remoteResolvedContext?.resolvedAgentName?.trim() ||
-            selectedWorkspace.primaryAssistantName?.trim() ||
-            remotePrimaryAssistant?.name?.trim() ||
-            'Assistant',
-          ...(description ? { shortDescription: description, description } : {}),
-          ...(examplePhrases
-            ? { examplePhrases: toWorkspaceAssistantExamplePhrases(examplePhrases) }
-            : {}),
-        });
-      }
-      const primaryAgent =
-        resourceAgents.find(agent => matchesPrimaryAssistantEmployeeId(primaryAssistantId, agent)) ||
-        null;
-      const orderedAgents = primaryAgent
-        ? [primaryAgent, ...resourceAgents.filter(agent => agent.id !== primaryAgent.id)]
-        : resourceAgents;
-      const seen = new Set<string>();
-      return orderedAgents.filter(agent => {
-        if (!agent.id || seen.has(agent.id) || isDefaultWorkspaceOnlyAgent(agent, true)) {
-          return false;
-        }
-        seen.add(agent.id);
-        return true;
-      });
-    }
-
-    const scopedAgents = agents.filter(agent =>
-      matchesWorkspaceAgent(agent, selectedWorkspace, {
-        referencesBySlug,
-      })
-    );
+    const scopedAgents = agents;
     const sortedAgents = [...scopedAgents].sort((left, right) => {
       const leftSystemRank = isSystemAgent(left) ? 0 : 1;
       const rightSystemRank = isSystemAgent(right) ? 0 : 1;
@@ -2090,26 +1364,26 @@ export const NewChatPage = React.memo(function NewChatPage() {
             id: primaryAssistantId,
             name:
               remoteResolvedContext?.resolvedAgentName?.trim() ||
-              selectedWorkspace.primaryAssistantName?.trim() ||
+              selectedEmployee.name?.trim() ||
               'Assistant',
             ...(remoteResolvedContext?.resolvedAgentShortDescription?.trim() ||
-            selectedWorkspace.primaryAssistantShortDescription?.trim()
+            selectedEmployee.shortDescription?.trim()
               ? {
                   shortDescription:
                     remoteResolvedContext?.resolvedAgentShortDescription?.trim() ||
-                    selectedWorkspace.primaryAssistantShortDescription?.trim(),
+                    selectedEmployee.shortDescription?.trim(),
                   description:
                     remoteResolvedContext?.resolvedAgentShortDescription?.trim() ||
-                    selectedWorkspace.primaryAssistantShortDescription?.trim(),
+                    selectedEmployee.shortDescription?.trim(),
                 }
               : {}),
             ...(Array.isArray(remoteResolvedContext?.resolvedAgentExamplePhrases) ||
-            Array.isArray(selectedWorkspace.primaryAssistantExamplePhrases)
+            Array.isArray(selectedEmployee.examplePhrases)
               ? {
-                  examplePhrases: toWorkspaceAssistantExamplePhrases(
+                  examplePhrases: toEmployeeExamplePhrases(
                     Array.isArray(remoteResolvedContext?.resolvedAgentExamplePhrases)
                       ? remoteResolvedContext.resolvedAgentExamplePhrases
-                      : selectedWorkspace.primaryAssistantExamplePhrases
+                      : selectedEmployee.examplePhrases
                   ),
                 }
               : {}),
@@ -2125,7 +1399,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       if (
         !agent?.id ||
         seen.has(agent.id) ||
-        isDefaultWorkspaceOnlyAgent(agent, !isDefaultSelectedWorkspace)
+        false
       ) {
         return false;
       }
@@ -2136,16 +1410,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
     nativeAgent,
     agents,
     primaryAssistantId,
-    referencesBySlug,
-    remotePrimaryAssistant,
+        remotePrimaryAssistant,
     remoteResolvedContext?.resolvedAgentExamplePhrases,
     remoteResolvedContext?.resolvedAgentName,
     remoteResolvedContext?.resolvedAgentShortDescription,
-    selectedWorkspace,
-    isDefaultSelectedWorkspace,
+    selectedEmployee,
     isRemoteScopedPage,
-    computerBootstrapScopeId,
-    computerBootstrapResources.agents,
   ]);
   const routeRequestedChatEmployeeId = React.useMemo(
     () => nativeAgent?.id ?? normalizeSessionEmployeeId(routeEmployeeId) ?? normalizeSessionEmployeeId(routeSessionInitEmployeeId),
@@ -2156,7 +1426,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       buildRemoteEmployeeSelectionScopeKey({
         deviceId: effectiveRemoteDeviceId,
       }),
-    [effectiveRemoteDeviceId, effectiveRemoteWorkspaceTaskScopeId, selectedWorkspaceTaskScopeId]
+    [effectiveRemoteDeviceId]
   );
   const resolveSelectedEmployeeId = React.useCallback(
     () => {
@@ -2213,16 +1483,15 @@ export const NewChatPage = React.memo(function NewChatPage() {
     selectedEmployeeScopeKey,
   ]);
   const selectedAssistant = React.useMemo(
-    () => workspaceAgents.find(agent => agent.id === selectedAssistantId) || null,
-    [selectedAssistantId, workspaceAgents]
+    () => availableEmployees.find(agent => agent.id === selectedAssistantId) || null,
+    [selectedAssistantId, availableEmployees]
   );
   React.useEffect(() => {
     if (
       !isRemoteScopedPage ||
-      isResolvingRoutedWorkspace ||
       !selectedAssistantId ||
       selectedAssistant ||
-      workspaceAgents.length === 0
+      availableEmployees.length === 0
     ) {
       return;
     }
@@ -2232,26 +1501,21 @@ export const NewChatPage = React.memo(function NewChatPage() {
     // recover to its primary/first valid employee instead of trapping the user
     // behind a repair card for an agent that cannot exist in this workspace.
     const nextAssistant =
-      workspaceAgents.find(agent =>
-        computerBootstrapResources.agents.some(resource => resource.id === agent.id)
-      ) ?? workspaceAgents[0];
+      availableEmployees[0];
     if (nextAssistant?.id && nextAssistant.id !== selectedAssistantId) {
       setSelectedAssistantId(nextAssistant.id);
     }
   }, [
     isRemoteScopedPage,
-    isResolvingRoutedWorkspace,
     selectedAssistant,
     selectedAssistantId,
-    workspaceAgents,
-    computerBootstrapResources.agents,
+    availableEmployees,
   ]);
   const selectedEmployeeRepairNeeded = Boolean(
     isRemoteScopedPage &&
     selectedAssistantId &&
-    workspaceAgents.length > 0 &&
-    !selectedAssistant &&
-    !isResolvingRoutedWorkspace
+    availableEmployees.length > 0 &&
+    !selectedAssistant
   );
   const themedEmployeeId =
     (isRemoteScopedPage
@@ -2335,20 +1599,20 @@ export const NewChatPage = React.memo(function NewChatPage() {
     });
     return () => cancelAnimationFrame(frame);
   }, []);
-  const workspaceLaunchEmployeeId = React.useMemo(() => {
+  const installedLaunchEmployeeId = React.useMemo(() => {
     const candidates = [sessionLaunchEmployeeId, primaryAssistantId];
     for (const candidate of candidates) {
       const trimmed = typeof candidate === 'string' ? candidate.trim() : '';
       if (!trimmed) {
         continue;
       }
-      if (!isDefaultSelectedWorkspace && trimmed === ROOT_EMPLOYEE_ID && !endpointRootAssistantReady) {
+      if (trimmed === ROOT_EMPLOYEE_ID && !endpointRootAssistantReady) {
         continue;
       }
       return trimmed;
     }
     return null;
-  }, [endpointRootAssistantReady, isDefaultSelectedWorkspace, primaryAssistantId, sessionLaunchEmployeeId]);
+  }, [endpointRootAssistantReady, primaryAssistantId, sessionLaunchEmployeeId]);
   const remoteScopedAgentReady =
     !isRemoteScopedRoute || Boolean(effectiveRemoteDeviceId || routeDeviceId);
   const stableSessionLaunchEmployeeId = remoteScopedChatAgentReady ? sessionLaunchEmployeeId : null;
@@ -2453,28 +1717,23 @@ export const NewChatPage = React.memo(function NewChatPage() {
     mountedConcreteChatRuntimeSessionRef.current !== concreteRouteSessionId &&
     !hasScopedOptimisticConcreteChatSurface
   );
-  const shouldShowWorkspaceLoading =
+  const shouldShowEmployeeLoading =
     isRemoteScopedPage && !hasConcreteChatRoute && !effectiveRemoteDeviceId;
   const employeeConnectionPending =
-    isRemoteScopedPage && (shouldShowWorkspaceLoading || !remoteScopedDesktopStreamAuthReady);
+    isRemoteScopedPage && (shouldShowEmployeeLoading || !remoteScopedDesktopStreamAuthReady);
   React.useEffect(() => {
     if (typeof window === 'undefined' || !isRemoteScopedPage) {
       return;
     }
     (window as any).__AGLIT_MAIN_DEBUG__ = {
       sourceMarker: 'NewChatPage',
-      shouldShowWorkspaceLoading,
-      isResolvingRoutedWorkspace,
-      remoteScopedAgentReady,
-      selectedWorkspaceTaskScopeId,
-      effectiveRemoteWorkspaceTaskScopeId,
+      shouldShowEmployeeLoading,
+        remoteScopedAgentReady,
       sessionLaunchEmployeeId,
       primaryAssistantId,
       selectedAssistantId,
-      workspaceAgentCount: workspaceAgents.length,
-      workspaceReferenceAgentCount: computerBootstrapResources.agents.length,
-      isDefaultSelectedWorkspace,
-      selectedWorkspaceId: selectedWorkspace.id,
+      workspaceAgentCount: availableEmployees.length,
+        selectedEmployeeId: selectedEmployee.id,
       routeDeviceId,
       remoteScopeDeviceId,
       remoteHeaderSelectedDeviceId,
@@ -2489,9 +1748,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     };
   }, [
     employeeId,
-    isDefaultSelectedWorkspace,
     isRemoteScopedPage,
-    isResolvingRoutedWorkspace,
     primaryAssistantId,
     remoteHeaderSelectedDeviceId,
     remoteResolvedContext,
@@ -2499,12 +1756,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
     remoteScopedAgentReady,
     routeDeviceId,
     selectedAssistantId,
-    selectedWorkspace.id,
-    effectiveRemoteWorkspaceTaskScopeId,
-    selectedWorkspaceTaskScopeId,
-    shouldShowWorkspaceLoading,
-    workspaceAgents.length,
-    computerBootstrapResources.agents.length,
+    selectedEmployee.id,
+    shouldShowEmployeeLoading,
+    availableEmployees.length,
   ]);
   const selectedAgentRecord = React.useMemo(
     () => agents.find(candidate => candidate.id === employeeId) || null,
@@ -2517,29 +1771,15 @@ export const NewChatPage = React.memo(function NewChatPage() {
       ) || null,
     [agents, primaryAssistantId]
   );
-  const referencePrimaryAgent = React.useMemo(
-    () =>
-      !isDefaultSelectedWorkspace
-        ? (computerBootstrapResources.agents.find(agent =>
-            matchesPrimaryAssistantEmployeeId(primaryAssistantId, { id: agent.id })
-          ) ?? null)
-        : null,
-    [isDefaultSelectedWorkspace, primaryAssistantId, computerBootstrapResources.agents]
-  );
-  const referencePrimaryAgentName = referencePrimaryAgent?.name;
   const selectedAgentRecordName = selectedAgentRecord?.name?.trim();
-  const selectedAgentRecordDescription =
-    selectedAgentRecord?.shortDescription?.trim() || selectedAgentRecord?.description?.trim();
   const agentDisplayName =
     nativeAgent ? nativeAgent.name?.trim() || 'Your mini computer' :
     (employeeId === primaryAssistantId
-      ? stripTrailingWorkspaceSuffix(selectedWorkspace.primaryAssistantName) ||
-        stripTrailingWorkspaceSuffix(remotePrimaryAssistant?.name?.trim()) ||
-        stripTrailingWorkspaceSuffix(referencePrimaryAgentName) ||
-        'Assistant'
+      ? normalizeEmployeeDisplayName(selectedEmployee.name) ||
+        normalizeEmployeeDisplayName(remotePrimaryAssistant?.name?.trim()) ||
+                'Assistant'
       : selectedAssistant?.name?.trim() || selectedAgentRecordName) ||
-    stripTrailingWorkspaceSuffix(referencePrimaryAgentName) ||
-    stripTrailingWorkspaceSuffix(selectedWorkspace.primaryAssistantName) ||
+        normalizeEmployeeDisplayName(selectedEmployee.name) ||
     'Assistant';
   const openAgentConfigForTarget = useAgentConfigStore(state => state.openForTarget);
   React.useEffect(() => {
@@ -2552,53 +1792,16 @@ export const NewChatPage = React.memo(function NewChatPage() {
     window.addEventListener('aglit-remote-agent-settings-request', openRemoteSettings);
     return () => window.removeEventListener('aglit-remote-agent-settings-request', openRemoteSettings);
   }, [openAgentConfigForTarget]);
-
-  const agentDescription = React.useMemo(() => {
-    if (nativeAgent) return nativeAgent.shortDescription?.trim() || nativeAgent.description?.trim() || '';
-    const workspaceDescription =
-      employeeId === primaryAssistantId
-        ? selectedWorkspace.primaryAssistantShortDescription?.trim()
-        : undefined;
-    const referencePrimaryAgentDescription = referencePrimaryAgent?.description?.trim();
-    const selectedAssistantDescription =
-      selectedAssistant?.shortDescription?.trim() ||
-      selectedAssistant?.description?.trim() ||
-      selectedAgentRecordDescription;
-    const remoteAssistantDescription =
-      employeeId === primaryAssistantId
-        ? remotePrimaryAssistant?.shortDescription?.trim() ||
-          remotePrimaryAssistant?.description?.trim()
-        : undefined;
-    return (
-      workspaceDescription ||
-      remoteAssistantDescription ||
-      referencePrimaryAgentDescription ||
-      selectedAssistantDescription ||
-      ''
-    );
-  }, [
-    nativeAgent,
-    employeeId,
-    primaryAssistantId,
-    referencePrimaryAgent?.description,
-    remotePrimaryAssistant?.description,
-    remotePrimaryAssistant?.name,
-    remotePrimaryAssistant?.shortDescription,
-    selectedAgentRecordDescription,
-    selectedAssistant?.description,
-    selectedAssistant?.shortDescription,
-    selectedWorkspace.primaryAssistantShortDescription,
-  ]);
   const isResolvedPrimaryAssistant = Boolean(
     remoteResolvedContext?.resolvedEmployeeId &&
     matchesPrimaryAssistantEmployeeId(primaryAssistantId, {
       id: remoteResolvedContext.resolvedEmployeeId,
     })
   );
-  const normalizedPrimaryAssistantName = stripTrailingWorkspaceSuffix(
-    selectedWorkspace.primaryAssistantName ||
+  const normalizedPrimaryAssistantName = normalizeEmployeeDisplayName(
+    selectedEmployee.name ||
       remotePrimaryAssistant?.name ||
-      referencePrimaryAgentName
+      primaryAssistantAgentRecord?.name
   )?.toLowerCase();
   const isNamedPrimaryAssistant =
     Boolean(normalizedPrimaryAssistantName) &&
@@ -2607,17 +1810,16 @@ export const NewChatPage = React.memo(function NewChatPage() {
       selectedAssistant?.name,
       selectedAgentRecordName,
     ].some(
-      name => stripTrailingWorkspaceSuffix(name)?.toLowerCase() === normalizedPrimaryAssistantName
+      name => normalizeEmployeeDisplayName(name)?.toLowerCase() === normalizedPrimaryAssistantName
     );
-  const fallbackWorkspaceExamplePhrases =
-    !isDefaultSelectedWorkspace ||
+  const fallbackEmployeeExamplePhrases =
     matchesPrimaryAssistantEmployeeId(primaryAssistantId, { id: employeeId }) ||
     isResolvedPrimaryAssistant ||
     isNamedPrimaryAssistant
-      ? selectedWorkspace.primaryAssistantExamplePhrases
+      ? selectedEmployee.examplePhrases
       : undefined;
   const fallbackPrimaryAssistantAgentExamplePhrases =
-    fallbackWorkspaceExamplePhrases !== undefined
+    fallbackEmployeeExamplePhrases !== undefined
       ? primaryAssistantAgentRecord?.examplePhrases
       : undefined;
   const agentExamplePhrases = React.useMemo(
@@ -2627,15 +1829,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
         selectedAgentRecord?.examplePhrases,
         remoteResolvedContext?.resolvedAgentExamplePhrases,
         remotePrimaryAssistant?.examplePhrases,
-        referencePrimaryAgent?.examplePhrases,
-        fallbackWorkspaceExamplePhrases,
+        fallbackEmployeeExamplePhrases,
         fallbackPrimaryAssistantAgentExamplePhrases
       ),
     [
       nativeAgent,
-      fallbackWorkspaceExamplePhrases,
+      fallbackEmployeeExamplePhrases,
       fallbackPrimaryAssistantAgentExamplePhrases,
-      referencePrimaryAgent?.examplePhrases,
       remoteResolvedContext?.resolvedAgentExamplePhrases,
       remotePrimaryAssistant?.examplePhrases,
       selectedAgentRecord?.examplePhrases,
@@ -2662,43 +1862,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     }
     return `Message ${agentDisplayName}`;
   }, [agentDisplayName, rotatingComposerExamplePhrase]);
-  const missingWorkspaceAgentsRefreshRef = React.useRef<string | null>(null);
-  React.useEffect(() => {
-    if (isDefaultSelectedWorkspace) {
-      missingWorkspaceAgentsRefreshRef.current = null;
-      return;
-    }
-    if (workspaceAgents.length > 0 && primaryAssistantAgentRecord) {
-      missingWorkspaceAgentsRefreshRef.current = null;
-      return;
-    }
-    if (missingWorkspaceAgentsRefreshRef.current === selectedWorkspace.id) {
-      return;
-    }
-    missingWorkspaceAgentsRefreshRef.current = selectedWorkspace.id;
-    void refreshAgents({ force: true }).catch(error => {
-      console.warn('[NewChatPage] Failed to refresh missing workspace agents:', error);
-    });
-  }, [
-    isDefaultSelectedWorkspace,
-    primaryAssistantAgentRecord,
-    refreshAgents,
-    selectedWorkspace.id,
-    workspaceAgents.length,
-  ]);
-  const scopedTasks = React.useMemo(
-    () =>
-      tasks.filter(task => {
-        if (task.isSystemTask === true) {
-          return false;
-        }
-        if (isRemoteScopedPage || !isDefaultSelectedWorkspace) {
-          return true;
-        }
-        return matchesWorkspace(resolveManagedTaskSource(task), selectedWorkspace);
-      }),
-    [isDefaultSelectedWorkspace, isRemoteScopedPage, selectedWorkspace, tasks]
-  );
+  const scopedTasks = React.useMemo(() => tasks.filter(task => task.isSystemTask !== true), [tasks]);
   const emailTriggerMailboxes = React.useMemo(
     () =>
       Array.from(
@@ -2847,11 +2011,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
     string | null
   >(null);
   const [fullscreenLiveStreamId, setFullscreenLiveStreamId] = React.useState<string | null>(null);
-  const [configuredStreamLaunchState, setConfiguredStreamLaunchState] = React.useState<
-    Record<string, 'starting' | 'error'>
-  >({});
-  const configuredStreamAutostartKeysRef = React.useRef<Set<string>>(new Set());
-  const configuredSideStreamAutostartKeysRef = React.useRef<Set<string>>(new Set());
   const [preservedStreamSessionId, setPreservedStreamSessionId] = React.useState<string | null>(
     null
   );
@@ -2867,11 +2026,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
       }
     >
   >({});
-  const configuredStreamMetadataRepairKeysRef = React.useRef<Set<string>>(new Set());
   const streamSessionIdRef = React.useRef<string | null>(null);
   const chatDrawerElementRef = React.useRef<HTMLElement | null>(null);
   const [chatPanelWidth, setChatPanelWidth] = React.useState(NEW_CHAT_PANEL_DEFAULT_WIDTH_PX);
-  const lastStreamWorkspaceKeyRef = React.useRef<string | null>(null);
+  const lastStreamEmployeeKeyRef = React.useRef<string | null>(null);
   const [chatsDrawerOpen, setChatsDrawerOpen] = React.useState(false);
   const openMiniChat = useWebChatDockStore(state => state.openChat);
   const draftSessionPromiseRef = React.useRef<Promise<string | null> | null>(null);
@@ -2903,9 +2061,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
     nativeAgent,
     useLocalDesktopTransport,
     effectiveRemoteDeviceId,
-    effectiveRemoteWorkspaceTaskScopeId,
     isRemoteScopedRoute,
-    selectedWorkspace.id,
+    selectedEmployee.id,
     stableSessionLaunchEmployeeId,
   ]);
   const isElectronDefaultStreamOnlySession = React.useCallback(
@@ -2948,15 +2105,15 @@ export const NewChatPage = React.memo(function NewChatPage() {
     activeRouteSessionId ?? draftSessionId ?? PENDING_NEW_CHAT_SESSION_KEY;
   const attachmentKey = useAttachmentStorageKey(attachmentSessionId, effectiveRemoteDeviceId);
   const pendingDraftAttachmentKey = useAttachmentStorageKey(PENDING_NEW_CHAT_SESSION_KEY, effectiveRemoteDeviceId);
-  const requestedProjectEmployeeId = workspaceLaunchEmployeeId || sessionLaunchEmployeeId || employeeId;
+  const requestedProjectEmployeeId = installedLaunchEmployeeId || sessionLaunchEmployeeId || employeeId;
   // Project arguments must use the same admitted device owner as their transport,
   // not the template that can be present while New Chat is bootstrapping.
   const projectEmployeeId = isRemoteScopedRoute && !remoteScopeAuthReady ? null
     : requestedProjectEmployeeId === ROOT_EMPLOYEE_ID
       ? (isRemoteScopedRoute ? deviceDesktopEmployeeId : installedLocalEmployeeId)
       : requestedProjectEmployeeId;
-  const projectScopeKey = JSON.stringify([submissionAccount, effectiveRemoteDeviceId ?? 'local', projectEmployeeId, selectedWorkspace.id]);
-  const [projectDirectoryPreference, selectProjectDirectory, registeredProjects, projectPreferenceError] = useNewChatProjectDirectory(projectScopeKey, {employeeId: projectEmployeeId, deviceId: selectedLiveStreamDeviceId, teamId: selectedWorkspace.teamId || undefined});
+  const projectScopeKey = JSON.stringify([submissionAccount, effectiveRemoteDeviceId ?? 'local', projectEmployeeId, selectedEmployee.id]);
+  const [projectDirectoryPreference, selectProjectDirectory, registeredProjects, projectPreferenceError] = useNewChatProjectDirectory(projectScopeKey, {employeeId: projectEmployeeId, deviceId: selectedLiveStreamDeviceId, teamId: selectedEmployee.teamId || undefined});
   const [projectAvailability, setProjectAvailability] = React.useState({ scope: '', available: false });
   const reportProjectAvailability = React.useCallback((available: boolean) => {
     setProjectAvailability({ scope: projectScopeKey, available });
@@ -2966,7 +2123,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const [projectPickerOpen, setProjectPickerOpen] = React.useState(false);
   const createdSessionDirectoriesRef = React.useRef<Record<string, string | null>>({});
   const draftProjectDirectoryRef = React.useRef<string | null>(null);
-  const draftAttachmentScopeKey = JSON.stringify([pendingDraftAttachmentKey, selectedWorkspace.id]);
+  const draftAttachmentScopeKey = JSON.stringify([pendingDraftAttachmentKey, selectedEmployee.id]);
   const draftAttachmentScopeRef = React.useRef({ key: draftAttachmentScopeKey, generation: 0 });
   if (draftAttachmentScopeRef.current.key !== draftAttachmentScopeKey) {
     draftAttachmentScopeRef.current = {
@@ -3229,100 +2386,20 @@ export const NewChatPage = React.memo(function NewChatPage() {
       window.clearTimeout(timerId);
     };
   }, [focusedLiveStream, focusedLiveStreamRequest]);
-  const configuredWorkspaceStreams = React.useMemo(
-    () =>
-      (Array.isArray(selectedWorkspace.runtimeConfig?.startStreams)
-        ? selectedWorkspace.runtimeConfig.startStreams
-        : []
-      )
-        .filter(isWorkspaceConfiguredStream)
-        .filter(
-          (stream, index, streams): stream is WorkspaceConfiguredStream =>
-            streams.findIndex(candidate => candidate.id === stream.id) === index
-        ),
-    [selectedWorkspace.runtimeConfig]
-  );
-  const visibleConfiguredStreams = React.useMemo(
-    () =>
-      configuredWorkspaceStreams.filter(
-        stream => stream.layout !== 'hidden' && !isSuppressedNewChatConfiguredStream(stream)
-      ),
-    [configuredWorkspaceStreams]
-  );
-  const hiddenConfiguredStreams = React.useMemo(
-    () =>
-      configuredWorkspaceStreams.filter(
-        stream => stream.layout === 'hidden' || isSuppressedNewChatConfiguredStream(stream)
-      ),
-    [configuredWorkspaceStreams]
-  );
-  const configuredFocusedStreams = React.useMemo(() => {
-    const defaultFocusedStreamId =
-      typeof selectedWorkspace.runtimeConfig?.defaultFocusedStreamId === 'string'
-        ? selectedWorkspace.runtimeConfig.defaultFocusedStreamId.trim()
-        : '';
-    const focused = visibleConfiguredStreams.filter(
-      stream =>
-        stream.id === defaultFocusedStreamId ||
-        stream.layout === 'focused' ||
-        (!defaultFocusedStreamId && stream.layout !== 'side')
-    );
-    return focused.length > 0 ? focused : visibleConfiguredStreams.slice(0, 1);
-  }, [selectedWorkspace.runtimeConfig?.defaultFocusedStreamId, visibleConfiguredStreams]);
-  const configuredDesktopStream = React.useMemo(
-    () =>
-      configuredFocusedStreams.find(stream => getConfiguredStreamKind(stream) === 'desktop') ??
-      visibleConfiguredStreams.find(stream => getConfiguredStreamKind(stream) === 'desktop') ??
-      null,
-    [configuredFocusedStreams, visibleConfiguredStreams]
-  );
-  const configuredDesktopLiveStream = React.useMemo(
-    () =>
-      configuredDesktopStream
-        ? getBestConfiguredLiveStreamMatch(configuredDesktopStream, liveStreams)
-        : null,
-    [configuredDesktopStream, liveStreams]
-  );
-  const canAutostartConfiguredWorkspaceStreams = React.useMemo(() => {
-    if (isRemoteScopedLocation()) return Boolean(effectiveRemoteDeviceId && remoteScopeAuthReady);
-    return !isDefaultSelectedWorkspace;
-  }, [
-    isDefaultSelectedWorkspace,
-    remoteScopeAuthReady,
-    remoteHeaderDevices,
-    effectiveRemoteDeviceId,
-    effectiveRemoteWorkspaceTaskScopeId,
-    selectedWorkspace,
-  ]);
-  const configuredPrimaryLiveStream = React.useMemo(() => {
-    for (const configuredStream of configuredFocusedStreams) {
-      const match = getBestConfiguredLiveStreamMatch(configuredStream, liveStreams);
-      if (match) {
-        return match;
-      }
-    }
-    return null;
-  }, [configuredFocusedStreams, liveStreams]);
-  const hasConfiguredWorkspaceStreams = visibleConfiguredStreams.length > 0;
   const isMobileEmbeddedNewChat = detectMobileEmbed();
   const embeddedLiveStream = React.useMemo(
     () =>
       (isRemoteScopedRoute ? desktopLiveStream : null) ??
       (isAppLikeLiveStream(focusedLiveStream) ? null : focusedLiveStream) ??
-      (isAppLikeLiveStream(configuredPrimaryLiveStream) ? null : configuredPrimaryLiveStream) ??
-      configuredDesktopLiveStream ??
       desktopLiveStream ??
       (isMobileEmbeddedNewChat
         ? (liveStreams.find(isDesktopLiveStream) ?? liveStreams[0] ?? null)
         : null) ??
-      (!hasConfiguredWorkspaceStreams ? liveStreams[0] : null) ??
+      liveStreams[0] ??
       null,
     [
-      configuredDesktopLiveStream,
-      configuredPrimaryLiveStream,
       desktopLiveStream,
       focusedLiveStream,
-      hasConfiguredWorkspaceStreams,
       isMobileEmbeddedNewChat,
       isRemoteScopedRoute,
       liveStreams,
@@ -3343,39 +2420,23 @@ export const NewChatPage = React.memo(function NewChatPage() {
     })
       ? retainedRemoteDesktopStream
       : null);
-  const startScriptsById = React.useMemo(() => {
-    const scripts = new Map<string, NonNullable<AglitWorkspaceStartStream['startScript']>>();
-    const runtimeScripts = selectedWorkspace.runtimeConfig?.startScripts;
-    if (Array.isArray(runtimeScripts)) {
-      for (const script of runtimeScripts) {
-        if (isStartScriptObject(script) && typeof script.id === 'string' && script.id.trim()) {
-          scripts.set(script.id.trim(), script);
-        }
-      }
-    }
-    return scripts;
-  }, [selectedWorkspace.runtimeConfig?.startScripts]);
   React.useEffect(() => {
-    const workspaceKey = `${
-      effectiveRemoteWorkspaceTaskScopeId || selectedWorkspace.id || 'default'
+    const employeeKey = `${
+      effectiveRemoteDeviceId || 'local'
     }:${selectedAssistantId || ''}`;
-    if (lastStreamWorkspaceKeyRef.current === null) {
-      lastStreamWorkspaceKeyRef.current = workspaceKey;
+    if (lastStreamEmployeeKeyRef.current === null) {
+      lastStreamEmployeeKeyRef.current = employeeKey;
       return;
     }
-    if (lastStreamWorkspaceKeyRef.current === workspaceKey) {
+    if (lastStreamEmployeeKeyRef.current === employeeKey) {
       return;
     }
-    lastStreamWorkspaceKeyRef.current = workspaceKey;
+    lastStreamEmployeeKeyRef.current = employeeKey;
     setPreservedStreamSessionId(null);
     setFocusedLiveStreamId(null);
     setFullscreenLiveStreamId(null);
-    setConfiguredStreamLaunchState({});
-    configuredStreamAutostartKeysRef.current.clear();
-    configuredSideStreamAutostartKeysRef.current.clear();
-    configuredStreamMetadataRepairKeysRef.current.clear();
     liveStreamHydrationStateRef.current = {};
-  }, [effectiveRemoteWorkspaceTaskScopeId, selectedAssistantId, selectedWorkspace.id]);
+  }, [effectiveRemoteDeviceId, selectedAssistantId]);
   const expandedLiveStream = React.useMemo(
     () => liveStreams.find(stream => stream.streamId === fullscreenLiveStreamId) ?? null,
     [fullscreenLiveStreamId, liveStreams]
@@ -3472,7 +2533,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     },
     [handleSelectLiveStreamTile]
   );
-  const initialDesktopPlaceholderStream = React.useMemo<WorkspaceConfiguredStream | null>(
+  const initialDesktopPlaceholderStream = React.useMemo<DesktopPendingStream | null>(
     () =>
       isRemoteScopedRoute || isMobileEmbeddedNewChat || useLocalDesktopTransport
         ? ({
@@ -3481,7 +2542,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             type: 'desktop',
             alias: 'desktop',
             layout: 'focused',
-          } as WorkspaceConfiguredStream)
+          } as DesktopPendingStream)
         : null,
     [isMobileEmbeddedNewChat, isRemoteScopedRoute, useLocalDesktopTransport]
   );
@@ -3499,14 +2560,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
     (shouldUseCompactStreamStage ? null : stableEmbeddedLiveStream);
   const streamStagePrimaryConfiguredStream =
     !shouldUseCompactStreamStage && !expandedLiveStream && !streamStagePrimaryStream
-      ? (configuredDesktopStream ?? configuredFocusedStreams[0] ?? initialDesktopPlaceholderStream)
+      ? initialDesktopPlaceholderStream
       : null;
   const hasPrimaryStreamStageSurface = Boolean(
     streamStagePrimaryStream || streamStagePrimaryConfiguredStream
   );
   const streamStagePrimaryLaunchState = streamStagePrimaryConfiguredStream
-    ? (configuredStreamLaunchState[streamStagePrimaryConfiguredStream.id] ??
-      (desktopStreamStartState === 'error' ? 'error' : 'starting'))
+    ? (desktopStreamStartState === 'error' ? 'error' : 'starting')
     : null;
   const isPrimaryStreamStageLoading = streamStagePrimaryLaunchState === 'starting';
   const streamStageStreams = React.useMemo(
@@ -3518,229 +2578,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
           : [],
     [expandedLiveStream, streamStagePrimaryStream]
   );
-  const configuredPreviewPlaceholderStreams = React.useMemo(() => {
-    if (!hasConfiguredWorkspaceStreams || !attachmentSessionId || !employeeId) {
-      return [];
-    }
-    const primaryConfiguredIds = new Set(configuredFocusedStreams.map(stream => stream.id));
-    if (configuredDesktopStream) {
-      primaryConfiguredIds.add(configuredDesktopStream.id);
-    }
-    const placeholders: LiveStream[] = [];
-    for (const configuredStream of visibleConfiguredStreams) {
-      if (primaryConfiguredIds.has(configuredStream.id)) {
-        continue;
-      }
-      if (configuredStreamHasActiveLiveMatch(configuredStream, liveStreams)) {
-        continue;
-      }
-      placeholders.push(
-        buildConfiguredStreamPlaceholder(configuredStream, attachmentSessionId, employeeId, {
-          status:
-            configuredStreamLaunchState[configuredStream.id] === 'error' ? 'error' : 'running',
-        })
-      );
-    }
-    return placeholders;
-  }, [
-    employeeId,
-    attachmentSessionId,
-    configuredDesktopStream,
-    configuredFocusedStreams,
-    configuredStreamLaunchState,
-    hasConfiguredWorkspaceStreams,
-    liveStreams,
-    visibleConfiguredStreams,
-  ]);
-  const streamStageAvailableStreams = React.useMemo(() => {
-    const availableStreams = [...liveStreams, ...configuredPreviewPlaceholderStreams];
-    if (liveStreams.length <= 1) {
-      return [];
-    }
-    return availableStreams.filter(
-      stream => !shouldHideLiveStreamFromNewChatStage(stream, hiddenConfiguredStreams)
-    );
-  }, [
-    configuredPreviewPlaceholderStreams,
-    hiddenConfiguredStreams,
-    liveStreams,
-    streamStagePrimaryStream,
-  ]);
-  React.useEffect(() => {
-    debugNewChatStreams('primary-selection', {
-      streamSessionId,
-      preferredStreamSessionId,
-      preservedStreamSessionId,
-      focusedLiveStreamId,
-      selectedLiveStreamId,
-      focusedStream: summarizeNewChatStreamForDebug(focusedLiveStream),
-      configuredPrimaryStream: summarizeNewChatStreamForDebug(configuredPrimaryLiveStream),
-      desktopStream: summarizeNewChatStreamForDebug(desktopLiveStream),
-      embeddedStream: summarizeNewChatStreamForDebug(embeddedLiveStream),
-      expandedStream: summarizeNewChatStreamForDebug(expandedLiveStream),
-      primaryStream: summarizeNewChatStreamForDebug(streamStagePrimaryStream),
-      primaryConfiguredStreamId: streamStagePrimaryConfiguredStream?.id ?? null,
-      primaryLaunchState: streamStagePrimaryLaunchState,
-      hasConfiguredWorkspaceStreams,
-      visibleConfiguredStreamIds: visibleConfiguredStreams.map(stream => stream.id),
-      focusedConfiguredStreamIds: configuredFocusedStreams.map(stream => stream.id),
-      streamStageStreamIds: streamStageStreams.map(stream => stream.streamId),
-      configuredPreviewPlaceholderStreamIds: configuredPreviewPlaceholderStreams.map(
-        stream => stream.streamId
-      ),
-      liveStreams: liveStreams.map(summarizeNewChatStreamForDebug),
-    });
-  }, [
-    configuredPreviewPlaceholderStreams,
-    configuredFocusedStreams,
-    configuredPrimaryLiveStream,
-    desktopLiveStream,
-    embeddedLiveStream,
-    expandedLiveStream,
-    focusedLiveStream,
-    focusedLiveStreamId,
-    hasConfiguredWorkspaceStreams,
-    liveStreams,
-    preferredStreamSessionId,
-    preservedStreamSessionId,
-    selectedLiveStreamId,
-    streamSessionId,
-    streamStagePrimaryConfiguredStream,
-    streamStagePrimaryLaunchState,
-    streamStagePrimaryStream,
-    streamStageStreams,
-    visibleConfiguredStreams,
-  ]);
-  const automaticLiveStreamHydrationKeyRef = React.useRef<string | null>(null);
-  React.useEffect(() => {
-    if (!streamSessionId || !hasConfiguredWorkspaceStreams || !stableSessionLaunchEmployeeId) {
-      return;
-    }
-    const hydrationKey = `${streamSessionId}:${stableSessionLaunchEmployeeId}`;
-    if (automaticLiveStreamHydrationKeyRef.current === hydrationKey) {
-      return;
-    }
-    automaticLiveStreamHydrationKeyRef.current = hydrationKey;
-    forceHydrateLiveStreams(streamSessionId, stableSessionLaunchEmployeeId);
-  }, [
-    forceHydrateLiveStreams,
-    hasConfiguredWorkspaceStreams,
-    stableSessionLaunchEmployeeId,
-    streamSessionId,
-  ]);
-  React.useEffect(() => {
-    if (!hasConfiguredWorkspaceStreams || liveStreams.length === 0) {
-      return;
-    }
-    const updates: Array<{
-      sessionId: string;
-      stream: LiveStream;
-      employeeId?: string | null;
-    }> = [];
-    for (const configuredStream of visibleConfiguredStreams) {
-      const match = getBestConfiguredLiveStreamMatch(configuredStream, liveStreams);
-      if (!match) {
-        continue;
-      }
-      const targetSessionId =
-        match.sessionId || streamSessionId || preservedStreamSessionId || activeRouteSessionId;
-      if (!targetSessionId) {
-        continue;
-      }
-      const label = getConfiguredStreamLabel(configuredStream);
-      const alias = getConfiguredStreamAlias(configuredStream);
-      const configuredKind = getConfiguredStreamKind(configuredStream);
-      const hasExpectedDisplayName = match.displayName === label;
-      const hasExpectedAlias = match.alias === alias;
-      const needsBrowserUrl =
-        configuredKind === 'browser' &&
-        Boolean(getConfiguredStreamUrl(configuredStream)) &&
-        (!(match as LiveStream & { url?: unknown }).url ||
-          !(match as LiveStream & { tabUrl?: unknown }).tabUrl);
-      const needsAppLabel =
-        (configuredKind === 'browser' || configuredKind === 'app') &&
-        (match.appName !== label || match.windowName !== label);
-      if (hasExpectedDisplayName && hasExpectedAlias && !needsBrowserUrl && !needsAppLabel) {
-        continue;
-      }
-      const repairKey = [
-        targetSessionId,
-        match.streamId,
-        configuredStream.id,
-        match.displayName ?? '',
-        match.alias ?? '',
-        match.appName ?? '',
-        match.windowName ?? '',
-        (match as LiveStream & { url?: unknown }).url ?? '',
-        (match as LiveStream & { tabUrl?: unknown }).tabUrl ?? '',
-      ].join('\u001f');
-      if (configuredStreamMetadataRepairKeysRef.current.has(repairKey)) {
-        continue;
-      }
-      const targetEmployeeId =
-        match.employeeId || routeChatEmployeeId || sessionLaunchEmployeeId || employeeId || undefined;
-      configuredStreamMetadataRepairKeysRef.current.add(repairKey);
-      updates.push({
-        sessionId: targetSessionId,
-        employeeId: targetEmployeeId,
-        stream: mergeConfiguredStreamMetadata(
-          match,
-          configuredStream,
-          targetSessionId,
-          targetEmployeeId
-        ),
-      });
-    }
-    if (updates.length === 0) {
-      return;
-    }
-    const store = useLiveStreamStore.getState();
-    for (const update of updates) {
-      store.updateStream(update.sessionId, update.stream, update.employeeId ?? undefined);
-    }
-  }, [
-    activeRouteSessionId,
-    employeeId,
-    hasConfiguredWorkspaceStreams,
-    liveStreams,
-    preservedStreamSessionId,
-    routeChatEmployeeId,
-    sessionLaunchEmployeeId,
-    streamSessionId,
-    visibleConfiguredStreams,
-  ]);
-  React.useEffect(() => {
-    if (typeof window === 'undefined') {
-      return;
-    }
-    (window as any).__AGLIT_NEW_CHAT_STREAM_DEBUG__ = {
-      selectedWorkspaceId: selectedWorkspace.id,
-      selectedWorkspaceLabel: selectedWorkspace.label,
-      hasRuntimeConfig: Boolean(selectedWorkspace.runtimeConfig),
-      startStreamCount: selectedWorkspace.runtimeConfig?.startStreams?.length ?? 0,
-      visibleConfiguredStreamIds: visibleConfiguredStreams.map(stream => stream.id),
-      focusedConfiguredStreamIds: configuredFocusedStreams.map(stream => stream.id),
-      primaryStreamId: streamStagePrimaryStream?.streamId ?? null,
-      streamSessionId,
-      liveStreamIds: liveStreams.map(stream => stream.streamId),
-      updatedAt: Date.now(),
-    };
-    return () => {
-      const current = (window as any).__AGLIT_NEW_CHAT_STREAM_DEBUG__;
-      if (current?.selectedWorkspaceId === selectedWorkspace.id) {
-        delete (window as any).__AGLIT_NEW_CHAT_STREAM_DEBUG__;
-      }
-    };
-  }, [
-    configuredFocusedStreams,
-    liveStreams,
-    selectedWorkspace.id,
-    selectedWorkspace.label,
-    selectedWorkspace.runtimeConfig,
-    streamSessionId,
-    streamStagePrimaryStream,
-    visibleConfiguredStreams,
-  ]);
+  const streamStageAvailableStreams = React.useMemo(
+    () => liveStreams.length > 1 ? liveStreams : [], [liveStreams]
+  );
   const handleToggleLiveStreamFullscreen = React.useCallback(
     (streamId: string) => {
       if (fullscreenLiveStreamId !== streamId && openNativeMobileDesktop(liveStreams.find(stream => stream.streamId === streamId))) return;
@@ -3776,25 +2616,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       if (focusedLiveStream && isVisualLiveStream(focusedLiveStream)) handleCloseEmbeddedLiveStream();
     }
   }, [vmDisplayVisible, focusedLiveStream, handleCloseEmbeddedLiveStream]);
-  const workspaceDeviceLabels = React.useMemo(
-    () =>
-      Object.fromEntries(
-        [
-          ...remoteHeaderWorkspaces,
-          ...(remoteHeaderWorkspaces.some(workspace => workspace.id === selectedWorkspace.id)
-            ? []
-            : [selectedWorkspace]),
-        ].map(workspace => [
-          workspace.id,
-          stripTrailingWorkspaceSuffix(workspace.primaryAssistantName) || workspace.label,
-        ])
-      ),
-    [remoteHeaderWorkspaces, selectedWorkspace]
-  );
-  const fallbackHeaderDeviceId = React.useMemo(
-    () => effectiveRemoteDeviceId || `agent:${employeeId}`,
-    [employeeId, remoteHeaderSelectedDeviceId, remoteScopeDeviceId, routeDeviceId]
-  );
+  const fallbackHeaderDeviceId = effectiveRemoteDeviceId || `agent:${employeeId}`;
   const headerSelectorDevices = React.useMemo<RemoteHeaderDeviceOption[]>(() => {
     if (!nativeAgent && remoteHeaderDevices.length > 0) {
       return [...remoteHeaderDevices];
@@ -3848,72 +2670,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
     remoteHeaderSelectedDeviceId,
     routeDeviceId,
   ]);
-  const headerSelectorWorkspaces = React.useMemo(() => {
-    const baseWorkspaces =
-      allHeaderWorkspaces.length > 0 ? allHeaderWorkspaces : remoteHeaderWorkspaces;
-    const byId = new Map<string, (typeof baseWorkspaces)[number]>();
-    baseWorkspaces.forEach(workspace => byId.set(workspace.id, workspace));
-    if (!byId.has(selectedWorkspace.id)) {
-      byId.set(selectedWorkspace.id, selectedWorkspace);
-    }
-    return Array.from(byId.values());
-  }, [allHeaderWorkspaces, remoteHeaderWorkspaces, selectedWorkspace]);
-  const refreshHeaderWorkspaces = React.useCallback(async () => {
-    await Promise.all([
-      Promise.resolve(refreshWorkspaces()),
-      Promise.resolve(refreshAllHeaderWorkspaces()),
-    ]);
-  }, [refreshAllHeaderWorkspaces, refreshWorkspaces]);
-  React.useEffect(() => {
-    if (!isDocumentVisible || !isRemoteScopedPage) {
-      return;
-    }
-    if (allHeaderWorkspaces.length > remoteHeaderWorkspaces.length) {
-      return;
-    }
-    void refreshAllHeaderWorkspaces();
-  }, [
-    allHeaderWorkspaces.length,
-    isDocumentVisible,
-    isRemoteScopedPage,
-    refreshAllHeaderWorkspaces,
-    remoteHeaderWorkspaces.length,
-  ]);
-  const workspaceDeviceDescriptions = React.useMemo(
-    () => ({
-      ...Object.fromEntries(
-        headerSelectorWorkspaces.map(workspace => [
-          workspace.id,
-          workspace.primaryAssistantShortDescription?.trim() || '',
-        ])
-      ),
-      [selectedWorkspace.id]: agentDescription,
-    }),
-    [agentDescription, headerSelectorWorkspaces, selectedWorkspace.id]
-  );
-  const workspaceDeviceEmails = React.useMemo(
-    () =>
-      emailTriggerMailboxes[0]
-        ? {
-            [selectedWorkspace.id]: emailTriggerMailboxes[0],
-          }
-        : {},
-    [emailTriggerMailboxes, selectedWorkspace.id]
-  );
-  const headerSelectorSelectedDeviceId =
-    nativeAgent ? fallbackHeaderDeviceId :
-    routeDeviceId?.trim() ||
-    remoteHeaderSelectedDeviceId?.trim() ||
-    remoteScopeDeviceId?.trim() ||
-    headerSelectorDevices[0]?.deviceId ||
-    fallbackHeaderDeviceId;
-  // Native SDK authorization already binds the original guest. Header fallback IDs
-  // identify display options only and must never become remote transport scopes.
+  const headerSelectorSelectedDeviceId = nativeAgent ? fallbackHeaderDeviceId :
+    routeDeviceId?.trim() || remoteHeaderSelectedDeviceId?.trim() || remoteScopeDeviceId?.trim() ||
+    headerSelectorDevices[0]?.deviceId || fallbackHeaderDeviceId;
   const runtimeDeviceId = useLocalDesktopTransport ? undefined : headerSelectorSelectedDeviceId;
-  const selectedEmployeeDisplayName =
-    headerSelectorDevices
-      .find(device => device.deviceId === headerSelectorSelectedDeviceId)
-      ?.deviceName?.trim() || agentDisplayName;
+  const selectedEmployeeDisplayName = headerSelectorDevices
+    .find(device => device.deviceId === headerSelectorSelectedDeviceId)?.deviceName?.trim() || agentDisplayName;
   const devicePreviewSrcs = React.useMemo(
     () =>
       Object.fromEntries(
@@ -3994,7 +2756,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
       employeeId,
       concreteRouteSessionId,
       effectiveRemoteDeviceId,
-      effectiveRemoteWorkspaceTaskScopeId,
       openMiniChat,
       pushRemoteRoute,
       routeChatEmployeeId,
@@ -4004,22 +2765,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
       setCurrentView,
     ]
   );
-  const fallbackRemoteWorkspaceId = React.useMemo(
-    () =>
-      headerSelectorWorkspaces.find(
-        workspace =>
-          !isDefaultWorkspace(workspace) && workspace.id === selectedRemoteHeaderWorkspaceId
-      )?.id ??
-      headerSelectorWorkspaces.find(workspace => !isDefaultWorkspace(workspace))?.id ??
-      null,
-    [headerSelectorWorkspaces, selectedRemoteHeaderWorkspaceId]
-  );
-  const headerSelectorOptionsPending =
-    isRemoteScopedPage &&
-    allHeaderWorkspaces.length <= remoteHeaderWorkspaces.length &&
-    (refreshingAllHeaderWorkspaces || allHeaderWorkspaces.length === 0);
-  const embeddedStreamWorkspaceId =
-    effectiveRemoteWorkspaceTaskScopeId || forcedReferenceId || fallbackRemoteWorkspaceId;
   const newChatHref = React.useMemo(() => {
     if (typeof window === 'undefined') {
       return '#';
@@ -4028,7 +2773,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     const deviceId = nativeAgent ? '' : effectiveRemoteDeviceId || '';
     if (nativeAgent) {
       url.pathname = '/';
-    } else if (deviceId && embeddedStreamWorkspaceId) {
+    } else if (deviceId) {
       url.pathname = buildRemoteAccessViewPath(deviceId, {
         page: 'new-chat',
         sessionId: null,
@@ -4052,11 +2797,11 @@ export const NewChatPage = React.memo(function NewChatPage() {
     }
     url.searchParams.delete('mode');
     return `${url.pathname}${url.search}${url.hash}`;
-  }, [embeddedStreamWorkspaceId, nativeAgent, effectiveRemoteDeviceId, remoteHeaderSelectedDeviceId, remoteScopeDeviceId, routeDeviceId]);
+  }, [nativeAgent, effectiveRemoteDeviceId, remoteHeaderSelectedDeviceId, remoteScopeDeviceId, routeDeviceId]);
   const taskChatReturn = useTaskChatReturnStore(state => state.context);
   const activeConversationEmployeeId = useSessionConversationStore(state =>
     activeRouteSessionId
-      ? effectiveRemoteDeviceId && effectiveRemoteWorkspaceTaskScopeId
+      ? effectiveRemoteDeviceId
         ? selectEmployeeConversation(state.conversations, activeRouteSessionId, {
             deviceId: effectiveRemoteDeviceId,
           })?.employeeId
@@ -4099,7 +2844,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       url.searchParams.delete(key);
     }
     return `${url.pathname}${url.search}${url.hash}`;
-  }, [embeddedStreamWorkspaceId, nativeAgent, effectiveRemoteDeviceId, taskReturnScope]);
+  }, [nativeAgent, effectiveRemoteDeviceId, taskReturnScope]);
   const openChatViewForSession = React.useCallback(
     (
       sessionId?: string,
@@ -4167,7 +2912,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
       desktopLiveStream,
       nativeAgent,
       effectiveRemoteDeviceId,
-      effectiveRemoteWorkspaceTaskScopeId,
       isCompactStreamViewport,
       pushRemoteRoute,
       setCurrentView,
@@ -4181,7 +2925,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     (launchEmployeeId: string): string => {
       const normalizedEmployeeId = launchEmployeeId.trim();
       const resolvedAgent =
-        workspaceAgents.find(candidate => candidate.id === normalizedEmployeeId) ??
+        availableEmployees.find(candidate => candidate.id === normalizedEmployeeId) ??
         agents.find(candidate => candidate.id === normalizedEmployeeId);
       return (
         (normalizedEmployeeId === employeeId ? selectedEmployeeDisplayName.trim() : '') ||
@@ -4189,17 +2933,17 @@ export const NewChatPage = React.memo(function NewChatPage() {
         'Assistant'
       );
     },
-    [employeeId, agents, selectedEmployeeDisplayName, workspaceAgents]
+    [employeeId, agents, selectedEmployeeDisplayName, availableEmployees]
   );
   const resolveLaunchedAgentExamplePhrases = React.useCallback(
     (launchEmployeeId: string): ExamplePhraseWithTags[] => {
       const normalizedEmployeeId = launchEmployeeId.trim();
       const resolvedAgent =
-        workspaceAgents.find(candidate => candidate.id === normalizedEmployeeId) ??
+        availableEmployees.find(candidate => candidate.id === normalizedEmployeeId) ??
         agents.find(candidate => candidate.id === normalizedEmployeeId);
       return normalizeExamplePhraseList(resolvedAgent?.examplePhrases);
     },
-    [agents, workspaceAgents]
+    [agents, availableEmployees]
   );
   const openLaunchedTextChat = React.useCallback(
     (sessionId: string, launchEmployeeId: string) => {
@@ -4250,7 +2994,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
     [
       employeeId,
       effectiveRemoteDeviceId,
-      effectiveRemoteWorkspaceTaskScopeId,
       openChatViewForSession,
       openMiniChat,
       resolveLaunchedAgentName,
@@ -4301,7 +3044,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
     [
       employeeId,
       effectiveRemoteDeviceId,
-      effectiveRemoteWorkspaceTaskScopeId,
       setCurrentView,
     ]
   );
@@ -4449,7 +3191,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     if (authenticatedEmail) {
       setRemoteUserEmail(authenticatedEmail);
     }
-  }, [effectiveRemoteWorkspaceTaskScopeId, isDefaultSelectedWorkspace, selectedWorkspace]);
+  }, [effectiveRemoteDeviceId]);
 
   const createSession = React.useCallback(
     async (options?: {
@@ -4468,10 +3210,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
       }
       const resolvedAutoApproveTools =
         typeof options?.autoApproveTools === 'boolean' ? options.autoApproveTools : false;
-      const resolvedInitEmployeeId = workspaceLaunchEmployeeId || sessionLaunchEmployeeId;
+      const resolvedInitEmployeeId = installedLaunchEmployeeId || sessionLaunchEmployeeId;
       if (
         !resolvedInitEmployeeId ||
-        (!isDefaultSelectedWorkspace && resolvedInitEmployeeId === ROOT_EMPLOYEE_ID && !endpointRootAssistantReady)
+        (resolvedInitEmployeeId === ROOT_EMPLOYEE_ID && !endpointRootAssistantReady)
       ) {
         throw new Error('The workspace assistant is still loading. Please try again.');
       }
@@ -4521,12 +3263,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
     [
       ensureRemoteScopedSession,
       endpointRootAssistantReady,
-      effectiveRemoteWorkspaceTaskScopeId,
-      isDefaultSelectedWorkspace,
-      selectedWorkspace,
+        selectedEmployee,
       selectedProjectDirectory,
       sessionLaunchEmployeeId,
-      workspaceLaunchEmployeeId,
+      installedLaunchEmployeeId,
       writeDevNewChatDebug,
     ]
   );
@@ -4601,7 +3341,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       (isRemoteScopedLocation() && !isElectronDesktopContext()) ||
       (isElectronDesktopContext() && !isElectronDefaultStreamOnlySession(streamOnlySessionId));
     if (
-      !canStartWorkspaceStreams ||
+      !canStartDesktopStream ||
       !vmDisplayVisible ||
       (isRemoteScopedRoute && !deviceDesktopEmployeeId) ||
       !shouldAutostartDesktopStream ||
@@ -4699,12 +3439,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
             employeeId;
         if (!targetEmployeeId) return null;
         markOptimisticRemoteSessionActive(sessionId, targetEmployeeId, agentDisplayName);
-        const desktopStreamLabel = configuredDesktopStream
-          ? getConfiguredStreamLabel(configuredDesktopStream)
-          : 'Desktop';
-        const desktopStreamAlias = configuredDesktopStream
-          ? getConfiguredStreamAlias(configuredDesktopStream)
-          : undefined;
+        const desktopStreamLabel = 'Desktop';
+        const desktopStreamAlias = 'desktop';
         const optimisticStreamId = 'display-1';
         const optimisticNow = Date.now();
         useLiveStreamStore.getState().updateStream(
@@ -4875,7 +3611,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
     employeeId,
     agentDisplayName,
 
-    configuredDesktopStream,
     desktopAutostartLeaseRetryVersion,
     deviceDesktopEmployeeId,
     desktopLiveStream?.status,
@@ -4883,9 +3618,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
     ensureDraftSession,
     ensureRemoteScopedSession,
     getCreatedSessionEmployeeId,
-    isDefaultSelectedWorkspace,
     isElectronDefaultStreamOnlySession,
-    canStartWorkspaceStreams,
+    canStartDesktopStream,
     isRemoteScopedRoute,
     remoteScopedChatAgentReady,
     remoteScopedAgentReady,
@@ -4893,9 +3627,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
     nativeAgent,
     useLocalDesktopTransport,
     effectiveRemoteDeviceId,
-    effectiveRemoteWorkspaceTaskScopeId,
     routeChatEmployeeId,
-    selectedWorkspace.id,
+    selectedEmployee.id,
     sessionLaunchEmployeeId,
     streamOnlySessionId,
     concreteRouteSessionId,
@@ -4983,12 +3716,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
         setDesktopStreamStartState('starting');
         setDesktopStreamStartMessage(null);
         const optimisticStreamId = 'display-1';
-        const desktopStreamLabel = configuredDesktopStream
-          ? getConfiguredStreamLabel(configuredDesktopStream)
-          : 'Desktop';
-        const desktopStreamAlias = configuredDesktopStream
-          ? getConfiguredStreamAlias(configuredDesktopStream)
-          : undefined;
+        const desktopStreamLabel = 'Desktop';
+        const desktopStreamAlias = 'desktop';
         const shouldMountOptimisticMobileDesktopStream = isRemoteScopedRoute && detectMobileEmbed();
         if (shouldMountOptimisticMobileDesktopStream) {
           const now = Date.now();
@@ -5151,22 +3880,19 @@ export const NewChatPage = React.memo(function NewChatPage() {
       activeRouteSessionId,
       employeeId,
       concreteRouteSessionId,
-      configuredDesktopStream,
-      desktopLiveStream,
+        desktopLiveStream,
       deviceDesktopEmployeeId,
       draftSessionId,
       ensureDraftSession,
       forceHydrateLiveStreams,
       getCreatedSessionEmployeeId,
-      isDefaultSelectedWorkspace,
-      preservedStreamSessionId,
+        preservedStreamSessionId,
       nativeAgent,
     useLocalDesktopTransport,
       effectiveRemoteDeviceId,
-      effectiveRemoteWorkspaceTaskScopeId,
       isRemoteScopedRoute,
       routeChatEmployeeId,
-      selectedWorkspace.id,
+      selectedEmployee.id,
       setSelectedLiveStream,
       sessionLaunchEmployeeId,
       showError,
@@ -5182,7 +3908,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const focusedDesktopAutostartKeyRef = React.useRef<string | null>(null);
   React.useEffect(() => {
     if (
-      !canStartWorkspaceStreams ||
+      !canStartDesktopStream ||
       !isRemoteScopedRoute ||
       isElectronDesktopContext() ||
       !remoteScopedAgentReady ||
@@ -5215,23 +3941,21 @@ export const NewChatPage = React.memo(function NewChatPage() {
     concreteRouteSessionId,
     desktopLiveStream?.status,
     handleFocusedDesktopAction,
-    isDefaultSelectedWorkspace,
-    canStartWorkspaceStreams,
+    canStartDesktopStream,
     isRemoteScopedRoute,
     remoteHeaderSelectedDeviceId,
     remoteScopeDeviceId,
     remoteScopedAgentReady,
     remoteScopedDesktopStreamAuthReady,
-    effectiveRemoteWorkspaceTaskScopeId,
     routeDeviceId,
-    selectedWorkspace.id,
+    selectedEmployee.id,
     streamOnlySessionId,
   ]);
 
   const mobileDesktopPlaceholderRetryKeyRef = React.useRef<string | null>(null);
   React.useEffect(() => {
     if (
-      !canStartWorkspaceStreams ||
+      !canStartDesktopStream ||
       !isRemoteScopedRoute ||
       !detectMobileEmbed() ||
       isElectronDesktopContext() ||
@@ -5280,1036 +4004,17 @@ export const NewChatPage = React.memo(function NewChatPage() {
     desktopLiveStream?.status,
     desktopStreamStartState,
     draftSessionId,
-    effectiveRemoteWorkspaceTaskScopeId,
     embeddedLiveStream?.streamId,
     handleFocusedDesktopAction,
-    isDefaultSelectedWorkspace,
-    canStartWorkspaceStreams,
+    canStartDesktopStream,
     isRemoteScopedRoute,
     remoteHeaderSelectedDeviceId,
     remoteScopeDeviceId,
     remoteScopedAgentReady,
     routeDeviceId,
-    selectedWorkspace.id,
+    selectedEmployee.id,
     streamOnlySessionId,
     streamStagePrimaryConfiguredStream,
-  ]);
-
-  const handleConfiguredStreamAction = React.useCallback(
-    async (
-      stream: WorkspaceConfiguredStream,
-      options?: {
-        focusStream?: boolean;
-        runStartScript?: boolean;
-        openVisualSurface?: boolean;
-        suppressErrorToast?: boolean;
-      }
-    ) => {
-      const shouldFocusStream = options?.focusStream !== false;
-      const shouldRunStartScript = options?.runStartScript !== false;
-      const shouldOpenVisualSurface = options?.openVisualSurface !== false;
-      const existingMatch = getBestConfiguredLiveStreamMatch(stream, liveStreams);
-      const existingMatchIsActive =
-        existingMatch && configuredStreamHasActiveLiveMatch(stream, [existingMatch]);
-      if (existingMatch?.streamId && existingMatchIsActive) {
-        if (shouldFocusStream) {
-          handleSelectLiveStreamTile(existingMatch.streamId);
-        }
-        return true;
-      }
-
-      const streamKind = getConfiguredStreamKind(stream);
-      if (streamKind === 'desktop') {
-        const result = await handleFocusedDesktopAction({
-          focusStream: shouldFocusStream,
-          suppressErrorToast: options?.suppressErrorToast === true,
-        });
-        return Boolean(result);
-      }
-
-      const sessionId = activeRouteSessionId ?? (await ensureDraftSession());
-      if (!sessionId || !employeeId) {
-        console.warn('[NewChatPage] Unable to start configured workspace stream without session.', {
-          streamId: stream.id,
-          streamName: getConfiguredStreamLabel(stream),
-        });
-        return false;
-      }
-      const targetEmployeeId =
-        getCreatedSessionEmployeeId(sessionId, sessionLaunchEmployeeId || employeeId) ||
-        routeChatEmployeeId ||
-        sessionLaunchEmployeeId ||
-        employeeId;
-      const matchingHealthCheckScript =
-        streamKind === 'browser' || streamKind === 'app'
-          ? (Array.from(startScriptsById.values()).find(scriptCandidate => {
-              const scriptHealthCheckUrl = getStartScriptHealthCheckUrl(scriptCandidate);
-              if (!scriptHealthCheckUrl) {
-                return false;
-              }
-              const streamRecord = stream as WorkspaceConfiguredStream & {
-                healthCheckUrl?: unknown;
-              };
-              const streamHealthCheckUrl =
-                typeof streamRecord.healthCheckUrl === 'string' &&
-                streamRecord.healthCheckUrl.trim()
-                  ? streamRecord.healthCheckUrl.trim()
-                  : getConfiguredStreamUrl(stream);
-              return Boolean(
-                streamHealthCheckUrl &&
-                urlsMatchForWorkspaceStream(scriptHealthCheckUrl, streamHealthCheckUrl)
-              );
-            }) ?? null)
-          : null;
-      const script = matchingHealthCheckScript
-        ? matchingHealthCheckScript
-        : isStartScriptObject(stream.startScript)
-          ? stream.startScript
-          : stream.startScriptId
-            ? startScriptsById.get(stream.startScriptId.trim())
-            : null;
-      const command =
-        (script && isStartScriptObject(script)
-          ? script.command || script.macCommand || script.windowsCommand || script.linuxCommand
-          : typeof stream.startScript === 'string'
-            ? stream.startScript
-            : '') || '';
-      const cwd =
-        (script && isStartScriptObject(script)
-          ? script.cwd || script.macCwd || script.windowsCwd || script.linuxCwd
-          : '') || undefined;
-      const scriptTerminalWindowId =
-        script && isStartScriptObject(script)
-          ? script.ptyId || script.sourceProcessId || script.processId || script.id
-          : '';
-      const terminalWindowId =
-        (streamKind === 'browser' || streamKind === 'app' ? scriptTerminalWindowId : '') ||
-        stream.ptyId ||
-        stream.sourceProcessId ||
-        stream.processId ||
-        stream.startScriptId ||
-        scriptTerminalWindowId ||
-        stream.id;
-      const reason = `UI: Start workspace stream ${getConfiguredStreamLabel(stream)}`;
-      const setLaunchState = (state: 'starting' | 'error' | null) => {
-        setConfiguredStreamLaunchState(current => {
-          const next = { ...current };
-          if (state) {
-            next[stream.id] = state;
-          } else {
-            delete next[stream.id];
-          }
-          return next;
-        });
-      };
-      setLaunchState('starting');
-      try {
-        let terminalStreamId: string | null = null;
-        let outputSessionId = sessionId;
-        const ensureStartScriptTerminalRunning = async (): Promise<void> => {
-          if (!command || !shouldRunStartScript) {
-            return;
-          }
-          const openResult = await p1_terminalTools.terminal(
-            {
-              action: 'open',
-              windowId: terminalWindowId,
-              ...(cwd ? { workingDirectory: cwd, cwd } : {}),
-            } as any,
-            `${reason}: prepare existing start script terminal`,
-            {
-              employeeId: targetEmployeeId,
-              sessionId,
-              source: 'user',
-              userHidden: true,
-              userInitiated: true,
-            }
-          );
-          if (!openResult.success) {
-            throw new Error(
-              openResult.error || `Failed to open ${getConfiguredStreamLabel(stream)} start script.`
-            );
-          }
-          const openPayload = getToolPayload(openResult);
-          const preparedTerminalWindowId =
-            (typeof openPayload.windowId === 'string' && openPayload.windowId.trim()) ||
-            terminalWindowId;
-
-          const viewResult = await p1_terminalTools.terminal(
-            {
-              action: 'view',
-              windowId: preparedTerminalWindowId,
-            } as any,
-            `${reason}: inspect existing start script terminal`,
-            {
-              employeeId: targetEmployeeId,
-              sessionId,
-              source: 'user',
-              userHidden: true,
-              userInitiated: true,
-            }
-          );
-          const viewPayload = getToolPayload(viewResult);
-          const isAlreadyRunning =
-            viewResult.success &&
-            (terminalPayloadIndicatesProcessRunning(viewPayload) ||
-              terminalOutputSuggestsCommandIsRunning(viewPayload.output, command));
-          if (isAlreadyRunning) {
-            return;
-          }
-
-          const typeResult = await p1_terminalTools.terminal(
-            {
-              action: 'type',
-              windowId: preparedTerminalWindowId,
-              text: command,
-              submit_command: true,
-            } as any,
-            `${reason}: run start script`,
-            {
-              employeeId: targetEmployeeId,
-              sessionId,
-              source: 'user',
-              userHidden: true,
-              userInitiated: true,
-            }
-          );
-          if (!typeResult.success) {
-            if (isTerminalCommandBlockedError(typeResult.error)) {
-              console.debug('[NewChatPage] Start script terminal already busy; continuing.', {
-                streamId: stream.id,
-                startScriptId: stream.startScriptId,
-                terminalWindowId: preparedTerminalWindowId,
-              });
-              return;
-            }
-            throw new Error(
-              typeResult.error || `Failed to run ${getConfiguredStreamLabel(stream)} start script.`
-            );
-          }
-          await waitForConfiguredStreamAutostart(5000);
-        };
-        const isTerminalConfiguredStream =
-          streamKind === 'terminal' || streamKind === 'terminal-log';
-        if (isTerminalConfiguredStream) {
-          const openResult = await p1_terminalTools.terminal(
-            {
-              action: 'open',
-              windowId: terminalWindowId,
-              ...(cwd ? { workingDirectory: cwd, cwd } : {}),
-            } as any,
-            reason,
-            {
-              employeeId: targetEmployeeId,
-              sessionId,
-              source: 'user',
-              userHidden: true,
-              userInitiated: true,
-            }
-          );
-          if (!openResult.success) {
-            throw new Error(
-              openResult.error || `Failed to open ${getConfiguredStreamLabel(stream)}.`
-            );
-          }
-          const openPayload = getToolPayload(openResult);
-          terminalStreamId =
-            typeof openPayload.windowId === 'string' && openPayload.windowId.trim()
-              ? openPayload.windowId.trim()
-              : terminalWindowId;
-          outputSessionId =
-            typeof openPayload.sessionId === 'string' && openPayload.sessionId.trim()
-              ? openPayload.sessionId.trim()
-              : outputSessionId;
-          setPreservedStreamSessionId(outputSessionId);
-
-          const viewResult = await p1_terminalTools.terminal(
-            {
-              action: 'view',
-              windowId: terminalStreamId,
-            } as any,
-            `${reason}: view existing output`,
-            {
-              employeeId: targetEmployeeId,
-              sessionId,
-              source: 'user',
-              userHidden: true,
-              userInitiated: true,
-            }
-          );
-          if (!viewResult.success) {
-            throw new Error(
-              viewResult.error || `Failed to view ${getConfiguredStreamLabel(stream)}.`
-            );
-          }
-          const viewPayload = getToolPayload(viewResult);
-          terminalStreamId =
-            typeof viewPayload.windowId === 'string' && viewPayload.windowId.trim()
-              ? viewPayload.windowId.trim()
-              : terminalStreamId;
-          outputSessionId =
-            typeof viewPayload.sessionId === 'string' && viewPayload.sessionId.trim()
-              ? viewPayload.sessionId.trim()
-              : outputSessionId;
-          setPreservedStreamSessionId(outputSessionId);
-          useLiveStreamStore.getState().updateStream(
-            outputSessionId,
-            buildConfiguredStreamPlaceholder(stream, outputSessionId, targetEmployeeId, {
-              streamId: terminalStreamId,
-              windowId: terminalStreamId,
-            }),
-            targetEmployeeId
-          );
-          await upsertLiveStreamMetadata({
-            sessionId: outputSessionId,
-            employeeId: targetEmployeeId,
-            streamId: terminalStreamId,
-            displayName: getConfiguredStreamLabel(stream),
-            alias: getConfiguredStreamAlias(stream),
-            appId: WELL_KNOWN_APP_IDS.TERMINAL,
-            appName: getConfiguredStreamLabel(stream),
-            windowId: terminalStreamId,
-            windowName: getConfiguredStreamLabel(stream),
-            streamType: getConfiguredStreamType(stream) || 'terminal',
-            reason: `${reason}: persist terminal stream metadata`,
-          });
-
-          if (command && shouldRunStartScript) {
-            const isTerminalProcessRunning = terminalPayloadIndicatesProcessRunning(viewPayload);
-            const shouldSkipAlreadyRunningCommand =
-              isTerminalProcessRunning ||
-              terminalOutputSuggestsCommandIsRunning(viewPayload.output, command);
-            if (!shouldSkipAlreadyRunningCommand) {
-              const typeResult = await p1_terminalTools.terminal(
-                {
-                  action: 'type',
-                  windowId: terminalStreamId,
-                  text: command,
-                  submit_command: true,
-                } as any,
-                `${reason}: run start script`,
-                {
-                  employeeId: targetEmployeeId,
-                  sessionId,
-                  source: 'user',
-                  userHidden: true,
-                  userInitiated: true,
-                }
-              );
-              if (!typeResult.success && !isTerminalCommandBlockedError(typeResult.error)) {
-                throw new Error(
-                  typeResult.error ||
-                    `Failed to run ${getConfiguredStreamLabel(stream)} start script.`
-                );
-              }
-            }
-          }
-        } else if (command && shouldRunStartScript) {
-          await ensureStartScriptTerminalRunning();
-        }
-
-        if (!shouldOpenVisualSurface) {
-          setLaunchState(null);
-          forceHydrateLiveStreams(outputSessionId, targetEmployeeId);
-          return true;
-        }
-
-        if (streamKind === 'browser') {
-          const url = getConfiguredStreamUrl(stream);
-          if (!url) {
-            throw new Error(`${getConfiguredStreamLabel(stream)} does not have a URL.`);
-          }
-          let matchingBrowserTab: ReturnType<typeof getMatchingBrowserTabFromListPayload> = null;
-          try {
-            const browserProfileId = getConfiguredStreamBrowserProfileId(stream);
-            const listTabsResult = await p1_browserTools.browser(
-              {
-                action: 'list_tabs',
-                includeAllWindows: true,
-                ...(browserProfileId ? { browserProfileId } : {}),
-              } as any,
-              `${reason}: find existing browser tab`,
-              {
-                employeeId: targetEmployeeId,
-                sessionId,
-                source: 'user',
-                userHidden: true,
-                userInitiated: true,
-              }
-            );
-            if (listTabsResult.success) {
-              matchingBrowserTab = getMatchingBrowserTabFromListPayload(
-                getToolPayload(listTabsResult),
-                url
-              );
-            }
-          } catch (error) {
-            console.debug('[NewChatPage] Unable to list browser tabs before stream autostart.', {
-              streamId: stream.id,
-              url,
-              error: error instanceof Error ? error.message : String(error),
-            });
-          }
-          const tabIdToReuse = matchingBrowserTab?.tabId;
-          const browserProfileId = getConfiguredStreamBrowserProfileId(stream);
-          let viewPayload: Record<string, unknown> = {};
-          let browserPayload: Record<string, unknown> = {};
-          let navigatedTabId = matchingBrowserTab?.tabId || undefined;
-          let navigatedWindowId = matchingBrowserTab?.windowId || undefined;
-          const viewBrowserTab = async (viewReason: string): Promise<boolean> => {
-            if (!navigatedTabId && !navigatedWindowId) {
-              return false;
-            }
-            const viewResult = await p1_browserTools.browser(
-              {
-                action: 'view',
-                ...(navigatedTabId ? { tabId: Number(navigatedTabId) } : {}),
-                ...(navigatedWindowId ? { windowId: navigatedWindowId } : {}),
-                browserType: 'chrome',
-                ...(browserProfileId ? { browserProfileId } : {}),
-              } as any,
-              viewReason,
-              {
-                employeeId: targetEmployeeId,
-                sessionId,
-                source: 'user',
-                userHidden: true,
-                userInitiated: true,
-              }
-            );
-            if (viewResult.success) {
-              viewPayload = getToolPayload(viewResult);
-              navigatedTabId =
-                normalizeToolIdValue(viewPayload.tabId) || navigatedTabId || undefined;
-              navigatedWindowId =
-                normalizeToolIdValue(viewPayload.windowId) || navigatedWindowId || undefined;
-              return true;
-            }
-            return false;
-          };
-
-          let reusedExistingTab = false;
-          try {
-            reusedExistingTab = await viewBrowserTab(
-              `${reason}: reuse existing browser live stream`
-            );
-          } catch (error) {
-            console.debug('[NewChatPage] Unable to reuse existing browser stream tab.', {
-              streamId: stream.id,
-              url,
-              error: error instanceof Error ? error.message : String(error),
-            });
-          }
-          if (!reusedExistingTab) {
-            const browserResult = await p1_browserTools.browser(
-              {
-                action: 'navigate',
-                url,
-                ...(tabIdToReuse ? { tabId: Number(tabIdToReuse) } : {}),
-                browserType: 'chrome',
-                ...(browserProfileId ? { browserProfileId } : {}),
-                initiatedBy: 'user',
-                openInBackground: true,
-              } as any,
-              reason,
-              {
-                employeeId: targetEmployeeId,
-                sessionId,
-                source: 'user',
-                userHidden: true,
-                userInitiated: true,
-              }
-            );
-            if (!browserResult.success) {
-              throw new Error(browserResult.error || `Failed to open ${url}.`);
-            }
-            browserPayload = getToolPayload(browserResult);
-            navigatedTabId =
-              normalizeToolIdValue(browserPayload.tabId) || matchingBrowserTab?.tabId || undefined;
-            navigatedWindowId =
-              normalizeToolIdValue(browserPayload.windowId) ||
-              matchingBrowserTab?.windowId ||
-              undefined;
-            try {
-              await viewBrowserTab(`${reason}: confirm browser live stream`);
-            } catch (error) {
-              console.debug('[NewChatPage] Unable to confirm browser stream after navigation.', {
-                streamId: stream.id,
-                url,
-                error: error instanceof Error ? error.message : String(error),
-              });
-            }
-          }
-          let streamId =
-            normalizeToolIdValue(viewPayload.streamId) ||
-            normalizeToolIdValue(browserPayload.streamId) ||
-            undefined;
-          if (!streamId) {
-            forceHydrateLiveStreams(outputSessionId, targetEmployeeId);
-            for (let attempt = 0; attempt < 5 && !streamId; attempt += 1) {
-              await waitForConfiguredStreamAutostart(500);
-              const hydratedStreams = useLiveStreamStore.getState().streams[outputSessionId] ?? {};
-              const browserStoreMatch = Object.values(hydratedStreams).find(candidate => {
-                if (
-                  !candidate ||
-                  isTerminalLiveStream(candidate) ||
-                  isDesktopLiveStream(candidate)
-                ) {
-                  return false;
-                }
-                const candidateRecord = candidate as LiveStream & {
-                  url?: unknown;
-                  tabUrl?: unknown;
-                };
-                const candidateUrl =
-                  typeof candidateRecord.url === 'string'
-                    ? candidateRecord.url
-                    : typeof candidateRecord.tabUrl === 'string'
-                      ? candidateRecord.tabUrl
-                      : '';
-                return candidateUrl && urlsMatchForWorkspaceStream(candidateUrl, url);
-              });
-              streamId = normalizeToolIdValue(browserStoreMatch?.streamId) || undefined;
-            }
-          }
-          if (!streamId) {
-            return false;
-          }
-          outputSessionId =
-            normalizeToolIdValue(viewPayload.sessionId) ||
-            normalizeToolIdValue(browserPayload.sessionId) ||
-            outputSessionId;
-          setPreservedStreamSessionId(outputSessionId);
-          const now = Date.now();
-          const windowId =
-            normalizeToolIdValue(viewPayload.windowId) ||
-            navigatedWindowId ||
-            normalizeToolIdValue(browserPayload.windowId) ||
-            matchingBrowserTab?.windowId ||
-            streamId;
-          const tabId =
-            normalizeToolIdValue(viewPayload.tabId) ||
-            navigatedTabId ||
-            normalizeToolIdValue(browserPayload.tabId) ||
-            matchingBrowserTab?.tabId ||
-            undefined;
-          const browserWindowTitle =
-            (typeof viewPayload.tabTitle === 'string' && viewPayload.tabTitle.trim()) ||
-            (typeof viewPayload.title === 'string' && viewPayload.title.trim()) ||
-            (typeof browserPayload.tabName === 'string' && browserPayload.tabName.trim()) ||
-            (typeof browserPayload.title === 'string' && browserPayload.title.trim()) ||
-            matchingBrowserTab?.title ||
-            getConfiguredStreamLabel(stream);
-          const browserAppId =
-            normalizeToolIdValue(viewPayload.appId) ||
-            normalizeToolIdValue(browserPayload.appId) ||
-            'com.google.Chrome';
-          const screenshotPath =
-            normalizeToolIdValue(viewPayload.screenshotPath) ||
-            normalizeToolIdValue(viewPayload.sessionAssetUri) ||
-            normalizeToolIdValue(viewPayload.thumbnailPath);
-          useLiveStreamStore.getState().updateStream(
-            outputSessionId,
-            buildConfiguredStreamPlaceholder(stream, outputSessionId, targetEmployeeId, {
-              streamId,
-              windowId,
-              ...(tabId ? { tabId } : {}),
-              appId: browserAppId,
-              appName: getConfiguredStreamLabel(stream),
-              windowName: browserWindowTitle,
-              type: 'browser',
-              timestamp: now,
-              createdAt: now,
-              updatedAt: now,
-              ...(screenshotPath
-                ? {
-                    frames: [
-                      {
-                        type: 'visual',
-                        path: screenshotPath,
-                        timestamp: now,
-                      },
-                    ],
-                  }
-                : {}),
-            }),
-            targetEmployeeId
-          );
-          await upsertLiveStreamMetadata({
-            sessionId: outputSessionId,
-            employeeId: targetEmployeeId,
-            streamId,
-            displayName: getConfiguredStreamLabel(stream),
-            alias: getConfiguredStreamAlias(stream),
-            appId: browserAppId,
-            appName: getConfiguredStreamLabel(stream),
-            windowId,
-            windowName: browserWindowTitle,
-            streamType: 'browser',
-            tabId,
-            tabName: getConfiguredStreamLabel(stream),
-            url,
-            reason: `${reason}: persist browser stream metadata`,
-          });
-          requestWebRtcRetryForStream(getWebRtcLiveStreamKey(outputSessionId, streamId));
-          if (streamId && shouldFocusStream) {
-            handleFocusLiveStream(outputSessionId, streamId);
-          }
-          setLaunchState(null);
-          forceHydrateLiveStreams(outputSessionId, targetEmployeeId);
-          return true;
-        } else if (streamKind === 'app') {
-          if (!stream.appId || !stream.appId.trim()) {
-            throw new Error(`${getConfiguredStreamLabel(stream)} does not have an appId.`);
-          }
-          try {
-            let desktopResult = await p1_desktopTools.desktop(
-              {
-                action: 'view',
-                appId: stream.appId.trim(),
-                visionMode: 'skip',
-                streamTransport: 'webrtc',
-                fast: true,
-              } as any,
-              `${reason}: view app stream`,
-              {
-                employeeId: targetEmployeeId,
-                sessionId,
-                source: 'user',
-                userHidden: true,
-                userInitiated: true,
-              }
-            );
-            if (!desktopResult.success) {
-              const openResult = await p1_desktopTools.desktop(
-                {
-                  action: 'open',
-                  appId: stream.appId.trim(),
-                  waitForLaunch: true,
-                  activateApp: false,
-                } as any,
-                `${reason}: open app`,
-                {
-                  employeeId: targetEmployeeId,
-                  sessionId,
-                  source: 'user',
-                  userHidden: true,
-                  userInitiated: true,
-                }
-              );
-              if (!openResult.success) {
-                throw new Error(
-                  openResult.error || `Failed to open ${getConfiguredStreamLabel(stream)}.`
-                );
-              }
-              desktopResult = await p1_desktopTools.desktop(
-                {
-                  action: 'view',
-                  appId: stream.appId.trim(),
-                  visionMode: 'skip',
-                  streamTransport: 'webrtc',
-                  fast: true,
-                } as any,
-                `${reason}: view app stream after open`,
-                {
-                  employeeId: targetEmployeeId,
-                  sessionId,
-                  source: 'user',
-                  userHidden: true,
-                  userInitiated: true,
-                }
-              );
-            }
-            const desktopPayload = getToolPayload(desktopResult);
-            const streamId =
-              normalizeToolIdValue(desktopPayload.streamId) ||
-              normalizeToolIdValue(desktopPayload.windowId);
-            if (desktopResult.success && streamId) {
-              outputSessionId = normalizeToolIdValue(desktopPayload.sessionId) || outputSessionId;
-              setPreservedStreamSessionId(outputSessionId);
-              const now = Date.now();
-              const windowId = normalizeToolIdValue(desktopPayload.windowId) || streamId;
-              useLiveStreamStore.getState().updateStream(
-                outputSessionId,
-                buildConfiguredStreamPlaceholder(stream, outputSessionId, targetEmployeeId, {
-                  streamId,
-                  windowId,
-                  timestamp: now,
-                  createdAt: now,
-                  updatedAt: now,
-                }),
-                targetEmployeeId
-              );
-              await upsertLiveStreamMetadata({
-                sessionId: outputSessionId,
-                employeeId: targetEmployeeId,
-                streamId,
-                displayName: getConfiguredStreamLabel(stream),
-                alias: getConfiguredStreamAlias(stream),
-                appId: stream.appId.trim(),
-                appName: getConfiguredStreamLabel(stream),
-                windowId,
-                windowName: getConfiguredStreamLabel(stream),
-                streamType: getConfiguredStreamType(stream) || 'app',
-                reason: `${reason}: persist app stream metadata`,
-              });
-              requestWebRtcRetryForStream(getWebRtcLiveStreamKey(outputSessionId, streamId));
-              if (shouldFocusStream) {
-                handleFocusLiveStream(outputSessionId, streamId);
-              }
-            } else if (terminalStreamId && shouldFocusStream) {
-              handleSelectLiveStreamTile(terminalStreamId);
-            }
-          } catch {
-            if (terminalStreamId && shouldFocusStream) {
-              handleSelectLiveStreamTile(terminalStreamId);
-            }
-          }
-        } else if (terminalStreamId && shouldFocusStream) {
-          handleSelectLiveStreamTile(terminalStreamId);
-        }
-
-        setLaunchState(null);
-        forceHydrateLiveStreams(outputSessionId, targetEmployeeId);
-        return true;
-      } catch (error) {
-        console.warn('[NewChatPage] Failed to start configured workspace stream:', error);
-        setLaunchState('error');
-        return false;
-      }
-    },
-    [
-      activeRouteSessionId,
-      employeeId,
-      ensureDraftSession,
-      getCreatedSessionEmployeeId,
-      hasConfiguredWorkspaceStreams,
-      handleFocusLiveStream,
-      handleFocusedDesktopAction,
-      handleSelectLiveStreamTile,
-      isDefaultSelectedWorkspace,
-      liveStreams,
-      effectiveRemoteWorkspaceTaskScopeId,
-      routeChatEmployeeId,
-      selectedWorkspace.id,
-      sessionLaunchEmployeeId,
-      showError,
-      startScriptsById,
-    ]
-  );
-
-  React.useEffect(() => {
-    if (!canStartWorkspaceStreams) {
-      return;
-    }
-    if (concreteRouteSessionId) {
-      return;
-    }
-    if (!canAutostartConfiguredWorkspaceStreams) {
-      return;
-    }
-    if (visibleConfiguredStreams.length === 0) {
-      return;
-    }
-    const workspaceKey =
-      effectiveRemoteWorkspaceTaskScopeId ||
-      (!isDefaultSelectedWorkspace ? selectedWorkspace.id : 'default');
-    const streamAutostartScopeKey = [effectiveRemoteDeviceId || 'device', workspaceKey].join(':');
-    const streamsToStart = visibleConfiguredStreams.filter(stream => {
-      if (!shouldAutostartConfiguredStream(stream)) {
-        return false;
-      }
-      if (configuredStreamLaunchState[stream.id] === 'starting') {
-        return false;
-      }
-      if (configuredStreamHasActiveLiveMatch(stream, liveStreams)) {
-        return false;
-      }
-      const autostartKey = `${streamAutostartScopeKey}:${stream.id}`;
-      if (configuredStreamAutostartKeysRef.current.has(autostartKey)) {
-        return false;
-      }
-      return true;
-    });
-    if (streamsToStart.length === 0) {
-      return;
-    }
-    let cancelled = false;
-    void (async () => {
-      const maxAutostartVisualStreams = getMaxAutostartWorkspaceVisualStreams(
-        selectedWorkspace.runtimeConfig?.resourcePolicy?.maxAutostartVisualStreams
-      );
-      const activeVisualStreamKeys = new Set<string>();
-      for (const stream of liveStreams) {
-        if (!isVisualLiveStream(stream)) {
-          continue;
-        }
-        activeVisualStreamKeys.add(
-          `${stream.sessionId ?? streamSessionId ?? ''}:${stream.streamId}`
-        );
-      }
-      let visualStartsRemaining = Math.max(
-        0,
-        maxAutostartVisualStreams -
-          activeVisualStreamKeys.size -
-          (desktopStreamStartState === 'starting' ? 1 : 0)
-      );
-      const shouldOpenVisualSurfaceForStream = (stream: WorkspaceConfiguredStream): boolean => {
-        if (!isVisualConfiguredStream(stream)) {
-          return false;
-        }
-        if (!Number.isFinite(maxAutostartVisualStreams)) {
-          return true;
-        }
-        if (visualStartsRemaining <= 0) {
-          return false;
-        }
-        visualStartsRemaining -= 1;
-        return true;
-      };
-      const startedStartKeys = new Set<string>();
-      const shouldRunStreamStartScript = (stream: WorkspaceConfiguredStream): boolean => {
-        if (stream.runPolicy === 'manual') {
-          return false;
-        }
-        const startKey = getConfiguredStreamStartKey(stream);
-        if (startedStartKeys.has(startKey)) {
-          return false;
-        }
-        startedStartKeys.add(startKey);
-        return true;
-      };
-      const focusedStreamIds = new Set(configuredFocusedStreams.map(stream => stream.id));
-      const focusedStreamsToStart = streamsToStart.filter(stream =>
-        focusedStreamIds.has(stream.id)
-      );
-      const sideStreamsToStart = streamsToStart.filter(
-        stream => !focusedStreamIds.has(stream.id) && stream.type !== 'desktop'
-      );
-      sideStreamsToStart.sort((left, right) => {
-        const priorityDelta =
-          getConfiguredStreamAutostartPriority(left) - getConfiguredStreamAutostartPriority(right);
-        return (
-          priorityDelta ||
-          visibleConfiguredStreams.indexOf(left) - visibleConfiguredStreams.indexOf(right)
-        );
-      });
-
-      for (const [index, stream] of focusedStreamsToStart.entries()) {
-        if (cancelled) {
-          return;
-        }
-        const delayMs = getConfiguredStreamAutostartDelayMs(stream, index);
-        if (delayMs > 0) {
-          await waitForConfiguredStreamAutostart(delayMs);
-          if (cancelled) {
-            return;
-          }
-        }
-        const autostartKey = `${streamAutostartScopeKey}:${stream.id}`;
-        if (configuredStreamAutostartKeysRef.current.has(autostartKey)) {
-          continue;
-        }
-        const shouldOpenVisualSurface = shouldOpenVisualSurfaceForStream(stream);
-        if (isVisualConfiguredStream(stream) && !shouldOpenVisualSurface) {
-          continue;
-        }
-        configuredStreamAutostartKeysRef.current.add(autostartKey);
-        const started = await handleConfiguredStreamAction(stream, {
-          focusStream: false,
-          runStartScript: shouldRunStreamStartScript(stream),
-          openVisualSurface: shouldOpenVisualSurface,
-          suppressErrorToast: true,
-        });
-        if (!started) {
-          configuredStreamAutostartKeysRef.current.delete(autostartKey);
-        }
-        if (
-          !cancelled &&
-          getConfiguredStreamKind(stream) !== 'browser' &&
-          !configuredStreamHasActiveLiveMatch(stream, liveStreamsRef.current)
-        ) {
-          configuredStreamAutostartKeysRef.current.delete(autostartKey);
-        }
-      }
-
-      if (cancelled) {
-        return;
-      }
-      for (const [index, stream] of sideStreamsToStart.entries()) {
-        if (cancelled) {
-          return;
-        }
-        const delayMs = getConfiguredStreamAutostartDelayMs(stream, index);
-        if (delayMs > 0) {
-          await waitForConfiguredStreamAutostart(delayMs);
-          if (cancelled) {
-            return;
-          }
-        }
-        const autostartKey = `${streamAutostartScopeKey}:${stream.id}`;
-        if (configuredStreamAutostartKeysRef.current.has(autostartKey)) {
-          continue;
-        }
-        const shouldOpenVisualSurface = isVisualConfiguredStream(stream)
-          ? shouldOpenVisualSurfaceForStream(stream)
-          : false;
-        if (isVisualConfiguredStream(stream) && !shouldOpenVisualSurface) {
-          continue;
-        }
-        configuredStreamAutostartKeysRef.current.add(autostartKey);
-        const started = await handleConfiguredStreamAction(stream, {
-          focusStream: false,
-          runStartScript: shouldRunStreamStartScript(stream),
-          openVisualSurface: shouldOpenVisualSurface,
-          suppressErrorToast: true,
-        });
-        if (!started) {
-          configuredStreamAutostartKeysRef.current.delete(autostartKey);
-        }
-        if (
-          !cancelled &&
-          getConfiguredStreamKind(stream) !== 'browser' &&
-          !configuredStreamHasActiveLiveMatch(stream, liveStreamsRef.current)
-        ) {
-          configuredStreamAutostartKeysRef.current.delete(autostartKey);
-        }
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    configuredStreamLaunchState,
-    configuredFocusedStreams,
-    employeeId,
-    activeRouteSessionId,
-    canAutostartConfiguredWorkspaceStreams,
-    concreteRouteSessionId,
-    desktopStreamStartState,
-    draftSessionId,
-    getCreatedSessionEmployeeId,
-    handleConfiguredStreamAction,
-    hasConfiguredWorkspaceStreams,
-    isDefaultSelectedWorkspace,
-    canStartWorkspaceStreams,
-    liveStreams,
-    liveStreamsRef,
-    remoteHeaderSelectedDeviceId,
-    remoteScopeDeviceId,
-    effectiveRemoteWorkspaceTaskScopeId,
-    routeDeviceId,
-    selectedWorkspace.id,
-    selectedWorkspace.runtimeConfig?.resourcePolicy?.maxAutostartVisualStreams,
-    streamSessionId,
-    visibleConfiguredStreams,
-  ]);
-
-  React.useEffect(() => {
-    if (
-      !canStartWorkspaceStreams ||
-      concreteRouteSessionId ||
-      visibleConfiguredStreams.length === 0
-    ) {
-      return;
-    }
-    if (!canAutostartConfiguredWorkspaceStreams) {
-      return;
-    }
-    if (!desktopLiveStream || desktopStreamStartState === 'starting') {
-      return;
-    }
-
-    const workspaceKey =
-      effectiveRemoteWorkspaceTaskScopeId ||
-      (!isDefaultSelectedWorkspace ? selectedWorkspace.id : 'default');
-    const streamAutostartScopeKey = [effectiveRemoteDeviceId || 'device', workspaceKey].join(':');
-    const maxAutostartVisualStreams = getMaxAutostartWorkspaceVisualStreams(
-      selectedWorkspace.runtimeConfig?.resourcePolicy?.maxAutostartVisualStreams
-    );
-    const activeVisualStreamCount = liveStreams.filter(isVisualLiveStream).length;
-    const focusedStreamIds = new Set(configuredFocusedStreams.map(stream => stream.id));
-    const sideStreamsToStart = visibleConfiguredStreams
-      .filter(stream => !focusedStreamIds.has(stream.id))
-      .filter(stream => isVisualConfiguredStream(stream))
-      .filter(stream => shouldAutostartConfiguredStream(stream))
-      .filter(stream => configuredStreamLaunchState[stream.id] !== 'starting')
-      .filter(stream => !configuredStreamHasActiveLiveMatch(stream, liveStreams))
-      .filter(stream => {
-        const autostartKey = `${streamAutostartScopeKey}:side:${stream.id}`;
-        return !configuredSideStreamAutostartKeysRef.current.has(autostartKey);
-      })
-      .sort((left, right) => {
-        const priorityDelta =
-          getConfiguredStreamAutostartPriority(left) - getConfiguredStreamAutostartPriority(right);
-        return (
-          priorityDelta ||
-          visibleConfiguredStreams.indexOf(left) - visibleConfiguredStreams.indexOf(right)
-        );
-      });
-
-    if (sideStreamsToStart.length === 0) {
-      return;
-    }
-
-    void (async () => {
-      let visualStartsRemaining = Number.isFinite(maxAutostartVisualStreams)
-        ? Math.max(0, maxAutostartVisualStreams - activeVisualStreamCount)
-        : Number.POSITIVE_INFINITY;
-      debugNewChatStreams('side-stream-autostart-candidates', {
-        workspaceKey,
-        streamAutostartScopeKey,
-        maxAutostartVisualStreams,
-        activeVisualStreamCount,
-        visualStartsRemaining,
-        streamIds: sideStreamsToStart.map(stream => stream.id),
-      });
-
-      for (const [index, stream] of sideStreamsToStart.entries()) {
-        if (visualStartsRemaining <= 0) {
-          return;
-        }
-        const autostartKey = `${streamAutostartScopeKey}:side:${stream.id}`;
-        configuredSideStreamAutostartKeysRef.current.add(autostartKey);
-        const delayMs = getConfiguredStreamAutostartDelayMs(stream, index);
-        if (delayMs > 0) {
-          await waitForConfiguredStreamAutostart(delayMs);
-        }
-        if (configuredStreamHasActiveLiveMatch(stream, liveStreamsRef.current)) {
-          configuredSideStreamAutostartKeysRef.current.delete(autostartKey);
-          continue;
-        }
-        visualStartsRemaining -= 1;
-        const started = await handleConfiguredStreamAction(stream, {
-          focusStream: false,
-          runStartScript: false,
-          openVisualSurface: true,
-          suppressErrorToast: true,
-        });
-        if (!started || !configuredStreamHasActiveLiveMatch(stream, liveStreamsRef.current)) {
-          configuredSideStreamAutostartKeysRef.current.delete(autostartKey);
-        }
-      }
-    })();
-  }, [
-    concreteRouteSessionId,
-    configuredFocusedStreams,
-    configuredStreamLaunchState,
-    canAutostartConfiguredWorkspaceStreams,
-    desktopLiveStream,
-    desktopStreamStartState,
-    handleConfiguredStreamAction,
-    isDefaultSelectedWorkspace,
-    canStartWorkspaceStreams,
-    liveStreams,
-    liveStreamsRef,
-    remoteHeaderSelectedDeviceId,
-    remoteScopeDeviceId,
-    effectiveRemoteWorkspaceTaskScopeId,
-    routeDeviceId,
-    selectedWorkspace.id,
-    selectedWorkspace.runtimeConfig?.resourcePolicy?.maxAutostartVisualStreams,
-    visibleConfiguredStreams,
   ]);
 
   const refreshQueuedMessages = React.useCallback(
@@ -6349,7 +4054,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     setDraftSessionId(null);
     setQueuedMessages([]);
     draftSessionPromiseRef.current = null;
-  }, [mobileComposerDraftStorageKey, selectedWorkspace.id]);
+  }, [mobileComposerDraftStorageKey, selectedEmployee.id]);
 
   React.useEffect(() => {
     if (!todoSessionId) {
@@ -6406,7 +4111,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
 
         const submissionScope = {
           account: useWebChatDockStore.getState().accountScopeKey,
-          workspace: selectedWorkspace.id,
+          workspace: selectedEmployee.id,
           deviceId: effectiveRemoteDeviceId ?? null,
           authEpoch: useRemoteScopeStore.getState().cacheEpoch,
         };
@@ -6441,12 +4146,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
           const launchEmployeeId =
             getCreatedSessionEmployeeId(
               resolvedSessionId,
-              workspaceLaunchEmployeeId || sessionLaunchEmployeeId || primaryAssistantId
+              installedLaunchEmployeeId || sessionLaunchEmployeeId || primaryAssistantId
             ) ||
-            workspaceLaunchEmployeeId ||
+            installedLaunchEmployeeId ||
             sessionLaunchEmployeeId ||
             primaryAssistantId;
-          if (!launchEmployeeId || (!isDefaultSelectedWorkspace && launchEmployeeId === ROOT_EMPLOYEE_ID && !endpointRootAssistantReady)) {
+          if (!launchEmployeeId || (launchEmployeeId === ROOT_EMPLOYEE_ID && !endpointRootAssistantReady)) {
             throw new Error('The workspace assistant is still loading. Please try again.');
           }
           console.log('[NewChatPage] handleSubmit:createSession:done', {
@@ -6531,14 +4236,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
       endSubmission,
       retainSubmissionHandoff,
       clearSubmissionHandoff,
-      selectedWorkspace.id,
+      selectedEmployee.id,
       effectiveRemoteDeviceId,
       shouldOpenNewChatAsMiniChat,
-      isDefaultSelectedWorkspace,
-      endpointRootAssistantReady,
+        endpointRootAssistantReady,
 
       sessionLaunchEmployeeId,
-      workspaceLaunchEmployeeId,
+      installedLaunchEmployeeId,
       draft,
       buildAttachmentPayloadFromPending,
       createSession,
@@ -6556,8 +4260,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       primaryAssistantId,
       queuePendingRemoteNewChatLaunch,
       queuedMessages.length,
-      effectiveRemoteWorkspaceTaskScopeId,
-      selectedWorkspace.id,
+      selectedEmployee.id,
       showError,
     ]
   );
@@ -6573,10 +4276,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
   }, [
     employeeId,
     concreteRouteSessionId,
-    effectiveRemoteWorkspaceTaskScopeId,
     handleSubmit,
-    isDefaultSelectedWorkspace,
-    selectedWorkspace.id,
+    selectedEmployee.id,
   ]);
 
   const handleStartVoice = React.useCallback(
@@ -6622,9 +4323,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       getCreatedSessionEmployeeId,
       sessionLaunchEmployeeId,
       showError,
-      effectiveRemoteWorkspaceTaskScopeId,
-      isDefaultSelectedWorkspace,
-      selectedWorkspace.id,
+        selectedEmployee.id,
       openChatViewForSession,
       queuePendingRemoteNewChatLaunch,
       effectiveRemoteDeviceId,
@@ -6711,14 +4410,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
 
   const compactDesktopStream = React.useMemo(() => {
     if (stableEmbeddedLiveStream) return stableEmbeddedLiveStream;
-    const configured = configuredDesktopStream ?? initialDesktopPlaceholderStream;
+    const configured = initialDesktopPlaceholderStream;
     if (!configured || !streamOnlySessionId || !employeeId) return null;
-    return buildConfiguredStreamPlaceholder(configured, streamOnlySessionId, employeeId, {
+    return buildDesktopPlaceholder(configured, streamOnlySessionId, employeeId, {
       status: desktopStreamStartState === 'error' ? 'error' : 'running',
     });
   }, [
     stableEmbeddedLiveStream,
-    configuredDesktopStream,
     initialDesktopPlaceholderStream,
     streamOnlySessionId,
     employeeId,
@@ -6752,7 +4450,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const localSubmittedTurn = (isPrivateNativeRuntimeView() || remoteScopeAuthReady)
     ? selectSubmissionHandoff({
         account: submissionAccount,
-        workspace: selectedWorkspace.id,
+        workspace: selectedEmployee.id,
         deviceId: effectiveRemoteDeviceId ?? null,
         employeeId: activeChatEmployeeId,
         sessionId: activeChatSessionId ?? '',
@@ -6802,7 +4500,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const participantDesktopScope = JSON.stringify([
     activeChatSessionId,
     activeChatEmployeeId,
-    embeddedStreamWorkspaceId,
     headerSelectorSelectedDeviceId,
   ]);
   React.useEffect(() => {
@@ -7030,7 +4727,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       if (activeChatSessionId) {
         if (activeChatEmployeeId && typeof window !== 'undefined' && isFloatingChatViewport(window)) {
           const conversationRecord =
-            effectiveRemoteDeviceId && effectiveRemoteWorkspaceTaskScopeId
+            effectiveRemoteDeviceId
               ? selectEmployeeConversation(
                   useSessionConversationStore.getState().conversations,
                   activeChatSessionId,
@@ -7068,7 +4765,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             attachmentNames: [],
             windowed: true,
             agentName: resolveLaunchedAgentName(
-              workspaceLaunchEmployeeId || sessionLaunchEmployeeId || employeeId
+              installedLaunchEmployeeId || sessionLaunchEmployeeId || employeeId
             ),
           })
         ) {
@@ -7078,7 +4775,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
           .then(nextSessionId => {
             const nextEmployeeId =
               createdSessionEmployeeIdsRef.current[nextSessionId] ||
-              workspaceLaunchEmployeeId ||
+              installedLaunchEmployeeId ||
               sessionLaunchEmployeeId ||
               employeeId;
             openLaunchedTextChat(nextSessionId, nextEmployeeId);
@@ -7115,7 +4812,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
       hideSubmission,
       endSubmission,
       effectiveRemoteDeviceId,
-      effectiveRemoteWorkspaceTaskScopeId,
       openLaunchedTextChat,
       openMiniChat,
       pushRemoteRoute,
@@ -7125,7 +4821,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       setCurrentView,
       shouldOpenNewChatAsMiniChat,
       showError,
-      workspaceLaunchEmployeeId,
+      installedLaunchEmployeeId,
     ]
   );
   const handleOpenTasksPage = React.useCallback(() => {
@@ -7167,10 +4863,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       queuedMessageCount: queuedMessages.length,
       pendingAttachment: Boolean(pendingAttachment),
       isRemoteScopedPage,
-      forcedReferenceId,
-      selectedWorkspaceId: selectedWorkspace.id,
-      selectedWorkspaceKind: isDefaultSelectedWorkspace ? 'default' : 'managed',
-      selectedWorkspaceReferenceId: !isDefaultSelectedWorkspace ? selectedWorkspace.id : null,
+        selectedEmployeeId: selectedEmployee.id,
       handleSubmit: () => {
         void handleSubmit();
       },
@@ -7185,12 +4878,11 @@ export const NewChatPage = React.memo(function NewChatPage() {
     canSend,
     draft,
     draftSessionId,
-    forcedReferenceId,
     handleSubmit,
     isRemoteScopedPage,
     pendingAttachment,
     queuedMessages.length,
-    selectedWorkspace,
+    selectedEmployee,
   ]);
 
   const remoteWorkspaceHeaderSelector = (
@@ -7210,14 +4902,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         if (!onDeleteRemoteHeaderDevice) throw Error('Employee removal is unavailable');
         return onDeleteRemoteHeaderDevice(deviceId);
       }}
-      workspaces={headerSelectorWorkspaces}
-      onRefresh={refreshHeaderWorkspaces}
-      refreshing={refreshingWorkspaces}
-      workspaceDeviceLabels={workspaceDeviceLabels}
-      workspaceDeviceDescriptions={workspaceDeviceDescriptions}
-      workspaceDeviceEmails={workspaceDeviceEmails}
       devicePreviewSrcs={devicePreviewSrcs}
-      deferOpenUntilOptionsReady={headerSelectorOptionsPending}
       selectionPending={employeeConnectionPending}
       onOpenAgentSettings={target => {
         if (target.device && target.device.deviceId !== headerSelectorSelectedDeviceId) {
@@ -7253,7 +4938,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       >
         <div className="aglit-new-chat-grain pointer-events-none fixed inset-0" />
         <div className="aglit-new-chat-main-shell relative z-20 flex h-full min-h-0 w-full flex-col px-2 pb-2 pt-2 sm:px-7 sm:pb-7 sm:pt-4">
-          <RemoteWorkspaceHeader
+          <EmployeePageHeader
             selector={remoteWorkspaceHeaderSelector}
             recentChatDeviceId={runtimeDeviceId}
             chatsOpen={chatsDrawerOpen}
@@ -7324,7 +5009,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       >
         <div className="aglit-new-chat-grain pointer-events-none fixed inset-0" />
         <div className="aglit-new-chat-main-shell relative z-20 flex h-full min-h-0 w-full flex-col px-2 pb-2 pt-2 sm:px-7 sm:pb-7 sm:pt-4">
-          <RemoteWorkspaceHeader
+          <EmployeePageHeader
             selector={remoteWorkspaceHeaderSelector}
             recentChatDeviceId={runtimeDeviceId}
             chatsOpen={chatsDrawerOpen}
@@ -7371,7 +5056,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                   className="rounded-full bg-neutral-950 px-5 py-3 text-sm font-semibold text-white"
                   onClick={() => {
                     void refreshAgents();
-                    void refreshWorkspaces();
+                    void refreshEmployees();
                   }}
                 >
                   Retry selected employee
@@ -7413,7 +5098,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         } ${vmDisplayVisible && isRemoteLaunchedDesktopView ? 'is-remote-launched-desktop' : ''}`}
       >
         {!isRemoteLaunchedDesktopView && !fullscreenLiveStreamId ? (
-          <RemoteWorkspaceHeader
+          <EmployeePageHeader
             selector={remoteWorkspaceHeaderSelector}
             recentChatDeviceId={runtimeDeviceId}
             chatsOpen={chatsDrawerOpen}
@@ -7476,7 +5161,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                   {localSubmittedTurn ? (
                     <NewChatSubmissionPreview submission={localSubmittedTurn} />
                   ) : (
-                    <RemoteWorkspaceLoadingState
+                    <EmployeeLoadingState
                     />
                   )}
                 </div>
@@ -7563,7 +5248,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                         if (!streamStagePrimaryConfiguredStream) {
                           return;
                         }
-                        void handleConfiguredStreamAction(streamStagePrimaryConfiguredStream, {
+                        void handleFocusedDesktopAction({
                           focusStream: true,
                           suppressErrorToast: true,
                         });
@@ -7627,9 +5312,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
                     <NewChatProjectCard
                       deviceSelectorHostRef={setDeviceSelectorHost}
                       key={projectScopeKey}
-                      employeeId={workspaceLaunchEmployeeId || sessionLaunchEmployeeId || employeeId}
-                      teamId={selectedWorkspace.teamId || undefined}
-                      teamName={selectedWorkspace.label}
+                      employeeId={installedLaunchEmployeeId || sessionLaunchEmployeeId || employeeId}
+                      teamId={selectedEmployee.teamId || undefined}
+                      teamName={selectedEmployee.label}
                       value={projectDirectoryPreference}
                       projects={registeredProjects}
                       preferenceError={projectPreferenceError}

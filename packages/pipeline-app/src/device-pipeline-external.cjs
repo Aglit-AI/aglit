@@ -13,18 +13,18 @@ const sha=value=>crypto.createHash('sha256').update(value).digest('hex');
 const copy=value=>JSON.parse(JSON.stringify(value));
 const instant=()=>new Date().toISOString();
 function closed(value,keys){if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(key=>!keys.includes(key)))throw Error('Invalid native pipeline input');}
-function validScope(value){return value.scopeKind==='owner-account'?value.workspaceId===undefined&&hex.test(value.targetKeyFingerprint||'')&&typeof value.ownerId==='string'&&value.ownerId.length>0&&value.ownerId.length<=256&&!/[\x00-\x1f\x7f]/.test(value.ownerId):value.ownerId===undefined&&value.targetKeyFingerprint===undefined&&(value.scopeKind===undefined||value.scopeKind==='workspace')&&/^[A-Za-z0-9_-]{1,256}$/.test(value.workspaceId||'');}
+function validScope(value){return value.scopeKind==='owner-account'&&value.workspaceId===undefined&&hex.test(value.targetKeyFingerprint||'')&&typeof value.ownerId==='string'&&value.ownerId.length>0&&value.ownerId.length<=256&&!/[\x00-\x1f\x7f]/.test(value.ownerId);}
 function createExternalNodeService(deps,options){
   const root=path.join(deps.stateRoot,'external'),indexFile=path.join(root,'index.json');
   let index;const held=new Map();
   function init(){if(!index){index=deps.read(indexFile,{version:1,authorizations:{},requests:{},active:[]});if(index.version!==1)throw Error('Unsupported native pipeline state');index.bindings||={};}}
   const save=()=>deps.atomic(indexFile,index);
-  function authorization(id,includeRevoked=false){init();if(!uuid.test(id||'')||!index.authorizations[id])throw Error('Native pipeline authorization unavailable');const value=index.authorizations[id];if(value.revokedAt&&!includeRevoked)throw Error('Native pipeline authorization revoked');return value;}
+  function authorization(id,includeRevoked=false){init();if(!uuid.test(id||'')||!index.authorizations[id])throw Error('Native pipeline authorization unavailable');const value=index.authorizations[id];if(!validScope(value))throw Error('Retired native pipeline authorization');if(value.revokedAt&&!includeRevoked)throw Error('Native pipeline authorization revoked');return value;}
   function rowFile(id){if(!uuid.test(id||''))throw Error('Invalid native receipt');return path.join(root,'receipts',id+'.json');}
   function readRow(id){const value=deps.read(rowFile(id),null);if(!value||value.id!==id)throw Error('Native pipeline receipt unavailable');return value;}
   const saveRow=value=>deps.atomic(rowFile(value.id),value);
   function verify(grant,verified,authorizationId){
-    if(!verified||['sourceDeviceId','targetDeviceId','workspaceId','ownerId','targetKeyFingerprint','sourceKeyFingerprint'].some(key=>verified[key]!==grant[key])||authorizationId&&authorizationId!==grant.id)throw Error('Native pipeline authorization binding differs');
+    if(!verified||!validScope(grant)||!validScope(verified)||['scopeKind','sourceDeviceId','targetDeviceId','ownerId','targetKeyFingerprint','sourceKeyFingerprint'].some(key=>verified[key]!==grant[key])||authorizationId&&authorizationId!==grant.id)throw Error('Native pipeline authorization binding differs');
   }
   function publicReceipt(row){const keys=['id','authorizationId','sourceDeviceId','targetDeviceId','pipelineId','runId','sourceAttemptId','nodeKey','sourceCommit','configRevision','command','scriptSha256','instructionSha256','kind','task','result','status','createdAt','startedAt','completedAt','exitCode','closureConfirmed','executionStarted','reason'];return Object.fromEntries(keys.filter(key=>row[key]!==undefined).map(key=>[key,row[key]]));}
   function nativeEnvironment(value,sourceCommit){
@@ -79,7 +79,7 @@ function createExternalNodeService(deps,options){
     }else if(receipt.status==='running'){saveRow(row);}
   }
   async function createNativeAuthorization(input){
-    closed(input,['sourceDeviceId','sourcePipelineId','repositoryUrl','branch','configPath','workspaceId','scopeKind','ownerId','targetKeyFingerprint','actorEmail','sourceKeyFingerprint','targetDeviceId']);init();
+    closed(input,['sourceDeviceId','sourcePipelineId','repositoryUrl','branch','configPath','scopeKind','ownerId','targetKeyFingerprint','actorEmail','sourceKeyFingerprint','targetDeviceId']);init();
     if(!device.test(input.sourceDeviceId||'')||!device.test(input.targetDeviceId||'')||input.sourceDeviceId===input.targetDeviceId||!hex.test(input.sourceKeyFingerprint||'')||
       !/^[a-z0-9][a-z0-9-]{0,127}$/.test(input.sourcePipelineId||'')||!validScope(input)||
       typeof input.actorEmail!=='string'||input.actorEmail!==input.actorEmail.toLowerCase()||input.actorEmail.length>254||!/^[^\s@]+@[^\s@]+$/.test(input.actorEmail))throw Error('Native authorization requires its canonical installed owner');
@@ -91,7 +91,7 @@ function createExternalNodeService(deps,options){
   }
   function revokeNativeAuthorization(id){const value=authorization(id,true);value.revokedAt||=instant();save();return copy(value);}
   function setNativeBinding(input){
-    closed(input,['sourcePipelineId','platform','nodeKey','targetDeviceId','workspaceId','scopeKind','ownerId','targetKeyFingerprint','authorizationId','sourceDeviceId','sourceKeyFingerprint','actorEmail']);init();
+    closed(input,['sourcePipelineId','platform','nodeKey','targetDeviceId','scopeKind','ownerId','targetKeyFingerprint','authorizationId','sourceDeviceId','sourceKeyFingerprint','actorEmail']);init();
     if(!/^[a-z0-9][a-z0-9-]{0,127}$/.test(input.sourcePipelineId||'')||!['darwin','win32','linux'].includes(input.platform)||!device.test(input.sourceDeviceId||'')||!device.test(input.targetDeviceId||'')||input.sourceDeviceId===input.targetDeviceId||!hex.test(input.sourceKeyFingerprint||'')||!uuid.test(input.authorizationId||'')||!validScope(input)||typeof input.actorEmail!=='string'||input.actorEmail!==input.actorEmail.toLowerCase()||input.actorEmail.length>254||!/^[^\s@]+@[^\s@]+$/.test(input.actorEmail))throw Error('Invalid native pipeline source binding');
     const pipeline=deps.getPipeline(input.sourcePipelineId);
     if(input.nodeKey!==undefined&&(!/^[a-z0-9][a-z0-9-]{0,63}(?:\/[a-z0-9][a-z0-9-]{0,63}){0,8}$/.test(input.nodeKey)||!pipeline.nodes.some(node=>node.key===input.nodeKey&&node.platform===input.platform)))throw Error('Invalid native pipeline node binding');
@@ -99,7 +99,7 @@ function createExternalNodeService(deps,options){
     if(!index.bindings[key]&&Object.keys(index.bindings).length>=512)throw Error('Native source binding limit reached');
     const value={...copy(input),createdAt:instant()};index.bindings[key]=value;save();return copy(value);
   }
-  function getNativeBinding(pipelineId,platform,nodeKey){init();deps.getPipeline(pipelineId);if(!['darwin','win32','linux'].includes(platform))throw Error('Invalid native pipeline platform');const exact=nodeKey&&index.bindings[pipelineId+':node:'+nodeKey];if(exact)return copy(exact.platform===platform?exact:null);if(Object.values(index.bindings).some(value=>value.sourcePipelineId===pipelineId&&value.platform===platform&&value.nodeKey))return null;return copy(index.bindings[pipelineId+':'+platform]||null);}
+  function getNativeBinding(pipelineId,platform,nodeKey){init();deps.getPipeline(pipelineId);if(!['darwin','win32','linux'].includes(platform))throw Error('Invalid native pipeline platform');const exact=nodeKey&&index.bindings[pipelineId+':node:'+nodeKey];if(exact)return copy(exact.platform===platform&&validScope(exact)?exact:null);if(Object.values(index.bindings).some(value=>value.sourcePipelineId===pipelineId&&value.platform===platform&&value.nodeKey))return null;const saved=index.bindings[pipelineId+':'+platform];return copy(saved&&validScope(saved)?saved:null);}
   function bindRequest(input,verified){
     closed(input,['authorizationId','pipelineId','runId','sourceAttemptId','nodeKey','sourceCommit','configRevision','kind','command','scriptSha256','instructionSha256']);
     const grant=authorization(input.authorizationId);verify(grant,verified);

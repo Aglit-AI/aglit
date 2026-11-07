@@ -1,4 +1,3 @@
-import type { AglitWebsiteBranding } from '@/components/aglit/aglitWorkspaceModel';
 import { create } from 'zustand';
 
 import { matchRemoteRoute } from '../config/remote-route-paths';
@@ -10,15 +9,6 @@ export interface RemoteResolvedContext {
   resolvedAgentName?: string;
   resolvedAgentShortDescription?: string;
   resolvedAgentExamplePhrases?: string[];
-  slug?: string;
-  displayName?: string;
-  companyName?: string;
-  organizationName?: string;
-  teamName?: string;
-  companyLogoUrl?: string;
-  documentIconUrl?: string;
-  remoteAccessAllowedEmailPatterns?: string[];
-  websiteBranding?: AglitWebsiteBranding;
 }
 
 type RemoteScopeState = {
@@ -66,66 +56,13 @@ const normalizeRemoteResolvedContext = (payload: unknown): RemoteResolvedContext
     return null;
   }
   const record = payload as Record<string, unknown>;
-  const aglitAccess =
-    record.aglitAccess && typeof record.aglitAccess === 'object'
-      ? (record.aglitAccess as Record<string, unknown>)
-      : null;
-
-  const resolvedEmployeeId =
-    readTrimmedString(record.resolvedEmployeeId) ??
-    readTrimmedString(record.primaryAssistantEmployeeId) ??
-    readTrimmedString(aglitAccess?.primaryAssistantEmployeeId);
-
-  const primaryEmployeeId =
-    readTrimmedString(record.primaryAssistantEmployeeId) ??
-    readTrimmedString(aglitAccess?.primaryAssistantEmployeeId);
-  const isPrimaryAssistant = Boolean(resolvedEmployeeId && resolvedEmployeeId === primaryEmployeeId);
-
   const context: RemoteResolvedContext = {
-    authenticatedEmail: readTrimmedString(record.authenticatedEmail)?.toLowerCase() ?? undefined,
+    authenticatedEmail: readTrimmedString(record.authenticatedEmail)?.toLowerCase(),
     deviceId: readTrimmedString(record.deviceId) ?? readTrimmedString(record.selectedDeviceId),
-    resolvedEmployeeId,
-    resolvedAgentName:
-      readTrimmedString(record.resolvedAgentName) ??
-      (isPrimaryAssistant
-        ? (readTrimmedString(record.primaryAssistantName) ??
-          readTrimmedString(aglitAccess?.primaryAssistantName))
-        : undefined),
-    resolvedAgentShortDescription:
-      readTrimmedString(record.resolvedAgentShortDescription) ??
-      (isPrimaryAssistant
-        ? (readTrimmedString(record.primaryAssistantShortDescription) ??
-          readTrimmedString(aglitAccess?.primaryAssistantShortDescription))
-        : undefined),
-    resolvedAgentExamplePhrases:
-      readTrimmedStringArray(record.resolvedAgentExamplePhrases) ??
-      (isPrimaryAssistant
-        ? (readTrimmedStringArray(record.primaryAssistantExamplePhrases) ??
-          readTrimmedStringArray(aglitAccess?.primaryAssistantExamplePhrases))
-        : undefined),
-    slug: readTrimmedString(record.slug) ?? readTrimmedString(aglitAccess?.slug),
-    displayName:
-      readTrimmedString(record.displayName) ?? readTrimmedString(aglitAccess?.displayName),
-    companyName:
-      readTrimmedString(record.companyName) ?? readTrimmedString(aglitAccess?.companyName),
-    organizationName:
-      readTrimmedString(record.organizationName) ??
-      readTrimmedString(aglitAccess?.organizationName),
-    teamName: readTrimmedString(record.teamName) ?? readTrimmedString(aglitAccess?.teamName),
-    companyLogoUrl:
-      readTrimmedString(record.companyLogoUrl) ?? readTrimmedString(aglitAccess?.companyLogoUrl),
-    documentIconUrl:
-      readTrimmedString(record.documentIconUrl) ?? readTrimmedString(aglitAccess?.documentIconUrl),
-    remoteAccessAllowedEmailPatterns:
-      (Array.isArray(record.remoteAccessAllowedEmailPatterns)
-        ? (record.remoteAccessAllowedEmailPatterns as string[])
-        : undefined) ??
-      (Array.isArray(aglitAccess?.remoteAccessAllowedEmailPatterns)
-        ? (aglitAccess.remoteAccessAllowedEmailPatterns as string[])
-        : undefined),
-    websiteBranding:
-      (record.websiteBranding as AglitWebsiteBranding | undefined) ??
-      (aglitAccess?.websiteBranding as AglitWebsiteBranding | undefined),
+    resolvedEmployeeId: readTrimmedString(record.resolvedEmployeeId),
+    resolvedAgentName: readTrimmedString(record.resolvedAgentName),
+    resolvedAgentShortDescription: readTrimmedString(record.resolvedAgentShortDescription),
+    resolvedAgentExamplePhrases: readTrimmedStringArray(record.resolvedAgentExamplePhrases),
   };
 
   if (!context.deviceId && !context.resolvedEmployeeId && !context.authenticatedEmail) {

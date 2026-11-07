@@ -1,7 +1,11 @@
 {
   "compilerOptions": {
     "target": "ES2022",
-    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "lib": [
+      "ES2022",
+      "DOM",
+      "DOM.Iterable"
+    ],
     "module": "ESNext",
     "moduleResolution": "node",
     "declaration": true,
@@ -15,19 +19,29 @@
     "forceConsistentCasingInFileNames": true,
     "allowSyntheticDefaultImports": true,
     "resolveJsonModule": true,
-    "types": ["@cloudflare/workers-types", "node"],
+    "types": [
+      "@cloudflare/workers-types",
+      "node"
+    ],
     "baseUrl": ".",
     "paths": {
       "@aglit-ai/types/task-email-template": [
         "../types/dist/task-email-template"
       ],
-      "@aglit-ai/types/workspace-configuration": ["../types/dist/workspace-configuration"],
-      "@aglit-ai/types/device-registration": ["../types/dist/device-registration"],
-      "@aglit-ai/types/employee-task-delegation": ["../types/dist/employee-task-delegation"],
-      "@aglit-ai/types/generated/*": ["../types/dist/generated/*"]
+      "@aglit-ai/types/device-registration": [
+        "../types/dist/device-registration"
+      ],
+      "@aglit-ai/types/employee-task-delegation": [
+        "../types/dist/employee-task-delegation"
+      ],
+      "@aglit-ai/types/generated/*": [
+        "../types/dist/generated/*"
+      ]
     }
   },
-  "include": ["src/**/*"],
+  "include": [
+    "src/**/*"
+  ],
   "exclude": [
     "node_modules",
     "dist",

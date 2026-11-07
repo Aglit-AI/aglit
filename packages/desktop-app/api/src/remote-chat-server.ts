@@ -132,54 +132,6 @@ const sanitizeAgentForRemote = (agent: any, fallbackId: string) => {
   };
 };
 
-const buildWorkspaceScopedAgentMetadata = (
-  aglitAccess: any,
-  requestedEmployeeId: string
-): Record<string, unknown> | null => {
-  if (!aglitAccess || typeof aglitAccess !== 'object') {
-    return null;
-  }
-
-  const trimmedRequestedEmployeeId = requestedEmployeeId.trim();
-  if (!trimmedRequestedEmployeeId) {
-    return null;
-  }
-
-  const primaryAssistantEmployeeId =
-    typeof aglitAccess.primaryAssistantEmployeeId === 'string'
-      ? aglitAccess.primaryAssistantEmployeeId.trim()
-      : '';
-  if (
-    trimmedRequestedEmployeeId !== 'root-agent' &&
-    (!primaryAssistantEmployeeId || primaryAssistantEmployeeId !== trimmedRequestedEmployeeId)
-  ) {
-    return null;
-  }
-
-  const primaryAssistantName =
-    typeof aglitAccess.primaryAssistantName === 'string'
-      ? aglitAccess.primaryAssistantName.trim()
-      : '';
-  const primaryAssistantShortDescription =
-    typeof aglitAccess.primaryAssistantShortDescription === 'string'
-      ? aglitAccess.primaryAssistantShortDescription.trim()
-      : '';
-  const primaryAssistantExamplePhrases = Array.isArray(aglitAccess.primaryAssistantExamplePhrases)
-    ? aglitAccess.primaryAssistantExamplePhrases
-        .map((entry: unknown) => (typeof entry === 'string' ? entry.trim() : ''))
-        .filter(Boolean)
-        .map((phrase: string) => ({ phrase }))
-    : [];
-
-  return {
-    ...(primaryAssistantName ? { name: primaryAssistantName } : {}),
-    ...(primaryAssistantShortDescription ? { description: primaryAssistantShortDescription } : {}),
-    ...(primaryAssistantExamplePhrases.length > 0
-      ? { examplePhrases: primaryAssistantExamplePhrases }
-      : {}),
-  };
-};
-
 // Resolve main server URL at request-time because SERVER_PORT can be assigned
 // dynamically during dev bootstrap after this module is imported.
 const getMainServerPort = (): number =>
@@ -528,16 +480,6 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
         if (!agentRecord) {
           agentRecord = await fetchAgentFromMainServer(employeeId);
         }
-        const workspaceScopedMetadata = buildWorkspaceScopedAgentMetadata(
-          (req as any).aglitAccess,
-          employeeId
-        );
-        if (workspaceScopedMetadata) {
-          agentRecord = {
-            ...(agentRecord ?? { id: employeeId }),
-            ...workspaceScopedMetadata,
-          };
-        }
         if (!agentRecord) {
           console.warn(`⚠️ [RemoteChat] Agent metadata not found for ${employeeId}`);
           return res.status(404).json({
@@ -572,14 +514,7 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
   });
 
   app.get('/', (req: RemoteAccessRequest, res, next) => {
-    const rawReferenceId = req.query?.workspaceId;
-    const workspaceId =
-      typeof rawReferenceId === 'string'
-        ? rawReferenceId.trim()
-        : Array.isArray(rawReferenceId) && typeof rawReferenceId[0] === 'string'
-          ? rawReferenceId[0].trim()
-          : '';
-    if (req.resolvedAgent?.employeeId || workspaceId) {
+    if (req.resolvedAgent?.employeeId) {
       return serveRemoteChatPage(req, res, next);
     }
 
@@ -587,7 +522,7 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
       success: true,
       server: 'remote-chat',
       endpoints: {
-        remoteAccess: '/remote-access?workspaceId=<workspaceId>',
+        remoteAccess: '/remote-access',
         remoteChat: REMOTE_ACCESS_SHELL_PREFIX,
       },
     });

@@ -59,7 +59,6 @@ export type PublicApiSecurityBootstrapPayload = {
   deviceIdentityProof?: unknown;
   devicePairingProof?: unknown;
   clientEnrollment?: unknown;
-  aglitAccess?: unknown;
   workspaceId?: unknown;
   deviceId?: unknown;
   resolvedEmployeeId?: unknown;
@@ -133,7 +132,6 @@ export type PublicApiSecurityBindings = {
   ) => void | Promise<void>;
   hasSigningKey?: () => Promise<boolean>;
   applyRemoteResolvedContextPayload?: (payload: PublicApiSecurityBootstrapPayload) => void;
-  applyWorkspaceAccessPayload?: (payload: unknown) => void;
 };
 
 export type ApplyPublicApiSecurityBootstrapOptions = {

@@ -109,7 +109,6 @@
     "type-check:watch": "tsc --noEmit --watch --preserveWatchOutput",
     "fix:unused": "node api/scripts/remove-unused-fields.js",
     "fix:unused-api": "pnpm run fix:unused",
-    "maintenance:managed:email-groups:check": "node ../../scripts/deploy/check-managed-email-groups.mjs",
     "maintenance:managed:access:add-email": "node ../../scripts/deploy/add-managed-remote-access-email.mjs",
     "build:deps:raw": "pnpm --filter @aglit-ai/types run build && pnpm --filter @aglit-ai/crypto run build && pnpm --filter @aglit-ai/public-api-client run build && pnpm --filter @aglit-ai/sdk run build && pnpm --filter @aglit-ai/host-setup-shared run build:native",
     "build:deps:source:raw": "pnpm --filter @aglit-ai/types run generate:interfaces && pnpm --filter @aglit-ai/types run dev && pnpm --filter @aglit-ai/crypto run build && pnpm --filter @aglit-ai/public-api-client run build && pnpm --filter @aglit-ai/sdk run build && pnpm --filter @aglit-ai/host-setup-shared run build:native",

@@ -18,18 +18,11 @@ import { runtimeAPI } from '../api/runtime-api';
 import {
   getRemoteDeviceId,
   getRemoteSessionClientId,
-  resolveWorkspaceIconUrl,
   setPublicChatAuthSessionId,
   setRemoteUserEmail,
 } from '../config/api';
-import { getVanityBrandingForHostname } from '../config/vanityBranding';
 import { applyRemoteResolvedContextPayload } from '../stores/remoteResolvedContextStore';
-import { useRemoteScopeStore } from '../stores/remoteScopeStore';
-import {
-  useWorkspaceAccessStore,
-} from '../stores/workspaceAccessStore';
 import { authenticateRemoteSurface } from '../utils/remoteSurfaceAuthApi';
-import type { AglitWebsiteBranding } from './aglit/aglitWorkspaceModel';
 
 const DEFAULT_REMOTE_COMPANY_NAME = 'Aglit AI';
 const DEFAULT_REMOTE_COMPANY_LOGO_SRC = '/logo-icon.png';
@@ -42,30 +35,9 @@ interface CompanyEmailLoginDialogProps {
   userGlobal?: boolean;
 }
 
-interface WorkspaceAccessPayload {
-  workspaceId: string;
-  slug: string;
-  displayName?: string;
-  companyId?: string;
-  organizationId?: string;
-  teamId?: string;
-  companyName?: string;
-  organizationName?: string;
-  teamName?: string;
-  companyLogoUrl?: string;
-  remoteAccessAllowedEmailPatterns?: string[];
-  websiteBranding?: AglitWebsiteBranding;
-  primaryAssistantEmployeeId?: string;
-  primaryAssistantName?: string;
-  primaryAssistantShortDescription?: string;
-  primaryAssistantExamplePhrases?: string[];
-  bootstrapResources?: unknown;
-}
-
 export interface CompanyEmailLoginSuccessPayload {
   authenticated?: boolean;
   authenticatedEmail?: string;
-  workspaceId?: string;
   resolvedEmployeeId?: string;
   resolvedAgentName?: string;
   resolvedAgentShortDescription?: string;
@@ -75,23 +47,8 @@ export interface CompanyEmailLoginSuccessPayload {
     deviceId: string;
     deviceName?: string;
   }>;
-  aglitAccess?: WorkspaceAccessPayload | null;
 }
 
-const isEmailAllowedByPattern = (email: string, pattern: string): boolean => {
-  const normalizedEmail = email.trim().toLowerCase();
-  const normalizedPattern = pattern.trim().toLowerCase();
-  if (!normalizedEmail || !normalizedPattern) {
-    return false;
-  }
-  if (normalizedPattern === '*') {
-    return true;
-  }
-  if (normalizedPattern.startsWith('*@')) {
-    return normalizedEmail.endsWith(normalizedPattern.slice(1));
-  }
-  return normalizedEmail === normalizedPattern;
-};
 
 const isLocalHostLike = (hostname: string): boolean => {
   const normalized = hostname.trim().toLowerCase();
@@ -203,9 +160,6 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
   contextPanel = null,
   userGlobal = false,
 }: CompanyEmailLoginDialogProps) {
-  const activeWorkspaceAccess = useWorkspaceAccessStore(state => state.activeAccess);
-  const setActiveWorkspaceAccess = useWorkspaceAccessStore(state => state.setActiveAccess);
-  const clearActiveWorkspaceAccess = useWorkspaceAccessStore(state => state.clearActiveAccess);
   const publicApiClient = useMemo(
     () =>
       createPublicApiClient({
@@ -231,191 +185,10 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
     }
     return getRemoteDeviceId();
   }, [userGlobal]);
-  const remoteResolvedContext = useRemoteScopeStore(state => state.activeContext);
-  const publicLoginHint = useMemo(() => {
-    if (userGlobal || typeof window === 'undefined') {
-      return null;
-    }
-    const injected = (window as any).__AGLIT_PUBLIC_LOGIN_HINT__;
-    return injected && typeof injected === 'object'
-      ? (injected as Pick<
-          WorkspaceAccessPayload,
-          'companyLogoUrl' | 'remoteAccessAllowedEmailPatterns' | 'websiteBranding'
-        >)
-      : null;
-  }, [userGlobal]);
-  const workspaceAccessHint = useMemo(() => {
-    if (userGlobal) return null;
-    const activeAccess = activeWorkspaceAccess;
-    const fallbackAccess =
-      remoteResolvedContext
-        ? ({
-            slug:
-              remoteResolvedContext.slug ||
-              remoteResolvedContext.displayName ||
-              'Team',
-            displayName: remoteResolvedContext.displayName,
-            companyName: remoteResolvedContext.companyName,
-            organizationName: remoteResolvedContext.organizationName,
-            teamName: remoteResolvedContext.teamName,
-            companyLogoUrl: remoteResolvedContext.companyLogoUrl,
-            remoteAccessAllowedEmailPatterns:
-              remoteResolvedContext.remoteAccessAllowedEmailPatterns,
-            websiteBranding: remoteResolvedContext.websiteBranding,
-            primaryAssistantEmployeeId: remoteResolvedContext.resolvedEmployeeId,
-            primaryAssistantName: remoteResolvedContext.resolvedAgentName,
-            primaryAssistantShortDescription: remoteResolvedContext.resolvedAgentShortDescription,
-            primaryAssistantExamplePhrases: remoteResolvedContext.resolvedAgentExamplePhrases,
-          } as Partial<WorkspaceAccessPayload>)
-        : null;
-    return activeAccess ?? fallbackAccess;
-  }, [activeWorkspaceAccess, remoteResolvedContext, userGlobal]);
-  const vanityBrandingHint = useMemo(() => {
-    if (userGlobal || typeof window === 'undefined') {
-      return null;
-    }
-    return getVanityBrandingForHostname(window.location.hostname);
-  }, [userGlobal]);
-  const resolvedCompanyName = useMemo(() => {
-    if (typeof vanityBrandingHint?.companyName === 'string' && vanityBrandingHint.companyName) {
-      return vanityBrandingHint.companyName;
-    }
-    const accessCompanyName =
-      typeof workspaceAccessHint?.companyName === 'string'
-        ? workspaceAccessHint.companyName.trim()
-        : typeof workspaceAccessHint?.displayName === 'string'
-          ? workspaceAccessHint.displayName.trim()
-          : '';
-    if (accessCompanyName) {
-      return accessCompanyName;
-    }
-    return DEFAULT_REMOTE_COMPANY_NAME;
-  }, [vanityBrandingHint, workspaceAccessHint]);
-  const resolvedAllowedEmailPatterns = useMemo(() => {
-    if (
-      Array.isArray(vanityBrandingHint?.remoteAccessAllowedEmailPatterns) &&
-      vanityBrandingHint.remoteAccessAllowedEmailPatterns.length > 0
-    ) {
-      return vanityBrandingHint.remoteAccessAllowedEmailPatterns;
-    }
-    if (Array.isArray(publicLoginHint?.remoteAccessAllowedEmailPatterns)) {
-      const patterns = publicLoginHint.remoteAccessAllowedEmailPatterns.filter(
-        (pattern): pattern is string => typeof pattern === 'string' && pattern.trim().length > 0
-      );
-      if (patterns.length > 0) {
-        return patterns;
-      }
-    }
-    if (Array.isArray(workspaceAccessHint?.remoteAccessAllowedEmailPatterns)) {
-      const patterns = workspaceAccessHint.remoteAccessAllowedEmailPatterns.filter(
-        (pattern): pattern is string => typeof pattern === 'string' && pattern.trim().length > 0
-      );
-      if (patterns.length > 0) {
-        return patterns;
-      }
-    }
-    return [];
-  }, [publicLoginHint, vanityBrandingHint, workspaceAccessHint]);
-  const isRemoteScopedLink = useMemo(
-    () => !userGlobal && Boolean(remoteResolvedContext || vanityBrandingHint),
-    [vanityBrandingHint, remoteResolvedContext, userGlobal]
-  );
-  const companyScopedEmailDomainHint = useMemo(() => {
-    const explicitDomainPattern = resolvedAllowedEmailPatterns
-      .map(pattern => (typeof pattern === 'string' ? pattern.trim().toLowerCase() : ''))
-      .find(pattern => /^\*@[a-z0-9.-]+\.[a-z]{2,}$/i.test(pattern));
-    if (explicitDomainPattern) {
-      return explicitDomainPattern.slice(2);
-    }
-    return null;
-  }, [resolvedAllowedEmailPatterns]);
-  const emailPromptText = useMemo(() => {
-    if (isRemoteScopedLink && companyScopedEmailDomainHint) {
-      return `Use your company email (@${companyScopedEmailDomainHint}) to access this app. We will send a one-time verification code.`;
-    }
-    return isRemoteScopedLink
-      ? 'Use your workplace email to access this app. We will send a one-time verification code.'
-      : 'Use your email to continue. We will send a one-time verification code.';
-  }, [companyScopedEmailDomainHint, isRemoteScopedLink]);
-  const emailPlaceholder = useMemo(() => {
-    if (companyScopedEmailDomainHint) {
-      return `name@${companyScopedEmailDomainHint}`;
-    }
-    return isRemoteScopedLink ? 'allen@aglit.ai' : 'name@example.com';
-  }, [companyScopedEmailDomainHint, isRemoteScopedLink]);
-  const validateCompanyScopedEmail = useCallback(
-    (rawEmail: string): string | null => {
-      if (userGlobal) return null;
-      const normalizedEmail = rawEmail.trim().toLowerCase();
-      if (
-        resolvedAllowedEmailPatterns.some(pattern =>
-          isEmailAllowedByPattern(normalizedEmail, pattern)
-        )
-      ) {
-        return null;
-      }
-      if (!companyScopedEmailDomainHint) {
-        return null;
-      }
-      const requiredSuffix = `@${companyScopedEmailDomainHint}`;
-      if (normalizedEmail.endsWith(requiredSuffix)) {
-        return null;
-      }
-      return `Use your @${companyScopedEmailDomainHint} email to access this app.`;
-    },
-    [companyScopedEmailDomainHint, resolvedAllowedEmailPatterns, userGlobal]
-  );
-  const companyLogoSrc = useMemo(() => {
-    if (userGlobal) return '/favicon.png';
-    let raw: string | null = null;
-    if (
-      typeof vanityBrandingHint?.companyLogoUrl === 'string' &&
-      vanityBrandingHint.companyLogoUrl.trim().length > 0
-    ) {
-      raw = vanityBrandingHint.companyLogoUrl;
-    } else if (
-      typeof publicLoginHint?.companyLogoUrl === 'string' &&
-      publicLoginHint.companyLogoUrl.trim().length > 0
-    ) {
-      raw = publicLoginHint.companyLogoUrl;
-    } else if (
-      typeof workspaceAccessHint?.companyLogoUrl === 'string' &&
-      workspaceAccessHint.companyLogoUrl.trim().length > 0
-    ) {
-      raw = workspaceAccessHint.companyLogoUrl;
-    }
-    if (typeof raw !== 'string' || raw.trim().length === 0) {
-      return DEFAULT_REMOTE_COMPANY_LOGO_SRC;
-    }
-    const trimmedRaw = raw.trim();
-    if (
-      trimmedRaw.startsWith('/api/workspace-branding') ||
-      trimmedRaw.startsWith('/remote-access/api/workspace-branding')
-    ) {
-      return DEFAULT_REMOTE_COMPANY_LOGO_SRC;
-    }
-    if (
-      !/^https?:\/\//i.test(trimmedRaw) &&
-      !trimmedRaw.startsWith('/') &&
-      !trimmedRaw.startsWith('./') &&
-      !trimmedRaw.startsWith('../')
-    ) {
-      return (
-        resolveWorkspaceIconUrl(undefined, trimmedRaw) ??
-        DEFAULT_REMOTE_COMPANY_LOGO_SRC
-      );
-    }
-    if (/^https?:\/\//i.test(trimmedRaw)) {
-      return trimmedRaw;
-    }
-    if (trimmedRaw.startsWith('/')) {
-      return (
-        resolveWorkspaceIconUrl(undefined, trimmedRaw) ??
-        DEFAULT_REMOTE_COMPANY_LOGO_SRC
-      );
-    }
-    return DEFAULT_REMOTE_COMPANY_LOGO_SRC;
-  }, [publicLoginHint, vanityBrandingHint, workspaceAccessHint, userGlobal]);
+  const resolvedCompanyName = DEFAULT_REMOTE_COMPANY_NAME;
+  const emailPromptText = 'Use your email to continue. We will send a one-time verification code.';
+  const emailPlaceholder = 'name@example.com';
+  const companyLogoSrc = userGlobal ? '/favicon.png' : DEFAULT_REMOTE_COMPANY_LOGO_SRC;
 
   const requestEmailCode = useCallback(
     async (rawEmail: string): Promise<EmailLoginDialogRequestCodeResult> => {
@@ -423,10 +196,7 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
       if (!normalizedEmail) {
         return { ok: false, message: 'Email is required.' };
       }
-      const companyScopedError = validateCompanyScopedEmail(normalizedEmail);
-      if (companyScopedError) {
-        return { ok: false, message: companyScopedError };
-      }
+
 
       try {
         await publicApiClient.invoke('/auth/email/request-code', {
@@ -440,7 +210,7 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
         };
       }
     },
-    [validateCompanyScopedEmail]
+    []
   );
 
   const verifyEmailCode = useCallback(
@@ -453,10 +223,7 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
       if (!normalizedEmail || !code) {
         return { ok: false, message: 'Email and code are required.' };
       }
-      const companyScopedError = validateCompanyScopedEmail(normalizedEmail);
-      if (companyScopedError) {
-        return { ok: false, message: companyScopedError };
-      }
+
 
       try {
         const verifyPayload = await publicApiClient.invoke('/auth/email/verify-code', {
@@ -541,31 +308,6 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
 
       setRemoteUserEmail(normalizedEmail);
       applyRemoteResolvedContextPayload(payload);
-      const aglitAccess = payload?.aglitAccess as WorkspaceAccessPayload | null | undefined;
-      if (aglitAccess?.workspaceId && aglitAccess?.slug) {
-        setActiveWorkspaceAccess({
-          workspaceId: aglitAccess.workspaceId,
-          slug: aglitAccess.slug,
-          displayName: aglitAccess.displayName,
-          companyId: aglitAccess.companyId,
-          organizationId: aglitAccess.organizationId,
-          teamId: aglitAccess.teamId,
-          companyName: aglitAccess.companyName,
-          organizationName: aglitAccess.organizationName,
-          teamName: aglitAccess.teamName,
-          companyLogoUrl: aglitAccess.companyLogoUrl,
-          remoteAccessAllowedEmailPatterns: aglitAccess.remoteAccessAllowedEmailPatterns,
-          websiteBranding: aglitAccess.websiteBranding,
-          primaryAssistantEmployeeId: aglitAccess.primaryAssistantEmployeeId,
-          primaryAssistantName: aglitAccess.primaryAssistantName,
-          primaryAssistantShortDescription: aglitAccess.primaryAssistantShortDescription,
-          primaryAssistantExamplePhrases: aglitAccess.primaryAssistantExamplePhrases,
-          bootstrapResources: aglitAccess.bootstrapResources,
-        });
-      } else {
-        clearActiveWorkspaceAccess();
-      }
-
       const successPayload = {
         authenticated: payload?.authenticated === true,
         authenticatedEmail:
@@ -583,17 +325,13 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
         availableDevices: Array.isArray(payload?.availableDevices)
           ? payload.availableDevices
           : undefined,
-        aglitAccess,
       } satisfies CompanyEmailLoginSuccessPayload;
 
       return { ok: true, payload: successPayload };
     },
     [
-      clearActiveWorkspaceAccess,
       deviceId,
       resolvedCompanyName,
-      setActiveWorkspaceAccess,
-      validateCompanyScopedEmail,
     ]
   );
 

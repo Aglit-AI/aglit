@@ -18,7 +18,7 @@ type Context = {
 };
 export type NativePipelineBinding = {
   authorizationId: string; sourceDeviceId: string; sourcePipelineId: string;
-  targetDeviceId: string; workspaceId?: string; scopeKind?: 'workspace' | 'owner-account'; ownerId?: string; targetKeyFingerprint?: string; nodeKey?: string; sourceKeyFingerprint: string; actorEmail: string;
+  targetDeviceId: string; scopeKind?: 'owner-account'; ownerId?: string; targetKeyFingerprint?: string; nodeKey?: string; sourceKeyFingerprint: string; actorEmail: string;
 };
 type Platform = 'darwin' | 'win32' | 'linux';
 type Reference = PipelineNativeAdmission & { receiptId: string; platform: Platform; binding: NativePipelineBinding };

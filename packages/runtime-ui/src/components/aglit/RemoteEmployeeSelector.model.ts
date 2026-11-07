@@ -1,4 +1,3 @@
-import type { AglitWorkspace } from '@/components/aglit/aglitWorkspaceModel';
 import { isDeviceLatestFrameRequest } from '@/components/shared/deviceLatestFrame';
 
 
@@ -20,21 +19,6 @@ export const mergeCanonicalDeviceOptions = (
     if (!existing) {
       devicesById.set(deviceId, { ...device, deviceId });
       return;
-    }
-
-    const managedWorkspaces = [...(existing.managedWorkspaces ?? [])];
-    const workspaceKeys = new Set(
-      managedWorkspaces.map(
-        workspace => workspace.workspaceId?.trim() || workspace.slug?.trim() || ''
-      )
-    );
-    for (const workspace of device.managedWorkspaces ?? []) {
-      const workspaceKey = workspace.workspaceId?.trim() || workspace.slug?.trim() || '';
-      if (!workspaceKey || workspaceKeys.has(workspaceKey)) {
-        continue;
-      }
-      workspaceKeys.add(workspaceKey);
-      managedWorkspaces.push(workspace);
     }
 
     const agentEmailBoxes = [...(existing.agentEmailBoxes ?? [])];
@@ -62,7 +46,6 @@ export const mergeCanonicalDeviceOptions = (
       ...device,
       ...existing,
       deviceId,
-      managedWorkspaces,
       agentEmailBoxes,
       tags: Array.from(new Set([...(existing.tags ?? []), ...(device.tags ?? [])])),
       ...(shouldUseIncomingFrame
@@ -81,8 +64,6 @@ export const mergeCanonicalDeviceOptions = (
 
   return Array.from(devicesById.values());
 };
-
-export const toPrimaryWorkspaceName = (workspace: AglitWorkspace): string => workspace.label;
 
 export const isDeviceLatestFramePreviewSrc = (src: string | null | undefined): boolean =>
   typeof src === 'string' && isDeviceLatestFrameRequest(src);
@@ -307,10 +288,6 @@ export const toEmailLocalPart = (value: string): string =>
     .replace(/^\.+|\.+$/g, '')
     .replace(/\.+/g, '.');
 
-export const isManagedWorkspaceDevice = (device: RemoteHeaderDeviceOption): boolean => {
-  return Array.isArray(device.managedWorkspaces) && device.managedWorkspaces.length > 0;
-};
-
 export const getDeviceTooltip = (
   device: RemoteHeaderDeviceOption,
   email?: string,
@@ -332,43 +309,3 @@ export const getDeviceTooltip = (
 
 // Availability is decided by the canonical owner-authorized tool, never a registration label.
 export const canDeleteDevice = (_device: RemoteHeaderDeviceOption): boolean => true;
-
-export const getManagedWorkspaceEntry = (
-  device: RemoteHeaderDeviceOption | undefined,
-  workspace: AglitWorkspace
-): NonNullable<RemoteHeaderDeviceOption['managedWorkspaces']>[number] | null => {
-  const managedWorkspaces = Array.isArray(device?.managedWorkspaces)
-    ? device.managedWorkspaces
-    : [];
-  if (managedWorkspaces.length === 0) {
-    return null;
-  }
-
-  const workspaceId = workspace.id.trim().toLowerCase();
-  const slug = workspace.slug?.trim().toLowerCase() || '';
-
-  return (
-    managedWorkspaces.find(entry => {
-      const managedWorkspaceId = entry.workspaceId?.trim().toLowerCase() || '';
-      const managedSlug = entry.slug?.trim().toLowerCase() || '';
-      return (
-        (managedWorkspaceId && managedWorkspaceId === workspaceId) ||
-        (managedSlug && slug && managedSlug === slug)
-      );
-    }) ?? null
-  );
-};
-
-export const isWorkspaceCompatibleWithDevice = (
-  workspace: AglitWorkspace,
-  device: RemoteHeaderDeviceOption | undefined
-): boolean => {
-  const managedWorkspaces = Array.isArray(device?.managedWorkspaces)
-    ? device.managedWorkspaces
-    : [];
-  if (managedWorkspaces.length === 0) {
-    return true;
-  }
-
-  return getManagedWorkspaceEntry(device, workspace) !== null;
-};

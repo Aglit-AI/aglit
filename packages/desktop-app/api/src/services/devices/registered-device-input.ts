@@ -45,14 +45,14 @@ export async function dispatchRegisteredDeviceInput(
     session.chatSessionId !== chatSessionId ||
     session.streamId !== message.target.streamId ||
     target?.registeredDeviceId !== message.target.registeredDeviceId ||
-    !target.workspaceId ||
+    !target.attachmentOwnerKey ||
     !target.primaryLaptopDeviceId
   ) {
     throw new Error('Registered input target is no longer bound to this signaling session');
   }
   // Capture the authorized values before yielding. The persisted target may be
   // replaced or mutated while assignment lookup or native execution is pending.
-  const { registeredDeviceId, workspaceId, primaryLaptopDeviceId } = target;
+  const { registeredDeviceId, attachmentOwnerKey, primaryLaptopDeviceId } = target;
   let actionCapability: 'text_input' | 'hardware_buttons' | 'pointer_input' =
     message.type === 'type' ||
     (message.type === 'key' &&
@@ -62,7 +62,7 @@ export async function dispatchRegisteredDeviceInput(
         ? 'hardware_buttons'
         : 'pointer_input';
   const local = await customerPhoneScope(container.resolve(FileStorageManager), employeeId);
-  if (!local || local.scope.workspaceId !== workspaceId || local.scope.primaryLaptopDeviceId !== primaryLaptopDeviceId)
+  if (!local || local.scope.attachmentOwnerKey !== attachmentOwnerKey || local.scope.primaryLaptopDeviceId !== primaryLaptopDeviceId)
     throw Error('Original phone enrollment required');
   const { registry: catalog, assignments } = local;
   const connection = resolveAssignedDeviceConnection(
@@ -70,7 +70,7 @@ export async function dispatchRegisteredDeviceInput(
     assignments,
     {
       employeeId,
-      workspaceId,
+      attachmentOwnerKey,
       primaryLaptopDeviceId,
     },
     registeredDeviceId,
@@ -84,7 +84,7 @@ export async function dispatchRegisteredDeviceInput(
     const descriptor = normalizeRegisteredDeviceCatalog(catalog).devices.find(entry => entry.descriptor.deviceId === registeredDeviceId)?.descriptor;
     const control = descriptor?.controlInterface ?? appControlInterface(descriptor?.capabilities ?? []);
     if (message.type !== 'focus')
-      resolveAssignedDeviceConnection(catalog, assignments, {employeeId,workspaceId,primaryLaptopDeviceId},
+      resolveAssignedDeviceConnection(catalog, assignments, {employeeId,attachmentOwnerKey,primaryLaptopDeviceId},
         registeredDeviceId, actionCapability, primaryLaptopDeviceId);
     if (target.streamType !== 'app' || target.appId !== connection.appId ||
         message.target.streamType !== 'app' || message.target.appId !== target.appId ||
@@ -106,7 +106,7 @@ export async function dispatchRegisteredDeviceInput(
     assignments,
     {
       employeeId,
-      workspaceId,
+      attachmentOwnerKey,
       primaryLaptopDeviceId,
     },
     registeredDeviceId,
@@ -136,7 +136,7 @@ export async function dispatchRegisteredDeviceInput(
       current.chatSessionId !== chatSessionId ||
       current.streamId !== message.target.streamId ||
       current.target?.registeredDeviceId !== registeredDeviceId ||
-      current.target?.workspaceId !== workspaceId ||
+      current.target?.attachmentOwnerKey !== attachmentOwnerKey ||
       current.target?.primaryLaptopDeviceId !== primaryLaptopDeviceId
     ) {
       throw new Error('Registered input session was released before native dispatch');

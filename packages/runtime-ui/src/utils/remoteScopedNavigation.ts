@@ -9,7 +9,7 @@ import { readMetaContent } from '../config/api-auth-storage';
 import { isLocalDesktopRoute, isRemoteDevHostLocation, matchRemoteRoute } from '../config/remote-route-paths';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
-import { useRemoteWorkspaceSelectionStore } from '../stores/remoteWorkspaceSelectionStore';
+import { useRemoteEmployeeSelectionStore } from '../stores/remoteEmployeeSelectionStore';
 
 const REMOTE_SCOPED_VIEWS = new Set<View>([
   'new-chat',
@@ -368,7 +368,7 @@ export function navigateToRemoteScopedChatSession(
     });
     return;
   }
-  const selection = useRemoteWorkspaceSelectionStore.getState();
+  const selection = useRemoteEmployeeSelectionStore.getState();
   const optionDeviceId = typeof options?.deviceId === 'string' ? options.deviceId.trim() : '';
   const deviceId = optionDeviceId || state.deviceId || selection.deviceId;
   // Employee routes are device-centric. The authenticated bootstrap can resolve a

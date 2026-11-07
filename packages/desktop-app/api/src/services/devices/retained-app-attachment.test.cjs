@@ -5,13 +5,12 @@ const app={employeeId:'retired',primaryLaptopDeviceId:'host',connection:{
 },device:{deviceId:'printer',displayName:'Bambu printer',kind:'printer',platform:'other',capabilities:['screen_view']}};
 let stored,writes,assignments;
 const current={employeeId:'current',primaryLaptopDeviceId:'host',additionalDeviceIds:[]};
-const scope={...current,workspaceId:'private-owner',assertCurrent:async()=>{}};
+const scope={...current,attachmentOwnerKey:'private-owner',assertCurrent:async()=>{}};
 const storage={get:async()=>stored,put:async(_ns,_key,value)=>{writes++;stored=value}};
 const sourcePath=require.resolve('./agent-device-settings.ts');
 const loaded=new Module(sourcePath,module);loaded.filename=sourcePath;loaded.paths=module.paths;
 loaded.require=name=>{
  if(name==='@aglit-ai/types/device-registration')return {projectRegisteredDevice:value=>({...value})};
- if(name==='../core/managed-runtime-data')return {managedRuntimeCatalog:{}};
  if(name==='./device-attachment-ownership')return {canReplaceDeviceAttachment:(previous,original,roster)=>
   previous.primaryLaptopDeviceId===original.primaryLaptopDeviceId &&
   (previous.employeeId===original.employeeId || !roster.some(item=>item.employeeId===previous.employeeId))};

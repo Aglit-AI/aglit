@@ -70,8 +70,7 @@ export async function discoverAppDeviceSurfaces(scope: DeviceSettingsScope, regi
   const found: Attachment[] = [];
   for (const runtime of registry.runtimeRegistrations) {
     if (runtime.connection.transport !== 'app' || runtime.connection.hostDeviceId !== scope.primaryLaptopDeviceId) continue;
-    const device = registry.devices.find(entry => entry.descriptor.deviceId === runtime.deviceId &&
-      entry.workspaceIds.includes(scope.workspaceId))?.descriptor;
+    const device = registry.devices.find(entry => entry.descriptor.deviceId === runtime.deviceId)?.descriptor;
     if (!device) continue;
     try {
       await scope.assertCurrent(); await registeredAppWindow(runtime.connection);

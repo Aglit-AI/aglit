@@ -4,21 +4,6 @@ import type { RegisteredDeviceDescriptor } from '@aglit-ai/types/device-registra
 
 export type ManagedRegistryPlatform = 'mac' | 'win' | 'linux';
 
-export type ManagedRegistryWorkspace = {
-  slug: string;
-  notes?: string;
-  workspaceId?: string;
-  taskIdPrefix?: string;
-  companyId?: string;
-  companyName?: string;
-  companyLogoUrl?: string;
-  primaryAssistantEmployeeId?: string;
-  primaryAssistantName?: string;
-  primaryAssistantShortDescription?: string;
-  primaryAssistantExamplePhrases?: string[];
-  runtimeConfig?: Record<string, unknown>;
-};
-
 export type ManagedRegistryRemoteAccess = {
   enabled?: boolean;
   scopeType?: 'company' | 'organization' | 'team';
@@ -75,7 +60,6 @@ export type ManagedRegistryMacosVmOptimizations = {
 
 export type ManagedDeviceRegistryEntry = {
   /** Internal provisioning designation; never authentication or authorization proof. */
-  productionDeployment?: boolean;
   /** Demo runtimes cannot retain proprietary repositories or production signing identities. */
   sourceAccess?: 'engineering' | 'demo-only';
   /** Stable employee identity, independent of the primary laptop deviceId. */
@@ -97,12 +81,10 @@ export type ManagedDeviceRegistryEntry = {
   specs?: ManagedRegistryDeviceSpecs;
   remoteAccess?: ManagedRegistryRemoteAccess;
   runtimeTarget?: 'vm' | 'host';
-  rolloutEnabled?: boolean;
   emailTaskTriggers?: ManagedRegistryEmailTaskTriggers;
   iosDevices?: ManagedRegistryIosDevice[];
   vmName?: string;
   macosVmOptimizations?: ManagedRegistryMacosVmOptimizations;
-  workspaces?: ManagedRegistryWorkspace[];
   deviceIdentity?: ManagedRegistryDeviceIdentity;
 };
 
@@ -150,19 +132,6 @@ export const assertManagedDeviceRegistryInvariants = (
     }
     deviceNames.set(deviceNameKey, device.deviceName);
 
-    const workspaces = device.workspaces ?? [];
-    if (workspaces.length !== 1) {
-      throw new Error(
-        `Managed employee "${device.deviceName}" must have exactly one workspace; found ${workspaces.length}. Register each additional workspace under a uniquely named employee.`
-      );
-    }
-
-    const configuredAgentName = workspaces[0]?.primaryAssistantName?.trim();
-    if (configuredAgentName && normalizeRegistryIdentity(configuredAgentName) !== deviceNameKey) {
-      throw new Error(
-        `Managed employee agent name must match its device name: "${configuredAgentName}" does not match "${device.deviceName}".`
-      );
-    }
     const agentName = getManagedDeviceAgentName(device);
     const agentNameKey = normalizeRegistryIdentity(agentName);
     const existingAgentName = agentNames.get(agentNameKey);
@@ -233,7 +202,6 @@ const normalizeFlatDevice = (value: unknown): ManagedDeviceRegistryEntry | null 
       ? { remoteAccess: record.remoteAccess as ManagedRegistryRemoteAccess }
       : {}),
     ...(normalizeOptionalString(record.runtimeTarget) === 'host' ? { runtimeTarget: 'host' } : {}),
-    rolloutEnabled: record.rolloutEnabled === true,
     ...(record.emailTaskTriggers && typeof record.emailTaskTriggers === 'object'
       ? { emailTaskTriggers: record.emailTaskTriggers as ManagedRegistryEmailTaskTriggers }
       : {}),
@@ -248,14 +216,6 @@ const normalizeFlatDevice = (value: unknown): ManagedDeviceRegistryEntry | null 
           },
         }
       : {}),
-    workspaces: Array.isArray(record.workspaces)
-      ? record.workspaces.filter(
-          (workspace): workspace is ManagedRegistryWorkspace =>
-            !!workspace &&
-            typeof workspace === 'object' &&
-            normalizeOptionalString((workspace as Record<string, unknown>).slug).length > 0
-        )
-      : [],
     ...(record.deviceIdentity && typeof record.deviceIdentity === 'object'
       ? { deviceIdentity: record.deviceIdentity as ManagedRegistryDeviceIdentity }
       : {}),
@@ -279,6 +239,3 @@ export const normalizeManagedDeviceRegistry = (value: unknown): ManagedDeviceReg
   return assertManagedDeviceRegistryInvariants(registry);
 };
 
-/** Registry-owned placement only; ordinary viewer/team authorization still applies. */
-export const isManagedNativeWindowsRuntime = (entry: ManagedDeviceRegistryEntry): boolean =>
-  entry.platform === 'win' && entry.runtimeTarget === 'host' && entry.rolloutEnabled === true;

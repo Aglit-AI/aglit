@@ -40,7 +40,7 @@ export async function discoverIosSimulators(scope: DeviceSettingsScope, registry
     const deviceId = existing[0]?.deviceId ?? 'device-ios-simulator-' + createHash('sha256')
       .update(JSON.stringify([scope.primaryLaptopDeviceId, value.udid, value.runtimeId])).digest('hex').slice(0, 24);
     const saved = registry.devices.find(entry => entry.descriptor.deviceId === deviceId);
-    if (saved && (saved.workspaceIds[0] !== scope.workspaceId || saved.descriptor.runtime?.kind !== 'ios_simulator')) return null;
+    if (saved && (saved.descriptor.runtime?.kind !== 'ios_simulator')) return null;
     const device = projectRegisteredDevice({ deviceId, displayName: `${value.name} (iOS simulator)`, kind: value.kind,
       platform: 'ios', capabilities: value.capabilities, runtime: { kind: 'ios_simulator', nativeId: value.udid,
         hostDeviceId: scope.primaryLaptopDeviceId, runtimeId: value.runtimeId } });

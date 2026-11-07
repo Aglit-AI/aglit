@@ -25,8 +25,6 @@ import { create } from 'zustand';
 
 import { rawApiCall } from '@/api/desktop-api';
 import { isBrowserHostedAppContext, isRemoteBrowserContext, isElectronDesktopContext } from '@/config/app-execution-context';
-import { useWorkspaceAccessStore } from '@/stores/workspaceAccessStore';
-import { useSelectedWorkspaceStore } from '@/stores/selectedWorkspaceStore';
 import { useRemoteScopeStore } from '@/stores/remoteScopeStore';
 
 import { useSubscriptionClear } from './useUser';
@@ -208,10 +206,6 @@ export function useAuth(): UseAuthResult {
   const setIsSigningIn = useAuthStore(state => state.setIsSigningIn);
   const setIsAuthResolved = useAuthStore(state => state.setIsAuthResolved);
   const clearSubscriptionData = useSubscriptionClear();
-  const clearActiveAccess = useWorkspaceAccessStore(state => state.clearActiveAccess);
-  const clearSelectedWorkspaceState = useSelectedWorkspaceStore(
-    state => state.clearSelectedWorkspaceState
-  );
 
   const resolveElectronInvoke = useCallback(() => {
     const electronAPI = window.electronAPI as
@@ -547,7 +541,7 @@ export function useAuth(): UseAuthResult {
   }, [setIsSigningIn, signInWithProvider]);
 
   const signOut = useCallback(async () => {
-    if(browserAccountServerOrigin()){try{await browserPublicApiClient().invoke('/users/me/logout',{});}finally{clearBrowserAccountServerSession();setUser(null);setIsAuthResolved(true);useRemoteScopeStore.getState().bumpCacheEpoch();clearSubscriptionData();clearActiveAccess();clearSelectedWorkspaceState();}return;}
+    if(browserAccountServerOrigin()){try{await browserPublicApiClient().invoke('/users/me/logout',{});}finally{clearBrowserAccountServerSession();setUser(null);setIsAuthResolved(true);useRemoteScopeStore.getState().bumpCacheEpoch();clearSubscriptionData();}return;}
     useRemoteScopeStore.getState().bumpCacheEpoch();
     try {
       // Clear authentication via backend
@@ -561,18 +555,18 @@ export function useAuth(): UseAuthResult {
       setIsAuthResolved(true);
       // Clear subscription data from localStorage
       clearSubscriptionData();
-      clearActiveAccess();
-      clearSelectedWorkspaceState();
+
+
     } catch (error) {
       console.error('Sign out failed:', error);
       // Clear local state anyway
       setUser(null);
       // Clear subscription data even if backend call fails
       clearSubscriptionData();
-      clearActiveAccess();
-      clearSelectedWorkspaceState();
+
+
     }
-  }, [callAuthApi, clearActiveAccess, clearSelectedWorkspaceState, clearSubscriptionData]);
+  }, [callAuthApi, clearSubscriptionData]);
 
   // Check authentication status once on mount (deferred to not block initial render)
   useEffect(() => {

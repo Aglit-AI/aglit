@@ -54,7 +54,7 @@ async function deviceSettingsScope(req: Parameters<RequestHandler>[0]) {
   await native.assertCurrent();
   const local = await customerPhoneScope(manager, native.employeeId);
   if (!local || local.scope.primaryLaptopDeviceId !== native.deviceId ||
-      native.workspaceId && native.workspaceId !== local.scope.workspaceId) return undefined;
+      native.attachmentOwnerKey && native.attachmentOwnerKey !== local.scope.attachmentOwnerKey) return undefined;
   return { ...local.scope, assertCurrent: async () => {
     await native.assertCurrent(); await local.scope.assertCurrent();
   } };
@@ -75,7 +75,7 @@ export function createAgentDeviceSettingsHandlers(storage: () => FileStorageMana
       try {
         const manager = storage();
         const local = await customerPhoneScope(manager, scope.employeeId);
-        if (!local || local.scope.workspaceId !== scope.workspaceId ||
+        if (!local || local.scope.attachmentOwnerKey !== scope.attachmentOwnerKey ||
             local.scope.primaryLaptopDeviceId !== scope.primaryLaptopDeviceId)
           throw new DeviceSettingsError('Original device owner required', 409);
         res.json(await getAgentDeviceSettings(manager, scope, local.assignments, local.registry));
@@ -89,7 +89,7 @@ export function createAgentDeviceSettingsHandlers(storage: () => FileStorageMana
       try {
         const manager = storage();
         const local = await customerPhoneScope(manager, scope.employeeId);
-        if (!local || local.scope.workspaceId !== scope.workspaceId ||
+        if (!local || local.scope.attachmentOwnerKey !== scope.attachmentOwnerKey ||
             local.scope.primaryLaptopDeviceId !== scope.primaryLaptopDeviceId)
           throw new DeviceSettingsError('Original device owner required', 409);
         res.json(await attachAgentDevice(manager, scope, local.loadAssignments, req.body, local.registry));

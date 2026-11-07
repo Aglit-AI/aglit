@@ -6,8 +6,6 @@ const emptyData={
  'managed-device-registry.json':[],
  'hosted-sites.json':[],
  'release-operators.json':[],
- 'team-device-roster.json':{companies:[],workspaces:[],workspaceIdByVanityToken:{}},
- 'registered-device-catalog.json':{devices:[],runtimeRegistrations:[]},
 };
 function privateData(file){const normalized=file.split(path.sep).join('/');return normalized.includes('/pipeline-app/data/');}
 function publicInput(file,root){const relative=path.relative(root,file).split(path.sep).join('/');return !relative.startsWith('../')&&!path.isAbsolute(relative)&&(!relative.startsWith('node_modules/')||relative.startsWith('node_modules/@aglit-ai/'));}

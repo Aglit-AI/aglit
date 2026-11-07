@@ -6,7 +6,6 @@ import {
   type FormEvent,
   useCallback,
   useEffect,
-  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -15,8 +14,6 @@ import { useNavigate } from 'react-router-dom';
 import {
   type PublicApiCreateUserWithOAuthResponse,
   type PublicApiDeviceListResponse,
-  type PublicApiManagedWorkspace,
-  type RemoteDesktopDevice,
 } from '@aglit-ai/public-api-client';
 import {
   CompanyEmailLoginDialog,
@@ -67,10 +64,8 @@ import { trackEvent } from '../utils/analytics';
 import {
   buildAuthenticatedAppRootPath,
   clearAuthenticatedLoginIntent,
-  selectFirstBackendOrderedDeviceWorkspace,
   shouldAutoNavigateAuthenticatedAppRoot,
 } from '../utils/appRootNavigation';
-import { fetchWithAuth } from '../utils/fetchWithAuth';
 import {
   extractPostLoginRedirectFromSearch,
   hasOAuthCallbackParams,
@@ -98,129 +93,8 @@ const normalizeConfiguredPostLoginRedirect = (value: string | null | undefined):
 const isLocalWebHost = (hostname: string): boolean => isLocalWebDevHost(hostname);
 const isAuthenticatedWebAppHost = (hostname: string): boolean =>
   hostname === new URL(APP_ORIGIN).hostname || isLocalWebAppHost(hostname);
-const isWorkspaceVanityHost = (): boolean => {
-  if (typeof window === 'undefined') {
-    return false;
-  }
-  const hostname = (window.location.hostname || '').trim().toLowerCase();
-  return hostname.endsWith(`.${DOMAIN_NAME}`) && hostname !== new URL(APP_ORIGIN).hostname;
-};
-const VANITY_HOST_DISPLAY_NAMES: Record<string, string> = {
-  a16z: 'a16z',
-  anthropic: 'Anthropic',
-  capitalone: 'Capital One',
-  datadog: 'Datadog',
-  datadoghq: 'Datadog',
-  handshake: 'Handshake',
-  joinhandshake: 'Handshake',
-  meridian: 'Meridian',
-  meridianai: 'Meridian',
-  meshy: 'Meshy AI',
-  meshyai: 'Meshy AI',
-  openai: 'OpenAI',
-  scale: 'Scale AI',
-  scaleai: 'Scale AI',
-  shv: 'Sutter Hill Ventures',
-  sutterhillventures: 'Sutter Hill Ventures',
-  x: 'xAI',
-  xai: 'xAI',
-};
-
-const resolveVanityWorkspaceDisplayName = (): string | null => {
-  if (typeof window === 'undefined' || !isWorkspaceVanityHost()) {
-    return null;
-  }
-
-  const hostname = (window.location.hostname || '').trim().toLowerCase();
-  const label = hostname.replace(/\.aglit\.ai$/, '').trim();
-  if (!label) {
-    return null;
-  }
-
-  if (VANITY_HOST_DISPLAY_NAMES[label]) {
-    return VANITY_HOST_DISPLAY_NAMES[label];
-  }
-
-  return label
-    .split(/[^a-z0-9]+/i)
-    .filter(Boolean)
-    .map(segment => segment.charAt(0).toUpperCase() + segment.slice(1))
-    .join(' ');
-};
-
-type GeneratedEnterpriseWorkspaceBootstrap = {
-  workspaceId: string;
-  vanitySubdomains: string[];
-  slug: string;
-  displayName: string;
-  companyId: string;
-  companyName: string;
-  companyLogoUrl?: string;
-  remoteAccessAllowedEmailPatterns?: string[];
-};
-
-// Workspace metadata arrives through the authenticated bootstrap; no fleet catalog ships to browsers.
-const GENERATED_ENTERPRISE_WORKSPACES: GeneratedEnterpriseWorkspaceBootstrap[] = [];
-
-const resolveVanityWorkspaceBootstrap = (): GeneratedEnterpriseWorkspaceBootstrap | null => {
-  if (typeof window === 'undefined' || !isWorkspaceVanityHost()) {
-    return null;
-  }
-
-  const hostname = (window.location.hostname || '').trim().toLowerCase();
-  const vanitySubdomain = hostname.replace(/\.aglit\.ai$/, '').trim();
-  if (!vanitySubdomain) {
-    return null;
-  }
-
-  return (
-    GENERATED_ENTERPRISE_WORKSPACES.find(
-      workspace =>
-        Array.isArray(workspace.vanitySubdomains) &&
-        workspace.vanitySubdomains.includes(vanitySubdomain)
-    ) ?? null
-  );
-};
 
 type DemoModalMode = 'login' | 'ineligible' | 'request';
-type EffectiveAglitsPayload = {
-  effectiveReferences?: Array<{
-    id?: string;
-    slug?: string;
-    source?: string;
-    displayName?: string;
-    companyLogoUrl?: string;
-    metadata?: Record<string, unknown>;
-    runtimeConfig?: Record<string, unknown>;
-  }>;
-  deviceId?: string;
-  routingTarget?: WorkspaceRoutingTargetPayload;
-};
-
-type WorkspaceRoutingTargetPayload = {
-  deviceId?: string;
-  [key: string]: unknown;
-};
-
-type RemoteWorkspaceReferencesPayload = {
-  references?: Array<{
-    id?: string;
-    slug?: string;
-    source?: string;
-    displayName?: string;
-    metadata?: Record<string, unknown>;
-    runtimeConfig?: Record<string, unknown>;
-    companyId?: string;
-    companyName?: string;
-    companyLogoUrl?: string;
-    organizationId?: string;
-    organizationName?: string;
-    teamId?: string;
-    teamName?: string;
-    scopeType?: 'company' | 'organization' | 'team';
-    scopeId?: string;
-  }>;
-};
 type SessionTransferPayload = {
   sessionId: string;
   csrfToken?: string | null;
@@ -293,24 +167,6 @@ const extractRemoteDeviceIdFromRedirect = (redirectTo: string): string | null =>
   }
 };
 
-const inferCompanyIdFromEmail = (value: string | null | undefined): string => {
-  if (typeof value !== 'string') {
-    return '';
-  }
-  const normalized = value.trim().toLowerCase();
-  if (!normalized.includes('@')) {
-    return '';
-  }
-  const atIndex = normalized.lastIndexOf('@');
-  if (atIndex === -1) {
-    return '';
-  }
-  return normalized
-    .slice(atIndex + 1)
-    .trim()
-    .toLowerCase();
-};
-
 const getRemoteAccessAppOrigin = (): string => {
   if (typeof window !== 'undefined' && isLocalWebHost(window.location.hostname)) {
     return APP_CHAT_BASE_URL || getLocalAppPublicOrigin(
@@ -366,192 +222,6 @@ const getFacebookDesktopCallbackPath = (state: string): string => {
   }
 };
 
-const selectPreferredWorkspaceReference = (
-  references: EffectiveAglitsPayload['effectiveReferences'],
-  options?: {
-    preferredWorkspaceId?: string | null;
-  }
-): {
-  id?: string;
-  slug?: string;
-  source?: string;
-  metadata?: Record<string, unknown>;
-  runtimeConfig?: Record<string, unknown>;
-} | null => {
-  if (!Array.isArray(references) || references.length === 0) {
-    return null;
-  }
-
-  const normalized = references.filter(
-    reference => typeof reference?.id === 'string' && reference.id.trim().length > 0
-  );
-  if (normalized.length === 0) {
-    return null;
-  }
-
-  const preferredWorkspaceId =
-    typeof options?.preferredWorkspaceId === 'string' ? options.preferredWorkspaceId.trim() : '';
-  if (preferredWorkspaceId) {
-    const preferredWorkspace = normalized.find(
-      reference => reference.id?.trim() === preferredWorkspaceId
-    );
-    if (preferredWorkspace) {
-      return preferredWorkspace;
-    }
-  }
-
-  const preferredNonDefaultWorkspace = normalized.find(reference => {
-    const source =
-      typeof reference.source === 'string' ? reference.source.trim().toLowerCase() : '';
-    return source !== 'package:@aglit-ai/aglit-workspace';
-  });
-
-  return preferredNonDefaultWorkspace ?? normalized[0] ?? null;
-};
-
-const selectRemoteDeviceCandidates = (
-  devices: RemoteDesktopDevice[] | null | undefined
-): RemoteDesktopDevice[] => {
-  if (!Array.isArray(devices) || devices.length === 0) {
-    return [];
-  }
-
-  const enabledDevices = devices.filter(device => device.enabled !== false);
-  const candidates = enabledDevices.length > 0 ? enabledDevices : devices;
-
-  return candidates
-    .map((device, index) => ({ device, index }))
-    .sort((left, right) => {
-      const leftHealthy = left.device.isHealthy === true;
-      const rightHealthy = right.device.isHealthy === true;
-      if (leftHealthy !== rightHealthy) {
-        return leftHealthy ? -1 : 1;
-      }
-
-      const leftTimestamp = Date.parse(left.device.lastSeen ?? left.device.lastUpdated ?? '');
-      const rightTimestamp = Date.parse(right.device.lastSeen ?? right.device.lastUpdated ?? '');
-      const leftSeen = Number.isFinite(leftTimestamp) ? leftTimestamp : 0;
-      const rightSeen = Number.isFinite(rightTimestamp) ? rightTimestamp : 0;
-      if (leftSeen !== rightSeen) {
-        return rightSeen - leftSeen;
-      }
-
-      const leftOrder = getDemoDeviceOrder(left.device);
-      const rightOrder = getDemoDeviceOrder(right.device);
-      if (leftOrder !== rightOrder) {
-        return leftOrder - rightOrder;
-      }
-      return left.index - right.index;
-    })
-    .map(entry => entry.device);
-};
-
-const getDemoDeviceOrder = (
-  device: Pick<RemoteDesktopDevice, 'deviceName' | 'platform'>
-): number => {
-  const normalizedName =
-    typeof device.deviceName === 'string' ? device.deviceName.trim().toLowerCase() : '';
-  if (
-    normalizedName === 'demo mac' ||
-    (normalizedName.startsWith('demo ') && device.platform === 'mac')
-  ) {
-    return 0;
-  }
-  if (
-    normalizedName === 'demo windows' ||
-    (normalizedName.startsWith('demo ') && device.platform === 'win')
-  ) {
-    return 1;
-  }
-  if (
-    normalizedName === 'demo linux' ||
-    (normalizedName.startsWith('demo ') && device.platform === 'linux')
-  ) {
-    return 2;
-  }
-  return Number.POSITIVE_INFINITY;
-};
-
-const buildManagedWorkspaceReferences = (
-  device: RemoteDesktopDevice,
-  options?: {
-    companyId?: string | null;
-    workspaceId?: string | null;
-  }
-): EffectiveAglitsPayload['effectiveReferences'] => {
-  if (!Array.isArray(device.managedWorkspaces) || device.managedWorkspaces.length === 0) {
-    return [];
-  }
-
-  const normalizedCompanyId = options?.companyId?.trim().toLowerCase() || '';
-  const normalizedWorkspaceId = options?.workspaceId?.trim() || '';
-  const references: NonNullable<EffectiveAglitsPayload['effectiveReferences']> = [];
-
-  for (const workspace of device.managedWorkspaces as PublicApiManagedWorkspace[]) {
-    const workspaceId = workspace.workspaceId?.trim() || '';
-    if (!workspaceId) {
-      continue;
-    }
-    const companyId = workspace.companyId?.trim().toLowerCase() || '';
-    if (normalizedWorkspaceId && workspaceId !== normalizedWorkspaceId) {
-      continue;
-    }
-    if (normalizedCompanyId && companyId && companyId !== normalizedCompanyId) {
-      continue;
-    }
-
-    references.push({
-      id: workspaceId,
-      slug: workspace.slug?.trim() || undefined,
-      source: workspace.slug?.trim() ? `package:@aglit-ai/${workspace.slug.trim()}` : undefined,
-      displayName:
-        workspace.companyName?.trim() || workspace.primaryAssistantName?.trim() || undefined,
-      companyLogoUrl: workspace.companyLogoUrl?.trim() || undefined,
-      metadata: {
-        routingTarget: { deviceId: device.deviceId },
-        ...(companyId ? { companyId } : {}),
-        ...(workspace.companyName?.trim() ? { companyName: workspace.companyName.trim() } : {}),
-        ...(workspace.primaryAssistantEmployeeId?.trim()
-          ? { primaryAssistantEmployeeId: workspace.primaryAssistantEmployeeId.trim() }
-          : {}),
-        ...(workspace.primaryAssistantName?.trim()
-          ? { primaryAssistantName: workspace.primaryAssistantName.trim() }
-          : {}),
-        ...(workspace.primaryAssistantShortDescription?.trim()
-          ? {
-              primaryAssistantShortDescription: workspace.primaryAssistantShortDescription.trim(),
-            }
-          : {}),
-        ...(Array.isArray(workspace.primaryAssistantExamplePhrases)
-          ? { primaryAssistantExamplePhrases: workspace.primaryAssistantExamplePhrases }
-          : {}),
-        ...(Array.isArray(workspace.remoteAccessAllowedEmailPatterns)
-          ? { remoteAccessAllowedEmailPatterns: workspace.remoteAccessAllowedEmailPatterns }
-          : {}),
-      },
-    });
-  }
-
-  return references;
-};
-
-const mergeRemoteWorkspaceReferences = (
-  primary: EffectiveAglitsPayload['effectiveReferences'],
-  fallback: EffectiveAglitsPayload['effectiveReferences']
-): EffectiveAglitsPayload['effectiveReferences'] => {
-  const merged: NonNullable<EffectiveAglitsPayload['effectiveReferences']> = [];
-  const seen = new Set<string>();
-  for (const reference of [...(primary ?? []), ...(fallback ?? [])]) {
-    const id = reference?.id?.trim();
-    if (!id || seen.has(id)) {
-      continue;
-    }
-    seen.add(id);
-    merged.push(reference);
-  }
-  return merged;
-};
-
 const resolveWithin = async <T,>(
   promise: Promise<T>,
   timeoutMs: number,
@@ -570,53 +240,6 @@ const resolveWithin = async <T,>(
       clearTimeout(timeoutId);
     }
   }
-};
-
-const loadRemoteWorkspaceReferences = async (
-  deviceId: string,
-  options?: {
-    companyId?: string | null;
-    workspaceId?: string | null;
-  }
-): Promise<EffectiveAglitsPayload['effectiveReferences']> => {
-  if (typeof window === 'undefined') {
-    return [];
-  }
-
-  const normalizedDeviceId = deviceId.trim();
-  if (!normalizedDeviceId) {
-    return [];
-  }
-
-  const lookupOrigin =
-    typeof window !== 'undefined' && isAuthenticatedWebAppHost(window.location.hostname)
-      ? window.location.origin
-      : getRemoteAccessAppOrigin();
-  const url = new URL('/remote-access/api/workspaces', lookupOrigin);
-  url.searchParams.set('deviceId', normalizedDeviceId);
-  url.searchParams.set('includeInternal', '1');
-  const normalizedCompanyId = options?.companyId?.trim().toLowerCase() || '';
-  if (normalizedCompanyId) {
-    url.searchParams.set('companyId', normalizedCompanyId);
-  }
-  void options?.workspaceId;
-
-  const headers: HeadersInit = {
-    Accept: 'application/json',
-  };
-
-  const response = await fetchWithAuth(url.toString(), {
-    method: 'GET',
-    headers,
-    credentials: 'include',
-  });
-  const contentType = response.headers.get('content-type') || '';
-  if (!response.ok || !contentType.toLowerCase().includes('application/json')) {
-    return [];
-  }
-
-  const payload = (await response.json()) as RemoteWorkspaceReferencesPayload;
-  return Array.isArray(payload.references) ? payload.references : [];
 };
 
 const writeCurrentOriginSessionCookies = (payload: {
@@ -1045,77 +668,9 @@ function MarketingHomePage() {
       document.body.classList.remove(className);
     };
   }, [isDemoModalOpen, isLoginDialogOpen]);
-  const vanityWorkspaceBootstrap = useMemo(() => resolveVanityWorkspaceBootstrap(), []);
-  const vanityWorkspaceDisplayName = useMemo(() => resolveVanityWorkspaceDisplayName(), []);
-  const vanityWorkspaceLogoUrl = useMemo(() => {
-    if (typeof window === 'undefined' || !isWorkspaceVanityHost()) {
-      return null;
-    }
-    const rawLogoUrl = vanityWorkspaceBootstrap?.companyLogoUrl?.trim();
-    if (!rawLogoUrl) {
-      return null;
-    }
-    if (/^https?:\/\//i.test(rawLogoUrl)) {
-      return rawLogoUrl;
-    }
-    if (rawLogoUrl.startsWith('/')) {
-      return `${window.location.origin}${rawLogoUrl}`;
-    }
-    return null;
-  }, [vanityWorkspaceBootstrap]);
-  const vanityWorkspaceEmailDomainHint = useMemo(() => {
-    const allowedPatterns = Array.isArray(
-      vanityWorkspaceBootstrap?.remoteAccessAllowedEmailPatterns
-    )
-      ? vanityWorkspaceBootstrap.remoteAccessAllowedEmailPatterns
-      : [];
-    const explicitDomainPattern = allowedPatterns
-      .map(pattern => (typeof pattern === 'string' ? pattern.trim().toLowerCase() : ''))
-      .find(pattern => /^\*@[a-z0-9.-]+\.[a-z]{2,}$/i.test(pattern));
-    if (explicitDomainPattern) {
-      return explicitDomainPattern.slice(2);
-    }
-    return null;
-  }, [vanityWorkspaceBootstrap]);
-  const vanityWorkspaceEmailLabel = useMemo(() => {
-    const companyName = vanityWorkspaceBootstrap?.companyName?.trim() || vanityWorkspaceDisplayName;
-    if (!vanityWorkspaceEmailDomainHint) {
-      return companyName || null;
-    }
-    if (companyName) {
-      return `${companyName} (@${vanityWorkspaceEmailDomainHint})`;
-    }
-    return `@${vanityWorkspaceEmailDomainHint}`;
-  }, [vanityWorkspaceBootstrap, vanityWorkspaceDisplayName, vanityWorkspaceEmailDomainHint]);
-  const vanityWorkspaceEmailPromptText = useMemo(() => {
-    if (vanityWorkspaceEmailDomainHint) {
-      if (vanityWorkspaceEmailLabel) {
-        return `Use your ${vanityWorkspaceEmailLabel} email to access this workspace. We will send a one-time verification code.`;
-      }
-      return `Use your @${vanityWorkspaceEmailDomainHint} email to access this workspace. We will send a one-time verification code.`;
-    }
-    return 'Use your workplace email to access this workspace. We will send a one-time verification code.';
-  }, [vanityWorkspaceEmailDomainHint, vanityWorkspaceEmailLabel]);
 
-  const loginDialogBrandLogo = useMemo(
-    () => (isWorkspaceVanityHost() ? vanityWorkspaceLogoUrl : '/logo-icon-white.png'),
-    [vanityWorkspaceLogoUrl]
-  );
-  const loginDialogCompanyName = useMemo(() => {
-    if (isWorkspaceVanityHost()) {
-      return (
-        vanityWorkspaceDisplayName ?? vanityWorkspaceBootstrap?.companyName ?? 'Aglit Workspace'
-      );
-    }
-    return t('webApp.brandName');
-  }, [t, vanityWorkspaceBootstrap?.companyName, vanityWorkspaceDisplayName]);
-
-  const vanityWorkspaceEmailPlaceholder = useMemo(() => {
-    if (vanityWorkspaceEmailDomainHint) {
-      return `name@${vanityWorkspaceEmailDomainHint}`;
-    }
-    return 'allen@aglit.ai';
-  }, [vanityWorkspaceEmailDomainHint]);
+  const loginDialogBrandLogo = '/logo-icon-white.png';
+  const loginDialogCompanyName = t('webApp.brandName');
   useEffect(() => {
     const ua = typeof navigator !== 'undefined' ? navigator.userAgent.toLowerCase() : '';
     setIsMobileApp(ua.includes('aglit-mobile'));
@@ -1862,10 +1417,6 @@ function MarketingHomePage() {
         return;
       }
 
-      const vanityWorkspaceId = vanityWorkspaceBootstrap?.workspaceId?.trim() || '';
-      const vanityCompanyId = vanityWorkspaceBootstrap?.companyId?.trim().toLowerCase() || '';
-      const inferredCompanyId = inferCompanyIdFromEmail(user?.email);
-      const requestedCompanyId = vanityCompanyId || inferredCompanyId || null;
       let devicesPayload: PublicApiDeviceListResponse | null = null;
       try {
         devicesPayload = await resolveWithin(
@@ -1879,125 +1430,12 @@ function MarketingHomePage() {
       } catch (error) {
         console.warn('Failed to load remote devices after login; opening chat home.', error);
       }
-      const appRootRedirectTarget = vanityWorkspaceId
-        ? null
-        : selectFirstBackendOrderedDeviceWorkspace(devicesPayload?.devices);
-      const pinnedDeviceId = appRootRedirectTarget ? null : getPinnedRemoteDeviceId();
-      const remoteDeviceCandidates = appRootRedirectTarget
-        ? [
-            ...((devicesPayload?.devices ?? []).filter(device => {
-              const deviceId = typeof device.deviceId === 'string' ? device.deviceId.trim() : '';
-              return deviceId === appRootRedirectTarget.deviceId;
-            }) as RemoteDesktopDevice[]),
-            ...selectRemoteDeviceCandidates(devicesPayload?.devices).filter(device => {
-              const deviceId = typeof device.deviceId === 'string' ? device.deviceId.trim() : '';
-              return deviceId !== appRootRedirectTarget.deviceId;
-            }),
-          ]
-        : selectRemoteDeviceCandidates(devicesPayload?.devices);
-      const orderedRemoteDeviceCandidates =
-        pinnedDeviceId && remoteDeviceCandidates.some(device => device.deviceId === pinnedDeviceId)
-          ? [
-              ...remoteDeviceCandidates.filter(device => device.deviceId === pinnedDeviceId),
-              ...remoteDeviceCandidates.filter(device => device.deviceId !== pinnedDeviceId),
-            ]
-          : remoteDeviceCandidates;
-      let demoDeviceId = '';
-      let fallbackRemoteReferences: EffectiveAglitsPayload['effectiveReferences'] = [];
-      for (const candidate of orderedRemoteDeviceCandidates) {
-        const candidateDeviceId =
-          typeof candidate?.deviceId === 'string' ? candidate.deviceId.trim() : '';
-        if (!candidateDeviceId) {
-          continue;
-        }
-        const managedWorkspaceReferences = buildManagedWorkspaceReferences(candidate, {
-          companyId: requestedCompanyId,
-          workspaceId:
-            vanityWorkspaceId ||
-            (appRootRedirectTarget && appRootRedirectTarget.deviceId === candidateDeviceId
-              ? appRootRedirectTarget.workspaceId
-              : null),
-        });
-        const preferredWorkspaceId =
-          vanityWorkspaceId ||
-          (appRootRedirectTarget && appRootRedirectTarget.deviceId === candidateDeviceId
-            ? appRootRedirectTarget.workspaceId
-            : null);
-        const managedWorkspaceIsSufficient = Boolean(
-          selectPreferredWorkspaceReference(managedWorkspaceReferences, {
-            preferredWorkspaceId,
-          })
-        );
-        const candidateReferences = managedWorkspaceIsSufficient
-          ? []
-          : await resolveWithin(
-              loadRemoteWorkspaceReferences(candidateDeviceId, {
-                companyId: requestedCompanyId,
-                workspaceId: preferredWorkspaceId,
-              }).catch(error => {
-                console.warn(
-                  'Remote workspace lookup failed; using public device metadata.',
-                  error
-                );
-                return [];
-              }),
-              3_000,
-              []
-            );
-        const resolvedCandidateReferences = mergeRemoteWorkspaceReferences(
-          candidateReferences,
-          managedWorkspaceReferences
-        );
-        if (!demoDeviceId) {
-          demoDeviceId = candidateDeviceId;
-          fallbackRemoteReferences = resolvedCandidateReferences;
-        }
-        if (
-          selectPreferredWorkspaceReference(resolvedCandidateReferences, {
-            preferredWorkspaceId:
-              vanityWorkspaceId ||
-              (appRootRedirectTarget && appRootRedirectTarget.deviceId === candidateDeviceId
-                ? appRootRedirectTarget.workspaceId
-                : null),
-          })
-        ) {
-          demoDeviceId = candidateDeviceId;
-          fallbackRemoteReferences = resolvedCandidateReferences;
-          break;
-        }
-      }
-      if (!demoDeviceId) {
-        demoDeviceId = pinnedDeviceId?.trim() || '';
-      }
-      if (demoDeviceId) {
-        setPinnedRemoteDeviceId(demoDeviceId);
-      }
-      const effectivePayload: EffectiveAglitsPayload = {
-        deviceId: demoDeviceId || undefined,
-      };
-      const preferredWorkspace = selectPreferredWorkspaceReference(
-        effectivePayload.effectiveReferences?.length
-          ? effectivePayload.effectiveReferences
-          : fallbackRemoteReferences,
-        {
-          preferredWorkspaceId: vanityWorkspaceId || appRootRedirectTarget?.workspaceId || null,
-        }
-      );
-      const workspaceRoutingTarget =
-        preferredWorkspace?.metadata &&
-        typeof preferredWorkspace.metadata === 'object' &&
-        preferredWorkspace.metadata !== null &&
-        typeof preferredWorkspace.metadata.routingTarget === 'object' &&
-        preferredWorkspace.metadata.routingTarget !== null
-          ? (preferredWorkspace.metadata.routingTarget as WorkspaceRoutingTargetPayload)
-          : null;
-      const fallbackDeviceId =
-        typeof workspaceRoutingTarget?.deviceId === 'string'
-          ? workspaceRoutingTarget.deviceId.trim()
-          : '';
-      const workspaceId = typeof preferredWorkspace?.id === 'string' ? preferredWorkspace.id : '';
-      const normalizedWorkspaceId = workspaceId.trim();
-      const resolvedDeviceId = demoDeviceId || fallbackDeviceId;
+      const devices = (devicesPayload?.devices ?? []).filter(device => device.enabled !== false);
+      const pinnedDeviceId = getPinnedRemoteDeviceId();
+      const selectedDevice = devices.find(device => device.deviceId === pinnedDeviceId) ?? devices[0];
+      const demoDeviceId = selectedDevice?.deviceId?.trim() || '';
+      if (demoDeviceId) setPinnedRemoteDeviceId(demoDeviceId);
+      const resolvedDeviceId = demoDeviceId;
       const targetBaseOrigin = demoDeviceId
         ? getRemoteAccessAppOrigin()
         : resolvedDeviceId
@@ -2005,7 +1443,6 @@ function MarketingHomePage() {
           : APP_CHAT_BASE_URL || window.location.origin;
       const targetPath = buildAuthenticatedAppRootPath({
         deviceId: resolvedDeviceId,
-        workspaceId: normalizedWorkspaceId,
       });
       const targetUrl = new URL(targetPath, targetBaseOrigin);
       const isBareChatsRoute = /\/chats\/?$/.test(targetUrl.pathname);
@@ -2044,7 +1481,7 @@ function MarketingHomePage() {
 
       window.location.assign(targetUrl.toString());
     },
-    [resolveCurrentSessionTransferPayload, user?.email, vanityWorkspaceBootstrap]
+    [resolveCurrentSessionTransferPayload]
   );
 
   useEffect(() => {
@@ -2276,21 +1713,6 @@ function MarketingHomePage() {
     }
   }, []);
 
-  const validateVanityWorkspaceEmail = useCallback(
-    (rawEmail: string): string | null => {
-      const normalizedEmail = rawEmail.trim().toLowerCase();
-      if (!vanityWorkspaceEmailDomainHint) {
-        return null;
-      }
-      const requiredSuffix = `@${vanityWorkspaceEmailDomainHint}`;
-      if (normalizedEmail.endsWith(requiredSuffix)) {
-        return null;
-      }
-      return `Use your @${vanityWorkspaceEmailDomainHint} email to access this workspace.`;
-    },
-    [vanityWorkspaceEmailDomainHint]
-  );
-
   const handleDemoEmailRequest = useCallback(
     async (rawEmail: string): Promise<EmailLoginDialogRequestCodeResult> => {
       const normalizedEmail = rawEmail.trim().toLowerCase();
@@ -2298,24 +1720,10 @@ function MarketingHomePage() {
       if (!isValidEmail) {
         return { ok: false, message: 'Please enter a valid work email address.' };
       }
-      if (isWorkspaceVanityHost()) {
-        const vanityWorkspaceEmailError = validateVanityWorkspaceEmail(normalizedEmail);
-        if (vanityWorkspaceEmailError) {
-          return { ok: false, message: vanityWorkspaceEmailError };
-        }
-      }
+
 
       try {
-        if (isWorkspaceVanityHost()) {
-          await webPublicApiClient.invoke('/auth/email/request-code', { email: normalizedEmail });
 
-          trackEvent('try_demo_login_click', {
-            provider: 'email',
-            surface: 'marketing_try_demo_modal',
-            status: 'success',
-          });
-          return { ok: true };
-        }
 
         const eligibility = await webPublicApiClient.invoke('/auth/email/demo-eligibility', {
           email: normalizedEmail,
@@ -2346,7 +1754,7 @@ function MarketingHomePage() {
         };
       }
     },
-    [validateVanityWorkspaceEmail]
+    []
   );
 
   const handleLoginEmailRequest = useCallback(
@@ -2371,12 +1779,7 @@ function MarketingHomePage() {
       if (!normalizedCode) {
         return { ok: false, message: 'Enter the verification code we sent to your email.' };
       }
-      if (isWorkspaceVanityHost()) {
-        const vanityWorkspaceEmailError = validateVanityWorkspaceEmail(normalizedEmail);
-        if (vanityWorkspaceEmailError) {
-          return { ok: false, message: vanityWorkspaceEmailError };
-        }
-      }
+
 
       try {
         const data = await webPublicApiClient.invoke('/auth/email/verify-code', {
@@ -2422,8 +1825,7 @@ function MarketingHomePage() {
       checkAuth,
       completePendingPostLoginRedirect,
       navigateToWorkspace,
-      syncPublicApiSession,
-      validateVanityWorkspaceEmail,
+      syncPublicApiSession
     ]
   );
 
@@ -2659,12 +2061,10 @@ function MarketingHomePage() {
                 isOpen
                 title="Login with Company Email"
                 emailPromptText={
-                  isWorkspaceVanityHost()
-                    ? vanityWorkspaceEmailPromptText
-                    : 'Use your company email to access the app. We will send a one-time code.'
+                  ('Use your company email to access the app. We will send a one-time code.')
                 }
                 emailPlaceholder={
-                  isWorkspaceVanityHost() ? vanityWorkspaceEmailPlaceholder : 'allen@aglit.ai'
+                  ('allen@aglit.ai')
                 }
                 companyLogoSrc={loginDialogBrandLogo}
                 companyName={loginDialogCompanyName}
@@ -2801,12 +2201,10 @@ function MarketingHomePage() {
                 isOpen
                 title="Login"
                 emailPromptText={
-                  isWorkspaceVanityHost()
-                    ? vanityWorkspaceEmailPromptText
-                    : 'Use your company email to access the app.'
+                  ('Use your company email to access the app.')
                 }
                 emailPlaceholder={
-                  isWorkspaceVanityHost() ? vanityWorkspaceEmailPlaceholder : 'allen@aglit.ai'
+                  ('allen@aglit.ai')
                 }
                 companyLogoSrc={loginDialogBrandLogo}
                 companyName={loginDialogCompanyName}

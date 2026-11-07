@@ -30,7 +30,6 @@ import { getRemoteRuntime } from '../../../config/remote-runtime';
 import { useTypedTranslation } from '../../../i18n';
 import { type Agent as LocalAgent, useAgentStore } from '../../../stores/agentStore';
 import { useProviderSettingsStore } from '../../../stores/providerSettingsStore';
-import { findManagedAgentByIdentity } from '../../../utils/aglitWorkspace';
 import type { PersistedTaskPresentationMetadata } from '../../../utils/persistedTaskTitle';
 import { AnchoredLauncherMenu, LauncherMenuItem } from '../../AnchoredLauncherMenu';
 import { stripPastedTags } from '../PastedContentInput';
@@ -677,8 +676,7 @@ export function DesktopChatHeader({
   const setToolApprovalMode = useProviderSettingsStore(state => state.setToolApprovalMode);
   const storedAgent = useAgentStore(
     state =>
-      state.agents.find(candidate => candidate.id === employeeId) ??
-      findManagedAgentByIdentity(state.agents, employeeId)
+      state.agents.find(candidate => candidate.id === employeeId)
   );
   const agentForDialogs: LocalAgent =
     storedAgent ??

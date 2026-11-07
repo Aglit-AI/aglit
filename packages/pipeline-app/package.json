@@ -50,9 +50,6 @@
   "scripts": {
     "build": "pnpm --dir ../public-api run build",
     "recovery:ssh:setup": "python3 ../../scripts/deploy/setup-managed-recovery-ssh.py",
-    "accounts:download": "node ../../scripts/deploy/managed-device-account-secrets.mjs download",
-    "accounts:upload": "node ../../scripts/deploy/managed-device-account-secrets.mjs upload",
-    "accounts:check": "node ../../scripts/deploy/managed-device-account-secrets.mjs check",
     "secrets:check:canary": "pnpm run accounts:check -- --tags canary",
     "deploy": "node scripts/deploy.cjs",
     "build:ui": "pnpm --dir ../runtime-ui run build:management && tsc -p tsconfig.app.json && node -e \"for (const file of ['package-cd-report.cjs', 'package-cd-report.d.cts']) require('node:fs').copyFileSync('src/' + file, 'dist/' + file)\" && node scripts/build-remote-browser.cjs && node ../../scripts/build/fix-esm-imports.js",

@@ -13,7 +13,7 @@ import { AnchoredMenu } from '../AnchoredMenu';
 import { EmployeeDesktopPreviewPrefetch } from './EmployeeStreamThumbnail';
 import { UpgradeToProButton } from './UpgradeToProButton';
 
-type RemoteWorkspaceHeaderProps = {
+type EmployeePageHeaderProps = {
   selector: React.ReactNode;
   chatsOpen: boolean;
   chatsPanel?: React.ReactNode;
@@ -34,7 +34,7 @@ type RemoteWorkspaceHeaderProps = {
   chatMode: 'new' | 'existing';
 };
 
-export function RemoteWorkspaceHeader({
+export function EmployeePageHeader({
   selector,
   chatsOpen,
   chatsPanel,
@@ -53,7 +53,7 @@ export function RemoteWorkspaceHeader({
   reviewSummary,
   todoCount = 0,
   chatMode,
-}: RemoteWorkspaceHeaderProps) {
+}: EmployeePageHeaderProps) {
   useRecentConversationsPreload(showChatToggle && Boolean(chatsPanel), recentChatDeviceId);
   const openSettings = useSettingsStore(state => state.openSettings);
   const previewDevices = useRemoteBootstrapStore(state => state.remoteHeaderDevices);

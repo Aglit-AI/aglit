@@ -70,10 +70,6 @@ import { buildPersistentPublisherSupervisorUrl } from './services/remote/persist
 import { getLocalSdkAuthorizationHeaders, hasValidLocalSdkHttpAuthorization } from './services/sdk/local-sdk-authorization';
 import { RemoteSessionService } from './services/remote/remote-session-service';
 import { PushNotificationService } from './services/remote/push-notification-service';
-import {
-  compactRemoteSnapshot,
-  isRemoteSnapshotFresh,
-} from './services/remote/remote-snapshot-cache';
 import { PausedToolService } from './runtime/desktop-approvals';
 import { resolveDesktopDistDir } from './utils/dist-path-resolver';
 import {

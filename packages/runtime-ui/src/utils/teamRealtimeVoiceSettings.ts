@@ -8,12 +8,11 @@ import {
 export async function resolveTeamRealtimeVoiceSettings(
   settings: ProviderModelSettings | null | undefined,
   teamId: string | null | undefined,
-  sourceManaged: boolean,
   read: (teamId: string) => Promise<{ realtimeVoice: string | null }>
 ): Promise<ProviderModelSettings | null | undefined> {
   const employee = selectEmployeeRealtimeVoice(settings, OPENAI_CODEX_REALTIME_VOICE_CATALOG);
-  // Source-owned configuration and explicit employee choices retain their precedence.
-  if (sourceManaged || employee.source === 'explicit' || !teamId?.trim()) return settings;
+  // Explicit employee choices retain their precedence.
+  if (employee.source === 'explicit' || !teamId?.trim()) return settings;
   const preference = await read(teamId.trim());
   if (preference.realtimeVoice === null) return settings;
   if (!OPENAI_CODEX_REALTIME_VOICE_CATALOG.supported.includes(preference.realtimeVoice)) {

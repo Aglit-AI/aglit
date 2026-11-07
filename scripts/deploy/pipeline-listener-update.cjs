@@ -271,10 +271,6 @@ async function prepareListenerSource({config,source,jobId,run}){
  // Only this fresh preparation may create lifecycle custody. Historical
  // snapshots without a receipt remain protected rather than being adopted.
  const closeTooling=fresh?require('./pipeline-tooling-retention.cjs').registerTooling(config,sourceRoot,jobId,toolingProfile?{toolingProfile}:donor?{donor}:{}):()=>{};
- // Prepare the device-owned engine inside the existing guarded listener job.
- // The live service only loads this hash-checked bundle after handoff verifies.
- const serviceDirectory=path.join(config.stateDirectory,'device-service');
- if(fs.existsSync(path.join(serviceDirectory,'installation.json')))await require(path.join(sourceRoot,'scripts/deploy/pipeline-device-build.cjs')).buildDeviceEngine({root:sourceRoot,config,source,directory:serviceDirectory});
  return{sourceRoot,closeTooling};
  }finally{donor?.close();}
 }

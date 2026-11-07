@@ -42,6 +42,14 @@ export interface RemoteDesktopWebRtcSubrouterOptions {
   routePrefix?: string;
 }
 
+// Owner partition keys remain native-only; the viewer receives display/routing metadata.
+const publicSessionTarget = (target: RemoteDesktopWebRtcSessionTarget | undefined) => {
+  if (!target) return undefined;
+  const result = { ...target };
+  delete result.attachmentOwnerKey;
+  return result;
+};
+
 const getRemoteDesktopWebRtcService = () => container.resolve(RemoteDesktopWebRtcService);
 const getRemoteDesktopHostService = () => container.resolve(RemoteDesktopHostService);
 const getDesktopService = () => container.resolve(DesktopService);
@@ -202,7 +210,6 @@ const getRequestedTarget = (body: unknown): RemoteDesktopWebRtcSessionTarget | u
   return {
     ...(registeredDeviceId ? {
       registeredDeviceId,
-      workspaceId: typeof payload.workspaceId === 'string' ? payload.workspaceId : undefined,
       primaryLaptopDeviceId: typeof payload.deviceId === 'string' ? payload.deviceId : undefined,
     } : {}),
     ...(streamType ? { streamType } : {}),
@@ -643,7 +650,7 @@ export function addRemoteDesktopWebRtcRoutes(
         const session = getRemoteDesktopWebRtcService().getSession(webrtcSessionId);
         return Boolean(target && session && session.chatSessionId === sessionId &&
           session.employeeId === req.employeeId && session.target?.registeredDeviceId === target.deviceId &&
-          session.target.workspaceId === target.workspaceId &&
+          session.target.attachmentOwnerKey === target.attachmentOwnerKey &&
           session.target.primaryLaptopDeviceId === target.primaryLaptopDeviceId);
       };
       if (!target || !stillBound()) return res.status(403).json({ error: 'Registered stream target mismatch' });
@@ -705,7 +712,7 @@ export function addRemoteDesktopWebRtcRoutes(
       const target = req.registeredDeviceTarget;
       if (!target || session.employeeId !== req.employeeId ||
           session.target?.registeredDeviceId !== target.deviceId ||
-          session.target.workspaceId !== target.workspaceId ||
+          session.target.attachmentOwnerKey !== target.attachmentOwnerKey ||
           session.target.primaryLaptopDeviceId !== target.primaryLaptopDeviceId) {
         return res.status(403).json({ error: 'Registered stream target mismatch' });
       }
@@ -714,7 +721,7 @@ export function addRemoteDesktopWebRtcRoutes(
           const current = getRemoteDesktopWebRtcService().getSession(webrtcSessionId);
           if (!current || current.employeeId !== req.employeeId || current.chatSessionId !== sessionId ||
               current.target?.registeredDeviceId !== target.deviceId ||
-              current.target.workspaceId !== target.workspaceId ||
+              current.target.attachmentOwnerKey !== target.attachmentOwnerKey ||
               current.target.primaryLaptopDeviceId !== target.primaryLaptopDeviceId)
             throw Error('Registered capture signaling scope changed');
           const admitted = await admitRegisteredDevice(req.employeeId!, { deviceId: target.deviceId }, 'screen_view');
@@ -751,10 +758,13 @@ export function addRemoteDesktopWebRtcRoutes(
           ...req.body,
           ...(req.registeredDeviceTarget ? {
             registeredDeviceId: req.registeredDeviceTarget.deviceId,
-            workspaceId: req.registeredDeviceTarget.workspaceId,
+            attachmentOwnerKey: req.registeredDeviceTarget.attachmentOwnerKey,
             deviceId: req.registeredDeviceTarget.primaryLaptopDeviceId,
           } : {}),
         });
+        if (requestedTarget && req.registeredDeviceTarget) {
+          requestedTarget.attachmentOwnerKey = req.registeredDeviceTarget.attachmentOwnerKey;
+        }
         if (requestedTarget?.fanoutOnly === true) {
           return res.status(410).json({success: false, error: 'Direct WebRTC is required', code: 'direct_webrtc_required'});
         }
@@ -804,7 +814,7 @@ export function addRemoteDesktopWebRtcRoutes(
             iceServers: sessionIceServers,
             ...(requestedTarget?.registeredDeviceId ? {
               registeredDeviceId: requestedTarget.registeredDeviceId,
-              workspaceId: requestedTarget.workspaceId,
+              attachmentOwnerKey: requestedTarget.attachmentOwnerKey,
               primaryLaptopDeviceId: requestedTarget.primaryLaptopDeviceId,
             } : {}),
             ...(requestedTarget?.streamType ? { streamType: requestedTarget.streamType } : {}),
@@ -831,7 +841,7 @@ export function addRemoteDesktopWebRtcRoutes(
           iceServers: sessionIceServers,
           ...(requestedTarget?.registeredDeviceId ? {
               registeredDeviceId: requestedTarget.registeredDeviceId,
-              workspaceId: requestedTarget.workspaceId,
+              attachmentOwnerKey: requestedTarget.attachmentOwnerKey,
               primaryLaptopDeviceId: requestedTarget.primaryLaptopDeviceId,
             } : {}),
             ...(requestedTarget?.streamType ? { streamType: requestedTarget.streamType } : {}),
@@ -878,7 +888,7 @@ export function addRemoteDesktopWebRtcRoutes(
           chatSessionId: session.chatSessionId,
           employeeId: session.employeeId,
           streamId: session.streamId,
-          target: session.target,
+          target: publicSessionTarget(session.target),
           iceServers: sessionIceServers,
           createdAt: session.createdAt,
           hostReady,
@@ -909,10 +919,13 @@ export function addRemoteDesktopWebRtcRoutes(
           ...req.body,
           ...(req.registeredDeviceTarget ? {
             registeredDeviceId: req.registeredDeviceTarget.deviceId,
-            workspaceId: req.registeredDeviceTarget.workspaceId,
+            attachmentOwnerKey: req.registeredDeviceTarget.attachmentOwnerKey,
             deviceId: req.registeredDeviceTarget.primaryLaptopDeviceId,
           } : {}),
         });
+        if (requestedTarget && req.registeredDeviceTarget) {
+          requestedTarget.attachmentOwnerKey = req.registeredDeviceTarget.attachmentOwnerKey;
+        }
         if (requestedTarget?.fanoutOnly === true) {
           return res.status(410).json({success: false, error: 'Direct WebRTC is required', code: 'direct_webrtc_required'});
         }
@@ -984,7 +997,7 @@ export function addRemoteDesktopWebRtcRoutes(
             iceServers: sessionIceServers,
             ...(requestedTarget?.registeredDeviceId ? {
               registeredDeviceId: requestedTarget.registeredDeviceId,
-              workspaceId: requestedTarget.workspaceId,
+              attachmentOwnerKey: requestedTarget.attachmentOwnerKey,
               primaryLaptopDeviceId: requestedTarget.primaryLaptopDeviceId,
             } : {}),
             ...(requestedTarget?.streamType ? { streamType: requestedTarget.streamType } : {}),
@@ -1011,7 +1024,7 @@ export function addRemoteDesktopWebRtcRoutes(
           iceServers: sessionIceServers,
           ...(requestedTarget?.registeredDeviceId ? {
               registeredDeviceId: requestedTarget.registeredDeviceId,
-              workspaceId: requestedTarget.workspaceId,
+              attachmentOwnerKey: requestedTarget.attachmentOwnerKey,
               primaryLaptopDeviceId: requestedTarget.primaryLaptopDeviceId,
             } : {}),
             ...(requestedTarget?.streamType ? { streamType: requestedTarget.streamType } : {}),
@@ -1058,7 +1071,7 @@ export function addRemoteDesktopWebRtcRoutes(
           sessionId: session.sessionId,
           chatSessionId: session.chatSessionId,
           streamId: session.streamId,
-          target: session.target,
+          target: publicSessionTarget(session.target),
           iceServers: sessionIceServers,
           createdAt: session.createdAt,
           hostReady,
@@ -1389,7 +1402,7 @@ export function addRemoteDesktopWebRtcRoutes(
         sessionId: session.sessionId,
         chatSessionId: session.chatSessionId,
         streamId: session.streamId,
-        target: session.target,
+        target: publicSessionTarget(session.target),
         createdAt: session.createdAt,
         updatedAt: session.updatedAt,
         hasOffer: Boolean(session.offerSdp),

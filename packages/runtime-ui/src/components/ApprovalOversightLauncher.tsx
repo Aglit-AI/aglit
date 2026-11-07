@@ -87,7 +87,6 @@ export function ApprovalOversightLauncher({
             response.items.some(
               row =>
                 row.deviceId !== deviceId ||
-                !row.workspaceId ||
                 row.sessionId !== target.sessionId ||
                 row.employeeId !== target.employeeId
             )

@@ -3,7 +3,7 @@ import React from 'react';
 import { type Root, createRoot } from 'react-dom/client';
 import { act } from 'react';
 
-import { RemoteWorkspaceHeader } from '../components/aglit/RemoteWorkspaceHeader';
+import { EmployeePageHeader } from '../components/aglit/EmployeePageHeader';
 
 const load = jest.fn().mockResolvedValue({ success: true });
 let bootstrap: any;
@@ -58,7 +58,7 @@ function Header({
   open?: boolean;
 }) {
   return (
-    <RemoteWorkspaceHeader
+    <EmployeePageHeader
       selector={<span>Employee</span>}
       chatsOpen={open}
       showChatToggle={enabled}

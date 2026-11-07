@@ -190,146 +190,107 @@ export interface GeneratedPublicApiRoutes {
   };
   '/pipeline': {
     input: {};
-    output: components['schemas']['PipelineSnapshot'];
+    output: unknown;
   };
   '/pipeline/archived-history': {
-    input: {
-  "packageName": "@aglit-ai/public-api" | "@aglit-ai/web-app" | "@aglit-ai/model-proxy-service" | "@aglit-ai/desktop-app" | "@aglit-ai/host-app" | "@aglit-ai/mobile-app";
-  "cursor"?: string;
-};
-    output: components['schemas']['PipelineArchivedHistory'];
+    input: {};
+    output: unknown;
   };
   '/pipeline/commands': {
-    input: components['schemas']['PipelineCommand'];
-    output: {
-  "job": components['schemas']['PipelineJob'];
-};
+    input: {};
+    output: unknown;
   };
   '/pipeline/commits': {
     input: {};
-    output: components['schemas']['PipelineSource'];
+    output: unknown;
   };
   '/pipeline/controls': {
-    input: components['schemas']['PipelineControlRequest'];
-    output: components['schemas']['PipelinePolicy'];
+    input: {};
+    output: unknown;
   };
   '/pipeline/native-recovery-capabilities': {
     input: {};
-    output: {
-  "version": number;
-  "listenerCapability": string;
-};
+    output: unknown;
   };
   '/pipeline/package-cd': {
-    input: {
-  "key"?: "package-cd:agle" | "package-cd:eglit";
-};
-    output: {
-  "mobileStoreObservationsVersion": 1;
-  "key": "package-cd:agle" | "package-cd:eglit";
-  "gates": components['schemas']['PipelinePackageCdGateState'][];
-  "recoveries": components['schemas']['PipelinePackageCdRecoveryEntry'][];
-  "builds": components['schemas']['PipelinePackageCdBuildEntry'][];
-  "report": components['schemas']['PipelinePackageCdReport'] | null;
-};
+    input: {};
+    output: unknown;
   };
   '/pipeline/package-cd/build-current': {
-    input: components['schemas']['PipelinePackageCdBuildChange'];
-    output: components['schemas']['PipelinePackageCdBuildEntry'];
+    input: {};
+    output: unknown;
   };
   '/pipeline/package-cd/gates': {
-    input: components['schemas']['PipelinePackageCdGateChange'];
-    output: components['schemas']['PipelinePackageCdGateState'];
+    input: {};
+    output: unknown;
   };
   '/pipeline/package-cd/recovery': {
-    input: components['schemas']['PipelinePackageCdRecoveryChange'];
-    output: components['schemas']['PipelinePackageCdRecoveryEntry'];
+    input: {};
+    output: unknown;
   };
   '/pipeline/package-cd/runners/eglit/execution': {
-    input: components['schemas']['PipelineRunPacket'];
+    input: {};
     output: unknown;
   };
   '/pipeline/package-cd/runners/eglit/gates': {
-    input: {
-  "targetId": "desktop-app-win" | "host-app-win";
-  "stage": "build" | "canary" | "verify-canary" | "default" | "verify-production";
-};
-    output: components['schemas']['PipelinePackageCdGateValue'];
+    input: {};
+    output: unknown;
   };
   '/pipeline/package-cd/runners/eglit/logs': {
-    input: components['schemas']['PipelineLogPacket'];
+    input: {};
     output: unknown;
   };
   '/pipeline/package-cd/runners/eglit/recovery': {
-    input: {
-  "targetId": "desktop-app-win" | "host-app-win";
-};
-    output: components['schemas']['PipelinePackageCdRecoveryRequest'] | null;
+    input: {};
+    output: unknown;
   };
   '/pipeline/package-cd/runners/eglit/report': {
-    input: components['schemas']['PipelinePackageCdEglitReport'];
+    input: {};
     output: unknown;
   };
   '/pipeline/pipelines': {
     input: {};
-    output: components['schemas']['PipelineReadModel'];
+    output: unknown;
   };
   '/pipeline/retirement-archive': {
     input: {};
     output: unknown;
   };
   '/pipeline/runner': {
-    input: components['schemas']['PipelineRunnerRequest'];
-    output: components['schemas']['PipelineRetentionInputs'] | Record<string, unknown>;
+    input: {};
+    output: unknown;
   };
   '/pipeline/runner/connection': {
-    input: {
-  "channel": "commands" | "builds" | "inventory" | "controller";
-};
+    input: {};
     output: unknown;
   };
   '/pipeline/runs': {
-    input: {
-  "pipelineId": string;
-  "cursor"?: string;
-  "limit"?: number;
-};
-    output: components['schemas']['PipelineRunList'];
+    input: {};
+    output: unknown;
   };
   '/pipeline/runs/:runId': {
-    input: {
-  "runId": string;
-};
-    output: components['schemas']['PipelineRunDetail'];
+    input: {};
+    output: unknown;
   };
   '/pipeline/runs/:runId/steps/:attemptId/logs': {
-    input: {
-  "runId": string;
-  "attemptId": string;
-} & {
-  "after"?: number;
-};
-    output: components['schemas']['PipelineLogRead'];
+    input: {};
+    output: unknown;
   };
   '/pipeline/service-controls': {
-    input: components['schemas']['PipelineDeviceServiceControl'];
-    output: components['schemas']['PipelineDeviceServiceStatus'];
+    input: {};
+    output: unknown;
   };
   '/pipeline/service-status': {
     input: {};
-    output: components['schemas']['PipelineDeviceServiceStatus'];
+    output: unknown;
   };
   '/pipeline/store-review-note': {
-    input: components['schemas']['PipelineStoreReviewNoteRequest'];
-    output: {
-  "recorded": boolean;
-};
+    input: {};
+    output: unknown;
   };
   '/pipeline/workflow-history': {
-    input: {
-  "package": "desktop-app" | "host-app" | "mobile-app";
-};
-    output: components['schemas']['PipelineWorkflowHistory'];
+    input: {};
+    output: unknown;
   };
   '/subdomains/device-health': {
     input: {};
@@ -1204,7 +1165,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     method: 'GET',
     methods: ["GET"],
     target: 'api',
-    responseKind: 'json',
+    responseKind: 'void',
     requestBodyKeys: null,
   },
   '/pipeline/archived-history': {
@@ -1212,7 +1173,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     method: 'GET',
     methods: ["GET"],
     target: 'api',
-    responseKind: 'json',
+    responseKind: 'void',
     requestBodyKeys: null,
   },
   '/pipeline/commands': {
@@ -1220,15 +1181,15 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     method: 'POST',
     methods: ["POST"],
     target: 'api',
-    responseKind: 'json',
-    requestBodyKeys: ["action","listenerPlatform","listenerUpdateOnly","continueListenerJobId","expectedListenerUpdatedAt","pairedMobileRelease","compileOnly","submitForReview","automaticPublication","resumeFromJobId","expectedUpdatedAt","requestId","sha","flowId","resourceId","channel","targetJobId","listenerInspectionOnly","verifyLegacyController","hostProducerRecipeId","buildMode","baselineReleaseId","deploymentTarget","sourceBranch","deviceId","platform","resetPermissions","releaseId","generationId","expectedActiveGenerationId","force"],
+    responseKind: 'void',
+    requestBodyKeys: null,
   },
   '/pipeline/commits': {
     pathTemplate: '/pipeline/commits',
     method: 'GET',
     methods: ["GET"],
     target: 'api',
-    responseKind: 'json',
+    responseKind: 'void',
     requestBodyKeys: null,
   },
   '/pipeline/controls': {
@@ -1236,15 +1197,15 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     method: 'POST',
     methods: ["POST"],
     target: 'api',
-    responseKind: 'json',
-    requestBodyKeys: ["action","requestId","platform","channel","expectedRevision","enabled","recipeId","rolloutId","originalJobId","replacementJobId","deploymentId","deviceId","hostDeploymentId","expectedHostRevision","feature","executionIds","decision","reason","originatingExecutionId","kind","operationDescription","authorization","guestDeploymentId","step","codeSha256","flowId","deployEnabled","rollbackEnabled","autoRollbackEnabled","autoDeployEnabled","appStorePublication","steps","releaseId","stepId","workflowId"],
+    responseKind: 'void',
+    requestBodyKeys: null,
   },
   '/pipeline/native-recovery-capabilities': {
     pathTemplate: '/pipeline/native-recovery-capabilities',
     method: 'GET',
     methods: ["GET"],
     target: 'api',
-    responseKind: 'json',
+    responseKind: 'void',
     requestBodyKeys: null,
   },
   '/pipeline/package-cd': {
@@ -1252,7 +1213,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     method: 'GET',
     methods: ["GET"],
     target: 'api',
-    responseKind: 'json',
+    responseKind: 'void',
     requestBodyKeys: null,
   },
   '/pipeline/package-cd/build-current': {
@@ -1260,24 +1221,24 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     method: 'POST',
     methods: ["POST"],
     target: 'api',
-    responseKind: 'json',
-    requestBodyKeys: ["key","requestId","action","targetId","sourceCommit","stage","failedAt","buildSourceCommit","expectedBuildRevision"],
+    responseKind: 'void',
+    requestBodyKeys: null,
   },
   '/pipeline/package-cd/gates': {
     pathTemplate: '/pipeline/package-cd/gates',
     method: 'POST',
     methods: ["POST"],
     target: 'api',
-    responseKind: 'json',
-    requestBodyKeys: ["key","targetId","stage","expectedRevision","enabled"],
+    responseKind: 'void',
+    requestBodyKeys: null,
   },
   '/pipeline/package-cd/recovery': {
     pathTemplate: '/pipeline/package-cd/recovery',
     method: 'POST',
     methods: ["POST"],
     target: 'api',
-    responseKind: 'json',
-    requestBodyKeys: ["key","requestId","action","targetId","sourceCommit","stage","failedAt"],
+    responseKind: 'void',
+    requestBodyKeys: null,
   },
   '/pipeline/package-cd/runners/eglit/execution': {
     pathTemplate: '/pipeline/package-cd/runners/eglit/execution',
@@ -1285,14 +1246,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'api',
     responseKind: 'void',
-    requestBodyKeys: ["version","runnerId","targetId","execution","updatedAt"],
+    requestBodyKeys: null,
   },
   '/pipeline/package-cd/runners/eglit/gates': {
     pathTemplate: '/pipeline/package-cd/runners/eglit/gates',
     method: 'GET',
     methods: ["GET"],
     target: 'api',
-    responseKind: 'json',
+    responseKind: 'void',
     requestBodyKeys: null,
   },
   '/pipeline/package-cd/runners/eglit/logs': {
@@ -1301,14 +1262,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'api',
     responseKind: 'void',
-    requestBodyKeys: ["version","runnerId","targetId","runId","stepAttemptId","sourceCommit","redactionVersion","updatedAt","chunks","complete","truncated"],
+    requestBodyKeys: null,
   },
   '/pipeline/package-cd/runners/eglit/recovery': {
     pathTemplate: '/pipeline/package-cd/runners/eglit/recovery',
     method: 'GET',
     methods: ["GET"],
     target: 'api',
-    responseKind: 'json',
+    responseKind: 'void',
     requestBodyKeys: null,
   },
   '/pipeline/package-cd/runners/eglit/report': {
@@ -1317,14 +1278,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'api',
     responseKind: 'void',
-    requestBodyKeys: ["reportedAt","intervalSeconds","targets"],
+    requestBodyKeys: null,
   },
   '/pipeline/pipelines': {
     pathTemplate: '/pipeline/pipelines',
     method: 'GET',
     methods: ["GET"],
     target: 'api',
-    responseKind: 'json',
+    responseKind: 'void',
     requestBodyKeys: null,
   },
   '/pipeline/retirement-archive': {
@@ -1340,8 +1301,8 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     method: 'POST',
     methods: ["POST"],
     target: 'api',
-    responseKind: 'json',
-    requestBodyKeys: ["action","jobId","lease","planDigest","oldPid","listenerKind","profile","initialCommandListener","ticket","source","pid","birthDigest","deploymentId","deviceId","expectedRevision","reason","platform","nativeDeviceId","observation","step","scope","expectedUpdatedAt","completions","baseSha","headSha","checkedAt","paths","truncated","comparisons","observations","results","success","error","resourceReceipt","listenerHandoffInspection","hostControllerReceipts","build","reconciliation","maintenance","maintenanceCapacity","listenerSource","listenerCapability"],
+    responseKind: 'void',
+    requestBodyKeys: null,
   },
   '/pipeline/runner/connection': {
     pathTemplate: '/pipeline/runner/connection',
@@ -1356,7 +1317,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     method: 'GET',
     methods: ["GET"],
     target: 'api',
-    responseKind: 'json',
+    responseKind: 'void',
     requestBodyKeys: null,
   },
   '/pipeline/runs/:runId': {
@@ -1364,7 +1325,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     method: 'GET',
     methods: ["GET"],
     target: 'api',
-    responseKind: 'json',
+    responseKind: 'void',
     requestBodyKeys: null,
   },
   '/pipeline/runs/:runId/steps/:attemptId/logs': {
@@ -1372,7 +1333,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     method: 'GET',
     methods: ["GET"],
     target: 'api',
-    responseKind: 'json',
+    responseKind: 'void',
     requestBodyKeys: null,
   },
   '/pipeline/service-controls': {
@@ -1380,15 +1341,15 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     method: 'POST',
     methods: ["POST"],
     target: 'api',
-    responseKind: 'json',
-    requestBodyKeys: ["action","requestId","expectedRevision","deviceId","transferId"],
+    responseKind: 'void',
+    requestBodyKeys: null,
   },
   '/pipeline/service-status': {
     pathTemplate: '/pipeline/service-status',
     method: 'GET',
     methods: ["GET"],
     target: 'api',
-    responseKind: 'json',
+    responseKind: 'void',
     requestBodyKeys: null,
   },
   '/pipeline/store-review-note': {
@@ -1396,15 +1357,15 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     method: 'POST',
     methods: ["POST"],
     target: 'api',
-    responseKind: 'json',
-    requestBodyKeys: ["store","version","build","reason","expectedCheckedAt"],
+    responseKind: 'void',
+    requestBodyKeys: null,
   },
   '/pipeline/workflow-history': {
     pathTemplate: '/pipeline/workflow-history',
     method: 'GET',
     methods: ["GET"],
     target: 'api',
-    responseKind: 'json',
+    responseKind: 'void',
     requestBodyKeys: null,
   },
   '/subdomains/device-health': {

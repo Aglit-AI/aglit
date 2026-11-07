@@ -12,7 +12,7 @@ import {
 import { getObservedRegisteredDeviceAvailability } from './registered-device-availability';
 
 export interface RegisteredDeviceScope {
-  workspaceId: string;
+  attachmentOwnerKey: string;
   employeeId: string;
   primaryLaptopDeviceId: string;
 }
@@ -26,18 +26,8 @@ export function selectEmployeeDirectoryAssignments(
   assignments: readonly EmployeeDeviceAssignment[],
   visibleEmployeeIds: readonly string[]
 ): EmployeeDeviceAssignment[] {
-  const byId = new Map(assignments.map(assignment => [assignment.employeeId, assignment]));
-  const selected = new Set(visibleEmployeeIds);
-  for (const employeeId of visibleEmployeeIds) {
-    const visited = new Set<string>();
-    let managerId = byId.get(employeeId)?.managerEmployeeId;
-    while (managerId && !visited.has(managerId)) {
-      visited.add(managerId);
-      selected.add(managerId);
-      managerId = byId.get(managerId)?.managerEmployeeId;
-    }
-  }
-  return assignments.filter(assignment => selected.has(assignment.employeeId));
+  const visible = new Set(visibleEmployeeIds);
+  return assignments.filter(assignment => visible.has(assignment.employeeId));
 }
 
 export function selectEmployeeInventoryAssignments(
@@ -48,7 +38,7 @@ export function selectEmployeeInventoryAssignments(
     assignment => assignment.employeeId === scope.employeeId
   );
   if (matches.length !== 1 || matches[0].primaryLaptopDeviceId !== undefined && matches[0].primaryLaptopDeviceId !== scope.primaryLaptopDeviceId) {
-    throw new Error('This employee has no unique code-owned device assignment');
+    throw new Error('This employee has no unique current device attachment');
   }
   return selectEmployeeDirectoryAssignments(assignments, [matches[0].employeeId]);
 }
@@ -88,12 +78,11 @@ export function resolveEmployeeDeviceInventory(
   assignments: readonly EmployeeDeviceAssignment[],
   scope: RegisteredDeviceScope
 ): EmployeeDeviceInventory {
-  if (!scope.workspaceId || !scope.employeeId || !scope.primaryLaptopDeviceId) {
-    throw new Error('Explicit workspace, employee agent, and primary laptop scope are required');
+  if (!scope.attachmentOwnerKey || !scope.employeeId || !scope.primaryLaptopDeviceId) {
+    throw new Error('Authenticated owner, employee, and original host scope are required');
   }
   const registry = normalizeRegisteredDeviceCatalog(rawRegistry);
   const catalog = registry.devices
-    .filter(device => device.workspaceIds.includes(scope.workspaceId))
     .map(device => {
       const runtime = registry.runtimeRegistrations.find(entry =>
         entry.deviceId === device.descriptor.deviceId);
@@ -109,7 +98,7 @@ export function resolveEmployeeDeviceInventory(
   const assignment = matches.length === 1 ? matches[0] : undefined;
   if (!assignment || assignment.primaryLaptopDeviceId !== undefined &&
       assignment.primaryLaptopDeviceId !== scope.primaryLaptopDeviceId)
-    throw new Error('This employee has no matching code-owned device assignment');
+    throw new Error('This employee has no matching current device attachment');
   // A peripheral-only employee has no implied computer ownership. Its private
   // adapter registrations must independently belong to this authenticated host.
   if (assignment.additionalDeviceIds.some(deviceId => registry.runtimeRegistrations

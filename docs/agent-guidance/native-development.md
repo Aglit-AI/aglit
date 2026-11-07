@@ -192,10 +192,6 @@ actual bytes become compiler inputs and must remain stable during compilation.
 Receipts record that precompile snapshot, never a new after-build source label.
 This cache is a compilation optimization, not source/native admission.
 
-Public API bundles the pure tracked workspace-config parser and its original
-workspace.json directly. Booting local services does not require exporting the
-employee workspace, enrolling public keys or publishing a package.
-
 Current qualification: the Windows immutable Desktop compiler completed a real
 source compilation on Iris in 15.5 seconds. The canonical shared entry then
 prepared the package chain, started Console/renderer/local Public API and reached
