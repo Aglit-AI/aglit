@@ -6,8 +6,6 @@ export type TeamDefinition = {
   teamId: string;
   teamName: string;
   companyId: string;
-  workspaceId: string;
-  workspaceName: string;
   managerName: string;
   managerDeviceId?: string;
   managerEmployeeId?: string;

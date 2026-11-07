@@ -4721,7 +4721,7 @@ export class RemoteAccessService extends EventEmitter {
       throw Error('Current accepted team administrator required');
   }
 
-  async createAccountTeam(input: { name: string; workspaceId: string; requestId: string }) {
+  async createAccountTeam(input: { name: string; requestId: string }) {
     const { createAccountTeam } = await import('./account-team-setup');
     const settings = await this.resolveSystemSettingsService();
     if (!settings) throw Error('Managing computer settings unavailable');

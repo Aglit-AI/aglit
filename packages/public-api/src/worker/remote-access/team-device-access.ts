@@ -22,21 +22,19 @@ export async function authorizedDevicesInTeam(env: Env, team: TeamDefinition, de
   return allowed;
 }
 
-/** A workspace selector never grants access through membership in a different team. */
-export async function isDeviceViewerAuthorizedByTeam(env: Env, deviceId: string, email: string | null | undefined, workspaceId?: string | null): Promise<boolean> {
+/** Current accepted team membership and enrolled device ownership both apply. */
+export async function isDeviceViewerAuthorizedByTeam(env: Env, deviceId: string, email: string | null | undefined): Promise<boolean> {
   if (!email) return false;
   for (const team of await teamsForDevice(env, deviceId)) {
-    if (workspaceId && team.workspaceId !== workspaceId) continue;
     if ((await authorizedDevicesInTeam(env, team, [deviceId], email)).has(deviceId)) return true;
   }
   return false;
 }
 
-export async function authorizedTeamDeviceIds(env: Env, deviceIds: string[], email: string, workspaceId?: string | null): Promise<Set<string>> {
+export async function authorizedTeamDeviceIds(env: Env, deviceIds: string[], email: string): Promise<Set<string>> {
   const allowed = new Set<string>();
   if (!email.trim()) return allowed;
   for (const team of await teamsForEmail(env, email)) {
-    if (workspaceId && team.workspaceId !== workspaceId) continue;
     for (const id of await authorizedDevicesInTeam(env, team, deviceIds, email)) allowed.add(id);
   }
   return allowed;
@@ -58,22 +56,14 @@ export function createRequestTeamAccess(env: Env, email: string) {
   };
   return {
     teams: readTeams,
-    async devices(ids: string[], workspaceId?: string | null): Promise<Set<string>> {
+    async devices(ids: string[]): Promise<Set<string>> {
       const allowed = new Set<string>();
       if (!email.trim()) return allowed;
       for (const team of await readTeams()) {
-        if (workspaceId && team.workspaceId !== workspaceId) continue;
         const results = await authorize(team, ids);
         ids.forEach((id, index) => { if (results[index]) allowed.add(id); });
       }
       return allowed;
-    },
-    async workspaces(deviceId: string): Promise<Set<string>> {
-      const scopes = new Set<string>();
-      for (const team of await readTeams()) {
-        if ((await authorize(team, [deviceId]))[0]) scopes.add(team.workspaceId);
-      }
-      return scopes;
     },
   };
 }

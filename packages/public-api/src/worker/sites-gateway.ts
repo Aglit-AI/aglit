@@ -3,7 +3,7 @@ import type { DurableObjectNamespace } from '@cloudflare/workers-types';
 import { teamForDevice, type TeamDefinition } from './team-access-catalog';
 import { requestTeamPolicy, type TeamAccessEnv } from './team-access-state';
 import {
-  PRIVATE_SITES, SITES_LOGIN_ORIGIN, isSitesHostname, privateSiteHostname, privateSiteEmployeeId,
+  PRIVATE_SITES, SITES_LOGIN_ORIGIN, isSitesHostname, privateSiteHostname,
   resolvePrivateSite, type PrivateSite,
 } from './sites-catalog';
 import type { SitesPrincipal, SitesSession } from './sites-state';
@@ -85,12 +85,13 @@ async function authorizedSite(env: SitesEnv, host: string, sites: readonly Priva
   const site = resolvePrivateSite(host, sites);
   if (!site) return;
   const team = await teamForDevice(env, site.deviceId);
-  const employeeId = team ? privateSiteEmployeeId(site, team.workspaceId) : undefined;
+  const employeeId = team?.deviceEmployeeIds?.[site.deviceId] ??
+    (team?.managerDeviceId === site.deviceId ? team.managerEmployeeId : undefined);
   return team && employeeId ? { ...site, team, hostname: host, employeeId } : undefined;
 }
 function binding(site: AuthorizedPrivateSite): string {
   // Changes to tenant, device, name or port invalidate prior site sessions/codes.
-  return `${site.team.companyId}:${site.team.teamId}:${site.team.workspaceId}:${site.deviceId}:${site.name}:${site.port}`;
+  return `${site.team.companyId}:${site.team.teamId}:${site.deviceId}:${site.name}:${site.port}`;
 }
 async function member(c: Context, site: AuthorizedPrivateSite, principal: SitesPrincipal): Promise<boolean> {
   const result = await requestTeamPolicy<{ authorized: boolean }>(c.env as SitesEnv, site.team, {

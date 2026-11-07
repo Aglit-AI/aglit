@@ -5,7 +5,7 @@ import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversation
 import { getAuthenticatedRemoteChannel } from '../middleware/remote-channel-principal';
 import { requireAuthenticatedRemoteChannel } from '../middleware/remote-channel-admission';
 import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
-import { resolveKeyBoundEmployeeScope } from '../services/devices/employee-device-scope';
+import { EmployeeManagementService } from '../services/agent/employee-management-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { readPrivateSitesRuntimeConfig } from '../services/core/private-sites-runtime-config';
 
@@ -88,14 +88,14 @@ export function createPrivateSitesRouter(): Router {
       return res.status(403).json({ error: 'Authorized original device scope required' });
     }
     try {
-      const assignment = await resolveKeyBoundEmployeeScope(container.resolve(FileStorageManager), deviceId);
+      const assignment = await container.resolve(EmployeeManagementService).getInstalledEmployeeScope(deviceId);
       const selectedAgent = remote.employeeId;
       if (!assignment || assignment.deviceId !== deviceId || getLocalSessionDeviceId() !== deviceId ||
           selectedAgent !== assignment.employeeId || req.query.employeeId !== assignment.employeeId) {
-        return res.status(403).json({ error: 'Assigned site workspace scope required' });
+        return res.status(403).json({ error: 'Installed employee site scope required' });
       }
     } catch {
-      return res.status(503).json({ error: 'Original device workspace unavailable' });
+      return res.status(503).json({ error: 'Original device employee unavailable' });
     }
     let input: PrivateSiteRequest;
     try { input = validatePrivateSiteRequest(remote.decryptedBody ?? req.body); }

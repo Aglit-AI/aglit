@@ -67,7 +67,7 @@ export const handlePrivateSites = createSitesGateway({
       const session = await createAuthorizationService(c.env as RemoteChatEnv).validateSession(principal.sessionId, { throwOnUnavailable: true });
       if (!session) return Response.json({ error: 'Authentication required' }, { status: 401 });
       const target = new URL(path + url.search, url.origin);
-      for (const [key, value] of [['deviceId', site.deviceId], ['workspaceId', site.team.workspaceId]]) {
+      for (const [key, value] of [['deviceId', site.deviceId], ['employeeId', site.employeeId]]) {
         if (target.searchParams.has(key) && (target.searchParams.getAll(key).length !== 1 || target.searchParams.get(key) !== value))
           return Response.json({ error: 'Site SDK scope denied' }, { status: 403 });
       }
@@ -80,7 +80,6 @@ export const handlePrivateSites = createSitesGateway({
         const value = c.req.raw.headers.get(name); if (value) headers.set(name, value);
       }
       headers.set('x-aglit-resolved-device-id', site.deviceId);
-      headers.set('x-aglit-resolved-workspace-id', site.team.workspaceId);
       headers.set('cookie', `aglit_session_id=${principal.sessionId}`);
       headers.set('x-aglit-csrf', session.csrfToken);
       return dispatchPrivateSiteSdk(new Request(target, {

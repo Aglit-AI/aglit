@@ -1541,7 +1541,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'api',
     responseKind: 'json',
-    requestBodyKeys: ["requestId","teamId","companyId","teamName","workspaceId","managerEmployeeId","managerDeviceId","deviceIds"],
+    requestBodyKeys: ["requestId","teamId","companyId","teamName","managerEmployeeId","managerDeviceId","deviceIds"],
   },
   '/users/auth/passkeys/complete': {
     pathTemplate: '/users/auth/passkeys/complete',
