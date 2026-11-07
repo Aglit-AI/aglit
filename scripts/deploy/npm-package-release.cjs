@@ -5,7 +5,7 @@ const fs = require('node:fs'), os = require('node:os'), path = require('node:pat
 const {spawnSync} = require('node:child_process');
 const {createRequire} = require('node:module');
 const root = path.resolve(__dirname, '../..');
-const files = ['README.md', 'bin/aglit.cjs', 'bin/aglit-mini-computer.cjs', 'src/mini-computer-installation.cjs', 'package.json', 'src/application-updates.cjs', 'src/browser-setup.cjs', 'src/control.cjs', 'src/command-groups.cjs', 'src/setup-account.cjs', 'src/ssh.cjs', 'src/ssh-proxy.cjs', 'src/extract.cjs', 'src/installation.cjs', 'src/launcher.cjs', 'src/model-connections.cjs', 'src/mac-audio.cjs', 'src/runtime-download.cjs', 'src/staging-directory.cjs', 'src/ui.cjs', 'src/update-worker.cjs', 'src/updates.cjs'];
+const files = ['README.md', 'bin/aglit.cjs', 'bin/aglit-mini-computer.cjs', 'src/mini-computer-installation.cjs', 'package.json', 'src/application-updates.cjs', 'src/browser-setup.cjs', 'src/control.cjs', 'src/command-groups.cjs', 'src/setup-account.cjs', 'src/setup-readiness.cjs', 'src/ssh.cjs', 'src/ssh-proxy.cjs', 'src/extract.cjs', 'src/installation.cjs', 'src/launcher.cjs', 'src/model-connections.cjs', 'src/mac-audio.cjs', 'src/runtime-download.cjs', 'src/staging-directory.cjs', 'src/ui.cjs', 'src/update-worker.cjs', 'src/updates.cjs'];
 const registry = 'https://registry.npmjs.org/';
 const privacy = require('./release-privacy-policy.cjs');
 function need(value, code) { if (!value) throw Object.assign(Error(code), {code}); }
@@ -59,10 +59,31 @@ function prepare(directory, {revision, bootstrap = false} = {}) {
   return manifest;
 }
 async function pairRuntime(manifest, revision, manifestFile, channel = 'stable') {
-  need(['stable', 'canary'].includes(channel), 'RELEASE_RUNTIME_CHANNEL');
+  need(['stable', 'canary', 'staging'].includes(channel), 'RELEASE_RUNTIME_CHANNEL');
   const platforms = manifest.os?.includes('win32') ? ['mac', 'win'] : ['mac'];
   const readiness = require('./npm-runtime-readiness.cjs');
-  const runtimes = channel === 'stable' ? await readiness.assertLatestReady(platforms) : await Promise.all(platforms.map(platform => readiness.ready(platform, 'canary')));
+  let runtimes;
+  if (channel === 'staging') {
+    // Immutable selectors only: staging must never move a runtime channel tag.
+    let selected;
+    try {
+      const version = require('./package-release-version.cjs').packageVersion(root, 'desktop-app', revision, true);
+      selected = process.env.AGLIT_CLI_STAGING_RUNTIME_VERSIONS === undefined
+        ? Object.fromEntries(platforms.map(platform => [platform, require('./npm-runtime-contract.cjs').runtimeVersion(version, platform)]))
+        : JSON.parse(process.env.AGLIT_CLI_STAGING_RUNTIME_VERSIONS);
+    } catch { need(false, 'RELEASE_STAGING_RUNTIME_SELECTION'); }
+    need(selected && !Array.isArray(selected) && Object.keys(selected).sort().join(',') === platforms.slice().sort().join(',') &&
+      platforms.every(platform => /^\d+\.\d+\.\d+-runtime\.(darwin-arm64|win32-x64)$/.test(selected[platform] || '') &&
+        selected[platform].endsWith(platform === 'mac' ? '-runtime.darwin-arm64' : '-runtime.win32-x64')), 'RELEASE_STAGING_RUNTIME_SELECTION');
+    const results = await Promise.allSettled(platforms.map(platform => readiness.qualifiedVersion(platform, selected[platform])));
+    const runtimeFailures = results.flatMap((result, index) => result.status === 'fulfilled' ? [] : [{
+      platform: platforms[index], reason: /^NPM_RUNTIME_[A-Z_]+$/.test(result.reason?.code || result.reason?.message || '') ? (result.reason.code || result.reason.message) : 'NPM_RUNTIME_UNAVAILABLE',
+    }]);
+    if (runtimeFailures.length) throw Object.assign(Error('RELEASE_STAGING_RUNTIME_NOT_QUALIFIED'), {code: 'RELEASE_STAGING_RUNTIME_NOT_QUALIFIED', runtimeFailures});
+    runtimes = results.map(result => result.value);
+  } else {
+    runtimes = channel === 'stable' ? await readiness.assertLatestReady(platforms) : await Promise.all(platforms.map(platform => readiness.ready(platform, 'canary')));
+  }
   need(runtimes.every(runtime => runtime.sourceCommit === revision), 'RELEASE_RUNTIME_SOURCE_MISMATCH');
   manifest.aglitDesktopRuntimeVersions = Object.fromEntries(runtimes.map(runtime => [runtime.platform === 'mac' ? 'darwin-arm64' : 'win32-x64', runtime.runtimeVersion]));
   fs.writeFileSync(manifestFile, JSON.stringify(manifest, null, 2) + '\n');
@@ -114,13 +135,23 @@ async function promoteCandidate(value, manifest, receipt, revision, config, opti
 }
 async function main() {
   const args = process.argv.slice(2).filter(value => value !== '--');
-  need(args.length === 0 || args.length === 1 && ['--check', '--verify', '--candidate'].includes(args[0]), 'RELEASE_ARGUMENTS');
-  const check = args[0] === '--check';
-  const verify = args[0] === '--verify';
-  const candidate = args[0] === '--candidate', tag = candidate ? 'cli-candidate' : 'latest';
+  need(args.length === 0 || args.length === 1 && ['--check', '--verify', '--candidate', '--staging', '--staging-check', '--staging-verify'].includes(args[0]), 'RELEASE_ARGUMENTS');
+  const staging = args[0]?.startsWith('--staging') === true;
+  const check = args[0] === '--check' || args[0] === '--staging-check';
+  const verify = args[0] === '--verify' || args[0] === '--staging-verify';
+  const candidate = args[0] === '--candidate', tag = staging ? 'staging' : candidate ? 'cli-candidate' : 'latest';
   const revision = run('git', ['rev-parse', 'HEAD'], {cwd: root}).trim();
   need(/^[a-f0-9]{40}$/.test(revision), 'RELEASE_SOURCE_REVISION');
-  if (!check && !verify) {
+  if (staging) {
+    // Every package byte is read from this pushed revision, so unrelated shared
+    // checkout edits are preserved and cannot enter the publication.
+    need(run('git', ['rev-parse', 'refs/remotes/origin/dev'], {cwd: root}).trim() === revision &&
+      run('git', ['ls-remote', 'origin', 'refs/heads/dev'], {cwd: root}).split(/\s/)[0] === revision, 'RELEASE_STAGING_PUSHED_SOURCE_REQUIRED');
+    for (const name of ['npm-package-release.cjs', 'scan-npm-release.py', 'release-privacy-policy.cjs', 'npm-runtime-readiness.cjs', 'npm-runtime-contract.cjs', 'npm-publishing-client.cjs', 'npm-desktop-runtime-release.cjs', 'package-release-version.cjs']) {
+      need(fs.readFileSync(path.join(__dirname, name)).equals(run('git', ['show', revision + ':scripts/deploy/' + name], {cwd: root, encoding: null})), 'RELEASE_STAGING_TOOLING_CHANGED');
+    }
+  }
+  if (!check && !verify && !staging) {
     need(!run('git', ['status', '--porcelain', '--untracked-files=no'], {cwd: root}).trim(), 'RELEASE_CLEAN_SOURCE_REQUIRED');
     for (const name of ['npm-package-release.cjs', 'scan-npm-release.py', 'release-privacy-policy.cjs', 'release.cjs']) {
       run('git', ['ls-files', '--error-unmatch', 'scripts/deploy/' + name], {cwd: root});
@@ -133,9 +164,19 @@ async function main() {
   const stage = path.join(directory, 'package'); fs.mkdirSync(stage);
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^npm_config_|^node_auth_token$|^npm_token$/i.test(key)));
   const config = path.join(directory, 'npmrc');
+  let protectedTags;
+  const verifyMetadata = value => {
+    registryMetadata(value, manifestForReadback, receiptForReadback, tag);
+    if (staging) need(value['dist-tags']?.latest === protectedTags.latest && value['dist-tags']?.canary === protectedTags.canary, 'RELEASE_STAGING_PROTECTED_TAG_CHANGED');
+  };
+  let manifestForReadback, receiptForReadback;
   try {
-    const manifest = prepare(stage, check ? {} : {revision});
-    if (!check) await pairRuntime(manifest, revision, path.join(stage, 'package.json'), candidate ? 'canary' : 'stable');
+    const manifest = prepare(stage, check && !staging ? {} : {revision});
+    if (staging) {
+      manifest.version = require('./package-release-version.cjs').packageVersion(root, 'cli', revision, true) + '-staging.' + revision.slice(0, 12);
+      fs.writeFileSync(path.join(stage, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');
+    }
+    if (!check || staging) await pairRuntime(manifest, revision, path.join(stage, 'package.json'), staging ? 'staging' : candidate ? 'canary' : 'stable');
     fs.writeFileSync(config, 'registry=' + registry + '\n', {flag: 'wx', mode: 0o600});
     const options = {cwd: stage, env: {...env, NPM_CONFIG_USERCONFIG: config}};
     const packed = JSON.parse(run('npm', ['pack', '--ignore-scripts', '--json', '--logs-max=0', '--pack-destination', directory], options));
@@ -143,6 +184,7 @@ async function main() {
     const artifact = path.join(directory, packed[0].filename);
     const receipt = JSON.parse(run(process.platform === 'win32' ? 'python' : 'python3', [path.join(__dirname, 'scan-npm-release.py'), artifact], {input: JSON.stringify(privacy.readPolicy())}));
     need(receipt.name === manifest.name && receipt.version === manifest.version && receipt.integrity === packed[0].integrity, 'RELEASE_PACK_BINDING');
+    manifestForReadback = manifest; receiptForReadback = receipt;
     const checked = {kind: 'aglit-npm-cli-publication-v1', sourceCommit: revision, directory, artifact, manifest, receipt};
     fs.writeFileSync(path.join(directory, 'checked-package.json'), JSON.stringify(checked) + '\n', {flag: 'wx', mode: 0o600});
     if (check) { console.log(JSON.stringify({...receipt, published: false})); return; }
@@ -151,24 +193,26 @@ async function main() {
     const existing = await fetch(registry + '@aglit-ai%2fcli', {signal: AbortSignal.timeout(15000)});
     if (existing.ok) {
       const value = await existing.json();
+      if (staging) protectedTags = {latest: value['dist-tags']?.latest, canary: value['dist-tags']?.canary};
       if (value.versions?.[manifest.version]) {
-        if (!candidate && !verify && value['dist-tags']?.latest !== manifest.version) {
+        if (!candidate && !staging && !verify && value['dist-tags']?.latest !== manifest.version) {
           await promoteCandidate(value, manifest, receipt, revision, config, options, checked, parent);
           const readback = await fetch(registry + '@aglit-ai%2fcli', {signal: AbortSignal.timeout(15000)});
           need(readback.ok, 'RELEASE_REGISTRY_READBACK'); registryMetadata(await readback.json(), manifest, receipt);
-        } else registryMetadata(value, manifest, receipt, tag);
+        } else verifyMetadata(value);
         if (candidate) candidateResult(manifest, receipt, revision);
         console.log(JSON.stringify({...receipt, sourceCommit: revision, candidate, tag, runtimePins: manifest.aglitDesktopRuntimeVersions, published: true, reused: true})); return;
       }
-    } else need(existing.status === 404, 'RELEASE_REGISTRY_READBACK');
+    } else need(!staging && existing.status === 404, 'RELEASE_REGISTRY_READBACK');
     need(!verify, 'RELEASE_REGISTRY_VERSION_UNAVAILABLE');
-    need(candidate, 'RELEASE_PAIRED_CANDIDATE_REQUIRED');
+    need(candidate || staging, 'RELEASE_PAIRED_CANDIDATE_REQUIRED');
     const intentFile = path.join(parent, 'publication-' + manifest.version + '.json');
     if (fs.existsSync(intentFile)) {
       const previous = JSON.parse(fs.readFileSync(intentFile, 'utf8'));
       need(previous.receipt?.integrity === receipt.integrity, 'RELEASE_RETAINED_PUBLICATION_DIFFERS');
       need(previous.accepted === true, 'RELEASE_RETAINED_PUBLICATION_UNCERTAIN');
     } else {
+      if (staging) await require('./npm-desktop-runtime-release.cjs').publisherReady();
       const token = require('../dev/deployer-secrets.cjs').readSecretText('npm-publish-token');
       need(/^npm_[A-Za-z0-9_]{20,1000}$/.test(token), 'RELEASE_PUBLISHING_CREDENTIAL');
       fs.writeFileSync(intentFile, JSON.stringify({...checked, accepted: false}) + '\n', {flag: 'wx', mode: 0o600});
@@ -185,8 +229,8 @@ async function main() {
       if (response.ok) {
         const value = await response.json();
         if (value.versions?.[manifest.version]) {
-          registryMetadata(value, manifest, receipt, tag);
-          candidateResult(manifest, receipt, revision);
+          verifyMetadata(value);
+          if (candidate) candidateResult(manifest, receipt, revision);
           console.log(JSON.stringify({...receipt, sourceCommit: revision, candidate, tag, runtimePins: manifest.aglitDesktopRuntimeVersions, accepted: true, published: true})); return;
         }
       } else need(response.status === 404, 'RELEASE_REGISTRY_READBACK');

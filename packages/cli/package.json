@@ -36,6 +36,9 @@
   "scripts": {
     "build": "node ../../scripts/deploy/package-build-dependencies.cjs && node ../../scripts/deploy/npm-package-release.cjs --check",
     "deploy": "node ../../scripts/deploy/npm-package-release.cjs",
+    "deploy:staging": "node ../../scripts/deploy/npm-package-release.cjs --staging",
+    "deploy:staging-check": "node ../../scripts/deploy/npm-package-release.cjs --staging-check",
+    "deploy:staging-verify": "node ../../scripts/deploy/npm-package-release.cjs --staging-verify",
     "deploy:candidate": "node ../../scripts/deploy/npm-package-release.cjs --candidate",
     "deploy:verify-production": "node ../../scripts/deploy/npm-package-release.cjs --verify",
     "release": "node ../../scripts/deploy/npm-package-release.cjs",
