@@ -10,7 +10,7 @@ function parseCommandLine() {
     environment: {type:'string'},
     'anywhere-access':{type:'boolean'}, server:{type:'string'}, 'auth-provider':{type:'string'},
     'codes-file': { type: 'string' }, 'allow-ssh': { type: 'string' }, command: { type: 'string' }, 'two-factor': { type: 'string' }, connections: { type: 'string' }, attempt: { type: 'string' }, reauth: {type:'boolean'},
-    harness: { type: 'boolean' }, 'accept-unsigned-windows': {type: 'boolean'}, application: {type: 'string'}, build: {type: 'string'},
+    harness: { type: 'boolean' }, 'accept-unsigned-windows': {type: 'boolean'}, 'migrate-existing-profile': {type:'boolean'}, application: {type: 'string'}, build: {type: 'string'},
     device: { type: 'string' }, fingerprint: { type: 'string' }, challenge: { type: 'string' }, code: { type: 'string' }, connection: { type: 'string' }, model: { type: 'string' }, name: { type: 'string' }, provider: { type: 'string' }, account: { type: 'string' },
     home: { type: 'string' }, repo: { type: 'string' }, branch: { type: 'string' }, held: { type: 'boolean' }, team: { type: 'string' }, workspace: { type: 'string' }, check: { type: 'boolean' }, channel: { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
   }, allowPositionals: true, strict: true });
@@ -35,6 +35,7 @@ const help = `Aglit Computer Use
     [--account EMAIL] [--anywhere-access] [--channel latest|canary|embedded|staging]
   aglit install                 Install the verified Desktop runtime
     --accept-unsigned-windows   Accept company-published unsigned Windows releases
+    --migrate-existing-profile Preserve a stopped standalone Dev/Staging profile
   aglit ui
   aglit ssh status|list
   aglit ssh DEVICE_ID --fingerprint VERIFIED_SHA256 [--command COMMAND]
@@ -99,7 +100,7 @@ async function main() {
   const options = {
     'account-server':['server','auth-provider','json'],
     models: ['home','device','fingerprint','name','json','challenge','code','connection','connections','model','harness','attempt','reauth'],
-    install: ['json', 'channel', 'accept-unsigned-windows'], init: ['name', 'provider', 'account', 'json', 'channel', 'accept-unsigned-windows', 'allow-ssh', 'anywhere-access'],
+    install: ['json', 'channel', 'accept-unsigned-windows', 'migrate-existing-profile'], init: ['name', 'provider', 'account', 'json', 'channel', 'accept-unsigned-windows', 'allow-ssh', 'anywhere-access'],
     ssh: ['fingerprint', 'command', 'json'], ui: ['json', 'channel'], status: ['json'], update: ['check', 'channel', 'json', 'application', 'build'], updates: ['json'], enable: ['two-factor'], disable: [], rename: ['name', 'json'], console: ['json'], teams: ['json'], 'team-enroll': ['team','codes-file','json'], team: ['name', 'team', 'workspace', 'json'], pipelines: ['json'], 'pipelines-list': ['json'], 'pipelines-init': ['repo','branch','held','json'], 'models-accounts': ['json'], browser: ['json'], invite: ['team'], uninstall: [],
   };
   if (!Object.hasOwn(options, command) || Object.keys(values).some(key => key !== 'environment' && !options[command].includes(key)) || require('../src/command-groups.cjs').commandGroups(positionals).length > (command === 'models' ? 3 : ['invite', 'updates', 'browser', 'ssh'].includes(command) ? 2 : 1)) throw Error('Invalid command or options. Run aglit --help.');
@@ -135,7 +136,7 @@ async function main() {
     ui.finish('Automatic updates'); return;
   }
   if (command === 'install') {
-    const receipt = await ui.step('Download and verify Desktop', () => installation.install(values.channel, values['accept-unsigned-windows'] === true, interactive ? ui.unsignedWindows : undefined));
+    const receipt = await ui.step('Download and verify Desktop', () => installation.install(values.channel, values['accept-unsigned-windows'] === true, interactive ? ui.unsignedWindows : undefined, values['migrate-existing-profile'] === true));
     updates.initialize(values.channel);
     if (interactive) ui.info('Desktop installed. Run aglit init to set up this computer.');
     else ui.result(receipt);

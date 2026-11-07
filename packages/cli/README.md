@@ -285,3 +285,33 @@ production runtime selector. Ordinary stable/canary runtime versions and tags
 retain their existing form.
 
 For an original local signed macOS Desktop build, `aglit update --build /absolute/path/to/built-package-receipt.json --json` activates the completed build through the same idle handoff, identity continuity acknowledgement and rollback transaction. It verifies the archive checksums, company signature, environment and source/version metadata, preserves the existing CLI and profile, and publishes nothing. Pass the immutable receipt from the build operation under `~/.aglit-ai/pipelines/release-artifacts/.package-operations-desktop-app/`.
+
+## Migrate a standalone staging installation
+
+Use the same npm CLI and update channel as an ordinary installation. A scoped
+Staging runtime must first be published and qualified for the current platform;
+the CLI rejects a production runtime or an incomplete pair.
+
+Quit the original Staging app normally, preserving any active work. Then run:
+
+```sh
+npm install --global @aglit-ai/cli@staging
+aglit --environment staging install --channel staging --migrate-existing-profile
+aglit --environment staging ui
+aglit --environment staging updates on
+aglit --environment staging updates status --json
+```
+
+On Windows, add `--accept-unsigned-windows` to the install command. This accepts
+only the company-published, checksum-verified unsigned runtime; it does not change
+Smart App Control or any OS security setting. Mac installation verifies the
+company signature and does not require notarization.
+
+Migration atomically moves the current user's existing `Aglit AI (Staging)`
+profile into the CLI installation after the new npm runtime passes qualification.
+It preserves account, enrollment, device, session and folder-sync data. A running
+standalone process, live profile connection, changed profile or existing target
+stops the migration without replacing either profile. A production or source
+profile cannot use this option. Keep the old standalone app until the CLI launch,
+reconnect and automatic update have been observed with the same device identity;
+then retire only that old software and its standalone launch registration.
