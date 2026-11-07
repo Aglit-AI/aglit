@@ -8,6 +8,14 @@ class PushNotificationEnvironmentModule: NSObject {
     false
   }
 
+  // Immutable native configuration distinguishes registered Dev shells from
+  // older installations that share the same bundle ID and live Metro source.
+  @objc
+  func constantsToExport() -> [String: Any] {
+    ["privateDevEnvironmentRegistration":
+      Bundle.main.object(forInfoDictionaryKey: "AglitPrivateDevEnvironmentRegistration") ?? NSNull()]
+  }
+
   @objc
   func getAPNsEnvironment(
     _ resolve: RCTPromiseResolveBlock,
