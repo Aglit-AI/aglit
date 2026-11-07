@@ -5419,15 +5419,6 @@ export class TaskSchedulerService {
       skipProviderHydration: true,
     });
     if (!registeredAgent) {
-      const { resolveWorkspaceScope } = await import('../tool/first-party-providers/system/tools/workspace-scope');
-      const team = await resolveWorkspaceScope(container.resolve(FileStorageManager), {});
-      if (team.workspaceId) {
-        registeredAgent = await employeeManagementService.getManagedAgentForWorkspace(
-          team.workspaceId, configuredEmployeeId, { skipProviderHydration: true }
-        );
-      }
-    }
-    if (!registeredAgent) {
       throw new TaskAgentUnavailableError(task.id, configuredEmployeeId);
     }
   }

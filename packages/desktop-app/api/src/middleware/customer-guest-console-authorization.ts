@@ -596,7 +596,7 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
       const sessionId=[...transportSessions][0];
       if(!managed||transportSessions.size!==1||sessions.size!==1||!sessions.has(sessionId))throw Error('Original custom tool chat required');
       await assertManagedCustomToolScope({storage,employeeId:receipt.employeeId,deviceId,
-        workspaceId:managed.workspaceId,sessionId,toolId:managedCustomTool.id,args:managedCustomTool.args});
+        sessionId,toolId:managedCustomTool.id,args:managedCustomTool.args});
     }
     for(const id of toolResultReads){
       // The transport's one persisted chat remains the authority; a result selector

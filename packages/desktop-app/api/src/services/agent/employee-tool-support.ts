@@ -1,5 +1,5 @@
 import type { ToolApprovalMode } from '@aglit-ai/types';
-import { AgentConfig, getToolSchema } from '@aglit-ai/types';
+import { getToolSchema } from '@aglit-ai/types';
 import { normalizeToolName } from '../tool/tool-provider-types';
 import { SystemSettings } from '../system-settings-service';
 
@@ -166,38 +166,3 @@ export const buildApprovalRequest = (params: {
 };
 
 
-export const canonicalizeManagedAgentLookupId = (value: unknown): string | null => {
-  if (typeof value !== 'string') {
-    return null;
-  }
-  const trimmed = value.trim();
-  if (!trimmed) {
-    return null;
-  }
-  const legacyScopedMatch = /^ws_[a-z0-9]+-(.+)$/i.exec(trimmed);
-  return (legacyScopedMatch?.[1] || trimmed).trim() || null;
-};
-
-
-export const managedAgentMatchesLookupId = (
-  entry: { id: string; agent: AgentConfig },
-  requestedEmployeeId: string
-): boolean => {
-  const requestedCanonical = canonicalizeManagedAgentLookupId(requestedEmployeeId);
-  if (!requestedCanonical) {
-    return false;
-  }
-
-  const importSource = (entry.agent as any)?.importSource as Record<string, unknown> | undefined;
-  const managedSource = (entry.agent as any)?.managedSource as Record<string, unknown> | undefined;
-  const candidates = [
-    entry.id,
-    entry.agent.id,
-    typeof importSource?.employeeId === 'string' ? importSource.employeeId : null,
-    typeof managedSource?.resourceId === 'string' ? managedSource.resourceId : null,
-  ];
-
-  return candidates.some(
-    candidate => canonicalizeManagedAgentLookupId(candidate) === requestedCanonical
-  );
-};

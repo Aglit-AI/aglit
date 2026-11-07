@@ -1000,12 +1000,6 @@ export class ChatTool extends ChatInvocationTool {
 
     let agentConfig = await this.agentService.getAgent(employeeId);
     if (!agentConfig) {
-      const workspaceId = await getConfiguredTeamId(container.resolve(FileStorageManager));
-      if (workspaceId) {
-        agentConfig = await this.agentService.getManagedAgentForWorkspace(workspaceId, employeeId);
-      }
-    }
-    if (!agentConfig) {
       return this.createErrorResult(`Agent '${employeeId}' is not registered.`);
     }
     const explicitToolIds = normalizeExplicitToolIds((args as { tool_ids?: unknown }).tool_ids);

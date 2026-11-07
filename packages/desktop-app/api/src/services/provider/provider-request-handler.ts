@@ -141,7 +141,6 @@ import {
   resolveProviderVisionModelSelection,
 } from '@aglit-ai/types';
 import { PathManager } from '../../utils/path-manager';
-import { resolveWorkspaceModelPolicy } from './workspace-model-policy';
 
 import type { LiveStreamEventStore } from '../../runtime/desktop-streams';
 import type { StreamStateRepository } from '../../runtime/desktop-streams';
@@ -3633,39 +3632,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       // projection and may still contain a prior deployment generation's owner.
       sessionConfigTaskId ??= resolveTaskIdFromTaskSessionId(actualSessionId);
 
-      if (sessionAglitReferenceId) {
-        agentConfig =
-          (await employeeManagementService.getManagedAgentForWorkspace(
-            sessionAglitReferenceId,
-            employeeId
-          )) ?? agentConfig;
-      }
-      const workspaceModelReference = sessionAglitReferenceId
-        ? (await listPackageReferences(storageManager)).find(
-            reference =>
-              reference.id === sessionAglitReferenceId || reference.slug === sessionAglitReferenceId
-          )
-        : undefined;
-      const workspaceModelConfig = workspaceModelReference?.runtimeConfig?.models as
-        | import('@aglit-ai/types').WorkspaceModelConfig
-        | undefined;
-      const workspaceModelPolicy = resolveWorkspaceModelPolicy(
-        workspaceModelConfig,
-        employeeId,
-        agentConfig?.orgRole,
-        {
-          ...(agentConfig?.providerSettings?.chatModel
-            ? { model: agentConfig.providerSettings.chatModel }
-            : {}),
-          ...(normalizeProviderReasoningEffort(agentConfig?.providerSettings?.reasoningEffort)
-            ? {
-                reasoningEffort: normalizeProviderReasoningEffort(
-                  agentConfig?.providerSettings?.reasoningEffort
-                )!,
-              }
-            : {}),
-        }
-      );
       const effectiveAgentProviderSettings =
         agentConfig?.providerSettings ?? persistedProviderSettings ?? undefined;
       const taskBackedInvocation =
@@ -3691,8 +3657,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       // 5) Agent provider settings
       // 6) System defaults
       const agentProvider = effectiveAgentProviderSettings?.chatProvider as Provider | undefined;
-      const agentModel = workspaceModelPolicy.model;
-      const agentReasoningEffort = workspaceModelPolicy.reasoningEffort;
+      const agentModel = effectiveAgentProviderSettings?.chatModel;
+      const agentReasoningEffort = normalizeProviderReasoningEffort(effectiveAgentProviderSettings?.reasoningEffort);
       const systemDefaultModel = taskBackedInvocation ? null : await getSystemDefaultModel();
       const systemDefaultProvider = taskBackedInvocation ? null : await getSystemDefaultProvider();
       const systemDefaultReasoningEffort = taskBackedInvocation
