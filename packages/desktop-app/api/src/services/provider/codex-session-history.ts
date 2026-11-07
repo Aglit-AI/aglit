@@ -11,8 +11,8 @@ import { replaceJsonFileDurably } from '@aglit-ai/runtime-api/node/approvals/nat
 import { fenceToolUseWrite } from '@aglit-ai/runtime-api/node/approvals/native-mcp-approval-projection';
 import { PathManager } from '../../utils/path-manager';
 import type { FileStorageManager } from '../core/file-storage-manager';
-import { assertCanonicalChatScope } from '../../middleware/canonical-chat-scope';
-import { resolveSessionPath } from '../chat/session-path-resolver';
+import { assertCanonicalChatScope } from '@aglit-ai/runtime-api/node/conversations/canonical-chat-scope';
+import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import { readCustomerGuestLocalOwner, matchesCustomerGuestLocalConfigurationReceipt } from '../user/customer-guest-local-owner';
 import { isSourceDevelopmentSdkRuntime, assertSourceDevelopmentSdkOwner } from '../../../source-development-sdk-operator';
 import { EmployeeManagementService } from '../agent/employee-management-service';

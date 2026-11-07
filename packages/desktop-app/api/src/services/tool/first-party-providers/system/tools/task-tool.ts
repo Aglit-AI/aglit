@@ -18,7 +18,7 @@ import { omitRetiredWorkspaceSelectors } from './workspace-scope';
  * - get_active_count: Count task runs currently starting or running and return queue guidance
  */
 
-import { buildTaskMessagePresentation } from '../../../../chat/task-message-presentation';
+import { buildTaskMessagePresentation } from '@aglit-ai/runtime-api/node/conversations/task-message-presentation';
 import {
   CallToolResult,
   buildTaskChatRouteLink,

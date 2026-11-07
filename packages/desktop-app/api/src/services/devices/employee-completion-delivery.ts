@@ -4,7 +4,7 @@ import type { Task } from '@aglit-ai/types';
 import { delegationCompletion } from '@aglit-ai/runtime-api/provider/session-store';
 import { appendSessionTimelineEntry, readFirstSessionTimelineMatches } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 import { FileStorageManager } from '../core/file-storage-manager';
-import { getAgentSessionPath } from '../chat/session-path-resolver';
+import { getAgentSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import { broadcastSessionEventGlobally } from '../chat/chat-orchestrator-service';
 import { executeEmployeeTaskOperation } from './employee-task-dispatch';
 import { readEmployeeTaskReference } from './employee-task-receipts';

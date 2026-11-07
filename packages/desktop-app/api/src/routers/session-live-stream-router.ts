@@ -5,7 +5,7 @@ import * as path from 'path';
 
 import type { LiveStream } from '@aglit-ai/types';
 
-import { readSessionEmployeeIdFromPath } from '../services/chat/session-path-resolver';
+import { readSessionEmployeeIdFromPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { TerminalService } from '../services/core/terminal/terminal-automation-service';
 import { LiveStreamEventStore } from '../runtime/desktop-streams';

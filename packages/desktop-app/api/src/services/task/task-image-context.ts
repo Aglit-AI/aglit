@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import type { FileStorageManager } from '../core/file-storage-manager';
-import { resolveSessionPath } from '../chat/session-path-resolver';
+import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 
 export const MAX_TASK_IMAGE_ATTACHMENTS = 4;
 export const MAX_TASK_IMAGE_BYTES = 5 * 1024 * 1024;

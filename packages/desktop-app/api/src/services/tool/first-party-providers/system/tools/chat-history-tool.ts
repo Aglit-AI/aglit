@@ -9,7 +9,7 @@ import {
 import { container, inject, singleton } from 'tsyringe';
 import * as fsPromises from 'fs/promises';
 import * as path from 'path';
-import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '../../../../../config/app-scheme';
+import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '@aglit-ai/runtime-api/node/conversations/app-scheme';
 
 import { ConversationSearchService } from '../../../../chat/conversation-search-service';
 import { ChatHistoryService } from '../../../../chat/chat-history-service';
@@ -17,9 +17,9 @@ import { getActiveProviderInvocations } from '../../../../chat/chat-orchestrator
 import {
   buildActiveSessionStateMap,
   type ConversationExecutionStatus,
-} from '../../../../chat/recent-conversation-summary';
+} from '@aglit-ai/runtime-api/node/conversations/recent-conversation-summary';
 import { DurableTaskRuntimeStore } from '../../../../../runtime/desktop-task-runtime';
-import { stripPastedTags } from '../../../../../utils/text-utils';
+import { stripPastedTags } from '@aglit-ai/runtime-api/node/conversations/history-text-utils';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseTool } from '../../base-tool';
 

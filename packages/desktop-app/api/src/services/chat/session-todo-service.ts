@@ -11,8 +11,8 @@ import type {
 } from '@aglit-ai/types';
 
 import { FileStorageManager } from '../core/file-storage-manager';
-import { resolveSessionPath } from './session-path-resolver';
-import { stripPastedTags } from '../../utils/text-utils';
+import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
+import { stripPastedTags } from '@aglit-ai/runtime-api/node/conversations/history-text-utils';
 
 interface TodoListFile {
   items: SessionTodoItem[];

@@ -29,7 +29,7 @@ import {
   stripControlSequences,
 } from '../../tool/first-party-providers/terminal/terminal-output-service';
 import { FileStorageManager } from '../file-storage-manager';
-import { resolveSessionPath } from '../../chat/session-path-resolver';
+import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import { TerminalSecurityService } from './terminal-security-service';
 import { TerminalBacklogService } from './terminal-backlog-service';
 import {

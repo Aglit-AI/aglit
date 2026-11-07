@@ -7,7 +7,7 @@ import { FileStorageManager } from '../services/core/file-storage-manager';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { isAuthenticatedLocalSdkRequest } from '../services/sdk/local-sdk-authorization';
 import { getAuthenticatedRemoteChannel } from './remote-channel-principal';
-import { assertCanonicalChatScope } from './canonical-chat-scope';
+import { assertCanonicalChatScope } from '@aglit-ai/runtime-api/node/conversations/canonical-chat-scope';
 
 type TerminalOperation = 'stream' | 'read' | 'input' | 'resize';
 type Terminal = NonNullable<ReturnType<TerminalService['getSession']>>;

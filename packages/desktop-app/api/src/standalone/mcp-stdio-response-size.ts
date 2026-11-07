@@ -3,7 +3,7 @@ import { CallToolResult } from '@aglit-ai/types';
 import * as fs from 'fs';
 import * as path from 'path';
 import sharp from 'sharp';
-import { sanitizeToolResponseForStorage } from '../utils/sanitize-tool-response';
+import { sanitizeToolResponseForStorage } from '@aglit-ai/runtime-api/node/conversations/sanitize-tool-response';
 import { DEFAULT_MAX_TOOL_RESPONSE_SIZE } from '../services/tool/tool-response-size';
 
 const TRUNCATED_RESULT_TARGET_BYTES = 20480;

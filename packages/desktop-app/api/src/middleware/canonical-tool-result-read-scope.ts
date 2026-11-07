@@ -2,7 +2,7 @@ import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/install
 import fs from 'node:fs';
 import path from 'node:path';
 import { isPendingNativeApprovalRecord } from '../services/tool/deferred-tool-result-contract';
-import { assertCanonicalChatScope } from './canonical-chat-scope';
+import { assertCanonicalChatScope } from '@aglit-ai/runtime-api/node/conversations/canonical-chat-scope';
 import { MAX_DURABLE_JSON_BYTES } from '@aglit-ai/runtime-api/node/approvals/native-mcp-durable-json-limits';
 
 /** Admit an owned execution receipt, never an execution/approval ID by itself.

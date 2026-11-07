@@ -1,6 +1,6 @@
 import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { getCodexNativeIoService } from '../../../provider/codex-native-io-service';
-import { resolveSessionPath } from '../../../chat/session-path-resolver';
+import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -11,7 +11,7 @@ import {
   isAnySessionAssetUri,
   SESSION_ASSET_SCHEME,
   stripAnySessionAssetScheme,
-} from '../../../../config/app-scheme';
+} from '@aglit-ai/runtime-api/node/conversations/app-scheme';
 import { PathManager } from '../../../../utils/path-manager';
 import { FileStorageManager } from '../../../core/file-storage-manager';
 import {

@@ -21,7 +21,7 @@ import type { PendingUserMessageService } from './pending-user-message-service';
 import { persistSessionAgentSnapshot } from './session-agent-snapshot';
 import { writeSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { ensureSessionTimeline } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
-import { getAgentSessionPath } from './session-path-resolver';
+import { getAgentSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import { perfLog } from '../../utils/perf-log';
 import { normalizeCodexCompatibleModel } from '../provider/codex-model-compat';
 import { readCustomerModelCatalog } from '../provider/customer-model-catalog';

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { PathManager } from '../../utils/path-manager';
-import { assertCanonicalChatScope } from '../../middleware/canonical-chat-scope';
+import { assertCanonicalChatScope } from '@aglit-ai/runtime-api/node/conversations/canonical-chat-scope';
 import { constants } from 'node:fs';
 import { open, lstat } from 'node:fs/promises';
 import path from 'node:path';

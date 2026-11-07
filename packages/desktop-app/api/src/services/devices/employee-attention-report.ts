@@ -18,7 +18,7 @@ import { FileStorageManager } from '../core/file-storage-manager';
 import { TaskService } from '../task/task-service';
 import { getTaskDefinitionEmployeeId } from '../task/task-definition-contract';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
-import { getAgentSessionPath } from '../chat/session-path-resolver';
+import { getAgentSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import { employeeReportContext } from '../chat/employee-report-context';
 import { appendSessionTimelineEntry, readRecentSessionTimelineEntriesAsync } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 import { ToolsProviderService } from '../tool/tools-provider-service';

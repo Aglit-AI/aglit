@@ -29,7 +29,7 @@ import {
   withMessageSenderContext,
 } from '../chat/message-sender-context';
 import * as crypto from 'crypto';
-import { sanitizeToolResponseForStorage } from '../../utils/sanitize-tool-response';
+import { sanitizeToolResponseForStorage } from '@aglit-ai/runtime-api/node/conversations/sanitize-tool-response';
 import type { Request, Response } from 'express';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -189,7 +189,7 @@ import {
   updateSessionPrewarmState,
 } from '../chat/chat-history-service';
 import { writeSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
-import { resolveSessionPath } from '../chat/session-path-resolver';
+import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import {
   appendSessionTimelineEntry,
   hasSessionTimelineEntries,

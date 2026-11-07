@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { FileStorageManager } from '../../../core/file-storage-manager';
-import { resolveSessionPath } from '../../../chat/session-path-resolver';
+import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import { resolveNativeChatPresentationScope } from '../../../provider/codex-session-history';
 
 /** Tool calls and prompt hints must read the same saved presentation, including old aliases. */

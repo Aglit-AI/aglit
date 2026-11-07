@@ -43,7 +43,7 @@ import {
   buildSessionAssetUri,
   isAnySessionAssetUri,
   stripAnySessionAssetScheme,
-} from '../../../../config/app-scheme';
+} from '@aglit-ai/runtime-api/node/conversations/app-scheme';
 import {
   AGLIT_DEEP_LINK_SCHEME,
   buildSystemDeepLink,
@@ -104,7 +104,7 @@ import { ConversationSearchService } from '../../../chat/conversation-search-ser
 import { SessionTodoService } from '../../../chat/session-todo-service';
 import { DesktopService } from '../../../core/desktop-automation-service';
 import { FileStorageManager } from '../../../core/file-storage-manager';
-import { resolveSessionPath, getAgentSessionPath } from '../../../chat/session-path-resolver';
+import { resolveSessionPath, getAgentSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import { WindowRecordingService } from '../../../core/window/window-recording-service';
 import { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
 import { StreamStateRepository } from '../../../../runtime/desktop-streams';

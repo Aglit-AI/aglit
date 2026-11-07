@@ -75,7 +75,7 @@ import { PathManager } from '../../utils/path-manager';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
 import { inferMimeTypeFromPath } from '../tool/first-party-providers/file/file-tool-service';
-import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '../../config/app-scheme';
+import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '@aglit-ai/runtime-api/node/conversations/app-scheme';
 import { SystemSettingsService } from '../system-settings-service';
 import { shouldEmitWakeWordSignal, shouldRecordLearningFrameSignature } from './voice-dedupe-utils';
 // ─── Modular Services ─────────────────────────────────────────────────────────

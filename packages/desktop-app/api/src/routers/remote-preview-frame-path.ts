@@ -1,4 +1,4 @@
-import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '../config/app-scheme';
+import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '@aglit-ai/runtime-api/node/conversations/app-scheme';
 
 const decodeUriComponentSafe = (value: string): string => {
   try {

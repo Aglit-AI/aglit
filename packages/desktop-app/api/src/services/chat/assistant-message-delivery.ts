@@ -1,6 +1,6 @@
 import { FileStorageManager } from '../core/file-storage-manager';
 import { emitEventToSession } from './chat-orchestrator-service';
-import { resolveSessionPath } from './session-path-resolver';
+import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import {
   appendSessionTimelineEntry,
   ensureSessionTimeline,

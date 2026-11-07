@@ -3,8 +3,8 @@ import os from "node:os";
 import path from "node:path";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readTaskAssignmentPresentation } from "./task-assignment-presentation";
-import { projectTaskMessageTimelineEntry } from "./task-message-presentation";
+import { readTaskAssignmentPresentation } from "@aglit-ai/runtime-api/node/conversations/task-assignment-presentation";
+import { projectTaskMessageTimelineEntry } from "@aglit-ai/runtime-api/node/conversations/task-message-presentation";
 import { getMessageOriginLink } from "../../../../src/components/chat/text/messageOrigin";
 
 test("labels the verified sending agent and public ticket while preserving its source link", () => {

@@ -18,7 +18,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { container, inject, singleton } from 'tsyringe';
-import { APP_SCHEME, MOBILE_APP_SCHEME } from '../../config/app-scheme';
+import { APP_SCHEME, MOBILE_APP_SCHEME } from '@aglit-ai/runtime-api/node/conversations/app-scheme';
 import { getAppBaseUrl, getRemoteInfraConfig } from '../../config/remote-config';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { PathManager } from '../../utils/path-manager';

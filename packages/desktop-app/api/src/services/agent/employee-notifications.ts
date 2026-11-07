@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import { container } from 'tsyringe';
 import { AgentConfig } from '@aglit-ai/types';
 import path from 'path';
-import { resolveSessionPath } from '../chat/session-path-resolver';
+import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import { clearUserCancelledFlag, wasSessionUserCancelled } from '../chat/chat-orchestrator-service';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { type ToolExecutionContext } from '../tool/tool-provider-types';

@@ -230,11 +230,11 @@ import { container } from 'tsyringe';
 import { ChatHistoryTool } from './chat-history-tool';
 import { EmployeeManagementService } from '../../../../agent/employee-management-service';
 import { FileStorageManager } from '../../../../core/file-storage-manager';
-import { getAgentSessionPath } from '../../../../chat/session-path-resolver';
+import { getAgentSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import { PendingUserMessageService } from '../../../../chat/pending-user-message-service';
 import { getTaskContinuationAuthor } from '../../../../chat/task-continuation-author';
 import { resolveMessageOrigin } from '../../../../chat/message-origin-runtime';
-import { buildTaskMessagePresentation } from '../../../../chat/task-message-presentation';
+import { buildTaskMessagePresentation } from '@aglit-ai/runtime-api/node/conversations/task-message-presentation';
 import { getScheduledTaskOrigin } from '../../../../chat/scheduled-task-dispatch';
 import { RemoteAccessService } from '../../../../remote/remote-access-service';
 import {

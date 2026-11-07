@@ -2,7 +2,7 @@ import { CallToolResult } from '@aglit-ai/types';
 import os from 'os';
 import { inject, singleton } from 'tsyringe';
 import { FileStorageManager } from '../../../../core/file-storage-manager';
-import { resolveSessionPath } from '../../../../chat/session-path-resolver';
+import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { augmentResultWithTerminalHistory } from '../terminal-history-service';

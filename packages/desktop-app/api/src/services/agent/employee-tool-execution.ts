@@ -13,7 +13,7 @@ import { AgentConfig, AgentToolContext, CallToolResult, getToolSchema, isRetired
 import path from 'path';
 import { PathManager } from '../../utils/path-manager';
 import { readSessionConfig, updateSessionProfiles, updateSessionTitle } from '../chat/chat-history-service';
-import { resolveSessionPath } from '../chat/session-path-resolver';
+import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import { getSessionAgentFilePath } from '../chat/session-agent-snapshot';
 import { readRecentSessionTimelineEntriesAsync } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 import { emitEventToSession, getSessionAutoApproveTools, getSessionPauseState, setSessionPendingApproval, setSessionTitle, wasSessionUserCancelled } from '../chat/chat-orchestrator-service';
@@ -32,7 +32,7 @@ import { ROOT_EMPLOYEE_ID } from './system/root-agent';
 import { consumerToolApprovalMode, consumerToolRequiresApproval, shouldRequireRuntimeToolApproval } from '@aglit-ai/runtime-api/provider/approval-policy';
 import { getEffectiveScopedToolExecutionEmployeeId } from '../../routers/remote-access-scoped-tool-execution';
 import { buildApprovalRejectionFollowUpResult } from './tool-rejection-followup';
-import { sanitizeToolResponseForStorage } from '../../utils/sanitize-tool-response';
+import { sanitizeToolResponseForStorage } from '@aglit-ai/runtime-api/node/conversations/sanitize-tool-response';
 import { toolInputDeclaresProperty } from '../tool/tool-input-schema-property';
 import type { EmployeeToolApprovalPolicy } from './employee-tool-approval-policy';
 import type { EmployeeToolApprovals } from './employee-tool-approvals';

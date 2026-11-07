@@ -1,4 +1,4 @@
-import { APP_SCHEME } from '../config/app-scheme';
+import { APP_SCHEME } from '@aglit-ai/runtime-api/node/conversations/app-scheme';
 import { DesktopService } from '../services/core/desktop-automation-service';
 import { assertSourceDevelopmentSdkOwner, isSourceDevelopmentSdkRuntime } from '../../source-development-sdk-operator';
 import { PathManager } from './path-manager';

@@ -4,13 +4,13 @@ import { createHash } from 'node:crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import type { FileStorageManager } from '../core/file-storage-manager';
-import { stripPastedTags } from '../../utils/text-utils';
+import { stripPastedTags } from '@aglit-ai/runtime-api/node/conversations/history-text-utils';
 import {
   getSessionTimelineLastModified,
   hasSessionTimelineEntries,
   readRecentSessionTimelineEntries,
 } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
-import { readSessionEmployeeIdFromPath } from './session-path-resolver';
+import { readSessionEmployeeIdFromPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 
 const VERBOSE_SEARCH_LOGS = process.env.AGLIT_VERBOSE_SEARCH_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_SEARCH_LOGS

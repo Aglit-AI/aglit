@@ -2,7 +2,7 @@ import Ajv from 'ajv';
 import { container } from 'tsyringe';
 import type { FileStorageManager } from '../services/core/file-storage-manager';
 import { ToolsProviderService } from '../services/tool/tools-provider-service';
-import { assertCanonicalChatScope } from './canonical-chat-scope';
+import { assertCanonicalChatScope } from '@aglit-ai/runtime-api/node/conversations/canonical-chat-scope';
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value);

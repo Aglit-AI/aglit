@@ -12,7 +12,7 @@ import { wasSessionUserCancelled } from '../services/chat/chat-orchestrator-serv
 import { readSessionTerminalReason } from '../runtime/desktop-conversation-lifecycle';
 import { PendingUserMessageService } from '../services/chat/pending-user-message-service';
 import { readSessionConfig } from '../services/chat/chat-history-service';
-import { resolveSessionPath } from '../services/chat/session-path-resolver';
+import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import { requireBiometricToolApproval } from '../services/tool/first-party-providers/system/tools/biometric-approval';
 
 /** The enrolled source operator may answer an existing native question, never approve a tool. */

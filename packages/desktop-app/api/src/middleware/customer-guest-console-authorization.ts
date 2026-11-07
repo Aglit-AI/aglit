@@ -17,7 +17,7 @@ import { container } from 'tsyringe';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { readCustomerGuestLocalOwner, matchesCustomerGuestLocalConfigurationReceipt } from '../services/user/customer-guest-local-owner';
 import { hasValidLocalSdkHttpAuthorization, isAuthenticatedLocalSdkRequest } from '../services/sdk/local-sdk-authorization';
-import { assertCanonicalChatScope } from './canonical-chat-scope';
+import { assertCanonicalChatScope } from '@aglit-ai/runtime-api/node/conversations/canonical-chat-scope';
 import { resolveKeyBoundEmployeeScope } from '../services/devices/employee-device-scope';
 import { getManagedResourcesSnapshot, getManagedWorkspaceDeviceAssignments } from '../services/workspace/workspace-service';
 import { validateGeneratedToolInput, omitToolExecutionEnvelope } from '../services/tool/tool-input-schema-validation';

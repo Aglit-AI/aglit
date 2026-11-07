@@ -19,14 +19,14 @@ import type {
 } from '@aglit-ai/types';
 import { WELL_KNOWN_APP_IDS, getDefaultAppName, getStreamTypeFromAppId } from '@aglit-ai/types';
 
-import { APP_SCHEME } from '../../config/app-scheme';
+import { APP_SCHEME } from '@aglit-ai/runtime-api/node/conversations/app-scheme';
 import {
   broadcastToSubscribers,
   getActiveProviderInvocations,
   getProviderInvocationEntry,
   notifyActiveSessionsChanged,
 } from '../chat/chat-orchestrator-service';
-import { readSessionEmployeeIdFromPath } from '../chat/session-path-resolver';
+import { readSessionEmployeeIdFromPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import { isBrowserAppIcon } from '../core/browser/browser-app-icons';
 import type { WindowRecordingService } from '../core/window/window-recording-service';
 import { DesktopService } from '../core/desktop-automation-service';
