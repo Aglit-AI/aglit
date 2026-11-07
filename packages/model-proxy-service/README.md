@@ -151,7 +151,7 @@ pnpm --filter @aglit-ai/model-proxy-service run summarize:usage -- --since-minut
 Use the versioned deploy command:
 
 ```bash
-SSHPASS='...' pnpm --filter @aglit-ai/model-proxy-service run deploy:mike -- \
+SSHPASS='...' pnpm --filter @aglit-ai/model-proxy-service run deploy -- \
   --trusted-worker-public-key-file /path/to/public-key.b64
 ```
 
@@ -206,7 +206,7 @@ the deployed bundle installs its compiled bytes through a local file dependency.
 Host UI/default build and deployment commands are unchanged.
 
 `pnpm run deploy` verifies those bytes against the clean source checkout, resolves
-the current models.aglit.ai tunnel route and its original Mike launchd settings,
+the current models.aglit.ai tunnel route and its configured original launchd settings,
 and starts a separate candidate on unused listeners. If the current serving source
 and all compiled bytes already match, it reuses that instance and verifies the
 public response without creating a candidate or changing routing. It uses the existing machine
@@ -221,7 +221,7 @@ the switch and restores routing if that verification fails. Older proxy processe
 and direct HTTP/2 clients remain running. A failed or uncertain deployment needs
 inspection before retry; it does not authorize restarting the old process.
 
-Package admission measures free bytes on original physical Mike, using three times
+Package admission measures free bytes on the configured original physical host, using three times
 its serving payload (at least 1 GB staging) plus a 1 GB reserve. The roughly 317 MiB
 package therefore needs about 2 GB, rather than an unrelated 27 GB build reserve.
 Existing retained instances do not prevent an otherwise admitted release.
