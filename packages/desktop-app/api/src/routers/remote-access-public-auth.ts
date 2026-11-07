@@ -30,7 +30,6 @@ import { createDesktopPublicApiClient } from '../utils/public-api-client';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { SystemSettingsService } from '../services/system-settings-service';
 import type { EmployeeManagementService } from '../services/agent/employee-management-service';
-import { resolveKeyBoundEmployeeScope } from '../services/devices/employee-device-scope';
 
 const EMAIL_CANDIDATE_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const EMAIL_EXACT_PATTERN_RE = EMAIL_CANDIDATE_RE;
@@ -106,16 +105,15 @@ const maskRemoteAuthEmailForLog = (email: string | null | undefined): string | n
 
 const resolveWorkspaceAuthEmployeeId = async (req: RemoteAccessRequest): Promise<string | null> => {
   const expectedDeviceId = extractExpectedDeviceId(req);
-  if (expectedDeviceId && getTrustedOAuthEmail(req)) {
+  if (expectedDeviceId) {
     const installed = await container.resolve<EmployeeManagementService>('EmployeeManagementService')
       .getInstalledEmployeeScope(expectedDeviceId);
     // A remembered public session can contribute obsolete workspace/employee
     // metadata. It cannot override the verified identity of this installation.
     // Chat ownership and account/team access are checked independently.
-    if (installed?.employeeId) {
-      req.employeeId = installed.employeeId;
-      return installed.employeeId;
-    }
+    if (!installed) return null;
+    req.employeeId = installed.employeeId;
+    return installed.employeeId;
   }
   const existingEmployeeId = typeof req.employeeId === 'string' ? req.employeeId.trim() : '';
   if (existingEmployeeId) {
@@ -123,16 +121,7 @@ const resolveWorkspaceAuthEmployeeId = async (req: RemoteAccessRequest): Promise
   }
 
   const workspaceId = extractExpectedAglitReferenceId(req);
-  if (!workspaceId) {
-    const deviceId = extractExpectedDeviceId(req);
-    const scope = deviceId
-      ? await resolveKeyBoundEmployeeScope(getStorageManager(), deviceId)
-      : null;
-    // Cache only this request's authoritative device-bound assignment. A slow
-    // lookup must not invent root-agent and return the wrong bootstrap identity.
-    if (scope?.employeeId) req.employeeId = scope.employeeId;
-    return scope?.employeeId ?? null;
-  }
+  if (!workspaceId) return null;
 
   try {
     const resolvedEmployeeId = await resolveManagedWorkspacePrimaryEmployeeId(
@@ -522,19 +511,7 @@ const resolveReferenceAccessForRequest = async (
   req: RemoteAccessRequest,
   body?: PublicAuthRequestBody | null
 ): Promise<AglitReferenceAccess | null> => {
-  const deviceId = extractExpectedDeviceId(req, body ?? null);
-  const explicitReferenceId = extractExpectedAglitReferenceId(req, body ?? null);
-  if (!explicitReferenceId && deviceId && getTrustedOAuthEmail(req) &&
-      await container.resolve<EmployeeManagementService>('EmployeeManagementService').getInstalledEmployeeScope(deviceId)) {
-    // The original personal installation has no company metadata prerequisite.
-    // Consolidated viewer/device authorization still owns access to this route.
-    return null;
-  }
-  const expectedReferenceId =
-    explicitReferenceId ??
-    (deviceId
-      ? (await resolveKeyBoundEmployeeScope(getStorageManager(), deviceId))?.workspaceId
-      : undefined);
+  const expectedReferenceId = extractExpectedAglitReferenceId(req, body ?? null);
   if (!expectedReferenceId) {
     return null;
   }
@@ -915,9 +892,7 @@ const handleRemoteDevicePairing = async (
   }
   const localDeviceId = await getRemoteAccessService().getRegisteredDeviceId();
   const requestedDeviceId = extractExpectedDeviceId(req, body);
-  const employee = requestedDeviceId && requestedDeviceId !== localDeviceId
-    ? await resolveKeyBoundEmployeeScope(getStorageManager(), requestedDeviceId) : null;
-  const deviceId = employee && requestedDeviceId ? requestedDeviceId : localDeviceId;
+  const deviceId = localDeviceId;
   if (!deviceId || requestedDeviceId && requestedDeviceId !== deviceId ||
       body.deviceId !== undefined && body.deviceId !== deviceId ||
       !(await getSystemSettingsService().isAnywhereAccessEnabled())) {
@@ -2452,9 +2427,8 @@ const identityProofResponse = (req: RemoteAccessRequest, res: Response): void =>
     void (async () => {
       const localDeviceId = await getRemoteAccessService().getRegisteredDeviceId();
       const requestedDeviceId = extractExpectedDeviceId(req, req.body as PublicAuthRequestBody);
-      const installedEmployee = requestedDeviceId && requestedDeviceId !== localDeviceId
-        ? await resolveKeyBoundEmployeeScope(getStorageManager(), requestedDeviceId) : null;
-      const deviceId = installedEmployee && requestedDeviceId ? requestedDeviceId : localDeviceId;
+      if (requestedDeviceId && requestedDeviceId !== localDeviceId) throw new Error('Original device identity required');
+      const deviceId = localDeviceId;
       const service = getRemoteSessionService();
       const deviceIdentityProof = await service.createDeviceIdentityProof(sessionId, token, deviceId);
       const pairing = res.locals.devicePairing;

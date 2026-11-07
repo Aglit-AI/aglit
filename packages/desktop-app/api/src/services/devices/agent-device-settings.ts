@@ -7,13 +7,11 @@ import {
 } from '@aglit-ai/types/device-registration';
 import type { RuntimeApi } from '@aglit-ai/types';
 import type { FileStorageManager } from '../core/file-storage-manager';
-import { managedRuntimeCatalog } from '../core/managed-runtime-data';
 import { prepareAppDevice } from './app-device-surfaces';
 import { discoverAgentPhones } from './agent-phone-discovery';
 import { resolveEmployeeDeviceInventory, type RegisteredDeviceScope } from './registered-device-service';
 
 const namespace = 'employee-phone-attachments';
-const catalog = managedRuntimeCatalog as unknown as RegisteredDeviceCatalog;
 export type Attachment = {
    employeeId: string; primaryLaptopDeviceId: string;
   device: RegisteredDeviceDescriptor;
@@ -84,7 +82,7 @@ export async function migrateOwnedDeviceAttachments(storage: FileStorageManager,
  * Stored additions can extend an employee's peripherals, never replace its laptop or roster.
  */
 export async function extendAttachedDeviceAssignments(storage: FileStorageManager, workspaceId: string,
-  assignments: readonly EmployeeDeviceAssignment[], registry: RegisteredDeviceCatalog = catalog): Promise<EmployeeDeviceAssignment[]> {
+  assignments: readonly EmployeeDeviceAssignment[], registry: RegisteredDeviceCatalog): Promise<EmployeeDeviceAssignment[]> {
   workspaceId = workspaceId.replace(/^aglref_/i, '');
   const phones = await read(storage, workspaceId);
   if (!phones.length) return assignments.map(entry => ({ ...entry, additionalDeviceIds: [...entry.additionalDeviceIds] }));
@@ -129,7 +127,7 @@ export async function extendAttachedDeviceAssignments(storage: FileStorageManage
 
 /** Read saved assignments without probing USB devices, booting simulators or controlling a window. */
 export function getAgentAssignedDevices(scope: RegisteredDeviceScope,
-  assignments: readonly EmployeeDeviceAssignment[], registry: RegisteredDeviceCatalog = catalog) {
+  assignments: readonly EmployeeDeviceAssignment[], registry: RegisteredDeviceCatalog) {
   return resolveEmployeeDeviceInventory(registry, assignments, scope).devices;
 }
 
@@ -147,7 +145,7 @@ function retainedAppDevice(entry: Attachment | undefined, scope: DeviceSettingsS
 }
 
 export async function getAgentDeviceSettings(storage: FileStorageManager, scope: DeviceSettingsScope,
-  assignments: readonly EmployeeDeviceAssignment[], registry: RegisteredDeviceCatalog = catalog): Promise<RuntimeApi.AgentDeviceSettings> {
+  assignments: readonly EmployeeDeviceAssignment[], registry: RegisteredDeviceCatalog): Promise<RuntimeApi.AgentDeviceSettings> {
   await scope.assertCurrent();
   const discovery = await discoverAgentPhones(scope, registry);
   const retained = await read(storage, scope.workspaceId);
@@ -176,7 +174,7 @@ export async function getAgentDeviceSettings(storage: FileStorageManager, scope:
 }
 
 export function attachAgentDevice(storage: FileStorageManager, scope: DeviceSettingsScope,
-  loadAssignments: () => Promise<EmployeeDeviceAssignment[]>, input: unknown, registry: RegisteredDeviceCatalog = catalog) {
+  loadAssignments: () => Promise<EmployeeDeviceAssignment[]>, input: unknown, registry: RegisteredDeviceCatalog) {
   if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).join(',') !== 'device_id' ||
       typeof (input as {device_id?: unknown}).device_id !== 'string' ||
       !/^[A-Za-z0-9._:-]{1,128}$/.test((input as {device_id: string}).device_id)) throw new DeviceSettingsError('Invalid device attachment input', 400);
@@ -218,7 +216,7 @@ export function attachAgentDevice(storage: FileStorageManager, scope: DeviceSett
  * native device, revoke account trust, or change the primary computer. */
 export function detachAgentDevice(storage: FileStorageManager, scope: DeviceSettingsScope,
   loadAssignments: () => Promise<EmployeeDeviceAssignment[]>, deviceId: string,
-  registry: RegisteredDeviceCatalog = catalog) {
+  registry: RegisteredDeviceCatalog) {
   if (typeof deviceId !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(deviceId))
     throw new DeviceSettingsError('Invalid device registration', 400);
   const operation = mutation.catch(() => {}).then(async () => {
@@ -257,7 +255,7 @@ export function detachAgentDevice(storage: FileStorageManager, scope: DeviceSett
  * attachment store. Stable logical identity survives a control-app window relaunch. */
 export function registerAgentDevice(storage: FileStorageManager, scope: DeviceSettingsScope,
   loadAssignments: () => Promise<EmployeeDeviceAssignment[]>, input: Record<string,unknown>,
-  registry: RegisteredDeviceCatalog = catalog) {
+  registry: RegisteredDeviceCatalog) {
   const operation = mutation.catch(() => {}).then(async () => {
     await scope.assertCurrent();
     const assignments = await loadAssignments();
