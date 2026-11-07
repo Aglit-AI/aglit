@@ -42,21 +42,45 @@ if(selected){
  if (packaged && (process.env.NODE_ENV === 'development' ||
   ['AGLIT_DEV_SOURCE_ROOT', 'AGLIT_DEV_COMPUTER_USE_ROOT', 'AGLIT_DEV_USER_DATA_PATH', 'AGLIT_DEV_ELECTRON_USER_DATA_PATH'].some(key => Boolean(process.env[key]))))
   throw Error('Scoped Desktop package requires its bundled runtime and original profile.');
- const overrides = ['AGLIT_USER_DATA_PATH', 'AGLIT_ELECTRON_USER_DATA_PATH'].map(key => process.env[key]).filter(Boolean);
- if (new Set(overrides.map(value => path.resolve(value!))).size > 1) throw Error('Desktop and API must use the same environment profile.');
- for(const key of ['AGLIT_USER_DATA_PATH','AGLIT_ELECTRON_USER_DATA_PATH']){
-  const value=process.env[key];
-  if(value&&(!path.isAbsolute(value)||(path.basename(value)!==selected.profileName && !isOriginalEnvironmentProfile(value, selected))))throw Error('Environment-specific Desktop profile required');
+ const supervised = process.env.AGLIT_SUPERVISED_GENERATION === '1';
+ const sharedOverride = process.env.AGLIT_USER_DATA_PATH;
+ const electronOverride = process.env.AGLIT_ELECTRON_USER_DATA_PATH;
+ const appData = process.platform === 'darwin' ? path.join(os.homedir(), 'Library/Application Support')
+  : process.platform === 'win32' ? process.env.APPDATA || path.join(os.homedir(), 'AppData/Roaming')
+  : process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config');
+ const profile = sharedOverride || electronOverride || path.join(appData, selected.profileName);
+ if (!path.isAbsolute(profile) || path.basename(profile) !== selected.profileName && !isOriginalEnvironmentProfile(profile, selected))
+  throw Error('Environment-specific Desktop profile required');
+ if (electronOverride && path.resolve(electronOverride) !== path.resolve(profile)) {
+  const relative = path.relative(profile, electronOverride);
+  if (!supervised || !relative || path.isAbsolute(relative) || relative === '..' || relative.startsWith('..' + path.sep))
+   throw Error('Desktop Chromium profile must remain inside its environment storage root.');
+ }
+ const scopedPorts = runtimePorts(selected.environment);
+ // Native supervisors allocate private generation ports behind the stable scoped listeners.
+ // Preserve their child settings; this does not grant transport or account authorization.
+ if (supervised) for (const key of Object.keys(scopedPorts)) {
+  if (process.env[key]) scopedPorts[key] = process.env[key];
  }
  if(process.env.AGLIT_DESKTOP_ENVIRONMENT&&process.env.AGLIT_DESKTOP_ENVIRONMENT!==selected.environment)throw Error('Desktop environment mismatch');
- for(const [key,value] of Object.entries({...runtimePorts(selected.environment),AGLIT_DESKTOP_ENVIRONMENT:selected.environment,AGLIT_RUNTIME_CHANNEL:selected.environment,ELECTRON_APP_ID:selected.appId,AGLIT_APP_SCHEME:selected.scheme,AGLIT_DEV_APP_SCHEME:selected.scheme,AGLIT_SDK_XPC_SERVICE_NAME:selected.appId+'.sdk.broker',AGLIT_PUBLIC_API_URL:selected.appOrigin+'/api',AGLIT_PUBLIC_API_BASE_URL:selected.appOrigin+'/api',PUBLIC_API_URL:selected.appOrigin+'/api',AGLIT_REMOTE_APP_HOST:new URL(selected.appOrigin).hostname,AGLIT_REMOTE_MANAGEMENT_URL:selected.appOrigin+'/api'})){
+ for(const [key,value] of Object.entries({...scopedPorts,AGLIT_DESKTOP_ENVIRONMENT:selected.environment,AGLIT_RUNTIME_CHANNEL:selected.environment,ELECTRON_APP_ID:selected.appId,AGLIT_APP_SCHEME:selected.scheme,AGLIT_DEV_APP_SCHEME:selected.scheme,AGLIT_SDK_XPC_SERVICE_NAME:selected.appId+'.sdk.broker',AGLIT_PUBLIC_API_URL:selected.appOrigin+'/api',AGLIT_PUBLIC_API_BASE_URL:selected.appOrigin+'/api',PUBLIC_API_URL:selected.appOrigin+'/api',AGLIT_REMOTE_APP_HOST:new URL(selected.appOrigin).hostname,AGLIT_REMOTE_MANAGEMENT_URL:selected.appOrigin+'/api'})){
   if(process.env[key]&&process.env[key]!==value)throw Error('Conflicting Desktop environment '+key);
   process.env[key]=String(value);
-  if (Object.hasOwn(runtimePorts(selected.environment), key)) {
+  if (Object.hasOwn(scopedPorts, key)) {
    const bundledKey = key + '_BUNDLED';
-   if (process.env[bundledKey] && process.env[bundledKey] !== value) throw Error('Conflicting Desktop environment ' + bundledKey);
+   if (!supervised && process.env[bundledKey] && process.env[bundledKey] !== value) throw Error('Conflicting Desktop environment ' + bundledKey);
    process.env[bundledKey] = String(value);
   }
+ }
+ if (packaged) {
+  const chromiumProfile = electronOverride || profile;
+  for (const directory of new Set([profile, chromiumProfile])) {
+   if (fs.existsSync(directory) && fs.realpathSync(directory) !== path.resolve(directory))
+    throw Error('Canonical environment profile directory required.');
+   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+  }
+  process.env.AGLIT_USER_DATA_PATH = profile;
+  process.env.AGLIT_ELECTRON_USER_DATA_PATH = chromiumProfile;
  }
 }
 export const desktopEnvironment=selected;
