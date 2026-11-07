@@ -308,16 +308,28 @@ export const resolveRemoteRuntimeBaseUrlForDevice = (
   }
 };
 
+// Dev22 uses the public registrations compiled into its native shell even when
+// the shared Metro process retains the legacy Dev21 environment.
+const pinnedDevGoogle = MOBILE_PINNED_APP_ORIGIN ? {
+  "loginWeb": "457287340016-ntr8frigtmufmc7ha60f485njqfrp2qk.apps.googleusercontent.com",
+  "toolsWeb": "457287340016-0a5efel5gcvvn41d1fkmlg5a7dl145h5.apps.googleusercontent.com",
+  "loginIos": "457287340016-f4hdqitv8td2mflquvcvcn0ipib458oi.apps.googleusercontent.com",
+  "toolsIos": "457287340016-scdqvdcpqillhhfp0bog5uq0nc3ekpe7.apps.googleusercontent.com"
+} : null;
+
 export const GOOGLE_WEB_CLIENT_ID =
+  pinnedDevGoogle?.toolsWeb ||
   process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID ||
   '457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com';
-export const GOOGLE_LOGIN_WEB_CLIENT_ID = process.env.EXPO_PUBLIC_GOOGLE_LOGIN_WEB_CLIENT_ID || '';
+export const GOOGLE_LOGIN_WEB_CLIENT_ID = pinnedDevGoogle?.loginWeb || process.env.EXPO_PUBLIC_GOOGLE_LOGIN_WEB_CLIENT_ID || '';
 export const GOOGLE_IOS_CLIENT_ID =
+  pinnedDevGoogle?.toolsIos ||
   process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID ||
   '457287340016-jq2uocq663hbpssls1ni2teokkgbdkn3.apps.googleusercontent.com';
 // Public login-only client registered for this bundle and its native callback.
 // Releases must not depend on a private env backup containing this public ID.
 export const GOOGLE_LOGIN_IOS_CLIENT_ID =
+  pinnedDevGoogle?.loginIos ||
   process.env.EXPO_PUBLIC_GOOGLE_LOGIN_IOS_CLIENT_ID ||
   '457287340016-t3q5764gajh0ra0rs3psj9tosltjpn92.apps.googleusercontent.com';
 export const GOOGLE_ANDROID_CLIENT_ID =
