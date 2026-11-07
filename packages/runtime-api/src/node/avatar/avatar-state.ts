@@ -29,7 +29,19 @@ function avatar(value: unknown): AvatarAsset {
   if (spriteSheet && (a.format !== 'image' || !Number.isInteger(spriteSheet.columns) || !Number.isInteger(spriteSheet.rows) || spriteSheet.columns < 1 || spriteSheet.rows < 1 || spriteSheet.columns > 16 || spriteSheet.rows > 16 || !Array.isArray(spriteSheet.blinkFrames) || spriteSheet.blinkFrames.length > 16 || ![spriteSheet.idleFrame, ...spriteSheet.blinkFrames].every(n => Number.isInteger(n) && n >= 0 && n < spriteSheet.columns * spriteSheet.rows))) throw Error('Invalid sprite sheet frames.');
   const mouth = a.mouth;
   if (mouth && ![mouth.x, mouth.y, mouth.width, mouth.height].every(n => Number.isFinite(n) && n >= 0 && n <= 100)) throw Error('Mouth coordinates must be percentages from 0 to 100.');
-  return { name: text(a.name, 'avatar name', 80), format: a.format, url: assetUrl(a.url), ...(a.talkingUrl ? { talkingUrl: assetUrl(a.talkingUrl) } : {}), ...(mouth ? { mouth } : {}), ...(spriteSheet ? { spriteSheet } : {}) };
+  let states: AvatarAsset['states'];
+  if (a.states !== undefined) {
+    if (!a.states || typeof a.states !== 'object' || Array.isArray(a.states)) throw Error('Invalid avatar states.');
+    const names = ['idle', 'looking', 'listening', 'thinking', 'happy', 'frowning', 'surprised'];
+    states = {};
+    for (const [name, state] of Object.entries(a.states)) {
+      if (!names.includes(name) || !state || typeof state !== 'object' || Array.isArray(state)) throw Error('Invalid avatar state.');
+      const mouth = state.mouth;
+      if (mouth && ![mouth.x, mouth.y, mouth.width, mouth.height].every(n => Number.isFinite(n) && n >= 0 && n <= 100)) throw Error('State mouth coordinates must be percentages from 0 to 100.');
+      states[name as keyof NonNullable<AvatarAsset['states']>] = { url: assetUrl(state.url), ...(mouth ? { mouth } : {}) };
+    }
+  }
+  return { name: text(a.name, 'avatar name', 80), ...(states ? { states } : {}), format: a.format, url: assetUrl(a.url), ...(a.talkingUrl ? { talkingUrl: assetUrl(a.talkingUrl) } : {}), ...(mouth ? { mouth } : {}), ...(spriteSheet ? { spriteSheet } : {}) };
 }
 function clip(value: unknown): AvatarClip {
   const c = value as AvatarClip;

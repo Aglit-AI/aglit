@@ -9,7 +9,7 @@ Use the existing authenticated employee/chat/device scope and discover the insta
 
 Preserve the user's approved Lucas character and custom assets. Use `get` first, then the schema's `set_avatar`, `set_background`, `set_voice`, `create_action`, or `play_action` action. Confirm the result with `get` in the same scope. `import_asset` imports a file from the selected runtime device; `download_asset` downloads an authorized public HTTPS asset; `export` provides the scene settings. Never execute downloaded models.
 
-The shared format contract is GIF/image/VRM, with optional `talkingUrl`, `spriteSheet`, and percentage `mouth: {x,y,width,height}`. Preserve original VRM bytes. Raw Live2D model3.json/moc3 assets need a Cubism adapter and are not currently supported by that contract.
+The shared format contract is GIF/image/VRM, with optional `talkingUrl`, `spriteSheet`, percentage `mouth: {x,y,width,height}`, and `states` mapping idle/looking/listening/thinking/happy/frowning/surprised to `{url,mouth?}`. Discover the installed schema before using state assets; older runtimes may lack this field. Preserve original VRM bytes. Raw Live2D model3.json/moc3 assets need a Cubism adapter and are not currently supported by that contract.
 
 Reuse the existing Codex voice harness. Do not create another microphone, TTS service, provider account, or conversation. Mouth movement follows confirmed assistant output, never microphone input. Voice selection is cosmetic and applies at the next call. Web/mobile clients connected to a host use that host's capabilities; phone-local tool availability must be checked separately.
 
