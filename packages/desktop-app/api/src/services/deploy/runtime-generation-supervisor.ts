@@ -5853,13 +5853,10 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     const generation = this.state.generations[id];
     if (!generation) throw new Error(`Generation not found: ${id}`);
     if (this.options.developmentEntryPath || generation.developmentEntryPath) return;
-    const pluginSource = process.env.AGLIT_CODEX_NATIVE_PLUGIN_SOURCE?.trim() ||
-      [PathManager.getCodexConfigDir(), path.join(os.homedir(), '.codex')].find(root =>
-        fs.existsSync(path.join(root, '.tmp', 'bundled-marketplaces', 'openai-bundled')));
-    if (!pluginSource || !path.isAbsolute(pluginSource) ||
-      !fs.statSync(path.join(pluginSource, '.tmp', 'bundled-marketplaces', 'openai-bundled')).isDirectory()) {
-      throw new Error('Candidate native Codex plugin assets are not prepared.');
-    }
+    // This preflight launches the packaged CLI in an empty, isolated home. A
+    // different account's optional plugin catalog is neither used nor evidence
+    // that this executable works. Native Computer Use validates its original
+    // installed assets and authorization separately when that tool is started.
     const resources = generation.appPath.endsWith('.app')
       ? path.join(generation.appPath, 'Contents', 'Resources')
       : path.join(path.dirname(resolveAppExecutable(generation.appPath)), 'resources');
