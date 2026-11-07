@@ -16,12 +16,12 @@ function safePublicExamples(text) {
 function auditPublicationTar(file,{sourceRoot=path.resolve(__dirname,'../../..')}={}) {
   auditTar(file);
   const source=fs.readFileSync(path.join(sourceRoot,'packages/public-api/src/worker/review-login-accounts.ts'),'utf8');
-  const review=[];
-  for(const name of ['APP_REVIEW_LOGIN_EMAIL','NO_DEVICE_REVIEW_LOGIN_EMAIL','REVIEW_LOGIN_CODE']){
-    const match=new RegExp('(?:const|let) '+name+'\\s*=\\s*([\x22\x27])([^\x22\x27\\r\\n]+)\\1').exec(source);
-    if(!match)throw Error('Hosted review-data publication guard requires review');
-    review.push(match[2]);
+  if (/export const (?:APP_REVIEW_LOGIN_EMAIL|NO_DEVICE_REVIEW_LOGIN_EMAIL|REVIEW_LOGIN_CODE)\s*=/.test(source)) {
+    throw Error('Hardcoded hosted review data is forbidden');
   }
+  const retired=path.join(require('node:os').homedir(),'.aglit-ai/pipelines/server-staging-npm/retired-review-values.private.json');
+  const review=JSON.parse(fs.readFileSync(retired,'utf8'));
+  if(!Array.isArray(review)||review.length!==3||review.some(value=>typeof value!=='string'||!value))throw Error('Retired review-data privacy guard is unavailable');
   const members=execFileSync('/usr/bin/tar',['-tzf',file],{encoding:'utf8'}).trim().split('\n');
   for(const member of members){
     const bytes=execFileSync('/usr/bin/tar',['-xOzf',file,member],{maxBuffer:128*1024*1024});

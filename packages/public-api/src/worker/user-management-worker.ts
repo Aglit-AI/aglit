@@ -30,7 +30,7 @@ import { mergeDeviceTelemetry } from './device-telemetry';
 import { loadCurrentDeviceTelemetries, writeCurrentDeviceTelemetry } from './device-telemetry-store';
 import { authorizedDevicesInTeam } from './remote-access/team-device-access';
 import {
-  NO_DEVICE_REVIEW_LOGIN_EMAIL,
+  isNoDeviceReviewLoginEmail,
 } from './review-login-accounts';
 
 import {
@@ -214,6 +214,7 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv, DeploymentEnv {
   AGLIT_EMAIL_LOGIN_SIGNING_KEY?: string;
   AGLIT_APP_REVIEW_LOGIN_EMAILS?: string;
   AGLIT_APP_REVIEW_LOGIN_CODE?: string;
+  AGLIT_APP_REVIEW_NO_DEVICE_LOGIN_EMAIL?: string;
   AGLIT_INVITE_QA_LOGIN_ACCOUNTS?: string;
   AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?: string;
   SESSION_HMAC_SECRET?: string;
@@ -1643,7 +1644,7 @@ const withImplicitCompanyMembership = async (
   memberships: CompanyMembershipScopeRecord[]
 ): Promise<CompanyMembershipScopeRecord[]> => {
   // Keep the empty-account review identity out of domain-wide shared device access.
-  if (authenticatedUser.email?.trim().toLowerCase() === NO_DEVICE_REVIEW_LOGIN_EMAIL) {
+  if (isNoDeviceReviewLoginEmail(env, authenticatedUser.email?.trim().toLowerCase() || '')) {
     return memberships;
   }
   const companyId = normalizeCompanyDomain(getEmailDomain(authenticatedUser.email));
