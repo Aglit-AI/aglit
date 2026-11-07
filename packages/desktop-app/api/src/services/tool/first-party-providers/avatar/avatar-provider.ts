@@ -27,7 +27,12 @@ export class AvatarProvider implements FirstPartyToolProvider {
       const defaults = defaultStorybookForEmployee(employee?.name, employee?.providerSettings?.voiceGender);
       const presentation = await resolveNativeChatPresentationScope(this.storage, context.employeeId, context.sessionId);
       const scope = { employeeId: context.employeeId, sessionId: presentation.sessionId, userData: PathManager.getUserDataPath(), signal: context.abortSignal, defaults };
-      const current = await runAvatarAction({ action: 'get' }, scope);
+      const current = await runAvatarAction({ action: 'get' }, scope).catch(async error => {
+        // A selected native thread may not have a materialized presentation folder yet.
+        if (error?.code !== 'ENOENT' || !presentation.legacySessionId) throw error;
+        scope.sessionId = presentation.legacySessionId;
+        return runAvatarAction({ action: 'get' }, scope);
+      });
       // Preserve older customizations; both selectors must choose the same saved state.
       if (!current.configured && presentation.legacySessionId && presentation.legacySessionId !== scope.sessionId) {
         const legacy = await runAvatarAction({ action: 'get' }, { ...scope, sessionId: presentation.legacySessionId });
