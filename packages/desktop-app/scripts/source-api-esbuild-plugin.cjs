@@ -8,6 +8,10 @@ function sourceApiPlugin(packageDir) {
   return {
     name: 'native-source-api-boundary',
     setup(build) {
+      // Native state must have one logger and DI container. Renderer logging
+      // remains bundled because sandboxed preloads cannot load Node packages.
+      build.onResolve({filter: /^(?:electron-log(?:\/main)?|tsyringe|reflect-metadata)$/}, args =>
+        ({path: args.path, external: true}));
       // This private source-owner check belongs to the original repository,
       // including its key verification. Never copy its registry into a bundle.
       build.onResolve({filter: /original-agle-pipeline-identity\.cjs$/}, args => {
