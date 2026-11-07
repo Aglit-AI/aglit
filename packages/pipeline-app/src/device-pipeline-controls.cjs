@@ -59,6 +59,29 @@ function isIdleApprovalRun(run, gates = {}) {
   const pending=run.commands.filter(command=>command.status==='pending');
   return pending.length>0&&pending.every(command=>held.has(command.id));
 }
+// Explicitly replacing the old, unbound Windows transport must not discard its
+// unknown receipt or a QA task. Retain both and give the new candidate a separate
+// compiler source namespace. No uncertain publication is eligible for this path.
+function canReplaceWindowsRunner(run, gates, currentNodes) {
+  if(run.imported||run.historicalOnly||run.packagePath!=='packages/desktop-app'||
+    !currentNodes.some(node=>node.key==='windows/build'&&node.command==='windows:build'&&node.platform==='darwin')||
+    run.scriptDefinitions.build!=='node scripts/package-commands.cjs build')return false;
+  const nodes=new Map(run.nodes.map(node=>[node.key,node]));
+  if([...run.nodes,...currentNodes].some(node=>node.manualApproval===true&&
+    ((gates[node.key]??node.enabledByDefault)!==false||run.commands.find(command=>command.id===node.key)?.attempts.length)))return false;
+  let unboundBuild=false;
+  for(const command of run.commands){
+    const node=nodes.get(command.id);
+    if(command.repair&&require('./pipeline-automatic-repair.cjs').isRepairActive(command.repair))return false;
+    for(const attempt of command.attempts){
+      if(attempt.closureConfirmed===true)continue;
+      if(command.id==='windows/build'&&node?.command==='build'&&attempt.kind==='remote'&&!attempt.execution){unboundBuild=true;continue;}
+      if(attempt.kind==='agent'&&attempt.task&&node?.acceptance&&node.agent)continue;
+      return false;
+    }
+  }
+  return unboundBuild;
+}
 function retireIdleRun(run, now, reason) {
   for (const command of run.commands) if (command.status === 'pending') {
     command.status = 'skipped'; command.reason = reason;
@@ -93,7 +116,13 @@ function createPipelineControls({pipeline,getRunRecord,reconcile,saveRun,save,sa
         const failed=previous.commands.some(command=>['failed','interrupted'].includes(command.status));
         const closed=previous.commands.every(command=>['pending','skipped','failed','interrupted','succeeded'].includes(command.status)&&
           command.attempts.every(attempt=>attempt.closureConfirmed===true));
-        if((failed&&closed||isIdleUnavailableRun(previous,value.gates,value.nodes))&&!previous.imported&&!previous.historicalOnly){
+        const retainWindows=sourceCommit!==previous.sourceCommit&&canReplaceWindowsRunner(previous,value.gates,value.nodes);
+        if((failed&&closed||isIdleUnavailableRun(previous,value.gates,value.nodes)||retainWindows)&&!previous.imported&&!previous.historicalOnly){
+          if(retainWindows){
+            value.retainedRunIds=[...new Set([...(value.retainedRunIds||[]),previous.id])];
+            value.sourceCacheEpoch=require('node:crypto').randomUUID();
+            previous.retainedOwners=true;
+          }
           retireIdleRun(previous,now,'Superseded by requested build');saveRun(previous);
           value.lastRunId=previous.id;delete value.activeRunId;
         }
@@ -152,4 +181,4 @@ function createPipelineControls({pipeline,getRunRecord,reconcile,saveRun,save,sa
     },
   };
 }
-module.exports={createPipelineControls,isIdleUnavailableRun,isIdleApprovalRun,retireIdleRun};
+module.exports={canReplaceWindowsRunner,createPipelineControls,isIdleUnavailableRun,isIdleApprovalRun,retireIdleRun};

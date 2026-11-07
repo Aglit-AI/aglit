@@ -373,7 +373,8 @@ function createDevicePipelineService(options = {}) {
     if (base===home || base===path.parse(base).root || !(base.startsWith(home+path.sep)||base.startsWith(stateRoot+path.sep))) throw Error('Pipeline cache directory must be a dedicated path under the device home or pipeline state');
     // Only an identity-specific child is ever populated; existing user paths
     // and other pipelines' build directories are never removed or reset.
-    const root=path.join(base,value.id);
+    if(value.sourceCacheEpoch&&!/^[a-f0-9-]{36}$/.test(value.sourceCacheEpoch))throw Error('Invalid Pipeline source namespace');
+    const root=path.join(base,value.id,...(value.sourceCacheEpoch?['source-'+value.sourceCacheEpoch]:[]));
     privateMkdir(root);
     const real=fs.realpathSync(root);
     if (!(real.startsWith(home+path.sep)||real.startsWith(fs.realpathSync(stateRoot)+path.sep))) throw Error('Cache directory escapes permitted roots through a symlink');
@@ -690,7 +691,8 @@ function createDevicePipelineService(options = {}) {
   function nativeSupervisorCustody(){
     const {nativeProcessIdentity}=require('../scripts/package-cd-dispatcher.cjs'),owners=[];
     for(const value of Object.values(state.pipelines)){
-      if(!value.activeRunId)continue;const run=getRunRecord(value.id,value.activeRunId);
+      for(const runId of new Set([...(value.retainedRunIds||[]),...(value.activeRunId?[value.activeRunId]:[])])){
+      const run=getRunRecord(value.id,runId);
       for(const command of run.commands){const attempt=command.attempts.at(-1);if(!attempt||attempt.kind!=='command'||!['running','interrupted'].includes(attempt.status))continue;
         const directory=attemptDirectory(run,attempt),launchPath=path.join(directory,'launch.json'),launch=read(launchPath,null),receipt=read(path.join(directory,'receipt.json'),null),identity=receipt?.supervisorIdentity;
         if(!launch||!receipt||receipt.token!==attempt.token||launch.token!==attempt.token||launch.runId!==run.id||launch.sourceCommit!==run.sourceCommit||receipt.closureConfirmed===true||!identity?.birth||identity.pid!==receipt.supervisorPid)continue;
@@ -700,6 +702,7 @@ function createDevicePipelineService(options = {}) {
         if(!commandLine.includes(supervisorPath())||!commandLine.endsWith(launchPath))continue;
         owners.push({pid:identity.pid,birth:identity.birth,launchPath,pipelineId:run.pipelineId,runId:run.id,attemptId:attempt.id});
         if(owners.length>64)throw Error('Bounded native supervisor custody inventory exceeded');
+      }
       }
     }
     return owners;
@@ -799,7 +802,8 @@ function createDevicePipelineService(options = {}) {
   function controllerOwnerReferences(retainedOwners){
     const owners=[];for(const value of Object.values(state.pipelines)){
       if(value.preparationHold)owners.push({pipelineId:value.id,attemptId:value.id+'-source',sourceCommit:value.sourceCommit,configRevision:value.configRevision,kind:'source',reference:{heldUnknown:true,reason:value.preparationHold}});
-      if(!value.activeRunId)continue;const run=getRunRecord(value.id,value.activeRunId);
+      for(const runId of new Set([...(value.retainedRunIds||[]),...(value.activeRunId?[value.activeRunId]:[])])){
+      const run=getRunRecord(value.id,runId);
       for(const command of run.commands)if(isRepairActive(command.repair))owners.push({pipelineId:value.id,runId:run.id,attemptId:command.repair.id,sourceCommit:run.sourceCommit,configRevision:run.configRevision,kind:'agent',reference:command.repair.task?{task:clone(command.repair.task)}:{heldUnknown:true,admissionKey:command.repair.id}});
       for(const command of run.commands)for(const attempt of command.attempts){
         if(attempt.closureConfirmed===true||!['running','interrupted'].includes(attempt.status))continue;
@@ -824,6 +828,7 @@ function createDevicePipelineService(options = {}) {
         }else if(attempt.kind==='agent')reference=attempt.task?{task:clone(attempt.task)}:{heldUnknown:true,admissionKey:attempt.id};
         else reference=attempt.execution?{execution:clone(attempt.execution)}:{heldUnknown:true,admissionKey:attempt.id};
         owners.push({...base,reference});
+      }
       }
     }
     owners.push(...resourceRepair.owners(state.resourceBlockages),...external().controllerOwnerReferences());return owners;
