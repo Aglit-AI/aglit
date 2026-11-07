@@ -20,14 +20,6 @@ jest.mock('tsyringe', () => ({
   inject: () => () => {},
   delay: (factory: unknown) => factory,
 }));
-jest.mock('../workspace/workspace-service', () => ({
-  ...jest.requireActual('../workspace/workspace-service'),
-  getManagedWorkspaceDeviceAssignments: async () => [],
-}));
-jest.mock('../tool/first-party-providers/system/tools/workspace-scope', () => ({
-  ...jest.requireActual('../tool/first-party-providers/system/tools/workspace-scope'),
-  resolveWorkspaceScope: async () => ({ workspaceId: 'workspace-a', workspaceIdSource: 'session' }),
-}));
 jest.mock('./task-scheduler-service', () => ({
   getConfiguredTaskEmployeeId: (task: any) => task?.sequence?.tool?.config?.employeeId,
   TaskSchedulerService: class TaskSchedulerService {},

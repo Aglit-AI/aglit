@@ -22,7 +22,6 @@ import { EmployeeManagementService } from '../services/agent/employee-management
 import { ApiKeyService } from '../services/auth/api-key-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
-import { resolveWorkspaceScope } from '../services/tool/first-party-providers/system/tools/workspace-scope';
 import { SystemSettingsService } from '../services/system-settings-service';
 import { RemoteSessionService } from '../services/remote/remote-session-service';
 import {
@@ -33,11 +32,6 @@ import {
   PUBLIC_CHAT_SESSION_COOKIE,
   RemoteAccessService,
 } from '../services/remote/remote-access-service';
-import { validateAgentOrAglitApiKey } from '../services/package/aglit-reference-api-key-service';
-import { resolveAglitReferenceAccessByApiKey } from '../services/package/aglit-reference-api-key-service';
-import {
-  resolveManagedWorkspacePrimaryEmployeeId,
-} from '../services/workspace/workspace-service';
 import {
   verifyRemoteWorkerEmailIdentity,
 } from '../utils/remote-worker-identity';
@@ -611,33 +605,7 @@ function workspaceReferenceIdMatches(requestedAliases: Set<string>, value: unkno
   );
 }
 
-async function resolveWorkspaceReferenceEmployeeId(workspaceId: string): Promise<string | null> {
-  const trimmedWorkspaceId = workspaceId.trim();
-  if (!trimmedWorkspaceId) {
-    return null;
-  }
-  if (trimmedWorkspaceId.toLowerCase() === DEFAULT_REMOTE_WORKSPACE_ID) {
-    return DEFAULT_REMOTE_EMPLOYEE_ID;
-  }
 
-  try {
-    const storageManager = container.resolve<FileStorageManager>('StorageManager');
-    return await Promise.race([
-      resolveManagedWorkspacePrimaryEmployeeId(storageManager, trimmedWorkspaceId),
-      new Promise<null>(resolve => {
-        const timer = setTimeout(() => resolve(null), WORKSPACE_AGENT_TIMEOUT_MS);
-        timer.unref?.();
-      }),
-    ]);
-  } catch (error) {
-    console.warn(
-      `⚠️ [RemoteAccessSec] Failed to resolve primary assistant for workspace ${trimmedWorkspaceId}:`,
-      error
-    );
-  }
-
-  return null;
-}
 
 async function resolveInstalledEmployeeId(employeeId: string): Promise<string | null> {
   const trimmedEmployeeId = employeeId.trim();
@@ -690,55 +658,7 @@ async function resolveInstalledEmployeeId(employeeId: string): Promise<string | 
 }
 
 
-async function resolveWorkspaceAgentFromApiKey(
-  apiKey: string,
-  expectedWorkspaceId: string | null
-): Promise<{ employeeId: string; workspaceId: string; aglitAccess: unknown } | null> {
-  const trimmedApiKey = apiKey.trim();
-  if (!trimmedApiKey) {
-    return null;
-  }
 
-  try {
-    const apiKeyService = container.resolve<ApiKeyService>('ApiKeyService');
-    const storageManager = container.resolve<FileStorageManager>('StorageManager');
-    const aglitAccess = await resolveAglitReferenceAccessByApiKey(
-      trimmedApiKey,
-      apiKeyService,
-      storageManager,
-      {
-        expectedReferenceId: expectedWorkspaceId ?? undefined,
-      }
-    );
-    const workspaceId =
-      typeof aglitAccess?.workspaceId === 'string' ? aglitAccess.workspaceId.trim() : '';
-    if (!workspaceId) {
-      return null;
-    }
-
-    const primaryAssistantEmployeeId =
-      typeof (aglitAccess as { primaryAssistantEmployeeId?: unknown })?.primaryAssistantEmployeeId ===
-        'string' &&
-      (aglitAccess as { primaryAssistantEmployeeId?: string }).primaryAssistantEmployeeId!.trim().length >
-        0
-        ? (aglitAccess as { primaryAssistantEmployeeId: string }).primaryAssistantEmployeeId.trim()
-        : null;
-    const workspaceResolvedEmployeeId = await resolveWorkspaceReferenceEmployeeId(workspaceId);
-    const installedPrimaryAssistantEmployeeId = primaryAssistantEmployeeId
-      ? await resolveInstalledEmployeeId(primaryAssistantEmployeeId)
-      : null;
-    const employeeId =
-      workspaceResolvedEmployeeId || installedPrimaryAssistantEmployeeId || primaryAssistantEmployeeId;
-    if (!employeeId) {
-      return null;
-    }
-
-    return { employeeId, workspaceId, aglitAccess };
-  } catch (error) {
-    console.warn('⚠️ [RemoteAccessSec] Failed to resolve workspace agent from API key:', error);
-    return null;
-  }
-}
 
 
 
@@ -1016,34 +936,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
 
       let requestedWorkspaceId = extractRequestedWorkspaceId(req);
       let requestedDeviceId = extractRequestedDeviceId(req);
-      let resolvedWorkspaceEmployeeId: string | null = null;
       const publicChatSessionId = mode === 'remote' ? extractPublicChatSessionId(req) : null;
-      const workspaceSessionContext =
-        mode === 'remote' && publicChatSessionId
-          ? container
-              .resolve(RemoteAccessService)
-              .resolveWorkspacePublicChatSession(publicChatSessionId)
-          : null;
-
-      if (!requestedWorkspaceId && workspaceSessionContext?.workspaceId) {
-        requestedWorkspaceId = workspaceSessionContext.workspaceId;
-        if ((req.query as Record<string, unknown> | undefined) && !req.query?.workspaceId) {
-          (req.query as Record<string, unknown>).workspaceId = workspaceSessionContext.workspaceId;
-        }
-      }
-      if (!resolvedWorkspaceEmployeeId && workspaceSessionContext?.employeeId) {
-        resolvedWorkspaceEmployeeId = workspaceSessionContext.employeeId;
-      }
-      if (!requestedDeviceId && typeof workspaceSessionContext?.deviceId === 'string') {
-        requestedDeviceId = workspaceSessionContext.deviceId.trim() || null;
-        if (
-          requestedDeviceId &&
-          (req.query as Record<string, unknown> | undefined) &&
-          !req.query?.deviceId
-        ) {
-          (req.query as Record<string, unknown>).deviceId = requestedDeviceId;
-        }
-      }
 
       const requiredType: 'mcp' | 'remote' = mode;
       const queryEmployeeIdRaw = req.query?.employeeId;
@@ -1055,16 +948,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         mode === 'remote'
           ? extractEmployeeIdFromCanonicalRemotePath(req.method, normalizedSecurityPath)
           : null;
-      if (
-        mode === 'remote' &&
-        requestedWorkspaceId &&
-        !allowRemoteWithoutAgent &&
-        !explicitBodyEmployeeId &&
-        !explicitQueryEmployeeId &&
-        !explicitParamEmployeeId
-      ) {
-        resolvedWorkspaceEmployeeId = await resolveWorkspaceReferenceEmployeeId(requestedWorkspaceId);
-      }
+      
 
       if (mode === 'remote') {
         // Remote: first try explicit request body, query, or route params, then workspace, then subdomain.
@@ -1116,23 +1000,6 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           employeeId = null;
         } else if (allowRemoteWithoutAgent) {
           employeeId = null;
-        } else if (requestedWorkspaceId) {
-          const workspaceEmployeeId =
-            resolvedWorkspaceEmployeeId ??
-            (await resolveWorkspaceReferenceEmployeeId(requestedWorkspaceId));
-          resolvedWorkspaceEmployeeId = workspaceEmployeeId;
-          if (workspaceEmployeeId) {
-            employeeId = workspaceEmployeeId;
-            console.log(
-              `✅ [RemoteAccessSec] [${requestId}] Using workspace fallback employeeId for remote route: ${workspaceEmployeeId}`
-            );
-          } else {
-            return res.status(400).json({
-              error: 'Bad Request',
-              message: 'Could not determine agent. Ensure employeeId is provided.',
-              code: 'AGENT_RESOLUTION_FAILED',
-            });
-          }
         } else {
           // Fall back to subdomain resolution (for direct tunnel access)
           try {
@@ -1178,88 +1045,12 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           );
         }
         if (!employeeId) {
-          const apiKeyForWorkspaceResolution = normalizeHeaderValue(req.headers?.['x-api-key']);
-          if (apiKeyForWorkspaceResolution) {
-            const resolvedFromApiKey = await resolveWorkspaceAgentFromApiKey(
-              apiKeyForWorkspaceResolution,
-              requestedWorkspaceId
-            );
-            if (resolvedFromApiKey) {
-              employeeId = resolvedFromApiKey.employeeId;
-              requestedWorkspaceId = resolvedFromApiKey.workspaceId;
-              (req as any).aglitAccess = resolvedFromApiKey.aglitAccess;
-              if ((req.query as Record<string, unknown> | undefined) && !req.query?.workspaceId) {
-                (req.query as Record<string, unknown>).workspaceId = resolvedFromApiKey.workspaceId;
-              }
-              console.log(
-                `✅ [RemoteAccessSec] [${requestId}] Resolved agent from API key scope: ${resolvedFromApiKey.employeeId}`
-              );
-            }
-          }
-
-          if (employeeId) {
-            // Resolved from API key scope.
-          } else {
-            let subdomainResolveError: unknown = null;
-
-            // Fall back to subdomain resolution
-            try {
-              employeeId = await getResolvedEmployeeId(req);
-            } catch (resolveError) {
-              subdomainResolveError = resolveError;
-            }
-
-            if (!employeeId && requestedWorkspaceId) {
-              const workspaceEmployeeId =
-                resolvedWorkspaceEmployeeId ??
-                (await resolveWorkspaceReferenceEmployeeId(requestedWorkspaceId));
-              resolvedWorkspaceEmployeeId = workspaceEmployeeId;
-              if (workspaceEmployeeId) {
-                employeeId = workspaceEmployeeId;
-                console.log(
-                  `✅ [RemoteAccessSec] [${requestId}] Using workspace fallback employeeId: ${workspaceEmployeeId}`
-                );
-              }
-            }
-
-            if (!employeeId) {
-              console.error(
-                `❌ [RemoteAccessSec] [${requestId}] Failed to resolve agent from subdomain:`,
-                subdomainResolveError
-              );
-              return res.status(400).json({
-                error: 'Bad Request',
-                message: 'Could not determine agent from subdomain',
-                code: 'SUBDOMAIN_RESOLUTION_FAILED',
-              });
-            }
-          }
+          try { employeeId = await getResolvedEmployeeId(req); } catch { employeeId = null; }
+          if (!employeeId) return res.status(400).json({error:'Bad Request',message:'Explicit employee or device identity required',code:'AGENT_RESOLUTION_FAILED'});
         }
       }
 
-      if (
-        mode === 'remote' &&
-        requestedWorkspaceId &&
-        requestedWorkspaceId !== DEFAULT_REMOTE_WORKSPACE_ID
-      ) {
-        const shouldPreferWorkspaceAgent =
-          isPlaceholderRemoteEmployeeId(employeeId) ||
-          (!explicitBodyEmployeeId && !explicitQueryEmployeeId && !explicitParamEmployeeId);
-        if (shouldPreferWorkspaceAgent) {
-          const workspaceEmployeeId =
-            resolvedWorkspaceEmployeeId ??
-            (await resolveWorkspaceReferenceEmployeeId(requestedWorkspaceId));
-          resolvedWorkspaceEmployeeId = workspaceEmployeeId;
-          if (workspaceEmployeeId && employeeId !== workspaceEmployeeId) {
-            employeeId = workspaceEmployeeId;
-            // Keep the signed encrypted body unchanged until channel verification.
-            // The resolved agent is attached to the request context below.
-            console.log(
-              `✅ [RemoteAccessSec] [${requestId}] Preferring workspace-scoped employeeId: ${workspaceEmployeeId}`
-            );
-          }
-        }
-      }
+      
 
       // Step 2: Get agent config (with caching)
       let agent = employeeId ? await getCachedAgentConfig(employeeId) : null;
@@ -1300,10 +1091,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
 
       const remoteUserToken = extractRemoteUserToken(req, mode, isRemoteAccessApiScope);
       const publicChatSessionEmployeeId =
-        mode === 'remote'
-          ? employeeId ||
-            (requestedWorkspaceId && resolvedWorkspaceEmployeeId ? resolvedWorkspaceEmployeeId : null)
-          : null;
+        mode === 'remote' ? employeeId : null;
       const publicChatSession =
         mode === 'remote' && publicChatSessionEmployeeId && publicChatSessionId
           ? (() => {
@@ -1327,17 +1115,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
                   return deviceSession;
                 }
               }
-              if (!requestedWorkspaceId) {
-                return null;
-              }
-              const workspaceSession = remoteAccessService.validatePublicChatSessionByWorkspaceId(
-                requestedWorkspaceId,
-                publicChatSessionId
-              );
-              if (workspaceSession?.employeeId) {
-                req.employeeId = workspaceSession.employeeId;
-              }
-              return workspaceSession;
+              return null;
             })()
           : null;
       const publicChatSessionOwnerToken = normalizeHeaderValue(
@@ -1352,9 +1130,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         mode === 'remote' &&
         publicChatSession?.authMode === 'email' &&
         typeof publicChatSession.authenticatedEmail === 'string' &&
-        publicChatSession.authenticatedEmail.trim().length > 0 &&
-        (!requestedWorkspaceId ||
-          publicChatSession.aglitAccess?.workspaceId === requestedWorkspaceId)
+        publicChatSession.authenticatedEmail.trim().length > 0
       ) {
         remoteUserEmail = publicChatSession.authenticatedEmail.trim().toLowerCase();
         req.remoteUser = {
@@ -1749,19 +1525,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         providedApiKey: string
       ): Promise<boolean> => {
         const apiKeyService = container.resolve<ApiKeyService>('ApiKeyService');
-        if (mode !== 'remote') {
-          return apiKeyService.validateApiKey(resolvedEmployeeId, providedApiKey);
-        }
-
-        const storageManager = container.resolve<FileStorageManager>('StorageManager');
-        const validation = await validateAgentOrAglitApiKey({
-          employeeId: resolvedEmployeeId,
-          apiKey: providedApiKey,
-          apiKeyService,
-          storageManager,
-          expectedReferenceId: requestedWorkspaceId ?? undefined,
-        });
-        return validation.valid;
+        return apiKeyService.validateApiKey(resolvedEmployeeId, providedApiKey);
       };
 
       if (requireApiKey) {
@@ -2124,13 +1888,12 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           const terminalOperation = getTerminalOperation(req.method, normalizedSecurityPath);
           if (terminalOperation) {
             try {
-              const terminalWorkspace = await resolveWorkspaceScope(attentionStorage, {});
-              if (terminalWorkspace.workspaceIdSource !== 'device' || !terminalWorkspace.workspaceId ||
-                  !getWorkspaceReferenceIdAliases(requestedWorkspaceId).has(terminalWorkspace.workspaceId)) {
-                throw new Error('Canonical terminal runtime workspace denied');
-              }
+              const local = await customerPhoneScope(attentionStorage, req.employeeId ?? '');
+              if (!local || requestedWorkspaceId && requestedWorkspaceId !== local.scope.workspaceId)
+                throw new Error('Original enrolled terminal owner required');
+              await local.scope.assertCurrent();
               await admitRemoteTerminalOperation(req, terminalOperation, {
-                deviceId: requestedDeviceId ?? '', workspaceId: terminalWorkspace.workspaceId,
+                deviceId: requestedDeviceId ?? '', workspaceId: local.scope.workspaceId,
                 authorizedEmployeeId: req.employeeId ?? '', actorEmail: req.remoteUser?.email ?? '',
               });
             } catch {

@@ -3,7 +3,6 @@ import { EmployeeManagementService } from '../../../../agent/employee-management
 import { browseProjectDirectory, resolveProjectDirectory } from '../../../../chat/project-directory';
 import { assertPathAllowedForRead, ensureTerminalSessionForFileOps } from '../file-tool-service';
 import { resolveAglitWorkspaceRoot, resolveProviderWorkingDirectory } from '../../../../../utils/workspace-root';
-import { FileTransferTool } from './file-transfer-tool';
 import { CallToolResult, getToolSchema, ExtendedJSONSchema, Provider } from '@aglit-ai/types';
 import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
@@ -22,7 +21,6 @@ import { ViewFileTool } from './view-file';
 
 type CanonicalFileAction =
   | 'browse'
-  | 'transfer'
   | 'view'
   | 'write'
   | 'update'
@@ -45,15 +43,6 @@ const INTERNAL_ARGUMENTS = new Set([
 
 const ACTION_ARGUMENTS: Record<CanonicalFileAction, ReadonlySet<string>> = {
   browse: new Set(['action', 'path']),
-  transfer: new Set([
-    'action',
-    'employee_id',
-    'task_id',
-    'target_session_id',
-    'source_path',
-    'asset_name',
-    'files',
-  ]),
   view: new Set([
     'action',
     'file_path',
@@ -138,7 +127,6 @@ function assertNever(x: never): never {
  */
 export class FileTool implements FileToolInterface {
   // Delegate tools
-  private transferTool = new FileTransferTool();
   private viewTool = new ViewFileTool();
   private writeTool = new FileWriteTool();
   private updateTool = new FileUpdateTool();
@@ -219,8 +207,7 @@ export class FileTool implements FileToolInterface {
           const result = { action: 'browse' as const, ...directory };
           return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result, _meta: { result }, isError: false };
         }
-        case 'transfer':
-          return await this.transferTool.execute(terminalService, normalizedArgs, context);
+        
         case 'view':
           return await this.viewTool.execute(terminalService, normalizedArgs, context);
 
@@ -283,15 +270,7 @@ export class FileTool implements FileToolInterface {
     // Delegate to the appropriate tool's preview if available
     switch (action) {
       case 'browse': return { action, path: args.path };
-      case 'transfer':
-        return {
-          action: 'transfer',
-          ...(Array.isArray(args.files)
-            ? { fileCount: args.files.length, files: args.files.map((file: Record<string, unknown>) => ({ sourcePath: file.source_path, assetName: file.asset_name })) }
-            : { sourcePath: args.source_path, assetName: args.asset_name }),
-          employeeId: args.employee_id,
-          taskId: args.task_id,
-        };
+      
       case 'view':
         return getPreview(this.viewTool);
       case 'write':
@@ -332,7 +311,6 @@ export class FileTool implements FileToolInterface {
     }
     const allowed: CanonicalFileAction[] = [
       'browse',
-      'transfer',
       'view',
       'write',
       'update',

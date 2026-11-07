@@ -26,7 +26,7 @@ Codex discovers standard `SKILL.md` packages. Aglit preserves the bridge that ex
 
 ## Memory and agent configuration
 
-Memory search uses lexical scoring across the selected stored memory and session sources. It does not download embedding models or accept `semanticRerank`. Create agent API keys through `p1_agent action="create_api_key"`; the duplicate system action has been retired. Grok's authoritative definition lives in `packages/root-workspace/src/agents/grok.ts` and is delivered through managed agent configuration, as with the other managed system agents.
+Memory search uses lexical scoring across the selected stored memory and session sources. It does not download embedding models or accept `semanticRerank`. Create agent API keys through `p1_agent action="create_api_key"`; the duplicate system action has been retired. Employee profiles are persisted on their original installation; package manifests do not define or authorize employees.
 
 ## Data Paths
 

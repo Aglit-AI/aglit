@@ -8,12 +8,6 @@ import { broadcastClientEnrollment } from '../services/remote/team-enrollment-br
 import { Response } from 'express';
 import { checkTeamEmailAccess } from '../services/auth/team-email-access';
 import { container } from 'tsyringe';
-import type { AglitReferenceAccess } from '../services/package/aglit-reference-api-key-service';
-import { resolveAglitReferenceAccessByReferenceId } from '../services/package/aglit-reference-api-key-service';
-import {
-  getManagedWorkspaceAgent,
-  resolveManagedWorkspacePrimaryEmployeeId,
-} from '../services/workspace/workspace-service';
 import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
 import { getAuthenticatedRemoteChannel } from '../middleware/remote-channel-principal';
 import type {
@@ -103,46 +97,15 @@ const maskRemoteAuthEmailForLog = (email: string | null | undefined): string | n
   return `${normalized.slice(0, Math.min(2, atIndex))}***${normalized.slice(atIndex)}`;
 };
 
-const resolveWorkspaceAuthEmployeeId = async (req: RemoteAccessRequest): Promise<string | null> => {
-  const expectedDeviceId = extractExpectedDeviceId(req);
-  if (expectedDeviceId) {
-    const installed = await container.resolve<EmployeeManagementService>('EmployeeManagementService')
-      .getInstalledEmployeeScope(expectedDeviceId);
-    // A remembered public session can contribute obsolete workspace/employee
-    // metadata. It cannot override the verified identity of this installation.
-    // Chat ownership and account/team access are checked independently.
+const resolveDeviceAuthEmployeeId = async (req: RemoteAccessRequest): Promise<string | null> => {
+  const deviceId = extractExpectedDeviceId(req);
+  if (deviceId) {
+    const installed = await container.resolve<EmployeeManagementService>('EmployeeManagementService').getInstalledEmployeeScope(deviceId);
     if (!installed) return null;
     req.employeeId = installed.employeeId;
     return installed.employeeId;
   }
-  const existingEmployeeId = typeof req.employeeId === 'string' ? req.employeeId.trim() : '';
-  if (existingEmployeeId) {
-    return existingEmployeeId;
-  }
-
-  const workspaceId = extractExpectedAglitReferenceId(req);
-  if (!workspaceId) return null;
-
-  try {
-    const resolvedEmployeeId = await resolveManagedWorkspacePrimaryEmployeeId(
-      getStorageManager(),
-      workspaceId
-    );
-    const normalizedEmployeeId = typeof resolvedEmployeeId === 'string' ? resolvedEmployeeId.trim() : '';
-    if (normalizedEmployeeId) {
-      req.employeeId = normalizedEmployeeId;
-      return normalizedEmployeeId;
-    }
-  } catch (error) {
-    console.warn(
-      `⚠️ [RemoteAccessAuth] Failed to resolve primary assistant for workspace ${workspaceId}:`,
-      error
-    );
-  }
-
-  // An explicit workspace must resolve its own authorized primary employee.
-  // Failed lookup never selects this device's employee or the packaged template.
-  return null;
+  return typeof req.employeeId === 'string' ? req.employeeId.trim() || null : null;
 };
 
 interface ResolvedSession {
@@ -153,18 +116,18 @@ interface ResolvedSession {
   deviceId?: string | null;
   cryptoEnabled: boolean;
   keyHint?: string;
-  aglitAccess?: AglitReferenceAccess | null;
+  
 }
 
 interface ResolvedPublicEmailAccess {
   authMode: PublicChatAuthMode;
   allowedEmailPatterns: string[];
-  referenceAccess: AglitReferenceAccess | null;
+  
 }
 
 type RemoteResolvedContextPayload = {
   authenticatedEmail?: string;
-  workspaceId?: string;
+  
   deviceId?: string;
   resolvedEmployeeId?: string;
   resolvedAgentName?: string;
@@ -208,7 +171,7 @@ export interface PublicRouteAuthResult {
   authenticatedEmail: string | null;
   sessionId: string | null;
   keyHint?: string;
-  aglitAccess: AglitReferenceAccess | null;
+  
 }
 
 export interface PublicRouteResolvedAuthState extends PublicRouteAuthResult {
@@ -331,9 +294,6 @@ const isDeviceRemoteAuthRequest = (
   if (expectedDeviceId) {
     return typeof req.baseUrl === 'string' && req.baseUrl.startsWith(REMOTE_ACCESS_API_PREFIX);
   }
-  if (extractExpectedAglitReferenceId(req, body ?? null)) {
-    return false;
-  }
   return typeof req.baseUrl === 'string' && req.baseUrl.startsWith(REMOTE_ACCESS_API_PREFIX);
 };
 
@@ -412,7 +372,7 @@ const publicRemoteAuthMetadata = (body: Record<string, unknown>): Record<string,
   return result;
 };
 
-const buildWorkspaceRemoteSessionBootstrapPayload = (
+const buildDeviceRemoteSessionBootstrapPayload = (
   session: {
     sessionId: string;
     signingPublicKey?: string | null;
@@ -433,103 +393,30 @@ const buildWorkspaceRemoteSessionBootstrapPayload = (
   };
 };
 
-const buildRemoteResolvedContextPayload = async ({
-  authenticatedEmail,
-  deviceId,
-  resolvedEmployeeId,
-  referenceAccess,
-}: {
-  authenticatedEmail?: string | null;
-  deviceId?: string | null;
-  resolvedEmployeeId?: string | null;
-  referenceAccess?: AglitReferenceAccess | null;
+const buildRemoteResolvedContextPayload = async ({ authenticatedEmail, deviceId, resolvedEmployeeId }: {
+  authenticatedEmail?: string | null; deviceId?: string | null; resolvedEmployeeId?: string | null;
 }): Promise<RemoteResolvedContextPayload> => {
   const payload: RemoteResolvedContextPayload = {};
-  const normalizedEmail =
-    typeof authenticatedEmail === 'string' && authenticatedEmail.trim().length > 0
-      ? authenticatedEmail.trim().toLowerCase()
-      : null;
-  const normalizedDeviceId =
-    typeof deviceId === 'string' && deviceId.trim().length > 0 ? deviceId.trim() : null;
-  const normalizedResolvedEmployeeId =
-    typeof resolvedEmployeeId === 'string' && resolvedEmployeeId.trim().length > 0
-      ? resolvedEmployeeId.trim()
-      : null;
-
-  if (normalizedEmail) {
-    payload.authenticatedEmail = normalizedEmail;
-  }
-  if (normalizedDeviceId) {
-    payload.deviceId = normalizedDeviceId;
-  }
-  if (normalizedResolvedEmployeeId) {
-    payload.resolvedEmployeeId = normalizedResolvedEmployeeId;
-  }
-  if (!referenceAccess) {
-    return payload;
-  }
-
-  payload.workspaceId = referenceAccess.workspaceId;
-  payload.slug = referenceAccess.slug;
-  payload.displayName = referenceAccess.displayName;
-  payload.companyName = referenceAccess.companyName;
-  payload.organizationName = referenceAccess.organizationName;
-  payload.teamName = referenceAccess.teamName;
-  payload.companyLogoUrl = referenceAccess.companyLogoUrl;
-  payload.remoteAccessAllowedEmailPatterns = referenceAccess.remoteAccessAllowedEmailPatterns;
-  payload.websiteBranding = referenceAccess.websiteBranding;
-  payload.runtimeConfig = referenceAccess.runtimeConfig;
-  payload.resolvedEmployeeId = normalizedResolvedEmployeeId ?? referenceAccess.primaryAssistantEmployeeId;
-  const resolvedProfile = payload.resolvedEmployeeId
-    ? await getManagedWorkspaceAgent(
-        getStorageManager(),
-        referenceAccess.workspaceId,
-        payload.resolvedEmployeeId
-      )
-    : null;
-  const isPrimaryAssistant = payload.resolvedEmployeeId === referenceAccess.primaryAssistantEmployeeId;
-  payload.resolvedAgentName =
-    resolvedProfile?.name ??
-    (isPrimaryAssistant ? referenceAccess.primaryAssistantName : undefined);
-  payload.resolvedAgentShortDescription =
-    resolvedProfile?.shortDescription ??
-    (isPrimaryAssistant ? referenceAccess.primaryAssistantShortDescription : undefined);
-  const phrases =
-    resolvedProfile?.examplePhrases ??
-    (isPrimaryAssistant ? referenceAccess.primaryAssistantExamplePhrases : undefined);
-  payload.resolvedAgentExamplePhrases = Array.isArray(phrases)
-    ? phrases.flatMap(entry => {
+  if (authenticatedEmail?.trim()) payload.authenticatedEmail = authenticatedEmail.trim().toLowerCase();
+  if (deviceId?.trim()) payload.deviceId = deviceId.trim();
+  if (resolvedEmployeeId?.trim()) {
+    payload.resolvedEmployeeId = resolvedEmployeeId.trim();
+    const employee = await container.resolve<EmployeeManagementService>('EmployeeManagementService').getAgent(payload.resolvedEmployeeId, {skipProviderHydration:true});
+    if (employee) {
+      payload.resolvedAgentName = employee.name;
+      payload.resolvedAgentShortDescription = employee.shortDescription;
+      payload.resolvedAgentExamplePhrases = Array.isArray(employee.examplePhrases) ? employee.examplePhrases.flatMap(entry => {
         const phrase = typeof entry === 'string' ? entry : entry?.phrase;
         return typeof phrase === 'string' && phrase.trim() ? [phrase] : [];
-      })
-    : undefined;
-
+      }) : undefined;
+    }
+  }
   return payload;
 };
 
-const resolveReferenceAccessForRequest = async (
-  req: RemoteAccessRequest,
-  body?: PublicAuthRequestBody | null
-): Promise<AglitReferenceAccess | null> => {
-  const expectedReferenceId = extractExpectedAglitReferenceId(req, body ?? null);
-  if (!expectedReferenceId) {
-    return null;
-  }
-  const referenceAccess = await withTimeout(
-    resolveAglitReferenceAccessByReferenceId(expectedReferenceId, getStorageManager()),
-    1500,
-    null
-  );
-  if (!referenceAccess) {
-    console.warn(
-      `[RemoteAccessAuth] Timed out resolving workspace access metadata for ${expectedReferenceId}; continuing with minimal auth context`
-    );
-    return null;
-  }
-  return normalizeAglitAccessForRequest(req, referenceAccess);
-};
 
-const resolveWorkspaceRemoteSessionBootstrap = async (
+
+const resolveDeviceRemoteSessionBootstrap = async (
   req: RemoteAccessRequest,
   res: Response,
   userEmail: string,
@@ -585,7 +472,7 @@ const resolveWorkspaceRemoteSessionBootstrap = async (
         remoteSessionId: tokenResult.session.sessionId,
         elapsedMs: Date.now() - startedAt,
       });
-      return buildWorkspaceRemoteSessionBootstrapPayload(tokenResult.session, existingToken);
+      return buildDeviceRemoteSessionBootstrapPayload(tokenResult.session, existingToken);
     }
   }
   if (!shouldForceNewSession && existingToken && hasFreshEncryptionBootstrap) {
@@ -615,7 +502,7 @@ const resolveWorkspaceRemoteSessionBootstrap = async (
         rotatedToken: Boolean(rotatedToken),
         elapsedMs: Date.now() - startedAt,
       });
-      return buildWorkspaceRemoteSessionBootstrapPayload(deviceResult.session, rotatedToken);
+      return buildDeviceRemoteSessionBootstrapPayload(deviceResult.session, rotatedToken);
     }
   }
   if (!shouldForceNewSession && hasFreshEncryptionBootstrap) {
@@ -651,18 +538,18 @@ const resolveWorkspaceRemoteSessionBootstrap = async (
   }
 
   if (!twoFactorRequired && !challengeIdInBody && !codeInBody) {
-    const referenceAccess=await resolveReferenceAccessForRequest(req,body);
+    
     if (getTrustedOAuthEmail(req)!==normalizedEmail || !body?.signingPublicKey ||
         !['Ed25519','RSA-SHA256'].includes(body.signingKeyAlgorithm ?? '') ||
         !(await getSystemSettingsService().isAnywhereAccessEnabled()) ||
-        !(await isCurrentEmailAllowed(req,normalizedEmail,normalizeAllowedEmailPatterns({allowedEmailPatterns:referenceAccess?.remoteAccessAllowedEmailPatterns ?? []}))))
+        !(await isCurrentEmailAllowed(req,normalizedEmail,normalizeAllowedEmailPatterns({allowedEmailPatterns:[]}))))
       throw Error('Current authorized account and signing key required');
     const result=await remoteSessionService.createSessionForEnrolledDevice({userEmail:normalizedEmail,
       deviceFingerprint:remoteSessionService.computeDeviceFingerprint(normalizedEmail,userAgent,clientInstanceId),
       deviceLabel:getRemoteDeviceLabel(req,body),userAgent,ipAddress:clientIp,signingPublicKey:body.signingPublicKey,
       signingKeyAlgorithm:body.signingKeyAlgorithm,encryptionPublicKey,encryptionKeyAlgorithm:'ECDH-P256'},Date.now());
     if(!result.success||!result.session||!result.sessionToken)throw Error('Team key enrollment denied');
-    return {...buildWorkspaceRemoteSessionBootstrapPayload(result.session,result.sessionToken),serverEncryptionPublicKey:result.serverEncryptionPublicKey};
+    return {...buildDeviceRemoteSessionBootstrapPayload(result.session,result.sessionToken),serverEncryptionPublicKey:result.serverEncryptionPublicKey ?? undefined};
   }
 
   const result = await remoteSessionService.verifyChallenge({
@@ -696,7 +583,7 @@ const resolveWorkspaceRemoteSessionBootstrap = async (
     elapsedMs: Date.now() - startedAt,
   });
   return {
-    ...buildWorkspaceRemoteSessionBootstrapPayload(result.session, result.sessionToken),
+    ...buildDeviceRemoteSessionBootstrapPayload(result.session, result.sessionToken),
     ...(result.serverEncryptionPublicKey
       ? { serverEncryptionPublicKey: result.serverEncryptionPublicKey }
       : {}),
@@ -716,8 +603,7 @@ async function isCurrentEmailAllowed(
   if (!deviceId) return isAllowedEmailForPatterns(email, patterns);
   const normalizedEmail = email.trim().toLowerCase();
   if (getAuthenticatedRemoteChannel(req)?.kind === 'viewer' &&
-      extractExpectedDeviceId(req, null) === deviceId &&
-      !extractExpectedAglitReferenceId(req, null) && patterns.length === 0 &&
+      extractExpectedDeviceId(req, null) === deviceId && patterns.length === 0 &&
       getTrustedOAuthEmail(req) === normalizedEmail &&
       req.remoteSession?.userEmail.trim().toLowerCase() === normalizedEmail) {
     // The admitted personal viewer already passed device-key/session validation.
@@ -772,9 +658,9 @@ const handleDeviceRemoteRouteAuthState = async (
   const userAgent = req.get('user-agent') ?? undefined;
   const clientInstanceId = getClientInstanceId(req);
   const clientIp = getClientIpAddress(req);
-  const referenceAccess = await resolveReferenceAccessForRequest(req);
+  
   const allowedEmailPatterns = normalizeAllowedEmailPatterns({
-    allowedEmailPatterns: referenceAccess?.remoteAccessAllowedEmailPatterns ?? [],
+    allowedEmailPatterns: [],
   });
   if (!(await isCurrentEmailAllowed(req, trustedOAuthEmail, allowedEmailPatterns))) {
     const allowedDomain = getSingleAllowedEmailDomain(allowedEmailPatterns);
@@ -790,7 +676,7 @@ const handleDeviceRemoteRouteAuthState = async (
     return true;
   }
   const expectedDeviceId = extractExpectedDeviceId(req, null);
-  const resolvedEmployeeId = await resolveWorkspaceAuthEmployeeId(req);
+  const resolvedEmployeeId = await resolveDeviceAuthEmployeeId(req);
   if (requirePairing && (req.remoteUser?.email?.trim().toLowerCase() !== trustedOAuthEmail ||
       !(await getSystemSettingsService().isAnywhereAccessEnabled()))) {
     res.status(403).json({ authenticated: false, error: 'device_pairing_scope_denied' });
@@ -861,8 +747,7 @@ const handleDeviceRemoteRouteAuthState = async (
 /** Reuse account/ACL admission from the calling auth flow; PAKE never grants ownership. */
 const handleRemoteDevicePairing = async (
   req: RemoteAccessRequest, res: Response, body: PublicAuthRequestBody,
-  authenticatedEmail: string, resolvedEmployeeId: string | null,
-  referenceAccess: AglitReferenceAccess | null
+  authenticatedEmail: string, resolvedEmployeeId: string | null
 ): Promise<boolean> => {
   if (body.pairing === undefined) return false;
   // Require the principal minted by the existing admission middleware, never
@@ -941,8 +826,7 @@ const handleRemoteDevicePairing = async (
     })().catch(() => null);
     const ownerSession = await resolveScopedOwnerSessionPayload(req);
     res.json({ ...buildRemoteSessionAuthSuccessPayload(result.session, result.sessionToken, ownerSession),
-      ...(await buildRemoteResolvedContextPayload({ authenticatedEmail, deviceId, resolvedEmployeeId, referenceAccess })),
-      aglitAccess: referenceAccess,
+      ...(await buildRemoteResolvedContextPayload({ authenticatedEmail, deviceId, resolvedEmployeeId })),
       serverEncryptionPublicKey: result.serverEncryptionPublicKey,
       signingKeyRegistered: result.signingKeyRegistered === true, encryptionKeyRegistered: result.encryptionKeyRegistered === true });
   } catch {
@@ -972,7 +856,7 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
   }
 
   if (body?.pairing !== undefined && await handleRemoteDevicePairing(req, res, body,
-    trustedOAuthEmail, await resolveWorkspaceAuthEmployeeId(req), await resolveReferenceAccessForRequest(req, body))) return true;
+    trustedOAuthEmail, await resolveDeviceAuthEmployeeId(req))) return true;
 
   if (body?.resume !== undefined) {
     let stage = 'scope';
@@ -1012,16 +896,16 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
         throw new Error('Session resume possession proof failed');
       }
       stage = 'account';
-      const referenceAccess = await resolveReferenceAccessForRequest(req, body);
+      
       if (!(await isCurrentEmailAllowed(req, trustedOAuthEmail, normalizeAllowedEmailPatterns({
-        allowedEmailPatterns: referenceAccess?.remoteAccessAllowedEmailPatterns ?? [],
+        allowedEmailPatterns: [],
       })))) throw new Error('Session resume account denied');
       stage = 'context';
       // Reuse the completed 2FA grant; never mint a session or replace its keys.
       res.json({ ...buildRemoteSessionAuthSuccessPayload(session, resume.sessionToken,
         await resolveScopedOwnerSessionPayload(req)),
         ...(await buildRemoteResolvedContextPayload({ authenticatedEmail: trustedOAuthEmail, deviceId,
-          resolvedEmployeeId: await resolveWorkspaceAuthEmployeeId(req), referenceAccess })), aglitAccess: referenceAccess });
+          resolvedEmployeeId: await resolveDeviceAuthEmployeeId(req) })) });
     } catch {
       // Closed stage identifiers only: no accounts, tokens, keys or exception text.
       console.warn('[RemoteAccessAuth] session_resume_denied:' + stage);
@@ -1050,9 +934,9 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
         getClientInstanceId(req, body) !== certificate.clientInstanceId ||
         body.encryptionKeyAlgorithm !== undefined && body.encryptionKeyAlgorithm !== 'ECDH-P256')
         throw new Error('Enrollment client keys changed');
-      const referenceAccess = await resolveReferenceAccessForRequest(req, body);
-      if (team?.account !== trustedOAuthEmail && !(await isCurrentEmailAllowed(req, trustedOAuthEmail, normalizeAllowedEmailPatterns({
-        allowedEmailPatterns: referenceAccess?.remoteAccessAllowedEmailPatterns ?? [],
+      
+      if ((team && 'account' in team ? team.account : undefined) !== trustedOAuthEmail && !(await isCurrentEmailAllowed(req, trustedOAuthEmail, normalizeAllowedEmailPatterns({
+        allowedEmailPatterns: [],
       })))) throw new Error('Enrollment account denied');
       const service = getRemoteSessionService();
       const result = await service.createSessionForEnrolledDevice({ userEmail: trustedOAuthEmail,
@@ -1066,8 +950,7 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
       res.json({ ...buildRemoteSessionAuthSuccessPayload(result.session, result.sessionToken,
         await resolveScopedOwnerSessionPayload(req)),
         ...(await buildRemoteResolvedContextPayload({ authenticatedEmail: trustedOAuthEmail, deviceId,
-          resolvedEmployeeId: await resolveWorkspaceAuthEmployeeId(req), referenceAccess })), aglitAccess: referenceAccess,
-        serverEncryptionPublicKey: result.serverEncryptionPublicKey, clientEnrollment: certificate });
+          resolvedEmployeeId: await resolveDeviceAuthEmployeeId(req) })), serverEncryptionPublicKey: result.serverEncryptionPublicKey, clientEnrollment: certificate });
     } catch {
       res.status(401).json({ authenticated: false, requiresTwoFactor: true, reason: 'enrollment_pairing_required',
         message: 'Pair this computer using its local code.' });
@@ -1139,15 +1022,15 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
 
   const challengeId = typeof body?.challengeId === 'string' ? body.challengeId.trim() : '';
   const code = typeof body?.code === 'string' ? body.code.trim() : '';
-  const referenceAccess = await resolveReferenceAccessForRequest(req, body ?? null);
+  
   const expectedDeviceId = extractExpectedDeviceId(req, body ?? null);
-  const resolvedEmployeeId = await resolveWorkspaceAuthEmployeeId(req);
+  const resolvedEmployeeId = await resolveDeviceAuthEmployeeId(req);
 
   if (!twoFactorRequired && !challengeId && !code) {
     if (!body?.signingPublicKey || !['Ed25519','RSA-SHA256'].includes(body.signingKeyAlgorithm ?? '') ||
         req.remoteUser?.email?.trim().toLowerCase() !== trustedOAuthEmail ||
         !(await getSystemSettingsService().isAnywhereAccessEnabled()) ||
-        !(await isCurrentEmailAllowed(req,trustedOAuthEmail,normalizeAllowedEmailPatterns({allowedEmailPatterns:referenceAccess?.remoteAccessAllowedEmailPatterns ?? []})))) {
+        !(await isCurrentEmailAllowed(req,trustedOAuthEmail,normalizeAllowedEmailPatterns({allowedEmailPatterns:[]})))) {
       res.status(403).json({authenticated:false,error:'team_security_scope_denied'}); return true;
     }
     const result = await remoteSessionService.createSessionForEnrolledDevice({userEmail:trustedOAuthEmail,
@@ -1156,8 +1039,8 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
       signingKeyAlgorithm:body?.signingKeyAlgorithm ?? null,encryptionPublicKey,encryptionKeyAlgorithm:'ECDH-P256'}, Date.now());
     if (!result.success || !result.session || !result.sessionToken) {res.status(401).json({authenticated:false,error:'team_key_enrollment_denied'});return true;}
     res.json({...buildRemoteSessionAuthSuccessPayload(result.session,result.sessionToken,await resolveScopedOwnerSessionPayload(req)),
-      ...(await buildRemoteResolvedContextPayload({authenticatedEmail:trustedOAuthEmail,deviceId:expectedDeviceId,resolvedEmployeeId,referenceAccess})),
-      aglitAccess:referenceAccess,serverEncryptionPublicKey:result.serverEncryptionPublicKey}); return true;
+      ...(await buildRemoteResolvedContextPayload({authenticatedEmail:trustedOAuthEmail,deviceId:expectedDeviceId,resolvedEmployeeId})),
+      serverEncryptionPublicKey:result.serverEncryptionPublicKey ?? undefined}); return true;
   }
 
   const result = await remoteSessionService.verifyChallenge({
@@ -1181,9 +1064,7 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
         authenticatedEmail: trustedOAuthEmail,
         deviceId: expectedDeviceId,
         resolvedEmployeeId,
-        referenceAccess,
       })),
-      aglitAccess: referenceAccess,
       ...(result.serverEncryptionPublicKey
         ? { serverEncryptionPublicKey: result.serverEncryptionPublicKey }
         : {}),
@@ -1217,9 +1098,7 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
         authenticatedEmail: trustedOAuthEmail,
         deviceId: expectedDeviceId,
         resolvedEmployeeId,
-        referenceAccess,
       })),
-      aglitAccess: referenceAccess,
       ...(repairedServerEncryptionPublicKey
         ? { serverEncryptionPublicKey: repairedServerEncryptionPublicKey }
         : {}),
@@ -1279,47 +1158,9 @@ const getQueryValueFromReferer = (req: RemoteAccessRequest, ...keys: string[]): 
   return null;
 };
 
-const normalizeCompanyLogoUrlForRequest = (
-  req: RemoteAccessRequest,
-  companyLogoUrl: unknown
-): string | undefined => {
-  const raw = typeof companyLogoUrl === 'string' ? companyLogoUrl.trim() : '';
-  if (!raw) {
-    return undefined;
-  }
-  if (raw.startsWith('/remote-access/assets/company-assets/')) {
-    return raw;
-  }
-  try {
-    const url = new URL(raw);
-    if (
-      url.pathname.startsWith('/remote-access/assets/company-assets/') &&
-      (url.hostname === 'console.aglit.ai' || url.hostname.endsWith('.aglit.ai'))
-    ) {
-      return `${url.pathname}${url.search}${url.hash}`;
-    }
-  } catch {
-    return raw;
-  }
-  return raw;
-};
 
-const normalizeAglitAccessForRequest = (
-  req: RemoteAccessRequest,
-  aglitAccess: AglitReferenceAccess | null | undefined
-): AglitReferenceAccess | null => {
-  if (!aglitAccess) {
-    return null;
-  }
-  const companyLogoUrl = normalizeCompanyLogoUrlForRequest(req, aglitAccess.companyLogoUrl);
-  if (companyLogoUrl === aglitAccess.companyLogoUrl) {
-    return aglitAccess;
-  }
-  return {
-    ...aglitAccess,
-    ...(companyLogoUrl ? { companyLogoUrl } : {}),
-  };
-};
+
+
 
 const clearRequestApiKey = (req: RemoteAccessRequest): void => {
   delete req.headers['x-api-key'];
@@ -1366,75 +1207,7 @@ const readRequestApiKey = (req: RemoteAccessRequest, body?: unknown): string | n
   return null;
 };
 
-const extractExpectedAglitReferenceId = (
-  req: RemoteAccessRequest,
-  body?: unknown
-): string | undefined => {
-  const readPathnameValue = (pathname: string): string | undefined => {
-    const match = pathname.match(/^\/remote-access\/workspaces\/([^/?#]+)/);
-    if (!match?.[1]) {
-      return undefined;
-    }
-    try {
-      const decoded = decodeURIComponent(match[1]).trim();
-      return decoded.length > 0 ? decoded : undefined;
-    } catch {
-      const trimmed = match[1].trim();
-      return trimmed.length > 0 ? trimmed : undefined;
-    }
-  };
 
-  if (typeof req.params?.workspaceId === 'string' && req.params.workspaceId.trim().length > 0) {
-    return req.params.workspaceId.trim();
-  }
-
-  const rawQuery = req.query?.workspaceId;
-  const queryValue = Array.isArray(rawQuery) ? rawQuery[0] : rawQuery;
-  if (typeof queryValue === 'string' && queryValue.trim().length > 0) {
-    return queryValue.trim();
-  }
-
-  if (
-    body &&
-    typeof body === 'object' &&
-    'workspaceId' in body &&
-    typeof (body as { workspaceId?: unknown }).workspaceId === 'string' &&
-    (body as { workspaceId: string }).workspaceId.trim().length > 0
-  ) {
-    return (body as { workspaceId: string }).workspaceId.trim();
-  }
-
-  const refererHeader = req.headers?.referer;
-  if (typeof refererHeader === 'string') {
-    try {
-      const refererUrl = new URL(refererHeader);
-      const fromReferer = readPathnameValue(refererUrl.pathname);
-      if (fromReferer) {
-        return fromReferer;
-      }
-    } catch {
-      // Ignore malformed referer.
-    }
-  }
-
-  const originalUrl = typeof req.originalUrl === 'string' ? req.originalUrl : req.url;
-  if (typeof originalUrl === 'string' && originalUrl.length > 0) {
-    try {
-      const parsed = new URL(originalUrl, 'http://localhost');
-      const fromPath = readPathnameValue(parsed.pathname);
-      if (fromPath) {
-        return fromPath;
-      }
-    } catch {
-      const fromPath = readPathnameValue(originalUrl);
-      if (fromPath) {
-        return fromPath;
-      }
-    }
-  }
-
-  return undefined;
-};
 
 const extractExpectedDeviceId = (req: RemoteAccessRequest, body?: unknown): string | undefined => {
   const readValue = (value: unknown): string | undefined => {
@@ -1494,7 +1267,6 @@ const writeResolvedDeviceId = (
 
 const getPublicChatSessionIdFromRequest = (req: RemoteAccessRequest): string | null => {
   const isRemoteScopedRequest =
-    Boolean(extractExpectedAglitReferenceId(req)) ||
     Boolean(extractExpectedDeviceId(req)) ||
     Boolean(getTrimmedQueryParam(req, 'workspaceId')) ||
     (typeof req.baseUrl === 'string' && req.baseUrl.startsWith(REMOTE_ACCESS_API_PREFIX));
@@ -1525,7 +1297,6 @@ const getRequestedSessionId = (req: RemoteAccessRequest): string | null =>
   getQueryValueFromReferer(req, PUBLIC_API_REMOTE_AUTH_SESSION_QUERY_PARAM);
 
 const isRemoteScopedAuthRequest = (req: RemoteAccessRequest, body?: unknown): boolean =>
-  Boolean(extractExpectedAglitReferenceId(req, body)) ||
   Boolean(extractExpectedDeviceId(req, body)) ||
   Boolean(getTrimmedQueryParam(req, 'workspaceId')) ||
   (typeof req.baseUrl === 'string' && req.baseUrl.startsWith(REMOTE_ACCESS_API_PREFIX));
@@ -1616,7 +1387,7 @@ const resolveScopedOwnerSessionPayload = async (
     return null;
   }
 
-  const employeeId = await resolveWorkspaceAuthEmployeeId(req);
+  const employeeId = await resolveDeviceAuthEmployeeId(req);
   if (!employeeId) {
     return null;
   }
@@ -1654,46 +1425,9 @@ const verifyPublicApiEmailChallengeCode = async (email: string, code: string): P
 };
 
 
-const resolvePublicEmailAccess = async (
-  req: RemoteAccessRequest,
-  chatConfig: RemoteAccessChatConfig | null | undefined,
-  body?: unknown
-): Promise<ResolvedPublicEmailAccess> => {
+const resolvePublicEmailAccess = async (req: RemoteAccessRequest, chatConfig: RemoteAccessChatConfig | null | undefined, body?: unknown): Promise<ResolvedPublicEmailAccess> => {
   clearRequestApiKey(req);
-  const expectedReferenceId = extractExpectedAglitReferenceId(req, body);
-  const referenceAccess = normalizeAglitAccessForRequest(
-    req,
-    expectedReferenceId
-      ? await resolveAglitReferenceAccessByReferenceId(expectedReferenceId, getStorageManager())
-      : null
-  );
-  const configuredAuthMode = resolvePublicChatAuthMode(chatConfig);
-  const configuredAllowedEmailPatterns = normalizeAllowedEmailPatterns(chatConfig);
-  const workspaceAllowedEmailPatterns = normalizeAllowedEmailPatterns({
-    allowedEmailPatterns: referenceAccess?.remoteAccessAllowedEmailPatterns ?? [],
-  });
-
-  if (referenceAccess) {
-    return {
-      authMode: 'email',
-      allowedEmailPatterns: workspaceAllowedEmailPatterns,
-      referenceAccess,
-    };
-  }
-
-  if (configuredAuthMode === 'email') {
-    return {
-      authMode: 'email',
-      allowedEmailPatterns: configuredAllowedEmailPatterns,
-      referenceAccess,
-    };
-  }
-
-  return {
-    authMode: 'email',
-    allowedEmailPatterns: [],
-    referenceAccess,
-  };
+  return {authMode:'email',allowedEmailPatterns:resolvePublicChatAuthMode(chatConfig)==='email' ? normalizeAllowedEmailPatterns(chatConfig) : []};
 };
 
 const validatePublicRouteSession = (
@@ -1709,7 +1443,7 @@ const validatePublicRouteSession = (
   expiresAt: number;
   cryptoEnabled: boolean;
   keyHint?: string;
-  aglitAccess?: AglitReferenceAccess | null;
+  
 } | null => {
   const remoteAccessService = getRemoteAccessService();
   const directSession = remoteAccessService.validatePublicChatSession(employeeId, sessionId);
@@ -1732,19 +1466,7 @@ const validatePublicRouteSession = (
     }
   }
 
-  const expectedReferenceId = extractExpectedAglitReferenceId(req);
-  if (!expectedReferenceId) {
-    return null;
-  }
-
-  const workspaceSession = remoteAccessService.validatePublicChatSessionByWorkspaceId(
-    expectedReferenceId,
-    sessionId
-  );
-  if (workspaceSession) {
-    req.employeeId = workspaceSession.employeeId;
-  }
-  return workspaceSession;
+  return null;
 };
 
 const validatePublicChatSessionForAuthRequest = (
@@ -1782,7 +1504,7 @@ async function resolveSessionApiKey(
   const host = req.get('Host') ?? undefined;
   let cryptoEnabled = false;
   let keyHint: string | undefined;
-  let aglitAccess: AglitReferenceAccess | null = null;
+  
   const isRemoteScopedRequest = isRemoteScopedAuthRequest(req);
 
   if (isRemoteScopedRequest) {
@@ -1800,7 +1522,6 @@ async function resolveSessionApiKey(
       deviceId: extractExpectedDeviceId(req),
       cryptoEnabled,
       keyHint,
-      aglitAccess,
     };
   }
 
@@ -1815,7 +1536,7 @@ async function resolveSessionApiKey(
       }
       cryptoEnabled = session.cryptoEnabled;
       keyHint = session.keyHint;
-      aglitAccess = session.aglitAccess ?? null;
+      
       if (session.authMode === 'api_key' && apiKey) {
         req.headers['x-api-key'] = apiKey;
       } else {
@@ -1841,7 +1562,6 @@ async function resolveSessionApiKey(
     deviceId: extractExpectedDeviceId(req),
     cryptoEnabled,
     keyHint,
-    aglitAccess,
   };
 }
 
@@ -1849,8 +1569,7 @@ const tryRestorePublicEmailSessionFromLoginLink = async (
   req: RemoteAccessRequest,
   res: Response,
   employeeId: string,
-  host: string | undefined,
-  referenceAccess: AglitReferenceAccess | null
+  host: string | undefined
 ): Promise<{ sessionId: string; expiresAt: number; authenticatedEmail: string } | null> => {
   const loginToken =
     getTrimmedQueryParam(req, LOGIN_LINK_QUERY_PARAM) ??
@@ -1875,7 +1594,6 @@ const tryRestorePublicEmailSessionFromLoginLink = async (
     employeeId,
     payload.authenticatedEmail,
     {
-      aglitAccess: referenceAccess,
       deviceId: requestedDeviceId ?? null,
       ttlMs: remainingTtlMs,
     }
@@ -1889,7 +1607,7 @@ const tryRestorePublicEmailSessionFromLoginLink = async (
   };
 };
 
-const resolveWorkspaceAuthenticatedEmail = async (
+const resolveDeviceAuthenticatedEmail = async (
   req: RemoteAccessRequest
 ): Promise<string | null> => {
   const trustedOAuthEmail = getTrustedOAuthEmail(req);
@@ -1920,11 +1638,11 @@ export const resolvePublicRouteAuthState = async (
   requestBody?: unknown
 ): Promise<PublicRouteResolvedAuthState> => {
   const host = req.get('Host') ?? undefined;
-  const expectedReferenceId = extractExpectedAglitReferenceId(req, requestBody ?? req.body);
+  
   const expectedDeviceId = extractExpectedDeviceId(req, requestBody ?? req.body);
   const requestApiKey = readRequestApiKey(req);
 
-  const { authMode, allowedEmailPatterns, referenceAccess } = await resolvePublicEmailAccess(
+  const { authMode, allowedEmailPatterns } = await resolvePublicEmailAccess(
     req,
     chatConfig,
     requestBody ?? req.body
@@ -1937,20 +1655,15 @@ export const resolvePublicRouteAuthState = async (
     sessionId,
     deviceId: sessionDeviceId,
     keyHint,
-    aglitAccess: sessionAglitAccess,
   } = await resolveSessionApiKey(req, res);
-  const normalizedSessionAglitAccess = normalizeAglitAccessForRequest(req, sessionAglitAccess);
+  
   const resolvedEmployeeId = req.employeeId!;
-  const scopedReferenceIdForValidation =
-    expectedReferenceId ??
-    normalizedSessionAglitAccess?.workspaceId ??
-    referenceAccess?.workspaceId ??
-    undefined;
+  
   const isRemoteScopedRequest = isRemoteScopedAuthRequest(req, requestBody ?? req.body);
 
   if (isRemoteScopedRequest) {
     const workspaceAuthenticatedEmail =
-      authenticatedEmail ?? (await resolveWorkspaceAuthenticatedEmail(req));
+      authenticatedEmail ?? (await resolveDeviceAuthenticatedEmail(req));
     if (
       workspaceAuthenticatedEmail &&
       (await isCurrentEmailAllowed(req, workspaceAuthenticatedEmail, allowedEmailPatterns))
@@ -1966,7 +1679,6 @@ export const resolvePublicRouteAuthState = async (
         sessionId: null,
         requiresApiKey: false,
         requiresEmail: false,
-        aglitAccess: normalizedSessionAglitAccess ?? referenceAccess ?? null,
       };
     }
 
@@ -1986,7 +1698,6 @@ export const resolvePublicRouteAuthState = async (
         sessionId: null,
         requiresApiKey: false,
         requiresEmail: false,
-        aglitAccess: referenceAccess,
       };
     }
 
@@ -1994,8 +1705,7 @@ export const resolvePublicRouteAuthState = async (
       req,
       res,
       resolvedEmployeeId,
-      host,
-      referenceAccess
+      host
     );
     if (
       restoredLoginSession &&
@@ -2015,7 +1725,6 @@ export const resolvePublicRouteAuthState = async (
         apiKey: null,
         authenticatedEmail: restoredLoginSession.authenticatedEmail,
         sessionId: restoredLoginSession.sessionId,
-        aglitAccess: referenceAccess,
         requiresApiKey: false,
         requiresEmail: false,
       };
@@ -2027,7 +1736,6 @@ export const resolvePublicRouteAuthState = async (
       apiKey: null,
       authenticatedEmail: null,
       sessionId: null,
-      aglitAccess: referenceAccess ?? normalizedSessionAglitAccess ?? null,
       requiresApiKey: false,
       requiresEmail: true,
     };
@@ -2045,7 +1753,6 @@ export const resolvePublicRouteAuthState = async (
       sessionId,
       requiresApiKey: false,
       requiresEmail: false,
-      aglitAccess: normalizedSessionAglitAccess ?? referenceAccess ?? null,
     };
   }
 
@@ -2063,7 +1770,7 @@ export const resolvePublicRouteAuthState = async (
       const created = getRemoteAccessService().createPublicChatEmailSession(
         resolvedEmployeeId,
         trustedOAuthEmail,
-        { aglitAccess: referenceAccess, deviceId: expectedDeviceId ?? null }
+        { deviceId: expectedDeviceId ?? null }
       );
       RemoteAccessAssetsServer.setPublicChatSessionCookie(res, created.sessionId, host);
       clearRequestApiKey(req);
@@ -2077,7 +1784,6 @@ export const resolvePublicRouteAuthState = async (
         sessionId: created.sessionId,
         requiresApiKey: false,
         requiresEmail: false,
-        aglitAccess: referenceAccess,
       };
     }
 
@@ -2085,8 +1791,7 @@ export const resolvePublicRouteAuthState = async (
       req,
       res,
       resolvedEmployeeId,
-      host,
-      referenceAccess
+      host
     );
     if (restoredLoginSession) {
       clearRequestApiKey(req);
@@ -2101,7 +1806,6 @@ export const resolvePublicRouteAuthState = async (
         sessionId: restoredLoginSession.sessionId,
         requiresApiKey: false,
         requiresEmail: false,
-        aglitAccess: referenceAccess,
       };
     }
 
@@ -2116,7 +1820,6 @@ export const resolvePublicRouteAuthState = async (
         apiKey: null,
         authenticatedEmail: null,
         sessionId: null,
-        aglitAccess: referenceAccess ?? normalizedSessionAglitAccess ?? null,
         requiresApiKey: false,
         requiresEmail: true,
       };
@@ -2132,7 +1835,6 @@ export const resolvePublicRouteAuthState = async (
       apiKey: null,
       authenticatedEmail: null,
       sessionId: null,
-      aglitAccess: referenceAccess ?? normalizedSessionAglitAccess ?? null,
       requiresApiKey: false,
       requiresEmail: true,
     };
@@ -2149,7 +1851,6 @@ export const resolvePublicRouteAuthState = async (
     sessionId,
     requiresApiKey: false,
     requiresEmail: false,
-    aglitAccess: normalizedSessionAglitAccess ?? referenceAccess ?? null,
   };
 };
 
@@ -2177,7 +1878,6 @@ const ensurePublicRouteAuth = async (
     authenticatedEmail: authState.authenticatedEmail,
     sessionId: authState.sessionId,
     ...(authState.keyHint ? { keyHint: authState.keyHint } : {}),
-    aglitAccess: authState.aglitAccess,
   };
 };
 
@@ -2197,7 +1897,6 @@ const createPublicRouteAuthSession = async (
   const {
     authMode: resolvedAuthMode,
     allowedEmailPatterns,
-    referenceAccess,
   } = await resolvePublicEmailAccess(req, chatConfig, body ?? null);
   let authMode = resolvedAuthMode;
   const runEmailAuthFlow = async (): Promise<void> => {
@@ -2216,7 +1915,7 @@ const createPublicRouteAuthSession = async (
         const created = getRemoteAccessService().createPublicChatEmailSession(
           resolvedEmployeeId,
           trustedOAuthEmail,
-          { aglitAccess: referenceAccess, deviceId: expectedDeviceId ?? null }
+          { deviceId: expectedDeviceId ?? null }
         );
         RemoteAccessAssetsServer.setPublicChatSessionCookie(res, created.sessionId, host);
         res.status(201).json({
@@ -2227,13 +1926,12 @@ const createPublicRouteAuthSession = async (
           authenticatedEmail: trustedOAuthEmail,
           sessionId: created.sessionId,
           expiresAt: created.expiresAt,
-          aglitAccess: referenceAccess,
         });
         return;
       }
 
       if (body?.pairing !== undefined && await handleRemoteDevicePairing(req, res, body,
-        trustedOAuthEmail, resolvedEmployeeId, referenceAccess)) return;
+        trustedOAuthEmail, resolvedEmployeeId)) return;
 
       const encryptionPublicKey =
         typeof body?.encryptionPublicKey === 'string' ? body.encryptionPublicKey.trim() : '';
@@ -2248,7 +1946,7 @@ const createPublicRouteAuthSession = async (
         return;
       }
 
-      const remoteSessionBootstrap = await resolveWorkspaceRemoteSessionBootstrap(
+      const remoteSessionBootstrap = await resolveDeviceRemoteSessionBootstrap(
         req,
         res,
         trustedOAuthEmail,
@@ -2271,9 +1969,7 @@ const createPublicRouteAuthSession = async (
           authenticatedEmail: trustedOAuthEmail,
           deviceId: expectedDeviceId,
           resolvedEmployeeId,
-          referenceAccess,
         })),
-        aglitAccess: referenceAccess,
         ...(remoteSessionBootstrap ?? {}),
       });
       return;
@@ -2342,7 +2038,7 @@ const createPublicRouteAuthSession = async (
       const created = getRemoteAccessService().createPublicChatEmailSession(
         resolvedEmployeeId,
         normalizedEmail,
-        { aglitAccess: referenceAccess, deviceId: expectedDeviceId ?? null }
+        { deviceId: expectedDeviceId ?? null }
       );
       RemoteAccessAssetsServer.setPublicChatSessionCookie(res, created.sessionId, host);
       res.status(201).json({
@@ -2353,7 +2049,6 @@ const createPublicRouteAuthSession = async (
         authenticatedEmail: normalizedEmail,
         sessionId: created.sessionId,
         expiresAt: created.expiresAt,
-        aglitAccess: referenceAccess,
       });
       return;
     }
@@ -2371,7 +2066,7 @@ const createPublicRouteAuthSession = async (
       return;
     }
 
-    const remoteSessionBootstrap = await resolveWorkspaceRemoteSessionBootstrap(
+    const remoteSessionBootstrap = await resolveDeviceRemoteSessionBootstrap(
       req,
       res,
       normalizedEmail,
@@ -2395,9 +2090,7 @@ const createPublicRouteAuthSession = async (
         authenticatedEmail: normalizedEmail,
         deviceId: expectedDeviceId,
         resolvedEmployeeId,
-        referenceAccess,
       })),
-      aglitAccess: referenceAccess,
       ...(remoteSessionBootstrap ?? {}),
     });
   };
@@ -2526,7 +2219,7 @@ export const handleCreatePublicRouteAuthSession = async (
     if (await handleDeviceRemoteRouteAuthSessionCreate(req, res, body)) {
       return;
     }
-    const employeeId = await resolveWorkspaceAuthEmployeeId(req);
+    const employeeId = await resolveDeviceAuthEmployeeId(req);
     if (!employeeId) {
       res.status(400).json({
         error: 'invalid_request',
@@ -2573,23 +2266,22 @@ export const handleGetEstablishedRemoteAuthSession = async (
       res.status(400).json({ authenticated: false, reason: 'explicit_device_required' });
       return;
     }
-    const referenceAccess = await resolveReferenceAccessForRequest(req);
+    
     const allowedEmailPatterns = normalizeAllowedEmailPatterns({
-      allowedEmailPatterns: referenceAccess?.remoteAccessAllowedEmailPatterns ?? [],
+      allowedEmailPatterns: [],
     });
     if (!(await isCurrentEmailAllowed(req, authenticatedEmail, allowedEmailPatterns))) {
       res.status(403).json({ authenticated: false, reason: 'email_not_allowed' });
       return;
     }
-    const resolvedEmployeeId = await resolveWorkspaceAuthEmployeeId(req);
+    const resolvedEmployeeId = await resolveDeviceAuthEmployeeId(req);
     const ownerSession = await resolveScopedOwnerSessionPayload(req);
     identityProofResponse(req, res);
     res.json({
       ...buildRemoteSessionAuthSuccessPayload(session, token, ownerSession),
       ...(await buildRemoteResolvedContextPayload({
-        authenticatedEmail, deviceId, resolvedEmployeeId, referenceAccess,
+        authenticatedEmail, deviceId, resolvedEmployeeId,
       })),
-      aglitAccess: referenceAccess,
     });
   } catch (error) {
     console.error('[RemoteAccessAuth] Failed to read encrypted established session:', error);
@@ -2615,7 +2307,7 @@ export const handleGetPublicRouteAuthState = async (
     if (await handleDeviceRemoteRouteAuthState(remoteReq, res)) {
       return;
     }
-    const employeeId = await resolveWorkspaceAuthEmployeeId(remoteReq);
+    const employeeId = await resolveDeviceAuthEmployeeId(remoteReq);
     if (!employeeId) {
       res.status(400).json({
         error: 'invalid_request',
@@ -2624,7 +2316,7 @@ export const handleGetPublicRouteAuthState = async (
       return;
     }
     const { chatConfig } = await RemoteAccessAssetsServer.loadChatResources(employeeId);
-    const { allowedEmailPatterns, referenceAccess } = await resolvePublicEmailAccess(
+    const { allowedEmailPatterns } = await resolvePublicEmailAccess(
       remoteReq,
       chatConfig
     );
@@ -2675,7 +2367,6 @@ export const handleGetPublicRouteAuthState = async (
         authenticatedEmail: authResult.authenticatedEmail,
         deviceId: extractExpectedDeviceId(remoteReq, null),
         resolvedEmployeeId: employeeId,
-        referenceAccess: authResult.aglitAccess ?? referenceAccess ?? null,
       })),
       ...(authResult.sessionId ? { sessionId: authResult.sessionId } : {}),
       ...(authResult.sessionId && sessionOwnerToken
@@ -2696,7 +2387,6 @@ export const handleGetPublicRouteAuthState = async (
               : {}),
           }
         : {}),
-      aglitAccess: authResult.aglitAccess ?? referenceAccess ?? null,
     });
   } catch (error) {
     console.error('❌ [RemoteAccessAuth] Failed to validate session:', error);
@@ -2711,7 +2401,6 @@ export const handleGetPublicRouteAuthState = async (
               stack: error instanceof Error ? error.stack : null,
               host: remoteReq.get('host') ?? null,
               employeeId: remoteReq.employeeId ?? null,
-              workspaceId: extractExpectedAglitReferenceId(remoteReq) ?? null,
               deviceId: extractExpectedDeviceId(remoteReq) ?? null,
               sessionId: getPublicChatSessionIdFromRequest(remoteReq),
             },

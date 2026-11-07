@@ -11,10 +11,8 @@ import {
 import { getPublicApiBaseUrl } from "../../config/remote-config";
 import { FileStorageManager } from "../core/file-storage-manager";
 import { RemoteAccessService } from "../remote/remote-access-service";
-import { resolveWorkspaceScope } from "../tool/first-party-providers/system/tools/workspace-scope";
-import { getManagedWorkspaceDeviceAssignments } from "../workspace/workspace-service";
 import type { ToolExecutionContext } from "../tool/tool-provider-types";
-import { resolveEmployeeActor } from "./employee-directory";
+import { privateEmployeeRoster } from "./private-employee-tools";
 
 /** Queue on the public control plane; never dispatch through the offline guest. */
 export async function requestEmployeeVmRestart(
@@ -28,18 +26,9 @@ export async function requestEmployeeVmRestart(
   const sourceDeviceId = await container
     .resolve(RemoteAccessService)
     .getRegisteredDeviceId();
-  const workspace = await resolveWorkspaceScope(storage, {}, context);
-  if (!workspace.workspaceId) throw new Error("Employee team unavailable");
-  const assignments = await getManagedWorkspaceDeviceAssignments(
-    storage,
-    workspace.workspaceId,
-    sourceDeviceId,
-  );
-  if (
-    !resolveEmployeeActor(assignments, context.employeeId, sourceDeviceId) ||
-    !assignments.some((entry) => entry.employeeId === employeeId)
-  )
-    throw new Error("Same-team employee required");
+  const roster = await privateEmployeeRoster(storage, context);
+  if (roster.employees.filter(entry => entry.employeeId === employeeId).length !== 1)
+    throw new Error("Unique current private employee required");
   const identity = readManagedDeviceIdentity(
     storage.userDataPath,
     sourceDeviceId,

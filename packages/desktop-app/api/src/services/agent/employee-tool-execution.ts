@@ -3,7 +3,6 @@ import { executeToolCall } from '@aglit-ai/runtime-api/provider/tools';
 import { createToolApprovalRequestLifetime } from './tool-approval-request-lifetime';
 import { customerGuestConsoleReceipt } from '../sdk/customer-guest-console-principal';
 import { isAuthenticatedLocalSdkRequest } from '../sdk/local-sdk-authorization';
-import { getAuthenticatedEmployeeTaskDelegation, getAuthenticatedEmployeeCapacity, getAuthenticatedEmployeeTaskDiscovery } from '../../middleware/employee-task-principal';
 import * as crypto from 'crypto';
 import { Request, Response } from 'express';
 import * as fs from 'fs';
@@ -379,32 +378,8 @@ export class EmployeeToolExecution {
 
 
   async executeAgentTool(req: Request, res: Response) {
-    if (req.body?.method === 'employee/tasks') {
-      const request = getAuthenticatedEmployeeTaskDiscovery(req);
-      if (!request)
-        return res.status(403).json({ error: 'Authenticated employee discovery scope required' });
-      try {
-        const { readEmployeeTaskDiscovery } = await import('../devices/employee-task-discovery');
-        return res
-          .setHeader('Cache-Control', 'no-store')
-          .json({ discovery: await readEmployeeTaskDiscovery(request) });
-      } catch {
-        return res.status(503).json({ error: 'Employee task discovery unavailable' });
-      }
-    }
-    if (req.body?.method === 'employee/capacity') {
-      const scope = getAuthenticatedEmployeeCapacity(req);
-      if (!scope)
-        return res.status(403).json({ error: 'Authenticated employee capacity scope required' });
-      try {
-        const { readEmployeeCapacity } = await import('../devices/employee-capacity');
-        return res
-          .setHeader('Cache-Control', 'no-store')
-          .json({ capacity: await readEmployeeCapacity(scope) });
-      } catch {
-        return res.status(503).json({ error: 'Employee capacity unavailable' });
-      }
-    }
+    
+    
     const executeStart = Date.now();
     let toolExecutionIdForNonStreaming: string | null = null;
     let pendingToolExecutionIdFromApproval: string | null = null;
@@ -724,7 +699,7 @@ export class EmployeeToolExecution {
 
       const generatedInputValidation = stableId.startsWith('p1_')
         ? validateGeneratedToolInput(stableId, args, {
-            authenticatedEmployeeDelegation: Boolean(getAuthenticatedEmployeeTaskDelegation(req)),
+            authenticatedEmployeeDelegation: Boolean(undefined),
           })
         : null;
       if (generatedInputValidation && !generatedInputValidation.ok) {
@@ -1128,7 +1103,7 @@ export class EmployeeToolExecution {
       const requiresRuntimeApproval = shouldRequireRuntimeToolApproval({
         credentialConsumption,
         consumerApprovalMode: consumerMode ?? undefined,
-        authenticatedEmployeeTaskDelegation: Boolean(getAuthenticatedEmployeeTaskDelegation(req)),
+        authenticatedEmployeeTaskDelegation: Boolean(undefined),
         requiresApproval,
         enforceActionPolicy: toolApprovalMode === 'intelligent',
         enableDesktopApprovals,
@@ -2020,7 +1995,7 @@ export class EmployeeToolExecution {
         const executionContext = {
           // Only the native approval resolution above may authorize credential consumption.
           approvedExecution: approvalStatusForMetadata === 'approved',
-          employeeTaskDelegation: getAuthenticatedEmployeeTaskDelegation(req),
+          employeeTaskDelegation: undefined,
           id: toolExecutionId ?? crypto.randomUUID(),
           persistExecution: persistToolExecutionRequested,
           employeeId,
