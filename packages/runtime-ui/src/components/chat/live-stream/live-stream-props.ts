@@ -105,6 +105,8 @@ export interface LiveStreamWindowBaseProps {
   hideWindowHeader?: boolean;
   /** Hide device chrome in a room monitor; expanded controls retain their selector. */
   showDeviceSelector?: boolean;
+  /** Fixed read-only embeds follow their explicit event, not a remembered peripheral. */
+  lockStreamTarget?: boolean;
   /** Additional CSS classes */
   className?: string;
   /**
