@@ -8,6 +8,7 @@ const origin='https://aglit.ai',maximumBytes=128*1024**2,maximumFile=32*1024**2;
 const headerNames=['content-security-policy','strict-transport-security','referrer-policy','x-content-type-options','x-frame-options','permissions-policy','cross-origin-resource-policy'];
 const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json','.xml':'application/xml','.txt':'text/plain; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp','.ico':'image/x-icon','.woff':'font/woff','.woff2':'font/woff2','.ttf':'font/ttf','.mp4':'video/mp4','.webm':'video/webm','.wasm':'application/wasm'};
 const need=(v,message)=>{if(!v)throw Error(message||'Private website mirror unavailable');};
+const sameFiles=(a,b)=>JSON.stringify(Object.entries(a).sort(([x],[y])=>x<y?-1:x>y?1:0))===JSON.stringify(Object.entries(b).sort(([x],[y])=>x<y?-1:x>y?1:0));
 const sha=b=>crypto.createHash('sha256').update(b).digest('hex');
 const closed=(v,keys)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).sort().join(',')===keys.slice().sort().join(',');
 function directory(file,create=false){
@@ -134,21 +135,22 @@ async function publish(){
  try{
   const previous=selection(),prepared=selection('prepared.json');
   if(prepared){
-   need(JSON.stringify(prepared.manifest)===JSON.stringify(manifest)&&JSON.stringify(inventory(prepared.root))===JSON.stringify(manifest.files),'Prepared website differs from production');
+   need(JSON.stringify(prepared.manifest)===JSON.stringify(manifest)&&sameFiles(inventory(prepared.root),manifest.files),'Prepared website differs from production');
    if(activate)fs.renameSync(path.join(state,'prepared.json'),path.join(state,'current.json'));
    console.log(JSON.stringify({kind:'aglit-private-production-web-mirror-v1',sourceCommit:identity.revision,files:Object.keys(files).length,productionBytesVerified:true,securityInspection:'passed',published:activate,prepared:!activate,reused:true}));return;
   }
   if(previous&&JSON.stringify(previous.manifest)===JSON.stringify(manifest)){console.log(JSON.stringify({kind:'aglit-private-production-web-mirror-v1',sourceCommit:identity.revision,files:Object.keys(files).length,productionBytesVerified:true,securityInspection:'passed',reused:true}));return;}
   const slot=previous?.current.slot==='a'?'b':'a',destination=path.join(state,'content-'+slot),temporary=destination+'.preparing';
-  need(!fs.existsSync(temporary),'Prior mirror preparation remains protected');
+  const resume=fs.existsSync(temporary);if(resume)need(sameFiles(inventory(temporary),files),'Prior mirror preparation remains protected');
   need(!fs.existsSync(destination)&&!fs.existsSync(path.join(state,'manifest-'+slot+'.json')),'Inactive mirror snapshot remains protected');
-  fs.mkdirSync(temporary,{mode:0o700});
+  if(!resume)fs.mkdirSync(temporary,{mode:0o700});
   for(const [name,row]of Object.entries(files)){
+   if(resume)continue;
    const bytes=read(name.startsWith('__console/')&&appSource?path.join(appSource,...name.slice(10).split('/')):path.join(source,...name.split('/')));need(bytes.length===row.bytes&&sha(bytes)===row.sha256);
    const out=path.join(temporary,...name.split('/'));fs.mkdirSync(path.dirname(out),{recursive:true,mode:0o700});fs.writeFileSync(out,bytes,{flag:'wx',mode:0o600});
   }
   const reread=inventory(source);if(appSource)for(const [name,row]of Object.entries(inventory(appSource)))reread['__console/'+name]=row;
-  need(JSON.stringify(reread)===JSON.stringify(files)&&JSON.stringify(inventory(temporary))===JSON.stringify(files),'Website changed during publication');
+  need(sameFiles(reread,files)&&sameFiles(inventory(temporary),files),'Website changed during publication');
   fs.renameSync(temporary,destination);const bytes=Buffer.from(JSON.stringify(manifest)+'\n');
   fs.writeFileSync(path.join(state,'manifest-'+slot+'.json'),bytes,{flag:'wx',mode:0o600});
   const pointer=path.join(state,'current.next.json');fs.writeFileSync(pointer,JSON.stringify({version:1,slot,manifestSha256:sha(bytes)})+'\n',{flag:'wx',mode:0o600});fs.renameSync(pointer,path.join(state,activate?'current.json':'prepared.json'));
