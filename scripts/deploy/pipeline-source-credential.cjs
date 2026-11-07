@@ -18,9 +18,7 @@ if (require.main === module) {
   try {
     const input = fs.readFileSync(0, 'utf8'); if (input.length > 4096) throw Error('Credential request too large');
     const output = credentials(process.argv[2], input, () => {
-      const executable = process.env.AGLIT_PIPELINE_SOURCE_GITHUB_EXECUTABLE;
-      if (!executable || !path.isAbsolute(executable)) throw Error('Existing GitHub identity unavailable');
-      return execFileSync(executable, ['auth','token','--hostname','github.com'], { encoding:'utf8', stdio:['ignore','pipe','pipe'], timeout:15000, maxBuffer:4096, env:{...process.env,GH_PROMPT_DISABLED:'1'} }).trim();
+      return require('../dev/deployer-secrets.cjs').readSecretText('github-source-token').trim();
     });
     // Git alone consumes this pipe. Never log or persist the credential.
     process.stdout.write(output);
