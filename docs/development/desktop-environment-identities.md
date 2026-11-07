@@ -51,3 +51,12 @@ The opt-in producer currently qualifies the Desktop runtime, independently of th
 The native bootstrap loads the compiled environment initializer before starting the runtime supervisor. The supervisor and each generation share the signed descriptor; profile isolation therefore applies before any storage selection, including early startup failures.
 
 A fresh validated scoped package creates its persistent local employee assignment with current defaults and the canonical per-account-origin native computer identity. This grants no account session, remote enrollment or device authorization. Once an origin has an original enrolled profile, another directory is rejected before state initialization; launch with that original profile only after its existing runtime has drained. Account sign-in and remote enablement retain their normal protected bootstrap and approval flow.
+
+Scoped Desktop account login also pins the environment's registered public Google
+Login and Tools Web client IDs through the shared environment helper, before the
+supervisor starts. The renderer uses the same Login client. Conflicting ambient
+client IDs fail closed; production defaults are unchanged. No OAuth client secret
+is embedded in the descriptor or package. Code exchange remains on the selected
+account server through the existing protected callback/state flow. Verify the
+actual provider page and completed callback; correct registration alone does not
+prove that a native package selected that client.
