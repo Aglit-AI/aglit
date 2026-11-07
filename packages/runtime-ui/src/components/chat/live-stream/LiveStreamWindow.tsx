@@ -133,6 +133,7 @@ const VisibleLiveStreamWindow = memo(function VisibleLiveStreamWindow({
   showAuditFramesByDefault = false,
   hideWindowHeader = false,
   showDeviceSelector = true,
+  lockStreamTarget = false,
   onTerminalInput,
   className,
   startFrame,
@@ -389,6 +390,7 @@ const VisibleLiveStreamWindow = memo(function VisibleLiveStreamWindow({
           onToggleFullscreen={onToggleFullscreen}
           isFullscreenOverride={isFullscreenOverride}
           fullBleed={fullBleed}
+          lockStreamTarget={lockStreamTarget}
           showDeviceSelector={showDeviceSelector}
           showDesktopActionControls={showDesktopActionControls}
           showAppPickerControl={showAppPickerControl}
@@ -503,6 +505,7 @@ const VisibleLiveStreamWindow = memo(function VisibleLiveStreamWindow({
           onToggleFullscreen={onToggleFullscreen}
           isFullscreenOverride={isFullscreenOverride}
           fullBleed={fullBleed}
+          lockStreamTarget={lockStreamTarget}
           showDeviceSelector={showDeviceSelector}
           showDesktopActionControls={showDesktopActionControls}
           showAppPickerControl={showAppPickerControl}

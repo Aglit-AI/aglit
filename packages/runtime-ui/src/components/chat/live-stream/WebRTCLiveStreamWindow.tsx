@@ -206,6 +206,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     showDesktopActionControls = true,
     showAppPickerControl = true,
     showDeviceSelector = true,
+    lockStreamTarget = false,
     isDemoComputer = false,
     onAskMillyAboutHiring,
     deviceId: suppliedDeviceId,
@@ -288,7 +289,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     ? (assignedDevices.ownerEmployeeId ?? deviceOwnerEmployeeId ?? undefined)
     : suppliedEmployeeId;
   const deviceId = suppliedDeviceId ?? assignedDevices.primaryLaptopDeviceId;
-  const registeredDeviceId =
+  const registeredDeviceId = lockStreamTarget ? (event.registeredDeviceId ?? null) :
     assignedDevices.selectedId && assignedDevices.selectedId !== deviceId
       ? assignedDevices.selectedId
       : null;
