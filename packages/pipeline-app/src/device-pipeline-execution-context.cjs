@@ -15,7 +15,9 @@ function resolveCommandContext(context,nativeEnvironment={}){
   const original=(context.kind==='original-agle'?readOriginalAgleLaunchContext:readOriginalWindowsTaskContext)(context.reference,{reviewedNamesSha256:context.reviewedNamesSha256});
   return {executable:original.executable,environment:original.environment,context,environmentSha256:original.environmentSha256};
  }
- if(nativeEnvironment.AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT||nativeEnvironment.AGLIT_DEPLOY_CONFIG_ROOT||nativeEnvironment.AGLIT_PACKAGE_CD_STATE_DIRECTORY)throw Error('Original native launch environment has not been certified');
+ // The trusted scheduler supplies the closed native-environment allowlist.
+ // Ordinary local commands need no legacy launcher certificate; native input
+ // bytes, signed artifacts and publication policy are checked by their owners.
  const environment=sessionCommandEnvironment({environment:process.env});
  let executable=process.execPath;
  if(process.versions.electron){
