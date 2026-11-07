@@ -1,4 +1,4 @@
-import type { TeamSecuritySnapshot } from '../../utils/teamSecurity';
+import type { TeamSecuritySnapshot } from './index';
 import type { createTeamAccessClient } from '@aglit-ai/runtime-api/provider/teams';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 import type { managementComponents } from '../../../../shared-ui/src/management/index';
