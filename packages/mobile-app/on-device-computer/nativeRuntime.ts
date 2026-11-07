@@ -1,3 +1,4 @@
+import { NativeModules } from 'react-native';
 import { browseNativeProjectDirectory } from './nativeProjectDirectory';
 import {mobileAccountServerController} from './accountServer';
 import { describeMobileSshAccess } from './mobileSsh';
@@ -105,7 +106,7 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
     if (object(input.body) && input.operationId !== 'executeAgentTool') {
       const body = input.body;
       if ((body.employeeId !== undefined && body.employeeId !== sessions.employeeId) || (input.operationId !== 'updateAgentModelSelection' && body.model !== undefined && body.model !== options.state().model) ||
-          (body.provider !== undefined && body.provider !== (options.state().provider ?? 'codex'))) throw new Error('Foreign mobile provider scope denied');
+          (input.operationId !== 'updateAgentModelSelection' && body.provider !== undefined && body.provider !== (options.state().provider ?? 'codex'))) throw new Error('Foreign mobile provider scope denied');
       if (typeof body.sessionId === 'string') sessions.conversation(body.sessionId);
       if (body.forkSessionId !== undefined || body.context !== undefined || body.autoApproveTools === true ||
           (Array.isArray(body.attachments) && body.attachments.length)) throw new Error('This mobile operation is not supported yet');
@@ -222,7 +223,19 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
       if(typeof section!=='string'||!fields[section]||Object.keys(args).some(key=>!['action','employee_id','section',...(write?fields[section]:[])].includes(key)))throw Error('Invalid native settings fields');
       if(write&&section==='overview')throw Error('Agent overview is read-only');
       if(!write){
-        if(section==='overview'){const input:PrivateNativeRuntimeRequest={version:1,operationId:'getAgent',pathParams:{employeeId:sessions.employeeId},query:{}};admit(input);return {action:args.action,success:true,employeeId:sessions.employeeId,agent:agent()};}
+        if(section==='overview'){
+          const input:PrivateNativeRuntimeRequest={version:1,operationId:'getAgent',pathParams:{employeeId:sessions.employeeId},query:{}};
+          admit(input);
+          if (__DEV__) {
+            const source = NativeModules.SourceCode?.scriptURL ?? NativeModules.SourceCode?.getConstants?.()?.scriptURL;
+            try {
+              const url = new URL(source);
+              console.info('[AgentSettingsSource]', { revision: 'overview-local-provider-2', bundle: url.origin + url.pathname,
+                platform: url.searchParams.get('platform'), dev: url.searchParams.get('dev') });
+            } catch { /* An embedded bundle may not expose a development URL. */ }
+          }
+          return {action:args.action,success:true,employeeId:sessions.employeeId,agent:agent()};
+        }
         if(section==='name')return {action:args.action,success:true,employeeId:sessions.employeeId,name:options.state().assistant_name};
         if(section==='prompt')return {action:args.action,success:true,employeeId:sessions.employeeId,systemPrompt:options.state().system_prompt??''};
         if(section==='approvals')return {action:args.action,success:true,employeeId:sessions.employeeId,settings:{enableAutopilotByDefault:options.settings?.().enableAutopilotByDefault??false,riskInstructions:options.settings?.().riskInstructions??''}};
