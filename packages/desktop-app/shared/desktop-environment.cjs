@@ -19,4 +19,8 @@ function rendererEnvironment(environment) {
   VITE_PUBLIC_DOMAIN:new URL(identity.appOrigin).hostname,VITE_PUBLIC_API_URL:identity.appOrigin+'/api',
   VITE_PUBLIC_API_BASE_URL:identity.appOrigin+'/api',VITE_APP_ORIGIN:identity.appOrigin,VITE_APP_SCHEME:identity.scheme};
 }
-module.exports={descriptor,validate,runtimePorts,rendererEnvironment};
+function macPublisherRequirement(environment) {
+ const appId=environment?descriptor(environment).appId:'ai.aglit.desktop';
+ return '=identifier "'+appId+'" and anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"';
+}
+module.exports={descriptor,validate,runtimePorts,rendererEnvironment,macPublisherRequirement};

@@ -3897,6 +3897,8 @@ const buildSdkXpcLaunchAgentPlist = (options: {
     <string>${options.serviceName}</string>
     <key>AGLIT_SDK_ALLOWED_TEAM_ID</key>
     <string>${allowedTeamId}</string>
+    <key>AGLIT_SDK_ALLOWED_PARENT_IDS</key>
+    <string>${getElectronAppId()}</string>
     ${
       options.allowUnsignedClient
         ? `

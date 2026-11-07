@@ -2523,7 +2523,7 @@ export class RuntimeGenerationSupervisor {
       // Verification is asynchronous and bounded, leaving serving API/Codex owners running.
       await new Promise<void>((resolve, reject) => {
         execFile('/usr/bin/codesign', ['--verify', '--deep', '--strict', '-R',
-          '=identifier "ai.aglit.desktop" and anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"', generation.appPath],
+          require('../../../../shared/desktop-environment.cjs').macPublisherRequirement(process.env.AGLIT_DESKTOP_ENVIRONMENT), generation.appPath],
         { timeout: 30000, maxBuffer: 262144 }, error => error ? reject(new Error('Public native worker publisher verification failed')) : resolve());
       });
       assertCurrent();
@@ -4500,7 +4500,7 @@ export class RuntimeGenerationSupervisor {
       }
       const signature = process.platform === 'darwin'
         ? spawnSync('/usr/bin/codesign', ['--verify', '--deep', '--strict', '-R',
-            '=identifier "ai.aglit.desktop" and anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"', this.appPath],
+            require('../../../../shared/desktop-environment.cjs').macPublisherRequirement(process.env.AGLIT_DESKTOP_ENVIRONMENT), this.appPath],
             { stdio: 'pipe', timeout: 120_000 })
         : spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(
             "$ErrorActionPreference='Stop';$s=Get-AuthenticodeSignature -LiteralPath $env:AGLIT_INITIAL_DESKTOP_EXECUTABLE;if($s.Status -eq 'NotSigned'){'unsigned'}elseif($s.Status -ne 'Valid' -or $s.SignerCertificate.Subject -notmatch '(?:^|,\\s*)CN=Aglit AI(?:,|$)'){throw 'Original Aglit Desktop publisher invalid'}", 'utf16le').toString('base64')],
