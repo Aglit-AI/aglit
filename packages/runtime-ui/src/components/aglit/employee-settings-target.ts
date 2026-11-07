@@ -12,8 +12,10 @@ export async function resolveEmployeeSettingsTarget(deviceId: string): Promise<{
     if (!local.success || local.isError || typeof identity?.deviceId !== 'string' ||
         typeof identity.employeeId !== 'string' || !identity.employeeId.trim())
       throw Error(local.error || 'Original desktop identity unavailable');
-    if (identity.deviceId === deviceId)
-      return {deviceId,employeeId:identity.employeeId,local:true};
+    // The native header also presents this exact installed employee as agent:<id>.
+    // Resolve that presentation alias from the tool result, never from a label.
+    if (identity.deviceId === deviceId || deviceId === `agent:${identity.employeeId}`)
+      return {deviceId:identity.deviceId,employeeId:identity.employeeId,local:true};
   }
   const result = await p1_systemTools.system({action:'get_device_metadata'},
     'Read selected employee identity',{deviceId,persistExecution:false});
