@@ -17,7 +17,10 @@ function publicWindowsDesktopResources(repo,config){
  need(crypto.createHash('sha256').update(bytes).digest('hex')===pin&&bytes.equals(derivePublicFleetExclusions(registry)));
  need(Array.isArray(config.extraResources)&&!config.extraResources.some(row=>['customer-fleet-public-keys.json','customer-host-entry.json','customer-windows-guest-baseline.json'].includes(row?.to)));
  const placeholders=config.extraResources.filter(row=>row?.to==='workspaces');
- need(placeholders.length===1&&Object.keys(placeholders[0]).sort().join(',')==='filter,from,to'&&placeholders[0].from==='resources/workspaces'&&JSON.stringify(placeholders[0].filter)==='[".keep"]'&&git(['show',source+':packages/desktop-app/resources/workspaces/.keep']).length===0);
+ need(placeholders.length===1&&Object.keys(placeholders[0]).sort().join(',')==='filter,from,to'&&placeholders[0].from==='resources/workspaces'&&JSON.stringify(placeholders[0].filter)==='[".keep"]');
+ const placeholderPath='packages/desktop-app/resources/workspaces/.keep';
+ const placeholderEntry=git(['ls-tree','-z',source,'--',placeholderPath]).toString();
+ need(placeholderEntry===''||/^100644 blob [a-f0-9]{40}\t/.test(placeholderEntry)&&git(['show',source+':'+placeholderPath]).length===0);
  const verifyInputs=()=>{
   
   need(git(['rev-parse','HEAD']).toString().trim()===source&&!git(['status','--porcelain','--untracked-files=no']).toString().trim()&&git(['show',source+':'+relative]).equals(registry)&&custody.heldBytes(path.join(repo,relative),1048576).equals(registry)&&custody.heldBytes(input,262144).equals(bytes));
