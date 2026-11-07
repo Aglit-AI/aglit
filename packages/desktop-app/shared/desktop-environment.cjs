@@ -23,4 +23,16 @@ function macPublisherRequirement(environment) {
  const appId=environment?descriptor(environment).appId:'ai.aglit.desktop';
  return '=identifier "'+appId+'" and anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"';
 }
-module.exports={descriptor,validate,runtimePorts,rendererEnvironment,macPublisherRequirement};
+// Package metadata is the scope authority; an environment variable alone is not.
+function packagedDescriptor() {
+ if (!process.versions.electron || process.defaultApp || process.type !== 'browser' || !process.resourcesPath) return null;
+ const fs=require('node:fs'),path=require('node:path');
+ const root=path.join(process.resourcesPath,fs.existsSync(path.join(process.resourcesPath,'app.asar'))?'app.asar':'app');
+ const metadata=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8'));
+ if (!metadata.aglitDesktopEnvironment) return null;
+ const identity=validate(metadata.aglitDesktopEnvironment);
+ if (!require('electron').app.isPackaged || process.env.AGLIT_DESKTOP_ENVIRONMENT !== identity.environment)
+  throw Error('Initialized packaged Desktop environment required');
+ return identity;
+}
+module.exports={descriptor,validate,runtimePorts,rendererEnvironment,macPublisherRequirement,packagedDescriptor};

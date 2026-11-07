@@ -56,6 +56,12 @@ if(selected){
   if (!supervised || !relative || path.isAbsolute(relative) || relative === '..' || relative.startsWith('..' + path.sep))
    throw Error('Desktop Chromium profile must remain inside its environment storage root.');
  }
+ // A new default directory must not silently create a second native device for
+ // an origin already enrolled by the original source/installed profile.
+ const nativeRecord = path.join(appData, 'Aglit Computer Use', 'native-devices',
+  createHash('sha256').update(selected.appOrigin).digest('hex') + '.json');
+ if (packaged && fs.existsSync(nativeRecord) && !isOriginalEnvironmentProfile(profile, selected))
+  throw Error('Original enrolled Desktop environment profile required');
  const scopedPorts = runtimePorts(selected.environment);
  // Native supervisors allocate private generation ports behind the stable scoped listeners.
  // Preserve their child settings; this does not grant transport or account authorization.
