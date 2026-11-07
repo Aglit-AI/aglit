@@ -1,3 +1,4 @@
+import { useProjectEmployeeIdentity } from './useProjectEmployeeIdentity';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { p1_systemTools } from '../../../generated/tool-client';
 
@@ -22,9 +23,7 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
   const writes = useRef(Promise.resolve());
   const path = selection.scope === scope ? selection.path : read(scope) ?? readProjects(scope)[0] ?? null;
   const projects = selection.scope === scope ? selection.projects : readProjects(scope);
-  // root-agent is a template, never the installed employee on a native device.
-  const requestedEmployeeId = context?.employeeId?.trim();
-  const employeeId = requestedEmployeeId && requestedEmployeeId !== 'root-agent' ? requestedEmployeeId : null;
+  const employeeId = useProjectEmployeeIdentity(context?.employeeId);
   const deviceId = context?.deviceId ?? undefined, teamId = context?.teamId;
   const persist = useCallback((next: string | null, projects: string[]) => {
     setSelection({scope,path:next,projects});
