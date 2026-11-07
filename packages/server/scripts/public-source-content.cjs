@@ -23,7 +23,13 @@ function publicSourceContent(file, bytes) {
       (_, field) => { count++; return field + "'notifications@service.invalid'"; });
     if (count !== 1) throw Error('Public notification identity projection requires review');
   }
+  if (name.endsWith('/public-api/src/worker/email-login-shared.ts')) {
+    let count = 0;
+    text = text.replace(/(const EMAIL_LOGIN_FROM\s*=\s*)(['"])[^'"\r\n]*\2/g,
+      (_, declaration) => { count++; return declaration + "'notifications@service.invalid'"; });
+    if (count !== 1) throw Error('Public email sender projection requires review');
+  }
   return text;
 }
-const isPrivateIdentitySource = file => /\/public-api\/src\/worker\/(?:review-login-accounts|public-api-worker|notification-capability-worker)\.ts$/.test(file.replaceAll('\\','/'));
+const isPrivateIdentitySource = file => /\/public-api\/src\/worker\/(?:review-login-accounts|public-api-worker|notification-capability-worker|email-login-shared)\.ts$/.test(file.replaceAll('\\','/'));
 module.exports = { publicSourceContent, isPrivateIdentitySource };
