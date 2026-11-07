@@ -1,3 +1,4 @@
+import { EmployeeRemovalDialog } from './EmployeeRemovalDialog';
 import { EmployeeDeviceList } from './EmployeeDeviceList';
 import { HoverScrollTitle } from '../chat/shared/HoverScrollTitle';
 import type { EmployeeDeviceInventoryState } from './useEmployeeDeviceInventory';
@@ -90,10 +91,8 @@ export function ComputerEmployeeOptions({ source, onClose, inventory }: { source
       {computer.canStop && source.stop && <button type="button" disabled={busy} onClick={() => void act(computer.id, 'stop')}
         title={`Shut down ${computer.name}`} aria-label={`Shut down ${computer.name}`} className="rounded-lg border border-neutral-200 p-2 text-neutral-600 hover:bg-neutral-100"><Power size={14} /></button>}
     </div>)}</div>)}
-    {deleting && <div role="alertdialog" aria-label={`Remove ${deleting.name}?`} className="mx-3 rounded-xl border border-red-200 p-3 text-sm">
-      <p>{source.removalKind === 'registration' ? <>Remove {deleting.name} from your employees and disconnect its remote access? Its files, chats and saved computer data will be kept. Other employees are unaffected.</> : <>Permanently remove {deleting.name} and delete only this employee’s isolated mini computer data, including files, chats, browser data and saved assets? Other employees and this physical computer’s unrelated data are unaffected. <strong>This cannot be undone.</strong></>}</p>
-      <div className="mt-2 flex gap-3"><button type="button" disabled={busy} onClick={() => void act(deleting.id, 'delete')} className="min-h-11 rounded-lg bg-red-700 px-3 font-semibold text-white">Remove employee</button><button type="button" disabled={busy} onClick={() => setDeleting(null)} className="min-h-11 px-3">Cancel</button></div>
-    </div>}
+    {deleting && <EmployeeRemovalDialog name={deleting.name} removalKind={source.removalKind ?? 'computer-data'} busy={busy} error={error}
+      onConfirm={() => void act(deleting.id, 'delete')} onCancel={() => setDeleting(null)} />}
     {source.create && <button type="button" disabled={busy} onClick={() => void create()} className="flex min-h-12 w-full items-center gap-3 rounded-xl px-3 text-sm font-semibold hover:bg-neutral-100 disabled:opacity-50"><Plus size={18} aria-hidden="true" />New employee</button>}
     {cursor && <button type="button" disabled={busy} className="min-h-10 px-3 text-xs underline" onClick={() => void load(cursor)}>More employees</button>}
     {error && <><p role="alert" className="px-3 text-xs text-red-700">{error}</p><button type="button" disabled={busy} className="min-h-10 px-3 text-xs underline" onClick={() => setRevision(value => value + 1)}>Retry</button></>}
