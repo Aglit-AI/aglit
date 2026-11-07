@@ -12,8 +12,9 @@ function desktopContractPrebundle(root) {
     name: 'private-desktop-contract-prebundle',
     config(config) {
       const deps = config.optimizeDeps ||= {};
-      // Let restart(true) inherit Vite's forced-refresh default instead of masking it.
-      if (deps.force === false) delete deps.force;
+      // Linked workspace runtime exports are not covered by Vite's lockfile hash.
+      // Refresh on initial lazy startup as well as on source-triggered restarts.
+      deps.force = true;
       deps.exclude = (deps.exclude || []).filter(name => name !== '@aglit-ai/types');
       deps.include = [...new Set([...(deps.include || []), '@aglit-ai/types'])];
     },
