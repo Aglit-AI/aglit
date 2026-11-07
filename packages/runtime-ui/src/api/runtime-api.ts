@@ -336,6 +336,17 @@ const runtimePublicApiClient = publicApiClient.createPublicApiClient({
           version: 1, deviceId, clientInstanceId,
           sessionId: bootstrap.sessionId, sessionToken: bootstrap.sessionToken,
         });
+        const clientEncryptionPublicKey = bootstrap.deviceIdentityProof?.transcript.clientEncryptionPublicKey;
+        if (clientEncryptionPublicKey) {
+          const account = getRemoteUserEmail()?.trim().toLowerCase() ?? null;
+          const assertCurrent = captureRemoteScope();
+          // Optional preview reuse must never hold the primary authentication lock.
+          void import('./scoped-remote-connection-cache').then(({ rememberVerifiedBrowserConnection }) =>
+            rememberVerifiedBrowserConnection(bootstrap, clientEncryptionPublicKey, {
+              deviceId, account, clientInstanceId, assertCurrent,
+            })
+          ).catch(() => undefined);
+        }
       }
     },
     setRemoteSessionToken,
