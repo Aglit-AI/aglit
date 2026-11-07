@@ -5954,8 +5954,11 @@ app.delete('/me/devices/:deviceId', requireAuth, async c => {
 // Account folder metadata never stores absolute paths or file contents.
 const accountFolderHandler = (save: boolean) => async (c: WorkerContext) => {
   const user=c.get('authenticatedUser') as AuthenticatedContextUser|undefined;
-  if(!user?.id||!extractBearerCredential(c.req.raw.headers))return c.json({error:'auth_required'},401);
   const auth=c.get('authContext') as AuthContext|undefined;
+  // requireAuth already validates the original account session and requires CSRF
+  // for mutations. Self-hosted native login uses that origin-pinned session,
+  // rather than a hosted provider bearer token.
+  if(!user?.id||(!extractBearerCredential(c.req.raw.headers)&&auth?.source!=='session'))return c.json({error:'auth_required'},401);
   if(auth?.actor&&auth?.subject&&auth.actor.id!==auth.subject.id)return c.json({error:'account_owner_required'},403);
   const record=await c.env.USER_TUNNELS.get(user.id,'json') as UserTunnelRecord|null;
   const ids=await accountFolderDeviceIds(c.env,user.id,user.email,record?getEnabledDevices(record).map(d=>d.deviceId):[]);
