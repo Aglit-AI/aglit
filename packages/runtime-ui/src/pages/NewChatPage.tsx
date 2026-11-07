@@ -2940,8 +2940,15 @@ export const NewChatPage = React.memo(function NewChatPage() {
     activeRouteSessionId ?? draftSessionId ?? PENDING_NEW_CHAT_SESSION_KEY;
   const attachmentKey = useAttachmentStorageKey(attachmentSessionId, effectiveRemoteDeviceId);
   const pendingDraftAttachmentKey = useAttachmentStorageKey(PENDING_NEW_CHAT_SESSION_KEY, effectiveRemoteDeviceId);
-  const projectScopeKey = JSON.stringify([submissionAccount, effectiveRemoteDeviceId ?? 'local', workspaceLaunchEmployeeId || sessionLaunchEmployeeId || employeeId, selectedWorkspace.id]);
-  const [projectDirectoryPreference, selectProjectDirectory, registeredProjects, projectPreferenceError] = useNewChatProjectDirectory(projectScopeKey, {employeeId: workspaceLaunchEmployeeId || sessionLaunchEmployeeId || employeeId, teamId: selectedWorkspace.teamId || undefined});
+  const requestedProjectEmployeeId = workspaceLaunchEmployeeId || sessionLaunchEmployeeId || employeeId;
+  // Project arguments must use the same admitted device owner as their transport,
+  // not the template that can be present while New Chat is bootstrapping.
+  const projectEmployeeId = isRemoteScopedRoute && !remoteScopeAuthReady ? null
+    : requestedProjectEmployeeId === ROOT_EMPLOYEE_ID
+      ? (isRemoteScopedRoute ? deviceDesktopEmployeeId : installedLocalEmployeeId)
+      : requestedProjectEmployeeId;
+  const projectScopeKey = JSON.stringify([submissionAccount, effectiveRemoteDeviceId ?? 'local', projectEmployeeId, selectedWorkspace.id]);
+  const [projectDirectoryPreference, selectProjectDirectory, registeredProjects, projectPreferenceError] = useNewChatProjectDirectory(projectScopeKey, {employeeId: projectEmployeeId, deviceId: selectedLiveStreamDeviceId, teamId: selectedWorkspace.teamId || undefined});
   const [projectAvailability, setProjectAvailability] = React.useState({ scope: '', available: false });
   const reportProjectAvailability = React.useCallback((available: boolean) => {
     setProjectAvailability({ scope: projectScopeKey, available });

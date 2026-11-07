@@ -13,7 +13,7 @@ const readProjects = (scope: string): string[] => {
     return [...new Set([...(selected ? [selected] : []), ...saved])].slice(0, 20);
   } catch { const selected = read(scope); return selected ? [selected] : []; }
 };
-type ProjectContext = {employeeId: string; teamId?: string};
+type ProjectContext = {employeeId?: string | null; deviceId?: string | null; teamId?: string};
 export function useNewChatProjectDirectory(scope: string, context?: ProjectContext) {
   const [selection, setSelection] = useState<{scope:string;path:string|null;projects:string[]}>(() => ({scope,path:read(scope) ?? readProjects(scope)[0] ?? null,projects:readProjects(scope)}));
   const [failure, setFailure] = useState({scope,error:''});
@@ -22,7 +22,10 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
   const writes = useRef(Promise.resolve());
   const path = selection.scope === scope ? selection.path : read(scope) ?? readProjects(scope)[0] ?? null;
   const projects = selection.scope === scope ? selection.projects : readProjects(scope);
-  const employeeId = context?.employeeId, teamId = context?.teamId;
+  // root-agent is a template, never the installed employee on a native device.
+  const requestedEmployeeId = context?.employeeId?.trim();
+  const employeeId = requestedEmployeeId && requestedEmployeeId !== 'root-agent' ? requestedEmployeeId : null;
+  const deviceId = context?.deviceId ?? undefined, teamId = context?.teamId;
   const persist = useCallback((next: string | null, projects: string[]) => {
     setSelection({scope,path:next,projects});
     try {
@@ -40,7 +43,7 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
       const version = revision.current;
       try {
         const result = await p1_systemTools.system({action:'get_project_preferences',employee_id:employeeId,...(teamId?{team_id:teamId}:{})},'UI: Restore recent projects',
-          {employeeId,userInitiated:true,source:'user',userHidden:true,persistExecution:false});
+          {employeeId,deviceId,userInitiated:true,source:'user',userHidden:true,persistExecution:false});
         if (!current || version !== revision.current || activeScope.current !== scope) return;
         const data = result.data;
         if (!result.success || !data || !('projects' in data) || !Array.isArray(data.projects)) throw Error('Unable to restore shared project selection. Your local choice is retained.');
@@ -55,7 +58,7 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
     const focus = () => {void load();};
     window.addEventListener('focus',focus);
     return () => {current=false;window.removeEventListener('focus',focus);};
-  },[scope,employeeId,teamId,persist]);
+  },[scope,employeeId,deviceId,teamId,persist]);
   const select = useCallback((next: string) => {
     const version = ++revision.current;
     persist(next,[next,...readProjects(scope).filter(path=>path!==next)].slice(0,20));
@@ -64,9 +67,9 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
     writes.current = writes.current.catch(()=>undefined).then(async()=>{
       if (activeScope.current !== scope) return;
       const result = await p1_systemTools.system({action:'select_project',employee_id:employeeId,...(teamId?{team_id:teamId}:{}),path:next},'UI: Remember selected project',
-        {employeeId,userInitiated:true,source:'user',userHidden:true,persistExecution:false});
+        {employeeId,deviceId,userInitiated:true,source:'user',userHidden:true,persistExecution:false});
       if (!result.success) throw Error('Unable to share selected project');
     }).catch(()=>{if(activeScope.current===scope && revision.current===version)setFailure({scope,error:'Project selection is saved on this device. Sharing it is temporarily unavailable.'});});
-  },[scope,employeeId,teamId,persist]);
+  },[scope,employeeId,deviceId,teamId,persist]);
   return [path,select,projects,failure.scope===scope?failure.error:''] as const;
 }
