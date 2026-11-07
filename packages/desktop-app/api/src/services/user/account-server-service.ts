@@ -1,10 +1,35 @@
-import {getDefaultPublicApiBaseUrl} from '../../config/remote-config';
+import {getDefaultPublicApiBaseUrl,getPublicApiBaseUrl} from '../../config/remote-config';
+import {isProductionAppHostname,isHostedEnvironmentAppHostname} from '@aglit-ai/types';
 import {spawn} from 'node:child_process';
 import {createHash,randomBytes} from 'node:crypto';
 import type {FileStorageManager} from '../core/file-storage-manager';
 import {OAuthStorageHelper,type UnifiedOAuthStorage,type UserOAuthSession} from '../core/oauth-storage-schema';
 import {createAccountServerController,type NativeAccountSession} from '../../../../../host-setup-shared/src/account-server/controller';
 import {readAccountServerSelection,writeAccountServerSelection} from './account-server-state';
+function applicationSessionCredential(origin: string, value: {sessionId: string; csrfToken: string; expiresAt: string}): string {
+ return 'aglit-session-v1.'+Buffer.from(JSON.stringify({origin,session:value.sessionId,csrf:value.csrfToken,expiresAt:value.expiresAt})).toString('base64url');
+}
+
+/** Account API authorization is independent of Google/provider integration tokens.
+ * Keep legacy hosted sessions on the original default server; selected account
+ * servers always require their explicit persisted origin binding. */
+export async function currentApplicationAuthorization(storage: FileStorageManager) {
+ const data=await storage.get<UnifiedOAuthStorage>(OAuthStorageHelper.STORAGE_KEY,'sessions');
+ const session=data&&OAuthStorageHelper.getExplicitCurrentSession(data);
+ if(!session?.session.isActive || !Number.isFinite(Date.parse(session.session.expiresAt)) || Date.parse(session.session.expiresAt)<=Date.now())return null;
+ const account=session.publicApiSession, selected=readAccountServerSelection().origin;
+ const origin=new URL(getPublicApiBaseUrl()).origin;
+ if(selected&&account?.origin!==selected || account?.origin&&account.origin!==origin)return null;
+ if(!account?.sessionId?.trim() || !account.csrfToken?.trim())return null;
+ if(!account.origin){
+  const host=new URL(origin).hostname;
+  const originalSource=process.env.NODE_ENV==='development'&&['console.aglit.app','console.aglit.test','app.localhost','localhost','127.0.0.1'].includes(host)&&
+   Boolean(require('../../../../shared/computer-use-development.cjs').readComputerUseDevelopment());
+  if(selected || !isProductionAppHostname(host)&&!isHostedEnvironmentAppHostname(host)&&!originalSource)return null;
+ }
+ return {session,token:applicationSessionCredential(origin,{sessionId:account.sessionId.trim(),csrfToken:account.csrfToken.trim(),expiresAt:session.session.expiresAt})};
+}
+
 const controllers=new Map<string,ReturnType<typeof createAccountServerController>>();
 export function accountServerController(storage:FileStorageManager){
  let controller=controllers.get(storage.userDataPath);if(controller)return controller;
@@ -20,7 +45,7 @@ export function accountServerController(storage:FileStorageManager){
   saveSession:async(origin:string,value:NativeAccountSession)=>{
    if(readAccountServerSelection().origin!==origin)throw Error('Account server changed');
    const data=await storage.get<UnifiedOAuthStorage>(OAuthStorageHelper.STORAGE_KEY,'sessions')??OAuthStorageHelper.createEmptyStorage();
-   const credential='aglit-session-v1.'+Buffer.from(JSON.stringify({origin,session:value.sessionId,csrf:value.csrfToken,expiresAt:value.expiresAt})).toString('base64url');
+   const credential=applicationSessionCredential(origin,value);
    const session:UserOAuthSession={sessionId:value.sessionId,user:{id:String(value.user.id),userId:String(value.user.userId??value.user.id),email:String(value.user.email),firstName:String(value.user.firstName??''),lastName:String(value.user.lastName??''),provider:'oidc',providerId:String(value.user.id)},tokens:{accessToken:credential,tokenType:'Bearer',scopes:[],expiresAt:value.expiresAt},publicApiSession:{origin,sessionId:value.sessionId,csrfToken:value.csrfToken},session:{isActive:true,createdAt:new Date().toISOString(),lastActivity:new Date().toISOString(),expiresAt:value.expiresAt}};
    await storage.put(OAuthStorageHelper.STORAGE_KEY,'sessions',OAuthStorageHelper.addSession(data,session));
   },
