@@ -1,6 +1,7 @@
 import { sha256 } from '@noble/hashes/sha256';
 import * as SecureStore from 'expo-secure-store';
 import * as ExpoCrypto from 'expo-crypto';
+import * as Device from 'expo-device';
 import {
   arrayBufferToBase64,
   signRaw,
@@ -91,6 +92,14 @@ export async function bootstrapVerifiedMobileDeviceSession(
     clientInstanceId, signingPublicKey: signing.publicKeyBase64, encryptionPublicKey: encryption.publicKeyBase64,
     privateKey: signing.privateKeyBase64, algorithm: signing.algorithm ?? inferSigningAlgorithm(signing.publicKeyBase64) });
   assertCurrent();
+  if (__DEV__) {
+    // Correlate a native requester with the computer approval without logging
+    // reusable IDs, credentials, code contents or any key material.
+    const tag = (value: string) => Array.from(sha256(value).slice(0, 6), byte => byte.toString(16).padStart(2, '0')).join('');
+    console.info('[native auth client]', { clientTag: tag(clientInstanceId), targetTag: tag(deviceId),
+      model: Device.modelName, physicalDevice: Device.isDevice,
+      hasEnrollment: Boolean(enrollment), hasPreviousSession: Boolean(input.previousSession?.sessionToken) });
+  }
   const managedPin = getManagedDeviceIdentityFingerprint(deviceId);
   if ((!oldPin && !managedPin && !enrollment) || (oldPin && !/^[0-9a-f]{64}$/.test(oldPin)) ||
       (managedPin && oldPin && managedPin !== oldPin)) {
