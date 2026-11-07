@@ -9,3 +9,19 @@ The existing local development API also needs the same device ID and origin in `
 On macOS the bundled Tailscale executable serves both GUI and CLI modes. The launcher forces `TAILSCALE_BE_CLI=1`, including when started through a launch agent without shell variables; see the [official CLI instructions](https://tailscale.com/docs/reference/tailscale-cli?tab=macos). A failed CLI, mismatched host or invalid response stops startup with an actionable error.
 
 Finish native sign-in, OS permissions and Anywhere Access approval through their existing protected UI. Verify the saved model connection and remote connected status after normal restart, then exercise the normal Console's live viewer and input. A running listener, saved On switch or registered device is insufficient. For macOS capture stalls, inspect pending screen/system-audio consent before considering service recovery; an Electron-thread timer cannot interrupt a blocked native CoreAudio call. Do not unconditionally restart the system audio service or remove OS authentication.
+
+## Packaged Staging
+
+The verified `ai.aglit.desktop.staging` package may use
+`AGLIT_PRIVATE_TAILSCALE_ORIGIN` with its original Staging profile and the
+`https://staging.aglit.ai` account server. The native environment descriptor and
+profile validation remain required; a source process or environment variable
+alone cannot select this mode. Production account origins remain rejected.
+
+Use a distinct existing/admitted tailnet-only Serve port targeting Staging's
+loopback remote-access listener (default 59518). After normal account sign-in and
+OS-authorized Anywhere Access enrollment, map the observed Staging device ID to
+that exact HTTPS origin in the original Staging host configuration. Preserve Dev
+routes, device-code verification, identities and credentials. This routing setting
+is not account enrollment or permission to copy Dev account/sync state. Configure
+shared folders separately through the Staging account's normal sync tools.
