@@ -61,14 +61,37 @@ function ConnectedProjectSyncDialog({ employeeId, teamId, teamName, path, onClos
     } catch (failure) { if (!signal.aborted) setError(failure instanceof Error ? failure.message : 'Couldn’t update project sync.'); }
     finally { if (!signal.aborted) setBusy(false); }
   };
+  const synchronize = async (resolve: boolean) => {
+    if (busy) return;
+    const signal = lifetime.current.signal;
+    setBusy(true); setError('');
+    try {
+      const latest = await load(signal);
+      if (signal.aborted) return;
+      if (latest.account_error) throw Error(latest.account_error);
+      const current = latest.folders.find(value => value.local_path === path);
+      if (!current?.enabled) throw Error('Enable project sync before synchronizing.');
+      const resolvePaths = resolve ? current.conflict_paths?.slice(0, 128) : undefined;
+      if (resolve && !resolvePaths?.length) return;
+      await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.RUN_AGENT_FOLDER_SYNC, {
+        input: { employeeId, folder_id: current.id, ...(resolvePaths ? { resolve_paths: resolvePaths } : {}) },
+        ...(teamId ? { query: { teamId } } : {}), signal,
+      });
+      await load(signal);
+    } catch (failure) { if (!signal.aborted) setError(failure instanceof Error ? failure.message : 'Couldn’t synchronize this project.'); }
+    finally { if (!signal.aborted) setBusy(false); }
+  };
   return <Dialog isOpen onClose={() => { if (!busy) onClose(); }} title={`Sync ${projectName(path)} for ${teamName || 'this team'}`} maxWidth="lg"
     description="Keep this team’s project up to date across its devices. File additions, edits and deletions sync both ways while your devices are connected and Aglit is running.">
     <div className="space-y-4 text-neutral-900" aria-busy={busy}>
       <p className="break-all text-xs text-neutral-600">{path}</p>
       {folder && <p role="status" className="text-sm">{folderSyncStatusLabels[folder.status]}{folder.message ? `: ${folder.message}` : ''}</p>}
+      {!!folder?.conflict_paths?.length && <p className="text-xs leading-5 text-amber-800">Concurrent versions remain in recovery. Review this computer’s project files, then resolve to use those versions across the synced project.</p>}
       {(error || settings?.account_error) && <p role="alert" className="text-xs text-red-700">{error || settings?.account_error}</p>}
       <div className="flex flex-wrap gap-2">
         <button type="button" className={`${button} ${folder?.enabled ? '' : 'bg-black text-white'}`} disabled={busy || !settings || !!settings.account_error} onClick={() => void configure(!folder?.enabled)}>{busy ? 'Saving…' : folder?.enabled ? 'Pause sync for this team' : folder ? 'Resume sync for this team' : 'Enable sync for this team'}</button>
+        <button type="button" className={button} disabled={busy || !folder?.enabled || !!settings?.account_error} onClick={() => void synchronize(false)}>Sync now</button>
+        {!!folder?.conflict_paths?.length && <button type="button" className={button} disabled={busy || !folder.enabled || !!settings?.account_error} onClick={() => void synchronize(true)}>Resolve using this computer’s files ({Math.min(128, folder.conflict_paths.length)})</button>}
         <button type="button" className={button} disabled={busy} onClick={() => { setBusy(true); setError(''); const signal = lifetime.current.signal; void load(signal).catch(() => { if (!signal.aborted) setError('Couldn’t refresh sync settings.'); }).finally(() => { if (!signal.aborted) setBusy(false); }); }}>Refresh status</button>
       </div>
     </div>
