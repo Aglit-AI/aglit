@@ -23,18 +23,23 @@ function recordDevelopmentInputs(result, options) {
   return result;
 }
 
-/** The Node runtime is compiled before bundling. Watch its authored inputs too,
+/** Shared package exports are compiled before bundling. Watch their authored inputs too,
  * including when dist is a symlink to a device-owned generated output directory. */
 function expandDevelopmentInputs(inputs) {
   const result = new Set(inputs);
-  const runtime = path.resolve(__dirname, '../../packages/runtime-api');
-  let compiled;
-  try { compiled = fs.realpathSync(path.join(runtime, 'dist/node')); }
-  catch (error) { if (error.code === 'ENOENT') return result; throw error; }
-  for (const input of inputs) {
-    const relative = path.relative(compiled, input);
-    if (relative.startsWith('..') || path.isAbsolute(relative) || !relative.endsWith('.js')) continue;
-    result.add(path.join(runtime, 'src/node', relative.slice(0, -3) + '.ts'));
+  const boundaries = [
+    ['packages/runtime-api/dist/node', 'packages/runtime-api/src/node'],
+    ['packages/types/dist', 'packages/types/src'],
+  ];
+  for (const [output, source] of boundaries) {
+    let compiled;
+    try { compiled = fs.realpathSync(path.resolve(__dirname, '../..', output)); }
+    catch (error) { if (error.code === 'ENOENT') continue; throw error; }
+    for (const input of inputs) {
+      const relative = path.relative(compiled, input);
+      if (relative.startsWith('..') || path.isAbsolute(relative) || !relative.endsWith('.js')) continue;
+      result.add(path.resolve(__dirname, '../..', source, relative.slice(0, -3) + '.ts'));
+    }
   }
   return result;
 }

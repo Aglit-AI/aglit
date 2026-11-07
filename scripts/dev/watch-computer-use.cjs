@@ -51,7 +51,7 @@ try {
 // A profile has one watcher owner. A recovery lock serializes stale-owner
 // cleanup; an existing/live PID is always preserved, including PID reuse.
 const lock=path.join(root,'source-watch.json'),recovery=lock+'.recovery';
-const ownership={pid:process.pid,id:randomUUID(),source};
+const ownership={pid:process.pid,id:randomUUID(),source,followsNative:followNativeChanges};
 function alive(pid){try{process.kill(pid,0);return true;}catch(error){if(error.code==='ESRCH')return false;throw error;}}
 function claim(file){
  const temporary=file+'.'+ownership.id;

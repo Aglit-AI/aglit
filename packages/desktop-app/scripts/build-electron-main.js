@@ -198,10 +198,15 @@ async function build() {
     if (!controlPlaneOnly) {
       // Package exports resolve compiled Node modules, not their TypeScript source.
       // Build that boundary even when the optional Electron typecheck is skipped.
-      execFileSync(process.execPath, [require.resolve('typescript/bin/tsc'), '-p',
-        path.resolve(packageDir, '../runtime-api/tsconfig.node.json')], {
-        cwd: path.resolve(packageDir, '../..'), stdio: 'inherit',
-      });
+      // Synced source intentionally excludes dist. Compile exported shared types
+      // before their runtime consumer; existing outputs may belong to older source.
+      // Disable mtime-based incremental reuse across devices/sync projections.
+      for (const config of ['../types/tsconfig.json', '../runtime-api/tsconfig.node.json']) {
+        execFileSync(process.execPath, [require.resolve('typescript/bin/tsc'), '--build',
+          path.resolve(packageDir, config), '--force'], {
+          cwd: path.resolve(packageDir, '../..'), stdio: 'inherit',
+        });
+      }
       const runtimeModule = require.resolve('@aglit-ai/runtime-api/node/approvals/paused-tool-service');
       delete require.cache[runtimeModule];
       const { PausedToolService } = require(runtimeModule);

@@ -98,6 +98,42 @@ if(!values['prepare-only']){
  const child=process.platform==='darwin'
   ? spawn('/usr/bin/open',guiArgs,{cwd:sourceRoot,env,stdio:'inherit'})
   : spawn(executable,[app,'--computer-use'],{cwd:sourceRoot,env,stdio:'inherit'});
+ // Every normal source launch maintains its guarded watcher. Folder sync delivers
+ // authored files, not generated dependencies; the watcher builds/adopts one coherent
+ // generation after real executing work drains. Its profile lock prevents duplicates.
+ if(env.AGLIT_DEV_AUTO_WATCH!=='0'){
+  void (async()=>{
+   const {control}=require('../../packages/cli/src/control.cjs');
+   const config=path.join(profile,'ipc/sdk-ipc.json');
+   const deadline=Date.now()+90000;
+   while(Date.now()<deadline){
+    let state;try{state=await control(config,'update-status');}catch{}
+    if(state?.supported===true&&state.sourceEntry===entry&&Number.isSafeInteger(state.pid)&&
+       (process.platform==='darwin'||state.pid===child.pid)){
+     const lock=path.join(root,'source-watch.json');
+     try{const owner=JSON.parse(fs.readFileSync(lock,'utf8'));
+      if(owner.source===sourceRoot&&Number.isSafeInteger(owner.pid)&&owner.pid>0){
+       process.kill(owner.pid,0);
+       if(owner.followsNative===false){await new Promise(resolve=>setTimeout(resolve,1000));continue;}
+       console.log('[dev] Existing source watcher preserved');return;
+      }
+     }catch{}
+     const output=fs.openSync(path.join(root,'source-watch.log'),'a',0o600);
+     try{
+      const watcher=spawn(process.execPath,[path.join(sourceRoot,'scripts/dev/watch-computer-use.cjs'),
+       '--root',root,'--reload-native'],{cwd:sourceRoot,env,stdio:['ignore',output,output],
+       detached:true,windowsHide:true});
+      watcher.once('error',error=>console.error('[dev] Source watcher unavailable: '+error.message));
+      watcher.unref();
+     }finally{fs.closeSync(output);}
+     console.log('[dev] Automatic guarded source watching enabled');return;
+    }
+    if(child.exitCode!==null)return;
+    await new Promise(resolve=>setTimeout(resolve,1000));
+   }
+   console.error('[dev] Source watcher waiting for original runtime readiness; inspect source startup logs.');
+  })().catch(error=>console.error('[dev] Source watcher unavailable: '+error.message));
+ }
  let stopping=false;
  const stop=async()=>{
   if(stopping)return;stopping=true;
