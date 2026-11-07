@@ -166,7 +166,7 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
         return {status:'interrupted',completedAt:new Date().toISOString(),error:'Original registered agent workflow ownership is unavailable; task was preserved and not replayed'};
       }
       let run = await runtime.get(reference.runId);
-      if (run?.taskId === reference.taskId && run.state === 'starting' && run.attempt === 1 &&
+      if (run?.taskId === reference.taskId && ['starting', 'waiting'].includes(run.state) && run.attempt === 1 &&
           !run.sessionId && !run.providerPid) {
         const detail = await tasks.getTaskRunDetail(reference.taskId, reference.runId);
         const sessionId = detail?.run.chatSessionId;
