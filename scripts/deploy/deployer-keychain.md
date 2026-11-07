@@ -1,3 +1,12 @@
+# Current deployment secret storage
+
+Deploy automation now uses [private deployment files](../../docs/development/deploy-secrets.md).
+Keychain and Credential Manager are migration sources only. The historical GUI
+session requirement below does not apply to the current file-backed reader.
+Native code-signing services remain platform-specific.
+
+## Historical credential-store provisioning
+
 # Deployer credentials
 
 Deployer scripts use the current OS user's macOS Keychain or Windows Credential
