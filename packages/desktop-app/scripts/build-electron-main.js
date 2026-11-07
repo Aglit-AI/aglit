@@ -40,6 +40,7 @@ const entryPoints = {
   ),
   'public-desktop-activation-worker': path.join(electronDir, 'public-desktop-activation-worker.ts'),
   preload: path.join(electronDir, 'preload.ts'),
+  'remote-security-preload': path.join(electronDir, 'remote-security-preload.ts'),
   'customer-setup-preload': path.join(electronDir, 'customer-setup-preload.ts'),
   'customer-host-session-preload': path.join(electronDir, 'customer-host-session-preload.ts'),
   'preload-screen-overlay': path.join(electronDir, 'preload-screen-overlay.ts'),
