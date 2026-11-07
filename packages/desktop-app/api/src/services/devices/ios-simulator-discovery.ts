@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { localSimulatorAdapter } from './local-ios-simulators';
 import { createHash } from 'node:crypto';
 import { projectRegisteredDevice, type RegisteredDeviceCatalog } from '@aglit-ai/types/device-registration';
@@ -35,7 +36,7 @@ export async function discoverIosSimulators(scope: DeviceSettingsScope, registry
     if (existing.length > 1) throw Error('Ambiguous simulator registration');
     const connection: Attachment['connection'] = { transport: 'ios_bridge', hostDeviceId: scope.primaryLaptopDeviceId,
       udid: value.udid, bridgeUrl: origin.origin, simulatorRuntimeId: value.runtimeId };
-    if (existing[0] && JSON.stringify(existing[0].connection) !== JSON.stringify(connection)) return null;
+    if (existing[0] && !isDeepStrictEqual(existing[0].connection, connection)) return null;
     const deviceId = existing[0]?.deviceId ?? 'device-ios-simulator-' + createHash('sha256')
       .update(JSON.stringify([scope.primaryLaptopDeviceId, value.udid, value.runtimeId])).digest('hex').slice(0, 24);
     const saved = registry.devices.find(entry => entry.descriptor.deviceId === deviceId);
