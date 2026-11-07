@@ -104,13 +104,17 @@ async function admit(options) {
     for (let i = 1; i <= relative.length; i++) parent(path.join(sourceRoot, ...relative.slice(0, i)));
     const expectedNames = assetNames(version, 'win', packageName);
     const continuousFile = privateSnapshot(continuousPath, held, true);
+    let continuous;
     if (continuousFile) {
-      // A standing decision is distinct from a human approving each build. The
-      // original producer seal binds this exact receipt to the allowed inputs.
-      let continuous;
+      // Validate an existing standing decision even when this channel still
+      // requires an exact candidate approval.
+
       try { continuous = parsePrivateJson(continuousFile.original.bytes); } catch { throw Error(denied); }
       need(fields(continuous, continuousSchema) && continuous.package === packageName && continuous.sourceRoot === sourceRoot &&
-        new Set(continuous.channels).size === continuous.channels.length && continuous.channels.includes(channel), denied);
+        new Set(continuous.channels).size === continuous.channels.length, denied);
+    }
+    if (continuous?.channels.includes(channel)) {
+      // The producer seal binds this receipt to the approved standing inputs.
       const bindingPath = path.join(stateDirectory, 'windows-native-inputs-' + originalBuild.original.sha256 + '.json');
       const bindingFile = privateSnapshot(bindingPath, held);
       let binding;
@@ -118,7 +122,7 @@ async function admit(options) {
       need(fields(binding, nativeBindingSchema) && binding.package === packageName && binding.sourceCommit === source &&
         binding.buildReceiptSha256 === originalBuild.original.sha256 && binding.nativeBuildInputSha256 === continuous.nativeBuildInputSha256, denied);
     } else {
-      parents.push(() => { need(files.read(continuousPath) === null, denied); });
+      if (!continuousFile) parents.push(() => { need(files.read(continuousPath) === null, denied); });
       const approvalFile = privateSnapshot(acceptancePath, held), approval = parsePrivateJson(approvalFile.original.bytes);
       need(fields(approval, schema) && approval.package === packageName && approval.sourceCommit === source && approval.version === version &&
         approval.channel === channel && approval.buildReceiptSha256 === originalBuild.original.sha256 &&
