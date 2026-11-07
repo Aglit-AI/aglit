@@ -5,7 +5,7 @@ import { validateNativeInput } from './schemaValidation';
 import { nextNativeTaskRun, validateNativeTaskTriggers } from './taskSchedule';
 
 export const NATIVE_TASK_ACTIONS = ['create', 'update', 'delete', 'list', 'get', 'run', 'cancel', 'list_runs', 'get_run', 'get_active_count', 'open_project_chat'] as const;
-export type NativeTask = TaskDef & { kind: 'task' | 'project'; ticketId: string; chatSessionId?: string; latestRunId?: string; latestRunStatus?: string; latestRunSummary?: string; latestRunChatSessionId?: string; latestRunStartedAt?: string; latestRunFinishedAt?: string; awaitingUserMessage?: boolean; hasPendingApproval?: boolean; projectColor?: string; cycleStartDate?: string };
+export type NativeTask = TaskDef & { kind: 'task' | 'project'; ticketId: string; chatSessionId?: string; latestRunId?: string; latestRunStatus?: string; latestRunSummary?: string; latestRunChatSessionId?: string; latestRunStartedAt?: string; latestRunFinishedAt?: string; projectColor?: string; cycleStartDate?: string };
 export type NativeTaskRun = TaskRunDef & { sessionId: string; employeeId: string; logs: unknown[] };
 export type NativeTaskSnapshot = { version: 1; counter: number; tasks: NativeTask[]; runs: NativeTaskRun[] };
 export type NativeTaskPersistence = { load(): Promise<unknown>; save(value: NativeTaskSnapshot): Promise<void> };
@@ -101,10 +101,18 @@ export class NativeTaskStore {
     const session = task.status !== 'completed' && sessionId
       ? this.options.sessions.activeSummaries().find(item => item.sessionId === sessionId)
       : undefined;
-    result.awaitingUserMessage = session?.awaitingUserMessage === true;
-    result.hasPendingApproval = session?.hasPendingApproval === true;
-    if (result.awaitingUserMessage) result.attentionReason = 'Needs input';
-    else if (result.hasPendingApproval) result.attentionReason = 'Approval needed';
+    const needsInput = session?.awaitingUserMessage === true;
+    const needsApproval = session?.hasPendingApproval === true;
+    if (needsInput) result.attentionReason = 'Needs input';
+    else if (needsApproval) result.attentionReason = 'Approval needed';
+    if (session && task.latestRunId && task.latestRunStatus === 'running') {
+      result.latestRunExecution = {
+        runId: task.latestRunId,
+        state: needsInput || needsApproval ? 'paused' : 'running',
+        isActive: !needsInput && !needsApproval,
+        ...(needsInput ? { reason: 'reply' } : needsApproval ? { reason: 'approval' } : {}),
+      };
+    }
     return result;
   }
   private run(taskId: string, id: unknown) {
