@@ -1,8 +1,9 @@
+import type { TeamSecuritySnapshot } from '../../utils/teamSecurity';
 import type { createTeamAccessClient } from '@aglit-ai/runtime-api/provider/teams';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 import type { managementComponents } from '../../../../shared-ui/src/management/index';
 
-export async function teamManagementBrowser(management: typeof managementComponents, scope: Document | ShadowRoot = document, authHeaders: () => Record<string, string> = () => ({}), accessRoute?: string, isCurrent: () => boolean = () => true, signal?: AbortSignal, navigation?: { selected: string | null; select: (id: string | null) => void; connect?: (id: string) => void; setupOptions?: () => Promise<{ id: string; name: string }[]>; createTeam?: (input: { name: string; workspaceId: string; requestId: string }) => Promise<string> }, createAccessClient?: typeof createTeamAccessClient) {
+export async function teamManagementBrowser(management: typeof managementComponents, scope: Document | ShadowRoot = document, authHeaders: () => Record<string, string> = () => ({}), accessRoute?: string, isCurrent: () => boolean = () => true, signal?: AbortSignal, navigation?: { selected: string | null; select: (id: string | null) => void; connect?: (id: string) => void; securityStatus?: (team: components['schemas']['TeamManagementTeam']) => Promise<TeamSecuritySnapshot>; changeSecurity?: (snapshot:TeamSecuritySnapshot,required:boolean)=>Promise<TeamSecuritySnapshot>; setupOptions?: () => Promise<{ id: string; name: string }[]>; createTeam?: (input: { name: string; workspaceId: string; requestId: string }) => Promise<string> }, createAccessClient?: typeof createTeamAccessClient) {
   type Team = components['schemas']['TeamManagementTeam'];
   const root = scope.querySelector('#teams')!, message = scope.querySelector('#message')!;
   const current = () => isCurrent() && (scope instanceof Document || scope.host.isConnected);
@@ -99,15 +100,39 @@ export async function teamManagementBrowser(management: typeof managementCompone
         append(link, copy, arrow);
         const personal = team.teamId.startsWith('personal:');
         let node: HTMLElement = link;
-        if (personal) {
+        {
           const details = el('details'); details.open = personalOpen.has(team.teamId);
-          details.ontoggle = () => { if (details.open) personalOpen.add(team.teamId); else personalOpen.delete(team.teamId); };
           const summary = el('summary'); summary.className = 'team-list-row'; append(summary, copy, arrow);
           const content = el('div'); content.className = 'team-personal-content';
-          append(content, el('p', 'Your default Personal Team cannot be deleted.'));
+          if (personal) append(content, el('p', 'Your default Personal Team cannot be deleted.'));
           const employees = el('ul'); for (const agent of team.agents) append(employees, el('li', agent.name));
           if (!team.agents.length) append(content, el('p', 'No employees yet.'));
           append(content, employees);
+          const security = el('label'); security.className = 'team-security-control';
+          const securityCopy = el('span'); append(securityCopy,el('strong','Require device 2FA'));
+          const securityStatus = el('small','Checking team devices…'); securityStatus.setAttribute('role','status'); append(securityCopy,securityStatus);
+          const toggle = el('input'); toggle.type = 'checkbox'; toggle.checked = true; toggle.disabled = true; toggle.setAttribute('role','switch');
+          append(security,securityCopy,toggle); append(content,security);
+          let snapshot:TeamSecuritySnapshot|undefined, loading=false;
+          const showSecurity = (value:TeamSecuritySnapshot) => {
+            snapshot=value; toggle.checked=value.requireTwoFactor; toggle.disabled=!team.canManage||!!value.pending||!navigation?.changeSecurity;
+            securityStatus.textContent=value.pending ? `${value.pending.acknowledged} of ${value.pending.total} devices acknowledged; change pending.`
+              : team.canManage?'Changes require one device code and acknowledgement from every team device.':'Only team administrators can change this setting.';
+          };
+          const loadSecurity = async () => {
+            if(loading||!navigation?.securityStatus)return;
+            loading=true;
+            try {const value=await navigation.securityStatus(team);if(current()&&details.isConnected)showSecurity(value);}
+            catch(error){if(current()&&details.isConnected)securityStatus.textContent=error instanceof Error?error.message:'Connect a team device to read its security.';}
+            finally{loading=false;}
+          };
+          toggle.onchange = async () => {
+            if(!snapshot||!navigation?.changeSecurity)return;
+            const required=toggle.checked;toggle.checked=snapshot.requireTwoFactor;toggle.disabled=true;
+            try {const value=await navigation.changeSecurity(snapshot,required);if(current()&&details.isConnected)showSecurity(value);}
+            catch(error){if(current()&&details.isConnected){securityStatus.textContent=error instanceof Error?error.message:'Unable to confirm the security change.';await loadSecurity();}}
+          };
+          details.ontoggle=()=>{if(details.open){personalOpen.add(team.teamId);void loadSecurity();}else personalOpen.delete(team.teamId);};
           const manage = el('a', 'Manage team access'); manage.href = link.href; manage.onclick = link.onclick;
           append(content, manage); append(details, summary, content); node = details;
         }

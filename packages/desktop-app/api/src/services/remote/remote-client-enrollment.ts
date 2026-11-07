@@ -32,12 +32,14 @@ export async function issueClientEnrollment(input: {
   clientInstanceId: string; signingPublicKey: string; signingKeyAlgorithm: 'Ed25519' | 'RSA-SHA256';
   encryptionPublicKey: string;
   teamRequestId?: string;
+  security?: RemoteClientEnrollment['security'];
 }): Promise<RemoteClientEnrollment | null> {
   if (input.team?.account && input.team.account !== input.account) throw new Error('Native enrollment account changed');
   const trusted = await trustedComputers(input.profile, input.deviceId, input.team);
   if (!trusted || trusted.computers.length < (input.teamRequestId ? 1 : 2)) return null;
   const certificate: RemoteClientEnrollment = { version: 1, teamId: trusted.teamId, issuerDeviceId: input.deviceId,
     ...(input.teamRequestId ? { teamRequestId: input.teamRequestId } : {}),
+    ...(input.security ? { security: input.security } : {}),
     issuerPublicKey: trusted.identity.publicKey, account: input.account,
     clientInstanceId: input.clientInstanceId, signingPublicKey: input.signingPublicKey,
     signingKeyAlgorithm: input.signingKeyAlgorithm, encryptionPublicKey: input.encryptionPublicKey,

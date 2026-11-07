@@ -673,6 +673,21 @@ const resolveWorkspaceRemoteSessionBootstrap = async (
     return null;
   }
 
+  if (!twoFactorRequired && !challengeIdInBody && !codeInBody) {
+    const referenceAccess=await resolveReferenceAccessForRequest(req,body);
+    if (getTrustedOAuthEmail(req)!==normalizedEmail || !body?.signingPublicKey ||
+        !['Ed25519','RSA-SHA256'].includes(body.signingKeyAlgorithm ?? '') ||
+        !(await getSystemSettingsService().isAnywhereAccessEnabled()) ||
+        !(await isCurrentEmailAllowed(req,normalizedEmail,normalizeAllowedEmailPatterns({allowedEmailPatterns:referenceAccess?.remoteAccessAllowedEmailPatterns ?? []}))))
+      throw Error('Current authorized account and signing key required');
+    const result=await remoteSessionService.createSessionForEnrolledDevice({userEmail:normalizedEmail,
+      deviceFingerprint:remoteSessionService.computeDeviceFingerprint(normalizedEmail,userAgent,clientInstanceId),
+      deviceLabel:getRemoteDeviceLabel(req,body),userAgent,ipAddress:clientIp,signingPublicKey:body.signingPublicKey,
+      signingKeyAlgorithm:body.signingKeyAlgorithm,encryptionPublicKey,encryptionKeyAlgorithm:'ECDH-P256'},Date.now());
+    if(!result.success||!result.session||!result.sessionToken)throw Error('Team key enrollment denied');
+    return {...buildWorkspaceRemoteSessionBootstrapPayload(result.session,result.sessionToken),serverEncryptionPublicKey:result.serverEncryptionPublicKey};
+  }
+
   const result = await remoteSessionService.verifyChallenge({
     challengeId: challengeIdInBody,
     code: codeInBody,
@@ -903,7 +918,11 @@ const handleRemoteDevicePairing = async (
     return true;
   }
   let rosterHash: string | undefined;
-  try { if (body.teamEnrollment !== undefined) rosterHash = teamEnrollmentHash(body.teamEnrollment); }
+  try { if (body.teamEnrollment !== undefined) {
+    rosterHash = teamEnrollmentHash(body.teamEnrollment);
+    if (body.teamEnrollment.security) { const { verifyTeamSecurityProposal } = await import('../services/remote/team-security');
+      await verifyTeamSecurityProposal(getStorageManager(),deviceId,body.teamEnrollment,authenticatedEmail); }
+  } }
   catch { res.status(400).json({ authenticated: false, error: 'invalid_team_proposal' }); return true; }
   const binding = { deviceId, authenticatedEmail, challengeId: body.challengeId.trim(),
     clientInstanceId: getClientInstanceId(req, body) ?? '',
@@ -931,11 +950,11 @@ const handleRemoteDevicePairing = async (
         deviceId, account: authenticatedEmail, team,
         clientInstanceId: binding.clientInstanceId, signingPublicKey: binding.clientSigningPublicKey,
         signingKeyAlgorithm: body.signingKeyAlgorithm!, encryptionPublicKey: binding.clientEncryptionPublicKey,
-        ...(body.teamEnrollment ? { teamRequestId: body.teamEnrollment.requestId } : {}) });
-      if (body.teamEnrollment) {
+        ...(body.teamEnrollment ? { teamRequestId: body.teamEnrollment.requestId, ...(body.teamEnrollment.security ? {security:body.teamEnrollment.security} : {}) } : {}) });
+      if (body.teamEnrollment && !body.teamEnrollment.security) {
         if (!certificate) throw Error('Local team approval unavailable');
         await rememberTeamApproval(storage, body.teamEnrollment, certificate);
-      } else if (certificate && team) await broadcastClientEnrollment(storage, certificate, team).catch(() => undefined);
+      } else if (!body.teamEnrollment?.security && certificate && team) await broadcastClientEnrollment(storage, certificate, team).catch(() => undefined);
       return certificate;
     })().catch(() => null);
     const ownerSession = await resolveScopedOwnerSessionPayload(req);
@@ -1141,6 +1160,23 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
   const referenceAccess = await resolveReferenceAccessForRequest(req, body ?? null);
   const expectedDeviceId = extractExpectedDeviceId(req, body ?? null);
   const resolvedEmployeeId = await resolveWorkspaceAuthEmployeeId(req);
+
+  if (!twoFactorRequired && !challengeId && !code) {
+    if (!body?.signingPublicKey || !['Ed25519','RSA-SHA256'].includes(body.signingKeyAlgorithm ?? '') ||
+        req.remoteUser?.email?.trim().toLowerCase() !== trustedOAuthEmail ||
+        !(await getSystemSettingsService().isAnywhereAccessEnabled()) ||
+        !(await isCurrentEmailAllowed(req,trustedOAuthEmail,normalizeAllowedEmailPatterns({allowedEmailPatterns:referenceAccess?.remoteAccessAllowedEmailPatterns ?? []})))) {
+      res.status(403).json({authenticated:false,error:'team_security_scope_denied'}); return true;
+    }
+    const result = await remoteSessionService.createSessionForEnrolledDevice({userEmail:trustedOAuthEmail,
+      deviceFingerprint:remoteSessionService.computeDeviceFingerprint(trustedOAuthEmail,userAgent,getClientInstanceId(req,body)),
+      deviceLabel:getRemoteDeviceLabel(req,body),userAgent,ipAddress:clientIp, signingPublicKey:body?.signingPublicKey ?? null,
+      signingKeyAlgorithm:body?.signingKeyAlgorithm ?? null,encryptionPublicKey,encryptionKeyAlgorithm:'ECDH-P256'}, Date.now());
+    if (!result.success || !result.session || !result.sessionToken) {res.status(401).json({authenticated:false,error:'team_key_enrollment_denied'});return true;}
+    res.json({...buildRemoteSessionAuthSuccessPayload(result.session,result.sessionToken,await resolveScopedOwnerSessionPayload(req)),
+      ...(await buildRemoteResolvedContextPayload({authenticatedEmail:trustedOAuthEmail,deviceId:expectedDeviceId,resolvedEmployeeId,referenceAccess})),
+      aglitAccess:referenceAccess,serverEncryptionPublicKey:result.serverEncryptionPublicKey}); return true;
+  }
 
   const result = await remoteSessionService.verifyChallenge({
     challengeId,

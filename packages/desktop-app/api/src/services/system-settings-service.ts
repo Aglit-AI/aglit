@@ -356,8 +356,10 @@ export class SystemSettingsService {
    * Determine whether anywhere access requires two-factor verification
    */
   async isAnywhereAccessTwoFactorRequired(): Promise<boolean> {
-    // A device-displayed code is mandatory, including for legacy saved opt-outs.
-    return true;
+    const deviceId = registeredSessionDeviceId(await this.getSettings());
+    if (!deviceId) return true;
+    const { teamSecurityRequired } = await import('./remote/team-security');
+    return teamSecurityRequired(this.storageManager, deviceId);
   }
 
   /**

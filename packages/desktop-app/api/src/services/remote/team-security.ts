@@ -1,0 +1,232 @@
+import { createHash, createPublicKey, sign, verify } from 'node:crypto';
+import { container } from 'tsyringe';
+import { enrollmentData, verifyClientEnrollment, teamEnrollmentHash, type RemoteClientEnrollment, type TeamEnrollmentProposal } from '@aglit-ai/crypto/remote-client-enrollment';
+import { signedManagedDeviceRequest } from '@aglit-ai/crypto/managed-device-request';
+import { getPublicApiBaseUrl } from '../../config/remote-config';
+import type { FileStorageManager } from '../core/file-storage-manager';
+import { currentEnrollmentTeam } from './team-enrollment-trust';
+import { readRemoteDeviceIdentity } from './remote-device-identity';
+import { RemoteAccessService } from './remote-access-service';
+
+const database = 'security/team-security';
+type Certificate = RemoteClientEnrollment & { security: { requireTwoFactor: boolean; revision: number }; teamRequestId: string };
+type Ack = { deviceId: string; signature: string };
+type State = { teamId: string; revision: number; requireTwoFactor: boolean; certificate: Certificate; acknowledgements: Ack[] };
+type Pending = { certificate: Certificate; acknowledgements: Ack[]; delivered: string[]; role: 'coordinator' | 'forward'; phase: 'prepare' | 'commit'; cursor?:number; forwarded?:boolean };
+const operations = new WeakMap<FileStorageManager, Promise<unknown>>();
+function serialized<T>(storage: FileStorageManager, run: () => Promise<T>): Promise<T> {
+  const result = (operations.get(storage) ?? Promise.resolve()).catch(() => undefined).then(run);
+  operations.set(storage, result); return result;
+}
+const canonicalKey = (key: string) => createPublicKey(key.startsWith('-----BEGIN') ? key : { key: Buffer.from(key, 'base64'), type: 'spki', format: 'der' }).export({ type: 'spki', format: 'der' }).toString('base64');
+const roster = (computers: { deviceId: string; publicKey: string }[]) => JSON.stringify(computers.map(peer => [peer.deviceId, canonicalKey(peer.publicKey)]).sort((a,b) => a[0]<b[0]?-1:a[0]>b[0]?1:0));
+const coordinator = (certificate: Certificate) => certificate.computers.map(peer => peer.deviceId).sort()[0];
+const ackData = (certificate: Certificate, deviceId: string) => JSON.stringify(['aglit-team-security-ack-v1', certificate.teamId, certificate.teamRequestId, certificate.signature, deviceId]);
+const same = (a: Certificate, b: Certificate) => a.signature === b.signature && a.teamRequestId === b.teamRequestId && enrollmentData(a,a.issuedAt) === enrollmentData(b,b.issuedAt);
+const stateFor = async (storage: FileStorageManager, teamId: string, computers?:{deviceId:string;publicKey:string}[]) => {
+  const saved = await storage.get<State>(database, 'current');
+  return saved?.teamId === teamId && (!computers||roster(saved.certificate.computers)===roster(computers)) ? saved : undefined;
+};
+
+/** Pairing signs an explicit policy intent. Ordinary enrollment certificates cannot change policy. */
+export async function verifyTeamSecurityProposal(storage: FileStorageManager, deviceId: string, proposal: TeamEnrollmentProposal, account: string) {
+  teamEnrollmentHash(proposal);
+  if (!proposal.security) throw Error('Explicit team security intent required');
+  const team = await currentEnrollmentTeam(storage, deviceId, true);
+  if (!team || team.teamId !== proposal.teamId || roster(team.computers) !== roster(proposal.computers)) throw Error('Current native team roster required');
+  await container.resolve(RemoteAccessService).assertTeamSecurityAdministrator(proposal.teamId, account);
+  const current = await stateFor(storage, proposal.teamId, proposal.computers);
+  if (proposal.security.revision !== (current?.revision ?? 0) + 1) throw Error('Refresh team security before verifying a code');
+}
+export async function verifyTeamSecurityAuthorization(storage: FileStorageManager, deviceId: string, certificate: Certificate, committedProof=false) {
+  if (!certificate?.security || !certificate.teamRequestId) throw Error('Code-bound team security approval required');
+  teamEnrollmentHash({ teamId: certificate.teamId, requestId: certificate.teamRequestId, computers: certificate.computers, security: certificate.security });
+  const team = await currentEnrollmentTeam(storage, deviceId, true);
+  const identity = await readRemoteDeviceIdentity(storage.userDataPath);
+  if (!team || team.teamId !== certificate.teamId || roster(team.computers) !== roster(certificate.computers)) throw Error('Team roster changed; keep 2FA enabled and verify the new roster');
+  const issuer = team.computers.find(peer => peer.deviceId === certificate.issuerDeviceId);
+  if (!issuer) throw Error('Approval source is not a current team device');
+  const fingerprint = createHash('sha256').update(Buffer.from(canonicalKey(issuer.publicKey), 'base64')).digest('hex');
+  const own=certificate.computers.find(peer=>peer.deviceId===deviceId);
+  if(!own||own.publicKey!==identity.publicKey)throw Error('Local security identity changed');
+  if(committedProof){
+    // Complete signed quorums may finish after an offline peer returns. They
+    // still need the persisted local acknowledgement and current roster.
+    const data=enrollmentData(certificate,certificate.issuedAt);
+    if(certificate.issuedAt>Date.now()+30000||!verify('RSA-SHA256',Buffer.from(data),createPublicKey(issuer.publicKey),Buffer.from(certificate.signature,'base64')))
+      throw Error('Invalid committed team security proof');
+    return {team,identity};
+  }
+  const target = await verifyClientEnrollment(certificate, { account: certificate.account, signingPublicKey: certificate.signingPublicKey,
+    encryptionPublicKey: certificate.encryptionPublicKey, targetDeviceId: deviceId, issuerFingerprint: fingerprint }, {
+    sha256: bytes => createHash('sha256').update(bytes).digest('hex'),
+    verifyRsa: (key,data,signature) => verify('RSA-SHA256', Buffer.from(data), createPublicKey({ key: Buffer.from(key,'base64'),type:'spki',format:'der' }), Buffer.from(signature,'base64')),
+  });
+  if (target !== identity.fingerprint) throw Error('Local security destination changed');
+  await container.resolve(RemoteAccessService).assertTeamSecurityAdministrator(certificate.teamId, certificate.account);
+  return { team, identity };
+}
+function verifyAcknowledgements(certificate: Certificate, acknowledgements: Ack[]) {
+  if (!Array.isArray(acknowledgements) || acknowledgements.length !== certificate.computers.length ||
+      new Set(acknowledgements.map(ack => ack.deviceId)).size !== acknowledgements.length) throw Error('Every team device must acknowledge this request');
+  for (const ack of acknowledgements) {
+    const peer = certificate.computers.find(peer => peer.deviceId === ack.deviceId);
+    if (!peer || Object.keys(ack).sort().join(',') !== 'deviceId,signature' || typeof ack.signature !== 'string' || ack.signature.length > 16384 ||
+        !verify('RSA-SHA256', Buffer.from(ackData(certificate, ack.deviceId)), createPublicKey({ key: Buffer.from(peer.publicKey,'base64'),type:'spki',format:'der' }), Buffer.from(ack.signature,'base64')))
+      throw Error('Invalid team device acknowledgement');
+  }
+}
+async function prepare(storage: FileStorageManager, deviceId: string, certificate: Certificate): Promise<Ack> {
+  const cached=await storage.get<{certificate:Certificate;ack:Ack}>(database,'prepared');
+  if(cached&&same(cached.certificate,certificate))return cached.ack;
+  const { identity } = await verifyTeamSecurityAuthorization(storage, deviceId, certificate);
+  const current = await stateFor(storage, certificate.teamId, certificate.computers);
+  if (current && same(current.certificate, certificate)) return current.acknowledgements.find(ack => ack.deviceId === deviceId)!;
+  if (certificate.security.revision !== (current?.revision ?? 0) + 1) throw Error('Team security revision changed');
+  let prepared = await storage.get<{ certificate: Certificate; ack: Ack }>(database, 'prepared');
+  if(prepared&&(roster(prepared.certificate.computers)!==roster(certificate.computers)||prepared.certificate.expiresAt<=Date.now()))prepared=null;
+  if (prepared && prepared.certificate.teamId === certificate.teamId && !same(prepared.certificate, certificate)) throw Error('Another team security request is pending');
+  const ack = prepared?.certificate && same(prepared.certificate, certificate) ? prepared.ack : {
+    deviceId, signature: sign('RSA-SHA256', Buffer.from(ackData(certificate, deviceId)), identity.key).toString('base64'),
+  };
+  await storage.put(database, 'prepared', { certificate, ack });
+  return ack;
+}
+async function commit(storage: FileStorageManager, deviceId: string, certificate: Certificate, acknowledgements: Ack[]) {
+  await verifyTeamSecurityAuthorization(storage, deviceId, certificate,true);
+  verifyAcknowledgements(certificate, acknowledgements);
+  const current = await stateFor(storage, certificate.teamId, certificate.computers);
+  if (current && same(current.certificate, certificate)) return;
+  const prepared = await storage.get<{ certificate: Certificate }>(database, 'prepared');
+  if (!prepared || !same(prepared.certificate, certificate) || certificate.security.revision !== (current?.revision ?? 0) + 1) throw Error('Matching local acknowledgement required before applying security');
+  await storage.put(database, 'current', { teamId: certificate.teamId, revision: certificate.security.revision,
+    requireTwoFactor: certificate.security.requireTwoFactor, certificate, acknowledgements } satisfies State);
+  await storage.delete(database, 'prepared');
+}
+async function send(storage: FileStorageManager, deviceId: string, certificate: Certificate, peerId: string, phase: 'forward' | 'prepare' | 'commit' | 'status', acknowledgements?: Ack[]) {
+  const identity = await readRemoteDeviceIdentity(storage.userDataPath);
+  const peer = certificate.computers.find(peer => peer.deviceId === peerId);
+  if (!peer) throw Error('Security peer unavailable');
+  return signedManagedDeviceRequest({ baseUrl: getPublicApiBaseUrl(),
+    path: `/remote-access/api/teams/${encodeURIComponent(certificate.teamId)}/enrollment-broadcast`, method: 'POST',
+    deviceId, privateKey: identity.key.export({type:'pkcs8',format:'pem'}).toString(), targetDeviceId: peerId,
+    targetPublicKey: createPublicKey({key:Buffer.from(peer.publicKey,'base64'),type:'spki',format:'der'}).export({type:'spki',format:'pem'}).toString(),
+    body: { type: 'team_security', phase, certificate, ...(acknowledgements ? { acknowledgements } : {}) }, timeoutMs: 10000 });
+}
+async function enqueue(storage: FileStorageManager, deviceId: string, certificate: Certificate) {
+  const existing=await storage.get<Pending>(database,'pending');
+  if(existing&&same(existing.certificate,certificate))return;
+  await verifyTeamSecurityAuthorization(storage, deviceId, certificate);
+  const current = await stateFor(storage, certificate.teamId, certificate.computers);
+  if (current && same(current.certificate, certificate)) return;
+  if (certificate.security.revision !== (current?.revision ?? 0) + 1) throw Error('Refresh team security before retrying');
+  let pending = await storage.get<Pending>(database, 'pending');
+  if(pending&&(pending.certificate.teamId!==certificate.teamId||roster(pending.certificate.computers)!==roster(certificate.computers)||(pending.phase==='prepare'&&pending.certificate.expiresAt<=Date.now()))){await storage.delete(database,'pending');pending=null;}
+  if (pending && !same(pending.certificate, certificate)) throw Error('Another security change is pending; wait for every device');
+  if (!pending) await storage.put(database, 'pending', { certificate, acknowledgements: [], delivered: [],
+    role: coordinator(certificate) === deviceId ? 'coordinator' : 'forward', phase: 'prepare' } satisfies Pending);
+}
+/** Already admitted, encrypted native peer channel; no UI-only bypass or plain code. */
+export function receiveTeamSecurity(storage: FileStorageManager, deviceId: string, sourceDeviceId: string, value: unknown) {
+  const read = value as {type?:string;phase?:string;certificate:Certificate};
+  if(read?.type==='team_security'&&read.phase==='status')return (async()=>{
+    if(Object.keys(read).sort().join(',')!=='certificate,phase,type'||sourceDeviceId!==read.certificate.issuerDeviceId||deviceId!==coordinator(read.certificate))throw Error('Invalid security status scope');
+    const pending=await storage.get<Pending>(database,'pending'),current=await stateFor(storage,read.certificate.teamId,read.certificate.computers);
+    if(!(pending&&same(pending.certificate,read.certificate))&&!(current&&same(current.certificate,read.certificate)))throw Error('Security request unavailable');
+    return {accepted:true,status:await teamSecurityStatus(storage,deviceId,read.certificate.teamId)};
+  })();
+  return serialized(storage, async () => {
+    const body = value as { type: string; phase: string; certificate: Certificate; acknowledgements?: Ack[] };
+    if (!body || body.type !== 'team_security' || !['forward','prepare','commit'].includes(body.phase) ||
+      Object.keys(body).sort().join(',') !== (body.phase === 'commit' ? 'acknowledgements,certificate,phase,type' : 'certificate,phase,type')) throw Error('Invalid team security message');
+    const certificate = body.certificate;
+    if (body.phase === 'forward') {
+      if (sourceDeviceId !== certificate.issuerDeviceId || deviceId !== coordinator(certificate)) throw Error('Invalid security coordinator');
+      await enqueue(storage, deviceId, certificate); return { accepted: true };
+    }
+    if (sourceDeviceId !== coordinator(certificate)) throw Error('Only the original coordinator may apply this request');
+    if (body.phase === 'prepare') return { accepted: true, acknowledgement: await prepare(storage, deviceId, certificate) };
+    await commit(storage, deviceId, certificate, body.acknowledgements!);
+    return { accepted: true };
+  });
+}
+async function deliver(storage: FileStorageManager, deviceId: string) {
+  const pending = await storage.get<Pending>(database, 'pending');
+  if (!pending) return;
+  const certificate = pending.certificate;
+  await verifyTeamSecurityAuthorization(storage, deviceId, certificate,pending.phase==='commit');
+  if (pending.role === 'forward') {
+    const state = await stateFor(storage, certificate.teamId, certificate.computers);
+    if (state && same(state.certificate, certificate)) { await storage.delete(database,'pending'); return; }
+    const reply = await send(storage, deviceId, certificate, coordinator(certificate), pending.forwarded?'status':'forward');
+    if(reply.accepted===true)pending.forwarded=true;
+    const status=reply.status as {pending?:{acknowledged?:unknown}}|undefined;
+    const count=Number(status?.pending?.acknowledged);
+    if (Number.isInteger(count)&&count>=0&&count<=certificate.computers.length) (pending as Pending & { acknowledgedCount?:number }).acknowledgedCount = count;
+    await storage.put(database,'pending',pending);
+    return;
+  }
+  if (pending.phase === 'prepare') {
+    if (!pending.acknowledgements.some(ack => ack.deviceId === deviceId)) pending.acknowledgements.push(await prepare(storage, deviceId, certificate));
+    const peers = certificate.computers.filter(peer => !pending.acknowledgements.some(ack => ack.deviceId === peer.deviceId));
+    const batch=Array.from({length:Math.min(4,peers.length)},(_,index)=>peers[((pending.cursor??0)+index)%peers.length]);
+    pending.cursor=((pending.cursor??0)+batch.length)%Math.max(1,peers.length);
+    await Promise.all(batch.map(async peer => {
+      try { const reply = await send(storage,deviceId,certificate,peer.deviceId,'prepare');
+        const ack=reply.acknowledgement as Ack|undefined;
+        if (reply.accepted===true&&ack?.deviceId===peer.deviceId&&typeof ack.signature==='string'&&ack.signature.length<=16384&&
+          verify('RSA-SHA256',Buffer.from(ackData(certificate,peer.deviceId)),createPublicKey({key:Buffer.from(peer.publicKey,'base64'),type:'spki',format:'der'}),Buffer.from(ack.signature,'base64'))) pending.acknowledgements.push(ack);
+      } catch { /* Exact signed request remains pending. Never count an offline peer. */ }
+    }));
+    await storage.put(database,'pending',pending);
+    if (pending.acknowledgements.length !== certificate.computers.length) return;
+    verifyAcknowledgements(certificate,pending.acknowledgements);
+    pending.phase = 'commit'; pending.cursor=0; await storage.put(database,'pending',pending);
+  }
+  await commit(storage,deviceId,certificate,pending.acknowledgements);
+  if (!pending.delivered.includes(deviceId)) pending.delivered.push(deviceId);
+  const remaining = certificate.computers.filter(peer => !pending.delivered.includes(peer.deviceId));
+  const batch=Array.from({length:Math.min(4,remaining.length)},(_,index)=>remaining[((pending.cursor??0)+index)%remaining.length]);
+  pending.cursor=((pending.cursor??0)+batch.length)%Math.max(1,remaining.length);
+  await Promise.all(batch.map(async peer => {
+    try { if ((await send(storage,deviceId,certificate,peer.deviceId,'commit',pending.acknowledgements)).accepted === true) pending.delivered.push(peer.deviceId); }
+    catch { /* Replay the same complete quorum after reconnect; do not mint another request. */ }
+  }));
+  if (pending.delivered.length === certificate.computers.length) await storage.delete(database,'pending');
+  else await storage.put(database,'pending',pending);
+}
+export function retryTeamSecurity(storage: FileStorageManager, deviceId: string) {
+  return serialized(storage, () => deliver(storage,deviceId));
+}
+export function applyTeamSecurity(storage: FileStorageManager, deviceId: string, certificate: Certificate) {
+  return serialized(storage, async () => {
+    if (certificate.issuerDeviceId !== deviceId) throw Error('Send the verified request to its original approving device');
+    const pending = await storage.get<Pending>(database,'pending');
+    const current = await stateFor(storage, certificate.teamId, certificate.computers);
+    if (!(pending&&same(pending.certificate,certificate)) && !(current && same(current.certificate,certificate)) && Date.now()-certificate.issuedAt > 300000) throw Error('Verify a fresh device code for this security change');
+    await enqueue(storage,deviceId,certificate);
+    await deliver(storage,deviceId).catch(() => undefined);
+    return teamSecurityStatus(storage,deviceId,certificate.teamId);
+  });
+}
+export async function teamSecurityStatus(storage: FileStorageManager, deviceId: string, teamId: string) {
+  const team = await currentEnrollmentTeam(storage,deviceId,true);
+  if (!team || team.teamId !== teamId) throw Error('Select an enrolled device in this team');
+  const current = await stateFor(storage,teamId,team.computers), savedPending = await storage.get<Pending>(database,'pending');
+  const pending=savedPending&&savedPending.certificate.teamId===teamId&&roster(savedPending.certificate.computers)===roster(team.computers)&&!(savedPending.phase==='prepare'&&savedPending.certificate.expiresAt<=Date.now())?savedPending:undefined;
+  const revision = current?.revision ?? 0;
+  return { action: 'team_security', teamId, deviceId, requireTwoFactor: await teamSecurityRequired(storage,deviceId), revision,
+    pending: pending?.certificate.teamId === teamId ? { requestId:pending.certificate.teamRequestId,
+      requireTwoFactor:pending.certificate.security.requireTwoFactor, acknowledged:(pending as Pending & {acknowledgedCount?:number}).acknowledgedCount ?? pending.acknowledgements.length,
+      total:pending.certificate.computers.length, phase:pending.phase } : null,
+    proposal: { teamId,requestId:crypto.randomUUID(),computers:team.computers.map(peer=>({deviceId:peer.deviceId,publicKey:canonicalKey(peer.publicKey)})) } satisfies TeamEnrollmentProposal };
+}
+/** Missing records, changed membership and unavailable trust always default on. */
+export async function teamSecurityRequired(storage: FileStorageManager, deviceId: string): Promise<boolean> {
+  try {
+    const current = await storage.get<State>(database,'current');
+    if (!current || current.requireTwoFactor !== false) return true;
+    const team = await currentEnrollmentTeam(storage,deviceId);
+    return !team || team.teamId !== current.teamId || roster(team.computers) !== roster(current.certificate.computers);
+  } catch { return true; }
+}

@@ -14,7 +14,9 @@ const id = (value: unknown) => typeof value === 'string' && /^[A-Za-z0-9._:-]{1,
 
 /** Bind the human code exchange to the exact roster, not an identity-server claim. */
 export function teamEnrollmentHash(value: TeamEnrollmentProposal): string {
-  if (!exact(value, ['teamId', 'requestId', 'computers']) || !id(value.teamId) ||
+  const security = value && Object.hasOwn(value, 'security');
+  if (security && (!exact(value.security, ['requireTwoFactor', 'revision']) || typeof value.security.requireTwoFactor !== 'boolean' || !Number.isSafeInteger(value.security.revision) || value.security.revision < 1)) throw reject();
+  if (!exact(value, ['teamId', 'requestId', 'computers', ...(security ? ['security'] : [])]) || !id(value.teamId) ||
     !/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(value.requestId) ||
     !Array.isArray(value.computers) || !value.computers.length || value.computers.length > 50) throw reject();
   const seen = new Set<string>();
@@ -25,16 +27,21 @@ export function teamEnrollmentHash(value: TeamEnrollmentProposal): string {
   }
   const data = JSON.stringify(['aglit-team-enrollment-v1', value.teamId, value.requestId,
     [...value.computers].sort((a, b) => a.deviceId < b.deviceId ? -1 : a.deviceId > b.deviceId ? 1 : 0)
-      .map(computer => [computer.deviceId, computer.publicKey])]);
+      .map(computer => [computer.deviceId, computer.publicKey]), ...(security ? [['team-security-v1', value.security!.requireTwoFactor, value.security!.revision]] : [])]);
   return Array.from(sha256(new TextEncoder().encode(data)), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
 /** Bounded, canonical signed data; unknown fields must never affect trust. */
 export function enrollmentData(value: unknown, now = Date.now()): string {
+  const security = !!value && typeof value === 'object' && Object.hasOwn(value, 'security');
+  if (security) {
+    const candidate = value as RemoteClientEnrollment;
+    teamEnrollmentHash({ teamId: candidate.teamId, requestId: candidate.teamRequestId!, computers: candidate.computers, security: candidate.security });
+  }
   const hasTeamRequest = !!value && typeof value === 'object' && Object.prototype.hasOwnProperty.call(value, 'teamRequestId');
   if (!exact(value, ['version', 'teamId', 'issuerDeviceId', 'issuerPublicKey', 'account', 'clientInstanceId',
     'signingPublicKey', 'signingKeyAlgorithm', 'encryptionPublicKey', 'issuedAt', 'expiresAt', 'computers', 'signature',
-    ...(hasTeamRequest ? ['teamRequestId'] : [])]) ||
+    ...(hasTeamRequest ? ['teamRequestId'] : []), ...(security ? ['security'] : [])]) ||
     (hasTeamRequest && !id(value.teamRequestId)) ||
     value.version !== 1 || !id(value.teamId) || !id(value.issuerDeviceId) || !key(value.issuerPublicKey) ||
     typeof value.account !== 'string' || value.account.length > 254 ||
@@ -59,7 +66,7 @@ export function enrollmentData(value: unknown, now = Date.now()): string {
     value.account, value.clientInstanceId, value.signingPublicKey, value.signingKeyAlgorithm,
     value.encryptionPublicKey, value.issuedAt, value.expiresAt,
     value.computers.map((computer: any) => [computer.deviceId, computer.publicKey]),
-    ...(hasTeamRequest ? [value.teamRequestId] : [])]);
+    ...(hasTeamRequest ? [value.teamRequestId] : []), ...(security ? [['team-security-v1', value.security.requireTwoFactor, value.security.revision]] : [])]);
 }
 
 /** Caller supplies an independently trusted issuer fingerprint, never one from the certificate. */

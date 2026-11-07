@@ -4698,6 +4698,13 @@ export class RemoteAccessService extends EventEmitter {
   /**
    * Call verification service with rate limiting detection and backoff
    */
+  async assertTeamSecurityAdministrator(teamId: string, email: string) {
+    const snapshot = await this.callManagementService<{teams: {teamId:string;members:{email:string;role:string;status:string}[]}[]}>('team/access', {}, 3, 'GET');
+    const team = snapshot.teams.find(team => team.teamId === teamId);
+    if (!team?.members.some(member => member.email === email.trim().toLowerCase() && member.role === 'team_admin' && member.status === 'accepted'))
+      throw Error('Current accepted team administrator required');
+  }
+
   async createAccountTeam(input: { name: string; workspaceId: string; requestId: string }) {
     const { createAccountTeam } = await import('./account-team-setup');
     const settings = await this.resolveSystemSettingsService();

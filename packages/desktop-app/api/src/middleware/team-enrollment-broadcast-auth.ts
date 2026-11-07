@@ -49,6 +49,10 @@ export async function authenticateTeamEnrollmentBroadcast(req: Request, res: Res
     if (!await guard.claim(signed.deviceId, String(req.headers['x-aglit-request-nonce']), Date.now() + 300000)) return deny(409);
     const current = await currentEnrollmentTeam(storage, deviceId);
     if (!current || JSON.stringify(current) !== JSON.stringify(team)) return deny(403);
+    if ((opened.payload as { type?: unknown })?.type === 'team_security') {
+      const { receiveTeamSecurity } = await import('../services/remote/team-security');
+      res.json(await receiveTeamSecurity(storage,deviceId,signed.deviceId,opened.payload)); return true;
+    }
     if ((opened.payload as { type?: unknown })?.type === 'client_revocation') {
       await receiveClientKeyRevocation(storage, container.resolve(RemoteSessionService), opened.payload);
       res.json({ accepted: true });
