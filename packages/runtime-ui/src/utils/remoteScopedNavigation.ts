@@ -382,7 +382,9 @@ export function navigateToRemoteScopedChatSession(
     return;
   }
   const trimmedEmployeeId = typeof options?.employeeId === 'string' ? options.employeeId.trim() : '';
-  if (!options?.fullScreen && typeof window !== 'undefined' && isFloatingChatViewport(window)) {
+  // Dock cards currently mount in text mode. Keep an explicit Voice launch on
+  // the scoped chat route so the requested mode and microphone owner survive.
+  if (!options?.fullScreen && options?.mode !== 'voice' && typeof window !== 'undefined' && isFloatingChatViewport(window)) {
     openWindowedEmployeeChat(deviceId, trimmedSessionId);
     return;
   }

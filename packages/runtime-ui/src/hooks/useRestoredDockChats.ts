@@ -170,7 +170,8 @@ export function useRestoredDockChatState(
         }
         const deviceQueue = queue;
         const previous = deviceRequests.current.get(deviceKey) ?? Promise.resolve();
-        const request = previous.then(async () => {
+        // A cancelled prior scope must release this device's verification lane.
+        const request = previous.catch(() => {}).then(async () => {
           if (!currentRequest()) return;
           const key = miniChatIdentityKey(chat);
           try {
@@ -239,7 +240,16 @@ export function useRestoredDockChatState(
         publish();
         setRestoredAccount(accountScopeKey);
       }
-    })().finally(() => {
+    })().catch(() => {
+      // Scope switches intentionally abort old reads. Consume that cancellation
+      // instead of forwarding an unhandled rejection to the native WebView.
+      if (!currentRequest()) return;
+      // Unexpected batch failures still grant nothing; only authenticated reads
+      // above may publish restored chats.
+      for (const chat of missing) revoke(miniChatIdentityKey(chat));
+      setRestoredAccount(accountScopeKey);
+      console.warn('[ChatDock] Restored chat verification did not complete.');
+    }).finally(() => {
       if (generation.current === requestGeneration) restorationInFlight.current = false;
     });
     return () => {

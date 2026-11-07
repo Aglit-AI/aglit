@@ -3070,7 +3070,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     if (!isPrivateNativeRuntimeView() && (!configuredVoiceProvider || configuredVoiceProvider === 'system'))
       void useProviderSettingsStore.getState().refresh().catch(() => {});
   }, [configuredVoiceProvider, employeeId]);
-  const sessionVoiceProvider = storeActiveSession?.provider ?? currentSession?.sessionContext.providerSettings?.chatProvider;
+  const sessionVoiceProvider = storeActiveSession?.provider ?? currentSession?.sessionContext?.providerSettings?.chatProvider;
   const effectiveVoiceProvider = sessionVoiceProvider && sessionVoiceProvider !== 'system'
     ? sessionVoiceProvider : configuredVoiceProvider;
   const voiceAvailable = useCodexVoiceAvailability(
