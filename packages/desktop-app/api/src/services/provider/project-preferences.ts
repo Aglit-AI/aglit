@@ -13,19 +13,27 @@ import { createDesktopPublicApiClient, createBearerAuthHeaders } from '../../uti
 
 export async function projectPreferences(storage: FileStorageManager, args: Record<string,any>, context?: ToolExecutionContext) {
   const {action,employee_id:employeeId,team_id:teamId = ''} = args;
-  if (!['get_project_preferences','select_project'].includes(action) || typeof employeeId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/.test(employeeId) || typeof teamId !== 'string' || teamId.length > 200 || /[\u0000\r\n]/.test(teamId) ||
+  if (!['get_project_preferences','select_project','get_team_projects'].includes(action) || typeof employeeId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/.test(employeeId) || typeof teamId !== 'string' || teamId.length > 200 || /[\u0000\r\n]/.test(teamId) ||
     Object.keys(args).some(k => !['action','employee_id','team_id','path','x_aglit_ai_tool_reason','x_aglit_ai_risk_score','x_aglit_ai_approval_request','x_aglit_ai_tool_approval_image'].includes(k)) ||
-    action === 'get_project_preferences' && args.path !== undefined) throw Error('Invalid project preference input');
+    action !== 'select_project' && args.path !== undefined) throw Error('Invalid project preference input');
   const owner = await currentModelOwner(storage);
   const principal = projectPreferencePrincipal(owner,context);
   const assertOwner = async () => {const now = await currentModelOwner(storage); if (now.ownerId !== owner.ownerId || now.sessionId !== owner.sessionId) throw Error('Project account changed');};
   if (!await container.resolve(EmployeeManagementService).getAgent(employeeId,{skipProviderHydration:true})) throw Error('Employee unavailable');
   const deviceId = getLocalSessionDeviceId();
   let folders: RuntimeApi.FolderSyncFolderView[] = [];
+  let syncUnavailable = false;
   {
     const sync = folderSync(storage);
     const scope = await sync.scope(employeeId,deviceId);
-    folders = (await sync.list(scope,teamId || undefined)).folders;
+    const settings = await sync.list(scope,teamId || undefined);
+    folders = settings.folders;
+    syncUnavailable = !!settings.account_error;
+  }
+  const teamProjects = folders.filter(folder => folder.account_group_id).map(folder => ({id:folder.id,name:folder.name,path:folder.local_path,enabled:folder.enabled}));
+  if (action === 'get_team_projects') {
+    await assertOwner();
+    return {action,success:true,projects:[],team_projects:teamProjects,sync_unavailable:syncUnavailable};
   }
   const client = createDesktopPublicApiClient();
   const url = new URL(client.resolveUrl('/users/me/project-preferences', {}));
@@ -51,5 +59,7 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
   const data = JSON.parse(text) as {projects?:Choice[]};
   if (!Array.isArray(data.projects) || data.projects.length > 20 || data.projects.some(p => !p || p.teamId !== teamId || typeof p.path !== 'string' || !p.path || p.path.length > 4096 || /[\u0000\r\n]/.test(p.path) || !/^(?:\/|[A-Za-z]:[\\/]|\\\\)/.test(p.path) || typeof p.deviceId !== 'string' || typeof p.employeeId !== 'string' || p.groupId !== undefined && typeof p.groupId !== 'string')) throw Error('Invalid project preferences');
   await assertOwner();
-  return {action,success:true,...resolveProjectChoices(data.projects,deviceId,employeeId,folders)};
+  return {action,success:true,...resolveProjectChoices(data.projects,deviceId,employeeId,folders),
+    team_projects:teamProjects,
+    sync_unavailable:syncUnavailable};
 }
