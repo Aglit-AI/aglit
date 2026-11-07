@@ -72,6 +72,8 @@ require('./computer-use-native-helpers.cjs').prepareNativeHelpers({env, sourceRo
 const app=path.join(root,'source-app');fs.mkdirSync(app,{recursive:true,mode:0o700});if(fs.realpathSync(app)!==app)throw Error('Canonical source app required');fs.writeFileSync(path.join(app,'package.json'),JSON.stringify({name:'aglit-computer-use-source',version:'5.0.0-local.1',main:entry}),{mode:0o600});
 process.stdout.write(JSON.stringify({root,profile,ports:receipt.ports,entry,runtimeRoot:runtime.runtimeRoot,resourcesRoot:runtime.resourcesRoot,cliEnvironment:{NODE_ENV:'development',AGLIT_DEV_SOURCE_ROOT:sourceRoot,AGLIT_DEV_COMPUTER_USE_ROOT:root}},null,2)+'\n');
 if(!values['prepare-only']){
+ const privateTransport = require('./computer-use-private-transport.cjs').ensurePrivateDevelopmentTransport({receipt, origin:tailscaleOrigin, env});
+ if(privateTransport)console.log('[dev] Private remote-access route verified: '+privateTransport.origin);
  if(process.platform==='win32'&&!env.AGLIT_WINDOWS_INPUT_HELPER_PATH){
   // Source JS preparation does not install the native Windows input worker.
   // Keep the viewer on its acknowledged native path rather than PowerShell.
