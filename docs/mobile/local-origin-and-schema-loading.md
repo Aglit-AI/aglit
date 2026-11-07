@@ -18,15 +18,15 @@ verification after Metro reconnects.
 The current Metro launcher defaults to production-shaped endpoints even without
 `--prod`. The runtime honors the launcher's explicit production environment when selecting
 the hosted surface, including in a development build. Selecting local endpoints
-continues to use `console.aglit.app`; `__DEV__` alone must not rewrite an explicitly
+uses `dev.aglit.ai`; `__DEV__` alone must not rewrite an explicitly
 selected production API's web surface to a hostname the phone cannot resolve.
 
 For local physical-device validation, start the existing Metro pane with explicit
 local endpoint selection and a phone-reachable canonical API origin:
 
 ```sh
-AGLIT_PUBLIC_API_URL=https://console.aglit.app/api \
-AGLIT_LOCAL_PUBLIC_API_ORIGIN=https://console.aglit.app \
+AGLIT_PUBLIC_API_URL=https://dev.aglit.ai/api \
+AGLIT_LOCAL_PUBLIC_API_ORIGIN=https://dev.aglit.ai \
 EXPO_PUBLIC_ENVIRONMENT=development AGLIT_METRO_MAX_WORKERS=1 \
 pnpm --filter @aglit-ai/mobile-app run dev:metro-only --local-endpoints --port 8081 --host lan
 ```

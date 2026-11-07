@@ -9,7 +9,7 @@ description: A completed tracked task ends on the respond_to_user reply card, no
 
 ## Preconditions
 
-- Use the authenticated local product at `https://console.aglit.app/`.
+- Use the authenticated local product at `https://dev.aglit.ai/`.
 - Open a tracked task chat that has at least one completed todo with proof and a final `respond_to_user` reply.
 
 ## Journey

@@ -177,7 +177,7 @@ renderer dependency cache.
 
 ## Browser UI validation
 
-Open https://aglit.app in the built-in browser and follow the normal Console
+Open https://dev.aglit.ai in the built-in browser and follow the normal Console
 and sign-in flow. Test the actual authorized employee UI. Do not substitute a
 localhost Vite browser bridge, isolated Computer Use profile or component preview
 for product acceptance. Preserve authentication and device authorization.
@@ -186,7 +186,7 @@ than creating another endpoint or copying credentials.
 
 ## Browser development and control
 
-Open https://aglit.app and use normal sign-in and the Console. Verify the actual
+Open https://dev.aglit.ai and use normal sign-in and the Console. Verify the actual
 selected computer and a harmless observed action through its existing viewer.
 Keep native SDK credentials and protected Electron operations in their original
 transports.

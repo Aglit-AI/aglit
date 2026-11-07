@@ -33,7 +33,7 @@ Public API Router (aglit.ai/api/*)
 
 ## Local hosted worker lifecycle
 
-Reuse the canonical `https://console.aglit.app/` services for validation.
+Reuse the canonical `https://dev.aglit.ai/` services for validation.
 `scripts/dev/run-public-api-stack.sh` supervises the public stack separately from
 the model proxy, reuses healthy services, and defers to a live public lock owner
 during startup. Public service loss must not terminate active model providers.

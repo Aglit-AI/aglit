@@ -67,9 +67,14 @@ This starts:
 Features:
 - Worker executes locally so device auth can reach `127.0.0.1:49118`
 - Uses local KV (persisted to `.wrangler/state/dev`)
-- Application routing stays on `console.aglit.app` (`ENVIRONMENT=development`)
+- Canonical development UI uses `dev.aglit.ai` (`ENVIRONMENT=development`)
 - Environment loaded from `.env.development`
-- Sign in on `console.aglit.app` creates the local account through the normal auth flow
+- Sign in on `dev.aglit.ai` creates the local account through the normal auth flow
+
+The existing private gateway serves the canonical Dev origin. Legacy launcher
+defaults and background service bindings may still use `aglit.app`; verify actual
+configuration before treating a consumer as migrated. See
+[private development access](../../docs/development/private-tailscale-dev-client.md).
 
 ### Production Data Mode
 

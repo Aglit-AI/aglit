@@ -89,7 +89,7 @@ completed tools and HTTP 200 alone do not prove a completed reply.
   after the check. If a long visual soak must remain foregrounded, run the viewer from another
   physical device/runtime or a second display excluded from the capture target.
 
-- Canonical local hosted UI: `https://console.aglit.app/`. Always use this authenticated product surface for local chat, task, and stream validation. `aglit.dev` is not an Aglit name. Local app and device endpoints come from `AGLIT_APP_ORIGIN` and `AGLIT_DEVICE_API_ORIGIN` in the env file.
+- Canonical local hosted UI: `https://dev.aglit.ai/`. Always use this authenticated product surface for local chat, task, and stream validation. `aglit.dev` is not an Aglit name. Local app and device endpoints come from `AGLIT_APP_ORIGIN` and `AGLIT_DEVICE_API_ORIGIN` in the env file.
 - Never navigate directly to renderer or proxy implementation origins for product validation. `agile.dev` is not an Aglit hostname.
 - Local `/chats` and `/chats/:id` HTML navigation goes through the Public API worker's authenticated `/remote-access` shell, which injects remote runtime configuration and serves desktop Vite. JSON requests, writes and event streams stay on the desktop API. Forwarding chat documents through web Vite can return a built remote-access bundle; a healthy listener or current checkout alone does not prove the browser loaded that source. Inspect the owned page's script URLs when diagnosing stale local UI. The local host proxy loads its routing at process start; after a routing change, gracefully reload its verified owner through the existing supervisor. Preserve production and model-proxy services.
 - Start dev:

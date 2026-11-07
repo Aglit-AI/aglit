@@ -66,7 +66,7 @@ capture is independent of the product runtime.
 
 ```mermaid
 flowchart LR
-  Browser[console.aglit.app browser] --> Proxy[Local HTTPS proxy]
+  Browser[dev.aglit.ai browser] --> Proxy[Local HTTPS proxy]
   Proxy --> Vite[Vite and authenticated API workers]
   Workers[Worker diagnostics] --> Queue[Bounded asynchronous log output]
   Queue --> Tmux[tmux and rotating logs]

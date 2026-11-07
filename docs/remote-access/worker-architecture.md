@@ -77,7 +77,7 @@ local remote-access runtime -- verify signature + authorize scope
 ```
 
 The acceptance surface is the authenticated web application: `https://console.aglit.ai` in production
-and `https://console.aglit.app` for the equivalent local stack. Electron supplies the local device,
+and `https://dev.aglit.ai` for the equivalent local stack. Electron supplies the local device,
 capture, and control bridge only; its renderer is not acceptance proof for chat or stream behavior.
 The local Public API proxies the authenticated shell to the web-app Vite server on port `6173`, not
 the desktop renderer on `5174`, so Google OAuth and remote chat use the production-owned surface.
@@ -91,14 +91,14 @@ desktop streams.
 On managed VMs the default `pnpm run dev` leaves Electron off so it does not collide with the
 packaged runtime. In that mode the local Public API must proxy device tunnels to
 `AGLIT_LOCAL_REMOTE_ACCESS_PORT` (49118, the packaged deploy supervisor), not the unused 55218
-Electron port. `https://console.aglit.app` is the canonical local-dev surface: the worker uses
+Electron port. Use `https://dev.aglit.ai` as the canonical browser entry. The legacy local stack below retains its original runtime bindings until an owned migration is verified; its worker uses
 `DEV_REMOTE_ACCESS_ORIGIN` instead of `https://{deviceId}-api.aglit.app`.
 The local Public API worker executes locally so `/remote-access/api/auth` can reach the
 packaged supervisor at `DEV_REMOTE_ACCESS_ORIGIN` (`127.0.0.1:49118`). Wrangler `--remote`
 would run that worker on Cloudflare's edge, where localhost device proxying returns
 Cloudflare 1003 and leaves remote bootstrap frozen. Default local-dev KV is isolated
 (persisted under `.wrangler/state/dev`), including users and Realtime publisher records.
-Sign in on `console.aglit.app` creates that local account through the normal public auth flow.
+Sign in on `dev.aglit.ai` creates that local account through the normal public auth flow.
 Packaged publishers normally create the Cloudflare Realtime session on
 `https://console.aglit.ai`. Packaged production publishers ignore any development callback and remain on `console.aglit.ai`. Only an unpackaged development publisher may accept a reachable HTTPS origin-only callback from authenticated worker orchestration; it validates that origin and never substitutes its own loopback address.
 When local `pnpm run dev` is also healthy, the host replicas the same publisher
