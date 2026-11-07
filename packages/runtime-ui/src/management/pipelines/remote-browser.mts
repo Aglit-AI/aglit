@@ -229,7 +229,16 @@ function runnerUnavailable(run?: Json) {
 function project(device: Device, pipeline: Json, run?: Json, expectedEpoch = epoch) {
   assertScope(device.deviceId, expectedEpoch);
   const config = run?.config || pipeline.config;
-  const nodes = run?.nodes || compilePipelineConfig(config).nodes;
+  let nodes = run?.nodes, configurationError: string | undefined;
+  if (!nodes) {
+    try { nodes = compilePipelineConfig(config).nodes; }
+    catch (error) {
+      // A removed/older saved definition must not hide every other pipeline on
+      // the device. Keep its row unavailable; never relax config admission.
+      nodes = [];
+      configurationError = 'Saved pipeline definition is unavailable: ' + (error instanceof Error ? error.message.slice(0, 160) : 'Unsupported configuration');
+    }
+  }
   const steps = nodes.map((node: Json) => ({ id: node.key, name: node.name,
     ...(node.manualApproval === true ? { manualApproval: true } : {}),
     ...(node.agent ? { agent: node.agent } : { script: node.command }) }));
@@ -261,7 +270,7 @@ function project(device: Device, pipeline: Json, run?: Json, expectedEpoch = epo
         ...(attemptError(attempt) ? { error: attemptError(attempt) } : {}), ...(attempt.task ? { task: taskReference(attempt.task) } : {}) };
     }));
   if (run) runs.set(run.id, { device, pipeline, run });
-  return { run: frozen, steps, stages, attempts: savedAttempts, attemptsTruncated: false,
+  return { run: frozen, steps, stages, attempts: savedAttempts, attemptsTruncated: false, configurationError,
     config: { file: pipeline.configPath, sourceCommit: run?.sourceCommit || pipeline.sourceCommit,
       sha256: run?.configRevision || pipeline.configRevision, branch: pipeline.branch || '' } };
 }
@@ -321,11 +330,11 @@ async function aggregate(options?: RefreshOptions) {
             const latest = pipeline.currentRun;
             const projected = project(device, pipeline, latest, aggregateEpoch);
             views.set(key, { definition: { id: key, name: pipeline.name, description: pipeline.packagePath,
-              packageName: pipeline.packagePath, steps: projected.steps, stages: projected.stages, config: projected.config, layout: (latest?.config || pipeline.config).stages,
+              packageName: pipeline.packagePath, steps: projected.steps, stages: projected.stages, config: projected.config, layout: projected.configurationError ? [] : (latest?.config || pipeline.config).stages,
               targetMetadata: latest?.targetMetadata || pipeline.targetMetadata || [] }, runnerId: device.deviceId, targetId: pipeline.id,
-              reportKey: 'device-pipeline:' + device.deviceId, status: pipeline.currentRunUnavailable ? 'unknown' : projected.run?.status || 'queued',
-              ...(pipeline.configurationError ? {configurationError:String(pipeline.configurationError).slice(0,2000)} : {}),
-              available: !pipeline.currentRunUnavailable && !pipeline.configurationError, reportedAt: pipeline.currentRunUnavailable ? null : new Date().toISOString(), intervalSeconds: 15,
+              reportKey: 'device-pipeline:' + device.deviceId, status: pipeline.currentRunUnavailable || projected.configurationError ? 'unknown' : projected.run?.status || 'queued',
+              ...((pipeline.configurationError || projected.configurationError) ? {configurationError:String(pipeline.configurationError || projected.configurationError).slice(0,2000)} : {}),
+              available: !pipeline.currentRunUnavailable && !pipeline.configurationError && !projected.configurationError, reportedAt: pipeline.currentRunUnavailable ? null : new Date().toISOString(), intervalSeconds: 15,
               run: projected.run, attempts: projected.attempts, attemptsTruncated: false,
               controlMode: 'configuration', management: { canManage: result.permissions?.manage === true, sourceCommit: pipeline.sourceCommit,
                 gates: pipeline.gates || {}, revision: pipeline.gateRevision || 0,
