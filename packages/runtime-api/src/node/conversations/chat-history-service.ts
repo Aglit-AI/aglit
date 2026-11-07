@@ -45,7 +45,6 @@ import * as os from 'os';
 import * as path from 'path';
 import { isAnySessionAssetUri, stripAnySessionAssetScheme } from './app-scheme';
 import { stripPastedTags } from './history-text-utils';
-import { sanitizeToolResponseForStorage } from './sanitize-tool-response';
 import {
   getLocalSessionDeviceId,
   ensureSessionConfigFile,
@@ -3781,7 +3780,6 @@ ${toolsList}
 
           const toolRecord = NativeSessionStore.toolFromEntry(entry, {
             sessionPath, includeFullToolData: options.includeFullToolData,
-            sanitize: sanitizeToolResponseForStorage,
             normalizeMetadata: value => value ?? {},
             presentation: (toolName, metadata, meta) => resolvePresentationFromExecutionRecords(this.runtime.resolveCanonicalToolAppIcon, {
               toolName, metadata, meta,
@@ -3834,7 +3832,7 @@ ${toolsList}
               if (repaired) {
                 repairSessionConfigFileSync(toolUseFilePath, parsedToolData);
               }
-              const sanitizedToolData = sanitizeToolResponseForStorage(parsedToolData);
+              const sanitizedToolData = parsedToolData;
               (toolRecord as any).fullToolData = sanitizedToolData;
 
               // Full-detail reads use the audit response, even when an older timeline
@@ -3917,11 +3915,6 @@ ${toolsList}
             const existing = executions[existingIndex];
             executions[existingIndex] = NativeSessionStore.mergeTool(existing, toolRecord);
           } else {
-            toolRecord.arguments = sanitizeToolResponseForStorage(toolRecord.arguments) as Record<
-              string,
-              any
-            >;
-            toolRecord.result = sanitizeToolResponseForStorage(toolRecord.result);
             executions.push(toolRecord);
             if (executionId) {
               indexById.set(executionId, executions.length - 1);

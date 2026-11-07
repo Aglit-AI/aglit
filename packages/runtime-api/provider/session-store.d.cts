@@ -71,7 +71,6 @@ export declare class NativeSessionStore {
     static mergeTool(previous: ToolExecutionRecord | undefined, next: ToolExecutionRecord): ToolExecutionRecord;
     static toolFromEntry(entry: Record<string, any>, options?: {
       sessionPath?: string; includeFullToolData?: boolean;
-      sanitize?: (value: any) => any;
       normalizeMetadata?: (value: Record<string, any>) => Record<string, any>;
       presentation?: (toolName: string, metadata: Record<string, any>, meta?: Record<string, any>) => ToolExecutionRecord['presentation'];
     }): ToolExecutionRecord;

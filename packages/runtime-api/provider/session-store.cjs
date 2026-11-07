@@ -143,9 +143,8 @@ class NativeSessionStore {
         return merged;
     }
     static toolFromEntry(entry, options = {}) {
-        const sanitize = options.sanitize ?? (value => value);
         const normalize = options.normalizeMetadata ?? (value => value);
-        const result = sanitize(entry.content ?? '');
+        const result = entry.content ?? '';
         const responseMeta = result && typeof result === 'object' ? result._meta : undefined;
         const metadata = normalize({ ...entry.metadata,
             ...(result && typeof result === 'object' ? result.metadata : undefined) });
@@ -162,7 +161,7 @@ class NativeSessionStore {
             ...(metadata.appId ? { appId: metadata.appId } : {}),
         };
         const tool = { id: entry.tool_use_id ?? entry.toolUseId,
-            toolName, presentation, arguments: sanitize(entry.arguments ?? {}), result,
+            toolName, presentation, arguments: entry.arguments ?? {}, result,
             isError: failed, timestamp: new Date(entry.timestamp), filePath: options.sessionPath ?? '',
             metadata, provider: String(metadata.provider ?? 'codex').toLowerCase(),
             toolExecutionContext: { status: pending ? 'pending' : executing ? 'executing' : failed ? 'error' : 'completed' },

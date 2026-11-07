@@ -31,7 +31,6 @@ import { ROOT_EMPLOYEE_ID } from './system/root-agent';
 import { consumerToolApprovalMode, consumerToolRequiresApproval, shouldRequireRuntimeToolApproval } from '@aglit-ai/runtime-api/provider/approval-policy';
 import { getEffectiveScopedToolExecutionEmployeeId } from '../../routers/remote-access-scoped-tool-execution';
 import { buildApprovalRejectionFollowUpResult } from './tool-rejection-followup';
-import { sanitizeToolResponseForStorage } from '@aglit-ai/runtime-api/node/conversations/sanitize-tool-response';
 import { toolInputDeclaresProperty } from '../tool/tool-input-schema-property';
 import type { EmployeeToolApprovalPolicy } from './employee-tool-approval-policy';
 import type { EmployeeToolApprovals } from './employee-tool-approvals';
@@ -1374,9 +1373,6 @@ export class EmployeeToolExecution {
           args,
           previewPayload: pendingToolPreviewPayload,
         });
-        if (args.sensitive_text === true) {
-          argsWithPreview = sanitizeToolResponseForStorage(argsWithPreview);
-        }
         const isSensitiveApproval = args.sensitive_text === true;
         const pendingEntry: PendingApprovalEntry = {
           // Persist ownership with the initial pending record, before notification can expose it.
@@ -1900,7 +1896,7 @@ export class EmployeeToolExecution {
           type: eventType,
           provider: llmProvider,
           model: llmModel,
-          data: args.sensitive_text === true ? sanitizeToolResponseForStorage(data) : data,
+          data,
         }, employeeId);
         // Don't warn for 'hidden' sessions - this is expected behavior
         if (!emitted && requestSessionId !== 'hidden') {

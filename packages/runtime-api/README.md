@@ -67,8 +67,8 @@ payload. Existing historical records are preserved.
 cache/hydration, session metadata updates, and timeline projection. Its storage,
 approval, task and event capabilities are explicit interfaces; it imports no
 Desktop services or dependency-injection container. Desktop composes those
-capabilities in its small history adapter. Canonical session ownership checks,
-path resolution and stored-data redaction are runtime responsibilities, applied
+capabilities in its small history adapter. Canonical session ownership checks and
+path resolution are runtime responsibilities, applied
 after transport admission. This Node implementation is not a React Native module;
 mobile continues to use the portable provider session store and history policies.
 

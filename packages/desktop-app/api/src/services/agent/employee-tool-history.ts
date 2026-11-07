@@ -13,7 +13,6 @@ import { FileStorageManager } from '../core/file-storage-manager';
 import { PausedToolService, PendingApprovalEntry } from '../../runtime/desktop-approvals';
 import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
 import type { PersistedStreamSnapshot, RemoteAccessService, StreamSnapshotUpdates } from '../remote/remote-access-service';
-import { sanitizeToolResponseForStorage } from '@aglit-ai/runtime-api/node/conversations/sanitize-tool-response';
 import type { EmployeeNotifications } from './employee-notifications';
 import { verboseLog, normalizeToolIdentifier, isRecord } from './employee-tool-support';
 
@@ -405,7 +404,7 @@ export class EmployeeToolHistory {
     if (!sessionPath || sessionPath.endsWith('/hidden') || sessionPath.includes('/hidden/')) return;
     appendSessionTimelineEntry(sessionPath, {
       role: 'tool', tool_name: toolName, tool_use_id: options.toolExecutionId,
-      content: 'PENDING_EXECUTION', arguments: sanitizeToolResponseForStorage(args),
+      content: 'PENDING_EXECUTION', arguments: args,
       is_error: false, timestamp: options.timestamp,
       metadata: { provider: 'mcp', employeeId, ...options.metadata,
         displayName: options.displayName, isExecuting: true },
@@ -421,7 +420,7 @@ export class EmployeeToolHistory {
     try {
       if (!sessionPath || sessionPath.endsWith('/hidden') || sessionPath.includes('/hidden/')) return;
       const toolUseId = options?.toolExecutionId ?? crypto.randomUUID();
-      const response = sanitizeToolResponseForStorage(result ?? null);
+      const response = result ?? null;
       const responseMeta = response?._meta;
       const pendingInteraction = this.ports.toolApprovalService.getPendingApproval(toolUseId);
       const pending = pendingInteraction?.status === 'pending' && pendingInteraction.employeeId === employeeId &&
@@ -435,7 +434,7 @@ export class EmployeeToolHistory {
       const completedAt = new Date().toISOString();
       appendSessionTimelineEntry(sessionPath, {
         role: 'tool', tool_name: toolName, tool_use_id: toolUseId,
-        content: response, arguments: sanitizeToolResponseForStorage(args),
+        content: response, arguments: args,
         is_error: response?.isError === true, timestamp: completedAt,
         metadata: { provider: 'mcp', employeeId, ...options?.metadata,
           toolUseFilePath: null, toolUseFileName: null,
@@ -485,7 +484,7 @@ export class EmployeeToolHistory {
         tool_name: resolvedToolId,
         tool_use_id: entry.id,
         content: 'PENDING_EXECUTION',
-        arguments: sanitizeToolResponseForStorage(entry.arguments),
+        arguments: entry.arguments,
         is_error: false,
         timestamp: resolvedAt,
         metadata: {
@@ -633,7 +632,7 @@ export class EmployeeToolHistory {
       appendSessionTimelineEntry(sessionPath, {
         role: 'tool', tool_name: toolName, tool_use_id: rejection.toolExecutionId,
         content: { isError: true, content: [{ type: 'text', text: rejectionReason || 'User rejected the request.' }] },
-        arguments: sanitizeToolResponseForStorage(args), is_error: true, timestamp: rejection.rejectedAt,
+        arguments: args, is_error: true, timestamp: rejection.rejectedAt,
         metadata: { employeeId, displayName: rejection.displayName, resolvedToolId: rejection.resolvedToolId,
           approvalStatus: 'rejected', isExecuting: false },
       });

@@ -1,12 +1,11 @@
 import type { P1TaskGetRunOutput, SessionConversation } from '@aglit-ai/types';
 import type { ChatHistoryService } from '../chat/chat-history-service';
-import { sanitizeToolResponseForStorage } from '@aglit-ai/runtime-api/node/conversations/sanitize-tool-response';
 
 type Activity = NonNullable<P1TaskGetRunOutput['activity']>;
 const LIMIT = 5;
 const TEXT_LIMIT = 1200;
 const text = (value: unknown): string =>
-  typeof value === 'string' ? sanitizeToolResponseForStorage(value).slice(0, TEXT_LIMIT) : '';
+  typeof value === 'string' ? value.slice(0, TEXT_LIMIT) : '';
 const timestamp = (value: unknown): string | null => {
   if (!(value instanceof Date) && typeof value !== 'string') return null;
   const date = new Date(value);
