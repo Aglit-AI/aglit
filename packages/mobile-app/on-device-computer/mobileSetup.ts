@@ -69,5 +69,5 @@ export function createMobileAgentSetup(computer: OnDeviceComputer, options: {
     async resetProviderSelection() { current(); abandoned = true; operation?.abort(); if (!operation) choose(computer.configuredProvider, false); },
     async cancel() { current(); abandoned = true; operation?.abort(); if (!operation) choose(computer.configuredProvider, false); options.cancelled(); },
   };
-  return { adapter, dispose() { alive = false; operation?.abort(); operation = null; try { choose(computer.configuredProvider, false); } catch { /* The active operation retains its own cancellation lease. */ } } };
+  return { adapter, dispose() { alive = false; abandoned = true; operation?.abort(); if (!operation) { try { choose(computer.configuredProvider, false); } catch { /* Preserve an in-flight native provider read. */ } } } };
 }
