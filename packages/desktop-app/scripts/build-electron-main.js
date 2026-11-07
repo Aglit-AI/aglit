@@ -92,6 +92,7 @@ const externalModules = [
   'electron',
   'original-fs',
   'better-sqlite3',
+  'fsevents',
   'get-windows',
   '@mapbox/node-pre-gyp',
   'mock-aws-s3',
