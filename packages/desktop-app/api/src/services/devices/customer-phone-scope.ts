@@ -1,3 +1,5 @@
+import { container } from 'tsyringe';
+import { EmployeeManagementService } from '../agent/employee-management-service';
 import { readInstalledDesktopOwner } from '../provider/installed-desktop-owner';
 import type { EmployeeDeviceAssignment, RegisteredDeviceCatalog } from '@aglit-ai/types/device-registration';
 import type { FileStorageManager } from '../core/file-storage-manager';
@@ -34,8 +36,10 @@ export async function customerPhoneScope(storage: FileStorageManager, employeeId
     if (JSON.stringify([currentOwner, current, currentPersonal]) !== binding || getLocalSessionDeviceId() !== primaryLaptopDeviceId)
       throw Error('Original phone enrollment changed');
   } };
+  const installedEmployee = personal ? await container.resolve(EmployeeManagementService).getInstalledEmployee() : null;
+  if (installedEmployee && installedEmployee.id !== employeeId) throw Error('Original installed employee name required');
   const registry: RegisteredDeviceCatalog = { devices: [{ workspaceIds: [workspaceId], descriptor: {
-    deviceId: primaryLaptopDeviceId, displayName: await getRegisteredComputerDisplayName(),
+    deviceId: primaryLaptopDeviceId, displayName: installedEmployee?.name || await getRegisteredComputerDisplayName(),
     platform: process.platform === 'win32' ? 'win' : process.platform === 'darwin' ? 'mac' : 'linux', kind: 'laptop',
     capabilities: ['screen_view', 'pointer_input', 'text_input'],
   } }], runtimeRegistrations: [{ deviceId: primaryLaptopDeviceId, availability: 'online',
