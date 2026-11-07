@@ -250,9 +250,16 @@ def macho_universal_profile_ranges(stream, length, expected):
         require(digest == row['codePrefixSha256'] and prefix == row['codePrefixBytes'])
         ranges.extend((offset + item.start(), offset + item.end())
                       for item in pattern.finditer(body[offset:offset + prefix]))
+        # One measured six-byte email-shaped instruction sequence also occurs
+        # in the completely proved public ARM slice. No other email is admitted.
+        email = re.compile(rb"[A-Za-z0-9.!#$%&'*+/=?^_\x60{|}~-]{1,128}@[A-Za-z0-9][A-Za-z0-9.-]{0,190}\.[A-Za-z]{2,63}\b", re.I)
+        for item in email.finditer(body[offset:offset + prefix]):
+            if len(item[0]) == 6 and hashlib.sha256(item[0]).hexdigest() == (
+                    '7e1c47a35fb88a8a306253436b8fdf26abebd2f36b66d22ef45a5a10722eceda'):
+                ranges.append((offset + item.start(), offset + item.end()))
         cursor = offset + size
     require(cursor == length and 0 < len(ranges) <= 4096)
-    return tuple(ranges)
+    return tuple(sorted(ranges))
 
 
 def original_signature(row):
