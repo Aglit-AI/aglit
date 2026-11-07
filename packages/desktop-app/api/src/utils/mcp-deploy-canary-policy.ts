@@ -20,8 +20,7 @@ export function selectDeployCanaryAgent(metadata: unknown): string {
         agent.id.trim() &&
         agent.id.trim() !== 'root-agent' &&
         agent.hidden !== true &&
-        (agent.isDefault === true ||
-          (agent.managedSource && typeof agent.managedSource === 'object'))
+        agent.isDefault === true
     )
     .sort(
       (a: any, b: any) =>
@@ -32,24 +31,6 @@ export function selectDeployCanaryAgent(metadata: unknown): string {
       'No configured visible non-root employee is available for deployment verification'
     );
   return eligible[0].id;
-}
-
-/** Select directly from code-owned workspace resources; mutable agent storage is not authoritative. */
-export function selectDeployCanaryAgentFromManagedResources(
-  entries: ReadonlyArray<{ agent: unknown }>,
-  localEmployeeIds?: ReadonlySet<string>
-): string {
-  return selectDeployCanaryAgent({
-    success: true,
-    agents: entries
-      .map(entry => entry.agent)
-      .filter(
-        agent =>
-          !localEmployeeIds ||
-          (typeof (agent as { id?: unknown })?.id === 'string' &&
-            localEmployeeIds.has((agent as { id: string }).id))
-      ),
-  });
 }
 
 export function resolveMcpCatalogToolIds(

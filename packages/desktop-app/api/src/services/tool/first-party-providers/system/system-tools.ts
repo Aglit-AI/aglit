@@ -5087,7 +5087,7 @@ export class SystemToolsProvider {
       }
       const workspaceLink =
         typeof options?.employeeId === 'string' && options.employeeId.trim().length > 0
-          ? await emailRelayService.createWorkspaceLink(options.employeeId).catch(() => null)
+          ? await emailRelayService.createDeviceLink(options.employeeId).catch(() => null)
           : null;
       const auditLink =
         typeof options?.employeeId === 'string' && options.employeeId.trim().length > 0

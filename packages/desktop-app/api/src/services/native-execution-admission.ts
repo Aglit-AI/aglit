@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import type { FileStorageManager } from './core/file-storage-manager';
 import { NativeExecutionAdmissionError, type SystemSettingsService } from './system-settings-service';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
-import { resolveKeyBoundEmployeeScope } from './devices/employee-device-scope';
+import { readInstalledDeviceEmployee } from './devices/installed-device-employee';
 import { readCustomerGuestLocalOwner, matchesCustomerGuestLocalConfigurationReceipt } from './user/customer-guest-local-owner';
 import { isCustomerVmOnlyHost } from '../middleware/customer-vm-host-boundary';
 import { assertIsolatedDevUserDataPath } from '../../../shared/user-data-isolation';
@@ -219,12 +219,12 @@ export class NativeExecutionAdmission {
       const stamp = this.managedGuestStamp();
       const generation = await this.packagedGenerationStamp();
       const deviceId = getLocalSessionDeviceId();
-      const scope = await resolveKeyBoundEmployeeScope(this.storage.getCapacityReadView(), deviceId);
+      const scope = await readInstalledDeviceEmployee(this.storage.getCapacityReadView(), deviceId);
       if (!scope || scope.deviceId !== deviceId || this.managedGuestStamp() !== stamp || getLocalSessionDeviceId() !== deviceId ||
           await this.packagedGenerationStamp() !== generation)
         throw new NativeExecutionAdmissionError();
       // Re-read employee ownership after the final generation-record await.
-      const currentScope = await resolveKeyBoundEmployeeScope(this.storage.getCapacityReadView(), deviceId);
+      const currentScope = await readInstalledDeviceEmployee(this.storage.getCapacityReadView(), deviceId);
       if (JSON.stringify(currentScope) !== JSON.stringify(scope) || this.managedGuestStamp() !== stamp ||
           getLocalSessionDeviceId() !== deviceId) throw new NativeExecutionAdmissionError();
       signature += JSON.stringify([stamp, generation, scope]);

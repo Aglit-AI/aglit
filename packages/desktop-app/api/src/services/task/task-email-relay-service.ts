@@ -28,7 +28,6 @@ import {
   PUBLIC_CHAT_SESSION_TTL_MS,
   RemoteAccessService,
 } from '../remote/remote-access-service';
-import { getManagedResourcesSnapshot } from '../workspace/workspace-service';
 
 const EMAIL_EVENT_TYPES = new Set([
   'email.received',
@@ -336,18 +335,6 @@ function resolveEmailShareRecipient(
   return normalizeEmailAddress(inbound.replyToEmail) ?? normalizeEmailAddress(inbound.fromEmail);
 }
 
-function matchesCompanyDomain(emailDomain: string, companyId: string): boolean {
-  const normalizedEmailDomain = emailDomain.trim().toLowerCase();
-  const normalizedCompanyId = companyId.trim().toLowerCase();
-  if (!normalizedEmailDomain || !normalizedCompanyId) {
-    return false;
-  }
-  return (
-    normalizedEmailDomain === normalizedCompanyId ||
-    normalizedEmailDomain.endsWith(`.${normalizedCompanyId}`)
-  );
-}
-
 function resolveEmailAgentLabelFromAddress(value: unknown): string | null {
   const normalizedEmail = normalizeEmailAddress(value);
   if (!normalizedEmail) {
@@ -561,65 +548,6 @@ function shouldUseDemoAccountEmailNotice(target: EmailSessionRelayTarget): boole
     return false;
   }
   return true;
-}
-
-function deriveWorkspaceSubdomain(slug: string | undefined, companyId?: string): string | null {
-  const trimmedCompanyId = toNonEmptyString(companyId);
-  if (trimmedCompanyId) {
-    const normalizedHost = trimmedCompanyId
-      .trim()
-      .toLowerCase()
-      .replace(/^https?:\/\//, '')
-      .split('/')[0]
-      ?.split(':')[0]
-      ?.trim();
-    if (normalizedHost) {
-      const [candidate] = normalizedHost.split('.');
-      const normalizedCandidate = candidate?.replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
-      if (normalizedCandidate) {
-        return normalizedCandidate;
-      }
-    }
-  }
-
-  const trimmed = toNonEmptyString(slug);
-  if (!trimmed) {
-    return null;
-  }
-  const normalized = trimmed
-    .toLowerCase()
-    .replace(/-aglit$/, '')
-    .replace(/[^a-z0-9-]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-  return normalized.length > 0 ? normalized : null;
-}
-
-function buildTeamLink(
-  slug?: string,
-  companyId?: string,
-  options?: {
-    deviceId?: string | null;
-    runtimePath?: boolean;
-  }
-): string {
-  const params = new URLSearchParams();
-  const trimmedDeviceId =
-    typeof options?.deviceId === 'string' && options.deviceId.trim().length > 0
-      ? options.deviceId.trim()
-      : null;
-  if (trimmedDeviceId) {
-    params.set('deviceId', trimmedDeviceId);
-  }
-  const query = params.toString();
-  const subdomain = deriveWorkspaceSubdomain(slug, companyId);
-  const targetPath =
-    options?.runtimePath && trimmedDeviceId
-      ? buildRemoteBrowserRoutePath('deviceChat', { deviceId: trimmedDeviceId })
-      : '/remote-access';
-  if (subdomain) {
-    return `https://${subdomain}.${getRemoteInfraConfig().domainRoot}${targetPath}?${query}`;
-  }
-  return `${appBaseUrl()}${targetPath}${query ? `?${query}` : ''}`;
 }
 
 function readUrlContext(value: string | null | undefined): {
@@ -2489,50 +2417,6 @@ export class TaskEmailRelayService {
     );
   }
 
-  public async resolvePreferredEmployeeIdForInbound(
-    inbound: Pick<EmailInboundMessage, 'fromEmail'>,
-    fallbackEmployeeId?: string | null
-  ): Promise<string | null> {
-    const normalizedFromEmail = normalizeEmailAddress(inbound.fromEmail);
-    const normalizedFromDomain = getEmailDomain(inbound.fromEmail);
-    const trimmedFallbackEmployeeId = toNonEmptyString(fallbackEmployeeId) ?? null;
-    if (!normalizedFromEmail || !normalizedFromDomain) {
-      return trimmedFallbackEmployeeId;
-    }
-
-    try {
-      const snapshot = await getManagedResourcesSnapshot(this.storageManager);
-
-      for (const reference of snapshot.references) {
-        const primaryAssistantEmployeeId = toNonEmptyString(reference.primaryAssistantEmployeeId);
-        if (!primaryAssistantEmployeeId) {
-          continue;
-        }
-        const allowedPatterns = normalizeEmailPatternList(
-          reference.remoteAccessAllowedEmailPatterns
-        );
-        if (allowedPatterns.some(pattern => matchesEmailPattern(normalizedFromEmail, pattern))) {
-          return primaryAssistantEmployeeId;
-        }
-      }
-
-      for (const reference of snapshot.references) {
-        const primaryAssistantEmployeeId = toNonEmptyString(reference.primaryAssistantEmployeeId);
-        const companyId = toNonEmptyString(reference.companyId);
-        if (!primaryAssistantEmployeeId || !companyId) {
-          continue;
-        }
-        if (matchesCompanyDomain(normalizedFromDomain, companyId)) {
-          return primaryAssistantEmployeeId;
-        }
-      }
-    } catch {
-      return trimmedFallbackEmployeeId;
-    }
-
-    return trimmedFallbackEmployeeId;
-  }
-
   public buildChatPromptForInbound(
     inbound: EmailInboundMessage,
     taskPrompt?: string | null
@@ -2676,7 +2560,7 @@ export class TaskEmailRelayService {
 
     const trimmedEmployeeId = toNonEmptyString(request.employeeId);
     const workspaceLink = trimmedEmployeeId
-      ? await this.createWorkspaceLink(trimmedEmployeeId, { runtimePath: true }).catch(() => null)
+      ? await this.createDeviceLink(trimmedEmployeeId).catch(() => null)
       : null;
     const auditLink = trimmedEmployeeId
       ? await this.createAuditLink(trimmedEmployeeId, sessionId, {
@@ -3227,7 +3111,7 @@ export class TaskEmailRelayService {
 
     const workspaceUrl =
       toNonEmptyString(options?.workspaceUrl) ??
-      (await this.createWorkspaceLink(trimmedEmployeeId, { runtimePath: true }).catch(() => null));
+      (await this.createDeviceLink(trimmedEmployeeId).catch(() => null));
     const chatConfig = await remoteAccessService.getChatConfig(trimmedEmployeeId).catch(() => null);
     const publicChatUrl =
       chatConfig && typeof chatConfig.remotePublicChatUrl === 'string'
@@ -3265,9 +3149,10 @@ export class TaskEmailRelayService {
     }
 
     try {
-      const snapshot = await getManagedResourcesSnapshot(this.storageManager);
-      for (const entry of snapshot.tasks) {
-        const task = entry.task as unknown as Record<string, unknown>;
+      const { TaskService } = await import('./task-service');
+      const tasks = await container.resolve(TaskService).listTasks({ includeLatestRuns: false });
+      for (const storedTask of tasks) {
+        const task = storedTask as unknown as Record<string, unknown>;
         if (task.status !== 'active') {
           continue;
         }
@@ -3321,68 +3206,13 @@ export class TaskEmailRelayService {
     };
   }
 
-  public async createWorkspaceLink(
-    employeeId: string,
-    options?: { runtimePath?: boolean }
-  ): Promise<string | null> {
-    const trimmedEmployeeId = toNonEmptyString(employeeId);
-    if (!trimmedEmployeeId) {
-      return null;
-    }
-    try {
-      const deviceId = await container.resolve(RemoteAccessService).getRegisteredDeviceId();
-      const snapshot = await getManagedResourcesSnapshot(this.storageManager);
-      const managedAgent = snapshot.agents.find(entry => entry.id === trimmedEmployeeId);
-      if (managedAgent?.source) {
-        return buildTeamLink(
-          managedAgent.source.slug,
-          managedAgent.source.companyId,
-          {
-            deviceId,
-            runtimePath: options?.runtimePath === true,
-          }
-        );
-      }
-
-      const reference = snapshot.references.find(
-        entry => toNonEmptyString(entry.primaryAssistantEmployeeId) === trimmedEmployeeId
-      );
-      if (reference?.id) {
-        let fallbackSlug: string | undefined;
-        let fallbackCompanyId: string | undefined;
-        try {
-          const employeeManagementService = container.resolve(EmployeeManagementService);
-          const liveAgent = await employeeManagementService.getAgent(trimmedEmployeeId, {
-            skipProviderHydration: true,
-          });
-          const liveAgentRecord =
-            liveAgent && typeof liveAgent === 'object'
-              ? (liveAgent as unknown as Record<string, unknown>)
-              : null;
-          const managedSource =
-            liveAgentRecord?.managedSource && typeof liveAgentRecord.managedSource === 'object'
-              ? (liveAgentRecord.managedSource as Record<string, unknown>)
-              : null;
-          fallbackSlug = toNonEmptyString(managedSource?.slug) ?? undefined;
-          fallbackCompanyId = toNonEmptyString(managedSource?.companyId) ?? undefined;
-        } catch {
-          // Best effort only.
-        }
-
-        return buildTeamLink(
-          reference.slug || fallbackSlug,
-          reference.companyId || fallbackCompanyId,
-          {
-            deviceId,
-            runtimePath: options?.runtimePath === true,
-          }
-        );
-      }
-    } catch {
-      return null;
-    }
-
-    return null;
+  public async createDeviceLink(employeeId: string): Promise<string | null> {
+    const deviceId = await container.resolve(RemoteAccessService).getRegisteredDeviceId();
+    const installed = await container.resolve(EmployeeManagementService).getInstalledEmployeeScope(deviceId);
+    if (!installed || installed.employeeId !== employeeId) return null;
+    const url = new URL(buildRemoteBrowserRoutePath('deviceChat', { deviceId }), appBaseUrl());
+    url.searchParams.set('employeeId', installed.employeeId);
+    return url.toString();
   }
 
   public validateAuditRefreshToken(token: string): AuditRefreshTokenPayload | null {
