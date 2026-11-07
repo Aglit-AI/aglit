@@ -315,6 +315,11 @@ export const requestMobileRemoteSessionMaterial = (
   const postToNative: (value: string) => void = postMessage;
   const normalizedExpectedDeviceId =
     normalizeExpectedRemoteDeviceId(expectedDeviceId) ?? getCurrentRemoteRouteDeviceId();
+  // Native document-start injection may already have restored this device.
+  // Do not wait for a second notification before starting server authentication.
+  if (hasMobileRemoteAuthMaterial(normalizedExpectedDeviceId)) {
+    return Promise.resolve(true);
+  }
 
   return new Promise(resolve => {
     let settled = false;
@@ -323,12 +328,21 @@ export const requestMobileRemoteSessionMaterial = (
         return;
       }
       settled = true;
-      window.removeEventListener('aglitMobileBridgeRuntimeUpdated', finish);
+      window.removeEventListener('aglitMobileBridgeRuntimeUpdated', onBridgeUpdated);
       window.clearTimeout(timeoutId);
       resolve(hasMobileRemoteAuthMaterial(normalizedExpectedDeviceId));
     };
+    const onBridgeUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<{ deviceId?: unknown }>).detail;
+      const updatedDeviceId = typeof detail?.deviceId === 'string'
+        ? normalizeExpectedRemoteDeviceId(detail.deviceId) : null;
+      // An update for another device cannot complete this device's restore.
+      // Unscoped repair/revocation events keep their existing failure behavior.
+      if (updatedDeviceId && normalizedExpectedDeviceId && updatedDeviceId !== normalizedExpectedDeviceId) return;
+      finish();
+    };
     const timeoutId = window.setTimeout(finish, Math.max(250, timeoutMs));
-    window.addEventListener('aglitMobileBridgeRuntimeUpdated', finish, { once: true });
+    window.addEventListener('aglitMobileBridgeRuntimeUpdated', onBridgeUpdated);
     try {
       postToNative(
         JSON.stringify({
