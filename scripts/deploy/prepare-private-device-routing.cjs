@@ -5,6 +5,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { parse } = require('smol-toml');
+const {readSetup}=require('./private-device-deployment.cjs');
 const { resolveCloudflareDeployToken } = require('./cloudflare-deploy-auth.cjs');
 
 async function main() {
@@ -28,6 +29,7 @@ async function main() {
     if (!response.ok || !payload.success) throw Error(`Cloudflare discovery rejected (${response.status}); no configuration changed.`);
     return payload.result;
   }
+  let previous;try{previous=readSetup().value.workers['wrangler.toml'];}catch{ /* Fresh setup must resolve an existing tunnel ingress below. */ }
   const bindings = [], ports = {}, devices = [];
   for (const deviceId of deviceIds) {
     const tunnels = await read(`cfd_tunnel?is_deleted=false&name=${encodeURIComponent(deviceId + '-api')}`);
@@ -40,10 +42,10 @@ async function main() {
     const uniquePorts = [...new Set(origins.map(rule => Number(new URL(rule.service).port)))];
     // After ingress removal, use only a previously reviewed deployment binding
     // for this exact tunnel. Never guess a port or republish a discovery route.
-    if (uniquePorts.length === 0 && base.vpc_networks?.some(binding =>
+    if (uniquePorts.length === 0 && previous?.bindings?.some(binding =>
       binding.binding === `DEVICE_VPC_${deviceId.toUpperCase().replace(/-/g, '_')}` &&
       binding.tunnel_id === tunnel.id)) {
-      const port = base.vars.AGLIT_PRIVATE_DEVICE_PORTS?.[deviceId];
+      const port = previous.ports?.[deviceId];
       if (Number.isInteger(port)) uniquePorts.push(port);
     }
     if (uniquePorts.length !== 1 || uniquePorts[0] < 1 || uniquePorts[0] > 65535) {
@@ -53,20 +55,15 @@ async function main() {
     bindings.push({binding: `DEVICE_VPC_${deviceId.toUpperCase().replace(/-/g, '_')}`, tunnel_id: tunnel.id});
     devices.push({deviceId, tunnelId: tunnel.id, port: ports[deviceId]});
   }
-  fs.mkdirSync(output, {recursive: true});
+  fs.mkdirSync(output, {recursive: true, mode:0o700});
+  const workers={};
   for (const file of ['wrangler.toml', 'wrangler-subdomain-proxy.toml', 'wrangler-notification.toml']) {
-    const config = parse(fs.readFileSync(path.join(packageRoot, file), 'utf8'));
-    config.main = path.resolve(packageRoot, config.main);
-    if (config.assets?.directory) config.assets.directory = path.resolve(packageRoot, config.assets.directory);
-    if (config.tsconfig) config.tsconfig = path.resolve(packageRoot, config.tsconfig);
-    config.vars = {...config.vars, AGLIT_DEVICE_TRANSPORT: 'private', AGLIT_PRIVATE_DEVICE_PORTS: ports};
-    config.vpc_networks = [
-      ...(config.vpc_networks ?? []).filter(binding => !binding.binding.startsWith('DEVICE_VPC_')),
-      ...bindings,
-    ];
-    fs.writeFileSync(path.join(output, file.replace('.toml', '.private.json')), JSON.stringify(config, null, 2) + '\n');
+    const sites=(previous?.sites??[]).filter(site=>deviceIds.includes(site.deviceId));
+    const hosts=new Set(sites.map(site=>`${site.name}.${site.deviceId}.sites.aglit.ai`));
+    const routes=file==='wrangler.toml'?(previous?.routes??[]).filter(route=>hosts.has(route.pattern)):[];
+    workers[file]={ports,bindings,sites:file==='wrangler-notification.toml'?[]:sites,routes};
   }
-  fs.writeFileSync(path.join(output, 'private-device-manifest.json'), JSON.stringify({account, devices}, null, 2) + '\n');
+  fs.writeFileSync(path.join(output,'routing.json'),JSON.stringify({version:1,workers},null,2)+'\n',{flag:'wx',mode:0o600});
   console.log(`Prepared private routing for ${devices.length} selected devices. No deployment, DNS or tunnel mutation performed.`);
   console.log('Private mode is Worker-wide: unlisted devices fail closed. Use a separate development Worker for a single-device proof.');
 }

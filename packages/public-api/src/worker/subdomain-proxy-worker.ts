@@ -23,12 +23,13 @@ import { buildDeterministicDeviceApiOrigin } from './remote-access/device-regist
 import { usesPrivateDeviceTransport } from './remote-access/private-device-transport';
 import { enrolledComputerIdentity } from './computer-identity';
 import { deviceHostedSiteHost } from '@aglit-ai/types';
-import { PRIVATE_SITES } from './sites-catalog';
+import { configuredPrivateSites } from './sites-catalog';
 
 // Import Cloudflare Workers types
 import type { AnalyticsEngineDataset, KVNamespace } from '@cloudflare/workers-types';
 
 interface Env {
+  AGLIT_HOSTED_SITES?: readonly import('./sites-catalog').PrivateSite[];
   PUBLIC_API?: Fetcher;
   SUBDOMAIN_REGISTRY: KVNamespace;
   SCOPED_REMOTE_DEVICES?: KVNamespace;
@@ -330,7 +331,7 @@ app.use('*', async (c, next) => {
     return next();
   }
   const knownHost = url.hostname === 'sites.aglit.ai' ||
-    PRIVATE_SITES.filter(site => deviceHostedSiteHost(site) === url.hostname).length === 1;
+    configuredPrivateSites(c.env).filter(site => deviceHostedSiteHost(site) === url.hostname).length === 1;
   if (!knownHost || url.protocol !== 'https:' || url.port) {
     return c.json({ error: 'Not Found' }, 404, { 'Cache-Control': 'no-store' });
   }

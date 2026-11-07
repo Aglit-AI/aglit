@@ -268,10 +268,8 @@
     },
     "builderSelector": {
       "type": "string",
-      "enum": [
-        "brian",
-        "mike"
-      ]
+      "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+      "maxLength": 64
     }
   }
 }

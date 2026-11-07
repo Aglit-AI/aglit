@@ -3,7 +3,6 @@ const {builtinModules}=require('node:module');
 const esbuild=require('esbuild');
 const {publicSourceContent,isPrivateIdentitySource}=require('./public-source-content.cjs');
 const emptyData={
- 'hosted-sites.json':[],
  'release-operators.json':[],
 };
 function privateData(file){const normalized=file.split(path.sep).join('/');return normalized.includes('/pipeline-app/data/');}
