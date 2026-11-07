@@ -109,7 +109,7 @@ export function initializeComputerUse(setup: NativeSetup): void {
     const data = await storage.get<UnifiedOAuthStorage>(OAuthStorageHelper.STORAGE_KEY, 'sessions');
     const current = data && OAuthStorageHelper.getExplicitCurrentSession(data);
     if (!current || current.sessionId !== owner.sessionId || current.user.id !== owner.ownerId ||
-        current.tokens.accessToken !== owner.token)
+        current.tokens.accessToken !== owner.oauthAccessToken)
       throw new Error('Computer Use account changed during authorization');
     const headers: Record<string, string> = current.user.provider==='oidc' ? createBearerAuthHeaders(token) as Record<string,string> : current.publicApiSession?.sessionId
       ? { Cookie: `aglit_session_id=${encodeURIComponent(current.publicApiSession.sessionId)}`,

@@ -13,7 +13,15 @@ import { createDesktopPublicApiClient, createBearerAuthHeaders } from '../../uti
 import { getPublicApiBaseUrl, getAppBaseUrl } from '../../config/remote-config';
 import { requestRemoteModel } from './remote-model-connection-client';
 
+import {currentApplicationAuthorization} from '../user/account-server-service';
+
 export async function currentModelOwner(storage: FileStorageManager) {
+  const application = await currentApplicationAuthorization(storage);
+  if (application) {
+    const {session: current, token} = application;
+    return {ownerId: current.user.id, email: current.user.email.trim().toLowerCase(), token,
+      sessionId: current.sessionId, oauthAccessToken: current.tokens.accessToken};
+  }
   const token = await UserOAuthRouter.getAccessTokenAndRefreshIfExpired(storage);
   const data = await storage.get<UnifiedOAuthStorage>(OAuthStorageHelper.STORAGE_KEY, 'sessions');
   const current = data && OAuthStorageHelper.getExplicitCurrentSession(data);
@@ -21,7 +29,7 @@ export async function currentModelOwner(storage: FileStorageManager) {
   // session timestamp does not revoke an explicitly active refreshed identity.
   if (!token || !current?.session.isActive || current.tokens.accessToken !== token ||
       !Number.isFinite(Date.parse(current.tokens.expiresAt)) || Date.parse(current.tokens.expiresAt) <= Date.now()) throw Error('Model account owner sign-in required');
-  return { ownerId: current.user.id, email: current.user.email.trim().toLowerCase(), token, sessionId: current.sessionId };
+  return { ownerId: current.user.id, email: current.user.email.trim().toLowerCase(), token, sessionId: current.sessionId, oauthAccessToken: current.tokens.accessToken };
 }
 export async function userModelConnections(storage: FileStorageManager, expectedEmail?: string) {
   const owner = await currentModelOwner(storage);
