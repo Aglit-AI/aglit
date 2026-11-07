@@ -7,7 +7,7 @@ const os = require('node:os');
 const { spawn } = require('node:child_process');
 const { parseArgs } = require('node:util');
 const sourceRoot = path.resolve(__dirname, '../..');
-const {values} = parseArgs({options:{root:{type:'string'},entry:{type:'string'},executable:{type:'string'},port:{type:'string'},helper:{type:'string'},'prepare-only':{type:'boolean'}}});
+const {values} = parseArgs({options:{root:{type:'string'},entry:{type:'string'},executable:{type:'string'},port:{type:'string'},helper:{type:'string'},'prepare-only':{type:'boolean'},'relocate-source-from':{type:'string'}}});
 if (!values.root || !values.entry || !values.executable) throw Error('Use --root ABSOLUTE_ISOLATED_ROOT --entry ABSOLUTE_SOURCE_MAIN --executable ABSOLUTE_ELECTRON [--port 57317] [--prepare-only]');
 if (['AGLIT_MANAGED_DEVICE','AGLIT_LOCAL_GUEST','AGLIT_MANAGED_RUNTIME'].some(key=>process.env[key]==='1')) throw Error('Source Computer Use requires an original development host');
 for (const name of ['root','entry','executable']) if (!path.isAbsolute(values[name])) throw Error('Absolute source paths required');
@@ -22,7 +22,11 @@ if(fs.realpathSync(path.dirname(root))!==path.dirname(root) || fs.existsSync(roo
 fs.mkdirSync(profile,{recursive:true,mode:0o700});fs.chmodSync(root,0o700);
 const receipt={kind:'aglit-computer-use-development-v1',root,profile,sourceRoot,executable,ports:Array.from({length:5},(_,i)=>port+i),sha256:crypto.createHash('sha256').update(fs.readFileSync(executable)).digest('hex')};
 const file=path.join(root,'installation.json');
-if(fs.existsSync(file)){const previous=JSON.parse(fs.readFileSync(file,'utf8'));if(JSON.stringify(previous)!==JSON.stringify(receipt))throw Error('Development receipt differs; choose a fresh isolated development root');}
+if(values['relocate-source-from']&&(!values['prepare-only']||!fs.existsSync(file)))throw Error('Explicit source relocation requires an existing receipt and --prepare-only after native shutdown');
+if(fs.existsSync(file)){const previous=JSON.parse(fs.readFileSync(file,'utf8'));if(JSON.stringify(previous)!==JSON.stringify(receipt)){
+ if(!values['relocate-source-from'])throw Error('Development receipt differs; use explicit source relocation with the original profile');
+ require('./relocate-computer-use-source.cjs').relocateSource({file,previous,receipt,from:values['relocate-source-from']});
+}}
 else fs.writeFileSync(file,JSON.stringify(receipt),{flag:'wx',mode:0o600});
 const selectionOwner=require('./computer-use-source-owner.cjs').holdSourceSelectionOwner(root,sourceRoot);
 const publicOrigin=require('../../packages/desktop-app/shared/computer-use-development.cjs').resolveComputerUseDevelopmentPublicOrigin();
