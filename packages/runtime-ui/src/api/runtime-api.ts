@@ -2687,14 +2687,13 @@ const makeRequest = async <T>(
         new RegExp(`${REMOTE_API_PREFIX.replace(/\//g, '\\/')}/chats/[^/?#]+`).test(path)) &&
       !isRuntimeRemoteSessionSetupRequiredReason(remoteSessionSetupReason)
     ) {
-      console.warn('[RuntimeAPI] Workspace-scoped remote request failed', {
+      console.warn('[RuntimeAPI] Workspace-scoped remote request failed', JSON.stringify({
         method,
         path,
         status: response.status,
         reason,
         errorMessage,
-        body: parsedBody,
-      });
+      }));
     }
 
     const error = new Error(errorMessage);
