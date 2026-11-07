@@ -8,7 +8,7 @@ const {auditPublicationTar}=require('./audit-publication.cjs');
 const privacy=require('../../../scripts/deploy/release-privacy-policy.cjs');
 function need(value,code){if(!value)throw Error(code);}
 function digest(file,algorithm='sha256'){return crypto.createHash(algorithm).update(fs.readFileSync(file)).digest(algorithm==='sha512'?'base64':'hex');}
-async function metadata(){const response=await fetch(registry+'@aglit-ai%2fserver',{redirect:'error',signal:AbortSignal.timeout(15000)});if(response.status===404)return null;need(response.ok,'SERVER_REGISTRY_READ_FAILED');return response.json();}
+async function metadata(){const response=await fetch(registry+'@aglit-ai%2fserver?staging-readback='+crypto.randomUUID(),{headers:{'Cache-Control':'no-cache'},redirect:'error',signal:AbortSignal.timeout(15000)});if(response.status===404)return null;need(response.ok,'SERVER_REGISTRY_READ_FAILED');return response.json();}
 function companyMetadata(value,version,integrity,protectedTags){
  const item=value?.versions?.[version];need(item?.dist?.integrity===integrity&&value['dist-tags']?.staging===version,'SERVER_REGISTRY_BINDING');
  need(value['dist-tags']?.latest===protectedTags.latest&&value['dist-tags']?.canary===protectedTags.canary,'SERVER_PROTECTED_TAG_CHANGED');
@@ -18,13 +18,28 @@ function companyMetadata(value,version,integrity,protectedTags){
  return item;
 }
 async function main(){
- const {values}=parseArgs({options:{'source-root':{type:'string'},artifact:{type:'string'},source:{type:'string'},publish:{type:'boolean'}}});
+ const {values}=parseArgs({options:{'source-root':{type:'string'},artifact:{type:'string'},source:{type:'string'},publish:{type:'boolean'},reconcile:{type:'boolean'}}});
  need(process.platform==='darwin'&&process.getuid()===501,'SERVER_ORIGINAL_PUBLISHER_REQUIRED');
  const uuid=spawnSync('/usr/sbin/ioreg',['-rd1','-c','IOPlatformExpertDevice'],{encoding:'utf8'});
  need(uuid.status===0&&uuid.stdout.includes('5945F500-1E21-577A-B356-AC3C6654A236'),'SERVER_ORIGINAL_PUBLISHER_REQUIRED');
  need(/^[a-f0-9]{40}$/.test(values.source||''),'SERVER_EXACT_SOURCE_REQUIRED');
  const sourceRoot=fs.realpathSync(values['source-root']),artifact=fs.realpathSync(values.artifact);
  need(sourceRoot.startsWith(path.join(os.homedir(),'.aglit-ai/pipelines')+path.sep),'SERVER_GENERATED_SOURCE_REQUIRED');
+ if(values.reconcile){
+  need(!values.publish,'SERVER_RECONCILIATION_CANNOT_PUBLISH');
+  const manifest=require(path.join(sourceRoot,'scripts/staging/runtime.cjs')).manifestAt(artifact);need(manifest.sourceSha===values.source,'SERVER_RECONCILIATION_SOURCE');
+  const parent=path.join(os.homedir(),'.aglit-ai/pipelines/server-staging-npm'),version='0.1.0-staging.g'+values.source.slice(0,12),directory=path.join(parent,version),file=path.join(directory,'publication.json');
+  const receipt=JSON.parse(fs.readFileSync(file,'utf8')),intent=JSON.parse(fs.readFileSync(path.join(directory,'publication-intent.json'),'utf8'));
+  need(receipt.sourceCommit===values.source&&receipt.packageVersion===version&&receipt.name==='@aglit-ai/server'&&receipt.tag==='staging'&&receipt.accepted===true&&intent.sourceCommit===values.source&&intent.attempted===true&&receipt.integrity===intent.integrity,'SERVER_ORIGINAL_PUBLICATION_REQUIRED');
+  const packed=path.join(directory,'aglit-ai-server-'+version+'.tgz');need(digest(packed)===receipt.sha256&&'sha512-'+digest(packed,'sha512')===receipt.integrity,'SERVER_ORIGINAL_ARCHIVE_CHANGED');
+  const lease=path.join(parent,'publication.lock');fs.mkdirSync(lease,{mode:0o700});
+  try{
+   const item=companyMetadata(await metadata(),version,receipt.integrity,receipt.protectedTags),url=new URL(item.dist.tarball);need(url.origin==='https://registry.npmjs.org'&&!url.username&&!url.password,'SERVER_PUBLIC_ARCHIVE_ORIGIN');
+   const response=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(30000)});need(response.ok,'SERVER_PUBLIC_DOWNLOAD_FAILED');const bytes=Buffer.from(await response.arrayBuffer());need(bytes.length===fs.statSync(packed).size,'SERVER_PUBLIC_DOWNLOAD_SIZE');
+   const downloaded=path.join(directory,'registry-download.tgz');fs.writeFileSync(downloaded,bytes,{mode:0o600});need(digest(downloaded)===receipt.sha256&&'sha512-'+digest(downloaded,'sha512')===receipt.integrity,'SERVER_PUBLIC_DOWNLOAD_INTEGRITY');auditPublicationTar(downloaded,{sourceRoot});
+   receipt.published=true;receipt.registryDownloadVerified=true;receipt.reconciled=true;fs.writeFileSync(file,JSON.stringify(receipt,null,2),{mode:0o600});console.log(JSON.stringify(receipt));return;
+  }finally{fs.rmdirSync(lease);}
+ }
  const admitted=await require(path.join(sourceRoot,'scripts/staging/source.cjs')).verifyStagingSource(sourceRoot,{AGLIT_STAGING_QUALIFICATION_REF:'refs/heads/dev',AGLIT_STAGING_QUALIFICATION_COMMIT:values.source});
  need(admitted.sourceSha===values.source,'SERVER_SOURCE_CHANGED');
  const manifest=require(path.join(sourceRoot,'scripts/staging/runtime.cjs')).manifestAt(artifact);
