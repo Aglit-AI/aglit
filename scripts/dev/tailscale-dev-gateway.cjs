@@ -114,6 +114,10 @@ function start(filename) {
     const browserAlias = /^console\.(dev|staging)\.aglit\.ai(?::443)?$/.test(String(forwardedHost));
     const upstreamHost = browserAlias ? String(forwardedHost).replace(/^console\./, '') : forwardedHost;
     const forwardedHeaders = Object.fromEntries(Object.entries(request.headers).filter(([name]) => !name.startsWith(':')));
+    // These two TLS aliases address the same private backend. Canonicalize only
+    // a browser Origin matching its exact requested alias; never other origins.
+    if (browserAlias && forwardedHeaders.origin === 'https://'+forwardedHost)
+      forwardedHeaders.origin='https://'+upstreamHost;
     const destination = target(request);
     if (!destination) {response.writeHead(421).end(); return;}
     if (serveEnvironment(request, response) || serveProductionWebsiteMirror(request, response)) return;
@@ -216,8 +220,10 @@ function start(filename) {
       // Workerd's HTTP loopback represents same-host origins with http. Reflect
       // the actual validated TLS origin only when the host is already admitted.
       const requestOrigin=request.headers.origin,allowedOrigin=result.headers['access-control-allow-origin'];
-      if (typeof requestOrigin==='string' && requestOrigin==='https://'+upstreamHost &&
-          allowedOrigin==='http://'+upstreamHost) result.headers['access-control-allow-origin']=requestOrigin;
+      if (typeof requestOrigin==='string' &&
+          (requestOrigin==='https://'+upstreamHost || browserAlias && requestOrigin==='https://'+forwardedHost) &&
+          (allowedOrigin==='http://'+upstreamHost || allowedOrigin==='https://'+upstreamHost))
+        result.headers['access-control-allow-origin']=requestOrigin;
       const location = result.headers.location;
       if (location) {
         let redirect;
@@ -316,6 +322,8 @@ function start(filename) {
     const destination = target(request);
     if (!destination) {socket.destroy();return;}
     const host = request.headers.host;
+    const browserAlias=/^console\.(dev|staging)\.aglit\.ai(?::443)?$/.test(String(host));
+    const upstreamAuthority=browserAlias?host.replace(/^console\./,''):host;
     const pathname = request.url.split('?')[0];
     const hmr = isMetroHost(host?.replace(/:443$/, '')) && pathname === '/hot' ||
       isConsoleHost(host?.replace(/:443$/, '')) && pathname.includes('__vite_hmr');
@@ -330,8 +338,9 @@ function start(filename) {
     const upstream = net.connect({host: destination.host, port: destination.port}, () => {
       const headers = request.rawHeaders;
       const forwarded = Array.from({length: headers.length / 2}, (_, i) => [headers[i * 2], headers[i * 2 + 1]])
-        .filter(([name]) => !['x-forwarded-proto', 'x-forwarded-host'].includes(name.toLowerCase()));
-      forwarded.push(['X-Forwarded-Proto', 'https'], ['X-Forwarded-Host', request.headers.host]);
+        .filter(([name]) => !['host', 'x-forwarded-proto', 'x-forwarded-host'].includes(name.toLowerCase()))
+        .map(([name,value])=>[name,browserAlias&&name.toLowerCase()==='origin'&&value==='https://'+host?'https://'+upstreamAuthority:value]);
+      forwarded.push(['Host',upstreamAuthority],['X-Forwarded-Proto', 'https'], ['X-Forwarded-Host',upstreamAuthority]);
       upstream.write(`${request.method} ${request.url} HTTP/${request.httpVersion}\r\n` + forwarded.map(([name, value]) => `${name}: ${value}`).join('\r\n') + '\r\n\r\n');
       if (head.length) upstream.write(head);
       upstream.pipe(socket); socket.pipe(upstream);
