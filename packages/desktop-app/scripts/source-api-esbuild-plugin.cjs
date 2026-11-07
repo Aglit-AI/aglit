@@ -56,4 +56,26 @@ function sourceApiBanner() {
     };
   }`;
 }
-module.exports = {sourceApiPlugin, sourceApiBanner};
+// External source modules execute through the native loader, so they do not
+// appear in the sealed bundle's input list. Record their compiler graph too.
+async function recordSourceApiInputs(esbuild, result, packageDir, external) {
+  if (!process.env.AGLIT_DEV_SOURCE_INPUTS_FILE) return;
+  const sourceRoot = path.resolve(packageDir, '../..');
+  const entries = [...new Set(Object.values(result.metafile.outputs).flatMap(output =>
+    output.imports.filter(entry => entry.external && path.isAbsolute(entry.path) &&
+      entry.path.startsWith(sourceRoot + path.sep) && !entry.path.split(path.sep).includes('node_modules'))
+      .map(entry => entry.path)))];
+  if (!entries.length) throw Error('Native source API input graph unavailable');
+  const graphEntries = entries.filter(file => !file.endsWith('/original-agle-pipeline-identity.cjs'));
+  const options = {entryPoints: graphEntries, absWorkingDir: sourceRoot, bundle: true,
+    write: false, metafile: true, packages: 'external', platform: 'node', format: 'cjs',
+    target: 'node20', outdir: path.join(sourceRoot, '.unused-source-graph'), outbase: sourceRoot,
+    loader: {'.py': 'text', '.sh': 'text', '.ps1': 'text'}, external,
+    plugins: [{name: 'source-graph-native-owner-boundary', setup(build) {
+      build.onResolve({filter: /original-agle-pipeline-identity\.cjs$/}, args =>
+        ({path: path.resolve(args.resolveDir, args.path), external: true}));
+    }}], logLevel: 'silent'};
+  const graph = await esbuild.build(options);
+  require('../../../scripts/dev/development-source-inputs.cjs').recordDevelopmentInputs(graph, options);
+}
+module.exports = {sourceApiPlugin, sourceApiBanner, recordSourceApiInputs};
