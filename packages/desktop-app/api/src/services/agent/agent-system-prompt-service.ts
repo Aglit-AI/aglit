@@ -19,7 +19,6 @@ import { TODO_TRACKING_GUIDANCE, USER_FOLLOWUP_GUIDANCE } from '../chat/user-fol
 import { buildAutomaticSpokenReplyInstruction } from './automatic-spoken-replies';
 import { ROOT_EMPLOYEE_ID } from './system/root-agent';
 import { resolveUserGivenName } from './user-display-name';
-import { formatWorkspaceTaskReferenceGuidance } from './workspace-task-reference-guidance';
 
 /**
  * Information about an open application window for inclusion in system prompt
@@ -453,32 +452,7 @@ export interface DelegationAgent {
   shortDescription: string;
 }
 
-export interface WorkspaceDefaultStreamPromptInfo {
-  id: string;
-  displayName?: string;
-  type?: string;
-  mode?: string;
-  layout?: string;
-  target?: string;
-  appId?: string;
-  website?: string;
-  url?: string;
-  startScriptId?: string;
-  ptyId?: string;
-  processId?: string;
-  sourceProcessId?: string;
-  logPath?: string;
-  description?: string;
-}
-
-export interface WorkspaceStartStreamPromptInfo extends WorkspaceDefaultStreamPromptInfo {
-  startScript?: string;
-  healthCheckUrl?: string;
-  healthCheckCommand?: string;
-  heartbeatIntervalMs?: number;
-}
-
-export interface OpenWorkspaceStreamPromptInfo {
+export interface OpenSessionStreamPromptInfo {
   streamId: string;
   windowId?: string | number | null;
   tabId?: string | number | null;
@@ -488,21 +462,10 @@ export interface OpenWorkspaceStreamPromptInfo {
   type?: string | null;
 }
 
-export interface WorkspaceStreamsPromptInfo {
-  workspaceId?: string | null;
-  workspaceName?: string | null;
-  defaultFocusedStreamId?: string | null;
-  startStreams?: WorkspaceStartStreamPromptInfo[] | null;
-  defaultStreams?: WorkspaceDefaultStreamPromptInfo[] | null;
-  openStreams?: OpenWorkspaceStreamPromptInfo[] | null;
-}
-
 /**
  * Options for building system prompt
  */
 export interface BuildSystemPromptOptions {
-  /** Prefix resolved from this session's workspace/team configuration, never user message text. */
-  workspaceTaskPrefix?: string | null;
   memories?: string | null;
   currentTodos?: SessionTodoItem[] | null;
   openApps?: OpenAppInfo[] | null;
@@ -513,8 +476,8 @@ export interface BuildSystemPromptOptions {
   autoApproveTools?: boolean;
   /** Visible agent delegation hints (agent id + short description) */
   delegationAgents?: DelegationAgent[] | null;
-  /** Workspace default streams and currently open stream identifiers */
-  workspaceStreams?: WorkspaceStreamsPromptInfo | null;
+  /** Currently open streams in this saved employee session. */
+  openStreams?: OpenSessionStreamPromptInfo[] | null;
 }
 
 /**
@@ -556,107 +519,11 @@ function stringifyPromptValue(value: unknown): string | null {
   return null;
 }
 
-function formatWorkspaceStreamsForSystemPrompt(
-  workspaceStreams?: WorkspaceStreamsPromptInfo | null
+function formatOpenStreamsForSystemPrompt(
+  openStreams?: OpenSessionStreamPromptInfo[] | null
 ): string | null {
-  if (!workspaceStreams) {
-    return null;
-  }
-
-  const defaultStreams = Array.isArray(workspaceStreams.defaultStreams)
-    ? workspaceStreams.defaultStreams
-    : [];
-  const startStreams = Array.isArray(workspaceStreams.startStreams)
-    ? workspaceStreams.startStreams
-    : [];
-  const openStreams = Array.isArray(workspaceStreams.openStreams)
-    ? workspaceStreams.openStreams
-    : [];
-  if (defaultStreams.length === 0 && startStreams.length === 0 && openStreams.length === 0) {
-    return null;
-  }
-
-  const lines: string[] = ['Workspace Streams Context:'];
-  const workspaceLabel =
-    stringifyPromptValue(workspaceStreams.workspaceName) ??
-    stringifyPromptValue(workspaceStreams.workspaceId);
-  if (workspaceLabel) {
-    lines.push(`Workspace: ${workspaceLabel}`);
-  }
-  const defaultFocusedStreamId = stringifyPromptValue(workspaceStreams.defaultFocusedStreamId);
-  if (defaultFocusedStreamId) {
-    lines.push(`Default focused stream: ${defaultFocusedStreamId}`);
-  }
-
-  if (defaultStreams.length > 0) {
-    lines.push('Default streams:');
-    for (const stream of defaultStreams) {
-      const id = stringifyPromptValue(stream.id);
-      if (!id) {
-        continue;
-      }
-      const detailParts = [
-        stringifyPromptValue(stream.displayName),
-        stringifyPromptValue(stream.type) ? `type=${stream.type}` : null,
-        stringifyPromptValue(stream.mode) ? `mode=${stream.mode}` : null,
-        stringifyPromptValue(stream.layout) ? `layout=${stream.layout}` : null,
-        stringifyPromptValue(stream.target) ? `target=${stream.target}` : null,
-        stringifyPromptValue(stream.appId) ? `appId=${stream.appId}` : null,
-        stringifyPromptValue(stream.website) ? `website=${stream.website}` : null,
-        stringifyPromptValue(stream.url) ? `url=${stream.url}` : null,
-        stringifyPromptValue(stream.startScriptId) ? `startScriptId=${stream.startScriptId}` : null,
-        stringifyPromptValue(stream.ptyId) ? `ptyId=${stream.ptyId}` : null,
-        stringifyPromptValue(stream.processId) ? `processId=${stream.processId}` : null,
-        stringifyPromptValue(stream.sourceProcessId)
-          ? `sourceProcessId=${stream.sourceProcessId}`
-          : null,
-        stringifyPromptValue(stream.logPath) ? `logPath=${stream.logPath}` : null,
-        stringifyPromptValue(stream.description),
-      ].filter((part): part is string => Boolean(part));
-      lines.push(`- ${id}${detailParts.length > 0 ? ` (${detailParts.join('; ')})` : ''}`);
-    }
-  }
-
-  if (startStreams.length > 0) {
-    lines.push('Start streams:');
-    for (const stream of startStreams) {
-      const id = stringifyPromptValue(stream.id);
-      if (!id) {
-        continue;
-      }
-      const detailParts = [
-        stringifyPromptValue(stream.displayName),
-        stringifyPromptValue(stream.type) ? `type=${stream.type}` : null,
-        stringifyPromptValue(stream.mode) ? `mode=${stream.mode}` : null,
-        stringifyPromptValue(stream.layout) ? `layout=${stream.layout}` : null,
-        stringifyPromptValue(stream.target) ? `target=${stream.target}` : null,
-        stringifyPromptValue(stream.appId) ? `appId=${stream.appId}` : null,
-        stringifyPromptValue(stream.website) ? `website=${stream.website}` : null,
-        stringifyPromptValue(stream.url) ? `url=${stream.url}` : null,
-        stringifyPromptValue(stream.startScriptId) ? `startScriptId=${stream.startScriptId}` : null,
-        stringifyPromptValue(stream.ptyId) ? `ptyId=${stream.ptyId}` : null,
-        stringifyPromptValue(stream.processId) ? `processId=${stream.processId}` : null,
-        stringifyPromptValue(stream.sourceProcessId)
-          ? `sourceProcessId=${stream.sourceProcessId}`
-          : null,
-        stringifyPromptValue(stream.logPath) ? `logPath=${stream.logPath}` : null,
-        stringifyPromptValue(stream.startScript) ? `startScript=${stream.startScript}` : null,
-        stringifyPromptValue(stream.healthCheckUrl)
-          ? `healthCheckUrl=${stream.healthCheckUrl}`
-          : null,
-        stringifyPromptValue(stream.healthCheckCommand)
-          ? `healthCheckCommand=${stream.healthCheckCommand}`
-          : null,
-        typeof stream.heartbeatIntervalMs === 'number' &&
-        Number.isFinite(stream.heartbeatIntervalMs)
-          ? `heartbeatIntervalMs=${stream.heartbeatIntervalMs}`
-          : null,
-        stringifyPromptValue(stream.description),
-      ].filter((part): part is string => Boolean(part));
-      lines.push(`- ${id}${detailParts.length > 0 ? ` (${detailParts.join('; ')})` : ''}`);
-    }
-  }
-
+  if (!openStreams?.length) return null;
+  const lines: string[] = ['Session streams context:'];
   if (openStreams.length > 0) {
     lines.push('Currently open user streams:');
     for (const stream of openStreams) {
@@ -710,13 +577,13 @@ function buildSystemPromptWithAssetsInternal(
   const {
     memories, currentTodos, openApps, terminalSessionActive, voiceMode,
     voicePersonality, userInfo, autoApproveTools, delegationAgents,
-    workspaceStreams, workspaceTaskPrefix,
+    openStreams,
   } = options ?? {};
 
   let basePrompt = buildEmployeeSystemPrompt({systemPrompt:agent.systemPrompt ?? '', platformInstructions: `Aglit service endpoints for this runtime: console ${getAppBaseUrl()}; public API origin ${new URL(getPublicApiBaseUrl()).origin}. Use these configured endpoints for Aglit links and requests; do not substitute another environment.`});
   basePrompt = [basePrompt, buildDeviceViewerGuidance(agent.id)].filter(Boolean).join('\n\n');
   const delegationAgentsContent = formatDelegationAgentsForSystemPrompt(delegationAgents) || null;
-  const workspaceStreamsContent = formatWorkspaceStreamsForSystemPrompt(workspaceStreams) || null;
+  const openStreamsContent = formatOpenStreamsForSystemPrompt(openStreams);
   const hasSpeechTool = Array.isArray(agent.toolIds) && agent.toolIds.includes('p1_system');
   const hasP1FileTool = Array.isArray(agent.toolIds) && agent.toolIds.includes('p1_file');
   const hasP1TerminalTool = Array.isArray(agent.toolIds) && agent.toolIds.includes('p1_terminal');
@@ -744,17 +611,17 @@ function buildSystemPromptWithAssetsInternal(
     basePrompt = basePrompt.replace(/\$\{knowledge:getP1ReadOnlyTools\}/g, readOnlyToolsContent);
   }
 
-  // Substitute ${knowledge:workspaceStreams} macro in base prompt if present
-  if (basePrompt && basePrompt.includes('${knowledge:workspaceStreams}')) {
+  // Substitute ${knowledge:openStreams} macro in base prompt if present
+  if (basePrompt && basePrompt.includes('${knowledge:openStreams}')) {
     basePrompt = basePrompt.replace(
-      /\$\{knowledge:workspaceStreams\}/g,
-      workspaceStreamsContent ?? ''
+      /\$\{knowledge:openStreams\}/g,
+      openStreamsContent ?? ''
     );
   }
 
   // Retired prompt macros may remain in saved agent configurations.
   basePrompt = basePrompt?.replace(
-    /\$\{knowledge:(?:recommendedCustomTools|recommendedSkills|similarSessions)\}/g, ''
+    /\$\{knowledge:(?:recommendedCustomTools|recommendedSkills|similarSessions|workspaceStreams)\}/g, ''
   );
 
   // Substitute ${knowledge:os} macro - provide current OS label
@@ -889,10 +756,6 @@ function buildSystemPromptWithAssetsInternal(
     parts.push(basePrompt);
   }
 
-  const taskReferenceGuidance = formatWorkspaceTaskReferenceGuidance(workspaceTaskPrefix);
-  if (taskReferenceGuidance) {
-    parts.push(taskReferenceGuidance);
-  }
 
   if (agentRiskInstructions) {
     parts.push(agentRiskInstructions);

@@ -77,7 +77,6 @@ export { SubscriptionProxyService as SubscriptionService } from './services/subs
 export { SystemSettingsService } from './services/system-settings-service';
 export { TaskSchedulerService } from './services/task/task-scheduler-service';
 export { TaskService } from './services/task/task-service';
-export { WorkspaceStartStreamHeartbeatService } from './services/workspace/workspace-start-stream-heartbeat-service';
 export { OAuthManager } from './services/tool/auth/oauth-manager';
 export { ToolsProviderService } from './services/tool/tools-provider-service';
 export { ToolMetricsService } from './services/tool/tool-metrics-service';

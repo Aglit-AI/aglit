@@ -3044,7 +3044,6 @@ import {
   ToolMetricsService,
   ToolsProviderService,
   UserInformationService,
-  WorkspaceStartStreamHeartbeatService,
   WindowRecordingService,
 } from '../api/src';
 import { FileStorageManager } from '../api/src/services/core/file-storage-manager';
@@ -8637,9 +8636,6 @@ async function initializeServices() {
       console.log('🔧 Creating tasks router...');
       const taskService = container.resolve<TaskService>(TaskService);
       const taskScheduler = container.resolve(TaskSchedulerService);
-      const workspaceStartStreamHeartbeatService = container.resolve(
-        WorkspaceStartStreamHeartbeatService
-      );
       // TaskSchedulerService uses a cross-generation PID lease, so candidates may start it
       // safely. Disabling every supervised generation leaves managed deployments without any
       // scheduler because the lightweight supervisor intentionally does not load app services.
@@ -8659,12 +8655,6 @@ async function initializeServices() {
       if (!disableTaskScheduler) {
         taskScheduler.start();
       }
-      if (
-        process.env.AGLIT_ENABLE_WORKSPACE_START_STREAM_HEARTBEAT === '1' &&
-        process.env.AGLIT_DISABLE_WORKSPACE_START_STREAM_HEARTBEAT !== '1'
-      ) {
-        workspaceStartStreamHeartbeatService.start();
-      }
       // Cleanup only after a quit has survived the supervised generation's before-quit guard.
       // Electron invokes before-quit listeners in registration order, so doing this work there
       // stopped the scheduler before the later generation guard could reject an incidental quit.
@@ -8673,7 +8663,6 @@ async function initializeServices() {
         disposeDesktopWebAuthn?.();
         disposeDesktopWebAuthn = null;
         if (customerHostSession) await customerHostSession.dispose();
-        workspaceStartStreamHeartbeatService.stop();
         console.log('🛑 [App] Shutting down services...');
         taskScheduler.stop();
         try {
