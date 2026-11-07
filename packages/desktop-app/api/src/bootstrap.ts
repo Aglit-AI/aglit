@@ -61,7 +61,6 @@ import { SubscriptionProxyService as SubscriptionService } from './services/subs
 import { TaskService } from './services/task/task-service';
 import { TaskSchedulerService } from './services/task/task-scheduler-service';
 import { TaskSlackSocketModeService } from './services/task/task-slack-socket-mode-service';
-import { WorkspaceStartStreamHeartbeatService } from './services/workspace/workspace-start-stream-heartbeat-service';
 export interface BootstrapOptions {
   /**
    * URL for the Electron bridge server (for calling Electron-only APIs)
@@ -376,9 +375,6 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   const taskService = container.resolve<TaskService>(TaskService);
   const taskScheduler = container.resolve(TaskSchedulerService);
   const taskSlackSocketModeService = container.resolve(TaskSlackSocketModeService);
-  const workspaceStartStreamHeartbeatService = container.resolve(
-    WorkspaceStartStreamHeartbeatService
-  );
 
   // Every managed generation starts the scheduler, while TaskSchedulerService's shared PID
   // lease elects exactly one owner. Disabling it in every supervised generation leaves managed
@@ -403,9 +399,6 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
     void taskSlackSocketModeService.start().catch(error => {
       console.warn('[Bootstrap] Failed to start Slack Socket Mode bridge:', error);
     });
-  }
-  if (process.env.AGLIT_DISABLE_WORKSPACE_START_STREAM_HEARTBEAT !== '1') {
-    workspaceStartStreamHeartbeatService.start();
   }
 
   // Browser control uses the preinstalled Codex extension; do not reinstall the retired Aglit host.
