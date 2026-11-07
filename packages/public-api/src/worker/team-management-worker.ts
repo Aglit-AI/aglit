@@ -16,7 +16,7 @@ async function inspect(env: TeamAccessEnv, team: TeamDefinition, email: string):
   const policy = await requestTeamPolicy<TeamPolicyView>(env, team, { action: 'view', email });
   return {
     companyId: team.companyId, canManage: policy.canManage,
-    teamId: team.teamId, teamName: team.teamName, workspaceId: team.workspaceId, workspaceName: team.workspaceName, revision: policy.accessRevision ?? 0,
+    teamId: team.teamId, teamName: team.teamName, revision: policy.accessRevision ?? 0,
     agents: team.deviceIds.map(deviceId => ({ deviceId,
       name: team.deviceNames?.[deviceId] ?? deviceId })),
     members: policy.members.map(member => ({ scope: 'team', email: member.email, role: member.role, status: member.status,

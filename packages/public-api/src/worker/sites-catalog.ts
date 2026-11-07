@@ -2,21 +2,11 @@ import sites from '../../../pipeline-app/data/hosted-sites.json';
 /** Device-local applications explicitly admitted by reviewed deployment metadata.
  * The hostname and port are routing context, never access grants. */
 import type { DeviceHostedSite } from '@aglit-ai/types';
-import registry from '../../../pipeline-app/data/managed-device-registry.json';
-import { normalizeManagedDeviceRegistry } from './managed-device-registry-types';
 export type PrivateSite = DeviceHostedSite;
 
 export const SITES_LOGIN_ORIGIN = 'https://sites.aglit.ai';
 // Server deployment metadata must never enter shared contracts or customer runtimes.
 export const PRIVATE_SITES: readonly PrivateSite[] = sites;
-const devices = normalizeManagedDeviceRegistry(registry);
-
-/** Existing original-device assignment supplies the SDK owner; visitors never select it. */
-export function privateSiteEmployeeId(site: PrivateSite, workspaceId: string): string | undefined {
-  const device = devices.find(entry => entry.deviceId === site.deviceId);
-  const matches = device?.workspaces?.filter(entry => entry.workspaceId === workspaceId) ?? [];
-  return matches.length === 1 ? matches[0].primaryAssistantEmployeeId : undefined;
-}
 
 export const privateSiteHostname = (site: PrivateSite): string =>
   `${site.name}.${site.deviceId}.sites.aglit.ai`;

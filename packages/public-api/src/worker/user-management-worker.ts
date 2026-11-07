@@ -475,29 +475,9 @@ const normalizeRemoteDeviceId = (deviceId: string): string => {
   return deviceId.trim();
 };
 
-const buildLatestDesktopFrameUrl = (deviceId: string, workspaceId?: string | null): string => {
+const buildLatestDesktopFrameUrl = (deviceId: string): string => {
   const params = new URLSearchParams({ deviceId });
-  const normalizedWorkspaceId = workspaceId?.trim();
-  if (normalizedWorkspaceId) {
-    params.set('workspaceId', normalizedWorkspaceId);
-  }
   return `/remote-access/api/session-assets/sessions/device-latest-frame/desktop/latest.png?${params.toString()}`;
-};
-
-const extractFirstManagedWorkspaceId = (managedWorkspaces: unknown): string | null => {
-  if (!Array.isArray(managedWorkspaces)) {
-    return null;
-  }
-  for (const workspace of managedWorkspaces) {
-    if (!workspace || typeof workspace !== 'object') {
-      continue;
-    }
-    const workspaceId = (workspace as { workspaceId?: unknown }).workspaceId;
-    if (typeof workspaceId === 'string' && workspaceId.trim().length > 0) {
-      return workspaceId.trim();
-    }
-  }
-  return null;
 };
 
 const syncDemoSubdomainRegistration = async (
@@ -6001,19 +5981,11 @@ app.get('/me/devices', requireAuth, async c => {
       if (associated.length !== 1) throw Error('Computer must have exactly one team');
       const team = associated[0];
       const personal = team.kind === 'personal' && team.ownerUserId === acting.subject.id;
-      const workspaces = team.kind === 'personal' ? [] : [{
-        workspaceId: team.workspaceId, slug: team.workspaceId, displayName: team.workspaceName,
-        companyId: team.companyId, teamId: team.teamId,
-        primaryAssistantEmployeeId: team.deviceEmployeeIds?.[device.deviceId] ?? (team.managerDeviceId === device.deviceId ? team.managerEmployeeId : undefined),
-        primaryAssistantName: device.deviceName,
-      }];
-      const workspaceId = extractFirstManagedWorkspaceId(workspaces);
       return [device.deviceId, {
         ...device, enabled: device.enabled !== false, shared: !personal,
         registrationType: personal ? 'personal' as const : 'shared' as const,
         tags: [personal ? 'device:personal' : 'device:shared'],
-        managedWorkspaces: workspaces,
-        lastDesktopFrameUrl: buildLatestDesktopFrameUrl(device.deviceId, workspaceId),
+        lastDesktopFrameUrl: buildLatestDesktopFrameUrl(device.deviceId),
         lastDesktopFrameUpdatedAt: device.lastSeen ?? device.lastUpdated,
         isHealthy: isRemoteDeviceHealthy(device, now),
       }] as const;
@@ -6075,7 +6047,6 @@ app.get('/me/devices', requireAuth, async c => {
         lastDesktopFrameUrl: d.lastDesktopFrameUrl ?? buildLatestDesktopFrameUrl(d.deviceId),
         lastDesktopFrameUpdatedAt: d.lastDesktopFrameUpdatedAt ?? d.lastSeen ?? d.lastUpdated,
         isHealthy: d.isHealthy,
-        managedWorkspaces: d.managedWorkspaces,
       }; })),
       totalDevices: devices.length,
     });

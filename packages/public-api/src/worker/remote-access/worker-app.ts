@@ -1199,7 +1199,7 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
       const teamAccess = createRequestTeamAccess(env, viewer.email ?? '');
       let catalogPolicy: Set<string> | undefined;
       const prepareCatalogPolicy = async (ids: string[]): Promise<void> => {
-        catalogPolicy = await teamAccess.devices(ids, workspaceId);
+        catalogPolicy = await teamAccess.devices(ids);
       };
       const authorizeDevice = async (deviceId: string): Promise<boolean> => {
         if (decisions.has(deviceId)) return decisions.get(deviceId)!;
@@ -1208,7 +1208,7 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
         const ownedDevice = identity?.ownerUserId === userId ? owned?.devices?.find(device =>
           remoteDeviceIdsMatch(device.deviceId, deviceId) && device.enabled !== false) : undefined;
         const shared = !ownerOnlySsh && !ownedDevice && (catalogPolicy ? catalogPolicy.has(deviceId) :
-          (await teamAccess.devices([deviceId], workspaceId)).has(deviceId));
+          (await teamAccess.devices([deviceId])).has(deviceId));
         if (!ownedDevice && !shared) { decisions.set(deviceId, false); return false; }
         const record = await loadGlobalDeviceRegistrationByDeviceId(env, deviceId) ?? ownedDevice ?? null;
         const device = record ? scopedRemoteDeviceToDeviceRegistration(record) : null;
@@ -1245,7 +1245,7 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
       if (needsDeviceCatalog) {
         const owned = await loadOwned();
         const teams = await teamAccess.teams();
-        const teamIds = [...new Set(teams.filter(team => !workspaceId || team.workspaceId === workspaceId).flatMap(team => team.deviceIds))];
+        const teamIds = [...new Set(teams.flatMap(team => team.deviceIds))];
         const sharedRecords: ScopedRemoteDeviceRecord[] = [];
         for (let offset = 0; offset < teamIds.length; offset += 20) {
           const batch = await Promise.all(teamIds.slice(offset, offset + 20).map(id => loadGlobalDeviceRegistrationByDeviceId(env, id)));
@@ -1261,11 +1261,6 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
       visible = orderDevicesByHealthAndRecency(visible);
       const selectedDevice = deviceId ? devices.get(deviceId) ?? null : selectPrimaryDevice(visible);
       deviceId = selectedDevice?.deviceId ?? null;
-      if (deviceId && !workspaceId && !ownerDevices.has(deviceId)) {
-        const scopes = await teamAccess.workspaces(deviceId);
-        if (scopes.size !== 1) return c.json({ error: 'explicit_team_workspace_required' }, 400);
-        workspaceId = [...scopes][0];
-      }
       if (!pipelineCatalog && deviceId) {
         try {
           const billing = await mobileSubscriptionStatus(env as unknown as MobileBillingEnv, { id: userId, email: viewer.email ?? '' });

@@ -59,7 +59,7 @@ export class AccountTeamDirectory {
             throw Error('Personal Team identity conflict');
           const team: TeamDefinition = existing ?? {
             kind: 'personal', ownerUserId: actor.userId, teamId, teamName: PERSONAL_TEAM_NAME,
-            companyId: `account:${actor.userId}`, workspaceId: teamId, workspaceName: PERSONAL_TEAM_NAME,
+            companyId: `account:${actor.userId}`,
             managerName: PERSONAL_TEAM_NAME, managerEmail: actor.email.trim().toLowerCase(),
             deviceIds: [], initialAdmins: [actor.email.trim().toLowerCase()],
           };

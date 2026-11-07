@@ -3,7 +3,7 @@ import type { createTeamAccessClient } from '@aglit-ai/runtime-api/provider/team
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 import type { managementComponents } from '../../../../shared-ui/src/management/index';
 
-export async function teamManagementBrowser(management: typeof managementComponents, scope: Document | ShadowRoot = document, authHeaders: () => Record<string, string> = () => ({}), accessRoute?: string, isCurrent: () => boolean = () => true, signal?: AbortSignal, navigation?: { selected: string | null; select: (id: string | null) => void; connect?: (id: string) => void; securityStatus?: (team: components['schemas']['TeamManagementTeam']) => Promise<TeamSecuritySnapshot>; changeSecurity?: (snapshot:TeamSecuritySnapshot,required:boolean)=>Promise<TeamSecuritySnapshot>; setupOptions?: () => Promise<{ id: string; name: string }[]>; createTeam?: (input: { name: string; workspaceId: string; requestId: string }) => Promise<string> }, createAccessClient?: typeof createTeamAccessClient) {
+export async function teamManagementBrowser(management: typeof managementComponents, scope: Document | ShadowRoot = document, authHeaders: () => Record<string, string> = () => ({}), accessRoute?: string, isCurrent: () => boolean = () => true, signal?: AbortSignal, navigation?: { selected: string | null; select: (id: string | null) => void; connect?: (id: string) => void; securityStatus?: (team: components['schemas']['TeamManagementTeam']) => Promise<TeamSecuritySnapshot>; changeSecurity?: (snapshot:TeamSecuritySnapshot,required:boolean)=>Promise<TeamSecuritySnapshot>; createTeam?: (input: { name: string; requestId: string }) => Promise<string> }, createAccessClient?: typeof createTeamAccessClient) {
   type Team = components['schemas']['TeamManagementTeam'];
   const root = scope.querySelector('#teams')!, message = scope.querySelector('#message')!;
   const current = () => isCurrent() && (scope instanceof Document || scope.host.isConnected);
@@ -34,37 +34,32 @@ export async function teamManagementBrowser(management: typeof managementCompone
   const personalOpen = new Set<string>();
   const counts = (team: Team) => team.members.filter(member => member.status === 'accepted').length + ' collaborators · ' + team.agents.length + ' employees';
   const create = action('Create a team', async () => {
-    if (!navigation?.setupOptions || !navigation.createTeam) throw Error('Open Teams in Console settings to create a team.');
-    const workspaces = await navigation.setupOptions();
+    if (!navigation?.createTeam) throw Error('Open Teams in Console settings to create a team.');
     if (!current()) return;
     const { dialog, content } = dialogFrame('Create a team');
-    const form = el('form'), name = el('input'), workspace = el('select');
+    const form = el('form'), name = el('input');
     name.required = true; name.maxLength = 100; name.placeholder = 'Team name'; name.setAttribute('aria-label', 'Team name');
-    workspace.required = true; workspace.setAttribute('aria-label', 'Workspace');
-    for (const entry of workspaces) { const option = el('option', entry.name); option.value = entry.id; append(workspace, option); }
     const nameLabel = el('label', 'Team name'); append(nameLabel, name);
-    const workspaceLabel = el('label', 'Workspace'); append(workspaceLabel, workspace);
     const error = el('p'); error.setAttribute('role', 'alert');
     const cancel = el('button', 'Cancel'); cancel.type = 'button'; cancel.onclick = () => dialog.close();
-    const save = el('button', 'Create team'); save.type = 'submit'; save.className = 'primary team-create'; save.disabled = !workspaces.length;
+    const save = el('button', 'Create team'); save.type = 'submit'; save.className = 'primary team-create';
     const requestId = crypto.randomUUID();
-    append(form, el('p', 'This computer will manage your team. Its employees will move from Personal Team to the new team.'), nameLabel, workspaceLabel,
-      ...(!workspaces.length ? [el('p', 'Install a workspace on this computer before creating a team.')] : []), error, dialogActions(cancel, save));
+    append(form, el('p', 'This computer will manage your team. Its employees will move from Personal Team to the new team.'), nameLabel, error, dialogActions(cancel, save));
     append(content, form); append(scope instanceof Document ? scope.body : scope, dialog);
     let saving = false;
     dialog.addEventListener('cancel', event => { if (saving) event.preventDefault(); });
     form.onsubmit = async event => {
       event.preventDefault(); if (saving || !name.value.trim()) return;
-      saving = true; save.disabled = true; cancel.disabled = true; name.disabled = true; workspace.disabled = true;
+      saving = true; save.disabled = true; cancel.disabled = true; name.disabled = true;
       save.textContent = 'Creating…'; error.textContent = '';
       try {
-        const id = await navigation.createTeam!({ name: name.value.trim(), workspaceId: workspace.value, requestId });
+        const id = await navigation.createTeam!({ name: name.value.trim(), requestId });
         if (!current()) return;
         dialog.close(); navigation.select(id);
       } catch (failure) {
         error.textContent = failure instanceof Error ? failure.message : 'Team creation could not be confirmed. Refresh your teams before retrying.';
       } finally {
-        saving = false; save.disabled = false; cancel.disabled = false; name.disabled = false; workspace.disabled = false; save.textContent = 'Create team';
+        saving = false; save.disabled = false; cancel.disabled = false; name.disabled = false; save.textContent = 'Create team';
       }
     };
     dialog.addEventListener('close', () => dialog.remove(), { once: true });
@@ -137,7 +132,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
           append(content, manage); append(details, summary, content); node = details;
         }
         append(list, node);
-        rows.push({ node, text: (team.teamName + ' ' + team.workspaceName + ' ' + team.agents.map(agent => agent.name).join(' ') + ' ' + team.members.map(member => member.email).join(' ')).toLowerCase() });
+        rows.push({ node, text: (team.teamName + ' ' + team.agents.map(agent => agent.name).join(' ') + ' ' + team.members.map(member => member.email).join(' ')).toLowerCase() });
       }
       append(root, list);
       const filterList = () => { const term = search.value.trim().toLowerCase(); for (const row of rows) row.node.hidden = !row.text.includes(term); };
@@ -156,7 +151,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
       const heading = el('div'); heading.className = 'resource-top';
       const countLabel = el('small', counts(team));
       append(heading, el('h2', team.teamName), countLabel, statusBadge(team.canManage ? 'Administrator' : 'Member', 'access-status'));
-      const agents = el('p', team.workspaceName + ' · Team agents: ' + team.agents.map(agent => agent.name).join(', ')); agents.className = 'muted';
+      const agents = el('p', 'Team employees: ' + team.agents.map(agent => agent.name).join(', ')); agents.className = 'muted';
       append(card, heading, agents);
       if ((team.canManage || team.members.some(member => member.status === 'accepted')) && navigation?.connect) append(card, action('Connect computers', async () => { navigation.connect!(team.teamId); }));
       const write = async (body: Record<string, unknown>, revision = team.revision) => access.update({ ...body, teamId: team.teamId, expectedRevision: revision } as Parameters<typeof access.update>[0]) as Promise<Team>;

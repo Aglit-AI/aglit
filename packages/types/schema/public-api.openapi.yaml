@@ -7281,13 +7281,12 @@ components:
     AccountTeamSetup:
       type: object
       additionalProperties: false
-      required: [requestId, teamName, workspaceId, managerDeviceId, managerEmployeeId, deviceIds]
+      required: [requestId, teamName, managerDeviceId, managerEmployeeId, deviceIds]
       properties:
         requestId: { type: string, format: uuid }
         teamId: { type: string, minLength: 1, maxLength: 128, description: Existing team to update; omission creates a new account-owned team. }
         companyId: { type: string, minLength: 1, maxLength: 128, description: Existing policy scope when importing an existing team. The backend independently verifies accepted administration and device ownership; this identifier grants no access. }
         teamName: { type: string, minLength: 1, maxLength: 120, description: Unique for this owner after trimming and case folding. Different owners may use the same name; presentation disambiguates them by owner email. }
-        workspaceId: { type: string, minLength: 1, maxLength: 128 }
         managerEmployeeId: { type: string, minLength: 1, maxLength: 128 }
         managerDeviceId: { type: string, minLength: 1, maxLength: 128 }
         deviceIds:
@@ -7307,14 +7306,12 @@ components:
     TeamManagementTeam:
       type: object
       additionalProperties: false
-      required: [companyId, teamId, teamName, workspaceId, workspaceName, revision, canManage, agents, members]
+      required: [companyId, teamId, teamName, revision, canManage, agents, members]
       properties:
         companyId: { type: string }
         canManage: { type: boolean, description: Fresh accepted team_admin membership. }
         teamId: { type: string }
         teamName: { type: string }
-        workspaceId: { type: string }
-        workspaceName: { type: string }
         revision: { type: integer, minimum: 0 }
         invitationWarning: { type: string }
         agents:

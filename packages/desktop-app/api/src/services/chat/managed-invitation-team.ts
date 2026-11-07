@@ -45,7 +45,6 @@ export function projectManagedInvitationTeam(
       throw Error('Invalid invitation sender mailbox');
   return {
     teamId: team.id, teamName: team.name, companyId: workspace.companyId,
-    workspaceId: workspace.workspaceId, workspaceName: workspace.displayName,
     managerDeviceId: team.managerDeviceId, managerEmployeeId: assignments[0].employeeId,
     managerName: manager.deviceName,
     managerEmail: mailbox?.emailAlias || `${manager.deviceName.toLowerCase()}@aglit.ai`,
