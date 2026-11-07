@@ -2,7 +2,6 @@ import { container } from 'tsyringe';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { EmployeeManagementService } from '../agent/employee-management-service';
 import { managedRuntimeRegistry } from '../core/managed-runtime-data';
-import { listPackageReferences } from '../workspace/workspace-service';
 import { SystemSettingsService } from '../system-settings-service';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { currentModelOwner } from './user-model-connections';
@@ -16,8 +15,7 @@ export async function readInstalledDesktopOwner(
   if (getLocalSessionDeviceId() !== deviceId || managedRuntimeRegistry.length ||
       process.env.AGLIT_LOCAL_GUEST === '1' || readCustomerGuestLocalOwner(storage.userDataPath) ||
       process.env.AGLIT_MANAGED_DEVICE === '1' || process.env.AGLIT_MANAGED_RUNTIME === '1' ||
-      process.env.AGLIT_MANAGED_DEVICE_ID ||
-      (await listPackageReferences(storage)).some(reference => reference.enabled !== false)) return null;
+      process.env.AGLIT_MANAGED_DEVICE_ID) return null;
   await container.resolve(SystemSettingsService).admitLocalExecution();
   const installed = await container.resolve(EmployeeManagementService).getInstalledEmployeeScope(deviceId);
   if (!installed || installed.employeeId !== employeeId) return null;
