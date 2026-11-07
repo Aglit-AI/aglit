@@ -3,7 +3,6 @@ import { isSourceDevelopmentSdkOperator } from '../../source-development-sdk-ope
 import { customerGuestConsoleReceipt } from '../middleware/customer-guest-console-authorization';
 import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
 import { assertCanonicalChatScope } from '../middleware/canonical-chat-scope';
-import { normalizeNativeHistorySelectors, projectNativeHistoryResponse } from '../middleware/native-history-routing';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import type { FileStorageManager } from '../services/core/file-storage-manager';
 import { isAuthenticatedLocalSdkRequest } from '../services/sdk/local-sdk-authorization';
@@ -21,16 +20,6 @@ export function createCodexNativeVoiceHandler(storage: FileStorageManager, stop:
           Object.keys(req.query).some(key => !['deviceId', 'workspaceId'].includes(key)))
         throw new Error('Invalid voice scope');
     } catch { return res.status(400).json({ error: 'Invalid native voice request' }); }
-    // Remote originalUrl includes its API prefix/query, so the generic route
-    // matcher may not identify this operation. Resolve the admitted native
-    // history selector before checking the existing chat's authority and owner,
-    // just as getChat does. This revalidates the original device/account binding.
-    try {
-      await normalizeNativeHistorySelectors(req, storage, (req as RemoteAccessRequest).employeeId, operation);
-      projectNativeHistoryResponse(req, res);
-    } catch {
-      return res.status(403).json({ error: 'Original authenticated chat required' });
-    }
     const { employeeId, callId } = req.body;
     const sessionId = req.params.sessionId;
     const native = customerGuestConsoleReceipt(req);

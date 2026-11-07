@@ -103,6 +103,8 @@ export class BaseRouter {
 
       // Create middleware array
       const middlewares: any[] = [];
+      // Match the registered route once. Incoming originalUrl also carries the
+      // remote mount prefix and query, which are not part of the route pattern.
       const operation = matchRoute(method, `/${this.prefix}${path === '/' ? '' : path}`);
       if (operation && RUNTIME_API_ROUTE_DEFS[operation.operationId].desktopSettingsOnly) {
         middlewares.push((req: Request, res: Response, next: () => void) => {
@@ -129,9 +131,9 @@ export class BaseRouter {
             if (executionScope === 'employee' && !BaseRouter.isNativeHostControl(method, req.originalUrl || req.path)) await readHttpRouteAdmission(req, res, () =>
               container.resolve<SystemSettingsService>('SystemSettingsService').admitLocalExecution());
             if (req.aborted || res.destroyed || res.writableEnded) return;
-            if (nativeHistoryOperations.has(matchRoute(method, req.originalUrl || req.path)?.operationId ?? '')) {
+            if (nativeHistoryOperations.has(operation?.operationId ?? '')) {
               await normalizeNativeHistorySelectors(req, container.resolve<FileStorageManager>('StorageManager'),
-                (req as Request & { employeeId?: string }).employeeId, matchRoute(method, req.originalUrl || req.path)?.operationId);
+                (req as Request & { employeeId?: string }).employeeId, operation?.operationId);
               projectNativeHistoryResponse(req, res);
             }
             if (!res.headersSent) {
@@ -202,9 +204,9 @@ export class BaseRouter {
             if (executionScope === 'employee' && !BaseRouter.isNativeHostControl(method, req.originalUrl || req.path)) await readHttpRouteAdmission(req, res, () =>
               container.resolve<SystemSettingsService>('SystemSettingsService').admitLocalExecution());
             if (req.aborted || res.destroyed || res.writableEnded) return;
-            if (nativeHistoryOperations.has(matchRoute(method, req.originalUrl || req.path)?.operationId ?? '')) {
+            if (nativeHistoryOperations.has(operation?.operationId ?? '')) {
               await normalizeNativeHistorySelectors(req, container.resolve<FileStorageManager>('StorageManager'),
-                (req as Request & { employeeId?: string }).employeeId, matchRoute(method, req.originalUrl || req.path)?.operationId);
+                (req as Request & { employeeId?: string }).employeeId, operation?.operationId);
               projectNativeHistoryResponse(req, res);
             }
             await handler(req, res);
