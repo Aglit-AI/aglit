@@ -162,6 +162,11 @@ export async function bootstrapVerifiedMobileDeviceSession(
     resume = { sessionToken: previous.sessionToken, nonce, timestamp, signature };
   }
 
+  // A pinned computer key establishes the destination, not this client's
+  // pairing. Never send an unpaired silent bootstrap while native identity is
+  // restoring: older computers may turn that request into a desktop approval.
+  if (!resume && !enrollment) throw sessionError('Device pairing required', 403);
+
   const authenticate = async () => {
     assertCurrent();
     const response = await input.authenticate(deviceId, {
