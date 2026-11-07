@@ -61,7 +61,7 @@ function locate(input){
 function sameDirectory(a,b){return ['dev','ino','mode','uid','gid','birthtimeNs'].every(k=>a[k]===b[k]);}
 function createLock(capsule){
  files.directory(capsule,true);need(UUID.test(path.basename(capsule)),'Original package operation identity required');const directory=path.join(capsule,'.output-admission-lock');
- files.exclusiveDirectory(directory);let fd,owner;
+ files.exclusiveDirectory(directory);const created=fs.lstatSync(directory,{bigint:true});let fd,owner;
  try{
   fd=fs.openSync(directory,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
   const held=fs.fstatSync(fd,{bigint:true});
@@ -77,7 +77,9 @@ function createLock(capsule){
   };
  }catch(error){
   if(fd!==undefined)fs.closeSync(fd);
-  // No stale-lock removal. Any partially recorded original lock is protected.
+  // Only this initializer's still-empty inode can be removed on failure.
+  // A recorded owner or another directory remains protected.
+  try{if(sameDirectory(created,fs.lstatSync(directory,{bigint:true}))&&fs.readdirSync(directory).length===0){fs.rmdirSync(directory);files.syncDirectory(capsule);}}catch{}
   throw error;
  }
 }
@@ -105,10 +107,56 @@ function recoveryGate(capsule){
   return ()=>fs.closeSync(fd);
  }catch(error){fs.closeSync(fd);throw error;}
 }
+// Fence an incomplete initializer only after its original producer and every
+// registered reader are closed. Keep the original directory, never its payload.
+function recoverIncompleteLock(capsule){
+ const closeGate=recoveryGate(capsule);let fd;
+ try{
+  files.directory(capsule,true);
+  const directory=path.join(capsule,'.output-admission-lock');files.directory(directory,true);
+  fd=fs.openSync(directory,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
+  const held=fs.fstatSync(fd,{bigint:true});
+  const operation=files.read(path.join(capsule,'operation.json'));
+  need(operation,'Original incomplete lock producer required');const o=JSON.parse(operation.bytes);
+  need(o.id===path.basename(capsule)&&o.sourceRoot&&['built','build-attention'].includes(o.state),'Incomplete lock producer remains active');
+  const c=lifecycle.frozenContext(capsule,o.sourceRoot);
+  const root=files.read(path.join(c.execution,'root.json'));need(root,'Original native closure required');
+  const n=JSON.parse(root.bytes);
+  const assertClosed=()=>{
+   need(n.state==='closed'&&n.nativeRecordedProcessGroupsClosedVerified===true&&
+    n.nativeDescendantClosureVerified===false&&lifecycle.inspectGroups(c).closed,'Original native groups remain open');
+   const uses=inspectUses(capsule);
+   need(uses.complete&&uses.active.length===0&&uses.unknownReaders.length===0,'Incomplete lock has retained readers');
+   files.unchanged(path.join(capsule,'operation.json'),operation);
+   files.unchanged(path.join(c.execution,'root.json'),root);
+   need(sameDirectory(held,fs.fstatSync(fd,{bigint:true}))&&
+    sameDirectory(held,fs.lstatSync(directory,{bigint:true}))&&fs.readdirSync(directory).length===0,'Incomplete lock changed');
+   // A stopped initializer with an open directory handle remains protected.
+   let output='';
+   try{output=execFileSync('/usr/sbin/lsof',['-nP','-Fpn','+D',directory],{encoding:'utf8',timeout:10000,maxBuffer:65536});}
+   catch(error){need(error.status===1&&!error.stdout&&!error.stderr,'Incomplete lock native use unavailable');}
+   need(!output.split('\n').some(line=>line.startsWith('p')&&line!=='p'+process.pid),'Incomplete lock is in native use');
+  };
+  assertClosed();
+  const history=path.join(capsule,'admission-lock-recoveries');
+  try{files.exclusiveDirectory(history);}catch(error){if(error.code!=='EEXIST')throw error;}files.directory(history,true);
+  need(fs.readdirSync(history).length<96,'Incomplete lock recovery history bound reached');
+  const id=crypto.randomUUID(),claimed=path.join(history,id);
+  const intent={kind:'aglit-incomplete-package-lock-fence-v1',id,capsule,originalDirectory:directory,
+   claimedDirectory:claimed,operationSha256:operation.sha256,nativeRootSha256:root.sha256,
+   originalDirectoryIdentity:['dev','ino','mode','uid','gid','birthtimeNs'].map(key=>String(held[key])),
+   payloadsTouched:false,descendantClosureInferred:false,createdAt:new Date().toISOString()};
+  files.exclusive(path.join(history,id+'.intent.json'),JSON.stringify(intent)+'\n');
+  assertClosed();fs.renameSync(directory,claimed);files.syncDirectory(capsule);files.syncDirectory(history);
+  need(sameDirectory(held,fs.lstatSync(claimed,{bigint:true})),'Fenced incomplete lock changed');
+  files.exclusive(path.join(history,id+'.complete.json'),JSON.stringify({kind:'aglit-incomplete-package-lock-fence-complete-v1',id,capsule,intentSha256:hash(JSON.stringify(intent)+'\n'),payloadsTouched:false,completedAt:new Date().toISOString()})+'\n');
+  return {id,intent:path.join(history,id+'.intent.json'),complete:path.join(history,id+'.complete.json')};
+ }finally{if(fd!==undefined)fs.closeSync(fd);closeGate();}
+}
 function recoverAbandonedLock(capsule){
  const directory=path.join(capsule,'.output-admission-lock');
  const first=files.read(path.join(directory,'owner.json'));
- need(first,'Incomplete admission lock remains protected');const initial=JSON.parse(first.bytes);
+ if(!first)return recoverIncompleteLock(capsule);const initial=JSON.parse(first.bytes);
  need(initial&&Object.keys(initial).sort().join(',')==='capsule,createdAt,id,kind,owner,version'&&initial.kind==='aglit-normal-package-admission-lock-v1'&&initial.version===1&&initial.id===path.basename(capsule)&&initial.capsule===capsule&&nativeOwner(initial.owner)&&Number.isFinite(Date.parse(initial.createdAt)),'Unknown admission lock remains protected');
  admissionOwnerAbsent(initial.owner);const closeGate=recoveryGate(capsule);let held;
  try{
