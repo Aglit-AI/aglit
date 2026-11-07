@@ -2733,12 +2733,14 @@ export const useWebRtcLiveStreamViewer = ({
                   ? payload.message.trim()
                   : 'Live stream unavailable.';
               recordViewerDebugStep('host-error', { errorCode: payload?.code });
-              console.warn('[WebRTCLiveStreamWindow] Received host WebRTC error event', {
+              console.warn('[WebRTCLiveStreamWindow] Received host WebRTC error event', JSON.stringify({
                 sessionId,
                 streamId,
                 webrtcSessionId: webRtcSessionIdRef.current,
-                payload,
-              });
+                message,
+                code: payload?.code ?? null,
+                recoverable: payload?.recoverable ?? null,
+              }));
               if (
                 payload?.code === 'viewer-microphone-unavailable' ||
                 payload?.code === 'speaker-audio-unavailable'
