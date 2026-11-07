@@ -26,8 +26,7 @@ import { HostComputerOptions } from './HostComputerOptions';
 import { DesktopPlatformIcon } from '../chat/shared/DesktopPlatformIcon';
 import {
   EmployeeStreamThumbnail,
-  appendDevicePreviewVersionParam,
-  normalizeDevicePreviewSrc,
+  resolveEmployeeDesktopPreview,
 } from './EmployeeStreamThumbnail';
 import type { RemoteHeaderDeviceOption } from './RemoteDeviceSelector';
 import {
@@ -36,7 +35,6 @@ import {
   getDeviceEmployeeEmail,
   getDeviceTooltip,
   getManagedWorkspaceEntry,
-  isDeviceLatestFramePreviewSrc,
   isManagedWorkspaceDevice,
   isWorkspaceCompatibleWithDevice,
   mergeCanonicalDeviceOptions,
@@ -150,9 +148,6 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
   const [openingSelectedLabel, setOpeningSelectedLabel] = useState<string | null>(null);
   const [pendingEmployeeSelection, setPendingEmployeeSelection] =
     useState<PendingEmployeeSelection | null>(null);
-  const [failedDevicePreviewKeys, setFailedDevicePreviewKeys] = useState<Set<string>>(
-    () => new Set()
-  );
   const containerRef = useRef<HTMLDivElement | null>(null);
   const pendingOpenFallbackTimerRef = useRef<number | null>(null);
   const pendingEmployeeSelectionTimerRef = useRef<number | null>(null);
@@ -161,13 +156,6 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
   const [selectorRefreshing, setSelectorRefreshing] = useState(false);
 
   useEscapeToClose(isOpen, () => setIsOpen(false), 1000);
-
-  useEffect(() => {
-    if (!isOpen) {
-      return;
-    }
-    setFailedDevicePreviewKeys(current => (current.size === 0 ? current : new Set()));
-  }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen || typeof document === 'undefined') {
@@ -585,39 +573,10 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
                     const isPendingSelection =
                       pendingEmployeeSelection?.deviceId === device.deviceId;
                     const metaLine = option.description.trim();
-                    const rawDevicePreviewSrc =
-                      devicePreviewSrcs?.[device.deviceId] || device.lastDesktopFrameUrl;
-                    const normalizedDevicePreviewSrc =
-                      typeof rawDevicePreviewSrc === 'string' &&
-                      rawDevicePreviewSrc.trim().length > 0
-                        ? normalizeDevicePreviewSrc(rawDevicePreviewSrc, {
-                            deviceId: device.deviceId,
-                          })
-                        : null;
-                    const devicePreviewSrc = normalizedDevicePreviewSrc
-                      ? appendDevicePreviewVersionParam(
-                          normalizedDevicePreviewSrc,
-                          device.lastDesktopFrameUpdatedAt
-                        )
-                      : null;
-                    const devicePreviewFailureKey = `${device.deviceId}:${workspace.id}:${
-                      isDeviceLatestFramePreviewSrc(devicePreviewSrc)
-                        ? 'latest'
-                        : (device.lastDesktopFrameUpdatedAt ?? '')
-                    }:${devicePreviewSrc ?? ''}`;
-                    const devicePreviewFailed =
-                      devicePreviewSrc !== null &&
-                      failedDevicePreviewKeys.has(devicePreviewFailureKey);
-                    const hasDevicePreviewSrc =
-                      typeof devicePreviewSrc === 'string' &&
-                      devicePreviewSrc.trim().length > 0 &&
-                      !devicePreviewFailed;
-                    const visibleDevicePreviewSrc =
-                      typeof devicePreviewSrc === 'string' &&
-                      devicePreviewSrc.trim().length > 0 &&
-                      !devicePreviewFailed
-                        ? devicePreviewSrc
-                        : null;
+                    const devicePreviewSrc = resolveEmployeeDesktopPreview({
+                      ...device,
+                      lastDesktopFrameUrl: devicePreviewSrcs?.[device.deviceId] || device.lastDesktopFrameUrl,
+                    }).src;
                     const deviceTypeLine = formatDeviceTypeLine(device);
                     const tooltip = getDeviceTooltip(device, option.email, metaLine);
                     const href = getEmployeeOptionHref(device.deviceId);
@@ -647,16 +606,9 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
                           } pr-20`}
                         >
                           <EmployeeStreamThumbnail
-                            src={hasDevicePreviewSrc ? visibleDevicePreviewSrc : null}
+                            src={devicePreviewSrc}
                             platform={device.platform}
-                            onError={() => {
-                              setFailedDevicePreviewKeys(current => {
-                                if (current.has(devicePreviewFailureKey)) return current;
-                                const next = new Set(current);
-                                next.add(devicePreviewFailureKey);
-                                return next;
-                              });
-                            }}
+
                           />
                           <span className="min-w-0 flex-1">
                             <span className="block truncate text-[13px] font-semibold text-neutral-950">
@@ -674,7 +626,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
                               </span>
                             ) : null}
                             {deviceTypeLine ? (
-                              <HoverScrollTitle holdToScroll pixelsPerSecond={18} label={`Devices for ${option.label}`}
+                              <HoverScrollTitle autoScrollAfterMs={3000} holdToScroll pixelsPerSecond={18} label={`Devices for ${option.label}`}
                                 className="mt-1 text-[11px] text-neutral-500">
                                 <span className="inline-flex items-center gap-3">
                                 <span className="inline-flex shrink-0 items-center gap-1.5">

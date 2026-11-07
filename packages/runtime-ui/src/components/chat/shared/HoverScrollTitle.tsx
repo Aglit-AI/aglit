@@ -1,3 +1,5 @@
+import { useDocumentVisibility } from '../../../hooks/useDocumentVisibility';
+
 import { type PointerEvent, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 
 /** Reveal overflowing titles or device rows without changing their accessible content. */
@@ -7,12 +9,14 @@ export function HoverScrollTitle({
   holdToScroll = false,
   pixelsPerSecond = 30,
   label,
+  autoScrollAfterMs,
 }: {
   children: ReactNode;
   className?: string;
   holdToScroll?: boolean;
   pixelsPerSecond?: number;
   label?: string;
+  autoScrollAfterMs?: number;
 }) {
   const viewport = useRef<HTMLSpanElement>(null);
   const text = useRef<HTMLSpanElement>(null);
@@ -21,6 +25,10 @@ export function HoverScrollTitle({
   const pointer = useRef<{ id: number; x: number; y: number } | null>(null);
   const suppressClick = useRef(false);
   const engaged = useRef(false);
+  const automatic = useRef(false);
+  const animationKey = useRef('');
+  const [inViewport, setInViewport] = useState(false);
+  const documentVisible = useDocumentVisibility();
   const [scrolling, setScrolling] = useState(false);
   const clearHold = useCallback(() => {
     if (holdTimer.current !== null) clearTimeout(holdTimer.current);
@@ -30,25 +38,30 @@ export function HoverScrollTitle({
   const stop = useCallback(() => {
     clearHold();
     engaged.current = false;
+    if (automatic.current) return;
     animation.current?.cancel();
     animation.current = null;
     setScrolling(false);
   }, [clearHold]);
   const animate = useCallback(() => {
-    animation.current?.cancel();
-    animation.current = null;
     if (!viewport.current || !text.current) return;
     const overflow = text.current.scrollWidth - viewport.current.clientWidth;
     if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ||
         overflow <= 1 || typeof text.current.animate !== 'function') {
+      animation.current?.cancel();
+      animation.current = null;
       setScrolling(false);
       return;
     }
+    const key = JSON.stringify([overflow, pixelsPerSecond, text.current.textContent]);
+    if (animation.current && animationKey.current === key) return;
+    animation.current?.cancel();
+    animationKey.current = key;
     setScrolling(true);
     animation.current = text.current.animate(
       [
         { transform: 'translateX(0)', offset: 0 },
-        { transform: 'translateX(0)', offset: 0.1 },
+        { transform: 'translateX(0)', offset: automatic.current ? 0 : 0.1 },
         { transform: `translateX(-${overflow}px)`, offset: 0.8 },
         { transform: `translateX(-${overflow}px)`, offset: 1 },
       ],
@@ -61,7 +74,7 @@ export function HoverScrollTitle({
   }, [animate]);
   useEffect(() => {
     // Inventory can arrive after hover begins; measure the actual rendered row.
-    if (engaged.current) animate();
+    if (engaged.current || automatic.current) animate();
     else {
       animation.current?.cancel();
       animation.current = null;
@@ -70,7 +83,7 @@ export function HoverScrollTitle({
   }, [children, animate]);
   useEffect(() => {
     const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(() => {
-      if (engaged.current) animate();
+      if (engaged.current || automatic.current) animate();
     }) : null;
     if (viewport.current) observer?.observe(viewport.current);
     if (text.current) observer?.observe(text.current);
@@ -80,6 +93,31 @@ export function HoverScrollTitle({
       animation.current?.cancel();
     };
   }, [animate, clearHold]);
+  useEffect(() => {
+    if (autoScrollAfterMs === undefined) return;
+    const element = viewport.current;
+    if (!element) return;
+    if (typeof IntersectionObserver !== 'function') {
+      setInViewport(true);
+      return;
+    }
+    const observer = new IntersectionObserver(entries =>
+      setInViewport(entries.some(entry => entry.isIntersecting)));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [autoScrollAfterMs]);
+  useEffect(() => {
+    if (autoScrollAfterMs === undefined || !inViewport || !documentVisible) return;
+    const timer = setTimeout(() => {
+      automatic.current = true;
+      animate();
+    }, Math.max(0, autoScrollAfterMs));
+    return () => {
+      clearTimeout(timer);
+      automatic.current = false;
+      stop();
+    };
+  }, [autoScrollAfterMs, inViewport, documentVisible, animate, stop]);
   const beginHold = (event: PointerEvent<HTMLSpanElement>) => {
     suppressClick.current = false;
     if (!holdToScroll || event.pointerType === 'mouse' || !event.isPrimary) return;
