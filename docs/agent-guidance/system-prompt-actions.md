@@ -39,10 +39,13 @@ through UI Automation. Without native broker admission, secure desktop returns
 `secure_desktop_unavailable`. Unavailable UI Automation access, credentials,
 unknown layouts and ambiguous windows fail closed.
 
-## Automatic Windows guest installation
+## Automatic Windows installation
 
 Desktop packages the native helper with its source/artifact hash pair compiled
-into the API. After native guest enrollment, startup validates that identity,
+into the API. Guest enrollment or an original physical Computer Use installation
+selects startup. Physical installations validate their private installation receipt,
+original executable, OS-user custody and current hardware identity; they do not
+adopt a guest identity or require VM hardware. Startup validates the helper identity,
 checks the installed receipt and asks the installed helper for readiness. A
 healthy installation is reused. A limited client may start the existing SYSTEM
 task using its read/execute task grant; it cannot change that task or its image.
@@ -53,12 +56,12 @@ Both helper files must belong to the verified application roster. The installer
 receives the executable hash from that frozen roster, and a read-only source
 lease holds the image and its canonical directory chain through installation.
 This uses provisioning's existing authority and requires no extra UAC click.
-An older enrolled guest without that installation can require one initial
-administrator setup approval at Desktop startup. Setup does not change UAC or
+A physical installation or older enrolled guest without that installation requires
+one initial administrator setup approval at Desktop startup. Setup does not change UAC or
 Application Control policy, create certificates, or automate its own approval.
 
-The installer validates the original private native owner, guest hardware and
-account profile, then copies the exact admitted executable into an
+The installer validates the original private native owner (guest enrollment or
+physical installation), hardware and account profile, then copies the exact admitted executable into an
 Administrators/SYSTEM-owned ProgramData directory. A persistent boot task runs
 the broker as SYSTEM. The enrolled account receives read/execute access to the
 image and task, plus a private random HMAC capability in the versioned profile
@@ -139,6 +142,9 @@ exact completed operator tasks. No automatic response loop is provided.
 
 To exercise installed startup, use the same entry with
 `node driver.cjs <packaged-PromptBroker.exe> --installed <private-control-directory>`.
+An optional final absolute profile argument selects an original physical Computer
+Use profile; run the entry using that installation's original Electron executable
+in Node mode. The initializer checks that executable against its private receipt.
 It calls the exact Desktop initializer and shared `SystemPromptService` rather
 than issuing a finite backend admission. The operator process still has a bounded
 development lifetime; `close` ends that process while preserving the installation.

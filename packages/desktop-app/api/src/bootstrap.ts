@@ -126,14 +126,15 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   container.registerInstance('StorageInterface', storageManager);
   container.registerInstance('FileStorageManager', storageManager);
   console.log('[Bootstrap] StorageManager registered');
-  if (process.platform === 'win32' && process.env.AGLIT_LOCAL_GUEST === '1') {
-    // Native enrollment plus the privileged installer's capability grant admit
-    // the helper. The environment flag merely selects this guest startup path.
+  if (process.platform === 'win32' && (process.env.AGLIT_LOCAL_GUEST === '1' || process.argv.includes('--computer-use'))) {
+    // Enrollment or the original physical installation receipt selects setup;
+    // the administrator installer grant, not a flag, admits the helper.
     void Promise.resolve().then(async () => {
-      const owner = readCustomerGuestLocalOwner(storageManager.userDataPath);
-      if (owner?.kind !== 'customer-windows-local-guest-owner-v1') return;
-      const result = await initializeWindowsSystemPromptRuntime(storageManager.userDataPath,
-        path.join(path.dirname(storageManager.userDataPath), 'application', 'resources'));
+      const guest = process.env.AGLIT_LOCAL_GUEST === '1';
+      if (guest && readCustomerGuestLocalOwner(storageManager.userDataPath)?.kind !== 'customer-windows-local-guest-owner-v1') return;
+      const resources = guest ? path.join(path.dirname(storageManager.userDataPath), 'application', 'resources')
+        : (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath ?? path.join(path.dirname(process.execPath), 'resources');
+      const result = await initializeWindowsSystemPromptRuntime(storageManager.userDataPath, resources);
       console.log('[Bootstrap] Windows system-prompt runtime:', result.state);
     }).catch(() => console.warn('[Bootstrap] Windows system-prompt runtime: unavailable'));
   }

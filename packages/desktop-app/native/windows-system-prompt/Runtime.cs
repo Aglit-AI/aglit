@@ -11,7 +11,7 @@ using System.Security.Principal;
 using System.Security.Cryptography;
 using System.Threading.Tasks;
 
-// Installed native capability for one enrolled guest OS account. The key is an
+// Installed native capability for one original guest or physical OS account. The key is an
 // explicit setup grant, not authority derived from an account/VM identifier.
 internal static partial class PromptBroker {
  const string RuntimeKind="aglit-windows-system-prompt-runtime-v1";
@@ -19,10 +19,10 @@ internal static partial class PromptBroker {
  static string ReceiptPath(string profile){return Path.Combine(profile,"system-prompt-runtime-v1.json");}
  static string CurrentProfile {get{return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Aglit Customer Guest","profile");}}
  static string DigestFile(string file){using(var stream=File.Open(file,FileMode.Open,FileAccess.Read,FileShare.Read))using(var sha=SHA256.Create())return BitConverter.ToString(sha.ComputeHash(stream)).Replace("-","").ToLowerInvariant();}
- static void Private(string file,string sid,bool directory){
+ static void Private(string file,string sid,bool directory,bool requireProtected=true){
   Canonical(file);if(Directory.Exists(file)!=directory)throw new UnauthorizedAccessException();
   FileSystemSecurity acl=directory?(FileSystemSecurity)Directory.GetAccessControl(file):File.GetAccessControl(file);
-  if(acl.GetOwner(typeof(SecurityIdentifier)).Value!=sid||!acl.AreAccessRulesProtected)throw new UnauthorizedAccessException();
+  if(acl.GetOwner(typeof(SecurityIdentifier)).Value!=sid||(requireProtected&&!acl.AreAccessRulesProtected))throw new UnauthorizedAccessException();
   foreach(FileSystemAccessRule rule in acl.GetAccessRules(true,true,typeof(SecurityIdentifier)))if(rule.AccessControlType!=AccessControlType.Allow||(rule.IdentityReference.Value!=sid&&rule.IdentityReference.Value!=SystemSid.Value))throw new UnauthorizedAccessException();
   if(!directory&&new FileInfo(file).Length>16384)throw new InvalidDataException();
  }
@@ -47,6 +47,35 @@ internal static partial class PromptBroker {
   }
   return owner;
  }
+ sealed class RuntimeOwner { public string Sid,Hardware,Sha256; }
+ static RuntimeOwner Owner(string profile,bool machine){
+  if(File.Exists(Path.Combine(profile,"native-local-owner.json"))){
+   var guest=GuestOwner(profile,machine);return new RuntimeOwner{Sid=Text(guest,"guestSid",190),Hardware=Text(guest,"guestHardwareId",36),Sha256=DigestFile(Path.Combine(profile,"native-local-owner.json"))};
+  }
+  Canonical(profile);string root=Path.GetDirectoryName(profile),file=Path.Combine(root,"installation.json");Canonical(file);
+  if(new FileInfo(file).Length>65536)throw new InvalidDataException();
+  string sid=Directory.GetAccessControl(root).GetOwner(typeof(SecurityIdentifier)).Value;new SecurityIdentifier(sid);
+  Private(root,sid,true);Private(profile,sid,true,false);Private(file,sid,false,false);
+  var install=Object(File.ReadAllText(file));string kind=Text(install,"kind",64),environment=install.ContainsKey("environment")?Text(install,"environment",16):"production";
+  if(kind!="aglit-computer-use-installation-v1"&&kind!="aglit-computer-use-development-v1")throw new UnauthorizedAccessException();
+  string rootName=environment=="production"?"Aglit Computer Use":environment=="dev"?"Aglit Computer Use (Dev)":environment=="staging"?"Aglit Computer Use (Staging)":null;
+  string profileName=environment=="production"?"profile":environment=="dev"?"Aglit AI (Dev)":"Aglit AI (Staging)";
+  if(rootName==null||!String.Equals(Path.GetFileName(root),rootName,StringComparison.Ordinal)||!String.Equals(profile,Path.Combine(root,profileName),StringComparison.OrdinalIgnoreCase)||
+     !String.Equals(Text(install,"root",1024),root,StringComparison.OrdinalIgnoreCase)||!String.Equals(Text(install,"profile",1024),profile,StringComparison.OrdinalIgnoreCase)||install.ContainsKey("miniComputerOwnerSha256"))throw new UnauthorizedAccessException();
+  using(var key=Microsoft.Win32.Registry.LocalMachine.OpenSubKey("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList\\"+sid)){
+   if(key==null)throw new UnauthorizedAccessException();string home=Environment.ExpandEnvironmentVariables((string)key.GetValue("ProfileImagePath"));
+   if(!root.StartsWith(home.TrimEnd('\\')+"\\",StringComparison.OrdinalIgnoreCase))throw new UnauthorizedAccessException();
+  }
+  string application=Text(install,"executable",2048),sha=Text(install,"sha256",64);Canonical(application);
+  if(!System.Text.RegularExpressions.Regex.IsMatch(sha,"^[a-f0-9]{64}$")||(machine&&DigestFile(application)!=sha)||
+     (kind=="aglit-computer-use-installation-v1"&&!application.StartsWith(root+"\\",StringComparison.OrdinalIgnoreCase)))throw new UnauthorizedAccessException();
+  string hardware=null;using(var query=new ManagementObjectSearcher("SELECT UUID FROM Win32_ComputerSystemProduct"))using(var rows=query.Get())foreach(ManagementObject row in rows)hardware=(string)row["UUID"];
+  Guid parsed;if(!Guid.TryParseExact(hardware,"D",out parsed)||parsed==Guid.Empty)throw new UnauthorizedAccessException();hardware=parsed.ToString("D");
+  // Bind the administrator grant to stable installation identity. A normal
+  // runtime update may change executable bytes without moving this grant.
+  string fingerprint=Hash(Encoding.UTF8.GetBytes(kind+"\n"+root.ToLowerInvariant()+"\n"+profile.ToLowerInvariant()+"\n"+sid+"\n"+hardware));
+  return new RuntimeOwner{Sid=sid,Hardware=hardware,Sha256=fingerprint};
+ }
  static Dictionary<string,object> RuntimeRecord(string file,bool client,bool currentSource=true){
   Canonical(file);if(new FileInfo(file).Length>16384)throw new InvalidDataException();
   var value=Object(File.ReadAllText(file));Closed(value,RuntimeFields);
@@ -56,11 +85,11 @@ internal static partial class PromptBroker {
   string sid=Text(value,"sid",190),profile=Text(value,"profile",1024),exe=Text(value,"executable",1024);
   if(!String.Equals(exe,Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),"AglitSystemPromptRuntime-"+id.ToString("D"),"PromptBroker.exe"),StringComparison.OrdinalIgnoreCase))throw new UnauthorizedAccessException();
   if(client){
-   if(WindowsIdentity.GetCurrent().User.Value!=sid||!String.Equals(profile,CurrentProfile,StringComparison.OrdinalIgnoreCase))throw new UnauthorizedAccessException();
+   if(WindowsIdentity.GetCurrent().User.Value!=sid)throw new UnauthorizedAccessException();
   }
   if(String.Equals(file,ReceiptPath(profile),StringComparison.OrdinalIgnoreCase))Private(file,sid,false);else Protected(file,sid);
-  var owner=GuestOwner(profile,false);
-  if(Text(owner,"guestSid",190)!=sid||Text(owner,"guestHardwareId",36)!=Text(value,"hardware",36)||DigestFile(Path.Combine(profile,"native-local-owner.json"))!=Text(value,"ownerSha256",64))throw new UnauthorizedAccessException();
+  var owner=Owner(profile,false);
+  if(owner.Sid!=sid||!String.Equals(owner.Hardware,Text(value,"hardware",36),StringComparison.OrdinalIgnoreCase)||owner.Sha256!=Text(value,"ownerSha256",64))throw new UnauthorizedAccessException();
   Protected(exe,sid);if(DigestFile(exe)!=Text(value,"sha256",64))throw new UnauthorizedAccessException();
   return value;
  }
@@ -82,7 +111,7 @@ internal static partial class PromptBroker {
  static int InstallRuntimeHeld(string profile,string expectedHash){
   InstallStage=120;
   if(!new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator)||!Equal(DigestFile(Exe),expectedHash))throw new UnauthorizedAccessException();
-  var owner=GuestOwner(profile,true);string sid=Text(owner,"guestSid",190),receipt=ReceiptPath(profile);
+  var owner=Owner(profile,true);string sid=owner.Sid,receipt=ReceiptPath(profile);
   dynamic scheduler=Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service"));scheduler.Connect();dynamic tasks=scheduler.GetFolder("\\");
   Dictionary<string,object> previous=null;dynamic previousTask=null;bool retired=false;
   if(File.Exists(receipt)){
@@ -109,10 +138,10 @@ internal static partial class PromptBroker {
    var installedAcl=File.GetAccessControl(installed);installedAcl.SetOwner(AdminSid);File.SetAccessControl(installed,installedAcl);
    if(DigestFile(installed)!=expectedHash)throw new IOException();
    var keyBytes=new byte[32];using(var rng=RandomNumberGenerator.Create())rng.GetBytes(keyBytes);
-   var value=new Dictionary<string,object>{{"kind",RuntimeKind},{"version",1},{"id",id},{"key",BitConverter.ToString(keyBytes).Replace("-","").ToLowerInvariant()},{"sid",sid},{"profile",profile},{"hardware",owner["guestHardwareId"]},{"ownerSha256",DigestFile(Path.Combine(profile,"native-local-owner.json"))},{"sourceSha256",PromptBuild.SourceSha256},{"sha256",expectedHash},{"executable",installed}};Array.Clear(keyBytes,0,keyBytes.Length);
+   var value=new Dictionary<string,object>{{"kind",RuntimeKind},{"version",1},{"id",id},{"key",BitConverter.ToString(keyBytes).Replace("-","").ToLowerInvariant()},{"sid",sid},{"profile",profile},{"hardware",owner.Hardware},{"ownerSha256",owner.Sha256},{"sourceSha256",PromptBuild.SourceSha256},{"sha256",expectedHash},{"executable",installed}};Array.Clear(keyBytes,0,keyBytes.Length);
    var configAcl=new FileSecurity();configAcl.SetOwner(AdminSid);configAcl.SetAccessRuleProtection(true,false);foreach(var who in new[]{AdminSid,SystemSid})configAcl.AddAccessRule(new FileSystemAccessRule(who,FileSystemRights.FullControl,AccessControlType.Allow));
    using(var stream=new FileStream(config,FileMode.CreateNew,FileSystemRights.FullControl,FileShare.None,4096,FileOptions.WriteThrough,configAcl)){var bytes=Encoding.UTF8.GetBytes(Json.Serialize(value));stream.Write(bytes,0,bytes.Length);stream.Flush(true);}
-   InstallStage=122;dynamic definition=scheduler.NewTask(0);definition.RegistrationInfo.Description="Aglit enrolled guest system-prompt broker. Only authenticated, revalidated UAC consent actions are supported.";
+   InstallStage=122;dynamic definition=scheduler.NewTask(0);definition.RegistrationInfo.Description="Aglit original installation system-prompt broker. Only authenticated, revalidated UAC consent actions are supported.";
    definition.Principal.UserId="SYSTEM";definition.Principal.LogonType=5;definition.Principal.RunLevel=1;
    definition.Settings.ExecutionTimeLimit="PT0S";definition.Settings.Priority=4;definition.Settings.StartWhenAvailable=true;definition.Settings.DisallowStartIfOnBatteries=false;definition.Settings.StopIfGoingOnBatteries=false;
    definition.Settings.RestartCount=3;definition.Settings.RestartInterval="PT1M";
@@ -134,7 +163,7 @@ internal static partial class PromptBroker {
  }
  static int Runtime(){
   if(!WindowsIdentity.GetCurrent().IsSystem)throw new UnauthorizedAccessException();
-  var config=RuntimeRecord(Path.Combine(Root,"runtime.json"),false);GuestOwner(Text(config,"profile",1024),true);
+  var config=RuntimeRecord(Path.Combine(Root,"runtime.json"),false);Owner(Text(config,"profile",1024),true);
   if(!String.Equals(Exe,Text(config,"executable",1024),StringComparison.OrdinalIgnoreCase))throw new UnauthorizedAccessException();
   File.WriteAllText(Path.Combine(Root,"ready.json"),Json.Serialize(new{kind=RuntimeKind,version=1,pid=Process.GetCurrentProcess().Id,sourceSha256=PromptBuild.SourceSha256}));
   var nonces=new Dictionary<string,long>();
@@ -154,7 +183,7 @@ internal static partial class PromptBroker {
      var envelope=Object(payload);Closed(envelope,"issuedAt,nonce,request");string nonce=Text(envelope,"nonce",36);Guid parsed;long now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
      foreach(var old in nonces.Where(pair=>now-pair.Value>20000).Select(pair=>pair.Key).ToArray())nonces.Remove(old);
      if(!Guid.TryParseExact(nonce,"D",out parsed)||nonces.ContainsKey(nonce)||nonces.Count>=1024||Math.Abs(now-Convert.ToInt64(envelope["issuedAt"]))>10000)throw new UnauthorizedAccessException();nonces.Add(nonce,now);
-     if(DigestFile(Path.Combine(Text(config,"profile",1024),"native-local-owner.json"))!=Text(config,"ownerSha256",64))throw new UnauthorizedAccessException();
+     if(Owner(Text(config,"profile",1024),false).Sha256!=Text(config,"ownerSha256",64))throw new UnauthorizedAccessException();
      var request=(Dictionary<string,object>)envelope["request"];object result;
      if(Text(request,"operation",16)=="retire"){
       Closed(request,"operation");if(!administrative)throw new UnauthorizedAccessException();string done=Json.Serialize(new{status="retiring"});WriteLine(pipe,Json.Serialize(new{payload=done,mac=Mac(key,nonce+"\n"+done)}));return 0;
@@ -170,9 +199,9 @@ internal static partial class PromptBroker {
    }catch{/* No raw errors, capabilities or credentials leave the native endpoint. */}
   }
  }
- static int RuntimeClient(){
+ static int RuntimeClient(string profile=null){
   if(Process.GetCurrentProcess().SessionId<=0)throw new UnauthorizedAccessException();
-  var config=RuntimeRecord(ReceiptPath(CurrentProfile),true);
+  var config=RuntimeRecord(ReceiptPath(profile??CurrentProfile),true);
   if(!String.Equals(Exe,Text(config,"executable",1024),StringComparison.OrdinalIgnoreCase))throw new UnauthorizedAccessException();
   dynamic scheduler=Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service"));scheduler.Connect();dynamic registered=scheduler.GetFolder("\\").GetTask("AglitSystemPromptRuntime-"+Text(config,"id",36));CheckRuntimeTask(registered,Exe);if(registered.State!=4)registered.Run(null);
   var input=new StringBuilder();for(int c;(c=Console.In.Read())>=0;){if(input.Length>=50000)throw new InvalidDataException();input.Append((char)c);}

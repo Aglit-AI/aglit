@@ -16,7 +16,7 @@ const executable = path.resolve(process.argv[2] ?? '');
 const provisioned = process.argv[3] === '--provisioned';
 const installedMode = process.argv[3] === '--installed';
 const commandDirectory = (provisioned || installedMode) && process.argv[4] ? path.resolve(process.argv[4]) : undefined;
-if (process.argv.length > (provisioned || installedMode ? 5 : 3) || (process.argv[3] && !provisioned && !installedMode)) throw new Error('Closed development options required.');
+if (process.argv.length > (installedMode ? 6 : provisioned ? 5 : 3) || (process.argv[3] && !provisioned && !installedMode)) throw new Error('Closed development options required.');
 const env = { ...process.env };
 for (const key of Object.keys(env)) if (key.toLowerCase() === 'psmodulepath') delete env[key];
 function shellArgs(code: string): string[] {
@@ -58,7 +58,7 @@ async function main(): Promise<void> {
   }
   const expires = Date.now() + 300000;
   if (installedMode) {
-    const profile = path.join(os.homedir(), 'AppData', 'Local', 'Aglit Customer Guest', 'profile');
+    const profile = installedMode && process.argv[5] ? path.resolve(process.argv[5]) : path.join(os.homedir(), 'AppData', 'Local', 'Aglit Customer Guest', 'profile');
     const state = await initializeWindowsSystemPromptRuntime(profile, path.dirname(path.dirname(executable)));
     write({ stage: 'installed_runtime_readiness', ...state });
     if (state.state !== 'ready') throw Error('Installed runtime unavailable.');
