@@ -946,8 +946,10 @@ export class RemoteAccessService extends EventEmitter {
 
   /** The routing identity used by registration, chat provenance, and external links. */
   public async getRegisteredDeviceId(): Promise<string> {
-    const developmentDeviceId = resolveDevelopmentSquadRoutingDeviceId(this.storageManager.userDataPath);
-    if (developmentDeviceId && !process.argv.includes('--computer-use')) return developmentDeviceId;
+    const nativeComputer = process.argv.includes('--computer-use') ||
+      Boolean(require('../../../../shared/desktop-environment.cjs').packagedDescriptor());
+    const developmentDeviceId = nativeComputer ? null : resolveDevelopmentSquadRoutingDeviceId(this.storageManager.userDataPath);
+    if (developmentDeviceId && !nativeComputer) return developmentDeviceId;
     const systemSettingsService = await this.resolveSystemSettingsService();
     const rawManagedOverrides = getManagedRemoteAccessDeviceOverrides();
     const managedOverrides: ReturnType<typeof getManagedRemoteAccessDeviceOverrides> =
@@ -968,11 +970,11 @@ export class RemoteAccessService extends EventEmitter {
           .then(value => (typeof value === 'string' ? value.trim() : ''))
           .catch(() => '')) ||
         '';
-      if (process.argv.includes('--computer-use')) {
+      if (nativeComputer) {
         remoteAccessDeviceId = require('../../../../shared/native-computer-identity.cjs').resolveNativeComputerIdentity(
           this.storageManager.userDataPath, getPublicApiBaseUrl(), remoteAccessDeviceId || undefined);
       }
-      if (!remoteAccessDeviceId || process.argv.includes('--computer-use') &&
+      if (!remoteAccessDeviceId || nativeComputer &&
           await systemSettingsService.getSetting<string>('remoteAccessDeviceId') !== remoteAccessDeviceId) {
         remoteAccessDeviceId = remoteAccessDeviceId || getHardwareDeviceId();
         try {
@@ -988,7 +990,7 @@ export class RemoteAccessService extends EventEmitter {
         }
       }
     }
-    if (process.argv.includes('--computer-use') && !systemSettingsService) throw Error('Native computer settings are unavailable');
+    if (nativeComputer && !systemSettingsService) throw Error('Native computer settings are unavailable');
     return remoteAccessDeviceId || getHardwareDeviceId();
   }
 

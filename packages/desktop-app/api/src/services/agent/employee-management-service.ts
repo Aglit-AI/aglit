@@ -356,14 +356,17 @@ export class EmployeeManagementService {
       await this.remoteAccessService.getRegisteredDeviceId();
     }
     let identity = readInstalledEmployeeIdentity(this.storageManager.userDataPath);
-    if (!identity && isSourceDevelopmentSdkRuntime()) {
+    // Scoped native packages need the same persistent local assignment as source
+    // Dev. This creates no account session, enrollment or remote authorization.
+    if (!identity && (isSourceDevelopmentSdkRuntime() ||
+        require('../../../../shared/desktop-environment.cjs').packagedDescriptor())) {
       if (!this.remoteAccessService) throw new Error('Original device identity unavailable');
       const deviceId = await this.remoteAccessService.getRegisteredDeviceId();
       const fingerprint = (await readRemoteDeviceIdentity(this.storageManager.userDataPath)).fingerprint;
       const defaults = DefaultAgentService.getAgentById(ROOT_EMPLOYEE_ID);
       if (!defaults) throw new Error('Installed employee defaults unavailable');
       const employeeId = crypto.randomUUID();
-      // A fresh development assignment starts with current defaults, never converted history.
+      // A fresh local assignment starts with current defaults, never converted history.
       await this.storageManager.put('agents', 'list', [{...defaults,id:employeeId}]);
       identity = writeInstalledEmployeeIdentity(this.storageManager.userDataPath,deviceId,fingerprint,employeeId);
     }
