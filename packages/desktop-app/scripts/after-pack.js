@@ -203,8 +203,12 @@ module.exports = async function afterPack(context) {
       : null;
   if (macAppPath) {
     const macNames = require('../../../scripts/deploy/macos-app-display-name.cjs');
-    macNames.assertMacAppHelperLookup(macAppPath);
-    macNames.localizeMacAppDisplayName(macAppPath, 'computer-use');
+    const selectedEnvironment = context.packager.config.extraMetadata?.aglitDesktopEnvironment;
+    const environment = selectedEnvironment
+      ? require('../shared/desktop-environment.cjs').validate(selectedEnvironment) : null;
+    const flavor = environment ? 'desktop-' + environment.environment : undefined;
+    macNames.assertMacAppHelperLookup(macAppPath, flavor);
+    macNames.localizeMacAppDisplayName(macAppPath, flavor || 'computer-use');
   }
   const resourcesPath = macAppPath
     ? path.join(macAppPath, 'Contents', 'Resources')
