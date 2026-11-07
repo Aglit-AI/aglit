@@ -118,10 +118,23 @@ function prepareOriginal(script,args,options){
  const custody=require('./customer-controller-windows-custody.cjs');
  const gitArgs={cwd:ROOT,env:{...process.env,GIT_NO_REPLACE_OBJECTS:'1',GIT_NO_LAZY_FETCH:'1',GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'NUL',GIT_CONFIG_SYSTEM:'NUL',GIT_TERMINAL_PROMPT:'0'},stdio:['ignore','pipe','pipe'],timeout:15000,maxBuffer:8*1024**2};
  const git=args=>execFileSync('git',['--no-replace-objects',...args],gitArgs);
- const source=git(['rev-parse','HEAD']).toString().trim();need(/^[a-f0-9]{40}$/.test(source)&&!git(['status','--porcelain','--untracked-files=no']).toString().trim());
+ const source=git(['rev-parse','HEAD']).toString().trim();need(/^[a-f0-9]{40}$/.test(source));
+ const status=()=>git(['status','--porcelain','--untracked-files=no']).toString();
+ const originalStatus=status(),changed=git(['diff','--name-only','-z','HEAD']).toString().split('\0').filter(Boolean);
+ let publicationSource;
+ if(originalStatus.trim()){
+  // Only a real pre-build staging selection may reuse newer, committed
+  // publication tools. The shared admission checks every changed path and byte
+  // against pushed dev, retaining the original product HEAD and held snapshots.
+  const publication=require('./npm-desktop-runtime-release.cjs');
+  const selection=publication.stagingSelection(source);selection.assertUnchanged();
+  const unchanged=publication.capturePublicationSource(ROOT,source,ROOT,true);
+  publicationSource=()=>{selection.assertUnchanged();unchanged();need(status()===originalStatus);};
+  publicationSource();
+ }
  const common=git(['rev-parse','--path-format=absolute','--git-common-dir']).toString().trim();need(!fs.existsSync(path.join(common,'info/grafts')));
  const names=sourceNames.map(name=>path.join(ROOT,name)),bytes=custody.heldPublicWindowsBatch(names,1048576),files={};
- for(const [index,name]of sourceNames.entries()){need(bytes[index].equals(git(['show',source+':'+name])));files[name]=bytes[index];}
+ for(const [index,name]of sourceNames.entries()){if(!publicationSource||!changed.includes(name))need(bytes[index].equals(git(['show',source+':'+name])));files[name]=bytes[index];}
  const runtime=custody.admitWindowsArtifactFiles([process.execPath])[0];need(runtime.bytes>0&&runtime.bytes<=134217728);
  const held=[];
  try{
@@ -129,7 +142,7 @@ function prepareOriginal(script,args,options){
  let closePhase='close-source-head';
  const recheck=()=>{
   closePhase='close-source-head';need(git(['rev-parse','HEAD']).toString().trim()===source);
-  closePhase='close-source-clean';need(!git(['status','--porcelain','--untracked-files=no']).toString().trim());
+  closePhase='close-source-clean';if(publicationSource)publicationSource();else need(!status().trim());
   closePhase='close-source-batch';const actual=custody.heldPublicWindowsBatch(names,1048576);
   closePhase='close-source-bytes';for(let i=0;i<actual.length;i++)need(actual[i].equals(bytes[i]));
   closePhase='close-runtime-proof';need(JSON.stringify(custody.admitWindowsArtifactFiles([process.execPath])[0])===JSON.stringify(runtime));
