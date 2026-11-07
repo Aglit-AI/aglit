@@ -70,7 +70,7 @@ export function invalidateHotModules(filenames: string[]): void {
  * serving generation. No service/native modules are disposed or reconstructed. */
 export function beginHotModuleReplacement(filenames: string[]) {
   const cached = new Map(Object.entries(require.cache));
-  const children = new Map([...cached.values()].filter(Boolean).map(module => [module!, [...module!.children]]));
+  const children = new Map([...cached.values()].filter(module => module && Array.isArray(module.children)).map(module => [module!, [...module!.children]]));
   let settled = false;
   invalidateHotModules(filenames);
   return {
