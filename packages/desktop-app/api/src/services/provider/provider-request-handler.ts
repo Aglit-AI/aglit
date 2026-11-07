@@ -29,7 +29,6 @@ import {
   withMessageSenderContext,
 } from '../chat/message-sender-context';
 import * as crypto from 'crypto';
-import { sanitizeToolResponseForStorage } from '@aglit-ai/runtime-api/node/conversations/sanitize-tool-response';
 import type { Request, Response } from 'express';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -5196,7 +5195,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               const formatEventPreview = (event: unknown, maxLength = 500): string => {
                 try {
                   const serialized = JSON.stringify(
-                    sanitizeToolResponseForStorage(event),
+                    event,
                     (_key, value) => {
                       if (typeof value === 'string' && value.length > 200) {
                         return `${value.slice(0, 200)}â€¦`;

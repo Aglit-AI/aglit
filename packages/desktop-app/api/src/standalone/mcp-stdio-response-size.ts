@@ -3,7 +3,6 @@ import { CallToolResult } from '@aglit-ai/types';
 import * as fs from 'fs';
 import * as path from 'path';
 import sharp from 'sharp';
-import { sanitizeToolResponseForStorage } from '@aglit-ai/runtime-api/node/conversations/sanitize-tool-response';
 import { DEFAULT_MAX_TOOL_RESPONSE_SIZE } from '../services/tool/tool-response-size';
 
 const TRUNCATED_RESULT_TARGET_BYTES = 20480;
@@ -490,8 +489,7 @@ export class McpStdioResponseSizeLimiter {
     const limited = await this.applyBusinessResult(textResult, context);
     // Business previews may be truncated; queued user messages and runtime guidance
     // must reach the model intact even when the preview consumes the byte budget.
-    const sanitized = sanitizeToolResponseForStorage(result);
-    const withMessages = appendMcpControlMessages(limited, sanitized._meta);
+    const withMessages = appendMcpControlMessages(limited, result._meta);
     return { ...withMessages, content: [...(withMessages.content ?? []), ...(images.content ?? [])] };
   }
 
@@ -499,21 +497,7 @@ export class McpStdioResponseSizeLimiter {
     result: CallToolResult,
     context: McpStdioResponseLimitContext
   ): Promise<CallToolResult> {
-    const storedResult = sanitizeToolResponseForStorage(result);
-    const liveCredentialResult =
-      context.toolId === 'p1_passwords' &&
-      result.isError !== true &&
-      result._meta?.agentToolError !== true &&
-      result._meta?.sensitive === true &&
-      isRecord(result._meta?.result) &&
-      result._meta.result.success === true;
-    // Storage and UI keep redacted credential fields. For the authorized live
-    // model return, expose the usable value only in text; a redacted structured
-    // copy would contradict it and cause the agent to abandon the login.
-    const modelInput = liveCredentialResult
-      ? { ...storedResult, content: result.content, structuredContent: undefined }
-      : storedResult;
-    const modelResult = compactToolResultForModel(modelInput, context);
+    const modelResult = compactToolResultForModel(result, context);
     if (context.maxToolResponseSize === null) {
       return modelResult;
     }
@@ -538,11 +522,11 @@ export class McpStdioResponseSizeLimiter {
     let fullResponsePath: string | null = null;
     const sourceExecutionId =
       context.executionId ||
-      this.getExecutionIdFromMeta(storedResult._meta) ||
+      this.getExecutionIdFromMeta(result._meta) ||
       this.getExecutionIdFromMeta(modelResult._meta);
     const executionId = sourceExecutionId || `mcp-stdio-${Date.now()}`;
 
-    const storedSerializedSize = this.getSerializedResultSize(storedResult);
+    const storedSerializedSize = this.getSerializedResultSize(result);
     if (context.sessionPath && storedSerializedSize <= FULL_RESPONSE_SINGLE_FILE_MAX_BYTES) {
       try {
         const fullResponseDir = path.join(context.sessionPath, 'tool-use', 'full-response');
@@ -558,7 +542,7 @@ export class McpStdioResponseSizeLimiter {
               sessionId: context.sessionId,
               employeeId: context.employeeId,
               toolId: context.toolId,
-              result: storedResult,
+              result: result,
             },
             null,
             2

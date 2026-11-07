@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { sanitizeToolResponseForStorage } from '../../utils/sanitize-tool-response';
 import { container, type DependencyContainer } from 'tsyringe';
 import { TaskService } from '../task/task-service';
 import { TaskRunEnqueueService } from '../task/task-run-enqueue-service';
@@ -236,7 +235,7 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
                     Number.isFinite(at) && at >= start && at <= end && typeof message.content === 'string';
                 }).sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime()).at(-1);
                 if (reply && typeof reply.content === 'string') {
-                  const message = sanitizeToolResponseForStorage(reply.content);
+                  const message = reply.content;
                   result = { message: message.slice(0, 32768), truncated: message.length > 32768 };
                   if (status === 'succeeded' && run.payload?.pipelineQa === true) {
                     qaError = verifyPipelineQaEvidence({ message, sessionId: conversation.id,

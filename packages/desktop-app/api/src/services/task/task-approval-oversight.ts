@@ -36,7 +36,6 @@ export type ApprovalDependencies = {
     actor: ApprovalDecisionActor,
     validate: (current: PendingApprovalEntry) => void
   ) => Promise<unknown>;
-  sanitize: (value: string) => string;
 };
 
 // Only explicit reversible file actions are delegated initially. Shell/custom/browser mutations
@@ -89,8 +88,8 @@ export async function executeTaskApprovalAction(
   const action = args.action as TaskApprovalAction;
   const scope = await deps.authorize(args.task_id as string);
   const sessions = await deps.sessions(scope, args.session_id as string | undefined);
-  const sanitize = (value: unknown) =>
-    deps.sanitize(typeof value === 'string' ? value : '').slice(0, 1200);
+  const boundedText = (value: unknown) =>
+    (typeof value === 'string' ? value : '').slice(0, 1200);
   const base = {
     success: true,
     action,
@@ -124,10 +123,10 @@ export async function executeTaskApprovalAction(
           ...(scope.employeeId ? { employee_id: scope.employeeId } : {}),
           tool_name: entry.presentation.resolvedToolId || entry.toolName,
           ...(typeof entry.arguments.action === 'string'
-            ? { action: sanitize(entry.arguments.action) }
+            ? { action: boundedText(entry.arguments.action) }
             : {}),
-          display_name: sanitize(entry.presentation.displayName),
-          reason: sanitize(entry.approvalRequest || entry.arguments.x_aglit_ai_tool_reason),
+          display_name: boundedText(entry.presentation.displayName),
+          reason: boundedText(entry.approvalRequest || entry.arguments.x_aglit_ai_tool_reason),
           ...(typeof entry.riskScore === 'number' &&
           Number.isFinite(entry.riskScore) &&
           entry.riskScore >= 0 &&
@@ -178,10 +177,10 @@ export async function executeTaskApprovalAction(
     target_device_id: scope.deviceId,
     target_employee_id: scope.employeeId,
     target_session_id: session.id,
-    reason: sanitize(args.reason),
+    reason: boundedText(args.reason),
   };
   if (action === 'approve_pending_tool') await deps.approve(entry, actor, validate);
-  else await deps.reject(entry, sanitize(args.reason), actor, validate);
+  else await deps.reject(entry, boundedText(args.reason), actor, validate);
   const {
     task_id: _task,
     employee_id: _employee,
