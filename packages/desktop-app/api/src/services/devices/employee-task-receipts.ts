@@ -129,7 +129,7 @@ export async function resolveEmployeeTaskReceiptId(
   if (isEmployeeTaskReceiptId(requestedId)) {
     return requestedId;
   }
-  const resolved = await container.resolve(TaskService).getTaskForExecution(requestedId, workspaceId);
+  const resolved = await container.resolve(TaskService).getTaskForExecution(requestedId);
   const fromTask =
     !employeeId || resolved?.delegatedExecution?.employeeId === employeeId
       ? employeeTaskIdFromResolvedTask(requestedId, resolved)
@@ -161,10 +161,9 @@ export async function resolveEmployeeTaskReceiptId(
     authorizeTaskAction({
       action: 'get',
       task: resolved,
+      taskId: resolved.id,
       callerEmployeeId: managerEmployeeId,
       employeeIdProvided: false,
-      managedEmployeeHasManager: false,
-      requireLocalOwnership: true,
     }).allowed
   ) {
     throw new Error(

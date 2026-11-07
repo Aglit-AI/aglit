@@ -29,8 +29,7 @@ export type AuthorizedTaskDiscoveryQuery = {
 };
 
 /** Internal read-only capacity projection; selectors never confer task authority. */
-export type TaskCapacityQuery = { taskIds: string[]; runtimeTaskIds: string[] };
+export type TaskCapacityQuery = { taskIds: string[] };
 export type TaskCapacityPage = {
   tasks: Array<{ requestedId: string; exact: string | null; alias: string | null; aliasId: string | null }>;
-  runtime: Array<[string, string]>;
 };

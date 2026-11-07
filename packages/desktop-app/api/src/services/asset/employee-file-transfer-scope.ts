@@ -108,7 +108,7 @@ export async function resolveEmployeeTransferSource(
   const sourceTask = fromManager
     ? null
     : toManager
-      ? await tasks.getTaskForExecution(args.task_id, scope.workspaceId)
+      ? await tasks.getTaskForExecution(args.task_id)
       : await tasks.resolveTaskBySessionId(context.sessionId);
   if (
     sourceTask &&
