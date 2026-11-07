@@ -100,15 +100,13 @@ export function createNativeSourceRouterHandoff(enabled: boolean, services: Serv
       graph = captureHotModuleGraph();
       const changed = new Set<string>();
       let timer: ReturnType<typeof setTimeout> | undefined;
-      const observed = require('chokidar').watch(apiRoot, { ignoreInitial: true,
-        ignored: /(?:^|[/\\])(?:node_modules|dist|\.git)(?:[/\\]|$)/ });
-      observed.on('all', (event: string, file: string) => {
-        if (!['add', 'change', 'unlink'].includes(event)) return;
-        changed.add(file);clearTimeout(timer);
+      const observed = fs.watch(apiRoot, { recursive: true }, (_event, name) => {
+        if (!name || /(?:^|[/\\])(?:node_modules|dist|\.git)(?:[/\\]|$)/.test(String(name))) return;
+        changed.add(path.resolve(apiRoot, String(name)));clearTimeout(timer);
         timer = setTimeout(() => { const files = [...changed];changed.clear();reload(files); }, 150);
       });
       observed.on('error', (error: Error) => console.error('[source-api] Watch failed:', error.message));
-      watcher = { async close() { clearTimeout(timer);await observed.close(); } };
+      watcher = { async close() { clearTimeout(timer);observed.close(); } };
       report('Watching registered native API handlers; native state remains mounted');
     },
     async close() {
