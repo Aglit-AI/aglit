@@ -23,6 +23,7 @@ const {createPipelineHistoryIndex}=require('./device-pipeline-history-index.cjs'
 const {createPipelineControls,isIdleUnavailableRun,isIdleApprovalRun,retireIdleRun}=require('./device-pipeline-controls.cjs');
 const {createLegacyHistoryArchive}=require('./device-pipeline-legacy-history.cjs');
 const {createLegacyCompanionAdoption}=require('./device-pipeline-legacy-companion.cjs');
+const nativeStorage = require('../scripts/package-cd-storage.cjs');
 const {createExternalNodeService}=require('./device-pipeline-external.cjs');
 const {releaseInputs,affectsRelease}=require('../../../scripts/deploy/package-release-inputs.cjs');
 const MAX_REPOSITORIES = 64, MAX_PIPELINES = 512, MAX_HISTORY = 1000;

@@ -34,7 +34,8 @@ function control(configPath, action, fields = {}) {
     socket.once('close', () => { if (!settled) finish(Error('Native connection closed before command acknowledgement')); });
     socket.on('data', chunk => {
       buffer += chunk;
-      if (Buffer.byteLength(buffer) > 256 * 1024) return finish(Error('Native response too large'));
+      const responseLimit = action === 'pipelines-list' ? 8 * 1024 * 1024 : 256 * 1024;
+      if (Buffer.byteLength(buffer) > responseLimit) return finish(Error('Native response too large'));
       let newline;
       while ((newline = buffer.indexOf('\n')) >= 0) {
         let response;
