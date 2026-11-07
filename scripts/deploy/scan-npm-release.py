@@ -100,10 +100,17 @@ def main():
                          'npm-text-member-required')
         manifest = json.loads(archive.extractfile('package/package.json').read())
         scanner.need(manifest.get('name') == '@aglit-ai/cli'
-                     and re.fullmatch(r'\d+\.\d+\.\d+(?:-staging\.[a-f0-9]{12})?', manifest.get('version', ''))
+                     and re.fullmatch(r'\d+\.\d+\.\d+(?:-staging\.[a-f0-9]{12}(?:\.(?:darwin-arm64|win32-x64))?)?', manifest.get('version', ''))
                      and not any(key.startswith('_') for key in manifest)
                      and not any(key in manifest for key in ('scripts', 'author', 'contributors', 'maintainers')),
                      'npm-public-manifest')
+        target = re.search(r'-staging\.[a-f0-9]{12}\.(darwin-arm64|win32-x64)$', manifest['version'])
+        if target:
+            os_name, architecture = target[1].split('-')
+            scanner.need(manifest.get('os') == [os_name] and manifest.get('cpu') == [architecture]
+                         and type(manifest.get('aglitDesktopRuntimeVersions')) is dict
+                         and set(manifest['aglitDesktopRuntimeVersions']) == {target[1]},
+                         'npm-staging-platform-binding')
         end = max(m.offset_data + (m.size + 511) // 512 * 512 for m in entries)
         scanner.need(len(raw) - end >= 1024 and not any(raw[end:]), 'npm-tar-trailing-data')
     normalized = raw.decode('utf8', 'replace').casefold().encode('utf8')

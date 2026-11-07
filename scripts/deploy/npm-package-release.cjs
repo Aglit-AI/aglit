@@ -60,7 +60,8 @@ function prepare(directory, {revision, bootstrap = false} = {}) {
 }
 async function pairRuntime(manifest, revision, manifestFile, channel = 'stable') {
   need(['stable', 'canary', 'staging'].includes(channel), 'RELEASE_RUNTIME_CHANNEL');
-  const platforms = manifest.os?.includes('win32') ? ['mac', 'win'] : ['mac'];
+  const platforms = manifest.os ? ['mac', 'win'].filter(platform => manifest.os.includes(platform === 'mac' ? 'darwin' : 'win32')) : ['mac'];
+  need(platforms.length > 0, 'RELEASE_SUPPORTED_PLATFORMS');
   const readiness = require('./npm-runtime-readiness.cjs');
   let runtimes;
   if (channel === 'staging') {
@@ -137,6 +138,8 @@ async function main() {
   const args = process.argv.slice(2).filter(value => value !== '--');
   need(args.length === 0 || args.length === 1 && ['--check', '--verify', '--candidate', '--staging', '--staging-check', '--staging-verify'].includes(args[0]), 'RELEASE_ARGUMENTS');
   const staging = args[0]?.startsWith('--staging') === true;
+  const stagingPlatform = process.env.AGLIT_CLI_STAGING_PLATFORM;
+  need(stagingPlatform === undefined || staging && ['mac', 'win'].includes(stagingPlatform), 'RELEASE_STAGING_PLATFORM');
   const check = args[0] === '--check' || args[0] === '--staging-check';
   const verify = args[0] === '--verify' || args[0] === '--staging-verify';
   const candidate = args[0] === '--candidate', tag = staging ? 'staging' : candidate ? 'cli-candidate' : 'latest';
@@ -178,7 +181,13 @@ async function main() {
   try {
     const manifest = prepare(stage, check && !staging ? {} : {revision});
     if (staging) {
-      manifest.version = require('./package-release-version.cjs').packageVersion(root, 'cli', revision, true) + '-staging.' + revision.slice(0, 12);
+      if (stagingPlatform) {
+        const target = stagingPlatform === 'mac' ? { os: 'darwin', cpu: 'arm64' } : { os: 'win32', cpu: 'x64' };
+        need((manifest.os || ['darwin']).includes(target.os) && (manifest.cpu || ['arm64']).includes(target.cpu), 'RELEASE_STAGING_PLATFORM_UNAVAILABLE');
+        manifest.os = [target.os]; manifest.cpu = [target.cpu];
+      }
+      manifest.version = require('./package-release-version.cjs').packageVersion(root, 'cli', revision, true) + '-staging.' + revision.slice(0, 12) +
+        (stagingPlatform ? '.' + require('./npm-runtime-contract.cjs').platformKey(stagingPlatform) : '');
       fs.writeFileSync(path.join(stage, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');
     }
     if (!check || staging) await pairRuntime(manifest, revision, path.join(stage, 'package.json'), staging ? 'staging' : candidate ? 'canary' : 'stable');

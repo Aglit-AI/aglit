@@ -224,9 +224,17 @@ selected build operation and holds both records unchanged. It remains valid for
 24 hours across a dev history reconciliation. Publisher tooling must match the
 current pushed dev revision; this tooling update never relabels native bytes. Runtime versions default to the Desktop version derived from that
 source. To select explicitly, set `AGLIT_CLI_STAGING_RUNTIME_VERSIONS` to a JSON
-object with `mac` and `win` exact runtime versions. Both require public company-published parts and
+object with exact runtime versions for the selected platforms (`mac` and `win` by
+default). Every selected runtime requires public company-published parts and
 qualifications bound to that same source revision. Missing or unrelated runtimes
 stop publication. Runtime channel tags are never changed by this command.
+
+For independent platform staging, set `AGLIT_CLI_STAGING_PLATFORM=mac` or `win`.
+The candidate then supports only that platform and requires only its same-source
+qualified runtime. Its immutable version also ends in `.darwin-arm64` or
+`.win32-x64`; install the exact printed version on the device being tested. If
+explicit runtime versions are supplied, the object must contain only that selected
+platform. The universal candidate remains the default.
 
 `pnpm deploy:staging-check` packs and scans the source/runtime pairing without
 publishing; `pnpm deploy:staging-verify` checks public integrity and publisher.
