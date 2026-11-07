@@ -54,8 +54,13 @@ function buildInside(packageName,platform,policy,reservation){
    if(platform==='win'&&(process.env.AGLIT_BUNDLE_RUNTIME_TOOLS||'').trim()!=='0')require('../../packages/desktop-app/scripts/utils/windows-claude-package.cjs').prepareWindowsClaude({projectRoot:root,packageNodeModules:path.join(root,'packages/desktop-app/node_modules')});
    // The normal deploy command requires production configuration. Public builds
    // use only these checked-in public values, never the operator's env files.
-   const publicConfig=path.join(workspace,'public-config');fs.mkdirSync(publicConfig,{mode:0o700});
-   fs.writeFileSync(path.join(publicConfig,'.env.production'),'NODE_ENV=production\nVITE_PUBLIC_API_BASE_URL=https://console.aglit.ai/api\n',{flag:'wx',mode:0o600});
+   const publicConfig=path.join(workspace,'public-config');
+   const publicBytes=Buffer.from('NODE_ENV=production\nVITE_PUBLIC_API_BASE_URL=https://console.aglit.ai/api\n');
+   if(platform==='win'){
+    const custody=require('./customer-controller-windows-custody.cjs');
+    custody.createPrivateWindowsChild(workspace,publicConfig);
+    custody.writePrivateWindowsFile(path.join(publicConfig,'.env.production'),publicBytes);
+   }else{fs.mkdirSync(publicConfig,{mode:0o700});fs.writeFileSync(path.join(publicConfig,'.env.production'),publicBytes,{flag:'wx',mode:0o600});}
    env.AGLIT_DEPLOY_CONFIG_ROOT=publicConfig;delete env.AGLIT_MANAGED_DEVICES_SECRETS_ROOT;
    // Executable API output is built normally; declarations are developer output.
    env.AGLIT_SKIP_API_DECLARATIONS='1';
