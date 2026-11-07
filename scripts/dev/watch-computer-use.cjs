@@ -32,7 +32,8 @@ if(values['inspect-profile']){
 function startWatcher(){
 const {readDevelopmentInputs}=require(path.join(source,'scripts/dev/development-source-inputs.cjs'));
 let pending=true,running=false,closing=false,timer,launcher;
-// An explicit native update is one operation, not permission to restart forever.
+// Normal Dev follows source changes; --once remains one bounded native update.
+const followNativeChanges = values['reload-native'] && !values.once;
 let nativeReloadRequested = values['reload-native'];
 let servingInputs=null,buildingInputs=null;
 const ownedGenerations=[];
@@ -191,8 +192,8 @@ async function rebuild(){if(running||closing)return;running=true;pending=false;
   const deadline=Date.now()+90000;let ready=false;
   while(Date.now()<deadline&&!closing){const state=await current(true);if(state){const owners=listenerPids();if(owners.length!==1||owners[0]!==state.pid){await wait(1000);continue;}const descriptor=JSON.parse(fs.readFileSync(config,'utf8'));let response;try{response=await fetch(descriptor.httpBaseUrl+'/system/security/remote-sessions',{headers:{'x-aglit-sdk-authorization':descriptor.token},signal:AbortSignal.timeout(5000)});}catch{await wait(1000);continue;}if(!response.ok){await wait(1000);continue;}ready=true;log('Running watched generation PID '+state.pid+' from '+directory);break;}await wait(1000);}
   if(!ready)throw Error('Replacement readiness pending; inspect source startup logs');
-  nativeReloadRequested=false;pending=false;
-  log('Native update complete; further source edits preserve the running app');
+  nativeReloadRequested=followNativeChanges;pending=false;
+  log(followNativeChanges ? 'Native update complete; guarded source watching continues' : 'Native update complete; running app preserved');
   servingInputs=buildingInputs;
   // Only this watcher's retired payloads are reclaimed, after exact native PID
   // and listener readiness. Keep one preceding successful candidate for review.
@@ -213,7 +214,7 @@ async function stopObserving(){closing=true;clearTimeout(timer);await watcher.cl
 for(const signal of ['SIGTERM','SIGINT'])process.on(signal,stopObserving);
 log('Watching canonical source '+source);
 watcher.once('ready',()=>{
-if(values['reload-native']){void (async()=>{if(await current(true)&&currentSourceMatches()){pending=false;nativeReloadRequested=false;log('Current native source already adopted');if(values.once)await stopObserving();}else await rebuild();})().catch(async error=>{log(error.message);if(values.once){process.exitCode=1;await stopObserving();}});}
+if(values['reload-native']){void (async()=>{if(await current(true)&&currentSourceMatches()){pending=false;nativeReloadRequested=followNativeChanges;log('Current native source already adopted');if(values.once)await stopObserving();}else await rebuild();})().catch(async error=>{log(error.message);if(values.once){process.exitCode=1;await stopObserving();}});}
 else log('Automatic generation replacement disabled. Registered source-API paths own HMR; use --reload-native only for an explicit native restart.');
 });
 

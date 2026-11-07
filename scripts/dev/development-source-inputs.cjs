@@ -19,7 +19,23 @@ function recordDevelopmentInputs(result, options) {
     inputs.add(path.resolve(options.absWorkingDir || process.cwd(), input));
   }
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  fs.writeFileSync(file, JSON.stringify([...inputs].sort()), { mode: 0o600 });
+  fs.writeFileSync(file, JSON.stringify([...expandDevelopmentInputs(inputs)].sort()), { mode: 0o600 });
+  return result;
+}
+
+/** The Node runtime is compiled before bundling. Watch its authored inputs too,
+ * including when dist is a symlink to a device-owned generated output directory. */
+function expandDevelopmentInputs(inputs) {
+  const result = new Set(inputs);
+  const runtime = path.resolve(__dirname, '../../packages/runtime-api');
+  let compiled;
+  try { compiled = fs.realpathSync(path.join(runtime, 'dist/node')); }
+  catch (error) { if (error.code === 'ENOENT') return result; throw error; }
+  for (const input of inputs) {
+    const relative = path.relative(compiled, input);
+    if (relative.startsWith('..') || path.isAbsolute(relative) || !relative.endsWith('.js')) continue;
+    result.add(path.join(runtime, 'src/node', relative.slice(0, -3) + '.ts'));
+  }
   return result;
 }
 
@@ -27,7 +43,7 @@ function readDevelopmentInputs(file) {
   const value = JSON.parse(fs.readFileSync(file, 'utf8'));
   if (!Array.isArray(value) || !value.length || value.some(entry => typeof entry !== 'string' || !path.isAbsolute(entry)))
     throw Error('Development compiler input graph unavailable');
-  return new Set(value.map(entry => path.normalize(entry)));
+  return expandDevelopmentInputs(value.map(entry => path.normalize(entry)));
 }
 
 module.exports = { recordDevelopmentInputs, readDevelopmentInputs };
