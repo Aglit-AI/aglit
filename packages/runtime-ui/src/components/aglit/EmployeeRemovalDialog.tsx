@@ -20,6 +20,7 @@ export function EmployeeRemovalDialog({
       fullScreenOnCompact={false}
       compactNavigation={false}
       overlayClassName="employee-removal-overlay"
+      footerClassName="px-6 py-4"
       footer={<div className="flex justify-end gap-3">
         <button type="button" disabled={busy} onClick={onCancel}
           className="min-h-11 rounded-lg border border-neutral-200 px-4 text-sm font-medium text-neutral-950 hover:bg-neutral-50 disabled:opacity-50">Cancel</button>
