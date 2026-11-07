@@ -39,9 +39,6 @@ module.exports = function createTaskCapacityReader(database, { readOnly = false,
   const capacityExactQuery = database.prepare(`SELECT wanted.value AS requestedId, entry.value
     FROM json_each(?) AS wanted JOIN storage_entries AS entry
       ON entry.namespace='tasks' AND entry.key='task:'||wanted.value AND entry.deleted=0`);
-  const capacityRuntimeQuery = database.prepare(`SELECT wanted.value AS taskId, entry.value
-    FROM json_each(?) AS wanted JOIN storage_entries AS entry
-      ON entry.namespace='managed-task-runtime' AND entry.key='runtime:'||wanted.value AND entry.deleted=0`);
   function requireReadOnlyNamespace(namespace) {
     if (selectMigration.get(namespace)) return;
     const legacyPath = path.join(path.dirname(databasePath), `${namespace}.json`);
@@ -55,31 +52,24 @@ module.exports = function createTaskCapacityReader(database, { readOnly = false,
     throw new Error('Read-only capacity namespace requires completed legacy import');
   }
   function queryTaskCapacity(message) {
-    const allowed = new Set(['id', 'operation', 'namespace', 'legacyPath', 'taskIds', 'runtimeTaskIds']);
+    const allowed = new Set(['id', 'operation', 'namespace', 'legacyPath', 'taskIds']);
     if (message.namespace !== 'tasks' || Object.keys(message).some(key => !allowed.has(key)))
       throw new Error('Invalid task capacity query fields');
-    for (const field of ['taskIds', 'runtimeTaskIds']) {
+    for (const field of ['taskIds']) {
       const ids = message[field];
       if (!Array.isArray(ids) || ids.length > 500 || ids.some(id => typeof id !== 'string' || !id || id.length > 1024) || new Set(ids).size !== ids.length)
         throw new Error('Invalid task capacity selectors');
     }
     requireReadOnlyNamespace('tasks');
-    requireReadOnlyNamespace('managed-task-runtime');
     const ids = JSON.stringify(message.taskIds);
-    // One SQLite read transaction binds the exact/alias/runtime projections to the same snapshot.
+    // One SQLite read transaction binds the exact/alias projections to the same snapshot.
     database.exec('BEGIN');
     try {
       const exact = new Map(capacityExactQuery.all(ids).map(row => [row.requestedId, row.value]));
       const aliasRows = capacityAliasQuery.all(...capacityAliases.map(() => ids));
       const alias = new Map(aliasRows.map(row => [row.requestedId, row]));
-      const runtimeIds = new Set(message.runtimeTaskIds);
-      for (const row of aliasRows) {
-        const value = JSON.parse(row.aliasValue);
-        if (typeof value?.id === 'string' && value.id.trim()) runtimeIds.add(value.id.trim());
-      }
       const result = {
         tasks: message.taskIds.map(requestedId => ({ requestedId, exact: exact.get(requestedId) ?? null, alias: alias.get(requestedId)?.value ?? null, aliasId: alias.has(requestedId) ? JSON.parse(alias.get(requestedId).aliasValue)?.id?.trim?.() ?? null : null })),
-        runtime: capacityRuntimeQuery.all(JSON.stringify([...runtimeIds])).map(row => [row.taskId, row.value]),
       };
       database.exec('COMMIT');
       return result;

@@ -33,16 +33,6 @@ import {
 import { writeSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { adoptEmployeeTaskSessionTicket } from '../devices/employee-task-session-ticket';
 import {
-  getManagedResourcesSnapshot,
-  getManagedWorkspaceTeamTicketPrefix,
-  isManagedTaskId,
-} from '../workspace/workspace-service';
-import { isTaskAccessibleForWorkspaceScope, resolveWorkspaceScope } from '../tool/first-party-providers/system/tools/workspace-scope';
-import {
-  findRetiredPackageTaskCopy,
-  shouldInstallManagerTask,
-} from '../workspace/manager-task-installation';
-import {
   buildDelegatedRepairMonitorSnapshot,
   isDelegatedRepairTask,
   recordDelegatedRepairProviderQuota,
@@ -106,8 +96,6 @@ const TASK_COUNTER_KEY_PREFIX = 'counter:';
 const TASK_COUNTER_LOCK_STALE_MS = 30_000;
 const TASK_COUNTER_LOCK_RETRY_MS = 25;
 const RUN_KEY_PREFIX = 'run:';
-const MANAGED_TASK_RUNTIME_DATABASE = 'managed-task-runtime';
-const MANAGED_TASK_RUNTIME_KEY_PREFIX = 'runtime:';
 const EMAIL_TRIGGER_RUNTIME_DATABASE = 'task-email-runtime';
 const EMAIL_TRIGGER_RUNTIME_KEY_PREFIX = 'email:';
 const EMAIL_MESSAGE_CONSUMPTION_KEY_PREFIX = 'consumed:';
@@ -210,35 +198,12 @@ function taskHeaderIcon(value: unknown): Task['icon'] {
   return value as Task['icon'];
 }
 
-type ManagedTaskRuntimeState = {
-  nextRunAt?: string;
-  lastRunAt?: string;
-  latestRunStatus?: TaskRunDetail['status'];
-  latestRunStartedAt?: string;
-  latestRunFinishedAt?: string;
-  latestRunSummary?: string;
-  chatSessionId?: string;
-  latestRunChatSessionId?: string;
-  status?: TaskStatus;
-  priority?: Task['priority'];
-  complexity?: Task['complexity'];
-  resolution?: Task['resolution'];
-  resolutionNote?: string;
-  completionArtifacts?: Task['completionArtifacts'];
-  attentionReason?: Task['attentionReason'];
-  waitingReason?: Task['waitingReason'];
-  waitingResourceKey?: Task['waitingResourceKey'];
-  waitingCondition?: Task['waitingCondition'];
-  updatedAt: string;
-};
 type EmailTriggerRuntimeState = {
   processedMessageIds: string[];
   updatedAt: string;
 };
 
 type ListTasksOptions = {
-  workspaceId?: string;
-  defaultWorkspaceId?: string;
   includeLatestRuns?: boolean;
   includeFastRunState?: boolean;
   /**
@@ -253,11 +218,6 @@ type CachedTaskList = {
   tasks: Task[];
   expiresAt: number;
   promise?: Promise<Task[]>;
-};
-
-type CachedBundledTaskDefinitions = {
-  identity: string;
-  tasksById: Map<string, Task>;
 };
 
 type ChatSessionTaskMetadataUpdate = {
@@ -285,13 +245,13 @@ type TodoFileItem = { id?: string; type?: string; status?: string };
 const readNonEmptyString = (value: unknown): string | undefined =>
   typeof value === 'string' && value.trim() ? value.trim() : undefined;
 
-const cloneBundledTaskDefinition = (value: unknown): unknown => {
+const cloneTaskDefinition = (value: unknown): unknown => {
   if (Array.isArray(value)) {
-    return value.map(cloneBundledTaskDefinition);
+    return value.map(cloneTaskDefinition);
   }
   if (value && typeof value === 'object') {
     return Object.fromEntries(
-      Object.entries(value).map(([key, entry]) => [key, cloneBundledTaskDefinition(entry)])
+      Object.entries(value).map(([key, entry]) => [key, cloneTaskDefinition(entry)])
     );
   }
   return value;
@@ -339,7 +299,7 @@ const synchronizeGeneratedChatTaskObjective = (task: Task): Task => {
     return task;
   }
 
-  const repaired = cloneBundledTaskDefinition(task) as Task;
+  const repaired = cloneTaskDefinition(task) as Task;
   const repairedRoot = asRecord(repaired.sequence);
   const repairedTool = asRecord(repairedRoot?.tool);
   const repairedConfig = asRecord(repairedTool?.config);
@@ -850,19 +810,6 @@ function normalizeOriginToken(value: string): string {
   return value.trim().toLowerCase();
 }
 
-function parsePackageSlugFromSourceUrl(value: string): string | null {
-  const trimmed = value.trim();
-  if (!trimmed) {
-    return null;
-  }
-
-  const match = /^package:@aglit-ai\/([a-z0-9._-]+)$/i.exec(trimmed);
-  if (!match?.[1]) {
-    return null;
-  }
-  return normalizeOriginToken(match[1]);
-}
-
 function parseIsoTime(value: string | undefined): number {
   if (!value) {
     return 0;
@@ -944,7 +891,7 @@ function toTaskIdList(value: unknown): string[] | undefined {
   return normalized.length > 0 ? normalized : [];
 }
 
-function normalizeWorkspaceTicketPrefix(value: string | null | undefined): string | null {
+function normalizeTaskTicketPrefix(value: string | null | undefined): string | null {
   const normalized =
     value
       ?.trim()
@@ -956,14 +903,6 @@ function normalizeWorkspaceTicketPrefix(value: string | null | undefined): strin
 function deriveAgentTicketPrefix(agentName: string | undefined): string {
   const normalized = (agentName ?? '').replace(/[^a-z0-9]/gi, '').toUpperCase();
   return (normalized || 'TASK').slice(0, 4);
-}
-
-function normalizeWorkspaceCounterKey(workspaceId: string | undefined): string {
-  return workspaceId ? workspaceId.trim() : 'default';
-}
-
-function normalizeWorkspaceCounterLockToken(workspaceId: string | undefined): string {
-  return normalizeWorkspaceCounterKey(workspaceId).replace(/[^a-z0-9._-]/gi, '_') || 'default';
 }
 
 function sleep(ms: number): Promise<void> {
@@ -1008,7 +947,7 @@ function getTaskTicketPrefix(ticketId: string | null | undefined): string | null
     return null;
   }
   const match = /^([A-Z0-9]+)-\d+$/i.exec(normalized);
-  return normalizeWorkspaceTicketPrefix(match?.[1]);
+  return normalizeTaskTicketPrefix(match?.[1]);
 }
 
 function getTaskChatSessionId(task: Task): string | null {
@@ -1091,29 +1030,6 @@ function isTaskExpired(task: Task, now = Date.now()): boolean {
     return false;
   }
   return expiresAtMs <= now;
-}
-
-function hasManagedSource(task: Task): boolean {
-  const taskRecord = asRecord(task);
-  if (!taskRecord) {
-    return false;
-  }
-  return !!asRecord(taskRecord.managedSource);
-}
-
-function isLegacyPackageImportedTask(task: Task): boolean {
-  const taskRecord = asRecord(task);
-  if (!taskRecord || hasManagedSource(task)) {
-    return false;
-  }
-
-  const importSource = asRecord(taskRecord.importSource);
-  const importSourceUrl = toTrimmedString(importSource?.sourceUrl);
-  const importTaskId = toTrimmedString(importSource?.taskId);
-  if (!importSourceUrl || !importTaskId) {
-    return false;
-  }
-  return parsePackageSlugFromSourceUrl(importSourceUrl) !== null;
 }
 
 function normalizeTaskTriggers(triggers: unknown): Task['trigger'] {
@@ -1205,7 +1121,6 @@ export class TaskService {
   private readonly taskListComputations = new Map<string, Promise<Task[]>>();
   private readonly projectChatComputations = new Map<string, Promise<Task>>();
   private taskListCacheRevision = 0;
-  private bundledTaskExecutionCache: CachedBundledTaskDefinitions | null = null;
   private readonly computerMetricsService: ComputerMetricsService;
   private providerQuotaRefreshPromise: Promise<void> | null = null;
   private providerQuotaRefreshStartedAtMs = 0;
@@ -1218,7 +1133,7 @@ export class TaskService {
   ) {
     this.computerMetricsService = computerMetricsService ?? new ComputerMetricsService();
     if (typeof storageManager.subscribeNamespace === 'function') {
-      for (const namespace of [TASK_DATABASE, MANAGED_TASK_RUNTIME_DATABASE]) {
+      for (const namespace of [TASK_DATABASE]) {
         void storageManager
           .subscribeNamespace(namespace, () => this.clearTaskListCache())
           .then(release => {
@@ -1237,8 +1152,6 @@ export class TaskService {
 
   private buildListTasksCacheKey(options?: ListTasksOptions): string {
     return JSON.stringify({
-      workspaceId: toTrimmedString(options?.workspaceId) ?? null,
-      defaultWorkspaceId: toTrimmedString(options?.defaultWorkspaceId) ?? null,
       includeLatestRuns: options?.includeLatestRuns !== false,
       includeFastRunState: options?.includeFastRunState === true,
       includeSessionMetadata: options?.includeSessionMetadata !== false,
@@ -1251,7 +1164,7 @@ export class TaskService {
   }
 
   private setTaskListCacheEntry(cacheKey: string, entry: CachedTaskList): void {
-    // Workspace-scoped Tasks pages can generate many distinct option keys. Each value may contain
+    // Task pages use distinct enrichment options. Each cached value may contain
     // hundreds of task definitions and hydrated run summaries, so an unbounded map retains a
     // large duplicate object graph long after the requester disappears.
     this.taskListCache.delete(cacheKey);
@@ -1383,15 +1296,15 @@ export class TaskService {
     return true;
   }
 
-  private getTaskCounterKey(workspaceId: string | undefined): string {
-    return `${TASK_COUNTER_KEY_PREFIX}${normalizeWorkspaceCounterKey(workspaceId)}`;
+  private getTaskCounterKey(): string {
+    return `${TASK_COUNTER_KEY_PREFIX}device`;
   }
 
-  private getTaskCounterLockPath(workspaceId: string | undefined): string {
+  private getTaskCounterLockPath(): string {
     return path.join(
       this.storageManager.userDataPath,
       'locks',
-      `task-ticket-${normalizeWorkspaceCounterLockToken(workspaceId)}.lock`
+      'task-ticket-default.lock'
     );
   }
 
@@ -1401,10 +1314,6 @@ export class TaskService {
 
   private getRunKey(runId: string): string {
     return `${RUN_KEY_PREFIX}${runId}`;
-  }
-
-  private getManagedTaskRuntimeKey(taskId: string): string {
-    return `${MANAGED_TASK_RUNTIME_KEY_PREFIX}${taskId}`;
   }
 
   private getEmailTriggerRuntimeKey(taskId: string): string {
@@ -1429,10 +1338,9 @@ export class TaskService {
   }
 
   private async withTaskCounterLock<T>(
-    workspaceId: string | undefined,
     callback: () => Promise<T>
   ): Promise<T> {
-    const lockPath = this.getTaskCounterLockPath(workspaceId);
+    const lockPath = this.getTaskCounterLockPath();
     await fs.promises.mkdir(path.dirname(lockPath), { recursive: true });
     const startedAt = Date.now();
     let handle: Awaited<ReturnType<typeof fs.promises.open>> | null = null;
@@ -1480,68 +1388,37 @@ export class TaskService {
       });
     }
   }
-
-  private async resolveConfiguredWorkspaceTicketPrefix(
-    workspaceId: string | undefined,
-    employeeId?: string
-  ): Promise<string | null> {
-    const workspaceKey = normalizeWorkspaceCounterKey(workspaceId);
-    if (workspaceKey !== 'default') {
-      const teamPrefix = normalizeWorkspaceTicketPrefix(
-        (await getManagedWorkspaceTeamTicketPrefix(this.storageManager, {
-          workspaceId: workspaceKey,
-          employeeId,
-          ...(!employeeId && process.env.AGLIT_MANAGED_DEVICE_ID
-            ? { deviceId: process.env.AGLIT_MANAGED_DEVICE_ID }
-            : {}),
-        })) ?? undefined
-      );
-      if (teamPrefix) return teamPrefix;
-    }
-
-    return null;
-  }
-
-  private async resolveWorkspaceTicketPrefix(
-    workspaceId: string | undefined,
-    employeeId?: string
-  ): Promise<string> {
-    const configuredPrefix = await this.resolveConfiguredWorkspaceTicketPrefix(
-      workspaceId,
-      employeeId
-    );
-    if (configuredPrefix) return configuredPrefix;
-
+  private async resolveTaskTicketPrefix(employeeId?: string): Promise<string> {
     return this.resolveAgentTicketPrefix(employeeId);
   }
 
   private async resolveAgentTicketPrefix(employeeId?: string): Promise<string> {
     if (!employeeId) return 'TASK';
-    const snapshot = await getManagedResourcesSnapshot(this.storageManager);
-    const managedName = snapshot.agents.find(entry => entry.id === employeeId)?.agent.name;
-    if (managedName?.trim()) return deriveAgentTicketPrefix(managedName);
     const localAgents =
       (await this.storageManager.get<Array<{ id: string; name: string }>>('agents', 'list')) ?? [];
     return deriveAgentTicketPrefix(localAgents.find(agent => agent.id === employeeId)?.name);
   }
 
   private async getNextTicketNumber(
-    workspaceId: string | undefined,
     employeeId?: string,
     ticketPrefixOverride?: string
   ): Promise<number> {
-    return this.withTaskCounterLock(workspaceId, async () => {
-      const counterKey = this.getTaskCounterKey(workspaceId);
+    return this.withTaskCounterLock(async () => {
+      const counterKey = this.getTaskCounterKey();
       const counter = await this.storageManager.get<{ nextNumber?: number }>(
         TASK_DATABASE,
         counterKey
       );
-      const storedNext = toPositiveInteger(counter?.nextNumber);
+      // Preserve previously reserved numbers without retaining their old partition authority.
+      const previousCounters = counter ? [] : await this.storageManager.entries<{ nextNumber?: number }>(
+        TASK_DATABASE, TASK_COUNTER_KEY_PREFIX);
+      const storedNext = previousCounters.reduce((highest, [, value]) =>
+        Math.max(highest, toPositiveInteger(value?.nextNumber) ?? 1),
+        toPositiveInteger(counter?.nextNumber) ?? 1);
       const ticketPrefix =
-        ticketPrefixOverride ?? (await this.resolveWorkspaceTicketPrefix(workspaceId, employeeId));
+        ticketPrefixOverride ?? (await this.resolveTaskTicketPrefix(employeeId));
       const existingTasks = await this.listLocalTasks();
-      const snapshot = await getManagedResourcesSnapshot(this.storageManager);
-      const taskPool = [...existingTasks, ...snapshot.tasks.map(entry => entry.task)];
+      const taskPool = existingTasks;
       const highestExistingNumber = taskPool.reduce((highest, task) => {
         const taskTicketId = getTaskTicketId(task);
         const sharesTicketNamespace =
@@ -1561,7 +1438,6 @@ export class TaskService {
   private async assignTaskTicketFields(
     task: Task,
     options?: {
-      workspaceId?: string | null;
       now?: string;
     }
   ): Promise<Task> {
@@ -1571,18 +1447,14 @@ export class TaskService {
     const derivedExistingTicketNumber = getTaskTicketNumberFromId(existingTicketId);
     const resolvedExistingTicketNumber = existingTicketNumber ?? derivedExistingTicketNumber;
     task = normalizeTask(task);
-    const workspaceId = (await resolveWorkspaceScope(this.storageManager, {})).workspaceId;
     const taskEmployeeId = getTaskDefinitionEmployeeId(task);
 
     if (existingTicketId && resolvedExistingTicketNumber) return {...task,ticketNumber:resolvedExistingTicketNumber};
-    const {tryTeamTaskTicket} = await import('./team-task-ticket');
-    const globalTicket = await tryTeamTaskTicket(this.storageManager,task.id);
-    if (globalTicket) return {...task,...globalTicket,updatedAt:options?.now ?? task.updatedAt};
 
     const prefix = await this.resolveAgentTicketPrefix(taskEmployeeId);
     const ticketNumber =
       resolvedExistingTicketNumber ??
-      (await this.getNextTicketNumber(workspaceId, taskEmployeeId, prefix));
+      (await this.getNextTicketNumber(taskEmployeeId, prefix));
     const ticketId =
       existingTicketId && resolvedExistingTicketNumber
         ? existingTicketId
@@ -1731,22 +1603,6 @@ export class TaskService {
       return taskId;
     }
 
-    const snapshot = await getManagedResourcesSnapshot(this.storageManager);
-    const managedMatch = snapshot.tasks.find(entry => {
-      if (entry.id === normalizedTaskId) {
-        return true;
-      }
-      const managedSource = asRecord(entry.task.managedSource);
-      const managedResourceId = toTrimmedString(managedSource?.resourceId);
-      if (managedResourceId === normalizedTaskId) {
-        return true;
-      }
-      return matchesLegacyImportedTaskId(entry.id, normalizedTaskId);
-    });
-    if (managedMatch) {
-      return managedMatch.id;
-    }
-
     const localExact = await this.storageManager.get<Task>(
       TASK_DATABASE,
       this.getTaskKey(normalizedTaskId)
@@ -1789,10 +1645,8 @@ export class TaskService {
     if (!normalizedSessionId) {
       return null;
     }
-    // Notification and lifecycle callers must resolve the same task catalogue surfaced on the
-    // Tasks page. Workspace-managed tasks keep their mutable chat/run binding in managed runtime
-    // state, so a local-only lookup silently drops their ticket identity and suppresses todo
-    // completion notifications even though the todo itself persists successfully.
+    // Notifications and lifecycle reads use the saved task and canonical chat binding
+    // displayed on the Tasks page.
     const tasks = await this.listTasks({
       includeLatestRuns: false,
       includeSessionMetadata: false,
@@ -2092,17 +1946,6 @@ export class TaskService {
       resolutionNote: nextResolutionNote,
       updatedAt: new Date().toISOString(),
     } as Task;
-
-    if (await isManagedTaskId(this.storageManager, task.id)) {
-      // Managed definitions are immutable. Persist lifecycle state in the same
-      // runtime overlay the dashboard reads, rather than a shadow local task.
-      return this.updateTask(task.id, {
-        status: nextStatus,
-        waitingReason: nextWaitingReason ?? null,
-        resolution: nextResolution ?? null,
-        resolutionNote: nextResolutionNote ?? null,
-      });
-    }
     await this.storageManager.put(TASK_DATABASE, this.getTaskKey(task.id), nextTask);
     this.clearTaskListCache();
     this.recordTaskLifecycle(nextTask, task.status);
@@ -2216,12 +2059,11 @@ export class TaskService {
     }
   }
 
-  async resolveTaskByTicketId(ticketId: string, workspaceId?: string | null): Promise<Task | null> {
+  async resolveTaskByTicketId(ticketId: string): Promise<Task | null> {
     const normalizedTicketId = toTrimmedString(ticketId);
     if (!normalizedTicketId) {
       return null;
     }
-    void workspaceId;
     const localTasks = await this.listLocalTasks();
     return (
       localTasks.find(task => getTaskTicketId(task) === normalizedTicketId) ??
@@ -2241,85 +2083,6 @@ export class TaskService {
         return true;
       }) ?? null
     );
-  }
-
-  private async getManagedTaskRuntimeState(
-    taskId: string
-  ): Promise<ManagedTaskRuntimeState | null> {
-    const runtime = await this.storageManager.get<ManagedTaskRuntimeState>(
-      MANAGED_TASK_RUNTIME_DATABASE,
-      this.getManagedTaskRuntimeKey(taskId)
-    );
-    if (!runtime || typeof runtime !== 'object') {
-      return null;
-    }
-    return runtime;
-  }
-
-  private async getManagedTaskRuntimeStates(): Promise<Map<string, ManagedTaskRuntimeState>> {
-    const entries = await this.storageManager.entries<ManagedTaskRuntimeState>(
-      MANAGED_TASK_RUNTIME_DATABASE,
-      MANAGED_TASK_RUNTIME_KEY_PREFIX
-    );
-    return new Map(
-      entries.flatMap(([key, runtime]) => {
-        const taskId = key.slice(MANAGED_TASK_RUNTIME_KEY_PREFIX.length).trim();
-        return taskId && runtime && typeof runtime === 'object' ? [[taskId, runtime]] : [];
-      })
-    );
-  }
-
-  private async putManagedTaskRuntimeState(
-    taskId: string,
-    state: ManagedTaskRuntimeState
-  ): Promise<void> {
-    await this.storageManager.put(
-      MANAGED_TASK_RUNTIME_DATABASE,
-      this.getManagedTaskRuntimeKey(taskId),
-      state
-    );
-  }
-
-  private applyManagedTaskRuntimeState(task: Task, runtime: ManagedTaskRuntimeState | null): Task {
-    if (!runtime) {
-      return task;
-    }
-
-    return {
-      ...task,
-      ...(runtime.status !== undefined ? { status: runtime.status } : {}),
-      ...(runtime.priority !== undefined ? { priority: runtime.priority } : {}),
-      ...(runtime.complexity !== undefined
-        ? { complexity: taskComplexity(runtime.complexity) }
-        : {}),
-      ...(runtime.resolution !== undefined ? { resolution: runtime.resolution } : {}),
-      ...(runtime.resolutionNote !== undefined ? { resolutionNote: runtime.resolutionNote } : {}),
-      ...(runtime.completionArtifacts !== undefined ? { completionArtifacts: runtime.completionArtifacts } : {}),
-      ...(runtime.status !== undefined && runtime.status !== 'completed'
-        ? { resolution: undefined, resolutionNote: undefined } : {}),
-      ...(runtime.waitingReason !== undefined ? { waitingReason: runtime.waitingReason } : {}),
-      ...(runtime.attentionReason !== undefined ? { attentionReason: runtime.attentionReason } : {}),
-      ...(runtime.waitingResourceKey !== undefined ? { waitingResourceKey: runtime.waitingResourceKey } : {}),
-      ...(runtime.waitingCondition !== undefined ? { waitingCondition: runtime.waitingCondition } : {}),
-      ...(runtime.nextRunAt !== undefined ? { nextRunAt: runtime.nextRunAt } : {}),
-      ...(runtime.lastRunAt !== undefined ? { lastRunAt: runtime.lastRunAt } : {}),
-      ...(runtime.latestRunStatus !== undefined
-        ? { latestRunStatus: runtime.latestRunStatus }
-        : {}),
-      ...(runtime.latestRunStartedAt !== undefined
-        ? { latestRunStartedAt: runtime.latestRunStartedAt }
-        : {}),
-      ...(runtime.latestRunFinishedAt !== undefined
-        ? { latestRunFinishedAt: runtime.latestRunFinishedAt }
-        : {}),
-      ...(runtime.latestRunSummary !== undefined
-        ? { latestRunSummary: runtime.latestRunSummary }
-        : {}),
-      ...(runtime.chatSessionId !== undefined ? { chatSessionId: runtime.chatSessionId } : {}),
-      ...(runtime.latestRunChatSessionId !== undefined
-        ? { latestRunChatSessionId: runtime.latestRunChatSessionId }
-        : {}),
-    };
   }
 
   private shouldAttachLatestRun(task: Task): boolean {
@@ -2718,76 +2481,19 @@ export class TaskService {
       }
     }
 
-    if (!checkpoint.runtimePrunedAt) {
-      const managedSnapshot = await getManagedResourcesSnapshot(this.storageManager);
-      const managedTaskIds = new Set(managedSnapshot.tasks.map(entry => entry.task.id));
-      const runtimeKeys = (
-        await this.storageManager.list(
-          MANAGED_TASK_RUNTIME_DATABASE,
-          MANAGED_TASK_RUNTIME_KEY_PREFIX
-        )
-      )
-        .filter(key => key > (checkpoint.runtimeLastKey ?? ''))
-        .sort();
-      const runtimeBatch = runtimeKeys.slice(0, limit);
-      for (let index = 0; index < runtimeBatch.length; index += 1) {
-        const key = runtimeBatch[index];
-        const taskId = key.slice(MANAGED_TASK_RUNTIME_KEY_PREFIX.length);
-        const localTask = taskId
-          ? await this.storageManager.get<Task>(TASK_DATABASE, this.getTaskKey(taskId))
-          : null;
-        if (!taskId || (!localTask && !managedTaskIds.has(taskId))) {
-          await this.storageManager.delete(MANAGED_TASK_RUNTIME_DATABASE, key);
-        }
-        await persistCheckpoint({
-          runtimeLastKey: key,
-          runtimeProcessed: (checkpoint.runtimeProcessed ?? 0) + index + 1,
-        });
-      }
-      const runtimeCompleted =
-        runtimeBatch.length < limit || runtimeBatch.length === runtimeKeys.length;
-      await persistCheckpoint({
-        runtimeLastKey: runtimeBatch.at(-1) ?? checkpoint.runtimeLastKey,
-        runtimeProcessed: (checkpoint.runtimeProcessed ?? 0) + runtimeBatch.length,
-        ...(runtimeCompleted ? { runtimePrunedAt: new Date().toISOString() } : {}),
-      });
-      if (runtimeBatch.length > 0) {
-        return { processed: 0, reconciled: 0, completed: false };
-      }
-      checkpoint.runtimePrunedAt = new Date().toISOString();
-    }
-
     const entries = (await this.storageManager.entries<Task>(TASK_DATABASE, TASK_KEY_PREFIX)).sort(
       ([left], [right]) => left.localeCompare(right)
     );
-    const managedSnapshot = await getManagedResourcesSnapshot(this.storageManager);
-    const retainedLocalTaskIds = new Set(
-      this.filterLegacyImportedTaskCopies(
-        entries.map(([, task]) => normalizeTask(task)),
-        managedSnapshot.tasks.map(entry => entry.task)
-      ).map(task => task.id)
-    );
+    const retainedLocalTaskIds = new Set(entries.map(([, task]) => task.id));
     const dedupedSystemTaskIds = new Set(
       this.filterDuplicateSystemTasks(entries.map(([, task]) => normalizeTask(task))).map(
         task => task.id
       )
     );
-    const managedRuntimeStates = await this.getManagedTaskRuntimeStates();
-    const managedTasksForMaintenance = managedSnapshot.tasks.map(entry =>
-      normalizeTask(
-        this.applyManagedTaskRuntimeState(
-          entry.task,
-          managedRuntimeStates.get(entry.task.id) ?? null
-        )
-      )
-    );
     const startAfter = checkpoint.lastTaskKey ?? '';
     const batch = entries.filter(([key]) => key > startAfter).slice(0, limit);
     const sessionUseCount = new Map<string, number>();
-    for (const task of [
-      ...entries.map(([, localTask]) => localTask),
-      ...managedTasksForMaintenance,
-    ]) {
+    for (const [, task] of entries) {
       const sessionId = getTaskChatSessionId(task);
       if (sessionId) {
         sessionUseCount.set(sessionId, (sessionUseCount.get(sessionId) ?? 0) + 1);
@@ -2863,35 +2569,9 @@ export class TaskService {
       return { processed: batch.length, reconciled, completed: false };
     }
 
-    // Code-backed workspace tasks are not duplicated into TASK_DATABASE. Reconcile their durable
-    // runs as a separate bounded phase while keeping bundled task definitions immutable.
-    const managedTasks = managedTasksForMaintenance.sort((left, right) =>
-      left.id.localeCompare(right.id)
-    );
-    const managedBatch = managedTasks
-      .filter(task => task.id > (checkpoint.managedLastTaskId ?? ''))
-      .slice(0, limit);
-    let managedReconciled = 0;
-    for (const task of managedBatch) {
-      managedReconciled += await this.reopenBlockedSucceededTaskRun(task, sessionUseCount);
-    }
-    reconciled += managedReconciled;
-    const managedLastTaskId = managedBatch.at(-1)?.id ?? checkpoint.managedLastTaskId;
-    const managedCompleted =
-      managedBatch.length < limit || managedLastTaskId === managedTasks.at(-1)?.id;
-    await this.storageManager.put(TASK_MAINTENANCE_DATABASE, TASK_TRUTH_RECONCILIATION_KEY, {
-      version: TASK_TRUTH_RECONCILIATION_VERSION,
-      lastTaskKey,
-      processed: checkpoint.processed ?? 0,
-      reconciled: (checkpoint.reconciled ?? 0) + managedReconciled,
-      runtimePrunedAt: checkpoint.runtimePrunedAt,
-      managedLastTaskId,
-      managedProcessed: (checkpoint.managedProcessed ?? 0) + managedBatch.length,
-      updatedAt: new Date().toISOString(),
-      ...(managedCompleted ? { completedAt: new Date().toISOString() } : {}),
-    });
+    await persistCheckpoint({ completedAt: new Date().toISOString() });
     if (reconciled > 0) this.clearTaskListCache();
-    return { processed: managedBatch.length, reconciled, completed: managedCompleted };
+    return { processed: 0, reconciled, completed: true };
   }
 
   private sortTasks(tasks: Task[]): Task[] {
@@ -2904,119 +2584,6 @@ export class TaskService {
     return [...runs].sort(
       (a, b) => new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime()
     );
-  }
-
-  private deriveTaskOriginKey(task: Task): string | null {
-    const taskRecord = asRecord(task);
-    if (!taskRecord) {
-      return null;
-    }
-
-    const managedSource = asRecord(taskRecord.managedSource);
-    const managedSlug = toTrimmedString(managedSource?.slug);
-    const managedResourceId = toTrimmedString(managedSource?.resourceId);
-    const managedSourcePath = toTrimmedString(managedSource?.sourcePath);
-    if (managedSlug && managedResourceId) {
-      return `managed:${normalizeOriginToken(managedSlug)}:${normalizeOriginToken(managedResourceId)}`;
-    }
-    if (managedSourcePath && managedResourceId) {
-      return `managed-path:${normalizePathForOriginKey(managedSourcePath)}:${normalizeOriginToken(managedResourceId)}`;
-    }
-
-    const importSource = asRecord(taskRecord.importSource);
-    const importSourceUrl = toTrimmedString(importSource?.sourceUrl);
-    const importTaskId = toTrimmedString(importSource?.taskId);
-    if (importSourceUrl && importTaskId) {
-      const packageSlug = parsePackageSlugFromSourceUrl(importSourceUrl);
-      if (packageSlug) {
-        // Legacy package imports should collapse into the managed pointer origin key.
-        return `managed:${packageSlug}:${normalizeOriginToken(importTaskId)}`;
-      }
-      return `import:${importSourceUrl}:${importTaskId}`;
-    }
-
-    const taskId = toTrimmedString(taskRecord.id);
-    if (taskId) {
-      const legacyImportMatch = /^import[0-9a-f]+_(.+)$/i.exec(taskId);
-      if (legacyImportMatch?.[1]) {
-        return `legacy-import:${legacyImportMatch[1]}`;
-      }
-    }
-
-    return null;
-  }
-
-  private dedupeImportedTasks(tasks: Task[]): Task[] {
-    const byOrigin = new Map<string, Task>();
-    const passthrough: Task[] = [];
-
-    for (const task of tasks) {
-      const originKey = this.deriveTaskOriginKey(task);
-      if (!originKey) {
-        passthrough.push(task);
-        continue;
-      }
-
-      const existing = byOrigin.get(originKey);
-      if (!existing) {
-        byOrigin.set(originKey, task);
-        continue;
-      }
-
-      const existingManaged = hasManagedSource(existing);
-      const nextManaged = hasManagedSource(task);
-      if (existingManaged !== nextManaged) {
-        byOrigin.set(originKey, existingManaged ? existing : task);
-        continue;
-      }
-
-      const existingUpdatedAt = parseIsoTime(existing.updatedAt);
-      const nextUpdatedAt = parseIsoTime(task.updatedAt);
-      if (nextUpdatedAt > existingUpdatedAt) {
-        byOrigin.set(originKey, task);
-        continue;
-      }
-      if (nextUpdatedAt < existingUpdatedAt) {
-        continue;
-      }
-
-      const existingCreatedAt = parseIsoTime(existing.createdAt);
-      const nextCreatedAt = parseIsoTime(task.createdAt);
-      if (nextCreatedAt > existingCreatedAt) {
-        byOrigin.set(originKey, task);
-      }
-    }
-
-    return [...passthrough, ...Array.from(byOrigin.values())];
-  }
-
-  private filterLegacyImportedTaskCopies(localTasks: Task[], managedTasks: Task[]): Task[] {
-    if (localTasks.length === 0 || managedTasks.length === 0) {
-      return localTasks;
-    }
-
-    const managedIds = new Set(managedTasks.map(task => task.id));
-    const managedOrigins = new Set(
-      managedTasks
-        .map(task => this.deriveTaskOriginKey(task))
-        .filter((origin): origin is string => typeof origin === 'string' && origin.length > 0)
-    );
-
-    const keptLocalTasks: Task[] = [];
-    for (const task of localTasks) {
-      const isLocalShadowOfManagedId = !hasManagedSource(task) && managedIds.has(task.id);
-      const localOrigin = this.deriveTaskOriginKey(task);
-      const isLegacyPackageShadow =
-        isLegacyPackageImportedTask(task) && !!localOrigin && managedOrigins.has(localOrigin);
-
-      if (isLocalShadowOfManagedId || isLegacyPackageShadow) {
-        continue;
-      }
-
-      keptLocalTasks.push(task);
-    }
-
-    return keptLocalTasks;
   }
 
   private filterDuplicateSystemTasks(tasks: Task[]): Task[] {
@@ -3052,29 +2619,16 @@ export class TaskService {
     const runKeys = await this.storageManager.list(runsDb, RUN_KEY_PREFIX);
     await Promise.all(runKeys.map(key => this.storageManager.delete(runsDb, key)));
   }
-
-  /** Read-only board metadata. Maintenance/execution continue to own full definition migration. */
   async listTaskBoardCandidates(): Promise<Task[]> {
-    const local = (await this.storageManager.readTaskBoard<Task>()).filter(task => !isTaskExpired(task));
-    const snapshot = await getManagedResourcesSnapshot(this.storageManager);
-    const runtimes = await this.getManagedTaskRuntimeStates();
-    const managed = snapshot.tasks.map(entry => normalizeTask(
-      this.applyManagedTaskRuntimeState(entry.task, runtimes.get(entry.task.id) ?? null)
-    ));
-    const retained = this.filterLegacyImportedTaskCopies(this.filterDuplicateSystemTasks(local.map(normalizeTask)), managed);
-    const byId = new Map(retained.map(task => [task.id, task]));
-    for (const task of managed) byId.set(task.id, task);
-    return this.dedupeImportedTasks([...byId.values()]);
+    const tasks = (await this.storageManager.readTaskBoard<Task>()).filter(task => !isTaskExpired(task));
+    return this.filterDuplicateSystemTasks(tasks.map(normalizeTask));
   }
 
   /** Hydrate at most one authorized page; never read run history or write during a board read. */
   async hydrateTaskBoardPage(page: Task[]): Promise<Task[]> {
-    const snapshot = await getManagedResourcesSnapshot(this.storageManager);
-    const managedIds = new Set(snapshot.tasks.map(entry => entry.task.id));
-    const local = await this.storageManager.readTaskBoard<Task>(page.filter(task => !managedIds.has(task.id)).map(task => task.id));
+    const local = await this.storageManager.readTaskBoard<Task>(page.map(task => task.id));
     const byId = new Map(local.map(task => [task.id, task]));
     const hydrated = page.flatMap(candidate => {
-      if (managedIds.has(candidate.id)) return [candidate];
       const stored = byId.get(candidate.id);
       if (!stored || isTaskExpired(stored)) return [];
       const admission = migrateAndValidatePersistedTaskDefinition(stored);
@@ -3119,15 +2673,7 @@ export class TaskService {
 
   private async computeListTasks(options?: ListTasksOptions): Promise<Task[]> {
     const startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    const scopedWorkspaceId = toTrimmedString(options?.workspaceId) ?? undefined;
-    const defaultWorkspaceId = toTrimmedString(options?.defaultWorkspaceId) ?? undefined;
-    if (scopedWorkspaceId) {
-      const { migrateCanonicalManagerTaskReceipts } =
-        await import('../devices/canonical-employee-task');
-      await migrateCanonicalManagerTaskReceipts(this, this.storageManager, scopedWorkspaceId);
-    }
     appendTaskServiceDebugLog('list_tasks.compute.start', {
-      scopedWorkspaceId: scopedWorkspaceId ?? null,
       includeLatestRuns: options?.includeLatestRuns !== false,
       includeFastRunState: options?.includeFastRunState === true,
     });
@@ -3218,11 +2764,7 @@ export class TaskService {
       .map(entry => entry.task)
       .filter((task): task is Task => task !== null)
       .map(normalizeTask);
-    const scopedLocalTasks = scopedWorkspaceId
-      ? tasks.filter(task =>
-          isTaskAccessibleForWorkspaceScope(task, scopedWorkspaceId, defaultWorkspaceId)
-        )
-      : tasks;
+    const scopedLocalTasks = tasks;
 
     appendTaskServiceDebugLog('list_tasks.phase.start', { phase: 'prune_duplicate_system_tasks' });
     const dedupedSystemTasks = this.filterDuplicateSystemTasks(scopedLocalTasks);
@@ -3233,100 +2775,7 @@ export class TaskService {
       taskCount: dedupedSystemTasks.length,
       elapsedMs: Math.round(dedupedSystemTasksAt - expiredTasksDeletedAt),
     });
-    appendTaskServiceDebugLog('list_tasks.phase.start', { phase: 'managed_resources_snapshot' });
-    const snapshot = await getManagedResourcesSnapshot(this.storageManager);
-    const snapshotLoadedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    appendTaskServiceDebugLog('list_tasks.phase.end', {
-      phase: 'managed_resources_snapshot',
-      taskCount: snapshot.tasks.length,
-      elapsedMs: Math.round(snapshotLoadedAt - dedupedSystemTasksAt),
-    });
-    const scopedManagedEntries = scopedWorkspaceId
-      ? snapshot.tasks.filter(entry =>
-          isTaskAccessibleForWorkspaceScope(entry.task, scopedWorkspaceId, defaultWorkspaceId)
-        )
-      : snapshot.tasks;
-    const reconciledLocalTasks: Task[] = [];
-    for (const task of dedupedSystemTasks) {
-      const retirement = findRetiredPackageTaskCopy(
-        task as unknown as Record<string, unknown>,
-        snapshot.retiredTasks ?? [],
-        parsePackageSlugFromSourceUrl
-      );
-      if (!retirement || task.status !== 'active') {
-        reconciledLocalTasks.push(task);
-        continue;
-      }
-      const resolution = retirement.reason === 'retired' ? 'wont_do' : 'duplicate';
-      try {
-        const runs = await this.listTaskRunsForCanonicalTaskId(task.id);
-        const hasInFlightRun = runs.some(
-          run => run.status === 'pending' || run.status === 'running'
-        );
-        const updated = await this.updateTask(task.id, {
-          // Disable future deliveries while an existing run drains; do not project it as completed.
-          ...(hasInFlightRun
-            ? {}
-            : {
-                status: 'completed' as const,
-                resolution,
-                resolutionNote: 'Retired manager cadence schedule; run history preserved.',
-              }),
-          trigger: [],
-          nextRunAt: null,
-        });
-        reconciledLocalTasks.push(updated);
-      } catch (error) {
-        console.warn('[TaskService] Failed to retire package task copy:', task.id, error);
-        // Do not offer the retired schedule to the scheduler during a storage failure.
-        reconciledLocalTasks.push({ ...task, status: 'paused', trigger: [], nextRunAt: undefined });
-      }
-    }
-    const managedTasks = scopedManagedEntries
-      .filter(entry => getTaskDefinitionEmployeeId(entry.task) !== 'myra-personalization')
-      .map(entry => entry.task);
-    appendTaskServiceDebugLog('list_tasks.phase.start', {
-      phase: 'prune_legacy_imported_task_copies',
-      localTaskCount: dedupedSystemTasks.length,
-      managedTaskCount: managedTasks.length,
-    });
-    const retainedLocalTasks = this.filterLegacyImportedTaskCopies(
-      reconciledLocalTasks,
-      managedTasks
-    );
-    const retainedLocalTasksAt =
-      typeof performance !== 'undefined' ? performance.now() : Date.now();
-    appendTaskServiceDebugLog('list_tasks.phase.end', {
-      phase: 'prune_legacy_imported_task_copies',
-      retainedLocalTaskCount: retainedLocalTasks.length,
-      elapsedMs: Math.round(retainedLocalTasksAt - snapshotLoadedAt),
-    });
-    const byId = new Map<string, Task>();
-    retainedLocalTasks.forEach(task => byId.set(task.id, task));
-    appendTaskServiceDebugLog('list_tasks.phase.start', {
-      phase: 'load_managed_runtime',
-      scopedManagedTaskCount: scopedManagedEntries.length,
-    });
-    const managedRuntimeStates = await this.getManagedTaskRuntimeStates();
-    const managedTasksWithRuntime = scopedManagedEntries.map(entry =>
-      normalizeTask(
-        this.applyManagedTaskRuntimeState(
-          entry.task,
-          managedRuntimeStates.get(entry.task.id) ?? null
-        )
-      )
-    );
-    const managedRuntimeLoadedAt =
-      typeof performance !== 'undefined' ? performance.now() : Date.now();
-    appendTaskServiceDebugLog('list_tasks.phase.end', {
-      phase: 'load_managed_runtime',
-      elapsedMs: Math.round(managedRuntimeLoadedAt - retainedLocalTasksAt),
-    });
-    for (const task of managedTasksWithRuntime) {
-      byId.set(task.id, task);
-    }
-
-    const deduped = this.dedupeImportedTasks(Array.from(byId.values()));
+    const deduped = [...new Map(dedupedSystemTasks.map(task => [task.id, task])).values()];
     if (deduped.some(task => isDelegatedRepairTask(task))) {
       this.refreshDelegatedRepairProviderQuota();
     }
@@ -3364,23 +2813,16 @@ export class TaskService {
     });
     if (process.env.NODE_ENV !== 'production') {
       console.log('[TaskService] listTasks:timing', {
-        scopedWorkspaceId: scopedWorkspaceId ?? null,
         keyCount: keys.length,
         localTaskCount: tasks.length,
         scopedLocalTaskCount: scopedLocalTasks.length,
         expiredTaskCount: expiredTaskIds.length,
-        managedTaskCount: snapshot.tasks.length,
-        scopedManagedTaskCount: scopedManagedEntries.length,
         finalTaskCount: deduped.length,
         totalMs: Math.round(completedAt - startedAt),
         listKeysMs: Math.round(listedKeysAt - startedAt),
         localReadsMs: Math.round(localTasksLoadedAt - listedKeysAt),
         expiredDeletesMs: Math.round(expiredTasksDeletedAt - localTasksLoadedAt),
         systemDedupMs: Math.round(dedupedSystemTasksAt - expiredTasksDeletedAt),
-        snapshotMs: Math.round(snapshotLoadedAt - dedupedSystemTasksAt),
-        localPruneMs: Math.round(retainedLocalTasksAt - snapshotLoadedAt),
-        managedRuntimeMs: Math.round(managedRuntimeLoadedAt - retainedLocalTasksAt),
-        finalDedupMs: Math.round(dedupedAt - managedRuntimeLoadedAt),
         orphanRuntimePruneMs: Math.round(enrichedAt - dedupedAt),
         latestRunMs: Math.round(completedAt - enrichedAt),
       });
@@ -3391,11 +2833,10 @@ export class TaskService {
   }
 
   private attachResolvedProjectReferences(tasks: Task[]): Task[] {
-    // The resolver consumes one catalogue scope; unscoped service reads can contain
-    // several workspaces, so keep historical parent references within their scope.
+    // Resolve parent references only among tasks owned by the same employee.
     const catalogues = new Map<string | undefined, Task[]>();
     for (const task of tasks) {
-      const scope = toTrimmedString(task.workspaceId) ?? undefined;
+      const scope = getTaskDefinitionEmployeeId(task);
       const catalogue = catalogues.get(scope) ?? [];
       catalogue.push(task);
       catalogues.set(scope, catalogue);
@@ -3404,19 +2845,18 @@ export class TaskService {
       [...catalogues].map(([scope, catalogue]) => [scope, createTaskProjectResolver(catalogue)])
     );
     return tasks.map(task =>
-      resolvers.get(toTrimmedString(task.workspaceId) ?? undefined)!.project(task)
+      resolvers.get(getTaskDefinitionEmployeeId(task))!.project(task)
     );
   }
 
   private async attachResolvedProjectReference(task: Task): Promise<Task> {
-    const workspaceId = toTrimmedString(task.workspaceId) ?? undefined;
+    const employeeId = getTaskDefinitionEmployeeId(task);
     const catalogue = await this.listTasks({
       includeLatestRuns: false,
       includeSessionMetadata: false,
-      workspaceId,
     });
     const scopedCatalogue = catalogue.filter(
-      candidate => (toTrimmedString(candidate.workspaceId) ?? undefined) === workspaceId
+      candidate => getTaskDefinitionEmployeeId(candidate) === employeeId
     );
     const resolver = createTaskProjectResolver(
       scopedCatalogue.some(candidate => candidate.id === task.id)
@@ -3474,37 +2914,8 @@ export class TaskService {
       (sessionId, employeeId) => resolveSessionPath(this.storageManager, { sessionId, employeeId }),
       async taskId => this.getTaskForLifecycle(taskId), undefined, evidenceRun);
   }
-
-  /**
-   * Resolve durable task state for lifecycle operations without requiring its historical tool
-   * payload to satisfy the current execution schema. Old tasks must remain addressable for reads,
-   * cancellation, run inspection, and terminal updates even when they are no longer safe to run.
-   */
-  async getTaskForLifecycle(taskId: string, workspaceId?: string): Promise<Task | null> {
-    const managerReplica = await this.getCanonicalManagerReplica(taskId, workspaceId, false);
-    if (managerReplica !== undefined) return managerReplica;
-    const bundledTask = this.readBundledTaskForExecution(taskId, workspaceId);
-    if (bundledTask) {
-      const runtimeState = await this.getManagedTaskRuntimeState(bundledTask.id);
-      return normalizeTask(
-        synchronizeGeneratedChatTaskObjective(
-          this.applyManagedTaskRuntimeState(bundledTask, runtimeState)
-        )
-      );
-    }
-
+  async getTaskForLifecycle(taskId: string): Promise<Task | null> {
     const canonicalTaskId = await this.resolveCanonicalTaskId(taskId);
-    const snapshot = await getManagedResourcesSnapshot(this.storageManager);
-    const managed = snapshot.tasks.find(entry => entry.id === canonicalTaskId);
-    if (managed) {
-      const runtimeState = await this.getManagedTaskRuntimeState(canonicalTaskId);
-      return normalizeTask(
-        synchronizeGeneratedChatTaskObjective(
-          this.applyManagedTaskRuntimeState(managed.task, runtimeState)
-        )
-      );
-    }
-
     const local = await this.storageManager.get<Task>(
       TASK_DATABASE,
       this.getTaskKey(canonicalTaskId)
@@ -3514,121 +2925,26 @@ export class TaskService {
     }
     return normalizeTask(synchronizeGeneratedChatTaskObjective(local));
   }
-
-  /** Read-only definitions for a bounded active-run snapshot; never prepares task execution. */
-  async getTasksForCapacity(taskIds: string[], workspaceId?: string): Promise<Map<string, Task>> {
+  async getTasksForCapacity(taskIds: string[]): Promise<Map<string, Task>> {
     if (taskIds.length > 500 || taskIds.some(id => typeof id !== 'string' || !id || id.length > 1024))
       throw new Error('Invalid task capacity selectors');
     const ids = [...new Set(taskIds)];
     if (!ids.length) return new Map();
-    const reader = this.storageManager.getCapacityReadView();
-    const snapshot = await getManagedResourcesSnapshot(reader, { readOnly: true });
-    const configuredWorkspaceId = workspaceId
-      ? (await resolveWorkspaceScope(reader, {})).workspaceId
-      : undefined;
-    if (workspaceId && configuredWorkspaceId !== workspaceId) return new Map();
-    const managedById = new Map(snapshot.tasks.map(entry => [entry.id, entry.task]));
-    const managed = new Map(ids.map(id => [id, snapshot.tasks.find(entry =>
-      entry.id === id || toTrimmedString(asRecord(entry.task.managedSource)?.resourceId) === id ||
-      matchesLegacyImportedTaskId(entry.id, id))?.task]));
-    const bundled = new Map(ids.map(id => [id, this.readBundledTaskForExecution(id, workspaceId)]));
-    const runtimeTaskIds = [...new Set(ids.map(id => bundled.get(id)?.id ?? managed.get(id)?.id)
-      .filter((id): id is string => typeof id === 'string'))];
-    const page = await this.storageManager.queryTaskCapacity({ taskIds: ids, runtimeTaskIds });
-    const runtime = new Map(page.runtime);
+    const page = await this.storageManager.queryTaskCapacity({ taskIds: ids });
     const result = new Map<string, Task>();
-    const parseTask = (value: string | null): Task | null => {
-      if (value === null) return null;
-      try {
-        const task = JSON.parse(value);
-        return task && typeof task === 'object' && !Array.isArray(task) ? task as Task : null;
-      } catch { return null; }
-    };
     for (const row of page.tasks) {
-      const exact = parseTask(row.exact);
-      if (row.exact !== null && !exact) continue;
-      const execution = exact?.delegatedExecution;
-      const tool = exact?.sequence?.tool?.config;
-      const isManagerReplica = execution?.role === 'manager' || tool?.toolId === 'p1_employee';
-      let task: Task | null;
-      let codeOwned = false;
-      if (isManagerReplica) {
-        const args = tool?.arguments as Record<string, unknown> | undefined;
-        if (execution?.role !== 'manager' || execution.taskId !== row.requestedId ||
-            !execution.managerEmployeeId || !execution.managerDeviceId || !execution.managerEmployeeId ||
-            !execution.employeeId || !execution.employeeDeviceId || !execution.employeeId || !execution.originSessionId ||
-            tool?.toolId !== 'p1_employee' || tool.employeeId !== execution.managerEmployeeId ||
-            args?.action !== 'run' || args.taskId !== row.requestedId || args.employee_id !== execution.employeeId)
-          continue;
-        task = exact;
-      } else {
-        // Preserve execution lookup precedence: exact manager, bundled, managed, exact local, alias.
-        const source = bundled.get(row.requestedId) ?? managed.get(row.requestedId) ??
-          (!exact && row.aliasId ? managedById.get(row.aliasId) : undefined);
-        codeOwned = Boolean(source);
-        task = source ?? exact ?? parseTask(row.alias);
-      }
-      if (!task || isTaskExpired(task)) continue;
-      // Definitions and runtime values are copied before in-memory migration/normalization.
-      let candidate = JSON.parse(JSON.stringify(task)) as Task;
-      if (codeOwned) {
-        const state = runtime.get(candidate.id);
-        let runtimeState: ManagedTaskRuntimeState | null = null;
-        if (state) {
-          const parsed = JSON.parse(state);
-          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) runtimeState = parsed;
-        }
-        candidate = this.applyManagedTaskRuntimeState(candidate, runtimeState);
-      }
-      const synchronized = synchronizeGeneratedChatTaskObjective(candidate);
-      const admission = codeOwned ? validateTaskDefinition(synchronized, { persisted: false })
-        : migrateAndValidatePersistedTaskDefinition(synchronized);
+      const value = row.exact ?? row.alias;
+      if (value === null) continue;
+      let task: Task;
+      try { task = JSON.parse(value); } catch { continue; }
+      if (!task || typeof task !== 'object' || Array.isArray(task) || isTaskExpired(task)) continue;
+      const admission = migrateAndValidatePersistedTaskDefinition(synchronizeGeneratedChatTaskObjective(task));
       if (admission.accepted) result.set(row.requestedId, normalizeTask(admission.task));
     }
     return result;
   }
-
-  /**
-   * Resolve the durable task definition without hydrating run timelines, todo summaries, or
-   * lifecycle backfills. Launch/cancel paths use this bounded read so a stale or large prior
-   * session cannot block execution of the task itself.
-   */
-  async getTaskForExecution(taskId: string, workspaceId?: string): Promise<Task | null> {
-    const managerReplica = await this.getCanonicalManagerReplica(taskId, workspaceId, true);
-    if (managerReplica !== undefined) return managerReplica;
-    const bundledTask = this.readBundledTaskForExecution(taskId, workspaceId);
-    if (bundledTask) {
-      const runtimeState = await this.getManagedTaskRuntimeState(bundledTask.id);
-      const admission = validateTaskDefinition(
-        synchronizeGeneratedChatTaskObjective(
-          this.applyManagedTaskRuntimeState(bundledTask, runtimeState)
-        ),
-        { persisted: false }
-      );
-      if (!admission.accepted) {
-        throw new Error(`Bundled task definition rejected: ${JSON.stringify(admission.rejection)}`);
-      }
-      return normalizeTask(await this.provisionManagedHourlyReportChat(admission.task));
-    }
+  async getTaskForExecution(taskId: string): Promise<Task | null> {
     const canonicalTaskId = await this.resolveCanonicalTaskId(taskId);
-    const snapshot = await getManagedResourcesSnapshot(this.storageManager);
-    const managed = snapshot.tasks.find(entry => entry.id === canonicalTaskId);
-    if (managed) {
-      const runtimeState = await this.getManagedTaskRuntimeState(canonicalTaskId);
-      const admission = validateTaskDefinition(
-        synchronizeGeneratedChatTaskObjective(
-          this.applyManagedTaskRuntimeState(managed.task, runtimeState)
-        ),
-        { persisted: false }
-      );
-      if (!admission.accepted) {
-        throw new Error(
-          `Managed source task definition rejected: ${JSON.stringify(admission.rejection)}`
-        );
-      }
-      return normalizeTask(await this.provisionManagedHourlyReportChat(admission.task));
-    }
-
     const local = await this.storageManager.get<Task>(
       TASK_DATABASE,
       this.getTaskKey(canonicalTaskId)
@@ -3664,9 +2980,8 @@ export class TaskService {
   /**
    * Resolve an authenticated employee task by its immutable, preallocated identity.
    *
-   * Employee tasks are runtime-local records and can never come from a bundled or
-   * managed workspace definition. Keeping this lookup exact prevents an unrelated malformed or
-   * slow managed task snapshot from blocking create, replay recovery, or lifecycle admission.
+   * The authenticated receiver reads the exact preallocated task identity from
+   * its original device store for create, replay recovery, and lifecycle admission.
    */
   async getDelegatedTaskForExecution(taskId: string): Promise<Task | null> {
     const local = await this.storageManager.get<Task>(TASK_DATABASE, this.getTaskKey(taskId));
@@ -3686,161 +3001,6 @@ export class TaskService {
       await this.storageManager.put(TASK_DATABASE, this.getTaskKey(taskId), admission.task);
     }
     return normalizeTask(admission.task);
-  }
-
-  private async getCanonicalManagerReplica(
-    taskId: string,
-    workspaceId: string | undefined,
-    forExecution: boolean
-  ): Promise<Task | null | undefined> {
-    const stored = await this.storageManager.get<Task>(TASK_DATABASE, this.getTaskKey(taskId));
-    if (workspaceId && (await resolveWorkspaceScope(this.storageManager, {})).workspaceId !== workspaceId)
-      return null;
-    if (!stored) return undefined;
-    const execution = stored?.delegatedExecution;
-    const tool = stored?.sequence?.tool?.config;
-    // Employee replicas follow the existing scoped task read and validation path.
-    // A manager dispatch with altered provenance must still be rejected below.
-    if (execution?.role !== 'manager' && tool?.toolId !== 'p1_employee') return undefined;
-    if (
-      execution?.role !== 'manager' ||
-      execution.taskId !== taskId ||
-      !execution.managerEmployeeId ||
-      !execution.managerDeviceId ||
-      !execution.managerEmployeeId ||
-      !execution.employeeId ||
-      !execution.employeeDeviceId ||
-      !execution.employeeId ||
-      !execution.originSessionId
-    )
-      return null;
-    if (!forExecution) {
-      return normalizeTask(synchronizeGeneratedChatTaskObjective(stored));
-    }
-    const argumentsRecord = tool?.arguments as Record<string, unknown> | undefined;
-    const hasInvalidExecutionPath =
-      tool?.toolId !== 'p1_employee' ||
-      tool.employeeId !== execution.managerEmployeeId ||
-      argumentsRecord?.action !== 'run' ||
-      argumentsRecord.taskId !== taskId ||
-      argumentsRecord.employee_id !== execution.employeeId;
-    if (hasInvalidExecutionPath) return null;
-    const admission = migrateAndValidatePersistedTaskDefinition(JSON.parse(JSON.stringify(stored)));
-    if (!admission.accepted) return null;
-    return (await this.getDelegatedTaskForExecution(taskId)) ?? null;
-  }
-
-  private readBundledTaskForExecution(taskId: string, workspaceId?: string): Task | null {
-    const normalizedTaskId = toTrimmedString(taskId);
-    if (!normalizedTaskId) {
-      return null;
-    }
-    const roots = Array.from(
-      new Set(
-        [
-          toTrimmedString(process.env.AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT),
-          typeof process.resourcesPath === 'string'
-            ? path.join(process.resourcesPath, 'workspaces')
-            : undefined,
-          path.join(process.cwd(), 'resources', 'workspaces'),
-        ].filter((value): value is string => Boolean(value))
-      )
-    );
-    const cacheIdentity = JSON.stringify({
-      generationId: toTrimmedString(process.env.AGLIT_DEPLOY_GENERATION_ID) ?? null,
-      localDeviceId: toTrimmedString(process.env.AGLIT_MANAGED_DEVICE_ID) ?? null,
-      resourcesPath:
-        typeof process.resourcesPath === 'string' ? path.resolve(process.resourcesPath) : null,
-      roots: roots.map(root => path.resolve(root)),
-    });
-
-    if (this.bundledTaskExecutionCache?.identity !== cacheIdentity) {
-      this.bundledTaskExecutionCache = {
-        identity: cacheIdentity,
-        tasksById: this.readBundledTaskDefinitions(roots),
-      };
-    }
-
-    const cachedTask = this.bundledTaskExecutionCache.tasksById.get(normalizedTaskId);
-    if (!cachedTask) {
-      return null;
-    }
-
-    return normalizeTask({
-      ...(cloneBundledTaskDefinition(cachedTask) as Task),
-      id: normalizedTaskId,
-    });
-  }
-
-  private readBundledTaskDefinitions(roots: string[]): Map<string, Task> {
-    const candidateFiles: string[] = [];
-    const addWorkspaceTaskFiles = (parent: string) => {
-      try {
-        for (const entry of fs.readdirSync(parent, { withFileTypes: true }).slice(0, 200)) {
-          if (entry.isDirectory()) {
-            candidateFiles.push(path.join(parent, entry.name, 'tasks', 'tasks.json'));
-          }
-        }
-      } catch {
-        // Optional packaged resource root.
-      }
-    };
-    for (const root of roots) {
-      candidateFiles.push(path.join(root, 'tasks', 'tasks.json'));
-      addWorkspaceTaskFiles(root);
-      addWorkspaceTaskFiles(path.join(root, 'workspaces'));
-    }
-    const tasksById = new Map<string, Task>();
-    for (const filePath of Array.from(new Set(candidateFiles))) {
-      try {
-        if (!fs.existsSync(filePath)) continue;
-        const templates = JSON.parse(fs.readFileSync(filePath, 'utf8')) as unknown;
-        if (!Array.isArray(templates)) continue;
-        let metadata: Record<string, unknown> = {};
-        const metadataPath = path.join(path.dirname(path.dirname(filePath)), 'metadata.json');
-        try {
-          if (fs.existsSync(metadataPath)) {
-            metadata = asRecord(JSON.parse(fs.readFileSync(metadataPath, 'utf8'))) ?? {};
-          }
-        } catch {
-          // Missing or malformed roster metadata denies only manager-scoped templates.
-        }
-        const bundleTimestamp = fs.statSync(filePath).mtime.toISOString();
-        for (const value of templates) {
-          const record = asRecord(value);
-          const bundledTaskId = record ? toTrimmedString(record.id) : undefined;
-          const task = record ? asRecord(record.task) : null;
-          if (!record || !bundledTaskId || !task || tasksById.has(bundledTaskId)) continue;
-          if (
-            Array.isArray(metadata.retiredTaskIds) &&
-            metadata.retiredTaskIds.includes(bundledTaskId)
-          )
-            continue;
-          if (
-            !shouldInstallManagerTask({
-              task: record,
-              localDeviceId: process.env.AGLIT_MANAGED_DEVICE_ID,
-              teams: Array.isArray(metadata.employeeTeams) ? metadata.employeeTeams : [],
-              assignments: Array.isArray(metadata.deviceAssignments)
-                ? metadata.deviceAssignments
-                : [],
-              selectedAgents: null,
-            })
-          )
-            continue;
-          tasksById.set(bundledTaskId, {
-            ...task,
-            id: bundledTaskId,
-            createdAt: toTrimmedString(task.createdAt) ?? bundleTimestamp,
-            updatedAt:
-              toTrimmedString(task.updatedAt) ?? toTrimmedString(task.createdAt) ?? bundleTimestamp,
-          } as Task);
-        }
-      } catch {
-        // A malformed unrelated workspace bundle must not block exact task lookup.
-      }
-    }
-    return tasksById;
   }
 
   private createDefaultTrigger(): CreateTaskRequest['trigger'] {
@@ -3917,7 +3077,6 @@ export class TaskService {
     const now = new Date().toISOString();
     const payloadRecord = payload as Record<string, unknown>;
     const icon = taskHeaderIcon(payloadRecord.icon);
-    const workspaceId = (await resolveWorkspaceScope(this.storageManager, {})).workspaceId;
     if (
       payloadRecord.kind !== undefined &&
       !['task', 'project'].includes(String(payloadRecord.kind))
@@ -4019,7 +3178,6 @@ export class TaskService {
       nextRunAt: undefined,
     };
     const task = await this.assignTaskTicketFields(taskWithoutTicket, {
-      workspaceId,
       now,
     });
 
@@ -4067,38 +3225,6 @@ export class TaskService {
     }
   }
 
-  /**
-   * Called only after native registered-device/employee admission. Routing IDs are
-   * not authority: discover existing code-owned report tasks for that admitted owner.
-   * Local task creation already provisions its chat; this covers fresh device discovery.
-   */
-  async provisionReportChatsForDiscovery(admittedEmployeeId: string, onCreated?: () => void): Promise<boolean> {
-    const deviceId = toTrimmedString(process.env.AGLIT_MANAGED_DEVICE_ID);
-    if (!deviceId || !admittedEmployeeId) return false;
-    const snapshot = await getManagedResourcesSnapshot(this.storageManager);
-    const candidates = snapshot.tasks.filter(entry =>
-      entry.task.reportHandoffPolicy === 'hourly_persistent_chat' &&
-      entry.task.status === 'active' &&
-      getTaskDefinitionEmployeeId(entry.task) === admittedEmployeeId
-    ).slice(0, 32);
-    let created = false;
-    for (const candidate of candidates) {
-      // Re-read the canonical definition/runtime binding before any filesystem write.
-      const current = await this.getTaskForLifecycle(candidate.id);
-      if (!current || current.delegatedExecution || isTaskExpired(current) ||
-          current.status !== 'active' ||
-          current.reportHandoffPolicy !== 'hourly_persistent_chat' ||
-          getTaskDefinitionEmployeeId(current) !== admittedEmployeeId) continue;
-      const admission = validateTaskDefinition(current, { persisted: false });
-      if (!admission.accepted) continue;
-      await this.provisionManagedHourlyReportChat(admission.task, () => {
-        created = true;
-        onCreated?.();
-      });
-    }
-    return created;
-  }
-
   private async provisionHourlyReportChat(task: Task, onCreated?: () => void): Promise<Task> {
     if (task.reportHandoffPolicy !== 'hourly_persistent_chat') return task;
     const employeeId = getTaskDefinitionEmployeeId(task);
@@ -4119,16 +3245,6 @@ export class TaskService {
     });
     if (chat.created) onCreated?.();
     return { ...task, name: stableStandupTitle(task.name), chatSessionId: chat.sessionId };
-  }
-
-  private async provisionManagedHourlyReportChat(task: Task, onCreated?: () => void): Promise<Task> {
-    const ready = await this.provisionHourlyReportChat(task, onCreated);
-    if (ready.chatSessionId && ready.chatSessionId !== task.chatSessionId) {
-      // Managed definitions remain immutable. Only their authorized runtime chat binding
-      // is persisted, so the next timer sees the same target before launching a provider.
-      await this.updateTask(task.id, { chatSessionId: ready.chatSessionId });
-    }
-    return ready;
   }
 
   private async ensureTaskChatSession(task: Task): Promise<void> {
@@ -4160,11 +3276,6 @@ export class TaskService {
         throw new Error('Project not found');
       }
       if (task.chatSessionId) return task;
-      if (await isManagedTaskId(this.storageManager, taskId)) {
-        const updated = await this.updateTask(taskId, { chatSessionId: randomUUID() });
-        await this.ensureTaskChatSession(updated);
-        return updated;
-      }
       return this.updateTask(taskId, { kind: 'project' });
     })();
     this.projectChatComputations.set(taskId, computation);
@@ -4306,7 +3417,6 @@ export class TaskService {
       return null;
     }
 
-    const workspaceId = (await resolveWorkspaceScope(this.storageManager, {})).workspaceId;
     const requestedByEmail = toTrimmedString(params.requestedByEmail)?.toLowerCase();
     const parentTaskId = toOptionalTaskId(params.parentTaskId);
     const blockedByTaskIds = toTaskIdList(params.blockedByTaskIds);
@@ -4363,7 +3473,7 @@ export class TaskService {
               ...(blockedByTaskIds !== undefined ? { blockedByTaskIds } : {}),
               updatedAt: now,
             } as Task,
-            { workspaceId, now }
+            { now }
           )
         : sourceTask;
 
@@ -4428,7 +3538,7 @@ export class TaskService {
               ...(blockedByTaskIds !== undefined ? { blockedByTaskIds } : {}),
               updatedAt: now,
             } as Task,
-            { workspaceId, now }
+            { now }
           )
         : existing;
 
@@ -4486,7 +3596,6 @@ export class TaskService {
       nextRunAt: undefined,
     } as Task;
     const task = await this.assignTaskTicketFields(taskWithoutTicket, {
-      workspaceId,
       now,
     });
     await this.storageManager.put(TASK_DATABASE, this.getTaskKey(id), task);
@@ -4510,15 +3619,9 @@ export class TaskService {
   async assignTaskToProject(
     taskId: string,
     projectId: string,
-    authorizedWorkspaceId: string
+    authorizedEmployeeId: string
   ): Promise<Task> {
-    const configuredTeam = await resolveWorkspaceScope(this.storageManager, {});
-    if (!authorizedWorkspaceId || configuredTeam.workspaceId !== authorizedWorkspaceId)
-      throw new Error('Project assignment requires the configured team');
     const canonicalTaskId = await this.resolveCanonicalTaskId(taskId);
-    if (await isManagedTaskId(this.storageManager, canonicalTaskId)) {
-      throw new Error('Managed pointer references cannot be assigned to projects locally');
-    }
     // Keep persisted historical fields intact; lifecycle/list projections normalize old records.
     const records = await this.storageManager.entries<Task>(TASK_DATABASE, TASK_KEY_PREFIX);
     const tasks = records.map(([, task]) => task);
@@ -4529,14 +3632,11 @@ export class TaskService {
       tasks,
       root,
       project,
-      authorizedWorkspaceId,
+      authorizedEmployeeId,
       new Date().toISOString()
     );
     // Validate every reachable record before the first metadata write.
     for (const task of updates) {
-      if (await isManagedTaskId(this.storageManager, task.id)) {
-        throw new Error('Managed pointer references cannot be assigned to projects locally');
-      }
     }
     for (const task of updates) {
       await this.storageManager.put(TASK_DATABASE, this.getTaskKey(task.id), task);
@@ -4548,13 +3648,12 @@ export class TaskService {
   /** Advance a consumed occurrence only while its persisted definition/runtime is unchanged. */
   async advanceTaskNextRunIfCurrent(task: Task, nextRunAt: string | null): Promise<boolean> {
     const taskId = await this.resolveCanonicalTaskId(task.id);
-    const managed = await isManagedTaskId(this.storageManager, taskId);
-    const namespace = managed ? MANAGED_TASK_RUNTIME_DATABASE : TASK_DATABASE;
-    const key = managed ? this.getManagedTaskRuntimeKey(taskId) : this.getTaskKey(taskId);
+    const namespace = TASK_DATABASE;
+    const key = this.getTaskKey(taskId);
     // This bounded read also imports a legacy namespace before the conditional SQLite write.
     const stored = await this.storageManager.get<Task>(namespace, key);
     if (!stored) return false;
-    const current = managed ? this.applyManagedTaskRuntimeState(task, stored) : normalizeTask(stored);
+    const current = normalizeTask(stored);
     if (
       current.nextRunAt !== task.nextRunAt ||
       current.status !== task.status ||
@@ -4586,12 +3685,11 @@ export class TaskService {
     nextRunAt: string | null, status: 'active' | 'completed'): Promise<boolean> {
     const controller = await new AideControllerService(this.storageManager).active(task.id);
     if (!controller || controller.root.runId !== runId || controller.terminal !== 'accepted') return false;
-    const managed = await isManagedTaskId(this.storageManager, task.id);
-    const namespace = managed ? MANAGED_TASK_RUNTIME_DATABASE : TASK_DATABASE;
-    const key = managed ? this.getManagedTaskRuntimeKey(task.id) : this.getTaskKey(task.id);
+    const namespace = TASK_DATABASE;
+    const key = this.getTaskKey(task.id);
     const stored = await this.storageManager.get<Task>(namespace, key);
     if (!stored) return false;
-    const current = managed ? this.applyManagedTaskRuntimeState(task, stored) : normalizeTask(stored);
+    const current = normalizeTask(stored);
     if (current.status !== 'active' || current.updatedAt !== task.updatedAt ||
         aideTaskDefinitionSha256(current) !== controller.definitionSha256) return false;
     const updated = { ...stored, status, nextRunAt: nextRunAt ?? undefined,
@@ -4624,7 +3722,6 @@ export class TaskService {
       throw new Error('Invalid task attentionReason');
     }
     const canonicalTaskId = await this.resolveCanonicalTaskId(taskId);
-    const managedTask = await isManagedTaskId(this.storageManager, canonicalTaskId);
     if (updates.status === 'completed' && updates.resolution !== 'cancelled') {
       const controller = await new AideControllerService(this.storageManager).active(canonicalTaskId);
       if (controller) {
@@ -4632,127 +3729,6 @@ export class TaskService {
         if (!controller.terminal || run?.state !== 'succeeded')
           throw new Error('Original AIDE goal awaits atomic independent acceptance; pause it to stop work');
       }
-    }
-    if (managedTask) {
-      const providedKeys = Object.entries(updates)
-        .filter(([, value]) => value !== undefined)
-        .map(([key]) => key);
-      const updateRecord = updates as Record<string, unknown>;
-      const chatSessionId =
-        updateRecord.chatSessionId === undefined
-          ? undefined
-          : toTrimmedString(updateRecord.chatSessionId);
-      const disallowed = providedKeys.filter(
-        key =>
-          key !== 'nextRunAt' &&
-          key !== 'status' &&
-          key !== 'chatSessionId' &&
-          key !== 'priority' &&
-          key !== 'complexity' &&
-          key !== 'resolution' &&
-          key !== 'resolutionNote' &&
-          key !== 'completionArtifacts' &&
-          key !== 'attentionReason' &&
-          key !== 'waitingReason' &&
-          key !== 'waitingResourceKey' &&
-          key !== 'waitingCondition'
-      );
-      if (disallowed.length > 0) {
-        throw new Error(
-          `Task "${taskId}" is managed by an Aglit pointer reference and is read-only. Open the Aglits page to update the source reference.`
-        );
-      }
-
-      for (const key of ['waitingReason', 'waitingResourceKey'] as const) {
-        const value = updateRecord[key];
-        if (value !== undefined && value !== null && typeof value !== 'string') {
-          throw new Error(`Invalid task ${key}`);
-        }
-      }
-      const waitingCondition = updateRecord.waitingCondition;
-      if (waitingCondition !== undefined && waitingCondition !== null &&
-          (typeof waitingCondition !== 'object' || Array.isArray(waitingCondition))) {
-        throw new Error('Invalid task waitingCondition');
-      }
-
-      const existing = await this.getTaskForLifecycle(canonicalTaskId);
-      if (!existing) {
-        throw new Error(`Task not found: ${taskId}`);
-      }
-      if (providedKeys.length === 0) {
-        return existing;
-      }
-
-      const now = new Date().toISOString();
-      const runtime = (await this.getManagedTaskRuntimeState(canonicalTaskId)) ?? {
-        updatedAt: now,
-      };
-      const requestedResolution =
-        updateRecord.resolution === undefined
-          ? undefined
-          : toOptionalTaskResolution(updateRecord.resolution);
-      const nextStatus = (
-        requestedResolution ? 'completed' : (updates.status ??
-          (updates.attentionReason?.trim() && existing.status === 'completed'
-            ? 'active' : runtime.status ?? existing.status))
-      ) as TaskStatus;
-      const nextRuntime: ManagedTaskRuntimeState = {
-        ...runtime,
-        ...(completionArtifacts !== undefined ? { completionArtifacts } : {}),
-        status: nextStatus,
-        ...(nextStatus === 'completed'
-          ? { attentionReason: null }
-          : updates.attentionReason !== undefined
-            ? { attentionReason: updates.attentionReason?.trim() ?? null }
-            : {}),
-        ...(updates.nextRunAt !== undefined ? { nextRunAt: updates.nextRunAt ?? undefined } : {}),
-        ...(updates.complexity !== undefined
-          ? { complexity: taskComplexity(updates.complexity) }
-          : {}),
-        ...(updateRecord.priority !== undefined
-          ? { priority: toOptionalTaskPriority(updateRecord.priority) }
-          : {}),
-        ...(updateRecord.resolution !== undefined ? { resolution: requestedResolution } : {}),
-        ...(updateRecord.resolutionNote !== undefined
-          ? { resolutionNote: toOptionalResolutionNote(updateRecord.resolutionNote) }
-          : {}),
-        ...(updateRecord.chatSessionId !== undefined
-          ? { chatSessionId: chatSessionId ?? undefined }
-          : {}),
-        // Waiting state belongs to this device's run, not the immutable source task.
-        // Keep explicit nulls so continuation clears any previously projected wait.
-        ...(updates.waitingReason !== undefined ? { waitingReason: toTrimmedString(updates.waitingReason) ?? null } : {}),
-        ...(updates.waitingResourceKey !== undefined ? { waitingResourceKey: toTrimmedString(updates.waitingResourceKey) ?? null } : {}),
-        ...(updates.waitingCondition !== undefined ? { waitingCondition: waitingCondition as Task['waitingCondition'] } : {}),
-        updatedAt: now,
-      };
-      if (nextStatus !== 'completed' && updateRecord.resolution === undefined) {
-        delete nextRuntime.resolution;
-        delete nextRuntime.resolutionNote;
-      }
-      if (updates.nextRunAt === null) {
-        delete nextRuntime.nextRunAt;
-      }
-      if (updateRecord.priority === null || updateRecord.priority === '') {
-        delete nextRuntime.priority;
-      }
-      if (updateRecord.resolution === null || updateRecord.resolution === '') {
-        delete nextRuntime.resolution;
-      }
-      if (!nextRuntime.resolution) {
-        delete nextRuntime.resolutionNote;
-      }
-      if (updateRecord.resolutionNote === null || updateRecord.resolutionNote === '') {
-        delete nextRuntime.resolutionNote;
-      }
-      if (updateRecord.chatSessionId !== undefined && !chatSessionId) {
-        delete nextRuntime.chatSessionId;
-      }
-      await this.putManagedTaskRuntimeState(canonicalTaskId, nextRuntime);
-      this.clearTaskListCache();
-      const committedTask = this.applyManagedTaskRuntimeState(existing, nextRuntime);
-      this.recordTaskLifecycle(committedTask, existing.status);
-      return committedTask;
     }
 
     const existing = await this.getTaskForLifecycle(canonicalTaskId);
@@ -4763,7 +3739,6 @@ export class TaskService {
 
     const now = new Date().toISOString();
     const updateRecord = updates as Record<string, unknown>;
-    const workspaceId = (await resolveWorkspaceScope(this.storageManager, {})).workspaceId;
     let chatSessionId =
       updateRecord.chatSessionId === undefined
         ? toTrimmedString((existing as Record<string, unknown>).chatSessionId)
@@ -4928,7 +3903,6 @@ export class TaskService {
       delete (mergedWithoutTicket as Record<string, unknown>).allowedNotificationRecipientEmails;
     }
     const merged = await this.assignTaskTicketFields(mergedWithoutTicket, {
-      workspaceId,
       now,
     });
     let ready = merged;
@@ -4955,11 +3929,6 @@ export class TaskService {
   async deleteTask(taskId: string): Promise<void> {
     const canonicalTaskId = await this.resolveCanonicalTaskId(taskId);
     const { primaryKey, legacyKeys } = await this.resolveEmailTriggerRuntimeKeys(canonicalTaskId);
-    if (await isManagedTaskId(this.storageManager, canonicalTaskId)) {
-      throw new Error(
-        `Task "${taskId}" is managed by an Aglit pointer reference and cannot be deleted locally.`
-      );
-    }
 
     await this.storageManager.delete(TASK_DATABASE, this.getTaskKey(canonicalTaskId));
 
@@ -5154,8 +4123,7 @@ export class TaskService {
     taskId: string,
     partialRun: Partial<TaskRunDetail> & Pick<TaskRunDetail, 'status'> & { chatSessionId?: string }
   ): Promise<TaskRunDetail> {
-    const directBundledTask = this.readBundledTaskForExecution(taskId);
-    const canonicalTaskId = directBundledTask ? taskId : await this.resolveCanonicalTaskId(taskId);
+    const canonicalTaskId = await this.resolveCanonicalTaskId(taskId);
     const task = await this.getTaskForLifecycle(canonicalTaskId);
     if (!task) {
       throw new Error(`Task not found: ${taskId}`);
@@ -5225,9 +4193,8 @@ export class TaskService {
     const recordedLastRunAt = shouldRecordLastRunAt
       ? (run.finishedAt ?? run.startedAt)
       : task.lastRunAt;
-    const managedTask = await isManagedTaskId(this.storageManager, canonicalTaskId);
     let updatedTask: Task;
-    if (!managedTask) {
+{
       updatedTask = {
         ...task,
         lastRunAt: recordedLastRunAt,
@@ -5248,28 +4215,6 @@ export class TaskService {
 
       await this.storageManager.put(TASK_DATABASE, this.getTaskKey(canonicalTaskId), updatedTask);
       this.clearTaskListCache();
-    } else {
-      const runtime = (await this.getManagedTaskRuntimeState(canonicalTaskId)) ?? {
-        updatedAt: now,
-      };
-      const nextRuntime: ManagedTaskRuntimeState = {
-        ...runtime,
-        lastRunAt: shouldRecordLastRunAt ? (run.finishedAt ?? run.startedAt) : runtime.lastRunAt,
-        latestRunStatus: run.status,
-        latestRunStartedAt: run.startedAt,
-        latestRunFinishedAt: run.finishedAt,
-        latestRunSummary: run.summary,
-        ...(canonicalTaskChatSessionId ? { chatSessionId: canonicalTaskChatSessionId } : {}),
-        ...(resolvedChatSessionId
-          ? { latestRunChatSessionId: resolvedChatSessionId }
-          : canonicalTaskChatSessionId
-            ? { latestRunChatSessionId: canonicalTaskChatSessionId }
-            : {}),
-        updatedAt: now,
-      };
-      await this.putManagedTaskRuntimeState(canonicalTaskId, nextRuntime);
-      this.clearTaskListCache();
-      updatedTask = this.applyManagedTaskRuntimeState(task, nextRuntime);
     }
 
     void this.emitTaskUpdate(updatedTask, run).catch(error => {

@@ -1,18 +1,21 @@
 import type { Task } from '@aglit-ai/types';
+import { getTaskDefinitionEmployeeId } from './task-definition-contract';
 
 /** Called only after TaskTool has authorized the local task and resolved its accessible project. */
 export function planTaskProjectAssignment(
   tasks: readonly Task[],
   root: Task,
   project: Task,
-  authorizedWorkspaceId: string,
+  authorizedEmployeeId: string,
   now: string
 ): Task[] {
   if (
-    !authorizedWorkspaceId ||
+    !authorizedEmployeeId ||
+    getTaskDefinitionEmployeeId(root) !== authorizedEmployeeId ||
+    getTaskDefinitionEmployeeId(project) !== authorizedEmployeeId ||
     project.kind !== 'project'
   ) {
-    throw new Error('Project is outside the authorized workspace');
+    throw new Error('Project belongs to another employee');
   }
   if (root.kind === 'project' || root.id === project.id) {
     throw new Error('Projects cannot be child tasks');
@@ -40,8 +43,8 @@ export function planTaskProjectAssignment(
     const task = pending.shift()!;
     if (seen.has(task.id)) throw new Error('Task parent cycle prevents project assignment');
     seen.add(task.id);
-    if (task.kind === 'project' || (task as Task & { managedSource?: unknown }).managedSource) {
-      throw new Error('Managed pointer references and projects cannot be adopted as child tasks');
+    if (task.kind === 'project' || getTaskDefinitionEmployeeId(task) !== authorizedEmployeeId) {
+      throw new Error('Only tasks owned by this employee can be assigned to this project');
     }
     if ('workspaceId' in task || (task.id === root.id && task.parentTaskId !== project.id)) {
       // This operation is planning metadata only. Do not normalize tickets, identity, schedules,

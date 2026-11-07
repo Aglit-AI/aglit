@@ -49,7 +49,6 @@ const TOOL_ACTION_REASONS: Record<string, Record<string, string>> = {
     get_run: 'Getting task run details',
     list: 'Listing tasks',
     list_runs: 'Listing task runs',
-    summarize_workspace: 'Summarizing workspace tasks',
   },
   p1_employee: {
     list: 'Listing employees',

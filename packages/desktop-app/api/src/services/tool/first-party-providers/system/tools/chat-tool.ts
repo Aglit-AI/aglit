@@ -576,9 +576,9 @@ export class ChatTool extends ChatInvocationTool {
             normalizedArgs,
             { deviceId: getLocalSessionDeviceId() },
             async identifier =>
-              (await taskService.getTaskForLifecycle(identifier, configuredTeamId)) ??
+              (await taskService.getTaskForLifecycle(identifier)) ??
               (/^[A-Za-z][A-Za-z0-9]*-\d+$/.test(identifier)
-                ? taskService.resolveTaskByTicketId(identifier.toUpperCase(), configuredTeamId)
+                ? taskService.resolveTaskByTicketId(identifier.toUpperCase())
                 : null)
           );
           if (resolvedArgs !== normalizedArgs) {
@@ -801,7 +801,7 @@ export class ChatTool extends ChatInvocationTool {
               context,
               await container
                 .resolve(TaskService)
-                .getTaskForExecution(employeeReportScope.taskId, await getConfiguredTeamId(container.resolve(FileStorageManager))),
+                .getTaskForExecution(employeeReportScope.taskId),
               employeeId,
               sessionId
             )
