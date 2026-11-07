@@ -5,7 +5,6 @@ import * as path from 'path';
 import { randomUUID } from 'crypto';
 
 import { PathManager } from '../../utils/path-manager';
-import { getManagedResourcesSnapshot } from '../workspace/workspace-service';
 import { container } from 'tsyringe';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { SEED_SKILL_PRESETS } from './seed-skill-presets';
@@ -747,12 +746,6 @@ export async function listGlobalSkills(): Promise<GlobalSkillRecord[]> {
     mergedById.set(skill.id, enrichSkillDisplay(skill));
   });
 
-  const snapshot = await getManagedResourcesSnapshot(getStorageManager());
-  snapshot.skills.forEach(entry => {
-    const managedSkill = enrichSkillDisplay(entry.skill as unknown as GlobalSkillRecord);
-    if (!mergedById.has(managedSkill.id)) mergedById.set(managedSkill.id, managedSkill);
-  });
-
   return inheritCodeManagedRootSkills(Array.from(mergedById.values()));
 }
 
@@ -767,11 +760,6 @@ export async function getGlobalSkill(skillId: string): Promise<GlobalSkillRecord
   const root = getCodeManagedRootSkills().find(skill => skill.id === normalizedId);
   if (root) {
     return enrichSkillDisplay({ ...root, actions: root.actions ?? [], readOnly: false });
-  }
-  const snapshot = await getManagedResourcesSnapshot(getStorageManager());
-  const managed = snapshot.skills.find(entry => entry.id === normalizedId);
-  if (managed) {
-    return enrichSkillDisplay({ ...managed.skill as unknown as GlobalSkillRecord, readOnly: false });
   }
   return null;
 }

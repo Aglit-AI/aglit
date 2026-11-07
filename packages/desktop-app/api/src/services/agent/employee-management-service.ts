@@ -1,7 +1,4 @@
 import { readInstalledEmployeeIdentity, writeInstalledEmployeeIdentity, assertInstalledEmployeeOwner } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
-import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
-import { resolveKeyBoundEmployeeScope } from '../devices/employee-device-scope';
-import { managedRuntimeRegistry } from '../core/managed-runtime-data';
 import { readCustomerGuestLocalOwner, matchesCustomerGuestLocalConfigurationReceipt } from '../user/customer-guest-local-owner';
 import { readRemoteDeviceIdentity } from '../remote/remote-device-identity';
 import { isSourceDevelopmentSdkRuntime } from '../../../source-development-sdk-operator';
@@ -19,7 +16,6 @@ import { ToolsProviderService } from '../tool/tools-provider-service';
 import { PausedToolService, PendingApprovalEntry } from '../../runtime/desktop-approvals';
 import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
 import { PushNotificationService } from '../remote/push-notification-service';
-import { getManagedResourcesSnapshot, getManagedWorkspaceAgent, isManagedEmployeeId } from '../workspace/workspace-service';
 import type { RemoteAccessService } from '../remote/remote-access-service';
 import { UserInformationService } from '../user/user-information-service';
 import { type ApprovalIntentClassification } from '../voice/approval-intent-classifier';
@@ -30,94 +26,8 @@ import { EmployeeToolApprovalPolicy } from './employee-tool-approval-policy';
 import { EmployeeToolApprovals } from './employee-tool-approvals';
 import { EmployeeToolHistory } from './employee-tool-history';
 import { EmployeeNotifications } from './employee-notifications';
-import { SystemSettingsServiceLike, verboseLog, managedAgentMatchesLookupId } from './employee-tool-support';
+import { SystemSettingsServiceLike, verboseLog } from './employee-tool-support';
 
-
-
-const buildManagedOriginKey = (slug: unknown, resourceId: unknown): string | null => {
-  if (typeof slug !== 'string' || typeof resourceId !== 'string') {
-    return null;
-  }
-  const normalizedSlug = slug.trim().toLowerCase();
-  const normalizedResourceId = resourceId.trim();
-  if (!normalizedSlug || !normalizedResourceId) {
-    return null;
-  }
-  return `${normalizedSlug}:${normalizedResourceId}`;
-};
-
-
-const deriveManagedSlugFromImportSource = (sourceUrl: unknown): string | null => {
-  if (typeof sourceUrl !== 'string') {
-    return null;
-  }
-  const trimmed = sourceUrl.trim();
-  if (!trimmed) {
-    return null;
-  }
-  if (trimmed.startsWith('package:')) {
-    const packageName = trimmed.slice('package:'.length).trim();
-    if (!packageName) {
-      return null;
-    }
-    const segments = packageName.split('/').filter(Boolean);
-    return segments.length > 0 ? segments[segments.length - 1].toLowerCase() : null;
-  }
-  try {
-    const parsed = new URL(trimmed);
-    const slug = parsed.searchParams.get('slug');
-    return slug && slug.trim().length > 0 ? slug.trim().toLowerCase() : null;
-  } catch {
-    return null;
-  }
-};
-
-
-const getManagedOriginKeyFromAgent = (agent: AgentConfig | null | undefined): string | null => {
-  if (!agent || typeof agent !== 'object') {
-    return null;
-  }
-
-  const managedSource = (agent as any)?.managedSource as Record<string, unknown> | undefined;
-  const managedOriginKey = buildManagedOriginKey(managedSource?.slug, managedSource?.resourceId);
-  if (managedOriginKey) {
-    return managedOriginKey;
-  }
-
-  const importSource = (agent as any)?.importSource as Record<string, unknown> | undefined;
-  const importEmployeeId =
-    typeof importSource?.employeeId === 'string' ? importSource.employeeId.trim() : '';
-  const importSlug = deriveManagedSlugFromImportSource(importSource?.sourceUrl);
-  return buildManagedOriginKey(importSlug, importEmployeeId);
-};
-
-
-const getManagedOriginKeyFromManagedEntry = (entry: {
-  id: string;
-  agent: AgentConfig;
-  source?: { slug?: string | null };
-}): string | null => {
-  const importSource = (entry.agent as any)?.importSource as Record<string, unknown> | undefined;
-  const originalEmployeeId = typeof importSource?.employeeId === 'string' ? importSource.employeeId : '';
-  return (
-    buildManagedOriginKey(entry.source?.slug, originalEmployeeId) ||
-    buildManagedOriginKey(entry.source?.slug, entry.id) ||
-    getManagedOriginKeyFromAgent(entry.agent)
-  );
-};
-
-
-
-const mergeManagedAgentWithPersistedState = (
-  managedAgent: AgentConfig,
-  persistedAgent: AgentConfig
-): AgentConfig => {
-  return {
-    ...managedAgent,
-    ...persistedAgent,
-    id: managedAgent.id,
-  };
-};
 
 
 // Cache for resolved agent configs to avoid redundant hydration
@@ -462,28 +372,7 @@ export class EmployeeManagementService {
       if (persistedAgent.deletedAt) {
         return null;
       }
-      if (employeeId !== ROOT_EMPLOYEE_ID) {
-        const managedSnapshot = await this.getManagedSnapshotSafely(`getRawAgentById:${employeeId}`);
-        const managedAgent = managedSnapshot.agents.find(entry =>
-          managedAgentMatchesLookupId(entry, employeeId)
-        );
-        if (managedAgent) {
-          return this.normalizeAgentToolContext(
-            mergeManagedAgentWithPersistedState(managedAgent.agent, persistedAgent)
-          );
-        }
-      }
       return this.normalizeAgentToolContext(persistedAgent);
-    }
-
-    if (employeeId !== ROOT_EMPLOYEE_ID) {
-      const managedSnapshot = await this.getManagedSnapshotSafely(`getRawAgentById:${employeeId}`);
-      const managedAgent = managedSnapshot.agents.find(entry =>
-        managedAgentMatchesLookupId(entry, employeeId)
-      );
-      if (managedAgent) {
-        return this.normalizeAgentToolContext(managedAgent.agent);
-      }
     }
 
     if (!options?.skipReload) {
@@ -495,33 +384,9 @@ export class EmployeeManagementService {
   }
 
 
-  private async getManagedSnapshotSafely(
-    context: string
-  ): Promise<Awaited<ReturnType<typeof getManagedResourcesSnapshot>>> {
-    try {
-      return await getManagedResourcesSnapshot(this.storageManager);
-    } catch (error) {
-      console.warn(
-        `⚠️ [EmployeeManagement] Managed resources snapshot failed during ${context}; continuing without managed resources:`,
-        error instanceof Error ? error.message : error
-      );
-      return {
-        generatedAt: new Date().toISOString(),
-        references: [],
-        agents: [],
-        tasks: [],
-        customTools: [],
-        skills: [],
-        widgets: [],
-        conflicts: [],
-      };
-    }
-  }
-
-
   // Get all agents (excludes hidden agents by default)
   async getAllAgents(includeHidden: boolean = false): Promise<AgentConfig[]> {
-    // Employee records come from persisted profiles and managed installations.
+    // Employee records come from persisted installation profiles.
     const agentMap = new Map<string, AgentConfig>();
     Array.from(this.userCreatedAgents.values()).forEach(agent => {
       if (agent.deletedAt) {
@@ -530,58 +395,6 @@ export class EmployeeManagementService {
         agentMap.set(agent.id, agent);
       }
     });
-
-    const managedOriginToEmployeeId = new Map<string, string>();
-    for (const [employeeId, agent] of agentMap.entries()) {
-      const managedOriginKey = getManagedOriginKeyFromAgent(agent);
-      if (managedOriginKey) {
-        managedOriginToEmployeeId.set(managedOriginKey, employeeId);
-      }
-    }
-
-    const managedSnapshot = await this.getManagedSnapshotSafely('getAllAgents');
-    for (const managedAgent of managedSnapshot.agents) {
-      const managedConfig = managedAgent.agent;
-      if (!managedConfig || typeof managedConfig.id !== 'string') {
-        continue;
-      }
-
-      const originKey = getManagedOriginKeyFromManagedEntry(managedAgent);
-      if (originKey) {
-        const existingEmployeeId = managedOriginToEmployeeId.get(originKey);
-        if (existingEmployeeId) {
-          const existingAgent = agentMap.get(existingEmployeeId);
-          if (existingAgent) {
-            if (existingEmployeeId !== managedConfig.id) {
-              agentMap.delete(existingEmployeeId);
-            }
-            agentMap.set(
-              managedConfig.id,
-              mergeManagedAgentWithPersistedState(managedConfig, existingAgent)
-            );
-            managedOriginToEmployeeId.set(originKey, managedConfig.id);
-          }
-          continue;
-        }
-      }
-
-      const existingById = agentMap.get(managedConfig.id);
-      if (existingById) {
-        agentMap.set(
-          managedConfig.id,
-          mergeManagedAgentWithPersistedState(managedConfig, existingById)
-        );
-        if (originKey) {
-          managedOriginToEmployeeId.set(originKey, managedConfig.id);
-        }
-        continue;
-      }
-
-      agentMap.set(managedConfig.id, managedConfig);
-      if (originKey) {
-        managedOriginToEmployeeId.set(originKey, managedConfig.id);
-      }
-    }
 
     const identity = readInstalledEmployeeIdentity(this.storageManager.userDataPath);
     agentMap.delete(ROOT_EMPLOYEE_ID);
@@ -659,13 +472,6 @@ export class EmployeeManagementService {
         if (!matchesCustomerGuestLocalConfigurationReceipt(configured, localOwner))
           throw new Error('Installed employee assignment unavailable');
         id = configured!.employeeId;
-      } else {
-        const deviceId = getLocalSessionDeviceId();
-        if (managedRuntimeRegistry.length > 0) {
-          const installed = await resolveKeyBoundEmployeeScope(this.storageManager, deviceId);
-          if (!installed) throw new Error('Installed employee assignment unavailable');
-          id = installed.employeeId;
-        }
       }
     }
     if (!id || id === ROOT_EMPLOYEE_ID) throw new Error('Persistent installed employee assignment unavailable');
@@ -713,27 +519,6 @@ export class EmployeeManagementService {
     }
 
     return null;
-  }
-
-
-  async getManagedAgentForWorkspace(
-    workspaceId: string,
-    employeeId: string,
-    options?: { skipProviderHydration?: boolean }
-  ): Promise<AgentConfig | null> {
-    const managed = await getManagedWorkspaceAgent(this.storageManager, workspaceId, employeeId);
-    if (!managed) {
-      return null;
-    }
-    const profile = managed;
-    const hydrated = await this.applyReasonRequirementToSystemPrompt(
-      await this.hydrateRootAgentTools(profile, {
-        skipProviderHydration: options?.skipProviderHydration,
-      })
-    );
-    const result = this.ensureAlwaysEnabledTools(hydrated);
-    // Workspace-scoped resolution must not populate the unscoped agent cache.
-    return result;
   }
 
 
@@ -1126,11 +911,7 @@ export class EmployeeManagementService {
 
   // Delete an agent configuration
   async deleteAgent(employeeId: string): Promise<boolean> {
-    if (await isManagedEmployeeId(this.storageManager, employeeId)) {
-      throw new Error(
-        `Agent "${employeeId}" is managed by an Aglit pointer reference and cannot be deleted locally.`
-      );
-    }
+
 
     // root-agent cannot be deleted
     if (this.isRootAgent(employeeId)) {

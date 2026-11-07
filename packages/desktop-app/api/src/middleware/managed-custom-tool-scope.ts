@@ -13,7 +13,6 @@ export async function assertManagedCustomToolScope(input: {
   storage: FileStorageManager;
   employeeId: string;
   deviceId: string;
-  workspaceId: string;
   sessionId: string;
   toolId: string;
   args: Record<string, unknown>;
@@ -21,12 +20,12 @@ export async function assertManagedCustomToolScope(input: {
   assertCanonicalChatScope({userDataPath:input.storage.userDataPath,sessionId:input.sessionId,
     authorizedEmployeeId:input.employeeId,authorizedDeviceId:input.deviceId,requirePersistedScope:true});
   // Resolve current code-owned configuration, including its normal inheritance.
-  // Catalog selection does not grant execution authority; current workspace identity does.
+  // The current installed employee profile owns its configured tools.
   const { EmployeeManagementService } = await import('../services/agent/employee-management-service');
-  const agent = await container.resolve(EmployeeManagementService).getManagedAgentForWorkspace(
-    input.workspaceId, input.employeeId, { skipProviderHydration: true });
-  if (!agent || agent.id !== input.employeeId)
-    throw Error('Current managed workspace agent required');
+  const agent = await container.resolve(EmployeeManagementService).getAgent(
+    input.employeeId, { skipProviderHydration: true });
+  if (!agent || agent.id !== input.employeeId || !agent.toolIds?.some(id => id === input.toolId))
+    throw Error('Current employee tool configuration required');
   const tool = await container.resolve(ToolsProviderService).getTool(input.toolId);
   if (!tool || tool.id !== input.toolId || tool.name !== input.toolId || tool.providerType !== 'local')
     throw Error('Exact registered custom tool required');

@@ -25,7 +25,6 @@ import { buildGeneratedToolInputError } from '../tool/tool-input-error';
 import { normalizeCustomBrowserToolInput, validateGeneratedToolInput } from '../tool/tool-input-schema-validation';
 import { TaskService } from '../task/task-service';
 import { PausedToolService, PendingApprovalEntry } from '../../runtime/desktop-approvals';
-import { getManagedResourcesSnapshot, getManagedWorkspaceAgent } from '../workspace/workspace-service';
 import { hasCanonicalApprovalPreview, resolveSessionScopedApprovalImage } from './approval-image-policy';
 import { captureApprovalNotificationWithDeadline, createApprovalNotificationPreview } from './approval-notification-preview';
 import { ROOT_EMPLOYEE_ID } from './system/root-agent';
@@ -38,7 +37,7 @@ import type { EmployeeToolApprovalPolicy } from './employee-tool-approval-policy
 import type { EmployeeToolApprovals } from './employee-tool-approvals';
 import type { EmployeeToolHistory } from './employee-tool-history';
 import type { EmployeeNotifications } from './employee-notifications';
-import { SystemSettingsServiceLike, verboseLog, customToolPreviewDebugLog, normalizeToolIdentifier, normalizeOptionalString, resolveWebsiteFaviconUrl, splitToolPreviewPayloadMeta, sanitizeToolReasonText, normalizeApprovalPrompt, buildApprovalRequest, managedAgentMatchesLookupId } from './employee-tool-support';
+import { SystemSettingsServiceLike, verboseLog, customToolPreviewDebugLog, normalizeToolIdentifier, normalizeOptionalString, resolveWebsiteFaviconUrl, splitToolPreviewPayloadMeta, sanitizeToolReasonText, normalizeApprovalPrompt, buildApprovalRequest } from './employee-tool-support';
 
 
 class DuplicateToolExecutionIdError extends Error {
@@ -571,24 +570,6 @@ export class EmployeeToolExecution {
             employeeId,
           });
         const sessionConfig = readSessionConfig(agentRecoverySessionPath);
-        const workspaceId =
-          typeof sessionConfig?.workspaceId === 'string' ? sessionConfig.workspaceId.trim() : '';
-        if (workspaceId) {
-          const managedAgent = await getManagedWorkspaceAgent(
-            this.ports.storageManager,
-            workspaceId,
-            employeeId
-          );
-          if (managedAgent) {
-            const profile = managedAgent;
-            agentConfig = this.ports.ensureAlwaysEnabledTools(
-              await this.ports.applyReasonRequirementToSystemPrompt(
-                await this.ports.hydrateRootAgentTools(profile)
-              )
-            );
-          }
-        }
-
         if (!agentConfig) {
           const canonicalAgentSnapshotPath = getSessionAgentFilePath(agentRecoverySessionPath);
           const configuredAgentSnapshotPath =
@@ -647,30 +628,6 @@ export class EmployeeToolExecution {
               version: sessionConfig?.agentVersion ?? undefined,
             } as AgentConfig);
           }
-        }
-      }
-
-      if (!agentConfig && employeeId !== ROOT_EMPLOYEE_ID) {
-        try {
-          const refreshedManagedSnapshot = await getManagedResourcesSnapshot(this.ports.storageManager, {
-            bustCache: true,
-          });
-          const managedAgent = refreshedManagedSnapshot.agents.find(entry =>
-            managedAgentMatchesLookupId(entry, employeeId)
-          );
-          if (managedAgent) {
-            const profile = managedAgent.agent;
-            agentConfig = this.ports.ensureAlwaysEnabledTools(
-              await this.ports.applyReasonRequirementToSystemPrompt(
-                await this.ports.hydrateRootAgentTools(profile)
-              )
-            );
-          }
-        } catch (error) {
-          console.warn(
-            `⚠️ [EmployeeManagementService] Managed-agent cache refresh failed for ${employeeId}:`,
-            error instanceof Error ? error.message : error
-          );
         }
       }
 

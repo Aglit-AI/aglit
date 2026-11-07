@@ -36,7 +36,6 @@ import {
 import { validateAgentOrAglitApiKey } from '../services/package/aglit-reference-api-key-service';
 import { resolveAglitReferenceAccessByApiKey } from '../services/package/aglit-reference-api-key-service';
 import {
-  getManagedResourcesSnapshot,
   resolveManagedWorkspacePrimaryEmployeeId,
 } from '../services/workspace/workspace-service';
 import {
@@ -638,57 +637,6 @@ async function resolveWorkspaceReferenceEmployeeId(workspaceId: string): Promise
   }
 
   return null;
-}
-
-async function resolveManagedWorkspaceAgentConfig(
-  employeeId: string,
-  workspaceId: string
-): Promise<any | null> {
-  const trimmedEmployeeId = employeeId.trim();
-  const trimmedWorkspaceId = workspaceId.trim();
-  if (!trimmedEmployeeId || !trimmedWorkspaceId) {
-    return null;
-  }
-
-  try {
-    // Code-backed workspace resources are authoritative and are not guaranteed to be copied into
-    // the mutable managed-resource snapshot. Use the same scoped resolver as the remote agents
-    // route before consulting the legacy snapshot fallback.
-    const agentService = getAgentManagementService();
-    if (agentService?.getManagedAgentForWorkspace) {
-      const managedAgent = await agentService.getManagedAgentForWorkspace(
-        trimmedWorkspaceId,
-        trimmedEmployeeId,
-        { skipProviderHydration: true }
-      );
-      if (managedAgent) {
-        return managedAgent;
-      }
-    }
-
-    const storageManager = container.resolve<FileStorageManager>('StorageManager');
-    const snapshot = await getManagedResourcesSnapshot(storageManager);
-    const requestedWorkspaceAliases = getWorkspaceReferenceIdAliases(trimmedWorkspaceId);
-    const entry = snapshot.agents.find(candidate => {
-      if (!workspaceReferenceIdMatches(requestedWorkspaceAliases, candidate.source.workspaceId)) {
-        return false;
-      }
-      const candidateId =
-        typeof candidate.id === 'string' && candidate.id.trim().length > 0
-          ? candidate.id.trim()
-          : typeof candidate.agent?.id === 'string'
-            ? candidate.agent.id.trim()
-            : '';
-      return candidateId === trimmedEmployeeId || candidate.agent?.id === trimmedEmployeeId;
-    });
-    return entry?.agent ?? null;
-  } catch (error) {
-    console.warn(
-      `⚠️ [RemoteAccessSec] Failed to resolve managed workspace agent ${trimmedEmployeeId} for workspace ${trimmedWorkspaceId}:`,
-      error
-    );
-    return null;
-  }
 }
 
 async function resolveInstalledEmployeeId(employeeId: string): Promise<string | null> {
@@ -1315,45 +1263,6 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
 
       // Step 2: Get agent config (with caching)
       let agent = employeeId ? await getCachedAgentConfig(employeeId) : null;
-
-      if (employeeId && !agent && mode === 'remote' && requestedWorkspaceId) {
-        try {
-          const managedWorkspaceAgent = await resolveManagedWorkspaceAgentConfig(
-            employeeId,
-            requestedWorkspaceId
-          );
-          if (managedWorkspaceAgent) {
-            agent = managedWorkspaceAgent;
-            agentConfigCache.set(employeeId, { agent, timestamp: Date.now() });
-            console.log(
-              `✅ [RemoteAccessSec] [${requestId}] Using managed workspace agent config for ${employeeId}`
-            );
-          }
-        } catch (managedWorkspaceAgentError) {
-          console.warn(
-            `⚠️ [RemoteAccessSec] [${requestId}] Failed managed workspace agent lookup for ${employeeId}:`,
-            managedWorkspaceAgentError
-          );
-        }
-      }
-
-      if (employeeId && !agent && mode === 'remote' && requestedWorkspaceId) {
-        try {
-          const workspaceResources = await loadChatResources(employeeId);
-          if (workspaceResources?.fullAgentConfig) {
-            agent = workspaceResources.fullAgentConfig;
-            agentConfigCache.set(employeeId, { agent, timestamp: Date.now() });
-            console.log(
-              `✅ [RemoteAccessSec] [${requestId}] Using workspace-loaded agent config for ${employeeId}`
-            );
-          }
-        } catch (workspaceAgentError) {
-          console.warn(
-            `⚠️ [RemoteAccessSec] [${requestId}] Failed workspace agent fallback for ${employeeId}:`,
-            workspaceAgentError
-          );
-        }
-      }
 
       if (employeeId && !agent) {
         console.warn(`⚠️ [RemoteAccessSec] [${requestId}] Agent not found: ${employeeId}`);
@@ -2262,7 +2171,6 @@ export const __testOnly__ = {
   extractScopedRemoteBrowserRouteIds,
   getTrustedWorkspaceEmailSessionIdentity,
   isPlaceholderRemoteEmployeeId,
-  resolveManagedWorkspaceAgentConfig,
 };
 
 /**
