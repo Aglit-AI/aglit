@@ -45,3 +45,10 @@
 .avatar-room-video{position:absolute;inset:0;pointer-events:none}
 .avatar-room-open{position:absolute;inset:0;width:100%;height:100%;background:transparent;border:0;cursor:pointer;z-index:3}
 .avatar-room-open:focus-visible{outline:3px solid #62b5ff;outline-offset:-3px}
+
+/* The page keeps its one viewer mounted, but viewport-sized stream chrome must
+   fit the storybook monitor while this presentation slot owns its bounds. */
+[data-avatar-monitor-placement] :is(.aglit-new-chat-stream-focused-layout,.aglit-new-chat-stream-primary,[data-testid="webrtc-live-stream-player"],[data-testid="webrtc-live-stream-interactive-container"]){position:relative!important;inset:auto!important;width:100%!important;height:100%!important;min-width:0!important;min-height:0!important;max-width:100%!important;max-height:100%!important;margin:0!important;transform:none!important}
+[data-avatar-monitor-placement] [data-testid="webrtc-live-stream-surface"]{width:100%!important;height:100%!important;border-radius:0!important}
+[data-avatar-monitor-placement] video{width:100%!important;height:100%!important;object-fit:contain!important;border-radius:0!important}
+[data-avatar-monitor-placement] [data-testid="webrtc-live-stream-expand-button"]{display:none!important}
