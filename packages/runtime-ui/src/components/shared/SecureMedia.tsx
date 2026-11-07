@@ -830,15 +830,11 @@ const getRuntimeMediaRequestHeaders = (
   headers: Record<string, string>,
   targetUrl: string
 ): Record<string, string> => {
-  const requestHeaders: Record<string, string> = { ...headers };
+  // The runtime refreshes and signs the final request (including GET asset -> POST
+  // conversion). A renderer snapshot must not overwrite that fresh identity.
+  const contentHeaders = new Set(['accept', 'range', 'if-none-match', 'if-modified-since', 'cache-control', 'x-aglit-session-owner', 'x-aglit-public-chat-session']);
+  const requestHeaders = Object.fromEntries(Object.entries(headers).filter(([name]) => contentHeaders.has(name.toLowerCase())));
   const isLatestFrame = isDeviceLatestFrameRequest(targetUrl);
-  const encryptedHeader = headers['X-Aglit-Encrypted'] ?? headers['x-aglit-encrypted'];
-
-  delete requestHeaders['X-Aglit-Encrypted'];
-  delete requestHeaders['x-aglit-encrypted'];
-  if (encryptedHeader && !isLatestFrame) {
-    requestHeaders['X-Aglit-Encrypted'] = encryptedHeader;
-  }
 
   const ownerHeader = headers['x-aglit-session-owner'] ?? headers['X-Aglit-Session-Owner'];
   if (ownerHeader) {
@@ -860,19 +856,20 @@ const fetchRemoteMediaResponse = async (
 ): Promise<Response> => {
   const runtimePath = getRuntimeMediaRequestPath(targetUrl);
   if (runtimePath) {
+    const requestHeaders = getRuntimeMediaRequestHeaders(headers, targetUrl);
     const scopedResponse = await fetchDeviceScopedMedia(
-      runtimePath, useRemoteScopeStore.getState().deviceId, headers, signal
+      runtimePath, useRemoteScopeStore.getState().deviceId, requestHeaders, signal
     );
     if (scopedResponse) return scopedResponse;
     return runtimeAPI.fetchRaw('GET', runtimePath, undefined, {
       signal,
-      headers: getRuntimeMediaRequestHeaders(headers, targetUrl),
+      headers: requestHeaders,
       remoteTunnelRetryLimit: 1,
     });
   }
   if (targetUrl.includes('/session-assets/')) {
     const target = new URL(targetUrl, typeof window !== 'undefined' ? window.location.origin : URL_FALLBACK_BASE);
-    return runtimeAPI.fetchRaw('GET', `${target.pathname}${target.search}`, undefined, { headers, signal });
+    return runtimeAPI.fetchRaw('GET', `${target.pathname}${target.search}`, undefined, { headers: getRuntimeMediaRequestHeaders(headers, targetUrl), signal });
   }
   return fetch(targetUrl, {
     method: 'GET',
