@@ -208,3 +208,22 @@ required. See [architecture and validation](../../docs/development/private-ssh-t
 ### Company account server
 
 Use `aglit account-server --server https://aglit.company.com`, then `aglit account-server --auth-provider work` to open company sign-in. The provider ID comes from your server configuration and is separate from an AI model provider. `aglit account-server --json` reports the selected origin and login status without credentials. Sign out before switching servers. An updated native runtime is required; Anywhere Access retains its local OS-authentication requirement.
+
+## Staging prereleases
+
+Explicitly install staging with `pnpm add -g @aglit-ai/cli@staging`.
+It uses the same commands as the normal CLI. Staging publication does not establish
+production device acceptance or promote production.
+
+Maintainers use `pnpm deploy:staging` from this package at the current pushed dev
+revision. Runtime versions default to the Desktop version derived from that
+source. To select explicitly, set `AGLIT_CLI_STAGING_RUNTIME_VERSIONS` to a JSON
+object with `mac` and `win` exact runtime versions. Both require public company-published parts and
+qualifications bound to that same source revision. Missing or unrelated runtimes
+stop publication. Runtime channel tags are never changed by this command.
+
+`pnpm deploy:staging-check` packs and scans the source/runtime pairing without
+publishing; `pnpm deploy:staging-verify` checks public integrity and publisher.
+Immutable versions include a staging discriminator and source hash. Publication
+changes only the `staging` dist-tag; `latest`, `canary` and production acceptance
+retain their existing behavior.
