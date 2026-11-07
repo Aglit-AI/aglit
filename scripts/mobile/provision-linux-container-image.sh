@@ -13,7 +13,7 @@ node_archive=$2
 echo 'eb187837a2230d4047161ac0be008584e16b46f726e9c9490ee35dc6b17d9ba8  '"$node_archive" | sha256sum -c -
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
-apt-get install -y --no-install-recommends python3 bash systemd-container slirp4netns iproute2 curl xz-utils ca-certificates
+apt-get install -y --no-install-recommends python3 bash procps systemd-container slirp4netns iproute2 curl xz-utils ca-certificates
 id mobile >/dev/null 2>&1 || useradd -m -u 1000 -s /bin/bash mobile
 [ "$(id -u mobile)" = 1000 ]
 tar -xJf "$node_archive" --strip-components=1 -C /usr/local

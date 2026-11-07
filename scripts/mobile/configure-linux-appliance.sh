@@ -3,6 +3,11 @@
 set -eu
 [ "$(uname -s)" = Linux ] && [ "$(uname -m)" = aarch64 ] && [ "$(id -u)" = 0 ]
 [ "$(cat /etc/aglit-container-engine-version)" = 2 ]
+# The process-control commands are part of the admitted computer software, not
+# optional QA helpers. Require both the appliance and its unprivileged template.
+command -v pkill >/dev/null && command -v ps >/dev/null
+[ -x /usr/local/share/aglit/container-root/usr/bin/pkill ]
+[ -x /usr/local/share/aglit/container-root/usr/bin/ps ]
 # QEMU's user network supplies DNS directly. These interactive-host services
 # are unnecessary for a private container appliance and stall cold TCG boots.
 systemctl mask systemd-resolved.service systemd-timesyncd.service systemd-logind.service serial-getty@ttyAMA0.service getty@tty1.service
