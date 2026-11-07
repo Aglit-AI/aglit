@@ -103,12 +103,14 @@ async function command(action){
   "Start-ScheduledTask -TaskName '"+task+"'",
   "}",
   "Write-Output 'admitted'"
- ].join('\n')+'\n';
+ ].join(';')+'\n';
+ console.log('Windows '+action+' requested at '+source+'; observing retained native job');
  await run('ssh',ssh,{input:ps}).catch(()=>console.error('Windows admission response unavailable; observing the original job without replay')); 
  let sequence=0;
  for(;;){
-  let packet;try{packet=JSON.parse(await remote("const fs=require('fs'),p=require('path'),b="+JSON.stringify(job)+";const read=f=>{try{return JSON.parse(fs.readFileSync(p.join(b,f)))}catch(e){if(e.code==='ENOENT')return null;throw e;}};const r=read('receipt.json')||read('state.json');console.log(JSON.stringify({receipt:r&&{status:r.status,closureConfirmed:r.closureConfirmed,exitCode:r.exitCode,result:r.result,error:r.error},log:read('log.json')}));"));}catch{console.error('Windows observation unavailable; original native job retained');await new Promise(resolve=>setTimeout(resolve,5000));continue;}
+  let packet;try{packet=JSON.parse(await remote("const fs=require('fs'),p=require('path'),b="+JSON.stringify(job)+";const read=f=>{try{return JSON.parse(fs.readFileSync(p.join(b,f)))}catch(e){if(e.code==='ENOENT')return null;throw e;}};const r=read('receipt.json')||read('state.json');console.log(JSON.stringify({requestSha:read('request.json')&&require('crypto').createHash('sha256').update(fs.readFileSync(p.join(b,'request.json'))).digest('hex'),receipt:r&&{status:r.status,closureConfirmed:r.closureConfirmed,exitCode:r.exitCode,result:r.result,error:r.error},log:read('log.json')}));"));}catch{console.error('Windows observation unavailable; original native job retained');await new Promise(resolve=>setTimeout(resolve,5000));continue;}
   for(const chunk of packet.log?.chunks||[])if(chunk.sequence>sequence){process.stdout.write(chunk.text);sequence=chunk.sequence;}
+  if(packet.requestSha)need(packet.requestSha===sha(JSON.stringify(plan)),'Windows job request binding changed');
   const receipt=packet.receipt;
   if(receipt?.closureConfirmed===true){
    if(receipt.status==='waiting'){fs.writeFileSync(process.env.AGLIT_PIPELINE_RESULT_FILE,JSON.stringify({version:1,pending:true,message:receipt.error||'Windows native capacity is waiting'}),{mode:0o600});return;}
