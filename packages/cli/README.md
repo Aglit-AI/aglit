@@ -267,6 +267,14 @@ unchanged snapshot to each native runner before its build. Its native file birth
 time must predate the original build operation. The source snapshot grants no
 Pipeline identity, production acceptance, signing result or unsigned-byte consent.
 
+For an independent operator build, set `AGLIT_CLI_STAGING_OWNER` to the same chat
+ID before selecting source and retain it on both native runners and during
+Staging publication. Its immutable selection and source projection live under
+`~/.aglit-ai/pipelines/npm-cli-staging/operators/<chat-id>/`. Transfer the unchanged
+selection to that runner's `custody/selection.json` before building on Windows.
+This preserves another operator's active default selection and grants no Pipeline
+or publication authority. Omitting the variable retains the existing default.
+
 Staging runtime aliases include `.staging.<source>` in their immutable npm
 versions. They use separate private publication state and cannot satisfy a
 production runtime selector. Ordinary stable/canary runtime versions and tags
