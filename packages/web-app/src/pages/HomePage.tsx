@@ -85,6 +85,7 @@ const POST_LOGIN_REDIRECT_STORAGE_KEY = 'aglit_post_login_redirect_to';
 const PIPELINE_LOGIN_RETURN_COOKIE = 'aglit_pipeline_login_return';
 const TEAM_LOGIN_RETURN_COOKIE = 'aglit_team_login_return';
 const MANAGEMENT_LOGIN_RETURN_COOKIE = 'aglit_management_login_return';
+const CONSOLE_LOGIN_RETURN_COOKIE = 'aglit_console_login_return';
 const isManagementReturn = (value: string) => {
   const normalized = normalizePostLoginRedirect(value);
   return Boolean(normalized && [`https://pipelines.${DOMAIN_NAME}`, `https://teams.${DOMAIN_NAME}`].includes(new URL(normalized).origin));
@@ -242,6 +243,7 @@ const readStoredPostLoginRedirect = (): string | null => {
   if ([DOMAIN_NAME, new URL(APP_ORIGIN).hostname].includes(window.location.hostname)) {
     const shared = normalizeConfiguredPostLoginRedirect(readCurrentOriginCookie(MANAGEMENT_LOGIN_RETURN_COOKIE));
     if (shared && isManagementReturn(shared)) return shared;
+    if (readCurrentOriginCookie(CONSOLE_LOGIN_RETURN_COOKIE) === '1') return new URL('/', APP_ORIGIN).href;
     // Compatibility for login journeys started before this update.
     if (readCurrentOriginCookie(TEAM_LOGIN_RETURN_COOKIE) === '1') return `https://teams.${DOMAIN_NAME}/`;
     if (readCurrentOriginCookie(PIPELINE_LOGIN_RETURN_COOKIE) === '1') return `https://pipelines.${DOMAIN_NAME}/`;
@@ -257,6 +259,8 @@ const writeStoredPostLoginRedirect = (value: string | null): void => {
   if ([DOMAIN_NAME, new URL(APP_ORIGIN).hostname].includes(window.location.hostname) && window.location.protocol === 'https:') {
     const destination = normalizeConfiguredPostLoginRedirect(value);
     const managementReturn = destination && isManagementReturn(destination) ? destination : null;
+    const consoleReturn = destination && new URL(destination).origin === new URL(APP_ORIGIN).origin && new URL(destination).pathname === '/' && new URL(destination).search === '';
+    document.cookie = [CONSOLE_LOGIN_RETURN_COOKIE+'='+(consoleReturn?'1':''), 'Path=/', 'Domain=.'+DOMAIN_NAME, 'Secure', 'SameSite=Lax', 'Max-Age='+(consoleReturn?300:0)].join('; ');
     // Navigation hint only: the receiving site still validates the session and
     // CSRF. Store one closed destination so stale Teams/Pipeline flags cannot win.
     document.cookie = `${MANAGEMENT_LOGIN_RETURN_COOKIE}=${managementReturn ? encodeURIComponent(managementReturn) : ''}; Path=/; Domain=.${DOMAIN_NAME}; Secure; SameSite=Lax; Max-Age=${managementReturn ? 300 : 0}`;
@@ -325,7 +329,10 @@ const getAppEntryUrl = (): string => {
   const destination = new URL(isLocalWebDevHost(hostname)
     ? getRemoteAccessAppOrigin() : APP_CHAT_BASE_URL || APP_ORIGIN, APP_ORIGIN);
   // A different Console origin may require its own normal sign-in session.
-  if (destination.origin !== window.location.origin) destination.searchParams.set('login', '1');
+  if (destination.origin !== window.location.origin) {
+    destination.searchParams.set('redirectTo', destination.toString());
+    destination.searchParams.set('login', '1');
+  }
   return destination.toString();
 };
 

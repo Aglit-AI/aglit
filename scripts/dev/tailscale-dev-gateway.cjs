@@ -213,6 +213,11 @@ function start(filename) {
         const quality = parameters.find(value => value.trim().startsWith('q='));
         return name === 'gzip' && (!quality || Number(quality.trim().slice(2)) > 0);
       });
+      // Workerd's HTTP loopback represents same-host origins with http. Reflect
+      // the actual validated TLS origin only when the host is already admitted.
+      const requestOrigin=request.headers.origin,allowedOrigin=result.headers['access-control-allow-origin'];
+      if (typeof requestOrigin==='string' && requestOrigin==='https://'+upstreamHost &&
+          allowedOrigin==='http://'+upstreamHost) result.headers['access-control-allow-origin']=requestOrigin;
       const location = result.headers.location;
       if (location) {
         let redirect;
