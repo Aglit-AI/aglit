@@ -3290,8 +3290,12 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       }
       const target = remoteHeaderDevices.find(device => device.deviceId === normalized);
       if (!target) throw Error('Selected employee is no longer listed');
-      const { employeeId } = await resolveEmployeeSettingsTarget(normalized);
-      const removal = await executeTool({toolName:'p1_employee',employeeId,deviceId:normalized,
+      // Registration removal belongs to the signed-in account directory. Its
+      // original online employee executes the tool even if the target is offline.
+      const actorDeviceId = remoteHeaderSelectedDeviceId?.trim();
+      if (!actorDeviceId) throw Error('Select an available employee to remove this registration');
+      const { employeeId } = await resolveEmployeeSettingsTarget(actorDeviceId);
+      const removal = await executeTool({toolName:'p1_employee',employeeId,deviceId:actorDeviceId,
         args:{action:'remove_registration',employee_id:employeeId,device_id:normalized,confirm:true},
         x_aglit_ai_tool_reason:'Remove selected employee registration'});
       const receipt = removal.data as {device_id?:string;employee_id?:string;removed?:boolean;data_deleted?:boolean}|undefined;

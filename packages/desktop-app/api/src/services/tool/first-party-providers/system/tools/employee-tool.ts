@@ -105,7 +105,7 @@ export class EmployeeTool extends BaseTool {
           context.employeeId !== args.employee_id || context.employeeTaskDelegation)
         return this.createErrorResult('An explicit original employee agent and device are required.');
       if ((await container.resolve(EmployeeManagementService).getInstalledEmployee()).id !== args.employee_id)
-        return this.createErrorResult('Selected agent does not own this employee registration');
+        return this.createErrorResult('Selected agent does not own the executing computer');
       await container.resolve(RemoteAccessService).removeEmployeeRegistration(args.device_id as string);
       return this.createSuccessResult({action:args.action,success:true,employee_id:context.employeeId,
         device_id:args.device_id,removed:true,data_deleted:false});

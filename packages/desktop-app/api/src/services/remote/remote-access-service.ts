@@ -7818,33 +7818,38 @@ export class RemoteAccessService extends EventEmitter {
    * published only on enablement or metadata changes; monitors send telemetry.
    */
   /** Republish profile metadata without changing enrollment, identity or access. */
-  /** Explicit employee removal only revokes this original account enrollment.
-   * Keys, local files, chats and other computers are retained. */
+  /** Remove one enrollment owned by this runtime's signed-in account, including
+   * offline peers. Local files/chats and other enrollments are retained. */
   async removeEmployeeRegistration(deviceId: string): Promise<void> {
     const original = await this.getRegisteredDeviceInfo();
-    if (original.deviceId !== deviceId) throw Error('Selected employee device does not match this runtime');
+    const removingSelf = original.deviceId === deviceId;
     const { currentModelOwner } = await import('../provider/user-model-connections');
     const owner = await currentModelOwner(this.storageManager);
     const assertOwner = async () => {
       const current = await currentModelOwner(this.storageManager);
       if (current.ownerId !== owner.ownerId || current.sessionId !== owner.sessionId ||
-          (await this.getRegisteredDeviceInfo()).deviceId !== deviceId)
+          (await this.getRegisteredDeviceInfo()).deviceId !== original.deviceId)
         throw Error('Employee registration owner changed');
     };
     await assertOwner();
+    const owned = await this.callManagementService<{devices?:{deviceId:string}[]}>('users/me/devices',{},0,'GET');
+    if (!Array.isArray(owned.devices) || !owned.devices.some(device => device.deviceId === deviceId))
+      throw Error('Selected employee registration is not in the signed-in account; refresh before removing it');
+    await assertOwner();
     const result = await this.callManagementService<{success?:boolean;alreadyDeleted?:boolean}>(
       `users/me/devices/${encodeURIComponent(deviceId)}`,{},0,'DELETE');
-    if (result.success !== true || result.alreadyDeleted) throw Error('Only the account owner can remove this employee registration');
+    if (result.success !== true) throw Error('Only the account owner can remove this employee registration');
     await assertOwner();
-    // Persist before stopping transport, so startup/heartbeat cannot re-enroll it.
-    await this.storageManager.put('remote-access/removed-employees',owner.ownerId,{deviceId});
+    // Only a self-removal changes this runtime's enrollment/heartbeat. Removing
+    // an offline peer must never disable the online employee performing it.
+    if (removingSelf) await this.storageManager.put('remote-access/removed-employees',owner.ownerId,{deviceId});
     const directory = await this.callManagementService<{devices?:{deviceId:string}[]}>('users/me/devices',{},0,'GET');
     if (!Array.isArray(directory.devices) || directory.devices.some(device=>device.deviceId===deviceId))
       throw Error('Employee removal could not be verified; refresh the employee list before retrying');
     await assertOwner();
     // Keep the outstanding signed response alive; removal already revokes new public requests.
     // The normal reconciler observes the persisted exclusion and closes this runtime transport.
-    this.stopUserRemoteAccessHeartbeat();
+    if (removingSelf) this.stopUserRemoteAccessHeartbeat();
   }
 
   async refreshEmployeeRegistration(): Promise<void> {
