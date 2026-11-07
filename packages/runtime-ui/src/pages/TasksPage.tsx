@@ -2525,12 +2525,8 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     return [
       {
         deviceId: fallbackHeaderDeviceId,
-        deviceName:
-          selectedEmployee.name?.trim() || selectedEmployee.label || 'Aglit',
-        platform: 'mac',
-        enabled: true,
-        isHealthy: true,
-        registrationType: 'managed',
+        deviceName: 'Current computer',
+        ...(window.electronAPI?.platform === 'win32' ? {platform: 'win' as const} : window.electronAPI?.platform === 'linux' ? {platform: 'linux' as const} : window.electronAPI?.platform === 'darwin' ? {platform: 'mac' as const} : {}),
       },
     ];
   }, [

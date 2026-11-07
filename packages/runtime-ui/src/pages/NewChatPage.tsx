@@ -2624,11 +2624,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
     return [
       {
         deviceId: fallbackHeaderDeviceId,
-        deviceName: agentDisplayName,
-        platform: nativeAgent && window.electronAPI?.platform === 'win32' ? 'win' : nativeAgent && window.electronAPI?.platform === 'linux' ? 'linux' : 'mac',
-        enabled: true,
-        isHealthy: true,
-        registrationType: 'managed',
+        deviceName: 'Current computer',
+        ...(window.electronAPI?.platform === 'win32' ? {platform: 'win' as const} : window.electronAPI?.platform === 'linux' ? {platform: 'linux' as const} : window.electronAPI?.platform === 'darwin' ? {platform: 'mac' as const} : {}),
         ...(nativeAgent ? {agentEmailBoxes: [{employeeId: nativeAgent.id}]} : {}),
       },
     ];
