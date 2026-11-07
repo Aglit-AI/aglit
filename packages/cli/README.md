@@ -216,7 +216,10 @@ It uses the same commands as the normal CLI. Staging publication does not establ
 production device acceptance or promote production.
 
 Maintainers use `pnpm deploy:staging` from this package at the current pushed dev
-revision. Runtime versions default to the Desktop version derived from that
+revision. Capture that actual pushed revision before native builds, and keep
+`AGLIT_CLI_STAGING_SOURCE_COMMIT` set to it when dev advances during the build.
+The selected revision must remain a pushed dev ancestor with matching committed
+publisher tooling. Runtime versions default to the Desktop version derived from that
 source. To select explicitly, set `AGLIT_CLI_STAGING_RUNTIME_VERSIONS` to a JSON
 object with `mac` and `win` exact runtime versions. Both require public company-published parts and
 qualifications bound to that same source revision. Missing or unrelated runtimes
@@ -227,3 +230,10 @@ publishing; `pnpm deploy:staging-verify` checks public integrity and publisher.
 Immutable versions include a staging discriminator and source hash. Publication
 changes only the `staging` dist-tag; `latest`, `canary` and production acceptance
 retain their existing behavior.
+
+The native runtime publisher accepts an explicit `--channel staging` for a clean
+frozen pushed-dev projection built by the normal native package producer. It
+retains full native inspection, privacy checks, company publishing and Windows
+unsigned-byte consent. This operator route creates no Pipeline authority and
+moves no runtime latest/canary selector. Qualification packages describe actual
+inspected bytes; they do not grant production acceptance.

@@ -140,13 +140,16 @@ async function main() {
   const check = args[0] === '--check' || args[0] === '--staging-check';
   const verify = args[0] === '--verify' || args[0] === '--staging-verify';
   const candidate = args[0] === '--candidate', tag = staging ? 'staging' : candidate ? 'cli-candidate' : 'latest';
-  const revision = run('git', ['rev-parse', 'HEAD'], {cwd: root}).trim();
+  const head = run('git', ['rev-parse', 'HEAD'], {cwd: root}).trim();
+  const revision = staging ? process.env.AGLIT_CLI_STAGING_SOURCE_COMMIT || head : head;
   need(/^[a-f0-9]{40}$/.test(revision), 'RELEASE_SOURCE_REVISION');
   if (staging) {
     // Every package byte is read from this pushed revision, so unrelated shared
     // checkout edits are preserved and cannot enter the publication.
-    need(run('git', ['rev-parse', 'refs/remotes/origin/dev'], {cwd: root}).trim() === revision &&
-      run('git', ['ls-remote', 'origin', 'refs/heads/dev'], {cwd: root}).split(/\s/)[0] === revision, 'RELEASE_STAGING_PUSHED_SOURCE_REQUIRED');
+    const remote = run('git', ['ls-remote', 'origin', 'refs/heads/dev'], {cwd: root}).split(/\s/)[0];
+    need(/^[a-f0-9]{40}$/.test(remote), 'RELEASE_STAGING_PUSHED_SOURCE_REQUIRED');
+    run('git', ['merge-base', '--is-ancestor', revision, remote], {cwd: root});
+    run('git', ['merge-base', '--is-ancestor', 'refs/remotes/origin/master', revision], {cwd: root});
     for (const name of ['npm-package-release.cjs', 'scan-npm-release.py', 'release-privacy-policy.cjs', 'npm-runtime-readiness.cjs', 'npm-runtime-contract.cjs', 'npm-publishing-client.cjs', 'npm-desktop-runtime-release.cjs', 'package-release-version.cjs']) {
       need(fs.readFileSync(path.join(__dirname, name)).equals(run('git', ['show', revision + ':scripts/deploy/' + name], {cwd: root, encoding: null})), 'RELEASE_STAGING_TOOLING_CHANGED');
     }
@@ -188,7 +191,7 @@ async function main() {
     const checked = {kind: 'aglit-npm-cli-publication-v1', sourceCommit: revision, directory, artifact, manifest, receipt};
     fs.writeFileSync(path.join(directory, 'checked-package.json'), JSON.stringify(checked) + '\n', {flag: 'wx', mode: 0o600});
     if (check) { console.log(JSON.stringify({...receipt, published: false})); return; }
-    need(run('git', ['rev-parse', 'HEAD'], {cwd: root}).trim() === revision, 'RELEASE_SOURCE_CHANGED');
+    need(staging || run('git', ['rev-parse', 'HEAD'], {cwd: root}).trim() === revision, 'RELEASE_SOURCE_CHANGED');
     // Publish the CLI only after the same-source qualified Desktop runtimes.
     const existing = await fetch(registry + '@aglit-ai%2fcli', {signal: AbortSignal.timeout(15000)});
     if (existing.ok) {
