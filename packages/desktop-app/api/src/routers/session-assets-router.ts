@@ -1,6 +1,5 @@
 import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { getAuthenticatedRemoteChannel } from '../middleware/remote-channel-principal';
-import { createEmployeeSessionAssetUploadHandler } from './employee-session-asset-upload';
 import { Request, Response } from 'express';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -1619,13 +1618,6 @@ export function createSessionAssetsRouter(
           return res.status(400).json({ error: 'Invalid asset reference' });
         }
       },
-    },
-    {
-      path: '/:employeeId/:sessionId/*assetPath',
-      method: 'PUT',
-      handler: createEmployeeSessionAssetUploadHandler(deps.storageManager),
-      requireCSRF: false,
-      executionScope: 'local-control',
     },
     {
       path: '/sessions/:sessionId/*assetPath',

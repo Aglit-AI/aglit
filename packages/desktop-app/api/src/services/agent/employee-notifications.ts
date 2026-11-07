@@ -340,14 +340,7 @@ export class EmployeeNotifications {
     imageUrl?: string,
     sourceEventId?: string
   ): Promise<'manager' | 'manager_failed' | undefined> {
-    try {
-      const { sendEmployeeAttentionReport } = await import('../devices/employee-attention-report');
-      if (await sendEmployeeAttentionReport(employeeId, sessionId, summary, imageUrl, 'needs_input', sourceEventId)) return 'manager';
-    } catch (error) {
-      console.warn('[EmployeeManagementService] Assigned-manager attention delivery failed:', error);
-      // Fail closed: an assigned IC must never bypass its liaison after a delivery failure.
-      return 'manager_failed';
-    }
+    
     if (!this.pushNotificationService) return;
     const accessToken = await this.getCurrentUserAccessToken();
     try {
@@ -583,18 +576,7 @@ export class EmployeeNotifications {
       attentionKind?: 'speak';
     }
   ): Promise<boolean> {
-    if (options?.sessionId && ['needs_input', 'blocked', 'failed', 'errored'].includes(options.status ?? '')) {
-      try {
-        const { sendEmployeeAttentionReport } = await import('../devices/employee-attention-report');
-        const deliveredToManager = await sendEmployeeAttentionReport(employeeId, options.sessionId,
-          options.progressMessage || `${taskName}: ${options.status}`, options.imageUrl,
-          options.status === 'needs_input' ? 'needs_input' : options.status === 'blocked' ? 'blocked' : 'errored');
-        if (deliveredToManager) return true;
-      } catch (error) {
-        console.warn('[EmployeeManagementService] Assigned-manager blocker delivery failed:', error);
-        return false;
-      }
-    }
+    
     if (!this.pushNotificationService) return false;
     const accessToken = options?.accessToken?.trim() || (await this.getCurrentUserAccessToken());
     if (!accessToken && !this.pushNotificationService.canUseManagedDeviceIdentity()) {

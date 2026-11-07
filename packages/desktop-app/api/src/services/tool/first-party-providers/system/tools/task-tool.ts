@@ -40,7 +40,6 @@ import {
   getAutomaticProviderCapacity,
   hasProviderInvocationOwnerForSession,
 } from '../../../../chat/chat-orchestrator-service';
-import { getEmployeeCoordinationAuthor } from '../../../../chat/delegated-task-author';
 import { compactDirectorSummary } from '../../../../chat/director-speak-sanitizer';
 import { PendingUserMessageService } from '../../../../chat/pending-user-message-service';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';

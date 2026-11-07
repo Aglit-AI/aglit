@@ -18,7 +18,6 @@ import type {
 import { resolveDesktopHtmlPath } from '../utils/dist-path-resolver';
 import { SystemSettingsService } from '../services/system-settings-service';
 import type { SystemSettings } from '../services/system-settings-service';
-import type { AglitReferenceAccess } from '../services/package/aglit-reference-api-key-service';
 import { resolveAgentProviderSettings } from '../services/agent/agent-provider-settings';
 import { RemoteAccessResourceLoadCoordinator } from './remote-access-resource-load-coordinator';
 
@@ -315,7 +314,7 @@ export async function loadChatResources(employeeId: string): Promise<ChatResourc
   return chatResourcesLoadCoordinator.load(cacheKey, () => loadChatResourcesUncached(cacheKey));
 }
 
-export type RemoteChatScope = 'public' | 'user' | 'workspace';
+export type RemoteChatScope = 'public' | 'user';
 
 export interface RenderChatPageOptions {
   employeeId: string;
@@ -323,7 +322,7 @@ export interface RenderChatPageOptions {
   chatConfig: any;
   res: Response;
   scope?: RemoteChatScope;
-  aglitAccess?: AglitReferenceAccess | null;
+  
   preferBundledIndexHtml?: boolean;
 }
 
@@ -507,7 +506,6 @@ export async function renderChatPage({
   chatConfig: _chatConfig,
   res,
   scope = 'public',
-  aglitAccess = null,
   preferBundledIndexHtml = false,
 }: RenderChatPageOptions): Promise<void> {
   const resolvedAgent = await hydrateAgentWithSystemDefaults(agent);
@@ -557,40 +555,9 @@ export async function renderChatPage({
   const serializedChatConfig = safeJsonForScript(sanitizeChatConfigForClient(_chatConfig));
   const serializedBasePath = safeJsonForScript(pageBasePath);
   const serializedApiBasePath = safeJsonForScript(apiBasePath);
-  const serializedAglitAccess = safeJsonForScript(
-    aglitAccess
-      ? {
-          workspaceId: aglitAccess.workspaceId,
-          slug: aglitAccess.slug,
-          ...(aglitAccess.displayName ? { displayName: aglitAccess.displayName } : {}),
-          ...(aglitAccess.companyId ? { companyId: aglitAccess.companyId } : {}),
-          ...(aglitAccess.organizationId ? { organizationId: aglitAccess.organizationId } : {}),
-          ...(aglitAccess.teamId ? { teamId: aglitAccess.teamId } : {}),
-          ...(aglitAccess.companyName ? { companyName: aglitAccess.companyName } : {}),
-          ...(aglitAccess.organizationName
-            ? { organizationName: aglitAccess.organizationName }
-            : {}),
-          ...(aglitAccess.teamName ? { teamName: aglitAccess.teamName } : {}),
-          ...(aglitAccess.companyLogoUrl ? { companyLogoUrl: aglitAccess.companyLogoUrl } : {}),
-          ...(Array.isArray(aglitAccess.remoteAccessAllowedEmailPatterns)
-            ? { remoteAccessAllowedEmailPatterns: aglitAccess.remoteAccessAllowedEmailPatterns }
-            : {}),
-          ...(aglitAccess.websiteBranding ? { websiteBranding: aglitAccess.websiteBranding } : {}),
-          ...(aglitAccess.primaryAssistantEmployeeId
-            ? { primaryAssistantEmployeeId: aglitAccess.primaryAssistantEmployeeId }
-            : {}),
-          ...(aglitAccess.apiKeyId ? { apiKeyId: aglitAccess.apiKeyId } : {}),
-          ...(aglitAccess.apiKeyName ? { apiKeyName: aglitAccess.apiKeyName } : {}),
-        }
-      : null
-  );
   const serializedIsDemoComputer = safeJsonForScript(isDemoComputer === true);
   const serializedRemoteRuntime = safeJsonForScript({
     enabled: true,
-    workspaceId:
-      aglitAccess && typeof aglitAccess.workspaceId === 'string' && aglitAccess.workspaceId.trim()
-        ? aglitAccess.workspaceId.trim()
-        : null,
     pageBasePath,
     apiBasePath,
     authReady: scope === 'user',
@@ -603,7 +570,6 @@ export async function renderChatPage({
       window.__REMOTE_CHAT_BASE_PATH__ = ${serializedBasePath};
       window.__REMOTE_RUNTIME_API_BASE_PATH__ = ${serializedApiBasePath};
       window.__REMOTE_CHAT_LOGO_PATH__ = '/logo.png';
-      window.__AGLIT_ACCESS__ = ${serializedAglitAccess};
       window.__AGLIT_DEMO_COMPUTER__ = ${serializedIsDemoComputer};
       window.__REMOTE_RUNTIME__ = ${serializedRemoteRuntime};
       if (${disableCloudflareAnalytics}) {

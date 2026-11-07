@@ -131,8 +131,6 @@ function authFixture(f, settings = {}) {
     '../services/remote/team-enrollment-trust': { currentEnrollmentTeam: async () => settings.useActualEnrollmentState
       ? await f.storage.get('security/team-enrollment', 'current') ?? null : settings.team ?? null },
     '../services/remote/team-enrollment-broadcast': { broadcastClientEnrollment: async (...args) => settings.broadcast?.(...args) },
-    '../services/package/aglit-reference-api-key-service': {},
-    '../services/workspace/workspace-service': {},
     '../services/remote/remote-access-service': {},
     '../services/remote/remote-session-service': { RemoteSessionService: f.service.constructor, REMOTE_SESSION_COOKIE: 'aglit_remote_session' },
     './remote-access-assets-server': { RemoteAccessAssetsServer: { setRemoteSessionCookie() {} } },
@@ -140,7 +138,6 @@ function authFixture(f, settings = {}) {
     '../services/core/file-storage-manager': {},
     '../services/system-settings-service': { SystemSettingsService: Settings },
     '../services/agent/system/root-agent': { ROOT_EMPLOYEE_ID: 'root-agent' },
-    '../services/devices/employee-device-scope': { resolveKeyBoundEmployeeScope: async () => null },
     '../utils/remote-auth-headers': { PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER: 'x-aglit-user-email' },
   });
   return async (body, principal = f.binding.authenticatedEmail, target = f.binding.deviceId, options = {}) => {

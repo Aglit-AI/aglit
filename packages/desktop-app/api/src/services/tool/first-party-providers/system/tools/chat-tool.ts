@@ -1,6 +1,5 @@
 import { getLocalSdkAuthorizationHeaders } from '../../../../sdk/local-sdk-authorization';
 import { ChatAideAdmissionService } from '../../../../task/chat-aide-admission-service';
-import { omitRetiredWorkspaceSelectors } from './workspace-scope';
 import { NATIVE_MAILBOX_CONTINUATION_PROMPT } from '../../../../chat/native-mailbox-continuation';
 import {
   createAuthenticatedUserAuthor,
@@ -501,7 +500,7 @@ export class ChatTool extends ChatInvocationTool {
   }
 
   async execute(args: P1ChatInput, context?: ToolExecutionContext): Promise<CallToolResult> {
-    args = omitRetiredWorkspaceSelectors({ ...args }) as P1ChatInput;
+    args = { ...args };
     const rawAction = (args as any).action as unknown;
     if (typeof rawAction === 'string' && rawAction.trim().toLowerCase() === 'create') {
       return this.createErrorResult(

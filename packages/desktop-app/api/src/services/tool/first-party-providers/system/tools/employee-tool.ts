@@ -3,7 +3,6 @@ import { listEmployeeDevices } from '../../../../devices/employee-device-invento
 import { EmployeeManagementService } from '../../../../agent/employee-management-service';
 import { RemoteAccessService } from '../../../../remote/remote-access-service';
 import { employeeDeviceSettings } from '../../../../devices/employee-device-settings';
-import { omitRetiredWorkspaceSelectors } from './workspace-scope';
 import type { CallToolResult } from '@aglit-ai/types';
 import { BaseTool } from '../../base-tool';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
@@ -128,7 +127,7 @@ export class EmployeeTool extends BaseTool {
     // fields cannot turn a malformed request into qualifying denial evidence.
     if (['list', 'list_devices', 'create'].includes(String(args.action)) && !validateGeneratedToolInput('p1_employee', args).ok)
       return this.createErrorResult('Invalid employee discovery or create input.');
-    args = omitRetiredWorkspaceSelectors(args);
+    args = { ...args };
     const action = typeof args.action === 'string' ? args.action : '';
     if (TASK_APPROVAL_ACTIONS.has(action) && !validateGeneratedToolInput('p1_employee', args).ok)
       return this.createErrorResult('Invalid scoped employee approval input.');

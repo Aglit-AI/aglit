@@ -46,7 +46,6 @@ import { computeApiKeyHint, SymmetricSessionCrypto } from './session-crypto';
 
 const PUBLIC_API_REMOTE_AUTH_SESSION_COOKIE = 'aglit_public_chat_session';
 import { TryCloudflareTunnelProvider, TunnelProvider } from './tunnel-providers';
-import type { AglitReferenceAccess } from '../package/aglit-reference-api-key-service';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -345,7 +344,7 @@ interface PublicChatSession {
   /** Key hint (first 8 chars of SHA-256(apiKey)) for client verification */
   keyHint?: string;
   /** Optional compact/reference context resolved from an Aglit API key. */
-  aglitAccess?: AglitReferenceAccess | null;
+  
 }
 
 interface PublicChatSessionOwner {
@@ -1923,7 +1922,7 @@ export class RemoteAccessService extends EventEmitter {
     apiKey: string,
     options?: {
       cryptoEnabled?: boolean;
-      aglitAccess?: AglitReferenceAccess | null;
+      
       deviceId?: string | null;
     }
   ): { sessionId: string; expiresAt: number; keyHint?: string; cryptoEnabled: boolean } {
@@ -1961,7 +1960,6 @@ export class RemoteAccessService extends EventEmitter {
       expiresAt,
       cryptoEnabled,
       keyHint,
-      aglitAccess: options?.aglitAccess ?? null,
     });
     this.persistPublicChatSessionsToDisk();
 
@@ -1972,7 +1970,7 @@ export class RemoteAccessService extends EventEmitter {
     employeeId: string,
     authenticatedEmail: string,
     options?: {
-      aglitAccess?: AglitReferenceAccess | null;
+      
       ttlMs?: number;
       deviceId?: string | null;
     }
@@ -2012,7 +2010,6 @@ export class RemoteAccessService extends EventEmitter {
       lastUsedAt: now,
       expiresAt,
       cryptoEnabled: false,
-      aglitAccess: options?.aglitAccess ?? null,
     });
 
     console.log('[RemoteAccessService] Created public chat email session', {
@@ -2020,7 +2017,6 @@ export class RemoteAccessService extends EventEmitter {
       employeeId: trimmedEmployeeId,
       sessionIdPreview: sessionId.slice(0, 12),
       deviceId: options?.deviceId?.trim() || null,
-      workspaceId: options?.aglitAccess?.workspaceId ?? null,
       authenticatedEmail: normalizedEmail,
     });
     this.persistPublicChatSessionsToDisk();
@@ -2195,7 +2191,7 @@ export class RemoteAccessService extends EventEmitter {
     expiresAt: number;
     cryptoEnabled: boolean;
     keyHint?: string;
-    aglitAccess?: AglitReferenceAccess | null;
+    
   } | null {
     const trimmedEmployeeId = employeeId?.trim();
     const trimmedSessionId = sessionId?.trim();
@@ -2235,7 +2231,6 @@ export class RemoteAccessService extends EventEmitter {
       expiresAt: session.expiresAt,
       cryptoEnabled: session.cryptoEnabled,
       keyHint: session.keyHint,
-      aglitAccess: session.aglitAccess ?? null,
     };
   }
 
@@ -2251,7 +2246,7 @@ export class RemoteAccessService extends EventEmitter {
     expiresAt: number;
     cryptoEnabled: boolean;
     keyHint?: string;
-    aglitAccess?: AglitReferenceAccess | null;
+    
   } | null {
     const trimmedDeviceId = deviceId?.trim();
     const trimmedSessionId = sessionId?.trim();
@@ -2290,7 +2285,6 @@ export class RemoteAccessService extends EventEmitter {
           expiresAt: session.expiresAt,
           cryptoEnabled: session.cryptoEnabled,
           keyHint: session.keyHint,
-          aglitAccess: session.aglitAccess ?? null,
         };
       }
       return null;
@@ -2305,157 +2299,9 @@ export class RemoteAccessService extends EventEmitter {
     return resolveFromMaps();
   }
 
-  validatePublicChatSessionByWorkspaceId(
-    workspaceId: string,
-    sessionId: string
-  ): {
-    employeeId: string;
-    authMode: PublicChatAuthMode;
-    apiKey: string | null;
-    authenticatedEmail: string | null;
-    expiresAt: number;
-    cryptoEnabled: boolean;
-    keyHint?: string;
-    aglitAccess?: AglitReferenceAccess | null;
-  } | null {
-    const trimmedWorkspaceId = workspaceId?.trim();
-    const trimmedSessionId = sessionId?.trim();
+  
 
-    if (!trimmedWorkspaceId || !trimmedSessionId) {
-      return null;
-    }
-
-    const resolveFromMaps = () => {
-      for (const [employeeId, sessionMap] of this.publicChatSessions.entries()) {
-        const session = sessionMap.get(trimmedSessionId);
-        if (!session) {
-          continue;
-        }
-        if (session.aglitAccess?.workspaceId !== trimmedWorkspaceId) {
-          continue;
-        }
-        if (session.expiresAt <= Date.now()) {
-          sessionMap.delete(trimmedSessionId);
-          this.persistPublicChatSessionsToDisk();
-          return null;
-        }
-
-        const now = Date.now();
-        session.lastUsedAt = now;
-        if (session.authMode !== 'email') {
-          session.expiresAt = now + this.getPublicChatSessionTtlMs(session.authMode);
-        }
-        this.persistPublicChatSessionsToDisk();
-        return {
-          employeeId,
-          authMode: session.authMode,
-          apiKey: session.apiKey ?? null,
-          authenticatedEmail: session.authenticatedEmail ?? null,
-          expiresAt: session.expiresAt,
-          cryptoEnabled: session.cryptoEnabled,
-          keyHint: session.keyHint,
-          aglitAccess: session.aglitAccess ?? null,
-        };
-      }
-      return null;
-    };
-
-    const inMemory = resolveFromMaps();
-    if (inMemory) {
-      return inMemory;
-    }
-
-    this.loadPersistedPublicChatSessionsFromDisk();
-    const persisted = resolveFromMaps();
-    if (persisted) {
-      return persisted;
-    }
-
-    console.warn('[RemoteAccessService] Workspace session lookup missed', {
-      instanceId: this.debugInstanceId,
-      workspaceId: trimmedWorkspaceId,
-      sessionIdPreview: trimmedSessionId.slice(0, 12),
-      employeeIds: Array.from(this.publicChatSessions.keys()),
-      matchingWorkspaceSessions: Array.from(this.publicChatSessions.entries())
-        .flatMap(([employeeId, sessionMap]) =>
-          Array.from(sessionMap.values())
-            .filter(session => session.aglitAccess?.workspaceId === trimmedWorkspaceId)
-            .map(session => ({
-              employeeId,
-              sessionIdPreview: session.sessionId.slice(0, 12),
-              authenticatedEmail: session.authenticatedEmail ?? null,
-            }))
-        )
-        .slice(0, 10),
-    });
-
-    return null;
-  }
-
-  resolveWorkspacePublicChatSession(sessionId: string): {
-    employeeId: string;
-    deviceId?: string | null;
-    workspaceId: string;
-    authMode: PublicChatAuthMode;
-    apiKey: string | null;
-    authenticatedEmail: string | null;
-    expiresAt: number;
-    cryptoEnabled: boolean;
-    keyHint?: string;
-    aglitAccess?: AglitReferenceAccess | null;
-  } | null {
-    const trimmedSessionId = sessionId?.trim();
-
-    if (!trimmedSessionId) {
-      return null;
-    }
-
-    const resolveFromMaps = () => {
-      for (const [employeeId, sessionMap] of this.publicChatSessions.entries()) {
-        const session = sessionMap.get(trimmedSessionId);
-        if (!session) {
-          continue;
-        }
-        const workspaceId = session.aglitAccess?.workspaceId?.trim() || '';
-        if (!workspaceId) {
-          continue;
-        }
-        if (session.expiresAt <= Date.now()) {
-          sessionMap.delete(trimmedSessionId);
-          this.persistPublicChatSessionsToDisk();
-          return null;
-        }
-
-        const now = Date.now();
-        session.lastUsedAt = now;
-        if (session.authMode !== 'email') {
-          session.expiresAt = now + this.getPublicChatSessionTtlMs(session.authMode);
-        }
-        this.persistPublicChatSessionsToDisk();
-        return {
-          employeeId,
-          deviceId: session.deviceId ?? null,
-          workspaceId,
-          authMode: session.authMode,
-          apiKey: session.apiKey ?? null,
-          authenticatedEmail: session.authenticatedEmail ?? null,
-          expiresAt: session.expiresAt,
-          cryptoEnabled: session.cryptoEnabled,
-          keyHint: session.keyHint,
-          aglitAccess: session.aglitAccess ?? null,
-        };
-      }
-      return null;
-    };
-
-    const inMemory = resolveFromMaps();
-    if (inMemory) {
-      return inMemory;
-    }
-
-    this.loadPersistedPublicChatSessionsFromDisk();
-    return resolveFromMaps();
-  }
+  
 
   resolvePublicChatSessionEmployeeId(
     preferredEmployeeId: string | null | undefined,
@@ -2654,7 +2500,6 @@ export class RemoteAccessService extends EventEmitter {
             expiresAt: candidateSession.expiresAt,
             cryptoEnabled: candidateSession.cryptoEnabled,
             keyHint: candidateSession.keyHint,
-            aglitAccess: candidateSession.aglitAccess ?? null,
           };
           break;
         }

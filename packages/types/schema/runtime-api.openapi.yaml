@@ -5518,67 +5518,6 @@ paths:
           description: Persisted asset is unavailable
         '410':
           description: Asset URL retired
-    put:
-      x-remote-access: true
-      operationId: transferEmployeeSessionAsset
-      summary: Stream an authorized manager/report task file into an existing receiving session
-      description: |
-        Consolidated authentication verifies the asset-v1 signed manifest and direct
-        manager/report relationship before forwarding bytes. The receiver independently
-        verifies the persisted delegated task and receiving session relationship.
-        Bytes stream to an exclusive temporary file; SHA-256 and exact byte count must
-        match before atomic no-overwrite publication. This grants no asset read access.
-      security:
-        - requestSigning: []
-      tags: [Session]
-      parameters:
-        - name: employeeId
-          in: path
-          required: true
-          schema:
-            type: string
-        - name: sessionId
-          in: path
-          required: true
-          schema:
-            type: string
-        - name: assetPath
-          in: path
-          required: true
-          schema:
-            type: string
-        - name: x-aglit-employee-file-manifest
-          in: header
-          required: true
-          schema:
-            type: string
-          description:
-            Base64url canonical JSON EmployeeFileTransferManifest, authenticated by asset-v1
-            signature. Never contains file bytes.
-      requestBody:
-        required: true
-        content:
-          application/octet-stream:
-            schema:
-              type: string
-              format: binary
-      responses:
-        '201':
-          description: Verified file and original source provenance
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/EmployeeFileTransferReceipt'
-        '400':
-          description: Invalid manifest, count, or digest
-        '401':
-          description: Device authentication required
-        '403':
-          description: Manager/report, task, or session relationship denied
-        '409':
-          description: Request or destination already exists; no overwrite
-        '413':
-          description: Transfer exceeds signed byte count or limit
 
   /session-assets/sessions/{sessionId}/{assetPath}:
     get:

@@ -6,7 +6,6 @@ import { ReadableStream } from 'node:stream/web';
 import { MessageChannel, MessagePort } from 'node:worker_threads';
 import { parseTaskCompletionArtifacts } from '@aglit-ai/types';
 import { FileStorageManager } from '../core/file-storage-manager';
-import { invalidateManagedResourcesSnapshotCache } from '../workspace/workspace-service';
 
 Object.assign(globalThis, { ReadableStream, MessageChannel, MessagePort });
 const { TaskService } = require('./task-service') as typeof import('./task-service');
@@ -65,11 +64,9 @@ describe('canonical completion artifacts persistence', () => {
     process.env.AGLIT_USER_DATA_PATH = root;
     process.env.AGLIT_SUPPRESS_STORAGE_LOGS = '1';
     storage = new FileStorageManager();
-    invalidateManagedResourcesSnapshotCache(storage);
     service = new TaskService(storage);
   });
   afterEach(async () => {
-    invalidateManagedResourcesSnapshotCache(storage);
     await storage.dispose();
     if (originalPath === undefined) delete process.env.AGLIT_USER_DATA_PATH;
     else process.env.AGLIT_USER_DATA_PATH = originalPath;
@@ -82,7 +79,6 @@ describe('canonical completion artifacts persistence', () => {
       name: 'Verify completion results',
       status: 'draft',
       requestedByEmail: 'owner@example.test',
-      workspaceId: 'artifact-test-workspace',
       trigger: [],
       sequence: {
         tool: {

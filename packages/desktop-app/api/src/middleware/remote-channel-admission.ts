@@ -2,7 +2,6 @@ import { authenticateAccountFolderExchange } from './account-folder-sync-auth';
 import { authenticateNativePipelineChannel } from './native-pipeline-channel-auth';
 import { authenticateTeamEnrollmentBroadcast } from './team-enrollment-broadcast-auth';
 import type { NextFunction, Request, Response } from 'express';
-import { authenticateEmployeeTaskDelegation } from './employee-task-delegation-auth';
 import { getAuthenticatedRemoteChannel } from './remote-channel-principal';
 import { requireTwoFactorSession } from '../routers/remote-access-two-factor-middleware';
 
@@ -23,7 +22,7 @@ export async function authenticateManagedDeviceChannel(
   if (getAuthenticatedRemoteChannel(req)?.kind === 'managed-device') return true;
   if (await authenticateAccountFolderExchange(req, res)) return true;
   if (await authenticateTeamEnrollmentBroadcast(req, res)) return true;
-  if (!(await authenticateNativePipelineChannel(req, res)) && !(await authenticateEmployeeTaskDelegation(req, res))) return false;
+  if (!(await authenticateNativePipelineChannel(req, res))) return false;
   if (!closed(res) && !getAuthenticatedRemoteChannel(req))
     res.status(401).json({ error: 'Authenticated encrypted endpoint channel required' });
   return true;

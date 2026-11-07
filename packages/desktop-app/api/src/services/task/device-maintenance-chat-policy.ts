@@ -12,7 +12,6 @@ export function assertMaintenanceChatArguments(
   if (
     !isDeviceMaintenanceTask(task) ||
     task.systemTaskKey !== `daily-device-maintenance:${owner.deviceId}` ||
-    task.workspaceId !== owner.workspaceId ||
     task.sequence?.tool?.config?.employeeId !== owner.employeeId ||
     typeof canonical !== 'string' ||
     !canonical.trim() ||

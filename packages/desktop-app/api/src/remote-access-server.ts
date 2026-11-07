@@ -1,8 +1,5 @@
 import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { createCustomerGuestConsoleRouter } from './routers/customer-guest-console-router';
-import {
-  hasAuthenticatedEmployeeTaskDelegation,
-} from './middleware/employee-task-delegation-auth';
 /**
  * Remote Access Server
  *
@@ -65,8 +62,6 @@ import { ComputerMetricsService } from './services/core/computer-metrics-service
 import { FileStorageManager } from './services/core/file-storage-manager';
 import { WindowRecordingService } from './services/core/window/window-recording-service';
 import { TaskService } from './services/task/task-service';
-import { resolveAglitReferenceAccessByReferenceId } from './services/package/aglit-reference-api-key-service';
-import { resolveManagedWorkspacePrimaryEmployeeId } from './services/workspace/workspace-service';
 import {
   PUBLIC_CHAT_SESSION_COOKIE,
   RemoteAccessService,
@@ -621,92 +616,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       return container.resolve<FileStorageManager>('StorageManager');
     }
   };
-  const extractExpectedAglitReferenceId = (req: any): string | undefined => {
-    const readValue = (raw: unknown): string | undefined => {
-      const value = Array.isArray(raw) ? raw[0] : raw;
-      if (typeof value !== 'string') {
-        return undefined;
-      }
-      const trimmed = value.trim();
-      return trimmed.length > 0 ? trimmed : undefined;
-    };
-
-    const readPathnameValue = (pathname: string): string | undefined => {
-      const match = pathname.match(/^\/remote-access\/workspaces\/([^/?#]+)/);
-      if (!match) {
-        return undefined;
-      }
-      try {
-        return readValue(decodeURIComponent(match[1]));
-      } catch {
-        return readValue(match[1]);
-      }
-    };
-
-    const fromParams = readValue(req?.params?.workspaceId);
-    if (fromParams) {
-      return fromParams;
-    }
-
-    const fromQuery = readValue(req?.query?.workspaceId);
-    if (fromQuery) {
-      return fromQuery;
-    }
-
-    const body = req?.body;
-    if (body && typeof body === 'object' && !Array.isArray(body)) {
-      const fromBody = readValue((body as { workspaceId?: unknown }).workspaceId);
-      if (fromBody) {
-        return fromBody;
-      }
-    }
-
-    const refererRaw = req?.headers?.referer;
-    const refererValue =
-      typeof refererRaw === 'string'
-        ? refererRaw
-        : Array.isArray(refererRaw) && typeof refererRaw[0] === 'string'
-          ? refererRaw[0]
-          : null;
-    if (refererValue) {
-      try {
-        const parsed = new URL(refererValue);
-        const fromReferer = readValue(parsed.searchParams.get('workspaceId'));
-        if (fromReferer) {
-          return fromReferer;
-        }
-        const fromRefererPath = readPathnameValue(parsed.pathname);
-        if (fromRefererPath) {
-          return fromRefererPath;
-        }
-      } catch {
-        // Ignore malformed referer.
-      }
-    }
-
-    const originalUrl =
-      typeof req?.originalUrl === 'string'
-        ? req.originalUrl
-        : typeof req?.url === 'string'
-          ? req.url
-          : '';
-    if (originalUrl) {
-      try {
-        const parsed = new URL(originalUrl, 'http://localhost');
-        const fromPath = readPathnameValue(parsed.pathname);
-        if (fromPath) {
-          return fromPath;
-        }
-      } catch {
-        const fromPath = readPathnameValue(originalUrl);
-        if (fromPath) {
-          return fromPath;
-        }
-      }
-    }
-
-    return undefined;
-  };
+  
 
   const extractEmployeeIdFromApiPath = (req: any): string | null => {
     const readPathEmployeeId = (pathname: string): string | null => {
@@ -752,24 +662,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     }
   };
 
-  const resolveWorkspaceReferenceEmployeeId = async (workspaceId: string): Promise<string | null> => {
-    const trimmedWorkspaceId = workspaceId.trim();
-    if (!trimmedWorkspaceId) {
-      return null;
-    }
-
-    try {
-      const storageManager = getStorageManager();
-      return await resolveManagedWorkspacePrimaryEmployeeId(storageManager, trimmedWorkspaceId);
-    } catch (error) {
-      console.warn(
-        `⚠️ [RemoteAccess] Failed to resolve primary assistant for workspace ${trimmedWorkspaceId}:`,
-        error
-      );
-    }
-
-    return null;
-  };
+  
 
   const doesSessionExistForAgent = (employeeId: string, sessionId: string): boolean => {
     const normalizedEmployeeId = employeeId.trim();
@@ -825,14 +718,8 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     sessionId: string,
     explicitEmployeeId?: string | null
   ): string | null => resolvePersistedSessionAgentCandidates(sessionId, explicitEmployeeId)[0] ?? null;
-  const isReferenceScopedRemoteAccess = (req: any): boolean =>
-    req?.apiKeyValidationSource === 'aglit_reference' || Boolean(req?.aglitAccess?.workspaceId);
-  const rejectReferenceScopedAccess = (res: any, resourceLabel: string) =>
-    res.status(403).json({
-      error: 'Forbidden',
-      code: 'AGLIT_REFERENCE_SCOPE_ONLY',
-      message: `API key is scoped to a package reference and cannot access ${resourceLabel}.`,
-    });
+  
+  
   const DEFAULT_DEMO_DOMAIN_ROOT =
     process.env.NODE_ENV === 'production' ? 'demo.aglit.ai' : 'localhost';
   const DEMO_DOMAIN_ROOT =
@@ -931,15 +818,12 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       const hasRemoteSessionBindingHeader =
         typeof req.headers?.['x-aglit-remote-session'] === 'string' &&
         req.headers['x-aglit-remote-session'].trim().length > 0;
-      const isWorkspaceScopeRequest =
+      const isRemoteApiRequest =
         typeof req.baseUrl === 'string' && req.baseUrl.startsWith(REMOTE_ACCESS_API_PREFIX);
-      const hasWorkspaceOrDeviceScope =
-        isWorkspaceScopeRequest &&
-        (req.query?.workspaceId ||
-          req.query?.deviceId ||
-          req.params?.workspaceId ||
-          req.params?.deviceId);
-      if (hasRemoteSessionBindingHeader && hasWorkspaceOrDeviceScope) {
+      const hasDeviceScope =
+        isRemoteApiRequest &&
+        (req.query?.deviceId || req.params?.deviceId);
+      if (hasRemoteSessionBindingHeader && hasDeviceScope) {
         return true;
       }
       return false;
@@ -1074,7 +958,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     // resolver as well: that resolver is for unsigned public-agent requests and
     // can block internal control calls (notably publisher orchestration) for tens
     // of seconds before they ever reach the local supervisor.
-    if (getVerifiedRemoteWorkerEmail(req) || hasAuthenticatedEmployeeTaskDelegation(req)) {
+    if (getVerifiedRemoteWorkerEmail(req)) {
       return next();
     }
 
@@ -1104,20 +988,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       return next();
     }
 
-    const expectedReferenceId = extractExpectedAglitReferenceId(req);
-    const requestedReferenceId = typeof req.params?.workspaceId === 'string'
-      ? req.params.workspaceId.trim() : '';
-    const isWorkspaceScopeRequest =
-      typeof req.baseUrl === 'string' && req.baseUrl.startsWith(REMOTE_ACCESS_API_PREFIX);
-
-    if (
-      isWorkspaceScopeRequest &&
-      expectedReferenceId &&
-      requestedReferenceId &&
-      expectedReferenceId === requestedReferenceId
-    ) {
-      return next();
-    }
+    const isRemoteApiRequest = typeof req.baseUrl === 'string' && req.baseUrl.startsWith(REMOTE_ACCESS_API_PREFIX);
 
     // For workspace/device-scoped remote access using the remote session binding
     // (from web remote RuntimeAPI or similar), bypass the public/owner resolve
@@ -1128,13 +999,10 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     const hasRemoteSessionBindingHeader =
       typeof req.headers?.['x-aglit-remote-session'] === 'string' &&
       req.headers['x-aglit-remote-session'].trim().length > 0;
-    const hasWorkspaceOrDeviceScope =
-      isWorkspaceScopeRequest &&
-      (req.query?.workspaceId ||
-        req.query?.deviceId ||
-        req.params?.workspaceId ||
-        req.params?.deviceId);
-    if (hasRemoteSessionBindingHeader && hasWorkspaceOrDeviceScope) {
+    const hasDeviceScope =
+      isRemoteApiRequest &&
+      (req.query?.deviceId || req.params?.deviceId);
+    if (hasRemoteSessionBindingHeader && hasDeviceScope) {
       if (isChatsInitRequest) {
         logRemoteAccessInfo('[RemoteAccess] chats/init auth gate:remote-session-binding', {
           totalMs: Date.now() - chatsInitStartedAt,
@@ -1181,28 +1049,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
           employeeId: queryEmployeeId,
           subdomainHash: `loopback-${queryEmployeeId}`,
           isVerified: false,
-        };
-      }
-    }
-
-    if (expectedReferenceId) {
-      const referenceLookupStartedAt = Date.now();
-      const workspaceEmployeeId = await resolveWorkspaceReferenceEmployeeId(expectedReferenceId);
-      if (isChatsInitRequest) {
-        logRemoteAccessInfo('[RemoteAccess] chats/init auth gate:reference-agent', {
-          expectedReferenceId,
-          resolved: Boolean(workspaceEmployeeId),
-          elapsedMs: Date.now() - referenceLookupStartedAt,
-          totalMs: Date.now() - chatsInitStartedAt,
-        });
-      }
-      if (workspaceEmployeeId) {
-        employeeId = workspaceEmployeeId;
-        req.resolvedAgent = {
-          ...(req.resolvedAgent ?? {}),
-          employeeId: workspaceEmployeeId,
-          subdomainHash: workspaceEmployeeId,
-          isVerified: true,
         };
       }
     }
@@ -1267,7 +1113,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         });
       }
 
-      req.aglitAccess = authState.aglitAccess ?? null;
       if (isChatsInitRequest) {
         logRemoteAccessInfo('[RemoteAccess] chats/init auth gate:next', {
           employeeId,
@@ -1284,92 +1129,15 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     }
   };
 
-  const { staticRouter: workspaceChatStaticRouter, bootstrapRouter, apiRouter: workspaceRuntimeApiRouter } =
+  const { staticRouter: chatStaticRouter, bootstrapRouter, apiRouter: remoteRuntimeApiRouter } =
     createRemoteAccessRouter({ renderBootstrapShell: (_req, res) => sendDesktopAppIndex(res, { injectApiBaseUrl: REMOTE_ACCESS_API_PREFIX }) });
   const loopbackChatsRouter = createChatsRouter();
-  const normalizeSnapshotSegment = (value: unknown, fallback: string): string => {
-    const raw = typeof value === 'string' ? value.trim() : '';
-    return (raw || fallback).replace(/[^a-zA-Z0-9._:-]/g, '_').slice(0, 160);
-  };
-  const snapshotStorageKey = (req: express.Request): string => {
-    const deviceId = normalizeSnapshotSegment(req.params.deviceId, 'device');
-    const workspaceId = normalizeSnapshotSegment(req.params.workspaceId, 'workspace');
-    const kind = normalizeSnapshotSegment(req.params.kind, 'snapshot');
-    return `${deviceId}__${workspaceId}__${kind}`;
-  };
-  const isAllowedSnapshotKind = (kind: unknown): boolean => kind === 'taskboard' || kind === 'chat';
-  const getSnapshotStorageManager = (): FileStorageManager => {
-    try {
-      return container.resolve<FileStorageManager>('FileStorageManager');
-    } catch {
-      return container.resolve<FileStorageManager>('StorageManager');
-    }
-  };
-  const getRemoteSnapshot = async (req: express.Request, res: express.Response) => {
-    try {
-      if (!isAllowedSnapshotKind(req.params.kind)) {
-        return res.status(400).json({
-          success: false,
-          error: 'invalid_snapshot_kind',
-          message: 'Snapshot kind must be taskboard or chat.',
-        });
-      }
-      const storageManager = getSnapshotStorageManager();
-      const storageKey = snapshotStorageKey(req);
-      const record = await storageManager.get<{
-        snapshot?: Record<string, unknown>;
-        savedAt?: number;
-      }>('remote-access/snapshots', storageKey);
-      const fresh = isRemoteSnapshotFresh(record?.savedAt);
-      if (record && !fresh) void storageManager.delete('remote-access/snapshots', storageKey);
-      res.json({
-        success: true,
-        snapshot: fresh ? (record?.snapshot ?? null) : null,
-        savedAt: fresh ? record?.savedAt : null,
-      });
-    } catch (error) {
-      console.error('❌ [RemoteAccess] Failed to load remote snapshot:', error);
-      res.status(500).json({
-        success: false,
-        error: error instanceof Error ? error.message : 'Unknown error',
-      });
-    }
-  };
-  const putRemoteSnapshot = async (req: express.Request, res: express.Response) => {
-    try {
-      if (!isAllowedSnapshotKind(req.params.kind)) {
-        return res.status(400).json({
-          success: false,
-          error: 'invalid_snapshot_kind',
-          message: 'Snapshot kind must be taskboard or chat.',
-        });
-      }
-      const snapshot = req.body?.snapshot;
-      if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) {
-        return res.status(400).json({
-          success: false,
-          error: 'invalid_snapshot',
-          message: 'Snapshot payload must be an object.',
-        });
-      }
-      const savedAt =
-        typeof (snapshot as { savedAt?: unknown }).savedAt === 'number'
-          ? ((snapshot as { savedAt: number }).savedAt as number)
-          : Date.now();
-      const storageManager = getSnapshotStorageManager();
-      await storageManager.put('remote-access/snapshots', snapshotStorageKey(req), {
-        snapshot: compactRemoteSnapshot(req.params.kind, snapshot, savedAt),
-        savedAt,
-      });
-      res.json({ success: true, savedAt });
-    } catch (error) {
-      console.error('❌ [RemoteAccess] Failed to persist remote snapshot:', error);
-      res.status(500).json({
-        success: false,
-        error: error instanceof Error ? error.message : 'Unknown error',
-      });
-    }
-  };
+  
+  
+  
+  
+  
+  
   // Encrypted notification image blobs fetched by mobile notification extensions.
   // The canonical remote route is registered immediately after the consolidated
   // worker-identity gate below, before any interactive-session middleware. The
@@ -1558,22 +1326,12 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       });
     }
   });
-  app.get(
-    `${REMOTE_ACCESS_API_PREFIX}/snapshots/:deviceId/:workspaceId/:kind`,
-    requireApiKey,
-    getRemoteSnapshot
-  );
-  app.put(
-    `${REMOTE_ACCESS_API_PREFIX}/snapshots/:deviceId/:workspaceId/:kind`,
-    requireApiKey,
-    putRemoteSnapshot
-  );
+  
+  
 
   const proxyAgentRoutesToMainServer = async (req: any, res: any) => {
     try {
-      if (isReferenceScopedRemoteAccess(req)) {
-        return rejectReferenceScopedAccess(res, 'agent resources');
-      }
+      
       const employeeId = req.params.employeeId;
       if (!employeeId) {
         return res.status(400).json({ error: 'employeeId is required' });
@@ -1983,10 +1741,10 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   );
 
   // Canonical remote runtime API
-  app.use(REMOTE_ACCESS_API_PREFIX, requireApiKey, workspaceRuntimeApiRouter);
+  app.use(REMOTE_ACCESS_API_PREFIX, requireApiKey, remoteRuntimeApiRouter);
   // Static remote chat pages should render before auth so the login UI can be shown.
-  app.use(REMOTE_ACCESS_SHELL_PREFIX, workspaceChatStaticRouter);
-  app.use('/devices', workspaceChatStaticRouter);
+  app.use(REMOTE_ACCESS_SHELL_PREFIX, chatStaticRouter);
+  app.use('/devices', chatStaticRouter);
 
 
   // /chats remains a thin alias for the canonical remote page in local/dev flows.
@@ -1997,7 +1755,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     const querySuffix = queryIndex >= 0 ? originalUrl.slice(queryIndex) : '';
     req.baseUrl = REMOTE_ACCESS_SHELL_PREFIX;
     req.url = `/${querySuffix}`;
-    (workspaceChatStaticRouter as any).handle(req, res, (err?: unknown) => {
+    (chatStaticRouter as any).handle(req, res, (err?: unknown) => {
       req.url = originalUrl;
       req.baseUrl = originalBaseUrl;
       if (err) {
@@ -2009,10 +1767,9 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   app.get('/chats', serveRemoteChatPage);
   app.get('/chats/:sessionId', serveRemoteChatPage);
   app.get('/', (req: any, res: any, next: NextFunction) => {
-    const expectedReferenceId = extractExpectedAglitReferenceId(req);
     const resolvedEmployeeId =
       typeof req.resolvedAgent?.employeeId === 'string' ? req.resolvedAgent.employeeId.trim() : '';
-    if (expectedReferenceId || resolvedEmployeeId) {
+    if (resolvedEmployeeId) {
       return serveRemoteChatPage(req, res, next);
     }
     return res.redirect(302, '/chats');
@@ -2145,9 +1902,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     options: { targetPath?: string } = {}
   ) => {
     try {
-      if (isReferenceScopedRemoteAccess(req)) {
-        return rejectReferenceScopedAccess(res, 'non-package API routes');
-      }
+      
       const verifiedRemoteWorkerRequest = requireVerifiedRemoteWorkerRequest(req, res);
       if (!verifiedRemoteWorkerRequest.ok) {
         return;
@@ -2687,7 +2442,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   // Validate that all registered routes are documented in the OpenAPI schema
   // This fails at startup if there are undocumented routes
   try {
-    validateRuntimeApiRoutes(workspaceRuntimeApiRouter, 'remote');
+    validateRuntimeApiRoutes(remoteRuntimeApiRouter, 'remote');
   } catch (error) {
     // In production, fail hard. In development, log a warning.
     const isDev = process.env.NODE_ENV !== 'production' && process.env.AGLIT_IS_PACKAGED !== '1';
