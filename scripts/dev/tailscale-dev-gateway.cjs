@@ -18,6 +18,8 @@ function start(filename) {
   const config = JSON.parse(fs.readFileSync(filename, 'utf8'));
   const fields = 'apiPort,appPort,certFile,desktopPort,keyFile,metroPort,rendererPort,tlsPort,version,webPort'.split(',');
   if (config.version === 3) fields.push('devCertFile', 'devKeyFile');
+  const consoleTls = config.version === 3 && ['consoleCertFile','consoleKeyFile'].some(key => Object.hasOwn(config,key));
+  if (consoleTls) fields.push('consoleCertFile','consoleKeyFile');
   const staging = config.version === 3 && ['stagingCertFile', 'stagingKeyFile', 'stagingPort'].some(key => Object.hasOwn(config, key));
   if (staging) fields.push('stagingCertFile', 'stagingKeyFile', 'stagingPort');
   if (![2, 3].includes(config.version) || Object.keys(config).sort().join(',') !== fields.sort().join(',')) throw Error('Closed development gateway configuration required');
@@ -25,7 +27,7 @@ function start(filename) {
   for (const key of ports) if (!Number.isInteger(config[key]) || config[key] < 1024 || config[key] > 65535) throw Error('Private development ports required');
   if (new Set(ports.map(key => config[key])).size !== ports.length) throw Error('Distinct development listeners required');
   const root = path.join(os.homedir(), '.aglit-ai/development/private-dev-access');
-  for (const key of ['certFile', 'keyFile', ...(config.version === 3 ? ['devCertFile', 'devKeyFile'] : []), ...(staging ? ['stagingCertFile', 'stagingKeyFile'] : [])]) {
+  for (const key of ['certFile', 'keyFile', ...(config.version === 3 ? ['devCertFile', 'devKeyFile'] : []), ...(staging ? ['stagingCertFile', 'stagingKeyFile'] : []), ...(consoleTls ? ['consoleCertFile','consoleKeyFile'] : [])]) {
     const value = config[key], stat = fs.lstatSync(value);
     if (!path.isAbsolute(value) || !value.startsWith(root + path.sep) || fs.realpathSync(value) !== value || !stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.uid !== process.getuid() || stat.mode & 0o077) throw Error('Private development TLS material required');
   }
@@ -48,13 +50,24 @@ function start(filename) {
         Date.parse(stagingLeaf.validFrom) > Date.now() || Date.parse(stagingLeaf.validTo) <= Date.now()) throw Error('Valid staging.aglit.ai certificate required');
     stagingContext = tls.createSecureContext({cert: stagingCert, key: stagingKey, minVersion: 'TLSv1.2'});
   }
+  let consoleContext, consoleLeaf;
+  if (consoleTls) {
+    const consoleCert=fs.readFileSync(config.consoleCertFile),consoleKey=fs.readFileSync(config.consoleKeyFile);
+    consoleLeaf=new X509Certificate(consoleCert);
+    if (!consoleLeaf.checkHost('console.dev.aglit.ai') || !consoleLeaf.checkHost('console.staging.aglit.ai') ||
+        Date.parse(consoleLeaf.validFrom)>Date.now() || Date.parse(consoleLeaf.validTo)<=Date.now()) throw Error('Valid Console environment certificate required');
+    consoleContext=tls.createSecureContext({cert:consoleCert,key:consoleKey,minVersion:'TLSv1.2'});
+  }
+  const isConsoleTlsHost = host => ['console.dev.aglit.ai','console.staging.aglit.ai'].includes(host);
+  const coversDev = host => Boolean(devLeaf?.checkHost(host) || isConsoleTlsHost(host) && consoleLeaf?.checkHost(host));
+  const coversStaging = host => Boolean(stagingLeaf?.checkHost(host) || isConsoleTlsHost(host) && consoleLeaf?.checkHost(host));
   const isStagingHost = host => /^(?:[a-z0-9-]+\.)?staging\.aglit\.ai$/.test(host);
   const isDevHost = host => /^(?:[a-z0-9-]+\.)?dev\.aglit\.ai$/.test(host);
   const isConsoleHost = host => ['console.aglit.app', 'dev.aglit.ai', 'console.dev.aglit.ai'].includes(host);
   const isMetroHost = host => ['metro.aglit.app', 'metro.dev.aglit.ai'].includes(host);
   function target(request) {
     const host = request.headers.host || request.headers[':authority'];
-    if (typeof host !== 'string' || !/^(?:(?:[a-z0-9-]+\.)?aglit\.app|(?:[a-z0-9-]+\.)?(?:dev|staging)\.aglit\.ai)(?::443)?$/.test(host) || isDevHost(host.replace(/:443$/, '')) && (!devContext || !devLeaf.checkHost(host.replace(/:443$/, '')))) return null;
+    if (typeof host !== 'string' || !/^(?:(?:[a-z0-9-]+\.)?aglit\.app|(?:[a-z0-9-]+\.)?(?:dev|staging)\.aglit\.ai)(?::443)?$/.test(host) || isDevHost(host.replace(/:443$/, '')) && (!devContext || !coversDev(host.replace(/:443$/, '')))) return null;
     let url;
     try {url = new URL(request.url, 'https://aglit.app');} catch {return null;}
     const pathname = url.pathname;
@@ -65,7 +78,7 @@ function start(filename) {
         /^\/(?:download|security|privacy|terms|blog(?:\/[^.]*)?|mobile\/open|subscription-success|subscription-cancelled)\/?$/.test(pathname) ||
         /^\/(?:assets\/|@|src\/|node_modules\/|__vite_hmr_website$)/.test(pathname))) return {host: '127.0.0.1', port: config.webPort};
     if (isStagingHost(hostname)) {
-      if (!stagingContext || !stagingLeaf.checkHost(hostname) || /^\/(?:__vite|@|src\/|node_modules\/|hot(?:\/|$)|status$)/.test(pathname) || pathname.includes('__vite_hmr')) return null;
+      if (!stagingContext || !coversStaging(hostname) || /^\/(?:__vite|@|src\/|node_modules\/|hot(?:\/|$)|status$)/.test(pathname) || pathname.includes('__vite_hmr')) return null;
       return {host: '127.0.0.1', port: config.stagingPort};
     }
     if (isConsoleHost(hostname) && (pathname.startsWith('/remote-access/assets/') ||
@@ -96,7 +109,7 @@ function start(filename) {
     requestBudget.phone = 500; requestBudget.metro = 100; requestBudget.other = 150;
   };
   process.on('SIGUSR2', renewDiagnostics);
-  const server = http2.createSecureServer({cert, key, ...(devContext ? {SNICallback: (name, callback) => callback(null, isDevHost(name) && devLeaf?.checkHost(name) ? devContext : isStagingHost(name) && stagingLeaf?.checkHost(name) ? stagingContext : undefined)} : {}), minVersion: 'TLSv1.2', allowHTTP1: true, settings: {maxConcurrentStreams: 128}}, (request, response) => {
+  const server = http2.createSecureServer({cert, key, ...(devContext ? {SNICallback: (name, callback) => callback(null, isConsoleTlsHost(name) && consoleLeaf?.checkHost(name) ? consoleContext : isDevHost(name) && devLeaf?.checkHost(name) ? devContext : isStagingHost(name) && stagingLeaf?.checkHost(name) ? stagingContext : undefined)} : {}), minVersion: 'TLSv1.2', allowHTTP1: true, settings: {maxConcurrentStreams: 128}}, (request, response) => {
     const forwardedHost = request.headers.host || request.headers[':authority'];
     const browserAlias = /^console\.(dev|staging)\.aglit\.ai(?::443)?$/.test(String(forwardedHost));
     const upstreamHost = browserAlias ? String(forwardedHost).replace(/^console\./, '') : forwardedHost;
