@@ -1,5 +1,6 @@
 import productCopy from '../types/src/product-copy.json';
 import react from '@vitejs/plugin-react-swc';
+import { publicWebEnvironmentPlugin } from './scripts/public-web-environment-plugin';
 import { buildProvenancePlugin } from './scripts/build-provenance-plugin';
 import { outputDirectory, viteCacheDirectory } from './scripts/web-output-paths.cjs';
 import { defineConfig, loadEnv } from 'vite';
@@ -83,7 +84,7 @@ export default defineConfig(({ mode, command }) => {
   ...worktreeViteConfig,
   cacheDir: viteCacheDirectory('website'),
   logLevel: 'warn', // Only show warnings and errors, hide transformation logs
-  plugins: [{ name: 'shared-product-headline', transformIndexHtml: { order: 'pre', handler: (html: string) => html.replaceAll('%AGLIT_PRODUCT_HEADLINE%', productCopy.headline) } }, ...(operatorEnvPlugin ? [operatorEnvPlugin] : []),buildProvenancePlugin('website', __dirname), micromarkUtilSymbolAlias(), react()],
+  plugins: [{ name: 'shared-product-headline', transformIndexHtml: { order: 'pre', handler: (html: string) => html.replaceAll('%AGLIT_PRODUCT_HEADLINE%', productCopy.headline) } }, ...(operatorEnvPlugin ? [operatorEnvPlugin] : []),publicWebEnvironmentPlugin(),buildProvenancePlugin('website', __dirname), micromarkUtilSymbolAlias(), react()],
   base: '/',
   server: {
     host: process.env.VITE_WEB_HOST || '127.0.0.1',

@@ -1,3 +1,4 @@
+import { publicWebSetting, publicWebUrl } from './publicWebEnvironment';
 import { privateDevAccountValue } from '../../types/src/private-dev-account';
 import {
   isLegacyLocalDevHostname,
@@ -10,20 +11,20 @@ export { matchesConfiguredLocalAppHostname } from './utils/localAppHostname';
 
 const apiBaseEnv =
   typeof import.meta !== 'undefined'
-    ? (import.meta.env?.VITE_PUBLIC_API_BASE_URL ?? '').trim()
+    ? publicWebUrl('VITE_PUBLIC_API_BASE_URL', '', true)
     : '';
 
 const chatBaseEnv =
   typeof import.meta !== 'undefined'
-    ? (import.meta.env?.VITE_PUBLIC_CHAT_BASE_URL ?? '').trim()
+    ? publicWebUrl('VITE_PUBLIC_CHAT_BASE_URL')
     : '';
 
 export const LOCAL_DEV_APP_HOSTNAME =
   typeof import.meta !== 'undefined' ? (import.meta.env?.VITE_LOCAL_APP_HOSTNAME ?? '').trim() : '';
 
 // One deployment domain drives console navigation, callbacks and cookie scope.
-export const DOMAIN_NAME = privateDevAccountValue('domainRoot', import.meta.env?.VITE_DOMAIN_NAME || 'aglit.ai').trim().toLowerCase();
-export const APP_ORIGIN = privateDevAccountValue('appOrigin', import.meta.env?.VITE_APP_HOST ||
+export const DOMAIN_NAME = (publicWebSetting('VITE_DOMAIN_NAME') || privateDevAccountValue('domainRoot', 'aglit.ai')).trim().toLowerCase();
+export const APP_ORIGIN = publicWebUrl('VITE_APP_HOST') || privateDevAccountValue('appOrigin', import.meta.env?.VITE_APP_HOST ||
   (typeof window !== 'undefined' && isLocalWebDevHost(window.location.hostname)
     ? window.location.origin : `https://console.${DOMAIN_NAME}`)).replace(/\/+$/, '');
 export const HOME_ORIGIN = `https://${DOMAIN_NAME}`;
@@ -84,6 +85,6 @@ const getDefaultChatBaseUrl = (): string => {
   return APP_ORIGIN;
 };
 
-export const API_BASE_URL = privateDevAccountValue('apiBaseUrl', apiBaseEnv.length > 0 ? apiBaseEnv : getDefaultApiBaseUrl());
+export const API_BASE_URL = apiBaseEnv || privateDevAccountValue('apiBaseUrl', getDefaultApiBaseUrl());
 
-export const APP_CHAT_BASE_URL = privateDevAccountValue('appOrigin', chatBaseEnv.length > 0 ? chatBaseEnv : getDefaultChatBaseUrl());
+export const APP_CHAT_BASE_URL = chatBaseEnv || privateDevAccountValue('appOrigin', getDefaultChatBaseUrl());

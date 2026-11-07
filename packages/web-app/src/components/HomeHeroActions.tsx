@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { CustomerDownloadButton } from './CustomerDownloadButton';
 import { CUSTOMER_STORE_LINKS, useCustomerDownload } from '../hooks/useCustomerDownload';
 
-const INSTALL_COMMAND = 'npm install -g @aglit-ai/cli';
+import { CLI_INSTALL_COMMAND as INSTALL_COMMAND } from '../publicWebEnvironment';
 
 export function HomeHeroActions({ onConsoleClick }: { onConsoleClick: () => void }) {
   const download = useCustomerDownload();

@@ -22,6 +22,10 @@ function directory(parts,create){
  return expected;
 }
 function surface(value){if(!Object.hasOwn(surfaces,value))throw Error('Exact Web surface required');return surfaces[value];}
-function outputDirectory(value,create=false){return directory(['current',surface(value)],create);}
+function outputDirectory(value,create=false){
+ const slot=process.env.AGLIT_WEB_OUTPUT_SLOT || 'current';
+ if(!['current','environment-mirror'].includes(slot))throw Error('Closed Web output slot required');
+ return directory([slot,surface(value)],create);
+}
 function viteCacheDirectory(value){surface(value);return directory(['cache','vite',value],true);}
 module.exports={outputDirectory,viteCacheDirectory};

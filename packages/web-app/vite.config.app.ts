@@ -1,5 +1,6 @@
 import { mobileFolderSyncPlugin } from '../../scripts/mobile/folder-sync-vite-plugin.cjs';
 import react from '@vitejs/plugin-react-swc';
+import { publicWebEnvironmentPlugin } from './scripts/public-web-environment-plugin';
 import { buildProvenancePlugin } from './scripts/build-provenance-plugin';
 import { outputDirectory, viteCacheDirectory } from './scripts/web-output-paths.cjs';
 import { defineConfig, loadEnv } from 'vite';
@@ -210,7 +211,7 @@ export default defineConfig(({ mode, command }) => {
   return {
   ...worktreeViteConfig,
   cacheDir: viteCacheDirectory('app'),
-  plugins: [mobileFolderSyncPlugin(), ...(operatorEnvPlugin ? [operatorEnvPlugin] : []),buildProvenancePlugin('app', __dirname), appHtmlPlugin(), micromarkUtilSymbolAlias(), react()],
+  plugins: [mobileFolderSyncPlugin(), ...(operatorEnvPlugin ? [operatorEnvPlugin] : []),publicWebEnvironmentPlugin(),buildProvenancePlugin('app', __dirname), appHtmlPlugin(), micromarkUtilSymbolAlias(), react()],
   base: '/',
   server: {
     host: localAppBindHost,

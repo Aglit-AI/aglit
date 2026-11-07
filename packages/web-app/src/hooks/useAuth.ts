@@ -7,6 +7,7 @@ import { clearRemoteSession } from '../utils/remoteSessionApi';
 import { clearAllSigningKeys } from '../utils/requestSigning';
 import { setAnalyticsUserIdentity } from '../utils/analytics';
 import { webPublicApiClient, webPublicApiSecurity, setWebRemoteAuthenticatedAccount } from '../lib/publicApiClient';
+import { publicWebUrl } from '../publicWebEnvironment';
 import { APP_ORIGIN, DOMAIN_NAME, isLocalWebAppHost, isLocalWebDevHost } from '../config';
 
 interface User {
@@ -184,6 +185,8 @@ export const consumeXRequestTokenSecret = (oauthToken: string): string | null =>
 };
 
 const resolveRedirectBase = (): string => {
+  const configured = publicWebUrl('VITE_OAUTH_CALLBACK_ORIGIN');
+  if (configured) return configured;
   if (typeof window === 'undefined') {
     return DEFAULT_REDIRECT_BASE;
   }

@@ -1,3 +1,4 @@
+import { publicWebUrl } from '../publicWebEnvironment';
 import { useEffect, useState } from 'react';
 import { customerHostStore } from '@aglit-ai/host-setup-shared/customer-host-store';
 
@@ -19,10 +20,10 @@ export function customerDownloadCaption(state: CustomerDownloadState): string | 
 /** Select a store listing; the store determines installation compatibility. */
 const APPLE_APP_STORE_URL = customerHostStore('mac').storeUrl;
 export const CUSTOMER_STORE_LINKS = {
-  mac: APPLE_APP_STORE_URL,
-  windows: customerHostStore('windows').storeUrl,
-  ios: APPLE_APP_STORE_URL,
-  android: 'https://play.google.com/store/apps/details?id=ai.aglit.mobile',
+  mac: publicWebUrl('VITE_MAC_DOWNLOAD_URL', APPLE_APP_STORE_URL),
+  windows: publicWebUrl('VITE_WINDOWS_DOWNLOAD_URL', customerHostStore('windows').storeUrl),
+  ios: publicWebUrl('VITE_IOS_DOWNLOAD_URL', APPLE_APP_STORE_URL),
+  android: publicWebUrl('VITE_ANDROID_DOWNLOAD_URL', 'https://play.google.com/store/apps/details?id=ai.aglit.mobile'),
 };
 
 export function useCustomerDownload(): CustomerDownloadState {
