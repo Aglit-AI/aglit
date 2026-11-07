@@ -1876,6 +1876,11 @@ const ensureRemoteSigningKeyForSession = async (
   await requireRuntimePublicApiSecurity().waitForCredentialUpdate();
   if (isMobileRemoteEmbedContext()) {
     const expectedDeviceId = getCurrentRemoteDeviceId();
+    // Document-start injection already supplies signing material on restored sessions.
+    // Avoid a native round trip before every request when that device is ready.
+    if (hasMobileRemoteAuthMaterial(expectedDeviceId)) {
+      return;
+    }
     await requestMobileRemoteSessionMaterial(expectedDeviceId);
     if (hasMobileRemoteAuthMaterial(expectedDeviceId)) {
       return;
