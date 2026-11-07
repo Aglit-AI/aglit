@@ -114,6 +114,7 @@ async function admit(options) {
 
       try { continuous = parsePrivateJson(continuousFile.original.bytes); } catch { throw Error(denied); }
       need(fields(continuous, continuousSchema) && continuous.package === packageName && continuous.sourceRoot === sourceRoot &&
+        JSON.stringify(continuous.aglitDesktopEnvironment) === JSON.stringify(built.aglitDesktopEnvironment) &&
         new Set(continuous.channels).size === continuous.channels.length, denied);
     }
     if (continuous?.channels.includes(channel)) {
