@@ -40,6 +40,24 @@ Each independently deployed package owns one `.aglit/pipelines.yaml`. The versio
 
 Self-update defaults to true for every version-one config: omitting `selfUpdate` enables automatic runs when the registered Git branch changes this package or its config. The parser persists the normalized boolean, so no package needs an explicit opt-in. An admitted run keeps its frozen source/config; later observations coalesce to the latest pending source for that package while independent packages continue. Setting it false disables automatic new runs, while the current definition remains visible and an explicit New build can request it. Device controller software comes from the verified installed Desktop generation and its signed updater. The legacy PackageCD service runs its configured installed entry. Pipeline never creates controller source generations or Git worktrees; registering another repository never changes controller authority.
 
+## Staging and explicit production approval
+
+Package definitions disable automatic blocked-command repair with
+`repair: {enabled: false}`. Staging deployment, TestFlight/internal/canary delivery
+and their QA workflows still run automatically after relevant merges. Existing
+operator pauses remain authoritative.
+
+Production boundaries declare `manualApproval: true`. In Account → Pipelines,
+inspect the candidate source and staging results, then enable that stage through
+the existing progression control only when Allen requests promotion. Each new
+build resets those approvals, including a previously enabled production gate.
+Approving one candidate never grants future candidates permission to publish.
+Store review submission, npm publication and screenshot listing updates wait for
+approval; do not cancel pending reviews or resubmit from a blocked-repair agent.
+The installed controller must support the updated contract before these new
+package definitions can execute. Older controllers reject the unknown field
+rather than silently advancing production.
+
 ## Production delivery after merge
 
 The registered scheduler follows repository changes and package specs without
