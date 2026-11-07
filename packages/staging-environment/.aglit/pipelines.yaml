@@ -2,7 +2,7 @@ version: 1
 repair:
   enabled: false
 name: Staging bootstrap
-selfUpdate: false
+selfUpdate: true
 cache:
   directory: ~/.aglit-ai/pipelines/staging-environment
 inputs:
