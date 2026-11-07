@@ -25,10 +25,14 @@ try {
       crypto.createHash('sha256').update(fs.readFileSync(entry)).digest('hex') !== current.sha256) throw Error();
   const installation = path.join(root,'installation.json');
   const installed = JSON.parse(fs.readFileSync(installation,'utf8'));
+  const environment = installed.environment || 'production';
+  if (!['production','dev','staging'].includes(environment)) throw Error();
+  const expectedRoot = environment === 'production' ? 'Aglit Computer Use' : 'Aglit Computer Use ('+(environment === 'dev' ? 'Dev' : 'Staging')+')';
   const miniComputer = installed.miniComputerOwnerSha256 !== undefined;
   if (miniComputer && (path.basename(root) !== 'cli-installation' || !/^[a-f0-9]{64}$/.test(installed.miniComputerOwnerSha256))) throw Error();
+  if (!miniComputer && path.basename(root) !== expectedRoot) throw Error();
   const target = miniComputer ? path.join(path.dirname(entry),'aglit-mini-computer.cjs') : entry;
-  const result = spawnSync(process.execPath, [target, ...process.argv.slice(2)], {stdio: 'inherit', windowsHide: true});
+  const result = spawnSync(process.execPath, [target, ...process.argv.slice(2)], {stdio: 'inherit', windowsHide: true, env: {...process.env, AGLIT_CLI_ENVIRONMENT: environment}});
   process.exitCode = result.status ?? 1;
 } catch {
   process.stderr.write('Aglit private CLI launcher is unavailable. Reinstall @aglit-ai/cli to repair it.\n'); process.exitCode = 1;

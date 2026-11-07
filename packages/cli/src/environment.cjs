@@ -1,0 +1,42 @@
+"use strict";
+const fs=require('node:fs'),path=require('node:path');
+// Closed native package identity contract; mirrors shared/desktop-environment.cjs.
+const identities=Object.freeze({
+ dev:Object.freeze({version:2,apiPort:59417,environment:'dev',appId:'ai.aglit.desktop.dev',productName:'Aglit (Dev)',profileName:'Aglit AI (Dev)',scheme:'aglit-ai-dev',appOrigin:'https://dev.aglit.ai',webauthnHost:'com.aglit.desktop_webauthn.dev',browserHost:'ai.aglit.browser_use.dev'}),
+ staging:Object.freeze({version:2,apiPort:59517,environment:'staging',appId:'ai.aglit.desktop.staging',productName:'Aglit (Staging)',profileName:'Aglit AI (Staging)',scheme:'aglit-ai-staging',appOrigin:'https://staging.aglit.ai',webauthnHost:'com.aglit.desktop_webauthn.staging',browserHost:'ai.aglit.browser_use.staging'})
+});
+function current(){
+ const name=process.env.AGLIT_CLI_ENVIRONMENT||'production';
+ if(!['production','dev','staging'].includes(name))throw Error('CLI environment must be production, dev or staging');
+ return Object.freeze({name,identity:identities[name]||null,rootName:name==='production'?'Aglit Computer Use':'Aglit Computer Use ('+(name==='dev'?'Dev':'Staging')+')',profileName:name==='production'?'profile':identities[name].profileName,productName:name==='production'?'Aglit AI':identities[name].productName,appId:name==='production'?'ai.aglit.desktop':identities[name].appId});
+}
+function configure(selected){
+ if(selected!==undefined){
+  if(!['production','dev','staging'].includes(selected))throw Error('CLI environment must be production, dev or staging');
+  if(process.env.AGLIT_CLI_ENVIRONMENT&&process.env.AGLIT_CLI_ENVIRONMENT!==selected)throw Error('CLI environment conflicts with its launcher');
+  process.env.AGLIT_CLI_ENVIRONMENT=selected;
+ }
+ return current();
+}
+function assertDescriptor(value){
+ const expected=current().identity;
+ if(!expected){if(value!==undefined)throw Error('Production CLI cannot adopt a scoped Desktop runtime');return;}
+ if(!value||Object.keys(value).length!==Object.keys(expected).length||Object.keys(expected).some(k=>value[k]!==expected[k]))throw Error('A published '+current().name+' Desktop identity is required; other environments were preserved');
+}
+function packageMetadata(resources){
+ const archive=path.join(resources,'app.asar');
+ if(!fs.existsSync(archive))return JSON.parse(fs.readFileSync(path.join(resources,'app/package.json'),'utf8'));
+ const stat=fs.lstatSync(archive);if(!stat.isFile()||stat.isSymbolicLink()||fs.realpathSync(archive)!==archive)throw Error('Regular packaged Desktop metadata required');
+ const fd=fs.openSync(archive,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0));
+ try{
+  const prefix=Buffer.alloc(16);if(fs.readSync(fd,prefix,0,16,0)!==16||prefix.readUInt32LE(0)!==4)throw Error('Invalid Desktop archive header');
+  const headerSize=prefix.readUInt32LE(4),jsonSize=prefix.readUInt32LE(12);if(headerSize<8||headerSize>16*1024*1024||jsonSize<2||jsonSize>headerSize-8)throw Error('Bounded Desktop archive header required');
+  const header=Buffer.alloc(jsonSize);if(fs.readSync(fd,header,0,jsonSize,16)!==jsonSize)throw Error('Incomplete Desktop archive header');
+  const entry=JSON.parse(header.toString('utf8')).files?.['package.json'];
+  if(!entry||entry.link!==undefined||entry.unpacked||!Number.isSafeInteger(entry.size)||entry.size<2||entry.size>65536||!/^\d+$/.test(entry.offset||''))throw Error('Bounded packaged Desktop identity required');
+  const offset=8+headerSize+Number(entry.offset);if(!Number.isSafeInteger(offset)||offset+entry.size>stat.size)throw Error('Desktop package metadata exceeds archive');
+  const bytes=Buffer.alloc(entry.size);if(fs.readSync(fd,bytes,0,entry.size,offset)!==entry.size)throw Error('Incomplete Desktop package metadata');
+  return JSON.parse(bytes.toString('utf8'));
+ }finally{fs.closeSync(fd);}
+}
+module.exports={current,configure,assertDescriptor,packageMetadata};

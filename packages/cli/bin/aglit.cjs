@@ -5,6 +5,18 @@ const path = require('node:path');
 const os = require('node:os');
 const { parseArgs } = require('node:util');
 const { createInterface } = require('node:readline/promises');
+function parseCommandLine() {
+  return parseArgs({ options: {
+    environment: {type:'string'},
+    'anywhere-access':{type:'boolean'}, server:{type:'string'}, 'auth-provider':{type:'string'},
+    'codes-file': { type: 'string' }, 'allow-ssh': { type: 'string' }, command: { type: 'string' }, 'two-factor': { type: 'string' }, connections: { type: 'string' }, attempt: { type: 'string' }, reauth: {type:'boolean'},
+    harness: { type: 'boolean' }, 'accept-unsigned-windows': {type: 'boolean'}, application: {type: 'string'},
+    device: { type: 'string' }, fingerprint: { type: 'string' }, challenge: { type: 'string' }, code: { type: 'string' }, connection: { type: 'string' }, model: { type: 'string' }, name: { type: 'string' }, provider: { type: 'string' }, account: { type: 'string' },
+    home: { type: 'string' }, repo: { type: 'string' }, branch: { type: 'string' }, held: { type: 'boolean' }, team: { type: 'string' }, workspace: { type: 'string' }, check: { type: 'boolean' }, channel: { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
+  }, allowPositionals: true, strict: true });
+}
+let parsedArguments;
+try { parsedArguments = parseCommandLine(); require('../src/environment.cjs').configure(parsedArguments.values.environment); } catch { process.stderr.write('Invalid command or environment selection. Run aglit --help.\n'); process.exit(1); }
 const installation = require('../src/installation.cjs');
 const updates = require('../src/updates.cjs');
 const { createUi } = require('../src/ui.cjs');
@@ -15,10 +27,12 @@ function assertSetupRuntime(state) {
 }
 const help = `Aglit Computer Use
 
+  aglit [--environment production|dev|staging] COMMAND
+                                Select a separate installation and account profile
   aglit                         Interactive setup
   aglit init                    Set up this computer
     [--name "Computer name"] [--provider codex|claude|auto]
-    [--account EMAIL] [--anywhere-access] [--channel latest|canary|embedded]
+    [--account EMAIL] [--anywhere-access] [--channel latest|canary|embedded|staging]
   aglit install                 Install the verified Desktop runtime
     --accept-unsigned-windows   Accept company-published unsigned Windows releases
   aglit ui
@@ -28,7 +42,7 @@ const help = `Aglit Computer Use
   aglit account-server [--server HTTPS_ORIGIN] [--auth-provider PROVIDER_ID] [--json]
   aglit rename --name "Computer name"
   aglit console
-  aglit update [--check] [--channel latest|canary|embedded] [--json]
+  aglit update [--check] [--channel latest|canary|embedded|staging] [--json]
   aglit updates on|off|status [--json]
   aglit enable | disable
   aglit teams list
@@ -75,13 +89,7 @@ async function finishUninstall(receipt) {
 
 async function main() {
   const delegated = installation.development ? null : updates.delegate(__filename); if (delegated !== null) { process.exitCode = delegated; return; }
-  const { values, positionals } = parseArgs({ options: {
-    'anywhere-access':{type:'boolean'}, server:{type:'string'}, 'auth-provider':{type:'string'},
-    'codes-file': { type: 'string' }, 'allow-ssh': { type: 'string' }, command: { type: 'string' }, 'two-factor': { type: 'string' }, connections: { type: 'string' }, attempt: { type: 'string' }, reauth: {type:'boolean'},
-    harness: { type: 'boolean' }, 'accept-unsigned-windows': {type: 'boolean'}, application: {type: 'string'},
-    device: { type: 'string' }, fingerprint: { type: 'string' }, challenge: { type: 'string' }, code: { type: 'string' }, connection: { type: 'string' }, model: { type: 'string' }, name: { type: 'string' }, provider: { type: 'string' }, account: { type: 'string' },
-    home: { type: 'string' }, repo: { type: 'string' }, branch: { type: 'string' }, held: { type: 'boolean' }, team: { type: 'string' }, workspace: { type: 'string' }, check: { type: 'boolean' }, channel: { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
-  }, allowPositionals: true, strict: true });
+  const { values, positionals } = parsedArguments;
   const interactive = Boolean(process.stdin.isTTY && process.stderr.isTTY && !values.json && !process.env.CI);
   if (values.help || !positionals.length && !interactive) { process.stdout.write(help); return; }
   const [command = 'init', email, connectionId] = require('../src/command-groups.cjs').commandGroups(positionals);
@@ -93,7 +101,7 @@ async function main() {
     install: ['json', 'channel', 'accept-unsigned-windows'], init: ['name', 'provider', 'account', 'json', 'channel', 'accept-unsigned-windows', 'allow-ssh', 'anywhere-access'],
     ssh: ['fingerprint', 'command', 'json'], ui: ['json', 'channel'], status: ['json'], update: ['check', 'channel', 'json', 'application'], updates: ['json'], enable: ['two-factor'], disable: [], rename: ['name', 'json'], console: ['json'], teams: ['json'], 'team-enroll': ['team','codes-file','json'], team: ['name', 'team', 'workspace', 'json'], pipelines: ['json'], 'pipelines-list': ['json'], 'pipelines-init': ['repo','branch','held','json'], 'models-accounts': ['json'], browser: ['json'], invite: ['team'], uninstall: [],
   };
-  if (!Object.hasOwn(options, command) || Object.keys(values).some(key => !options[command].includes(key)) || require('../src/command-groups.cjs').commandGroups(positionals).length > (command === 'models' ? 3 : ['invite', 'updates', 'browser', 'ssh'].includes(command) ? 2 : 1)) throw Error('Invalid command or options. Run aglit --help.');
+  if (!Object.hasOwn(options, command) || Object.keys(values).some(key => key !== 'environment' && !options[command].includes(key)) || require('../src/command-groups.cjs').commandGroups(positionals).length > (command === 'models' ? 3 : ['invite', 'updates', 'browser', 'ssh'].includes(command) ? 2 : 1)) throw Error('Invalid command or options. Run aglit --help.');
   if (values['allow-ssh'] !== undefined) throw Error('SSH follows Anywhere Access. Remove --allow-ssh and change Anywhere Access in local user settings.');
   if (command === 'ssh' && ['on','off'].includes(email)) throw Error('SSH follows Anywhere Access. Change Anywhere Access in local user settings.');
   if (command === 'ssh' && (!email || (['on','off','status','list'].includes(email) ? values.fingerprint || values.command : !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(email) || !/^[a-f0-9]{64}$/.test(values.fingerprint ?? '') || values.json))) throw Error('Use aglit ssh status|list or aglit ssh DEVICE_ID --fingerprint VERIFIED_SHA256 [--command COMMAND].');
@@ -102,7 +110,7 @@ async function main() {
   if (installation.development && !['account-server','ssh','models','status','init','models-accounts','enable','disable','ui','browser','teams','team','team-enroll','invite','console','pipelines','pipelines-list','pipelines-init'].includes(command)) throw Error('Source profile supports model/setup, teams, access and window commands; installed runtime management is separate');
   if (command === 'browser' && !['setup','status'].includes(email)) throw Error('Use aglit browser setup|status');
   if (command === 'updates' && !['on', 'off', 'status'].includes(email)) throw Error('Use aglit updates on|off|status');
-  if (values.channel !== undefined && !['latest', 'canary', 'embedded'].includes(values.channel)) throw Error('Update channel must be latest, canary or embedded');
+  if (values.channel !== undefined && !['latest', 'canary', 'embedded', 'staging'].includes(values.channel)) throw Error('Update channel must be latest, canary, embedded or staging');
   if (values.team && !/^[A-Za-z0-9._:-]{1,128}$/.test(values.team)) throw Error('Invalid team ID');
   if (values.provider && !/^[a-z0-9._-]{1,64}$/.test(values.provider)) throw Error('Invalid provider');
   if (command === 'models') require('../src/model-connections.cjs').validateModelCommand(email,connectionId,values);
@@ -132,7 +140,7 @@ async function main() {
     ui.finish('Ready for setup'); return;
   }
   if (command === 'status' && !installed()) {
-    ui.result({ product: 'Aglit Computer Use', installed: false, running: false, enabled: false });
+    ui.result({ product: 'Aglit Computer Use', environment: installation.environment.name, installed: false, running: false, enabled: false });
     ui.finish('Run aglit to set up this computer'); return;
   }
   if (command === 'uninstall' && !installed()) {
