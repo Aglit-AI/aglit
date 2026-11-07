@@ -116,8 +116,10 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
           },
         },
       });
+      const sessionId = (await tasks.getTaskForExecution(task.id))?.chatSessionId;
+      if (typeof sessionId !== 'string' || !sessionId) throw Error('Pipeline task chat session unavailable');
       const result = await enqueue.enqueue({
-        taskId: task.id,
+        taskId: task.id, sessionId,
         trigger: { kind: 'manual', key: `pipeline:${input.admissionKey}`, payload: {
           pipelineId: input.pipelineId, pipelineRunId: input.runId, commandId: input.commandId,
           sourceCommit: input.sourceCommit, configRevision: input.configRevision, cwd: input.cwd,
@@ -164,6 +166,21 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
         return {status:'interrupted',completedAt:new Date().toISOString(),error:'Original registered agent workflow ownership is unavailable; task was preserved and not replayed'};
       }
       let run = await runtime.get(reference.runId);
+      if (run?.taskId === reference.taskId && run.state === 'starting' && run.attempt === 1 &&
+          !run.sessionId && !run.providerPid) {
+        const detail = await tasks.getTaskRunDetail(reference.taskId, reference.runId);
+        const sessionId = detail?.run.chatSessionId;
+        if (detail?.run.status === 'pending' && typeof sessionId === 'string' &&
+            !hasProviderInvocationOwnerForSession(sessionId)) {
+          // The missing session made startup persistence reject before execution.
+          // Preserve that history; a fresh source occurrence receives its session.
+          await tasks.updateTask(reference.taskId, { status: 'paused', nextRunAt: null });
+          const closed = await runtime.finish({ runId: run.id, ownerId: run.ownerId ?? undefined,
+            state: 'cancelled', eventType: 'pipeline.missing_session', eventKey: `pipeline-missing-session:${run.id}` });
+          if (closed?.run.state === 'cancelled') return { status: 'cancelled', closureConfirmed: true,
+            completedAt: new Date().toISOString(), error: 'Startup rejected missing task session; fresh source run required' };
+        }
+      }
       if (run?.taskId === reference.taskId && run.state === 'waiting' && run.attempt === 0) {
         const task = await tasks.getTaskForExecution(reference.taskId);
         if (task?.status === 'active') {
