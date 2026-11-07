@@ -12,7 +12,7 @@ import json
 import pathlib
 import re
 
-_PACKET_SHA256 = '3f60b0d7ddf7d4deb93a7962f64e9162d9045427adc65dbabc9336ee15a6a53b'
+_PACKET_SHA256 = 'e9019f76b7d6961751d93fbf02762dbb22fd97c2ffaa9c3ba4d1919ba09e34da'
 SOURCE_PATHS = ('packages/desktop-app/api/src/middleware/remote-api-access-security-middleware.ts', 'packages/desktop-app/api/src/remote-access-server.ts', 'packages/desktop-app/api/src/services/chat/invitation-email-sender.ts', 'packages/desktop-app/api/src/services/core/auto-updater-service.ts', 'packages/desktop-app/api/src/services/core/telemetry-proxy-service.ts', 'packages/desktop-app/api/src/services/task/task-email-relay-service.ts', 'packages/desktop-app/api/src/services/tool/shared/tool-git.ts', 'packages/desktop-app/electron/main.ts', 'packages/public-api/src/worker/team-access-catalog-shared.ts', 'packages/types/schema/api.openapi.yaml', 'packages/types/schema/runtime-api.openapi.yaml', 'packages/types/src/i18n/translations/en.ts', 'packages/types/src/social-links.ts', 'packages/pipeline-app/src/pipeline-controller-manifest.cjs', 'packages/pipeline-app/src/pipeline-controller-source.cjs', 'packages/host-app/electron/customer-mac-vendor-consumer.ts', 'scripts/deploy/npm-runtime-readiness.cjs')
 # Removed source paths grant no public-literal allowance when absent.
 OPTIONAL_SOURCE_PATHS = ('packages/root-workspace/src/tools/custom_web_microsoft_365/actions/generated/impl.ts', 'packages/root-workspace/src/tools/custom_web_gmail/actions/generated/impl.ts', 'packages/root-workspace/skills/aglit-connect-devices/references/connection-guide.md', 'packages/desktop-app/api/src/routers/workspaces-router.ts', 'packages/desktop-app/api/src/services/provider/model-proxy-token.ts', 'packages/desktop-app/api/src/services/chat/managed-invitation-team.ts', 'packages/chrome-extension/codex-background.js', 'packages/chrome-extension/chunks/sentry-DA6_M-2w.js')
@@ -62,7 +62,7 @@ def _unique(pairs):
 
 def _packet():
     raw = pathlib.Path(__file__).with_name('public-technical-literal-provenance.json').read_bytes()
-    if not 0 < len(raw) <= 32768 or _sha(raw) != _PACKET_SHA256:
+    if not 0 < len(raw) <= 65536 or _sha(raw) != _PACKET_SHA256:
         raise ValueError('Reviewed technical proof packet required')
     packet = json.loads(raw, object_pairs_hook=_unique)
     if (type(packet) is not dict or set(packet) != {'kind', 'rules'}
