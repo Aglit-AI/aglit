@@ -33,7 +33,7 @@ export const STORYBOOK_AVATAR_PRESETS: readonly AvatarAsset[] = [
   { name: 'Lucas · portrait', format: 'image', url: '/models/lucas-transparent-v2.png', mouth: { x: 52.7, y: 68.1, width: 6, height: 3 } },
   { name: 'Lucas · original VRM', format: 'vrm', url: '/models/aglit-original.vrm' },
 ];
-export const DEFAULT_STORYBOOK: StorybookSettings = { version: 1, avatar: { ...STORYBOOK_AVATAR_PRESETS[0] }, background: { color: '#e5d5b4', url: '/models/lucas-office-v1.png' }, actions: [{ name: 'Happy', motion: 'bounce', durationMs: 1200 }] };
+export const DEFAULT_STORYBOOK: StorybookSettings = { version: 1, avatar: { ...STORYBOOK_AVATAR_PRESETS[0] }, background: { color: '#e5d5b4', url: '/models/lucas-office-v1.png' }, actions: [{ name: 'Happy', motion: 'bounce', durationMs: 1200 }, { name: 'Frown', motion: 'none', durationMs: 1600 }, { name: 'Surprised', motion: 'none', durationMs: 1200 }] };
 export type AvatarSpeech = { speaking: boolean; level: number | null; mouth: number };
 export function mouthEnvelope(speaking: boolean, level: number | null, seconds: number): number {
   if (!speaking) return 0;
