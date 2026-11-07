@@ -41,9 +41,11 @@ export function isLocalWebDevHost(hostname: string): boolean {
 }
 
 export const isLocalWebAppHost = (hostname: string): boolean =>
+  // A configured website root remains marketing even with an existing session.
+  (hostname !== DOMAIN_NAME || hostname === new URL(APP_ORIGIN).hostname) && (
   hostname === `app.${DOMAIN_NAME}` || hostname === new URL(APP_ORIGIN).hostname ||
   isLocalAppHostname(hostname) || isLegacyLocalDevHostname(hostname) ||
-  matchesConfiguredLocalAppHostname(hostname, LOCAL_DEV_APP_HOSTNAME);
+  matchesConfiguredLocalAppHostname(hostname, LOCAL_DEV_APP_HOSTNAME));
 
 const isVanityWorkspaceHost = (hostname: string): boolean => {
   const normalized = hostname.trim().toLowerCase();
