@@ -55,11 +55,27 @@ function publicWindowsCompilerPolicy() {
   if (process.platform !== 'win32' || process.env.AGLIT_GITHUB_RELEASE !== '1' ||
       process.env.AGLIT_GITHUB_RELEASE_PACKAGE !== 'desktop-app') return null;
   const env = { ...process.env };
+  // Rebuilt addons also embed __FILE__ in native assertion strings. MSVC needs
+  // deterministic mode for /pathmap; the option alone warns and leaves paths.
+  // Map the checkout before its enclosing home, retaining useful public paths.
+  const sources = [...new Set([repoRoot(), fs.realpathSync(repoRoot())])];
+  const homes = [...new Set([os.homedir(), fs.realpathSync(os.homedir())])];
+  const mappings = [...sources.map(from => [from, 'C:\\aglit\\source']),
+    ...homes.map(from => [from, 'C:\\aglit\\build-home'])];
+  const pathMap = ([from, to]) => {
+    if (!path.win32.isAbsolute(from) || /[\0\r\n"=]/.test(from))
+      throw new Error('Unambiguous public Windows compiler path required');
+    return '/pathmap:"' + from + '=' + to + '"';
+  };
+  // _CL_ follows project options, so generated MSBuild flags cannot restore
+  // private source names. Existing caller flags remain part of the cache key.
+  env._CL_ = [env._CL_, '/experimental:deterministic', ...mappings.map(pathMap)].filter(Boolean).join(' ');
   // MSVC appends _LINK_ after project arguments. Its built-in %_PDB% expands to
   // the PDB basename, so no checkout/profile path enters the shipped .node file.
   env._LINK_ = [env._LINK_, '/PDBALTPATH:%_PDB%'].filter(Boolean).join(' ');
   const cacheKey = crypto.createHash('sha256').update(JSON.stringify({
-    policy: 'public-windows-pdb-basename-v1', LINK: env.LINK, _LINK_: env._LINK_,
+    policy: 'public-windows-source-prefix-and-pdb-v2', mappings,
+    CL: env.CL, _CL_: env._CL_, LINK: env.LINK, _LINK_: env._LINK_,
   })).digest('hex');
   return { env, cacheKey };
 }
