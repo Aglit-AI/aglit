@@ -103,6 +103,8 @@ blocker, or create multiple profiles to reproduce its historical name.
 
 ## Shared physical iPhone ownership
 
+- November 06, 2026 20:23 PST: Avatar parent `01a1af29-698e-7d81-befa-5d398950bc26` ACQUIRED QA iPhone `00000000-0000000000000000` on original Agle after the recorded voice release. Bounded avatar-mode visual check using existing Dev22 and canonical p1_iphone tools; preserve original chat, model/account, pairing and pending approvals. Providers owner is currently idle with no input owned; its pending settings check remains recorded. No install/reset/bridge restart. Release input after this check.
+
 - November 06, 2026 20:17 PST: Voice child `01a1b3f9-9dd1-7990-b7dc-dc80e3822189` RELEASED QA iPhone `00000000-0000000000000000`. Original Dev22 retained; cold Voice connect, real microphone transcription/reply audio, Stop and reconnect passed on integrated dev. Evidence: rolling PR #3409 comment 6701716222. Voice stopped; task page observers and source watchers stopped; no phone input, new install or syslog collector retained. Original accounts/model, pairing and pending approvals preserved.
 
 - November 06, 2026: PROVIDERS `01a1b3d3-00ae-7600-a9eb-c5e6f39dd6c6` PENDING next bounded QA iPhone `00000000-0000000000000000` settings window after current voice reservation releases; no input owned. PR3414 source checks complete; native provider/source/save/reopen acceptance remains pending.
