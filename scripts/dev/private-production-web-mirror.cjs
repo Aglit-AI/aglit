@@ -56,16 +56,11 @@ function createHandler(){
   let url,pathname;
   try{url=new URL(req.url,'https://'+host);pathname=decodeURIComponent(url.pathname);}catch{return false;}
   if(pathname.includes('\\')||pathname.includes('\0')||pathname.split('/').some(p=>p==='.'||p==='..'))return false;
-  // Dev always uses the current source app and its existing protected login.
-  // Staging retains the independently selected publication mirror.
-  if(host==='dev.aglit.ai'||host==='console.dev.aglit.ai'){
-   if(host==='dev.aglit.ai'&&pathname==='/'&&!url.searchParams.has('login')&&!url.searchParams.has('settings')){
-    url.searchParams.set('login','1');
-    res.writeHead(302,{'location':'/?'+url.searchParams.toString(),'cache-control':'no-store'});
-    res.end();return true;
-   }
-   return false;
-  }
+  // The Dev website keeps the existing live source listener; Staging is immutable.
+  if(host==='dev.aglit.ai'&&(
+    pathname==='/'&&!url.searchParams.has('login')&&!url.searchParams.has('settings')||
+    /^\/(?:download|security|privacy|terms|blog(?:\/[^.]*)?|mobile\/open|subscription-success|subscription-cancelled)\/?$/.test(pathname)||
+    /^\/(?:assets\/|@|src\/|node_modules\/|__vite_hmr_website$)/.test(pathname)))return false;
   const consoleHost=host.startsWith('console.');
   const browserCallback=['/oauth/callback','/auth/apple/callback'].includes(pathname)&&!String(url.searchParams.get('state')||'').startsWith('aglit-native.')&&!/(?:^|;\s*)aglit_native_google=/.test(req.headers.cookie||'');
   // Preserve native callbacks and the original account/API boundary.

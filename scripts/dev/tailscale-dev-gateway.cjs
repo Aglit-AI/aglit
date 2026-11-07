@@ -60,6 +60,10 @@ function start(filename) {
     const pathname = url.pathname;
     if (pathname === '/__aglit-prod' || pathname.startsWith('/__aglit-prod/')) return null;
     const hostname = host.split(':')[0];
+    if (hostname === 'dev.aglit.ai' && (
+        pathname === '/' && !url.searchParams.has('login') && !url.searchParams.has('settings') ||
+        /^\/(?:download|security|privacy|terms|blog(?:\/[^.]*)?|mobile\/open|subscription-success|subscription-cancelled)\/?$/.test(pathname) ||
+        /^\/(?:assets\/|@|src\/|node_modules\/|__vite_hmr_website$)/.test(pathname))) return {host: '127.0.0.1', port: config.webPort};
     if (isStagingHost(hostname)) {
       if (!stagingContext || !stagingLeaf.checkHost(hostname) || /^\/(?:__vite|@|src\/|node_modules\/|hot(?:\/|$)|status$)/.test(pathname) || pathname.includes('__vite_hmr')) return null;
       return {host: '127.0.0.1', port: config.stagingPort};
