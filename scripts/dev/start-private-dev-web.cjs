@@ -6,7 +6,7 @@ const os = require('node:os');
 const {listenLazyVite} = require('./lazy-vite-listener.cjs');
 
 // Prebundle static workspace contracts without taking React source off Fast Refresh.
-function desktopContractPrebundle(root) {
+function desktopContractPrebundle(root, reload) {
   const source = path.join(root, 'packages/types/src');
   return {
     name: 'private-desktop-contract-prebundle',
@@ -43,10 +43,12 @@ function desktopContractPrebundle(root) {
             const next = await fingerprint();
             if (closed) return;
             if (next === previous) return;
-            // Runtime changes still need a new optimized dependency generation.
-            await server.restart(true);
+            // These servers use configFile:false. Vite.restart() cannot rebuild
+            // their inline plugin/config closure and can strand HTML proxy/HMR
+            // requests. Replace only this graph behind its stable listener.
+            if (typeof reload !== 'function') throw Error('Original desktop listener reload required');
+            await reload();
             currentFingerprint = Promise.resolve(next);
-            server.ws.send({type:'full-reload',path:'*'});
           }).catch(error => server.config.logger.error(error.message));
         }, 500);
       };
@@ -98,7 +100,7 @@ async function start() {
         // Both private hostnames share this listener; HMR follows the requesting document.
         if (loaded.config.server?.hmr && typeof loaded.config.server.hmr === 'object') delete loaded.config.server.hmr.host;
         if (surface === 'desktop') delete loaded.config.server?.proxy?.['/remote-access/assets'];
-        if (surface === 'desktop') loaded.config.plugins.push(desktopContractPrebundle(root));
+        if (surface === 'desktop') loaded.config.plugins.push(desktopContractPrebundle(root, () => listener.reload()));
         for (const proxy of Object.values(loaded.config.server?.proxy || {})) {
           const target = typeof proxy === 'string' ? proxy : proxy.target;
           if (target && !['127.0.0.1', 'localhost', 'console.aglit.app', origins.appHost].includes(new URL(String(target)).hostname)) throw Error('Private web development cannot proxy to production');
