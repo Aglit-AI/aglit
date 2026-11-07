@@ -112,7 +112,6 @@ import { useMobileWebSessionRecovery } from './hooks/useMobileWebSessionRecovery
 import { buildMobileWebViewBridgeScript } from './hooks/useMobileWebViewBridgeScript';
 import { usePushNotifications } from './hooks/usePushNotifications';
 import { bootstrapVerifiedMobileDeviceSession } from './remote-access/bootstrapVerifiedMobileDeviceSession';
-import { prepareMobileNotificationAuthentication, type MobileNotificationAuthentication } from './notifications/mobileNotificationAuthentication';
 import type { RegisteredMobileNotificationRecipient } from './notifications/mobilePushRegistration';
 import { logPushDiagnostic } from './notifications/mobilePushRegistration';
 import { NotificationRecipientUpdateError, updateMobileNotificationRecipient } from './notifications/mobileNotificationRecipientEnrollment';
@@ -458,7 +457,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   // Notification authentication must not replace the selected employee's
   // WebView session, active token or AES state.
   const notificationBootstrapSessionsRef = useRef(new Map<string, {
-    accountId: string; authentication: MobileNotificationAuthentication;
+    accountId: string; authentication: Pick<Parameters<typeof updateMobileNotificationRecipient>[0], 'signing' | 'encryption'> & { clientInstanceId: string };
     session: RemoteSessionRecord;
   }>());
   const notificationCatalogRef = useRef<{ accountId: string | null; deviceIds: Set<string> }>({
@@ -2009,12 +2008,23 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         () => setNotificationEnrollmentRevision(value => value + 1), delays[attempt]);
     };
     const run = async () => {
-      const authentication = await prepareMobileNotificationAuthentication({
-        accountId, expectedEncryptionPublicKey: registeredRecipient.encryptionPublicKey,
-        keyStore: SharedKeychainModule, isCurrent: accountIsCurrent,
-      });
-      if (!accountIsCurrent()) return;
-      const { signing: clientSigning, encryption: clientEncryption, clientInstanceId } = authentication;
+      // Notifications use the app's already paired identity. A second signer
+      // would be a new client and need another computer approval on every target.
+      // The push recipient retains its separate shared-keychain encryption key.
+      if (!remoteAuthBootstrapReady || isRestoringSession ||
+          nativeSessionScopeRef.current.accountId !== accountId) return;
+      const signing = signingKeysRef.current, encryption = encryptionKeysRef.current;
+      const clientInstanceId = clientInstanceIdRef.current;
+      if (!clientInstanceId || !signing?.privateKeyBase64 || !signing.publicKeyBase64 ||
+          !encryption?.privateKeyBase64 || !encryption.publicKeyBase64) return;
+      const authentication = { clientInstanceId, signing: { ...signing }, encryption: { ...encryption } };
+      const { signing: clientSigning, encryption: clientEncryption } = authentication;
+      const authenticationIsCurrent = () => accountIsCurrent() &&
+        nativeSessionScopeRef.current.accountId === accountId &&
+        clientInstanceIdRef.current === clientInstanceId &&
+        signingKeysRef.current?.publicKeyBase64 === clientSigning.publicKeyBase64 &&
+        encryptionKeysRef.current?.publicKeyBase64 === clientEncryption.publicKeyBase64;
+      if (!authenticationIsCurrent()) return;
       const deviceIds = JSON.parse(notificationDeviceIdsKey) as string[];
       const retryKey = JSON.stringify([registeredRecipient, accessTokenVersion,
         clientSigning.publicKeyBase64, clientEncryption.publicKeyBase64,
@@ -2030,11 +2040,12 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         const abort = () => employeeController.abort();
         controller.signal.addEventListener('abort', abort, { once: true });
         const timeout = setTimeout(abort, 20_000);
-        const isCurrent = () => accountIsCurrent() && !employeeController.signal.aborted &&
+        const isCurrent = () => authenticationIsCurrent() && !employeeController.signal.aborted &&
           notificationCatalogRef.current.deviceIds.has(deviceId);
         const bootstrap = async () => {
           const session = await bootstrapVerifiedMobileDeviceSession({
             accountId, deviceId, clientInstanceId, signing: clientSigning, encryption: clientEncryption,
+            previousSession: remoteSessionByDeviceRef.current[deviceId],
             headers: buildAuthHeaders(), signal: employeeController.signal, isCurrent,
             // Public auth travels in explicit native headers. A background
             // response must not replace the selected employee's remote cookie.
@@ -2052,6 +2063,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
           if (!isCurrent()) return;
           const cached = notificationBootstrapSessionsRef.current.get(deviceId);
           let session = cached?.accountId === accountId &&
+            cached.authentication.clientInstanceId === clientInstanceId &&
             cached.authentication.signing.publicKeyBase64 === clientSigning.publicKeyBase64 &&
             cached.authentication.encryption.publicKeyBase64 === clientEncryption.publicKeyBase64
             ? cached.session : await bootstrap();
@@ -2141,7 +2153,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   }, [registeredRecipient, notificationIdentityPinsKey, userEmail, hasSession,
     remoteAuthBootstrapReady, isRestoringSession, isPublicLoginRequired,
     remoteDevicesAccountId, notificationDeviceIdsKey, notificationAvailabilityKey,
-    accessTokenVersion, buildAuthHeaders, notificationEnrollmentRevision]);
+    accessTokenVersion, buildAuthHeaders, notificationEnrollmentRevision, remoteSessionByDevice]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', state => {
