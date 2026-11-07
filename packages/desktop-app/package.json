@@ -97,6 +97,7 @@
     "validate:di": "node scripts/validate-di-container.js",
     "validate:dist": "node scripts/validate-dist-assets.js",
     "deploy": "node scripts/package-commands.cjs deploy",
+    "deploy:update-controller": "node scripts/update-pipeline-controller.cjs",
     "deploy:canary": "node scripts/package-commands.cjs deploy --channel canary",
     "deploy:verify-canary": "node scripts/package-commands.cjs verify-canary",
     "deploy:verify-production": "node scripts/package-commands.cjs verify-production",
