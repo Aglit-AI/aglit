@@ -5,7 +5,8 @@ const {spawnSync}=require('node:child_process');
 const {ORIGIN,digest,privateJson}=require('./runtime.cjs');
 async function prepare(){
  const root=path.resolve(__dirname,'../..');
- const sourceSha=await require('../deploy/verify-public-api-release-source.cjs').verifyReleaseSource(root);
+ const source=await require('./source.cjs').verifyStagingSource(root);
+ const {sourceSha}=source;
  const registration=privateJson(path.join(os.homedir(),'.aglit-ai/staging/public-config.json'));
  if(Object.keys(registration).sort().join(',')!=='appleClientId,googleLoginWebClientId,googleToolsWebClientId,origin,version'||registration.version!==1||registration.origin!==ORIGIN||registration.appleClientId!=='ai.aglit.signin.staging'||
   ![registration.googleLoginWebClientId,registration.googleToolsWebClientId].every(value=>typeof value==='string'&&/^[0-9]+-[a-zA-Z0-9-]+\.apps\.googleusercontent\.com$/.test(value))||registration.googleLoginWebClientId===registration.googleToolsWebClientId)throw Error('Explicit distinct staging public OAuth registrations required');
@@ -64,8 +65,8 @@ async function prepare(){
    if(e.isDirectory())inventory(f);else if(e.isFile())files[path.relative(artifact,f).split(path.sep).join('/')]=digest(f);else throw Error('Regular staging artifacts required');
   }}
   inventory(artifact);
-  fs.writeFileSync(path.join(artifact,'manifest.json'),JSON.stringify({version:2,engine:'@aglit-ai/server',qualificationOnly:true,licenseMode:'unlicensed-local-login-ledger',services:['public-api','notification-capabilities'],origin:ORIGIN,sourceSha,createdAt:new Date().toISOString(),files},null,2));
-  if(await require('../deploy/verify-public-api-release-source.cjs').verifyReleaseSource(root)!==sourceSha)throw Error('Source changed while preparing staging');
+  fs.writeFileSync(path.join(artifact,'manifest.json'),JSON.stringify({version:2,engine:'@aglit-ai/server',qualificationOnly:true,licenseMode:'unlicensed-local-login-ledger',services:['public-api','notification-capabilities'],origin:ORIGIN,...source,createdAt:new Date().toISOString(),files},null,2));
+  if(JSON.stringify(await require('./source.cjs').verifyStagingSource(root))!==JSON.stringify(source))throw Error('Source changed while preparing staging');
   console.log('Prepared staging candidate '+sourceSha+' at '+artifact);return artifact;
  }finally{fs.rmdirSync(lock);}
 }

@@ -10,10 +10,12 @@ async function verify(){
  const head=execFileSync('git',['rev-parse','HEAD'],{cwd:path.resolve(__dirname,'../..'),encoding:'utf8'}).trim();
  const admitted=process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT||process.env.AGLIT_DEPLOY_SOURCE_REVISION||head;
  if(expected.sourceSha!==head||expected.sourceSha!==admitted)throw Error('Staging artifact differs from the current admitted source');
+ if(expected.sourceMode==='qualification-ref'&&process.argv.includes('--release'))throw Error('Qualification candidates cannot release a stable staging acceptance lease');
  const artifactSha256=digest(path.join(artifact,'manifest.json'));
  const response=await fetch(ORIGIN+'/__aglit_staging_revision',{redirect:'error',signal:AbortSignal.timeout(15000)});
  const revision=await response.json();
  if(!response.ok||revision.version!==2||revision.engine!=='@aglit-ai/server'||revision.qualificationOnly!==true||revision.licenseMode!=='unlicensed-local-login-ledger'||revision.origin!==ORIGIN||revision.sourceSha!==expected.sourceSha||revision.artifactSha256!==artifactSha256||JSON.stringify(revision.services)!==JSON.stringify(['public-api','notification-capabilities']))throw Error('Reachable staging candidate differs from this source-bound run');
+ if((revision.sourceMode||'integrated-master')!==(expected.sourceMode||'integrated-master')||(revision.sourceRef||'refs/heads/master')!==(expected.sourceRef||'refs/heads/master'))throw Error('Staging source admission provenance differs');
  const health=await fetch(ORIGIN+'/health',{redirect:'error',signal:AbortSignal.timeout(15000)});
  const status=await health.json();
  if(!health.ok||status.status!=='healthy'||status.environment!=='staging')throw Error('Staging health is unavailable or points at another environment');
