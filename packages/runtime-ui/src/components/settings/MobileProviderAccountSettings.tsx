@@ -69,12 +69,12 @@ export function MobileProviderAccountSettings({ employeeId }: { employeeId: stri
   if (!adapter) return <p role="status" className="text-sm text-neutral-500">Open this mini computer in the mobile app to manage its provider accounts.</p>;
   const accounts = (catalog?.accounts ?? []).filter(account => account.kind === 'remote');
   const connection = accounts.find(account => account.id === connectionId);
-  const localProvider = saved?.useModelProxy ? saved.provider : state?.account.provider ?? saved?.provider;
-  const models = useModelProxy ? connection?.models ?? [] : catalog?.catalog?.models.filter(value => value.provider === localProvider) ?? [];
-  const connected = !useModelProxy && !saved?.useModelProxy && state?.account.status === 'connected';
+  const localProvider = state?.account.provider ?? saved?.provider;
+  const models = useModelProxy ? connection?.models ?? [] : state?.account.models ?? [];
+  const connected = !useModelProxy && state?.account.status === 'connected';
   const supported = mobileOAuthProviders.filter(provider => state?.capabilities?.some(value => value.provider === provider && value.supported) ?? provider === 'codex');
-  const localAccountControls = !saved?.useModelProxy;
-  const valid = Boolean(saved && (useModelProxy ? connection?.available : saved.useModelProxy || connected) && models.some(value => value.id === model));
+  const localAccountControls = !useModelProxy;
+  const valid = Boolean(saved && (useModelProxy ? connection?.available : connected) && models.some(value => value.id === model));
   const selectSource = (shared: boolean) => void run(async () => {
     setUseModelProxy(shared); setConnectionId(null); setModel(''); setCatalog(undefined);
     if (!shared) { await loadLocal(saved?.provider as MobileOAuthProvider); return; }
