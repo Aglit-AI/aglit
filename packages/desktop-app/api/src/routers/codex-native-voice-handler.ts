@@ -6,7 +6,8 @@ import { assertCanonicalChatScope } from '../middleware/canonical-chat-scope';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import type { FileStorageManager } from '../services/core/file-storage-manager';
 import { isAuthenticatedLocalSdkRequest } from '../services/sdk/local-sdk-authorization';
-import { wasSessionUserCancelled } from '../services/chat/chat-orchestrator-service';
+import { invokeSession, wasSessionUserCancelled } from '../services/chat/chat-orchestrator-service';
+import { nativeHistoryRequestBinding } from '../middleware/native-history-routing';
 import { answerOwnedCodexVoice, stopOwnedCodexVoice } from '../services/provider/codex-native-invocation';
 import { validateModelOperation } from './model-connections-router';
 
@@ -55,7 +56,17 @@ export function createCodexNativeVoiceHandler(storage: FileStorageManager, stop:
       }
       return res.json(await answerOwnedCodexVoice({ sessionId, employeeId, input: {
         callId, sdp: req.body.sdp, voice: req.body.voice,
-      }, assertAuthorized, signal: cancelled.signal }));
+      }, assertAuthorized, signal: cancelled.signal,
+        prepareOwner: async signal => {
+          const history = nativeHistoryRequestBinding(req, sessionId);
+          if (!history || history.scope.employeeId !== employeeId) return false;
+          await history.scope.assertCurrent();
+          await assertAuthorized();
+          return invokeSession({ employeeId, sessionId, query: '', provider: 'codex',
+            voiceMode: true, recordUserMessage: false, suppressUserMessageLog: true,
+            codexResumeSessionId: history.binding.threadId, returnAfterStart: true, signal });
+        },
+      }));
     } catch (error) {
       if (res.destroyed || res.writableEnded) return;
       // Native errors may echo SDP or account state. Publish only closed categories.
