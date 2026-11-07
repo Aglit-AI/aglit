@@ -3,6 +3,8 @@ name: aglit-development-validation
 description: Build and validate changes in aglit-ai using focused checks, lean VM workflows, and existing authenticated product surfaces.
 ---
 
+Default to one self-contained proof comment per coherent change, with actual media and results. The overview may stay short and link to those comments; no shared table or duplicate media is required.
+
 For local/multi-device setup, HMR and visual review, first use [Agentic Dev Swarm Setup](../agentic-dev-swarm/SKILL.md) and its bundled PR template. Evidence belongs in the current open dev-to-master PR (discover it on GitHub before posting), not report documents.
 
 Use this skill when building or validating Aglit changes. Read [the task guidance](references/guidance.md) when its development mode applies. Repository paths in that reference resolve from the aglit-ai repository root, not the skill directory. Keep universal shared-workspace rules in AGENTS.md in force.
