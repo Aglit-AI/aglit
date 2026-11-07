@@ -14,7 +14,7 @@ const id = (value: unknown) => typeof value === 'string' && /^[A-Za-z0-9._:-]{1,
 
 /** Bind the human code exchange to the exact roster, not an identity-server claim. */
 export function teamEnrollmentHash(value: TeamEnrollmentProposal): string {
-  const security = value && Object.hasOwn(value, 'security');
+  const security = value && Object.prototype.hasOwnProperty.call(value, 'security');
   if (security && (!exact(value.security, ['requireTwoFactor', 'revision']) || typeof value.security.requireTwoFactor !== 'boolean' || !Number.isSafeInteger(value.security.revision) || value.security.revision < 1)) throw reject();
   if (!exact(value, ['teamId', 'requestId', 'computers', ...(security ? ['security'] : [])]) || !id(value.teamId) ||
     !/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(value.requestId) ||
@@ -33,7 +33,7 @@ export function teamEnrollmentHash(value: TeamEnrollmentProposal): string {
 
 /** Bounded, canonical signed data; unknown fields must never affect trust. */
 export function enrollmentData(value: unknown, now = Date.now()): string {
-  const security = !!value && typeof value === 'object' && Object.hasOwn(value, 'security');
+  const security = !!value && typeof value === 'object' && Object.prototype.hasOwnProperty.call(value, 'security');
   if (security) {
     const candidate = value as RemoteClientEnrollment;
     teamEnrollmentHash({ teamId: candidate.teamId, requestId: candidate.teamRequestId!, computers: candidate.computers, security: candidate.security });
