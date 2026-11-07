@@ -294,7 +294,6 @@ function sourceInspectionInput(source,platform) {
     'packages/types/schema/runtime-api.openapi.yaml',
     'packages/types/schema/public-api.openapi.yaml',
     'packages/desktop-app/api/src/middleware/remote-api-access-security-middleware.ts',
-    'packages/desktop-app/api/src/routers/workspaces-router.ts',
     'packages/desktop-app/api/src/services/chat/invitation-email-sender.ts',
     'packages/desktop-app/api/src/services/core/auto-updater-service.ts',
     'packages/desktop-app/api/src/services/task/task-email-relay-service.ts',
@@ -319,7 +318,7 @@ function sourceInspectionInput(source,platform) {
   if(platform==='mac') paths.push('packages/sdk/LICENSE','packages/sdk/package.json','assets/icons/icon.icns','packages/desktop-app/resources/assets/icons/aglit-trayTemplate@2x.png');
   if(platform==='win') paths.push('assets/icons/icon.ico','packages/desktop-app/resources/assets/icons/aglit-trayTemplate@2x.png');
   const owned=Object.fromEntries(paths.map(name=>[name,sourceBlob(source,name,2*1024**2).toString('base64')]));
-  for(const name of ['packages/runtime-ui/src/components/chat/multi-chat/MiniChatSettingsPopover.tsx','packages/runtime-ui/src/management/pipelines/remote-browser.mts', 'packages/runtime-ui/src/management/teams/browser.ts', 'packages/desktop-app/api/src/services/provider/model-proxy-token.ts', 'packages/desktop-app/api/src/services/chat/managed-invitation-team.ts', 'packages/chrome-extension/codex-background.js', 'packages/chrome-extension/chunks/sentry-DA6_M-2w.js', ...(platform==='mac'?['packages/desktop-app/scripts/utils/codex-computer-use-release.json']:[]), 'packages/host-setup-shared/src/ui/product-intro-copy.json',
+  for(const name of ['packages/desktop-app/api/src/routers/workspaces-router.ts','packages/runtime-ui/src/components/chat/multi-chat/MiniChatSettingsPopover.tsx','packages/runtime-ui/src/management/pipelines/remote-browser.mts', 'packages/runtime-ui/src/management/teams/browser.ts', 'packages/desktop-app/api/src/services/provider/model-proxy-token.ts', 'packages/desktop-app/api/src/services/chat/managed-invitation-team.ts', 'packages/chrome-extension/codex-background.js', 'packages/chrome-extension/chunks/sentry-DA6_M-2w.js', ...(platform==='mac'?['packages/desktop-app/scripts/utils/codex-computer-use-release.json']:[]), 'packages/host-setup-shared/src/ui/product-intro-copy.json',
     'packages/host-setup-shared/src/ui/ProductIntroduction.tsx',
     'packages/host-setup-shared/src/ui/subscription-copy.json',
     'packages/desktop-app/src/components/settings/SharedSubscriptionSettings.tsx',
