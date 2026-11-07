@@ -1,5 +1,4 @@
 import { holdPrivateMetroRefresh } from '../../voice/privateMetroRefresh';
-import { MobileStartupStatus } from '../MobileStartupStatus';
 import { ACCOUNT_SESSION_SYNC_PATH } from '@aglit-ai/types';
 import { mobileAppBoundDomains } from '../../config/mobileBrowserPolicy';
 import { type RefObject, useEffect, useRef, useState } from 'react';
@@ -134,7 +133,6 @@ export function MobileAuthenticatedWebViewPage({
     webViewRef.current?.injectJavaScript(documentBridgeScript);
   }, [documentBridgeScript, webViewRef]);
   const [loadTimedOut, setLoadTimedOut] = useState(false);
-  const [documentLoaded, setDocumentLoaded] = useState(false);
   const [processGeneration, setProcessGeneration] = useState(0);
   // Shell presentation is independent of selected-employee authentication.
   // An offline employee must not hide the shared employee selector.
@@ -216,7 +214,7 @@ export function MobileAuthenticatedWebViewPage({
     retainedDocumentReady.current = false;
     documentRetryBlocked.current = false;
     documentBridgeInjectionPendingRef.current = true;
-    setWebViewFailed(false); setLoadTimedOut(false); setShellVisible(false); setDocumentLoaded(false);
+    setWebViewFailed(false); setLoadTimedOut(false); setShellVisible(false);
     onRetry();
     // Replay the native-owned bootstrap form, rather than GET-reloading its POST URL.
     setProcessGeneration(value => value + 1);
@@ -236,7 +234,7 @@ export function MobileAuthenticatedWebViewPage({
         <Text style={{ color: '#0369a1' }}>Return to sign in</Text>
       </Pressable>
     </>
-  ) : <MobileStartupStatus stage={!source ? 'Finding your computers' : documentLoaded ? 'Starting the Aglit screen' : 'Connecting to Aglit'} onRetry={retryDocument} />;
+  ) : null;
   const [nativeKeyboardVisible, setNativeKeyboardVisible] = useState(Keyboard.isVisible());
   const handleMessage = (event: WebViewMessageEvent) => {
     if (!isTrustedMobileWebUrl(event.nativeEvent.url, TRUSTED_MOBILE_WEB_ORIGIN)) return;
@@ -489,7 +487,6 @@ export function MobileAuthenticatedWebViewPage({
           onLoadStart?.(event);
         }}
         onLoadEnd={event => {
-          setDocumentLoaded(true);
           if (!isTrustedMobileWebUrl(event.nativeEvent.url, TRUSTED_MOBILE_WEB_ORIGIN)) {
             documentBridgeInjectionPendingRef.current = false;
             return;
@@ -525,7 +522,7 @@ export function MobileAuthenticatedWebViewPage({
       />
       {/* The loaded document owns loading presentation. Native controls are only
           a fallback when the document fails or never presents its shared shell. */}
-      {((!ready && !shellVisible) || webViewFailed || failureMessage) ? (
+      {failureMessage ? (
         <View pointerEvents="auto" style={styles.mobileWebShellLoadingOverlay}>
           {recoveryContent}
         </View>

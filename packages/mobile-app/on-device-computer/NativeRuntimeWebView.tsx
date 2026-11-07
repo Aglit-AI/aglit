@@ -159,9 +159,7 @@ function bootstrap(origin: string, secret: string, openComputer: boolean, connec
 /** The original product UI receives only the private runtime capability. The controlled browser is a different native surface. */
 export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceUrl, routeUrl, computers, active = true, agentSettingsRequest = 0, onOpenComputer, onSignIn, onDocumentReset, onViewerDiagnostic, onFullscreenChange, onClose }: NativeRuntimeWebViewProps) {
   const openLegalDocument = useMobileLegalDocuments();
-  const [startupStage, setStartupStage] = useState('Connecting to Aglit');
   const [startupError, setStartupError] = useState<string | null>(null);
-  const [screenReady, setScreenReady] = useState(false);
 
   const origin = useMemo(() => pinnedOrigin(sourceUrl), [sourceUrl]);
   const authority = useRef({ runtime: nativeRuntime, authorized });
@@ -382,7 +380,6 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
     try { value = JSON.parse(event.nativeEvent.data); } catch { return; }
     if (record(value) && value.type === 'webViewRuntimeError' && typeof value.message === 'string') {
       setStartupError('The Aglit screen encountered an error. Try loading it again.');
-      setScreenReady(false);
       console.error('[mini-computer] Shared UI render failed', {
         message: value.message.slice(0, 2400),
         errorName: typeof value.errorName === 'string' ? value.errorName.slice(0, 128) : null,
@@ -428,10 +425,8 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
       return;
     }
     if (frame.document !== state.document) return;
-    // A real screen requests its runtime state after mounting; HTML load and
-    // the injected bridge handshake alone do not establish screen readiness.
+    // A real runtime request clears a previous screen error.
     if (['state', 'setupState', 'request'].includes(frame.method)) {
-      setScreenReady(true);
       setStartupError(null);
     }
 
@@ -556,14 +551,13 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
   return <View style={{ flex: 1 }}><WebView limitsNavigationsToAppBoundDomains={mobileAppBoundDomains} ref={ref} style={styles.webview} source={documentSource.current} webviewDebuggingEnabled={__DEV__}
     originWhitelist={['*']} injectedJavaScriptBeforeContentLoaded={documentBootstrap}
     injectedJavaScriptBeforeContentLoadedForMainFrameOnly injectedJavaScriptForMainFrameOnly
-    onLoadEnd={() => { setScreenReady(true); setStartupStage('Starting the Aglit screen'); diagnostic('load-end'); ref.current?.injectJavaScript(documentBootstrap); ref.current?.injectJavaScript(accountAvailabilityScript); settingsDocumentLoaded.current = true; requestAgentSettings(); applyPendingRoute(); }}
+    onLoadEnd={() => { diagnostic('load-end'); ref.current?.injectJavaScript(documentBootstrap); ref.current?.injectJavaScript(accountAvailabilityScript); settingsDocumentLoaded.current = true; requestAgentSettings(); applyPendingRoute(); }}
     onMessage={event => { void onMessage({ nativeEvent: { ...event.nativeEvent } }); }}
     // Android reports SPA route changes here too. Only a new document handshake
     // replaces the capability; navigating within chat must retain its streams.
-    onLoadStart={() => { if (!retainedDocumentReady.current) { setStartupStage('Connecting to Aglit'); setScreenReady(false); setStartupError(null); } diagnostic('load-start'); settingsDocumentLoaded.current = false; }}
+    onLoadStart={() => { if (!retainedDocumentReady.current) { setStartupError(null); } diagnostic('load-start'); settingsDocumentLoaded.current = false; }}
     // Recovery reuses the same document capabilities; neither bootstrap replaces a live installation.
-    onLoadProgress={event => {
-      if (!retainedDocumentReady.current) setStartupStage('Downloading screen document · ' + Math.round(event.nativeEvent.progress * 100) + '%');
+    onLoadProgress={() => {
       if (Platform.OS === 'android') ref.current?.injectJavaScript(documentBootstrap);
     }}
     onShouldStartLoadWithRequest={request => {
@@ -610,11 +604,10 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
     }}
     onNavigationStateChange={state => { canGoBack.current = state.canGoBack; }}
     onContentProcessDidTerminate={() => { diagnostic('webkit-process-terminated'); retainedDocumentReady.current = false; reset(); ref.current?.reload(); }}
-    onRenderProcessGone={() => { diagnostic('renderer-process-gone'); retainedDocumentReady.current = false; reset(); ref.current?.reload(); }} onError={event => { if (Platform.OS === 'ios' && event.nativeEvent.code === -999) return; setStartupError('The connection failed (code ' + event.nativeEvent.code + '). Check your connection and try again.'); setScreenReady(false); diagnostic('load-error'); reset(); }}
+    onRenderProcessGone={() => { diagnostic('renderer-process-gone'); retainedDocumentReady.current = false; reset(); ref.current?.reload(); }} onError={event => { if (Platform.OS === 'ios' && event.nativeEvent.code === -999) return; setStartupError('The connection failed (code ' + event.nativeEvent.code + '). Check your connection and try again.'); diagnostic('load-error'); reset(); }}
     onHttpError={event => {
       if (event.nativeEvent.url !== documentSource.current.uri) return;
       setStartupError('Aglit returned HTTP ' + event.nativeEvent.statusCode + '. Try again in a moment.');
-      setScreenReady(false);
     }}
     onOpenWindow={event => { if (activeRef.current && host.current.document) openLink(event.nativeEvent.targetUrl); }}
     // Shared chat panels own scrolling and keyboard layout, as in the
@@ -630,9 +623,9 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
     allowFileAccess={false} allowFileAccessFromFileURLs={false} allowUniversalAccessFromFileURLs={false}
     mixedContentMode="never" setSupportMultipleWindows={false} allowsBackForwardNavigationGestures={false}
   />
-    {active && (!screenReady || startupError) && <View style={{ ...StyleSheet.absoluteFillObject, justifyContent: 'center', backgroundColor: '#f3f4f7' }}>
-      <MobileStartupStatus stage={startupStage} error={startupError} onRetry={() => {
-        setStartupError(null); setScreenReady(false); setStartupStage('Reconnecting to Aglit');
+    {active && startupError && <View style={{ ...StyleSheet.absoluteFillObject, justifyContent: 'center', backgroundColor: '#f3f4f7' }}>
+      <MobileStartupStatus stage="Opening Aglit" error={startupError} onRetry={() => {
+        setStartupError(null);
         retainedDocumentReady.current = false; reset(); ref.current?.reload();
       }} />
     </View>}
