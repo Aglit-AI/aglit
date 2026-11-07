@@ -45,6 +45,15 @@
       "matchOffset": 47,
       "matchBytes": 15,
       "matchSha256": "99d5e4d71b9c0f20853b7a0987f191c4288a636eb88ddd5a419fdbca6d3615cd"
+    },
+    {
+      "role": "sdk-npm-company-publisher-identity",
+      "sourcePath": "packages/sdk/scripts/deploy.js",
+      "context": "  need(version._npmUser?.name === 'aglit-ai-dev' && version._npmUser?.email === 'developers@aglit.ai', 'SDK company publisher identity required');",
+      "contextSha256": "d66437d7b5dc0bf1ff86df68e53843a9086c3766891f8482bf03096518d263d6",
+      "matchOffset": 80,
+      "matchBytes": 20,
+      "matchSha256": "c5f4fd04f2112c6606df897f25f43ed96ba3c79134fca2016717de6984a0ffc2"
     }
   ]
 }

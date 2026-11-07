@@ -313,6 +313,7 @@ function sourceInspectionInput(source,platform) {
     'packages/sdk/package.json',
     'packages/sdk/ruby/aglit-ai-sdk-ruby.gemspec',
     'packages/sdk/scripts/publish-go.js',
+    'packages/sdk/scripts/deploy.js',
     'packages/desktop-app/native/windows-audio-capture-helper/WindowsAudioCaptureHelper.csproj',
   ];
   if(platform==='mac') paths.push('packages/sdk/LICENSE','packages/sdk/package.json','assets/icons/icon.icns','packages/desktop-app/resources/assets/icons/aglit-trayTemplate@2x.png');

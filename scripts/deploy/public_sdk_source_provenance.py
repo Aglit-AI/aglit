@@ -1,4 +1,4 @@
-"""Five public SDK occurrences, bound to exact release Git source bytes.
+"""Six public SDK occurrences, bound to exact release Git source bytes.
 
 This does not admit a file or an email domain. The scanner continues inspecting
 all original bytes except an individually proved occurrence's exact span.
@@ -13,12 +13,14 @@ SOURCE_PATHS = (
     'packages/sdk/package.json',
     'packages/sdk/ruby/aglit-ai-sdk-ruby.gemspec',
     'packages/sdk/scripts/publish-go.js',
+    'packages/sdk/scripts/deploy.js',
 )
 _MEMBERS = {
     'resources/app.asar.unpacked/node_modules/@aglit-ai/sdk/LICENSE': SOURCE_PATHS[0],
     'resources/app.asar.unpacked/node_modules/@aglit-ai/sdk/package.json': SOURCE_PATHS[1],
     'resources/app.asar.unpacked/node_modules/@aglit-ai/sdk/ruby/aglit-ai-sdk-ruby.gemspec': SOURCE_PATHS[2],
     'resources/app.asar.unpacked/node_modules/@aglit-ai/sdk/scripts/publish-go.js': SOURCE_PATHS[3],
+    'resources/app.asar.unpacked/node_modules/@aglit-ai/sdk/scripts/deploy.js': SOURCE_PATHS[4],
 }
 _ROLE_SOURCE = {
     'sdk-commercial-license-contact': SOURCE_PATHS[0],
@@ -26,9 +28,10 @@ _ROLE_SOURCE = {
     'sdk-package-author-contact': SOURCE_PATHS[1],
     'sdk-ruby-author-contact': SOURCE_PATHS[2],
     'sdk-go-publish-public-ssh': SOURCE_PATHS[3],
+    'sdk-npm-company-publisher-identity': SOURCE_PATHS[4],
 }
-_PACKET_SHA256 = '57186ebce12695632ca8674ee07c9aca106ed93dcc38db2baf8e06396537a1e1'
-_MAX_BYTES = 4355
+_PACKET_SHA256 = '3cdaf3d48ce1ca97ce1fe23f687bd22307252cc931f668a3120807ac3f7b2e1d'
+_MAX_BYTES = 14789
 _MESSAGE = 'public-sdk-source-proof-unavailable'
 
 
