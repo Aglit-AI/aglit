@@ -62,7 +62,7 @@ async function command(action){
  need(fs.readFileSync(__filename).equals(execFileSync('git',['show',source+':scripts/windows/pipeline-command.cjs'],{cwd:root})), 'Windows runner must match committed source');
  const runId=process.env.AGLIT_PIPELINE_RUN_ID;need(/^[a-f0-9-]{36}$/.test(runId||''),'Windows execution requires its pipeline run');
  const ssh=['-o','BatchMode=yes','-o','ConnectTimeout=8','-o','StrictHostKeyChecking=yes',config.sshTarget,'powershell.exe','-NoProfile','-NonInteractive','-Command','-'];
- const remote=code=>run('ssh',ssh,{input:"$ProgressPreference='SilentlyContinue';$ErrorActionPreference='Stop'\n& '"+config.node+"' -e ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"+Buffer.from(code).toString('base64')+"')))\nif($LASTEXITCODE){exit $LASTEXITCODE}\n"});
+ const remote=code=>run('ssh',ssh,{input:"$ProgressPreference='SilentlyContinue';$ErrorActionPreference='Stop'\n& '"+config.node+"' -e \"eval(Buffer.from('"+Buffer.from(code).toString('base64')+"','base64').toString())\"\nif($LASTEXITCODE){exit $LASTEXITCODE}\n"});
  const identity=await remote("console.log(require('child_process').execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command','(Get-CimInstance Win32_ComputerSystemProduct).UUID'],{encoding:'utf8'}).trim())");
  need(identity===config.hardwareUuid,'Windows runner hardware differs');
  const attempt=path.basename(path.dirname(process.env.AGLIT_PIPELINE_RESULT_FILE||''));
