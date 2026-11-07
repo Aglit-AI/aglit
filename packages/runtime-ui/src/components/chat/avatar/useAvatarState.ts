@@ -6,6 +6,14 @@ export function useAvatarState({ speaking, listening, processing, inputActivityA
   speaking: boolean; listening: boolean; processing: boolean; inputActivityAt?: number; reducedMotion: boolean;
 }): AvatarState {
   const [recentInput, setRecentInput] = useState(false);
+  const [hearing, setHearing] = useState(listening);
+  // Microphone level crosses its threshold between syllables. Hold the pose
+  // briefly instead of swapping the whole portrait on every level event.
+  useEffect(() => {
+    if (listening) { setHearing(true); return; }
+    const timer = setTimeout(() => setHearing(false), 450);
+    return () => clearTimeout(timer);
+  }, [listening]);
   const [thinking, setThinking] = useState(false);
   const [looking, setLooking] = useState(false);
   useEffect(() => {
@@ -43,7 +51,7 @@ export function useAvatarState({ speaking, listening, processing, inputActivityA
   }, [processing, speaking, listening, recentInput, reducedMotion]);
   // Output takes precedence over an open microphone and uses its original mouth.
   if (speaking) return 'idle';
-  if (listening || recentInput) return 'listening';
+  if (hearing || recentInput) return 'listening';
   if (processing) return thinking && !reducedMotion ? 'thinking' : 'idle';
   return looking && !reducedMotion ? 'looking' : 'idle';
 }

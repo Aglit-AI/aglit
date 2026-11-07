@@ -3,7 +3,7 @@ import { resolveSessionAssetSrc, fetchArrayBufferWithSignedHeaders } from '../..
 const bundledLucasGif = new URL('../../../assets/avatars/lucas-transparent-idle-v2.gif', import.meta.url).href;
 const bundledFemaleLucasGif = new URL('../../../assets/avatars/lucas-female-idle-v1.gif', import.meta.url).href;
 const bundledFemaleLucas = new URL('../../../assets/avatars/lucas-female-v1.png', import.meta.url).href;
-const bundledOfficeBackground = new URL('../../../assets/avatars/lucas-office-v1.png', import.meta.url).href;
+const bundledOfficeBackground = new URL('../../../assets/avatars/lucas-office-blue-v2.png', import.meta.url).href;
 
 const bundledExpressions: Record<string, string> = {
   '/models/lucas-male-idle-v3.gif': new URL('../../../assets/avatars/lucas-male-idle-v3.gif', import.meta.url).href,
@@ -28,7 +28,7 @@ export function avatarAssetSource(url: string): string {
   if (url === '/models/lucas-transparent-idle-v2.gif') return bundledLucasGif;
   if (url === '/models/lucas-female-idle-v1.gif') return bundledFemaleLucasGif;
   if (url === '/models/lucas-female-v1.png') return bundledFemaleLucas;
-  if (url === '/models/lucas-office-v1.png') return bundledOfficeBackground;
+  if (url === '/models/lucas-office-v1.png' || url === '/models/lucas-office-blue-v2.png') return bundledOfficeBackground;
   if (url.startsWith('/models/')) {
     const resolved = getAssetPath(url);
     if (typeof location !== 'undefined' && /^https?:$/.test(location.protocol) && !resolved.includes('/remote-access/')) return new URL(url, location.origin).href;

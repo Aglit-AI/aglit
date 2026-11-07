@@ -78,7 +78,7 @@ in types/employee-persona-defaults.ts. Names are persisted once, never rerolled 
 render. generatedEmployeeVoiceGender recognizes only this catalog; custom names
 are not assigned a gender. Explicit employee voiceGender and realtimeVoice win.
 The same gender chooses defaultStorybookForEmployee and the existing Codex voice
-catalog (masculine=cove, feminine=juniper). Saved per-chat p1_avatar set_voice wins
+catalog (masculine=breeze, feminine=maple). Saved per-chat p1_avatar set_voice wins
 on the next voice call. The scene reads through the same tool, including when
 the avatar is toggled off. A missing avatar tool never disables ordinary voice.
 Male Lucas uses the approved transparent GIF; female Lucas uses its matching
@@ -88,7 +88,7 @@ Persisted custom avatars/backgrounds/actions remain untouched.
 
 
 AvatarBackdrop is shared by the chat body while the avatar is visible. It spans
-the stream-thumbnail row and the covered timeline, with one cover-scaled office
+the stream-thumbnail row and the covered timeline, with one bottom-aligned, cover-scaled white-and-blue illustrated office
 image; header and composer keep their standard surfaces. The backdrop wrapper ends before the footer so it cannot tint the standard chat input. The child AvatarScene
 receives a transparent background to avoid a second crop or a seam. Older hosts
 that return the original unconfigured gray Lucas snapshot are normalized to the
@@ -126,3 +126,5 @@ No new controls, voice transport or animation dependencies are added.
 
 Source/asset inspection and bounded compilation do not establish product acceptance.
 Record actual dev.aglit.ai evidence and remaining gaps in the current rolling dev PR.
+
+Expression GIFs stay mounted and preload through SecureImage; the previous decoded portrait remains visible until its replacement loads. Listening holds for 450ms across syllable gaps to avoid rapid pose changes. The waist-up Lucas cutout is bottom-aligned to the scene edge and illustrated foreground ledge, rather than positioned as a full-body figure on the floor. Explicit custom voices still take precedence over the youthful Breeze/Maple defaults.

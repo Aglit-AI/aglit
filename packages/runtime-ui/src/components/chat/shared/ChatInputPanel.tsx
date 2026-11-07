@@ -151,7 +151,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   const isVoiceMode = voiceModeActiveOverride ?? voiceState.isVoiceMode;
   const composerRef = useRef<HTMLDivElement>(null);
   const [submissionVersion, setSubmissionVersion] = useState(0);
-  const audioLevel = voiceState.micAudioLevel;
+  const audioLevel = Math.max(voiceState.micAudioLevel, voiceState.isTTSPlaying ? voiceState.ttsAudioLevel : 0);
   const isVoiceActive = isVoiceMode || recordingState !== 'idle';
   useMobileVoiceComposerFocus(composerRef, isVoiceActive);
   const activeSessionEntry = useSessionStreamingStore(state => state.activeSessions[sessionId]);

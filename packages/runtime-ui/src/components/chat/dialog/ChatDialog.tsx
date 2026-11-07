@@ -4467,8 +4467,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   useEffect(() => {
     if (!voiceStoreSessionId) return;
-    setTTSAudioLevel(voiceStoreSessionId, ttsAudioLevel);
-  }, [voiceStoreSessionId, ttsAudioLevel, setTTSAudioLevel]);
+    setTTSAudioLevel(voiceStoreSessionId, outputAudioLevel ?? ttsAudioLevel);
+  }, [voiceStoreSessionId, outputAudioLevel, ttsAudioLevel, setTTSAudioLevel]);
 
   useEffect(() => {
     if (!voiceStoreSessionId) return;

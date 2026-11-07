@@ -96,7 +96,6 @@ export function VoiceWaveButton({
   const isRecording = recordingState === 'recording';
   const isConnecting = recordingState === 'connecting' || recordingState === 'starting';
   const isProcessing = recordingState === 'processing';
-  const isIdle = recordingState === 'idle';
   // Explicit capture confirmation keeps startup neutral; other callers retain their active mode.
   const isActive = captureConfirmed ?? (isRecording || isConnecting || isVoiceMode);
   // Detect when user is actually speaking (audio above threshold)
@@ -260,7 +259,7 @@ export function VoiceWaveButton({
                 className="rounded-full bg-white"
                 style={{
                   width: barWidth,
-                  height: isIdle ? idleHeight : activeHeight,
+                  height: isActive ? activeHeight : idleHeight,
                   transition: isActive ? 'height 50ms ease-out' : 'height 200ms ease-out',
                 }}
               />

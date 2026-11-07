@@ -26,8 +26,8 @@ export type OpenAiCodexRealtimeVoice = (typeof OPENAI_CODEX_REALTIME_VOICES)[num
 export const OPENAI_CODEX_REALTIME_VOICE_CATALOG: RealtimeVoiceCatalog = {
   supported: OPENAI_CODEX_REALTIME_VOICES,
   neutral: 'sol',
-  feminine: 'juniper',
-  masculine: 'cove',
+  feminine: 'maple',
+  masculine: 'breeze',
 };
 
 /** Gateway-maintained selection catalog; current-protocol audio acceptance is independent. */
