@@ -295,6 +295,8 @@ export const ALWAYS_ENABLED_TOOL_IDS = [
   // Capability and execution remain bound to the original enrolled Host.
   'p1_vm',
   'p1_livestream',
+  // Presentation stays scoped to the admitted employee and current chat.
+  'p1_avatar',
   'p1_android',
   'p1_iphone',
   ...TODO_TOOL_IDS,
