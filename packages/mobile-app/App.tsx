@@ -1299,6 +1299,9 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     !launchScopedChatTarget && !notificationChatTarget && !scopedChatTarget?.deviceId
   );
   const localComputers = useMobileComputers(mobileComputerAccount, openMobileComputerAutomatically, Boolean(remoteAuthBootstrapReady && !isRestoringSession && (!hasSession || userEmail)));
+  // Once opened, closing setup returns to the remote list. Automatic startup
+  // must not cover that destination with a loading screen for a hidden computer.
+  const waitingForMobileComputer = openMobileComputerAutomatically && !localComputers.active;
   const remoteEmployeeAccount = hasSession && !shouldShowNativeLogin && remoteAuthBootstrapReady
     ? userEmail?.trim().toLowerCase() ?? null : null;
   // The native local-computer document has no public-auth transport. Supply its
@@ -3175,7 +3178,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     );
   }
 
-  if (!shouldShowNativeLogin && openMobileComputerAutomatically) {
+  if (!shouldShowNativeLogin && waitingForMobileComputer) {
     return <View style={[styles.safeArea, styles.mobileWebShellLoading]}>
       <StatusBar style="dark" backgroundColor="#f3f4f7" />
       <Text accessibilityRole={localComputers.error ? 'alert' : 'text'} style={styles.mobileWebShellLoadingText}>
@@ -3369,7 +3372,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   if (mobileWebChatSource) remoteSurfaceMounted.current = true;
   const remoteSurfaceVisible = !shouldShowNativeLogin && !isSwitchingAccount &&
     remoteAuthBootstrapReady && pendingInvitation.ready && !computerVisible && !invitationVisible &&
-    !openMobileComputerAutomatically;
+    !waitingForMobileComputer;
   // Keep the remote document below native login/loading/computer overlays.
   // Native auth/crypto handlers still reject stale account scopes.
   return <View style={{ flex: 1 }}>
