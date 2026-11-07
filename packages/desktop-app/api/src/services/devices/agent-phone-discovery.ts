@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { discoverAppDeviceSurfaces } from './app-device-surfaces';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { readCustomerGuestLocalOwner } from '../user/customer-guest-local-owner';
@@ -40,7 +41,7 @@ export async function discoverAgentPhones(scope: DeviceSettingsScope, registry: 
     if (existing.length > 1 || existing.some(entry => entry.connection.hostDeviceId !== scope.primaryLaptopDeviceId ||
         registered.devices.find(device => device.descriptor.deviceId === entry.deviceId)?.workspaceIds[0] !== scope.workspaceId)) return [];
     // A registered phone keeps its exact native routing; discovery cannot rebind it.
-    if (existing[0] && JSON.stringify(existing[0].connection) !== JSON.stringify(connection)) return [];
+    if (existing[0] && !isDeepStrictEqual(existing[0].connection, connection)) return [];
     const deviceId = existing[0]?.deviceId || `device-${platform}-` + createHash('sha256')
       .update(scope.primaryLaptopDeviceId + ':' + identity + (avdName ? ':' + avdName : '')).digest('hex').slice(0, 24);
     const saved = registered.devices.find(entry => entry.descriptor.deviceId === deviceId)?.descriptor;

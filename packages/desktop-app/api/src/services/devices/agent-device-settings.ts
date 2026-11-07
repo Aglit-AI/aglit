@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { canReplaceDeviceAttachment } from './device-attachment-ownership';
 import {
   normalizeRegisteredDeviceCatalog, projectRegisteredDevice,
@@ -57,7 +58,7 @@ export async function migrateOwnedDeviceAttachments(storage: FileStorageManager,
             !['ios_bridge', 'adb', 'app'].includes(attachment.connection.transport))
           throw Error('Original peripheral route required for ownership migration');
         const existing = merged.find(entry => entry.device.deviceId === attachment.device.deviceId);
-        if (existing && JSON.stringify(existing) !== JSON.stringify(attachment))
+        if (existing && !isDeepStrictEqual(existing, attachment))
           throw Error('Conflicting original peripheral ownership');
         if (!existing) merged.push(attachment);
       }
@@ -107,7 +108,7 @@ export async function extendAttachedDeviceAssignments(storage: FileStorageManage
     const existing = current.devices.find(entry => entry.descriptor.deviceId === runtime.deviceId);
     const existingRuntime = current.runtimeRegistrations.find(entry => entry.deviceId === runtime.deviceId);
     if (existing && (existing.workspaceIds[0] !== workspaceId || !existingRuntime ||
-        JSON.stringify(existingRuntime.connection) !== JSON.stringify(runtime.connection)))
+        !isDeepStrictEqual(existingRuntime.connection, runtime.connection)))
       throw Error('Phone registration conflicts with its original host');
     if (!existing) { current.devices.push(definition); current.runtimeRegistrations.push(runtime); }
     else current.devices[current.devices.indexOf(existing)] = definition;
@@ -199,7 +200,7 @@ export function attachAgentDevice(storage: FileStorageManager, scope: DeviceSett
       const existing = phones.findIndex(entry => entry.device.deviceId === deviceId);
       if (existing >= 0 && !canReplaceDeviceAttachment(phones[existing], scope, assignments))
         throw new DeviceSettingsError('This phone is already assigned to another employee.', 409);
-      if (existing >= 0 && JSON.stringify(phones[existing].connection) !== JSON.stringify(phone.connection))
+      if (existing >= 0 && !isDeepStrictEqual(phones[existing].connection, phone.connection))
         throw new DeviceSettingsError('Original device routing changed.', 409);
       if (existing < 0 && phones.length >= 160) throw new DeviceSettingsError('This workspace has reached its phone attachment limit.', 409);
       await scope.assertCurrent();
