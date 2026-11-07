@@ -24,13 +24,13 @@ module.exports = function createTaskDiscoveryIndex(database, { readOnly = false 
     AND COALESCE(json_extract(${ref}.value, '$.delegatedExecution.role'), '') <> 'manager'
     AND json_extract(${ref}.value, '$.id') = substr(${ref}.key, 6)`;
   if (!readOnly) {
-    database.exec('SAVEPOINT task_discovery_install_v2');
+    database.exec('SAVEPOINT task_discovery_install_v3');
     try {
       database.exec(
-        'CREATE TABLE IF NOT EXISTS task_discovery_schema_v2 (id INTEGER PRIMARY KEY CHECK(id = 1), version INTEGER NOT NULL)'
+        'CREATE TABLE IF NOT EXISTS task_discovery_schema_v3 (id INTEGER PRIMARY KEY CHECK(id = 1), version INTEGER NOT NULL)'
       );
       const installed = database
-        .prepare('SELECT version FROM task_discovery_schema_v2 WHERE id = 1')
+        .prepare('SELECT version FROM task_discovery_schema_v3 WHERE id = 1')
         .get();
       if (installed && ![1, 2, 3].includes(installed.version))
         throw new Error('Unsupported task discovery projection version');
@@ -39,59 +39,59 @@ module.exports = function createTaskDiscoveryIndex(database, { readOnly = false 
       const rebuild = !installed || installed.version < 3;
       if (rebuild)
         database.exec(`
-        DROP TRIGGER IF EXISTS task_discovery_insert_v2;
-        DROP TRIGGER IF EXISTS task_discovery_update_v2;
-        DROP TRIGGER IF EXISTS task_discovery_delete_v2;
-        DROP TABLE IF EXISTS task_discovery_index_v2;
+        DROP TRIGGER IF EXISTS task_discovery_insert_v3;
+        DROP TRIGGER IF EXISTS task_discovery_update_v3;
+        DROP TRIGGER IF EXISTS task_discovery_delete_v3;
+        DROP TABLE IF EXISTS task_discovery_index_v3;
       `);
       database.exec(`
-        CREATE TABLE IF NOT EXISTS task_discovery_index_v2 (
+        CREATE TABLE IF NOT EXISTS task_discovery_index_v3 (
           id TEXT PRIMARY KEY, employee_id TEXT NOT NULL,
           ticket TEXT NOT NULL, name TEXT NOT NULL, title TEXT NOT NULL, status TEXT NOT NULL,
           parent_id TEXT NOT NULL, kind TEXT NOT NULL, updated_at INTEGER NOT NULL,
           chat_session_id TEXT NOT NULL
         );
-        CREATE INDEX IF NOT EXISTS task_discovery_owner_cursor_v2
-          ON task_discovery_index_v2(employee_id, updated_at DESC, id DESC);
-        CREATE INDEX IF NOT EXISTS task_discovery_owner_status_cursor_v2
-          ON task_discovery_index_v2(employee_id, status, updated_at DESC, id DESC);
-        CREATE INDEX IF NOT EXISTS task_discovery_owner_ticket_v2
-          ON task_discovery_index_v2(employee_id, ticket, updated_at DESC, id DESC);
-        CREATE INDEX IF NOT EXISTS task_discovery_owner_title_v2
-          ON task_discovery_index_v2(employee_id, title, updated_at DESC, id DESC);
-        CREATE INDEX IF NOT EXISTS task_discovery_parent_v2
-          ON task_discovery_index_v2(parent_id, employee_id);
-        CREATE TRIGGER IF NOT EXISTS task_discovery_insert_v2 AFTER INSERT ON storage_entries
+        CREATE INDEX IF NOT EXISTS task_discovery_owner_cursor_v3
+          ON task_discovery_index_v3(employee_id, updated_at DESC, id DESC);
+        CREATE INDEX IF NOT EXISTS task_discovery_owner_status_cursor_v3
+          ON task_discovery_index_v3(employee_id, status, updated_at DESC, id DESC);
+        CREATE INDEX IF NOT EXISTS task_discovery_owner_ticket_v3
+          ON task_discovery_index_v3(employee_id, ticket, updated_at DESC, id DESC);
+        CREATE INDEX IF NOT EXISTS task_discovery_owner_title_v3
+          ON task_discovery_index_v3(employee_id, title, updated_at DESC, id DESC);
+        CREATE INDEX IF NOT EXISTS task_discovery_parent_v3
+          ON task_discovery_index_v3(parent_id, employee_id);
+        CREATE TRIGGER IF NOT EXISTS task_discovery_insert_v3 AFTER INSERT ON storage_entries
           WHEN NEW.namespace = 'tasks' AND NEW.key LIKE 'task:%'
         BEGIN
-          DELETE FROM task_discovery_index_v2 WHERE id = substr(NEW.key, 6);
-          INSERT INTO task_discovery_index_v2 (${columns})
+          DELETE FROM task_discovery_index_v3 WHERE id = substr(NEW.key, 6);
+          INSERT INTO task_discovery_index_v3 (${columns})
             SELECT ${source('NEW')} WHERE ${valid('NEW')};
         END;
-        CREATE TRIGGER IF NOT EXISTS task_discovery_update_v2 AFTER UPDATE ON storage_entries
+        CREATE TRIGGER IF NOT EXISTS task_discovery_update_v3 AFTER UPDATE ON storage_entries
           WHEN OLD.namespace = 'tasks' OR NEW.namespace = 'tasks'
         BEGIN
-          DELETE FROM task_discovery_index_v2 WHERE id = substr(OLD.key, 6) AND OLD.key LIKE 'task:%';
-          DELETE FROM task_discovery_index_v2 WHERE id = substr(NEW.key, 6) AND NEW.key LIKE 'task:%';
-          INSERT INTO task_discovery_index_v2 (${columns})
+          DELETE FROM task_discovery_index_v3 WHERE id = substr(OLD.key, 6) AND OLD.key LIKE 'task:%';
+          DELETE FROM task_discovery_index_v3 WHERE id = substr(NEW.key, 6) AND NEW.key LIKE 'task:%';
+          INSERT INTO task_discovery_index_v3 (${columns})
             SELECT ${source('NEW')} WHERE ${valid('NEW')};
         END;
-        CREATE TRIGGER IF NOT EXISTS task_discovery_delete_v2 AFTER DELETE ON storage_entries
+        CREATE TRIGGER IF NOT EXISTS task_discovery_delete_v3 AFTER DELETE ON storage_entries
           WHEN OLD.namespace = 'tasks' AND OLD.key LIKE 'task:%'
-        BEGIN DELETE FROM task_discovery_index_v2 WHERE id = substr(OLD.key, 6); END;
+        BEGIN DELETE FROM task_discovery_index_v3 WHERE id = substr(OLD.key, 6); END;
       `);
       // One-time SQL backfill. Future reads and writes never rehydrate the catalogue.
       if (rebuild)
         database.exec(`
-        INSERT INTO task_discovery_index_v2 (${columns})
+        INSERT INTO task_discovery_index_v3 (${columns})
         SELECT ${source('entry')} FROM storage_entries entry WHERE ${valid('entry')};
-        INSERT INTO task_discovery_schema_v2 VALUES(1, 3)
+        INSERT INTO task_discovery_schema_v3 VALUES(1, 3)
           ON CONFLICT(id) DO UPDATE SET version=excluded.version;
       `);
-      database.exec('RELEASE task_discovery_install_v2');
+      database.exec('RELEASE task_discovery_install_v3');
     } catch (error) {
-      database.exec('ROLLBACK TO task_discovery_install_v2');
-      database.exec('RELEASE task_discovery_install_v2');
+      database.exec('ROLLBACK TO task_discovery_install_v3');
+      database.exec('RELEASE task_discovery_install_v3');
       throw error;
     }
 
@@ -210,7 +210,7 @@ module.exports = function createTaskDiscoveryIndex(database, { readOnly = false 
         const exact = database
           .prepare(
             `
-          SELECT id FROM task_discovery_index_v2
+          SELECT id FROM task_discovery_index_v3
           WHERE employee_id = ? AND id = ?`
           )
           .get(employeeId, query.search.trim());
@@ -225,10 +225,10 @@ module.exports = function createTaskDiscoveryIndex(database, { readOnly = false 
       // terminate malformed cycles; inaccessible ancestors cannot supply a project.
       where.push(`task.id IN (
         WITH RECURSIVE descendants(id) AS (
-          SELECT id FROM task_discovery_index_v2
+          SELECT id FROM task_discovery_index_v3
           WHERE id = ? AND kind = 'project' AND employee_id IN (${ancestryOwners.map(() => '?').join(',')})
           UNION
-          SELECT child.id FROM task_discovery_index_v2 child JOIN descendants parent ON child.parent_id = parent.id
+          SELECT child.id FROM task_discovery_index_v3 child JOIN descendants parent ON child.parent_id = parent.id
           WHERE child.employee_id IN (${ancestryOwners.map(() => '?').join(',')})
         ) SELECT id FROM descendants
       )`);
@@ -264,7 +264,7 @@ module.exports = function createTaskDiscoveryIndex(database, { readOnly = false 
     return {
       sql: `SELECT task.id AS task_id, upper(task.ticket) AS ticket_id, task.name, task.status,
         task.employee_id, task.parent_id, task.kind, task.updated_at, task.chat_session_id
-        FROM task_discovery_index_v2 task WHERE ${where.join(' AND ')}
+        FROM task_discovery_index_v3 task WHERE ${where.join(' AND ')}
         ORDER BY ${currentOrder}task.updated_at DESC, task.id DESC LIMIT ?`,
       params: [...params, limit + 1],
       limit,

@@ -4,7 +4,7 @@
 // deliberately never opened by this index. Approval storage is shared with old generations.
 module.exports = function createEmailRoutingIndex(database, startup = sql => database.exec(sql)) {
   startup(`
-    CREATE TABLE IF NOT EXISTS email_relay_routes (
+    CREATE TABLE IF NOT EXISTS email_relay_routes_v2 (
       session_id TEXT PRIMARY KEY,
       employee_id TEXT NOT NULL,
       thread_id TEXT NOT NULL,
@@ -12,52 +12,49 @@ module.exports = function createEmailRoutingIndex(database, startup = sql => dat
       target TEXT NOT NULL,
       updated_at INTEGER NOT NULL
     );
-    CREATE INDEX IF NOT EXISTS email_route_thread
-      ON email_relay_routes(thread_id, updated_at DESC, session_id);
-    CREATE INDEX IF NOT EXISTS email_route_subject
-      ON email_relay_routes(subject, updated_at DESC, session_id);
-    CREATE TABLE IF NOT EXISTS email_relay_references (
+    CREATE INDEX IF NOT EXISTS email_route_thread_v2
+      ON email_relay_routes_v2(thread_id, updated_at DESC, session_id);
+    CREATE INDEX IF NOT EXISTS email_route_subject_v2
+      ON email_relay_routes_v2(subject, updated_at DESC, session_id);
+    CREATE TABLE IF NOT EXISTS email_relay_references_v2 (
       reference TEXT NOT NULL,
       session_id TEXT NOT NULL,
       PRIMARY KEY(reference, session_id)
     ) WITHOUT ROWID;
-    CREATE INDEX IF NOT EXISTS email_reference_session ON email_relay_references(session_id);
-    CREATE TABLE IF NOT EXISTS email_route_migrations (
+    CREATE INDEX IF NOT EXISTS email_reference_session_v2 ON email_relay_references_v2(session_id);
+    CREATE TABLE IF NOT EXISTS email_route_migrations_v2 (
       name TEXT PRIMARY KEY, cursor TEXT NOT NULL, complete INTEGER NOT NULL DEFAULT 0
     );
-    CREATE INDEX IF NOT EXISTS email_pending_session
+    CREATE INDEX IF NOT EXISTS email_pending_session_v2
       ON storage_entries(CAST(json_extract(value, '$.sessionId') AS TEXT), julianday(json_extract(value, '$.requestedAt')))
       WHERE namespace = 'tool-approvals' AND deleted = 0
         AND json_extract(value, '$.status') = 'pending';
-    CREATE INDEX IF NOT EXISTS email_pending_manual_session
+    CREATE INDEX IF NOT EXISTS email_pending_manual_session_v2
       ON storage_entries(CAST(json_extract(value, '$.sessionId') AS TEXT))
       WHERE namespace = 'tool-approvals' AND deleted = 0
         AND json_extract(value, '$.status') = 'pending'
         AND json_extract(value, '$.pausedType') = 'manual';
   `);
 
-  // This derived index is disposable; rebuild an obsolete development schema.
-  const columns = new Set(database.prepare('PRAGMA table_info(email_relay_routes)').all().map(column => column.name));
-  if (!columns.has('employee_id')) {
-    startup('DROP TABLE email_relay_references; DROP TABLE email_relay_routes; DROP TABLE email_route_migrations');
-    return module.exports(database, startup);
-  }
+  // Keep employee routing separate from older native generations for rollback.
+  const columns = new Set(database.prepare('PRAGMA table_info(email_relay_routes_v2)').all().map(column => column.name));
+  if (!columns.has('employee_id')) throw new Error('Employee email route schema differs');
 
   const pending = `(EXISTS (
-    SELECT 1 FROM storage_entries approval INDEXED BY email_pending_session
+    SELECT 1 FROM storage_entries approval INDEXED BY email_pending_session_v2
     WHERE approval.namespace = 'tool-approvals' AND approval.deleted = 0
       AND json_extract(approval.value, '$.status') = 'pending'
       AND CAST(json_extract(approval.value, '$.sessionId') AS TEXT) = route.session_id
       AND julianday(json_extract(approval.value, '$.requestedAt')) >= julianday(@since)
   ) OR EXISTS (
-    SELECT 1 FROM storage_entries approval INDEXED BY email_pending_manual_session
+    SELECT 1 FROM storage_entries approval INDEXED BY email_pending_manual_session_v2
     WHERE approval.namespace = 'tool-approvals' AND approval.deleted = 0
       AND json_extract(approval.value, '$.status') = 'pending'
       AND json_extract(approval.value, '$.pausedType') = 'manual'
       AND CAST(json_extract(approval.value, '$.sessionId') AS TEXT) = route.session_id
   ))`;
   const threadSql = `
-    SELECT route.*, ${pending} AS pending FROM email_relay_routes route
+    SELECT route.*, ${pending} AS pending FROM email_relay_routes_v2 route
     WHERE route.thread_id = @threadId
       AND (@pendingOnly = -1 OR ${pending} = @pendingOnly)
       AND (@afterUpdatedAt IS NULL OR route.updated_at < @afterUpdatedAt
@@ -67,34 +64,34 @@ module.exports = function createEmailRoutingIndex(database, startup = sql => dat
   // UNION keeps each alternative on its own index. A reference list is bounded at the boundary.
   const replySql = `
     WITH candidates AS (
-      SELECT session_id FROM email_relay_routes WHERE subject = @subject AND @subject != ''
+      SELECT session_id FROM email_relay_routes_v2 WHERE subject = @subject AND @subject != ''
       UNION
-      SELECT ref.session_id FROM email_relay_references ref
+      SELECT ref.session_id FROM email_relay_references_v2 ref
       WHERE reference IN (SELECT value FROM json_each(@references))
     )
     SELECT route.*, 1 AS pending FROM candidates
-    JOIN email_relay_routes route USING(session_id)
+    JOIN email_relay_routes_v2 route USING(session_id)
     WHERE ${pending}
       AND (@afterUpdatedAt IS NULL OR route.updated_at < @afterUpdatedAt
         OR (route.updated_at = @afterUpdatedAt AND route.session_id > @afterSessionId))
     ORDER BY route.updated_at DESC, route.session_id LIMIT 32
   `;
   const upsert = database.prepare(`
-    INSERT INTO email_relay_routes VALUES(@sessionId, @employeeId, @threadId, @subject, @target, @updatedAt)
+    INSERT INTO email_relay_routes_v2 VALUES(@sessionId, @employeeId, @threadId, @subject, @target, @updatedAt)
     ON CONFLICT(session_id) DO UPDATE SET
       employee_id=excluded.employee_id, thread_id=excluded.thread_id, subject=excluded.subject,
       target=excluded.target, updated_at=excluded.updated_at
-    WHERE excluded.updated_at >= email_relay_routes.updated_at
+    WHERE excluded.updated_at >= email_relay_routes_v2.updated_at
   `);
-  const clearReferences = database.prepare('DELETE FROM email_relay_references WHERE session_id = ?');
-  const insertReference = database.prepare('INSERT OR IGNORE INTO email_relay_references VALUES(?, ?)');
+  const clearReferences = database.prepare('DELETE FROM email_relay_references_v2 WHERE session_id = ?');
+  const insertReference = database.prepare('INSERT OR IGNORE INTO email_relay_references_v2 VALUES(?, ?)');
   const rows = result => result.map(row => ({
     sessionId: row.session_id, employeeId: row.employee_id,
     target: JSON.parse(row.target), pending: Boolean(row.pending), updatedAt: row.updated_at
   }));
   return function emailRouting(action, input = {}) {
     if (action === 'cursor') {
-      return database.prepare("SELECT cursor, complete FROM email_route_migrations WHERE name = 'relay-targets-v1'").get()
+      return database.prepare("SELECT cursor, complete FROM email_route_migrations_v2 WHERE name = 'relay-targets-v1'").get()
         || { cursor: '', complete: 0 };
     }
     if (action === 'import' || action === 'upsert') {
@@ -117,7 +114,7 @@ module.exports = function createEmailRoutingIndex(database, startup = sql => dat
           }
         }
         if (action === 'import') database.prepare(`
-          INSERT INTO email_route_migrations VALUES('relay-targets-v1', ?, ?)
+          INSERT INTO email_route_migrations_v2 VALUES('relay-targets-v1', ?, ?)
           ON CONFLICT(name) DO UPDATE SET cursor=MAX(cursor, excluded.cursor),
             complete=MAX(complete, excluded.complete)
         `).run(String(input.cursor || ''), input.complete ? 1 : 0);
@@ -132,7 +129,7 @@ module.exports = function createEmailRoutingIndex(database, startup = sql => dat
       database.exec('BEGIN IMMEDIATE');
       try {
         clearReferences.run(String(input.sessionId));
-        database.prepare('DELETE FROM email_relay_routes WHERE session_id=?').run(String(input.sessionId));
+        database.prepare('DELETE FROM email_relay_routes_v2 WHERE session_id=?').run(String(input.sessionId));
         database.exec('COMMIT');
         return null;
       } catch (error) { database.exec('ROLLBACK'); throw error; }
