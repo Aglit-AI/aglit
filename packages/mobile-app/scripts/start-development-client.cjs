@@ -36,7 +36,8 @@ function start(output) {
   if (watchman.status !== 0) env.AGLIT_METRO_USE_WATCHMAN = '0';
   Object.assign(env, {NODE_ENV: 'development', EXPO_OFFLINE: '1', EXPO_NO_TELEMETRY: '1', TMPDIR: path.join(output, 'metro-tmp')});
   fs.mkdirSync(env.TMPDIR, {recursive: true, mode: 0o700});
-  const child = spawn(process.execPath, [__filename, '--metro-child', 'start', '--dev-client', '--scheme', manifest.scheme, '--localhost', '--port', '57882', '--max-workers', '1'], {cwd: path.join(output, 'source/packages/mobile-app'), env, stdio: 'inherit'});
+  // One worker runs transforms inside Metro's HTTP process; two keep it responsive.
+  const child = spawn(process.execPath, [__filename, '--metro-child', 'start', '--dev-client', '--scheme', manifest.scheme, '--localhost', '--port', '57882', '--max-workers', '2'], {cwd: path.join(output, 'source/packages/mobile-app'), env, stdio: 'inherit'});
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => child.kill(signal));
   child.once('error', error => {console.error(error.message); process.exitCode = 1;});
   child.once('exit', code => process.exit(code ?? 1));
