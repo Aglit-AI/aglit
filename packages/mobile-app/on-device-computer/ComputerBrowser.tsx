@@ -211,7 +211,14 @@ function ReadyComputerBrowser({ browserLink, onBrowserLinkHandled, computer, act
     if (action.action === 'browser_tab_open' && current.current.tabs.length >= MAX_TABS) throw new Error(`Close a tab before opening another (maximum ${MAX_TABS})`);
     if ((action.action === 'browser_navigate' || action.action === 'browser_tab_open') && action.url && computer.browserHome && computerBrowserUrl(action.url, computer.browserHome).startsWith(computer.browserHome + '/')) {
       setStartingLocal(true);
-      try { await computer.waitForLinux(); }
+      try {
+        // Android's HTTP preflight times out after one second and repeatedly
+        // spawns namespace relays on a slow guest. Wait on the existing private
+        // guest channel, then let the owned WebView perform one real navigation.
+        // The native browser still checks the live handle, owner and origin.
+        if (Platform.OS === 'android') await computer.workspace.list('/home/mobile');
+        else await computer.waitForLinux();
+      }
       finally { if (mounted.current) setStartingLocal(false); }
     }
     onActivate();
