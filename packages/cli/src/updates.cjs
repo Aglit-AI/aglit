@@ -517,7 +517,9 @@ async function activatePreparedUpdate({prepared, installed, cli, cancelled, sele
       writeJson(path.join(installation.root, 'installation.previous.json'), installed);
       writeJson(activation, activationHold(runtime, original));
       writeJson(path.join(installation.root, 'installation.json'), {...installed, ...runtime}); switched = true;
-      savePointer({...state(), current: candidate, previous: before.previousCli.current}); writeStartup();
+      if (candidate.directory !== before.previousCli.current?.directory || candidate.sha256 !== before.previousCli.current?.sha256)
+        savePointer({...state(), current: candidate, previous: before.previousCli.current});
+      writeStartup();
       cancelled(); launched = installation.start();
       let replacement; const deadline = Date.now() + 120000;
       do {
@@ -576,6 +578,8 @@ async function updateFromBuild(buildReceipt) {
     await recoverActivation(true);
     const installed = installation.readInstallation(), current = state(), policy = settings(), selected = current.channel;
     need(current.current && compareVersions(built.version, installed.version) > 0, 'Local build must advance the installed runtime'); validatePointer(current.current);
+    const readiness = await control(path.join(installation.profile, 'ipc/sdk-ipc.json'), 'update-status');
+    if (!readiness?.supported || readiness.busy) return {updated:false, deferred:true, reason:'active-work', availableRuntimeVersion:built.version};
     const cancelled = () => { const fresh = settings(); need(fresh.channel === selected && !fs.existsSync(path.join(installation.root, 'updater-stop.json')) && !(fresh.revision !== policy.revision && !fresh.automatic), 'Update cancelled before activation'); };
     const generations = path.join(installation.root, 'runtimes'); fs.mkdirSync(generations, {recursive:true, mode:0o700});
     let prepared;
