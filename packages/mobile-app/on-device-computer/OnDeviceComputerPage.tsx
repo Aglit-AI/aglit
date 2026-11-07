@@ -23,12 +23,12 @@ export function OnDeviceComputerPage({ onClose }: { onClose: () => void }) {
     return () => { cancelled = true; };
   }, [attempt]);
   return <SafeAreaView style={s.root}>
-    {computer ? <ComputerDesktop computer={computer} onClose={onClose} /> : <View style={s.content}>
-      <Text style={s.title}>{error ? 'Unable to open computer' : 'Opening your computer…'}</Text>
+    {computer ? <ComputerDesktop computer={computer} onClose={onClose} /> : error ? <View style={s.content}>
+      <Text style={s.title}>Unable to open computer</Text>
       {!!error && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
       {!!error && <Pressable accessibilityRole="button" style={s.button} onPress={() => setAttempt(value => value + 1)}><Text style={s.buttonText}>Retry</Text></Pressable>}
       <Pressable accessibilityRole="button" style={s.link} onPress={onClose}><Text style={s.linkText}>Back to Aglit</Text></Pressable>
-    </View>}
+    </View> : null}
   </SafeAreaView>;
 }
 

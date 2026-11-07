@@ -7,7 +7,7 @@ import type { LocalComputerRef } from './computerRegistry';
 import type { MobileComputersBridge } from '../../host-setup-shared/src/contracts/mobile-computers';
 import { createMobileAgentSetup } from './mobileSetup';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, BackHandler, findNodeHandle, Keyboard, Platform, Pressable, SafeAreaView, StatusBar, StyleSheet, Text, View } from 'react-native';
+import { BackHandler, findNodeHandle, Keyboard, Platform, Pressable, SafeAreaView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { ComputerDesktop } from './OnDeviceComputerPage';
 import { computerStorageBinding } from './computerRegistry';
 import * as FileSystem from 'expo-file-system/legacy';
@@ -233,13 +233,12 @@ function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, author
             deviceId: host.computer.state().device_id, sessionId: localApproval.sessionId,
           }), sourceUrl).toString()} />
       </View>}
-    </> : <View style={[s.content, { flex: 1, justifyContent: 'center', alignItems: 'center' }]}>
-      {!error && <ActivityIndicator color="#171717" accessibilityLabel="Opening computer" />}
-      <Text style={{ color: '#525252', fontSize: 15, lineHeight: 22, textAlign: 'center' }}>{error ? 'Unable to open computer' : 'Opening your computer…'}</Text>
+    </> : error ? <View style={[s.content, { flex: 1, justifyContent: 'center', alignItems: 'center' }]}>
+      <Text style={{ color: '#525252', fontSize: 15, lineHeight: 22, textAlign: 'center' }}>Unable to open computer</Text>
       {!!error && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
       {!!error && <Pressable accessibilityRole="button" style={s.button} onPress={() => setAttempt(value => value + 1)}><Text style={s.buttonText}>Retry</Text></Pressable>}
       {onSignIn && <Pressable accessibilityRole="button" style={s.link} onPress={onSignIn}><Text style={s.linkText}>Sign in to Aglit</Text></Pressable>}
       <Pressable accessibilityRole="button" style={s.link} onPress={back}><Text style={[s.linkText, { color: '#171717' }]}>Back</Text></Pressable>
-    </View>}
+    </View> : null}
   </View></SafeAreaView></View>;
 }
