@@ -6894,7 +6894,8 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       const leaf = path.posix.basename(executable);
       if (executable === '/usr/bin/caffeinate') continue;
       const knownHelper = /^(?:aglit ai helper(?: \([^)]*\))?|chrome_crashpad_handler|screen-capture-helper|windows-graphics-capture-helper)(?:\.exe)?$/.test(leaf);
-      const windowsElectron = process.platform === 'win32' && leaf === 'aglit ai.exe' && /(?:^|\s)--type=\S+/.test(row.command);
+      // Every packaged environment uses its own executable name; retain the exact owner path check below.
+      const windowsElectron = process.platform === 'win32' && /(?:^|\s)--type=\S+/.test(row.command);
       if (!(knownHelper && executable.startsWith(prefix)) && !(windowsElectron && executable === owner.executablePath.replace(/\\/g, '/').toLowerCase())) {
         throw new Error('ordinary_quit_busy');
       }
