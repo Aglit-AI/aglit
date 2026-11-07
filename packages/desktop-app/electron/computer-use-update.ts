@@ -1,6 +1,19 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+// Electron's require.main can name its internal `electron` bootstrap. Resolve
+// the entry from the loaded CommonJS ancestry instead of a mutable selector.
+function loadedSourceEntry(): string | undefined {
+  const seen = new Set<NodeModule>();
+  for (let current: NodeModule | null | undefined = module; current && !seen.has(current); current = current.parent) {
+    seen.add(current);
+    if (path.basename(current.filename) === 'main.js' && path.basename(path.dirname(current.filename)) === 'electron') {
+      try { return fs.realpathSync(current.filename); } catch { return undefined; }
+    }
+  }
+  return undefined;
+}
+
 // Invoked only through the authenticated native control dispatcher. Keep the
 // updater's continuity receipt bound to this exact executable and occurrence.
 export function createComputerUseUpdateControl(deps: {
@@ -24,8 +37,8 @@ export function createComputerUseUpdateControl(deps: {
         ? { sourceApi: source.read() } : {}),
       // Report the loaded entry, not source-app/package.json: preparation can
       // select a newer candidate while this occurrence is still executing work.
-      ...(process.env.NODE_ENV === 'development' && deps.installation.sourceRoot && require.main?.filename
-        ? { sourceEntry: require.main.filename } : {}),
+      ...(process.env.NODE_ENV === 'development' && deps.installation.sourceRoot
+        ? { sourceEntry: loadedSourceEntry() } : {}),
     };
   };
   return async (action: string) => {
