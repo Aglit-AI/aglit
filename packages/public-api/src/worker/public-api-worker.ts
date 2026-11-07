@@ -266,6 +266,8 @@ const PARENT_PUBLIC_API_ROUTES = [
   buildRouteMatcher('GET', /^\/auth\/providers$/),
   buildRouteMatcher('GET', /^\/auth\/providers\/[a-z][a-z0-9-]{0,47}\/(?:start|callback)$/),
   buildRouteMatcher('POST', /^\/auth\/native\/(?:start|exchange)$/),
+  // Apple's signed first-factor form POST cannot require an existing account session.
+  buildRouteMatcher('POST', /^\/auth\/apple\/callback$/),
   // Stripe authenticates this exact metadata-free callback with its raw-body HMAC.
   buildRouteMatcher('POST', /^\/api\/subscriptions\/webhook$/),
   // Exact metadata-free static document only, never a native/remote capability.

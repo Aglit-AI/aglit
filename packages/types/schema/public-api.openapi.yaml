@@ -3813,8 +3813,9 @@ paths:
   /auth/apple/callback:
     post:
       operationId: post_auth_apple_callback
-      summary: POST /auth/apple/callback
-      description: Schema entry for POST /auth/apple/callback.
+      summary: Receive Apple first-factor form POST
+      description: Public provider callback; downstream state, signed identity and native transaction validation remain required.
+      security: []
       responses:
         '200':
           description: Success
