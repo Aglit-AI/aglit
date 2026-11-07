@@ -64,3 +64,25 @@ export function invalidateHotModules(filenames: string[]): void {
     if (keys.has(canonical(filename))) delete require.cache[filename];
   }
 }
+
+/** Module evaluation is synchronous inside the serialized router publication.
+ * Failed candidate factories must not poison future imports made by the still
+ * serving generation. No service/native modules are disposed or reconstructed. */
+export function beginHotModuleReplacement(filenames: string[]) {
+  const cached = new Map(Object.entries(require.cache));
+  const children = new Map([...cached.values()].filter(Boolean).map(module => [module!, [...module!.children]]));
+  let settled = false;
+  invalidateHotModules(filenames);
+  return {
+    commit() { settled = true; },
+    rollback() {
+      if (settled) return;
+      settled = true;
+      for (const filename of Object.keys(require.cache)) {
+        if (!cached.has(filename)) delete require.cache[filename];
+      }
+      for (const [filename, module] of cached) require.cache[filename] = module;
+      for (const [module, prior] of children) module.children = prior;
+    },
+  };
+}

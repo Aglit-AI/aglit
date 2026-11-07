@@ -34,7 +34,7 @@ import { PathManager } from './src/utils/path-manager';
 import { getSharedRuntimeNodeDirectory } from './hmr-cache';
 import { installHotSwappableHttpHandler } from './hmr-http-handler';
 import { RouterHotSwapRegistry } from './hmr-router-registry';
-import { captureHotModuleGraph, planHotModuleReload, invalidateHotModules, type HotModuleGraph } from './hmr-module-graph';
+import { captureHotModuleGraph, planHotModuleReload, invalidateHotModules, beginHotModuleReplacement, type HotModuleGraph } from './hmr-module-graph';
 
 // Source services import the same script assets as the bundled API.
 for (const extension of ['.py', '.ps1', '.sh']) {
@@ -429,9 +429,15 @@ async function reloadFromChanges(changedFiles: string[]) {
       plan.unaccepted.map(file => path.relative(API_SRC_DIR, file)).join(', '));
     return;
   }
-  invalidateHotModules(plan.invalidated);
-  if (!await reloadRouters(plan.boundaries)) {
-    throw Error('Registered path replacement rejected; previous handlers retained');
+  const candidate = beginHotModuleReplacement(plan.invalidated);
+  try {
+    if (!await reloadRouters(plan.boundaries)) {
+      throw Error('Registered path replacement rejected; previous handlers retained');
+    }
+    candidate.commit();
+  } catch (error) {
+    candidate.rollback();
+    throw error;
   }
   servingModuleGraph = captureHotModuleGraph();
   console.log(`[HMR] Accepted only registered paths for ${plan.boundaries.length} source modules in ${Date.now() - startTime}ms`);
