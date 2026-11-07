@@ -38,6 +38,12 @@ than creating another endpoint or copying credentials.
 
 Use `~/aglit-ai/folder-sync/<employee-id>/<folder-id>/source` for synced runner source projections. Do not create hidden or task/provider-named parallel source folders such as `~/.aglit-ai/host-provider-dev-src`. Rebind existing services and projects to the reserved path before retiring their old source location; keep machine-local credentials and runtime state on their original device. Source authoring remains in Agle’s canonical checkout.
 
+## Shared dev branch and proof PRs
+
+Allen selected this trial on November 6, 2026: all agents author in Agle's existing shared checkout on `dev`, commit coherent changes and push regularly. Keep one rolling draft `dev` -> `master` PR for the combined product and maintain feature PRs with proof. Feature branches are review references only, never independent authoring checkouts. Read [shared dev workflow](docs/development/shared-dev-workflow.md) before commits, PR preparation or integration; maintain [the change ledger](docs/development/dev-change-ledger.md).
+
+Only the designated integration owner may consolidate feature review refs or rebase shared `dev` onto updated `master`. Pause writers, archive the old tip, preserve pending changes, resolve dependencies, validate and use an explicit force-with-lease before resuming. This narrowly scoped, Allen-authorized trial overrides older blanket prohibitions on rebasing published history; individual agents must not independently rebase, force-push or switch the shared checkout. Keep all tasks paused until Allen resumes them.
+
 ## Canonical shared development checkout: Agle
 
 - All agents developing `Aglit-AI/monorepo`, regardless of the computer or chat they run on, must author changes in Agle's existing shared checkout at `/Users/allen/Projects/monorepo` through an existing authorized connection. Verify Agle's current device identity, original physical host, OS user and Git root before writing; see [development environment identity](docs/agent-guidance/development-environment.md). This rule takes precedence over generic instructions to reuse the caller's local checkout or to develop on another authorized runner. Do not create or synchronize parallel development checkouts as a workaround.
