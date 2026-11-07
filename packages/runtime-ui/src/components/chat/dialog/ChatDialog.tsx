@@ -7020,6 +7020,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         ) : null}
       <div className="relative flex min-h-0 flex-1 flex-col">
       {isVoiceMode && (
+        <div className="absolute right-3 bottom-0 z-20 flex h-9 w-14 items-center justify-center rounded-t-xl border border-b-0 border-black/15 bg-white shadow-sm">
         <button
           type="button"
           role="switch"
@@ -7027,21 +7028,18 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           aria-checked={avatarVisible}
           title="Avatar mode"
           onClick={() => setAvatarVisible(value => !value)}
-          className="absolute right-3 bottom-3 z-20 inline-flex h-6 w-10 items-center rounded-full border border-black/15 p-0.5 shadow-sm transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-black"
+          className="relative inline-flex h-6 w-10 items-center rounded-full border border-black/15 p-0.5 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-black"
           style={{ backgroundColor: avatarVisible ? '#111' : '#d4d4d4' }}
         >
-          <span
-            aria-hidden="true"
-            className="flex h-[18px] w-[18px] items-center justify-center rounded-full bg-white text-black shadow-sm transition-transform"
-            style={{ transform: avatarVisible ? 'translateX(16px)' : 'translateX(0)' }}
-          ><UserRound size={12} strokeWidth={1.8} /></span>
+          <span aria-hidden="true" className="flex h-[18px] w-[18px] items-center justify-center rounded-full bg-white text-black shadow-sm transition-transform" style={{ transform: avatarVisible ? 'translateX(16px)' : 'translateX(0)' }}><UserRound size={12} strokeWidth={1.8} /></span>
         </button>
+        </div>
       )}
       {isVoiceMode && avatarVisible && (
         <div className="absolute inset-0 z-10 flex flex-col overflow-hidden">
           <AvatarRoom background={avatarSettings.background}
             avatar={<AvatarScene actions={avatarSettings.actions} activeAction={avatarSettings.activeAction} asset={avatarSettings.avatar} background={{ color: 'transparent' }} speaking={effectiveTTSPlaying} listening={recordingState === 'recording' && micAudioLevel > 0.08 && !effectiveTTSPlaying} processing={effectiveLoading && !effectiveTTSPlaying} inputActivityAt={avatarInputActivityAt} audioLevel={outputAudioLevel} />}
-            desktop={desktopStream ? <LiveStreamWindow event={desktopStream} deviceId={effectiveRemoteDeviceId ?? undefined} attachmentSessionId={sessionIdForStreams ?? undefined} signalingSessionId={sessionIdForStreams ?? undefined} variant="preview" allowPreviewWebRtc compact borderless showControls={false} showFooter={false} hideWindowHeader suppressStatusOverlay suppressInteractionBlockedNotice interactionBlocked className="h-full w-full overflow-hidden border-0 bg-transparent shadow-none" /> : undefined}
+            desktop={desktopStream ? <LiveStreamWindow event={desktopStream} deviceId={effectiveRemoteDeviceId ?? undefined} attachmentSessionId={sessionIdForStreams ?? undefined} signalingSessionId={sessionIdForStreams ?? undefined} variant="preview" allowPreviewWebRtc compact borderless fullBleed showDeviceSelector={false} showDesktopActionControls={false} showAppPickerControl={false} showControls={false} showFooter={false} hideWindowHeader suppressStatusOverlay suppressInteractionBlockedNotice interactionBlocked className="h-full w-full overflow-hidden border-0 bg-transparent shadow-none" /> : undefined}
             onOpenComputer={() => { if (desktopStream) handleCollapsedPreviewExpand(desktopStream.sessionId || sessionIdForStreams || sessionId || '', desktopStream); else void handleOpenComputerWithSplitReveal(); }}
           />
         </div>

@@ -103,6 +103,8 @@ export interface LiveStreamWindowBaseProps {
   showAuditFramesByDefault?: boolean;
   /** Hide the nested stream window header when an outer Dialog already owns chrome. */
   hideWindowHeader?: boolean;
+  /** Hide device chrome in a room monitor; expanded controls retain their selector. */
+  showDeviceSelector?: boolean;
   /** Additional CSS classes */
   className?: string;
   /**

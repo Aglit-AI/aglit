@@ -205,6 +205,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     fullBleed = false,
     showDesktopActionControls = true,
     showAppPickerControl = true,
+    showDeviceSelector = true,
     isDemoComputer = false,
     onAskMillyAboutHiring,
     deviceId: suppliedDeviceId,
@@ -1367,7 +1368,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     if (action) handleDeviceButton(action.event);
   }, [phoneHardwareButtons, handleDeviceButton]);
 
-  const deviceSelector = streamType === 'desktop' ? (
+  const deviceSelector = showDeviceSelector && streamType === 'desktop' ? (
     <AssignedStreamDeviceSelector
       devices={assignedDevices.devices}
       selectedId={registeredDeviceId ?? deviceId}
