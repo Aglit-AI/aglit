@@ -110,10 +110,8 @@ async function begin(options) {
       update({ state: success ? 'built' : 'build-attention', selectedReceiptPublished: published, finishedAt: new Date().toISOString(), nativeDescendantClosureVerified: false }); closed = true;
       try {
       if (success && published && sourceAdmission) sourcePolicy.selectBuild({sourceRoot, packageName, capsule, record, builtBytes:completedBytes});
-      if (success && allocation && packageName === 'desktop-app') {
-        try { const result = await require('./package-expanded-stage.cjs').finish(capsule); console.log('[PackageOutput] Expanded staging: '+JSON.stringify(result)); }
-        catch { console.warn('[PackageOutput] Optional staging disposal unavailable; signed build remains selected.'); }
-      }
+      // Completed builds retain their outputs. Optional disposal must not hold
+      // the queue after the immutable build receipt has been committed.
       if (success && windowsOutput) {
         try { return await require('./windows-build-output-custody.cjs').seal(windowsOutput,{record,operation:expected,builtBytes:completedBytes}); }
         catch { console.warn('[PackageOutput] Original Windows build result is complete; native asset witness deferred with all outputs preserved.'); return {disposition:'preserved',sourceRetirementAuthorized:false,nativeDescendantClosureVerified:false}; }
