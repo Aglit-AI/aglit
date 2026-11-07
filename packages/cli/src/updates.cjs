@@ -169,7 +169,7 @@ function runtimePackage() {
 function runtimeVersion(value) {
   if (value.name === runtimePackage()) { compareVersions(value.version, value.version); return value.version; }
   const expected = process.platform + '-' + process.arch;
-  const match = /^(\d+\.\d+\.\d+)-runtime\.(darwin-arm64|win32-x64)$/.exec(value.version);
+  const match = /^(\d+\.\d+\.\d+)-runtime\.(darwin-arm64|win32-x64)(?:\.staging\.[a-f0-9]{12})?$/.exec(value.version);
   need(value.name === '@aglit-ai/cli' && match && match[2] === expected, 'Runtime npm version does not match this platform');
   return match[1];
 }
@@ -180,7 +180,7 @@ async function releaseManifests(cli, offeredRuntime) {
   let runtime = offeredRuntime;
   if (!runtime) {
     need(typeof pin === 'string', 'Published CLI has no runtime for this platform');
-    const alias = /^npm:@aglit-ai\/cli@(\d+\.\d+\.\d+-runtime\.(?:darwin-arm64|win32-x64))$/.exec(pin);
+    const alias = /^npm:@aglit-ai\/cli@(\d+\.\d+\.\d+-runtime\.(?:darwin-arm64|win32-x64)(?:\.staging\.[a-f0-9]{12})?)$/.exec(pin);
     if (alias) runtime = await manifest('@aglit-ai/cli', alias[1]);
     else { need(/^\d+\.\d+\.\d+$/.test(pin), 'Runtime bootstrap pin differs'); runtime = await manifest(name, pin); }
   }
@@ -265,7 +265,7 @@ async function offers(selected) {
   if (identity.aglitDesktopRuntimeVersions && compareVersions(identity.version, cli.version) > 0) cli = await manifest('@aglit-ai/cli', identity.version);
   need(cli.bin?.aglit === 'bin/aglit.cjs' && !/-runtime\.(?:darwin-arm64|win32-x64)/.test(cli.version), 'Selected channel does not identify the CLI launcher');
   const pin = cli.aglitDesktopRuntimeVersions?.[process.platform + '-' + process.arch];
-  const match = /^(\d+\.\d+\.\d+-runtime\.(?:darwin-arm64|win32-x64))$/.exec(pin || '');
+  const match = /^(\d+\.\d+\.\d+-runtime\.(?:darwin-arm64|win32-x64)(?:\.staging\.[a-f0-9]{12})?)$/.exec(pin || '');
   need(match, 'Published CLI is missing its compatible Desktop runtime; release is incomplete. Current installation preserved.');
   const runtime = await manifest('@aglit-ai/cli', match[1]);
   runtimeVersion(runtime);

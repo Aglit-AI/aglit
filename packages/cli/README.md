@@ -247,3 +247,8 @@ the actual pushed dev tip and records a private source snapshot. Transfer that
 unchanged snapshot to each native runner before its build. Its native file birth
 time must predate the original build operation. The source snapshot grants no
 Pipeline identity, production acceptance, signing result or unsigned-byte consent.
+
+Staging runtime aliases include `.staging.<source>` in their immutable npm
+versions. They use separate private publication state and cannot satisfy a
+production runtime selector. Ordinary stable/canary runtime versions and tags
+retain their existing form.

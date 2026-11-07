@@ -51,7 +51,11 @@ async function qualifiedVersion(platform, selector) {
   }
   return {platform, version: proof.inspection.version, sourceCommit: proof.sourceCommit, runtimeVersion: selected.version, archiveSha256: proof.archive.sha256, qualificationIntegrity: attestation.dist.integrity};
 }
-async function ready(platform, channel) { return {...await qualifiedVersion(platform, contract.runtimeTag(platform, channel)), channel}; }
+async function ready(platform, channel) {
+  const value = await qualifiedVersion(platform, contract.runtimeTag(platform, channel));
+  need(!/\.staging\.[a-f0-9]{12}$/.test(value.runtimeVersion), 'NPM_RUNTIME_PRODUCTION_DISTRIBUTION_REQUIRED');
+  return {...value,channel};
+}
 async function publishedInspection(platform, channel) {
   const selected = await ready(platform, channel);
   const attestation = await manifest(selected.runtimeVersion + '.qualification');

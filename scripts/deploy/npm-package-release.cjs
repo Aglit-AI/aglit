@@ -69,12 +69,12 @@ async function pairRuntime(manifest, revision, manifestFile, channel = 'stable')
     try {
       const version = require('./package-release-version.cjs').packageVersion(root, 'desktop-app', revision, true);
       selected = process.env.AGLIT_CLI_STAGING_RUNTIME_VERSIONS === undefined
-        ? Object.fromEntries(platforms.map(platform => [platform, require('./npm-runtime-contract.cjs').runtimeVersion(version, platform)]))
+        ? Object.fromEntries(platforms.map(platform => [platform, require('./npm-runtime-contract.cjs').runtimeVersion(version, platform, revision)]))
         : JSON.parse(process.env.AGLIT_CLI_STAGING_RUNTIME_VERSIONS);
     } catch { need(false, 'RELEASE_STAGING_RUNTIME_SELECTION'); }
     need(selected && !Array.isArray(selected) && Object.keys(selected).sort().join(',') === platforms.slice().sort().join(',') &&
-      platforms.every(platform => /^\d+\.\d+\.\d+-runtime\.(darwin-arm64|win32-x64)$/.test(selected[platform] || '') &&
-        selected[platform].endsWith(platform === 'mac' ? '-runtime.darwin-arm64' : '-runtime.win32-x64')), 'RELEASE_STAGING_RUNTIME_SELECTION');
+      platforms.every(platform => /^\d+\.\d+\.\d+-runtime\.(darwin-arm64|win32-x64)(?:\.staging\.[a-f0-9]{12})?$/.test(selected[platform] || '') &&
+        selected[platform].includes(platform === 'mac' ? '-runtime.darwin-arm64' : '-runtime.win32-x64')), 'RELEASE_STAGING_RUNTIME_SELECTION');
     const results = await Promise.allSettled(platforms.map(platform => readiness.qualifiedVersion(platform, selected[platform])));
     const runtimeFailures = results.flatMap((result, index) => result.status === 'fulfilled' ? [] : [{
       platform: platforms[index], reason: /^NPM_RUNTIME_[A-Z_]+$/.test(result.reason?.code || result.reason?.message || '') ? (result.reason.code || result.reason.message) : 'NPM_RUNTIME_UNAVAILABLE',

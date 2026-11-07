@@ -24,6 +24,7 @@ MEMBERS = {'package/' + name for name in (
 # Public company publisher predicate in the recovered, checked 0.1.4 wrapper.
 # This grants only its exact email span, never an email/domain-wide exemption.
 PUBLIC_UPDATER_SHA256 = {
+    '669511863422681425ab9360d63b8e9c2d3f9213f0455bc637c79892d6f68f9a',
     'c4ee3dcb139f1c65232aaa6bbfaf168f6d79f31dc2f07955b4e09b1efdb188bd',
     '495d7eb37f6de6a53f60a58ff91a62209de2f6ab1997b55d08776d4c9a49c8fb',
     'd40ab74c055dcaca490737f2f789e6e7708eea91fae18239861c551ff0107c64',
