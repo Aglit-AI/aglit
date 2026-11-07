@@ -345,19 +345,21 @@ stages:
       windows:
         - id: build
           name: Build
-          command: build
+          command: windows:build
           runner:
-            platform: win32
+            platform: darwin
         - id: canary
           name: Canary
-          command: deploy:canary
+          command: windows:canary
+          runner:
+            platform: darwin
           metadata:
             - label: npm
               url: https://www.npmjs.com/package/@aglit-ai/cli
           workflows:
             - id: verify-canary
               name: Canary verification
-              command: deploy:verify-canary
+              command: windows:verify-canary
             - id: qa-version
               name: Candidate installation
               agentModel:
@@ -644,11 +646,13 @@ stages:
         - id: default
           manualApproval: true
           name: Production
-          command: deploy
+          command: windows:production
+          runner:
+            platform: darwin
           metadata:
             - label: npm
               url: https://www.npmjs.com/package/@aglit-ai/cli
           workflows:
             - id: verify-production
               name: Production verification
-              command: deploy:verify-production
+              command: windows:verify-production

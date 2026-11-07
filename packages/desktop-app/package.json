@@ -122,7 +122,13 @@
     "release:github": "node ../../scripts/deploy/github-package-release.cjs desktop-app",
     "prebuild:app": "node ../../scripts/dev/low-resource-run.js -- node scripts/run-prebuild.js",
     "build:app": "pnpm run build:ui && pnpm run build:api && pnpm run build:electron && pnpm run prepare:runtime && node scripts/write-build-info.js",
-    "repair:dev-native": "node scripts/postdeploy.js"
+    "repair:dev-native": "node scripts/postdeploy.js",
+    "windows:build": "node ../../scripts/windows/pipeline-command.cjs build",
+    "windows:canary": "node ../../scripts/windows/pipeline-command.cjs canary",
+    "windows:verify-canary": "node ../../scripts/windows/pipeline-command.cjs verify-canary",
+    "windows:production": "node ../../scripts/windows/pipeline-command.cjs production",
+    "windows:verify-production": "node ../../scripts/windows/pipeline-command.cjs verify-production",
+    "build:windows-native": "node ../pipeline-app/scripts/install-pipeline-dependencies.cjs --package @aglit-ai/desktop-app && node scripts/package-commands.cjs build"
   },
   "dependencies": {
     "@aglit-ai/crypto": "workspace:*",
