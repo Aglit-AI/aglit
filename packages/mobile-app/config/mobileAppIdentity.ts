@@ -10,6 +10,11 @@ export const MOBILE_DEEP_LINK_SCHEME =
 
 export const MOBILE_OAUTH_DEEP_LINK_PREFIX = `${MOBILE_DEEP_LINK_SCHEME}://`;
 
-// The dedicated Dev app always uses the private Dev service, including after HMR.
+// The new Dev native shell pins the private Dev service. Older installed shells
+// keep their existing OAuth registration and routing when they receive HMR.
 export const MOBILE_PINNED_APP_ORIGIN =
-  Application.applicationId === 'ai.aglit.mobile.dev' ? 'https://dev.aglit.ai' : null;
+  Application.applicationId === 'ai.aglit.mobile.dev' &&
+  /^\d+$/.test(Application.nativeBuildVersion ?? '') &&
+  Number(Application.nativeBuildVersion) >= 22
+    ? 'https://dev.aglit.ai'
+    : null;
