@@ -1,8 +1,8 @@
-import type { TeamEnrollmentProposal, RemoteClientEnrollment } from '@aglit-ai/crypto/remote-client-enrollment';
+import type { RemoteClientEnrollment } from '@aglit-ai/crypto/remote-client-enrollment';
 import { executeTool } from '../hooks/useToolsAPI';
 import { getRemoteDeviceId } from '../config/api';
-export type TeamSecuritySnapshot = { action:'team_security'; teamId:string; deviceId:string; requireTwoFactor:boolean; revision:number;
-  pending:null|{requestId:string;requireTwoFactor:boolean;acknowledged:number;total:number;phase:'prepare'|'commit'};proposal:TeamEnrollmentProposal };
+export type { TeamSecuritySnapshot } from '../management/teams/index';
+import type { TeamSecuritySnapshot } from '../management/teams/index';
 function snapshot(value: unknown, teamId: string): TeamSecuritySnapshot {
   const result=value as TeamSecuritySnapshot;
   if (!result || result.action!=='team_security' || result.teamId!==teamId || typeof result.requireTwoFactor!=='boolean' || !Number.isSafeInteger(result.revision) || !result.deviceId || result.proposal?.teamId!==teamId)

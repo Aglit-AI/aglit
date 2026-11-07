@@ -1,3 +1,4 @@
+import type { TeamEnrollmentProposal } from '@aglit-ai/crypto/remote-client-enrollment';
 import { managementDocument } from '../../../../shared-ui/src/management/index';
 import { appStyle, navigationStyle, teamLayoutStyle } from './styles';
 
@@ -12,3 +13,6 @@ export function teamManagementShell(nonce: string): string {
     script: '',
   });
 }
+
+export type TeamSecuritySnapshot = { action:'team_security'; teamId:string; deviceId:string; requireTwoFactor:boolean; revision:number;
+  pending:null|{requestId:string;requireTwoFactor:boolean;acknowledged:number;total:number;phase:'prepare'|'commit'};proposal:TeamEnrollmentProposal };
