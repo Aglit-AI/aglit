@@ -5,6 +5,46 @@ The app supplies opaque scopes on its private virtio connection. Each worker run
 inside a separate systemd-nspawn mount/PID/user/network namespace. No employee
 command runs in this root broker or receives the native preview secret.
 """
+import sys
+
+
+def relay():
+    """Invoked only by the broker after nsenter into the owned network namespace."""
+    import os
+    import selectors
+    import socket
+    connection = socket.create_connection(('127.0.0.1', 8000), timeout=30)
+    selector = selectors.DefaultSelector()
+    selector.register(sys.stdin.buffer, selectors.EVENT_READ, connection)
+    selector.register(connection, selectors.EVENT_READ, sys.stdout.buffer)
+    try:
+        while True:
+            events = selector.select(30)
+            if not events:
+                return
+            for key, _ in events:
+                chunk = os.read(key.fileobj.fileno(), 65536)
+                if not chunk:
+                    return
+                destination = key.data
+                if isinstance(destination, socket.socket):
+                    destination.sendall(chunk)
+                else:
+                    destination.write(chunk)
+                    destination.flush()
+    finally:
+        selector.close()
+        connection.close()
+
+
+
+# This trusted namespace helper needs only socket IO. Avoid importing the full
+# container manager for every HTTP request on an emulated mobile guest.
+if __name__ == "__main__" and sys.argv[1:] == ["--relay"]:
+    relay()
+    raise SystemExit
+
+
 import argparse
 import hashlib
 import json
@@ -17,7 +57,6 @@ import signal
 import socket
 import socketserver
 import subprocess
-import sys
 import threading
 import time
 
@@ -55,30 +94,6 @@ def run(arguments, timeout=30):
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
 
 
-def relay():
-    """Invoked only by the broker after nsenter into the owned network namespace."""
-    connection = socket.create_connection(('127.0.0.1', 8000), timeout=30)
-    selector = selectors.DefaultSelector()
-    selector.register(sys.stdin.buffer, selectors.EVENT_READ, connection)
-    selector.register(connection, selectors.EVENT_READ, sys.stdout.buffer)
-    try:
-        while True:
-            events = selector.select(30)
-            if not events:
-                return
-            for key, _ in events:
-                chunk = os.read(key.fileobj.fileno(), 65536)
-                if not chunk:
-                    return
-                destination = key.data
-                if isinstance(destination, socket.socket):
-                    destination.sendall(chunk)
-                else:
-                    destination.write(chunk)
-                    destination.flush()
-    finally:
-        selector.close()
-        connection.close()
 
 
 class Preview(socketserver.StreamRequestHandler):
@@ -123,8 +138,11 @@ class Preview(socketserver.StreamRequestHandler):
             selector.register(self.connection, selectors.EVENT_READ, helper.stdin)
             selector.register(helper.stdout, selectors.EVENT_READ, self.connection)
             try:
+                responding = False
                 while not worker.closed:
-                    events = selector.select(30)
+                    # Cold Python startup under Android TCG can exceed 30s.
+                    # Once bytes arrive, retain the normal bounded idle wait.
+                    events = selector.select(30 if responding else 120)
                     if not events:
                         return
                     for key, _ in events:
@@ -132,6 +150,7 @@ class Preview(socketserver.StreamRequestHandler):
                         if not chunk:
                             return
                         if isinstance(key.data, socket.socket):
+                            responding = True
                             key.data.sendall(chunk)
                         else:
                             key.data.write(chunk)
