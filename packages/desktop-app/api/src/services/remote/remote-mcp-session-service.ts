@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { inject, singleton } from 'tsyringe';
 
-import { getAgentSessionPath } from '../chat/session-path-resolver';
+import { getAgentSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
 import {

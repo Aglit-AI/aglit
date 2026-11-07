@@ -19,7 +19,7 @@ import {
   isEmployeeDelegationId,
 } from '@aglit-ai/types/employee-task-delegation';
 import { resolveWorkspaceScope } from '../tool/first-party-providers/system/tools/workspace-scope';
-import { sanitizeToolResponseForStorage } from '../../utils/sanitize-tool-response';
+import { sanitizeToolResponseForStorage } from '@aglit-ai/runtime-api/node/conversations/sanitize-tool-response';
 import {
   executeTaskApprovalAction,
   managerApprovalDenial,

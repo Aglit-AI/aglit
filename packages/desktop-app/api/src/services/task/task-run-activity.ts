@@ -1,6 +1,6 @@
 import type { P1TaskGetRunOutput, SessionConversation } from '@aglit-ai/types';
 import type { ChatHistoryService } from '../chat/chat-history-service';
-import { sanitizeToolResponseForStorage } from '../../utils/sanitize-tool-response';
+import { sanitizeToolResponseForStorage } from '@aglit-ai/runtime-api/node/conversations/sanitize-tool-response';
 
 type Activity = NonNullable<P1TaskGetRunOutput['activity']>;
 const LIMIT = 5;

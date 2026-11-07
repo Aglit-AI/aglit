@@ -18,7 +18,7 @@ import { getManagedWorkspaceDeviceAssignments } from '../workspace/workspace-ser
 import { rewriteTartGuestBridgeUrl } from '../tool/first-party-providers/common/tart-guest-gateway';
 import { registerIphoneToolStream } from '../devices/iphone-tool-stream';
 import { getBridgeToken } from '../tool/first-party-providers/iphone/tools/iphone-bridge-request';
-import { assertCanonicalChatScope } from '../../middleware/canonical-chat-scope';
+import { assertCanonicalChatScope } from '@aglit-ai/runtime-api/node/conversations/canonical-chat-scope';
 import type { ToolExecutionContext } from '../tool/tool-provider-types';
 
 type Runtime = { abort: AbortController; run: (input: Record<string, unknown>) => Promise<MobileFrame>;

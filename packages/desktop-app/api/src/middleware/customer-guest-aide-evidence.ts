@@ -7,7 +7,7 @@ import {
   type AideControllerJournal,
 } from '../services/task/aide-controller-service';
 import { getTaskDefinitionEmployeeId } from '../services/task/task-definition-contract';
-import { assertCanonicalChatScope } from './canonical-chat-scope';
+import { assertCanonicalChatScope } from '@aglit-ai/runtime-api/node/conversations/canonical-chat-scope';
 
 export type CustomerGuestAideEvidence = Readonly<{
   taskId: string;

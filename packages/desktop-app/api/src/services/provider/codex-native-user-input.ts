@@ -6,7 +6,7 @@ import { validateCodexUserInputRequest, type CodexUserInputRequest, type CodexUs
 import { writeSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import type { PendingApprovalEntry } from '../../runtime/desktop-approvals';
 import type { FileStorageManager } from '../core/file-storage-manager';
-import { resolveSessionPath } from '../chat/session-path-resolver';
+import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 
 /** Present the original native question; only its live RPC owns the answer waiter. */
 export async function requestCodexUserInput(options: {

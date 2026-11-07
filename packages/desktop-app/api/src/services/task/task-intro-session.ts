@@ -4,7 +4,7 @@ import * as path from 'path';
 
 import { writeSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { type InitSessionDeps, initializeAgentSession } from '../chat/session-init-service';
-import { getAgentSessionPath } from '../chat/session-path-resolver';
+import { getAgentSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 
 /** Called only after the existing task ownership, workspace and email policy checks. */
 export async function getOrCreateTaskIntroSession(

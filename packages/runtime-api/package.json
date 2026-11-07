@@ -122,6 +122,10 @@
   },
   "typesVersions": {
     "*": {
+      "provider/codex-response-stream": ["provider/codex-response-stream.d.cts"],
+      "provider/expiring-credentials": ["provider/expiring-credentials.d.cts"],
+      "provider/response-tools": ["provider/response-tools.d.cts"],
+      "provider/account-pool": ["provider/account-pool.d.cts"],
       "provider/teams": ["./provider/teams.d.cts"],
       "provider/ssh-access": ["./provider/ssh-access.d.cts"],
       "provider/codex-voice": [

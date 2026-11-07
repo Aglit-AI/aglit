@@ -13,7 +13,7 @@ import {
   getAgentSessionPath,
   readSessionEmployeeIdFromPath,
   resolveSessionPath,
-} from '../services/chat/session-path-resolver';
+} from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import type { StreamStateRepository } from '../runtime/desktop-streams';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { PathManager } from '../utils/path-manager';

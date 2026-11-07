@@ -5,7 +5,7 @@ import { inject, singleton } from 'tsyringe';
 
 import type { LiveStream } from '@aglit-ai/types';
 
-import { getCanonicalSessionPath } from '../chat/session-path-resolver';
+import { getCanonicalSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import { FileStorageManager } from '../core/file-storage-manager';
 
 @singleton()

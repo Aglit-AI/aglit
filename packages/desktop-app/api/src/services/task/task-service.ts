@@ -24,8 +24,8 @@ import { AideControllerService, aideTaskDefinitionSha256 } from './aide-controll
 import { ComputerMetricsService } from '../core/computer-metrics-service';
 import { fetchTeamEnergySummary } from '../provider/team-energy-service';
 import { broadcastSessionEventGlobally, emitEventToSession } from '../chat/chat-orchestrator-service';
-import { ensureCanonicalStandupChat, stableStandupTitle } from '../chat/canonical-standup-chat';
-import { getAgentSessionPath, resolveSessionPath } from '../chat/session-path-resolver';
+import { ensureCanonicalStandupChat, stableStandupTitle } from '@aglit-ai/runtime-api/node/conversations/canonical-standup-chat';
+import { getAgentSessionPath, resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import {
   ensureSessionTimeline,
   readRecentSessionTimelineEntriesAsync,

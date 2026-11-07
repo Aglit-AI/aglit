@@ -6,7 +6,7 @@ import { container, inject, singleton } from 'tsyringe';
 
 import type { LiveStream, LiveStreamType, ToolAnnotation, VisualFrame } from '@aglit-ai/types';
 import { WELL_KNOWN_APP_IDS, getDefaultAppName, getStreamTypeFromAppId } from '@aglit-ai/types';
-import { APP_SCHEME } from '../../config/app-scheme';
+import { APP_SCHEME } from '@aglit-ai/runtime-api/node/conversations/app-scheme';
 import { FileStorageManager } from '../core/file-storage-manager';
 import type { RemoteAccessService, StreamSnapshotUpdates } from '../remote/remote-access-service';
 

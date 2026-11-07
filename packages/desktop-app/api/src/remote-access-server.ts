@@ -26,7 +26,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { Readable } from 'stream';
 import { container } from 'tsyringe';
-import { isAnySessionAssetUri, stripAnySessionAssetScheme } from './config/app-scheme';
+import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '@aglit-ai/runtime-api/node/conversations/app-scheme';
 import { PathManager } from './utils/path-manager';
 import { parsePublicBundledAssetPath } from './utils/public-bundled-asset-path';
 import { copyLoopbackAuthorizationHeaders } from './utils/loopback-authorization-headers';
@@ -56,7 +56,7 @@ import {
 } from '@aglit-ai/types';
 import { EmployeeManagementService } from './services/agent/employee-management-service';
 import { ChatHistoryService } from './services/chat/chat-history-service';
-import { readSessionEmployeeIdFromPath } from './services/chat/session-path-resolver';
+import { readSessionEmployeeIdFromPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import { resumePausedSession } from './services/chat/chat-orchestrator-service';
 import { getCandidateChatEventReadiness } from './services/deploy/candidate-chat-event-readiness';
 import { PendingUserMessageService } from './services/chat/pending-user-message-service';

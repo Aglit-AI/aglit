@@ -1,11 +1,11 @@
-import { projectTaskAssignmentPresentation } from '../chat/task-assignment-presentation';
+import { projectTaskAssignmentPresentation } from '@aglit-ai/runtime-api/node/conversations/task-assignment-presentation';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import { container } from 'tsyringe';
 import type { AglitToolRequestMeta } from '@aglit-ai/types';
 import { CallToolResult, createToolPresentation } from '@aglit-ai/types';
 import path from 'path';
-import { resolveSessionPath } from '../chat/session-path-resolver';
+import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import { writeSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { appendSessionTimelineEntry } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 import { emitEventToSession } from '../chat/chat-orchestrator-service';
@@ -13,7 +13,7 @@ import { FileStorageManager } from '../core/file-storage-manager';
 import { PausedToolService, PendingApprovalEntry } from '../../runtime/desktop-approvals';
 import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
 import type { PersistedStreamSnapshot, RemoteAccessService, StreamSnapshotUpdates } from '../remote/remote-access-service';
-import { sanitizeToolResponseForStorage } from '../../utils/sanitize-tool-response';
+import { sanitizeToolResponseForStorage } from '@aglit-ai/runtime-api/node/conversations/sanitize-tool-response';
 import type { EmployeeNotifications } from './employee-notifications';
 import { verboseLog, normalizeToolIdentifier, isRecord } from './employee-tool-support';
 

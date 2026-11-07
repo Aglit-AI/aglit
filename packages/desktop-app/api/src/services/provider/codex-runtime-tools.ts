@@ -5,7 +5,7 @@ import { EmployeeManagementService } from '../agent/employee-management-service'
 import { ToolsProviderService } from '../tool/tools-provider-service';
 import { BaseRouter } from '../../utils/base-router';
 import { FileStorageManager } from '../core/file-storage-manager';
-import { resolveSessionPath } from '../chat/session-path-resolver';
+import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 
 /** Platform tools stay in the owning runtime. Codex calls never leave this process. */
 export async function createCodexRuntimeTools(employeeId: string, sessionId: string) {

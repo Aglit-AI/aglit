@@ -5,7 +5,7 @@ import { FileStorageManager } from '../core/file-storage-manager';
 import { TaskService } from '../task/task-service';
 import { RemoteAccessService } from '../remote/remote-access-service';
 import type { ToolExecutionContext } from '../tool/tool-provider-types';
-import { resolveSessionPath } from './session-path-resolver';
+import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import { buildMessageOrigin } from './message-origin';
 
 /** Resolve only the exact caller-owned session; absence never invents an origin. */

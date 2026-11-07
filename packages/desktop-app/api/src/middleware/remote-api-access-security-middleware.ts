@@ -6,7 +6,7 @@ import { getAuthenticatedRemoteChannel } from './remote-channel-principal';
 import { customerGuestConsoleReceipt } from '../services/sdk/customer-guest-console-principal';
 import { admitRemoteTerminalOperation, getTerminalOperation } from './terminal-operation-admission';
 import { authenticateManagedDeviceChannel, requireAuthenticatedRemoteChannel } from './remote-channel-admission';
-import { assertCanonicalChatScope } from './canonical-chat-scope';
+import { assertCanonicalChatScope } from '@aglit-ai/runtime-api/node/conversations/canonical-chat-scope';
 import type { Buffer } from 'node:buffer';
 import { NextFunction, Response } from 'express';
 import {

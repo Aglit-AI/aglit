@@ -5,7 +5,7 @@ import { SessionEventStream } from '@aglit-ai/runtime-api/provider/session-store
 import { resolveNativeModelConnection } from '@aglit-ai/runtime-api/provider/model-connections';
 import type { CodexAmbientContext } from '../provider/codex-native-ambient-context';
 import { isOwnedResidentCodexProcess, idleResidentCodexHookGeneration } from '../provider/codex-native-invocation';
-import { resolveSessionPath } from './session-path-resolver';
+import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import { hasRecentCodexFailure } from '@aglit-ai/runtime-api/node/conversations/codex-failure-state';
 import { usesCustomerDevelopmentCodexAccount, removeDevelopmentCodexProxyEnvironment } from '../provider/customer-development-codex-account';
 import type { EventEmitter } from 'events';
@@ -127,7 +127,7 @@ import {
   resolveProviderModelSelection,
 } from '@aglit-ai/types';
 import { PathManager } from '../../utils/path-manager';
-import { stripPastedTags } from '../../utils/text-utils';
+import { stripPastedTags } from '@aglit-ai/runtime-api/node/conversations/history-text-utils';
 import {
   formatConversationHistory,
   loadConversationHistory,
@@ -179,7 +179,7 @@ import { DesktopCodexAdapter as CodexAdapter } from '../../runtime/desktop-codex
 import { resolveCodexNativeSearchBinary } from '../provider/adapters/codex-native-search';
 import {
   isSuccessfulTerminalSystemToolResult,
-} from './provider-finalization-policy';
+} from '@aglit-ai/runtime-api/node/conversations/provider-finalization-policy';
 import { ProviderProcessManagerService } from '../provider/provider-process-manager-service';
 import { ToolExecutionStreamingInterceptor } from '../tool/tool-execution-streaming-interceptor';
 

@@ -21,7 +21,7 @@ import { ChatHistoryService } from '../services/chat/chat-history-service';
 import {
   buildActiveSessionStateMap,
   serializeRecentConversationSummaries,
-} from '../services/chat/recent-conversation-summary';
+} from '@aglit-ai/runtime-api/node/conversations/recent-conversation-summary';
 import { ConversationSearchService } from '../services/chat/conversation-search-service';
 import { UserInformationService } from '../services/user/user-information-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';

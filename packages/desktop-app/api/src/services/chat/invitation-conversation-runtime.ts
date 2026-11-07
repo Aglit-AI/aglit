@@ -6,7 +6,7 @@ import { managedInvitationTeam as teamDefinition } from './managed-invitation-te
 import { resolveInvitationConversationScope } from '../../../../../public-api/src/worker/team-invitation-scope-shared';
 import type { PersistedInvitationChat } from '../../../../../public-api/src/worker/team-access-bootstrap';
 import type { InvitationConversationScope } from '../../../../../public-api/src/worker/team-access-state';
-import { getAgentSessionPath } from './session-path-resolver';
+import { getAgentSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import { ensureSessionConfigFile, patchSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import {
   appendSessionTimelineEntry,

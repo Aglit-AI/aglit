@@ -4,7 +4,7 @@ import type { ToolApprovalMode } from '@aglit-ai/types';
 import { AgentConfig, AgentToolContext, getToolSchema } from '@aglit-ai/types';
 import path from 'path';
 import { readSessionConfig } from '../chat/chat-history-service';
-import { resolveSessionPath } from '../chat/session-path-resolver';
+import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import { getSessionAutoApproveTools } from '../chat/chat-orchestrator-service';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { ProviderTool } from '../tool/tool-provider-types';

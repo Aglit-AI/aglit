@@ -3,7 +3,7 @@ import { container } from 'tsyringe';
 
 import { DesktopService } from '../../../../core/desktop-automation-service';
 import { FileStorageManager } from '../../../../core/file-storage-manager';
-import { resolveSessionPath } from '../../../../chat/session-path-resolver';
+import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import {
   TerminalSecurityOptions,
   TerminalService,

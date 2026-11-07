@@ -7,7 +7,7 @@ import { TaskService } from './task-service';
 import { DurableTaskRuntimeStore } from '../../runtime/desktop-task-runtime';
 import { AideControllerService } from './aide-controller-service';
 import { isManagedTaskId } from '../workspace/workspace-service';
-import { resolveSessionPath } from '../chat/session-path-resolver';
+import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import { ChatHistoryService, readSessionConfig } from '../chat/chat-history-service';
 import { writeSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { appendSessionTimelineEntry, readRecentSessionTimelineEntries } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';

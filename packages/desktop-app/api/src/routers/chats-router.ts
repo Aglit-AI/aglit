@@ -89,7 +89,7 @@ import { readAuthenticatedInitRemoteAuth } from './session-init-auth';
 import {
   getAgentSessionPath,
   readSessionEmployeeIdFromPath,
-} from '../services/chat/session-path-resolver';
+} from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import { getConfiguredTeamId } from '../services/tool/first-party-providers/system/tools/workspace-scope';
 import { RemoteSessionService } from '../services/remote/remote-session-service';
 import { readRecentChatAttention } from '../services/remote/chat-attention-events';
@@ -99,7 +99,7 @@ import {
   buildActiveSessionStateMap,
   type RecentConversationSummaryPayload,
   serializeRecentConversationSummaries,
-} from '../services/chat/recent-conversation-summary';
+} from '@aglit-ai/runtime-api/node/conversations/recent-conversation-summary';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { createTypedHandler } from '../utils/typed-handler';
 import { RemoteCameraService } from '../services/core/camera/remote-camera-service';

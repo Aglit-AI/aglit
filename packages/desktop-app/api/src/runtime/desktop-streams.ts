@@ -1,9 +1,9 @@
 import { container, inject, singleton } from 'tsyringe';
 import { StreamStateRepository as RuntimeStreamStateRepository, type StreamStateRepositoryOptions } from '@aglit-ai/runtime-api/node/streams/stream-state-repository';
 import { LiveStreamEventStore as RuntimeLiveStreamEventStore } from '@aglit-ai/runtime-api/node/streams/live-stream-event-store';
-import { APP_SCHEME } from '../config/app-scheme';
+import { APP_SCHEME } from '@aglit-ai/runtime-api/node/conversations/app-scheme';
 import { FileStorageManager } from '../services/core/file-storage-manager';
-import { getCanonicalSessionPath } from '../services/chat/session-path-resolver';
+import { getCanonicalSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import type { RemoteAccessService } from '../services/remote/remote-access-service';
 export type * from '@aglit-ai/runtime-api/node/streams/stream-state-repository';
 export type * from '@aglit-ai/runtime-api/node/streams/live-stream-event-store';

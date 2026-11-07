@@ -2,7 +2,7 @@ import type { Request, Response } from 'express';
 import { isSourceDevelopmentSdkOperator } from '../../source-development-sdk-operator';
 import { customerGuestConsoleReceipt } from '../middleware/customer-guest-console-authorization';
 import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
-import { assertCanonicalChatScope } from '../middleware/canonical-chat-scope';
+import { assertCanonicalChatScope } from '@aglit-ai/runtime-api/node/conversations/canonical-chat-scope';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import type { FileStorageManager } from '../services/core/file-storage-manager';
 import { isAuthenticatedLocalSdkRequest } from '../services/sdk/local-sdk-authorization';
