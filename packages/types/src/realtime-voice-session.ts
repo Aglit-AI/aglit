@@ -255,7 +255,12 @@ export class RealtimeVoiceSession {
         break;
       case 'turn.done':
         if (event.turn?.role === 'user' && typeof event.turn.transcript === 'string') {
-          this.turns.accept('turn', event.turn.transcript, event.turn.id);
+          // The original native thread already owns this utterance and its reply.
+          // Keep the completed transcript visible without queueing a second user
+          // turn or letting the legacy outbox failure tear down its audio call.
+          if (this.environment.nativeConversation)
+            this.emit({ type: 'partial', text: event.turn.transcript });
+          else this.turns.accept('turn', event.turn.transcript, event.turn.id);
         }
         if (event.turn?.role === 'assistant' && this.environment.nativeConversation)
           this.emit({ type: 'speaking', active: false });
