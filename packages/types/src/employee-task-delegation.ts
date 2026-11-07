@@ -56,32 +56,6 @@ const uniqueEmployeeIdentities = (assignments: readonly EmployeeDeviceAssignment
 };
 
 export const MAX_EMPLOYEE_FILE_TRANSFER_BYTES = 1024 * 1024 * 1024;
-/** Only owner-installed workspace assignments can enroll employee signing keys. */
-export function employeeTeamPublicKeys(
-  assignments: readonly EmployeeDeviceAssignment[]
-): ReadonlyMap<string, string> {
-  if (!uniqueEmployeeIdentities(assignments)) throw new Error('Employee team identities must be unique');
-  const keys = new Map<string, string>();
-  const publicKeys = new Set<string>();
-  for (const assignment of assignments) {
-    // No laptop means no enrolled signing key or delegated task endpoint.
-    if (!hasEmployeeTaskHost(assignment)) continue;
-    if (assignment.primaryLaptopPublicKey === undefined) continue;
-    const key = assignment.primaryLaptopPublicKey;
-    if (
-      typeof key !== 'string' ||
-      !/^-----BEGIN PUBLIC KEY-----[\s\S]+-----END PUBLIC KEY-----\s*$/.test(key)
-    ) {
-      throw new Error('Employee team requires an enrolled public key');
-    }
-    const normalized = key.replace(/\s/g, '');
-    if (publicKeys.has(normalized)) throw new Error('Employee devices must have distinct keys');
-    publicKeys.add(normalized);
-    keys.set(assignment.primaryLaptopDeviceId, key);
-  }
-  return keys;
-}
-
 export const isEmployeeDelegationId = (value: unknown): value is string =>
   typeof value === 'string' &&
   value.length <= 256 &&
