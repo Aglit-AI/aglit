@@ -29,6 +29,17 @@ VRM uses its aa expression. Null amplitude uses the default mouth envelope.
 The renderer honors reduced motion and uses authenticated SecureMedia loading.
 No separate microphone, TTS connection or speech session is created.
 
+The mouth rectangle is only an optional image/GIF fallback. VRM files provide
+their own facial expressions and never use these coordinates. An authored
+talkingUrl also replaces the overlay. Keep the rectangle for the current Lucas
+GIF defaults, which still rely on it for speech-driven mouth movement.
+
+Automatic states are optional activity bindings, not the complete animation
+catalog. Users can create named actions backed by their own GIF/image URLs and
+play them with p1_avatar play_action. Built-in wave/nod/bounce motions are small
+renderer effects; importing a VRM avatar does not currently import arbitrary VRM
+animation clips.
+
 ChatDialog uses AvatarScene directly and passes the selected asset from its
 scoped storybook settings. Default Lucas assets belong to the preset catalog,
 not to a character-specific scene component.
