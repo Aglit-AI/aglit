@@ -46,7 +46,13 @@ export function getPythonEnv(): NodeJS.ProcessEnv {
 export function getVenvPythonPath(venvName: string): string {
   const binDir = process.platform === 'win32' ? 'Scripts' : 'bin';
   const pythonBin = process.platform === 'win32' ? 'python.exe' : 'python3';
-  return path.join(PathManager.getPythonVenvsPath(), venvName, binDir, pythonBin);
+  // Model accounts use a private profile-owned runtime. Legacy general-purpose
+  // Python directories may be symlinked across development environments and must
+  // never select this model/account dependency boundary.
+  const base = venvName === 'litellm'
+    ? path.join(PathManager.getUserDataPath(), 'model-python-venvs')
+    : PathManager.getPythonVenvsPath();
+  return path.join(base, venvName, binDir, pythonBin);
 }
 
 /**
