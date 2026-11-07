@@ -1,4 +1,4 @@
-import { useAvatarMonitorPlacement } from '../components/chat/avatar/useAvatarMonitorPlacement';
+import { useAvatarMonitorPlacement } from '@/components/chat/avatar/AvatarRoom';
 import { EmployeeStreamThumbnail } from '../components/aglit/EmployeeStreamThumbnail';
 import { useCodexVoiceAvailability } from '../hooks/useCodexVoiceAvailability';
 import { isMobileNativeRuntimeView, isPrivateNativeRuntimeView, mobileNativeRuntimeBridge, mobileNativeRuntimeDeviceId, mobileNativeRuntimeVoiceAvailable } from '../api/private-native-runtime';
@@ -3383,6 +3383,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const streamStageElementRef = React.useRef<HTMLDivElement | null>(null);
   const [avatarMonitorTarget, setAvatarMonitorTarget] = React.useState<HTMLElement | null>(null);
   useAvatarMonitorPlacement(streamStageElementRef, avatarMonitorTarget);
+  React.useEffect(() => {
+    if (avatarMonitorTarget && fullscreenLiveStreamId) setFullscreenLiveStreamId(null);
+  }, [avatarMonitorTarget, fullscreenLiveStreamId]);
   const isCompactStreamViewport = useCompactStreamViewport();
   const handleFocusLiveStream = React.useCallback(
     (targetSessionId: string | null, streamId: string, options?: { requestRetry?: boolean }) => {
@@ -7482,6 +7485,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 ref={streamStageElementRef}
                 className={`aglit-new-chat-stream-stage ${rightChatPanelOpen ? 'is-chat-open' : ''} ${employeeConnectionPending ? 'is-employee-connecting' : ''}`}
                 data-stream-count={streamStageStreams.length}
+                data-avatar-monitor-placement={avatarMonitorTarget ? true : undefined}
                 inert={employeeConnectionPending || Boolean(avatarMonitorTarget)}
                 aria-busy={employeeConnectionPending || undefined}
               >
