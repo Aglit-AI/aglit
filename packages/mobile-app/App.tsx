@@ -2153,7 +2153,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   }, [registeredRecipient, notificationIdentityPinsKey, userEmail, hasSession,
     remoteAuthBootstrapReady, isRestoringSession, isPublicLoginRequired,
     remoteDevicesAccountId, notificationDeviceIdsKey, notificationAvailabilityKey,
-    accessTokenVersion, buildAuthHeaders, notificationEnrollmentRevision, remoteSessionByDevice]);
+    accessTokenVersion, buildAuthHeaders, notificationEnrollmentRevision]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', state => {
