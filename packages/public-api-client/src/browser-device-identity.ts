@@ -181,6 +181,25 @@ export function requiresRemoteDevicePairing(deviceId: string, account: string | 
   return (!account || !readVerifiedDeviceFingerprint(deviceId, JSON.stringify([account.trim().toLowerCase(), deviceId])));
 }
 
+/** Optional public sharing follows identity verification; it never establishes
+ * the issuer pin or changes the already admitted client's key pair. */
+async function rememberClientEnrollment(value: unknown, expected: ExpectedDeviceIdentity,
+  fingerprint: string, clientInstanceId?: string) {
+  if (!value) return;
+  try {
+    const certificate = value as RemoteClientEnrollment;
+    if (certificate.issuerDeviceId !== expected.deviceId ||
+        clientInstanceId !== undefined && certificate.clientInstanceId !== clientInstanceId)
+      throw new Error('Enrollment issuer mismatch');
+    await verifyClientEnrollment(certificate, { account: expected.authenticatedEmail,
+      signingPublicKey: expected.clientSigningPublicKey, encryptionPublicKey: expected.clientEncryptionPublicKey,
+      targetDeviceId: expected.deviceId, issuerFingerprint: fingerprint });
+    const previous = cachedEnrollments(expected.authenticatedEmail).filter(item =>
+      item.issuerDeviceId !== certificate.issuerDeviceId || item.signingPublicKey !== certificate.signingPublicKey);
+    localStorage.setItem(enrollmentKey(expected.authenticatedEmail), JSON.stringify([certificate, ...previous].slice(0, 4)));
+  } catch { /* Optional sharing cannot invalidate an existing verified connection. */ }
+}
+
 export async function verifyRemoteBootstrapIdentity(
   payload: { deviceIdentityProof?: unknown; devicePairingProof?: unknown; clientEnrollment?: unknown },
   expected: ExpectedDeviceIdentity,
@@ -216,19 +235,7 @@ export async function verifyRemoteBootstrapIdentity(
     await verifyDeviceIdentityProof(proof, expected, fingerprint);
     // Store only after PAKE, the session/key binding and identity signature pass.
     if (!stored) localStorage.setItem(scopeKey, fingerprint);
-    if (payload.clientEnrollment) {
-      try {
-        const certificate = payload.clientEnrollment as RemoteClientEnrollment;
-        if (certificate.issuerDeviceId !== expected.deviceId || certificate.clientInstanceId !== pairing.binding.clientInstanceId)
-          throw new Error('Enrollment issuer mismatch');
-        await verifyClientEnrollment(certificate, { account: expected.authenticatedEmail,
-          signingPublicKey: expected.clientSigningPublicKey, encryptionPublicKey: expected.clientEncryptionPublicKey,
-          targetDeviceId: expected.deviceId, issuerFingerprint: fingerprint });
-        const previous = cachedEnrollments(expected.authenticatedEmail).filter(value =>
-          value.issuerDeviceId !== certificate.issuerDeviceId || value.signingPublicKey !== certificate.signingPublicKey);
-        localStorage.setItem(enrollmentKey(expected.authenticatedEmail), JSON.stringify([certificate, ...previous].slice(0, 4)));
-      } catch { /* Optional sharing must not invalidate a completed local pairing. */ }
-    }
+    await rememberClientEnrollment(payload.clientEnrollment, expected, fingerprint, pairing.binding.clientInstanceId);
     return { verifiedIdentityFingerprint: fingerprint, identityVerifiedByUser: !stored };
   }
   if (enrolledFingerprint) {
@@ -236,6 +243,7 @@ export async function verifyRemoteBootstrapIdentity(
       throw new Error('Managed computer identity changed. Connection refused.');
     await verifyDeviceIdentityProof(proof, expected, enrolledFingerprint);
     if (!stored) localStorage.setItem(scopeKey, enrolledFingerprint);
+    await rememberClientEnrollment(payload.clientEnrollment, expected, enrolledFingerprint);
     return { verifiedIdentityFingerprint: enrolledFingerprint, identityVerifiedByUser: false };
   }
   if (!stored) {
@@ -246,6 +254,7 @@ export async function verifyRemoteBootstrapIdentity(
           encryptionPublicKey: expected.clientEncryptionPublicKey });
         await verifyDeviceIdentityProof(proof, expected, fingerprint);
         localStorage.setItem(scopeKey, fingerprint);
+        await rememberClientEnrollment(payload.clientEnrollment, expected, fingerprint);
         return { verifiedIdentityFingerprint: fingerprint, identityVerifiedByUser: false };
       } catch { /* Try another independently paired issuer, never trust the relay. */ }
     }
@@ -254,5 +263,6 @@ export async function verifyRemoteBootstrapIdentity(
     });
   }
   await verifyDeviceIdentityProof(proof, expected, stored);
+  await rememberClientEnrollment(payload.clientEnrollment, expected, stored);
   return { verifiedIdentityFingerprint: stored, identityVerifiedByUser: false };
 }

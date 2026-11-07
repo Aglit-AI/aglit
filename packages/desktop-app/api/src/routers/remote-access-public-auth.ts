@@ -901,6 +901,22 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
         allowedEmailPatterns: [],
       })))) throw new Error('Session resume account denied');
       stage = 'context';
+      // An already paired key may have missed optional sharing while the native
+      // account was unavailable. Retry only after its original grant, exact keys,
+      // fresh possession proof and current account ACL have all passed above.
+      res.locals.clientEnrollment = await (async () => {
+        const clientInstanceId = typeof signedBody.clientInstanceId === 'string' ? signedBody.clientInstanceId.trim() : '';
+        if (!clientInstanceId || clientInstanceId.length > 256 ||
+            service.computeDeviceFingerprint(trustedOAuthEmail, session.userAgent, clientInstanceId) !== session.deviceFingerprint)
+          throw Error('Original paired client instance required');
+        const storage = getStorageManager(), team = await currentEnrollmentTeam(storage, deviceId, true);
+        const certificate = await issueClientEnrollment({ profile: storage.userDataPath, deviceId,
+          account: trustedOAuthEmail, team, clientInstanceId,
+          signingPublicKey: session.signingPublicKey!, signingKeyAlgorithm: session.signingKeyAlgorithm!,
+          encryptionPublicKey: session.encryptionPublicKey! });
+        if (certificate && team) await broadcastClientEnrollment(storage, certificate, team).catch(() => undefined);
+        return certificate;
+      })().catch(() => { console.warn('[RemoteAccessAuth] session_enrollment_refresh_deferred'); return null; });
       // Reuse the completed 2FA grant; never mint a session or replace its keys.
       res.json({ ...buildRemoteSessionAuthSuccessPayload(session, resume.sessionToken,
         await resolveScopedOwnerSessionPayload(req)),
