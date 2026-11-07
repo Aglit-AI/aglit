@@ -58,8 +58,9 @@ export class LinuxComputer {
         try { await this.rawRequest('list', { path: '/home/mobile' }); break; }
         catch (error) {
           // Only the initial read may be retried after a cold-boot transport
-          // timeout. Never replay an execute, file write or imported mutation.
-          if (attempt >= 1 || !/Try again|timed out|control channel closed|Socket closed|Container namespace did not become ready/i.test((error as Error).message)) throw error;
+          // or transient container-start failure. Never replay an execute, file write
+          // or imported mutation.
+          if (attempt >= 1 || !/Try again|timed out|control channel closed|Socket closed|Container namespace did not become ready|The Linux image cannot start an isolated container/i.test((error as Error).message)) throw error;
           await new Promise<void>(resolve => setTimeout(resolve, 300));
         }
       }
