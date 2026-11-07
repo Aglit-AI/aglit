@@ -66,7 +66,7 @@ python3 scripts/mobile/prepare-android-computer.py \
 Gradle prepares these inputs by default. Override their output root with
 `-PAGLIT_ANDROID_COMPUTER_ROOT=/absolute/path`; explicitly disable the backend
 with `-PaglitNativeComputerEnabled=false` to use the existing just-bash fallback.
-The admitted executable closure is ARM64 only. The development app keeps its
+The admitted executable closure is ARM64 only; other APK ABIs retain just-bash. The development app keeps its
 existing `ai.aglit.mobile.linuxdev` identity so native accounts and saved work
 survive an APK update. Native dependency changes require rebuilding the APK;
 ordinary mobile JavaScript uses the existing Metro/HMR loop.

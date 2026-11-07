@@ -150,7 +150,7 @@ export async function openLocalComputerRegistry(nativeAccountId: string) {
         await cleanup({ ref, ...binding, deviceId, profiles });
         const latestKeys: string[] = Platform.OS !== 'web' && (await FileSystem.getInfoAsync(keyFile)).exists ? JSON.parse(await FileSystem.readAsStringAsync(keyFile)) : [];
         if (!Array.isArray(latestKeys) || latestKeys.length > 4096 || latestKeys.some(key => typeof key !== 'string' || !/^[a-zA-Z0-9_-]{1,200}$/.test(key))) throw new Error('Invalid computer storage index');
-        for (const key of new Set([...keys, ...latestKeys, 'device_id', 'employee_id', 'configuration', 'workspace', 'sessions', 'tasks', 'previews', 'workspace_slot', 'sessions_slot', 'tasks_slot', 'previews_slot', 'linux_workspace_imported_v1', 'linux_workspace_imported_v2', ...profiles.flatMap(profile => ['browser_' + profile + '_browser_slot'])])) await erase(binding.keyPrefix + key);
+        for (const key of new Set([...keys, ...latestKeys, 'device_id', 'employee_id', 'configuration', 'workspace', 'sessions', 'tasks', 'previews', 'workspace_slot', 'sessions_slot', 'tasks_slot', 'previews_slot', 'linux_workspace_imported_v1', 'linux_workspace_imported_v2', 'android_native_workspace_imported_v1', ...profiles.flatMap(profile => ['browser_' + profile + '_browser_slot'])])) await erase(binding.keyPrefix + key);
         if (Platform.OS !== 'web') await FileSystem.deleteAsync(binding.directory, { idempotent: true });
         await erase(descriptorKey(id));
         if (await read(prefix + 'default') === id) await erase(prefix + 'default');
