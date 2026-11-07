@@ -162,13 +162,14 @@ export const getTaskExecution = (
 };
 
 const isAwaitingUserInput = (summary: P1ChatConversationSummary): boolean =>
-  summary.awaitingUserMessage === true || getSummaryContext(summary)?.awaitingUserMessage === true;
+  summary.awaitingUserMessage === true || getSummaryContext(summary)?.awaitingUserMessage === true ||
+  getTaskRecord(summary)?.awaitingUserMessage === true;
 
 export const getTaskExecutionLabel = (summary: P1ChatConversationSummary): string => {
   const task = getTaskRecord(summary);
   if (task?.status === 'completed') return 'Completed';
   if (isAwaitingUserInput(summary)) return 'Needs input';
-  if (summary.hasPendingApproval) return 'Approval needed';
+  if (summary.hasPendingApproval || getTaskRecord(summary)?.hasPendingApproval === true) return 'Approval needed';
   if (task?.status === 'paused') return 'Paused';
   const execution = getTaskExecution(summary);
   if (execution?.state === 'paused') {

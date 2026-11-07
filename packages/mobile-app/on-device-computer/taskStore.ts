@@ -5,7 +5,7 @@ import { validateNativeInput } from './schemaValidation';
 import { nextNativeTaskRun, validateNativeTaskTriggers } from './taskSchedule';
 
 export const NATIVE_TASK_ACTIONS = ['create', 'update', 'delete', 'list', 'get', 'run', 'cancel', 'list_runs', 'get_run', 'get_active_count', 'open_project_chat'] as const;
-export type NativeTask = TaskDef & { kind: 'task' | 'project'; ticketId: string; chatSessionId?: string; latestRunId?: string; latestRunStatus?: string; latestRunSummary?: string; latestRunChatSessionId?: string; latestRunStartedAt?: string; latestRunFinishedAt?: string; projectColor?: string; cycleStartDate?: string };
+export type NativeTask = TaskDef & { kind: 'task' | 'project'; ticketId: string; chatSessionId?: string; latestRunId?: string; latestRunStatus?: string; latestRunSummary?: string; latestRunChatSessionId?: string; latestRunStartedAt?: string; latestRunFinishedAt?: string; awaitingUserMessage?: boolean; hasPendingApproval?: boolean; projectColor?: string; cycleStartDate?: string };
 export type NativeTaskRun = TaskRunDef & { sessionId: string; employeeId: string; logs: unknown[] };
 export type NativeTaskSnapshot = { version: 1; counter: number; tasks: NativeTask[]; runs: NativeTaskRun[] };
 export type NativeTaskPersistence = { load(): Promise<unknown>; save(value: NativeTaskSnapshot): Promise<void> };
@@ -72,7 +72,7 @@ export class NativeTaskStore {
       store.snapshot = copy(value);
       await options.persistence.save(store.snapshot);
     }
-    store.releaseSessions = options.sessions.subscribe(event => { if (event.type === 'active_chats_changed') store.wake(); });
+    store.releaseSessions = options.sessions.subscribe(event => { if (event.type === 'active_chats_changed') { store.changed(); store.wake(); } });
     store.wake();
     return store;
   }
@@ -93,6 +93,19 @@ export class NativeTaskStore {
   private task(id: unknown) {
     const task = this.snapshot.tasks.find(task => task.id === id || task.ticketId === id);
     if (!task) throw new Error('Unknown local task'); return task;
+  }
+  private project(task: NativeTask): NativeTask {
+    const result = copy(task);
+    // This is a live projection, never a persisted substitute for the original RPC.
+    const sessionId = task.latestRunChatSessionId ?? task.chatSessionId;
+    const session = task.status !== 'completed' && sessionId
+      ? this.options.sessions.activeSummaries().find(item => item.sessionId === sessionId)
+      : undefined;
+    result.awaitingUserMessage = session?.awaitingUserMessage === true;
+    result.hasPendingApproval = session?.hasPendingApproval === true;
+    if (result.awaitingUserMessage) result.attentionReason = 'Needs input';
+    else if (result.hasPendingApproval) result.attentionReason = 'Approval needed';
+    return result;
   }
   private run(taskId: string, id: unknown) {
     const run = this.snapshot.runs.find(run => run.taskId === taskId && run.id === id);
@@ -140,7 +153,7 @@ export class NativeTaskStore {
       return result({ activeCount: active.length, startingCount: 0, runningCount: active.length, activeProviderCount: busy ? 1 : 0, maxConcurrentProviders: 1, availableProviderSlots: busy ? 0 : 1, shouldQueueNewTasks: busy, advisory: busy ? 'This phone is working. New task runs will queue.' : 'This phone can start one task.', tasks: active.map(run => ({ taskId: run.taskId, name: this.task(run.taskId).name, state: 'running', sessionId: run.sessionId })) });
     }
     if (action === 'list') {
-      let tasks = this.snapshot.tasks.filter(task => (!input.status || task.status === input.status) && (!input.kind || task.kind === input.kind) && (!input.search || `${task.name} ${task.description ?? ''}`.toLowerCase().includes(String(input.search).toLowerCase())));
+      let tasks = this.snapshot.tasks.map(task => this.project(task)).filter(task => (!input.status || task.status === input.status) && (!input.kind || task.kind === input.kind) && (!input.search || `${task.name} ${task.description ?? ''}`.toLowerCase().includes(String(input.search).toLowerCase())));
       const date = (task: NativeTask) => input.date_field === 'created' ? task.createdAt : input.date_field === 'updated' ? task.updatedAt : task.lastRunAt ?? task.createdAt;
       tasks = tasks.filter(task => (!input.range_start || date(task) >= String(input.range_start)) && (!input.range_end || date(task) < String(input.range_end)) && (!input.project_id || (input.project_id === 'unassigned' ? !task.parentTaskId : task.parentTaskId === input.project_id)) && (!input.cycle_start_date || task.cycleStartDate === input.cycle_start_date || input.include_cycleless === true && !task.cycleStartDate));
       if (input.needs_attention === true) tasks = tasks.filter(task => Boolean(task.attentionReason));
@@ -169,7 +182,7 @@ export class NativeTaskStore {
       await this.reschedule(); this.wake(); return result({ taskId: task.id, task });
     }
     const task = this.task(input.taskId ?? input.task_id);
-    if (action === 'get') return result({ taskId: task.id, task, chatLink: task.chatSessionId ? `/devices/${encodeURIComponent(this.options.sessions.deviceId)}/chats/${encodeURIComponent(task.chatSessionId)}` : null });
+    if (action === 'get') return result({ taskId: task.id, task: this.project(task), chatLink: task.chatSessionId ? `/devices/${encodeURIComponent(this.options.sessions.deviceId)}/chats/${encodeURIComponent(task.chatSessionId)}` : null });
     if (action === 'list_runs') {
       const runs = this.snapshot.runs.filter(run => run.taskId === task.id).slice().reverse(), start = input.cursor ? runs.findIndex(run => run.id === input.cursor) + 1 : 0;
       if (input.cursor && !start) throw new Error('Run cursor is no longer available');
@@ -180,7 +193,7 @@ export class NativeTaskStore {
     if (action === 'open_project_chat') {
       if (task.kind !== 'project') throw new Error('This task is not a Project');
       if (!task.chatSessionId) { this.assertOpen(); const session = await this.options.sessions.create(); this.assertOpen(); await this.options.sessions.bindTask(session.id, task); this.assertOpen(); await this.mutate(() => { this.task(task.id).chatSessionId = session.id; }); }
-      return result({ task: this.task(task.id) });
+      return result({ task: this.project(this.task(task.id)) });
     }
     if (action === 'update') {
       this.validateDefinition(input, task);
@@ -196,7 +209,7 @@ export class NativeTaskStore {
       // Completion can be reported by the running agent. Let that turn finish;
       // explicit pause/cancel remains the way to interrupt execution.
       if (updated.status === 'completed') await this.cancel(task.id, true);
-      await this.reschedule(); this.wake(); return result({ taskId: task.id, task: this.task(task.id) });
+      await this.reschedule(); this.wake(); return result({ taskId: task.id, task: this.project(this.task(task.id)) });
     }
     if (action === 'delete') {
       if (this.snapshot.runs.some(run => run.taskId === task.id && ['pending', 'running'].includes(run.status))) throw new Error('Cancel the task before deleting it');
