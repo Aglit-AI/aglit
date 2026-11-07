@@ -3,10 +3,23 @@
  * Handles Google and Apple OAuth verification, session creation, and cookie validation
  */
 
+import { createRemoteJWKSet, customFetch, jwtVerify } from 'jose';
 import { accountPasskeyPolicy, type PasskeyEnv } from './passkey-service';
 import type { User } from '@aglit-ai/types';
 import type { KVNamespace } from '@cloudflare/workers-types';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'crypto';
+
+// One fixed official key set; no caller-selected issuer, discovery URL or trust key.
+const googleNativeJwksUrl = 'https://www.googleapis.com/oauth2/v3/certs';
+const googleNativeJwks = createRemoteJWKSet(new URL(googleNativeJwksUrl), {
+  timeoutDuration: 5000,
+  [customFetch]: async (url, init) => {
+    if (new URL(url).href !== googleNativeJwksUrl) throw Error('invalid_google_jwks_endpoint');
+    const response = await fetch(googleNativeJwksUrl, {...init, redirect: 'error', signal: AbortSignal.timeout(5000)});
+    if (!response.ok) { await response.body?.cancel(); throw Error('google_jwks_unavailable'); }
+    return response;
+  },
+});
 
 export interface AuthSession {
   sessionId: string;
@@ -492,7 +505,9 @@ export class AuthorizationService {
     authorizationCode: string,
     clientId: string,
     clientSecret: string,
-    redirectUri?: string | null
+    redirectUri?: string | null,
+    codeVerifier?: string,
+    expectedNonce?: string
   ): Promise<{
     accessToken: string;
     refreshToken?: string;
@@ -516,6 +531,10 @@ export class AuthorizationService {
         client_secret: clientSecret,
         grant_type: 'authorization_code',
       });
+      if (codeVerifier) {
+        if (!/^[A-Za-z0-9_-]{43,128}$/.test(codeVerifier)) return null;
+        tokenParams.set('code_verifier', codeVerifier);
+      }
       if (redirectUri && redirectUri.trim().length > 0) {
         tokenParams.set('redirect_uri', redirectUri);
       }
@@ -550,7 +569,12 @@ export class AuthorizationService {
       }
 
       let userInfo: GoogleUserInfo | null = null;
-      if (idToken) {
+      if (expectedNonce !== undefined) {
+        if (!idToken) return null;
+        userInfo = await this.verifyGoogleLoginIdentityToken(idToken, [clientId], expectedNonce);
+        if (!userInfo) return null;
+      }
+      if (!userInfo && idToken) {
         userInfo = this.parseGoogleIdToken(idToken, clientId);
       }
 
@@ -1372,8 +1396,31 @@ export class AuthorizationService {
    */
   async verifyGoogleLoginIdentityToken(
     idToken: string,
-    expectedClientIds: string[] = []
+    expectedClientIds: string[] = [],
+    expectedNonce?: string
   ): Promise<GoogleUserInfo | null> {
+    if (expectedNonce !== undefined) {
+      try {
+        if (!/^[A-Za-z0-9_-]{43}$/.test(expectedNonce) || expectedClientIds.length !== 1 ||
+            !/^[0-9]+-[a-z0-9]+\.apps\.googleusercontent\.com$/.test(expectedClientIds[0]) || idToken.length > 32768) return null;
+        const clientId = expectedClientIds[0];
+        const {payload} = await jwtVerify(idToken, googleNativeJwks, {
+          algorithms: ['RS256'], issuer: ['accounts.google.com', 'https://accounts.google.com'], audience: clientId,
+          requiredClaims: ['iss', 'sub', 'aud', 'exp', 'iat', 'nonce', 'email'], maxTokenAge: '10m',
+        });
+        if (payload.aud !== clientId || payload.azp !== undefined && payload.azp !== clientId ||
+            typeof payload.exp !== 'number' || !Number.isFinite(payload.exp) ||
+            typeof payload.iat !== 'number' || !Number.isFinite(payload.iat) || payload.iat > Date.now() / 1000 + 60 ||
+            typeof payload.nonce !== 'string' || !timingSafeEqual(createHash('sha256').update(payload.nonce).digest(), createHash('sha256').update(expectedNonce).digest()) ||
+            typeof payload.sub !== 'string' || !payload.sub || typeof payload.email !== 'string' ||
+            !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(payload.email) ||
+            !(payload.email_verified === true || payload.email_verified === 'true')) return null;
+        return {id: payload.sub, email: payload.email, verified_email: true,
+          given_name: typeof payload.given_name === 'string' ? payload.given_name : '',
+          family_name: typeof payload.family_name === 'string' ? payload.family_name : '',
+          picture: typeof payload.picture === 'string' ? payload.picture : ''};
+      } catch { return null; }
+    }
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 5000);
     try {
@@ -2092,7 +2139,8 @@ export class AuthorizationService {
    */
   async verifyAppleIdentityToken(
     identityToken: string,
-    expectedClientIds: string | string[]
+    expectedClientIds: string | string[],
+    expectedNonce?: string
   ): Promise<AppleUserInfo | null> {
     try {
       // Decode header to get key ID
@@ -2154,6 +2202,10 @@ export class AuthorizationService {
         });
         return null;
       }
+
+      if (expectedNonce !== undefined &&
+          (!/^[A-Za-z0-9_-]{43}$/.test(expectedNonce) || payload.nonce !== expectedNonce ||
+           typeof payload.exp !== 'number' || !Number.isFinite(payload.exp) || typeof payload.iat !== 'number' || !Number.isFinite(payload.iat) || payload.iat > Date.now() / 1000 + 60)) return null;
 
       // Validate expiration
       if (typeof payload.exp === 'number' && Date.now() >= payload.exp * 1000) {

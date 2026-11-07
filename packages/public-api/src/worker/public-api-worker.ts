@@ -1,5 +1,5 @@
 import { privateDevOriginEnv } from '../auth/private-dev-origin';
-import { createAccountAuthRoutes, createNativeAccountAuthRoutes } from '../auth/provider-routes';
+import { createAccountAuthRoutes, createNativeAccountAuthRoutes, handleBuiltinNativeCallback } from '../auth/provider-routes';
 import { deploymentPolicy, validateDeploymentEnvironment, isConfiguredInstallationHostname, isSameHostedEnvironmentOrigin, type DeploymentEnv } from '../auth/deployment';
 import { getAppBaseUrl } from './remote-access/http-security';
 import { isLoopbackHostname, loadStaticChatTemplate } from './remote-access/static-shell';
@@ -885,6 +885,11 @@ app.on('HEAD', '/favicon.png', c => serveRemoteDeviceSurfaceAsset(c));
 // exists. Serve only document navigations here; every other /oauth request stays
 // behind the consolidated API authentication boundary.
 app.on(['GET', 'HEAD'], '/oauth/callback', async c => {
+  if (c.req.method === 'GET') {
+    const native = await handleBuiltinNativeCallback(c.req.raw, c.env, 'google',
+      async (request, context) => userManagementApp.fetch(request, {...c.env, __aglitNativeBuiltin: context}, c.executionCtx));
+    if (native) return native;
+  }
   c.header('Cache-Control', 'no-store');
   c.header('Referrer-Policy', 'no-referrer');
   try {
@@ -1165,6 +1170,9 @@ async function handleDemoRequest(c: any) {
 // Apple uses response_mode=form_post, so this receives a POST with form data
 // We need to redirect the user back to the appropriate client with the tokens
 app.post('/auth/apple/callback', async c => {
+  const native = await handleBuiltinNativeCallback(c.req.raw, c.env, 'apple',
+    async (request, context) => userManagementApp.fetch(request, {...c.env, __aglitNativeBuiltin: context}, c.executionCtx));
+  if (native) return native;
   try {
     const formData = await c.req.formData();
 

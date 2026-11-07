@@ -1,6 +1,7 @@
 import { privateDevAccountValue } from '../../../types/src/private-dev-account';
 import {browserAccountServerOrigin,browserAccountServerHeaders,clearBrowserAccountServerSession,accountServerFetch} from '../config/browserAccountServer';
 import { resolvePublicAccountOrigin } from '../config/publicAccountOrigin';
+import { getPublicAppOrigin } from '../config/service-endpoints';
 import { mobileNativeRuntimeBridge } from '../api/private-native-runtime';
 import { customerHostBridge } from '../api/customer-host-transport';
 import { setRemoteUserEmail } from '../config/api';
@@ -16,6 +17,7 @@ import {
   getLocalAppPublicOrigin,
   getLocalOAuthCallbackOrigin,
   getProductionAppOrigin,
+  isHostedEnvironmentAppHostname,
   isLocalDevHostname,
   type User as UserType,
 } from '@aglit-ai/types';
@@ -155,7 +157,7 @@ const resolveRedirectBase = (): string => {
     return getLocalOAuthCallbackOrigin();
   }
 
-  return getProductionAppOrigin();
+  return getPublicAppOrigin();
 };
 
 const getOAuthRedirectUri = (): string => {
@@ -178,8 +180,10 @@ const buildBrowserHostedLoginUrl = (
   }
 
   const hostname = window.location.hostname.trim().toLowerCase();
+  // Private environments serve the existing provider modal on this document.
+  if (isHostedEnvironmentAppHostname(hostname)) return null;
   const isLocalBrowserShell = isLocalDevHostname(hostname);
-  const loginBaseUrl = isLocalBrowserShell ? getLocalAppPublicOrigin() : getProductionAppOrigin();
+  const loginBaseUrl = isLocalBrowserShell ? getLocalAppPublicOrigin() : getPublicAppOrigin();
   const loginUrl = new URL('/', loginBaseUrl);
   if (isRemoteBrowserContext() || customerHostBridge()) {
     loginUrl.searchParams.set(

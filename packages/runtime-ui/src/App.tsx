@@ -17,6 +17,7 @@ import {
   RemoteTwoFactorChallenge,
   type TranslationKey,
   isBrowserHostedAppHostname,
+  isHostedEnvironmentAppHostname,
 } from '@aglit-ai/types';
 import { RemoteSecurityCodeDialog } from './components/settings/RemoteSecurityCodeDialog';
 import { RemoteSecurityCodeContent } from './components/settings/RemoteSecurityCodeContent';
@@ -26,6 +27,7 @@ import type { ScreenOverlayState } from '../../desktop-app/shared/native/screen-
 import analyticsService from './analytics';
 import { typedApi } from './api/desktop-api';
 import { CompanyEmailLoginDialog } from './components/CompanyEmailLoginDialog';
+import { SettingsLoginDialog } from './components/settings/SettingsLoginDialog';
 import { ErrorToastContainer } from './components/ErrorToast';
 import { installEmployeeChatLinkInterceptor } from './components/employeeChatLinkNavigation';
 import { ToastContainer } from './components/ToastNotification';
@@ -204,6 +206,7 @@ export default function App(props: AppProps = {}) {
   // Handle them before bootstrap can choose a default employee and erase redirectTo.
   if (
     isHostedBrowser &&
+    !isHostedEnvironmentAppHostname(window.location.hostname) &&
     window.location.pathname === '/' &&
     new URLSearchParams(window.location.search).get('login') === '1'
   ) {
@@ -232,6 +235,18 @@ function HostedLoginHandoff() {
     window.location.replace(buildRemoteWorkspaceHomepageLoginUrl(window.location.href));
   }, []);
   return <div className="aglit-remote-loading-mark" aria-label="Opening login" />;
+}
+
+function PrivateEnvironmentLoginDialog({ onSuccess }: { onSuccess: () => void }) {
+  const auth = useAuth();
+  const completed = useRef(false);
+  useEffect(() => {
+    if (!auth.user) { completed.current = false; return; }
+    if (auth.isAuthResolved && !completed.current) { completed.current = true; onSuccess(); }
+  }, [auth.user, auth.isAuthResolved, onSuccess]);
+  return <SettingsLoginDialog isOpen enabledProviders={['google', 'apple']}
+    isSigningIn={auth.isSigningIn} onGoogleSignIn={auth.signIn} onAppleSignIn={auth.signInWithApple}
+    onXSignIn={auth.signInWithX} onFacebookSignIn={auth.signInWithFacebook} onMicrosoftSignIn={auth.signInWithMicrosoft} />;
 }
 
 function RemoteScopedApp() {
@@ -265,6 +280,7 @@ function RemoteScopedApp() {
     !isElectronDesktopContext() &&
     typeof window !== 'undefined' &&
     isBrowserHostedAppHostname(window.location.hostname) &&
+    !isHostedEnvironmentAppHostname(window.location.hostname) &&
     remote.status === 'needs_email' &&
     remote.showLoginDialog;
 
@@ -295,7 +311,9 @@ function RemoteScopedApp() {
           />
         ) : null}
         {remote.showLoginDialog && !shouldRedirectBrowserHostedRemoteLogin ? (
-          <div className="fixed inset-0 z-[60] flex items-center justify-center bg-white/78 p-4 backdrop-blur-[6px]">
+          isHostedEnvironmentAppHostname(window.location.hostname) ? (
+            <PrivateEnvironmentLoginDialog onSuccess={remote.onLoginSuccess} />
+          ) : <div className="fixed inset-0 z-[60] flex items-center justify-center bg-white/78 p-4 backdrop-blur-[6px]">
             <CompanyEmailLoginDialog
               isOpen={remote.showLoginDialog}
               onSuccess={remote.onLoginSuccess}
@@ -633,7 +651,8 @@ function AppShell({
   const isNativeHostWindow = Boolean(privateNativeRuntimeBridge());
   const isBrowserHostedAppShell = !isDesktop && !isNativeHostWindow && isBrowserHostedAppContext();
   const shouldRedirectBrowserHostedLogin =
-    isBrowserHostedAppShell && !remoteScoped && isAuthResolved && !isAuthenticated;
+    isBrowserHostedAppShell && !isHostedEnvironmentAppHostname(window.location.hostname) &&
+    !remoteScoped && isAuthResolved && !isAuthenticated;
   const remoteRuntime = typeof window !== 'undefined' ? getRemoteRuntime() : null;
   const isWorkspaceRemoteContext =
     typeof window !== 'undefined' &&

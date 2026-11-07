@@ -112,7 +112,10 @@ async function start(directory,state=path.join(os.homedir(),'.aglit-ai/staging')
    if(pathname==='/__aglit_staging_revision'&&['GET','HEAD'].includes(req.method)){
     res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'});res.end(req.method==='HEAD'?undefined:JSON.stringify({version:2,origin:ORIGIN,sourceSha:artifact.sourceSha,artifactSha256,engine:artifact.engine,qualificationOnly:true,licenseMode:artifact.licenseMode,services:artifact.services}));return;
    }
-   const file=staticFile(pathname,req);
+   // Native transaction callbacks belong to the canonical API handler; ordinary
+   // browser OAuth callbacks still load the trusted renderer. No auth is done here.
+   const nativeCallback=pathname==='/oauth/callback'&&(new URL(req.url,ORIGIN).searchParams.get('state')?.startsWith('aglit-native.')||String(req.headers.cookie||'').includes('aglit_native_google='));
+   const file=nativeCallback?null:staticFile(pathname,req);
    if(file){
     if(!artifact.files[file]){res.writeHead(503,{'cache-control':'no-store'});res.end('Staging renderer unavailable');return;}
     const absolute=path.join(directory,file),stat=fs.statSync(absolute),html=file.endsWith('.html');
