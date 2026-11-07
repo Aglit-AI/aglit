@@ -1806,7 +1806,7 @@ function assertExportedIpaApnsEnvironment(ipaPath) {
     if (artifactBundleId !== bundleId || !/^\d+\.\d+\.\d+$/.test(version) || !/^\d+$/.test(appVersion)) {
       throw new Error('Exported IPA app identity or version is invalid');
     }
-    require('../../../scripts/mobile/ios-scene-lifecycle.cjs').validateArchive({ appPath, expectedBundleId: artifactBundleId, expectedVersion: version, expectedBuild: appVersion, kind: artifactBundleId === 'ai.aglit.mobile.dev' ? 'development' : 'production' });
+    require('../../../scripts/mobile/ios-scene-lifecycle.cjs').validateArchive({ appPath, expectedBundleId: artifactBundleId, expectedVersion: version, expectedBuild: appVersion, kind: artifactBundleId === 'ai.aglit.mobile.dev' ? 'development' : artifactBundleId === 'ai.aglit.mobile.staging' ? 'staging' : 'production' });
     return { bundleId: artifactBundleId, version, build: appVersion };
   } finally {
     fs.rmSync(inspectRoot, { recursive: true, force: true });
