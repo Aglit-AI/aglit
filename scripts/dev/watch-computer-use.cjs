@@ -35,7 +35,8 @@ let pending=true,running=false,closing=false,timer,launcher;
 // Normal Dev follows source changes; --once remains one bounded native update.
 const followNativeChanges = values['reload-native'] && !values.once;
 let nativeReloadRequested = values['reload-native'];
-let servingInputs=null,buildingInputs=null;
+let servingInputs=null,buildingInputs=null,adoptedHashes=null;
+const pendingFiles=new Set();
 const ownedGenerations=[];
 function reclaim(directory){
  const base=path.join(root,'watched-generations');
@@ -78,6 +79,11 @@ function acquire(){
 }
 if(!acquire()){log('Existing source watcher preserved');process.exit(0);}
 process.on('exit',()=>{try{if(JSON.parse(fs.readFileSync(lock,'utf8')).id===ownership.id)fs.unlinkSync(lock);}catch{}});
+function fileHash(file){
+ try{return createHash('sha256').update(fs.readFileSync(file)).digest('hex');}
+ catch(error){if(error.code==='ENOENT')return null;throw error;}
+}
+function unchanged(file){return adoptedHashes && Object.hasOwn(adoptedHashes,file) && adoptedHashes[file]===fileHash(file);}
 function inputHashes(inputs){
  const files=new Set(inputs);
  const scan=directory=>{for(const entry of fs.readdirSync(directory,{withFileTypes:true})){
@@ -89,11 +95,12 @@ function inputHashes(inputs){
  // list its own configuration in the application import graph.
  for(const relative of ['packages/desktop-app/scripts','packages/desktop-app/shared','packages/types/schema'])scan(path.join(source,relative));
  files.add(__filename);files.add(path.join(source,'scripts/dev/run-computer-use.cjs'));
- return Object.fromEntries([...files].sort().map(file=>[file,createHash('sha256').update(fs.readFileSync(file)).digest('hex')]));
+ return Object.fromEntries([...files].sort().map(file=>[file,fileHash(file)]));
 }
-function currentSourceMatches(){
+function currentSourceMatches(state){
  if(!servingInputs)return false;
  try{const entry=JSON.parse(fs.readFileSync(path.join(root,'source-app/package.json'),'utf8')).main;
+  if(state?.sourceEntry!==entry)return false;
   const saved=JSON.parse(fs.readFileSync(path.resolve(path.dirname(entry),'../../source-input-hashes.json'),'utf8'));
   return JSON.stringify(saved)===JSON.stringify(inputHashes(servingInputs));
  }catch{return false;}
@@ -160,7 +167,13 @@ async function retire(){
  }
  return originalPids().length > 0;
 }
-async function rebuild(){if(running||closing)return;running=true;pending=false;
+async function rebuild(){if(running||closing)return;
+ // Sync can report unchanged bytes, or a burst can revert before the debounce.
+ // Compare against the generation confirmed running, never an unadopted candidate.
+ if(pendingFiles.size && [...pendingFiles].every(unchanged)){
+  pendingFiles.clear();pending=false;log('Source bytes unchanged; keeping running app');return;
+ }
+ pendingFiles.clear();running=true;pending=false;
  let directory,prepared=false;
  try{await replacementAdmission();directory=path.join(root,'watched-generations',randomUUID());
   ownedGenerations.push(directory);
@@ -190,11 +203,12 @@ async function rebuild(){if(running||closing)return;running=true;pending=false;
    if(values.once)launcher.unref();
   }
   const deadline=Date.now()+90000;let ready=false;
-  while(Date.now()<deadline&&!closing){const state=await current(true);if(state){const owners=listenerPids();if(owners.length!==1||owners[0]!==state.pid){await wait(1000);continue;}const descriptor=JSON.parse(fs.readFileSync(config,'utf8'));let response;try{response=await fetch(descriptor.httpBaseUrl+'/system/security/remote-sessions',{headers:{'x-aglit-sdk-authorization':descriptor.token},signal:AbortSignal.timeout(5000)});}catch{await wait(1000);continue;}if(!response.ok){await wait(1000);continue;}ready=true;log('Running watched generation PID '+state.pid+' from '+directory);break;}await wait(1000);}
+  while(Date.now()<deadline&&!closing){const state=await current(true);if(state){const owners=listenerPids();if(state.sourceEntry!==path.join(directory,'desktop-app/electron/main.js')||owners.length!==1||owners[0]!==state.pid){await wait(1000);continue;}const descriptor=JSON.parse(fs.readFileSync(config,'utf8'));let response;try{response=await fetch(descriptor.httpBaseUrl+'/system/security/remote-sessions',{headers:{'x-aglit-sdk-authorization':descriptor.token},signal:AbortSignal.timeout(5000)});}catch{await wait(1000);continue;}if(!response.ok){await wait(1000);continue;}ready=true;log('Running watched generation PID '+state.pid+' from '+directory);break;}await wait(1000);}
   if(!ready)throw Error('Replacement readiness pending; inspect source startup logs');
   nativeReloadRequested=followNativeChanges;pending=false;
   log(followNativeChanges ? 'Native update complete; guarded source watching continues' : 'Native update complete; running app preserved');
   servingInputs=buildingInputs;
+  adoptedHashes=JSON.parse(fs.readFileSync(path.join(directory,'source-input-hashes.json'),'utf8'));
   // Only this watcher's retired payloads are reclaimed, after exact native PID
   // and listener readiness. Keep one preceding successful candidate for review.
   while(ownedGenerations.length>2)reclaim(ownedGenerations[0]);
@@ -208,13 +222,13 @@ async function rebuild(){if(running||closing)return;running=true;pending=false;
 // Renderer changes remain on Vite Fast Refresh; server/native changes compile before normal reload.
 const roots=['packages/desktop-app/api/src','packages/desktop-app/electron','packages/desktop-app/shared','packages/desktop-app/scripts','packages/runtime-api','packages/crypto/src','packages/types/src','packages/types/schema','packages/public-api-client/src','packages/sdk/src','packages/host-setup-shared/src'];
 const watcher=require('chokidar').watch(roots.map(p=>path.join(source,p)),{ignoreInitial:true,ignored:p=>/(?:^|[/\\])(?:node_modules|dist|generated|\.git)(?:[/\\]|$)/.test(p)});
-watcher.on('all',(event,file)=>{if(!['add','change','unlink'].includes(event))return;if(running){changedDuringBuild.add(file);return;}if(!affectsGeneration(file)){log('Unused source; keeping running app: '+path.relative(source,file));return;}if(!nativeReloadRequested){log('Explicit native reload required; running app preserved: '+path.relative(source,file));return;}log(event+' '+path.relative(source,file));pending=true;clearTimeout(timer);timer=setTimeout(rebuild,1000);});
+watcher.on('all',(event,file)=>{if(!['add','change','unlink'].includes(event))return;if(running){changedDuringBuild.add(file);return;}if(!affectsGeneration(file)){log('Unused source; keeping running app: '+path.relative(source,file));return;}if(unchanged(file))return;if(!nativeReloadRequested){log('Explicit native reload required; running app preserved: '+path.relative(source,file));return;}log(event+' '+path.relative(source,file));pendingFiles.add(file);pending=true;clearTimeout(timer);timer=setTimeout(rebuild,1000);});
 watcher.on('error',e=>log('Watch error: '+e.message));
 async function stopObserving(){closing=true;clearTimeout(timer);await watcher.close();launcher?.unref();log('Watcher stopped; running app preserved');}
 for(const signal of ['SIGTERM','SIGINT'])process.on(signal,stopObserving);
 log('Watching canonical source '+source);
 watcher.once('ready',()=>{
-if(values['reload-native']){void (async()=>{if(await current(true)&&currentSourceMatches()){pending=false;nativeReloadRequested=followNativeChanges;log('Current native source already adopted');if(values.once)await stopObserving();}else await rebuild();})().catch(async error=>{log(error.message);if(values.once){process.exitCode=1;await stopObserving();}});}
+if(values['reload-native']){void (async()=>{const state=await current(true);if(state&&currentSourceMatches(state)){pending=false;nativeReloadRequested=followNativeChanges;adoptedHashes=inputHashes(servingInputs);log('Current native source already adopted');if(values.once)await stopObserving();}else await rebuild();})().catch(async error=>{log(error.message);if(values.once){process.exitCode=1;await stopObserving();}});}
 else log('Automatic generation replacement disabled. Registered source-API paths own HMR; use --reload-native only for an explicit native restart.');
 });
 
