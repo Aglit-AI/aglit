@@ -224,7 +224,7 @@ async function rebuild(){if(running||closing)return;running=true;pending=false;
   try{const selected=JSON.parse(fs.readFileSync(path.join(root,'source-app/package.json'),'utf8')).main;
    if(!prepared&&directory&&fs.existsSync(directory)&&!path.resolve(selected).startsWith(directory+path.sep))reclaim(directory);
   }catch(error){log('Candidate retained: '+error.message);}
- }finally{for(const file of changedDuringBuild)if(nativeReloadRequested&&affectsGeneration(file)){pending=true;pendingFiles.add(file);}changedDuringBuild.clear();buildingInputs=null;running=false;if(values.once&&(!nativeReloadRequested||prepared)){if(nativeReloadRequested)process.exitCode=1;await stopObserving();}else if(pending&&!closing)timer=setTimeout(rebuild,1000);}
+ }finally{for(const file of changedDuringBuild)if(nativeReloadRequested&&affectsGeneration(file)){pending=true;pendingFiles.add(file);}changedDuringBuild.clear();buildingInputs=null;running=false;if(values.once){if(nativeReloadRequested)process.exitCode=1;await stopObserving();}else if(pending&&!closing)timer=setTimeout(rebuild,1000);}
 }
 // Renderer changes remain on Vite Fast Refresh; server/native changes compile before normal reload.
 const roots=['packages/desktop-app/api/src','packages/desktop-app/electron','packages/desktop-app/shared','packages/desktop-app/scripts','packages/runtime-api','packages/crypto/src','packages/types/src','packages/types/schema','packages/public-api-client/src','packages/sdk/src','packages/host-setup-shared/src'];
