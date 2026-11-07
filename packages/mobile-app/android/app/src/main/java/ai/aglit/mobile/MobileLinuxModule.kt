@@ -29,7 +29,7 @@ class MobileLinuxModule(private val context: ReactApplicationContext) : ReactCon
   private val previews = Executors.newCachedThreadPool()
   private val previewCapacity = Semaphore(8)
   private val computers = linkedMapOf<String, Computer>()
-  private val runtime = File(context.noBackupFilesDir, "OnDeviceNative")
+  private val runtime = File(context.noBackupFilesDir, "OnDeviceNative").canonicalFile
   private val nativeDirectory = File(context.applicationInfo.nativeLibraryDir)
   @Volatile private var closed = false
   private var tools: File? = null
@@ -58,12 +58,13 @@ class MobileLinuxModule(private val context: ReactApplicationContext) : ReactCon
     val port = 20000 + slot
     @Volatile var deleted = false
   }
-  private class Job(val process: Process, val group: Int, val cwd: String, val cwdFile: File) {
+  private class Job(val process: Process, val group: Int, val cwd: String, val cwdFile: File, val exitFile: File) {
     val started = android.os.SystemClock.elapsedRealtime()
     var output = ""
     var truncated = false
     @Volatile var drained = false
     @Volatile var exit: Int? = null
+    var shellFinishedAt: Long? = null
     @Synchronized fun append(text: String) {
       truncated = truncated || output.length + text.length > 32768
       output = (output + text).takeLast(32768)
@@ -228,13 +229,14 @@ class MobileLinuxModule(private val context: ReactApplicationContext) : ReactCon
     require(cwd.startsWith("/") && cwd.length <= 512 && cwd.none { it.code < 32 }) { "Absolute working directory required" }
     val token = UUID.randomUUID().toString().replace("-", "")
     val cwdFile = File(computer.temporary, ".cwd-$token")
+    val exitFile = File(computer.temporary, ".exit-$token")
     val usr = installTools()
-    val wrapper = "trap 'pwd -P > \"$2\"' EXIT\neval -- \"$1\""
+    val wrapper = "trap 'status=$?; pwd -P > \"$2\"; printf \"%s\" \"\$status\" > \"$3\"' EXIT\neval -- \"$1\""
     val args = listOf(File(nativeDirectory, "libaglit_computer_launcher.so").path,
       File(nativeDirectory, "libaglit_tool_bin_proot.so").path,
       "-b", "${usr.path}:/usr", "-b", "${usr.path}:/data/data/com.termux/files/usr",
       "-b", "${computer.home.path}:/home/mobile", "-b", "${computer.temporary.path}:/tmp",
-      "-w", cwd, "/usr/bin/bash", "--noprofile", "--norc", "-c", wrapper, "aglit", command, "/tmp/${cwdFile.name}")
+      "-w", cwd, "/usr/bin/bash", "--noprofile", "--norc", "-c", wrapper, "aglit", command, "/tmp/${cwdFile.name}", "/tmp/${exitFile.name}")
     val builder = ProcessBuilder(args).directory(computer.home).redirectErrorStream(true)
     builder.environment().apply {
       clear()
@@ -257,7 +259,7 @@ class MobileLinuxModule(private val context: ReactApplicationContext) : ReactCon
     if (!receipt.startsWith("AGLIT_PROCESS_GROUP=") || group == null || group <= 1) {
       process.destroy(); error("Native command did not return its process receipt")
     }
-    val job = Job(process, group, cwd, cwdFile)
+    val job = Job(process, group, cwd, cwdFile, exitFile)
     computer.jobs[token] = job; computer.groups[token] = group
     readers.execute {
       try {
@@ -273,7 +275,13 @@ class MobileLinuxModule(private val context: ReactApplicationContext) : ReactCon
     require(token.matches(Regex("[a-f0-9]{32}")))
     val job = computer.jobs[token] ?: error("Command expired or belongs to another computer")
     if (request.getString("action") == "cancel" || android.os.SystemClock.elapsedRealtime() - job.started > 600000) stop(computer, token)
-    val code = if (job.drained) job.exit else null
+    // PRoot must remain alive to trace background children after Bash exits.
+    // Complete the command from Bash's own receipt while retaining its group
+    // for later agent deletion. Give the output reader one poll to drain.
+    val shellExit = if (job.exitFile.isFile && job.exitFile.length() <= 16) job.exitFile.readText().trim().toIntOrNull() else null
+    if (shellExit != null && job.shellFinishedAt == null) job.shellFinishedAt = android.os.SystemClock.elapsedRealtime()
+    val code = if (job.drained && job.exit != null) job.exit else
+      if (shellExit != null && android.os.SystemClock.elapsedRealtime() - job.shellFinishedAt!! >= 200) shellExit else null
     val cwd = if (code != null && job.cwdFile.isFile) runCatching {
       job.cwdFile.readText().trim().also { require(it.startsWith("/") && it.length <= 512 && it.none { c -> c.code < 32 }) }
     }.getOrDefault(job.cwd) else job.cwd
@@ -281,7 +289,7 @@ class MobileLinuxModule(private val context: ReactApplicationContext) : ReactCon
       JSONObject().put("text", job.output).put("exit_code", code ?: JSONObject.NULL)
         .put("cwd", cwd).put("truncated", job.truncated).also { job.output = ""; job.truncated = false }
     }
-    if (code != null) { computer.jobs.remove(token); job.cwdFile.delete() }
+    if (code != null) { computer.jobs.remove(token); job.cwdFile.delete(); job.exitFile.delete() }
     return result
   }
   private fun removeTree(root: File) {
@@ -296,7 +304,11 @@ class MobileLinuxModule(private val context: ReactApplicationContext) : ReactCon
     })
   }
   private fun delete(computer: Computer): JSONObject {
-    computer.groups.keys.toList().forEach { stop(computer, it) }
+    val groups = computer.groups.toMap()
+    groups.keys.forEach { stop(computer, it) }
+    val deadline = android.os.SystemClock.elapsedRealtime() + 5000
+    while (groups.any { (token, group) -> groupAlive(group, token) } && android.os.SystemClock.elapsedRealtime() < deadline) Thread.sleep(20)
+    check(groups.none { (token, group) -> groupAlive(group, token) }) { "Computer background process did not stop" }
     computer.jobs.values.forEach { check(it.process.waitFor(5, TimeUnit.SECONDS)) { "Computer command did not stop" } }
     require(computer.root.canonicalPath == File(runtime, "computers/${computer.scope}").absolutePath) { "Unsafe computer deletion path" }
     removeTree(computer.root)

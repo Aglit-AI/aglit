@@ -31,13 +31,17 @@ file tools. npm's cache and global prefix are inside that computer's home.
 Packaged tools and libraries are shared across computers; provider setup remains
 owned by the existing native provider service.
 
-Commands retain bounded output, polling and cancellation. They own native process
-groups, including ordinary background children. The first implementation remains
+Commands retain bounded output, polling and cancellation. Foreground commands
+keep the existing ten-minute execution bound. A Bash completion receipt lets
+background commands return while their native process groups remain tracked;
+for example, `node server.cjs >/tmp/server.log 2>&1 &`. Deletion stops those groups
+before removing the computer’s folders. The first implementation remains
 command-oriented with closed stdin, rather than a fully interactive PTY.
 Conventional local port 8000 is mapped to a different loopback port for each
 computer. Other ports keep native behavior; use port 8000 for the existing preview.
-The browser origin and HttpOnly capability cookie are still issued by the native
-adapter. The proxy checks the cookie before forwarding and removes it before
+The browser maps `http://localhost:8000` and saved VM preview addresses to this
+computer’s owned bridge. The browser origin and HttpOnly capability cookie are
+still issued by the native adapter. The proxy checks the cookie before forwarding and removes it before
 sending the request to project code. It does not expose a command HTTP endpoint.
 
 The existing employee deletion flow retires tool/session access, then stops the
