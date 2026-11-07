@@ -30,14 +30,7 @@ const entryPoints = {
   // only the fixed guest-service adapter, never these generation entrypoints.
   'customer-mac-guest-worker': path.join(electronDir, 'customer-mac-guest-worker.ts'),
   'customer-windows-guest-worker': path.join(electronDir, 'customer-windows-guest-worker.ts'),
-  'conversation-search-worker': path.join(
-    packageDir,
-    'api',
-    'src',
-    'services',
-    'chat',
-    'conversation-search-worker.ts'
-  ),
+  'conversation-search-worker': path.resolve(packageDir, '../runtime-api/src/node/conversations/conversation-search-worker.ts'),
   main: path.join(electronDir, 'main.ts'),
   'runtime-supervisor': path.join(electronDir, 'runtime-supervisor.ts'),
   'runtime-native-entry': path.join(electronDir, 'runtime-native-entry.ts'),

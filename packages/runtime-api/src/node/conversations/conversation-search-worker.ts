@@ -1,6 +1,6 @@
 import * as path from 'node:path';
 import { parentPort, workerData } from 'node:worker_threads';
-import type { Database as DatabaseType } from 'better-sqlite3';
+import type { SearchDatabase as DatabaseType } from './conversation-search-bindings';
 import { ConversationSearchIndex } from './conversation-search-index';
 
 if (!parentPort) throw new Error('Conversation search must run in a worker thread');

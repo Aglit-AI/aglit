@@ -1,16 +1,16 @@
-import { canonicalStoredEmployeeId } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
-import type { Database as DatabaseType } from 'better-sqlite3';
+import { canonicalStoredEmployeeId } from '../identity/installed-employee-identity';
+import type { SearchDatabase as DatabaseType } from './conversation-search-bindings';
 import { createHash } from 'node:crypto';
 import * as fs from 'fs';
 import * as path from 'path';
-import type { FileStorageManager } from '../core/file-storage-manager';
-import { stripPastedTags } from '@aglit-ai/runtime-api/node/conversations/history-text-utils';
+import type { HistoryStorage as FileStorageManager } from './history-runtime-bindings';
+import { stripPastedTags } from './history-text-utils';
 import {
   getSessionTimelineLastModified,
   hasSessionTimelineEntries,
   readRecentSessionTimelineEntries,
-} from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
-import { readSessionEmployeeIdFromPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
+} from './session-timeline-log';
+import { readSessionEmployeeIdFromPath } from './session-path-resolver';
 
 const VERBOSE_SEARCH_LOGS = process.env.AGLIT_VERBOSE_SEARCH_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_SEARCH_LOGS

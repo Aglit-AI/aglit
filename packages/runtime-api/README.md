@@ -72,6 +72,12 @@ path resolution and stored-data redaction are runtime responsibilities, applied
 after transport admission. This Node implementation is not a React Native module;
 mobile continues to use the portable provider session store and history policies.
 
+Conversation search indexing, deduplication and worker lifecycle also live in
+`node/conversations`. Desktop supplies the admitted SQLite addon and packaged
+worker path, current employee names and native-history search capability. The
+worker consumes the same runtime timeline reader and canonical owner resolver;
+it does not import Desktop services or copy provider transcripts.
+
 `provider/session-todos` owns todo state transitions, proof-review/reopen records,
 summary and finalization checks over a device-supplied persistence capability.
 The Node todo store supplies files and UUIDs; Desktop only registers that store.
