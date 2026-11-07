@@ -76,6 +76,14 @@ export interface components {
             inviterEmail: string;
             inviterName: string;
             welcome: string;
+            team: {
+                teamName: string;
+                managerName: string;
+                /** Format: email */
+                managerEmail: string;
+                /** Format: email */
+                managerMailboxEmail?: string;
+            };
             /** @enum {string} */
             environment?: "development" | "production";
             /** Format: uuid */

@@ -1,13 +1,12 @@
+import { customerPhoneScope } from '../../../../devices/customer-phone-scope';
+import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { container } from 'tsyringe';
 import { normalizeRegisteredDeviceCatalog } from '@aglit-ai/types/device-registration';
 import { FileStorageManager } from '../../../../core/file-storage-manager';
-import { getManagedWorkspaceDeviceAssignments } from '../../../../workspace/workspace-service';
 import {
   resolveEmployeeDeviceInventory,
   selectEmployeeInventoryAssignments,
 } from '../../../../devices/registered-device-service';
-import { resolveWorkspaceScope } from './workspace-scope';
-import { managedRuntimeCatalog as registeredDeviceCatalog } from '../../../../core/managed-runtime-data';
 import * as fs from 'fs';
 import * as crypto from 'crypto';
 import * as os from 'os';
@@ -27,9 +26,9 @@ const passwordResultText = (result: Record<string, unknown>): string => {
     case 'credential_not_configured':
       return 'No saved credential is configured for this account. Save a credential for this account or sign in manually.';
     case 'credential_policy_denied':
-      return 'No usable saved credential is available for this account in this workspace. Sign in manually to continue.';
+      return 'No usable saved credential is available for this account on this device. Sign in manually to continue.';
     case 'authenticated_credential_scope_required':
-      return 'Sign in to Aglit and select the account’s workspace before using saved credentials.';
+      return 'Sign in to Aglit on the enrolled device before using saved credentials.';
     case 'credential_transfer_policy_denied':
       return 'App-password transfer is not configured for this account and these browser tabs. Configure the account’s transfer access before retrying.';
     case 'execution_cancelled':
@@ -48,19 +47,6 @@ type CredentialRecord = {
   login?: unknown;
   password?: unknown;
   providers?: Record<string, unknown>;
-};
-
-type IosDeviceCredentialRecord = {
-  name?: unknown;
-  udid?: unknown;
-  bundleId?: unknown;
-  passcode?: unknown;
-};
-
-type ManagedDeviceCredentialRecord = {
-  deviceId?: unknown;
-  deviceName?: unknown;
-  iosDevices?: unknown;
 };
 
 const toNonEmptyString = (value: unknown): string | null => {
@@ -167,56 +153,19 @@ const resolveAccountsPath = (deviceId: string): string | null => {
   return null;
 };
 
-const resolveManagedDeviceRegistryPath = (): string | null => {
-  const explicitPath = toNonEmptyString(process.env.AGLIT_MANAGED_DEVICE_REGISTRY_FILE);
-  if (explicitPath) {
-    return path.resolve(explicitPath);
-  }
-
-  let current = process.cwd();
-  for (let depth = 0; depth < 8; depth += 1) {
-    const candidate = path.join(
-      current,
-      'packages',
-      'pipeline', 'data', 'managed-device-registry.json'
-    );
-    if (fs.existsSync(candidate)) {
-      return candidate;
-    }
-    const parent = path.dirname(current);
-    if (parent === current) {
-      break;
-    }
-    current = parent;
-  }
-
-  return null;
-};
-
 /** Tool execution authentication is enforced before this adapter. Resolve device
- * credentials only within the persisted session workspace and code assignment. */
+ * credentials only within the current enrolled employee attachment inventory. */
 const readManagedIosPasscode = async (
   requestedUsername: string,
   context?: ToolExecutionContext
 ): Promise<{ username: string; password: string; source: string } | null> => {
   if (!context?.employeeId || !context.sessionId) return null;
   const storage = container.resolve(FileStorageManager);
-  const scope = await resolveWorkspaceScope(storage, {}, context);
-  // Default workspace selection is presentation convenience, not secret scope.
-  if (scope.workspaceIdSource !== 'device' || !scope.workspaceId) return null;
-  const hostDeviceId = resolveDeviceId();
-  const assignments = await getManagedWorkspaceDeviceAssignments(storage, scope.workspaceId);
-  const deviceScope = {
-    workspaceId: scope.workspaceId,
-    employeeId: context.employeeId,
-    primaryLaptopDeviceId: hostDeviceId,
-  };
-  const inventory = resolveEmployeeDeviceInventory(
-    registeredDeviceCatalog,
-    selectEmployeeInventoryAssignments(assignments, deviceScope),
-    deviceScope
-  );
-  const catalog = normalizeRegisteredDeviceCatalog(registeredDeviceCatalog);
+  const local = await customerPhoneScope(storage, context.employeeId);
+  if (!local) return null;
+  const hostDeviceId = getLocalSessionDeviceId();
+  const inventory = resolveEmployeeDeviceInventory(local.registry, local.assignments, local.scope);
+  const catalog = normalizeRegisteredDeviceCatalog(local.registry);
   const requested = requestedUsername.toLowerCase();
   const candidates = inventory.devices.flatMap(device => {
     if (device.platform !== 'ios') return [];
@@ -245,30 +194,10 @@ const readManagedIosPasscode = async (
   const envUdid = toNonEmptyString(process.env.AGLIT_IOS_DEVICE_UDID);
   const envPasscode = toNonEmptyString(process.env.AGLIT_IOS_DEVICE_PASSCODE);
   if (envPasscode && envUdid === connection.udid) {
+    await local.scope.assertCurrent();
     return { username: device.displayName, password: envPasscode, source: 'environment' };
   }
-  // Legacy registry remains a private credential store during migration. It no
-  // longer supplies device selection, employee assignment, or transport routing.
-  const registryPath = resolveManagedDeviceRegistryPath();
-  if (!registryPath || !fs.existsSync(registryPath)) return null;
-  const payload: unknown = JSON.parse(fs.readFileSync(registryPath, 'utf8'));
-  const records = Array.isArray(payload) ? (payload as ManagedDeviceCredentialRecord[]) : [];
-  const secrets = records.flatMap(record => {
-    if (toNonEmptyString(record.deviceId) !== hostDeviceId) return [];
-    const entries = Array.isArray(record.iosDevices)
-      ? (record.iosDevices as IosDeviceCredentialRecord[])
-      : [];
-    return entries.filter(entry => toNonEmptyString(entry.udid) === connection.udid);
-  });
-  if (secrets.length !== 1) return null;
-  const passcode = toNonEmptyString(secrets[0].passcode);
-  return passcode
-    ? {
-        username: device.displayName,
-        password: passcode,
-        source: 'registered-device:' + device.deviceId,
-      }
-    : null;
+  return null;
 };
 
 const readManagedCredential = (
@@ -353,17 +282,10 @@ export const readManagedSystemCredential = async (
 ): Promise<{ username: string; password: string; source: string } | null> => {
   if (!context?.employeeId || !context.sessionId) return null;
   const storage = container.resolve(FileStorageManager);
-  const scope = await resolveWorkspaceScope(storage, {}, context);
-  if (scope.workspaceIdSource !== 'device' || !scope.workspaceId) return null;
-  const deviceId = resolveDeviceId();
-  const assignments = await getManagedWorkspaceDeviceAssignments(storage, scope.workspaceId);
-  if (!assignments.some(assignment =>
-    assignment.employeeId === context.employeeId && assignment.primaryLaptopDeviceId === deviceId
-  )) return null;
-  const catalog = normalizeRegisteredDeviceCatalog(registeredDeviceCatalog);
-  if (!catalog.devices.some(device => device.descriptor.deviceId === deviceId &&
-    device.workspaceIds.includes(scope.workspaceId!) &&
-    ['mac', 'win', 'linux'].includes(device.descriptor.platform ?? ''))) return null;
+  const local = await customerPhoneScope(storage, context.employeeId);
+  if (!local) return null;
+  const deviceId = getLocalSessionDeviceId();
+  await local.scope.assertCurrent();
   const username = os.userInfo().username;
   if (requestedUsername && requestedUsername !== username) return null;
   const accountsPath = resolveAccountsPath(deviceId);
@@ -381,6 +303,7 @@ export const readManagedSystemCredential = async (
     return configuredUsername === username && password ? [{ username, password }] : [];
   });
   if (matches.length !== 1) return null;
+  await local.scope.assertCurrent();
   return { ...matches[0], source: `managed-device-system:${deviceId}` };
 };
 

@@ -6629,16 +6629,9 @@ export class TaskSchedulerService {
         container.resolve(FileStorageManager),
         deviceId
       );
-      const { requireConfiguredTeamId } = await import(
-        '../tool/first-party-providers/system/tools/workspace-scope'
-      );
-      // Task definitions strip retired workspace selectors. Maintenance ownership
-      // must agree with the runtime's canonical team, never caller/task metadata.
-      const configuredTeamId = await requireConfiguredTeamId(container.resolve(FileStorageManager));
       if (
         owner.deviceId !== deviceId ||
         persistedTask.systemTaskKey !== `daily-device-maintenance:${owner.deviceId}` ||
-        configuredTeamId !== owner.workspaceId ||
         configuredEmployeeId !== owner.employeeId
       ) {
         throw new InvalidTaskDefinitionError(

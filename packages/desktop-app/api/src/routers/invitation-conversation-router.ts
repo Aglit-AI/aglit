@@ -1,3 +1,5 @@
+import { container } from 'tsyringe';
+import { EmployeeManagementService } from '../services/agent/employee-management-service';
 import type { Request, Response } from 'express';
 import { verifyRemoteWorkerIdentity } from '../utils/remote-worker-identity';
 import {
@@ -30,9 +32,12 @@ export function invitationConversationHandler(options: {
     )
       return res.status(403).json({ error: 'Verified invitation worker required' });
     try {
+      const installed = await container.resolve(EmployeeManagementService).getInstalledEmployeeScope(options.localDeviceId());
+      if (!installed) throw new InvitationRuntimeError('Installed invitation employee required', 403);
       const input = validateInvitationRuntimeInput(
         req.decryptedBody ?? req.body,
-        options.localDeviceId()
+        options.localDeviceId(),
+        installed.employeeId
       );
       const deps = options.dependencies();
       if (input.action === 'deliver') {

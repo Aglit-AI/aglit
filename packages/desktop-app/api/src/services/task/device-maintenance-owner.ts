@@ -1,16 +1,23 @@
+import { container } from 'tsyringe';
 import type { FileStorageManager } from '../core/file-storage-manager';
-import { resolveKeyBoundEmployeeScope } from '../devices/employee-device-scope';
-import { getManagedWorkspaceAgent } from '../workspace/workspace-service';
+import { EmployeeManagementService } from '../agent/employee-management-service';
+import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import type { DeviceMaintenanceOwner } from './default-device-tasks';
 
-/** The enrolled laptop assignment and scoped profile own identity, not the requester. */
+/** Maintenance belongs to this installation's persisted employee and original device key. */
 export async function resolveDeviceMaintenanceOwner(
   storage: FileStorageManager,
   deviceId: string
 ): Promise<DeviceMaintenanceOwner> {
-  const scope = await resolveKeyBoundEmployeeScope(storage, deviceId);
-  if (!scope) throw new Error('Unique enrolled device owner unavailable');
-  const agent = await getManagedWorkspaceAgent(storage, scope.workspaceId, scope.employeeId);
-  if (!agent?.name?.trim()) throw new Error('Canonical device agent profile unavailable');
-  return { ...scope, agentName: agent.name.trim() };
+  if (getLocalSessionDeviceId() !== deviceId) throw new Error('Original maintenance device required');
+  const employees = container.resolve(EmployeeManagementService);
+  const scope = await employees.getInstalledEmployeeScope(deviceId);
+  if (!scope) throw new Error('Installed maintenance employee unavailable');
+  const employee = await employees.getInstalledEmployee();
+  if (employee.id !== scope.employeeId || !employee.name?.trim())
+    throw new Error('Installed maintenance profile changed');
+  const current = await employees.getInstalledEmployeeScope(deviceId);
+  if (JSON.stringify(current) !== JSON.stringify(scope) || getLocalSessionDeviceId() !== deviceId)
+    throw new Error('Installed maintenance owner changed');
+  return { deviceId, employeeId: employee.id, agentName: employee.name.trim() };
 }

@@ -4,7 +4,6 @@ export const DEVICE_MAINTENANCE_KEY_PREFIX = 'daily-device-maintenance:';
 
 export type DeviceMaintenanceOwner = {
   deviceId: string;
-  workspaceId: string;
   employeeId: string;
   agentName: string;
 };

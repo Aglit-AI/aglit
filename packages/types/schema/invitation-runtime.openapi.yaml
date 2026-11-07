@@ -66,6 +66,7 @@ components:
           inviterEmail,
           inviterName,
           welcome,
+          team,
         ]
       properties:
         action: { type: string, enum: [read, prepare, deliver] }
@@ -79,6 +80,15 @@ components:
         inviterEmail: { type: string, format: email, maxLength: 254 }
         inviterName: { type: string, maxLength: 120 }
         welcome: { type: string, minLength: 1, maxLength: 10000 }
+        team:
+          type: object
+          additionalProperties: false
+          required: [teamName, managerName, managerEmail]
+          properties:
+            teamName: { type: string, minLength: 1, maxLength: 254 }
+            managerName: { type: string, minLength: 1, maxLength: 120 }
+            managerEmail: { type: string, format: email, maxLength: 254 }
+            managerMailboxEmail: { type: string, format: email, maxLength: 254 }
         environment: { type: string, enum: [development, production] }
         deliveryAttempt: { type: string, format: uuid }
       allOf:

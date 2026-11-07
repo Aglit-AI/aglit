@@ -1804,6 +1804,8 @@ export function createInvitationBootstrapRuntime(
       action,
       sessionId,
       invitationId: member.invitationId,
+      team: { teamName: team.teamName, managerName: team.managerName, managerEmail: team.managerEmail,
+        ...(team.managerMailboxEmail ? {managerMailboxEmail: team.managerMailboxEmail} : {}) },
       inviterEmail: member.invitedBy || actorEmail,
       inviterName: member.inviterName || actorEmail,
       welcome,
