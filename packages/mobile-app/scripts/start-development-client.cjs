@@ -32,8 +32,10 @@ function start(output) {
   if (env.EXPO_PUBLIC_ENVIRONMENT_IOS !== 'development' || env.EXPO_PUBLIC_API_BASE_URL_IOS !== `${origins.appOrigin}/api` || env.EXPO_PACKAGER_PROXY_URL !== manifest.metroOrigin || env.EXPO_NO_DOTENV !== '1') throw Error('Private development endpoints required');
   // Missing/broken Watchman must use the directory-pruning Node crawler,
   // rather than system find walking every native build before filtering it.
-  const watchman = spawnSync('watchman', ['list-capabilities', '--output-encoding=json', '--no-pretty', '--no-spawn'], {env, timeout: 15000, stdio: 'ignore'});
-  if (watchman.status !== 0) env.AGLIT_METRO_USE_WATCHMAN = '0';
+  if (env.AGLIT_METRO_USE_WATCHMAN === undefined) {
+    const watchman = spawnSync('watchman', ['list-capabilities', '--output-encoding=json', '--no-pretty', '--no-spawn'], {env, timeout: 15000, stdio: 'ignore'});
+    if (watchman.status !== 0 && watchman.error?.code !== 'ETIMEDOUT') env.AGLIT_METRO_USE_WATCHMAN = '0';
+  }
   Object.assign(env, {NODE_ENV: 'development', EXPO_OFFLINE: '1', EXPO_NO_TELEMETRY: '1', TMPDIR: path.join(output, 'metro-tmp')});
   fs.mkdirSync(env.TMPDIR, {recursive: true, mode: 0o700});
   // One worker runs transforms inside Metro's HTTP process; two keep it responsive.
