@@ -42,16 +42,13 @@ iOS/Android native startup. Missing physical access is Blocked, never Pass.
    channel. TestFlight processing, certification and update availability can be
    pending. Keep the original task and continuation; do not report success while
    waiting. A candidate unavailable through its permitted channel stays Blocked.
-   Desktop canaries use the existing **Host-owned guest CLI** inside that same
-   VM. If the exact candidate is not installed, use its supported
-   `update --check --channel canary` entrypoint first; the offered runtime version
-   must match the admitted predecessor. Then run `update --channel canary` and
-   verify the installed source/build/artifact binding. Enable `updates on` for
-   this existing guest so later canaries self-update. If it already has the exact
-   candidate, verify it and enable its updater without reinstalling.
-   A busy updater stays pending in this same task. Missing guest CLI/native-owner
-   binding is Blocked; never run a physical Computer Use bootstrap, create another
-   profile/employee, or replace the retained Host to bypass it.
+   Desktop canaries use the existing Host-owned guest CLI, configured once for
+   the canary channel with automatic updates enabled. The CLI adopts published
+   pairs itself; Pipelines has no separate install/update workflow. QA waits for
+   the admitted candidate and verifies the actual installed binding before tests.
+   Preserve the original Host, VM, account and profile. Missing CLI/native-owner
+   binding or a different installed candidate is Blocked, never a substitute
+   installation or a passing result.
 4. Read the installed version/build and original source/artifact binding. For a
    Desktop run, this is the guest Desktop candidate inside the existing Host/VM;
    record the retained TestFlight/Store Host build separately. For Host/mobile,
