@@ -1868,7 +1868,9 @@ try {
   // Use @aglit-ai-dev for development builds to separate from production logs
   if (process.platform === 'darwin') {
     const isDevMode = isDevModeEarly();
-    const logOrgDir = isDevMode ? '@aglit-ai-dev' : '@aglit-ai';
+    const logOrgDir = desktopEnvironment
+      ? `@aglit-ai-${desktopEnvironment.environment}`
+      : isDevMode ? '@aglit-ai-dev' : '@aglit-ai';
     const logDir = isCustomerVmOnlyHost()
       ? path.join(app.getPath('userData'), 'logs')
       : path.join(os.homedir(), 'Library', 'Logs', logOrgDir, 'desktop-app');
