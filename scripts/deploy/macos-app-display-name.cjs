@@ -8,6 +8,10 @@ function directory(file){const s=fs.lstatSync(file);need(s.isDirectory()&&!s.isS
 const exists=file=>{try{fs.lstatSync(file);return true;}catch(error){if(error.code==='ENOENT')return false;throw error;}};
 function dictionary(file){const s=fs.lstatSync(file);need(s.isFile()&&!s.isSymbolicLink()&&s.nlink===1&&s.size<=1048576);const value=JSON.parse(execFileSync('/usr/bin/plutil',['-convert','json','-o','-',file],{encoding:'utf8',timeout:10000,maxBuffer:1048576}));need(value&&typeof value==='object'&&!Array.isArray(value));return value;}
 function identity(flavor){
+ if(flavor==='desktop-dev'||flavor==='desktop-staging'){
+  const value=require('../../packages/desktop-app/shared/desktop-environment.cjs').descriptor(flavor.slice('desktop-'.length));
+  return{name:value.productName,bundle:value.appId,display:value.productName};
+ }
  need(flavor===undefined||flavor==='mac-app-store'||flavor==='computer-use');
  return flavor==='mac-app-store'?{name:'Aglit',bundle:'ai.aglit.mobile',display:'Aglit Mini Computer'}:{name:'Aglit AI',bundle:'ai.aglit.desktop',display:flavor==='computer-use'?'Aglit Computer Use':'Aglit Mini Computer'};
 }
