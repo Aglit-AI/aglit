@@ -334,7 +334,7 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
         throw Error('Original native settings scope required');
       // The final check() below revalidates the original owner before binding settings authority.
     }
-    const localDeviceMetrics=local&&!managed&&payload.params.name==='p1_system'&&toolAction==='computer_metrics';
+    const localDeviceMetrics=(local||!!installed)&&!managed&&payload.params.name==='p1_system'&&toolAction==='computer_metrics';
     if(localDeviceMetrics){
       const sessionId=payload.context?.sessionId;
       if(params.employeeId!==receipt.employeeId||payload.context?.employeeId!==receipt.employeeId||
