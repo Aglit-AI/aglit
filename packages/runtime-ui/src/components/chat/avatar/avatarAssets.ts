@@ -5,7 +5,25 @@ const bundledFemaleLucasGif = new URL('../../../assets/avatars/lucas-female-idle
 const bundledFemaleLucas = new URL('../../../assets/avatars/lucas-female-v1.png', import.meta.url).href;
 const bundledOfficeBackground = new URL('../../../assets/avatars/lucas-office-v1.png', import.meta.url).href;
 
+const bundledExpressions: Record<string, string> = {
+  '/models/lucas-male-idle-v3.gif': new URL('../../../assets/avatars/lucas-male-idle-v3.gif', import.meta.url).href,
+  '/models/lucas-male-looking-v3.gif': new URL('../../../assets/avatars/lucas-male-looking-v3.gif', import.meta.url).href,
+  '/models/lucas-male-listening-v3.gif': new URL('../../../assets/avatars/lucas-male-listening-v3.gif', import.meta.url).href,
+  '/models/lucas-male-thinking-v3.gif': new URL('../../../assets/avatars/lucas-male-thinking-v3.gif', import.meta.url).href,
+  '/models/lucas-male-happy-v3.gif': new URL('../../../assets/avatars/lucas-male-happy-v3.gif', import.meta.url).href,
+  '/models/lucas-male-frowning-v3.gif': new URL('../../../assets/avatars/lucas-male-frowning-v3.gif', import.meta.url).href,
+  '/models/lucas-male-surprised-v3.gif': new URL('../../../assets/avatars/lucas-male-surprised-v3.gif', import.meta.url).href,
+  '/models/lucas-female-idle-v3.gif': new URL('../../../assets/avatars/lucas-female-idle-v3.gif', import.meta.url).href,
+  '/models/lucas-female-looking-v3.gif': new URL('../../../assets/avatars/lucas-female-looking-v3.gif', import.meta.url).href,
+  '/models/lucas-female-listening-v3.gif': new URL('../../../assets/avatars/lucas-female-listening-v3.gif', import.meta.url).href,
+  '/models/lucas-female-thinking-v3.gif': new URL('../../../assets/avatars/lucas-female-thinking-v3.gif', import.meta.url).href,
+  '/models/lucas-female-happy-v3.gif': new URL('../../../assets/avatars/lucas-female-happy-v3.gif', import.meta.url).href,
+  '/models/lucas-female-frowning-v3.gif': new URL('../../../assets/avatars/lucas-female-frowning-v3.gif', import.meta.url).href,
+  '/models/lucas-female-surprised-v3.gif': new URL('../../../assets/avatars/lucas-female-surprised-v3.gif', import.meta.url).href,
+};
+
 export function avatarAssetSource(url: string): string {
+  if (bundledExpressions[url]) return bundledExpressions[url];
   // The shared UI bundles its default character on web, Desktop, Host and mobile.
   if (url === '/models/lucas-transparent-idle-v2.gif') return bundledLucasGif;
   if (url === '/models/lucas-female-idle-v1.gif') return bundledFemaleLucasGif;
