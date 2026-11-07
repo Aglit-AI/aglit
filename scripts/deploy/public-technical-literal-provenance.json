@@ -41,7 +41,7 @@
       "role": "startup-log-template-boundary",
       "category": "developer-profile",
       "sourcePath": "packages/desktop-app/electron/main.ts",
-      "sourceSnippet": "            console.log(`🤖 Agent endpoints: http://${host}:${port}/agents/*`);\n            console.log(`👤 User endpoints: http://${host}:${port}/users/*`);\n            console.log(`💬 Chat endpoints: http://${host}:${port}/chats/*`);",
+      "sourceSnippet": "            console.log(`\ud83e\udd16 Agent endpoints: http://${host}:${port}/agents/*`);\n            console.log(`\ud83d\udc64 User endpoints: http://${host}:${port}/users/*`);\n            console.log(`\ud83d\udcac Chat endpoints: http://${host}:${port}/chats/*`);",
       "sourceSnippetSha256": "6c6b0c12acce703f4064f37ebf5eee17e9289a2145007ee82752fbcf80a6c429",
       "context": "}/users/*`),console.log(`\\u{1F4AC} Chat endpoints: http://${",
       "contextSha256": "558543e9676263dd392162d896b2f846d54c0bb7d91623c32b8f22daa3142aae",
@@ -516,6 +516,18 @@
       "matchOffset": 38,
       "matchBytes": 10,
       "matchSha256": "76b3a3ca8dc2b6e9a52929f390b67c0e7e96cb2c71d508b994f1b791e511aaeb"
+    },
+    {
+      "role": "generated-microsoft-drive-conflict-behavior",
+      "category": "email-address",
+      "sourcePath": "packages/root-workspace/src/tools/custom_web_microsoft_365/actions/generated/impl.ts",
+      "sourceSnippet": "'@microsoft.graph.conflictBehavior': 'rename'",
+      "sourceSnippetSha256": "e7133f3dadd1796e36c65ead7ef2360b0f113d8786148fc3a84718bf1af5771f",
+      "context": "'@microsoft.graph.conflictBehavior': 'rename'",
+      "contextSha256": "e7133f3dadd1796e36c65ead7ef2360b0f113d8786148fc3a84718bf1af5771f",
+      "matchOffset": 0,
+      "matchBytes": 34,
+      "matchSha256": "7eb6327c36aa5a561bba10676c7df9c876fba3a466bcd279d2b1d678cf1727f8"
     }
   ]
 }
