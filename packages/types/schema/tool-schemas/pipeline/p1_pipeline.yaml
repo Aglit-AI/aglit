@@ -1,0 +1,306 @@
+{
+  "p1_pipeline": {
+    "displayName": "Pipelines",
+    "description": "Inspect and manage pipelines on the explicitly selected authorized computer. UI and agents share the same device-owned controller, tool approval policy, and authenticated account scope. Writes require the exact account owner; repository holds, run revisions, native admission and production approval gates remain enforced. Device and employee routing use the normal tool execution envelope; there is no separate pipeline pairing.",
+    "x_aglit_ai_autoexecute": [
+      "get",
+      "get_run",
+      "list",
+      "list_runs",
+      "log"
+    ],
+    "inputSchema": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "action"
+          ],
+          "properties": {
+            "action": {
+              "type": "string",
+              "const": "list"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "pipelineId"
+          ],
+          "properties": {
+            "action": {
+              "type": "string",
+              "const": "get"
+            },
+            "pipelineId": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9._:-]{1,200}$"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "pipelineId"
+          ],
+          "properties": {
+            "action": {
+              "type": "string",
+              "const": "list_runs"
+            },
+            "pipelineId": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9._:-]{1,200}$"
+            },
+            "before": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9._:-]{1,200}$"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "pipelineId",
+            "runId"
+          ],
+          "properties": {
+            "action": {
+              "type": "string",
+              "const": "get_run"
+            },
+            "pipelineId": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9._:-]{1,200}$"
+            },
+            "runId": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9._:-]{1,200}$"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "pipelineId",
+            "runId",
+            "commandId"
+          ],
+          "properties": {
+            "action": {
+              "type": "string",
+              "const": "log"
+            },
+            "pipelineId": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9._:-]{1,200}$"
+            },
+            "runId": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9._:-]{1,200}$"
+            },
+            "commandId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024,
+              "pattern": "^[a-zA-Z0-9._:-]{1,200}(?:/[a-zA-Z0-9._:-]{1,200})*$"
+            },
+            "attemptId": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9._:-]{1,200}$"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "repositoryUrl"
+          ],
+          "properties": {
+            "action": {
+              "type": "string",
+              "const": "register_repository"
+            },
+            "repositoryUrl": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048
+            },
+            "branch": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "name": {
+              "type": "string",
+              "maxLength": 120
+            },
+            "held": {
+              "type": "boolean"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "repositoryId",
+            "expectedRevision",
+            "expectedHold"
+          ],
+          "properties": {
+            "action": {
+              "type": "string",
+              "const": "release_admission_hold"
+            },
+            "repositoryId": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9._:-]{1,200}$"
+            },
+            "expectedRevision": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "expectedHold": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "pipelineId",
+            "commandId",
+            "enabled",
+            "expectedRevision"
+          ],
+          "properties": {
+            "action": {
+              "type": "string",
+              "const": "set_gate"
+            },
+            "pipelineId": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9._:-]{1,200}$"
+            },
+            "commandId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024,
+              "pattern": "^[a-zA-Z0-9._:-]{1,200}(?:/[a-zA-Z0-9._:-]{1,200})*$"
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "expectedRevision": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "pipelineId",
+            "runId",
+            "commandId",
+            "attemptId"
+          ],
+          "properties": {
+            "action": {
+              "type": "string",
+              "const": "retry_command"
+            },
+            "pipelineId": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9._:-]{1,200}$"
+            },
+            "runId": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9._:-]{1,200}$"
+            },
+            "commandId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024,
+              "pattern": "^[a-zA-Z0-9._:-]{1,200}(?:/[a-zA-Z0-9._:-]{1,200})*$"
+            },
+            "attemptId": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9._:-]{1,200}$"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "pipelineId",
+            "requestId",
+            "sourceCommit",
+            "expectedRunId"
+          ],
+          "properties": {
+            "action": {
+              "type": "string",
+              "const": "request_run"
+            },
+            "pipelineId": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9._:-]{1,200}$"
+            },
+            "requestId": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9._:-]{1,200}$"
+            },
+            "sourceCommit": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{40}$"
+            },
+            "expectedRunId": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[a-zA-Z0-9._:-]{1,200}$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "type": "object",
+      "discriminator": {
+        "propertyName": "action"
+      }
+    },
+    "outputSchema": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  }
+}
