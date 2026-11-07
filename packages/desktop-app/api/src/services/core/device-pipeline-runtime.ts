@@ -151,7 +151,13 @@ export function getDevicePipelineRuntime(): Service {
   legacyEvidence = evidence;
   let agent: ReturnType<typeof createDevicePipelineAgentAdapter> | undefined;
   const agentRuntime = () => agent ??= createDevicePipelineAgentAdapter();
-  const stateRoot = path.join(os.homedir(), '.aglit-ai', 'pipelines', 'device');
+  // Preserve the original Computer Use queue. Other app profiles own their
+  // own queue; Staging must never claim the production worker's SQLite lease.
+  const storage = container.resolve<FileStorageManager>('StorageManager');
+  const scoped = require('../../../../shared/desktop-environment.cjs').packagedDescriptor();
+  const stateRoot = process.argv.includes('--computer-use') && !scoped
+    ? path.join(os.homedir(), '.aglit-ai', 'pipelines', 'device')
+    : path.join(storage.userDataPath, 'pipelines');
   const onError = () => console.warn('[Pipelines] Durable controller is waiting; existing work is preserved.');
   controller = createControllerSupervisor({
     stateRoot,

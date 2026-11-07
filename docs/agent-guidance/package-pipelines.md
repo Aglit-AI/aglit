@@ -40,6 +40,11 @@ Each independently deployed package owns one `.aglit/pipelines.yaml`. The versio
 
 Self-update defaults to true for every version-one config: omitting `selfUpdate` enables automatic runs when the registered Git branch changes this package or its config. The parser persists the normalized boolean, so no package needs an explicit opt-in. An admitted run keeps its frozen source/config; later observations coalesce to the latest pending source for that package while independent packages continue. Setting it false disables automatic new runs, while the current definition remains visible and an explicit New build can request it. Device controller software comes from the verified installed Desktop generation and its signed updater. The legacy PackageCD service runs its configured installed entry. Pipeline never creates controller source generations or Git worktrees; registering another repository never changes controller authority.
 
+Normal app profiles, including Staging, keep their queue beneath their own user
+data directory. The original production Computer Use installation retains its
+existing `~/.aglit-ai/pipelines/device` queue and history. Opening Staging must
+not acquire that production store's worker lease.
+
 ## Queue execution
 
 The scheduler observes each active run once per tick, records completed job
