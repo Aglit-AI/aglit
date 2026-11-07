@@ -22,6 +22,13 @@ export function computerBrowserUrl(raw: string, loopbackOrigin?: string): string
   const local = /^(localhost|127\.0\.0\.1)(:\d+)?([/?#]|$)/.test(raw);
   const url = new URL(raw.includes('://') ? raw : `${local ? 'http' : 'https'}://${raw}`);
   if (loopbackOrigin && url.protocol === 'http:' && url.hostname === 'localhost') url.hostname = '127.0.0.1';
+  // Android's native server and migrated VM bookmarks use this computer's
+  // authenticated preview bridge, never an arbitrary phone-loopback service.
+  if (loopbackOrigin && Platform.OS === 'android' && NativeModules.MobileLinuxModule?.runtimeKind === 'android-native' &&
+      url.protocol === 'http:' && url.hostname === '127.0.0.1' && !url.username && !url.password &&
+      (url.port === '8000' || (Number(url.port) >= 18976 && Number(url.port) <= 19007))) {
+    url.host = new URL(loopbackOrigin).host;
+  }
   if (url.protocol === 'aglit-workspace:' && url.host === 'preview' && !url.username && !url.password && !url.search && !url.hash && url.href.length <= 2048) return url.href;
   if (loopbackOrigin && url.protocol === 'http:' && !url.username && !url.password && url.href.length <= 2048 && url.origin === loopbackOrigin) return url.href;
   if ((url.protocol !== 'https:' && !(Platform.OS === 'ios' && url.protocol === 'http:')) || !url.hostname || url.username || url.password) throw new Error(Platform.OS === 'ios' ? 'Enter an HTTP or HTTPS website address' : 'Enter an HTTPS website address');
