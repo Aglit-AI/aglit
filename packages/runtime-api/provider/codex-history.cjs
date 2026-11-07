@@ -82,6 +82,26 @@ class CodexHistory {
     };
   }
 
+  /** Filter under the admitted owner's policy before consuming visible offsets.
+   * Storage pointers, authorization and aggregate read budgets belong to adapters. */
+  async listAdmitted(options) {
+    const { count, admit, onPage, searchTerm } = options;
+    if (!Number.isSafeInteger(count) || count < 1 || typeof admit !== 'function' || typeof onPage !== 'function')
+      throw new Error('Invalid admitted native history page');
+    const summaries = [], cursors = new Set();
+    let cursor;
+    while (true) {
+      const page = await this.list({ limit: Math.min(50, count - summaries.length),
+        ...(cursor ? { cursor } : {}), ...(searchTerm !== undefined ? { searchTerm } : {}) });
+      await onPage(page.summaries.length);
+      for (const summary of page.summaries) if (await admit(summary)) summaries.push(summary);
+      if (!page.hasMore) return { summaries, exhausted: true };
+      if (summaries.length >= count) return { summaries, exhausted: false };
+      if (!page.nextCursor || cursors.has(page.nextCursor)) throw new Error('Invalid native history cursor');
+      cursor = page.nextCursor; cursors.add(cursor);
+    }
+  }
+
   async read(threadId, options = {}) {
     string(threadId, 'thread ID');
     const input = page(options);

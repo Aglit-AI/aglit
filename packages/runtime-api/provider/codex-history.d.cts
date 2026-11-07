@@ -14,6 +14,14 @@ export type CodexHistoryOwner = Omit<CodexHistoryBinding, 'version' | 'threadId'
   assertCurrent(): void | Promise<void>;
   request: CodexRequest;
 };
+export type CodexHistorySummary = Record<string, unknown> & {
+  id: string;
+  employeeId: string;
+  agentName: string;
+  title: string;
+  lastActivity: string;
+  sessionContext: Record<string, unknown>;
+};
 export type CodexHistoryPage = { cursor?: string | null; limit?: number; archived?: boolean };
 export function validateCodexHistoryBinding(binding: unknown, scope: Pick<CodexHistoryBinding,
   'originalDeviceId' | 'employeeId' | 'accountNamespace' | 'originalCodexHome'>): Readonly<CodexHistoryBinding>;
@@ -21,10 +29,16 @@ export class CodexHistory {
   constructor(owner: CodexHistoryOwner);
   list(options?: CodexHistoryPage & { searchTerm?: string }): Promise<{
     success: true;
-    summaries: Array<Record<string, unknown>>;
+    summaries: CodexHistorySummary[];
     nextCursor: string | null;
     hasMore: boolean;
   }>;
+  listAdmitted(options: {
+    count: number;
+    searchTerm?: string;
+    admit(summary: CodexHistorySummary): boolean | Promise<boolean>;
+    onPage(count: number): void | Promise<void>;
+  }): Promise<{ summaries: CodexHistorySummary[]; exhausted: boolean }>;
   read(threadId: string, options?: CodexHistoryPage): Promise<{
     conversation: Record<string, unknown>;
     nextCursor: string | null;

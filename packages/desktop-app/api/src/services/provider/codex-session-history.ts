@@ -612,15 +612,13 @@ export async function listNativeEmployeeConversations(storage: FileStorageManage
       } };
       const metadata = readConfig(path.join(scope.sessionPath, 'session-config.json')) ?? {};
       output[index] = await withNativeSessionHistory(scope, async (history, owner) => {
-        const summaries: any[] = [], cursors = new Set<string>();
-        let cursor: string | undefined, exhausted = false;
-        do {
-          const page = await history.list({ limit: Math.min(50, Math.max(1, desired - summaries.length)), ...(cursor ? { cursor } : {}),
-            ...(options.searchTerm !== undefined ? { searchTerm: options.searchTerm } : {}) });
-          consumed += page.summaries.length;
-          if (consumed > 2000) throw Error('Native recent history exceeds its read budget');
-          // Admission must precede pagination, otherwise hidden rows consume visible offsets.
-          summaries.push(...page.summaries.filter((summary: Record<string, unknown>) => {
+        const { summaries, exhausted } = await history.listAdmitted({
+          count: desired, searchTerm: options.searchTerm,
+          onPage: count => {
+            consumed += count;
+            if (consumed > 2000) throw Error('Native recent history exceeds its read budget');
+          },
+          admit: summary => {
             if (typeof summary.id !== 'string' || !safeId(summary.id)) throw Error('Native chat identity is unavailable');
             const pointer = readConfig(storage.getFullFilePath(['sessions', summary.id, 'session-config.json'], { ensureParent: false }));
             // A global native thread can already belong to a retained employee.
@@ -628,12 +626,9 @@ export async function listNativeEmployeeConversations(storage: FileStorageManage
             if (pointer && (pointer.employeeId !== scope.employeeId || pointer.deviceId !== scope.originalDeviceId ||
                 pointer.nativeHistorySourceSessionId !== scope.sourceSessionId || pointer.nativeCodexHistory?.threadId !== summary.id)) return false;
             return !options.canReadSession || options.canReadSession(summary.id, employeeId);
-          }));
-          if (!page.hasMore) { exhausted = true; break; }
-          if (summaries.length >= desired) { nativeHasMore = true; break; }
-          if (!page.nextCursor || cursors.has(page.nextCursor)) throw Error('Invalid native history cursor');
-          cursor = page.nextCursor; cursors.add(cursor);
-        } while (true);
+          },
+        });
+        if (!exhausted) nativeHasMore = true;
         // A sole native thread is unambiguous; never choose the latest of forks.
         if (!options.searchTerm && !scope.deviceNative && !metadata.nativeCodexHistory && exhausted && summaries.length === 1) {
           const result = await owner.request('thread/read', { threadId: summaries[0].id, includeTurns: false });
