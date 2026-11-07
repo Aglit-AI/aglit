@@ -22,10 +22,10 @@ beforeEach(() => {
 });
 afterEach(() => { jest.useRealTimers(); });
 
-function row() {
+function row(autoScrollAfterMs?: number) {
   const select = jest.fn();
   const view = render(<button onClick={select}>
-    <HoverScrollTitle holdToScroll pixelsPerSecond={18}>
+    <HoverScrollTitle autoScrollAfterMs={autoScrollAfterMs} holdToScroll pixelsPerSecond={18}>
       <span>MacBook Pro</span><span>iPhone 17</span><span>Bambu printer</span>
     </HoverScrollTitle>
   </button>);
@@ -91,4 +91,36 @@ it('does not animate short rows or reduced-motion users', () => {
   Object.defineProperty(viewport, 'clientWidth', { configurable: true, value: 300 });
   fireEvent.pointerEnter(viewport, { pointerType: 'mouse' });
   expect(animate).not.toHaveBeenCalled();
+});
+
+it('starts automatically after three seconds without a hover or hold', () => {
+  row(3000);
+  act(() => jest.advanceTimersByTime(2999));
+  expect(animate).not.toHaveBeenCalled();
+  act(() => jest.advanceTimersByTime(1));
+  expect(animate).toHaveBeenCalledTimes(1);
+});
+it('keeps an automatic animation running across equivalent inventory rerenders', () => {
+  const { rerender } = row(3000);
+  act(() => jest.advanceTimersByTime(3000));
+  rerender(<button><HoverScrollTitle autoScrollAfterMs={3000} holdToScroll pixelsPerSecond={18}>
+    <span>MacBook Pro</span><span>iPhone 17</span><span>Bambu printer</span>
+  </HoverScrollTitle></button>);
+  expect(animate).toHaveBeenCalledTimes(1);
+  expect(cancel).not.toHaveBeenCalled();
+});
+it('does not keep an automatic timer after the menu row unmounts', () => {
+  const { unmount } = row(3000);
+  act(() => jest.advanceTimersByTime(1500));
+  unmount();
+  act(() => jest.advanceTimersByTime(3000));
+  expect(animate).not.toHaveBeenCalled();
+});
+it('keeps ordinary employee taps working while automatically scrolling', () => {
+  const { viewport, select } = row(3000);
+  act(() => jest.advanceTimersByTime(3000));
+  fireEvent.pointerDown(viewport, touch);
+  fireEvent.pointerUp(viewport, touch);
+  fireEvent.click(viewport);
+  expect(select).toHaveBeenCalledTimes(1);
 });

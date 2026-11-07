@@ -9,6 +9,7 @@ import {
 
 import { MonitorSmartphone } from 'lucide-react';
 
+import { deviceDesktopPreviewSource } from '../chat/live-stream/deviceDesktopPreview';
 import { StreamPreviewThumbnailFrame } from '../chat/live-stream/StreamPreviewThumbnailFrame';
 import { DesktopPlatformIcon, normalizeDesktopPlatform } from '../chat/shared/DesktopPlatformIcon';
 import { isDeviceLatestFrameRequest } from '../shared/deviceLatestFrame';
@@ -42,7 +43,14 @@ export const normalizeDevicePreviewSrc = (
       url.searchParams.set('deviceId', options.deviceId);
     }
 
+    const legacyDevicePreview = deviceDesktopPreviewSource(options.deviceId, '', false, [url.pathname]);
+    if (legacyDevicePreview) {
+      const canonical = new URL(legacyDevicePreview, baseOrigin);
+      url.pathname = '/remote-access/api' + canonical.pathname;
+      url.searchParams.set('captureMode', 'cached');
+    }
     if (
+      legacyDevicePreview ||
       url.pathname === '/remote-access/api/session-assets/root-agent/device-latest-frame/desktop/latest.png' ||
       url.pathname === '/remote-access/api/session-assets/sessions/device-latest-frame/desktop/latest.png'
     ) {
@@ -130,7 +138,7 @@ export function EmployeeStreamThumbnail({
     Boolean(src && isDeviceLatestFrameRequest(src) && inViewport)
   );
   const displayedSource = useRef<{ source: string | null | undefined; url: string | undefined }>(undefined);
-  if (inViewport && pageVisible) {
+  if (inViewport && (pageVisible || displayedSource.current?.source !== src)) {
     displayedSource.current = {
       source: src,
       url: src ? appendEmployeePreviewRefreshParam(src, refreshVersion) : undefined,
@@ -178,7 +186,12 @@ export function EmployeeStreamThumbnail({
 export function resolveEmployeeDesktopPreview(
   device: RemoteHeaderDeviceOption
 ): { src: string | null } {
-  const rawPreview = device.lastDesktopFrameUrl?.trim();
+  const rawPreview = device.lastDesktopFrameUrl?.trim() || (
+    device.deviceId?.trim()
+      ? '/session-assets/sessions/device-latest-frame/desktop/latest.png?' +
+        new URLSearchParams({ deviceId: device.deviceId, captureMode: 'cached' }).toString()
+      : ''
+  );
   return {
     src:
       rawPreview
