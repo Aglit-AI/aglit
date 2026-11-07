@@ -478,6 +478,13 @@ async function update({check = false, channel} = {}) {
         writeJson(pendingFile, prepared);
       });
     }
+    return await activatePreparedUpdate({prepared, installed, cli, cancelled, selected, policy});
+  } finally { unlock(); }
+}
+// Registry and owned local builds share the same idle handoff, continuity
+// acknowledgement and rollback transaction. Local activation publishes nothing.
+async function activatePreparedUpdate({prepared, installed, cli, cancelled, selected, policy}) {
+    const pendingFile = path.join(installation.root, 'pending-update.json');
     const {candidate, runtime} = prepared; validatePointer(candidate);
     need(runtime.executable.startsWith(path.join(installation.root, 'runtimes') + path.sep), 'Invalid staged Desktop generation');
     installation.canonical(runtime.executable); installation.verifyRuntime(runtime.executable, runtime); cancelled();
@@ -548,8 +555,39 @@ async function update({check = false, channel} = {}) {
       writeJson(path.join(installation.root, 'update-recovery.json'), {...before, rolledBack: restored});
       throw Error(restored ? 'Updated Desktop failed; previous runtime restored with the original profile' : 'Update stopped; previous runtime and recovery receipt preserved');
     }
+}
+async function updateFromBuild(buildReceipt) {
+  need(process.platform === 'darwin', 'Local signed build updates currently require macOS');
+  const capsule = path.dirname(buildReceipt), id = path.basename(capsule);
+  need(/^[a-f0-9-]{36}$/.test(id) && buildReceipt === path.join(os.homedir(), '.aglit-ai/pipelines/release-artifacts/.package-operations-desktop-app', id, 'built-package-receipt.json'), 'Select the original local build receipt');
+  const built = privateJson(buildReceipt), operation = privateJson(path.join(capsule, 'operation.json'));
+  need(operation.kind === 'aglit-native-package-build-operation-v1' && operation.packageName === 'desktop-app' && operation.platform === 'mac' && operation.id === id && operation.state === 'built' && operation.builtReceiptSha256 === sha(fs.readFileSync(buildReceipt)) &&
+    operation.source === built.source && operation.plannedOutputs?.outputDirectory === built.directory && built.platform === 'mac' && built.windowsSigningPolicy === 'signed' &&
+    /^\d+\.\d+\.\d+$/.test(built.version) && /^[a-f0-9]{40}$/.test(built.source), 'Completed original signed build required');
+  const zip = built.assets?.find(asset => asset.name === 'Aglit.AI-' + built.version + '-mac-arm64.zip');
+  need(zip && Number.isSafeInteger(zip.size) && zip.size > 0 && zip.size <= 2 * 1024 ** 3 && /^[a-f0-9]{64}$/.test(zip.sha256), 'Original signed archive receipt required');
+  const archive = path.join(built.directory, zip.name); installation.canonical(archive);
+  const archiveStat = fs.lstatSync(archive); need(archiveStat.isFile() && archiveStat.nlink === 1 && archiveStat.size === zip.size, 'Original archive size differs');
+  const digest = crypto.createHash('sha512'); for await (const bytes of fs.createReadStream(archive)) digest.update(bytes);
+  const asset = {...zip, sha512: digest.digest('base64')};
+  const bundle = {release: {version: built.version, sourceCommit: built.source}, asset, chunks: [{...asset, archive}]};
+  const unlock = lock(path.join(installation.root, 'updating.lock')); need(unlock, 'An update is already running');
+  try {
+    await recoverActivation(true);
+    const installed = installation.readInstallation(), current = state(), policy = settings(), selected = current.channel;
+    need(current.current && compareVersions(built.version, installed.version) > 0, 'Local build must advance the installed runtime'); validatePointer(current.current);
+    const cancelled = () => { const fresh = settings(); need(fresh.channel === selected && !fs.existsSync(path.join(installation.root, 'updater-stop.json')) && !(fresh.revision !== policy.revision && !fresh.automatic), 'Update cancelled before activation'); };
+    const generations = path.join(installation.root, 'runtimes'); fs.mkdirSync(generations, {recursive:true, mode:0o700});
+    let prepared;
+    await require('./staging-directory.cjs').withStagingDirectory(generations, built.version + '-', async generation => {
+      const runtime = await installation.stageRuntime(bundle, path.join(generation, 'runtime')); cancelled();
+      prepared = {kind:'aglit-cli-pending-update-v1', cliVersion:current.current.version, runtimeVersion:runtime.version, previousArchive:installed.sha256, candidate:current.current, runtime};
+      writeJson(path.join(installation.root, 'pending-update.json'), prepared);
+    });
+    return await activatePreparedUpdate({prepared, installed, cli: {version: current.current.version}, cancelled, selected, policy});
   } finally { unlock(); }
 }
+
 async function stopWorker() {
   if (!fs.existsSync(installation.root)) return;
   installation.privateRoot(); const marker = path.join(installation.root, 'updater-stop.json');
@@ -586,4 +624,4 @@ function ensureWorker(runtimePid) {
   if (installation.miniComputer) env.AGLIT_CLI_MINI_COMPUTER = '1';
   const child = spawn(process.execPath, [script, String(runtimePid)], {detached: true, windowsHide: true, env, stdio: ['ignore', log, log]}); child.on('error', () => {}); child.unref(); fs.closeSync(log);
 }
-module.exports = {compareVersions, state, initialize, delegate, manifest, bootstrap, adoptBootstrap, status, update, automatic, ensureWorker, stopWorker, prepareUninstall, lock, writeJson, privateJson, live, stage, settings, runtimeStopped, rememberStatus, recoverActivation, runtimeVersion, runtimeTag, releaseManifests, validateInstalledGraph};
+module.exports = {updateFromBuild, compareVersions, state, initialize, delegate, manifest, bootstrap, adoptBootstrap, status, update, automatic, ensureWorker, stopWorker, prepareUninstall, lock, writeJson, privateJson, live, stage, settings, runtimeStopped, rememberStatus, recoverActivation, runtimeVersion, runtimeTag, releaseManifests, validateInstalledGraph};
