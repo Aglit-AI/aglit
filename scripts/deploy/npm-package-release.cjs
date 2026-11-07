@@ -99,6 +99,30 @@ function registryMetadata(value, manifest, receipt, tag = 'latest') {
   }
   privacy.assertPrivateIdentityAbsent(JSON.stringify({version, maintainers: value.maintainers, readme: value.readme}));
   const publicVersion = {...version}; delete publicVersion._npmUser; delete publicVersion.maintainers;
+  // npm's exact package ID and source-checked aliases are coordinates, not
+  // contacts. Validate their complete syntax and identity before removing only
+  // those fields from the generic byte scan; raw private-identity checks above remain.
+  need(version.name === '@aglit-ai/cli' && version.version === manifest.version, 'RELEASE_REGISTRY_IDENTITY');
+  if (Object.hasOwn(publicVersion, '_id')) {
+    need(publicVersion._id === '@aglit-ai/cli@' + manifest.version, 'RELEASE_REGISTRY_IDENTITY');
+    delete publicVersion._id;
+  }
+  for (const field of ['dependencies', 'optionalDependencies']) {
+    if (!Object.hasOwn(publicVersion, field)) continue;
+    const expected = manifest[field];
+    need(publicVersion[field] && typeof publicVersion[field] === 'object' && !Array.isArray(publicVersion[field]) &&
+      expected && typeof expected === 'object' && !Array.isArray(expected) &&
+      Object.keys(publicVersion[field]).sort().join(',') === Object.keys(expected).sort().join(',') &&
+      Object.entries(publicVersion[field]).every(([name,spec]) => typeof spec === 'string' && spec === expected[name]), 'RELEASE_REGISTRY_DEPENDENCIES');
+    publicVersion[field] = {...publicVersion[field]};
+    for (const [name, spec] of Object.entries(publicVersion[field])) {
+      if (typeof spec !== 'string' || !spec.startsWith('npm:@aglit-ai/cli@')) continue;
+      const alias = /^@aglit-ai\/desktop-runtime-(darwin-arm64|win32-x64)(?:-part-(\d{2}))?$/.exec(name);
+      const coordinate = /^npm:@aglit-ai\/cli@(\d+\.\d+\.\d+-runtime\.(darwin-arm64|win32-x64)(?:\.staging\.[a-f0-9]{12})?)(?:\.part-(\d{2}))?$/.exec(spec);
+      need(alias && coordinate && alias[1] === coordinate[2] && alias[2] === coordinate[3], 'RELEASE_REGISTRY_DEPENDENCIES');
+      delete publicVersion[field][name];
+    }
+  }
   require('./host-release-privacy.cjs').assertPublicHostBytes(Buffer.from(JSON.stringify({version: publicVersion, readme: value.readme})));
 }
 function candidateResult(manifest, receipt, sourceCommit, environment = process.env) {
