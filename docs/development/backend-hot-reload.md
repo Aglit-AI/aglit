@@ -69,12 +69,24 @@ launcher writes to the original profile root's `source-native.log`; do not stop 
 console-attached long-running watcher merely to finish a QA command. A selected
 compiled generation alone is not evidence that its original process is running.
 
-The bundled profile has no mutable source-API boundary in its current generation;
-it must adopt that boundary before it can use registered-path HMR in process.
-An automatic guarded generation reload is distinct from in-process route HMR.
-Verify the replacement PID, selected input hashes, original identity and changed
-behavior before claiming backend source adoption. A synced source file or live
-renderer alone does not prove that the bundled API changed.
+Verified source profiles load registered API handlers through the native source
+loader. Native and standalone API entrypoints use the same replacement transaction;
+native services, protected callbacks and listeners retain their existing instances.
+The authenticated native `update-status` reports the watcher state and accepted
+source hashes. The outer watcher skips compilation/restart when those hashes
+match the changed files. Existing requests retain their original handler snapshot.
+
+The source compiler records both bundled inputs and the external source module
+graph. Startup loader and handoff changes therefore cannot silently disappear
+from watching. Installed releases retain their sealed bundles and signature/native
+compatibility checks; this source loader is never enabled for them.
+
+Global/service/native changes still use the existing guarded generation reload,
+which is distinct from registered-path HMR and can reconnect viewers. That path
+still waits for executing work; full Computer Use supervisor integration remains
+separate work. Verify the serving PID, selected input hashes, original identity and
+changed behavior before claiming adoption. Source sync or a live renderer alone
+does not establish backend source adoption.
 
 The private Public API has a separate Wrangler owner watching its loaded source
 graph. Desktop path HMR must not restart that owner or the model service.

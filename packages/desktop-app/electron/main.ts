@@ -4491,6 +4491,7 @@ let statusTray: any = null;
 let trayMenuUpdateTimer: NodeJS.Timeout | null = null;
 let emergencyKillSwitchInFlight = false;
 let quitForUpdateInProgress = false;
+let deliberateUserQuitRequested = false;
 
 const buildRemoteDesktopHostUrl = (baseUrl: string): string => {
   // The source guest API already proxies Vite assets. Keep its publisher and
@@ -11349,8 +11350,8 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
     }
   });
 
-  // Hide to tray on close instead of quitting (macOS background mode)
-  // User can still quit via Cmd+Q or tray menu
+  // macOS retains its background window convention. Windows Close requests
+  // actual shutdown; explicit Exit is never held until background work drains.
   mainWindow.on('close', (event: any) => {
     observeSourceQuitLifecycle('main-window-close', event);
     if (
@@ -11366,6 +11367,7 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
 
     if (process.platform !== 'darwin' && !app.isQuitting) {
       event.preventDefault();
+      deliberateUserQuitRequested = true;
       (app as any).isQuitting = true;
       app.quit();
       return;
@@ -11375,6 +11377,7 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
   const createdMainWindow = mainWindow;
   createdMainWindow.webContents.on('will-prevent-unload', (event: any) => {
     observeSourceQuitLifecycle('will-prevent-unload', event);
+    if (deliberateUserQuitRequested) event.preventDefault();
   });
   createdMainWindow.on('closed', () => {
     observeSourceQuitLifecycle('main-window-closed');
@@ -12798,13 +12801,13 @@ if (shouldStartElectronApp) {
   const requestOrdinarySupervisorQuit = async (): Promise<void> => {
     if (ordinaryQuitInFlight) return;
     ordinaryQuitInFlight = true;
-    const inform = async (message: string, detail: string): Promise<void> => {
-      console.warn(`[DesktopApp] ${message} ${detail}`);
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        await dialog.showMessageBox(mainWindow, {
-          type: 'info', title: 'Aglit Mini Computer is still running', message, detail, buttons: ['Keep Running'],
-        }).catch(() => { /* The original process stays alive if its window closes. */ });
-      }
+    deliberateUserQuitRequested = true;
+    const stopLocalUserQuit = (): void => {
+      // An unavailable/older controller must not hold the visible application
+      // hostage. Keep native cleanup, but stop this original process on request.
+      gracefulQuitRequestedFromSignal = true;
+      (app as any).isQuitting = true;
+      app.quit();
     };
     try {
       const host = process.env.AGLIT_RUNTIME_SUPERVISOR_HOST || '127.0.0.1';
@@ -12829,7 +12832,8 @@ if (shouldStartElectronApp) {
         const supervisor = status.supervisor;
         const generationId = process.env.AGLIT_DEPLOY_GENERATION_ID;
         if (status.success !== true || supervisor?.capabilities?.ordinaryQuitVersion !== 1 ||
-            supervisor.activeGenerationId !== generationId || supervisor.generations?.[generationId || '']?.pid !== process.pid ||
+            supervisor.generations?.[generationId || '']?.pid !== process.pid ||
+            !['ready', 'draining'].includes(supervisor.generations?.[generationId || '']?.status || '') ||
             typeof supervisor.process?.pid !== 'number' || !Number.isSafeInteger(supervisor.process.pid) || supervisor.process.pid < 2) {
           throw new Error('Original ordinary Desktop quit owner unavailable');
         }
@@ -12843,8 +12847,7 @@ if (shouldStartElectronApp) {
       const result = (await response.json()) as { success?: boolean; accepted?: boolean; status?: string; requestId?: string };
       if (response.ok && result.success === true && result.accepted === true && result.status === 'blocked' &&
           result.requestId === ordinaryQuitAttempt?.requestId) {
-        await inform('The original process has not finished quitting.',
-          'Aglit preserved the unfinished work. Try Quit again to check this same request.');
+        stopLocalUserQuit();
         return;
       }
       if (response.ok && result.success === true && result.accepted === true &&
@@ -12860,8 +12863,8 @@ if (shouldStartElectronApp) {
       }
       throw new Error('Original Quit outcome is unconfirmed');
     } catch (error) {
-      console.warn('[DesktopApp] Kept ordinary Desktop running after unconfirmed Quit:', error);
-      await inform('The Quit request could not be confirmed.', 'Aglit kept running. Try Quit again to check the same request.');
+      console.warn('[DesktopApp] Original Quit controller unavailable; stopping the local app:', error);
+      stopLocalUserQuit();
     } finally { ordinaryQuitInFlight = false; }
   };
 
@@ -12892,6 +12895,10 @@ if (shouldStartElectronApp) {
       );
       return;
     }
+    // Unsignaled local Quit/Exit is user intent. Native update controls and
+    // supervised retirement signals keep their own work-preserving policy.
+    if (!gracefulQuitRequestedFromSignal && !quitForUpdateInProgress && !(app as any).isInstallingUpdate)
+      deliberateUserQuitRequested = true;
     // Mark app as quitting so window close handler doesn't prevent quit
     (app as any).isQuitting = true;
     if (beforeQuitCleanupCompleted) {
@@ -12918,6 +12925,16 @@ if (shouldStartElectronApp) {
         catch { /* Diagnostics must never change cleanup or active-work ownership. */ }
       };
       traceShutdown('begin');
+      if (deliberateUserQuitRequested) {
+        // Stop active work before any asynchronous capture/recording cleanup.
+        // A stuck cleanup cannot prevent an explicit Close or tray Exit.
+        try { killAllProviderInvocations('SIGTERM'); } catch { /* Continue quitting. */ }
+        const quitDeadline = setTimeout(() => {
+          try { killAllProviderInvocations('SIGKILL'); } catch { /* Continue quitting. */ }
+          app.exit(0);
+        }, 2000);
+        quitDeadline.unref?.();
+      }
       try {
         traceShutdown('native-automation');
         await closeCustomerNativeAutomationPreparation();

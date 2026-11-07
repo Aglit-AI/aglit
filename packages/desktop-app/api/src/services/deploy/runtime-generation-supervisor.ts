@@ -1340,7 +1340,7 @@ const terminateGenerationAppRoot = async (
 
 const terminateProcessTree = async (
   rootPid: number | undefined,
-  options: { forceAfterMs?: number; preservePids?: ReadonlySet<number> } = {}
+  options: { forceAfterMs?: number; preservePids?: ReadonlySet<number>; deliberateUserQuit?: boolean } = {}
 ): Promise<void> => {
   if (!rootPid || !isPidAlive(rootPid)) {
     return;
@@ -1349,6 +1349,7 @@ const terminateProcessTree = async (
   const pids = (await listProcessTreePids(rootPid))
     .filter(pid => !options.preservePids?.has(pid))
     .reverse();
+  const owned = options.deliberateUserQuit ? await readProviderProcessOccurrences(pids) : null;
   for (const pid of pids) {
     try {
       process.kill(pid, 'SIGTERM');
@@ -1358,7 +1359,17 @@ const terminateProcessTree = async (
   }
   await waitForPidsToExit(pids, forceAfterMs);
   const remainingPids = pids.filter(isPidAlive);
-  if (remainingPids.length > 0) {
+  if (remainingPids.length > 0 && owned) {
+    // Deliberate user Exit may stop work. Recheck native occurrences so a PID
+    // reused after the graceful signal can never be mistaken for our child.
+    const current = await readProviderProcessOccurrences(remainingPids);
+    for (const pid of remainingPids) {
+      const before = owned.get(pid), after = current.get(pid);
+      if (!before || !after || before.createdAt !== after.createdAt || before.executablePath !== after.executablePath) continue;
+      try { process.kill(pid, 'SIGKILL'); } catch { /* Already stopped. */ }
+    }
+    await waitForPidsToExit(remainingPids, 1500);
+  } else if (remainingPids.length > 0) {
     console.warn(
       `[DeploySupervisor] Graceful process-tree shutdown timed out; preserving live pids ${remainingPids.join(', ')}`
     );
@@ -6834,59 +6845,14 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     return null;
   }
 
-  private async assertOrdinaryQuitIdle(generation: RuntimeGeneration): Promise<ProviderProcessOccurrence> {
-    if (this.promotionInFlightGenerationId || this.activeRecoveryPromise || this.reapPromise ||
-        this.activeHealthMonitorInFlight || this.tunnelMonitorInFlight || this.tunnelStartupPromise ||
-        this.retiringGenerationIds.size || this.generationHealthChecks.size ||
-        generationSpawnsInFlight.has(this) || controllerAdoptions.has(this) ||
-        (controlMutationCounts.get(this) || 0) > 1 || Object.keys(this.state.sessionPins).length) {
-      throw new Error('ordinary_quit_busy');
-    }
-    const generations = Object.values(this.state.generations);
-    if (generations.length > 100 || generations.some(g => g !== generation && isPidAlive(g.pid))) throw new Error('ordinary_quit_busy');
+  private async assertOrdinaryQuitOwner(generation: RuntimeGeneration): Promise<ProviderProcessOccurrence> {
+    // A user explicitly quitting can cancel tasks, terminals, approvals and
+    // viewers. Only original native ownership is required, never idle telemetry.
     const before = await readProviderProcessOccurrences([process.pid, generation.pid!]);
     const owner = before.get(generation.pid!), supervisor = before.get(process.pid);
     if (!owner || !supervisor ||
         fs.realpathSync(owner.executablePath) !== fs.realpathSync(resolveAppExecutable(generation.appPath)) ||
         fs.realpathSync(supervisor.executablePath) !== fs.realpathSync(process.execPath)) throw new Error('ordinary_quit_owner_changed');
-    for (const candidate of generations) {
-      if (!candidate.pid) continue;
-      if (await countLiveProviderSessionsOwnedByGeneration(candidate) !== 0 ||
-          await this.storageManager.taskRuntime<boolean>('run.has-live-owner', { ownerId: `${candidate.id}:${candidate.pid}` }) !== false) {
-        throw new Error('ordinary_quit_busy');
-      }
-    }
-    const drain = await fetchJsonResult<{
-      success?: boolean; generationId?: string; activeProviderInvocations?: number;
-      activeProviderSessionIds?: unknown[]; activeTaskRuns?: unknown[]; unknownProviderLinkages?: number;
-    }>(`http://127.0.0.1:${generation.mainPort}/system/deploy/drain-status`, 8000, getLocalSdkAuthorizationHeaders());
-    if (!drain.ok || drain.data?.success !== true || drain.data.generationId !== generation.id ||
-        drain.data.activeProviderInvocations !== 0 || drain.data.unknownProviderLinkages !== 0 ||
-        !Array.isArray(drain.data.activeProviderSessionIds) || drain.data.activeProviderSessionIds.length ||
-        !Array.isArray(drain.data.activeTaskRuns) || drain.data.activeTaskRuns.length) throw new Error('ordinary_quit_busy');
-    // Unknown native children are a hold, including terminals and unregistered
-    // providers. Only the exact application's ordinary Electron/capture helpers
-    // are known idle UI resources for this intentional Quit.
-    const processes = await parseProcessList();
-    const tree = new Set(await listProcessTreePids(generation.pid!, processes));
-    if (tree.size > 128) throw new Error('ordinary_quit_busy');
-    const native = await readProviderProcessOccurrences([...tree], processes);
-    const helperRoot = process.platform === 'win32' ? path.dirname(generation.appPath) : generation.appPath;
-    const prefix = path.resolve(helperRoot).replace(/\\/g, '/').toLowerCase().replace(/\/$/, '') + '/';
-    for (const pid of tree) {
-      if (pid === generation.pid) continue;
-      const occurrence = native.get(pid), row = processes.find(p => p.pid === pid);
-      if (!occurrence || !row) throw new Error('ordinary_quit_busy');
-      const executable = occurrence.executablePath.replace(/\\/g, '/').toLowerCase();
-      const leaf = path.posix.basename(executable);
-      if (executable === '/usr/bin/caffeinate') continue;
-      const knownHelper = /^(?:aglit ai helper(?: \([^)]*\))?|chrome_crashpad_handler|screen-capture-helper|windows-graphics-capture-helper)(?:\.exe)?$/.test(leaf);
-      // Every packaged environment uses its own executable name; retain the exact owner path check below.
-      const windowsElectron = process.platform === 'win32' && /(?:^|\s)--type=\S+/.test(row.command);
-      if (!(knownHelper && executable.startsWith(prefix)) && !(windowsElectron && executable === owner.executablePath.replace(/\\/g, '/').toLowerCase())) {
-        throw new Error('ordinary_quit_busy');
-      }
-    }
     const after = await readProviderProcessOccurrences([process.pid, generation.pid!]);
     for (const pid of [process.pid, generation.pid!]) {
       const left = before.get(pid), right = after.get(pid);
@@ -6897,8 +6863,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
 
   private async finishOrdinaryQuit(attempt: OrdinaryQuitAttempt): Promise<void> {
     const generation = attempt.generation, expected = attempt.nativeOwner;
-    if (!generation || !expected || this.getActiveGeneration() !== generation ||
-        this.state.activeGenerationId !== attempt.request.expectedActiveGenerationId ||
+    if (!generation || !expected || this.state.generations[generation.id] !== generation ||
         generation.pid !== attempt.request.expectedGenerationPid || process.pid !== attempt.request.expectedSupervisorPid) {
       attempt.phase = 'blocked'; return;
     }
@@ -6906,13 +6871,26 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     if (!current || current.createdAt !== expected.createdAt || current.executablePath !== expected.executablePath) {
       attempt.phase = 'blocked'; return;
     }
-    // This is deliberate local Quit, not update continuity or an atomic idle
-    // guarantee. Acceptance was flushed first. Never force an unresponsive child.
+    // Reserve shutdown before stopping any root so health monitoring cannot
+    // replace a process the user deliberately closed. Existing deployments keep
+    // their separate drain policy; only this native user Quit forces children.
     this.isClosing = true;
-    if (!(await terminateGenerationAppRoot(generation.pid, { forceAfterMs: 15_000 }))) {
-      attempt.phase = 'blocked'; return;
-    }
-    generation.status = 'stopped'; generation.stoppedAt = now();
+    const generations = Object.values(this.state.generations).filter(candidate => isPidAlive(candidate.pid));
+    await Promise.allSettled(generations.map(async candidate => {
+      const child = this.children.get(candidate.id);
+      const occurrence = (await readProviderProcessOccurrences([candidate.pid!])).get(candidate.pid!);
+      if (!occurrence || fs.realpathSync(occurrence.executablePath) !== fs.realpathSync(resolveAppExecutable(candidate.appPath))) return;
+      const retainedChild = Boolean(child && child.pid === candidate.pid && child.exitCode === null && child.signalCode === null);
+      const born = Date.parse(occurrence.createdAt);
+      if (!retainedChild && (candidate !== generation || occurrence.createdAt !== expected.createdAt) &&
+          (!Number.isFinite(born) || Math.abs(born - candidate.startedAt) > 30_000)) return;
+      await terminateProcessTree(candidate.pid, { forceAfterMs: 1500, deliberateUserQuit: true });
+      if (!isPidAlive(candidate.pid)) { candidate.status = 'stopped';candidate.stoppedAt = now(); }
+    }));
+    // The owned runtime trees are stopped. Storage or media teardown must not
+    // retain the native shell indefinitely after a deliberate user Exit.
+    const quitDeadline = setTimeout(() => require('electron').app.exit(0), 2500);
+    quitDeadline.unref?.();
     await this.persistStateDurably();
     for (const timer of [this.reapTimer, this.activeHealthMonitorTimer, this.tunnelMonitorTimer]) if (timer) clearInterval(timer);
     this.reapTimer = this.activeHealthMonitorTimer = this.tunnelMonitorTimer = null;
@@ -6968,8 +6946,8 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         { success: previous.accepted, accepted: previous.accepted, requestId: request.requestId, status: previous.phase }); return;
     }
     if (state.active || this.isClosing) { jsonResponse(res, 409, { success: false, accepted: false, requestId: request.requestId, error: 'ordinary_quit_busy' }); return; }
-    const generation = this.getActiveGeneration();
-    if (!generation || generation.developmentEntryPath || generation.id !== request.expectedActiveGenerationId || generation.pid !== request.expectedGenerationPid || process.pid !== request.expectedSupervisorPid) {
+    const generation = this.state.generations[request.expectedActiveGenerationId];
+    if (!generation || generation.developmentEntryPath || !['ready', 'draining'].includes(generation.status) || generation.pid !== request.expectedGenerationPid || process.pid !== request.expectedSupervisorPid) {
       jsonResponse(res, 409, { success: false, accepted: false, requestId: request.requestId, error: 'ordinary_quit_owner_changed' }); return;
     }
     const attempt: OrdinaryQuitAttempt = { request: { ...request }, phase: 'checking', accepted: false, generation };
@@ -6978,8 +6956,8 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     state.active = attempt; state.attempts.set(request.requestId, attempt);
     while (state.attempts.size > 32) { const first = state.attempts.keys().next().value; if (!first || first === request.requestId) break; state.attempts.delete(first); }
     try {
-      attempt.nativeOwner = await this.assertOrdinaryQuitIdle(generation);
-      if (this.getActiveGeneration() !== generation || generation.pid !== request.expectedGenerationPid ||
+      attempt.nativeOwner = await this.assertOrdinaryQuitOwner(generation);
+      if (this.state.generations[generation.id] !== generation || generation.pid !== request.expectedGenerationPid ||
           !isPidAlive(generation.pid)) throw new Error('ordinary_quit_owner_changed');
       attempt.phase = 'accepted';
       res.once('finish', () => {
