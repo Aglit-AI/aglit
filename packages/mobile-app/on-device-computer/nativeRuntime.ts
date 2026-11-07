@@ -1,3 +1,4 @@
+import { paginateFromNewest } from '@aglit-ai/runtime-api/provider/conversation-history';
 import { NativeModules } from 'react-native';
 import { browseNativeProjectDirectory } from './nativeProjectDirectory';
 import {mobileAccountServerController} from './accountServer';
@@ -134,14 +135,15 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
     const toolOffset = integer(query.toolExecutionOffset, 0, 0, 100000), toolLimit = integer(query.toolExecutionLimit, 100, 1, 500);
     bool(query.includeFullToolData, false);
     const messages = conversation.messages, tools = conversation.toolExecutions;
-    const end = Math.max(0, messages.length - messageOffset), toolEnd = Math.max(0, tools.length - toolOffset);
-    conversation.messages = bool(query.includeMessages, true) ? messages.slice(Math.max(0, end - messageLimit), end) : [];
-    conversation.toolExecutions = bool(query.includeToolExecutions, true) ? tools.slice(Math.max(0, toolEnd - toolLimit), toolEnd) : [];
+    const messagePage = paginateFromNewest(messages, { offset: messageOffset, limit: messageLimit });
+    const toolPage = paginateFromNewest(tools, { offset: toolOffset, limit: toolLimit });
+    conversation.messages = bool(query.includeMessages, true) ? messagePage.items : [];
+    conversation.toolExecutions = bool(query.includeToolExecutions, true) ? toolPage.items : [];
     Object.assign(conversation.sessionContext, {
       totalMessages: messages.length, loadedMessageCount: conversation.messages.length,
-      hasOlderMessages: end > messageLimit, nextMessageOffset: messageOffset + conversation.messages.length,
+      hasOlderMessages: messagePage.hasOlder, nextMessageOffset: messageOffset + conversation.messages.length,
       totalToolCalls: tools.length, loadedToolExecutionCount: conversation.toolExecutions.length,
-      hasOlderToolExecutions: toolEnd > toolLimit, nextToolExecutionOffset: toolOffset + conversation.toolExecutions.length,
+      hasOlderToolExecutions: toolPage.hasOlder, nextToolExecutionOffset: toolOffset + conversation.toolExecutions.length,
     });
     return conversation;
   }

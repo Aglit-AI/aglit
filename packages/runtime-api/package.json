@@ -110,6 +110,10 @@
     "./provider/codex-history": {
       "types": "./provider/codex-history.d.cts",
       "default": "./provider/codex-history.cjs"
+    },
+    "./provider/conversation-history": {
+      "types": "./provider/conversation-history.d.cts",
+      "default": "./provider/conversation-history.cjs"
     }
   },
   "typesVersions": {
@@ -178,6 +182,9 @@
       ],
       "provider/history-import": [
         "provider/history-import/import-provider-codex.d.cts"
+      ],
+      "provider/conversation-history": [
+        "provider/conversation-history.d.cts"
       ]
     }
   },

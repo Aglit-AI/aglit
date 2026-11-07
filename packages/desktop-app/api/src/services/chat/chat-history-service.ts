@@ -1,3 +1,4 @@
+import { messageIdentityKey, paginateFromNewest, paginatePrimaryTimelineMessages } from '@aglit-ai/runtime-api/provider/conversation-history';
 import { employeeStoragePath, readInstalledEmployeeIdentity } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { NativeSessionStore } from '@aglit-ai/runtime-api/provider/session-store';
 import { providerMessageType } from './provider-message-type';
@@ -740,107 +741,6 @@ const logRecentChatHistoryDebug = (message: string, payload?: Record<string, unk
 };
 
 const ROOT_EMPLOYEE_ID = 'root-agent';
-
-const messageIdentityKey = (message: SessionMessage): string => {
-  if (typeof message.id === 'string' && message.id.trim().length > 0) {
-    return `id:${message.id.trim()}`;
-  }
-  const timestamp =
-    message.timestamp instanceof Date ? message.timestamp.toISOString() : String(message.timestamp);
-  const content =
-    typeof message.content === 'string' ? message.content : JSON.stringify(message.content ?? null);
-  const messageType = typeof message.messageType === 'string' ? message.messageType : '';
-  const toolUseId = typeof message.toolUseId === 'string' ? message.toolUseId : '';
-  const hidden = message.hidden === true ? 'hidden' : 'visible';
-  return `${timestamp}::${message.role}::${messageType}::${toolUseId}::${hidden}::${content}`;
-};
-
-
-const isTimelineReasoningMessage = (message: SessionMessage): boolean => {
-  const metadata =
-    message.metadata && typeof message.metadata === 'object'
-      ? (message.metadata as Record<string, unknown>)
-      : {};
-  const metadataMessageType =
-    typeof metadata.messageType === 'string' ? metadata.messageType.trim().toLowerCase() : '';
-  return (
-    message.role === 'assistant' &&
-    (message.messageType === 'thought' ||
-      metadataMessageType === 'thought' ||
-      metadata.isReasoning === true)
-  );
-};
-
-const isTimelinePrimaryCard = (message: SessionMessage): boolean => {
-  if (message.hidden === true) {
-    return false;
-  }
-  if (message.role === 'user') {
-    return true;
-  }
-  const metadata =
-    message.metadata && typeof message.metadata === 'object'
-      ? (message.metadata as Record<string, unknown>)
-      : {};
-  if (
-    message.role === 'system' &&
-    (metadata.source === 'task_lifecycle' || metadata.source === 'task_message')
-  ) {
-    return true;
-  }
-  if (
-    metadata.fromTodoCompletedTool === true ||
-    metadata.source === 'todo_completed' ||
-    metadata.fromRespondToUserTool === true ||
-    metadata.fromRequestClarificationTool === true ||
-    metadata.fromSpeakTool === true ||
-    metadata.source === 'respond_to_user' ||
-    metadata.source === 'request_clarification' ||
-    metadata.source === 'speak'
-  ) {
-    return true;
-  }
-  if (isTimelineReasoningMessage(message)) {
-    return false;
-  }
-  return message.role === 'assistant' && message.messageType === 'message';
-};
-
-const paginateFromNewest = <T>(
-  items: T[],
-  options: { limit?: number; offset?: number }
-): { items: T[]; hasOlder: boolean; nextOffset: number } => {
-  const offset = toNonNegativeInt(options.offset, 0);
-  const requestedLimit =
-    options.limit === undefined ? null : Math.max(0, toNonNegativeInt(options.limit, 0));
-  const total = items.length;
-  const effectiveEnd = Math.max(0, total - offset);
-
-  if (requestedLimit !== null && requestedLimit === 0) {
-    return { items: [], hasOlder: effectiveEnd > 0, nextOffset: offset };
-  }
-
-  const start =
-    requestedLimit === null
-      ? 0
-      : Math.max(0, Math.min(effectiveEnd, effectiveEnd - requestedLimit));
-  const pagedItems = items.slice(start, effectiveEnd);
-  const hasOlder = start > 0;
-
-  return {
-    items: pagedItems,
-    hasOlder,
-    nextOffset: offset + pagedItems.length,
-  };
-};
-
-const paginatePrimaryTimelineMessages = (
-  messages: SessionMessage[],
-  options: { limit?: number; offset?: number }
-): { items: SessionMessage[]; hasOlder: boolean; nextOffset: number; totalPrimary: number } => {
-  const primaryMessages = messages.filter(isTimelinePrimaryCard);
-  return { ...paginateFromNewest(primaryMessages, options), totalPrimary: primaryMessages.length };
-};
 
 const deriveChannelFromContext = (contextText?: string | null): 'task' | undefined => {
   if (!contextText) {

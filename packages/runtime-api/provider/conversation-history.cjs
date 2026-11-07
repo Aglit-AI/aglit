@@ -1,0 +1,89 @@
+/** Platform-neutral timeline identity and newest-first page policy. Platform adapters own admission and storage. */
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.paginatePrimaryTimelineMessages = exports.paginateFromNewest = exports.isTimelinePrimaryCard = exports.isTimelineReasoningMessage = exports.messageIdentityKey = void 0;
+const toNonNegativeInt = (value, fallback = 0) => {
+    if (typeof value !== 'number' || !Number.isFinite(value)) {
+        return fallback;
+    }
+    const normalized = Math.trunc(value);
+    return normalized >= 0 ? normalized : fallback;
+};
+const messageIdentityKey = (message) => {
+    if (typeof message.id === 'string' && message.id.trim().length > 0) {
+        return `id:${message.id.trim()}`;
+    }
+    const timestamp = message.timestamp instanceof Date ? message.timestamp.toISOString() : String(message.timestamp);
+    const content = typeof message.content === 'string' ? message.content : JSON.stringify(message.content ?? null);
+    const messageType = typeof message.messageType === 'string' ? message.messageType : '';
+    const toolUseId = typeof message.toolUseId === 'string' ? message.toolUseId : '';
+    const hidden = message.hidden === true ? 'hidden' : 'visible';
+    return `${timestamp}::${message.role}::${messageType}::${toolUseId}::${hidden}::${content}`;
+};
+exports.messageIdentityKey = messageIdentityKey;
+const isTimelineReasoningMessage = (message) => {
+    const metadata = message.metadata && typeof message.metadata === 'object'
+        ? message.metadata
+        : {};
+    const metadataMessageType = typeof metadata.messageType === 'string' ? metadata.messageType.trim().toLowerCase() : '';
+    return (message.role === 'assistant' &&
+        (message.messageType === 'thought' ||
+            metadataMessageType === 'thought' ||
+            metadata.isReasoning === true));
+};
+exports.isTimelineReasoningMessage = isTimelineReasoningMessage;
+const isTimelinePrimaryCard = (message) => {
+    if (message.hidden === true) {
+        return false;
+    }
+    if (message.role === 'user') {
+        return true;
+    }
+    const metadata = message.metadata && typeof message.metadata === 'object'
+        ? message.metadata
+        : {};
+    if (message.role === 'system' &&
+        (metadata.source === 'task_lifecycle' || metadata.source === 'task_message')) {
+        return true;
+    }
+    if (metadata.fromTodoCompletedTool === true ||
+        metadata.source === 'todo_completed' ||
+        metadata.fromRespondToUserTool === true ||
+        metadata.fromRequestClarificationTool === true ||
+        metadata.fromSpeakTool === true ||
+        metadata.source === 'respond_to_user' ||
+        metadata.source === 'request_clarification' ||
+        metadata.source === 'speak') {
+        return true;
+    }
+    if (isTimelineReasoningMessage(message)) {
+        return false;
+    }
+    return message.role === 'assistant' && message.messageType === 'message';
+};
+exports.isTimelinePrimaryCard = isTimelinePrimaryCard;
+const paginateFromNewest = (items, options) => {
+    const offset = toNonNegativeInt(options.offset, 0);
+    const requestedLimit = options.limit === undefined ? null : Math.max(0, toNonNegativeInt(options.limit, 0));
+    const total = items.length;
+    const effectiveEnd = Math.max(0, total - offset);
+    if (requestedLimit !== null && requestedLimit === 0) {
+        return { items: [], hasOlder: effectiveEnd > 0, nextOffset: offset };
+    }
+    const start = requestedLimit === null
+        ? 0
+        : Math.max(0, Math.min(effectiveEnd, effectiveEnd - requestedLimit));
+    const pagedItems = items.slice(start, effectiveEnd);
+    const hasOlder = start > 0;
+    return {
+        items: pagedItems,
+        hasOlder,
+        nextOffset: offset + pagedItems.length,
+    };
+};
+exports.paginateFromNewest = paginateFromNewest;
+const paginatePrimaryTimelineMessages = (messages, options) => {
+    const primaryMessages = messages.filter(isTimelinePrimaryCard);
+    return { ...paginateFromNewest(primaryMessages, options), totalPrimary: primaryMessages.length };
+};
+exports.paginatePrimaryTimelineMessages = paginatePrimaryTimelineMessages;
