@@ -98,7 +98,7 @@ function createPipelineControls({pipeline,getRunRecord,reconcile,saveRun,save,sa
       if(!Number.isSafeInteger(revision)||revision<0||revision===Number.MAX_SAFE_INTEGER)throw conflict('Pipeline control revision is unavailable');
       if(expectedRevision!==undefined&&expectedRevision!==revision)throw conflict('Pipeline progression changed; refresh before changing it');
       const node=(value.activeRunId?getRunRecord(id,value.activeRunId).nodes:value.nodes).find(item=>item.key===stageId);
-      if(enabled&&node?.manualApproval===true&&(!value.activeRunId||expectedRevision===undefined))throw conflict('Approve the current candidate with its current progression revision');
+      if(enabled&&(node?.manualApproval===true||value.nodes.find(item=>item.key===stageId)?.manualApproval===true)&&(!value.activeRunId||expectedRevision===undefined))throw conflict('Approve the current candidate with its current progression revision');
       value.gates[stageId]=enabled;value.gateRevision=revision+1;save();return safePublicPipeline(value);
     },
     async retryCommand(id,runId,commandId,attemptId,expectedCurrentRunId) {

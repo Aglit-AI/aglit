@@ -314,7 +314,12 @@ function createDevicePipelineService(options = {}) {
       state.pipelines[current.id]={...previous,...current,
         ...(previous?.activeRunId ? {activeRunId:previous.activeRunId,status:previous.status==='configuration-error'?'running':previous.status} : {}),
         ...(current.config.selfUpdate!==false&&(changed||previous?.pendingSourceCommit) ? {pendingSourceCommit:commit} : {}),
-        runIds:previous?.runIds || [],gates:{...Object.fromEntries(current.nodes.filter(node=>node.enabledByDefault===false).map(node=>[node.key,false])),...previous?.gates}};
+        runIds:previous?.runIds || [],gates:{...Object.fromEntries(current.nodes.filter(node=>node.enabledByDefault===false).map(node=>[node.key,false])),...previous?.gates,
+          // Installing an approval boundary revokes an older automatic gate,
+          // including for the retained frozen candidate. Later approvals survive refresh.
+          ...Object.fromEntries(current.nodes.filter(node=>node.manualApproval===true&&!previous?.nodes.some(old=>old.key===node.key&&old.manualApproval===true)).map(node=>[node.key,false]))}};
+      if(current.nodes.some(node=>node.manualApproval===true&&!previous?.nodes.some(old=>old.key===node.key&&old.manualApproval===true)))
+        state.pipelines[current.id].gateRevision=(previous?.gateRevision??0)+1;
       if(current.config.selfUpdate===false)delete state.pipelines[current.id].pendingSourceCommit;
       delete state.pipelines[current.id].configurationError;
     }
@@ -620,7 +625,8 @@ function createDevicePipelineService(options = {}) {
     } catch(error) { if(attempt.kind==='remote'&&error.pipelineAdmissionNotStarted===true){command.attempts.pop();command.status='pending';command.admissionNotStarted=true;command.waitReason=String(error.message||error).slice(0,1000);saveRun(run);return;}command.status=attempt.status='interrupted';attempt.closureConfirmed=!admissionStarted;attempt.completedAt=now();attempt.error=String(error.message||error).slice(0,1000);saveRun(run); }
   }
   async function repairRun(value,run){
-    const policy=run.config.repair??{enabled:true,notify:true};
+    // A current explicit disable stops new repair admission for frozen runs too.
+    const policy=value.config.repair?.enabled===false?value.config.repair:run.config.repair??{enabled:true,notify:true};
     if(policy.enabled!==true&&!run.commands.some(command=>isRepairActive(command.repair)||resourceRepair.active(state.resourceBlockages,command.resourceRepair)))return;
     for(const command of run.commands){
       const node=run.nodes.find(item=>item.key===command.key),last=command.attempts.at(-1);
