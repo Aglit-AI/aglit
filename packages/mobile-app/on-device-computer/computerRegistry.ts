@@ -1,3 +1,4 @@
+import { retainMobileRuntimeState } from '../voice/retainMobileRuntimeState';
 import { createCustomerEmployeeName } from '../../host-setup-shared/src/contracts/customer-employee-name';
 import { resolveCustomerDefaultEmployeeName } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
 import { computerAppearance } from './computerAppearance';
@@ -9,15 +10,17 @@ import * as SecureStore from 'expo-secure-store';
 const PREFIX = 'aglit_on_device_computer_v1_';
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const validId = (id: string) => typeof id === 'string' && (id === 'legacy' || UUID.test(id));
-const queues = new Map<string, Promise<unknown>>();
 export const DEVICE_LOCAL_COMPUTER_SCOPE = 'native-device-local';
 
 /** A capability issued only to the native composition. Never accept
  * a webpage's account/computer IDs as authority to construct or select this ref. */
 export type LocalComputerRef = Readonly<{ id: string; name: string; accountNamespace: string; createdAt: number; appearance?: number }>;
 type Binding = { keyPrefix: string; directory: string; cacheKey: string; deleted?: boolean };
-const deletedComputers = new Set<string>();
-const bindings = new WeakMap<LocalComputerRef, Binding>();
+const { queues, deletedComputers, bindings } = retainMobileRuntimeState('computer-registry:v1', () => ({
+  queues: new Map<string, Promise<unknown>>(),
+  deletedComputers: new Set<string>(),
+  bindings: new WeakMap<LocalComputerRef, Binding>(),
+}));
 
 export function computerStorageBinding(ref: LocalComputerRef): Binding {
   const binding = bindings.get(ref);

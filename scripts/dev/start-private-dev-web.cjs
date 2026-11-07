@@ -18,21 +18,41 @@ function desktopContractPrebundle(root) {
       deps.include = [...new Set([...(deps.include || []), '@aglit-ai/types'])];
     },
     configureServer(server) {
+      const {createHash} = require('node:crypto');
+      const {build} = require('esbuild');
+      // Compare executable contracts; type-only/identical writes need no restart.
+      const fingerprint = async () => {
+        const result = await build({
+          entryPoints: [path.join(source, 'index.ts')], bundle: true, write: false,
+          platform: 'browser', format: 'esm', packages: 'external', logLevel: 'silent',
+        });
+        return createHash('sha256').update(result.outputFiles[0].contents).digest('hex');
+      };
+      let currentFingerprint = fingerprint();
+      currentFingerprint.catch(error => server.config.logger.error(error.message));
       let timer;
+      let closed = false;
+      let pending = Promise.resolve();
       const changed = (event, file) => {
         if (!['add', 'change', 'unlink'].includes(event) || !file.startsWith(source + path.sep)) return;
         clearTimeout(timer);
         timer = setTimeout(() => {
-          // Linked optimized dependencies need a new fingerprint after source edits.
-          void server.restart(true).then(() => {
-            // A lazy settings import must not mix a newly optimized React with the mounted renderer.
+          pending = pending.catch(() => {}).then(async () => {
+            const previous = await currentFingerprint.catch(() => null);
+            const next = await fingerprint();
+            if (closed) return;
+            if (next === previous) return;
+            // Runtime changes still need a new optimized dependency generation.
+            await server.restart(true);
+            currentFingerprint = Promise.resolve(next);
             server.ws.send({type:'full-reload',path:'*'});
           }).catch(error => server.config.logger.error(error.message));
-        }, 100);
+        }, 500);
       };
       server.watcher.add(source);
       server.watcher.on('all', changed);
       server.httpServer?.once('close', () => {
+        closed = true;
         clearTimeout(timer);
         server.watcher.off('all', changed);
       });

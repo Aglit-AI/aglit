@@ -13,5 +13,6 @@ if(process.env.AGLIT_PRIVATE_DEV_DOMAIN_ROOT){
 }
 environment.PATH=[path.dirname(fs.realpathSync(process.execPath)),path.join(root,'node_modules','.bin'),environment.PATH||process.env.PATH||'/usr/bin:/bin:/usr/sbin:/sbin'].join(path.delimiter);
 Object.assign(process.env,environment);
-process.argv=[process.execPath,path.join(__dirname,'watch-computer-use.cjs'),'--root',path.join(os.homedir(),'.aglit-ai/pipeline/pdev/Aglit Computer Use'),'--reload-native'];
+process.argv=[process.execPath,path.join(__dirname,'watch-computer-use.cjs'),'--root',path.join(os.homedir(),'.aglit-ai/pipeline/pdev/Aglit Computer Use')];
+if(process.env.AGLIT_DEV_RELOAD_NATIVE === '1') process.argv.push('--reload-native');
 require('./watch-computer-use.cjs');

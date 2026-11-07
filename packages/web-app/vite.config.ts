@@ -8,7 +8,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveViteWorktreeConfig } from '../../scripts/dev/vite-worktree-config.cjs';
 import { createOperatorViteEnvironmentPlugin, loadOperatorViteEnvironment } from '../../scripts/dev/vite-operator-env.cjs';
-import { LOCAL_WEB_VITE_PORT } from '@aglit-ai/types';
+import { LOCAL_WEB_VITE_PORT } from '../types/src/local-dev-origins';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);

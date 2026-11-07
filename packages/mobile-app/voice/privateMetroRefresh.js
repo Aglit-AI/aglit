@@ -148,4 +148,5 @@ export function connectPrivateMetroRefresh() {
     DevSettings.onFastRefresh = originalRefresh;
     HMRClient.setup = originalSetup;
   };
+  return globalThis[key];
 }

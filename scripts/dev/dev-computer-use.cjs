@@ -52,9 +52,13 @@ function start(args, cwd, env, nativeSource = false, backendWatcher = false) {
 function startBackendWatcher(root, rendererPort) {
   const env={...process.env, VITE_DEV_SERVER_URL:`http://127.0.0.1:${rendererPort}`,
     VITE_DESKTOP_APP_PORT:String(rendererPort), AGLIT_LOCAL_DESKTOP_VITE_PORT:String(rendererPort)};
-  start([path.join(__dirname,'watch-computer-use.cjs'),'--root',root,'--reload-native'],
-    sourceRoot,env,false,true);
-  console.log('[dev] Backend source watching enabled; executing work is preserved before reload.');
+  const args = [path.join(__dirname,'watch-computer-use.cjs'),'--root',root];
+  const reloadNative = process.env.AGLIT_DEV_RELOAD_NATIVE === '1';
+  if (reloadNative) args.push('--reload-native');
+  start(args,sourceRoot,env,false,true);
+  console.log(reloadNative
+    ? '[dev] Explicit native replacement enabled; executing work is preserved before reload.'
+    : '[dev] Renderer HMR enabled; native source edits are reported without replacing the running app.');
 }
 
 async function main() {

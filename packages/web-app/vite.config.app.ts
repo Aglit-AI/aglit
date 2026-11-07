@@ -14,7 +14,7 @@ import {
   LOCAL_APP_HOSTNAME,
   LOCAL_APP_VITE_PORT,
   getLocalAppPublicOrigin,
-} from '@aglit-ai/types';
+} from '../types/src/local-dev-origins';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);

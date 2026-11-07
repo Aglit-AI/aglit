@@ -1,3 +1,4 @@
+import { MobileRuntimeBootstrap } from './components/MobileRuntimeBootstrap';
 import { MobileStartupBoundary, MobileStartupStatus } from './components/MobileStartupStatus';
 import { getInitialMobileLaunchURL, mobileBrowserLinkURL } from './on-device-computer/browserLinks';
 import { createMobileEmployeeTool } from './on-device-computer/employeeTool';
@@ -3421,7 +3422,7 @@ export default function App(): React.JSX.Element {
       {Platform.OS === 'ios' || Platform.OS === 'android' ? <MobileKeepAwake /> : null}
       <View ref={orientationViewRef} collapsable={false} onLayout={handleRootLayout} style={{ flex: 1 }}>
         <MobileAdaptiveViewport>
-          <MobileStartupBoundary><MobileLegalDocuments><AppContent orientationViewTag={orientationViewTag} /></MobileLegalDocuments></MobileStartupBoundary>
+          <MobileStartupBoundary><MobileRuntimeBootstrap /><MobileLegalDocuments><AppContent orientationViewTag={orientationViewTag} /></MobileLegalDocuments></MobileStartupBoundary>
         </MobileAdaptiveViewport>
       </View>
     </>
