@@ -8352,23 +8352,33 @@ async function initializeServices() {
       // the separate Remote Access Server on port 49118
       // This main server only handles local UI and internal API routes
 
+      // Native state outlives source handler generations. This boundary is only
+      // enabled by the verified source-profile loader, never an installed app.
+      const sourceRouterHandoff = require('../api/native-source-router-handoff').createNativeSourceRouterHandoff(
+        process.env.AGLIT_DEV_SOURCE_API === '1', {
+          employeeManagementService, toolsProviderService, toolMetricsService, oauthManager,
+          storageManager, remoteAccessService, chatHistoryService: sessionService,
+          conversationSearchService, userInformationService, pushNotificationService,
+          desktopService, desktopCapturerService, terminalService,
+        });
+
       // Create agent and user routers first (needed by chat router)
       console.log('🔧 Creating agent router...');
-      const agentRouter = createAgentRouter(
+      const agentRouter = sourceRouterHandoff.construct("/agents", () => createAgentRouter(
         {
           employeeManagementService,
         },
         {
           prefix: 'agents',
         }
-      ) as any; // Type as any to access the exposed methods
+      )) as any; // Type as any to access the exposed methods
       console.log('✅ Agent router created');
 
       // ChatOrchestratorService needed for later use
       const sessionOrchestratorService = container.resolve(ChatOrchestratorService);
 
       console.log('🔧 Creating user router...');
-      const userRouter = createUserRouter(
+      const userRouter = sourceRouterHandoff.construct("/user", () => createUserRouter(
         {
           oauthManager,
           toolsProviderService,
@@ -8377,14 +8387,14 @@ async function initializeServices() {
         {
           prefix: 'user',
         }
-      );
+      ));
       console.log('✅ User router created');
 
       // Create OAuth router
       console.log('🔧 Creating OAuth router...');
-      const oauthRouter = createUserOAuthRouter({
+      const oauthRouter = sourceRouterHandoff.construct("/oauth", () => createUserOAuthRouter({
         storageManager: storageManager,
-      });
+      }));
       console.log('✅ OAuth router created');
 
       console.log('🔧 Creating canonical user API router...');
@@ -8393,9 +8403,9 @@ async function initializeServices() {
 
       // Create subscription router
       console.log('🔧 Creating subscription router...');
-      const subscriptionRouter = createSubscriptionRouter({
+      const subscriptionRouter = sourceRouterHandoff.construct("/subscriptions", () => createSubscriptionRouter({
         storageManager: storageManager,
-      });
+      }));
       console.log('✅ Subscription router created');
 
       // Same installed profile, real native callbacks. Managed/guest/dev entries
@@ -8500,81 +8510,81 @@ async function initializeServices() {
 
       // Create user settings router
       console.log('🔧 Creating user settings router...');
-      const userSettingsRouter = createUserSettingsRouter({
+      const userSettingsRouter = sourceRouterHandoff.construct("/user/settings", () => createUserSettingsRouter({
         userService: userInformationService,
         storageManager: storageManager,
         localAccounts: customerAccounts ? ownerId => customerAccounts.list(ownerId) : undefined,
-      });
+      }));
       console.log('✅ User settings router created');
 
       // Create public API router
       console.log('🔧 Creating public API router...');
-      const publicApiRouter = createPublicApiRouter({
+      const publicApiRouter = sourceRouterHandoff.construct("/public", () => createPublicApiRouter({
         employeeManagementService,
         sessionsService: sessionService,
         conversationSearchService,
         userService: userInformationService,
         storageManager: storageManager,
         remoteAccessService,
-      });
+      }));
       console.log('✅ Public API router created');
 
       // Create remote user access router (OAuth-authenticated full user access)
       console.log('🔧 Creating remote user access router...');
-      const remoteUserAccessRouter = createRemoteUserAccessRouter({
+      const remoteUserAccessRouter = sourceRouterHandoff.construct("/remote-user-access", () => createRemoteUserAccessRouter({
         employeeManagementService,
         sessionsService: sessionService,
         userService: userInformationService,
         storageManager: storageManager,
         remoteAccessService,
-      });
+      }));
       console.log('✅ Remote user access router created');
 
       // Create push notification router (OAuth-authenticated device registration)
       console.log('🔧 Creating push notification router...');
-      const pushNotificationRouter = createPushNotificationRouter({
+      const pushNotificationRouter = sourceRouterHandoff.construct("/me/push", () => createPushNotificationRouter({
         userService: userInformationService,
         storageManager: storageManager,
         pushNotificationService,
-      });
+      }));
       console.log('✅ Push notification router created');
 
       // Create and mount the system router
-      const systemRouter = createSystemRouter({ storageManager });
+      const systemRouter = sourceRouterHandoff.construct("/system", () => createSystemRouter({ storageManager }));
 
       // Create and mount the performance metrics router
       console.log('🔧 Creating performance metrics router...');
-      const performanceMetricsRouter = createPerformanceMetricsRouter();
+      const performanceMetricsRouter = sourceRouterHandoff.construct("/performance", () => createPerformanceMetricsRouter());
       console.log('✅ Performance metrics router created');
 
       // Create and mount the remote access management router
-      const remoteAccessRouter = createRemoteAccessManagementRouter();
+      const remoteAccessRouter = sourceRouterHandoff.construct("/remote-access", () => createRemoteAccessManagementRouter());
 
       // Create and mount the setup router
-      const setupRouter = createSetupRouter({
+      const setupRouter = sourceRouterHandoff.construct("/system/setup", () => createSetupRouter({
         enableSetupAPI: true,
-      });
+      }));
 
       // Create and mount the desktop session router
-      const desktopSessionRouter = createDesktopSessionRouter({
+      const desktopSessionRouter = sourceRouterHandoff.construct("/desktop-sessions", () => createDesktopSessionRouter({
         desktopService,
         desktopCapturerService,
-      });
+      }));
 
       // Note: Terminal profile and desktop app profile routers removed
       // Functionality migrated to first-party tools (see tool-schemas/system.yaml)
 
       // Create and mount the terminal sessions router
-      const terminalSessionsRouter = createTerminalSessionsRouter({
+      const terminalSessionsRouter = sourceRouterHandoff.construct("/terminal/sessions", () => createTerminalSessionsRouter({
         terminalService,
-      });
+      }));
 
       // Note: live-stream-interaction routes are now mounted inside chats router
 
       // Create and mount the chats router (combines session history + provider invocation functionality)
       // All dependencies are resolved from the DI container
       console.log('🔧 Creating chats router...');
-      const chatsRouter = createChatsRouter();
+      const chatsRouter = sourceRouterHandoff.construct("/chats", () => createChatsRouter());
       console.log('✅ Chats router created');
 
       // Conversation search indexing is lazy. Eager startup indexing used to hydrate complete
@@ -8584,7 +8594,7 @@ async function initializeServices() {
       console.log('🔧 Creating session assets router...');
       const liveStreamStateServiceForAssets =
         container.resolve<StreamStateRepository>('StreamStateRepository');
-      const buildSessionAssetsRouter = (prefix: string) => createSessionAssetsRouter(
+      const buildSessionAssetsRouter = (prefix: string) => sourceRouterHandoff.construct("/session-assets", () => createSessionAssetsRouter(
         {
           storageManager,
           liveStreamStateService: liveStreamStateServiceForAssets,
@@ -8604,7 +8614,7 @@ async function initializeServices() {
         {
           prefix,
         }
-      );
+      ));
       const sessionAssetsRouter = buildSessionAssetsRouter('session-assets');
       const privateAssetsRouter = buildSessionAssetsRouter('assets');
       console.log('✅ Session assets router created');
@@ -8616,7 +8626,7 @@ async function initializeServices() {
       const liveStreamStateServiceForRouter =
         container.resolve<StreamStateRepository>('StreamStateRepository');
 
-      const sessionLiveStreamRouter = createSessionLiveStreamRouter(
+      const sessionLiveStreamRouter = sourceRouterHandoff.construct("/session-live-streams", () => createSessionLiveStreamRouter(
         {
           liveStreamEventStore: liveStreamEventStoreForRouter,
           liveStreamStateService: liveStreamStateServiceForRouter,
@@ -8625,7 +8635,7 @@ async function initializeServices() {
         {
           prefix: 'session-live-streams',
         }
-      );
+      ));
       console.log('✅ Session live stream router created');
 
       console.log('🔧 Creating bug report router...');
@@ -8799,7 +8809,7 @@ async function initializeServices() {
 
       // Connect remote MCP control functions to system router
       if (typeof (systemRouter as any).setRemoteMCPCallbacks === 'function') {
-        (systemRouter as any).setRemoteMCPCallbacks({
+        sourceRouterHandoff.configure('/system', systemRouter, router => router.setRemoteMCPCallbacks({
           enable: enableRemoteMCP,
           disable: disableRemoteMCP,
           emergency: emergencyKillRemoteMCP,
@@ -8809,16 +8819,16 @@ async function initializeServices() {
             activeRouterPaths: activeRouterPaths,
             timestamp: new Date().toISOString(),
           }),
-        });
+        }));
         console.log('✅ Remote MCP control callbacks registered with system router');
       } else {
         console.warn('⚠️ System router does not support remote MCP callbacks');
       }
 
       if (typeof (systemRouter as any).setEmergencyKillSwitchCallbacks === 'function') {
-        (systemRouter as any).setEmergencyKillSwitchCallbacks({
+        sourceRouterHandoff.configure('/system', systemRouter, router => router.setEmergencyKillSwitchCallbacks({
           activate: emergencyKillSwitch,
-        });
+        }));
         console.log('✅ Emergency kill switch callbacks registered with system router');
       } else {
         console.warn('⚠️ System router does not support emergency kill switch callbacks');
@@ -8943,7 +8953,7 @@ async function initializeServices() {
       // Helper function to validate router before mounting
       const validateAndMountRouter = (path: string, router: any, name: string) => {
         if (typeof router === 'function') {
-          expressApp.use(path, router);
+          expressApp.use(path, sourceRouterHandoff.wrap(path, router, name));
         } else {
           console.error(`❌ Invalid ${name} router - not a function:`, router);
           throw new Error(`${name} router is not a valid Express router function`);
@@ -8986,7 +8996,7 @@ async function initializeServices() {
       validateAndMountRouter('/system/setup', setupRouter, 'Setup');
       validateAndMountRouter('/setup', setupRouter, 'Setup (Legacy)');
       validateAndMountRouter('/system', systemRouter, 'System');
-      validateAndMountRouter('/models', createLocalModelConnectionsRouter(storageManager), 'Local Model Settings');
+      validateAndMountRouter('/models', sourceRouterHandoff.construct("/models", () => createLocalModelConnectionsRouter(storageManager)), 'Local Model Settings');
       validateAndMountRouter('/remote-access', remoteAccessRouter, 'Remote Access');
       // Note: live-stream-interactions is now mounted inside chats router at /chats/live-streams
 
@@ -9014,6 +9024,9 @@ async function initializeServices() {
       // Domain router removed - functionality consolidated into RemoteAccessService
       // OAuth Server router removed - OAuth discovery handled by MCP router
       validateAndMountRouter('/terminal/sessions', terminalSessionsRouter, 'Terminal Sessions');
+
+      sourceRouterHandoff.start();
+      app?.once('will-quit', () => { void sourceRouterHandoff.close(); });
 
       // Cleanup endpoint for finalizing sessions on MCP server shutdown
       expressApp.post('/cleanup', async (req: any, res: any) => {

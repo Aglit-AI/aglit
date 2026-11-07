@@ -60,6 +60,7 @@ if (controlPlaneOnly) {
 const publisherRendererEntry = path.join(electronDir, 'persistent-desktop-publisher-renderer.ts');
 const publisherHtmlEntry = path.join(electronDir, 'persistent-desktop-publisher.html');
 const isProd = process.env.NODE_ENV === 'production';
+const sourceApi = !isProd && process.env.AGLIT_DEV_SOURCE_API === '1';
 const sourceStartupBanner = !isProd
   ? `// Source generations live outside the checkout; resolve their existing task
      // dependencies before bundled imports evaluate, including native externals.
@@ -76,6 +77,7 @@ const sourceStartupBanner = !isProd
        process.env.NODE_PATH = [dependencies, process.env.NODE_PATH].filter(Boolean).join(sourcePath.delimiter);
        require('module').Module._initPaths();
      }
+     ${sourceApi ? require('./source-api-esbuild-plugin.cjs').sourceApiBanner() : ''}
      ${process.env.AGLIT_LOCAL_GUEST === '1' ? `(${installCustomerDevelopmentStartupDiagnostics.toString()})();` : ''}`
   : '';
 const runtimeReleaseKey = (process.env.AGLIT_RUNTIME_RELEASE_PUBLIC_KEY || '').trim();
@@ -276,6 +278,7 @@ async function build() {
         }
       }` },
       plugins: [
+        ...(sourceApi ? [require('./source-api-esbuild-plugin.cjs').sourceApiPlugin(packageDir)] : []),
         rootSkillRuntimePlugin(packageDir),
         desktopManagedDataPlugin(packageDir),
         {
