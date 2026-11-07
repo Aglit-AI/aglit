@@ -4,6 +4,8 @@ import { createOidcAuthProvider } from './providers/oidc';
 
 export type AccountAuthIdentity = {
   provider: OAuthProvider; userEmail: string; userId: string;
+  /** Set only by the verified provider adapter, never request JSON. */
+  emailVerified?: boolean;
   firstName?: string; lastName?: string; accessToken?: string; refreshToken?: string;
   expiresIn?: number; scopes?: string[]; appleSignInClientId?: string; xUsername?: string;
   usedNativeGoogleLoginIdentityToken?: boolean;
