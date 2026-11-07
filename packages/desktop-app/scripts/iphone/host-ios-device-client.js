@@ -4,6 +4,15 @@
  * VM-side client for a host-connected iPhone bridge.
  */
 
+// Protected XCTest bootstrap must run on the original USB Mac, not the VM.
+if (require.main === module && process.argv[2] === 'authorize-xctest') {
+  require('./iphone-xctest-auth.cjs').main().catch(() => {
+    console.error('Protected iPhone authorization failed; no credential details logged');
+    process.exitCode = 1;
+  });
+  return;
+}
+
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
