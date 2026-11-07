@@ -3,7 +3,7 @@ name: aglit-development-validation
 description: Build and validate changes in aglit-ai using focused checks, lean VM workflows, and existing authenticated product surfaces.
 ---
 
-Default to one self-contained proof comment per coherent change, with actual media and results. The overview may stay short and link to those comments; no shared table or duplicate media is required. Re-read current guidance on resumption. A push is only a checkpoint: upload useful partial captures during validation, then inspect the published attachments and link the exact proof comment before claiming delivery. Missing required media or actual acceptance stays unfinished; local paths and text claims are not proof.
+Default to one self-contained proof comment per coherent change, with actual media and results. Keep it concise, link the real owning task/chat ID, and use a small Before/After image table with recordings and results outside the cells. The overview may stay short and link to those comments; no shared table or duplicate media is required. Re-read current guidance on resumption. A push is only a checkpoint: upload useful partial captures during validation, then inspect the published attachments and link the exact proof comment before claiming delivery. Missing required media or actual acceptance stays unfinished; local paths and text claims are not proof.
 
 For local/multi-device setup, HMR and visual review, first use [Agentic Dev Swarm Setup](../agentic-dev-swarm/SKILL.md) and its bundled PR template. Evidence belongs in the current open dev-to-master PR (discover it on GitHub before posting), not report documents.
 

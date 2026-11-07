@@ -18,3 +18,13 @@ shared sources and exports the default resources. `pnpm run deploy` calls the
 existing Pipeline defaults publisher to upload the built agent archives and
 metadata to AGENT_STORE. Pipeline retains its ownership of that publishing
 implementation; there is no separate role-package service.
+
+## Public skills
+
+The four public Aglit Plugin skills are bundled under `skills/` and registered by
+`public-skills.cjs` in the code-managed root catalog. Avatar skill IDs stay stable.
+References and the Dev Swarm proof template are exposed as on-demand skill actions,
+so an installed archive does not rely on repository-relative files or runtime downloads.
+`public-skills.json` records the bundled publication. Update these copies, package
+allowlist and repository discovery together when publishing a new public skill version.
+Package inclusion is separate from adoption by an already-running installed runtime.
