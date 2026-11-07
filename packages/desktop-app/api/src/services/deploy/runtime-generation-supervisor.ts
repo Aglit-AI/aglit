@@ -4108,7 +4108,9 @@ export class RuntimeGenerationSupervisor {
         });
       }
       child = spawn(launchCommand.command, launchCommand.args, {
-      windowsHide: true,
+      // SW_HIDE suppresses the first native ShowWindow call, including an
+      // ordinary Windows Desktop setup window. Electron owns its UI visibility.
+      windowsHide: process.platform !== 'win32' || isManagedRuntimeSupervisor() || Boolean(this.options.customerGuestServiceFactory),
       cwd: path.dirname(executablePath),
       env: {
         ...generationEnvironment,
@@ -4498,13 +4500,19 @@ export class RuntimeGenerationSupervisor {
           loaded.gitCommit !== baseline.gitCommit || loaded.fingerprint !== baseline.fingerprint) {
         throw new Error('Initial desktop setup requires the exact clean executing baseline');
       }
+      const signatureEnvironment = { ...process.env, AGLIT_INITIAL_DESKTOP_EXECUTABLE: executable };
+      // Windows PowerShell must load its own signed security module when the
+      // app was opened from PowerShell 7.
+      for (const key of Object.keys(signatureEnvironment)) {
+        if (key.toLowerCase() === 'psmodulepath') delete signatureEnvironment[key];
+      }
       const signature = process.platform === 'darwin'
         ? spawnSync('/usr/bin/codesign', ['--verify', '--deep', '--strict', '-R',
             require('../../../../shared/desktop-environment.cjs').macPublisherRequirement(process.env.AGLIT_DESKTOP_ENVIRONMENT), this.appPath],
             { stdio: 'pipe', timeout: 120_000 })
         : spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(
             "$ErrorActionPreference='Stop';$s=Get-AuthenticodeSignature -LiteralPath $env:AGLIT_INITIAL_DESKTOP_EXECUTABLE;if($s.Status -eq 'NotSigned'){'unsigned'}elseif($s.Status -ne 'Valid' -or $s.SignerCertificate.Subject -notmatch '(?:^|,\\s*)CN=Aglit AI(?:,|$)'){throw 'Original Aglit Desktop publisher invalid'}", 'utf16le').toString('base64')],
-            { env: { ...process.env, AGLIT_INITIAL_DESKTOP_EXECUTABLE: executable }, stdio: 'pipe', windowsHide: true, timeout: 30_000 });
+            { env: signatureEnvironment, stdio: 'pipe', windowsHide: true, timeout: 30_000 });
       if (signature.error || signature.status !== 0) throw new Error('Initial desktop native publisher verification failed');
       if (!hasNoQualifiedOwner()) return false;
       const assertCustomerScope = async () => {
