@@ -1,6 +1,6 @@
 'use strict';
-// New builds reuse four bounded payload slots and retain immutable audit capsules.
-// Legacy occurrence outputs remain explicit migration debt, never auto-adopted.
+// Each build owns its output directory and retains its immutable audit capsule.
+// Retained publication inputs never block allocation of a different build.
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto');
 const {spawnSync}=require('node:child_process');
 const files=require('./package-receipt-files.cjs');
@@ -37,14 +37,13 @@ function plan({sourceRoot,packageName,platform,id,outputSuffix,capsule,home=os.h
  files.canonical(base);fs.mkdirSync(base,{recursive:true,mode:0o700});files.directory(base,true);
  const binding=device(base);need(device(capsule).volumeUuid===binding.volumeUuid,'Original package capsule and payload must share the same native volume');
  const parent=path.join(base,'native-packages');
- const selectedSlot=require('./package-output-slots.cjs').reserve({parent,packageName,id,capsule,sourceRoot,inventory:()=>slotInventory(parent,base,packageName),canReuse:payload=>{try{const pointer=JSON.parse(files.read(path.join(payload,'allocation-owner.json')).bytes),previous=original(pointer.capsule,pointer.allocationSha256);return previous.packageName===packageName&&previous.payloadRoot===payload&&reusable(previous);}catch{return false;}}});
- outputSuffix=selectedSlot.outputSuffix;const payload=selectedSlot.slot.payloadRoot;
- try{
+ fs.mkdirSync(parent,{recursive:true,mode:0o700});files.directory(parent,true);
+ const payload=path.join(parent,'github-build-'+outputSuffix);
+ need(!fs.existsSync(payload),'Build output already exists; preserve original artifacts');
  files.canonical(parent);files.canonical(payload);
  const workspace=path.join(capsule,'build-logs');
  const outputs={workspace,outputDirectory:path.join(payload,'artifacts'),customerOutput:packageName==='host-app'?path.join(payload,'customer'):null,controllerOutput:packageName==='host-app'?path.join(payload,'controller'):null};
- return {kind:'aglit-normal-package-output-allocation-v1',version:1,slot:selectedSlot.slot,id,sourceRoot,packageName,platform,outputSuffix,capsule,home,configuration:selected,artifactRoot:base,artifactRootIdentity:directoryIdentity(base),device:binding,parent,payloadRoot:payload,outputs};
- }catch(error){try{require('./package-output-slots.cjs').release({id,capsule,sourceRoot,parent,payloadRoot:payload,outputSuffix,packageName,slot:selectedSlot.slot});}catch{}throw error;}
+ return {kind:'aglit-normal-package-output-allocation-v1',version:1,id,sourceRoot,packageName,platform,outputSuffix,capsule,home,configuration:selected,artifactRoot:base,artifactRootIdentity:directoryIdentity(base),device:binding,parent,payloadRoot:payload,outputs};
 }
 function original(capsule,expectedSha256){
  files.directory(capsule,true);const raw=files.read(path.join(capsule,'allocation.json'));need(raw&&raw.sha256===expectedSha256,'Original immutable package allocation changed');
@@ -60,13 +59,6 @@ function unchanged(a){
  // Configuration selection is immutable for this operation. A changed selected
  // config never changes or adopts an already allocated payload path.
  need(JSON.stringify(current)===JSON.stringify(a.configuration),'Original package output root selection changed');
-}
-function slotInventory(parent,base,packageName){
- const names=fs.readdirSync(parent),fixed=new Set(Array.from({length:4},(_,index)=>'github-build-'+require('./package-output-slots.cjs').suffix(packageName,index)));let fixedCount=0,legacyCount=0;
- // This is bounded generation accounting, not legacy custody adoption. Neither
- // unreadable old metadata nor a historical collector receipt blocks new slots.
- for(const name of names){if(fixed.has(name))fixedCount++;else if(name.startsWith('github-build-'))legacyCount++;}
- return {fixedCount,legacyCount,legacyNamesSha256:files.hash(JSON.stringify(names.filter(name=>name.startsWith('github-build-')&&!fixed.has(name)).sort()))};
 }
 function reusable(a,heldLock){
  let lock;

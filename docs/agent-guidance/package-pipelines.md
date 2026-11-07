@@ -483,3 +483,5 @@ This behavior requires the updated installed Desktop/controller runtime. Merging
 configuration alone does not activate it on older runners or prove notification
 delivery. Installer canaries remain reserved for released-app acceptance, never
 source builds or repair development.
+
+Native Mac builds allocate an output directory for the build under the existing artifact root. Retained artifacts and publication readers do not consume a global four-slot admission pool. Existing outputs, receipts and reader records stay intact; native disk and workload admission still apply. Production promotion continues to require the candidate approval.
