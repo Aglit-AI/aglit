@@ -70,7 +70,7 @@ function createHandler(){
   const publicPage=pathname==='/'||pathname==='/index.html'||/^\/(?:download|security|privacy|terms|blog(?:\/[^.]*)?|mobile\/open|subscription-success|subscription-cancelled)\/?$/.test(pathname);
   try{
    const selected=selection();if(!selected)return false;
-   let name=appDocument?'__console/index.html':consoleHost&&pathname.startsWith('/app-assets/')?'__console'+pathname:consoleHost&&pathname==='/release.json'?'__console/release.json':pathname.replace(/^\//,'');
+   let name=appDocument?'__console/index.html':pathname.startsWith('/app-assets/')?'__console'+pathname:consoleHost&&pathname==='/release.json'?'__console/release.json':pathname.replace(/^\//,'');
    if(name.startsWith('__console/')&&!Object.hasOwn(selected.manifest.files,name))return false;
    if(!consoleHost&&pathname.startsWith('/__console/'))return false;if(!relative(name)&&pathname!=='/')return false;
    if(!Object.hasOwn(selected.manifest.files,name)){
