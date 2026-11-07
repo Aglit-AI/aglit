@@ -2,6 +2,7 @@
 // Publish the existing production website bytes on the two private web roots.
 // Native account/API routes remain owned by their original services.
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto');
+const {configuration}=require('./private-web-environment.cjs');
 const {spawnSync}=require('node:child_process'),{pathToFileURL}=require('node:url');
 const repo=path.resolve(__dirname,'../..'),state=path.join(os.homedir(),'.aglit-ai/pipelines/web-app/private-mirror');
 const origin='https://aglit.ai',maximumBytes=128*1024**2,maximumFile=32*1024**2;
@@ -82,6 +83,10 @@ function createHandler(){
    const row=selected.manifest.files[name],body=read(path.join(selected.root,...name.split('/')));
    need(body.length===row.bytes&&sha(body)===row.sha256);
    const headers={...selected.manifest.headers,'content-type':mime[path.extname(name)]||'application/octet-stream','content-length':body.length,'cache-control':name.endsWith('.html')||name==='release.json'?'no-store':'no-cache',etag:'"'+row.sha256+'"','x-aglit-mirror-revision':selected.manifest.sourceCommit};
+   const environment=configuration(host),domain=host.endsWith('.staging.aglit.ai')||host==='staging.aglit.ai'?'staging.aglit.ai':'dev.aglit.ai';
+   need(environment.VITE_APP_HOST==='https://console.'+domain,'Exact environment Console origin required');
+   const syncAction=environment.VITE_APP_HOST+'/auth/session/sync';
+   headers['content-security-policy']=headers['content-security-policy'].replace(/form-action ([^;]*)/, (directive, sources)=>sources.split(/\s+/).includes(syncAction)?directive:directive+' '+syncAction);
    if(req.headers['if-none-match']===headers.etag){delete headers['content-length'];res.writeHead(304,headers);res.end();return true;}
    res.writeHead(200,headers);res.end(req.method==='HEAD'?undefined:body);return true;
   }catch{if(publicPage){res.writeHead(503,{'cache-control':'no-store'});res.end('Website mirror unavailable');return true;}return false;}

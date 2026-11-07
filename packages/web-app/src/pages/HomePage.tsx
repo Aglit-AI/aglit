@@ -1305,6 +1305,13 @@ function MarketingHomePage() {
         writeStoredPostLoginRedirect(null);
         setPendingPostLoginRedirect(null);
 
+        if (targetUrl.origin === window.location.origin) {
+          // This origin already owns the validated session; no cross-origin
+          // cookie handoff or second session-sync POST is necessary.
+          window.location.assign(targetUrl.toString());
+          return true;
+        }
+
         if (effectiveSessionTransfer?.sessionId) {
           submitSessionSyncRedirectForm(
             targetUrl.origin,
