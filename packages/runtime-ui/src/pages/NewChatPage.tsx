@@ -1,3 +1,4 @@
+import { useAvatarMonitorPlacement } from '../components/chat/avatar/useAvatarMonitorPlacement';
 import { EmployeeStreamThumbnail } from '../components/aglit/EmployeeStreamThumbnail';
 import { useCodexVoiceAvailability } from '../hooks/useCodexVoiceAvailability';
 import { isMobileNativeRuntimeView, isPrivateNativeRuntimeView, mobileNativeRuntimeBridge, mobileNativeRuntimeDeviceId, mobileNativeRuntimeVoiceAvailable } from '../api/private-native-runtime';
@@ -1137,6 +1138,7 @@ const useCompactStreamViewport = (): boolean => {
 };
 
 type NewChatFocusedStreamStageProps = {
+  avatarMonitorActive?: boolean;
   connectionPending?: boolean;
   primaryStream: LiveStream | null;
   streamControlSessionId: string | null;
@@ -1162,6 +1164,7 @@ type NewChatFocusedStreamStageProps = {
 };
 
 const NewChatFocusedStreamStage = React.memo(function NewChatFocusedStreamStage({
+  avatarMonitorActive = false,
   connectionPending = false,
   primaryStream,
   streamControlSessionId,
@@ -1268,19 +1271,22 @@ const NewChatFocusedStreamStage = React.memo(function NewChatFocusedStreamStage(
             signalingSessionId={normalizedStreamControlSessionId ?? undefined}
             deferWebRtc={connectionPending || !normalizedStreamControlSessionId}
             variant="full"
-            showControls={!connectionPending}
+            showControls={!connectionPending && !avatarMonitorActive}
+            showFooter={!avatarMonitorActive}
+            showDeviceSelector={!avatarMonitorActive}
+            lockStreamTarget={avatarMonitorActive}
             borderless={true}
             interactionBlocked={connectionPending}
             suppressInteractionBlockedNotice={false}
             onToggleFullscreen={() => {
               onToggleFullscreen(interactivePrimaryStream.streamId);
             }}
-            isFullscreenOverride={fullscreenLiveStreamId === interactivePrimaryStream.streamId}
+            isFullscreenOverride={!avatarMonitorActive && fullscreenLiveStreamId === interactivePrimaryStream.streamId}
             fullBleed={true}
             suppressInternalLandscapeRotation={
               fullscreenLiveStreamId !== interactivePrimaryStream.streamId
             }
-            showDesktopActionControls={fullscreenLiveStreamId === interactivePrimaryStream.streamId}
+            showDesktopActionControls={!avatarMonitorActive && fullscreenLiveStreamId === interactivePrimaryStream.streamId}
             showAppPickerControl={false}
             deviceId={deviceId}
             employeeName={employeeName}
@@ -1359,6 +1365,7 @@ function areEqualNewChatFocusedStreamStageProps(
   next: NewChatFocusedStreamStageProps
 ): boolean {
   return (
+    previous.avatarMonitorActive === next.avatarMonitorActive &&
     previous.primaryStream === next.primaryStream &&
     previous.primaryConfiguredStream === next.primaryConfiguredStream &&
     previous.primaryLaunchState === next.primaryLaunchState &&
@@ -3374,6 +3381,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
     [fullscreenLiveStreamId, liveStreams]
   );
   const streamStageElementRef = React.useRef<HTMLDivElement | null>(null);
+  const [avatarMonitorTarget, setAvatarMonitorTarget] = React.useState<HTMLElement | null>(null);
+  useAvatarMonitorPlacement(streamStageElementRef, avatarMonitorTarget);
   const isCompactStreamViewport = useCompactStreamViewport();
   const handleFocusLiveStream = React.useCallback(
     (targetSessionId: string | null, streamId: string, options?: { requestRetry?: boolean }) => {
@@ -7473,7 +7482,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 ref={streamStageElementRef}
                 className={`aglit-new-chat-stream-stage ${rightChatPanelOpen ? 'is-chat-open' : ''} ${employeeConnectionPending ? 'is-employee-connecting' : ''}`}
                 data-stream-count={streamStageStreams.length}
-                inert={employeeConnectionPending}
+                inert={employeeConnectionPending || Boolean(avatarMonitorTarget)}
                 aria-busy={employeeConnectionPending || undefined}
               >
                 {employeeConnectionPending && (
@@ -7489,6 +7498,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 <div className={`h-full min-h-0 w-full ${employeeConnectionPending ? 'invisible pointer-events-none' : ''}`} aria-hidden={employeeConnectionPending || undefined}>
                   <AssignedDeviceSelectorHostContext.Provider value={deviceSelectorHost}>
                     <NewChatFocusedStreamStage
+                      avatarMonitorActive={Boolean(avatarMonitorTarget)}
                       connectionPending={employeeConnectionPending}
                       primaryStream={participantPrimaryStream}
                       employeeId={focusedEmployeeDesktop?.employeeId ?? employeeId}
@@ -7688,6 +7698,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                       streamOnlySessionId
                     }
                     embeddedPanel={true}
+                    onAvatarMonitorTargetChange={setAvatarMonitorTarget}
                     additionalStreamPreview={compactDesktopPreview ?? undefined}
                     onRequestStreamSelect={openChatDesktopFullscreen}
                     chatParticipants={chatDesktopParticipants.participants.map(participant => ({
