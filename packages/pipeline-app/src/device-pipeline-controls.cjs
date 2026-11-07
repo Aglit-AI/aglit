@@ -37,6 +37,11 @@ function isIdleApprovalRun(run, gates = {}) {
     command.attempts.some(attempt=>attempt.closureConfirmed!==true)||
     command.status==='pending'&&command.attempts.length))return false;
   const commands=new Map(run.commands.map(command=>[command.id,command]));
+  // Once any production boundary is approved, retain that exact candidate,
+  // even while a later approval is still pending (for example Store publish).
+  if(run.nodes.some(node=>node.manualApproval===true&&
+    ((gates[node.key]??node.enabledByDefault)!==false||
+      commands.get(node.key)?.status!=='pending'||commands.get(node.key)?.attempts.length)))return false;
   const held=new Set(run.nodes.filter(node=>node.manualApproval===true&&
     commands.get(node.key)?.status==='pending'&&(gates[node.key]??node.enabledByDefault)===false).map(node=>node.key));
   let changed=true;
