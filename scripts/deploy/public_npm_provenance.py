@@ -104,6 +104,8 @@ def copied_literal_member(member, platform, role=None):
     root = {'mac': 'Contents/Resources/app.asar.unpacked/',
             'win': 'resources/app.asar.unpacked/'}.get(platform)
     roles = ()
+    if root is not None and member == root + 'dist-electron/desktop-app/electron/automerge_wasm_bg.wasm':
+        roles = ('automerge-public-wasm-build-profile',)
     if root is not None and member == root + 'dist-electron/desktop-app/electron/main.js':
         roles = ('dotenv-uri-format-example', 'undici-websocket-license-attribution')
     elif (platform == 'mac' and member == root +
@@ -467,6 +469,32 @@ class Provenance:
                 return prefix
         return None
 
+    def prove_copied_automerge_profile(self, member, body, start, end, category, platform):
+        # This copied resource is byte-identical to the selected lock's public
+        # npm artifact. Prove only the measured upstream build-path findings;
+        # every other category and all remaining bytes retain ordinary scanning.
+        if (not copied_literal_member(member, platform, 'automerge-public-wasm-build-profile')
+                or category != 'developer-profile' or type(body) is not bytes
+                or len(body) != 3644225 or not body.startswith(b'\x00asm\x01\x00\x00\x00')
+                or hashlib.sha256(body).hexdigest() !=
+                   '2a613b3ba557689889eadd66a54732223859be0f9a45b933d1512d8f2686367a'
+                or type(start) is not int or type(end) is not int
+                or not 0 <= start < end <= len(body)
+                or hashlib.sha256(body[start:end]).hexdigest() !=
+                   '0d9f74285dfd125ba0536fc6f1719fc58502de65ba596ef1700a01005ea0f42c'
+                or ('@automerge/automerge', '3.5.0') not in self.sources):
+            return None
+        source = self._inventory('@automerge/automerge', '3.5.0')
+        relative = 'dist/cjs/automerge_wasm_bg.wasm'
+        if source['files'].get(relative) != (len(body), hashlib.sha256(body).hexdigest()):
+            return None
+        return {key: source[key] for key in ('package', 'version', 'url', 'integrity',
+                                            'archiveBytes', 'archiveSha256')} | {
+            'role': 'automerge-public-wasm-build-profile',
+            'sourcePath': source['archiveRoot'] + '/' + relative,
+            'sourceBytes': len(body), 'sourceSha256': hashlib.sha256(body).hexdigest(),
+            'sourceLockSha256': self.lock_sha256, 'start': start, 'end': end}
+
     def prove_renderer_public_wasm(self, member, body, start, end, category, platform):
         root = {'mac': 'Contents/Resources/app.asar.unpacked/',
                 'win': 'resources/app.asar.unpacked/'}.get(platform)
@@ -581,7 +609,9 @@ class Provenance:
 
     def prove_copied_literal(self, member, body, start, end, category, platform):
         """Prove one exact public snippet occurrence, never its containing bundle."""
-        renderer = self.prove_renderer_public_wasm(member, body, start, end, category, platform)
+        renderer = self.prove_copied_automerge_profile(member, body, start, end, category, platform)
+        if renderer is None:
+            renderer = self.prove_renderer_public_wasm(member, body, start, end, category, platform)
         if renderer is None:
             renderer = self.prove_renderer_keyword_table(member, body, start, end, category, platform)
         if renderer is None:
