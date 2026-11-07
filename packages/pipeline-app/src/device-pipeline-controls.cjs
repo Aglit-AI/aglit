@@ -3,19 +3,27 @@ const requestId = value => typeof value === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4
 const conflict = message => Object.assign(Error(message), {code:'PIPELINE_CONFLICT'});
 
 // Unavailable, never-admitted branches must not hold completed branches forever.
-// A paused artifact, external continuation, retry or uncertain owner stays held.
-function isIdleUnavailableRun(run, gates = {}) {
+// Approved production, active repairs, retries and uncertain owners stay held.
+function isIdleUnavailableRun(run, gates = {}, currentNodes = []) {
   if (run.imported || run.historicalOnly || run.commands.some(command =>
     !['pending','skipped','failed','interrupted','succeeded'].includes(command.status) ||
-    command.retryAt || command.capacityRetryAt || command.attempts.some(attempt => attempt.closureConfirmed !== true))) return false;
+    command.retryAt || command.capacityRetryAt || command.resourceRepair ||
+    require('./pipeline-automatic-repair.cjs').isRepairActive(command.repair) ||
+    command.attempts.some(attempt => attempt.closureConfirmed !== true))) return false;
   const pending = run.commands.filter(command => command.status === 'pending');
   if (!pending.length || pending.some(command => command.attempts.length)) return false;
   const commands = new Map(run.commands.map(command => [command.id,command]));
-  const unavailable = new Set(run.nodes.filter(node => {
+  const approvalNodes = new Map([...run.nodes,...currentNodes].filter(node => node.manualApproval === true).map(node => [node.key,node]));
+  if ([...approvalNodes.values()].some(node => {
     const command = commands.get(node.key);
-    return command?.status === 'pending' && (command.admissionNotStarted === true || command.waitReason === 'Required native runner unavailable') &&
-      (gates[node.key] ?? node.enabledByDefault) !== false &&
-      node.needs.every(key => commands.get(key)?.status === 'succeeded');
+    return command && ((gates[node.key] ?? node.enabledByDefault) !== false || command.attempts.length || command.status === 'succeeded');
+  })) return false;
+  const unavailable = new Set(run.nodes.filter(node => {
+
+    const command = commands.get(node.key);
+    return command?.status === 'pending' && ((gates[node.key] ?? node.enabledByDefault) === false ||
+      (command.admissionNotStarted === true || command.waitReason === 'Required native runner unavailable') &&
+      node.needs.every(key => commands.get(key)?.status === 'succeeded'));
   }).map(node => node.key));
   let changed = true;
   while (changed) {
@@ -85,7 +93,7 @@ function createPipelineControls({pipeline,getRunRecord,reconcile,saveRun,save,sa
         const failed=previous.commands.some(command=>['failed','interrupted'].includes(command.status));
         const closed=previous.commands.every(command=>['pending','skipped','failed','interrupted','succeeded'].includes(command.status)&&
           command.attempts.every(attempt=>attempt.closureConfirmed===true));
-        if((failed&&closed||isIdleUnavailableRun(previous,value.gates))&&!previous.imported&&!previous.historicalOnly){
+        if((failed&&closed||isIdleUnavailableRun(previous,value.gates,value.nodes))&&!previous.imported&&!previous.historicalOnly){
           retireIdleRun(previous,now,'Superseded by requested build');saveRun(previous);
           value.lastRunId=previous.id;delete value.activeRunId;
         }

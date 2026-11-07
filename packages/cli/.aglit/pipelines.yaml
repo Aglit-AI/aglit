@@ -5,6 +5,24 @@ name: Computer Use CLI
 cache:
   directory: ~/.aglit-ai/pipelines/cli
 inputs:
+  # Follow Desktop inputs so the paired canary advances with native changes.
+  - ../../PRD.md
+  - ../pipeline-app/src/pipeline-qa-workflow.cjs
+  - ../pipeline-app/src/pipeline-qa-workflow.schema.json
+  - ../pipeline-app/src/pipeline-agent-candidate.cjs
+  - ../pipeline-app/src/pipeline-agent-candidate.schema.json
+  - ../pipeline-app/src/pipeline-agent-acceptance.cjs
+  - ../pipeline-app/src/pipeline-agent-acceptance.schema.json
+  - ../../skills/aglit-remote-qa
+  - ../../docs/development/native-voice-chat-acceptance.md
+  - ../runtime-ui
+  - ../host-setup-shared
+  - ../../assets/icons
+  - ../../scripts
+  - ../host-app/electron
+  - ../model-proxy-service/src
+  - ../public-api/src/worker
+  - ../public-api/company-assets
   - ../pipeline-app/data/managed-device-registry.json
   - ../../patches
   - ../../scripts/deploy
