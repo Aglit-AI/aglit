@@ -47,8 +47,25 @@ changed CommonJS inputs, whitespace inspection, and actual Staging builder
 configuration evaluation passed. The builder resolves
 `ai.aglit.desktop.staging`, `ai.aglit.desktop.staging.helper`,
 `Aglit (Staging)` and `aglit-ai-staging`. The original Keychain lists the
-company Developer ID identity. These are source/configuration checks, not
-signed bundle or browser acceptance.
+company Developer ID identity. Through a task-owned one-shot job in original
+Agle's GUI session, actual copied Electron Mach-O inputs were timestamp-signed
+as both Dev and Staging with company Developer ID
+`037D572D42C4C78722434CC7D3932889AAE140B0`, Team `8DVJD3J343`;
+`codesign --verify --strict` passed for both. SSH initially returned
+`errSecInternalComponent`; GUI-session signing succeeded without key export,
+ACL changes or new provisioning. The exact one-shot job was booted out after
+completion. This verifies signing access and these non-MAS identifiers only,
+not complete application, helper or browser acceptance.
+
+Draft feature PR: [#3420](https://github.com/Aglit-AI/monorepo/pull/3420).
+First corrective mapping: `dev 4f4ed0be0` -> scoped review `705357d8a`.
+The isolated-subset build input is that review revision, in fixed build-only
+projection `~/.aglit-ai/pipelines/desktop-environments/source`. Existing
+dependency trees were clonefile-reused only after exact lockfile comparison.
+The source manifest is
+`3a493823070bf06701c45ca543793ee76b2f504edb326fc5b4cb80107b2377ba`.
+Full Staging `build:app` is in progress with explicit public renderer origins;
+no snapshot is an authoring checkout and no app/profile has been activated.
 
 Still required: same-source complete renderer/API/native package; actual
 Developer ID signing and installed bundle/helper inspection; simultaneous
