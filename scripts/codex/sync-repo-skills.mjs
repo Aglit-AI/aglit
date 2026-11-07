@@ -1,4 +1,4 @@
-import { lstat, mkdir, readdir, readlink, realpath, symlink, unlink } from 'node:fs/promises';
+import { lstat, stat, mkdir, readdir, readlink, realpath, symlink, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -15,8 +15,9 @@ await mkdir(requestedTarget, { recursive: true });
 const target = await realpath(requestedTarget);
 let linked = 0;
 for (const entry of await readdir(source, { withFileTypes: true })) {
-  if (!entry.isDirectory()) continue;
+  if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
   const skill = path.join(source, entry.name);
+  if (entry.isSymbolicLink() && !(await stat(skill)).isDirectory()) continue;
   try {
     await lstat(path.join(skill, 'SKILL.md'));
   } catch {

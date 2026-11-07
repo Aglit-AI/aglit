@@ -17,17 +17,17 @@ exports.ROOT_CODING_SKILL = {
     "performance",
     "review"
   ],
-  "content": "Work in the existing task. Follow AGENTS.md and the relevant skill; preserve other owners’ work and use an isolated branch. Implement the smallest useful change, run focused checks, and record results and remaining blockers in the task. Improve reusable skills from verified lessons.",
+  "content": "Work in the existing task. Follow AGENTS.md and the relevant skill; preserve other owners’ work and follow the repository's checkout/branch convention. For an Agentic Dev Swarm, use its shared dev branch and proof workflow. Implement the smallest useful change, run focused checks, and record results and remaining blockers in the task. Improve reusable skills from verified lessons.",
   "actions": [
     {
       "id": "prepare_worktree",
-      "name": "Prepare an isolated worktree",
+      "name": "Prepare the authorized workspace",
       "description": "Preserve other work and isolate generated output.",
       "tags": [
         "worktree",
         "resources"
       ],
-      "content": "Use an isolated task branch from a known base; preserve dirty and staged work. Materialize only needed paths, reuse immutable dependencies, isolate generated outputs and respect shared resource admission."
+      "content": "Use the existing authorized checkout and repository branch convention; create a worktree only when authorized; preserve dirty and staged work. Materialize only needed paths, reuse immutable dependencies, isolate generated outputs and respect shared resource admission."
     },
     {
       "id": "review_pr",
@@ -58,7 +58,7 @@ exports.ROOT_CODING_SKILL = {
         "commit",
         "evidence"
       ],
-      "content": "Commit coherent owned changes and publish the task branch and PR with focused check results and original evidence. Keep them in the implementation task; no copied receipts, separate receiving task or manager acknowledgment is needed. Respect repository protections and separately authorized deployment."
+      "content": "Commit coherent owned changes and publish through the repository's branch/PR convention with focused check results and original evidence. For an Agentic Dev Swarm, update the rolling dev PR with a concise task-linked before/after proof comment and inspect its attachments before calling it delivered. Keep them in the implementation task; no copied receipts, separate receiving task or manager acknowledgment is needed. Respect repository protections and separately authorized deployment."
     }
   ]
 };
@@ -205,4 +205,5 @@ exports.ROOT_GENERAL_SKILLS.push(exports.ROOT_DEVICE_CONTROL_SKILL);
 const { ROOT_STORYBOOK_AVATAR_SKILL } = require('./storybook-avatar.cjs');
 exports.ROOT_GENERAL_SKILLS.push(ROOT_STORYBOOK_AVATAR_SKILL);
 
-exports.ROOT_GENERAL_SKILLS.push({ id: 'avatar_emotions', name: 'Avatar emotions', description: 'List and use available emotions when avatar mode is enabled.', kind: 'general', tags: ['avatar','emotion'], content: "When avatar mode is enabled, list available emotions/animations using p1_avatar get and read state.actions. Use play_action with an appropriate existing name while responding. Keep reactions subtle and bounded; do not invent missing expressions or treat a bounce as a facial smile. If no suitable emotion exists, continue normally.", actions: [] });
+exports.ROOT_PUBLIC_SKILLS = require('./public-skills.cjs').ROOT_PUBLIC_SKILLS;
+exports.ROOT_GENERAL_SKILLS.push(...exports.ROOT_PUBLIC_SKILLS.filter(skill => skill.id !== 'storybook_avatar'));

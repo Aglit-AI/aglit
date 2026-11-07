@@ -1,0 +1,10 @@
+{
+  "repository": "https://github.com/Aglit-AI/aglit-plugin",
+  "version": "0.4.5",
+  "skills": {
+    "agentic-dev-swarm": "agentic_dev_swarm",
+    "aglit-connect-devices": "aglit_connect_devices",
+    "aglit-storybook-avatar": "storybook_avatar",
+    "aglit-avatar-emotions": "avatar_emotions"
+  }
+}

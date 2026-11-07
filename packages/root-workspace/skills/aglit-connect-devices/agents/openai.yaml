@@ -1,0 +1,4 @@
+interface:
+  display_name: "Aglit"
+  short_description: "Connect computers, phones, simulators, and device UIs"
+  default_prompt: "Use $aglit-connect-devices to connect my computer or register a phone, simulator, or device control interface through Aglit."

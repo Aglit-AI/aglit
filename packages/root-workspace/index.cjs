@@ -38,3 +38,5 @@ exports.isCodeManagedRootSkillId = codeManagedSkills.isCodeManagedRootSkillId;
 exports.withRootWorkspaceSkills = codeManagedSkills.withRootWorkspaceSkills;
 
 exports.ROOT_DEVICE_CONTROL_SKILL = skills.ROOT_DEVICE_CONTROL_SKILL;
+
+exports.ROOT_PUBLIC_SKILLS = skills.ROOT_PUBLIC_SKILLS;

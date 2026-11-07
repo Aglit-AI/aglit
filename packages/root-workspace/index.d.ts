@@ -40,3 +40,6 @@ export declare function isCodeManagedRootSkillId(id: unknown): boolean;
 export declare function withRootWorkspaceSkills<T extends { id?: string }>(custom?: readonly T[]): Array<T | RootSkill>;
 
 export declare const ROOT_DEVICE_CONTROL_SKILL: RootSkill;
+
+/** Public plugin skills bundled into the code-managed root catalog, with references as actions. */
+export declare const ROOT_PUBLIC_SKILLS: RootSkill[];
