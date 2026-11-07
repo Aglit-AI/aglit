@@ -2996,56 +2996,53 @@ const attachWebContentsConsoleLogging = (webContents: WebContents | undefined, l
 };
 
 // Import API services and routers from the centralized API package
-import {
-  ApiKeyService,
-  AutoUpdaterService,
-  BaseRouter,
-  BrowserProfileService,
-  ChatHistoryService,
-  ChatOrchestratorService,
-  ConversationSearchService,
-  createAgentRouter,
-  createChatsRouter,
-  createDesktopSessionRouter,
-  createCanonicalUserApiRouter,
-  createPerformanceMetricsRouter,
-  createPublicApiRouter,
-  createPushNotificationRouter,
-  createRemoteAccessManagementRouter,
-  createRemoteUserAccessRouter,
-  createSessionAssetsRouter,
-  createSessionLiveStreamRouter,
-  createSetupRouter,
-  createSubscriptionRouter,
-  createSystemRouter,
-  createTerminalSessionsRouter,
-  createUserOAuthRouter,
-  createUserRouter,
-  createUserSettingsRouter,
-  DesktopAppProfileService,
-  DesktopAppSecurityService,
-  DesktopService,
-  killProviderInvocation,
-  LiveStreamEventStore,
-  OAuthManager,
-  PushNotificationService,
-  RemoteAccessService,
-  RouteRegistry,
-
-  setupCSRFMiddleware,
-  startRemoteAccessServer,
-  startRemoteWebhookServer,
-  StreamStateRepository,
-  SubscriptionService,
-  SystemSettingsService,
-  TaskSchedulerService,
-  TaskService,
-  TerminalService,
-  ToolMetricsService,
-  ToolsProviderService,
-  UserInformationService,
-  WindowRecordingService,
-} from '../api/src';
+import { ApiKeyService } from "../api/src/services/auth/api-key-service";
+import { AutoUpdaterService } from "../api/src/services/core/auto-updater-service";
+import { BaseRouter } from "../api/src/utils/base-router";
+import { BrowserProfileService } from "../api/src/services/profile/browser-profile-service";
+import { ChatHistoryService } from "../api/src/services/chat/chat-history-service";
+import { ChatOrchestratorService } from "../api/src/services/chat/chat-orchestrator-service";
+import { ConversationSearchService } from "../api/src/services/chat/conversation-search-service";
+import { createAgentRouter } from "../api/src/routers/agent-router";
+import { createChatsRouter } from "../api/src/routers/chats-router";
+import { createDesktopSessionRouter } from "../api/src/routers/desktop-session-router";
+import { createCanonicalUserApiRouter } from "../api/src/server";
+import { createPerformanceMetricsRouter } from "../api/src/routers/performance-metrics-router";
+import { createPublicApiRouter } from "../api/src/routers/public-api-router";
+import { createPushNotificationRouter } from "../api/src/routers/push-notification-router";
+import { createRemoteAccessManagementRouter } from "../api/src/routers/remote-access-management-router";
+import { createRemoteUserAccessRouter } from "../api/src/routers/remote-user-access-router";
+import { createSessionAssetsRouter } from "../api/src/routers/session-assets-router";
+import { createSessionLiveStreamRouter } from "../api/src/routers/session-live-stream-router";
+import { createSetupRouter } from "../api/src/routers/setup-router";
+import { createSubscriptionRouter } from "../api/src/routers/subscription-router";
+import { createSystemRouter } from "../api/src/routers/system-router";
+import { createTerminalSessionsRouter } from "../api/src/routers/terminal-sessions-router";
+import { createUserOAuthRouter } from "../api/src/routers/user-oauth-router";
+import { createUserToolsRouter as createUserRouter } from "../api/src/routers/user-tools-router";
+import { createUserSettingsRouter } from "../api/src/routers/user-settings-router";
+import { DesktopAppProfileService } from "../api/src/services/profile/desktop-app-profile-service";
+import { DesktopAppSecurityService } from "../api/src/services/core/desktop/desktop-app-security-service";
+import { DesktopService } from "../api/src/services/core/desktop-automation-service";
+import { killProviderInvocation } from "../api/src/services/chat/chat-orchestrator-service";
+import { LiveStreamEventStore } from "../api/src/runtime/desktop-streams";
+import { OAuthManager } from "../api/src/services/tool/auth/oauth-manager";
+import { PushNotificationService } from "../api/src/services/remote/push-notification-service";
+import { RemoteAccessService } from "../api/src/services/remote/remote-access-service";
+import { RouteRegistry } from "../api/src/utils/route-registry";
+import { setupCSRFMiddleware } from "../api/src/middleware/csrf-middleware";
+import { startRemoteAccessServer } from "../api/src/remote-access-server";
+import { startRemoteWebhookServer } from "../api/src/remote-webhook-server";
+import { StreamStateRepository } from "../api/src/runtime/desktop-streams";
+import { SubscriptionProxyService as SubscriptionService } from "../api/src/services/subscription/subscription-proxy-service";
+import { SystemSettingsService } from "../api/src/services/system-settings-service";
+import { TaskSchedulerService } from "../api/src/services/task/task-scheduler-service";
+import { TaskService } from "../api/src/services/task/task-service";
+import { TerminalService } from "../api/src/services/core/terminal/terminal-automation-service";
+import { ToolMetricsService } from "../api/src/services/tool/tool-metrics-service";
+import { ToolsProviderService } from "../api/src/services/tool/tools-provider-service";
+import { UserInformationService } from "../api/src/services/user/user-information-service";
+import { WindowRecordingService } from "../api/src/services/core/window";
 import { FileStorageManager } from '../api/src/services/core/file-storage-manager';
 import { initializeWindowsSystemPromptRuntime } from '../api/src/services/core/system-prompt/windows-system-prompt-runtime';
 import { ensureConfiguredNativeBrowserExtension } from '../api/src/services/core/browser/native-browser-extension-setup';
