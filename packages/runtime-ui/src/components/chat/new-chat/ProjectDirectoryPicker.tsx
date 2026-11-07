@@ -12,8 +12,9 @@ type Props = { employeeId: string; teamId?: string; value: string | null; projec
 export function ProjectDirectoryPicker({ employeeId, teamId, value, projects, preferenceError, supported, onSelect, onClose }: Props) {
   const [teamProjects, setTeamProjects] = useState<NonNullable<Extract<ToolOutput<'p1_system'>, {action:'get_team_projects'|'get_project_preferences'|'select_project'}>['team_projects']>>([]);
   const [teamError, setTeamError] = useState('');
+  const [teamLoaded, setTeamLoaded] = useState(false);
   useEffect(() => {
-    const controller = new AbortController(); setTeamProjects([]); setTeamError('');
+    const controller = new AbortController(); setTeamProjects([]); setTeamError(''); setTeamLoaded(false);
     if (isMobileNativeRuntimeView()) return () => controller.abort();
     void p1_systemTools.system({action:'get_team_projects',employee_id:employeeId,...(teamId?{team_id:teamId}:{})},
       'UI: Load team projects', {employeeId,userInitiated:true,source:'user',userHidden:true,persistExecution:false})
@@ -21,7 +22,7 @@ export function ProjectDirectoryPicker({ employeeId, teamId, value, projects, pr
         if (controller.signal.aborted) return;
         const data = result.data;
         if (!result.success || !data || !('team_projects' in data) || !Array.isArray(data.team_projects)) throw Error('Team projects unavailable');
-        setTeamProjects(data.team_projects);
+        setTeamProjects(data.team_projects); setTeamLoaded(true);
         if (data.sync_unavailable) setTeamError('Sync is temporarily unavailable. Retained team projects are still listed.');
       })
       .catch(() => { if (!controller.signal.aborted) setTeamError('Couldn’t load team projects. Retry by reopening the picker.'); });
@@ -88,6 +89,7 @@ export function ProjectDirectoryPicker({ employeeId, teamId, value, projects, pr
     <div className="space-y-4 text-neutral-900">
       {!creating && !!teamProjects.length && <section className="space-y-2" aria-label="Team synced projects"><p className="text-xs font-semibold">Team projects</p><div className="flex flex-wrap gap-2">{teamProjects.map(folder => <button key={folder.id} type="button" className={button} title={folder.path} aria-pressed={folder.path === value} disabled={saving || !supported} onClick={() => void choose(folder.path)}>{folder.name}{!folder.enabled ? ' (paused)' : ''}</button>)}</div></section>}
       {preferenceError && <p role="status" className="text-xs text-neutral-600">{preferenceError}</p>}
+      {teamLoaded && !teamProjects.length && !teamError && <p role="status" className="text-xs text-neutral-600">No team projects synced to this computer.</p>}
       {teamError && <p role="status" className="text-xs text-neutral-600">{teamError}</p>}
       {!creating && !!projects.length && <div className="space-y-2"><p className="text-xs font-semibold">Recent projects</p><div className="flex flex-wrap gap-2">{projects.map(path => <button key={path} type="button" title={path} aria-pressed={path === value} className={button} disabled={saving || !supported} onClick={() => void choose(path)}>{projectName(path)}</button>)}</div></div>}
       {!creating && <>
