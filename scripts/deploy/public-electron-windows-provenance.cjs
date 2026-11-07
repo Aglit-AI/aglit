@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const vm = require('node:vm');
-const PACKET_SHA256 = '024b04d2f223263fb227ad592a3b8d89d197f96614f5d09881415979cf34818c';
+const PACKET_SHA256 = 'c79679f78949a373a29f851da4f849c170b20b9103ce4d5026579f9e9c598351';
 const MAX_HEADER = 32 * 1024 ** 2;
 const MAX_LOCK = 4 * 1024 ** 2;
 const sha = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
@@ -34,8 +34,8 @@ function sourceBinding(lock, patch) {
       ':\\r?\\n    resolution: \\{integrity: ' + escape(source.integrity) + '\\}\\r?$', 'gm');
     need([...text.matchAll(expression)].length === 1);
   }
-  need([...text.matchAll(/^  app-builder-lib@26\.15\.3: e035b1ffcfde39eff24628d1be5fd111552c53b023477cdc46c9bf9daa57a26a\r?$/gm)].length === 1);
-  const snapshot = /^  app-builder-lib@26\.15\.3\(patch_hash=e035b1ffcfde39eff24628d1be5fd111552c53b023477cdc46c9bf9daa57a26a\)[^\r\n]*:\r?\n((?:    [^\r\n]*\r?\n|\r?\n)*)/gm;
+  need([...text.matchAll(/^  app-builder-lib@26\.15\.3: e861e6a93887b6a09a0aa80f0c62138409147367966177422572683bfdbba6b5\r?$/gm)].length === 1);
+  const snapshot = /^  app-builder-lib@26\.15\.3\(patch_hash=e861e6a93887b6a09a0aa80f0c62138409147367966177422572683bfdbba6b5\)[^\r\n]*:\r?\n((?:    [^\r\n]*\r?\n|\r?\n)*)/gm;
   const snapshots = [...text.matchAll(snapshot)];
   // pnpm creates separate snapshots for peer dependency contexts. Every
   // context must retain the reviewed patch and the same single resedit edge.
