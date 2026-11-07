@@ -41,7 +41,7 @@
       "role": "startup-log-template-boundary",
       "category": "developer-profile",
       "sourcePath": "packages/desktop-app/electron/main.ts",
-      "sourceSnippet": "            console.log(`\ud83e\udd16 Agent endpoints: http://${host}:${port}/agents/*`);\n            console.log(`\ud83d\udc64 User endpoints: http://${host}:${port}/users/*`);\n            console.log(`\ud83d\udcac Chat endpoints: http://${host}:${port}/chats/*`);",
+      "sourceSnippet": "            console.log(`🤖 Agent endpoints: http://${host}:${port}/agents/*`);\n            console.log(`👤 User endpoints: http://${host}:${port}/users/*`);\n            console.log(`💬 Chat endpoints: http://${host}:${port}/chats/*`);",
       "sourceSnippetSha256": "6c6b0c12acce703f4064f37ebf5eee17e9289a2145007ee82752fbcf80a6c429",
       "context": "}/users/*`),console.log(`\\u{1F4AC} Chat endpoints: http://${",
       "contextSha256": "558543e9676263dd392162d896b2f846d54c0bb7d91623c32b8f22daa3142aae",
@@ -456,6 +456,30 @@
       "matchOffset": 12,
       "matchBytes": 61,
       "matchSha256": "1c01a5b0697dca23344f6ac75141efb813c52e453b2bd52c15d23d8e988c5760"
+    },
+    {
+      "role": "npm-runtime-diagnostic-main-distribution",
+      "category": "access-token",
+      "sourcePath": "scripts/deploy/npm-runtime-readiness.cjs",
+      "sourceSnippet": "  need(!/\\.staging\\.[a-f0-9]{12}$/.test(value.runtimeVersion), 'NPM_RUNTIME_PRODUCTION_DISTRIBUTION_REQUIRED');",
+      "sourceSnippetSha256": "7b70c5398d3f5b700aa8d77103149e46088897a6a6d1bc2b77e81c7ce7c7c131",
+      "context": "$(!/\\.staging\\.[a-f0-9]{12}$/.test(t.runtimeVersion),\"NPM_RUNTIME_PRODUCTION_DISTRIBUTION_REQUIRED\")",
+      "contextSha256": "76d83cbe9a3468b054199dc412d021fbc59134b744bc4387eed44b1eccefbe7e",
+      "matchOffset": 54,
+      "matchBytes": 44,
+      "matchSha256": "3c70b65083c7911a093e5c1e8baecb62540f3694417a574b886b7d25f5e0febd"
+    },
+    {
+      "role": "npm-runtime-diagnostic-activation-distribution",
+      "category": "access-token",
+      "sourcePath": "scripts/deploy/npm-runtime-readiness.cjs",
+      "sourceSnippet": "  need(!/\\.staging\\.[a-f0-9]{12}$/.test(value.runtimeVersion), 'NPM_RUNTIME_PRODUCTION_DISTRIBUTION_REQUIRED');",
+      "sourceSnippetSha256": "7b70c5398d3f5b700aa8d77103149e46088897a6a6d1bc2b77e81c7ce7c7c131",
+      "context": "$(!/\\.staging\\.[a-f0-9]{12}$/.test(t.runtimeVersion),\"NPM_RUNTIME_PRODUCTION_DISTRIBUTION_REQUIRED\")",
+      "contextSha256": "76d83cbe9a3468b054199dc412d021fbc59134b744bc4387eed44b1eccefbe7e",
+      "matchOffset": 54,
+      "matchBytes": 44,
+      "matchSha256": "3c70b65083c7911a093e5c1e8baecb62540f3694417a574b886b7d25f5e0febd"
     }
   ]
 }
