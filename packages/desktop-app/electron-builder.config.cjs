@@ -65,7 +65,7 @@ if (process.env.AGLIT_GITHUB_WINDOWS_SIGNING_POLICY) {
 if (process.env.AGLIT_GITHUB_RELEASE === '1' && process.env.AGLIT_GITHUB_RELEASE_PACKAGE === 'desktop-app') {
   config.dmg = { ...(config.dmg || {}), sign: true };
   const source = require('node:child_process').execFileSync('git', ['rev-parse', 'HEAD'], { cwd: path.resolve(__dirname, '../..'), encoding: 'utf8' }).trim();
-  const version = require('../../scripts/deploy/package-release-version.cjs').packageVersion(path.resolve(__dirname, '../..'), 'desktop-app', source, process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT === source);
+  const version = require('../../scripts/deploy/package-release-version.cjs').packageVersion(path.resolve(__dirname, '../..'), 'desktop-app', source, require('../../scripts/deploy/package-release-version.cjs').continuousSource(source));
   if (process.env.AGLIT_PACKAGE_RELEASE_VERSION !== version) throw new Error('Missing helper-resolved desktop release version');
   config.extraMetadata = { ...(config.extraMetadata || {}), author: 'Aglit AI', version };
 }
