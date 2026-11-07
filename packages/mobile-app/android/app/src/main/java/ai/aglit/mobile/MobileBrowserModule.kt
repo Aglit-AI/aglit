@@ -68,7 +68,7 @@ class MobileBrowserScope(context: ThemedReactContext) : ReactViewGroup(context) 
   var aglitOrigin = ""
   var linuxHandle = ""
   private fun linuxModule() = (context as? com.facebook.react.uimanager.ThemedReactContext)
-    ?.getNativeModule(MobileLinuxModule::class.java)
+    ?.getNativeModule("MobileLinuxModule") as? MobileLinuxModule
   fun linuxOrigin() = if (profileReady) linuxModule()?.previewOrigin(linuxHandle, computerId) else null
   fun linuxCookie() = if (profileReady) linuxModule()?.previewCookie(linuxHandle, computerId) else null
   fun allowsLinux(raw: String): Boolean = runCatching {
