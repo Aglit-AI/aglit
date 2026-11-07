@@ -560,9 +560,10 @@ class AppiumIphoneBackend {
       const selectorStrategy = payload.using || 'accessibility id';
       if (
         payload.selector &&
-        // Accessibility IDs belong to the native hierarchy. Enumerating
-        // WebViews first can hang WebKit inspection and starve native input.
-        (selectorStrategy === 'css selector' || selectorStrategy === 'xpath')
+        // XPath, like accessibility IDs, targets the native hierarchy by
+        // default. Only CSS explicitly requests WebKit context discovery;
+        // probing WebViews for native XPath can wedge the shared driver.
+        selectorStrategy === 'css selector'
       ) {
         const listedContexts = await callTool('appium_context', {
           action: 'list',
@@ -684,8 +685,8 @@ class AppiumIphoneBackend {
       const selectorStrategy = payload.using || 'accessibility id';
       if (
         payload.selector &&
-        // Native fields must not wait for WebKit context discovery either.
-        (selectorStrategy === 'css selector' || selectorStrategy === 'xpath')
+        // Native XPath fields must not start WebKit discovery either.
+        selectorStrategy === 'css selector'
       ) {
         const listedContexts = await callTool('appium_context', {
           action: 'list',
