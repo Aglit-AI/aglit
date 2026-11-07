@@ -145,8 +145,8 @@ export async function openComputerPersistence(computer?: LocalComputerRef, onMis
       if (Platform.OS === 'web') { await writeValue('workspace', JSON.stringify(snapshot)); return; }
       await workspace.save(snapshot);
     },
-    async loadLinuxMigration() { return await readValue(NativeModules.MobileLinuxModule?.containerEngineVersion === 2 ? 'linux_workspace_imported_v2' : 'linux_workspace_imported_v1') === 'yes'; },
-    saveLinuxMigration: () => writeValue(NativeModules.MobileLinuxModule?.containerEngineVersion === 2 ? 'linux_workspace_imported_v2' : 'linux_workspace_imported_v1', 'yes'),
+    async loadLinuxMigration() { return await readValue(NativeModules.MobileLinuxModule?.runtimeKind === 'android-native' ? 'android_native_workspace_imported_v1' : NativeModules.MobileLinuxModule?.containerEngineVersion === 2 ? 'linux_workspace_imported_v2' : 'linux_workspace_imported_v1') === 'yes'; },
+    saveLinuxMigration: () => writeValue(NativeModules.MobileLinuxModule?.runtimeKind === 'android-native' ? 'android_native_workspace_imported_v1' : NativeModules.MobileLinuxModule?.containerEngineVersion === 2 ? 'linux_workspace_imported_v2' : 'linux_workspace_imported_v1', 'yes'),
     async loadConfiguration() {
       const saved = await readValue('configuration');
       if (saved === null) return null;

@@ -1,52 +1,75 @@
 package ai.aglit.mobile
 
-import android.net.LocalSocket
-import android.net.LocalSocketAddress
+import android.system.Os
+import android.system.OsConstants
 import com.facebook.react.bridge.*
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
-import java.io.BufferedInputStream
 import java.io.File
-import java.io.RandomAccessFile
-import java.net.HttpURLConnection
-import java.net.URL
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.FileVisitResult
+import java.nio.file.attribute.BasicFileAttributes
+import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.Executors
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
 
-/** Private app-owned virtio transport; no HTTP command listener or provider home mount. */
+/** Native Android processes. Workspace separation is organizational, not an OS sandbox.
+ * The historical module name keeps the canonical computer tools/browser bridge stable. */
 class MobileLinuxModule(private val context: ReactApplicationContext) : ReactContextBaseJavaModule(context) {
-  private data class Computer(val scope: String, val id: String, val handle: String, val slot: Int,
-    val secret: String = UUID.randomUUID().toString().replace("-", "") + UUID.randomUUID().toString().replace("-", "")) {
-    val origin get() = "http://127.0.0.1:${18976 + slot}"
+  private val queue = Executors.newSingleThreadExecutor()
+  private val readers = Executors.newCachedThreadPool()
+  private val previews = Executors.newCachedThreadPool()
+  private val previewCapacity = Semaphore(8)
+  private val computers = linkedMapOf<String, Computer>()
+  private val runtime = File(context.noBackupFilesDir, "OnDeviceNative")
+  private val nativeDirectory = File(context.applicationInfo.nativeLibraryDir)
+  @Volatile private var closed = false
+  private var tools: File? = null
+
+  private inner class Computer(val scope: String, val id: String, val slot: Int) {
+    val handle = UUID.randomUUID().toString()
+    val secret = UUID.randomUUID().toString() + UUID.randomUUID().toString()
+    val root = File(runtime, "computers/$scope")
+    val home = File(root, "home")
+    val temporary = File(root, "tmp")
+    val jobs = linkedMapOf<String, Job>()
+    val groups = linkedMapOf<String, Int>()
+    val server = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
+    val origin get() = "http://127.0.0.1:${server.localPort}"
+    val port = 20000 + slot
     @Volatile var deleted = false
   }
-  private val queue = Executors.newSingleThreadExecutor()
-  private val owners = Executors.newSingleThreadExecutor()
-  private val previews = Executors.newSingleThreadExecutor()
-  private val computers = linkedMapOf<String, Computer>()
-  private val runtime = File(context.noBackupFilesDir, "OnDeviceLinux/container-engine-v2")
-  private val executable = File(context.applicationInfo.nativeLibraryDir, "libaglit_linux_qemu.so")
-  @Volatile private var process: Process? = null
-  private var channel: LocalSocket? = null
-  private var channelInput: BufferedInputStream? = null
-  @Volatile private var closed = false
+  private class Job(val process: Process, val group: Int, val cwd: String, val cwdFile: File) {
+    val started = android.os.SystemClock.elapsedRealtime()
+    var output = ""
+    var truncated = false
+    @Volatile var drained = false
+    @Volatile var exit: Int? = null
+    @Synchronized fun append(text: String) {
+      truncated = truncated || output.length + text.length > 32768
+      output = (output + text).takeLast(32768)
+    }
+  }
   override fun getName() = "MobileLinuxModule"
   override fun getConstants(): Map<String, Any> = mapOf(
-    "available" to (BuildConfig.AGLIT_LINUX_ENABLED && android.os.Build.VERSION.SDK_INT >= 26 && executable.isFile), "containerEngineVersion" to 2)
-
-  private val diagnosticCount = java.util.concurrent.atomic.AtomicInteger()
-  @ReactMethod fun recordDiagnostic(stage: String) {
-    if (BuildConfig.AGLIT_LINUX_ENABLED && stage.length <= 160 &&
-      stage.matches(Regex("[a-z0-9=;_-]+")) && diagnosticCount.getAndIncrement() < 80)
-      android.util.Log.i("AglitLinux", stage)
-  }
-
-  private fun submit(promise: Promise, worker: java.util.concurrent.ExecutorService = queue, action: () -> Any?) {
-    if (closed) { promise.reject("linux", "Linux runtime closed"); return }
-    try { worker.execute {
-      try { check(!closed) { "Linux runtime closed" }; promise.resolve(action()) }
-      catch (error: Exception) { promise.reject("linux", error.message, error) }
-    } } catch (error: Exception) { promise.reject("linux", "Linux runtime closed", error) }
+    "available" to (BuildConfig.AGLIT_NATIVE_COMPUTER_ENABLED && android.os.Build.VERSION.SDK_INT >= 26 &&
+      File(nativeDirectory, "libaglit_tool_bin_node.so").isFile),
+    "containerEngineVersion" to 2, "runtimeKind" to "android-native")
+  @ReactMethod fun recordDiagnostic(stage: String) {}
+  private fun submit(promise: Promise, action: () -> Any?) {
+    if (closed) { promise.reject("computer", "Native computer closed"); return }
+    try { queue.execute {
+      try { check(!closed) { "Native computer closed" }; promise.resolve(action()) }
+      catch (error: Exception) { promise.reject("computer", error.message, error) }
+    } } catch (error: Exception) { promise.reject("computer", "Native computer closed", error) }
   }
   private fun scope(namespace: String, computer: String): String {
     require(namespace.matches(Regex("[a-f0-9]{64}")) &&
@@ -57,196 +80,292 @@ class MobileLinuxModule(private val context: ReactApplicationContext) : ReactCon
   }
   private fun owned(handle: String): Computer = synchronized(computers) {
     computers.values.firstOrNull { it.handle == handle && !it.deleted }
-      ?: error("Invalid or expired Linux computer capability")
+      ?: error("Invalid or expired computer capability")
   }
   fun previewOrigin(handle: String, computer: String): String? = runCatching {
-    owned(handle).takeIf { it.id == computer && process?.isAlive == true }?.origin
+    owned(handle).takeIf { it.id == computer && !it.server.isClosed }?.origin
   }.getOrNull()
   fun previewCookie(handle: String, computer: String): Pair<String, String>? = runCatching {
-    owned(handle).takeIf { it.id == computer && process?.isAlive == true }
+    owned(handle).takeIf { it.id == computer && !it.server.isClosed }
       ?.let { "aglit_container_${it.slot}" to it.secret }
   }.getOrNull()
 
-  @ReactMethod fun open(namespace: String, computer: String, promise: Promise) = submit(promise, owners) {
-    check(BuildConfig.AGLIT_LINUX_ENABLED && executable.isFile) { "Install a Linux-enabled native build" }
+  private fun installTools(): File {
+    tools?.let { return it }
+    val manifest = JSONObject(context.assets.open("NativeComputer/runtime.json").bufferedReader().use { it.readText() })
+    val id = manifest.getString("id")
+    require(id.matches(Regex("[a-f0-9]{64}")) && manifest.getInt("version") == 1)
+    val directory = File(runtime, "tools/$id")
+    val ready = File(directory, ".ready")
+    check(directory.mkdirs() || directory.isDirectory)
+    if (!ready.isFile) {
+      fun copy(asset: String, target: File) {
+        val children = context.assets.list(asset).orEmpty()
+        if (children.isNotEmpty()) {
+          check(target.mkdirs() || target.isDirectory)
+          children.forEach { copy("$asset/$it", File(target, it)) }
+        } else {
+          check(target.parentFile!!.mkdirs() || target.parentFile!!.isDirectory)
+          context.assets.open(asset).use { input -> target.outputStream().use { input.copyTo(it) } }
+          if (target.parentFile?.name == "bin") target.setExecutable(true, true)
+        }
+      }
+      copy("NativeComputer/usr", directory)
+    }
+    // APK installation may move nativeLibraryDir; always refresh these links.
+    val executables = manifest.getJSONObject("executables")
+    for (name in executables.keys()) {
+      require(!name.startsWith("/") && name.split('/').none { it == ".." })
+      val filename = executables.getString(name)
+      require(filename.matches(Regex("libaglit_tool_[a-zA-Z0-9_]+\\.so")))
+      val source = File(nativeDirectory, filename)
+      check(source.isFile) { "Packaged native executable missing" }
+      val target = File(directory, name)
+      target.parentFile!!.mkdirs()
+      Files.deleteIfExists(target.toPath())
+      Os.symlink(source.path, target.path)
+    }
+    ready.writeText(id)
+    tools = directory
+    return directory
+  }
+  @ReactMethod fun open(namespace: String, computer: String, promise: Promise) = submit(promise) {
+    check(BuildConfig.AGLIT_NATIVE_COMPUTER_ENABLED) { "Install a native-computer Android build" }
+    installTools()
     val key = scope(namespace, computer)
     val entry = synchronized(computers) {
       computers[key]?.also { check(!it.deleted) { "This employee was permanently deleted" } }
         ?: run {
-          val used = computers.values.map { it.slot }.toSet()
-          val slot = (0..31).firstOrNull { it !in used } ?: error("Linux employee limit reached")
-          Computer(key, computer, UUID.randomUUID().toString(), slot).also { computers[key] = it }
+          val used = computers.values.filter { !it.deleted }.map { it.slot }.toSet()
+          val slot = (0..31).firstOrNull { it !in used } ?: error("Native computer limit reached")
+          Computer(key, computer, slot).also { entry ->
+            check(entry.home.mkdirs() || entry.home.isDirectory)
+            check(entry.temporary.mkdirs() || entry.temporary.isDirectory)
+            computers[key] = entry
+            previews.execute { acceptPreviews(entry) }
+          }
         }
     }
-    boot()
     Arguments.createMap().apply { putString("handle", entry.handle); putString("origin", entry.origin) }
   }
-
-  private fun verifyAsset(file: File, expected: String?) {
-    if (expected == null) return
-    val digest = java.security.MessageDigest.getInstance("SHA-256")
-    file.inputStream().use { input ->
-      val buffer = ByteArray(8192)
-      while (true) { val count = input.read(buffer); if (count < 0) break; digest.update(buffer, 0, count) }
+  private fun workspace(computer: Computer, value: String): File {
+    require(value.length <= 512 && value.none { it.code < 32 } && value.startsWith('/')) { "Absolute workspace path required" }
+    val prefix = when {
+      value == "/home/mobile" || value.startsWith("/home/mobile/") -> "/home/mobile"
+      value == "/tmp" || value.startsWith("/tmp/") -> "/tmp"
+      else -> error("Use /home/mobile or /tmp")
     }
-    check(digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) } == expected) { "Linux boot input integrity mismatch" }
+    val root = if (prefix == "/tmp") computer.temporary else computer.home
+    val result = File(root, value.removePrefix(prefix).trimStart('/')).canonicalFile
+    require(result == root.canonicalFile || result.path.startsWith(root.canonicalPath + "/")) { "Path is outside this workspace" }
+    return result
   }
-  private fun copyAsset(name: String, destination: File, expected: String? = null) {
-    if (destination.isFile) { verifyAsset(destination, expected); return }
-    val temporary = File(destination.parentFile, destination.name + ".pending")
-    try {
-      context.assets.open("LinuxBootstrap/$name").use { input -> temporary.outputStream().use { input.copyTo(it) } }
-      verifyAsset(temporary, expected)
-      check(temporary.renameTo(destination)) { "Linux asset installation failed" }
-    } finally { temporary.delete() }
+  private fun read(file: File): String {
+    check(file.isFile && file.length() <= 1024 * 1024) { "Open a regular text file of at most 256K characters" }
+    val text = file.readText()
+    require(text.length <= 262144) { "Open a file of at most 256K characters" }
+    return text
   }
-  private fun boot() {
-    process?.let { check(it.isAlive) { "Linux stopped; reopen the app to recover" }; return }
-    check(runtime.mkdirs() || runtime.isDirectory)
-    val disk = File(runtime, "debian.qcow2")
-    copyAsset("debian-containers-v2.qcow2", disk)
-    // Seed validation precedes QEMU; never follow an external/backing disk into app storage.
-    RandomAccessFile(disk, "r").use { input ->
-      val h = ByteArray(104); input.readFully(h)
-      check(h.sliceArray(0..7).contentEquals(byteArrayOf(0x51,0x46,0x49,0xfb.toByte(),0,0,0,3)) &&
-        h.sliceArray(8..19).all { it == 0.toByte() } && h.sliceArray(32..35).all { it == 0.toByte() } &&
-        (h[79].toInt() and 4) == 0) { "Standalone unencrypted QCOW2 v3 image required" }
+  private fun stop(computer: Computer, token: String) {
+    val group = computer.groups[token] ?: return
+    // Check the retained group still has one of our tagged, same-UID children.
+    // Never send a signal to an arbitrary caller-supplied or recycled PID.
+    val member = File("/proc").listFiles().orEmpty().any { directory ->
+      directory.name.toIntOrNull() != null && runCatching {
+        if (Os.stat(directory.path).st_uid != Os.getuid()) false else {
+          val stat = File(directory, "stat").readText().substringAfterLast(") ").split(' ')
+          stat[2].toInt() == group && File(directory, "environ").readText().split('\u0000').contains("AGLIT_COMPUTER_JOB=$token")
+        }
+      }.getOrDefault(false)
     }
-    val boot = JSONObject(context.assets.open("LinuxBootstrap/boot.json").bufferedReader().use { it.readText() })
-    require(boot.keys().asSequence().toSet() == setOf("version", "kernelSha256", "initrdSha256") && boot.getInt("version") == 1)
-    val kernelSha = boot.getString("kernelSha256"); val initrdSha = boot.getString("initrdSha256")
-    require(kernelSha.matches(Regex("[a-f0-9]{64}")) && initrdSha.matches(Regex("[a-f0-9]{64}")))
-    val kernel = File(runtime, "kernel-$kernelSha"); val initrd = File(runtime, "initrd-$initrdSha")
-    copyAsset("linux-kernel", kernel, kernelSha); copyAsset("linux-initrd", initrd, initrdSha)
-    val socket = File(context.cacheDir, "aglit-linux-control.sock")
-    check(socket.absolutePath.toByteArray().size < 104) { "Linux socket path exceeds native limit" }
-    socket.delete()
-    val network = "user,id=net0" + (0..31).joinToString("") { ",hostfwd=tcp:127.0.0.1:${18976 + it}-:${8000 + it}" }
-    val memory = android.app.ActivityManager.MemoryInfo()
-    context.getSystemService(android.app.ActivityManager::class.java).getMemoryInfo(memory)
-    val constrained = memory.totalMem < 6L * 1024 * 1024 * 1024
-    val arguments = listOf(executable.absolutePath, "-nodefaults", "-machine", "virt", "-cpu", "cortex-a72",
-      "-accel", "tcg,thread=multi,tb-size=64", "-m", if (constrained) "512" else "768", "-smp", if (Runtime.getRuntime().availableProcessors() > 2) "2" else "1", "-kernel", kernel.absolutePath, "-initrd", initrd.absolutePath,
-      "-append", "root=/dev/vda1 rw console=ttyAMA0,115200n8 loglevel=4",
-      "-drive", "file=${disk.absolutePath},format=qcow2,if=virtio", "-display", "none", "-serial", "stdio",
-      "-monitor", "none", "-netdev", network, "-device", "virtio-net-pci,netdev=net0,romfile=",
-      "-device", "virtio-rng-pci", "-device", "virtio-serial-pci", "-chardev",
-      "socket,id=control,path=${socket.absolutePath},server=on,wait=off",
-      "-device", "virtserialport,chardev=control,name=ai.aglit.control")
-    val runtimeId = context.assets.open("LinuxBootstrap/runtime-id.txt").bufferedReader().use { it.readText().trim() }
-    require(runtimeId.matches(Regex("[a-f0-9]{64}")))
-    val libraries = File(runtime, "libraries-$runtimeId")
-    check(libraries.mkdirs() || libraries.isDirectory)
-    for (name in context.assets.list("LinuxLibraries").orEmpty()) {
-      require(name.matches(Regex("lib[A-Za-z0-9_.+-]+")))
-      val target = File(libraries, name)
-      if (!target.isFile) {
-        val pending = File(libraries, name + ".pending")
-        context.assets.open("LinuxLibraries/$name").use { input -> pending.outputStream().use { input.copyTo(it) } }
-        check(pending.renameTo(target)); target.setReadOnly()
-      }
-    }
-    val builder = ProcessBuilder(arguments).directory(runtime).redirectErrorStream(true)
-    builder.environment()["LD_LIBRARY_PATH"] = libraries.absolutePath + ":" + context.applicationInfo.nativeLibraryDir
-    check(!closed) { "Linux runtime closed" }
-    val guest = builder.start(); process = guest
-    if (closed) { guest.destroy(); error("Linux runtime closed") }
-    guest.outputStream.close()
-    // Drain output without unbounded logs, detached shells, or inherited app/provider stdio.
-    Thread({ try { guest.inputStream.use { input ->
-      val buffer = ByteArray(4096); var diagnostic = ByteArray(0)
-      while (true) {
-        val count = input.read(buffer)
-        if (count < 0 || closed) break
-        diagnostic = (diagnostic + buffer.copyOf(count)).takeLast(32768).toByteArray()
-        File(context.cacheDir, "LinuxBoot.log").writeBytes(diagnostic)
-      }
-    } } catch (_: java.io.IOException) { if (!closed) android.util.Log.w("AglitLinux", "Linux output stream closed") } }, "AglitLinuxOutput").apply { isDaemon = true; start() }
+    if (member) runCatching { Os.kill(-group, OsConstants.SIGKILL) }
+    computer.jobs[token]?.process?.destroy()
+    computer.groups.remove(token)
   }
-
-  private fun connected(): LocalSocket {
-    channel?.let { return it }
-    val deadline = System.nanoTime() + 180_000_000_000L
-    while (!closed && System.nanoTime() < deadline) {
-      check(process?.isAlive == true) { "Linux exited before opening its control channel" }
-      val candidate = LocalSocket()
+  private fun execute(computer: Computer, request: JSONObject): JSONObject {
+    require(computer.jobs.size < 8 && computer.groups.size < 64) { "Finish existing commands before starting more" }
+    val command = request.getString("command")
+    require(command.isNotBlank() && command.length <= 16000 && !command.contains('\u0000')) { "Bounded command required" }
+    val cwd = request.getString("cwd")
+    require(workspace(computer, cwd).isDirectory) { "Working directory not found" }
+    val token = UUID.randomUUID().toString().replace("-", "")
+    val cwdFile = File(computer.temporary, ".cwd-$token")
+    val usr = installTools()
+    val wrapper = "trap 'pwd -P > \"$2\"' EXIT\neval -- \"$1\""
+    val args = listOf(File(nativeDirectory, "libaglit_computer_launcher.so").path,
+      File(nativeDirectory, "libaglit_tool_bin_proot.so").path,
+      "-b", "${usr.path}:/usr", "-b", "${usr.path}:/data/data/com.termux/files/usr",
+      "-b", "${computer.home.path}:/home/mobile", "-b", "${computer.temporary.path}:/tmp",
+      "-w", cwd, "/usr/bin/bash", "--noprofile", "--norc", "-c", wrapper, "aglit", command, "/tmp/${cwdFile.name}")
+    val builder = ProcessBuilder(args).directory(computer.home).redirectErrorStream(true)
+    builder.environment().apply {
+      clear()
+      putAll(mapOf("HOME" to "/home/mobile", "USER" to "mobile", "LOGNAME" to "mobile",
+        "PATH" to "/usr/bin:/system/bin", "LANG" to "C.UTF-8", "TERM" to "dumb", "TMPDIR" to "/tmp",
+        "ANDROID_ROOT" to "/system", "ANDROID_DATA" to "/data",
+        "LD_LIBRARY_PATH" to "${usr.path}/lib:${nativeDirectory.path}",
+        "LD_PRELOAD" to File(nativeDirectory, "libaglit_computer_ports.so").path,
+        "PROOT_LOADER" to File(nativeDirectory, "libaglit_tool_libexec_proot_loader.so").path,
+        "PROOT_TMP_DIR" to computer.temporary.path, "PROOT_NO_SECCOMP" to "1",
+        "AGLIT_COMPUTER_PORT" to computer.port.toString(), "PORT" to "8000",
+        "AGLIT_COMPUTER_JOB" to token))
+    }
+    val process = builder.start()
+    process.outputStream.close()
+    val input = process.inputStream.bufferedReader()
+    val receipt = input.readLine().orEmpty()
+    val group = receipt.removePrefix("AGLIT_PROCESS_GROUP=").toIntOrNull()
+    if (!receipt.startsWith("AGLIT_PROCESS_GROUP=") || group == null || group <= 1) {
+      process.destroy(); error("Native command did not return its process receipt")
+    }
+    val job = Job(process, group, cwd, cwdFile)
+    computer.jobs[token] = job; computer.groups[token] = group
+    readers.execute {
       try {
-        candidate.connect(LocalSocketAddress(File(context.cacheDir, "aglit-linux-control.sock").absolutePath,
-          LocalSocketAddress.Namespace.FILESYSTEM))
-        candidate.soTimeout = 900000; channelInput = BufferedInputStream(candidate.inputStream); channel = candidate; return candidate
-      } catch (error: Exception) { candidate.close(); Thread.sleep(200) }
+        val buffer = CharArray(4096)
+        input.use { while (true) { val count = it.read(buffer); if (count < 0) break; job.append(String(buffer, 0, count)) } }
+      } catch (_: java.io.IOException) { } finally { job.drained = true }
     }
-    error("Linux did not open its private control channel")
+    readers.execute { job.exit = process.waitFor() }
+    return JSONObject().put("job", token)
+  }
+  private fun result(computer: Computer, request: JSONObject): JSONObject {
+    val token = request.getString("job")
+    require(token.matches(Regex("[a-f0-9]{32}")))
+    val job = computer.jobs[token] ?: error("Command expired or belongs to another computer")
+    if (request.getString("action") == "cancel" || android.os.SystemClock.elapsedRealtime() - job.started > 600000) stop(computer, token)
+    val code = if (job.drained) job.exit else null
+    val cwd = if (code != null && job.cwdFile.isFile) runCatching {
+      job.cwdFile.readText().trim().also { workspace(computer, it) }
+    }.getOrDefault(job.cwd) else job.cwd
+    val result = synchronized(job) {
+      JSONObject().put("text", job.output).put("exit_code", code ?: JSONObject.NULL)
+        .put("cwd", cwd).put("truncated", job.truncated).also { job.output = ""; job.truncated = false }
+    }
+    if (code != null) { computer.jobs.remove(token); job.cwdFile.delete() }
+    return result
+  }
+  private fun removeTree(root: File) {
+    // Files.walkFileTree does not follow symbolic links into another workspace.
+    if (!Files.exists(root.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) return
+    Files.walkFileTree(root.toPath(), object : SimpleFileVisitor<Path>() {
+      override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult { Files.delete(file); return FileVisitResult.CONTINUE }
+      override fun postVisitDirectory(dir: Path, error: java.io.IOException?): FileVisitResult {
+        if (error != null) throw error
+        Files.delete(dir); return FileVisitResult.CONTINUE
+      }
+    })
+  }
+  private fun delete(computer: Computer): JSONObject {
+    computer.groups.keys.toList().forEach { stop(computer, it) }
+    computer.jobs.values.forEach { check(it.process.waitFor(5, TimeUnit.SECONDS)) { "Computer command did not stop" } }
+    require(computer.root.canonicalPath == File(runtime, "computers/${computer.scope}").absolutePath) { "Unsafe computer deletion path" }
+    removeTree(computer.root)
+    computer.deleted = true; computer.server.close(); computer.jobs.clear()
+    return JSONObject().put("deleted", true)
+  }
+  private fun handle(computer: Computer, request: JSONObject): JSONObject {
+    val action = request.getString("action")
+    if (action == "execute") return execute(computer, request)
+    if (action == "poll" || action == "cancel") return result(computer, request)
+    if (action == "delete") return delete(computer)
+    val path = request.getString("path")
+    val target = workspace(computer, path)
+    when (action) {
+      "read" -> return JSONObject().put("text", read(target))
+      "list" -> {
+        check(target.isDirectory) { "No such file or directory" }
+        val entries = target.listFiles() ?: error("Could not list directory")
+        require(entries.size <= 1000) { "Directory has more than 1000 entries" }
+        return JSONObject().put("entries", JSONArray(entries.sortedWith(compareBy<File> { !it.isDirectory }.thenBy { it.name }).map {
+          JSONObject().put("name", it.name).put("path", path.trimEnd('/') + "/" + it.name).put("kind", if (it.isDirectory) "directory" else "file")
+        }))
+      }
+      "write" -> {
+        val content = request.getString("content"); require(content.length <= 262144)
+        if (request.has("expected_content")) check(read(target) == request.getString("expected_content")) { "This file changed. Reopen it before saving." }
+        val temporary = File.createTempFile(".aglit-", ".pending", target.parentFile)
+        try {
+          temporary.outputStream().use { output -> output.write(content.toByteArray()); output.fd.sync() }
+          Os.rename(temporary.path, target.path)
+        } finally { temporary.delete() }
+      }
+      "mkdir" -> check(target.mkdir()) { "Could not create directory" }
+      "remove" -> {
+        require(target != computer.home && target != computer.temporary) { "Cannot remove a workspace root" }
+        check(target.delete()) { "Could not remove file or nonempty directory" }
+      }
+      else -> error("Unknown native computer action")
+    }
+    return JSONObject()
   }
   @ReactMethod fun exchange(handle: String, message: String, promise: Promise) = submit(promise) {
-    recordDiagnostic("exchange-start")
     val computer = owned(handle)
-    require(message.length <= 8 * 1024 * 1024 && !message.contains('\n')) { "Bounded Linux frame required" }
+    require(message.length <= 8 * 1024 * 1024 && !message.contains('\n')) { "Bounded computer frame required" }
     val request = JSONObject(message)
     val id = request.getString("id")
     require(id.matches(Regex("[a-zA-Z0-9-]{1,64}")) && request.getInt("version") == 1)
-    val frame = JSONObject().put("version", 2).put("id", id).put("scope", computer.scope)
-      .put("slot", computer.slot).put("secret", computer.secret).put("request", request)
-    val socket = connected()
-    recordDiagnostic("control-connected")
-    try {
-      // LocalSocket writes are unbuffered. Its flush polls TIOCOUTQ until the
-      // peer consumes every byte, bypassing the response timeout during boot.
-      socket.outputStream.write((frame.toString() + "\n").toByteArray(Charsets.UTF_8))
-      recordDiagnostic("control-sent")
-      val response = ByteArrayOutputStream()
-      while (true) {
-        val byte = channelInput!!.read()
-        check(byte >= 0) { "Linux control channel closed" }
-        if (byte == 10) break
-        check(response.size() < 8 * 1024 * 1024) { "Linux response exceeded its limit" }
-        response.write(byte)
-      }
-      recordDiagnostic("control-received")
-      val text = response.toString("UTF-8"); val reply = JSONObject(text)
-      check(reply.getInt("version") == 1 && reply.getString("id") == id) { "Foreign Linux response" }
-      // Cold software-emulated boots need a longer first reply; established commands stay bounded.
-      socket.soTimeout = 240000
-      if (request.optString("action") == "delete" && reply.optJSONObject("result")?.optBoolean("deleted") == true)
-        synchronized(computers) { computer.deleted = true }
-      text
-    } catch (error: Exception) {
-      channel = null; channelInput = null; socket.close()
-      // Never retry an ambiguous mutation after a disconnected response.
-      throw error
-    }
+    val response = JSONObject().put("version", 1).put("id", id)
+    try { response.put("result", handle(computer, request)) }
+    catch (error: Exception) { response.put("error", (error.message ?: "Native computer operation failed").take(1024)) }
+    response.toString()
   }
-  @ReactMethod fun waitForPreview(handle: String, promise: Promise) = submit(promise, previews) {
+  @ReactMethod fun waitForPreview(handle: String, promise: Promise) = submit(promise) {
     val computer = owned(handle)
-    val deadline = System.nanoTime() + 360_000_000_000L
-    var ready = false
-    while (!closed && System.nanoTime() < deadline) {
-      check(!computer.deleted && process?.isAlive == true) { "Linux computer stopped" }
-      val connection = URL(computer.origin).openConnection() as HttpURLConnection
-      try {
-        connection.connectTimeout = 1000; connection.readTimeout = 1000; connection.instanceFollowRedirects = false
-        connection.requestMethod = "HEAD"
-        connection.setRequestProperty("Cookie", "aglit_container_${computer.slot}=${computer.secret}")
-        ready = connection.responseCode in 200..299
-      } catch (_: Exception) { } finally { connection.disconnect() }
-      if (ready) break
-      Thread.sleep(250)
-    }
-    check(ready) { "Start a web server on guest port 8000, then press Go" }
+    Socket().use { it.connect(java.net.InetSocketAddress("127.0.0.1", computer.port), 1000) }
     null
   }
   @ReactMethod fun deleteComputerAssets(namespace: String, computer: String, promise: Promise) = submit(promise) {
     val entry = synchronized(computers) { computers[scope(namespace, computer)] }
-    check(entry == null || entry.deleted) { "Delete the guest computer before removing its native assets" }
-    // The shared disk is retained; the guest broker owns exact per-employee deletion.
+    check(entry == null || entry.deleted) { "Stop and delete this computer first" }
     null
+  }
+  private fun acceptPreviews(computer: Computer) {
+    while (!closed && !computer.deleted) {
+      val socket = try { computer.server.accept() } catch (_: java.io.IOException) { break }
+      if (!previewCapacity.tryAcquire()) { socket.close(); continue }
+      previews.execute { try { proxy(computer, socket) } finally { socket.close(); previewCapacity.release() } }
+    }
+  }
+  private fun proxy(computer: Computer, client: Socket) {
+    client.soTimeout = 30000
+    val input = client.getInputStream()
+    val header = ByteArrayOutputStream()
+    while (header.size() < 65536) {
+      val byte = input.read(); if (byte < 0) return
+      header.write(byte)
+      val bytes = header.toByteArray()
+      if (bytes.size >= 4 && bytes.takeLast(4) == listOf<Byte>(13, 10, 13, 10)) break
+    }
+    val lines = header.toString("ISO-8859-1").split("\r\n")
+    val cookieName = "aglit_container_${computer.slot}"
+    val cookies = lines.filter { it.startsWith("Cookie:", true) }.flatMap { it.substringAfter(':').split(';') }.map { it.trim() }
+    val authenticated = cookies.any { it.startsWith("$cookieName=") && MessageDigest.isEqual(it.substringAfter('=').toByteArray(), computer.secret.toByteArray()) }
+    if (!authenticated || computer.deleted) {
+      client.getOutputStream().write("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray()); return
+    }
+    try {
+      Socket().use { upstream ->
+        upstream.connect(java.net.InetSocketAddress("127.0.0.1", computer.port), 1500)
+        upstream.soTimeout = 30000
+        val sanitized = lines.filterNot { it.startsWith("Cookie:", true) }.toMutableList()
+        val projectCookies = cookies.filterNot { it.startsWith("$cookieName=") }.joinToString("; ")
+        if (projectCookies.isNotEmpty()) sanitized.add(1, "Cookie: $projectCookies")
+        upstream.getOutputStream().write(sanitized.joinToString("\r\n").toByteArray(Charsets.ISO_8859_1))
+        val sender = readers.submit { runCatching { input.copyTo(upstream.getOutputStream()); upstream.shutdownOutput() } }
+        try { upstream.getInputStream().copyTo(client.getOutputStream()) } finally { client.close(); upstream.close(); sender.cancel(true) }
+      }
+    } catch (_: java.io.IOException) {
+      runCatching { client.getOutputStream().write("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray()) }
+    }
   }
   override fun invalidate() {
     closed = true
-    runCatching { channel?.close() }; channel = null
-    process?.destroy(); process = null
-    owners.shutdownNow(); queue.shutdownNow(); previews.shutdownNow()
-    synchronized(computers) { computers.clear() }
+    synchronized(computers) { computers.values.forEach { computer ->
+      computer.groups.keys.toList().forEach { stop(computer, it) }
+      computer.server.close()
+    } }
+    queue.shutdownNow(); readers.shutdownNow(); previews.shutdownNow()
     super.invalidate()
   }
 }
