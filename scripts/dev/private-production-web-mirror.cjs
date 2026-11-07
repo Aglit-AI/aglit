@@ -62,7 +62,8 @@ function createHandler(){
     /^\/(?:download|security|privacy|terms|blog(?:\/[^.]*)?|mobile\/open|subscription-success|subscription-cancelled)\/?$/.test(pathname)||
     /^\/(?:assets\/|@|src\/|node_modules\/|__vite_hmr_website$)/.test(pathname)))return false;
   const consoleHost=host.startsWith('console.');
-  const browserCallback=['/oauth/callback','/auth/apple/callback'].includes(pathname)&&!String(url.searchParams.get('state')||'').startsWith('aglit-native.')&&!/(?:^|;\s*)aglit_native_google=/.test(req.headers.cookie||'');
+  const callbackState=String(url.searchParams.get('state')||'');
+  const browserCallback=['/oauth/callback','/auth/apple/callback'].includes(pathname)&&!callbackState.startsWith('aglit-native.')&&(callbackState.length>0||!/(?:^|;\s*)aglit_native_google=/.test(req.headers.cookie||''));
   // Preserve native callbacks and the original account/API boundary.
   const appDocument=(consoleHost&&(pathname==='/'||pathname==='/index.html'))||browserCallback||pathname==='/'&&url.searchParams.get('login')==='1';
   if(!appDocument&&(pathname.startsWith('/oauth')||/^\/(?:api|auth|login|account|users|me|companies|session|devices|agents|remote-access|workspace-branding|\.well-known)(?:[/.]|$)/.test(pathname)))return false;
