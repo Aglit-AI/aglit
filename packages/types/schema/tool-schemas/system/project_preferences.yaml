@@ -4,7 +4,7 @@ $defs:
     additionalProperties: false
     required: [action, employee_id]
     properties:
-      action: {type: string, enum: [get_project_preferences, select_project]}
+      action: {type: string, enum: [get_project_preferences, select_project, get_team_projects]}
       employee_id: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$'}
       team_id: {type: string, maxLength: 200}
       path: {type: string, minLength: 1, maxLength: 4096}
@@ -13,8 +13,20 @@ $defs:
     additionalProperties: false
     required: [action, success, projects]
     properties:
-      action: {type: string, enum: [get_project_preferences, select_project]}
+      action: {type: string, enum: [get_project_preferences, select_project, get_team_projects]}
       success: {type: boolean}
       selected: {type: [string, 'null']}
       selection_unavailable: {type: boolean}
       projects: {type: array, items: {type: string}}
+      team_projects:
+        type: array
+        items:
+          type: object
+          additionalProperties: false
+          required: [id, name, path, enabled]
+          properties:
+            id: {type: string}
+            name: {type: string}
+            path: {type: string}
+            enabled: {type: boolean}
+      sync_unavailable: {type: boolean}

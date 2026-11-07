@@ -504,6 +504,7 @@ export class SystemToolsProvider {
               return {content:[{type:'text',text:JSON.stringify(result)}],_meta:{result}};
             }catch(error){return this.createErrorResult(error instanceof Error?error.message:'Account server unavailable',{action:args.action});}
           }
+          case 'get_team_projects':
           case 'get_project_preferences':
           case 'select_project': {
             try {
