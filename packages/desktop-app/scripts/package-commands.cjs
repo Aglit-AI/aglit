@@ -99,4 +99,4 @@ async function main() {
   console.log('Signed Desktop runtime published to npm.');
   } finally { acceptance?.close(); }
 }
-main().catch(error => { console.error(error.message); process.exitCode = 1; });
+main().catch(error => { console.error(error.message); if(error.code==='ETIMEDOUT'&&error.path==='git')console.error('Native build Git admission timed out: '+JSON.stringify(error.spawnargs)); process.exitCode = 1; });
