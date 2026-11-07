@@ -10,6 +10,8 @@ import { wasSessionUserCancelled } from '../services/chat/chat-orchestrator-serv
 import { answerOwnedCodexVoice, stopOwnedCodexVoice } from '../services/provider/codex-native-invocation';
 import { validateModelOperation } from './model-connections-router';
 
+let remainingDevVoiceRejections = 16;
+
 /** Negotiation only; the existing admitted native chat retains account and turn ownership. */
 export function createCodexNativeVoiceHandler(storage: FileStorageManager, stop: boolean) {
   return async (req: Request, res: Response) => {
@@ -26,25 +28,38 @@ export function createCodexNativeVoiceHandler(storage: FileStorageManager, stop:
     const remote = (req as RemoteAccessRequest).authorizedSessionEventScope;
     const sourceOperator = () => isAuthenticatedLocalSdkRequest(req) &&
       isSourceDevelopmentSdkOperator(req, storage.userDataPath);
+    let authorizationStage = 'principal';
     const assertAuthorized = async () => {
       if (native) {
+        authorizationStage = 'native_principal';
         await native.assertCurrent();
+        authorizationStage = 'native_chat';
         if (!native.canReadSession(sessionId, employeeId)) throw new Error('Original chat authority required');
       } else if (remote) {
+        authorizationStage = 'remote_chat';
         if ((req as RemoteAccessRequest).authorizedSessionEventScope !== remote ||
             !remote.canAccessAttention?.({ sessionId, employeeId, recipientEmails: [] }))
           throw new Error('Original chat authority required');
       } else {
+        authorizationStage = 'local_sdk';
         if (!sourceOperator()) throw new Error('Original chat authority required');
+        authorizationStage = 'local_device';
         const deviceId = getLocalSessionDeviceId();
         if (!deviceId) throw new Error('Original device authority required');
+        authorizationStage = 'canonical_chat';
         assertCanonicalChatScope({ userDataPath: storage.userDataPath, sessionId,
           authorizedEmployeeId: employeeId, authorizedDeviceId: deviceId, requirePersistedScope: true });
       }
+      authorizationStage = 'stopped_chat';
       if (!stop && wasSessionUserCancelled(sessionId)) throw new Error('Stopped native chat');
     };
     try { await assertAuthorized(); }
-    catch { return res.status(403).json({ error: 'Original authenticated chat required' }); }
+    catch {
+      // Bounded source diagnostics contain closed stages only, never chat IDs, SDP or credentials.
+      if (process.env.NODE_ENV === 'development' && remainingDevVoiceRejections-- > 0)
+        console.warn('[NativeVoiceAuthorization]', { stage: authorizationStage, operation });
+      return res.status(403).json({ error: 'Original authenticated chat required' });
+    }
     const cancelled = new AbortController();
     const disconnected = () => cancelled.abort();
     res.once('close', disconnected);
