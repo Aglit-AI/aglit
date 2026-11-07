@@ -59,12 +59,23 @@ export function createCodexNativeVoiceHandler(storage: FileStorageManager, stop:
       }, assertAuthorized, signal: cancelled.signal,
         prepareOwner: async signal => {
           const history = nativeHistoryRequestBinding(req, sessionId);
-          if (!history || history.scope.employeeId !== employeeId) return false;
-          await history.scope.assertCurrent();
+          if (history) {
+            if (history.scope.employeeId !== employeeId) return false;
+            await history.scope.assertCurrent();
+          } else {
+            // Saved Aglit chats also need their normal native owner after the
+            // previous process exits. Routing IDs cannot create that authority.
+            const deviceId = getLocalSessionDeviceId();
+            if (!deviceId) throw new Error('Original device authority required');
+            assertCanonicalChatScope({ userDataPath: storage.userDataPath, sessionId,
+              authorizedEmployeeId: employeeId, authorizedDeviceId: deviceId,
+              requirePersistedScope: true });
+          }
           await assertAuthorized();
           return invokeSession({ employeeId, sessionId, query: '', provider: 'codex',
             voiceMode: true, recordUserMessage: false, suppressUserMessageLog: true,
-            codexResumeSessionId: history.binding.threadId, returnAfterStart: true, signal });
+            ...(history ? { codexResumeSessionId: history.binding.threadId } : {}),
+            returnAfterStart: true, signal });
         },
       }));
     } catch (error) {
