@@ -1,5 +1,5 @@
 import type { P1ChatConversationSummary } from '@aglit-ai/types';
-import { Bot, CheckCircle2, CircleDot, Clock3, Loader2, PauseCircle, Play } from 'lucide-react';
+import { AlertTriangle, Bot, CheckCircle2, CircleDot, Clock3, Loader2, PauseCircle, Play } from 'lucide-react';
 
 import {
   type RecentConversationContext,
@@ -275,7 +275,9 @@ export function TaskListPanel({
                   className={`group flex min-h-12 w-full items-center gap-3 px-4 py-2 text-left transition hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/10 ${focused ? 'bg-cyan-50/70' : 'bg-transparent'}`}
                 >
                   <span title={status} aria-label={status} className="shrink-0 text-neutral-500">
-                    {status === 'Paused' || status === 'Awaiting reply' ? (
+                    {status === 'Needs input' || status === 'Approval needed' ? (
+                      <AlertTriangle className="h-4 w-4 text-amber-600" />
+                    ) : status === 'Paused' ? (
                       <PauseCircle className="h-4 w-4" />
                     ) : status === 'Completed' ? (
                       <CheckCircle2 className="h-4 w-4" />

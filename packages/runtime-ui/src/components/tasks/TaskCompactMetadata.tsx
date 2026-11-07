@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 
 import type { P1ChatConversationSummary } from '@aglit-ai/types';
-import { CircleDot, FolderKanban, ListChecks } from 'lucide-react';
+import { AlertTriangle, CircleDot, FolderKanban, ListChecks } from 'lucide-react';
 
 import { ChatParticipantAvatar } from '../chat/shared/ChatParticipantAvatar';
 import { TaskChecklistProgress } from './TaskChecklistProgress';
@@ -175,7 +175,9 @@ export function TaskCompactMetadata({
       ) : null}
       {showStatus && status && status !== 'Execution unavailable' ? (
         <span className="inline-flex shrink-0 items-center gap-1" title={status}>
-          <CircleDot className="h-3 w-3" aria-hidden="true" />
+          {status === 'Needs input' || status === 'Approval needed' ? (
+            <AlertTriangle className="h-3 w-3 text-amber-600" aria-hidden="true" />
+          ) : <CircleDot className="h-3 w-3" aria-hidden="true" />}
           {status}
         </span>
       ) : null}
