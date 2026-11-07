@@ -2,6 +2,8 @@ version: 1
 repair:
   enabled: false
 name: Desktop
+# Relevant merges queue staging automatically; production stays manually approved.
+selfUpdate: true
 cache:
   directory: ~/.aglit-ai/pipelines/desktop-app
 inputs:
