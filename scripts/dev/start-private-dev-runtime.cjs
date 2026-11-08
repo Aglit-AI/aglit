@@ -11,7 +11,10 @@ if(process.env.AGLIT_PRIVATE_DEV_DOMAIN_ROOT){
  const origins=require('./private-dev-origins.cjs').privateDevOrigins();
  Object.assign(environment,{PUBLIC_API_URL:origins.appOrigin,AGLIT_REMOTE_DOMAIN:origins.domainRoot,AGLIT_REMOTE_APP_HOST:origins.appHost});
 }
-environment.PATH=[path.dirname(fs.realpathSync(process.execPath)),path.join(root,'node_modules','.bin'),environment.PATH||process.env.PATH||'/usr/bin:/bin:/usr/sbin:/sbin'].join(path.delimiter);
+// launchd has a minimal PATH. Retain the selected Node shim's directory too:
+// its package manager can live beside the shim rather than the resolved binary.
+const invokedNodeDirectory=path.isAbsolute(process.argv0)?path.dirname(process.argv0):'';
+environment.PATH=[invokedNodeDirectory,path.dirname(fs.realpathSync(process.execPath)),path.join(root,'node_modules','.bin'),environment.PATH||process.env.PATH||'/usr/bin:/bin:/usr/sbin:/sbin'].filter(Boolean).join(path.delimiter);
 Object.assign(process.env,environment);
 process.argv=[process.execPath,path.join(__dirname,'watch-computer-use.cjs'),'--root',path.join(os.homedir(),'.aglit-ai/pipeline/pdev/Aglit Computer Use')];
 if(process.env.AGLIT_DEV_RELOAD_NATIVE !== '0') process.argv.push('--reload-native');
