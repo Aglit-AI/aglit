@@ -119,7 +119,7 @@ class FolderSyncCore {
           if(!(error instanceof AglitDriveReplicaSourceConflict))throw error;
           // Keep the original record/index and both sources. Only this project's
           // operations fail closed; unrelated owned projects must remain usable.
-          this.layoutErrors.set(key,error);
+          this.projectSources.delete(key);this.layoutErrors.set(key,error);
         }
       }
       records.push(record);
@@ -656,7 +656,7 @@ class FolderSyncCore {
   }
   async refreshWatches(records){
     const active=new Set();
-    for(const record of records.filter(item=>item.folder.enabled)){
+    for(const record of records.filter(item=>item.folder.enabled&&!this.layoutErrors.has(item.employeeId+'/'+item.folder.id))){
       try{await this.authorize(record.scope);}catch{continue;}
       const key=record.employeeId+'/'+record.folder.id,signature=hash(JSON.stringify(record));active.add(key);
       if(this.watches.get(key)?.signature===signature)continue;this.watches.get(key)?.watcher.close();
