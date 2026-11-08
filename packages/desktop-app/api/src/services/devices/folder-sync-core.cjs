@@ -335,7 +335,18 @@ class FolderSyncCore {
         if(bytes.length!==entry.size||hash(bytes)!==entry.hash)continue;
         const block=bytes.subarray(index*BLOCK,Math.min(bytes.length,(index+1)*BLOCK));
         if(hash(block)!==digest)continue;
-        await this.storeBlock(context,block);return block;
+        // A cold block cache must not reread this entire file for every 64KB
+        // block. Prove the complete manifest, then rehydrate it in one pass.
+        if(entry.blocks.length!==Math.ceil(bytes.length/BLOCK))continue;
+        let valid=true;
+        for(let part=0;part<entry.blocks.length;part++){
+          if(hash(bytes.subarray(part*BLOCK,Math.min(bytes.length,(part+1)*BLOCK)))!==entry.blocks[part]){valid=false;break;}
+          if(part%64===63)await new Promise(resolve=>setTimeout(resolve,0));
+        }
+        if(!valid)continue;
+        for(let part=0;part<entry.blocks.length;part++)
+          await this.storeBlock(context,bytes.subarray(part*BLOCK,Math.min(bytes.length,(part+1)*BLOCK)));
+        return block;
       }catch(error){if(error.code!=='ENOENT')throw error;}
     }
     return null;
