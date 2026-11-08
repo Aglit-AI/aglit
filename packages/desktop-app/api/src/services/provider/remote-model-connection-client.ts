@@ -43,7 +43,7 @@ export async function requestPrivateDevice(deps: {
   assertDevice(deviceId: string): Promise<void>;
   enrollment?(client: { clientInstanceId: string; signingPublicKey: string; encryptionPublicKey: string }): Promise<RemoteClientEnrollment | null>;
   routeParameters?: { employeeId: string; workspaceId?: string };
-}, operation: 'getModelEndpointCatalog' | 'getModelEndpointCredential' | 'proxyModelResponses' | 'openSshTunnel' | 'closeSshTunnel' | 'exchangeFolderSync' | 'listAgents' | 'executeAgentTool', body: unknown, signal?: AbortSignal, authentication?: { challenge_id?: string; code?: string }): Promise<Response> {
+}, operation: 'getModelEndpointCatalog' | 'getModelEndpointCredential' | 'proxyModelResponses' | 'openSshTunnel' | 'closeSshTunnel' | 'exchangeFolderSync' | 'listAgents' | 'executeAgentTool' | 'codexMemoryBackend', body: unknown, signal?: AbortSignal, authentication?: { challenge_id?: string; code?: string }): Promise<Response> {
   let route: string;
   if (operation === 'exchangeFolderSync' || operation === 'executeAgentTool') {
     const employeeId = deps.routeParameters?.employeeId;
@@ -81,7 +81,7 @@ export async function requestPrivateDevice(deps: {
     const enrollment = !authentication && deps.enrollment
       ? await deps.enrollment({clientInstanceId: held.clientId, signingPublicKey, encryptionPublicKey}) : null;
     // Passive discovery must not create pairing approvals for untrusted/unregistered peers.
-    if (['listAgents','getModelEndpointCatalog'].includes(operation) && !authentication && !enrollment)
+    if (['listAgents','getModelEndpointCatalog','codexMemoryBackend'].includes(operation) && !authentication && !enrollment)
       throw new RemoteModelAuthenticationRequired(held.challenge?.challengeId, consoleUrl);
     if (held.challenge && !authentication && !enrollment) {
       if (!held.challengeExpiresAt || Date.now() < held.challengeExpiresAt) throw held.challenge;
