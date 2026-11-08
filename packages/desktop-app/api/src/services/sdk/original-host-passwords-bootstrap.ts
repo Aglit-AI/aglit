@@ -15,7 +15,7 @@ export async function bootstrapOriginalHostPasswords(input: Record<string,string
       process.env.AGLIT_LOCAL_GUEST === '1' ||
       !/^[A-F0-9-]{36}$/.test(input.hardware_uuid ?? '') ||
       input.username !== os.userInfo().username ||
-      (!['owner-passwords-bootstrap-preflight','owner-passwords-focus-probe','owner-passwords-window-focus'].includes(input.action)&&!/^owner-passwords-[a-f0-9-]{36}\.fifo$/.test(input.pipe ?? '')))
+      (!['owner-passwords-bootstrap-preflight','owner-passwords-focus-probe'].includes(input.action)&&!/^owner-passwords-[a-f0-9-]{36}\.fifo$/.test(input.pipe ?? '')))
     throw Error('Original signed host and owner FIFO required');
   active = true;
   const scope = {employeeId:'owner-native-passwords-bootstrap',sessionId:input.pipe?.slice(0,-5)??'preflight'};
@@ -37,7 +37,7 @@ export async function bootstrapOriginalHostPasswords(input: Record<string,string
     await authorize();
     desktop=container.resolve<DesktopService>('DesktopService');
     const observer=new MacOSDesktopAutomation();
-    const observationOnly=['owner-passwords-focus-probe','owner-passwords-bootstrap-preflight','owner-passwords-window-focus'].includes(input.action);
+    const observationOnly=['owner-passwords-focus-probe','owner-passwords-bootstrap-preflight'].includes(input.action);
     fieldController=new DesktopSystemPromptController({
       captureSystemPromptFrame:async()=>null,
       prepareSystemPromptInput:()=>desktop!.prepareSystemPromptInput(),
@@ -73,8 +73,8 @@ export async function bootstrapOriginalHostPasswords(input: Record<string,string
       }
       return {status:challenge.status,nativeStage:challenge.native_stage,readinessProbeVersion:1,passwordWindowCount,observations,observationDiagnostic,credentialConsumed:false};
     }
-    if(['owner-passwords-focus-probe','owner-passwords-window-focus'].includes(input.action)){
-      const focused=await fieldController!.focusCredentialField(scope,challenge.challenge_id,authorize,input.action!=='owner-passwords-window-focus');
+    if(input.action==='owner-passwords-focus-probe'){
+      const focused=await fieldController!.focusCredentialField(scope,challenge.challenge_id,authorize);
       return {status:focused.status,readinessProbeVersion:1,guardedNativeInputReady:true,readiness:focused.prompt?.readiness,
         focusClickAttempted:['field-click','confirmation'].includes(focused.response_stage??''),responseStage:focused.response_stage,
         credentialConsumed:false,credentialInputAttempted:false,submissionAttempted:false,inputSubmitted:false};

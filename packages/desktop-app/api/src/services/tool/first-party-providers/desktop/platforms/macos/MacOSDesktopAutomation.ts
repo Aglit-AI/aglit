@@ -2928,16 +2928,7 @@ function inspect() {
   let originalApplicationFocus = null;
   if (focusedApplication && $.AXUIElementGetPid(focusedApplication, applicationPid) === 0)
     originalApplicationFocus = Number(applicationPid[0]) === target.pid;
-  let focusApplication = focusedApplication;
-  if (originalApplicationFocus === null) {
-    const frontmost = attribute(app, 'AXFrontmost');
-    if (frontmost !== null && ObjC.unwrap(frontmost) === true) {
-      originalApplicationFocus = true;
-      focusApplication = app;
-      readinessDiagnostic = 'native-focus-app-frontmost';
-    }
-  }
-  const focused = originalApplicationFocus === true ? attribute(focusApplication, 'AXFocusedUIElement') : null;
+  const focused = originalApplicationFocus === true ? attribute(focusedApplication, 'AXFocusedUIElement') : null;
   const focusedPid = Ref();
   const originalFocus = !!focused && $.AXUIElementGetPid(focused, focusedPid) === 0 && Number(focusedPid[0]) === target.pid;
   const secureFocus = originalApplicationFocus === false ? false : !focused ? null : originalFocus && text(attribute(focused, 'AXSubrole')) === 'AXSecureTextField';

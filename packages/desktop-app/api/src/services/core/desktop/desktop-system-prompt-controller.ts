@@ -346,7 +346,7 @@ export class DesktopSystemPromptController {
   }
 
   /** Owner-only readiness probe: one existing secure-field focus click, no credential or key input. */
-  async focusCredentialField(scope: SystemPromptScope, id: string, authorize: () => Promise<void>, performFieldClick = true): Promise<SystemPromptResult> {
+  async focusCredentialField(scope: SystemPromptScope, id: string, authorize: () => Promise<void>): Promise<SystemPromptResult> {
     await authorize();
     if (this.activeResponse) return {status:'native_busy'};
     const entry=this.challenges.get(id);
@@ -377,7 +377,6 @@ export class DesktopSystemPromptController {
       }
       if(observed.prompt.readiness?.frontmostProcessMatches!==true||observed.prompt.readiness.focusedWindowMatches!==true)
         return result('field_focus_unconfirmed',observed.prompt);
-      if(!performFieldClick)return result('window_focus_ready',observed.prompt);
       stage='field-click';
       const point=center(original.field);
       await authorize();
