@@ -157,7 +157,8 @@ export async function dispatchCodexMemoryDeviceRequest(
     const selectedRoots = inventory.roots.flatMap<{root:Root;query:typeof search}>(root => {
       if (!qualified || !search.path) {
         const relative=search.path&&root.projectPath?root.projectPath(search.path):search.path;
-        return relative===null?[]:[{root,query:{...search,path:relative}}];
+        // null is upstream's valid broad-search selector, not a rejected projection.
+        return relative===null&&Boolean(search.path)?[]:[{root,query:{...search,path:relative}}];
       }
       if (search.path === root.prefix || root.prefix.startsWith(search.path + '/'))
         return [{ root, query: { ...search, path: null } }];
