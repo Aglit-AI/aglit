@@ -26,6 +26,21 @@ identity, source checkout and current registration each session. Do not remap a
 registered hostname, move an employee device, copy an identity or grant access to
 make an older command work.
 
+## Discover the running Dev runtime first
+
+On Agle, identify the live Electron main process with `source-app --computer-use`
+and its original `run-computer-use.cjs --root` owner before choosing an SDK
+configuration. Match that root to the listener and authenticate a `GET /agents`
+through its existing `profile/ipc/sdk-ipc.json`; verify the installed employee.
+Renderer-only processes, old installation receipts and missing sockets in an
+inactive profile do not establish that the running Dev runtime is stopped or
+missing helpers. Never start a historical profile to diagnose the live one.
+
+Verified November 7, 2026: the running Agle (Dev) profile is
+`/Users/allen/.aglit-ai/pipeline/pdev/Aglit Computer Use`, with its API on 58817
+and renderer at `http://127.0.0.1:58884/remote-access/`. Re-discover and verify
+these bindings each session; do not substitute a stale renderer's environment.
+
 ## Selecting a development path
 
 Lucas is a retired historical target, not an available development device. Do not
