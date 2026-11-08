@@ -10,13 +10,16 @@ import { readEnrolledAccountDevices, personalDeviceEnrollmentTeam } from '../ser
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { RemoteSessionService } from '../services/remote/remote-session-service';
 import { isEnrolledNativeMemoryClient } from '../services/remote/native-memory-client-enrollment';
+import { createNativeMemoryPublisherPrincipal } from '../services/remote/native-memory-publisher-principal';
+import { dispatchCodexMemorySnapshot } from '../services/provider/codex-memory-snapshot-service';
 import { validateModelOperation } from './model-connections-router';
 
 /** Private native callback only: no MCP tool, database transfer or caller-selected root.
  * The parent middleware owns signed requests and the sole encrypted response writer. */
 export function createCodexMemoryRouter(storage:FileStorageManager) {
   const router=Router({caseSensitive:true,strict:true});
-  router.post('/codex-memories',(req,res)=>{
+  router.post(['/codex-memories','/codex-memory-snapshots'],(req,res)=>{
+    const snapshot=req.path==='/codex-memory-snapshots';
     const cancellation=new AbortController();
     const close=()=>{if(!res.writableEnded)cancellation.abort();};
     res.once('close',close);
@@ -27,7 +30,7 @@ export function createCodexMemoryRouter(storage:FileStorageManager) {
         return res.status(403).json({error:'Encrypted enrolled account computer required'});
       const body=remote.decryptedBody??req.body;
       if(Object.keys(req.query).some(key=>key!=='deviceId'))return res.status(400).json({error:'Invalid Codex memory query'});
-      try {validateModelOperation('codexMemoryBackend',body);}
+      try {validateModelOperation(snapshot?'publishCodexMemorySnapshot':'codexMemoryBackend',body);}
       catch {return res.status(400).json({error:'Invalid Codex memory request'});}
       const owner=await currentModelOwner(storage);
       const assertCurrent=async()=>{
@@ -51,12 +54,20 @@ export function createCodexMemoryRouter(storage:FileStorageManager) {
         cancellation.signal.throwIfAborted();
       };
       await assertCurrent();
-      const result=await dispatchCodexMemoryDeviceRequest(storage,body,cancellation.signal);
+      const result=snapshot
+        ? await dispatchCodexMemorySnapshot(storage,body,
+          await createNativeMemoryPublisherPrincipal(storage,remote.remoteSession!,assertCurrent),cancellation.signal)
+        : await dispatchCodexMemoryDeviceRequest(storage,body,cancellation.signal);
       await assertCurrent();
       res.setHeader('Cache-Control','no-store');return res.json(result);
-    })().catch(()=>{
+    })().catch((error:unknown)=>{
       if(res.headersSent)res.destroy();
-      else if(!res.destroyed)res.status(403).json({error:'Private Codex memory access unavailable'});
+      else if(!res.destroyed) {
+        const conflict=snapshot&&error&&typeof error==='object'&&
+          'status' in error&&error.status===409&&'code' in error&&error.code==='snapshot_conflict';
+        if(conflict)res.status(409).json({error:'Snapshot head changed',code:'snapshot_conflict'});
+        else res.status(403).json({error:'Private Codex memory access unavailable'});
+      }
     }).finally(()=>{cancellation.abort();res.off('close',close);});
   });
   return router;
