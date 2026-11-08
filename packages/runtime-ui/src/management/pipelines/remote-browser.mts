@@ -4,6 +4,7 @@ import { compilePipelineConfig } from '../../../dist/management/pipeline-config.
 import { proofImageReference, readPipelineProof } from './proof';
 import { parseSessionAssetReference } from '@aglit-ai/types';
 import { isPipelineDeviceId } from '@aglit-ai/types/pipeline-native-execution';
+import { extractRemoteDeviceRouteParams } from '../../config/remote-route-paths';
 
 type Device = { deviceId: string; employeeId: string; name: string; platform?: string };
 type Catalog = { devices: Device[] };
@@ -205,7 +206,7 @@ async function aggregate(options?: RefreshOptions) {
     // Retained device results remain unknown until this refresh reads them again.
     for (const [key, view] of views) views.set(key, { ...view, available: false, status: 'unknown', reportedAt: null });
     publish();
-    const selectedDeviceId = /^\/p\/([^/]+)\//.exec(location.pathname)?.[1];
+    const selectedDeviceId = extractRemoteDeviceRouteParams(location.pathname)?.deviceId;
     const queue = [...current.devices].sort((a, b) => Number(b.deviceId === selectedDeviceId) - Number(a.deviceId === selectedDeviceId));
     await Promise.all(Array.from({ length: Math.min(3, queue.length) }, async () => {
       while (queue.length && !signal.aborted && accepting && epoch === aggregateEpoch) {
