@@ -230,7 +230,10 @@ async function rebuild(){if(running||closing)return;running=true;pending=false;
   adoptedHashes=JSON.parse(fs.readFileSync(path.join(directory,'source-input-hashes.json'),'utf8'));
   // Only this watcher's retired payloads are reclaimed, after exact native PID
   // and listener readiness. Keep one preceding successful candidate for review.
-  while(ownedGenerations.length>2)reclaim(ownedGenerations[0]);
+  while(ownedGenerations.length>2){
+   try{reclaim(ownedGenerations[0]);}
+   catch(error){log('Retired generation cleanup deferred; running app preserved: '+error.message);break;}
+  }
  }catch(e){log(e.message);
   if(!values.once&&!closing){pending=true;retryDelay=Math.min(60000,Math.max(5000,retryDelay*2));log('Retrying source update in '+retryDelay+'ms');}
   // A compiler failure before preparation cannot have selected this payload.
