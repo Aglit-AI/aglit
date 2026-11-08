@@ -2,6 +2,7 @@ import { devicePairingConfirmation, type DevicePairingRequest } from '@aglit-ai/
 import { teamEnrollmentHash, type TeamEnrollmentProposal, type RemoteClientEnrollment,
   type RemoteClientEnrollmentRequest } from '@aglit-ai/crypto/remote-client-enrollment';
 import { rememberTeamApproval, verifyTeamActivation, activateEnrollmentTeam } from '../services/remote/team-enrollment-state';
+import { rememberNativeMemoryClientEnrollment } from '../services/remote/native-memory-client-enrollment';
 import { issueClientEnrollment, verifyEnrollmentRequest } from '../services/remote/remote-client-enrollment';
 import { currentEnrollmentTeam } from '../services/remote/team-enrollment-trust';
 import { broadcastClientEnrollment } from '../services/remote/team-enrollment-broadcast';
@@ -822,6 +823,7 @@ const handleRemoteDevicePairing = async (
         if (!certificate) throw Error('Local team approval unavailable');
         await rememberTeamApproval(storage, body.teamEnrollment, certificate);
       } else if (!body.teamEnrollment?.security && certificate && team) await broadcastClientEnrollment(storage, certificate, team).catch(() => undefined);
+      void rememberNativeMemoryClientEnrollment(storage,result.session!,certificate);
       return certificate;
     })().catch(() => null);
     const ownerSession = await resolveScopedOwnerSessionPayload(req);
@@ -915,6 +917,7 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
           signingPublicKey: session.signingPublicKey!, signingKeyAlgorithm: session.signingKeyAlgorithm!,
           encryptionPublicKey: session.encryptionPublicKey! });
         if (certificate && team) await broadcastClientEnrollment(storage, certificate, team).catch(() => undefined);
+        void rememberNativeMemoryClientEnrollment(storage,session,certificate);
         return certificate;
       })().catch(() => { console.warn('[RemoteAccessAuth] session_enrollment_refresh_deferred'); return null; });
       // Reuse the completed 2FA grant; never mint a session or replace its keys.
@@ -963,6 +966,7 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
       if (!result.success || !result.session || !result.sessionToken) throw new Error('Enrollment session unavailable');
       if (body.teamEnrollment) await activateEnrollmentTeam(getStorageManager(), deviceId,
         body.teamEnrollment, body.teamApprovals!, certificate);
+      void rememberNativeMemoryClientEnrollment(getStorageManager(),result.session,certificate);
       res.json({ ...buildRemoteSessionAuthSuccessPayload(result.session, result.sessionToken,
         await resolveScopedOwnerSessionPayload(req)),
         ...(await buildRemoteResolvedContextPayload({ authenticatedEmail: trustedOAuthEmail, deviceId,
