@@ -138,7 +138,7 @@ export function MobileAuthenticatedWebViewPage({
   // Shell presentation is independent of selected-employee authentication.
   // An offline employee must not hide the shared employee selector.
   const [shellVisible, setShellVisible] = useState(false);
-  const [documentLoading, setDocumentLoading] = useState(true);
+  const [, setDocumentLoading] = useState(true);
   const [webViewFailed, setWebViewFailed] = useState(false);
   const documentRetryBlocked = useRef(false);
   const recoveryInputs = useRef({ onRetry, ready, source });
@@ -526,11 +526,6 @@ export function MobileAuthenticatedWebViewPage({
       />
       {/* The loaded document owns loading presentation. Native controls are only
           a fallback when the document fails or never presents its shared shell. */}
-      {!failureMessage && !ready && !shellVisible && documentLoading ? (
-        <View pointerEvents="none" style={{ position: 'absolute', bottom: 24, left: 16, right: 16, borderRadius: 16, backgroundColor: 'rgba(255,255,255,0.95)' }}>
-          <MobileStartupStatus stage="Downloading interface" />
-        </View>
-      ) : null}
       {failureMessage ? (
         <View pointerEvents="auto" style={styles.mobileWebShellLoadingOverlay}>
           {recoveryContent}
