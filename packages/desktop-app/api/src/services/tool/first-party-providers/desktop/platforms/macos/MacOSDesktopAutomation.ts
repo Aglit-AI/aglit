@@ -2923,10 +2923,15 @@ function inspect() {
   let readiness, readinessDiagnostic;
   try {
   if (!readinessBindings) throw Error('native-focus-binding');
-  const focused = attribute($.AXUIElementCreateSystemWide(), 'AXFocusedUIElement');
+  const focusedApplication = attribute($.AXUIElementCreateSystemWide(), 'AXFocusedApplication');
+  const applicationPid = Ref();
+  let originalApplicationFocus = null;
+  if (focusedApplication && $.AXUIElementGetPid(focusedApplication, applicationPid) === 0)
+    originalApplicationFocus = Number(applicationPid[0]) === target.pid;
+  const focused = originalApplicationFocus === true ? attribute(focusedApplication, 'AXFocusedUIElement') : null;
   const focusedPid = Ref();
   const originalFocus = !!focused && $.AXUIElementGetPid(focused, focusedPid) === 0 && Number(focusedPid[0]) === target.pid;
-  const secureFocus = !focused ? null : originalFocus && text(attribute(focused, 'AXSubrole')) === 'AXSecureTextField';
+  const secureFocus = originalApplicationFocus === false ? false : !focused ? null : originalFocus && text(attribute(focused, 'AXSubrole')) === 'AXSecureTextField';
   // A presence boolean may be unavailable. Never read a secure AXValue or emit a count.
   const count = lockedField ? attribute(lockedField, 'AXNumberOfCharacters') : null;
   const numberOfCharacters = count === null ? null : ObjC.unwrap(count);
