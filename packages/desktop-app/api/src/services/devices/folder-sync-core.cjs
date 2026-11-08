@@ -202,6 +202,7 @@ class FolderSyncCore {
     try {
       // Local compiler metadata must not change a projection's sync inventory.
       if(await fs.stat(path.join(root,'.dev/folder-sync-git-projection.json')).then(()=>true,error=>{if(error.code==='ENOENT')return false;throw error;}))throw Error('Filesystem projection inventory');
+      if(!await fs.stat(path.join(root,'.git')).then(()=>true,error=>{if(error.code==='ENOENT')return false;throw error;}))throw Error('Filesystem folder inventory');
       const result=await execFile('git',['-C',root,'rev-parse','--show-toplevel'],{timeout:5000,maxBuffer:4096,windowsHide:true});
       if(path.resolve(result.stdout.trim())!==root) throw Error('Not a repository root');
       const listed=await execFile('git',['-C',root,'ls-files','-z','--cached','--others','--exclude-standard'],{timeout:10000,maxBuffer:8*1024*1024,windowsHide:true});
