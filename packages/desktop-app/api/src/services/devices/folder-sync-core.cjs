@@ -22,8 +22,9 @@ function reportSyncEnginePhase(phase,started,counts={}) {
   if(syncEngineTimingCount>=24||elapsedMs<5000&&syncEngineOrdinaryTimingCount>=12)return;
   syncEngineTimingCount++;if(elapsedMs<5000)syncEngineOrdinaryTimingCount++;
   const event={phase,elapsedMs};
-  for(const key of ['offered','peers','selected','requestedBlocks','sentBlocks'])
+  for(const key of ['offered','peers','selected','requestedBlocks','sentBlocks','scannedFiles'])
     if(Number.isSafeInteger(counts[key])&&counts[key]>=0&&counts[key]<=100000)event[key]=counts[key];
+  if(Number.isSafeInteger(counts.scannedBytes)&&counts.scannedBytes>=0&&counts.scannedBytes<=2**40)event.scannedBytes=counts.scannedBytes;
   if(process.env.AGLIT_DEV_USER_DATA_PATH)void fs.appendFile(
     path.join(process.env.AGLIT_DEV_USER_DATA_PATH,'logs','perf.log'),
     JSON.stringify({event:'DevFolderSyncPhase',observedAt:now,...event})+'\n','utf8').catch(()=>{});
@@ -306,9 +307,10 @@ class FolderSyncCore {
     }
     if(this.cache.size>100000)this.cache.clear();
     if(syncEngineTimingEnabled){
-      reportSyncEnginePhase('scan-path-admission',performance.now()-pathAdmissionMs);
-      reportSyncEnginePhase('scan-content-read',performance.now()-contentReadMs);
-      reportSyncEnginePhase('scan-content-hash',performance.now()-contentHashMs);
+      const counts={scannedFiles:files.length,scannedBytes:files.reduce((total,item)=>total+item.size,0)};
+      reportSyncEnginePhase('scan-path-admission',performance.now()-pathAdmissionMs,counts);
+      reportSyncEnginePhase('scan-content-read',performance.now()-contentReadMs,counts);
+      reportSyncEnginePhase('scan-content-hash',performance.now()-contentHashMs,counts);
     }
     return {files,revision:hash(JSON.stringify(files))};
   }
