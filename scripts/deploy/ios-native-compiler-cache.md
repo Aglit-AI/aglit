@@ -5,17 +5,17 @@ reserved release output directory and cleaned before ordinary builds. A new
 release UUID therefore selected another compiler pool. Signed archives and IPA
 outputs still need exclusive immutable directories; compiler intermediates do not.
 
-Both local archive and unsigned device compilation now use the existing
-`packages/mobile-app/ios/build/local-compiler/<toolchain>` lane. The fingerprint
+Local archive, unsigned device compilation and staging snapshots use one original-user
+`~/.aglit-ai/pipelines/cache/ios-native-compiler/<toolchain>` pool. A new source
+snapshot or release UUID selects the same pool for the same toolchain. The fingerprint
 retains the unsigned compiler's original Xcode version, iPhoneOS SDK build and
-host architecture inputs, so adopting this helper preserves its current cache
-path. Ordinary direct builds preserve intermediates. `--clean` explicitly cleans
+host architecture inputs, so source revisions do not create additional cache identities. Ordinary direct builds preserve intermediates. `--clean` explicitly cleans
 that selected path under its compiler lock; `--skip-clean` remains accepted.
 Archive destinations and signing/publication checks remain unchanged.
 
-The two producers acquire the same exclusive source-local compiler lock before
+The two producers acquire the same exclusive shared compiler lock before
 their compiler work. New toolchains cannot create a third pool beside two
-retained toolchains; unknown entries are protected, never deleted or adopted.
+retained toolchains across all source roots; unknown entries are protected, never deleted or adopted. Every cache parent is checked for original ownership and symlink substitution.
 This is a count admission bound, not a filesystem byte quota. Existing Pipeline
 lane custody, cache capacity policy and guest/original-host disk guards still
 apply. It does not authorize building or signing from an active foreign source.
@@ -27,6 +27,8 @@ inventory or remaining child preserves the lock and original cache. There is no
 PID-age inference, lock stealing, fallback directory or cache deletion. Inspect
 that exact original occurrence before recovery; never create a replacement pool
 to evade a retained lock.
+
+Existing source-local `ios/build/local-compiler` pools are not automatically moved or deleted. Frozen build snapshots keep their original helper until their normal source update; updating the operator alone does not rewrite those inputs. A retained legacy source-local compiler lock blocks new shared-cache admission; the migration never evades or clears that owner. Retire old pools only after native closure and current release-input checks.
 
 Legacy release directories and their unknown `reserved` markers are not adopted
 or purged here. Live adoption and actual same-source reuse remain separate

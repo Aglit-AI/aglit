@@ -1,17 +1,20 @@
 'use strict';
-const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto');
+const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto'), os = require('node:os');
 const { execFileSync, spawnSync } = require('node:child_process');
 
-// The same source-local lane is used by unsigned and direct archive builds.
-// Release UUIDs identify immutable outputs, never reusable compiler storage.
+// All source snapshots share this original-user compiler pool. A new source
+// or release UUID must not allocate another permanent compiler cache.
+function compilerRoot() {
+  return path.join(os.homedir(), '.aglit-ai/pipelines/cache/ios-native-compiler');
+}
 function compilerDirectory(iosRoot, env = process.env) {
-  const source = fs.realpathSync(iosRoot);
+  fs.realpathSync(iosRoot);
   const toolchain = crypto.createHash('sha256').update([
     execFileSync('xcodebuild', ['-version'], { env, encoding: 'utf8', timeout: 10000, maxBuffer: 65536 }),
     execFileSync('xcrun', ['--sdk', 'iphoneos', '--show-sdk-build-version'], { env, encoding: 'utf8', timeout: 10000, maxBuffer: 65536 }),
     process.arch,
   ].join('\n')).digest('hex').slice(0, 20);
-  return path.join(source, 'build/local-compiler', toolchain);
+  return path.join(compilerRoot(), toolchain);
 }
 function ownedDirectory(directory) {
   const s = fs.lstatSync(directory);
@@ -66,6 +69,12 @@ function acquireCompilerCache(iosRoot, env = process.env, compiledResources = nu
   if (process.platform !== 'darwin') throw Error('Native macOS compiler cache required');
   const source = fs.realpathSync(iosRoot);
   ownedDirectory(source);
+  // A retained old writer must settle in its original source-local namespace.
+  // Switching cache locations must never evade its active or unknown lock.
+  let legacyOwner;
+  try { legacyOwner = fs.lstatSync(path.join(source, 'build/local-compiler/.compiler-lock')); }
+  catch (error) { if (error.code !== 'ENOENT') throw error; }
+  if (legacyOwner) throw Error('Original source-local compiler owner must settle before shared cache admission');
   if (compiledResources) {
     let admitted;
     if (compiledResources.kind === 'aglit-ios-development-compiled-resources-v1') {
@@ -83,7 +92,10 @@ function acquireCompilerCache(iosRoot, env = process.env, compiledResources = nu
   const requiredComponents = requiredNativeComponents(env, compiledResources);
   const directory = compilerDirectory(source, env);
   const root = path.dirname(directory);
-  for (const current of [path.dirname(root), root]) {
+  // Validate every original-user parent; do not follow a substituted cache link.
+  const home = fs.realpathSync(os.homedir());
+  if (root !== path.join(home, '.aglit-ai/pipelines/cache/ios-native-compiler')) throw Error('Original shared compiler root required');
+  for (const current of [home, path.join(home, '.aglit-ai'), path.join(home, '.aglit-ai/pipelines'), path.join(home, '.aglit-ai/pipelines/cache'), root]) {
     if (!fs.existsSync(current)) fs.mkdirSync(current, { mode: 0o700 });
     ownedDirectory(current);
   }
