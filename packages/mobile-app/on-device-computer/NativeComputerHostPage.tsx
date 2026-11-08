@@ -50,6 +50,11 @@ function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, author
     reserveTicket(taskId) { return employeeToolRef.current?.reserveTicket?.(taskId) ?? Promise.resolve(null); },
     get description() { return employeeToolRef.current?.description ?? ''; },
     get sharedModels() { return employeeToolRef.current?.sharedModels; },
+    get projectSync() {
+      const current = employeeToolRef.current;
+      if (!current) throw new Error('Employee communication unavailable');
+      return current.projectSync;
+    },
     ensureSession(deviceId, signal) {
       const current = employeeToolRef.current;
       if (!current) throw new Error('Employee account unavailable');
