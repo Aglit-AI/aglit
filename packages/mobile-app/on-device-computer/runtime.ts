@@ -1,3 +1,4 @@
+import { recordNativeProjectCatalog } from './nativeComputerDiagnostics';
 import { isSyncedFilePath, MOBILE_PROJECT_DRIVE } from './folderSyncStorage';
 import { readMobileModelSelection, mobileModelProxyDevice, type MobileModelSelection } from './mobileModelSelection';
 import type { MobileSharedCodexModels } from './mobileSharedCodexModels';
@@ -79,6 +80,7 @@ export class OnDeviceComputer {
     return result;
   }
   async projectDirectories(teamId?: string) {
+    recordNativeProjectCatalog('runtime',{linuxActive:Boolean(this.linux),hasSyncedStorage:Boolean(this.storage.syncedFiles)});
     if (!this.linux) return this.storage.syncedFiles?.projects(teamId) ?? [];
     return linuxProjectDirectories(this.linux, teamId);
   }
