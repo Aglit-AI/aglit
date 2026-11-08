@@ -28,7 +28,7 @@ function bytes(text: string) {
 }
 /** No webpage can select a native path, account or computer. All paths are
  * relative to this registry-issued computer's private sync directory. */
-export function folderSyncStorage(ref: LocalComputerRef, current: () => void = () => {}) {
+export function folderSyncStorage(ref: LocalComputerRef, current: () => void = () => {}, nativeIdentity?: Readonly<{employeeId:string;deviceId:string}>) {
   const binding = computerStorageBinding(ref), root = binding.directory + 'folder-sync';
   const admit = () => { current(); computerStorageBinding(ref); };
   function path(value: unknown) {
@@ -87,7 +87,7 @@ export function folderSyncStorage(ref: LocalComputerRef, current: () => void = (
       default: throw Error('Unsupported sync storage operation');
     }
   }
-  type Project = {id:string;name:string;directory:string;enabled:boolean;team?:string;source:string};
+  type Project = {id:string;name:string;directory:string;enabled:boolean;team?:string;source:string;local:boolean};
   let aliases: Record<string,string> | undefined;
   let aliasUpdate = Promise.resolve();
   async function rememberNames(projects: Project[]) {
@@ -125,26 +125,36 @@ export function folderSyncStorage(ref: LocalComputerRef, current: () => void = (
   async function catalog():Promise<Project[]> {
     const rootInfo=await FS.getInfoAsync(root);admit();
     if(!rootInfo.exists)return [];
+    const profile=await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256,'current-employee-layout-v2\0'+ref.accountNamespace+':'+ref.id);admit();
+    const indexPath=path('/sync/.profiles/'+profile+'.json'),indexInfo=await FS.getInfoAsync(indexPath);admit();
+    if(!indexInfo.exists)return [];
+    if(indexInfo.isDirectory||indexInfo.size>65536)throw Error('Phone project index needs review');
+    const index:unknown=JSON.parse(await FS.readAsStringAsync(indexPath));admit();
+    if(!Array.isArray(index)||index.length>256)throw Error('Phone project index needs review');
+    const records=new Map<string,Project>();
+    for(const key of index) {
+      if(!key||typeof key!=='object'||Array.isArray(key)||Object.keys(key).some(name=>name!=='employeeId'&&name!=='folderId')||
+        typeof key.employeeId!=='string'||typeof key.folderId!=='string'||
+        !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(key.employeeId)||!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(key.folderId)) throw Error('Phone project index needs review');
+      const base='/sync/'+key.employeeId+'/'+key.folderId,config=path(base+'/state/config.json');
+      const descriptor=await FS.getInfoAsync(config);admit();
+      if(!descriptor.exists||descriptor.isDirectory||descriptor.size>65536)throw Error('Phone project configuration needs review');
+      const saved=JSON.parse(await FS.readAsStringAsync(config));admit();
+      if(saved?.profile!==profile||saved.employeeId!==key.employeeId||saved.folder?.id!==key.folderId||
+        saved.scope?.ownerId!==ref.accountNamespace||saved.scope?.employeeId!==key.employeeId||nativeIdentity&&saved.scope.deviceId!==nativeIdentity.deviceId) throw Error('Phone project ownership changed');
+      if(typeof saved.folder.name!=='string'||typeof saved.folder.account_group_id!=='string')continue;
+      const name=saved.folder.name.normalize('NFC').replace(/[<>:"/\\|?*\u0000-\u001f]/g,'_').replace(/[. ]+$/,'').trim().slice(0,100);
+      if(!name||name.startsWith('.')||name==='folder-sync')continue;
+      const source=await FS.getInfoAsync(path(base+'/source'));admit();if(!source.exists||!source.isDirectory)continue;
+      const project:Project={id:saved.folder.account_group_id,name,directory:base,source:base+'/source',enabled:saved.folder.enabled===true,local:key.employeeId===nativeIdentity?.employeeId,...(saved.folder.team_id?{team:saved.folder.team_id}:{})};
+      const previous=records.get(project.id);
+      if(!previous||project.local&&!previous.local||project.local===previous.local&&project.enabled&&!previous.enabled)records.set(project.id,project);
+    }
     const result=new Map<string,Project>();
-    for(const agent of await FS.readDirectoryAsync(root)) {
-      if(!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(agent))continue;
-      const directory=path('/sync/'+agent),info=await FS.getInfoAsync(directory);admit();
-      if(!info.exists||!info.isDirectory)continue;
-      for(const folder of await FS.readDirectoryAsync(directory)) {
-        if(!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(folder))continue;
-        const base='/sync/'+agent+'/'+folder,config=path(base+'/state/config.json');
-        const descriptor=await FS.getInfoAsync(config);admit();
-        if(!descriptor.exists||descriptor.isDirectory||descriptor.size>65536)continue;
-        const saved=JSON.parse(await FS.readAsStringAsync(config));admit();
-        if(typeof saved?.folder?.name!=='string'||typeof saved.folder.account_group_id!=='string')continue;
-        const name=saved.folder.name.normalize('NFC').replace(/[<>:"/\\|?*\u0000-\u001f]/g,'_').replace(/[. ]+$/,'').trim().slice(0,100);
-        if(!name||name.startsWith('.')||name==='folder-sync')continue;
-        const source=await FS.getInfoAsync(path(base+'/source'));admit();if(!source.exists||!source.isDirectory)continue;
-        const project:Project={id:saved.folder.account_group_id,name,directory:base,source:base+'/source',enabled:saved.folder.enabled===true,...(saved.folder.team_id?{team:saved.folder.team_id}:{})};
-        const key=name.toLowerCase(),previous=result.get(key);
-        if(previous&&previous.id!==project.id&&previous.enabled&&project.enabled)throw Error('Two projects use the same drive folder name');
-        if(!previous||project.enabled&&!previous.enabled)result.set(key,project);
-      }
+    for(const project of records.values()) {
+      const previous=result.get(project.name.toLowerCase());
+      if(previous&&previous.id!==project.id&&previous.enabled&&project.enabled)throw Error('Two projects use the same drive folder name');
+      if(!previous||project.enabled&&!previous.enabled)result.set(project.name.toLowerCase(),project);
     }
     const projects = [...result.values()].sort((a,b)=>a.name.localeCompare(b.name));
     await rememberNames(projects);
@@ -235,13 +245,13 @@ export function folderSyncStorage(ref: LocalComputerRef, current: () => void = (
       admit(); return true;
     } finally { handle.close(); }
   }
-  async function equalNativeFiles(source: string, target: string, size: number) {
-    const info = await FS.getInfoAsync(target); admit();
+  async function equalNativeFiles(source: string, target: string, size: number, check: () => void = admit) {
+    const info = await FS.getInfoAsync(target); check();
     if (!info.exists || info.isDirectory || info.size !== size) return false;
     for (let offset=0; offset<size; offset+=CHUNK) {
       const options={encoding:FS.EncodingType.Base64,position:offset,length:Math.min(CHUNK,size-offset)};
-      const original=await FS.readAsStringAsync(source,options); admit();
-      const existing=await FS.readAsStringAsync(target,options); admit();
+      const original=await FS.readAsStringAsync(source,options); check();
+      const existing=await FS.readAsStringAsync(target,options); check();
       if (original !== existing) return false;
     }
     return true;
@@ -369,24 +379,26 @@ export function folderSyncStorage(ref: LocalComputerRef, current: () => void = (
       admit(); await FS.deleteAsync(target); admit(); buffers.delete(binding.cacheKey + ':' + value);
     }); },
   };
-  async function promotePendingProject(value: string, groupId: string) {
+  async function promotePendingProject(value: string, groupId: string, assertCurrent: () => void = () => {}) {
+    const check = () => {admit(); assertCurrent();};
     return mutate(async () => {
+      check();
       const parts = driveParts(value);
       if (parts.length !== 1 || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(groupId)) throw Error('Registered project required');
       const project = (await catalog()).find(project=>project.id===groupId && project.name===parts[0] && project.enabled);
       if (!project) throw Error('Wait for this registered project to finish connecting');
-      const pending = pendingBase+'/'+parts[0], pendingNative = path(pending), source = await FS.getInfoAsync(pendingNative); admit();
+      const pending = pendingBase+'/'+parts[0], pendingNative = path(pending), source = await FS.getInfoAsync(pendingNative); check();
       if (!source.exists) return;
       if (!source.isDirectory) throw Error('Pending project storage needs review');
       const entries: Array<{relative:string;directory:boolean;native:string;size:number}> = [];
       let total = 0;
       const collect = async (directory: string, relative: string, depth: number): Promise<void> => {
         if (depth > 32) throw Error('Project folder is too deeply nested');
-        const children = await FS.readDirectoryAsync(directory); admit();
+        const children = await FS.readDirectoryAsync(directory); check();
         for (const encoded of children) {
           if (entries.length >= 32768) throw Error('Project import exceeds the phone file-count limit');
           const name = encoded, childRelative = relative ? relative+'/'+name : name;
-          const child = path(pending+'/'+childRelative), info = await FS.getInfoAsync(child); admit();
+          const child = path(pending+'/'+childRelative), info = await FS.getInfoAsync(child); check();
           if (!info.exists) throw Error('Pending project changed; retry its import');
           if (info.isDirectory) { entries.push({relative:childRelative,directory:true,native:child,size:0}); await collect(child,childRelative,depth+1); }
           else {
@@ -400,29 +412,29 @@ export function folderSyncStorage(ref: LocalComputerRef, current: () => void = (
       // Inspect the whole import before creating anything. Native File.copy is
       // non-overwriting (FileManager.copyItem on iOS), including a concurrent creator.
       for (const entry of entries) {
-        const target = path(project.source+'/'+entry.relative), info = await FS.getInfoAsync(target); admit();
-        if (info.exists && (info.isDirectory !== entry.directory || (!entry.directory && !await equalNativeFiles(entry.native,target,entry.size)))) throw Error('The shared project contains different files; your copied folder is retained');
-        admit();
+        const target = path(project.source+'/'+entry.relative), info = await FS.getInfoAsync(target); check();
+        if (info.exists && (info.isDirectory !== entry.directory || (!entry.directory && !await equalNativeFiles(entry.native,target,entry.size,check)))) throw Error('The shared project contains different files; your copied folder is retained');
+        check();
       }
       if (await FS.getFreeDiskStorageAsync() < total*2 + 32*1024*1024) throw Error('Not enough free space to import this project safely');
-      admit();
+      check();
       for (const entry of entries) {
-        const target = path(project.source+'/'+entry.relative), info = await FS.getInfoAsync(target); admit();
+        const target = path(project.source+'/'+entry.relative), info = await FS.getInfoAsync(target); check();
         if (entry.directory) {
-          if (!info.exists) { await FS.makeDirectoryAsync(target,{intermediates:false}); admit(); }
+          if (!info.exists) { await FS.makeDirectoryAsync(target,{intermediates:false}); check(); }
           else if (!info.isDirectory) throw Error('The shared project changed; your copied folder is retained');
         } else if (info.exists) {
-          if (info.isDirectory || !await equalNativeFiles(entry.native,target,entry.size)) throw Error('The shared project changed; your copied folder is retained');
-          admit();
+          if (info.isDirectory || !await equalNativeFiles(entry.native,target,entry.size,check)) throw Error('The shared project changed; your copied folder is retained');
+          check();
         } else {
-          admit(); new File(entry.native).copy(new File(target)); admit();
+          check(); new File(entry.native).copy(new File(target)); check();
         }
       }
       // An atomic native directory move preserves the original copied bytes for
       // recovery and switches the visible path only after the complete import.
       const archiveRoot = path('/sync/.pending-project-archive');
-      await FS.makeDirectoryAsync(archiveRoot,{intermediates:true}); admit();
-      new Directory(pendingNative).move(new Directory(archiveRoot+'/'+Crypto.randomUUID())); admit();
+      await FS.makeDirectoryAsync(archiveRoot,{intermediates:true}); check();
+      new Directory(pendingNative).move(new Directory(archiveRoot+'/'+Crypto.randomUUID())); check();
     });
   }
   /** Preserve pre-mount virtual drive contents once, without moving the original snapshot. */

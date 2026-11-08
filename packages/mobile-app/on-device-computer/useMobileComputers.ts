@@ -43,6 +43,7 @@ export function useMobileComputers(accountId: string | null, automatic: boolean,
       if (scope.current !== accountScope || authority.current?.accountId !== original.accountId || authority.current.issuer !== original.issuer) throw new Error('Native computer account changed');
     };
     current();
+    if (request.expectedOwnerNamespace && request.expectedOwnerNamespace !== registry.accountNamespace) throw new Error('Native computer account changed');
     const claim = await readGuestComputerClaim(request.id); current();
     if (claim && (claim.ownerNamespace !== registry.accountNamespace || claim.issuer !== original.issuer || claim.nonce !== request.nonce)) throw new Error('This employee already belongs to an account');
     const home = await readProviderHomeClaim(request.providerNamespace); current();
@@ -293,7 +294,7 @@ export function useMobileComputers(accountId: string | null, automatic: boolean,
             owner.assertCurrent();
             const guests = await openLocalComputerRegistry(DEVICE_LOCAL_COMPUTER_SCOPE); current();
             const source = await guests.get(id); current();
-            const request = await guests.prepareDeviceLocalAdmission(source, owner.issuer, () => {current(); owner.assertCurrent();}); current();
+            const request = await guests.prepareDeviceLocalAdmission(source, owner.issuer, () => {current(); owner.assertCurrent();}, registry.accountNamespace); current();
             await claimComputer(request); return;
           }
           const selected = await registry.get(id); current();

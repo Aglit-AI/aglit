@@ -7,7 +7,7 @@ import { readMobileAccountServer } from '../config/accountServerSelection';
 export const DEVICE_LOCAL_NAMESPACE = 'e97c8d4f8edae5c6a7a6f7f44bd83189f2345e95961ec46aa659269e62ed31d5';
 export type VerifiedComputerAccount = Readonly<{accountId: string; issuer: string; assertCurrent(): void}>;
 export type GuestComputerIdentity = Readonly<{id: string; employeeId: string; deviceId: string; createdAt: number; name: string; appearance: number; providerNamespace: string}>;
-export type GuestAdmissionIntent = GuestComputerIdentity & Readonly<{version: 1; issuer: string; nonce: string; requestedAt: number}>;
+export type GuestAdmissionIntent = GuestComputerIdentity & Readonly<{version: 1; issuer: string; nonce: string; requestedAt: number; expectedOwnerNamespace?: string}>;
 export type GuestComputerClaim = GuestAdmissionIntent & Readonly<{ownerNamespace: string; claimedAt: number}>;
 const prefix = 'aglit_on_device_computer_v1_';
 const intentKey = prefix + 'device_local_admission_intent_v1';
@@ -43,13 +43,14 @@ function intent(value: unknown): value is GuestAdmissionIntent {
     typeof v.providerNamespace === 'string' && /^[a-f0-9]{64}$/.test(v.providerNamespace) &&
     typeof v.name === 'string' && !!v.name.trim() && v.name.length <= 120 && !/[\u0000-\u001f]/.test(v.name) &&
     Number.isInteger(v.appearance) && Number(v.appearance) >= 0 && Number(v.appearance) < 32 && issuer(v.issuer) &&
+    (v.expectedOwnerNamespace === undefined || typeof v.expectedOwnerNamespace === 'string' && /^[a-f0-9]{64}$/.test(v.expectedOwnerNamespace) && v.expectedOwnerNamespace !== DEVICE_LOCAL_NAMESPACE) &&
     typeof v.nonce === 'string' && uuid.test(v.nonce) && Number.isSafeInteger(v.requestedAt) && Number(v.requestedAt) > 0;
 }
 export async function readGuestAdmissionIntent(): Promise<GuestAdmissionIntent | null> {
   const saved = await SecureStore.getItemAsync(intentKey);
   if (saved === null) return null;
   const value: unknown = JSON.parse(saved);
-  if (!intent(value) || Object.keys(value).some(key => !['version', 'id', 'employeeId', 'deviceId', 'createdAt', 'name', 'appearance', 'providerNamespace', 'issuer', 'nonce', 'requestedAt'].includes(key))) throw Error('Invalid native employee admission intent');
+  if (!intent(value) || Object.keys(value).some(key => !['version', 'id', 'employeeId', 'deviceId', 'createdAt', 'name', 'appearance', 'providerNamespace', 'issuer', 'nonce', 'requestedAt', 'expectedOwnerNamespace'].includes(key))) throw Error('Invalid native employee admission intent');
   if (value.requestedAt > Date.now() + 300000) return null;
   if (Date.now() - value.requestedAt > 86400000) {
     const committed = await readProviderHomeClaim(value.providerNamespace);
@@ -63,8 +64,8 @@ export async function readGuestComputerClaim(id: string): Promise<GuestComputerC
   if (saved === null) return null;
   const value: unknown = JSON.parse(saved);
   if (!intent(value) || !('ownerNamespace' in value) || typeof value.ownerNamespace !== 'string' || !/^[a-f0-9]{64}$/.test(value.ownerNamespace) ||
-      value.ownerNamespace === DEVICE_LOCAL_NAMESPACE || !('claimedAt' in value) || !Number.isSafeInteger(value.claimedAt) || value.id !== id ||
-      Object.keys(value).some(key => !['version', 'id', 'employeeId', 'deviceId', 'createdAt', 'name', 'appearance', 'providerNamespace', 'issuer', 'nonce', 'requestedAt', 'ownerNamespace', 'claimedAt'].includes(key))) throw Error('Invalid native employee owner claim');
+      value.ownerNamespace === DEVICE_LOCAL_NAMESPACE || value.expectedOwnerNamespace !== undefined && value.expectedOwnerNamespace !== value.ownerNamespace || !('claimedAt' in value) || !Number.isSafeInteger(value.claimedAt) || value.id !== id ||
+      Object.keys(value).some(key => !['version', 'id', 'employeeId', 'deviceId', 'createdAt', 'name', 'appearance', 'providerNamespace', 'issuer', 'nonce', 'requestedAt', 'ownerNamespace', 'claimedAt', 'expectedOwnerNamespace'].includes(key))) throw Error('Invalid native employee owner claim');
   const claim = Object.freeze(value as GuestComputerClaim);
   state.claims.set(id, claim);
   return claim;
@@ -90,10 +91,10 @@ export async function guestClaimIds() {
   return [...new Set(value)] as string[];
 }
 /** Called only with an opaque registry-issued original guest identity, following a native user action. */
-export function prepareGuestAdmission(identity: GuestComputerIdentity, origin: string, current: () => void) {
+export function prepareGuestAdmission(identity: GuestComputerIdentity, origin: string, current: () => void, expectedOwnerNamespace?: string) {
   return serial(async () => {
     current();
-    const value: GuestAdmissionIntent = {...identity, version: 1, issuer: origin, nonce: Crypto.randomUUID(), requestedAt: Date.now()};
+    const value: GuestAdmissionIntent = {...identity, version: 1, issuer: origin, nonce: Crypto.randomUUID(), requestedAt: Date.now(), ...(expectedOwnerNamespace !== undefined ? {expectedOwnerNamespace} : {})};
     if (!intent(value)) throw Error('Original native employee identity unavailable');
     if (await readGuestComputerClaim(identity.id)) throw Error('This employee already belongs to an account');
     current(); await write(intentKey, value);
@@ -111,6 +112,7 @@ export function commitGuestAdmission(request: GuestAdmissionIntent, authority: V
     const pending = await readGuestAdmissionIntent();
     authority.assertCurrent();
     if (!pending || pending.nonce !== request.nonce || pending.id !== request.id) throw Error('Native employee admission changed');
+    if (pending.expectedOwnerNamespace !== request.expectedOwnerNamespace || pending.expectedOwnerNamespace && pending.expectedOwnerNamespace !== ownerNamespace) throw Error('Native employee account changed');
     const existing = await readGuestComputerClaim(request.id);
     authority.assertCurrent();
     const home = await readProviderHomeClaim(request.providerNamespace);
