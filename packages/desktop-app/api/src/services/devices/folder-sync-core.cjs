@@ -6,7 +6,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
-const { promisify } = require('node:util');
+const { promisify, isDeepStrictEqual } = require('node:util');
 const execFile = promisify(require('node:child_process').execFile);
 const {folderSyncRoot}=require('./folder-sync-storage.cjs');
 const {AglitDriveReplicaSourceConflict}=require('./aglit-project-drive.cjs');
@@ -161,10 +161,17 @@ class FolderSyncCore {
         await this.authorize(scope);
         if(this.layout) {
           const key=scope.employeeId+'/'+folder.id;
-          const source=await this.layout.prepare({version:1,profile:this.profile,employeeId:scope.employeeId,scope,folder},{...location,source:path.join(location.base,'source')},this.jobs.has(key)&&this.projectSources.has(key),ignored);
-          this.projectSources.set(key,source);
-          if(folder.path)folder.path=source;
-          location=this.locations(scope.employeeId,folder.id);
+          try {
+            const source=await this.layout.prepare({version:1,profile:this.profile,employeeId:scope.employeeId,scope,folder},{...location,source:path.join(location.base,'source')},this.jobs.has(key)&&this.projectSources.has(key),ignored);
+            this.layoutErrors.delete(key);this.projectSources.set(key,source);
+            if(folder.path)folder.path=source;
+            location=this.locations(scope.employeeId,folder.id);
+          } catch(error) {
+            if(!(error instanceof AglitDriveReplicaSourceConflict)||!existing||!isDeepStrictEqual(existing.folder,folder))throw error;
+            // Preserve the unchanged bound record and both sources. Its error
+            // must not prevent an unrelated project from joining this profile.
+            this.layoutErrors.set(key,error);continue;
+          }
         }
         for(const dir of [location.source,location.state,location.recovery,location.blocks,location.logs]) await directory(dir);
         if(!existing&&folder.role==='follow')await atomic(location.receipt,JSON.stringify({files:{},initializing:true}));
