@@ -479,25 +479,33 @@ private enum NativeCodexMemoryStatus {
         for suffix in ["-wal","-shm"] { _ = try identity(URL(fileURLWithPath: file.path + suffix), directory: false) }
         var handle: OpaquePointer?
         var outcome: [String: Any]
+        var step = "open"
         do {
             guard !deadline.expired else { throw Failure.sqlite(SQLITE_INTERRUPT) }
             let opened = sqlite3_open_v2(file.path, &handle, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX | SQLITE_OPEN_NOFOLLOW, nil)
             guard opened == SQLITE_OK, let db = handle else { throw Failure.sqlite(opened) }
             // Omitted loaders are already disabled; otherwise explicitly disable both APIs.
-            guard disableMemoryStatusExtensions(db) == SQLITE_OK else { throw Failure.sqlite(SQLITE_ERROR) }
+            step = "disable_extensions"
+            let extensionResult = disableMemoryStatusExtensions(db)
+            guard extensionResult == SQLITE_OK else { throw Failure.sqlite(extensionResult) }
             sqlite3_busy_timeout(db, 100)
             sqlite3_progress_handler(db, 1000, { pointer in
                 guard let pointer else { return 1 }
                 return Unmanaged<Deadline>.fromOpaque(pointer).takeUnretainedValue().expired ? 1 : 0
             }, Unmanaged.passUnretained(deadline).toOpaque())
+            step = "query_only"
             try command(db,"PRAGMA query_only=ON")
+            step = "trusted_schema"
             try command(db,"PRAGMA trusted_schema=OFF")
+            step = "begin"
             try command(db,"BEGIN")
+            step = "read"
             outcome = try read(db)
+            step = "rollback"
             try command(db,"ROLLBACK")
         } catch Failure.schema { outcome = ["status":"unsupported_schema"] }
         catch Failure.sqlite(let code) {
-            outcome = ["status": [SQLITE_BUSY,SQLITE_LOCKED,SQLITE_INTERRUPT].contains(code & 255) ? "busy" : [SQLITE_CORRUPT,SQLITE_NOTADB].contains(code & 255) ? "corrupt" : "unavailable"]
+            outcome = ["status": [SQLITE_BUSY,SQLITE_LOCKED,SQLITE_INTERRUPT].contains(code & 255) ? "busy" : [SQLITE_CORRUPT,SQLITE_NOTADB].contains(code & 255) ? "corrupt" : "unavailable", "step":step, "sqliteCode":Int(code & 255)]
         }
         catch { outcome = ["status":"unavailable"] }
         if let handle { sqlite3_progress_handler(handle,0,nil,nil); sqlite3_close_v2(handle) }
