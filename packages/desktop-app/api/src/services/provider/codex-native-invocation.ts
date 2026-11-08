@@ -304,7 +304,7 @@ export class CodexNativeConversation {
       onHistoryBinding?: (threadId: string, rolloutPath?: string) => Promise<void>;
       resident?: boolean;
       beforeTurnSubmission?: () => Promise<void>;
-      memoryTemplate?: { command: string; args: string[]; env: NodeJS.ProcessEnv; cwd: string };
+      memoryTemplate?: { command: string; args: string[]; env: NodeJS.ProcessEnv; cwd: string; ownerBinding: string };
       startupDiagnostics?: () => NativeStartupDiagnostics;
       protocolTiming?: (method: string, elapsedMs: number) => void;
       mcpStartupTiming?: (status: string, elapsedMs: number) => void;
@@ -1535,7 +1535,7 @@ export const spawnCodexNativeInvocation = (initialOptions: CodexNativeInvocation
     onHistoryBinding: (threadId, rolloutPath) => options.onHistoryBinding?.(threadId, rolloutPath) ?? Promise.resolve(),
     resident,
     beforeTurnSubmission: () => resident ? admission.promise : Promise.resolve(),
-    memoryTemplate: memoryHarness ? { ...nativeCommand, cwd: options.cwd } : undefined,
+    memoryTemplate: memoryHarness && options.tools.nativeMemoryOwnerBinding ? { ...nativeCommand, cwd: options.cwd, ownerBinding: options.tools.nativeMemoryOwnerBinding } : undefined,
     startupDiagnostics: () => ({ childPid: child.pid ?? null, stdoutChars, stderrChars, stdoutLines, bufferedStdoutChars: buffer.length, stdinDestroyed: nativeStdin.destroyed, childClosed: closed !== null }),
     protocolTiming: (method, elapsedMs) => {
       const line = JSON.stringify({ type: 'native.protocol_timing', timestamp: new Date().toISOString(), method, elapsedMs }) + '\n';
