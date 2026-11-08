@@ -1097,7 +1097,8 @@ function setupMCPHandlers(server: Server) {
       }).length;
       const toolIds = allToolIds.filter(id => {
         const ctx = toolContexts[id];
-        return ctx?.remote_mcp_only !== true && !getToolSchema(id)?.isRetired;
+        return ctx?.remote_mcp_only !== true && !getToolSchema(id)?.isRetired &&
+          !(nativeHistoryMcp && process.env.AGLIT_CODEX_NATIVE_MEMORY_TOOLS==='1' && id==='p1_memory');
       });
       if (remoteMcpOnlyCount > 0) {
         process.stderr.write(
@@ -1302,6 +1303,8 @@ function setupMCPHandlers(server: Server) {
         const aliasName = request.params.name;
         const resolvedName = resolveOriginalToolName(aliasName);
         const toolId = resolvedName;
+        if(nativeHistoryMcp && process.env.AGLIT_CODEX_NATIVE_MEMORY_TOOLS==='1' && toolId==='p1_memory')
+          throw new Error('Use the native memories tools in this conversation');
         if (!isAglitMcpTool(toolId) && !(nativeHistoryMcp && toolAliasByOriginal.has(toolId)))
           throw new Error('This capability is not available through Aglit MCP.');
         const args = { ...(request.params.arguments || {}) };

@@ -130,6 +130,10 @@
     "./provider/conversation-history": {
       "types": "./provider/conversation-history.d.cts",
       "default": "./provider/conversation-history.cjs"
+    },
+    "./provider/native-memory-guidance": {
+      "types": "./provider/native-memory-guidance.d.cts",
+      "default": "./provider/native-memory-guidance.cjs"
     }
   },
   "typesVersions": {
@@ -217,6 +221,9 @@
       ],
       "provider/conversation-history": [
         "provider/conversation-history.d.cts"
+      ],
+      "provider/native-memory-guidance": [
+        "provider/native-memory-guidance.d.cts"
       ]
     }
   },
