@@ -312,6 +312,7 @@ impl NativeMemoryConsolidationScope {
     }
     pub fn root(&self) -> &std::path::Path { &self.root }
     pub fn assert_current(&self) -> Result<(), String> {
+        NativeMemoryIdlePermit::assert_if_active()?;
         if !self.valid || dunce::canonicalize(&self.root).ok().as_ref() != Some(&self.root)
             || std::fs::symlink_metadata(&self.root).ok().map(|metadata|Self::identity(&metadata))!=self.identity
             || !self.root.ancestors().all(|ancestor| std::fs::symlink_metadata(ancestor)
@@ -441,4 +442,106 @@ pub(crate) fn is_internal_memory_call(invocation: &ToolInvocation) -> bool {
     invocation.session.services.thread_extension_data.get::<NativeMemoryConsolidationScope>().is_some()
         && invocation.tool_name.namespace.as_deref() == Some("memory_workspace")
         && matches!(invocation.tool_name.name.as_str(), "list" | "read" | "search" | "write" | "remove")
+}
+
+/// Local administrator authority, never deserialized from a model or peer call.
+#[derive(Clone)]
+pub struct NativeMemoryIdlePermit {
+    file: std::path::PathBuf,
+    proof: Vec<u8>,
+    rollout: std::path::PathBuf,
+    rollout_bytes: Vec<u8>,
+    owner: String,
+    expires: u64,
+}
+static NATIVE_IDLE_MEMORY: std::sync::OnceLock<NativeMemoryIdlePermit> = std::sync::OnceLock::new();
+impl NativeMemoryIdlePermit {
+    fn same_path(a:&std::path::Path,b:&std::path::Path)->bool {
+        if cfg!(windows){a.to_string_lossy().to_lowercase()==b.to_string_lossy().to_lowercase()}else{a==b}
+    }
+    fn clock() -> Result<u64,String> {
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+            .map(|d|d.as_millis() as u64).map_err(|_|"Native clock unavailable".into())
+    }
+    fn read_owned(file: &std::path::Path, limit: u64, private: bool) -> Result<Vec<u8>,String> {
+        let denied=||"Original native idle-memory authority unavailable".to_string();
+        if !file.is_absolute() || !dunce::canonicalize(file).ok().is_some_and(|p|Self::same_path(&p,file))
+            || !file.parent().is_some_and(|p|p.ancestors().all(|a|std::fs::symlink_metadata(a)
+                .is_ok_and(|m|m.is_dir()&&!NativeMemoryConsolidationScope::redirect(&m)))) { return Err(denied()); }
+        let before=std::fs::symlink_metadata(file).map_err(|_|denied())?;
+        if !before.is_file() || NativeMemoryConsolidationScope::redirect(&before) || before.len()>limit { return Err(denied()); }
+        #[cfg(unix)] {
+            use std::os::unix::fs::MetadataExt;
+            if before.uid()!=unsafe{libc::geteuid()} || private&&(before.mode()&0o077!=0) || before.nlink()!=1 {return Err(denied());}
+        }
+        let mut options=std::fs::OpenOptions::new(); options.read(true);
+        #[cfg(unix)] {use std::os::unix::fs::OpenOptionsExt;options.custom_flags(libc::O_NOFOLLOW);}
+        #[cfg(windows)] {use std::os::windows::fs::OpenOptionsExt;options.custom_flags(0x00200000);}
+        let mut opened=options.open(file).map_err(|_|denied())?;
+        let actual=opened.metadata().map_err(|_|denied())?;
+        if NativeMemoryConsolidationScope::identity(&before)!=NativeMemoryConsolidationScope::identity(&actual)
+            || before.len()!=actual.len() || before.modified().ok()!=actual.modified().ok() {return Err(denied());}
+        let mut bytes=Vec::new();use std::io::Read;
+        opened.by_ref().take(limit+1).read_to_end(&mut bytes).map_err(|_|denied())?;
+        let after=std::fs::symlink_metadata(file).map_err(|_|denied())?;
+        if bytes.len() as u64>limit || actual.len()!=after.len() || actual.modified().ok()!=after.modified().ok()
+            || NativeMemoryConsolidationScope::identity(&actual)!=NativeMemoryConsolidationScope::identity(&after) {return Err(denied());}
+        Ok(bytes)
+    }
+    pub fn admit(home: &std::path::Path, thread: &str, watermark: &str, minimum_idle_hours: i64) -> Result<Self,String> {
+        let denied=||"Completed original native thread is not eligible for idle memory generation".to_string();
+        let file=std::env::var_os("AGLIT_CODEX_IDLE_MEMORY_PERMIT").map(std::path::PathBuf::from).ok_or_else(denied)?;
+        let proof=Self::read_owned(&file,16384,true)?;
+        let value:Value=serde_json::from_slice(&proof).map_err(|_|denied())?;
+        let now=Self::clock()?;
+        let owner=descriptor_owner().ok_or_else(denied)?;
+        let expires=value["expiresAtUnixMs"].as_u64().ok_or_else(denied)?;
+        let completed=value["completedAtUnixMs"].as_u64().ok_or_else(denied)?;
+        let size=value["rolloutSize"].as_u64().ok_or_else(denied)?;
+        let modified=value["rolloutModifiedMs"].as_u64().ok_or_else(denied)?;
+        if value["version"]!=1 || value["threadId"]!=thread || value["ownerBinding"]!=owner
+            || !value["codexHome"].as_str().is_some_and(|p|Self::same_path(std::path::Path::new(p),home)) || expires<=now || expires>now+600000
+            || completed>now || modified>now || now.saturating_sub(completed.max(modified))<(minimum_idle_hours.max(0) as u64).saturating_mul(3600000)
+            || watermark!=format!("{size}:{modified}") {return Err(denied());}
+        let rollout=std::path::PathBuf::from(value["rolloutPath"].as_str().ok_or_else(denied)?);
+        let sessions=home.join("sessions");
+        let contained=if cfg!(windows){rollout.to_string_lossy().to_lowercase().starts_with(&(sessions.to_string_lossy().to_lowercase()+"\\"))}else{rollout.starts_with(&sessions)};
+        if !contained || rollout.extension().and_then(|x|x.to_str())!=Some("jsonl") {return Err(denied());}
+        let rollout_bytes=Self::read_owned(&rollout,32*1024*1024,false)?;
+        let metadata=std::fs::metadata(&rollout).map_err(|_|denied())?;
+        let actual_modified=metadata.modified().map_err(|_|denied())?.duration_since(std::time::UNIX_EPOCH).map_err(|_|denied())?.as_millis() as u64;
+        if size!=metadata.len() || modified!=actual_modified || rollout_bytes.is_empty() || !rollout_bytes.ends_with(b"\n") {return Err(denied());}
+        let mut original=false;let mut completed_turn=false;
+        for line in rollout_bytes.split(|b|*b==b'\n').filter(|l|!l.is_empty()) {
+            let item:Value=serde_json::from_slice(line).map_err(|_|denied())?;
+            let payload=&item["payload"];
+            if item["type"]=="session_meta" {
+                original=(payload["id"]==thread || payload["session_id"]==thread)
+                    && matches!(payload["originator"].as_str(),Some("aglit_native_conversation"|"aglit_mobile"))
+                    && matches!(payload["source"].as_str(),Some("vscode"|"cli"|"aglit_native_conversation"|"aglit_mobile"));
+            }
+            if item["type"]=="event_msg" {match payload["type"].as_str(){
+                Some("task_started"|"user_message"|"turn_aborted")=>completed_turn=false,
+                Some("task_complete")=>completed_turn=true,_=>{}
+            }}
+            if item["type"]=="response_item"&&payload["role"]=="user" {completed_turn=false;}
+        }
+        if !original || !completed_turn {return Err(denied());}
+        let permit=Self{file,proof,rollout,rollout_bytes,owner,expires};permit.assert_current()?;Ok(permit)
+    }
+    pub fn matches_rollout(&self,path:&std::path::Path)->bool {Self::same_path(&self.rollout,path)}
+    pub fn install(self) -> Result<(),String> {
+        self.assert_current()?;
+        NATIVE_IDLE_MEMORY.set(self).map_err(|_|"One idle generation per maintenance process is required".to_string())
+    }
+    pub fn assert_current(&self) -> Result<(),String> {
+        if Self::clock()?>=self.expires || descriptor_owner().as_deref()!=Some(self.owner.as_str())
+            || Self::read_owned(&self.file,16384,true)?!=self.proof
+            || Self::read_owned(&self.rollout,32*1024*1024,false)?!=self.rollout_bytes {
+            return Err("Original native idle-memory authority changed".into());
+        }Ok(())
+    }
+    pub fn assert_if_active() -> Result<(),String> {
+        if let Some(permit)=NATIVE_IDLE_MEMORY.get(){permit.assert_current()}else{Ok(())}
+    }
 }
