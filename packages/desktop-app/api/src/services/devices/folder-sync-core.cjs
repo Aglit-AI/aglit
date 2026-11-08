@@ -306,10 +306,22 @@ class FolderSyncCore {
   async capture(record,context,resolvePaths=[]) {
     const {document,receipt,root}=context;
     receipt.executables??={};
+    let phaseStarted=syncEngineTimingEnabled?performance.now():0;
     const member=this.connection?await this.connection(record.scope,record.folder.id):undefined;
-    if(receipt.initializing&&receipt.seeded){document.update([],member);await this.persist(context);return;}
+    reportSyncEnginePhase('capture-connection',phaseStarted);
+    if(receipt.initializing&&receipt.seeded){
+      phaseStarted=syncEngineTimingEnabled?performance.now():0;document.update([],member);
+      reportSyncEnginePhase('capture-document-update',phaseStarted);
+      phaseStarted=syncEngineTimingEnabled?performance.now():0;await this.persist(context);
+      reportSyncEnginePhase('capture-persist',phaseStarted);return;
+    }
+    phaseStarted=syncEngineTimingEnabled?performance.now():0;
     const entries=document.entries(),known=new Map(entries.map(item=>[item.entry.path,item])),changes=[];
+    reportSyncEnginePhase('capture-document-entries',phaseStarted);
+    phaseStarted=syncEngineTimingEnabled?performance.now():0;
     const scan=await this.scan({...record,folder:{...record.folder,path:root}},[...known.keys(),...Object.keys(receipt.files)]),present=new Set();
+    reportSyncEnginePhase('capture-scan',phaseStarted);
+    phaseStarted=syncEngineTimingEnabled?performance.now():0;
     const resolution=new Set(resolvePaths);for(const name of resolution){relative(name);if(!known.has(name)||(!known.get(name).versions.length&&!receipt.conflict_paths?.includes(name)))throw Error('Path has no unresolved conflict: '+name);}
     for(const item of scan.files){present.add(item.path);const prior=known.get(item.path);
       // Windows cannot observe Unix executable bits; retain the replicated value.
@@ -340,7 +352,11 @@ class FolderSyncCore {
       changes.push({entry:{path:name,size:0,hash:'',blocks:[],executable:false,deleted:true},bytes:null});delete receipt.files[name];delete receipt.executables[name];
     }
     if(receipt.initializing)receipt.seeded=true;
-    document.update(changes,member);await this.persist(context);
+    reportSyncEnginePhase('capture-changed-files',phaseStarted);
+    phaseStarted=syncEngineTimingEnabled?performance.now():0;document.update(changes,member);
+    reportSyncEnginePhase('capture-document-update',phaseStarted);
+    phaseStarted=syncEngineTimingEnabled?performance.now():0;await this.persist(context);
+    reportSyncEnginePhase('capture-persist',phaseStarted);
   }
   async storeBlock(context,bytes) {
     if(bytes.length>BLOCK)throw Error('Invalid synchronized block size');
