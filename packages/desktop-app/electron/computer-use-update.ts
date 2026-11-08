@@ -24,6 +24,7 @@ export function createComputerUseUpdateControl(deps: {
   pid: number;
   status: () => Promise<Record<string, unknown>>;
   drain: () => Promise<{ activeProviderInvocations: number; activeWebRtcSessions: number }>;
+  prepareIdle?: () => Promise<void>;
   quit: () => void;
 }) {
   let accepted: Record<string, unknown> | null = null;
@@ -47,6 +48,9 @@ export function createComputerUseUpdateControl(deps: {
   return async (action: string) => {
     if (action === 'update-status') return readiness();
     if (action === 'update-prepare') {
+      // Retire only already-idle admitted owners through their normal lifecycle.
+      // Status remains read-only; active work and pending approvals retain the runtime.
+      await deps.prepareIdle?.();
       let ready = await readiness();
       if (ready.activeProviderInvocations === 0 && process.env.NODE_ENV === 'development' && deps.installation.sourceRoot) {
         pauseFolderSyncForUpdate(deps.profile);
