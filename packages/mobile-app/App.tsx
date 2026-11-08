@@ -2906,7 +2906,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         team: device.employeeTeam?.name, teamId: device.employeeTeam?.id, teamKind: device.employeeTeam?.kind,
         registrationType: device.registrationType, shared: device.shared }));
     },
-    async (deviceId, signal, interactive = true) => {
+    async (deviceId, signal, interactive = true, forceRefresh = false) => {
       if (signal?.aborted) throw new Error('Employee action stopped');
       const captured = getNativeEmployeeContext();
       const assertCurrent = () => {
@@ -2924,7 +2924,10 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         throw verificationRequired();
       }
       const old = captured.sessions[deviceId];
-      if (old?.sessionToken && nativeEmployeeSessions.current.has(old) && old.serverPublicKey && old.verifiedAccountId === captured.accountId && /^[0-9a-f]{64}$/.test(old.verifiedIdentityFingerprint ?? '')) return;
+      if (forceRefresh && (!old?.sessionToken || !old.serverPublicKey ||
+          old.verifiedAccountId !== captured.accountId || !/^[0-9a-f]{64}$/.test(old.verifiedIdentityFingerprint ?? '')))
+        throw verificationRequired();
+      if (!forceRefresh && old?.sessionToken && nativeEmployeeSessions.current.has(old) && old.serverPublicKey && old.verifiedAccountId === captured.accountId && /^[0-9a-f]{64}$/.test(old.verifiedIdentityFingerprint ?? '')) return;
       const clientInstanceId = clientInstanceIdRef.current;
       if (!clientInstanceId || !captured.signing?.privateKeyBase64 || !captured.signing.publicKeyBase64 ||
           !captured.encryption?.privateKeyBase64 || !captured.encryption.publicKeyBase64) throw new Error('Native client keys unavailable');

@@ -38,7 +38,7 @@ const byteLength=(text:string)=>{
 /** These methods are native-shell capabilities, never advertised model tools or
  * WebView APIs. Only Personal computers receive queries or derived snapshots. */
 export function createMobileCodexMemories(getContext:()=>NativeDeviceAssetContext,
-  roster:()=>MobileEmployee[],ensureSession:(deviceId:string,signal?:AbortSignal,interactive?:boolean)=>Promise<void>) {
+  roster:()=>MobileEmployee[],ensureSession:(deviceId:string,signal?:AbortSignal,interactive?:boolean,forceRefresh?:boolean)=>Promise<void>) {
   const members=()=>roster().filter(isOwnedPersonalEmployee).filter(row=>getContext().deviceIds.includes(row.id)).slice(0,64);
   const newPublication=()=>({version:1 as const,stage:'binding' as 'binding'|'disabled'|'heads'|'snapshot'|'validate'|'publish'|'complete'|'failed',
     failure:'none' as 'none'|'binding'|'session'|'transport'|'head_shape'|'snapshot'|'document_shape'|'byte_count'|'publish'|'aborted'|'other',
@@ -85,9 +85,24 @@ export function createMobileCodexMemories(getContext:()=>NativeDeviceAssetContex
     const endpoint=operation==='backend'?RuntimeApiEndpoint.CODEX_MEMORY_BACKEND:RuntimeApiEndpoint.PUBLISH_CODEX_MEMORY_SNAPSHOT;
     const address=new URL(client.url(endpoint,{}));address.searchParams.set('deviceId',deviceId);
     let result:Record<string,unknown>;
-    try {result=await performVerifiedMobileDeviceRequest(context.scopeId,deviceId,
+    const send=()=>performVerifiedMobileDeviceRequest(context.scopeId,deviceId,
       {method:'POST',path:address.href,body,timeoutMs:operation==='snapshot'&&(body as {operation?:string})?.operation==='publish'?12000:3000},
-      ()=>({...getContext(),signal}));}
+      ()=>({...getContext(),signal}));
+    try {
+      try { result=await send(); }
+      catch(error) {
+        // Refresh only the existing authenticated native session through its
+        // signed resume handshake. A missing memory enrollment receipt must not
+        // become a new grant, a pairing prompt, or an unbounded request loop.
+        if (operation!=='snapshot'||(body as {operation?:unknown})?.operation!=='head'||
+            !(error instanceof Error)||error.message!=='native_asset_read_failed_403') throw error;
+        current(original);throwIfMobileAborted(signal);
+        await ensureSession(deviceId,signal,false,true);
+        current(original);throwIfMobileAborted(signal);
+        if(!members().some(row=>row.id===deviceId))throw denied();
+        result=await send();
+      }
+    }
     catch(error){
       if(operation==='snapshot'){
         const code=error instanceof Error?error.message:'';
