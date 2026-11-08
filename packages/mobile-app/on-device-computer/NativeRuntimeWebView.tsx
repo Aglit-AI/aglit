@@ -40,7 +40,8 @@ export type NativeRuntimeWebViewProps = {
   sourceUrl: string;
   routeUrl?: string;
   onOpenComputer?: () => void;
-  onPrepareMemorySharing?: () => Promise<() => Promise<void>>;
+  onGetMemorySharing?: () => Promise<{shared:boolean}>;
+  onPrepareMemorySharing?: (enabled:boolean) => Promise<() => Promise<void>>;
   onProjectSyncRequested?: (listener: () => void) => () => void;
   onSignIn?: () => void;
   onDocumentReset?: () => void;
@@ -124,7 +125,7 @@ function bootstrap(origin: string, secret: string, openComputer: boolean, connec
       });},onInvalidated:function(listener){invalidated.add(listener);return function(){invalidated.delete(listener);};}
       ${openComputer ? ",openComputer:function(){return call('openComputer');}" : ''}
       ${connect ? ",connect:function(){return call('connect');}" : ''}
-      ${memorySharing ? ",requestMemorySharing:function(){return call('requestMemorySharing');}" : ''}
+      ${memorySharing ? ",memorySharingState:function(){return call('memorySharingState');},requestMemorySharing:function(enabled){return call('requestMemorySharing',{enabled:enabled===undefined?true:enabled});}" : ''}
       ${voice ? ",voice:{answerOffer:function(input){return call('voiceOffer',input);},stop:function(callId){return call('voiceStop',{callId:callId});}}" : ''}
       ${setup ? ",setup:{version:1,kind:'mobile',getState:function(input){return call('setupState',input);},connectProvider:function(input){return call('setupConnect',input);},selectAccount:function(input){return call('setupSelectAccount',input);},saveConfiguration:function(input){return call('setupSave',input);},resetProviderSelection:function(){return call('setupReset');},cancel:function(){return call('setupCancel');}}" : ''}
     };
@@ -162,7 +163,7 @@ function bootstrap(origin: string, secret: string, openComputer: boolean, connec
 }
 
 /** The original product UI receives only the private runtime capability. The controlled browser is a different native surface. */
-export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceUrl, routeUrl, computers, active = true, agentSettingsRequest = 0, onOpenComputer, onPrepareMemorySharing, onProjectSyncRequested, onSignIn, onDocumentReset, onViewerDiagnostic, onFullscreenChange, onClose }: NativeRuntimeWebViewProps) {
+export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceUrl, routeUrl, computers, active = true, agentSettingsRequest = 0, onOpenComputer, onGetMemorySharing, onPrepareMemorySharing, onProjectSyncRequested, onSignIn, onDocumentReset, onViewerDiagnostic, onFullscreenChange, onClose }: NativeRuntimeWebViewProps) {
   const openLegalDocument = useMobileLegalDocuments();
   const [startupError, setStartupError] = useState<string | null>(null);
 
@@ -465,8 +466,8 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
       if (frame.payload !== undefined) return;
       state.requests.delete(frame.id); terminateStream(frame.id); return;
     }
-    if (!['requestMemorySharing', 'accountServer', 'state', 'request', 'openStream', 'openComputer', 'signIn', 'signInWithProvider', 'connect', 'setupState', 'setupConnect', 'setupSelectAccount', 'setupSave', 'setupReset', 'setupCancel', 'voiceOffer', 'voiceStop', 'nativeVoiceStart', 'nativeVoiceStop'].includes(frame.method) || state.requests.has(frame.id) || state.streams.has(frame.id) || state.requests.size + state.streams.size >= 32) return;
-    if (['requestMemorySharing', 'state', 'openComputer', 'signIn', 'connect', 'setupReset', 'setupCancel'].includes(frame.method) && frame.payload !== undefined) return;
+    if (!['memorySharingState', 'requestMemorySharing', 'accountServer', 'state', 'request', 'openStream', 'openComputer', 'signIn', 'signInWithProvider', 'connect', 'setupState', 'setupConnect', 'setupSelectAccount', 'setupSave', 'setupReset', 'setupCancel', 'voiceOffer', 'voiceStop', 'nativeVoiceStart', 'nativeVoiceStop'].includes(frame.method) || state.requests.has(frame.id) || state.streams.has(frame.id) || state.requests.size + state.streams.size >= 32) return;
+    if (['memorySharingState', 'state', 'openComputer', 'signIn', 'connect', 'setupReset', 'setupCancel'].includes(frame.method) && frame.payload !== undefined) return;
     if (frame.method === 'request' || frame.method === 'openStream') {
       const input = frame.payload;
       if (!record(input) || input.version !== 1 || typeof input.operationId !== 'string' || input.operationId.length > 128 ||
@@ -512,24 +513,25 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
           state.voiceCalls.delete(frame.payload.callId);
         }
       }
+      else if (frame.method === 'memorySharingState') {
+        if(!activeRef.current||!onGetMemorySharing)throw Error('Memory sharing is unavailable');
+        result=await onGetMemorySharing();
+        if(!current()||!activeRef.current)throw Error('Native settings changed');
+      }
       else if (frame.method === 'requestMemorySharing') {
         if (!activeRef.current || !onPrepareMemorySharing || memorySharingPrompt.current)
           throw new Error('Memory sharing is unavailable');
+        const payload=frame.payload;
+        if(!payload||typeof payload!=='object'||Array.isArray(payload)||Object.keys(payload).join(',')!=='enabled'||
+          typeof (payload as {enabled?:unknown}).enabled!=='boolean')throw Error('Memory sharing preference required');
+        const enabled=(payload as {enabled:boolean}).enabled;
         memorySharingPrompt.current = true;
         try {
-          const share = await onPrepareMemorySharing();
+          const save = await onPrepareMemorySharing(enabled);
           if (!current() || !activeRef.current) throw new Error('Native settings changed');
-          result = await new Promise<{ shared: boolean }>((resolve, reject) => {
-            let selected = false;
-            Alert.alert('Share Codex memories?', 'Share this phone’s Codex memories with your other signed-in devices.', [
-              { text: 'Cancel', style: 'cancel', onPress: () => { selected = true; resolve({ shared: false }); } },
-              { text: 'Share', onPress: () => {
-                selected = true;
-                if (!current() || !activeRef.current) { reject(new Error('Native settings changed')); return; }
-                void share().then(() => resolve({ shared: true }), () => reject(new Error('Could not share Codex memories. Try again.')));
-              } },
-            ], { cancelable: true, onDismiss: () => { if (!selected) resolve({ shared: false }); } });
-          });
+          await save();
+          if (!current() || !activeRef.current) throw new Error('Native settings changed');
+          result={shared:enabled};
         } finally { memorySharingPrompt.current = false; }
       }
       else if (frame.method === 'state') result = await nativeRuntime.getConnectionState();
