@@ -366,6 +366,7 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
                 if (!schema || !options.computer) throw Error('Native projects unavailable');
                 options.validate(schema as Schema, values);
                 if (values.employee_id !== sessions.employeeId) throw Error('Foreign project employee denied');
+                if (values.action === 'select_project' && (typeof values.path !== 'string' || !values.path)) throw Error('Project directory required');
                 const folders = await options.computer.projectDirectories(values.team_id as string | undefined);
                 const projects = folders.filter(folder => folder.enabled).map(folder => folder.path);
                 const selected = values.action === 'select_project'
@@ -393,7 +394,7 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
           case 'getAgentFolderSync': {
             if (!options.employeeTool?.projectSync) throw Error('Sign in to synchronize projects');
             if (!input.query.deviceId && input.pathParams.employeeId !== sessions.employeeId) throw Error('Original phone employee required');
-            return response(200,await options.employeeTool.projectSync.list(sessions.employeeId,input.query.deviceId as string | undefined,input.query.teamId as string | undefined));
+            return response(200,await options.employeeTool.projectSync.list(input.pathParams.employeeId,input.query.deviceId as string | undefined,input.query.teamId as string | undefined));
           }
           case 'exchangeFolderSync': {
             if (!options.employeeTool?.projectSync || !input.query.deviceId) throw Error('Verified project source required');
