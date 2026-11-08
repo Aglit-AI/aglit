@@ -32,7 +32,7 @@ const help = `Aglit Computer Use
   aglit                         Interactive setup
   aglit init                    Set up this computer
     [--name "Computer name"] [--provider codex|claude|auto]
-    [--account EMAIL] [--anywhere-access] [--channel latest|canary|embedded|staging]
+    [--account EMAIL] [--anywhere-access] [--channel latest|embedded|staging]
   aglit install                 Install the verified Desktop runtime
     --accept-unsigned-windows   Accept company-published unsigned Windows releases
     --migrate-existing-profile Preserve a stopped standalone Dev/Staging profile
@@ -43,7 +43,7 @@ const help = `Aglit Computer Use
   aglit account-server [--server HTTPS_ORIGIN] [--auth-provider PROVIDER_ID] [--json]
   aglit rename --name "Computer name"
   aglit console
-  aglit update [--check] [--channel latest|canary|embedded|staging] [--json]
+  aglit update [--check] [--channel latest|embedded|staging] [--json]
   aglit update --build /absolute/path/to/built-package-receipt.json [--json]
   aglit updates on|off|status [--json]
   aglit enable | disable
@@ -118,7 +118,7 @@ async function main() {
   if (command === 'projects-rename' && !values.name) throw Error('Provide --name for the project');
   if (command === 'browser' && !['setup','status'].includes(email)) throw Error('Use aglit browser setup|status');
   if (command === 'updates' && !['on', 'off', 'status'].includes(email)) throw Error('Use aglit updates on|off|status');
-  if (values.channel !== undefined && !['latest', 'canary', 'embedded', 'staging'].includes(values.channel)) throw Error('Update channel must be latest, canary, embedded or staging');
+  if (values.channel !== undefined && !['latest', 'embedded', 'staging'].includes(values.channel)) throw Error('Update channel must be latest, embedded or staging');
   if (values.team && !/^[A-Za-z0-9._:-]{1,128}$/.test(values.team)) throw Error('Invalid team ID');
   if (values.provider && !/^[a-z0-9._-]{1,64}$/.test(values.provider)) throw Error('Invalid provider');
   if (command === 'models') require('../src/model-connections.cjs').validateModelCommand(email,connectionId,values);
