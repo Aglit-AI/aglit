@@ -354,7 +354,19 @@ impl NativeMemoryConsolidationScope {
                 Ok(metadata) => {
                     if Self::redirect(&metadata) || (index + 1 < parts.len() && !metadata.is_dir())
                         || (index + 1 == parts.len() && file && !metadata.is_file())
-                        || dunce::canonicalize(&target).ok().is_none_or(|actual| !actual.starts_with(&self.root)) {
+                        || !{
+                            #[cfg(windows)]
+                            {
+                                // Canonicalize both existing paths into the OS's
+                                // same verbatim format, including paths > MAX_PATH.
+                                match (std::fs::canonicalize(&target), std::fs::canonicalize(&self.root)) {
+                                    (Ok(actual), Ok(root)) => actual.starts_with(&root),
+                                    _ => false,
+                                }
+                            }
+                            #[cfg(not(windows))]
+                            { dunce::canonicalize(&target).ok().is_some_and(|actual| actual.starts_with(&self.root)) }
+                        } {
                         return Err("Original native memory path unavailable".into());
                     }
                 }
