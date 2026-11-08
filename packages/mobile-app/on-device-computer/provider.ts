@@ -1,3 +1,4 @@
+import { throwIfMobileAborted } from '../utils/mobileAbort';
 import type { MobileSharedCodexModels, SharedCodexTokens } from './mobileSharedCodexModels';
 import { getRemoteSurfaceHostUrl, REMOTE_ACCESS_API_URL } from '../config/mobileRuntimeConfig';
 import { describeMobileSshAccess } from './mobileSsh';
@@ -802,7 +803,7 @@ export class MobileCodexAdapter {
             if(!memoryBackend||generation!==connection.generation||
               namespace!==this.selection?.().namespace||params.threadId!==threadId||
               !['search','read'].includes(params.tool))throw new Error('Native memory callback unavailable');
-            toolSignal.throwIfAborted();
+            throwIfMobileAborted(toolSignal);
             const result=await memoryBackend.backend(params.tool,params.arguments,toolSignal);
             if(generation!==connection.generation||namespace!==this.selection?.().namespace)throw new Error('Native account changed');
             return {contentItems:[{type:'inputText',text:JSON.stringify(result)}],success:true};
@@ -828,13 +829,13 @@ export class MobileCodexAdapter {
             toolReason = String(request.x_aglit_ai_tool_reason).trim();
             input = request as unknown as ExecuteOnDeviceComputerToolInput;
             eventToolName = 'p1_system';
-            projectSignal.throwIfAborted();
+            throwIfMobileAborted(projectSignal);
             await publish({ type: 'tool_start', id: callId, input, toolName: eventToolName, toolReason, riskScore });
             if (values.action !== 'get_team_projects' && (riskScore === undefined || riskScore > 75) &&
                 (!this.session.approveTool || !await this.session.approveTool(callId, input, projectSignal))) throw new Error('Project action was not approved');
-            projectSignal.throwIfAborted();
+            throwIfMobileAborted(projectSignal);
             const result = await this.session.projectTool.execute(request, projectSignal);
-            projectSignal.throwIfAborted();
+            throwIfMobileAborted(projectSignal);
             await publish({ type: 'tool_complete', id: callId, input, result: { text: JSON.stringify(result) }, toolName: eventToolName, toolReason, riskScore });
             return { contentItems: [{ type: 'inputText' as const, text: formatMobileToolData(JSON.stringify(result)) }], success: true };
           };

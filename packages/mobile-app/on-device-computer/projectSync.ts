@@ -1,4 +1,4 @@
-import { recordNativeComputerSync } from './nativeComputerDiagnostics';
+import { recordNativeComputerSync, recordNativePeerInventory } from './nativeComputerDiagnostics';
 import { createRuntimeApiClient, RuntimeApiEndpoint, type RuntimeApi } from '@aglit-ai/types';
 import { performVerifiedMobileDeviceRequest, type NativeDeviceAssetContext } from '../utils/verifiedMobileDeviceRequest';
 import type { MobileEmployeeExecutionMetadata } from './employeeTool';
@@ -11,6 +11,8 @@ export function createMobileProjectSync(getContext: () => NativeDeviceAssetConte
   roster: () => Array<{id:string}>, ensureSession: (id:string, signal?:AbortSignal, interactive?:boolean)=>Promise<void>) {
   let discoveryCursor = 0, discoveryAccount = '';
   const inventory = async (deviceId:string, teamId?:string, signal?:AbortSignal) => {
+    let stage: 'session'|'agents'|'folders'|'bindings' = 'session';
+    try {
     const original = getContext();
     let pinnedFingerprint: string | undefined;
     const current = () => {
@@ -30,17 +32,22 @@ export function createMobileProjectSync(getContext: () => NativeDeviceAssetConte
         path:client.url(endpoint,employeeId?{employeeId}:{},{query:{deviceId,...(teamId?{teamId}:{})}}),timeoutMs:15000},()=>({...getContext(),...(signal?{signal}:{})}));
       current(); return result;
     };
+    recordNativePeerInventory('session'); stage = 'agents';
     const agents = await read(RuntimeApiEndpoint.LIST_AGENTS);
     const employeeId = agents.installedEmployeeId;
     if (typeof employeeId !== 'string' || !Array.isArray(agents.agents) || !agents.agents.some(row=>row?.id===employeeId)) throw Error('Original project source unavailable');
+    recordNativePeerInventory('agents'); stage = 'folders';
     const settings = await read(RuntimeApiEndpoint.GET_AGENT_FOLDER_SYNC,employeeId) as unknown as RuntimeApi.FolderSyncSettings;
     const fingerprint = getContext().sessions[deviceId]?.verifiedIdentityFingerprint;
     if (!fingerprint || !Array.isArray(settings.folders) || settings.folders.length > 128) throw Error('Verified project inventory unavailable');
+    recordNativePeerInventory('folders'); stage = 'bindings';
     for (const folder of settings.folders) {
       if (!folder.connection || folder.connection.device_id !== deviceId || folder.connection.employee_id !== employeeId ||
           folder.connection.folder_id !== folder.id || folder.connection.identity_fingerprint !== fingerprint) throw Error('Project source identity changed');
     }
+    recordNativePeerInventory('bindings', undefined, {folders:settings.folders.length,registered:settings.folders.filter(folder=>folder.account_group_id).length});
     return {settings,current,client,employeeId,scopeId:original.scopeId};
+    } catch (error) { recordNativePeerInventory(stage,error); throw error; }
   };
   const portableName = (value: string) => {
     if (typeof value !== 'string' || value !== value.trim() || value !== value.normalize('NFC') || !value || value.length > 100 ||
