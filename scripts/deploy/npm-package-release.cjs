@@ -54,6 +54,9 @@ function prepare(directory, {revision, bootstrap = false} = {}) {
     if (!bootstrap) manifest.version = require('./package-release-version.cjs').packageVersion(root, 'cli', source, true);
   }
   if (!bootstrap && require(path.join(directory, 'src/environment.cjs')).runtimeEnvironmentVersion === 1) manifest.aglitDesktopRuntimeEnvironmentsVersion = 1;
+  const cliCommand = process.env.AGLIT_CLI_COMMAND || 'aglit';
+  need(['aglit', 'aglit-staging'].includes(cliCommand), 'RELEASE_CLI_COMMAND');
+  manifest.bin = {[cliCommand]: 'bin/aglit.cjs'};
   delete manifest.scripts;
   delete manifest.devDependencies;
   fs.writeFileSync(manifestFile, JSON.stringify(manifest, null, 2) + '\n');
@@ -240,6 +243,9 @@ async function main() {
     const manifest = prepare(stage, check && !staging ? {} : {revision});
     if(promotionCandidate?.tag==='staging')manifest.version=promotionCandidate.version;
     if (staging) {
+      const cliCommand = process.env.AGLIT_CLI_COMMAND || 'aglit-staging';
+      need(['aglit', 'aglit-staging'].includes(cliCommand), 'RELEASE_CLI_COMMAND');
+      manifest.bin = {[cliCommand]: 'bin/aglit.cjs'};
       if (stagingPlatform) {
         const target = stagingPlatform === 'mac' ? { os: 'darwin', cpu: 'arm64' } : { os: 'win32', cpu: 'x64' };
         need((manifest.os || ['darwin']).includes(target.os) && (manifest.cpu || ['arm64']).includes(target.cpu), 'RELEASE_STAGING_PLATFORM_UNAVAILABLE');

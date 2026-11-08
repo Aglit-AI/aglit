@@ -214,7 +214,7 @@ function npmEntry() {
   throw Error('npm must be installed with Node.js to update Aglit');
 }
 async function stage(cli, parent, offeredRuntime, cliOnly = false) {
-  need(cli.name === '@aglit-ai/cli' && cli.bin?.aglit === 'bin/aglit.cjs' && !/-runtime\.(?:darwin-arm64|win32-x64)/.test(cli.version), 'Selected npm version is not the Aglit CLI launcher');
+  need(cli.name === '@aglit-ai/cli' && (cli.bin?.aglit === 'bin/aglit.cjs' || cli.bin?.['aglit-staging'] === 'bin/aglit.cjs') && !/-runtime\.(?:darwin-arm64|win32-x64)/.test(cli.version), 'Selected npm version is not the Aglit CLI launcher');
   const manifests = cliOnly ? [{...cli, installName: '@aglit-ai/cli'}] : await releaseManifests(cli, offeredRuntime);
   const runtime = manifests[1];
   const directory = fs.mkdtempSync(path.join(parent, 'aglit-cli-')); fs.chmodSync(directory, 0o700);
@@ -270,7 +270,7 @@ async function offers(selected) {
   // An explicitly installed qualified candidate must bootstrap its own pair.
   // Stable installations never consult the candidate tag.
   if (identity.aglitDesktopRuntimeVersions && compareVersions(identity.version, cli.version) > 0) cli = await manifest('@aglit-ai/cli', identity.version);
-  need(cli.bin?.aglit === 'bin/aglit.cjs' && !/-runtime\.(?:darwin-arm64|win32-x64)/.test(cli.version), 'Selected channel does not identify the CLI launcher');
+  need((cli.bin?.aglit === 'bin/aglit.cjs' || cli.bin?.['aglit-staging'] === 'bin/aglit.cjs') && !/-runtime\.(?:darwin-arm64|win32-x64)/.test(cli.version), 'Selected channel does not identify the CLI launcher');
   const pin = require('./environment.cjs').runtimePin(cli, process.platform + '-' + process.arch);
   const runtime = await manifest('@aglit-ai/cli', pin);
   runtimeVersion(runtime);

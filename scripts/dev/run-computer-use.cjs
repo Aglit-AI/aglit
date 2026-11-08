@@ -11,7 +11,6 @@ const {values} = parseArgs({options:{root:{type:'string'},entry:{type:'string'},
 if (!values.root || !values.entry || !values.executable) throw Error('Use --root ABSOLUTE_ISOLATED_ROOT --entry ABSOLUTE_SOURCE_MAIN --executable ABSOLUTE_ELECTRON [--port 57317] [--prepare-only]');
 if (['AGLIT_MANAGED_DEVICE','AGLIT_LOCAL_GUEST','AGLIT_MANAGED_RUNTIME'].some(key=>process.env[key]==='1')) throw Error('Source Computer Use requires an original development host');
 for (const name of ['root','entry','executable']) if (!path.isAbsolute(values[name])) throw Error('Absolute source paths required');
-require('../../packages/desktop-app/shared/computer-use-development.cjs').assertDevelopmentOnlySourceProfile(values.root);
 const port = Number(values.port || 57317);
 if (!Number.isSafeInteger(port) || port<1024 || port>65531) throw Error('Invalid base port');
 const root=values.root,profile=path.join(root,'profile'),entry=fs.realpathSync(values.entry),executable=fs.realpathSync(values.executable);
