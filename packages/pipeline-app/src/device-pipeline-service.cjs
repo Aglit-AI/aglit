@@ -521,7 +521,7 @@ function createDevicePipelineService(options = {}) {
       return admitAgentAcceptance(node?.acceptance,receipt,run.sourceCommit,{candidate});
     }
     let context;
-    try{context=require('../../../scripts/deploy/cli-device-acceptance.cjs').resolve(run,node,attempt,receipt,
+    try{context=require('../../../scripts/deploy/cli-device-acceptance-report.cjs').resolve(run,node,attempt,receipt,
       previous=>read(path.join(attemptDirectory(run,previous),'result.json'),null)).context;}catch{/* Missing native custody retains the original task as blocked. */}
     const admitted=admitAgentAcceptance(node.acceptance,receipt,run.sourceCommit,context);
     if(admitted?.status==='waiting'&&admitted.error?.startsWith('Blocked:'))command.waitReason=admitted.error;

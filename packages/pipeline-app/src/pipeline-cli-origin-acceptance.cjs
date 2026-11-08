@@ -1,6 +1,6 @@
 'use strict';
 const schema=require('./pipeline-cli-origin-acceptance.schema.json');
-const lifecycle=require('../../../scripts/deploy/cli-device-acceptance.cjs');
+const lifecycle=require('../../../scripts/deploy/cli-device-acceptance-report.cjs');
 const need=value=>{if(!value)throw Error('Current original CLI promotion acceptance denied');};
 const same=(a,b)=>a&&b&&Object.keys(a).sort().join(',')===Object.keys(b).sort().join(',')&&Object.keys(a).every(key=>a[key]===b[key]);
 function selector(value){lifecycle.validate(value,schema.$defs.request);return value;}
