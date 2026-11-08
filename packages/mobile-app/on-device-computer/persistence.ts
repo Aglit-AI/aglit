@@ -1,4 +1,5 @@
 import { retainMobileRuntimeState } from '../voice/retainMobileRuntimeState';
+import { recordNativeSyncCapabilities } from './nativeComputerDiagnostics';
 import { folderSyncStorage, mobileFolderSyncAvailable } from './folderSyncStorage';
 import { readMobileModelSelection, type MobileModelSelection } from './mobileModelSelection';
 import { writeComputerRecord } from './computerStorage';
@@ -101,10 +102,14 @@ export async function openComputerPersistence(computer?: LocalComputerRef, onMis
     await FileSystem.makeDirectoryAsync(root, { intermediates: true });
   }
   const workspace = nativeSnapshot(root, 'workspace', readValue, writeValue, onMissing, 12 * 1024 * 1024);
+  const syncedFiles = computer && mobileFolderSyncAvailable() ? folderSyncStorage(computer, undefined, {employeeId, deviceId}) : undefined;
+  recordNativeSyncCapabilities({modulePresent:Boolean(NativeModules.MobileComputerExecutionModule),
+    replaceFunctionPresent:typeof NativeModules.MobileComputerExecutionModule?.replaceSyncFile==='function',
+    storageSyncedFilesPresent:Boolean(syncedFiles),computerRefPresent:Boolean(computer)});
   return {
     ...(computer ? { providerNamespace: binding?.providerNamespace ?? computer.accountNamespace } : {}),
     ...(computer ? { employeeName: computer.name, appearance: computer.appearance } : {}),
-    ...(computer && mobileFolderSyncAvailable() ? { syncedFiles: folderSyncStorage(computer, undefined, {employeeId, deviceId}) } : {}),
+    ...(syncedFiles ? { syncedFiles } : {}),
     deviceId, employeeId, platform: Platform.OS === 'ios' ? 'ios' : Platform.OS === 'android' ? 'android' : 'web',
     async openBrowserProfile(accountKey: string): Promise<BrowserPersistence> {
       // The caller supplies the native account context, never a tool/page value.

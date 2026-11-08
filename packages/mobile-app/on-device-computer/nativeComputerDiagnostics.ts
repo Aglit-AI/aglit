@@ -10,7 +10,8 @@ type ProjectCatalog = {phase:string;count:number;phases:Record<string,number>;li
 type SyncStoragePhase = 'started'|'complete'|'failed';
 type SyncStorageCounts = Record<SyncStoragePhase,number>;
 type SyncStorageDiagnostics = {total:SyncStorageCounts;operations:Record<string,SyncStorageCounts>;lastOperation:string;lastPhase:SyncStoragePhase;at:number};
-const latest: {syncStorage?:SyncStorageDiagnostics;memoryObservation?:{stage:string;available:boolean;count:number;at:number};memoryStatus?:Record<string,unknown>;providerFailure?: {method:string;code:number|null;reason:string;count:number;at:number};projectCatalog?: ProjectCatalog;gates?: Gates; selection?: Selection & {at:number}; operations?: Record<string,{status:number;count:number;error:string;at:number}>; peerInventory?: Record<string,{success:number;failed:number;status:number;code:string;folders?:number;registered?:number;at:number}>; turn?: {run:number;phase:string;elapsedMs:number;phaseMs:number;at:number}; bridge?: Record<string,boolean>; sync?: {phase:string;at:number}} = {};
+type SyncCapabilities = {modulePresent:boolean;replaceFunctionPresent:boolean;storageSyncedFilesPresent:boolean;computerRefPresent:boolean};
+const latest: {memoryPublication?:Record<string,unknown>;syncCapabilities?:(SyncCapabilities & {count:number;at:number});syncStorage?:SyncStorageDiagnostics;memoryObservation?:{stage:string;available:boolean;count:number;at:number};memoryStatus?:Record<string,unknown>;providerFailure?: {method:string;code:number|null;reason:string;count:number;at:number};projectCatalog?: ProjectCatalog;gates?: Gates; selection?: Selection & {at:number}; operations?: Record<string,{status:number;count:number;error:string;at:number}>; peerInventory?: Record<string,{success:number;failed:number;status:number;code:string;folders?:number;registered?:number;at:number}>; turn?: {run:number;phase:string;elapsedMs:number;phaseMs:number;at:number}; bridge?: Record<string,boolean>; sync?: {phase:string;at:number}} = {};
 let pending = Promise.resolve();
 function persist() {
   if (Application.applicationId !== 'ai.aglit.mobile.dev' || !FileSystem.cacheDirectory) return;
@@ -35,7 +36,7 @@ function persist() {
 /** Private Dev-only troubleshooting: closed booleans, never identities or auth material. */
 export function recordNativeComputerGates(value: Gates) {
   if (Object.keys(value).length !== gateKeys.length || gateKeys.some(key => typeof value[key] !== 'boolean')) return;
-  if(!value.verifiedOwner||value.deviceLocalScope)delete latest.memoryStatus;
+  if(!value.verifiedOwner||value.deviceLocalScope){delete latest.memoryStatus;delete latest.memoryPublication;}
   latest.gates = {...value}; persist();
 }
 export function recordNativeComputerSelection(value: Selection) {
@@ -170,4 +171,29 @@ export function recordNativeSyncStorage(operation:'stat'|'list'|'mkdir'|'read'|'
   value.lastOperation=operation;value.lastPhase=phase;value.at=Date.now();
   // File scans can produce many events; retain counters without queuing one disk write per event.
   if(!syncStoragePersistTimer)syncStoragePersistTimer=setTimeout(()=>{syncStoragePersistTimer=undefined;persist();},250);
+}
+
+/** Actual RN module availability and constructed storage only, without identities. */
+export function recordNativeSyncCapabilities(value:SyncCapabilities) {
+  if(Application.applicationId!=='ai.aglit.mobile.dev'||
+    Object.keys(value).sort().join(',')!=='computerRefPresent,modulePresent,replaceFunctionPresent,storageSyncedFilesPresent'||
+    Object.values(value).some(item=>typeof item!=='boolean'))return;
+  latest.syncCapabilities={...value,count:Math.min(10000,(latest.syncCapabilities?.count??0)+1),at:Date.now()};persist();
+}
+
+/** Exact bounded publisher state only; source identities and memory text are never accepted. */
+export function recordNativeMemoryPublication(value:unknown) {
+  if(Application.applicationId!=='ai.aglit.mobile.dev'||!value||typeof value!=='object'||Array.isArray(value))return;
+  const record=value as Record<string,unknown>;
+  const counters=['rosterCount','ownedPeerCount','authorizedPeerCount','headsAttempted','headsSucceeded','headsFailed','publishAttempted','publishSucceeded','publishFailed','publishSkipped','snapshotDocuments','snapshotBytes'];
+  const keys=['version','stage','failure','enabled','textEncoderAvailable',...counters,'lastHttpStatus','at'];
+  const count=(v:unknown,max:number)=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=0&&v<=max;
+  if(Object.keys(record).sort().join(',')!==keys.sort().join(',')||record.version!==1||
+    !['binding','disabled','heads','snapshot','validate','publish','complete','failed'].includes(String(record.stage))||
+    !['none','binding','session','transport','head_shape','snapshot','document_shape','byte_count','publish','aborted','other'].includes(String(record.failure))||
+    !['unknown','enabled','disabled'].includes(String(record.enabled))||typeof record.textEncoderAvailable!=='boolean'||
+    counters.some(key=>!count(record[key],key==='snapshotBytes'?2*1024*1024:key==='snapshotDocuments'?256:['rosterCount','ownedPeerCount','authorizedPeerCount'].includes(key)?64:10000))||
+    !count(record.at,Number.MAX_SAFE_INTEGER)||record.lastHttpStatus!==null&&
+      !(typeof record.lastHttpStatus==='number'&&Number.isInteger(record.lastHttpStatus)&&record.lastHttpStatus>=100&&record.lastHttpStatus<=599))return;
+  latest.memoryPublication={...record};persist();
 }
