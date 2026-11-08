@@ -4,6 +4,8 @@ No Node lookup/launcher, public-file skip flag, proof path or caller receipt exi
 The complete ASAR/private/unpacked checks must finish before Container.verify.
 """
 import hashlib
+import functools
+import sys
 import importlib.util
 import io
 import json
@@ -103,11 +105,81 @@ class Channel:
         self.need(closed(proof, expected) and all(type(proof[key]) is type(value) and proof[key] == value for key, value in expected.items()), 'windows-electron-provenance-unavailable')
 
 
+# A proof failure keeps its original rejection. Emit one bounded, value-free
+# diagnostic so a late unavailable result identifies the actual source phase.
+_failure_reported = False
+_FAILURE_CLASSES = {'ElectronProofUnavailable', 'Rejected', 'OSError', 'HTTPError',
+                    'URLError', 'TimeoutError', 'BrokenPipeError', 'ConnectionError',
+                    'ConnectionResetError', 'FileNotFoundError', 'PermissionError',
+                    'ValueError', 'TypeError', 'KeyError', 'JSONDecodeError',
+                    'EOFError', 'RuntimeError', 'MemoryError', 'Other'}
+_FAILURE_FILES = {'windows_electron_inspection.py', 'public_electron_windows_sources.py'}
+
+
+def observed_failure(phase):
+    def decorate(function):
+        @functools.wraps(function)
+        def observed(*args, **kwargs):
+            try:
+                return function(*args, **kwargs)
+            except Exception as error:
+                report_failure(error, phase)
+                raise
+        return observed
+    return decorate
+
+
+def report_failure(error, phase):
+    global _failure_reported
+    if _failure_reported:
+        return
+    _failure_reported = True
+    try:
+        seen, chain = set(), []
+        for _ in range(8):
+            seen.add(id(error))
+            chain.append(error)
+            underlying = error.__cause__ or error.__context__
+            if underlying is None or id(underlying) in seen:
+                break
+            error = underlying
+        error = chain[-1]
+        source_file, source_line, functions = 'windows_electron_inspection.py', 1, set()
+        for observed in chain:
+            trace = observed.__traceback__
+            while trace is not None:
+                frame = trace.tb_frame
+                name = Path(frame.f_code.co_filename).name
+                if name in _FAILURE_FILES and frame.f_code.co_name not in ('_need', 'observed', 'report_failure'):
+                    source_file, source_line = name, trace.tb_lineno
+                    functions.add(frame.f_code.co_name)
+                trace = trace.tb_next
+        if '__init__' in functions:
+            phase = 'channel-hello'
+        elif functions.intersection({'prove', 'read_exact', 'write_exact'}):
+            phase = 'channel-proof'
+        elif functions.intersection({'public_inputs', '_download'}):
+            phase = 'public-inputs'
+        elif functions.intersection({'prepare_request', '_prepare_request'}):
+            phase = 'request-prepare'
+        elif 'frames' in functions:
+            phase = 'request-frames'
+        kind = type(error).__name__
+        row = {'kind': 'aglit-windows-electron-failure-v1', 'phase': phase,
+               'errorClass': kind if kind in _FAILURE_CLASSES else 'Other',
+               'sourceFile': source_file, 'sourceLine': source_line}
+        print('Windows Electron proof failure: ' + json.dumps(row, separators=(',', ':')),
+              file=sys.stderr, flush=True)
+    except Exception:
+        pass  # Diagnostics never replace or suppress the original rejection.
+
+
 class Container:
     def __init__(self, scanner):
         self.scanner = scanner
         self.candidate, self.asar = None, None
 
+    @observed_failure('candidate-capture')
     def capture(self, stream, length):
         s = self.scanner
         s['need'](self.candidate is None and sources.packet()['electron']['memberBytes'] <= length <= sources.packet()['branding']['maximumCandidateBytes'], 'windows-electron-provenance-unavailable')
@@ -126,6 +198,7 @@ class Container:
             saved.close()
             raise
 
+    @observed_failure('asar-header')
     def observe_asar(self, name, stream, length, digest):
         if name != 'resources/app.asar':
             return
@@ -144,6 +217,7 @@ class Container:
         finally:
             stream.seek(old)
 
+    @observed_failure('container-verify')
     def verify(self):
         if self.candidate is None:
             return

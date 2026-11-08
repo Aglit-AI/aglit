@@ -17,6 +17,17 @@ function memberRejectionDiagnostic(line,category){
  need(row.sourceFile==='scan-github-release.py'&&Number.isSafeInteger(row.line)&&row.line>0&&row.line<=1000000&&row.offset===null);
  return start+JSON.stringify({kind:row.kind,category:row.category,memberNameSha256:row.memberNameSha256,memberBytes:row.memberBytes,sourceFile:row.sourceFile,line:row.line,offset:null})+'\n';
 }
+function windowsElectronFailureDiagnostic(line,category){
+ const start='Windows Electron proof failure: ';
+ need(['windows-electron-provenance-unavailable','inspection-incomplete'].includes(category)&&line.startsWith(start)&&Buffer.byteLength(line+'\n')<=768);
+ const raw=line.slice(start.length),row=JSON.parse(raw);
+ closed(row,['kind','phase','errorClass','sourceFile','sourceLine']);
+ need(JSON.stringify(row)===raw&&row.kind==='aglit-windows-electron-failure-v1');
+ need(['candidate-capture','asar-header','container-verify','channel-hello','channel-proof','public-inputs','request-prepare','request-frames'].includes(row.phase));
+ need(['ElectronProofUnavailable','Rejected','OSError','HTTPError','URLError','TimeoutError','BrokenPipeError','ConnectionError','ConnectionResetError','FileNotFoundError','PermissionError','ValueError','TypeError','KeyError','JSONDecodeError','EOFError','RuntimeError','MemoryError','Other'].includes(row.errorClass));
+ need(['windows_electron_inspection.py','public_electron_windows_sources.py'].includes(row.sourceFile)&&Number.isSafeInteger(row.sourceLine)&&row.sourceLine>0&&row.sourceLine<=1000000);
+ return start+JSON.stringify(row)+'\n';
+}
 const closePhases=['close-source-head','close-source-clean','close-source-batch','close-source-bytes','close-runtime-proof','close-source-fd','close-source-path','close-runtime-fd','close-runtime-path','close-fd'];
 const custodyCodes=['ETIMEDOUT','ENOENT','EACCES','EPERM','ENOBUFS','EBADF','EIO','EBUSY','native-exit'];
 const custodyStages=['request','parent-identity','native-compiler','native-file','native-public-git-directories','native-private-child-file','native-private-child-files','native-files','native-artifact-files','native-empty-files','native-create-directory','native-write-private-file','native-queues','queue-interpreter','queue-ancestor','queue-wrapper','queue-completeness'];
@@ -63,8 +74,9 @@ function parseInspectionFailure(stderr,prefix='GitHub release rejected',depth=0)
  try{
   need(['GitHub release rejected','Native guest privacy rejected'].includes(prefix));
   const text=Buffer.isBuffer(stderr)?stderr.toString('utf8'):stderr;need(typeof text==='string'&&Buffer.byteLength(text)<=4096);
-  const lines=text.trimEnd().split(/\r?\n/),last=lines.pop(),match=new RegExp('^'+prefix+': ([a-z-]{1,64})$').exec(last);need(match&&lines.length<=1);
+  const lines=text.trimEnd().split(/\r?\n/),last=lines.pop(),match=new RegExp('^'+prefix+': ([a-z-]{1,64})$').exec(last);need(match&&lines.length<=2);
   const category=match[1];let diagnostic=null;
+  const electron=lines[0]?.startsWith('Windows Electron proof failure: ')?windowsElectronFailureDiagnostic(lines.shift(),category):null;need(lines.length<=1);
   if(lines.length&&lines[0].startsWith('Release member rejection: ')){
    diagnostic=memberRejectionDiagnostic(lines[0],category);
   }else if(lines.length&&lines[0].startsWith('Release inspection failure: ')){
@@ -82,7 +94,7 @@ function parseInspectionFailure(stderr,prefix='GitHub release rejected',depth=0)
    need(row.httpStatus===null||row.errorClass==='HTTPError'&&Number.isSafeInteger(row.httpStatus)&&row.httpStatus>=100&&row.httpStatus<=599);
    diagnostic=start+JSON.stringify({kind:row.kind,package:row.package,version:row.version,line:row.line,errorClass:row.errorClass,causeClass:row.causeClass,httpStatus:row.httpStatus,fetches:row.fetches,fetchedBytes:row.fetchedBytes,expandedBytes:row.expandedBytes,entries:row.entries,deadlineExpired:row.deadlineExpired})+'\n';
   }
-  return{category,diagnostic,stderr:(diagnostic||'')+prefix+': '+category+'\n'};
+  const combined=(electron||'')+(diagnostic||'');return{category,diagnostic:combined||null,stderr:combined+prefix+': '+category+'\n'};
  }catch{return null;}
 }
 const sourceNames=[SELF,'scripts/deploy/package-release-inputs.cjs','scripts/deploy/public-electron-windows-provenance.cjs','scripts/deploy/public-electron-windows-provenance.json',
