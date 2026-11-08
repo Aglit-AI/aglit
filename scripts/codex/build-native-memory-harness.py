@@ -45,14 +45,33 @@ def main():
         run("git","-C",str(upstream),"checkout","--detach","FETCH_HEAD")
     head=subprocess.check_output(["git","-C",str(upstream),"rev-parse","HEAD"],text=True).strip()
     dirty=subprocess.check_output(["git","-C",str(upstream),"status","--porcelain"],text=True)
-    if head != release["revision"] or dirty.strip():
-        raise RuntimeError("Use a fresh clean checkout of the pinned upstream; preserve existing builds")
-    runpy.run_path(str(root/"scripts/codex/patch-native-memories.py"))["apply"](upstream,root)
+    if head != release["revision"]:
+        raise RuntimeError("Use the pinned upstream revision; preserve existing builds")
+    sources=["scripts/codex/patch-native-memories.py","scripts/codex/native-memory-backend.rs","scripts/codex/native-memory-reader.rs"]
+    source_hashes={name:digest(root/name) for name in sources}
+    marker=upstream/".aglit-native-memory-source.json"
+    generated={"codex-rs/core/src/tools/handlers/aglit_memories.rs":root/sources[1],
+        "codex-rs/ext/memories/src/bin/aglit-codex-memory-backend.rs":root/sources[2]}
+    if dirty.strip():
+        if not marker.is_file() or marker.is_symlink() or marker.stat().st_size > 4096:
+            raise RuntimeError("Preserve the dirty upstream checkout; original build receipt required")
+        previous=json.loads(marker.read_text())
+        patch=subprocess.check_output(["git","-C",str(upstream),"diff","--binary","HEAD"])
+        untracked=subprocess.check_output(["git","-C",str(upstream),"ls-files","--others","--exclude-standard"],text=True).splitlines()
+        if previous.get("revision") != release["revision"] or previous.get("sources") != source_hashes or previous.get("patchSha256") != hashlib.sha256(patch).hexdigest() or set(untracked)-set(generated)-{marker.name}:
+            raise RuntimeError("Native source changed; preserve existing build and inspect the source receipt")
+        if any(not (upstream/name).is_file() or digest(upstream/name)!=digest(source) for name,source in generated.items()):
+            raise RuntimeError("Generated native source changed; preserve the existing build")
+    else:
+        runpy.run_path(str(root/"scripts/codex/patch-native-memories.py"))["apply"](upstream,root)
+        patch=subprocess.check_output(["git","-C",str(upstream),"diff","--binary","HEAD"])
+        marker.write_text(json.dumps({"revision":release["revision"],"sources":source_hashes,
+            "patchSha256":hashlib.sha256(patch).hexdigest()}))
     native_platform={"Darwin":"darwin","Windows":"win32"}.get(platform.system())
     arch={"arm64":"arm64","aarch64":"arm64","AMD64":"x64","x86_64":"x64"}.get(platform.machine())
     if not native_platform or not arch: raise RuntimeError("Native memory harness currently targets Windows and macOS")
     suffix=".exe" if native_platform=="win32" else ""
-    env={**os.environ,"CARGO_BUILD_JOBS":str(args.jobs),"CARGO_NET_GIT_FETCH_WITH_CLI":"true","CARGO_PROFILE_RELEASE_DEBUG":"0"}
+    env={**os.environ,"CARGO_BUILD_JOBS":str(args.jobs),"CARGO_NET_GIT_FETCH_WITH_CLI":"true","CARGO_PROFILE_RELEASE_DEBUG":"0","CARGO_TARGET_DIR":str(upstream/"codex-rs/target")}
     workspace=upstream/"codex-rs"
     run("cargo","build","--release","-p","codex-cli","--bin","codex",cwd=workspace,env=env)
     run("cargo","build","--release","-p","codex-memories-extension","--bin","aglit-codex-memory-backend",cwd=workspace,env=env)
