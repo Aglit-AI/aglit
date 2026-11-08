@@ -39,11 +39,12 @@ function sourceApiBanner() {
       throw Error('Verified native source profile required');
     process.env.AGLIT_DEV_SOURCE_API = '1';
     process.env.TSX_TSCONFIG_PATH = path.join(root, 'packages/desktop-app/api/tsconfig.json');
+    const nativeSourceResolve = require('node:module')._resolveFilename;
     require('node:module').createRequire(path.join(root, 'package.json'))('tsx/cjs/api').register();
     require('node:module').createRequire(path.join(root, 'package.json'))('tsx/esm/api').register({
       tsconfig: process.env.TSX_TSCONFIG_PATH
     });
-    require(path.join(root, 'scripts/dev/native-source-module-loader.cjs')).installNativeSourceModuleLoader(root);
+    require(path.join(root, 'scripts/dev/native-source-module-loader.cjs')).installNativeSourceModuleLoader(root, { nativeResolve: nativeSourceResolve });
     for (const extension of ['.py', '.ps1', '.sh']) require.extensions[extension] = (module, file) => {
       module.exports = fs.readFileSync(file, 'utf8');
     };

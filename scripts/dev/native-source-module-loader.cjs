@@ -63,14 +63,56 @@ function profileSourceStartup(sourceRoot){
   return {stop};
  }catch{try{session?.disconnect();}catch{}return null;}
 }
-function installNativeSourceModuleLoader(sourceRoot){
+function installWorkspacePackageResolution(sourceRoot,nativeResolve){
+ if(typeof nativeResolve!=='function')return null;
+ const Module=require('node:module'),tsxResolve=Module._resolveFilename;
+ if(tsxResolve===nativeResolve)return null;
+ let baseUrl,aliases;
+ try{
+  const configFile=path.join(sourceRoot,'packages/desktop-app/api/tsconfig.json');
+  if(process.env.TSX_TSCONFIG_PATH!==configFile)return null;
+  const read=ts.readConfigFile(configFile,ts.sys.readFile),options=read.config?.compilerOptions;
+  // Own paths override inherited paths. An unknown configuration retains TSX.
+  if(read.error||typeof options?.baseUrl!=='string'||!options.paths||
+     typeof options.paths!=='object'||Array.isArray(options.paths))return null;
+  const keys=Object.keys(options.paths);
+  if(!keys.length||keys.some(key=>key.split('*').length>2||!Array.isArray(options.paths[key])))return null;
+  aliases=keys.map(key=>{const [prefix,suffix]=key.split('*');return request=>suffix===undefined?request===key:request.startsWith(prefix)&&request.endsWith(suffix);});
+  baseUrl=path.resolve(path.dirname(configFile),options.baseUrl);
+  const relative=path.relative(sourceRoot,baseUrl);
+  if(relative.startsWith('..')||path.isAbsolute(relative))return null;
+ }catch{return null;}
+ const metrics={shortcuts:0};
+ Module._resolveFilename=function(request,parent,isMain,options){
+  const filename=parent?.filename,relative=typeof filename==='string'?path.relative(sourceRoot,filename):'..';
+  if(typeof request==='string'&&!request.startsWith('.')&&!request.startsWith('#')&&
+     !request.includes('?')&&!request.includes(':')&&!path.isAbsolute(request)&&
+     !/\.[cm]?[jt]sx?$/.test(request)&&!options?.paths&&
+     !relative.startsWith('..')&&!path.isAbsolute(relative)&&!filename.includes('?')&&!relative.split(path.sep).includes('node_modules')&&
+     !aliases.some(matches=>matches(request))){
+   let names;
+   try{names=fs.readdirSync(baseUrl);}catch{return tsxResolve.call(this,request,parent,isMain,options);}
+   const first=request.split('/')[0].toLowerCase();
+   // Read the actual directory on EVERY lookup. New baseUrl modules, including
+   // TS/JS siblings and scoped directories, immediately retain TSX precedence.
+   if(!names.some(name=>{const value=name.toLowerCase();return value===first||value.startsWith(first+'.');})){
+    try{const resolved=nativeResolve.call(this,request,parent,isMain,options);metrics.shortcuts++;return resolved;}
+    catch{ /* TSX may resolve a TS sibling or a special package export. */ }
+   }
+  }
+  return tsxResolve.call(this,request,parent,isMain,options);
+ };
+ return metrics;
+}
+function installNativeSourceModuleLoader(sourceRoot,{nativeResolve}={}){
  if(!path.isAbsolute(sourceRoot)||fs.realpathSync(sourceRoot)!==sourceRoot)
   throw Error('Canonical native source root required');
  const installedAt=clock(),metrics={modules:0,readMs:0,rewriteMs:0,transformMs:0,evaluateMs:0};
  const startupProfile=profileSourceStartup(sourceRoot);
+ const packageResolution=installWorkspacePackageResolution(sourceRoot,nativeResolve);
  const loads=[],slowModules=[];
  let report;
- const snapshot=()=>({...Object.fromEntries(Object.entries({...metrics,compilerDependencyMs,elapsedMs:clock()-installedAt}).map(([key,value])=>[key,Math.round(value)])),
+ const snapshot=()=>({...Object.fromEntries(Object.entries({...metrics,packageLookupShortcuts:packageResolution?.shortcuts||0,compilerDependencyMs,elapsedMs:clock()-installedAt}).map(([key,value])=>[key,Math.round(value)])),
   slowModules:slowModules.map(value=>({module:value.module,evaluateMs:Math.round(value.evaluateMs)}))});
  const scheduleReport=()=>{
   if(report||process.type!=='browser')return;
@@ -107,4 +149,4 @@ function installNativeSourceModuleLoader(sourceRoot){
   };
  }
 }
-module.exports={rewriteWorkspaceDynamicImports,installNativeSourceModuleLoader};
+module.exports={rewriteWorkspaceDynamicImports,installNativeSourceModuleLoader,installWorkspacePackageResolution};
