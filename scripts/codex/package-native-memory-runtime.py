@@ -24,12 +24,19 @@ def launcher(platform):
         return ('@echo off\r\nsetlocal\r\n'
                 'if not defined AGLIT_CODEX_MEMORY_DESCRIPTOR if exist "%~dp0..\\..\\native-memory-backend.json" '
                 'set "AGLIT_CODEX_MEMORY_DESCRIPTOR=%~dp0..\\..\\native-memory-backend.json"\r\n'
-                '"%~dp0bin\\codex.exe" -c features.memories=true -c memories.generate_memories=true -c memories.use_memories=true -c memories.dedicated_tools=true %*\r\nexit /b %errorlevel%\r\n').encode()
+                'if "%~1"=="memories" goto native_memory_admin\r\n'
+                'if "%~1"=="--share-global-memories" goto native_memory_admin\r\n'
+                'if "%~1"=="--validate-memory-harness" goto native_memory_admin\r\n'
+                '"%~dp0bin\\codex.exe" -c features.memories=true -c memories.generate_memories=true -c memories.use_memories=true -c memories.dedicated_tools=true %*\r\nexit /b %errorlevel%\r\n'
+                ':native_memory_admin\r\n"%~dp0bin\\codex.exe" %*\r\nexit /b %errorlevel%\r\n').encode()
     return ("#!/bin/sh\nset -eu\n"
             'base=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)\n'
             'if [ -z "${AGLIT_CODEX_MEMORY_DESCRIPTOR:-}" ] && [ -f "$base/../../native-memory-backend.json" ]; then\n'
             '  AGLIT_CODEX_MEMORY_DESCRIPTOR="$base/../../native-memory-backend.json"\n'
             '  export AGLIT_CODEX_MEMORY_DESCRIPTOR\nfi\n'
+            'case "${1:-}" in\n'
+            '  memories|--share-global-memories|--validate-memory-harness) exec "$base/bin/codex" "$@" ;;\n'
+            'esac\n'
             'exec "$base/bin/codex" -c features.memories=true -c memories.generate_memories=true -c memories.use_memories=true -c memories.dedicated_tools=true "$@"\n').encode()
 
 def package(root, output, binaries, original, archive, source_commit):
