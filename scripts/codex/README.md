@@ -18,14 +18,24 @@ Use the assigned native runner and the existing heavy-build lease/disk guard.
 Author source in canonical Agle; use a frozen source projection on the runner.
 
 ```text
-python3 scripts/codex/build-native-memory-harness.py --upstream <owned-cache> --output <new-artifacts> --jobs 1
+python3 scripts/codex/build-native-memory-harness.py --upstream <owned-cache> --output <new-artifacts> --runtime-archive <pinned-platform-npm.tgz> --jobs 1
 ```
+
+The runtime archive must exactly match the official platform npm archive SHA and size in scripts/deploy/public-codex-{macos,windows}-provenance.json. The package retains the upstream bin/, codex-resources/ and codex-path/ layout, including the native Code Mode host, ripgrep and Windows sandbox helpers. Every file is hashed in a closed runtime manifest. A missing sidecar cannot qualify as a complete harness.
 
 The receipt identifies the canonical source, pinned upstream revision, platform,
 immutable generation and executable hashes. It starts with
 `verifiedRetrieval: false`; no ordinary Aglit invocation adopts that draft.
 
-Run the candidate's actual `aglit-codex` executable while the original Aglit
+A completed unadopted build with unchanged native inputs can be repackaged without recompiling Core or changing the old artifact:
+
+```text
+python3 scripts/codex/package-native-memory-runtime.py --from-artifacts <genuine-draft> --runtime-archive <pinned-platform-npm.tgz> --output <new-complete-artifacts>
+```
+
+Repack preserves the compiled source identity and starts a new unverified generation. The default Code Mode path must execute the native tools successfully; disabling Code Mode solely for QA does not qualify the default package.
+
+Run the candidate's actual `aglit-codex` launcher (`aglit-codex.cmd` on Windows) while the original Aglit
 profile is signed in:
 
 ```text
@@ -63,7 +73,7 @@ python3 scripts/codex/activate-native-memory-harness.py --artifacts <accepted-ar
 The command prints the standalone `aglit-codex` path. New Aglit-managed Codex
 invocations select the accepted profile generation; existing invocations keep
 their original executable. The ordinary global `codex` command is unchanged.
-Launch the owned `aglit-codex` entry for standalone federation. It starts its
+Launch the owned `aglit-codex` entry (`aglit-codex.cmd` on Windows) for standalone federation. The launcher enables the four upstream memory settings for this process and supplies its installed profile descriptor. It starts its
 own patched harness rather than attaching to a pre-existing stock daemon.
 
 Each CLI process retains the Aglit account/session selected at launch. Restart

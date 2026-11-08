@@ -162,6 +162,7 @@ def main():
     parser.add_argument("--upstream",type=Path,required=True)
     parser.add_argument("--output",type=Path,required=True)
     parser.add_argument("--jobs",type=int,default=2)
+    parser.add_argument("--runtime-archive",type=Path,required=True)
     parser.add_argument("--refresh-owned-source",action="store_true")
     args=parser.parse_args()
     root=Path(__file__).resolve().parents[2]
@@ -186,7 +187,8 @@ def main():
         source_commit=json.loads(source_metadata.read_text()).get("sourceCommit", "")
     else:
         source_commit=subprocess.check_output(["git","-C",str(root),"rev-parse","HEAD"],text=True).strip()
-        run("git","-C",str(root),"diff","--quiet",source_commit,"--",*sources,"scripts/codex/build-native-memory-harness.py")
+        run("git","-C",str(root),"diff","--quiet",source_commit,"--",*sources,"scripts/codex/build-native-memory-harness.py","scripts/codex/package-native-memory-runtime.py",
+            "scripts/deploy/public-codex-macos-provenance.json","scripts/deploy/public-codex-windows-provenance.json")
     if len(source_commit)!=40 or any(c not in "0123456789abcdef" for c in source_commit):
         raise RuntimeError("Canonical native memory source commit required")
     source_hashes={name:digest(root/name) for name in sources}
@@ -329,23 +331,11 @@ def main():
         if not source.is_file(): raise RuntimeError("Native harness build did not produce expected binaries")
     if source_hashes!={name:digest(root/name) for name in sources}:
         raise RuntimeError("Native source changed while building; preserve the build for inspection")
-    output.mkdir(parents=True)
-    binaries["aglit-codex"]=binaries["codex"]
-    receipts={}
-    for name,source in binaries.items():
-        target=output/(name+suffix)
-        # Both entry names are immutable files in this one new generation.
-        # Link the alias to its copied binary rather than duplicate 320 MiB.
-        if name=="aglit-codex": os.link(output/("codex"+suffix),target)
-        else: shutil.copy2(source,target)
-        receipts[name]={"file":target.name,"sha256":digest(target),"bytes":target.stat().st_size}
-    sources=["scripts/codex/patch-native-memories.py","scripts/codex/native-memory-backend.rs","scripts/codex/native-memory-reader.rs","scripts/codex/native-memory-service.rs","scripts/codex/native-memory-cli.rs","scripts/codex/native-memory-idle.rs"]
     receipt={"version":1,"nativeMemoryProtocol":1,"nativeMemoryWorkflow":2,"distribution":"development","sourceCommit":source_commit,
         "codexVersion":release["version"],"revision":release["revision"],
-        "platform":native_platform,"arch":arch,"binaries":receipts,
-        "sources":{name:digest(root/name) for name in sources},"verifiedRetrieval":False}
-    receipt["generation"]=hashlib.sha256(json.dumps(receipt,sort_keys=True,separators=(",",":")).encode()).hexdigest()[:24]
-    (output/"receipt.json").write_text(json.dumps(receipt,indent=2)+"\n")
-    print("Built native memory harness; retrieval verification and packaging remain required:",output)
+        "platform":native_platform,"arch":arch,"sources":source_hashes,"verifiedRetrieval":False}
+    package=runpy.run_path(str(root/"scripts/codex/package-native-memory-runtime.py"))["package"]
+    package(root,output,binaries,receipt,args.runtime_archive.resolve(strict=True),source_commit)
+    print("Built complete native memory harness; real default retrieval verification remains required:",output)
 
 if __name__=="__main__": main()
