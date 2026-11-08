@@ -83,7 +83,7 @@ async function pairRuntime(manifest, revision, manifestFile, channel = 'stable')
     try {
       const version = require('./package-release-version.cjs').packageVersion(root, 'desktop-app', revision, true);
       selected = process.env.AGLIT_CLI_STAGING_RUNTIME_VERSIONS === undefined
-        ? Object.fromEntries(platforms.map(platform => [platform, require('./npm-runtime-contract.cjs').runtimeVersion(version, platform, revision)]))
+        ? Object.fromEntries(platforms.map(platform => [platform, require('./npm-runtime-contract.cjs').runtimeVersion(version, platform)]))
         : JSON.parse(process.env.AGLIT_CLI_STAGING_RUNTIME_VERSIONS);
     } catch { need(false, 'RELEASE_STAGING_RUNTIME_SELECTION'); }
     need(selected && !Array.isArray(selected) && Object.keys(selected).sort().join(',') === platforms.slice().sort().join(',') &&
@@ -105,7 +105,7 @@ async function pairRuntime(manifest, revision, manifestFile, channel = 'stable')
     let staging;
     if (channel === 'staging') {
       const version = require('./package-release-version.cjs').packageVersion(root, 'desktop-app', revision, true);
-      const selected = platforms.map(platform => require('./npm-runtime-contract.cjs').runtimeVersion(version, platform, revision, identity));
+      const selected = platforms.map(platform => require('./npm-runtime-contract.cjs').runtimeVersion(version, platform, undefined, identity));
       const results = await Promise.allSettled(platforms.map((platform,index) => readiness.qualifiedVersion(platform, selected[index])));
       const runtimeFailures = results.flatMap((result,index) => result.status === 'fulfilled' ? [] : [{platform:platforms[index],environment:'staging',reason:/^NPM_RUNTIME_[A-Z_]+$/.test(result.reason?.code || result.reason?.message || '') ? (result.reason.code || result.reason.message) : 'NPM_RUNTIME_UNAVAILABLE'}]);
       if (runtimeFailures.length) throw Object.assign(Error('RELEASE_STAGING_RUNTIME_NOT_QUALIFIED'), {code:'RELEASE_STAGING_RUNTIME_NOT_QUALIFIED',runtimeFailures});

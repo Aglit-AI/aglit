@@ -295,10 +295,12 @@ function splitArchive(archive, runtime, directory, staging = false) {
 }
 function runtimeBase(context) {
   const base = path.join(os.homedir(), '.aglit-ai/pipelines/staging/npm-runtime-' + context.built.platform + (context.built.aglitDesktopEnvironment ? '-' + context.built.aglitDesktopEnvironment.environment : ''));
-  return context.staging ? path.join(base,'staging-'+context.built.source.slice(0,12)) : base;
+  // Preserve failed legacy staging plans; canonical runtime coordinates can be
+  // promoted unchanged after approval, with native source and archive pins intact.
+  return context.staging ? path.join(base,'staging-native-'+context.built.source.slice(0,12)) : base;
 }
 function selectedRuntimeVersion(context) {
-  return contract.runtimeVersion(context.built.version,context.built.platform,context.staging ? context.built.source : undefined,context.built.aglitDesktopEnvironment);
+  return contract.runtimeVersion(context.built.version,context.built.platform,undefined,context.built.aglitDesktopEnvironment);
 }
 async function prepare(context, retainedOnly = false) {
   need(typeof retainedOnly === 'boolean', 'NPM_RUNTIME_PREPARATION_MODE');
@@ -343,7 +345,7 @@ async function prepare(context, retainedOnly = false) {
     files.exclusiveDirectory(directory); created = fs.lstatSync(directory, {bigint: true});
     need(same(inspection.aglitDesktopEnvironment, context.built.aglitDesktopEnvironment), 'NPM_RUNTIME_INSPECTED_ENVIRONMENT');
     const runtime = {...(inspection.aglitDesktopEnvironment ? {aglitDesktopEnvironment: inspection.aglitDesktopEnvironment} : {}), ...(inspection.windowsSigningPolicy ? {windowsSigningPolicy: inspection.windowsSigningPolicy} : {}), platform: inspection.platform, version: inspection.version, sourceCommit: inspection.sourceCommit, archive: {name: 'desktop.zip', size: zip.size, sha256: zip.sha256, sha512: zip.sha512}};
-    return {kind: 'aglit-npm-runtime-plan-v1', directory, sourceCommit: context.built.source, buildReceiptSha256: context.held.sha256, inspection, ...splitArchive(path.join(context.built.directory, zip.name), runtime, directory, context.staging)};
+    return {kind: 'aglit-npm-runtime-plan-v1', directory, sourceCommit: context.built.source, buildReceiptSha256: context.held.sha256, inspection, ...splitArchive(path.join(context.built.directory, zip.name), runtime, directory, false)};
   }, context.built.aglitDesktopEnvironment);
   context.assert(); need(Buffer.byteLength(json(plan)) <= 65536, 'NPM_RUNTIME_PLAN_BUDGET');
   files.exclusive(selected, json(plan)); return {plan, file: selected, original: files.read(selected)};
@@ -452,10 +454,12 @@ async function publishPackage(item, context, token, native, deferReadback = fals
     if (!previous?.accepted) {
       fs.appendFileSync(config, '//registry.npmjs.org/:_authToken=' + token + '\n'); context.assert();
       console.log(JSON.stringify({phase: 'npm-runtime-upload', version: item.manifest.version, role: item.role}));
-      // npm versions cannot be overwritten. Reuse only the exact inspected tarball;
+      // Pinned npm publishes directory bytes with the inspected pack integrity.
+      // Publishing its tarball instead injects private _from/_resolved paths.
+      // npm versions cannot be overwritten; retain the strict acknowledgement;
       // an ambiguous response still requires authoritative registry integrity.
       try {
-        const output = await npm.runAsync(packageRoot, ['publish', path.join(item.directory, packed[0].filename), '--dry-run=false', '--ignore-scripts', '--access', 'public', '--registry=https://registry.npmjs.org/', '--tag', 'runtime-' + contract.platformKey(native) + '-staged', '--logs-max=0', '--json'], options);
+        const output = await npm.runAsync(packageRoot, ['publish', '.', '--dry-run=false', '--ignore-scripts', '--access', 'public', '--registry=https://registry.npmjs.org/', '--tag', 'runtime-' + contract.platformKey(native) + '-staged', '--logs-max=0', '--json'], options);
         // Pinned npm 11.21.1 emits one package-keyed JSON record after its
         // publish promise closes. Bind that acknowledgement to the inspected
         // tarball before retaining an accepted intent; zero exit alone is not it.
