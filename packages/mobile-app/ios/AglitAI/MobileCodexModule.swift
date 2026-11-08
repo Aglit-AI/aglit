@@ -1,6 +1,8 @@
 import Foundation
 import SQLite3
 import Darwin
+
+@_silgen_name("AglitDisableSQLiteExtensions") private func disableMemoryStatusExtensions(_ database: OpaquePointer) -> Int32
 import React
 import SafariServices
 import CryptoKit
@@ -481,8 +483,8 @@ private enum NativeCodexMemoryStatus {
             guard !deadline.expired else { throw Failure.sqlite(SQLITE_INTERRUPT) }
             let opened = sqlite3_open_v2(file.path, &handle, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX | SQLITE_OPEN_NOFOLLOW, nil)
             guard opened == SQLITE_OK, let db = handle else { throw Failure.sqlite(opened) }
-            // iOS omits the extension-loading API. Require that native build property.
-            guard sqlite3_compileoption_used("OMIT_LOAD_EXTENSION") == 1 else { throw Failure.schema }
+            // Omitted loaders are already disabled; otherwise explicitly disable both APIs.
+            guard disableMemoryStatusExtensions(db) == SQLITE_OK else { throw Failure.sqlite(SQLITE_ERROR) }
             sqlite3_busy_timeout(db, 100)
             sqlite3_progress_handler(db, 1000, { pointer in
                 guard let pointer else { return 1 }

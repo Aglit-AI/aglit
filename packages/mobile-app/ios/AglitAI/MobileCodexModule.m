@@ -1,5 +1,14 @@
 #import <React/RCTBridgeModule.h>
 #import <React/RCTEventEmitter.h>
+#import <sqlite3.h>
+
+// Fixed internal adapter: Swift cannot call SQLite variadic configuration APIs.
+int AglitDisableSQLiteExtensions(sqlite3 *database) {
+  if (sqlite3_compileoption_used("OMIT_LOAD_EXTENSION")) return SQLITE_OK;
+  int enabled = -1;
+  int result = sqlite3_db_config(database, SQLITE_DBCONFIG_ENABLE_LOAD_EXTENSION, 0, &enabled);
+  return result == SQLITE_OK && enabled == 0 ? SQLITE_OK : SQLITE_ERROR;
+}
 
 @interface RCT_EXTERN_MODULE(MobileCodexModule, RCTEventEmitter)
 RCT_EXTERN_METHOD(start:(NSString *)namespace resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
