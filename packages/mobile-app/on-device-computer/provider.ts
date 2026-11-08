@@ -1,4 +1,5 @@
-import { recordNativeProviderFailure } from './nativeComputerDiagnostics';
+import * as Application from 'expo-application';
+import { recordNativeProviderFailure, recordNativeMemoryStatus } from './nativeComputerDiagnostics';
 import { throwIfMobileAborted } from '../utils/mobileAbort';
 import type { MobileSharedCodexModels, SharedCodexTokens } from './mobileSharedCodexModels';
 import { getRemoteSurfaceHostUrl, REMOTE_ACCESS_API_URL } from '../config/mobileRuntimeConfig';
@@ -107,6 +108,7 @@ type NativeCodex = {
   selectAccount?(namespace: string, id: string): Promise<void>;
   writeMemory?(namespace: string, name: string, text: string, expectedText: string): Promise<void>;
   memoryRequest?(namespace:string,envelopeJSON:string):Promise<string>;
+  memoryStatus?(namespace:string):Promise<unknown>;
   readMemories?(namespace: string): Promise<import('@aglit-ai/types').RuntimeApi.GetAgentCodexMemoriesOutput>;
   openSignIn(url: string): Promise<void>; closeSignIn(): void; finishSignIn(url: string): Promise<void>;
   available: boolean; start(namespace: string): Promise<void>; send(message: string): Promise<void>; stop(): void;
@@ -412,6 +414,7 @@ export class MobileCodexAdapter {
       : (await connection.request('account/read', { refreshToken: false })).account?.type === 'chatgpt';
     if (generation !== connection.generation) throw new Error('Provider account changed');
     timing?.mark('account_ready');
+    if(connected)this.observeNativeMemoryStatus();
     return connected;
   }
   async disconnect() {
@@ -425,6 +428,35 @@ export class MobileCodexAdapter {
     if (connection.provider === 'codex') await connection.request('account/logout');
     else { connection.verifiedProxy = false; await stopMobileProviderProxy(); }
     this.clear();
+  }
+
+  private nativeMemoryStatusPending?:Promise<void>;
+  private nativeMemoryStatusAt=0;
+  /** Private Dev observer; never starts, rebinds or mutates the native harness. */
+  private observeNativeMemoryStatus(force=false) {
+    if(Application.applicationId!=='ai.aglit.mobile.dev'||!native?.memoryStatus||this.nativeMemoryStatusPending||
+      !force&&Date.now()-this.nativeMemoryStatusAt<15000)return;
+    const selected=this.selection?.(),namespace=selected?.namespace,models=selected?.sharedModels;
+    if(selected?.provider!=='codex'||!namespace||!models?.memories||!connection.isBound(namespace))return;
+    const generation=connection.generation;
+    const current=()=>{
+      const next=this.selection?.();
+      if(generation!==connection.generation||!connection.isBound(namespace)||next?.namespace!==namespace||
+        next.provider!=='codex'||next.sharedModels!==models||next.proxyDeviceId!==selected.proxyDeviceId)throw Error('Native observation scope changed');
+    };
+    this.nativeMemoryStatusAt=Date.now();
+    this.nativeMemoryStatusPending=(async()=>{
+      try{
+        current();const observe=models.memories.prepareObservation(namespace);
+        const value=await observe(async()=>{
+          current();let timer:ReturnType<typeof setTimeout>|undefined;
+          try{return await Promise.race([native!.memoryStatus!(namespace),new Promise<never>((_,reject)=>{
+            timer=setTimeout(()=>reject(Error('Native observation timed out')),3000);
+          })]);}finally{clearTimeout(timer);}
+        });
+        current();recordNativeMemoryStatus(value);
+      }catch{/* Unavailable, busy or revoked observation never changes the native task. */}
+    })().finally(()=>{this.nativeMemoryStatusPending=undefined;});
   }
 
   private async nativeMemorySnapshot() {
@@ -636,6 +668,7 @@ export class MobileCodexAdapter {
         return output;
       });
       timing.mark('provider_complete');
+      this.observeNativeMemoryStatus(true);
       return output;
     } catch (error) { timing.mark('provider_error'); throw error; }
   }
