@@ -345,6 +345,56 @@ export class DesktopSystemPromptController {
     }
   }
 
+  /** Owner-only readiness probe: one existing secure-field focus click, no credential or key input. */
+  async focusCredentialField(scope: SystemPromptScope, id: string, authorize: () => Promise<void>): Promise<SystemPromptResult> {
+    await authorize();
+    if (this.activeResponse) return {status:'native_busy'};
+    const entry=this.challenges.get(id);
+    if(!entry||entry.scope!==this.key(scope)||entry.expires<=Date.now())return {status:'stale_challenge'};
+    const original=entry.snapshot;
+    if(original.prompt.app_id!=='com.apple.Passwords'||original.prompt.credential_type!=='system'||!original.field)
+      return {status:'unsupported_prompt'};
+    this.challenges.delete(id);entry.detach();this.activeResponse=entry;
+    let stage:NonNullable<SystemPromptResult['response_stage']>='prepare';
+    const result=(status:string,prompt?:SystemPromptResult['prompt']):SystemPromptResult=>({status,response_stage:stage,
+      credential_input_attempted:false,submission_attempted:false,input_submitted:false,...(prompt?{prompt}:{})});
+    const current=async()=>{
+      await authorize();
+      if(entry.cancelled||Date.now()>=entry.expires)throw Error('Original challenge expired');
+      const observed=await this.current(original);
+      if(!observed||observed.fingerprint!==original.fingerprint)throw Error('Original challenge changed');
+      return observed;
+    };
+    try{
+      await this.desktop.prepareSystemPromptInput();
+      let observed=await current();
+      stage='window-focus';
+      const focus=observed.prompt.readiness;
+      if(focus?.frontmostProcessMatches!==true||focus.focusedWindowMatches!==true){
+        if(!await this.desktop.focusWindow(original.window.appId,original.prompt.window_id,original.window.ownerName,original.prompt.pid))
+          return result('native_unavailable');
+        observed=await current();
+      }
+      if(observed.prompt.readiness?.frontmostProcessMatches!==true||observed.prompt.readiness.focusedWindowMatches!==true)
+        return result('field_focus_unconfirmed',observed.prompt);
+      stage='field-click';
+      const point=center(original.field);
+      await authorize();
+      const clicked=await this.desktop.clickInProcess(original.prompt.pid,point.x,point.y,'left',{windowNumber:original.prompt.window_id});
+      if(!clicked.success)return result('field_focus_unconfirmed');
+      stage='confirmation';
+      for(let attempt=0;attempt<3;attempt++){
+        observed=await current();
+        const ready=observed.prompt.readiness;
+        if(ready?.frontmostProcessMatches===true&&ready.focusedWindowMatches===true&&ready.secureFieldSystemFocused===true&&ready.secureFieldWindowMatches===true)
+          return result('field_focus_ready',observed.prompt);
+        if(attempt<2)await new Promise(resolve=>setTimeout(resolve,75));
+      }
+      return result('field_focus_unconfirmed',observed.prompt);
+    }catch{return result('field_focus_unconfirmed');}
+    finally{this.activeResponse=undefined;}
+  }
+
   async respond(
     scope: SystemPromptScope,
     id: string,

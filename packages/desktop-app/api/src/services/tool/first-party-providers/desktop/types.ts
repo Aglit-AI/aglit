@@ -241,9 +241,9 @@ export interface SemanticDesktopTarget {
 
 export interface SystemPromptReadiness {
   frontmostProcessMatches: boolean;
-  focusedWindowMatches: boolean;
-  secureFieldSystemFocused: boolean;
-  secureFieldWindowMatches: boolean;
+  focusedWindowMatches: boolean | null;
+  secureFieldSystemFocused: boolean | null;
+  secureFieldWindowMatches: boolean | null;
   secureFieldHasValue: boolean | null;
 }
 

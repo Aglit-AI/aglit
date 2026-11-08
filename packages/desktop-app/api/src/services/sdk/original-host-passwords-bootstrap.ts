@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { container } from 'tsyringe';
 import { DesktopService } from '../core/desktop-automation-service';
 import { MacOSDesktopAutomation } from '../tool/first-party-providers/desktop/platforms/macos/MacOSDesktopAutomation';
+import { DesktopSystemPromptController } from '../core/desktop/desktop-system-prompt-controller';
 import { PathManager } from '../../utils/path-manager';
 
 let active = false;
@@ -14,7 +15,7 @@ export async function bootstrapOriginalHostPasswords(input: Record<string,string
       process.env.AGLIT_LOCAL_GUEST === '1' ||
       !/^[A-F0-9-]{36}$/.test(input.hardware_uuid ?? '') ||
       input.username !== os.userInfo().username ||
-      (input.action!=='owner-passwords-bootstrap-preflight'&&!/^owner-passwords-[a-f0-9-]{36}\.fifo$/.test(input.pipe ?? '')))
+      (!['owner-passwords-bootstrap-preflight','owner-passwords-focus-probe'].includes(input.action)&&!/^owner-passwords-[a-f0-9-]{36}\.fifo$/.test(input.pipe ?? '')))
     throw Error('Original signed host and owner FIFO required');
   active = true;
   const scope = {employeeId:'owner-native-passwords-bootstrap',sessionId:input.pipe?.slice(0,-5)??'preflight'};
@@ -24,6 +25,7 @@ export async function bootstrapOriginalHostPasswords(input: Record<string,string
   let secret = '';
   let credentialConsumed = false;
   let desktop: DesktopService | undefined;
+  let fieldController: DesktopSystemPromptController | undefined;
   const authorize = async () => {
     if (Date.now()>deadline || os.userInfo().username!==input.username)
       throw Error('Original host changed');
@@ -34,7 +36,20 @@ export async function bootstrapOriginalHostPasswords(input: Record<string,string
   try {
     await authorize();
     desktop=container.resolve<DesktopService>('DesktopService');
-    const challenge=await desktop.inspectSystemPrompt(scope,authorize);
+    if(input.action==='owner-passwords-focus-probe'){
+      const observer=new MacOSDesktopAutomation();
+      fieldController=new DesktopSystemPromptController({
+        captureSystemPromptFrame:async()=>null,
+        prepareSystemPromptInput:()=>desktop!.prepareSystemPromptInput(),
+        getWindows:app=>desktop!.getWindows(app),
+        getAccessibilityTree:request=>observer.getAccessibilityTree(request),
+        focusWindow:(app,id,name,pid)=>desktop!.focusWindow(app,id,name,pid),
+        clickInProcess:(pid,x,y,type,options)=>desktop!.clickInProcess(pid,x,y,type,options),
+        typeToProcess:async()=>({success:false,error:"Credential input unavailable in focus probe"}),
+        sendKeyToProcess:async()=>({success:false,error:"Key input unavailable in focus probe"}),
+      });
+    }
+    const challenge=fieldController?await fieldController.inspect(scope,authorize):await desktop.inspectSystemPrompt(scope,authorize);
     if(challenge.status!=='pending'||!challenge.challenge_id||
         challenge.prompt?.app_id!=='com.apple.Passwords'||
         challenge.prompt.credential_type!=='system'||!challenge.prompt.requires_authentication||
@@ -54,6 +69,12 @@ export async function bootstrapOriginalHostPasswords(input: Record<string,string
         }catch(error){observationDiagnostic=error instanceof Error&&/permission|accessibility/i.test(error.message)?'permission':'native-observation-unavailable';}
       }
       return {status:challenge.status,nativeStage:challenge.native_stage,readinessProbeVersion:1,passwordWindowCount,observations,observationDiagnostic,credentialConsumed:false};
+    }
+    if(input.action==='owner-passwords-focus-probe'){
+      const focused=await fieldController!.focusCredentialField(scope,challenge.challenge_id,authorize);
+      return {status:focused.status,readinessProbeVersion:1,guardedNativeInputReady:true,readiness:focused.prompt?.readiness,
+        focusClickAttempted:['field-click','confirmation'].includes(focused.response_stage??''),responseStage:focused.response_stage,
+        credentialConsumed:false,credentialInputAttempted:false,submissionAttempted:false,inputSubmitted:false};
     }
     if(input.action==='owner-passwords-bootstrap-preflight'){
       await desktop.prepareSystemPromptInput();
@@ -101,5 +122,5 @@ export async function bootstrapOriginalHostPasswords(input: Record<string,string
     });
     return {status:result.status,credentialConsumed,responseStage:result.response_stage,credentialInputAttempted:result.credential_input_attempted,submissionAttempted:result.submission_attempted,inputSubmitted:result.input_submitted,nativeErrorCategory:result.native_error_category};
   }catch{return {status:'protected_passwords_bootstrap_failed',credentialConsumed,credentialValuesLogged:false};}
-  finally{secret='';bytes?.fill(0);if(descriptor!==undefined)fs.closeSync(descriptor);desktop?.closeSystemPrompts(scope);active=false;}
+  finally{secret='';bytes?.fill(0);if(descriptor!==undefined)fs.closeSync(descriptor);fieldController?.close(scope);desktop?.closeSystemPrompts(scope);active=false;}
 }

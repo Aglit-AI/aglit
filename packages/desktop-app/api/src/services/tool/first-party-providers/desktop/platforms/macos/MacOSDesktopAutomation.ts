@@ -2896,12 +2896,16 @@ function inspect() {
   // Complete the required dialog tree before optional focus diagnostics consume time.
   const tree = node(matches[0], 1);
   function matchesWindow(element) {
+    let known = false;
     for (let depth = 0; element && depth < 12; depth++) {
       const number = Ref();
-      if ($._AXUIElementGetWindow(element, number) === 0 && Number(number[0]) === target.windowId) return true;
+      if ($._AXUIElementGetWindow(element, number) === 0 && Number(number[0]) > 0) {
+        known = true;
+        if (Number(number[0]) === target.windowId) return true;
+      }
       element = attribute(element, 'AXParent');
     }
-    return false;
+    return known ? false : null;
   }
   let readiness, readinessDiagnostic;
   try {
@@ -2909,7 +2913,7 @@ function inspect() {
   const focused = attribute($.AXUIElementCreateSystemWide(), 'AXFocusedUIElement');
   const focusedPid = Ref();
   const originalFocus = !!focused && $.AXUIElementGetPid(focused, focusedPid) === 0 && Number(focusedPid[0]) === target.pid;
-  const secureFocus = originalFocus && text(attribute(focused, 'AXSubrole')) === 'AXSecureTextField';
+  const secureFocus = !focused ? null : originalFocus && text(attribute(focused, 'AXSubrole')) === 'AXSecureTextField';
   // A presence boolean may be unavailable. Never read a secure AXValue or emit a count.
   const count = lockedField ? attribute(lockedField, 'AXNumberOfCharacters') : null;
   const numberOfCharacters = count === null ? null : ObjC.unwrap(count);

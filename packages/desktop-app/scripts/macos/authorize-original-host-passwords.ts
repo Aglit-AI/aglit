@@ -9,7 +9,7 @@ import {callLocalSdkIpc,closeLocalSdkIpcConnections} from '../../../sdk/src/ipc-
 let input:Buffer|undefined;let pipe:string|undefined;let descriptor:number|undefined;let stage='owner-config';
 (async()=>{
  try{
-  if(process.platform!=='darwin'||!['--respond','--inspect'].includes(process.argv.slice(2).join(' ')))throw Error('Explicit native host handoff required');
+  if(process.platform!=='darwin'||!['--respond','--inspect','--focus-probe'].includes(process.argv.slice(2).join(' ')))throw Error('Explicit native host handoff required');
   const config=process.env.AGLIT_SDK_IPC_CONFIG_PATH;
   if(!config||!path.isAbsolute(config))throw Error('Original native SDK configuration required');
   const directory=fs.realpathSync(path.dirname(config)),owner=fs.statSync(directory);
@@ -17,9 +17,9 @@ let input:Buffer|undefined;let pipe:string|undefined;let descriptor:number|undef
   const identity=execFileSync('/usr/sbin/ioreg',['-rd1','-c','IOPlatformExpertDevice'],{encoding:'utf8',timeout:3000});
   const hardware_uuid=/"IOPlatformUUID" = "([A-F0-9-]{36})"/.exec(identity)?.[1];
   if(!hardware_uuid)throw Error('Original hardware identity required');
-  if(process.argv[2]==='--inspect'){
-    stage='native-readonly-preflight';
-    const result=await callLocalSdkIpc({method:'POST',path:'/computer-use/control',body:{action:'owner-passwords-bootstrap-preflight',username:os.userInfo().username,hardware_uuid}},{configPath:config,timeoutMs:20000}) as {status?:unknown;capabilityVersion?:unknown;guardedNativeInputReady?:unknown;readiness?:unknown;readinessDiagnostic?:unknown;readinessProbeVersion?:unknown;nativeStage?:unknown;observationDiagnostic?:unknown;passwordWindowCount?:unknown;observations?:unknown};
+  if(['--inspect','--focus-probe'].includes(process.argv[2])){
+    stage=process.argv[2]==='--focus-probe'?'native-field-focus-probe':'native-readonly-preflight';
+    const result=await callLocalSdkIpc({method:'POST',path:'/computer-use/control',body:{action:process.argv[2]==='--focus-probe'?'owner-passwords-focus-probe':'owner-passwords-bootstrap-preflight',username:os.userInfo().username,hardware_uuid}},{configPath:config,timeoutMs:20000}) as {status?:unknown;capabilityVersion?:unknown;guardedNativeInputReady?:unknown;readiness?:unknown;readinessDiagnostic?:unknown;readinessProbeVersion?:unknown;nativeStage?:unknown;observationDiagnostic?:unknown;passwordWindowCount?:unknown;observations?:unknown;focusClickAttempted?:unknown;responseStage?:unknown};
     if(typeof result.status!=='string'||!/^[a-z_]+$/.test(result.status))throw Error('Invalid native preflight');
     const readiness:Record<string,boolean|null>={};
     if(result.readiness&&typeof result.readiness==='object'&&!Array.isArray(result.readiness)){
@@ -39,7 +39,7 @@ let input:Buffer|undefined;let pipe:string|undefined;let descriptor:number|undef
       if(item.readiness&&typeof item.readiness==='object')for(const key of ['frontmostProcessMatches','focusedWindowMatches','secureFieldSystemFocused','secureFieldWindowMatches','secureFieldHasValue'])if(typeof item.readiness[key]==='boolean'||item.readiness[key]===null)focus[key]=item.readiness[key];
       record.readiness=focus;observations.push(record);
     }
-    process.stdout.write(JSON.stringify({status:result.status,passwordWindowCount:Number.isInteger(result.passwordWindowCount)?result.passwordWindowCount:undefined,observations,readinessProbeVersion:result.readinessProbeVersion===1?1:undefined,nativeStage:typeof result.nativeStage==='string'&&['inventory','observation','capture','recheck'].includes(result.nativeStage)?result.nativeStage:undefined,observationDiagnostic:typeof result.observationDiagnostic==='string'&&['permission','script-syntax','bridge-type','native-binding','timeout','native-target-unavailable','native-observation-unavailable'].includes(result.observationDiagnostic)?result.observationDiagnostic:undefined,capabilityVersion:result.capabilityVersion===1?1:undefined,guardedNativeInputReady:result.guardedNativeInputReady===true,readiness,readinessDiagnostic:typeof result.readinessDiagnostic==='string'&&['native-focus-binding','native-focus-unavailable'].includes(result.readinessDiagnostic)?result.readinessDiagnostic:undefined,credentialConsumed:false})+'\n');return;
+    process.stdout.write(JSON.stringify({status:result.status,focusClickAttempted:typeof result.focusClickAttempted==='boolean'?result.focusClickAttempted:undefined,responseStage:typeof result.responseStage==='string'&&['prepare','window-focus','field-click','confirmation'].includes(result.responseStage)?result.responseStage:undefined,passwordWindowCount:Number.isInteger(result.passwordWindowCount)?result.passwordWindowCount:undefined,observations,readinessProbeVersion:result.readinessProbeVersion===1?1:undefined,nativeStage:typeof result.nativeStage==='string'&&['inventory','observation','capture','recheck'].includes(result.nativeStage)?result.nativeStage:undefined,observationDiagnostic:typeof result.observationDiagnostic==='string'&&['permission','script-syntax','bridge-type','native-binding','timeout','native-target-unavailable','native-observation-unavailable'].includes(result.observationDiagnostic)?result.observationDiagnostic:undefined,capabilityVersion:result.capabilityVersion===1?1:undefined,guardedNativeInputReady:result.guardedNativeInputReady===true,readiness,readinessDiagnostic:typeof result.readinessDiagnostic==='string'&&['native-focus-binding','native-focus-unavailable'].includes(result.readinessDiagnostic)?result.readinessDiagnostic:undefined,credentialConsumed:false})+'\n');return;
   }
   stage='protected-stdin';
   const chunks:Buffer[]=[];let size=0;
