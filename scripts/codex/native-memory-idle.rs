@@ -26,7 +26,7 @@ pub async fn generate_idle(
         && metadata.attached_thread_parent_id.is_none(), "Primary native root required");
     // The idle exception is confined to the original admitted native database;
     // never gather another account/home's outputs from an inherited shared index.
-    anyhow::ensure!(config.sqlite.home().canonicalize()?==config.codex_home.canonicalize()?,
+    anyhow::ensure!(config.sqlite.home().canonicalize()?==config.codex_home.as_path().canonicalize()?,
         "Original native memory database required");
     anyhow::ensure!(db.get_thread_memory_mode(thread_id).await?.as_deref()==Some("enabled")
         && metadata.archived_at.is_none(), "Native root memory generation is disabled");
