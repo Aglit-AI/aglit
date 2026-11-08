@@ -199,11 +199,15 @@ export function useMobileFolderSync() {
       void resetting.then(wake);
     };
     window.addEventListener('aglit-mobile-computers-changed', invalidate);
+    window.addEventListener('aglit-native-projects-changed', wake);
+    window.addEventListener('aglit-native-desktop-return-to-chat', wake);
     document.addEventListener('visibilitychange', wake);
     window.addEventListener('aglitMobileAppStateChange', wake);
     const discovery = setInterval(wake, 30000); wake();
     return () => {
       alive = false; clearInterval(discovery);
+      window.removeEventListener('aglit-native-projects-changed', wake);
+      window.removeEventListener('aglit-native-desktop-return-to-chat', wake);
       window.removeEventListener('aglit-mobile-computers-changed', invalidate); document.removeEventListener('visibilitychange', wake); window.removeEventListener('aglitMobileAppStateChange', wake);
       invalidate();
     };

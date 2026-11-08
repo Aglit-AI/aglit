@@ -1,3 +1,4 @@
+import { MOBILE_PROJECT_DRIVE } from './folderSyncStorage';
 import { paginateFromNewest, projectToolExecutionsForChat } from '@aglit-ai/runtime-api/provider/conversation-history';
 import { NativeModules } from 'react-native';
 import { browseNativeProjectDirectory } from './nativeProjectDirectory';
@@ -15,7 +16,8 @@ type RuntimeOptions = {
   sessions: NativeSessionStore;
   tasks?: NativeTaskStore;
   employeeTool?: import('./employeeTool').MobileEmployeeTool;
-  computer?: { projectDirectories(teamId?: string): Promise<Array<{id:string;name:string;path:string;enabled:boolean}>>; state(): unknown; desktopState(): unknown; executeTool(input: { action: 'files_list'; path: string }): Promise<import('@aglit-ai/types/generated/runtime-api-types').OnDeviceComputerToolResult> };
+  computer?: { prepareProjectImport(source: string): Promise<(target: string) => Promise<void>>; projectDirectories(teamId?: string): Promise<Array<{id:string;name:string;path:string;enabled:boolean}>>; state(): unknown; desktopState(): unknown; executeTool(input: { action: 'files_list'; path: string }): Promise<import('@aglit-ai/types/generated/runtime-api-types').OnDeviceComputerToolResult> };
+  projectsChanged?(): void;
   updateMemory?(input: { name: string; text: string; expectedText: string }): Promise<void>;
   memories?(): Promise<import('@aglit-ai/types').RuntimeApi.GetAgentCodexMemoriesOutput>;
   models?(): Promise<Array<{ id: string; name: string }>>;
@@ -348,7 +350,7 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
             const selectors = [(context as Record<string, unknown>).sessionId, (meta as Record<string, unknown>).sessionId, (meta as Record<string, unknown>).conversationSessionId, ...(name === 'p1_system' && values.action === 'stop_session' ? [values.sessionId] : [])].filter(value => value !== undefined && value !== 'hidden');
             if (new Set(selectors).size > 1) throw new Error('Tool session selectors disagree');
             const settingsControl=name==='p1_system'&&['get_account_server','inspect_account_server','set_account_server','sign_in_account_server','get_device_metadata','get_agent_settings','update_agent_settings','model_proxy_read','model_proxy'].includes(String(values.action));
-            const projectPreferences = name === 'p1_system' && ['get_project_preferences','get_team_projects','select_project'].includes(String(values.action));
+            const projectPreferences = name === 'p1_system' && ['get_project_preferences','get_team_projects','select_project','initialize_project','rename_project'].includes(String(values.action));
             const projectRead = name === 'p1_file' && values.action === 'browse';
             const projectSchemaRead = name === 'p1_system' && values.action === 'view_action_input_schema';
             if (!projectPreferences && !settingsControl && !projectRead && !projectSchemaRead && name !== 'p1_task' && (selectors.length === 0 || typeof selectors[0] !== 'string')) throw new Error('Todo chat session required');
@@ -367,12 +369,56 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
                 options.validate(schema as Schema, values);
                 if (values.employee_id !== sessions.employeeId) throw Error('Foreign project employee denied');
                 if (values.action === 'select_project' && (typeof values.path !== 'string' || !values.path)) throw Error('Project directory required');
-                const folders = await options.computer.projectDirectories(values.team_id as string | undefined);
-                const projects = folders.filter(folder => folder.enabled).map(folder => folder.path);
-                const selected = values.action === 'select_project'
-                  ? (await browseNativeProjectDirectory(options.computer, values.path as string)).path
-                  : projects[0] ?? null;
-                data = {action:values.action,success:true,projects:[...new Set([...(selected?[selected]:[]),...projects])],selected,team_projects:folders};
+                let folders = await options.computer.projectDirectories(values.team_id as string | undefined);
+                if (values.action === 'initialize_project' || values.action === 'rename_project') {
+                  const sync = options.employeeTool?.projectSync;
+                  if (!sync) throw Error('Sign in to synchronize projects');
+                  const chosen = values.path === undefined ? undefined : await browseNativeProjectDirectory(options.computer, values.path as string).catch(error => {
+                    // A new immediate child of the drive is a name request, never a native root selector.
+                    const path = values.path;
+                    if (values.action === 'initialize_project' && typeof path === 'string' && path.startsWith(MOBILE_PROJECT_DRIVE + '/') &&
+                        path.length <= MOBILE_PROJECT_DRIVE.length + 101 && !path.slice(MOBILE_PROJECT_DRIVE.length + 1).includes('/')) return {path};
+                    throw error;
+                  });
+                  const existing = chosen && folders.find(folder => folder.path === chosen.path);
+                  if (values.action === 'rename_project' && !existing) throw Error('Choose a shared project before renaming it');
+                  const requestedName = values.name ?? (chosen ? chosen.path.slice(chosen.path.lastIndexOf('/') + 1) : undefined);
+                  if (typeof requestedName !== 'string' || !requestedName || requestedName.length > 100 || requestedName !== requestedName.normalize('NFC').trim() ||
+                      /^[.]/.test(requestedName) || /[<>:\"/\\|?*\u0000-\u001f]/.test(requestedName) || /[. ]$/.test(requestedName) ||
+                      /^(folder-sync|con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(requestedName)) throw Error('Use a portable project folder name');
+                  const copy = values.action === 'initialize_project' && chosen && !existing && !chosen.path.startsWith(MOBILE_PROJECT_DRIVE + '/')
+                    ? await options.computer.prepareProjectImport(chosen.path) : undefined;
+                  const controller = new AbortController();
+                  const cancel = () => controller.abort(); invalidationListeners.add(cancel);
+                  try {
+                    const execution = { ...(typeof args.x_aglit_ai_tool_reason === 'string' ? {toolReason:args.x_aglit_ai_tool_reason} : {}),
+                      ...(typeof args.x_aglit_ai_risk_score === 'number' ? {riskScore:args.x_aglit_ai_risk_score} : {}) };
+                    const folder = values.action === 'rename_project'
+                      ? await sync.rename(existing!.id, requestedName, execution, controller.signal, values.team_id as string | undefined)
+                      : await sync.initialize(requestedName, execution, controller.signal, values.team_id as string | undefined);
+                    admit(input);
+                    if (!folder.account_group_id || !folder.enabled) throw Error('Project registration was not confirmed');
+                    options.projectsChanged?.();
+                    let local: typeof folders[number] | undefined;
+                    for (let attempt = 0; attempt < 30 && !controller.signal.aborted; attempt++) {
+                      admit(input);
+                      folders = await options.computer.projectDirectories(values.team_id as string | undefined);
+                      local = folders.find(project => project.id === folder.account_group_id && project.enabled && project.name === folder.name);
+                      if (local) break;
+                      await new Promise(resolve => setTimeout(resolve, 500));
+                    }
+                    if (!local) throw Error('Project is registered; reopen it after this phone finishes foreground synchronization');
+                    admit(input); await copy?.(local.path); admit(input); options.projectsChanged?.();
+                    data = {action:values.action,success:true,project_id:local.id,project_name:local.name,sync_enabled:true,
+                      selected:local.path,projects:[...new Set([local.path,...folders.filter(project=>project.enabled).map(project=>project.path)])],team_projects:folders};
+                  } finally { invalidationListeners.delete(cancel); }
+                } else {
+                  const projects = folders.filter(folder => folder.enabled).map(folder => folder.path);
+                  const selected = values.action === 'select_project'
+                    ? (await browseNativeProjectDirectory(options.computer, values.path as string)).path
+                    : projects[0] ?? null;
+                  data = {action:values.action,success:true,projects:[...new Set([...(selected?[selected]:[]),...projects])],selected,team_projects:folders};
+                }
               } else if (projectSchemaRead) {
                 if (!options.computer || values.tool_name !== 'p1_file' || values.tool_action !== undefined && values.tool_action !== 'browse' ||
                     Object.keys(values).some(key => !['action', 'tool_name', 'tool_action'].includes(key))) throw Error('Unsupported native schema request');

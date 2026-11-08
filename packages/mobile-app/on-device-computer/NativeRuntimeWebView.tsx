@@ -40,6 +40,7 @@ export type NativeRuntimeWebViewProps = {
   routeUrl?: string;
   onOpenComputer?: () => void;
   onPrepareMemorySharing?: () => Promise<() => Promise<void>>;
+  onProjectSyncRequested?: (listener: () => void) => () => void;
   onSignIn?: () => void;
   onDocumentReset?: () => void;
   onViewerDiagnostic?: (stage: string) => void;
@@ -160,7 +161,7 @@ function bootstrap(origin: string, secret: string, openComputer: boolean, connec
 }
 
 /** The original product UI receives only the private runtime capability. The controlled browser is a different native surface. */
-export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceUrl, routeUrl, computers, active = true, agentSettingsRequest = 0, onOpenComputer, onPrepareMemorySharing, onSignIn, onDocumentReset, onViewerDiagnostic, onFullscreenChange, onClose }: NativeRuntimeWebViewProps) {
+export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceUrl, routeUrl, computers, active = true, agentSettingsRequest = 0, onOpenComputer, onPrepareMemorySharing, onProjectSyncRequested, onSignIn, onDocumentReset, onViewerDiagnostic, onFullscreenChange, onClose }: NativeRuntimeWebViewProps) {
   const openLegalDocument = useMobileLegalDocuments();
   const [startupError, setStartupError] = useState<string | null>(null);
 
@@ -215,6 +216,11 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
     return () => subscription.remove();
   }, []);
   const activeRef = useRef(active); activeRef.current = active;
+  useEffect(() => onProjectSyncRequested?.(() => {
+    if (authority.current.runtime !== nativeRuntime || !authority.current.authorized || AppState.currentState !== 'active') return;
+    ref.current?.injectJavaScript("window.dispatchEvent(new Event('aglit-native-projects-changed'));true;");
+  }), [nativeRuntime, onProjectSyncRequested]);
+
   const previousActive = useRef(active);
   useEffect(() => {
     const returningFromDesktop = active && !previousActive.current;

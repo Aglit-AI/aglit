@@ -1,69 +1,68 @@
-# Files synchronized onto a phone
+# Project drive on a phone
 
-In the native mobile app, connect to an owned computer, open Agent Settings →
-Synced folders, and choose **Sync to this phone** for an enabled folder. The
-phone keeps a writable local copy under its default local employee’s Files →
-Synced folders. Text files can be edited using the existing file tools/editor;
-binary files are retained byte-for-byte, with text-editor limits kept separate
-from synchronization limits. Copies remain accessible offline.
+Registered account projects sync to the phone by default. Open the phone’s own
+computer to select a project or find its files under `/home/mobile/aglit-ai/<name>`.
+The drive uses flat project names; engine state, blocks, and recovery files remain
+private. The project picker selects the first enabled project when the UI has no
+saved choice. Each UI remembers its own choice by stable project identity, so a
+shared rename updates its path without synchronizing the selected project itself.
 
-Transfers run while the app’s authenticated remote view is active and connected
-to that verified computer. Saved subscriptions resume on normal launches and
-foreground return. OS suspension pauses progress; this does not promise
-continuous iOS/Android background execution. Switching remote computers services
-only subscriptions for the current verified connection. The phone is an outbound
-replica, not a newly enrolled original computer or an incoming remote endpoint.
-It does not advertise a new device identity to other peers.
+A computer created before account sign-in can remain device-local. The native
+sign-in flow records which original computer the user intends to link. When
+already signed in, explicitly selecting that original computer links it to the
+verified native account. This preserves the original computer ID, files, chats,
+and provider home. The claim is immutable to another account or issuer. Other
+guest computers are not claimed automatically, and linking project sync does not
+enable memory sharing.
 
-Pause/resume and stop on this phone affect its subscription only. Stopping
-retains local files, document history, blocks and recovery copies. Existing
-computer-wide controls continue to manage the account group. For conflicts,
-edit the intended version in the phone’s Files view and choose **Resolve using
-this phone’s files** explicitly. Source exclusion and permission rules remain
-in force.
+Phone projects use the existing verified desktop sync service. `p1_system`
+`initialize_project` accepts a name for a folder in the original desktop’s
+`~/aglit-ai` drive; the phone then follows that shared project. An explicit local
+folder import keeps its original files and refuses to overwrite a nonempty shared
+folder. `rename_project` resolves the owning desktop from verified inventory and
+preserves the shared project ID. These operations require an available verified
+desktop; they do not enroll the phone as a new incoming remote endpoint.
 
-## Shared engine and native boundary
+Saved copies remain readable offline. Transfers resume on ordinary launches and
+foreground return while the account and source connection remain authorized. OS
+suspension pauses progress; continuous iOS/Android background execution is not
+promised. Discovery rotates across the bounded roster so offline peers cannot
+permanently hide an online source. Personal projects remain available when the
+picker also requests a team catalog.
 
-The browser build uses the existing FolderSyncCore and FolderDocument, including
-Automerge 3.5.0, bounded metadata/block exchanges, SHA-256 checks, exclusions,
-initial catch-up, recovery and racing-writer protection. Browser adapters provide
-POSIX virtual paths, byte encoding, hashing, compression and asynchronous native
-disk operations. The browser only dials the current verified viewer connection;
-replicated membership never grants authority to dial another device. The existing
-typed RuntimeAPI sends exchanges through the signed/encrypted remote channel and
-the destination’s original-owner admission. No HTTP routes, cloud resources,
-public listeners or account enrollment exceptions are added.
+Settings can pause or resume an existing phone copy. Stopping a subscription
+retains local files, document history, blocks, and recovery copies. Existing
+computer-wide controls manage the account group. Conflict resolution using the
+phone’s files remains an explicit operation. Source exclusions and permissions
+remain in force.
 
-The native computer registry issues the storage capability. A webpage cannot
-choose its account, computer or native root. Each computer has a private
-folder-sync directory; state, blocks and recovery are separate from the files
-exposed through Files. Existing computer deletion removes this owned directory.
-Account/document replacement revokes the captured capability and stops transfers.
+## Engine and native boundary
 
-MobileComputerExecutionModule exposes a same-directory, regular-file POSIX
-replacement on iOS and Android, confined to the app-owned sync directories.
-It flushes the completed temporary file before rename. The adapter does not use
-Expo’s delete-then-move replacement for synchronized state or materialized files.
-This native method requires an updated app binary; older shells do not advertise
-phone-sync storage. No rebuild is needed for subsequent JS-only adjustments.
+The browser build uses FolderSyncCore and FolderDocument, including Automerge,
+bounded metadata/block exchanges, SHA-256 checks, exclusions, initial catch-up,
+recovery, and racing-writer protection. Native project adapters use current
+account ownership, roster membership, and signed/encrypted verified sessions.
+No page-provided native root, account identity, credentials, or peer enrollment
+claim grants access. Account or document replacement revokes captured capabilities.
 
-Desktop and app Vite configurations generate the ignored lazy module before import scanning and regenerate it when the shared engine/adapters change. To generate it independently:
+The native computer registry issues storage access. A phone computer’s private
+sync directory separates engine state from the flat files exposed through Files.
+An admitted legacy computer keeps a private alias to its original physical storage;
+it does not copy a live database or change the original provider namespace.
+
+MobileComputerExecutionModule supplies a same-directory, regular-file replacement
+on iOS and Android, confined to app-owned sync directories. It flushes the completed
+temporary file before rename. It does not delete the destination before replacing
+it. An updated native binary is required for this storage capability.
+
+Vite generates the ignored lazy engine module before import scanning and rebuilds
+it when shared engine inputs change. The standalone generator is:
 
 ```sh
 node scripts/mobile/build-folder-sync-browser.cjs
 ```
 
-The generated JavaScript stays under the existing ignored runtime-ui/src/generated directory and is not a source artifact. An authored virtual-module declaration keeps clean-checkout type checks independent of generated output. The web Pipeline includes the two shared engine inputs; native Desktop source scopes include the browser build helpers. For an isolated candidate in a shared dirty checkout, --core-ref accepts a full immutable base commit for the core while retaining this task’s document/adapters.
-
-The generated module includes Automerge’s WASM; it is bundled locally and loaded
-only for mobile synchronization. It never downloads an engine or executable.
-
-## Verification boundaries
-
-On Agle, a disposable disk-backed exercise between the native engine and its
-browser-adapted replica verified initial text/binary transfer with matching
-SHA-256 hashes, phone-to-desktop editing, restart from saved state, deletion,
-concurrent-version retention, explicit phone-side resolution and pause retaining
-files. Environment files stayed excluded. This is engine/adapter evidence;
-it does not establish native phone UI, OS suspension, remote tunnel or released
-app acceptance. Those require the updated native app on an authorized device.
+Generated JavaScript and Automerge WASM are bundled locally. The phone never
+downloads an engine or executable. Engine/adapter qualification and actual native
+phone acceptance are separate evidence; PR validation records identify the tested
+binary, bundled JavaScript, original device, and verified transfers.
