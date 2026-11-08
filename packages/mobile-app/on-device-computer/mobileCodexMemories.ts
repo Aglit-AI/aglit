@@ -87,7 +87,16 @@ export function createMobileCodexMemories(getContext:()=>NativeDeviceAssetContex
     try {result=await performVerifiedMobileDeviceRequest(context.scopeId,deviceId,
       {method:'POST',path:address.href,body,timeoutMs:operation==='snapshot'&&(body as {operation?:string})?.operation==='publish'?12000:3000},
       ()=>({...getContext(),signal}));}
-    catch(error){if(operation==='snapshot')report({failure:'transport',lastHttpStatus:httpStatus(error)});throw error;}
+    catch(error){
+      if(operation==='snapshot'){
+        const code=error instanceof Error?error.message:'';
+        const failure=code==='verified_device_session_required'?'session':
+          ['native_asset_scope_changed','invalid_device_request'].includes(code)?'binding':
+          ['authenticated_asset_required','authenticated_device_response_required'].includes(code)?'head_shape':'transport';
+        report({failure,lastHttpStatus:httpStatus(error)});
+      }
+      throw error;
+    }
     current(original);
     if(!members().some(row=>row.id===deviceId))throw denied();
     return result;
