@@ -6,7 +6,7 @@ let privateStartup;
 function closePrivateStartup(){if(privateStartup){for(const held of privateStartup.held)fs.closeSync(held.fd);privateStartup=undefined;}}
 function currentPrivateStartup(){
  if(!privateStartup)return false;
- try{return privateStartup.held.every(held=>fs.realpathSync(held.file)===held.file&&startupStamp(fs.lstatSync(held.file,{bigint:true}))===held.stamp&&startupStamp(fs.fstatSync(held.fd,{bigint:true}))===held.stamp);}
+ try{return fs.realpathSync(privateStartup.parent.file)===privateStartup.parent.file&&startupStamp(fs.lstatSync(privateStartup.parent.file,{bigint:true}))===privateStartup.parent.stamp&&privateStartup.held.every(held=>fs.realpathSync(held.file)===held.file&&startupStamp(fs.lstatSync(held.file,{bigint:true}))===held.stamp&&startupStamp(fs.fstatSync(held.fd,{bigint:true}))===held.stamp);}
  catch{return false;}
 }
 function isDevelopmentNodeUsabilityCurrent(file){return currentPrivateStartup()&&privateStartup.startup.nodeExecutable===file&&privateStartup.usable===true;}
@@ -25,6 +25,7 @@ function readDevelopmentNodeExecutable() {
  const need=value=>{if(!value)throw Error('Original private development Node startup required');};
  const file=path.join(receipt.root,'cli-startup.json');
  if(!fs.existsSync(file))return null; // Older source profiles may retain a packaged dev runtime.
+ const parentBefore=fs.lstatSync(receipt.root,{bigint:true});
  const before=fs.lstatSync(file,{bigint:true});
  need(before.isFile()&&!before.isSymbolicLink()&&before.nlink===1n&&before.size>0n&&before.size<=16384n&&fs.realpathSync(file)===file);
  let bytes,startup;
@@ -59,7 +60,8 @@ function readDevelopmentNodeExecutable() {
     const fd=fs.openSync(target,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0));held.push({file:target,fd,stamp});
     need(startupStamp(fs.fstatSync(fd,{bigint:true}))===stamp&&startupStamp(fs.lstatSync(target,{bigint:true}))===stamp);
    }
-   privateStartup={file,held,startup,usable:false};
+   need(startupStamp(fs.lstatSync(receipt.root,{bigint:true}))===startupStamp(parentBefore));
+   privateStartup={file,held,startup,usable:false,parent:{file:receipt.root,stamp:startupStamp(parentBefore)}};
   }catch(error){for(const item of held)fs.closeSync(item.fd);throw error;}
  }
  return startup.nodeExecutable;
