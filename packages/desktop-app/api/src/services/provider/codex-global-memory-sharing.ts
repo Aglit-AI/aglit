@@ -41,6 +41,7 @@ export async function bindGlobalCodexMemorySharing(storage: FileStorageManager, 
   const existing = await readBinding();
   if (existing) {
     if (existing.ownerId !== owner.ownerId || existing.accountOrigin !== expectedAccountOrigin) throw Error('Original Codex memories are bound to another account');
+    if (existing.enabled === false) throw Object.assign(Error('Global Codex memory sharing is disabled'), {code:'NATIVE_MEMORY_SHARING_DISABLED'});
     return;
   }
   const directory = path.dirname(bindingFile());
@@ -66,7 +67,7 @@ export async function authorizedGlobalCodexMemoryRoot(storage: FileStorageManage
     // currentModelOwner rejects anonymous callers. Exclusive creation pins the
     // first verified owner and issuer without inspecting OpenAI credentials.
     try { await bindGlobalCodexMemorySharing(storage, owner.ownerId, codexMemoryAccountOrigin()); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
+    catch (error) { if (!['EEXIST','NATIVE_MEMORY_SHARING_DISABLED'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error; }
     saved = await readBinding();
   }
   if (!saved || saved.enabled === false || saved.ownerId !== owner.ownerId || saved.accountOrigin !== codexMemoryAccountOrigin()) return null;
