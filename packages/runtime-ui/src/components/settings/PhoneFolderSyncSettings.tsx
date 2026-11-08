@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { RuntimeApi } from '@aglit-ai/types';
 import { phoneFolderSync, phoneSyncAvailable, subscribePhoneSync } from '../../services/mobile-folder-sync';
 const button = 'min-h-11 rounded-xl border border-neutral-200 px-3 py-2 text-xs disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2';
-export function PhoneFolderSyncSettings({ employeeId, folders }: { employeeId: string; folders: RuntimeApi.FolderSyncFolderView[] }) {
+export function PhoneFolderSyncSettings({ employeeId, folders, sourceInventoryKnown = true }: { employeeId: string; folders: RuntimeApi.FolderSyncFolderView[]; sourceInventoryKnown?: boolean }) {
   const [available, setAvailable] = useState(phoneSyncAvailable);
   const [phone, setPhone] = useState<RuntimeApi.FolderSyncFolderView[]>([]);
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
@@ -37,7 +37,7 @@ export function PhoneFolderSyncSettings({ employeeId, folders }: { employeeId: s
       const folder = source ?? { id: local!.id, name: local!.name, enabled: false };
       return <div key={folder.id} className="space-y-2 py-2">
         <p className="text-xs font-semibold">{folder.name}</p>
-        {!source && <p className="text-xs text-neutral-600">This computer is not currently sharing this folder. Its phone copy is retained.</p>}
+        {sourceInventoryKnown && !source && <p className="text-xs text-neutral-600">This computer is not currently sharing this folder. Its phone copy is retained.</p>}
         {local && <><p role="status" className="text-xs text-neutral-600">{local.status === 'current' ? 'Available offline' : local.status === 'paused' ? 'Paused on this phone' : local.status === 'conflict' ? 'Concurrent edits need resolution' : local.message || 'Waiting to synchronize'}</p>
           <p className="break-all text-xs text-neutral-500">Files → Synced folders → {folder.name}</p></>}
         <div className="flex flex-wrap gap-2">
