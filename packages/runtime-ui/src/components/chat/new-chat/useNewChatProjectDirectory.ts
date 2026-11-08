@@ -1,3 +1,4 @@
+import { subscribePhoneSync } from '../../../services/mobile-folder-sync';
 import { projectName } from './projectDirectory';
 import { useProjectEmployeeIdentity } from './useProjectEmployeeIdentity';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -106,14 +107,24 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
         persist(selected, recentProjects(selected, shared, readProjects(scope), true));
       } catch { /* Offline catalog refresh never replaces this UI's remembered choice. */ }
     };
-    void load();
-    const focus = () => { void load(); };
-    const visibility = () => { if (document.visibilityState !== 'hidden') void load(); };
+    let loading = false, requested = false;
+    const reload = async () => {
+      requested = true;
+      if (loading) return;
+      loading = true;
+      try {
+        while (current && requested) { requested = false; await load(); }
+      } finally { loading = false; }
+    };
+    const unsubscribe = subscribePhoneSync(() => { void reload(); });
+    void reload();
+    const focus = () => { void reload(); };
+    const visibility = () => { if (document.visibilityState !== 'hidden') void reload(); };
     const timer = setInterval(visibility, 30000);
     window.addEventListener('focus', focus);
     document.addEventListener('visibilitychange', visibility);
     window.addEventListener('aglitMobileAppStateChange', visibility);
-    return () => { current = false; clearInterval(timer); window.removeEventListener('focus', focus); document.removeEventListener('visibilitychange', visibility); window.removeEventListener('aglitMobileAppStateChange', visibility); };
+    return () => { current = false; unsubscribe(); clearInterval(timer); window.removeEventListener('focus', focus); document.removeEventListener('visibilitychange', visibility); window.removeEventListener('aglitMobileAppStateChange', visibility); };
   }, [scope, employeeId, deviceId, teamId, identity, persist, refresh]);
 
   const register = useCallback((next: string, version: number) => {

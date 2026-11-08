@@ -1,3 +1,4 @@
+import { subscribePhoneSync } from '../../../services/mobile-folder-sync';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ArrowUp, Folder } from 'lucide-react';
 import type { ToolOutput } from '@aglit-ai/types';
@@ -13,7 +14,7 @@ export function ProjectDirectoryPicker({ employeeId, teamId, value, projects, pr
   const [teamError, setTeamError] = useState('');
   useEffect(() => {
     const controller = new AbortController(); setTeamProjects([]); setTeamError('');
-    void p1_systemTools.system({action:'get_team_projects',employee_id:employeeId,...(teamId?{team_id:teamId}:{})},
+    const load = () => p1_systemTools.system({action:'get_team_projects',employee_id:employeeId,...(teamId?{team_id:teamId}:{})},
       'UI: Load team projects', {employeeId,userInitiated:true,source:'user',userHidden:true,persistExecution:false})
       .then(result => {
         if (controller.signal.aborted) return;
@@ -23,7 +24,18 @@ export function ProjectDirectoryPicker({ employeeId, teamId, value, projects, pr
         if (data.sync_unavailable) setTeamError('Sync is temporarily unavailable. Retained team projects are still listed.');
       })
       .catch(() => { if (!controller.signal.aborted) setTeamError('Couldn’t load team projects. Retry by reopening the picker.'); });
-    return () => controller.abort();
+    let loading = false, requested = false;
+    const refresh = async () => {
+      requested = true;
+      if (loading) return;
+      loading = true;
+      try {
+        while (!controller.signal.aborted && requested) { requested = false; await load(); }
+      } finally { loading = false; }
+    };
+    const unsubscribe = subscribePhoneSync(() => { void refresh(); });
+    void refresh();
+    return () => { controller.abort(); unsubscribe(); };
   }, [employeeId, teamId]);
   const [creating, setCreating] = useState(false);
   const [input, setInput] = useState(value ? value + projectSeparator(value) : '');
