@@ -163,8 +163,11 @@ def main():
     suffix=".exe" if native_platform=="win32" else ""
     env={**os.environ,"CARGO_BUILD_JOBS":str(args.jobs),"CARGO_NET_GIT_FETCH_WITH_CLI":"true","CARGO_PROFILE_RELEASE_DEBUG":"0","CARGO_TARGET_DIR":str(upstream/"codex-rs/target")}
     workspace=upstream/"codex-rs"
-    run("cargo","build","--release","-p","codex-cli","--bin","codex",cwd=workspace,env=env)
-    run("cargo","build","--release","-p","codex-memories-extension","--bin","aglit-codex-memory-backend",cwd=workspace,env=env)
+    # One target selection shares Core's feature graph instead of rebuilding it
+    # a second time for the readonly helper. Both binaries must complete before
+    # this generation is published; the helper still calls only its fixed API.
+    run("cargo","build","--release","-p","codex-cli","-p","codex-memories-extension",
+        "--bin","codex","--bin","aglit-codex-memory-backend",cwd=workspace,env=env)
     # Only completed binaries are published. Output is a new directory, so
     # in-flight invocations and existing stock executables are untouched.
     binaries={name:workspace/"target/release"/(name+suffix) for name in ["codex","aglit-codex-memory-backend"]}
