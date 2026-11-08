@@ -10,6 +10,11 @@ import json
 from pathlib import Path
 import subprocess
 
+def write_utf8_lf(path, text):
+    # Path.write_text(newline=...) is unavailable in the native builder's Python 3.9.
+    with path.open('w', encoding='utf-8', newline='\n') as stream:
+        stream.write(text)
+
 def apply(upstream: Path, repository: Path):
     release = json.loads((repository / "packages/runtime-api/provider/codex-release.json").read_text())
     revision = subprocess.check_output(["git", "-C", str(upstream), "rev-parse", "HEAD"], text=True).strip()
@@ -107,16 +112,16 @@ def apply(upstream: Path, repository: Path):
     apply_idle_patch(upstream, repository, replace, changes)
     # All anchors are checked before the first mutation.
     for path, text in changes.items():
-        path.write_text(text, newline="\n")
+        write_utf8_lf(path, text)
     if not target.exists():
-        target.write_text(source, newline="\n")
+        write_utf8_lf(target, source)
     if not reader_target.exists():
         reader_target.parent.mkdir(parents=True, exist_ok=True)
-        reader_target.write_text(reader, newline="\n")
+        write_utf8_lf(reader_target, reader)
     if not service_target.exists():
-        service_target.write_text(service, newline="\n")
+        write_utf8_lf(service_target, service)
     if not cli_target.exists():
-        cli_target.write_text(cli, newline="\n")
+        write_utf8_lf(cli_target, cli)
 
 def apply_idle_patch(upstream, repository, replace, changes):
     # Both startup and local idle maintenance use the same genuine pipeline.
