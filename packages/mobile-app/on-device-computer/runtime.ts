@@ -15,6 +15,7 @@ import { requestMobileToolApproval } from './toolApproval';
 import { isUserFilePath, userFiles } from './userFiles';
 import { MobileTerminal, tokenizeCommand } from './terminal';
 import { LinuxComputer, LinuxTerminal } from './linuxComputer';
+import { linuxProjectDirectories } from './linuxProjectDrive';
 import { validateNativeInput } from './schemaValidation';
 import { bindNativeCodexAccount, MobileCodexAdapter, type AgentEvent, type MobileCodexSession } from './provider';
 import type { LoginChallenge } from './provider';
@@ -77,19 +78,7 @@ export class OnDeviceComputer {
   }
   async projectDirectories(teamId?: string) {
     if (!this.linux) return this.storage.syncedFiles?.projects(teamId) ?? [];
-    const root = '/home/mobile/aglit-ai/folder-sync', projects=[];
-    await this.linux.syncStorage({method:'binding'});
-    for (const employee of await this.workspace.list(root)) {
-      if (employee.kind!=='directory' || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(employee.name)) continue;
-      for (const folder of await this.workspace.list(employee.path)) {
-        if (folder.kind!=='directory' || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(folder.name)) continue;
-        const saved=JSON.parse(await this.workspace.read(folder.path+'/state/config.json'));
-        if(saved.folder?.team_id && saved.folder.team_id!==teamId || !saved.folder.account_group_id) continue;
-        await this.workspace.list(folder.path+'/source');
-        projects.push({id:saved.folder.account_group_id as string,name:saved.folder.name as string,path:folder.path+'/source',enabled:saved.folder.enabled===true});
-      }
-    }
-    return projects;
+    return linuxProjectDirectories(this.linux, teamId);
   }
   cachedFile(path: string) { if (!this.linux && isSyncedFilePath(path)) return this.storage.syncedFiles?.cached(path); return isUserFilePath(path) ? userFiles.cached(this.state().device_id, path) : this.linux ? this.linux.cachedFile(path) : (this.workspace as MobileWorkspace).read(path); }
   workspace: ComputerWorkspace;
