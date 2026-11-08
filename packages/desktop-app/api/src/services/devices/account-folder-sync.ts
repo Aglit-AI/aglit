@@ -2,7 +2,8 @@ import { createHash, createPublicKey } from 'node:crypto';
 import { configurationBatches } from './folder-sync-management.cjs';
 import type { RuntimeApi } from '@aglit-ai/types';
 import type { PublicApiSchemaResponseBody } from '@aglit-ai/types/generated/public-api-types';
-import { signedManagedDeviceRequest } from '@aglit-ai/crypto/managed-device-request';
+import { requestPrivateDevice } from '../provider/remote-model-connection-client';
+import { privateAccountDeviceChannel } from '../remote/private-account-device-channel';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { getPublicApiBaseUrl } from '../../config/remote-config';
 import { createBearerAuthHeaders } from '../../utils/public-api-client';
@@ -24,6 +25,7 @@ export class AccountFolderSync {
   private cache?:{owner:string;session:string;at:number;registry:Registry};
   private timer?:ReturnType<typeof setInterval>;
   private queue:Promise<unknown>=Promise.resolve();
+  private peerEmployees=new Map<string,{id:string;until:number}>();
   constructor(private storage:FileStorageManager,private engine:FolderSyncCore,
     private localScope:()=>Promise<FolderSyncScope>){}
   private async api(method:'GET'|'PUT',group?:string,body?:unknown) {
@@ -130,16 +132,51 @@ export class AccountFolderSync {
     if(group.team_id&&!registry.teams.some(team=>team.team_id===group.team_id&&team.device_ids.includes(scope.deviceId)))throw Error('Computer is not enrolled in the project team');
     return {registry,record};
   }
-  async request(record:FolderSyncRecord,input:unknown){
+  async peers(record:FolderSyncRecord,peers:RuntimeApi.FolderSyncSource[]){
+    const {registry}=await this.admission(record.folder.account_group_id!);
+    const registered=new Map(registry.devices.map(device=>[device.device_id,device.identity_fingerprint]));
+    const source=record.folder.source;
+    if(source&&registered.get(source.device_id)!==source.identity_fingerprint)throw Error('Configured source identity is no longer enrolled');
+    const unique=new Map<string,RuntimeApi.FolderSyncSource>();
+    for(const peer of peers)if(peer.device_id!==record.scope.deviceId&&registered.get(peer.device_id)===peer.identity_fingerprint)
+      if(!unique.has(peer.device_id)||peer===source)unique.set(peer.device_id,peer);
+    return [...unique.values()];
+  }
+  async request(record:FolderSyncRecord,input:unknown,authentication?:{challenge_id:string;code:string}){
     const {registry}=await this.admission(record.folder.account_group_id!);
     const peer=record.folder.source;
     const target=peer&&registry.devices.find(d=>d.device_id===peer.device_id&&d.identity_fingerprint===peer.identity_fingerprint);
     if(!target)throw Error('Enrolled account peer is unavailable');
-    const identity=await readRemoteDeviceIdentity(this.storage.userDataPath);
-    return signedManagedDeviceRequest({baseUrl:getPublicApiBaseUrl(),
-      path:'/remote-access/api/folder-sync/groups/'+record.folder.account_group_id+'/exchange',method:'POST',
-      deviceId:record.scope.deviceId,privateKey:identity.key.export({type:'pkcs8',format:'pem'}).toString(),
-      targetDeviceId:target.device_id,targetPublicKey:target.public_key,body:input as Record<string,unknown>,timeoutMs:60000});
+    const endpoint={device_id:target.device_id,identity_fingerprint:target.identity_fingerprint};
+    const key=record.scope.ownerId+':'+target.device_id+':'+target.identity_fingerprint;
+    let employee=this.peerEmployees.get(key);
+    if(!employee||employee.until<Date.now()){
+      const roster=await requestPrivateDevice(privateAccountDeviceChannel(this.storage,endpoint),'listAgents',{},AbortSignal.timeout(15000),authentication);
+      if(!roster.ok){await roster.body?.cancel();throw Error('Private peer employee discovery denied');}
+      const reader=roster.body?.getReader();if(!reader)throw Error('Missing private peer employee inventory');
+      const chunks:Uint8Array[]=[];let size=0;
+      try{for(;;){const next=await reader.read();if(next.done)break;size+=next.value.byteLength;
+        if(size>262144)throw Error('Private peer employee inventory exceeds limits');chunks.push(next.value);}}
+      finally{await reader.cancel().catch(()=>undefined);reader.releaseLock();}
+      const view=JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      const installed=view.installedEmployeeId??(Array.isArray(view.agents)&&view.agents.length===1?view.agents[0]?.id:undefined);
+      if(typeof installed!=='string'||!installed||installed.length>128||!Array.isArray(view.agents)||view.agents.length>100||
+        !view.agents.some((value:{id?:unknown})=>value?.id===installed))throw Error('Original installed peer employee unavailable');
+      employee={id:installed,until:Date.now()+15000};this.peerEmployees.set(key,employee);
+    }
+    const response=await requestPrivateDevice(privateAccountDeviceChannel(this.storage,endpoint,{employeeId:employee.id}),
+      'exchangeFolderSync',{...input as Record<string,unknown>,account_group_id:record.folder.account_group_id},AbortSignal.timeout(60000),authentication);
+    const reader=response.body?.getReader();if(!reader)throw Error('Missing private folder response');
+    const chunks:Uint8Array[]=[];let size=0;
+    try{for(;;){const next=await reader.read();if(next.done)break;size+=next.value.byteLength;
+      if(size>512*1024)throw Error('Private folder response exceeds limits');chunks.push(next.value);}}
+    finally{await reader.cancel().catch(()=>undefined);reader.releaseLock();}
+    const result=JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    if(!response.ok){
+      const reason=typeof result?.error==='string'&&/^[A-Za-z ]{1,160}$/.test(result.error)?': '+result.error:'';
+      throw Error('Private tunnel rejected folder synchronization (HTTP '+response.status+')'+reason);
+    }
+    return result;
   }
   start(){if(this.timer)return;void this.reconcile().catch(()=>undefined);
     this.timer=setInterval(()=>void this.reconcile().catch(()=>undefined),30000+Math.floor(Math.random()*5000));this.timer.unref();}

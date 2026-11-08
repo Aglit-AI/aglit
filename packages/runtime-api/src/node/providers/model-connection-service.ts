@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import type { LiteLLMAccountBinding } from './litellm-account-transport';
 import type { RuntimeApi } from '@aglit-ai/types';
 type ModelConnection = RuntimeApi.ModelConnection;
@@ -17,14 +17,16 @@ export type NativeVoiceAccount = {
   assertCurrent(): Promise<void>;
   headers(): Promise<Record<string, string>>;
 };
-export type LocalModelConnection = ModelConnection & { readCredential?(model: string, requestId?: string): Promise<ModelAccessCredential>; accountRevision?: string; expiresAt?: number; dispatch(body: ModelResponseRequest, signal: AbortSignal): Promise<ModelDispatch> };
+export type ModelCredentialInfo = { email: string | null; location: string; kind?: 'oauth' | 'api_key' };
+export type LocalModelConnection = ModelConnection & { credentialInfo?: ModelCredentialInfo; readCredential?(model: string, requestId?: string): Promise<ModelAccessCredential>; accountRevision?: string; expiresAt?: number; dispatch(body: ModelResponseRequest, signal: AbortSignal): Promise<ModelDispatch> };
 export type ModelConnectionDependencies = {
   ownerId: string;
+  employee?: {name: string; email: string};
   scopeId: string;
   assertOwner(): Promise<unknown>;
   state(action: string, payload: Record<string, unknown>): Promise<ModelConnectionState>;
   local(): Promise<LocalModelConnection[]>;
-  dispatchCredential(read: () => Promise<ModelAccessCredential>, body: ModelResponseRequest, signal: AbortSignal): Promise<ModelDispatch>;
+  endpoints?(): Promise<RegisteredModelEndpoint[]>;
   remote(endpoint: RegisteredModelEndpoint, path: 'catalog' | 'credentials' | 'responses', body: unknown, signal?: AbortSignal, authentication?: { challenge_id?: string; code?: string }): Promise<Response>;
 };
 const unavailable = () => Object.assign(Error('Model connection unavailable'), { code: 'MODEL_CONNECTION_UNAVAILABLE' });
@@ -96,22 +98,62 @@ export class ModelConnectionService {
       readPool: async id => (await this.state()).pools?.find(value => value.id === id),
     })];
   }
+  private async endpoints(state: ModelConnectionState) {
+    await this.deps.assertOwner();
+    const enrolled = await this.deps.endpoints?.() ?? [];
+    await this.deps.assertOwner();
+    // A saved identity pin is never silently replaced by inventory changes.
+    return [...new Map([...enrolled,...state.endpoints].map(value => [value.id,value])).values()];
+  }
+  private accountLabel(connection?: LocalModelConnection) {
+    if (!this.deps.employee) return connection?.name;
+    const email = connection?.credentialInfo?.email ?? this.deps.employee.email;
+    const label = this.deps.employee.name + "'s (" + email + ")";
+    return connection?.credentialInfo?.kind === 'api_key' ? label + ' · ' + connection.name + ' API key' : label;
+  }
+  private accountView(connection: LocalModelConnection): ModelConnection {
+    return {id:connection.id,name:this.accountLabel(connection)??connection.name,kind:'local',
+      available:connection.available && (connection.expiresAt??Infinity)>Date.now(),
+      ...(connection.native_voice!==undefined?{native_voice:connection.native_voice}:{}),
+      models:connection.models.map(model=>({id:model.id,name:model.name,provider:model.provider,transport:'private-endpoint' as const}))};
+  }
   async snapshot(model?: string): Promise<ModelConnectionSnapshot> {
     const state = await this.state(), local = await this.local();
-    const remote = await Promise.all(state.endpoints.map(async endpoint => {
-      let models: ModelEndpointCatalog['data'] = [];
+    const remote = await Promise.all((await this.endpoints(state)).map(async endpoint => {
+      let models: ModelEndpointCatalog['data'] = [];let name=endpoint.name;let accounts: ModelConnection[]|undefined;
       try {
-        const response = await this.deps.remote(endpoint, 'catalog', {});
+        const response = await this.deps.remote(endpoint, 'catalog', {}, AbortSignal.timeout(10000));
         if (!response.ok) throw unavailable();
-        const data = await this.readCatalog(response); models = data.data;
+        const data = await this.readCatalog(response); models = data.data;name=data.name??name;accounts=data.accounts;
       } catch { /* Offline, revoked and failed identity checks remain unavailable. */ }
-      return { ...endpoint, kind: 'remote' as const, available: models.length > 0, models };
+      const host={ ...endpoint, name, kind: 'remote' as const, available: models.length > 0, models };
+      if (!accounts?.length) return [host];
+      const views=accounts.map(account=>({...endpoint,
+        id:endpoint.id+':'+createHash('sha256').update(account.id).digest('hex').slice(0,16),
+        name:account.name,kind:'remote' as const,available:account.available,models:account.models,
+        source_connection_id:account.id}));
+      // A prior host-default preference remains valid; new selectors show each account.
+      return state.preferred_connection_id===host.id?[host,...views]:views;
     }));
     await this.deps.assertOwner();
-    const connections = [...local.map(({ dispatch: _, readCredential: credential, accountRevision: _revision, expiresAt: _expiry, ...view }) => ({ ...view, models: view.models.map(model => ({ ...model, transport: credential ? 'provider-credential' as const : 'private-endpoint' as const })) })), ...remote];
-    return { revision: state.revision, proxying_enabled: state.proxying_enabled, serving_enabled: state.serving_enabled,
-      preferred_connection_id: state.preferred_connection_id, published_models: state.published_models, pools: state.pools ?? [], connections,
+    const connections = [...local.map(connection => this.accountView(connection)), ...remote.flat()];
+    return { revision: state.revision, proxying_enabled: true, serving_enabled: this.publications(local).length > 0,
+      preferred_connection_id: state.preferred_connection_id, published_models: this.publications(local), pools: state.pools ?? [], connections,
       selection: selectModelConnection(connections, state.preferred_connection_id, model) };
+  }
+  private publications(local: LocalModelConnection[]) {
+    return local.filter(value => value.available && (value.expiresAt ?? Infinity) > Date.now()).flatMap(value =>
+      value.models.map(model => ({ connection_id: value.id, model_id: model.id })));
+  }
+  /** Explicit projection: never serialize native callbacks, bindings or tokens. */
+  async credentials() {
+    const local = await this.local();
+    await this.deps.assertOwner();
+    return local.filter(value => !value.id.startsWith('local:pool:') && (value.credentialInfo || value.readCredential)).map(value => ({
+      connection_id: value.id, name: this.accountLabel(value)??value.name, available: value.available,
+      providers: [...new Set(value.models.map(model => model.provider))],
+      email: value.credentialInfo?.email ?? null, location: value.credentialInfo?.location ?? null,kind:value.credentialInfo?.kind??'oauth',
+    }));
   }
   private async readCatalog(response: Response): Promise<ModelEndpointCatalog> {
     const reader = response.body?.getReader(); if (!reader) throw unavailable();
@@ -119,18 +161,28 @@ export class ModelConnectionService {
     try { for (;;) { const next = await reader.read(); if (next.done) break;
       size += next.value.byteLength; if (size > 262144) throw unavailable(); chunks.push(next.value); }
       const data = JSON.parse(Buffer.concat(chunks).toString('utf8')) as ModelEndpointCatalog;
-      if (data.object !== 'list' || !Array.isArray(data.data) ||
+      if (data.object !== 'list' || data.name !== undefined && (typeof data.name !== 'string' || data.name.length > 400) || !Array.isArray(data.data) ||
           data.data.some(value => !value || typeof value.id !== 'string' || !value.id || value.id.length > 256 ||
             typeof value.name !== 'string' || value.name.length > 200 || typeof value.provider !== 'string' || value.provider.length > 200 ||
             !['provider-credential','private-endpoint'].includes(value.transport ?? '')) ||
           new Set(data.data.map(value => value.id)).size !== data.data.length) throw unavailable();
-      return data;
+      if(data.accounts!==undefined){
+        if(!Array.isArray(data.accounts)||data.accounts.length>128||new Set(data.accounts.map(value=>value.id)).size!==data.accounts.length)throw unavailable();
+        for(const account of data.accounts)if(!account||typeof account.id!=='string'||!/^local:[A-Za-z0-9._:-]{1,180}$/.test(account.id)||
+          account.kind!=='local'||typeof account.name!=='string'||account.name.length>400||typeof account.available!=='boolean'||
+          !Array.isArray(account.models)||account.models.length>512||new Set(account.models.map(value=>value.id)).size!==account.models.length||
+          account.models.some(model=>!model||!data.data.some(value=>value.id===model.id&&value.provider===model.provider)))throw unavailable();
+      }
+      // Only allowlisted model metadata can leave the verified private catalog.
+      return {object:'list',...(data.name?{name:data.name}:{}),data:data.data.map(model=>({id:model.id,name:model.name,provider:model.provider,transport:model.transport})),
+        ...(data.accounts?{accounts:data.accounts.map(account=>({id:account.id,name:account.name,kind:'local' as const,available:account.available,
+          models:account.models.map(model=>({...data.data.find(value=>value.id===model.id&&value.provider===model.provider)!,transport:'private-endpoint' as const}))}))}:{})};
     } finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
   }
   async register(input: { device_id: string; name: string; identity_fingerprint: string; expected_revision: number; challenge_id?: string; code?: string }) {
     await this.deps.assertOwner();
     const endpoint = { id: 'remote:' + input.device_id, name: input.name, device_id: input.device_id, identity_fingerprint: input.identity_fingerprint };
-    // Prove the pinned encrypted owner channel and live serving opt-in before persisting.
+    // Prove the pinned encrypted owner channel and live catalog before persisting.
     const response = await this.deps.remote(endpoint, 'catalog', {}, undefined, { challenge_id: input.challenge_id, code: input.code });
     if (!response.ok) throw unavailable();
     if (!(await this.readCatalog(response)).data.length) throw unavailable();
@@ -140,6 +192,7 @@ export class ModelConnectionService {
   }
   async setProxying(enabled: boolean, expected_revision: number) {
     await this.deps.assertOwner();
+    if (!enabled) throw Error('Detected accounts are proxyable automatically. Disconnect the provider account to stop serving it.');
     await this.deps.state('set-proxying',{ownerId:this.deps.ownerId,enabled,expected_revision});return this.snapshot();
   }
   async prefer(connection_id: string | null, expected_revision: number) {
@@ -165,6 +218,7 @@ export class ModelConnectionService {
   }
   async publish(input: { connection_id: string; model_id: string; published: boolean; expected_revision: number }) {
     await this.deps.assertOwner();
+    if (!input.published) throw Error('Detected accounts are proxyable automatically. Disconnect the provider account to stop serving it.');
     if (input.published) {
       const connection = (await this.local()).find(value => value.id === input.connection_id);
       if (!connection?.available || !connection.models.some(model => model.id === input.model_id)) throw unavailable();
@@ -172,31 +226,31 @@ export class ModelConnectionService {
     await this.deps.state('publish', { ownerId: this.deps.ownerId, ...input }); return this.snapshot();
   }
   async unpublishAll(expected_revision: number) {
-    await this.deps.assertOwner(); await this.deps.state('unpublish-all',{ownerId:this.deps.ownerId,expected_revision});return this.snapshot();
+    await this.deps.assertOwner();
+    throw Error('Detected accounts are proxyable automatically. Disconnect provider accounts to stop serving them.');
   }
   async assertPublished(modelId?: string, connectionId?: string) {
     const state = await this.state();
-    if (!state.proxying_enabled || !state.serving_enabled || modelId && !state.published_models.some(value => value.model_id === modelId && (!connectionId || value.connection_id === connectionId))) throw unavailable();
-    return state;
+    const published_models = this.publications(await this.local());
+    if (modelId && !published_models.some(value => value.model_id === modelId && (!connectionId || value.connection_id === connectionId))) throw unavailable();
+    return { ...state, proxying_enabled: true, serving_enabled: published_models.length > 0, published_models };
   }
   async catalog(): Promise<ModelEndpointCatalog> {
     await this.assertPublished();
     const local = await this.local();
-    // Account discovery may refresh asynchronously. Read publication after it so
-    // an opt-out while accounts load cannot leak a stale serving catalog.
+    // Revalidate current owner and account availability after asynchronous discovery.
     const state = await this.assertPublished();
     const data = new Map<string, ModelEndpointCatalog['data'][number]>();
     for (const connection of local) if (connection.available) for (const model of connection.models)
-      if (state.published_models.some(value => value.connection_id === connection.id && value.model_id === model.id)) data.set(model.id,{ ...model, transport: connection.readCredential ? 'provider-credential' : 'private-endpoint' });
-    return { object:'list', data:[...data.values()] };
+      if (state.published_models.some(value => value.connection_id === connection.id && value.model_id === model.id)) data.set(model.id,{ ...model, transport: 'private-endpoint' });
+    return { object:'list', ...(this.accountLabel()?{name:this.accountLabel()}:{}), accounts:local.filter(connection=>this.publications([connection]).length>0).map(connection=>this.accountView(connection)), data:[...data.values()] };
   }
   async dispatch(body: ModelResponseRequest, signal: AbortSignal, serving = false): Promise<ModelDispatch> {
     const state = await this.state();
-    const publication = serving ? state.published_models.find(value => value.model_id === body.model) : undefined;
-    if (serving && (!state.proxying_enabled || !state.serving_enabled || !publication || body.connection_id && body.connection_id !== publication.connection_id)) throw unavailable();
     const local = await this.local();
-    const chosen = publication?.connection_id ?? body.connection_id ?? state.preferred_connection_id;
-    const candidates = serving ? local : (await this.snapshot(body.model)).connections;
+    const chosen = body.connection_id ?? (serving && !state.preferred_connection_id?.startsWith('local:') ? null : state.preferred_connection_id);
+    if (serving && body.connection_id) await this.assertPublished(body.model, body.connection_id);
+    const candidates = serving ? local.filter(value => (value.expiresAt ?? Infinity) > Date.now()) : (await this.snapshot(body.model)).connections;
     const selection = selectModelConnection(candidates, chosen, body.model);
     if (selection.status !== 'selected') throw Object.assign(Error(selection.status), { code: selection.status === 'choice-required' ? 'MODEL_CONNECTION_CHOICE' : 'MODEL_CONNECTION_UNAVAILABLE' });
     const { connection_id: _, ...request } = body;
@@ -204,47 +258,36 @@ export class ModelConnectionService {
     const own = local.find(value => value.id === selection.connection_id);
     if (own) {
       if (serving) {
-        if (own.readCredential) throw unavailable();
         await this.assertPublished(body.model, own.id);
       }
       return own.dispatch(request as ModelResponseRequest, signal);
     }
-    const endpoint = state.endpoints.find(value => value.id === selection.connection_id); if (!endpoint) throw unavailable();
+    const selectedConnection=candidates.find(value=>value.id===selection.connection_id);
+    if (!selectedConnection?.device_id) throw unavailable();
+    const endpoint = (await this.endpoints(state)).find(value => value.device_id === selectedConnection?.device_id && value.identity_fingerprint===selectedConnection.identity_fingerprint); if (!endpoint) throw unavailable();
     const assertRegistered = async () => {
       const current = await this.state();
-      if (!current.endpoints.some(value => value.id === endpoint.id &&
+      if (!(await this.endpoints(current)).some(value => value.id === endpoint.id &&
           value.device_id === endpoint.device_id && value.identity_fingerprint === endpoint.identity_fingerprint)) throw unavailable();
     };
     const selectedModel = candidates.find(value => value.id === selection.connection_id)?.models.find(value => value.id === request.model);
     if (selectedModel?.transport === 'private-endpoint') {
       await assertRegistered();
-      const response = await this.deps.remote(endpoint, 'responses', request, signal);
+      const response = await this.deps.remote(endpoint, 'responses', {...request,...(selectedConnection?.source_connection_id?{connection_id:selectedConnection.source_connection_id}:{})}, signal);
       try { await assertRegistered(); } catch (error) { await response.body?.cancel(); throw error; }
       return { response, release: async () => { await response.body?.cancel().catch(() => undefined); } };
     }
-    if (selectedModel?.transport !== 'provider-credential') throw unavailable();
-    const credentialRequestId = randomUUID();
-    return this.deps.dispatchCredential(async () => {
-      await assertRegistered();
-      const response = await this.deps.remote(endpoint, 'credentials', { model: request.model, request_id: credentialRequestId }, signal);
-      if (!response.ok || Number(response.headers.get('content-length') ?? 0) > 262144) throw unavailable();
-      const reader = response.body?.getReader(); if (!reader) throw unavailable();
-      const chunks: Uint8Array[] = []; let size = 0;
-      try { for (;;) { const next = await reader.read(); if (next.done) break;
-        size += next.value.byteLength; if (size > 262144) throw unavailable(); chunks.push(next.value); }
-        const credential = JSON.parse(Buffer.concat(chunks).toString('utf8')) as ModelAccessCredential;
-        await assertRegistered();
-        if (credential.ownerId !== this.deps.ownerId || !credential.accountId || !credential.apiKey ||
-            !Array.isArray(credential.models) || !credential.models.some(value => value.id === request.model) ||
-            credential.expiresAt !== undefined && (!Number.isFinite(credential.expiresAt) || credential.expiresAt <= Date.now())) throw unavailable();
-        return credential;
-      } finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
-    }, request as ModelResponseRequest, signal);
+    // Older hosts must support the Responses route; never export their tokens.
+    throw unavailable();
   }
+
   async credential(model: string, requestId?: string): Promise<ModelAccessCredential> {
     const state = await this.assertPublished(model);
-    const publication = state.published_models.find(value => value.model_id === model);
-    const connection = (await this.local()).find(value => value.id === publication?.connection_id);
+    const local = await this.local();
+    const selection = selectModelConnection(local.filter(value => (value.expiresAt ?? Infinity) > Date.now()),
+      state.preferred_connection_id?.startsWith('local:') ? state.preferred_connection_id : null, model);
+    if (selection.status !== 'selected') throw unavailable();
+    const connection = local.find(value => value.id === selection.connection_id);
     if (!connection?.available || !connection.readCredential || !connection.models.some(value => value.id === model)) throw unavailable();
     await this.assertPublished(model, connection.id);
     const credential = await connection.readCredential(model, requestId);

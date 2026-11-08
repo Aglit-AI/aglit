@@ -12,7 +12,7 @@ import { prepareSelectedUserModelConnection } from '../../../../provider/model-c
 const fields: Record<string, string[]> = {
   catalog: ['employee_id','use_model_proxy','connection_id'],
   select: ['employee_id','provider','model_id','use_model_proxy','connection_id'],
-  list: [], discover: ['endpoint_url'], save: ['endpoint_url','model_id','endpoint_id','name','select_model'],
+  list: [], credentials: [], discover: ['endpoint_url'], save: ['endpoint_url','model_id','endpoint_id','name','select_model'],
   delete: ['connection_id','model_id','expected_revision'],
   configure: ['enabled','connection_id','expected_revision'],
   publish: ['connection_id','model_id','published','expected_revision'],
@@ -48,7 +48,7 @@ async function discover(url: string) {
  * enter the tool contract; the local endpoint owns authentication. */
 async function performModelProxy(args: Record<string, any>) {
   const operation = args.model_action;
-  if (args.action === 'model_proxy_read' && !['list','catalog','discover'].includes(operation)) throw Error('Read-only model action required');
+  if (args.action === 'model_proxy_read' && !['list','credentials','catalog','discover'].includes(operation)) throw Error('Read-only model action required');
   const allowed = fields[operation];
   const metadata = ['action','model_action','x_aglit_ai_tool_reason','x_aglit_ai_risk_score','x_aglit_ai_approval_request','x_aglit_ai_tool_approval_image'];
   if (!allowed || Object.keys(args).some(key => !metadata.includes(key) && !allowed.includes(key)))
@@ -76,6 +76,7 @@ async function performModelProxy(args: Record<string, any>) {
   }
   await prepareSelectedUserModelConnection(storage);
   const service = await userModelConnections(storage,owner.email);
+  if (operation === 'credentials') return {action:'model_proxy',credentials:await service.credentials()};
   if (operation === 'list') {
     const config = await settings.getSettings();
     const access = await container.resolve<RemoteAccessService>('RemoteAccessService').getUserRemoteAccessInfo({repairManagedTunnel:false});
@@ -134,8 +135,6 @@ async function performModelProxy(args: Record<string, any>) {
     if (!endpoint?.models?.chat?.some(value => value.id === model)) throw Error('Custom model no longer exists');
     let snapshot = await service.snapshot();
     if (snapshot.revision !== args.expected_revision) throw Error('Model connections changed. Refresh and retry.');
-    if (snapshot.published_models.some(value => value.connection_id === args.connection_id && value.model_id === model))
-      snapshot = await service.publish({connection_id:args.connection_id,model_id:model,published:false,expected_revision:snapshot.revision});
     const models = endpoint.models.chat.filter(value => value.id !== model);
     if (!models.length && snapshot.preferred_connection_id === args.connection_id) await service.prefer(null,snapshot.revision);
     endpoints = existing.flatMap(value => {

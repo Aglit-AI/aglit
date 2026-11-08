@@ -14,20 +14,21 @@ export async function readAgentModelCatalog(storageManager: FileStorageManager,e
   const agent = await employeeManagementService.getAgent(employeeId,{skipProviderHydration:true});
   if (!agent) throw Error('Agent unavailable');
   const settings = agent.providerSettings;
-  const useModelProxy = query.useModelProxy===undefined ? settings?.useModelProxy===true : query.useModelProxy==='true';
+  const useModelProxy = true;
   await prepareSelectedUserModelConnection(storageManager);
   let proxyingEnabled = false;
   let accounts: RuntimeApi.ModelConnectionSnapshot['connections'] | undefined;
   let selectedConnectionId: string | null = typeof query.connectionId === 'string'
     ? query.connectionId : settings?.chatEndpointId || null;
   let catalog = hasUserModelConnectionBroker() ? null : await readCustomerModelCatalog();
+  proxyingEnabled = Boolean(catalog);
   if (hasUserModelConnectionBroker()) {
     const snapshot = await (await userModelConnections(storageManager)).snapshot();
     proxyingEnabled = snapshot.proxying_enabled;
     accounts = snapshot.connections;
-    const eligible = accounts.filter(account => account.available && (useModelProxy
-      ? proxyingEnabled : account.kind === 'local' && !account.id.startsWith('local:pool:')));
-    const requested = selectedConnectionId || (useModelProxy ? snapshot.selection.connection_id : null);
+    const eligible = accounts.filter(account => account.available && account.models.length);
+    const preferred = eligible.filter(account => !settings?.chatProvider || account.models.some(model => model.provider === settings.chatProvider));
+    const requested = selectedConnectionId || preferred.find(account => account.id === snapshot.selection.connection_id)?.id || preferred[0]?.id || snapshot.selection.connection_id;
     const selected = eligible.find(account => account.id === requested || account.id === 'local:custom:' + requested);
     selectedConnectionId = selected?.id ?? requested;
     const models = [...new Map((selected ? [selected] : eligible).flatMap(account => account.models)
@@ -47,13 +48,13 @@ export async function saveAgentModelSelection(storageManager:FileStorageManager,
   const saved = agent.providerSettings;
   const requestedConnection = input.connectionId === null ? undefined : input.connectionId ?? (saved?.chatProvider === input.provider ? saved?.chatEndpointId : undefined);
   await prepareSelectedUserModelConnection(storageManager);
-  const connectionId=hasUserModelConnectionBroker()?await resolveUserModelConnectionId(storageManager,input.provider,input.useModelProxy===true,requestedConnection):undefined;
+  const connectionId=hasUserModelConnectionBroker()?await resolveUserModelConnectionId(storageManager,input.provider,true,requestedConnection):undefined;
   const catalog = await readCustomerModelCatalog(connectionId);
   if (catalog && !catalog.models.some(model => model.id === input.model && model.provider === input.provider))
     throw Error('Selected account model unavailable');
   if (!catalog && nativeScope) throw Error('Connected account model required');
   await assertCurrent();
-  const selection = { chatProvider: input.provider, chatModel: input.model, useModelProxy: input.useModelProxy===true, chatEndpointId: connectionId ?? requestedConnection ?? '' };
+  const selection = { chatProvider: input.provider, chatModel: input.model, useModelProxy: true, chatEndpointId: connectionId ?? requestedConnection ?? '' };
   await employeeManagementService.updateAgent(employeeId, {
     providerSettings: { ...agent.providerSettings, ...selection },
   });

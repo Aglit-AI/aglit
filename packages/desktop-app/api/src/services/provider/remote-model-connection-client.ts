@@ -65,8 +65,6 @@ export async function requestPrivateDevice(deps: {
   if (client && Date.now()-client.usedAt > 12*60*60*1000) { clients.delete(cacheKey); client=undefined; }
   // Lists/settings poll this path. Discovery must never start a security-code
   // challenge. Only explicit registration or a foreground response may connect.
-  if (!client?.auth && operation === 'getModelEndpointCatalog' && !authentication)
-    throw new RemoteModelAuthenticationRequired(client?.challenge?.challengeId, consoleUrl);
   if (!client) {
     const ecdh = createECDH('prime256v1'), raw = ecdh.generateKeys();
     const encryptionPublicKey = createPublicKey({ format: 'jwk', key: { kty: 'EC', crv: 'P-256', x: raw.subarray(1,33).toString('base64url'), y: raw.subarray(33).toString('base64url') } }).export({type:'spki',format:'der'}).toString('base64');
@@ -83,7 +81,7 @@ export async function requestPrivateDevice(deps: {
     const enrollment = !authentication && deps.enrollment
       ? await deps.enrollment({clientInstanceId: held.clientId, signingPublicKey, encryptionPublicKey}) : null;
     // Passive discovery must not create pairing approvals for untrusted/unregistered peers.
-    if (operation === 'listAgents' && !authentication && !enrollment)
+    if (['listAgents','getModelEndpointCatalog'].includes(operation) && !authentication && !enrollment)
       throw new RemoteModelAuthenticationRequired(held.challenge?.challengeId, consoleUrl);
     if (held.challenge && !authentication && !enrollment) {
       if (!held.challengeExpiresAt || Date.now() < held.challengeExpiresAt) throw held.challenge;

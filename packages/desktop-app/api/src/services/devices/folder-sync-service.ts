@@ -19,17 +19,18 @@ const registryKey = Symbol.for('aglit.folder-sync.supervisors.v1');
 const registry = globalThis as typeof globalThis & { [registryKey]?: Map<string, FolderSyncService> };
 
 export class FolderSyncService {
-  readonly engineVersion = 'automerge-account-disk-v12';
+  readonly engineVersion = 'automerge-account-disk-v15';
   readonly engine: FolderSyncCore;
   readonly account: AccountFolderSync;
   private inventory?: { ownerId: string; sessionId: string; expires: number; devices: Set<string> };
   constructor(private readonly storage: FileStorageManager) {
     this.engine = new FolderSyncCore({ profile: storage.userDataPath,
       authorize: scope => this.authorize(scope),
+      selectPeers: (record,peers) => record.folder.account_group_id ? this.account.peers(record,peers) : Promise.resolve(peers),
       connection: async (scope, folderId) => ({ device_id: scope.deviceId, employee_id: scope.employeeId, folder_id: folderId,
         identity_fingerprint: (await readRemoteDeviceIdentity(storage.userDataPath)).fingerprint }),
       request: async (record, _operation, input, authentication) => {
-        if(record.folder.account_group_id)return this.account.request(record,input);
+        if(record.folder.account_group_id)return this.account.request(record,input,authentication);
         const source = record.folder.source;
         if (!source) throw Error('Source connection is missing');
         const response = await requestPrivateDevice({
@@ -122,7 +123,7 @@ export class FolderSyncService {
 export function folderSync(storage: FileStorageManager) {
   const services = registry[registryKey] ??= new Map();
   let service = services.get(storage.userDataPath);
-  if (service && service.engineVersion !== 'automerge-account-disk-v12') { service.account?.stop(); service.engine.stop(); services.delete(storage.userDataPath); service = undefined; }
+  if (service && service.engineVersion !== 'automerge-account-disk-v15' && service.engine.activeTransfers === 0) { service.account?.stop(); service.engine.stop(); services.delete(storage.userDataPath); service = undefined; }
   if (!service) { service = new FolderSyncService(storage); services.set(storage.userDataPath, service); }
   return service;
 }

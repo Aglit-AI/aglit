@@ -7,8 +7,8 @@ $defs:
       action: {type: string, enum: [model_proxy, model_proxy_read]}
       model_action:
         type: string
-        enum: [list, discover, save, delete, configure, publish, register, catalog, select]
-        description: Manage the current signed-in owner's models on the addressed device. Custom endpoints run on that device and handle their own authentication. Sharing never enables Anywhere Access.
+        enum: [list, credentials, discover, save, delete, configure, publish, register, catalog, select]
+        description: Manage the current signed-in owner's models on the addressed device. Custom endpoints run on that device and handle their own authentication. Detected accounts are proxyable by default. credentials lists account emails and credential storage locations without secrets; address each authorized device separately. register pins a verified device for proxying. Sharing never enables Anywhere Access.
       employee_id: {type: string}
       provider: {type: string}
       use_model_proxy: {type: boolean}
@@ -32,6 +32,20 @@ $defs:
       catalog_result: {type: object, additionalProperties: true}
       snapshot: {type: object, additionalProperties: true}
       anywhere_access: {type: object, additionalProperties: true}
+      credentials:
+        type: array
+        items:
+          type: object
+          additionalProperties: false
+          required: [connection_id, name, available, providers, email, location]
+          properties:
+            connection_id: {type: string}
+            name: {type: string}
+            available: {type: boolean}
+            providers: {type: array, items: {type: string}}
+            email: {type: [string, "null"]}
+            location: {type: [string, "null"]}
+            kind: {type: string, enum: [oauth, api_key]}
       models:
         type: array
         items:

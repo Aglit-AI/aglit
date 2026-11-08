@@ -5,7 +5,7 @@ type ModelProxyArgs = Omit<Extract<ToolInput<'p1_system'>, {action:'model_proxy'
 
 export async function modelProxyAction(args: ModelProxyArgs, deviceId?: string, employeeId = args.employee_id) {
   const result = await p1_systemTools.system(
-    {action:['list','catalog','discover'].includes(args.model_action)?'model_proxy_read':'model_proxy',...args},
+    {action:['list','credentials','catalog','discover'].includes(args.model_action)?'model_proxy_read':'model_proxy',...args},
     'Manage model proxy settings',
     {employeeId,deviceId,persistExecution:false});
   if (!result.success || result.isError || !result.data) throw Error(result.error || 'Model operation unavailable');

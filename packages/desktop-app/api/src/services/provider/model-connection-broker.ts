@@ -23,21 +23,20 @@ export async function prepareSelectedUserModelConnection(storage: FileStorageMan
 }
 export async function resolveUserModelConnectionId(storage: FileStorageManager, provider: string, useModelProxy: boolean, endpointId?: string) {
   const snapshot = await (await userModelConnections(storage)).snapshot();
-  if (useModelProxy) {
-    if (!snapshot.proxying_enabled) throw Error('Set up Model Proxy with aglit models setup');
-    if (endpointId?.startsWith('remote:') || endpointId?.startsWith('local:')) {
-      const selected = snapshot.connections.find(value => value.id === endpointId && value.available && value.models.length > 0);
-      if (!selected) throw Error('Selected model proxy is unavailable');
-      return selected.id;
-    }
-    if (snapshot.selection.status !== 'selected') throw Error('Choose a configured model proxy account');
-    return snapshot.selection.connection_id!;
+  // The legacy toggle remains in persisted contracts; all admitted accounts now
+  // use this broker. An explicit account selection never falls back to another.
+  void useModelProxy;
+  const candidates = snapshot.connections.filter(value => value.available && value.models.some(model => model.provider === provider));
+  if (endpointId) {
+    const selected = candidates.find(value => value.id === endpointId || value.id === 'local:custom:'+endpointId);
+    if (!selected) throw Error('Selected model account is unavailable');
+    return selected.id;
   }
-  const candidates = snapshot.connections.filter(value => value.kind === 'local' && value.available &&
-    !value.id.startsWith('local:pool:') && (!endpointId || value.id === endpointId || value.id === 'local:custom:'+endpointId) &&
-    value.models.some(model => model.provider === provider));
-  if (candidates.length !== 1) throw Error('Choose one connected '+provider+' account in user settings');
-  return candidates[0].id;
+  const preferred = candidates.find(value => value.id === snapshot.preferred_connection_id);
+  if (snapshot.preferred_connection_id && !preferred) throw Error('Preferred model account is unavailable for this provider');
+  const selected = preferred ?? candidates.find(value => value.id === snapshot.selection.connection_id) ?? candidates[0];
+  if (!selected) throw Error('Connect a '+provider+' account to use its models');
+  return selected.id;
 }
 /** Native-only composition. The private token is never returned by control/HTTP.
  * Codex sees the existing Aglit Responses provider; remote hops remain E2E. */

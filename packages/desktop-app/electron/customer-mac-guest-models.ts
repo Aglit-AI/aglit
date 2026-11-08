@@ -220,6 +220,7 @@ export async function createCustomerMacGuestModelWorker(deps: {
       ownerId: owner.installationId, accountId: selection.accountId, provider: selection.provider, model: selection.model,
       codexCliPath: deps.codexCliPath, assertOwner: live, isManagedHost: () => false,
       credential: selected.credential, rotateCredential: selected.rotate, authorizeGuestSession: authorize,
+      credentialLocation: path.join(home, '.' + selection.provider, selection.provider === 'claude' ? '.credentials.json' : 'auth.json'),
       ...(selection.provider==='codex'?{codexSession}:{}),...(grokSession?{grokSession}:{}), }); })();
     await starting; await live(); if (closed || deps.signal.aborted) throw new Error('Guest worker revoked during startup');
     return Object.freeze({ kind: 'customer-mac-guest-model-worker-v1' as const, handle, close,
