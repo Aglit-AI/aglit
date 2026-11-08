@@ -86,7 +86,7 @@ function focusExactWindow() {
       if ($._AXUIElementGetWindow(ObjC.castRefToObject(focused[0]), number) === 0 &&
           Number(number[0]) === target.windowId && current()) return true;
     }
-    $.NSThread.sleepForTimeInterval(0.05);
+    $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(0.05));
   }
   return false;
 }
