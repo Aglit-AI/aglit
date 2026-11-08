@@ -16,6 +16,7 @@ import {
 } from 'react-native';
 import WebView, { type WebViewProps } from 'react-native-webview';
 import { useMobileLegalDocuments } from '../MobileLegalDocuments';
+import { MobileStartupStatus } from '../MobileStartupStatus';
 
 import { buildMobileWebViewDocumentBridge } from '../../utils/mobileWebViewDocumentBridge';
 import { MOBILE_WEB_SURFACE_CSS } from '../../utils/mobileWebSurface';
@@ -137,6 +138,7 @@ export function MobileAuthenticatedWebViewPage({
   // Shell presentation is independent of selected-employee authentication.
   // An offline employee must not hide the shared employee selector.
   const [shellVisible, setShellVisible] = useState(false);
+  const [documentLoading, setDocumentLoading] = useState(true);
   const [webViewFailed, setWebViewFailed] = useState(false);
   const documentRetryBlocked = useRef(false);
   const recoveryInputs = useRef({ onRetry, ready, source });
@@ -484,6 +486,7 @@ export function MobileAuthenticatedWebViewPage({
           }
           documentUrlRef.current = event.nativeEvent.url;
           documentBridgeInjectionPendingRef.current = true;
+          setDocumentLoading(true);
           onLoadStart?.(event);
         }}
         onLoadEnd={event => {
@@ -495,6 +498,7 @@ export function MobileAuthenticatedWebViewPage({
           // iOS also emits load-end for history.replaceState. The bridge restores
           // route history, so reinjecting for those events loops and starves readiness.
           // Consume the document load before injection; only a new load-start resets it.
+          setDocumentLoading(false);
           const installDocumentBridge = documentBridgeInjectionPendingRef.current;
           documentBridgeInjectionPendingRef.current = false;
           if (installDocumentBridge && (Platform.OS === 'android' || Platform.OS === 'ios')) {
@@ -522,6 +526,11 @@ export function MobileAuthenticatedWebViewPage({
       />
       {/* The loaded document owns loading presentation. Native controls are only
           a fallback when the document fails or never presents its shared shell. */}
+      {!failureMessage && !ready && !shellVisible && documentLoading ? (
+        <View pointerEvents="none" style={{ position: 'absolute', bottom: 24, left: 16, right: 16, borderRadius: 16, backgroundColor: 'rgba(255,255,255,0.95)' }}>
+          <MobileStartupStatus stage="Downloading interface" />
+        </View>
+      ) : null}
       {failureMessage ? (
         <View pointerEvents="auto" style={styles.mobileWebShellLoadingOverlay}>
           {recoveryContent}

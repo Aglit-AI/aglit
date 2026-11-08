@@ -36,7 +36,8 @@ import { AgentConfigDialogHost } from './components/aglit/AgentConfigDialogHost'
 import { UniversalChatDock } from './components/chat/multi-chat/UniversalChatDock';
 import { RemoteWorkspaceShellBoundary } from './components/aglit/RemoteWorkspaceShellBoundary';
 import { RemoteEmployeeUnavailable } from './components/aglit/RemoteEmployeeUnavailable';
-import { LocalEmployeeSetupPage } from './components/setup/LocalEmployeeSetupPage';
+import { StartupPhaseStatus } from './components/StartupPhaseStatus';
+const LocalEmployeeSetupPage = lazy(() => import('./components/setup/LocalEmployeeSetupPage').then(module => ({ default: module.LocalEmployeeSetupPage })));
 import { getApiBaseUrl } from './config/api';
 import {
   isBrowserHostedAppContext,
@@ -65,7 +66,7 @@ import { useUserNotificationAttention } from './hooks/useUserNotificationAttenti
 import { useWebChatAttentionNotifications } from './hooks/useWebChatAttentionNotifications';
 import { useWebPushNotifications } from './hooks/useWebPushNotifications';
 import { NewChatPage } from './pages/NewChatPage';
-import { TasksPage } from './pages/TasksPage';
+const TasksPage = lazy(() => import('./pages/TasksPage').then(module => ({ default: module.TasksPage })));
 import { useAgentStore } from './stores/agentStore';
 import { View, resolveActiveView, usePageStore } from './stores/pageStore';
 import { useProviderSettingsStore as providerSettingsStore } from './stores/providerSettingsStore';
@@ -81,7 +82,7 @@ import {
 } from './stores/webChatDockStore';
 import './utils/debugHelpers';
 import { syncRemoteScopedUrlForView } from './utils/remoteScopedNavigation';
-import { TeamInvitationPage } from './components/settings/TeamInvitationPage';
+const TeamInvitationPage = lazy(() => import('./components/settings/TeamInvitationPage').then(module => ({ default: module.TeamInvitationPage })));
 import { buildRemoteWorkspaceHomepageLoginUrl } from './utils/remoteWorkspaceAuthRedirect';
 import { type SetupStepKey } from './utils/setupChecks';
 
@@ -322,7 +323,9 @@ function RemoteScopedApp() {
         ) : null}
         {!remote.showLoginDialog && !remote.shouldShowMobileAppHint ? (
           <div className="flex flex-1 items-center justify-center">
-            <div className="aglit-remote-loading-mark" aria-label="Loading Aglit" />
+            <StartupPhaseStatus label={remote.remoteAuthenticated
+              ? remote.remoteHeaderDevices.length ? 'Connecting to computer' : 'Loading computers'
+              : 'Restoring account'} />
           </div>
         ) : null}
       </div>
@@ -440,8 +443,9 @@ function AppShell({
   const effectiveView = remoteScoped ? effectiveRemoteView : currentView;
   const isTasksSurface = effectiveView === 'tasks';
   const isChatSurface = ['new-chat', 'home', 'chat'].includes(effectiveView);
-  // Mount both primary shells together; inactive Tasks pauses its task queries.
-  // A navigation click only changes visibility, never loads or mounts its header.
+  // Defer the unused Tasks graph on first launch, then retain its mounted state.
+  const [hasMountedTasksOnce, setHasMountedTasksOnce] = useState(isTasksSurface);
+  useEffect(() => { if (isTasksSurface) setHasMountedTasksOnce(true); }, [isTasksSurface]);
   const isMockChatSurface =
     effectiveView === 'new-chat' || effectiveView === 'chat' || isTasksSurface;
 
@@ -1878,12 +1882,14 @@ function AppShell({
                   className="relative z-10 h-full w-full"
                   style={usesWindowsDragRegions ? undefined : { WebkitAppRegion: 'no-drag' } as React.CSSProperties}
                 >
-                  <div
+                  {(isTasksSurface || hasMountedTasksOnce) && <div
                     aria-hidden={!isTasksSurface || undefined}
                     className={`absolute inset-0 ${isTasksSurface ? '' : 'invisible pointer-events-none'}`}
                   >
-                    <TasksPage active={isTasksSurface} />
-                  </div>
+                    <React.Suspense fallback={<StartupPhaseStatus label="Opening tasks" />}>
+                      <TasksPage active={isTasksSurface} />
+                    </React.Suspense>
+                  </div>}
                   {(isChatSurface || isTasksSurface || hasMountedNewChatOnce) && (
                     <div
                       data-aglit-persistent-chat-spa-surface="true"
@@ -1905,7 +1911,9 @@ function AppShell({
                     storeIsAuthenticated &&
                     user?.email && (
                       <div className="absolute inset-0 overflow-y-auto animate-page-transition">
-                        <LocalEmployeeSetupPage ownerEmail={user.email} />
+                        <React.Suspense fallback={<StartupPhaseStatus label="Opening setup" />}>
+                          <LocalEmployeeSetupPage ownerEmail={user.email} />
+                        </React.Suspense>
                       </div>
                     )}
                 </div>

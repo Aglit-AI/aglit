@@ -21,6 +21,7 @@ import '@fontsource/sora/700.css';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 import { StartupErrorBoundary } from './components/StartupErrorBoundary';
+import { StartupPhaseStatus } from './components/StartupPhaseStatus';
 import { readMetaContent } from './config/api-auth-storage';
 import { isElectronDesktopContext } from './config/app-execution-context';
 import {
@@ -300,7 +301,7 @@ root.render(
         <Suspense
           fallback={
             <div className="flex h-screen min-h-screen w-full items-center justify-center bg-[#fbfbfc]">
-              <div className="aglit-remote-loading-mark" aria-label="Loading Aglit" />
+              <StartupPhaseStatus label="Loading interface" detail="Downloading and preparing the screen." />
             </div>
           }
         >
@@ -309,7 +310,7 @@ root.render(
       ) : (
         <>
           <WakeWordSummonListener />
-          <Suspense fallback={null}>
+          <Suspense fallback={<StartupPhaseStatus label="Loading interface" detail="Downloading and preparing the screen." />}>
             <App initialView={resolveInitialLocalView(effectiveStartupPathname)} />
           </Suspense>
         </>

@@ -444,12 +444,13 @@
         // diagnostic as soon as React actually mounts on those routes too.
         var startupRoot = document.getElementById('root');
         var startupObserver = new MutationObserver(function() {
-          if (startupRoot && startupRoot.hasChildNodes()) {
+          // A Suspense spinner is a mounted root, not a usable first screen.
+          if (startupRoot && startupRoot.querySelector('button[aria-label="Select employee"], [role="alert"], [role="dialog"], [data-aglit-auth-challenge="true"], input[autocomplete="one-time-code"]')) {
             startupObserver.disconnect();
             window.__AGLIT_REQUEST_STARTUP_HIDE__();
           }
         });
-        if (development && startupRoot) startupObserver.observe(startupRoot, { childList: true });
+        if (development && startupRoot) startupObserver.observe(startupRoot, { childList: true, subtree: true, attributes: true, attributeFilter: ['role', 'aria-label', 'data-aglit-auth-challenge'] });
 
         if (development) {
           // Module downloads have no known total. Report measured completions

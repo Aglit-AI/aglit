@@ -1,4 +1,4 @@
-import { Component, type ReactNode } from 'react';
+import { Component, useEffect, useState, type ReactNode } from 'react';
 import { reloadAppAsync } from 'expo';
 import { Pressable, Text, View } from 'react-native';
 
@@ -6,12 +6,19 @@ import { Pressable, Text, View } from 'react-native';
 export function MobileStartupStatus({ stage, error, onRetry }: {
   stage: string; error?: string | null; onRetry?: () => void;
 }) {
+  const [elapsed, setElapsed] = useState(0);
+  useEffect(() => {
+    const startedAt = performance.now(); setElapsed(0);
+    if (error) return;
+    const timer = setInterval(() => setElapsed(Math.floor((performance.now() - startedAt) / 1000)), 1000);
+    return () => clearInterval(timer);
+  }, [stage, error]);
   return <View style={{ alignItems: 'center', padding: 24, gap: 12, maxWidth: 420, alignSelf: 'center' }}>
     <Text accessibilityRole={error ? 'alert' : 'header'} style={{ color: '#111827', fontSize: 17, fontWeight: '600', textAlign: 'center' }}>
       {error ? 'Aglit couldn’t finish opening' : stage}
     </Text>
     <Text style={{ color: '#475569', textAlign: 'center' }}>
-      {error}
+      {error || `${elapsed}s elapsed`}
     </Text>
     {onRetry && <Pressable accessibilityRole="button" onPress={onRetry} style={{ padding: 14 }}>
       <Text style={{ color: '#0369a1', fontWeight: '600' }}>Try again</Text>
