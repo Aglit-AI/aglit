@@ -42,6 +42,7 @@ if(values['inspect-profile']){
 function startWatcher(){
 const {readDevelopmentInputs}=require(path.join(source,'scripts/dev/development-source-inputs.cjs'));
 let pending=true,running=false,closing=false,timer,launcher;
+let lastVerifiedWindowMode=null;
 // Normal Dev follows source changes; --once remains one bounded native update.
 const followNativeChanges = values['reload-native'] && !values.once;
 let nativeReloadRequested = values['reload-native'];
@@ -221,6 +222,8 @@ async function rebuild(){if(running||closing)return;running=true;pending=false;
   const originalNative=await replacementAdmission();
   const originalWindow=originalNative?await control(config,'status'):null;
   if(originalWindow&&(originalWindow.pid!==originalNative.pid||!['headed','headless'].includes(originalWindow.mode)))throw Error('Original native window state changed');
+  if(originalWindow)lastVerifiedWindowMode=originalWindow.mode;
+  const requestedWindowMode=originalWindow?.mode||lastVerifiedWindowMode;
   assertCandidateCurrent();
   prepared=true;await command([...args,'--prepare-only'],launchEnv);
   assertCandidateCurrent();const relaunched=await retire();
@@ -232,6 +235,15 @@ async function rebuild(){if(running||closing)return;running=true;pending=false;
    const output=values.once?fs.openSync(path.join(root,'source-native.log'),'a',0o600):undefined;
    try{launcher=spawn(process.execPath,args,{cwd:source,env:launchEnv,stdio:values.once?['ignore',output,output]:'inherit',detached:values.once,windowsHide:true});}
    finally{if(output!==undefined)fs.closeSync(output);}
+   const ownedLauncher=launcher;
+   launcher.on('exit',()=>{
+    // Only this observer's exact child may request recovery. During a normal
+    // generation replacement the in-progress rebuild already owns admission.
+    if(closing||values.once||running||launcher!==ownedLauncher)return;
+    pending=true;nativeReloadRequested=true;clearTimeout(timer);
+    log('Owned native launcher exited; checking original source before recovery');
+    timer=setTimeout(rebuild,1000);
+   });
    launcher.on('error',e=>log('Launch failed: '+e.message));
    if(values.once)launcher.unref();
   }
@@ -239,14 +251,14 @@ async function rebuild(){if(running||closing)return;running=true;pending=false;
   while(Date.now()<deadline&&!closing){const {state,metadata}=await inspectCurrent(true);if(state){const owners=listenerPids(undefined,metadata);if(state.sourceEntry!==path.join(directory,'desktop-app/electron/main.js')||owners.length!==1||owners[0]!==state.pid){await wait(1000);continue;}
    // Show the already-requested window as soon as its exact native owner can
    // answer. Waiting for renderer readiness first throttles its hidden load.
-   if(originalWindow?.mode==='headed'&&!windowRestoredDuringStartup){
+   if(requestedWindowMode==='headed'&&!windowRestoredDuringStartup){
     const restored=await control(config,'window',{mode:'headed'});
     if(restored.mode!=='headed'||restored.windowVisible!==true)throw Error('Replacement window visibility pending');
     windowRestoredDuringStartup=true;log('Restored headed window during native startup');
    }
    const descriptor=JSON.parse(fs.readFileSync(config,'utf8'));let response;try{response=await fetch(descriptor.httpBaseUrl+'/system/security/remote-sessions',{headers:{'x-aglit-sdk-authorization':descriptor.token},signal:AbortSignal.timeout(5000)});}catch{await wait(1000);continue;}if(!response.ok){await wait(1000);continue;}ready=true;log('Running watched generation PID '+state.pid+' from '+directory);break;}await wait(1000);}
   if(!ready)throw Error('Replacement readiness pending; inspect source startup logs');
-  if(originalWindow?.mode==='headed'&&!windowRestoredDuringStartup){
+  if(requestedWindowMode==='headed'&&!windowRestoredDuringStartup){
    const restored=await control(config,'window',{mode:'headed'});
    if(restored.mode!=='headed'||restored.windowVisible!==true)throw Error('Replacement window visibility pending');
    log('Restored headed window after native reload');
