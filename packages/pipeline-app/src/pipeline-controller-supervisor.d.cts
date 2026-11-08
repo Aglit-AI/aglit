@@ -1,7 +1,7 @@
 import type {DevicePipelineService,DevicePipelineServiceOptions} from './device-pipeline-service.cjs';
 import type {ControllerGenerationManifest,ControllerDrainReceipt} from './pipeline-controller-protocol.cjs';
 export type ControllerCandidate={root:string;manifest:ControllerGenerationManifest};
-export function createControllerSupervisor(input:{stateRoot:string;selectionFile:string;workerExecPath?:string;options?:DevicePipelineServiceOptions;holdGenerationFiles?:(candidate:ControllerCandidate)=>Promise<{assertCurrent():void;close():Promise<void>|void}>;onError?:(error:unknown)=>void}):{
+export function createControllerSupervisor(input:{stateRoot:string;selectionFile:string;workerExecPath?:string;nativeMetadata?:{identity(pid:number):Promise<{pid:number;birth:string}>;selection:{exists():boolean;read():Promise<unknown>;write(value:unknown,expected?:Uint8Array):Promise<void>};retention:{retain(worker?:unknown):Promise<void>;close():Promise<void>}};options?:DevicePipelineServiceOptions;holdGenerationFiles?:(candidate:ControllerCandidate)=>Promise<{assertCurrent():void;close():Promise<void>|void}>;onError?:(error:unknown)=>void}):{
  service:DevicePipelineService;
  qualifyParent(qualification:'serving'|'retired'|'unknown'):Promise<void>;
  restore(candidate?:ControllerCandidate):Promise<{stateSha256:string}>;

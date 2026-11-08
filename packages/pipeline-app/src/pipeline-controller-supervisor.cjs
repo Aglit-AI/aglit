@@ -7,14 +7,14 @@ const {verifyManifest}=require('./pipeline-controller-manifest.cjs');
 const {createControllerParentRetention}=require('./pipeline-controller-custody.cjs');
 const {createControllerSelection}=require('./pipeline-controller-selection.cjs');
 const {methods,callbacks,randomUUID}=require('./pipeline-controller-protocol.cjs');
-function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=process.execPath,options={},holdGenerationFiles,onError=()=>{}}){
+function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=process.execPath,options={},holdGenerationFiles,nativeMetadata,onError=()=>{}}){
  if(!path.isAbsolute(workerExecPath)||process.versions.electron&&workerExecPath===process.execPath)throw Error('Packaged pipeline controller requires its bundled Node executable');
  stateRoot=path.resolve(stateRoot);selectionFile=path.resolve(selectionFile);
- const retention=createControllerParentRetention();
+ const retention=nativeMetadata?.retention||createControllerParentRetention();
  const bridge=createControllerParentBridge({...options,stateRoot});
  let active,resident,transition=Promise.resolve(),stopped=false,phase='idle',inFlight=0,pendingClose,parentDrain,pendingRetirement,retainedOwners=false;
  const error=()=>Error('Pipeline controller unavailable during verified handoff; inspect durable execution evidence');
- const selection=createControllerSelection(selectionFile);
+ const selection=nativeMetadata?.selection||createControllerSelection(selectionFile);
  const persist=(value,expected)=>selection.write(value,expected);
 
  async function open(candidate,handoff,activation){
@@ -40,7 +40,7 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
   try{
    await retention.retain({pid:child.pid,entry:verified.entry,manifestSha256:verified.manifestSha256});
    const revision=await peer.call('initialize',[allowedOptions]);
-   if(!revision||!/^[a-f0-9]{64}$/.test(revision.stateSha256)||revision.occurrence?.pid!==child.pid||revision.occurrence.birth!==nativeProcessIdentity(child.pid).birth)throw Error('Actual worker occurrence readiness proof required');
+   if(!revision||!/^[a-f0-9]{64}$/.test(revision.stateSha256)||revision.occurrence?.pid!==child.pid||revision.occurrence.birth!==(nativeMetadata?await nativeMetadata.identity(child.pid):nativeProcessIdentity(child.pid)).birth)throw Error('Actual worker occurrence readiness proof required');
    if(handoff&&revision.stateSha256!==handoff.stateSha256){
     if(!activation)throw Error('Controller readiness state revision mismatch');
     const actual=await peer.call('activationStatus',[activation]);
@@ -84,7 +84,7 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
   catch(cause){next.activationCallState=isControllerReturnedError(cause)?'settled':'unknown';throw cause;}
   if(!actual||!/^[a-f0-9]{64}$/.test(actual.stateSha256)||actual.previousStateSha256!==binding.previousStateSha256||
    JSON.stringify(actual.binding)!==JSON.stringify(binding)||actual.occurrence?.pid!==next.child.pid||
-   actual.occurrence.birth!==nativeProcessIdentity(next.child.pid).birth)
+   actual.occurrence.birth!==(nativeMetadata?await nativeMetadata.identity(next.child.pid):nativeProcessIdentity(next.child.pid)).birth)
    throw Error('Exact durable activation, catalog and actual worker occurrence required');
   next.revision={stateSha256:actual.stateSha256};
   await persist({version:1,phase:'ready',candidate,activation:binding,stateSha256:actual.stateSha256,occurrence:actual.occurrence});
@@ -146,7 +146,7 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
    if(!['never-sent','settled'].includes(next.activationCallState)||next.transferStarted())throw Error('Original activation outcome or owner transfer remains unknown');
    if(status.activated!==false||status.stateSha256!==binding.previousStateSha256||
       next.peer.inspect().pending||next.peer.inspect().active||next.hasExited()||next.transferStarted())throw Error('Original candidate is not positively unactivated');
-   require('./pipeline-controller-activation-recovery.cjs').assertPriorControllerParentsClosed(stateRoot,nativeProcessIdentity(process.pid));
+   require('./pipeline-controller-activation-recovery.cjs').assertPriorControllerParentsClosed(stateRoot,nativeMetadata?await nativeMetadata.identity(process.pid):nativeProcessIdentity(process.pid));
    const aborted=await next.peer.call('abortUnactivated');
    if(aborted?.neverActivated!==true||aborted.leaseClosed!==true)throw Error('Original unactivated candidate closure remains unconfirmed');
    await next.peer.call('shutdown');await next.exit;
@@ -167,13 +167,13 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
  async function adopt(candidate){
   return serialize(async()=>{
    if(stopped)throw error();
-   if(!active&&selection.exists()){const selected=readSelection();if(selected.phase==='prepared')return reconcilePrepared(selected,candidate);}
+   if(!active&&selection.exists()){const selected=nativeMetadata?await readSelection():readSelection();if(selected.phase==='prepared')return reconcilePrepared(selected,candidate);}
    if(resident&&!active&&!resident.hasExited())throw error();
    const candidateManifest=require('./pipeline-controller-manifest.cjs').validateManifest(candidate.manifest);
    const candidateSha=require('node:crypto').createHash('sha256').update(JSON.stringify(candidateManifest)).digest('hex');
    if(active?.verified.manifestSha256===candidateSha)return active.revision;
    let receipt,previous;
-   if(!active&&fs.existsSync(selectionFile)){const selected=readSelection();if(selected.phase==='prepared')return reconcilePrepared(selected,candidate);if(['closed','installing'].includes(selected.phase)){receipt=selected.handoff;previous=selected.previous||selected.candidate;}}
+   if(!active&&fs.existsSync(selectionFile)){const selected=nativeMetadata?await readSelection():readSelection();if(selected.phase==='prepared')return reconcilePrepared(selected,candidate);if(['closed','installing'].includes(selected.phase)){receipt=selected.handoff;previous=selected.previous||selected.candidate;}}
    if(active){
     if(inFlight)throw Error('Waiting for bounded API operations to settle');
     phase='draining';
@@ -226,7 +226,7 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
    // custody and reattaches every durable owner through the canonical parent.
    // Preserve unknown drains and in-flight requests rather than replaying them.
    if(active&&(phase!=='active'||inFlight))throw error();
-   const selected=readSelection();if(selected.phase==='prepared')return reconcilePrepared(selected,candidate);
+   const selected=nativeMetadata?await readSelection():readSelection();if(selected.phase==='prepared')return reconcilePrepared(selected,candidate);
    if(active){
     if(selected.phase!=='ready'||selected.candidate?.root!==active.verified.root||JSON.stringify(selected.candidate?.manifest)!==JSON.stringify(active.verified.manifest))throw error();
     const old=active;old.peer.close();await old.custody?.close();

@@ -59,6 +59,7 @@ let startRetry: ReturnType<typeof setTimeout> | undefined;
 /** Source development has its own real scheduler and durable store. It never
  * adopts the installed controller, release ownership or cross-device grants. */
 let sourceDevelopmentRuntime = false;
+let developmentMetadata: { close(): Promise<void> } | undefined;
 function sourceDevelopmentProfile(): string | null {
   if (!process.env.AGLIT_DEV_COMPUTER_USE_ROOT) return null;
   const { app } = require('electron') as typeof import('electron');
@@ -95,7 +96,12 @@ export function getDevicePipelineRuntime(): Service {
     // event loop that also serves stream signaling, auth and desktop input.
     const stateRoot = path.join(developmentProfile, 'pipelines');
     const onError = (error: unknown) => console.warn('[Pipelines development] Controller is waiting; existing work is preserved.', error);
+    const metadata = process.platform === 'win32' ? require('../../../../shared/pipeline-development-metadata.cjs').createDevelopmentControllerMetadata({
+      profile: developmentProfile, selectionFile: path.join(stateRoot, 'controller-selection.json'),
+    }) : undefined;
+    developmentMetadata = metadata;
     controller = createControllerSupervisor({
+      nativeMetadata: metadata,
       stateRoot,
       workerExecPath: PathManager.getNodeExecutablePath(),
       selectionFile: path.join(stateRoot, 'controller-selection.json'),
@@ -226,6 +232,8 @@ export async function closeDevicePipelineRuntime(): Promise<void> {
   closing = (async () => {
     await controllerAdoption?.close();
     if (service) await service.close();
+    await developmentMetadata?.close();
+    developmentMetadata = undefined;
     // A failed close retains the singleton and its real parent custody. It is
     // never evidence that the worker, native handles or SQL owner have closed.
     runtime = undefined;
