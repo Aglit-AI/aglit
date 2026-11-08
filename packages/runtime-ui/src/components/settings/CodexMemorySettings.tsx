@@ -18,7 +18,7 @@ export function CodexMemorySettings({ employeeId }: { employeeId: string }) {
     setSharing(true); setShareNotice(''); setShareError('');
     try {
       const result = await memorySharing();
-      if (result.shared) setShareNotice('Memories are shared with your other devices.');
+      if (result.shared) setShareNotice('Memory sharing is enabled.');
     } catch { setShareError('Couldn’t share memories. Try again.'); }
     finally { setSharing(false); }
   };
