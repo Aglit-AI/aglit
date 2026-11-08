@@ -1,6 +1,7 @@
 'use strict';
 const path = require('node:path');
 const os = require('node:os');
-// Only the current storage layout is opened. Old development state is never converted.
+// The generic/browser engine keeps its legacy root; desktop layout migrates only its bound profile.
 const folderSyncRoot = (home = os.homedir()) => path.join(home, 'aglit-ai', 'folder-sync');
-module.exports = { folderSyncRoot };
+const aglitDriveRoot = (home = os.homedir()) => path.join(home, 'aglit-ai');
+module.exports = { folderSyncRoot, aglitDriveRoot };

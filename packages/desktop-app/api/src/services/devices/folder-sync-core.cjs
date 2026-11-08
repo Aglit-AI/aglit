@@ -88,17 +88,18 @@ async function atomic(file, bytes) {
   try { await fs.writeFile(temporary,bytes,{mode:0o600,flag:'wx'}); await fs.rename(temporary,file); } finally { await fs.unlink(temporary).catch(error => { if(error.code !== 'ENOENT') throw error; }); }
 }
 class FolderSyncCore {
-  constructor({profile, root = folderSyncRoot(), authorize, request, connection, selectPeers, now = Date.now}) {
-    this.root=path.resolve(root); this.profile=hash('current-employee-layout-v2\0'+profile); this.authorize=authorize; this.request=request; this.now=now;
+  constructor({profile, root = folderSyncRoot(), authorize, request, connection, selectPeers, layout, now = Date.now}) {
+    this.layout=layout;this.projectSources=new Map();this.root=path.resolve(root); this.profile=hash('current-employee-layout-v2\0'+profile); this.authorize=authorize; this.request=request; this.now=now;
     this.index=path.join(this.root,'.profiles',this.profile+'.json'); this.jobs=new Map();  this.cache=new Map(); this.closed=false;
     this.queue=Promise.resolve(); this.budgetQueue=Promise.resolve(); this.connection=connection; this.selectPeers=selectPeers; this.documents=new Map(); this.locks=new Map(); this.sessions=new Map(); this.outbound=new Map(); this.watches=new Map(); this.dirty=new Set(); this.availableBlocks=new Set(); this.neededBlocks=new Map(); this.peerCursors=new Map(); this.blockSources=new Map(); this.updatePauseUntil=0;
   }
   locations(employeeId,folderId) {
     if (!id(employeeId) || !id(folderId)) throw Error('Invalid employee or folder identity');
     const base=path.join(this.root,employeeId,folderId);
-    return {base,source:path.join(base,'source'),state:path.join(base,'state'),recovery:path.join(base,'recovery'),blocks:path.join(base,'blocks'),logs:path.join(base,'logs'),config:path.join(base,'state','config.json'),receipt:path.join(base,'state','receipt.json')};
+    return {base,source:this.projectSources.get(employeeId+'/'+folderId)||path.join(base,'source'),state:path.join(base,'state'),recovery:path.join(base,'recovery'),blocks:path.join(base,'blocks'),logs:path.join(base,'logs'),config:path.join(base,'state','config.json'),receipt:path.join(base,'state','receipt.json')};
   }
   async records() {
+    await this.layout?.initialize(this.profile);
     const index=await json(this.index,[]);
     if (!Array.isArray(index) || index.length > 256) throw Error('Invalid sync index');
     const records=[];
@@ -107,6 +108,12 @@ class FolderSyncCore {
       const record=await json(location.config,null);
       if (!record || record.profile !== this.profile || record.employeeId !== key.employeeId || record.folder.id !== key.folderId) throw Error('Sync configuration binding changed');
       if(Object.hasOwn(record.scope,'workspaceId')||Object.hasOwn(record.folder.source??{},'workspace_id'))throw Error('Outdated project state; create a new synchronized folder');
+      if(this.layout && await this.authorize(record.scope).then(()=>true,()=>false)) {
+        const key=record.employeeId+'/'+record.folder.id;
+        const source=await this.layout.prepare(record,{...location,source:path.join(location.base,'source')},this.jobs.has(key)&&this.projectSources.has(key),ignored);
+        this.projectSources.set(key,source);
+        if(record.folder.path && record.folder.path!==source) {record.folder.path=source;await atomic(location.config,JSON.stringify(record));}
+      }
       records.push(record);
     }
     return records;
@@ -122,14 +129,15 @@ class FolderSyncCore {
         if(!id(folder.id) || typeof folder.name!=='string' || !folder.name.trim() || folder.name.length>100 || typeof folder.enabled!=='boolean' || !['share','follow'].includes(folder.role) || !Array.isArray(folder.excludes) || folder.excludes.length>64 || folder.excludes.some(v=>typeof v!=='string'||!v||v.length>200||v.includes('\\')||v.split('/').includes('..'))) throw Error('Invalid folder configuration');
         if(folder.role==='share') {
           if(typeof folder.path!=='string'||!path.isAbsolute(folder.path)||path.resolve(folder.path)===path.parse(folder.path).root || await fs.realpath(folder.path)!==path.resolve(folder.path) || !(await fs.lstat(folder.path)).isDirectory()) throw Error('Choose an existing canonical source directory');
-          if(path.resolve(folder.path)===os.homedir() || path.resolve(folder.path).startsWith(this.root+path.sep)) throw Error('Choose a project folder outside the sync data directory');
+          if(path.resolve(folder.path)===os.homedir() || this.layout && path.resolve(folder.path)===this.layout.root || path.resolve(folder.path).startsWith(this.root+path.sep)) throw Error('Choose a project folder outside the sync data directory');
           for(const privateName of ['.aglit-ai','.ssh','.gnupg','.aws','.azure','.kube','.codex','.claude','.config','Library','AppData']) {
             const privateRoot=path.join(os.homedir(),privateName);
             if(path.resolve(folder.path)===privateRoot||path.resolve(folder.path).startsWith(privateRoot+path.sep))throw Error('Private application and credential directories cannot be shared');
           }
         } else if(folder.path!==undefined && (typeof folder.path!=='string' || !path.isAbsolute(folder.path) ||
           await fs.realpath(folder.path)!==path.resolve(folder.path) || !(await fs.lstat(folder.path)).isDirectory() ||
-          path.dirname(path.dirname(path.dirname(path.resolve(folder.path))))!==this.root || path.basename(folder.path)!=='source')) {
+          !(this.layout && (await this.layout.groupAt(scope.ownerId,folder.path)===folder.account_group_id || this.layout.isProjectPath(folder.path,folder.name))) &&
+          (path.dirname(path.dirname(path.dirname(path.resolve(folder.path))))!==this.root || path.basename(folder.path)!=='source'))) {
           throw Error('A replica path must be an existing canonical managed source directory');
         } else if(!folder.source || !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(folder.source.device_id||'') || !id(folder.source.employee_id) || !id(folder.source.folder_id) || !/^[a-f0-9]{64}$/.test(folder.source.identity_fingerprint||'')) throw Error('Valid source connection details are required');
       }
@@ -137,12 +145,19 @@ class FolderSyncCore {
       const others=records.filter(r=>r.employeeId!==scope.employeeId||r.scope.ownerId!==scope.ownerId||r.scope.employeeId!==scope.employeeId);
       if(others.length+folders.length>256)throw Error('This runtime has reached its synchronized-folder limit');
       for(const folder of folders) {
-        const location=this.locations(scope.employeeId,folder.id);
+        let location=this.locations(scope.employeeId,folder.id);
         const existing=await json(location.config,null);
         if(existing && (existing.profile!==this.profile || existing.scope.ownerId!==scope.ownerId || existing.scope.deviceId!==scope.deviceId || existing.scope.employeeId!==scope.employeeId)) throw Error('Folder belongs to a different runtime or owner');
         if(existing && existing.folder.role!==folder.role) throw Error('Create a new folder when changing its direction');
         if(existing && folder.role==='follow' && JSON.stringify(existing.folder.source)!==JSON.stringify(folder.source)) throw Error('Create a new folder when changing its source');
         await this.authorize(scope);
+        if(this.layout) {
+          const key=scope.employeeId+'/'+folder.id;
+          const source=await this.layout.prepare({version:1,profile:this.profile,employeeId:scope.employeeId,scope,folder},{...location,source:path.join(location.base,'source')},this.jobs.has(key)&&this.projectSources.has(key),ignored);
+          this.projectSources.set(key,source);
+          if(folder.path)folder.path=source;
+          location=this.locations(scope.employeeId,folder.id);
+        }
         for(const dir of [location.source,location.state,location.recovery,location.blocks,location.logs]) await directory(dir);
         if(!existing&&folder.role==='follow')await atomic(location.receipt,JSON.stringify({files:{},initializing:true}));
         await atomic(location.config,JSON.stringify({version:1,profile:this.profile,employeeId:scope.employeeId,scope,folder}));

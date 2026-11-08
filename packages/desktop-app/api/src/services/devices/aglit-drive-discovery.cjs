@@ -4,7 +4,7 @@ const path = require('node:path');
 const os = require('node:os');
 const {promisify} = require('node:util');
 const run = promisify(require('node:child_process').execFile);
-const {folderSyncRoot} = require('./folder-sync-storage.cjs');
+const {aglitDriveRoot} = require('./folder-sync-storage.cjs');
 const {functions:windowsFunctions,script:windowsScript} = require('./aglit-drive-windows.cjs');
 const macScript = require('./aglit-drive-macos.cjs');
 
@@ -13,7 +13,7 @@ const macScript = require('./aglit-drive-macos.cjs');
 function createDriveDiscovery(options = {}) {
  const platform = options.platform ?? process.platform, home = options.home ?? os.homedir();
  const io = options.fs ?? fs, execute = options.run ?? run;
- const root = folderSyncRoot(home);
+ const root = aglitDriveRoot(home);
  let pending;
  return function setup() {
   if (pending) return pending;

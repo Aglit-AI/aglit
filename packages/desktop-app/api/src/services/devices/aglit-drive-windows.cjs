@@ -31,6 +31,9 @@ function Set-AglitShortcut([string]$file, [string]$target, [string]$arguments) {
  $shell = New-Object -ComObject WScript.Shell
  if (Test-Path -LiteralPath $file) {
   $existing = $shell.CreateShortcut($file)
+  if ($existing.Description -eq 'Aglit Drive' -and $existing.TargetPath -ieq (Join-Path $target 'folder-sync') -and $existing.Arguments -eq '' -and $arguments -eq '') {
+   $existing.TargetPath = $target; $existing.Save(); return 'updated'
+  }
   if ($existing.TargetPath -ine $target -or $existing.Arguments -cne $arguments) { return 'collision' }
   return 'unchanged'
  }
@@ -53,7 +56,7 @@ function Set-AglitStartupShortcut([string]$file, [string]$target, [string]$argum
  if (Test-Path -LiteralPath $file -PathType Leaf) {
   $link = (New-Object -ComObject WScript.Shell).CreateShortcut($file)
   if ($link.Description -eq 'Aglit Drive' -and $link.TargetPath -ieq $target -and
-      $link.Arguments -match '^[SAGVWXYZ]: "([^"]+)"$' -and $matches[1] -ieq $root) {
+      $link.Arguments -match '^[SAGVWXYZ]: "([^"]+)"$' -and ($matches[1] -ieq $root -or $matches[1] -ieq (Join-Path $root 'folder-sync'))) {
    if ($link.Arguments -cne $arguments) { $link.Arguments = $arguments; $link.Save(); return 'updated' }
   }
  }
@@ -73,8 +76,25 @@ $label = {param($letter)
  $key = Join-Path $lettersKey ($letter + '\DefaultLabel')
  if (Test-Path -LiteralPath $key) { (Get-Item -LiteralPath $key).GetValue('') }
 }
-$letter = Select-AglitDrive $root $query $label
 $subst = Join-Path $env:SystemRoot 'System32\subst.exe'
+# Retarget only our signed-in user's exact old mapping and owned startup link.
+$startup = [Environment]::GetFolderPath('Startup')
+$startupFile = if ($startup) { Join-Path $startup 'Aglit Drive.lnk' }
+if ($startupFile -and (Test-Path -LiteralPath $startupFile -PathType Leaf)) {
+ $owned = (New-Object -ComObject WScript.Shell).CreateShortcut($startupFile)
+ $legacy = Join-Path $root 'folder-sync'
+ if ($owned.Description -eq 'Aglit Drive' -and $owned.TargetPath -ieq $subst -and $owned.Arguments -match '^([SAGVWXYZ]): "([^"]+)"$' -and $matches[2] -ieq $legacy) {
+  $oldLetter = $matches[1]
+  $oldTarget = Get-AglitDriveTarget $oldLetter
+  if ($oldTarget -and $oldTarget.TrimEnd('\') -ieq ('\??\' + $legacy) -and (& $label $oldLetter) -eq 'Aglit Drive') {
+   & $subst ($oldLetter + ':') /D | Out-Null
+   if ($LASTEXITCODE -ne 0) { throw 'Cannot replace old Aglit Drive mapping' }
+   & $subst ($oldLetter + ':') $root | Out-Null
+   if ($LASTEXITCODE -ne 0) { & $subst ($oldLetter + ':') $legacy | Out-Null; throw 'Cannot install flat Aglit Drive mapping' }
+  }
+ }
+}
+$letter = Select-AglitDrive $root $query $label
 $desktop = [Environment]::GetFolderPath('Desktop')
 $desktopStatus = if ($desktop -and (Test-Path -LiteralPath $desktop -PathType Container)) {
  Set-AglitShortcut (Join-Path $desktop 'Aglit Drive.lnk') $root ''
