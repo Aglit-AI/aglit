@@ -59,6 +59,10 @@ async function latest(source:string):Promise<Manifest|null> {
     .map(entry=>entry.name).sort();
   return records.length?readManifest(path.join(source,'versions',records[records.length-1])):null;
 }
+const authorizationIdentity=(evidence:NativeMemoryPublisherEvidence)=>JSON.stringify([
+  evidence.version,evidence.ownerId,evidence.issuer,evidence.clientKeyFingerprint,evidence.sessionId,
+  evidence.signingPublicKey,evidence.encryptionPublicKey,evidence.nativeDeviceId??null,evidence.enrollment??null,
+]);
 const head=(value:Manifest|null):Head=>value?{
   generation:value.generation,source_version:value.source_version,digest:value.digest}:{...empty};
 function documents(value:unknown):Document[] {
@@ -146,6 +150,11 @@ export async function dispatchCodexMemorySnapshot(storage:FileStorageManager,bod
     if(input.operation==='head') {
       if(Object.keys(input).sort().join(',')!=='mini_source,operation,version')throw fail();
       await principal.assertCurrent();
+      // A restored client can keep its key/session while receiving a renewed
+      // issuer certificate. Force one complete generation with the current
+      // authenticated evidence, even when the native Markdown is unchanged.
+      if(before&&authorizationIdentity(before.evidence)!==authorizationIdentity(principal))
+        return {...head(before),digest:null};
       if(before)try{await verifyGeneration(source,before);}catch{return {...head(before),digest:null};}
       return head(before);
     }
