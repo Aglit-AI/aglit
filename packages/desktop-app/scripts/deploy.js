@@ -2091,7 +2091,7 @@ async function packageInstallers({ noSign = false, version = '', standardArchive
     // Public releases select only their closed installer asset, never builder scratch executables.
     const installerNames = githubRelease
       ? require('../../../scripts/deploy/github-package-contract.cjs')
-        .assetNames(version, 'win', 'desktop-app').filter(name => name.endsWith('.exe'))
+        .assetNames(version, 'win', 'desktop-app', desktopEnvironment).filter(name => name.endsWith('.exe'))
       : undefined;
     ensureWindowsBlockmaps(releaseDir, { installerNames });
     validateWindowsReleaseArtifacts(releaseDir, {
