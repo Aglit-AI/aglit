@@ -96,7 +96,10 @@ export class LinuxComputer {
     if (!response.result || typeof response.result !== 'object' || Array.isArray(response.result)) throw new Error('Invalid Linux response');
     return response.result;
   }
-  async syncStorage(operation: unknown) { await this.ready(); return this.rawRequest('sync',{operation}); }
+  async syncStorage(operation: unknown) {
+    if (this.nativeAndroid) throw Error('This Android native runtime needs a sync-storage update before mini computer projects can synchronize');
+    await this.ready(); return this.rawRequest('sync',{operation});
+  }
   readonly workspace: ComputerWorkspace = {
     list: async path => {
       const result = await this.request('list', { path: resolveWorkspacePath(path) });

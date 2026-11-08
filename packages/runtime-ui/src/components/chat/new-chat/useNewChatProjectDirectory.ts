@@ -47,12 +47,11 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
         const data = result.data;
         if (!result.success || !data || !('projects' in data) || !Array.isArray(data.projects)) throw Error('Unable to restore shared project selection. Your local choice is retained.');
         const remote = data.projects.filter((value):value is string => typeof value === 'string' && value.length > 0 && value.length <= 4096);
-        const unavailable = 'selection_unavailable' in data && data.selection_unavailable === true;
         // A choice made in this UI belongs to this device. Other devices may
         // register projects, but must not replace this device's remembered choice.
         const selected = read(scope) ?? remote[0] ?? null;
         const projects = [...new Set([...(selected?[selected]:[]),...remote,...readProjects(scope)])];
-        persist(selected,projects); setFailure({scope,error:unavailable?'Your last selected project is not available on this computer yet.':''});
+        persist(selected,projects); setFailure({scope,error:''});
       } catch { if (current && version === revision.current) setFailure({scope,error:'Project selection is saved on this device. Sharing it is temporarily unavailable.'}); }
     };
     void load();

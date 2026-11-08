@@ -34,7 +34,12 @@ export function createMobileProjectSync(getContext: () => NativeDeviceAssetConte
   };
   return {
     async list(employeeId:string, deviceId?:string, teamId?:string):Promise<RuntimeApi.FolderSyncSettings> {
-      if (deviceId) return (await inventory(deviceId,teamId)).settings;
+      if (deviceId) {
+        const source=await inventory(deviceId,teamId);
+        if(source.employeeId!==employeeId) throw Error('Original project source employee required');
+        return source.settings;
+      }
+      const account=getContext();
       const folders:RuntimeApi.FolderSyncFolderView[]=[];
       let unavailable=false;
       const controller = new AbortController(), timer = setTimeout(()=>controller.abort(),12000);
@@ -47,9 +52,11 @@ export function createMobileProjectSync(getContext: () => NativeDeviceAssetConte
         }
       };
       try { await Promise.all([discover(),discover(),discover()]); } finally { clearTimeout(timer); }
+      const current=getContext();
+      if(!account.accountId || current.accountId!==account.accountId || current.scopeId!==account.scopeId) throw Error('Project synchronization account changed');
       const unique=new Map<string,RuntimeApi.FolderSyncFolderView>();
       for(const folder of folders) if(!unique.has(folder.account_group_id!) || folder.role==='share') unique.set(folder.account_group_id!,folder);
-      return {employee_id:employeeId,folders:[...unique.values()],...(unavailable?{account_error:'Some project source computers are unavailable. Existing copies are retained.'}:{})};
+      return {employee_id:employeeId,folders:[...unique.values()].sort((a,b)=>a.name.localeCompare(b.name)||a.id.localeCompare(b.id)),...(unavailable?{account_error:'Some project source computers are unavailable. Existing copies are retained.'}:{})};
     },
     async exchange(deviceId:string, employeeId:string, input:RuntimeApi.FolderSyncExchangeInput, teamId?:string) {
       const source=await inventory(deviceId,teamId);
