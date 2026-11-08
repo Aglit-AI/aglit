@@ -2,7 +2,7 @@
  * System Events is not involved in bringing an already captured window forward. */
 export function macNativeWindowFocusScript(target: {
   windowId: number; processId: number; appId: string;
-}, diagnostics = false): string {
+}, diagnostics = false, performFocus = true): string {
   if (!Number.isSafeInteger(target.windowId) || target.windowId <= 0 || target.windowId > 0xffffffff ||
       !Number.isSafeInteger(target.processId) || target.processId <= 0 || target.processId > 0x7fffffff ||
       !/^[A-Za-z0-9_.-]{1,180}$/.test(target.appId)) {
@@ -55,6 +55,17 @@ function focusExactWindow() {
   if (!selected || !current() || $.AXUIElementSetMessagingTimeout(selected, 0.25) !== 0) return false;
   const selectedPid = Ref();
   if ($.AXUIElementGetPid(selected, selectedPid) !== 0 || Number(selectedPid[0]) !== target.processId) return false;
+  if (!${JSON.stringify(performFocus)}) {
+    phase = 'verify_focused_window';
+    if (!current()) return false;
+    const front = $.NSWorkspace.sharedWorkspace.frontmostApplication;
+    const focused = Ref();
+    if (!front || Number(front.processIdentifier) !== target.processId ||
+        $.AXUIElementCopyAttributeValue(ax, $('AXFocusedWindow'), focused) !== 0) return false;
+    const number = Ref();
+    return $._AXUIElementGetWindow(ObjC.castRefToObject(focused[0]), number) === 0 &&
+      Number(number[0]) === target.windowId && current();
+  }
   phase = 'raise';
   // AXRaise/activation receipts can be false for an already focused protected window.
   // Only the exact OS focused-window observation below establishes success.

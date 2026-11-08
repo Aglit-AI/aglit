@@ -87,7 +87,8 @@ export async function bootstrapOriginalHostPasswords(input: Record<string,string
         appId:'com.apple.Passwords',processId:challenge.prompt.pid,windowId:challenge.prompt.window_id,
         windowBounds:exact[0].bounds,systemPrompt:true,maxDepth:3,includeAttributes:true});
       if(!observation.success)throw Error('Original native observation unavailable');
-      return {status:'verified_original_passwords_unlock',capabilityVersion:1,readinessProbeVersion:1,guardedNativeInputReady:true,readiness:observation.systemPromptReadiness,readinessDiagnostic:observation.systemPromptReadinessDiagnostic,credentialConsumed:false};
+      const focusAdmission=await new MacOSDesktopAutomation().inspectWindowFocus(challenge.prompt.window_id,'com.apple.Passwords',challenge.prompt.pid);
+      return {status:'verified_original_passwords_unlock',capabilityVersion:1,readinessProbeVersion:1,guardedNativeInputReady:true,focusAdmission,readiness:observation.systemPromptReadiness,readinessDiagnostic:observation.systemPromptReadinessDiagnostic,credentialConsumed:false};
     }
     const directory=fs.realpathSync(path.join(PathManager.getUserDataPath(),'ipc'));
     const folder=fs.statSync(directory);
