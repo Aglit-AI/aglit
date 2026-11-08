@@ -1,3 +1,4 @@
+import { acquireCodexMemorySnapshotRoots } from './codex-memory-snapshot-service';
 import { authorizedGlobalCodexMemoryRoot } from './codex-global-memory-sharing';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -11,7 +12,8 @@ import { resolveCodexMemoryHarness, readCodexMemoryValidationHarness } from './c
 import { validateCodexMemorySearchQuery, validateCodexMemoryReadQuery,
   type CodexMemorySearchMatch } from './codex-federated-memories';
 
-interface Root { prefix: string; path: string; assertCurrent(): Promise<void> }
+interface Root { prefix: string; path: string; assertCurrent(): Promise<void>;
+  projectPath?(relative:string):string|null; restorePath?(relative:string):string|null }
 function originalDirectory(directory: string): boolean {
   try {
     const stat = fs.lstatSync(directory);
@@ -34,6 +36,9 @@ async function roots(storage: FileStorageManager, assertAccount: () => Promise<v
   // caller-controlled home selector, SQLite access, or imported auth/config.
   const global = await authorizedGlobalCodexMemoryRoot(storage);
   if (global) append(global.path, 'global', async () => { await assertAccount(); await global.assertCurrent(); });
+  const replicas=await acquireCodexMemorySnapshotRoots(storage,signal);
+  found.push(...replicas.roots);truncated ||= replicas.truncated;
+  try {
   const employees = await container.resolve(EmployeeManagementService).getAllAgents(true);
   for (const employee of employees.slice(0, 64)) {
     if (signal.aborted || found.length >= 64) { truncated = true; break; }
@@ -60,7 +65,8 @@ async function roots(storage: FileStorageManager, assertAccount: () => Promise<v
   }
   if (employees.length > 64) truncated = true;
   await assertAccount();
-  return { roots: found.slice(0, 64), truncated };
+  return { roots: found.slice(0, 64), truncated,release:replicas.release };
+  } catch(error) {await replicas.release();throw error;}
 }
 function retrieve(reader: string, root: string, operation: string, query: unknown, signal: AbortSignal): Promise<any> {
   const input = JSON.stringify({ version: 1, operation, query });
@@ -125,31 +131,41 @@ export async function dispatchCodexMemoryDeviceRequest(
     if (parentSignal?.aborted || current.ownerId !== owner.ownerId || current.sessionId !== owner.sessionId)
       throw Error('Native memory account changed');
   };
+  let release: (()=>Promise<void>)|undefined;
   try {
     const harness = readCodexMemoryValidationHarness(storage.userDataPath, owner.ownerId, owner.sessionId ?? null)
       ?? resolveCodexMemoryHarness(storage.userDataPath);
     if (!harness) throw Error('Verified native Codex memory reader is not installed');
     const inventory = await roots(storage, assertAccount, abort.signal);
+    release=inventory.release;
     if (input.operation === 'read') {
       const read = query as { path: string };
       const root = inventory.roots.find(root => read.path.startsWith(root.prefix + '/'));
       if (!root) throw Error('Original native memory document unavailable');
       const relative = read.path.slice(root.prefix.length + 1);
+      const nativePath=root.projectPath?root.projectPath(relative):relative;
+      if(nativePath===null)throw Error('Native memory document unavailable');
       await root.assertCurrent();
-      const result = await retrieve(harness.reader, root.path, 'read', { ...query, path: relative }, abort.signal);
+      const result = await retrieve(harness.reader, root.path, 'read', { ...query, path: nativePath }, abort.signal);
       await root.assertCurrent();
-      if (result.path !== relative) throw Error('Native memory document changed');
+      if (result.path !== nativePath) throw Error('Native memory document changed');
       return { ...result, path: read.path };
     }
     const search = query as import('./codex-federated-memories').CodexMemorySearchQuery;
-    const qualified = search.path === 'global' || search.path === 'agents' ||
-      search.path?.startsWith('global/') || search.path?.startsWith('agents/');
-    const selectedRoots = inventory.roots.flatMap(root => {
-      if (!qualified || !search.path) return [{ root, query: search }];
+    const qualified = search.path === 'global' || search.path === 'agents' || search.path === 'replicas' ||
+      search.path?.startsWith('global/') || search.path?.startsWith('agents/') || search.path?.startsWith('replicas/');
+    const selectedRoots = inventory.roots.flatMap<{root:Root;query:typeof search}>(root => {
+      if (!qualified || !search.path) {
+        const relative=search.path&&root.projectPath?root.projectPath(search.path):search.path;
+        return relative===null?[]:[{root,query:{...search,path:relative}}];
+      }
       if (search.path === root.prefix || root.prefix.startsWith(search.path + '/'))
         return [{ root, query: { ...search, path: null } }];
-      if (search.path.startsWith(root.prefix + '/'))
-        return [{ root, query: { ...search, path: search.path.slice(root.prefix.length + 1) } }];
+      if (search.path.startsWith(root.prefix + '/')) {
+        const relative=search.path.slice(root.prefix.length+1);
+        const projected=root.projectPath?root.projectPath(relative):relative;
+        return projected===null?[]:[{root,query:{...search,path:projected}}];
+      }
       return [];
     });
     const matches: CodexMemorySearchMatch[] = [];
@@ -168,7 +184,9 @@ export async function dispatchCodexMemoryDeviceRequest(
           for (const match of result.matches.slice(0, 200) as CodexMemorySearchMatch[]) {
             if (!match || typeof match.path !== 'string' || typeof match.content !== 'string' ||
                 match.content.length > 32768) { truncated = true; continue; }
-            const candidate = { ...match, path: root.prefix + '/' + match.path };
+            const logical=root.restorePath?root.restorePath(match.path):match.path;
+            if(logical===null){truncated=true;continue;}
+            const candidate = { ...match, path: root.prefix + '/' + logical };
             const encodedBytes = Buffer.byteLength(JSON.stringify(candidate), 'utf8');
             if (bytes + encodedBytes > 192 * 1024) { truncated = true; continue; }
             bytes += encodedBytes;
@@ -185,6 +203,7 @@ export async function dispatchCodexMemoryDeviceRequest(
     truncated ||= matches.length > max;
     return { matches: matches.slice(0, max), truncated };
   } finally {
+    await release?.();
     clearTimeout(timer);
     parentSignal?.removeEventListener('abort', cancel);
     abort.abort();

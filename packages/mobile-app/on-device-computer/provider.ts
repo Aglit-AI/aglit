@@ -83,6 +83,7 @@ type NativeCodex = {
   accounts?(namespace: string): Promise<unknown>;
   selectAccount?(namespace: string, id: string): Promise<void>;
   writeMemory?(namespace: string, name: string, text: string, expectedText: string): Promise<void>;
+  memoryRequest?(namespace:string,envelopeJSON:string):Promise<string>;
   readMemories?(namespace: string): Promise<import('@aglit-ai/types').RuntimeApi.GetAgentCodexMemoriesOutput>;
   openSignIn(url: string): Promise<void>; closeSignIn(): void; finishSignIn(url: string): Promise<void>;
   available: boolean; start(namespace: string): Promise<void>; send(message: string): Promise<void>; stop(): void;
@@ -387,6 +388,46 @@ export class MobileCodexAdapter {
     this.clear();
   }
 
+  private async nativeMemorySnapshot() {
+    const selected=this.selection?.(),namespace=selected?.namespace;
+    if(selected?.provider!=='codex'||!namespace||!connection.isBound(namespace)||!native?.memoryRequest)
+      throw new Error('Update the mobile app to share native Codex memories.');
+    const generation=connection.generation;
+    const encoded=await native.memoryRequest(namespace,JSON.stringify({version:1,operation:'snapshot',query:{}}));
+    if(generation!==connection.generation||!connection.isBound(namespace)||this.selection?.().namespace!==namespace||
+      typeof encoded!=='string'||encoded.length>16*1024*1024)throw new Error('Native memory account changed');
+    const result=JSON.parse(encoded);
+    if(result.version!==1||result.error||result.result?.complete!==true||!Array.isArray(result.result.documents))
+      throw new Error('Native memory snapshot unavailable');
+    return result.result as {complete:true;documents:{path:string;content:string}[]};
+  }
+  /** Native settings consent callback only; never map this method into nativeRuntime
+   * or the employee/model tool catalogue. */
+  prepareNativeMemorySharing() {
+    this.bindSelection();
+    const selected=this.selection?.(),memories=selected?.sharedModels?.memories;
+    if(selected?.provider!=='codex'||!selected.namespace||!memories||!native?.memoryRequest)
+      throw new Error('Native Codex memory sharing unavailable.');
+    const namespace=selected.namespace,generation=connection.generation;
+    // Capture account ownership before showing native consent, then revalidate
+    // it when the native Share button is pressed and after every async boundary.
+    const adopt=memories.prepareAdoption(namespace);
+    return async()=>{
+      if(generation!==connection.generation||this.selection?.().namespace!==namespace)throw new Error('Native account changed');
+      await connection.open();
+      const openedGeneration=connection.generation;
+      await this.nativeMemorySnapshot();
+      if(openedGeneration!==connection.generation||this.selection?.().namespace!==namespace)throw new Error('Native account changed');
+      await adopt();
+      await memories.publish(namespace,()=>this.nativeMemorySnapshot(),true);
+    };
+  }
+  private publishNativeMemories() {
+    const selected=this.selection?.();
+    if(selected?.provider!=='codex'||!selected.namespace||!selected.sharedModels?.memories||!native?.memoryRequest)return;
+    void selected.sharedModels.memories.publish(selected.namespace,()=>this.nativeMemorySnapshot()).catch(()=>{});
+  }
+
   async updateMemory(input: { name: string; text: string; expectedText: string }) {
     this.bindSelection();
     if (connection.provider !== 'codex' || !native?.writeMemory) throw new Error('Update the mobile app to edit native Codex memories.');
@@ -678,6 +719,8 @@ export class MobileCodexAdapter {
   private runNativeTurn(threadId: string, signal: AbortSignal, visible: boolean,
     mode: { text: string; observeTurnId?: never } | { observeTurnId: string; text?: never },
     timing?: MobileTurnTiming, execution?: MobileComputerExecution): Promise<string> {
+    const generation=connection.generation,namespace=this.selection?.().namespace;
+    const memoryBackend=this.session?.employeeTool?.sharedModels?.memories??this.selection?.().sharedModels?.memories;
     return runCodexTurn<MobileProviderEvent>({
       harness: this.harness, threadId, clientUserMessageId: this.session?.clientMessageId, ...mode, signal,
       timeoutMs: MOBILE_TOOL_APPROVAL_TIMEOUT_MS + 120000,
@@ -701,6 +744,19 @@ export class MobileCodexAdapter {
       handleServerRequest: visible ? async (envelope, toolSignal, publish) => {
         if (envelope.method !== 'item/tool/call') return undefined;
         const params = envelope.params;
+        if(params.namespace==='aglit_memory_backend') {
+          try {
+            if(!memoryBackend||generation!==connection.generation||
+              namespace!==this.selection?.().namespace||params.threadId!==threadId||
+              !['search','read'].includes(params.tool))throw new Error('Native memory callback unavailable');
+            toolSignal.throwIfAborted();
+            const result=await memoryBackend.backend(params.tool,params.arguments,toolSignal);
+            if(generation!==connection.generation||namespace!==this.selection?.().namespace)throw new Error('Native account changed');
+            return {contentItems:[{type:'inputText',text:JSON.stringify(result)}],success:true};
+          } catch {
+            return {contentItems:[{type:'inputText',text:'Native memory backend unavailable'}],success:false};
+          }
+        }
         let text: string, success = true;
         let input: ExecuteOnDeviceComputerToolInput | undefined;
         let toolReason: string | undefined;
@@ -783,6 +839,6 @@ export class MobileCodexAdapter {
         this.event({ role: 'tool', text: text.slice(0, 4000) });
         return { contentItems: [{ type: 'inputText', text: formatMobileToolData(text) }], success };
       } : undefined,
-    });
+    }).finally(()=>this.publishNativeMemories());
   }
 }

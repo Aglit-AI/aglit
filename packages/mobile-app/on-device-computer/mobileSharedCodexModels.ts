@@ -1,10 +1,12 @@
 import { createRuntimeApiClient, RuntimeApiEndpoint } from '@aglit-ai/types';
 import * as Crypto from 'expo-crypto';
+import { createMobileCodexMemories } from './mobileCodexMemories';
+import type { MobileEmployee } from './personalTeamTasks';
 import { performVerifiedMobileDeviceRequest, type NativeDeviceAssetContext } from '../utils/verifiedMobileDeviceRequest';
 
 export type SharedCodexTokens = { accessToken: string; chatgptAccountId: string };
 export type MobileSharedCodexModels = ReturnType<typeof createMobileSharedCodexModels>;
-type Employee = { id: string; name: string };
+type Employee = MobileEmployee;
 const validId = (value: unknown, maximum = 256): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= maximum && !/[\x00-\x20\x7f]/.test(value);
 
@@ -43,6 +45,7 @@ export function createMobileSharedCodexModels(
     return models.map((row: any) => ({ id: row.id as string, name: row.name as string, provider: 'codex' as const }));
   };
   return {
+    memories:createMobileCodexMemories(getContext,roster,ensureSession),
     catalog,
     async connections() {
       // Reuse native pins/enrollment even when login restored no live device session.
