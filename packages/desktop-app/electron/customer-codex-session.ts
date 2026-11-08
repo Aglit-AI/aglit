@@ -17,7 +17,7 @@ export class CustomerCodexLegacySessionError extends Error {
   readonly code='CUSTOMER_CODEX_LEGACY_SESSION_PRESERVED';
   constructor(){super('Stop the original guest runtime and retry the AI connection. Existing login data is preserved; remaining legacy data requires recovery.')}
 }
-type Dependencies={home:string;binding:string;legacyRoots:readonly string[];assertOwner():Promise<unknown>;credential():Buffer;rotateCredential(bytes:Buffer):void};
+type Dependencies={home:string;binding:string;legacyRoots:readonly string[];assertOwner():Promise<unknown>;credential():Buffer|Promise<Buffer>;rotateCredential(bytes:Buffer):void};
 type Session={binding:string;home:string;references:number;closing?:Promise<void>;assertCurrent():Promise<void>;credential():Promise<Buffer>;refresh():Promise<boolean>;close():Promise<void>};
 export type CustomerCodexSession={readonly home:string;assertCurrent():Promise<void>;credential():Promise<Buffer>;refresh():Promise<boolean>;close():Promise<void>};
 
@@ -59,21 +59,21 @@ export async function acquireCustomerCodexSession(deps:Dependencies):Promise<Cus
     try{
       const lock=fs.fstatSync(fd),named=fs.lstatSync(file);
       if(!lock.isFile()||lock.uid!==process.getuid?.()||lock.nlink!==1||(lock.mode&0o777)!==0o600||lock.size!==0||lock.dev!==named.dev||lock.ino!==named.ino||fs.realpathSync(file)!==file)throw unavailable();
-      const initial=deps.credential();let accountId:string|undefined;
+      const initial=await deps.credential();let accountId:string|undefined;
       const validate=(bytes:Buffer)=>parseCustomerCodexSessionCredential(bytes,accountId);
       try{accountId=validate(initial).account_id}finally{initial.fill(0)}
       const assertCurrent=async()=>{if(closed)throw unavailable();await deps.assertOwner();const d=fs.lstatSync(deps.home),s=fs.lstatSync(file),held=fs.fstatSync(fd);if(d.dev!==directory.dev||d.ino!==directory.ino||d.uid!==directory.uid||d.mode!==directory.mode||fs.realpathSync(deps.home)!==deps.home||s.dev!==lock.dev||s.ino!==lock.ino||held.dev!==lock.dev||held.ino!==lock.ino||s.uid!==lock.uid||s.nlink!==1||s.mode!==lock.mode||s.size!==0)throw unavailable()};
       const refresh=()=>pending??=(async()=>{
         await assertCurrent();
-        const current=deps.credential();try{validate(current)}finally{current.fill(0)}
+        const current=await deps.credential();try{validate(current)}finally{current.fill(0)}
         const passed=await refreshCustomerCodexSession(deps.home,async bytes=>{
           await assertCurrent();validate(bytes);deps.rotateCredential(bytes);
-          const saved=deps.credential();try{validate(saved);if(createHash('sha256').update(saved).digest('hex')!==createHash('sha256').update(bytes).digest('hex'))throw unavailable()}finally{saved.fill(0)}
+          const saved=await deps.credential();try{validate(saved);if(createHash('sha256').update(saved).digest('hex')!==createHash('sha256').update(bytes).digest('hex'))throw unavailable()}finally{saved.fill(0)}
         });
         await assertCurrent();return passed;
       })().finally(()=>{pending=undefined});
       state={binding:deps.binding,home:deps.home,references:0,assertCurrent,refresh,
-        async credential(){await assertCurrent();if(pending)await pending;let bytes=deps.credential();try{const tokens=validate(bytes);if(codexAccessTokenExpiresSoon(tokens.access_token)){bytes.fill(0);if(!await refresh())throw unavailable();bytes=deps.credential();validate(bytes)}return bytes}catch{bytes.fill(0);throw unavailable()}},
+        async credential(){await assertCurrent();if(pending)await pending;let bytes=await deps.credential();try{const tokens=validate(bytes);if(codexAccessTokenExpiresSoon(tokens.access_token)){bytes.fill(0);if(!await refresh())throw unavailable();bytes=await deps.credential();validate(bytes)}return bytes}catch{bytes.fill(0);throw unavailable()}},
         async close(){await pending?.catch(()=>undefined);closed=true;fs.closeSync(fd)},
       };
       registry.set(deps.home,state);

@@ -1,8 +1,8 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path');
-const {execFileSync}=require('node:child_process');
+const {spawn}=require('node:child_process');
 const unavailable=()=>Error('Original account credential unavailable');
-function windowsAccountCustody(home,file){
+async function windowsAccountCustody(home,file){
  const script=String.raw`$ErrorActionPreference='Stop'
 $r=[Console]::In.ReadToEnd()|ConvertFrom-Json
 $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
@@ -30,19 +30,37 @@ foreach($p in @($r.home,$r.file)) {
 }
 [Console]::Write('private')`;
  const powershell=path.join(process.env.SystemRoot||'C:\\Windows','System32/WindowsPowerShell/v1.0/powershell.exe');
- let result;try{result=execFileSync(powershell,['-NoLogo','-NoProfile','-NonInteractive','-Command',script],
-  {input:JSON.stringify({home,file}),encoding:'utf8',windowsHide:true,timeout:10000,maxBuffer:4096,stdio:['pipe','pipe','pipe'],env:{...process.env,PSModulePath:path.join(path.dirname(powershell),'Modules')}});}catch{throw unavailable();}
- if(result!=='private')throw unavailable();
+ await new Promise((resolve,reject)=>{
+  const child=spawn(powershell,['-NoLogo','-NoProfile','-NonInteractive','-Command',script],
+   {windowsHide:true,stdio:['pipe','pipe','pipe'],env:{...process.env,PSModulePath:path.join(path.dirname(powershell),'Modules')}});
+  let settled=false,output='',errorBytes=0;
+  const finish=error=>{
+   if(settled)return;settled=true;clearTimeout(timer);
+   if(error){child.stdin.destroy();child.stdout.destroy();child.stderr.destroy();child.kill();reject(unavailable());}
+   else resolve();
+  };
+  // A synchronous spawn can remain in libuv after its child exits. Keep the
+  // deadline on the app's event loop and do not await inherited pipe closure.
+  const timer=setTimeout(()=>finish(true),10000);
+  child.once('error',()=>finish(true));
+  child.stdin.on('error',()=>finish(true));
+  child.stdout.on('error',()=>finish(true));
+  child.stderr.on('error',()=>finish(true));
+  child.stdout.on('data',chunk=>{output+=chunk.toString('utf8');if(output.length>4096)finish(true);});
+  child.stderr.on('data',chunk=>{errorBytes+=chunk.length;if(errorBytes>4096)finish(true);});
+  child.once('close',(code,signal)=>finish(code!==0||Boolean(signal)||output!=='private'));
+  child.stdin.end(JSON.stringify({home,file}));
+ });
 }
 /** Read the original OS user's account in place. No credential copying, ACL
  * mutation, login, refresh or fallback to a different account is performed. */
-function readComputerUseAccountCredential(home){
+async function readComputerUseAccountCredential(home){
  const file=path.join(home,'auth.json');
  const same=(a,b)=>process.platform==='win32'?a.toLowerCase()===b.toLowerCase():a===b;
  if(!path.isAbsolute(home)||!same(fs.realpathSync(home),home)||!same(fs.realpathSync(file),file))throw unavailable();
  const parent=fs.lstatSync(home),named=fs.lstatSync(file);
  if(!parent.isDirectory()||parent.isSymbolicLink()||!named.isFile()||named.isSymbolicLink()||named.nlink!==1||named.size<1||named.size>1048576)throw unavailable();
- if(process.platform==='win32')windowsAccountCustody(home,file);
+ if(process.platform==='win32')await windowsAccountCustody(home,file);
  else if(parent.uid!==process.getuid()||parent.mode&0o022||named.uid!==process.getuid()||named.mode&0o077)throw unavailable();
  const fd=fs.openSync(file,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0));let bytes;
  try{
@@ -50,7 +68,7 @@ function readComputerUseAccountCredential(home){
   if(before.dev!==named.dev||before.ino!==named.ino||before.size!==named.size)throw unavailable();
   bytes=fs.readFileSync(fd);const after=fs.fstatSync(fd),current=fs.lstatSync(file),directory=fs.lstatSync(home);
   if(after.size!==before.size||after.mtimeMs!==before.mtimeMs||after.ctimeMs!==before.ctimeMs||current.dev!==before.dev||current.ino!==before.ino||current.nlink!==1||directory.dev!==parent.dev||directory.ino!==parent.ino)throw unavailable();
-  if(process.platform==='win32')windowsAccountCustody(home,file);
+  if(process.platform==='win32')await windowsAccountCustody(home,file);
   else if(current.uid!==process.getuid()||current.mode&0o077||directory.uid!==process.getuid()||directory.mode&0o022)throw unavailable();
   return bytes;
  }catch(error){bytes?.fill(0);throw error;}finally{fs.closeSync(fd);}
