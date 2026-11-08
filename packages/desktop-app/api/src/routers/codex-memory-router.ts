@@ -11,12 +11,12 @@ import { dispatchCodexMemoryDeviceRequest } from '../services/provider/codex-mem
 import { readEnrolledAccountDevices, personalDeviceEnrollmentTeam } from '../services/remote/personal-device-enrollment';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { RemoteSessionService } from '../services/remote/remote-session-service';
-import { isEnrolledNativeMemoryClient } from '../services/remote/native-memory-client-enrollment';
+import { isEnrolledNativeMemoryClient, type NativeMemoryEnrollmentFailure } from '../services/remote/native-memory-client-enrollment';
 import { createNativeMemoryPublisherPrincipal } from '../services/remote/native-memory-publisher-principal';
 import { dispatchCodexMemorySnapshot } from '../services/provider/codex-memory-snapshot-service';
 import { validateModelOperation } from './model-connections-router';
 
-type MemoryAdmissionStage='channel'|'schema'|'owner'|'live_session'|'roster'|'client_enrollment'|'publisher'|'dispatch'|'complete';
+type MemoryAdmissionStage='channel'|'schema'|'owner'|'live_session'|'roster'|'client_enrollment'|'publisher'|'dispatch'|'complete'|`client_${NativeMemoryEnrollmentFailure}`;
 const admissionLog=new Map<MemoryAdmissionStage,number>();
 const traceAdmission=(storage:FileStorageManager,stage:MemoryAdmissionStage,outcome:'denied'|'accepted')=>{
   const now=Date.now();if(now-(admissionLog.get(stage)??0)<10000)return;
@@ -81,7 +81,7 @@ export function createCodexMemoryRouter(storage:FileStorageManager) {
         if(!team)throw Error('Codex memory Personal enrollment unavailable');
         const nativeComputer=team.computers.some(computer=>devices.some(device=>device.deviceId===computer.deviceId&&device.publicKeyFingerprint===fingerprint));
         stage='client_enrollment';
-        if(!nativeComputer&&!await isEnrolledNativeMemoryClient(storage,session))
+        if(!nativeComputer&&!await isEnrolledNativeMemoryClient(storage,session,reason=>{stage=`client_${reason}`;}))
           throw Error('Codex memory sender is no longer an enrolled account client');
         cancellation.signal.throwIfAborted();
       };
