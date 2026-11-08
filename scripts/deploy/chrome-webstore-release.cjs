@@ -74,12 +74,14 @@ function decision(candidate, status, prior) {
   const submitted = versions(status.submittedItemRevisionStatus);
   const seen = [...published,...submitted];
   if (seen.some(v=>compareVersion(v,candidate.version)>0)) throw Error('Store has a newer version; candidate is superseded');
+  if (submitted.includes(candidate.version) && !published.includes(candidate.version) && status.submittedItemRevisionStatus?.state === 'CANCELLED')
+    throw Error('This Store version was cancelled; reconcile the matching delivery before retrying');
   if (seen.includes(candidate.version)) {
     if (!prior || prior.archiveSha256 !== candidate.archiveSha256 || prior.contentDigest !== candidate.contentDigest)
       throw Error('Occupied Store version has no matching delivery receipt; inspect before retrying');
     return published.includes(candidate.version) ? 'published' : 'pending';
   }
-  if (status.submittedItemRevisionStatus?.state && status.submittedItemRevisionStatus.state !== 'NOT_SUBMITTED')
+  if (status.submittedItemRevisionStatus?.state && !['NOT_SUBMITTED','CANCELLED'].includes(status.submittedItemRevisionStatus.state))
     throw Error('Another Store submission is active; preserve it and retry after it closes');
   return 'upload';
 }
