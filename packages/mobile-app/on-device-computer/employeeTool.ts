@@ -1,3 +1,4 @@
+import { createMobileProjectSync } from './projectSync';
 import { createMobileSsh, mobileSshDescription } from './mobileSsh';
 import { createMobileSharedCodexModels, type MobileSharedCodexModels } from './mobileSharedCodexModels';
 import { createMobileRemoteManagerTasks } from './remoteManagerTasks';
@@ -52,7 +53,7 @@ function scopedConversation(result: Record<string, unknown>, row: ChatSummary) {
 
 export type MobileEmployeeExecutionMetadata = Readonly<{ riskScore?: number; toolReason?: string }>;
 
-export type MobileEmployeeTool = { inspectEmployee(deviceId:string):Promise<{deviceId:string;employeeId:string}>; removeRegistration(deviceId:string):Promise<void>; reserveTicket?(taskId:string):Promise<string|null>; sharedModels?: MobileSharedCodexModels; ssh: ReturnType<typeof createMobileSsh>; description: string; ensureSession(deviceId: string, signal?: AbortSignal, interactive?: boolean): Promise<void>; execute(input: unknown, signal?: AbortSignal, metadata?: MobileEmployeeExecutionMetadata): Promise<Record<string, unknown>> };
+export type MobileEmployeeTool = { projectSync: ReturnType<typeof createMobileProjectSync>; inspectEmployee(deviceId:string):Promise<{deviceId:string;employeeId:string}>; removeRegistration(deviceId:string):Promise<void>; reserveTicket?(taskId:string):Promise<string|null>; sharedModels?: MobileSharedCodexModels; ssh: ReturnType<typeof createMobileSsh>; description: string; ensureSession(deviceId: string, signal?: AbortSignal, interactive?: boolean): Promise<void>; execute(input: unknown, signal?: AbortSignal, metadata?: MobileEmployeeExecutionMetadata): Promise<Record<string, unknown>> };
 
 /** Uses the signed-in account's existing employee grants and pinned device sessions. */
 export function createMobileEmployeeTool(
@@ -86,6 +87,7 @@ export function createMobileEmployeeTool(
     return {deviceId,employeeId:data.employeeId};
   }
   return {
+    projectSync:createMobileProjectSync(getContext,roster,ensureSession),
     inspectEmployee,
     async removeRegistration(deviceId) {
       const {employeeId}=await inspectEmployee(deviceId);

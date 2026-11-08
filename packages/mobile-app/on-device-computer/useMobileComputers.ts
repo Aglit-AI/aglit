@@ -1,6 +1,7 @@
 import { deleteMobileComputer, mobileComputerDeletionAvailable } from './computerDeletion';
-import { folderSyncStorage, mobileFolderSyncAvailable } from './folderSyncStorage';
+import { mobileFolderSyncAvailable } from './folderSyncStorage';
 import { openComputerPersistence } from './persistence';
+import { getLocalComputer } from './localHost';
 import { LinuxComputer } from './linuxComputer';
 import { AppState, Linking, Platform } from 'react-native';
 import { getInitialMobileLaunchURL, mobileBrowserLinkURL, type MobileBrowserLinkRequest } from './browserLinks';
@@ -139,9 +140,10 @@ export function useMobileComputers(accountId: string | null, automatic: boolean,
     const current = () => { if (scope.current !== accountScope) throw new Error('Mobile account changed'); };
     const syncCurrent = () => { current(); if (AppState.currentState !== 'active') throw Error('Return to Aglit to resume file synchronization'); };
     let sync: Promise<{ io(input: unknown): Promise<unknown>; binding: { ownerId: string; deviceId: string; profile: string } }> | undefined;
-    const getSync = () => sync ??= registry.defaultComputer().then(async ref => {
+    const getSync = () => sync ??= (active ? Promise.resolve(active) : registry.defaultComputer()).then(async ref => {
       current(); const storage = await openComputerPersistence(ref); current();
-      return { ...folderSyncStorage(ref, syncCurrent), binding: { ownerId: ref.accountNamespace, deviceId: storage.deviceId, profile: ref.accountNamespace + ':' + ref.id } };
+      const runtime = await getLocalComputer(ref); current();
+      return { io:async (input:unknown)=>{syncCurrent();const result=await runtime.syncStorage(input);syncCurrent();return result;}, binding: { ownerId: ref.accountNamespace, deviceId: storage.deviceId, profile: ref.accountNamespace + ':' + ref.id } };
     });
     return { version: 1, kind: 'mobile-computers',
       ...(accountId !== DEVICE_LOCAL_COMPUTER_SCOPE && mobileFolderSyncAvailable() ? { async syncStorage(input: unknown) {
@@ -207,7 +209,7 @@ export function useMobileComputers(accountId: string | null, automatic: boolean,
       },
       async select(input) { if (computerAction.current) throw new Error('Finish the current employee action first'); linuxPreviewDiagnostic('select-requested'); const { id } = parseMobileComputerSelection(input); current(); const selected = await registry.get(id); current(); const ref = await registry.select(selected); current(); editOrigin.current = null; setEditRequest(0); explicitSelection.current = accountScope; setActive(previous => previous?.id === ref.id && previous.accountNamespace === ref.accountNamespace ? previous : ref); setVisible(true); linuxPreviewDiagnostic('select-resolved'); },
     };
-  }, [registry, accountId]);
+  }, [registry, accountId, active]);
   return { computers, editRequest,
     cancelCreation: draftPrevious.current?.scope === accountScope && draftPrevious.current.createdId === active?.id ? () => {
       const previous = draftPrevious.current; if (!previous || previous.scope !== scope.current) return;

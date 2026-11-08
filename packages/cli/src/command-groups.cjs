@@ -9,6 +9,11 @@ function commandGroups(positionals) {
     if (action === 'invite' && argument && positionals.length === 3) return ['invite',argument];
     throw Error('Use aglit teams list, teams init, teams enroll, or teams invite EMAIL.');
   }
+  if (group === 'projects') {
+    if (action === 'list' && positionals.length === 2) return ['projects-list'];
+    if (action === 'register' && positionals.length <= 3) return ['projects-register', argument || '.'];
+    throw Error('Use aglit projects list or aglit projects register [DIRECTORY].');
+  }
   if (group === 'pipelines') {
     if (positionals.length === 2 && ['list','init','devices'].includes(action)) return [action === 'devices' ? 'pipelines' : 'pipelines-'+action];
     throw Error('Use aglit pipelines list, pipelines init, or pipelines devices.');
