@@ -243,7 +243,7 @@ export class AccountFolderSync {
     finally{await reader.cancel().catch(()=>undefined);reader.releaseLock();}
     const result=JSON.parse(Buffer.concat(chunks).toString('utf8'));
     if(!response.ok){
-      const reason=typeof result?.error==='string'&&/^[A-Za-z ]{1,160}$/.test(result.error)?': '+result.error:'';
+      const reason=typeof result?.error==='string'&&/^[A-Za-z ;]{1,160}$/.test(result.error)?': '+result.error:'';
       throw Error('Private tunnel rejected folder synchronization (HTTP '+response.status+')'+reason);
     }
     return result;

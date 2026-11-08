@@ -178,7 +178,7 @@ class AglitProjectDrive {
     if(!group)return retainedSource||folder.path||locations.source;
     const file=this.groupFile(record.scope.ownerId,group),previous=await read(file);
     if(!folder.enabled&&!previous)return retainedSource||folder.path||locations.source;
-    if(busy&&previous)return previous.source;
+    if(busy&&previous&&await stat(previous.source))return previous.source;
     const name=projectFolderName(folder.name),visible=path.join(this.root,name),aliases=[...(previous?.aliases||[])],sourceAliases=[...(previous?.sourceAliases||[])];
     within(this.root,visible);
     const slot=path.join(this.privateRoot,'names',hash(name.toLowerCase())+'.json');

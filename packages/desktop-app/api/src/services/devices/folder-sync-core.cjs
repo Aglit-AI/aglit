@@ -172,7 +172,7 @@ class FolderSyncCore {
       const enabled=new Set(folders.filter(folder=>folder.enabled).map(folder=>folder.id));
       for(const binding of this.outbound.keys()){const [owner,employee,folder]=JSON.parse(binding);if(owner===scope.ownerId&&employee===scope.employeeId&&!enabled.has(folder))this.outbound.delete(binding);}
       for(const binding of this.sessions.keys()){const [owner,employee,agent,folder]=JSON.parse(binding);if(owner===scope.ownerId&&employee===scope.employeeId&&agent===scope.employeeId&&!enabled.has(folder))this.sessions.delete(binding);}
-      if(this.timer)await this.refreshWatches(await this.records());
+      if(this.timer){await this.refreshWatches(await this.records());this.wake();}
       return this.list(scope);
     });
     this.queue=operation; return operation;
@@ -658,10 +658,23 @@ class FolderSyncCore {
   }
   wake(){clearTimeout(this.wakeTimer);this.wakeTimer=setTimeout(()=>{if(this.closed)return;if(this.ticking){this.wake();return;}
     this.ticking=this.tick().catch(()=>{}).finally(()=>{this.ticking=null;});},500);this.wakeTimer.unref();}
-  async tick(){if(this.updatePauseUntil>this.now())return;const records=await this.records();if(this.timer)await this.refreshWatches(records);for(const record of records){if(this.closed)break;if(record.folder.enabled){
-    const key=record.employeeId+'/'+record.folder.id,receipt=await json(this.locations(record.employeeId,record.folder.id).receipt,{});
-    if((this.dirty.has(key)||(receipt.retry_at||0)<=this.now())&&!this.jobs.has(key)){this.dirty.delete(key);await this.run(record.scope,record.folder.id).catch(()=>{});}
-  }}}
+  async tick(){
+    if(this.updatePauseUntil>this.now())return;
+    const records=await this.records();if(this.timer)await this.refreshWatches(records);
+    const start=this.tickCursor||0;
+    for(let offset=0;offset<records.length;offset++){
+      if(this.closed)break;
+      const index=(start+offset)%records.length,record=records[index];
+      if(!record.folder.enabled)continue;
+      const key=record.employeeId+'/'+record.folder.id,receipt=await json(this.locations(record.employeeId,record.folder.id).receipt,{});
+      if((this.dirty.has(key)||(receipt.retry_at||0)<=this.now())&&!this.jobs.has(key)&&this.jobs.size<2){
+        this.dirty.delete(key);this.tickCursor=(index+1)%records.length;
+        // Preserve the existing two-transfer cap while rotating ready projects.
+        // A large or unavailable project cannot hold the scheduler's other slot.
+        void this.run(record.scope,record.folder.id).catch(()=>{}).finally(()=>{if(this.timer&&!this.closed)this.wake();});
+      }
+    }
+  }
   // A short renewable lease drains existing work without discarding sessions.
   // An abandoned updater automatically releases synchronization.
   pauseForUpdate(){this.updatePauseUntil=this.now()+15000;}
