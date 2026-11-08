@@ -75,6 +75,7 @@ def main():
         "codex-rs/ext/memories/src/aglit_backend.rs":root/sources[3],
         "codex-rs/cli/src/aglit_memories_cli.rs":root/sources[4],
         "codex-rs/memories/write/src/aglit_idle.rs":root/sources[5]}
+    identical_source_stamps={}
     if dirty.strip():
         if not marker.is_file() or marker.is_symlink() or marker.stat().st_size > 8192:
             raise RuntimeError("Preserve the dirty upstream checkout; original build receipt required")
@@ -134,6 +135,13 @@ def main():
             receipts=upstream.parent/"source-receipts";receipts.mkdir(exist_ok=True)
             archived=receipts/(previous["patchSha256"][:24]+".json")
             if not archived.exists(): archived.write_text(json.dumps(previous,indent=2)+"\n")
+            # Preserve build-cache freshness only for byte-identical owned code.
+            # This never touches native history, databases or compiler outputs.
+            for name in set(changed)|set(generated):
+                source_path=upstream/name
+                if source_path.is_file() and not source_path.is_symlink():
+                    stamp=source_path.stat()
+                    identical_source_stamps[name]=(digest(source_path),stamp.st_atime_ns,stamp.st_mtime_ns)
             # Restore only hash-verified files authored by this patch, never a
             # checkout reset, another writer's source, or dependency/build caches.
             for name in changed:
@@ -163,6 +171,10 @@ def main():
         if (raw.replace(b"\r\n",b"\n") if os.name=="nt" else raw)!=original_lock:
             raise RuntimeError("Preserve unexpected native workspace lock")
         lock.write_bytes(normalized_workspace_lock(original_lock,release["version"]))
+        for name,(previous_digest,accessed,modified) in identical_source_stamps.items():
+            source_path=upstream/name
+            if source_path.is_file() and not source_path.is_symlink() and digest(source_path)==previous_digest:
+                os.utime(source_path,ns=(accessed,modified),follow_symlinks=False)
         patch=subprocess.check_output(["git","-C",str(upstream),"diff","--binary","HEAD"])
         marker.write_text(json.dumps({"revision":release["revision"],"sources":source_hashes,
             "patchSha256":hashlib.sha256(patch).hexdigest()}))
