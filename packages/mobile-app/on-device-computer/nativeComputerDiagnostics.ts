@@ -7,7 +7,10 @@ const gateKeys = ['issuerMatches','hasSession','needsNativeLogin','bootstrapRead
 type Gates = Record<typeof gateKeys[number], boolean>;
 type Selection = {phase:'received'|'guest-link'|'linked'|'selected'|'failed';deviceLocalScope:boolean;owned:boolean;verifiedOwner:boolean};
 type ProjectCatalog = {phase:string;count:number;phases:Record<string,number>;linuxActive?:boolean;hasSyncedStorage?:boolean;deviceLocalOrigin?:boolean;providerNamespaceEqualsOwner?:boolean;indexCount?:number;completeCount?:number;at:number};
-const latest: {memoryObservation?:{stage:string;available:boolean;count:number;at:number};memoryStatus?:Record<string,unknown>;providerFailure?: {method:string;code:number|null;reason:string;count:number;at:number};projectCatalog?: ProjectCatalog;gates?: Gates; selection?: Selection & {at:number}; operations?: Record<string,{status:number;count:number;error:string;at:number}>; peerInventory?: Record<string,{success:number;failed:number;status:number;code:string;folders?:number;registered?:number;at:number}>; turn?: {run:number;phase:string;elapsedMs:number;phaseMs:number;at:number}; bridge?: Record<string,boolean>; sync?: {phase:string;at:number}} = {};
+type SyncStoragePhase = 'started'|'complete'|'failed';
+type SyncStorageCounts = Record<SyncStoragePhase,number>;
+type SyncStorageDiagnostics = {total:SyncStorageCounts;operations:Record<string,SyncStorageCounts>;lastOperation:string;lastPhase:SyncStoragePhase;at:number};
+const latest: {syncStorage?:SyncStorageDiagnostics;memoryObservation?:{stage:string;available:boolean;count:number;at:number};memoryStatus?:Record<string,unknown>;providerFailure?: {method:string;code:number|null;reason:string;count:number;at:number};projectCatalog?: ProjectCatalog;gates?: Gates; selection?: Selection & {at:number}; operations?: Record<string,{status:number;count:number;error:string;at:number}>; peerInventory?: Record<string,{success:number;failed:number;status:number;code:string;folders?:number;registered?:number;at:number}>; turn?: {run:number;phase:string;elapsedMs:number;phaseMs:number;at:number}; bridge?: Record<string,boolean>; sync?: {phase:string;at:number}} = {};
 let pending = Promise.resolve();
 function persist() {
   if (Application.applicationId !== 'ai.aglit.mobile.dev' || !FileSystem.cacheDirectory) return;
@@ -152,4 +155,19 @@ export function recordNativeMemoryObservation(stage:'missing_module'|'skipped_bi
   if(!['complete','native_read_busy'].includes(stage))delete latest.memoryStatus;
   latest.memoryObservation={stage,available:stage!=='missing_module',count:Math.min(10000,(latest.memoryObservation?.count ?? 0)+1),at:Date.now()};
   persist();
+}
+
+let syncStoragePersistTimer:ReturnType<typeof setTimeout>|undefined;
+/** Fixed storage operation counters only; never accepts a path, error or bytes. */
+export function recordNativeSyncStorage(operation:'stat'|'list'|'mkdir'|'read'|'create'|'write'|'unlink'|'rename'|'free'|'replace', phase:SyncStoragePhase) {
+  if(Application.applicationId!=='ai.aglit.mobile.dev'||
+    !['stat','list','mkdir','read','create','write','unlink','rename','free','replace'].includes(operation)||
+    !['started','complete','failed'].includes(phase))return;
+  const value=latest.syncStorage??={total:{started:0,complete:0,failed:0},operations:{},lastOperation:operation,lastPhase:phase,at:Date.now()};
+  value.total[phase]=Math.min(10000,value.total[phase]+1);
+  const counts=value.operations[operation]??={started:0,complete:0,failed:0};
+  counts[phase]=Math.min(10000,counts[phase]+1);
+  value.lastOperation=operation;value.lastPhase=phase;value.at=Date.now();
+  // File scans can produce many events; retain counters without queuing one disk write per event.
+  if(!syncStoragePersistTimer)syncStoragePersistTimer=setTimeout(()=>{syncStoragePersistTimer=undefined;persist();},250);
 }
