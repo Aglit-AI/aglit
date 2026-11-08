@@ -3,12 +3,18 @@ import type { DesktopService } from "../desktop-automation-service";
 import type {
   AccessibilityTreeNode,
   DesktopWindow,
+  SystemPromptReadiness,
 } from "../../tool/first-party-providers/desktop/types";
 
 export type SystemPromptScope = { employeeId: string; sessionId: string };
 export type SystemPromptCredential = { username: string; password: string };
 export type SystemPromptResult = {
   status: string;
+  response_stage?: 'prepare'|'credential-lookup'|'window-focus'|'field-click'|'credential-input'|'post-input-recheck'|'submit'|'confirmation';
+  credential_input_attempted?: boolean;
+  submission_attempted?: boolean;
+  input_submitted?: boolean | null;
+  native_error_category?: 'target-not-ready'|'permission'|'native-unavailable'|'native-rejected';
   native_stage?: "inventory" | "observation" | "capture" | "recheck";
   challenge_id?: string;
   expires_at?: string;
@@ -23,6 +29,7 @@ export type SystemPromptResult = {
     requires_authentication: boolean;
     credential_type: "system" | "keychain" | "none";
     allowed_responses: string[];
+    readiness?: SystemPromptReadiness;
   };
 };
 type Snapshot = {
@@ -206,6 +213,7 @@ export class DesktopSystemPromptController {
       requires_authentication: fields.length === 1,
       credential_type: credentialType,
       allowed_responses: ["allow_once", ...(deny ? ["deny"] : [])],
+      ...(result.systemPromptReadiness ? {readiness: result.systemPromptReadiness} : {}),
     };
     const fingerprint = JSON.stringify({
       pid,
@@ -364,6 +372,18 @@ export class DesktopSystemPromptController {
     let secret: SystemPromptCredential | null = null,
       inputStarted = false,
       submitted = false;
+    let responseStage: NonNullable<SystemPromptResult['response_stage']> = 'prepare';
+    let credentialInputAttempted = false, submissionAttempted = false, submissionConfirmed = false;
+    const outcome = (status: string, error?: unknown): SystemPromptResult => {
+      const message = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
+      const category: SystemPromptResult['native_error_category'] = !message ? undefined :
+        /exact focused secure field|Secure system prompt|target.*changed|window.*changed/i.test(message) ? 'target-not-ready' :
+        /permission|accessibility|not authorized/i.test(message) ? 'permission' :
+        /helper|not writable|unavailable|timed out/i.test(message) ? 'native-unavailable' : 'native-rejected';
+      return {status,response_stage:responseStage,credential_input_attempted:credentialInputAttempted,
+        submission_attempted:submissionAttempted,input_submitted:submissionConfirmed ? true : submissionAttempted ? null : false,
+        ...(category ? {native_error_category:category} : {})};
+    };
     const live = async () => {
       await authorize();
       signal?.throwIfAborted();
@@ -375,19 +395,20 @@ export class DesktopSystemPromptController {
       await this.desktop.prepareSystemPromptInput();
       const before = await this.current(original);
       if (!before || before.fingerprint !== original.fingerprint)
-        return { status: "stale_challenge" };
+        return outcome("stale_challenge");
       if (response === "allow_once" && original.field) {
         if (original.prompt.credential_type !== "system")
-          return { status: "authentication_required" };
+          return outcome("authentication_required");
         await live();
+        responseStage = 'credential-lookup';
         secret = await credential();
         if (!secret?.password || secret.username !== original.localUsername)
-          return { status: "credential_not_configured" };
+          return outcome("credential_not_configured");
       }
       await live();
       const rechecked = await this.current(original);
       if (!rechecked || rechecked.fingerprint !== original.fingerprint)
-        return { status: "stale_challenge" };
+        return outcome("stale_challenge");
       const w = original.window,
         pid = original.prompt.pid,
         windowNumber = original.prompt.window_id;
@@ -395,6 +416,7 @@ export class DesktopSystemPromptController {
       // SecurityAgent is an OS background service. Its native scoped AX click
       // acknowledges the original control without normal-app activation.
       // Credential HID still requires the exact system-focused secure field.
+      responseStage = 'window-focus';
       if (
         w.appId !== "com.apple.SecurityAgent" &&
         !(await this.desktop.focusWindow(
@@ -404,14 +426,15 @@ export class DesktopSystemPromptController {
           pid,
         ))
       )
-        return { status: "native_unavailable" };
+        return outcome("native_unavailable");
       const focused = await this.current(original);
       if (!focused || focused.fingerprint !== original.fingerprint)
-        return { status: "stale_challenge" };
+        return outcome("stale_challenge");
       if (response === "allow_once" && original.field && secret) {
         const point = center(original.field);
         await live();
         inputStarted = true;
+        responseStage = 'field-click';
         const clicked = await this.desktop.clickInProcess(
           pid,
           point.x,
@@ -419,25 +442,32 @@ export class DesktopSystemPromptController {
           "left",
           { windowNumber },
         );
-        if (!clicked.success) return { status: "response_unconfirmed" };
+        if (!clicked.success) return outcome("response_unconfirmed", clicked.error);
         await live();
         submitted = !original.allow;
+        responseStage = 'credential-input';
+        credentialInputAttempted = true;
+        submissionAttempted = submitted;
         const typed = await this.desktop.typeToProcess(pid, secret.password, {
           windowNumber,
           sensitive: true,
           pressEnter: submitted,
         });
         secret = null;
-        if (!typed.success) return { status: "response_unconfirmed" };
+        if (!typed.success) return outcome("response_unconfirmed", typed.error);
+        submissionConfirmed = submitted;
       }
       if (!submitted) {
         await live();
+        responseStage = 'post-input-recheck';
         const ready = await this.current(original);
         if (!ready || ready.fingerprint !== original.fingerprint)
-          return { status: "response_unconfirmed" };
+          return outcome("response_unconfirmed");
         const button = response === "deny" ? original.deny : original.allow;
         await live();
         inputStarted = true;
+        responseStage = 'submit';
+        submissionAttempted = true;
         if (button) {
           const point = center(button);
           if (
@@ -447,33 +477,30 @@ export class DesktopSystemPromptController {
               })
             ).success
           )
-            return { status: "response_unconfirmed" };
+            return outcome("response_unconfirmed");
         } else if (
           !(await this.desktop.sendKeyToProcess(pid, 36, { windowNumber }))
             .success
         ) {
-          return { status: "response_unconfirmed" };
+          return outcome("response_unconfirmed");
         }
       }
+      submissionConfirmed = true;
+      responseStage = 'confirmation';
       for (let attempt = 0; attempt < 4; attempt++) {
         await new Promise((resolve) => setTimeout(resolve, 200));
         const after = await this.current(original);
         if (!after) return {
-          status: "responded", response,
+          ...outcome("responded"), response,
           ...(entry.screenshotPath ? { screenshotPath: entry.screenshotPath } : {}),
         };
         if (after.fingerprint !== original.fingerprint)
-          return { status: "authentication_failed" };
+          return outcome("authentication_failed");
       }
-      return { status: "response_unconfirmed" };
-    } catch {
-      return {
-        status: inputStarted
-          ? "response_unconfirmed"
-          : signal?.aborted || entry.cancelled
-            ? "execution_cancelled"
-            : "native_unavailable",
-      };
+      return outcome("response_unconfirmed");
+    } catch (error) {
+      return outcome(inputStarted ? "response_unconfirmed" : signal?.aborted || entry.cancelled
+        ? "execution_cancelled" : "native_unavailable", error);
     } finally {
       secret = null;
       this.activeResponse = undefined;

@@ -18,9 +18,16 @@ let input:Buffer|undefined;let pipe:string|undefined;let descriptor:number|undef
   const hardware_uuid=/"IOPlatformUUID" = "([A-F0-9-]{36})"/.exec(identity)?.[1];
   if(!hardware_uuid)throw Error('Original hardware identity required');
   if(process.argv[2]==='--inspect'){
-    const result=await callLocalSdkIpc({method:'POST',path:'/computer-use/control',body:{action:'owner-passwords-bootstrap-preflight',username:os.userInfo().username,hardware_uuid}},{configPath:config,timeoutMs:20000}) as {status?:unknown;capabilityVersion?:unknown};
+    const result=await callLocalSdkIpc({method:'POST',path:'/computer-use/control',body:{action:'owner-passwords-bootstrap-preflight',username:os.userInfo().username,hardware_uuid}},{configPath:config,timeoutMs:20000}) as {status?:unknown;capabilityVersion?:unknown;guardedNativeInputReady?:unknown;readiness?:unknown};
     if(typeof result.status!=='string'||!/^[a-z_]+$/.test(result.status))throw Error('Invalid native preflight');
-    process.stdout.write(JSON.stringify({status:result.status,capabilityVersion:result.capabilityVersion,credentialConsumed:false})+'\n');return;
+    const readiness:Record<string,boolean|null>={};
+    if(result.readiness&&typeof result.readiness==='object'&&!Array.isArray(result.readiness)){
+      for(const key of ['frontmostProcessMatches','focusedWindowMatches','secureFieldSystemFocused','secureFieldWindowMatches','secureFieldHasValue']){
+        const value=(result.readiness as Record<string,unknown>)[key];
+        if(typeof value==='boolean'||value===null)readiness[key]=value;
+      }
+    }
+    process.stdout.write(JSON.stringify({status:result.status,capabilityVersion:result.capabilityVersion===1?1:undefined,guardedNativeInputReady:result.guardedNativeInputReady===true,readiness,credentialConsumed:false})+'\n');return;
   }
   const chunks:Buffer[]=[];let size=0;
   for await(const chunk of process.stdin){const bytes=Buffer.isBuffer(chunk)?chunk:Buffer.from(chunk);size+=bytes.length;if(size>2048)throw Error('Bounded credential required');chunks.push(bytes);}
@@ -32,9 +39,15 @@ let input:Buffer|undefined;let pipe:string|undefined;let descriptor:number|undef
   fs.writeSync(descriptor,input);input.fill(0);
   const result=await callLocalSdkIpc({method:'POST',path:'/computer-use/control',body:{action:'owner-passwords-bootstrap',pipe:path.basename(pipe),username:os.userInfo().username,hardware_uuid}},{configPath:config,timeoutMs:35000});
   // Closed native handler returns only status booleans; never echo arbitrary IPC errors.
-  const value=result as {status?:unknown;credentialConsumed?:unknown;credentialValuesLogged?:unknown};
+  const value=result as Record<string,unknown>;
   if(typeof value.status!=='string'||!/^[a-z_]+$/.test(value.status))throw Error('Invalid native response');
-  process.stdout.write(JSON.stringify({status:value.status,credentialConsumed:value.credentialConsumed===true})+'\n');
+  const publicResult:Record<string,unknown>={status:value.status,credentialConsumed:typeof value.credentialConsumed==='boolean'?value.credentialConsumed:null};
+  if(typeof value.responseStage==='string'&&['prepare','credential-lookup','window-focus','field-click','credential-input','post-input-recheck','submit','confirmation'].includes(value.responseStage))publicResult.responseStage=value.responseStage;
+  for(const key of ['credentialInputAttempted','submissionAttempted'])if(typeof value[key]==='boolean')publicResult[key]=value[key];
+  if(typeof value.inputSubmitted==='boolean'||value.inputSubmitted===null)publicResult.inputSubmitted=value.inputSubmitted;
+  if(typeof value.nativeErrorCategory==='string'&&['target-not-ready','permission','native-unavailable','native-rejected'].includes(value.nativeErrorCategory))publicResult.nativeErrorCategory=value.nativeErrorCategory;
+  process.stdout.write(JSON.stringify(publicResult)+'\n');
+  if(value.status!=='responded')process.exitCode=1;
  }catch{process.stdout.write(JSON.stringify({status:'protected_passwords_handoff_failed',credentialValuesLogged:false})+'\n');process.exitCode=1;}
  finally{input?.fill(0);if(descriptor!==undefined)fs.closeSync(descriptor);if(pipe){try{const current=fs.lstatSync(pipe);if(current.isFIFO()&&current.uid===process.getuid?.())fs.unlinkSync(pipe);}catch{}}closeLocalSdkIpcConnections();}
 })();

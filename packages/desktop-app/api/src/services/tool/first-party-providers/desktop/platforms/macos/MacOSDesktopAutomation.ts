@@ -11,6 +11,7 @@ import {
   AccessibilityTreeRequest,
   AccessibilityTreeResponse,
   AccessibilityTreeNode,
+  SystemPromptReadiness,
   ClickType,
   DesktopApplicationLaunchOptions,
   DesktopApplicationLaunchResult,
@@ -1560,9 +1561,9 @@ JSON.stringify(app ? {
       try {
         const result = JSON.parse(await this.executeJXA(buildNativeSystemPromptTreeScript({
           appId, pid: request.processId!, windowId: request.windowId!, maxDepth: Math.max(1, Math.min(request.maxDepth ?? 7, 10)),
-        }), 6000)) as { windowId: number; tree: AccessibilityTreeNode };
+        }), 6000)) as { windowId: number; tree: AccessibilityTreeNode; readiness?: SystemPromptReadiness };
         if (result.windowId !== request.windowId || !result.tree) throw Error('Original system prompt unavailable');
-        return { success: true, appId, windowId: result.windowId, tree: result.tree, localAccount };
+        return { success: true, appId, windowId: result.windowId, tree: result.tree, localAccount, systemPromptReadiness: result.readiness };
       } catch {
         return { success: false, message: 'Failed to inspect original system dialog.' };
       }
@@ -2794,6 +2795,8 @@ ObjC.import('ApplicationServices');
 ObjC.bindFunction('_AXUIElementGetWindow', ['int', ['id', 'unsigned int*']]);
 ObjC.bindFunction('AXValueGetValue', ['bool', ['id', 'int', 'void*']]);
 ObjC.bindFunction('AXUIElementCreateApplication', ['id', ['int']]);
+ObjC.bindFunction('AXUIElementCreateSystemWide', ['id', []]);
+ObjC.bindFunction('AXUIElementGetPid', ['int', ['id', 'int*']]);
 ObjC.bindFunction('AXUIElementCopyAttributeValue', ['int', ['id', 'id', 'id*']]);
 ObjC.bindFunction('AXUIElementSetMessagingTimeout', ['int', ['id', 'float']]);
 const target = ${JSON.stringify(target)};
@@ -2860,6 +2863,7 @@ function inspect() {
     return $._AXUIElementGetWindow(window, number) === 0 && Number(number[0]) === target.windowId;
   });
   if (matches.length !== 1) throw Error('Original system prompt window unavailable');
+  let lockedField = null;
   if (target.appId === 'com.apple.Passwords') {
     // Do not enumerate an unlocked vault or read an editable/secure AXValue.
     // The observed lock layout contains groups, static labels and one secure field.
@@ -2869,7 +2873,7 @@ function inspect() {
       if (++count > 60) throw Error('Passwords lock layout limit');
       const role = text(attribute(element, 'AXRole'));
       const subrole = text(attribute(element, 'AXSubrole'));
-      if (subrole === 'AXSecureTextField') { secure++; return; }
+      if (subrole === 'AXSecureTextField') { secure++; lockedField = element; return; }
       if (role === 'AXStaticText') { labels.push(element); return; }
       if (['AXSplitGroup', 'AXTable', 'AXOutline', 'AXCollection', 'AXTextArea', 'AXTextField'].includes(role)) {
         unsupported = true; return;
@@ -2881,7 +2885,29 @@ function inspect() {
     if (unsupported || secure !== 1 || !labels.some(element => text(attribute(element, 'AXValue')) === 'Passwords Is Locked'))
       return { windowId: target.windowId, tree: { role: 'AXWindow', title: 'Passwords', children: [] } };
   }
-  return { windowId: target.windowId, tree: node(matches[0], 1) };
+  function matchesWindow(element) {
+    for (let depth = 0; element && depth < 12; depth++) {
+      const number = Ref();
+      if ($._AXUIElementGetWindow(element, number) === 0 && Number(number[0]) === target.windowId) return true;
+      element = attribute(element, 'AXParent');
+    }
+    return false;
+  }
+  const focused = attribute($.AXUIElementCreateSystemWide(), 'AXFocusedUIElement');
+  const focusedPid = Ref();
+  const originalFocus = !!focused && $.AXUIElementGetPid(focused, focusedPid) === 0 && Number(focusedPid[0]) === target.pid;
+  const secureFocus = originalFocus && text(attribute(focused, 'AXSubrole')) === 'AXSecureTextField';
+  // A presence boolean may be unavailable. Never read a secure AXValue or emit a count.
+  const count = lockedField ? attribute(lockedField, 'AXNumberOfCharacters') : null;
+  const numberOfCharacters = count === null ? null : ObjC.unwrap(count);
+  const readiness = {
+    frontmostProcessMatches: Number($.NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier) === target.pid,
+    focusedWindowMatches: matchesWindow(attribute(app, 'AXFocusedWindow')),
+    secureFieldSystemFocused: secureFocus,
+    secureFieldWindowMatches: secureFocus && matchesWindow(focused),
+    secureFieldHasValue: typeof numberOfCharacters === 'number' ? numberOfCharacters > 0 : null,
+  };
+  return { windowId: target.windowId, tree: node(matches[0], 1), readiness };
 }
 JSON.stringify(inspect());
 `;

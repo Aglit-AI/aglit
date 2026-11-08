@@ -239,7 +239,16 @@ export interface SemanticDesktopTarget {
   value?: string;
 }
 
+export interface SystemPromptReadiness {
+  frontmostProcessMatches: boolean;
+  focusedWindowMatches: boolean;
+  secureFieldSystemFocused: boolean;
+  secureFieldWindowMatches: boolean;
+  secureFieldHasValue: boolean | null;
+}
+
 export interface AccessibilityTreeResponse {
+  systemPromptReadiness?: SystemPromptReadiness;
   localAccount?: { username: string; fullName: string };
   success: boolean;
   appId?: string;

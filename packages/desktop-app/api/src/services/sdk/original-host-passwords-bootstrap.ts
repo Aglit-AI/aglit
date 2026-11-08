@@ -4,6 +4,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { container } from 'tsyringe';
 import { DesktopService } from '../core/desktop-automation-service';
+import { MacOSDesktopAutomation } from '../tool/first-party-providers/desktop/platforms/macos/MacOSDesktopAutomation';
 import { PathManager } from '../../utils/path-manager';
 
 let active = false;
@@ -21,6 +22,7 @@ export async function bootstrapOriginalHostPasswords(input: Record<string,string
   let descriptor: number | undefined;
   let bytes: Buffer | undefined;
   let secret = '';
+  let credentialConsumed = false;
   let desktop: DesktopService | undefined;
   const authorize = async () => {
     if (Date.now()>deadline || os.userInfo().username!==input.username)
@@ -38,7 +40,19 @@ export async function bootstrapOriginalHostPasswords(input: Record<string,string
         challenge.prompt.credential_type!=='system'||!challenge.prompt.requires_authentication||
         !challenge.prompt.text.includes('Passwords Is Locked'))
       return {status:challenge.status,credentialConsumed:false};
-    if(input.action==='owner-passwords-bootstrap-preflight')return {status:'verified_original_passwords_unlock',capabilityVersion:1,credentialConsumed:false};
+    if(input.action==='owner-passwords-bootstrap-preflight'){
+      await desktop.prepareSystemPromptInput();
+      await authorize();
+      const windows=await desktop.getWindows('com.apple.Passwords');
+      const exact=windows.filter(window=>Number(window.id)===challenge.prompt!.window_id&&window.ownerProcessId===challenge.prompt!.pid);
+      if(exact.length!==1)throw Error('Original native prompt changed');
+      // A fresh observer keeps diagnostics current without replacing shared sessions or prompts.
+      const observation=await new MacOSDesktopAutomation().getAccessibilityTree({
+        appId:'com.apple.Passwords',processId:challenge.prompt.pid,windowId:challenge.prompt.window_id,
+        windowBounds:exact[0].bounds,systemPrompt:true,maxDepth:3,includeAttributes:true});
+      if(!observation.success)throw Error('Original native observation unavailable');
+      return {status:'verified_original_passwords_unlock',capabilityVersion:1,guardedNativeInputReady:true,readiness:observation.systemPromptReadiness,credentialConsumed:false};
+    }
     const directory=fs.realpathSync(path.join(PathManager.getUserDataPath(),'ipc'));
     const folder=fs.statSync(directory);
     if(folder.uid!==process.getuid?.() || (folder.mode&0o077)!==0)
@@ -66,12 +80,11 @@ export async function bootstrapOriginalHostPasswords(input: Record<string,string
     secret=bytes.subarray(0,length).toString('utf8');bytes.fill(0);
     if(!secret||secret.length>512||/[\x00-\x1f\x7f]/.test(secret))throw Error('Invalid protected credential');
     await authorize();
-    let consumed=false;
     const result=await desktop.respondSystemPrompt(scope,challenge.challenge_id,'allow_once',authorize,async()=>{
-      if(consumed)throw Error('Credential already consumed');consumed=true;
+      if(credentialConsumed)throw Error('Credential already consumed');credentialConsumed=true;
       return {username:input.username,password:secret};
     });
-    return {status:result.status,credentialConsumed:consumed};
-  }catch{return {status:'protected_passwords_bootstrap_failed',credentialValuesLogged:false};}
+    return {status:result.status,credentialConsumed,responseStage:result.response_stage,credentialInputAttempted:result.credential_input_attempted,submissionAttempted:result.submission_attempted,inputSubmitted:result.input_submitted,nativeErrorCategory:result.native_error_category};
+  }catch{return {status:'protected_passwords_bootstrap_failed',credentialConsumed,credentialValuesLogged:false};}
   finally{secret='';bytes?.fill(0);if(descriptor!==undefined)fs.closeSync(descriptor);desktop?.closeSystemPrompts(scope);active=false;}
 }
