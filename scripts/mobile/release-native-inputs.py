@@ -358,7 +358,7 @@ def native_source_inputs(root=ROOT, source_ref=None):
              'scripts/mobile/build-vitre-embed.py']
     fixed += ['scripts/codex/' + name for name in ['patch-native-memories.py',
               'native-memory-backend.rs', 'native-memory-reader.rs',
-              'native-memory-service.rs', 'native-memory-cli.rs']]
+              'native-memory-service.rs', 'native-memory-cli.rs', 'native-memory-idle.rs']]
     directories = ['scripts/mobile/cli-proxy-embed', 'packages/mobile-app/native/codex',
                    'packages/mobile-app/native/vitre']
     suffixes = ['.py', '.go', '.rs', '.kt', '.toml', '.in', '.lock']
@@ -459,7 +459,7 @@ def main():
             codex_only = {'scripts/mobile/build-codex-embed.py', 'scripts/mobile/release-native-inputs.py',
                           'scripts/codex/patch-native-memories.py', 'scripts/codex/native-memory-backend.rs',
                           'scripts/codex/native-memory-reader.rs', 'scripts/codex/native-memory-service.rs',
-                          'scripts/codex/native-memory-cli.rs'}
+                          'scripts/codex/native-memory-cli.rs', 'scripts/codex/native-memory-idle.rs'}
             strip_codex = lambda value: {**value, 'inputs': {key: item for key, item in value['inputs'].items()
                 if key not in codex_only and not key.startswith('packages/mobile-app/native/codex/')}}
             if strip_codex(original_identity) != strip_codex(identity):
