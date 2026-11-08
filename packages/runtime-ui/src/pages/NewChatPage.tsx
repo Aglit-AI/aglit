@@ -1518,7 +1518,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     !selectedAssistant
   );
   const themedEmployeeId =
-    (isRemoteScopedPage
+    (isRemoteScopedPage || isElectronDesktopContext()
       ? [selectedAssistant?.id, selectedAssistantId, primaryAssistantId]
           .find(id => id && id !== ROOT_EMPLOYEE_ID) || ''
       : selectedAssistant?.id || selectedAssistantId || primaryAssistantId || ROOT_EMPLOYEE_ID);
