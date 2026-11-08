@@ -112,7 +112,7 @@ export function executeComputerUseControl(request: ControlRequest): Promise<unkn
 }
 
 async function dispatch(request: ControlRequest): Promise<unknown> {
-  if((request.body as {action?:unknown}|undefined)?.action==='owner-passwords-bootstrap'){
+  if(['owner-passwords-bootstrap','owner-passwords-bootstrap-preflight'].includes(String((request.body as {action?:unknown}|undefined)?.action))){
     const input=request.body as Record<string,string>;
     if(request.method!=='POST'||request.path!==COMPUTER_USE_CONTROL_PATH||
       Object.keys(request).some(key=>!['method','path','body','params','headers'].includes(key))||

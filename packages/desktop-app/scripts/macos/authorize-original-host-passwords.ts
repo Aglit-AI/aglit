@@ -9,7 +9,7 @@ import {callLocalSdkIpc,closeLocalSdkIpcConnections} from '../../../sdk/src/ipc-
 let input:Buffer|undefined;let pipe:string|undefined;let descriptor:number|undefined;
 (async()=>{
  try{
-  if(process.platform!=='darwin'||process.argv.slice(2).join(' ')!=='--respond')throw Error('Explicit native host handoff required');
+  if(process.platform!=='darwin'||!['--respond','--inspect'].includes(process.argv.slice(2).join(' ')))throw Error('Explicit native host handoff required');
   const config=process.env.AGLIT_SDK_IPC_CONFIG_PATH;
   if(!config||!path.isAbsolute(config))throw Error('Original native SDK configuration required');
   const directory=fs.realpathSync(path.dirname(config)),owner=fs.statSync(directory);
@@ -17,6 +17,11 @@ let input:Buffer|undefined;let pipe:string|undefined;let descriptor:number|undef
   const identity=execFileSync('/usr/sbin/ioreg',['-rd1','-c','IOPlatformExpertDevice'],{encoding:'utf8',timeout:3000});
   const hardware_uuid=/"IOPlatformUUID" = "([A-F0-9-]{36})"/.exec(identity)?.[1];
   if(!hardware_uuid)throw Error('Original hardware identity required');
+  if(process.argv[2]==='--inspect'){
+    const result=await callLocalSdkIpc({method:'POST',path:'/computer-use/control',body:{action:'owner-passwords-bootstrap-preflight',username:os.userInfo().username,hardware_uuid}},{configPath:config,timeoutMs:20000}) as {status?:unknown;capabilityVersion?:unknown};
+    if(typeof result.status!=='string'||!/^[a-z_]+$/.test(result.status))throw Error('Invalid native preflight');
+    process.stdout.write(JSON.stringify({status:result.status,capabilityVersion:result.capabilityVersion,credentialConsumed:false})+'\n');return;
+  }
   const chunks:Buffer[]=[];let size=0;
   for await(const chunk of process.stdin){const bytes=Buffer.isBuffer(chunk)?chunk:Buffer.from(chunk);size+=bytes.length;if(size>2048)throw Error('Bounded credential required');chunks.push(bytes);}
   input=Buffer.concat(chunks);for(const chunk of chunks)chunk.fill(0);

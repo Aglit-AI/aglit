@@ -13,10 +13,10 @@ export async function bootstrapOriginalHostPasswords(input: Record<string,string
       process.env.AGLIT_LOCAL_GUEST === '1' ||
       !/^[A-F0-9-]{36}$/.test(input.hardware_uuid ?? '') ||
       input.username !== os.userInfo().username ||
-      !/^owner-passwords-[a-f0-9-]{36}\.fifo$/.test(input.pipe ?? ''))
+      (input.action!=='owner-passwords-bootstrap-preflight'&&!/^owner-passwords-[a-f0-9-]{36}\.fifo$/.test(input.pipe ?? '')))
     throw Error('Original signed host and owner FIFO required');
   active = true;
-  const scope = {employeeId:'owner-native-passwords-bootstrap',sessionId:input.pipe.slice(0,-5)};
+  const scope = {employeeId:'owner-native-passwords-bootstrap',sessionId:input.pipe?.slice(0,-5)??'preflight'};
   const deadline = Date.now()+30000;
   let descriptor: number | undefined;
   let bytes: Buffer | undefined;
@@ -38,6 +38,7 @@ export async function bootstrapOriginalHostPasswords(input: Record<string,string
         challenge.prompt.credential_type!=='system'||!challenge.prompt.requires_authentication||
         !challenge.prompt.text.includes('Passwords Is Locked'))
       return {status:challenge.status,credentialConsumed:false};
+    if(input.action==='owner-passwords-bootstrap-preflight')return {status:'verified_original_passwords_unlock',capabilityVersion:1,credentialConsumed:false};
     const directory=fs.realpathSync(path.join(PathManager.getUserDataPath(),'ipc'));
     const folder=fs.statSync(directory);
     if(folder.uid!==process.getuid?.() || (folder.mode&0o077)!==0)
