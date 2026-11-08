@@ -119,15 +119,38 @@ class AglitProjectDrive {
     return identity(employeeId)&&identity(folderId)&&source===path.join(this.legacyRoot,employeeId,folderId,'source');
   }
   async ensureReplicaSource(record,locations) {
-    if(record.folder.role!=='follow'||record.folder.path&&!this.isReplicaPath(record.folder.path,record.employeeId,record.folder.id)||await stat(locations.source))return;
+    if(record.folder.role!=='follow')return;
+    const legacy=path.join(this.legacyRoot,record.employeeId,record.folder.id,'source');
+    if(record.folder.account_group_id) {
+      const saved=await read(this.groupFile(record.scope.ownerId,record.folder.account_group_id));
+      if(saved&&(saved.owner!==record.scope.ownerId||saved.group!==record.folder.account_group_id))throw Error('Drive project binding changed');
+      if(saved?.source&&await stat(saved.source)) {
+        const current=await stat(locations.source);
+        if(current&&await fs.realpath(locations.source)!==await fs.realpath(saved.source)) {
+          const bound=await read(path.join(locations.state,'config.json'));
+          if(!current.isSymbolicLink()||await fs.realpath(locations.source)!==legacy||
+            bound?.profile!==record.profile||bound.employeeId!==record.employeeId||bound.folder?.id!==record.folder.id||
+            bound.folder.account_group_id!==record.folder.account_group_id||bound.scope?.ownerId!==record.scope.ownerId||bound.scope.deviceId!==record.scope.deviceId||
+            (await fs.readdir(legacy)).length)throw Error('Replica has two different sources; preserve both copies');
+          // Repair only the private alias left by an interrupted layout upgrade.
+          // Its empty former directory and every visible file are retained.
+          within(this.stateRoot,locations.source);await fs.unlink(locations.source);await hide(this.legacyRoot);
+        }
+        await alias(saved.source,locations.source);if(this.isReplicaPath(saved.source,record.employeeId,record.folder.id))await hide(this.legacyRoot);return;
+      }
+      // Fresh account replicas are real folders directly in the drive. Existing
+      // legacy checkout paths remain canonical for their original receipts.
+      if(!await stat(legacy))return;
+    }
+    if(record.folder.path&&!this.isReplicaPath(record.folder.path,record.employeeId,record.folder.id)||await stat(locations.source))return;
     if(!identity(record.employeeId)||!identity(record.folder.id))throw Error('Invalid managed replica identity');
     const employee=path.join(this.legacyRoot,record.employeeId),base=path.join(employee,record.folder.id);
     if(await stat(base)) {
       const saved=await read(path.join(locations.state,'config.json'))||await read(path.join(base,'state','config.json'));
       if(saved?.profile!==record.profile||saved.employeeId!==record.employeeId||saved.folder?.id!==record.folder.id||saved.scope?.ownerId!==record.scope.ownerId||saved.scope?.deviceId!==record.scope.deviceId)throw Error('Existing replica has no bound original configuration; preserve its source');
     }
-    // Only aliases are flat. New automatically-managed projections use the
-    // reserved directory expected by source receipts and future Dev startup.
+    // Existing legacy projections retain the source directory in their receipts.
+    // Fresh account replicas returned above and use real flat drive folders.
     for(const directoryPath of [this.legacyRoot,employee,base,path.join(base,'source')])await directory(directoryPath);
     await alias(path.join(base,'source'),locations.source);
   }
