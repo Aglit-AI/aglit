@@ -74,7 +74,9 @@ function focusExactWindow() {
   if (!current()) return false;
   app.activateWithOptions($.NSApplicationActivateIgnoringOtherApps);
   phase = 'verify_focused_window';
-  while (Date.now() < deadline) {
+  // AX lookup/raise has its own bound; activation needs a fresh observation budget.
+  const verificationDeadline = Date.now() + 2000;
+  while (Date.now() < verificationDeadline) {
     if (!current()) return false;
     const front = $.NSWorkspace.sharedWorkspace.frontmostApplication;
     const focused = Ref();
