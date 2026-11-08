@@ -115,11 +115,48 @@ function copyPackage(source, target, cli = false, ancestors = []) {
     copyPackage(resolvePackage(name, source), path.join(target, 'node_modules', name), false, [...ancestors, key]);
   }
 }
+function sourceSnapshotDigest(packageRoot) {
+  const digest=crypto.createHash('sha256');let files=0,total=0;
+  const add=(file,label)=>{
+    const info=fs.lstatSync(file);
+    need(info.isFile()&&!info.isSymbolicLink()&&info.nlink===1&&info.size<=1024*1024,'Original source CLI file required');
+    total+=info.size;need(++files<=1024&&total<=16*1024*1024,'Source CLI snapshot exceeds its bound');
+    digest.update(label+'\0');digest.update(fs.readFileSync(file));digest.update('\0');
+  };
+  const walk=(directory,prefix)=>{
+    const info=fs.lstatSync(directory);need(info.isDirectory()&&!info.isSymbolicLink(),'Original source CLI directory required');
+    for(const name of fs.readdirSync(directory).sort()) {
+      const file=path.join(directory,name),label=prefix+'/'+name,stat=fs.lstatSync(file);
+      if(stat.isDirectory()&&!stat.isSymbolicLink())walk(file,label);else add(file,label);
+    }
+  };
+  add(path.join(packageRoot,'package.json'),'package.json');add(path.join(packageRoot,'README.md'),'README.md');
+  walk(path.join(packageRoot,'bin'),'bin');walk(path.join(packageRoot,'src'),'src');
+  for(const name of ['computer-use-development.cjs','user-data-isolation.js'])add(path.resolve(packageRoot,'../desktop-app/shared',name),'source-support/'+name);
+  return digest.digest('hex');
+}
+function copySourceSupport(target) {
+  const directory=path.resolve(target,'../desktop-app/shared');fs.mkdirSync(directory,{recursive:true,mode:0o700});
+  for(const name of ['computer-use-development.cjs','user-data-isolation.js'])
+    fs.copyFileSync(path.resolve(ownPackage,'../desktop-app/shared',name),path.join(directory,name),fs.constants.COPYFILE_EXCL);
+}
+function writeSourceCommand() {
+  const directory=path.join(installation.root,'bin');fs.mkdirSync(directory,{recursive:true,mode:0o700});installation.canonical(directory);
+  const quote=value=>"'"+value.replaceAll("'","'\"'\"'")+"'";
+  const entry="'use strict';const fs=require('node:fs'),path=require('node:path');const root=path.resolve(__dirname,'..'),receipt=JSON.parse(fs.readFileSync(path.join(root,'installation.json'),'utf8'));if(receipt.kind!=='aglit-computer-use-development-v1'||receipt.root!==root)throw Error('Original source profile required');Object.assign(process.env,{NODE_ENV:'development',AGLIT_DEV_SOURCE_ROOT:receipt.sourceRoot,AGLIT_DEV_COMPUTER_USE_ROOT:root});require('../cli-launcher.cjs');\n";
+  const commands={'aglit.cjs':entry,...(process.platform==='win32'?{'aglit.cmd':'@echo off\r\n"'+fs.realpathSync(process.execPath).replaceAll('%','%%')+'" "%~dp0aglit.cjs" %*\r\n'}:{aglit:'#!/bin/sh\nexec '+quote(fs.realpathSync(process.execPath))+' "$(dirname "$0")/aglit.cjs" "$@"\n'})};
+  for(const [name,bytes]of Object.entries(commands)) {
+    const target=path.join(directory,name);
+    if(fs.existsSync(target)){const info=fs.lstatSync(target);need(info.isFile()&&!info.isSymbolicLink()&&info.nlink===1&&fs.readFileSync(target,'utf8')===bytes,'Existing Dev command differs; preserve it');continue;}
+    fs.writeFileSync(target,bytes,{flag:'wx',mode:name==='aglit'?0o700:0o600});
+  }
+}
 function writeStartup() {
   const launcher = path.join(installation.root, 'cli-launcher.cjs');
   const source = fs.readFileSync(path.join(__dirname, 'launcher.cjs'));
   const staged = launcher + '.' + crypto.randomUUID(); fs.writeFileSync(staged, source, {flag: 'wx', mode: 0o600}); fs.renameSync(staged, launcher);
   writeJson(path.join(installation.root, 'cli-startup.json'), {kind: 'aglit-computer-use-cli-startup-v1', nodeExecutable: fs.realpathSync(process.execPath), launcher});
+  if(installation.development)writeSourceCommand();
   if (!installation.development && !installation.miniComputer) require('./startup.cjs').setStartup({root:installation.root,profile:installation.profile,environment:installation.environment.name,executable:installation.readInstallation().executable},true,{refreshOnly:true});
 }
 function initialize(channel) {
@@ -128,10 +165,17 @@ function initialize(channel) {
   if (channel && channel !== value.channel) { saveSettings({channel}); value = state(); }
   const updating = path.join(installation.root, 'updating.lock');
   if (fs.existsSync(updating)) { const owner = privateJson(updating); if (owner.pid !== process.pid && live(owner.pid)) return value; }
-  if (!value.current || (!installation.miniComputer && compareVersions(identity.version, value.current.version) > 0)) {
+  const sourceDigest=installation.development?sourceSnapshotDigest(ownPackage):null;
+  let sourceChanged=false;
+  if(sourceDigest&&value.current) {
+    try {sourceChanged=sourceSnapshotDigest(packageDirectory(value.current.directory))!==sourceDigest;}
+    catch(error){if(error.code!=='ENOENT')throw error;sourceChanged=true;}
+  }
+  if (!value.current || sourceChanged || (!installation.miniComputer && compareVersions(identity.version, value.current.version) > 0)) {
     const parent = path.join(installation.root, 'cli'); fs.mkdirSync(parent, {recursive: true, mode: 0o700});
     const prefix = path.join(parent, identity.version + '-' + crypto.randomUUID());
     copyPackage(ownPackage, packageDirectory(prefix), true);
+    if(installation.development){copySourceSupport(packageDirectory(prefix));need(sourceSnapshotDigest(ownPackage)===sourceDigest&&sourceSnapshotDigest(packageDirectory(prefix))===sourceDigest,'Source CLI changed while creating its snapshot');}
     const current = pointer(prefix, identity); value = {...value, previous: value.current, current}; savePointer(value);
   }
   writeStartup(); return value;
