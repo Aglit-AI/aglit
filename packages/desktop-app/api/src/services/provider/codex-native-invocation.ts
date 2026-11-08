@@ -1,3 +1,4 @@
+import { resolveCodexMemoryHarness } from './codex-memory-harness';
 import { projectCodexResponse } from '@aglit-ai/runtime-api/provider/codex-response-stream';
 import { formatUntrustedToolData } from '@aglit-ai/runtime-api/provider/prompt';
 import { holdClosingCodexHistoryHome, releaseCodexHistoryHomeLaunch } from '@aglit-ai/runtime-api/provider/codex-history-custody';
@@ -877,6 +878,31 @@ export class CodexNativeConversation {
       this.drainLifecycleHooks();
       if (this.rpc.receive(message)) return;
       if (message.id !== undefined && message.method) {
+        if (message.method === 'item/tool/call' && message.params?.namespace === 'aglit_memory_backend') {
+          const params = message.params;
+          const backend = this.options.tools.nativeMemoryBackend;
+          if (!backend || !this.threadId || params.threadId !== this.threadId ||
+              !this.turnId || params.turnId !== this.turnId || !['search', 'read'].includes(params.tool) ||
+              !params.arguments || typeof params.arguments !== 'object' || Array.isArray(params.arguments)) {
+            this.options.write({ id: message.id, error: { code: -32602, message: 'Invalid native memory backend request' } });
+            return;
+          }
+          const callId = randomUUID();
+          this.pendingMcpCalls.add(callId);
+          void backend(params.tool, params.arguments, this.toolsAbort.signal).then(result => {
+            if (!this.stopped) this.options.write({ id: message.id, result: {
+              contentItems: [{ type: 'inputText', text: JSON.stringify(result) }], success: true,
+            } });
+          }).catch(() => {
+            if (!this.stopped) this.options.write({ id: message.id, result: {
+              contentItems: [{ type: 'inputText', text: 'Native memory retrieval unavailable' }], success: false,
+            } });
+          }).finally(() => {
+            this.pendingMcpCalls.delete(callId);
+            if (this.pendingTurnCompletion) void this.completeTurn();
+          });
+          return;
+        }
         if (message.method === 'item/tool/call') {
           const params = message.params ?? {};
           const callId = randomUUID();
@@ -1388,6 +1414,19 @@ export const spawnCodexNativeInvocation = (initialOptions: CodexNativeInvocation
   const cleanup = async () => { if (!cleaned) { cleaned = true; await lifetimeCleanup(); } };
   const emit = (event: Record<string, unknown>) => turn.emit(event);
   const nativeCommand = resolveCodexNativeCommand(options.command, options.args, options.env);
+  // A receipt-verified owned build is adopted only for future invocations.
+  // Stock binaries and already-running conversations retain their original host.
+  nativeCommand.env = { ...nativeCommand.env };
+  delete nativeCommand.env.AGLIT_CODEX_FEDERATED_MEMORY;
+  let memoryHarness = false;
+  if (options.tools.nativeMemoryBackend && nativeCommand.env.CODEX_MANAGED_PACKAGE_ROOT) {
+    const harness = resolveCodexMemoryHarness(nativeCommand.env.CODEX_MANAGED_PACKAGE_ROOT);
+    if (harness) {
+      nativeCommand.command = harness.command;
+      nativeCommand.env.AGLIT_CODEX_FEDERATED_MEMORY = '1';
+      memoryHarness = true;
+    }
+  }
   const originalGuard = options.guard;
   const unboundManifest = codexNativeGuardManifest(originalGuard);
   const lifecyclePath = path.join(nativeCommand.env.CODEX_HOME!, CODEX_LIFECYCLE_HOOK_FILENAME);
@@ -1397,6 +1436,13 @@ export const spawnCodexNativeInvocation = (initialOptions: CodexNativeInvocation
   nativeCommand.env.AGLIT_CODEX_DYNAMIC_TOOL_NAMES = JSON.stringify(options.tools.definitions
     .flatMap(namespace => namespace.tools.flatMap(tool => [tool.name,
       `${namespace.name}.${tool.name}`, `${namespace.name}__${tool.name}`, `${namespace.name}${tool.name}`])));
+  if (memoryHarness) {
+    const aliases = JSON.parse(nativeCommand.env.AGLIT_CODEX_DYNAMIC_TOOL_NAMES) as string[];
+    for (const name of ['search', 'read', 'list', 'add_ad_hoc_note']) {
+      aliases.push('memories.' + name, 'memories__' + name, 'memories' + name);
+    }
+    nativeCommand.env.AGLIT_CODEX_DYNAMIC_TOOL_NAMES = JSON.stringify(aliases);
+  }
   writeCodexLifecycleHook(nativeCommand.env, JSON.parse(nativeCommand.env.AGLIT_CODEX_DYNAMIC_TOOL_NAMES));
   const boundLifecycle = fs.readFileSync(lifecyclePath);
   // Hook environments can be empty. Bind the exact host-owned registration and
