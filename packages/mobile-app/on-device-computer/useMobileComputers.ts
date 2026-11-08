@@ -1,5 +1,5 @@
+import { reportMobileDevVoice as reportMobileDevDiagnostic } from '../voice/devVoiceDiagnostics';
 import { deleteMobileComputer, mobileComputerDeletionAvailable } from './computerDeletion';
-import { mobileFolderSyncAvailable } from './folderSyncStorage';
 import { openComputerPersistence } from './persistence';
 import { getLocalComputer } from './localHost';
 import { LinuxComputer } from './linuxComputer';
@@ -146,10 +146,18 @@ export function useMobileComputers(accountId: string | null, automatic: boolean,
       return { io:async (input:unknown)=>{syncCurrent();const result=await runtime.syncStorage(input);syncCurrent();return result;}, binding: { ownerId: ref.accountNamespace, deviceId: storage.deviceId, profile: ref.accountNamespace + ':' + ref.id } };
     });
     return { version: 1, kind: 'mobile-computers',
-      ...(accountId !== DEVICE_LOCAL_COMPUTER_SCOPE && mobileFolderSyncAvailable() ? { async syncStorage(input: unknown) {
-        current(); const service = await getSync(); current();
-        if (input && typeof input === 'object' && !Array.isArray(input) && Object.keys(input).join(',') === 'method' && (input as { method?: unknown }).method === 'binding') return service.binding;
-        return service.io(input);
+      ...(accountId !== DEVICE_LOCAL_COMPUTER_SCOPE ? { async syncStorage(input: unknown) {
+        try {
+          current(); const service = await getSync(); current();
+          if (input && typeof input === 'object' && !Array.isArray(input) && Object.keys(input).join(',') === 'method' && (input as { method?: unknown }).method === 'binding') {
+            reportMobileDevDiagnostic('project-sync-binding-ready');
+            return service.binding;
+          }
+          return await service.io(input);
+        } catch (error) {
+          reportMobileDevDiagnostic('project-sync-storage-error', {message:error instanceof Error ? error.message : 'Storage unavailable'});
+          throw error;
+        }
       } } : {}),
       ...(accountId === DEVICE_LOCAL_COMPUTER_SCOPE ? { async signIn() { current(); setVisible(false); } } : {}),
       async create() {
