@@ -91,7 +91,7 @@ type NativeCodex = {
 };
 const native: NativeCodex | undefined = Platform.OS === 'ios' || Platform.OS === 'android' ? NativeModules.MobileCodexModule : undefined;
 
-let nativeMemoryPublication:{namespace:string;models:MobileSharedCodexModels;stop:()=>void}|undefined;
+let nativeMemoryPublication:{namespace:string;models:MobileSharedCodexModels;stop:()=>void;active:()=>boolean}|undefined;
 function stopNativeMemoryPublication() {
   nativeMemoryPublication?.stop();nativeMemoryPublication=undefined;
 }
@@ -434,14 +434,14 @@ export class MobileCodexAdapter {
   private watchNativeMemories() {
     const selected=this.selection?.(),models=selected?.sharedModels;
     if(selected?.provider!=='codex'||!selected.namespace||!models?.memories||!native?.memoryRequest)return;
-    if(nativeMemoryPublication?.namespace===selected.namespace&&nativeMemoryPublication.models===models)return;
+    if(nativeMemoryPublication?.namespace===selected.namespace&&nativeMemoryPublication.models===models&&nativeMemoryPublication.active())return;
     stopNativeMemoryPublication();
     const namespace=selected.namespace;
     try {
-      const stop=models.memories.watch(namespace,async()=>{
+      const watch=models.memories.watch(namespace,async()=>{
         await connection.open();return this.nativeMemorySnapshot();
       },()=>connection.isBound(namespace)&&this.selection?.().namespace===namespace&&this.selection?.().sharedModels===models);
-      nativeMemoryPublication={namespace,models,stop};
+      nativeMemoryPublication={namespace,models,...watch};
     } catch { /* A signed-out cloud account cannot start sharing this local home. */ }
   }
   private publishNativeMemories() {

@@ -34,7 +34,8 @@ export function createMobileCodexMemories(getContext:()=>NativeDeviceAssetContex
   const current=(original:ReturnType<typeof capture>)=>{
     const now=capture();
     if(now.ownerId!==original.ownerId||now.issuer!==original.issuer||
-      now.clientKeyHash!==original.clientKeyHash||now.context.scopeId!==original.context.scopeId||
+      now.clientKeyHash!==original.clientKeyHash||
+      (now.context.accountScopeId??now.context.scopeId)!==(original.context.accountScopeId??original.context.scopeId)||
       now.context.signing!==original.context.signing||now.context.encryption!==original.context.encryption)throw denied();
   };
   const request=async(deviceId:string,operation:'backend'|'snapshot',body:unknown,signal:AbortSignal)=>{
@@ -177,7 +178,7 @@ export function createMobileCodexMemories(getContext:()=>NativeDeviceAssetContex
     const subscription=AppState.addEventListener('change',state=>{
       if(state==='active')attempt();else activeAbort?.abort();
     });
-    attempt();return stop;
+    attempt();return {stop,active:()=>!stopped};
   };
   return {
     backend,
