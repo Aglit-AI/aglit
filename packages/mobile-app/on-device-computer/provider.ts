@@ -500,7 +500,14 @@ export class MobileCodexAdapter {
       else stopNativeMemoryPublication();
     };
   }
-  private watchNativeMemories() {
+  /** Refresh attached services only for the already admitted native selection. */
+  refreshNativeMemoryServices() {
+    const selected=this.selection?.();
+    if(selected?.provider!=='codex'||!selected.namespace||!connection.isBound(selected.namespace))return;
+    this.watchNativeMemories(true);
+    this.observeNativeMemoryStatus();
+  }
+  private watchNativeMemories(alreadyBoundOnly=false) {
     const selected=this.selection?.(),models=selected?.sharedModels;
     if(selected?.provider!=='codex'||!selected.namespace||!models?.memories||!native?.memoryRequest)return;
     if(nativeMemoryPublication?.namespace===selected.namespace&&nativeMemoryPublication.models===models&&nativeMemoryPublication.active())return;
@@ -508,7 +515,10 @@ export class MobileCodexAdapter {
     const namespace=selected.namespace;
     try {
       const watch=models.memories.watch(namespace,async()=>{
-        await connection.open();return this.nativeMemorySnapshot();
+        if(alreadyBoundOnly){
+          if(!connection.isBound(namespace))throw Error('Native memory account changed');
+        }else await connection.open();
+        return this.nativeMemorySnapshot();
       },()=>connection.isBound(namespace)&&this.selection?.().namespace===namespace&&this.selection?.().sharedModels===models);
       nativeMemoryPublication={namespace,models,...watch};
     } catch { /* A signed-out cloud account cannot start sharing this local home. */ }

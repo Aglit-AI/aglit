@@ -140,6 +140,7 @@ export class OnDeviceComputer {
   setSharedModels(models?: MobileSharedCodexModels) {
     if (this.sharedModels === models) return;
     this.sharedModels = models;
+    this.adapter.refreshNativeMemoryServices();
     if (this.modelSelection?.useModelProxy) {
       this.initialProviderReady = this.providerStatus().catch(() => false);
     }
