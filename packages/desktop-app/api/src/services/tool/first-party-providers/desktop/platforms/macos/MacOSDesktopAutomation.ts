@@ -1561,9 +1561,9 @@ JSON.stringify(app ? {
       try {
         const result = JSON.parse(await this.executeJXA(buildNativeSystemPromptTreeScript({
           appId, pid: request.processId!, windowId: request.windowId!, maxDepth: Math.max(1, Math.min(request.maxDepth ?? 7, 10)),
-        }), 6000)) as { windowId: number; tree: AccessibilityTreeNode; readiness?: SystemPromptReadiness };
+        }), 6000)) as { windowId: number; tree: AccessibilityTreeNode; readiness?: SystemPromptReadiness; readinessDiagnostic?: 'native-focus-binding' | 'native-focus-unavailable' };
         if (result.windowId !== request.windowId || !result.tree) throw Error('Original system prompt unavailable');
-        return { success: true, appId, windowId: result.windowId, tree: result.tree, localAccount, systemPromptReadiness: result.readiness };
+        return { success: true, appId, windowId: result.windowId, tree: result.tree, localAccount, systemPromptReadiness: result.readiness, systemPromptReadinessDiagnostic: result.readinessDiagnostic };
       } catch {
         return { success: false, message: 'Failed to inspect original system dialog.' };
       }
@@ -2795,8 +2795,11 @@ ObjC.import('ApplicationServices');
 ObjC.bindFunction('_AXUIElementGetWindow', ['int', ['id', 'unsigned int*']]);
 ObjC.bindFunction('AXValueGetValue', ['bool', ['id', 'int', 'void*']]);
 ObjC.bindFunction('AXUIElementCreateApplication', ['id', ['int']]);
-ObjC.bindFunction('AXUIElementCreateSystemWide', ['id', []]);
-ObjC.bindFunction('AXUIElementGetPid', ['int', ['id', 'int*']]);
+let readinessBindings = true;
+try {
+  ObjC.bindFunction('AXUIElementCreateSystemWide', ['id', []]);
+  ObjC.bindFunction('AXUIElementGetPid', ['int', ['id', 'int*']]);
+} catch (readinessError) { readinessBindings = false; }
 ObjC.bindFunction('AXUIElementCopyAttributeValue', ['int', ['id', 'id', 'id*']]);
 ObjC.bindFunction('AXUIElementSetMessagingTimeout', ['int', ['id', 'float']]);
 const target = ${JSON.stringify(target)};
@@ -2893,6 +2896,9 @@ function inspect() {
     }
     return false;
   }
+  let readiness, readinessDiagnostic;
+  try {
+  if (!readinessBindings) throw Error('native-focus-binding');
   const focused = attribute($.AXUIElementCreateSystemWide(), 'AXFocusedUIElement');
   const focusedPid = Ref();
   const originalFocus = !!focused && $.AXUIElementGetPid(focused, focusedPid) === 0 && Number(focusedPid[0]) === target.pid;
@@ -2900,14 +2906,15 @@ function inspect() {
   // A presence boolean may be unavailable. Never read a secure AXValue or emit a count.
   const count = lockedField ? attribute(lockedField, 'AXNumberOfCharacters') : null;
   const numberOfCharacters = count === null ? null : ObjC.unwrap(count);
-  const readiness = {
+  readiness = {
     frontmostProcessMatches: Number($.NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier) === target.pid,
     focusedWindowMatches: matchesWindow(attribute(app, 'AXFocusedWindow')),
     secureFieldSystemFocused: secureFocus,
     secureFieldWindowMatches: secureFocus && matchesWindow(focused),
     secureFieldHasValue: typeof numberOfCharacters === 'number' ? numberOfCharacters > 0 : null,
   };
-  return { windowId: target.windowId, tree: node(matches[0], 1), readiness };
+  } catch (error) { readinessDiagnostic = String(error).includes('native-focus-binding') ? 'native-focus-binding' : 'native-focus-unavailable'; }
+  return { windowId: target.windowId, tree: node(matches[0], 1), readiness, readinessDiagnostic };
 }
 JSON.stringify(inspect());
 `;
