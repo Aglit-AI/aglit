@@ -13,6 +13,7 @@ type Props = {
   teamId?: string;
   teamName?: string;
   value: string | null;
+  projectLabel?: string;
   projects?: string[];
   preferenceError?: string;
   disabled: boolean;
@@ -22,7 +23,7 @@ type Props = {
 };
 const chip = 'inline-flex h-10 min-w-0 max-w-full items-center gap-1.5 rounded-full border border-neutral-200 bg-white px-3 text-left text-neutral-700 transition-colors hover:bg-neutral-100 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500';
 
-export function NewChatProjectCard({ deviceSelectorHostRef, employeeId: requestedEmployeeId, teamId, teamName, value, projects = [], preferenceError, disabled, onSelect, onOpenChange, onAvailabilityChange }: Props) {
+export function NewChatProjectCard({ deviceSelectorHostRef, employeeId: requestedEmployeeId, teamId, teamName, value, projectLabel, projects = [], preferenceError, disabled, onSelect, onOpenChange, onAvailabilityChange }: Props) {
   const employeeId = useProjectEmployeeIdentity(requestedEmployeeId);
   const [available, setAvailable] = useState(false);
   const [mode, setMode] = useState<'project' | 'sync' | null>(null);
@@ -57,7 +58,7 @@ export function NewChatProjectCard({ deviceSelectorHostRef, employeeId: requeste
         <Folder className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
         <span className="flex min-w-0 flex-col">
           <span className="text-[10px] font-medium leading-3 text-neutral-500">Project</span>
-          <span className="max-w-[220px] truncate text-xs font-medium leading-4">{value ? projectName(value) : 'Select project'}</span>
+          <span className="max-w-[220px] truncate text-xs font-medium leading-4">{value ? projectLabel || projectName(value) : 'Select project'}</span>
         </span>
         <ChevronDown className="h-3 w-3 shrink-0 text-neutral-500" aria-hidden="true" />
       </button>

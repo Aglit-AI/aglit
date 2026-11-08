@@ -1,3 +1,4 @@
+import { projectName } from './projectDirectory';
 import { useProjectEmployeeIdentity } from './useProjectEmployeeIdentity';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { p1_systemTools } from '../../../generated/tool-client';
@@ -14,22 +15,29 @@ const readProjects = (scope: string): string[] => {
     return [...new Set([...(selected ? [selected] : []), ...saved])].slice(0, 20);
   } catch { const selected = read(scope); return selected ? [selected] : []; }
 };
+type SharedProject = {id:string;name:string;path:string;enabled:boolean};
+const readValue=(scope:string,suffix:string):string|null=>{try{return localStorage.getItem(key(scope)+suffix);}catch{return null;}};
 type ProjectContext = {employeeId?: string | null; deviceId?: string | null; teamId?: string};
 export function useNewChatProjectDirectory(scope: string, context?: ProjectContext) {
-  const [selection, setSelection] = useState<{scope:string;path:string|null;projects:string[]}>(() => ({scope,path:read(scope) ?? readProjects(scope)[0] ?? null,projects:readProjects(scope)}));
+  const [selection, setSelection] = useState<{scope:string;path:string|null;projects:string[];label?:string}>(() => ({scope,path:read(scope) ?? readProjects(scope)[0] ?? null,projects:readProjects(scope),label:readValue(scope,':name') ?? undefined}));
   const [failure, setFailure] = useState({scope,error:''});
   const revision = useRef(0), activeScope = useRef(scope);
   activeScope.current = scope;
   const writes = useRef(Promise.resolve());
+  const catalog=useRef<{scope:string;projects:SharedProject[]}>({scope,projects:[]});
   const path = selection.scope === scope ? selection.path : read(scope) ?? readProjects(scope)[0] ?? null;
   const projects = selection.scope === scope ? selection.projects : readProjects(scope);
   const employeeId = useProjectEmployeeIdentity(context?.employeeId);
   const deviceId = context?.deviceId ?? undefined, teamId = context?.teamId;
   const persist = useCallback((next: string | null, projects: string[]) => {
-    setSelection({scope,path:next,projects});
+    const selected=catalog.current.scope===scope?catalog.current.projects.find(project=>project.path===next):undefined;
+    const label=selected?.name ?? (next ? projectName(next) : undefined);
+    setSelection({scope,path:next,projects,label});
     try {
       if (next) localStorage.setItem(key(scope),next);
       else localStorage.removeItem(key(scope));
+      if(selected) {localStorage.setItem(key(scope)+':id',selected.id);localStorage.setItem(key(scope)+':name',selected.name);}
+      else {localStorage.removeItem(key(scope)+':id');localStorage.removeItem(key(scope)+':name');}
       localStorage.setItem(key(scope)+':projects',JSON.stringify(projects));
     } catch { /* Keep the current selection when browser storage is unavailable. */ }
   },[scope]);
@@ -49,7 +57,12 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
         const remote = data.projects.filter((value):value is string => typeof value === 'string' && value.length > 0 && value.length <= 4096);
         // A choice made in this UI belongs to this device. Other devices may
         // register projects, but must not replace this device's remembered choice.
-        const selected = read(scope) ?? remote[0] ?? null;
+        const shared:SharedProject[]='team_projects' in data && Array.isArray(data.team_projects)
+          ? data.team_projects.filter((value):value is SharedProject=>!!value && typeof value.id==='string' && typeof value.name==='string' && typeof value.path==='string' && typeof value.enabled==='boolean') : [];
+        catalog.current={scope,projects:shared};
+        const local=read(scope), rememberedId=readValue(scope,':id');
+        const remembered=shared.find(project=>project.enabled && (project.id===rememberedId || !rememberedId && !!local && local.includes(project.id)));
+        const selected = remembered?.path ?? local ?? remote[0] ?? null;
         const projects = [...new Set([...(selected?[selected]:[]),...remote,...readProjects(scope)])];
         persist(selected,projects); setFailure({scope,error:''});
       } catch { if (current && version === revision.current) setFailure({scope,error:'Project selection is saved on this device. Sharing it is temporarily unavailable.'}); }
@@ -75,5 +88,6 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
       if (!result.success) throw Error('Unable to share selected project');
     }).catch(()=>{if(activeScope.current===scope && revision.current===version)setFailure({scope,error:'Project selection is saved on this device. Sharing it is temporarily unavailable.'});});
   },[scope,employeeId,deviceId,teamId,persist]);
-  return [path,select,projects,failure.scope===scope?failure.error:''] as const;
+  const label=selection.scope===scope?selection.label:readValue(scope,':name') ?? undefined;
+  return [path,select,projects,failure.scope===scope?failure.error:'',label] as const;
 }

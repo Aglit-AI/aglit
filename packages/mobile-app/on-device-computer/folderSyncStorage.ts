@@ -5,7 +5,8 @@ import * as Crypto from 'expo-crypto';
 import { computerStorageBinding, type LocalComputerRef } from './computerRegistry';
 import type { ComputerWorkspace, WorkspaceEntry } from './workspace';
 
-export const isSyncedFilePath = (path: string) => path === '/synced-folders' || path.startsWith('/synced-folders/');
+export const MOBILE_PROJECT_DRIVE = '/home/mobile/aglit-ai';
+export const isSyncedFilePath = (path: string) => path === MOBILE_PROJECT_DRIVE || path.startsWith(MOBILE_PROJECT_DRIVE + '/') || path === '/synced-folders' || path.startsWith('/synced-folders/');
 export const mobileFolderSyncAvailable = () => typeof NativeModules.MobileComputerExecutionModule?.replaceSyncFile === 'function';
 async function replaceFile(source: string, target: string) {
   if (!mobileFolderSyncAvailable()) throw Error('Update the phone app to enable safe file synchronization');
@@ -62,7 +63,7 @@ export function folderSyncStorage(ref: LocalComputerRef, current: () => void = (
     switch (value.method) {
       case 'list': {
         if (!info.isDirectory) throw Error('Sync directory required');
-        const entries = await FS.readDirectoryAsync(target); admit(); return { entries: entries };
+        const entries = await FS.readDirectoryAsync(target); admit(); return { entries: entries.map(name=>decodeURIComponent(name)) };
       }
       case 'read': {
         if (info.isDirectory || !Number.isSafeInteger(value.offset) || Number(value.offset) < 0 || !Number.isInteger(value.length) || Number(value.length) < 0 || Number(value.length) > CHUNK) throw Error('Bounded sync read required');
@@ -85,51 +86,101 @@ export function folderSyncStorage(ref: LocalComputerRef, current: () => void = (
       default: throw Error('Unsupported sync storage operation');
     }
   }
-  const virtual = (value: string) => {
+  type Project = {id:string;name:string;directory:string;enabled:boolean;team?:string;source:string};
+  let aliases: Record<string,string> | undefined;
+  let aliasUpdate = Promise.resolve();
+  async function rememberNames(projects: Project[]) {
+    const update = aliasUpdate.then(async () => {
+      const target = root + '/.project-aliases.json';
+      if (!aliases) {
+        aliases = Object.create(null) as Record<string,string>;
+        const info = await FS.getInfoAsync(target); admit();
+        if (info.exists && !info.isDirectory && info.size <= 65536) {
+          const saved = JSON.parse(await FS.readAsStringAsync(target)); admit();
+          if (saved && typeof saved === 'object' && !Array.isArray(saved))
+            for (const [name,id] of Object.entries(saved))
+              if (typeof id === 'string' && name.length <= 100 && !/[\\/\u0000-\u001f]/.test(name)) aliases[name] = id;
+        }
+      }
+      let changed = false;
+      for (const project of projects) if (aliases[project.name] !== project.id) {
+        aliases[project.name] = project.id; changed = true;
+      }
+      if (!changed) return;
+      const active = new Set(projects.map(project => project.name));
+      for (const name of Object.keys(aliases)) {
+        if (Object.keys(aliases).length <= Math.max(256, active.size)) break;
+        if (!active.has(name)) delete aliases[name];
+      }
+      const temporary = root + '/.project-aliases-' + Crypto.randomUUID();
+      try {
+        await FS.writeAsStringAsync(temporary, JSON.stringify(aliases)); admit();
+        await replaceFile(temporary, target); admit();
+      } finally { await FS.deleteAsync(temporary, {idempotent:true}); }
+    });
+    aliasUpdate = update.catch(() => {});
+    await update;
+  }
+  async function catalog():Promise<Project[]> {
+    const rootInfo=await FS.getInfoAsync(root);admit();
+    if(!rootInfo.exists)return [];
+    const result=new Map<string,Project>();
+    for(const agent of await FS.readDirectoryAsync(root)) {
+      if(!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(agent))continue;
+      const directory=path('/sync/'+agent),info=await FS.getInfoAsync(directory);admit();
+      if(!info.exists||!info.isDirectory)continue;
+      for(const folder of await FS.readDirectoryAsync(directory)) {
+        if(!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(folder))continue;
+        const base='/sync/'+agent+'/'+folder,config=path(base+'/state/config.json');
+        const descriptor=await FS.getInfoAsync(config);admit();
+        if(!descriptor.exists||descriptor.isDirectory||descriptor.size>65536)continue;
+        const saved=JSON.parse(await FS.readAsStringAsync(config));admit();
+        if(typeof saved?.folder?.name!=='string'||typeof saved.folder.account_group_id!=='string')continue;
+        const name=saved.folder.name.normalize('NFC').replace(/[<>:"/\\|?*\u0000-\u001f]/g,'_').replace(/[. ]+$/,'').trim().slice(0,100);
+        if(!name||name.startsWith('.')||name==='folder-sync')continue;
+        const source=await FS.getInfoAsync(path(base+'/source'));admit();if(!source.exists||!source.isDirectory)continue;
+        const project:Project={id:saved.folder.account_group_id,name,directory:base,source:base+'/source',enabled:saved.folder.enabled===true,...(saved.folder.team_id?{team:saved.folder.team_id}:{})};
+        const key=name.toLowerCase(),previous=result.get(key);
+        if(previous&&previous.id!==project.id&&previous.enabled&&project.enabled)throw Error('Two projects use the same drive folder name');
+        if(!previous||project.enabled&&!previous.enabled)result.set(key,project);
+      }
+    }
+    const projects = [...result.values()].sort((a,b)=>a.name.localeCompare(b.name));
+    await rememberNames(projects);
+    return projects;
+  }
+  const virtual = async (value: string) => {
     if (!isSyncedFilePath(value)) throw Error('Synced file required');
-    const relative = value.slice('/synced-folders'.length);
-    // Expose only materialized files, never CRDT state, blocks or receipts.
-    const parts = relative.split('/').filter(Boolean);
-    if (parts.length >= 2) return '/sync/' + parts.slice(0, 2).join('/') + '/source' + (parts.length > 2 ? '/' + parts.slice(2).join('/') : '');
-    return '/sync' + relative;
+    if(value===MOBILE_PROJECT_DRIVE||value==='/synced-folders')throw Error('Choose a project in the drive');
+    if(value.startsWith('/synced-folders/')) {
+      const parts=value.slice('/synced-folders/'.length).split('/');
+      if(parts.length<2)throw Error('Choose a project in the drive');
+      return '/sync/'+parts.slice(0,2).join('/')+'/source'+(parts.length>2?'/'+parts.slice(2).join('/'):'');
+    }
+    const parts=value.slice(MOBILE_PROJECT_DRIVE.length+1).split('/');
+    const projects=await catalog();
+    const project=projects.find(project=>project.name===parts[0]) ?? projects.find(project=>project.id===aliases?.[parts[0]]);
+    if(!project)throw Error('Synced project not found');
+    return project.source+(parts.length>1?'/'+parts.slice(1).join('/'):'');
   };
   const workspace: ComputerWorkspace = {
     async list(value) {
-      if (value === '/synced-folders') {
-        const rootInfo = await FS.getInfoAsync(root); admit();
-        if (!rootInfo.exists) return [];
-        const result: WorkspaceEntry[] = [];
-        for (const agent of await FS.readDirectoryAsync(root)) {
-          if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(agent)) continue;
-          const directory = path('/sync/' + agent), info = await FS.getInfoAsync(directory); admit();
-          if (!info.exists || !info.isDirectory) continue;
-          for (const encodedFolder of await FS.readDirectoryAsync(directory)) {
-            if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(encodedFolder)) continue;
-            const config = path('/sync/' + agent + '/' + encodedFolder + '/state/config.json');
-            const descriptor = await FS.getInfoAsync(config); admit();
-            if (!descriptor.exists || descriptor.isDirectory || descriptor.size > 65536) continue;
-            const saved = JSON.parse(await FS.readAsStringAsync(config)); admit();
-            if (typeof saved?.folder?.name !== 'string') continue;
-            result.push({ name: saved.folder.name, kind: 'directory', path: value + '/' + agent + '/' + encodedFolder });
-          }
-        }
-        return result.sort((a, b) => a.name.localeCompare(b.name));
-      }
-      const native = path(virtual(value));
+      if(value===MOBILE_PROJECT_DRIVE||value==='/synced-folders')return (await catalog()).map(project=>({name:project.name,kind:'directory' as const,path:MOBILE_PROJECT_DRIVE+'/'+project.name}));
+      const native = path(await virtual(value));
       const info = await FS.getInfoAsync(native); admit();
       if (!info.exists && value === '/synced-folders') return [];
       if (!info.exists || !info.isDirectory) throw Error('Synced directory not found');
       const entries: WorkspaceEntry[] = [];
       for (const encoded of await FS.readDirectoryAsync(native)) {
-        const name = encoded;
+        const name = decodeURIComponent(encoded);
         if (value === '/synced-folders' && name === '.profiles') continue;
-        const child = value + '/' + name, childInfo = await FS.getInfoAsync(path(virtual(child))); admit();
+        const child = value + '/' + name, childInfo = await FS.getInfoAsync(path(await virtual(child))); admit();
         if (childInfo.exists) entries.push({ name, path: child, kind: childInfo.isDirectory ? 'directory' : 'file' });
       }
       return entries.sort((a, b) => a.name.localeCompare(b.name));
     },
     async read(value) {
-      const target = path(virtual(value)), info = await FS.getInfoAsync(target); admit();
+      const target = path(await virtual(value)), info = await FS.getInfoAsync(target); admit();
       if (!info.exists || info.isDirectory) throw Error('Synced file not found');
       if (info.size > 1024 * 1024) throw Error('This file is synchronized, but is too large for the phone text editor');
       const text = await FS.readAsStringAsync(target); admit();
@@ -140,8 +191,8 @@ export function folderSyncStorage(ref: LocalComputerRef, current: () => void = (
       return text;
     },
     async write(value, content, expected) {
-      const target = path(virtual(value));
-      if (value.split('/').length < 5) throw Error('Write inside an existing synced folder');
+      const target = path(await virtual(value));
+      if (!value.slice((value.startsWith('/synced-folders/')?'/synced-folders':MOBILE_PROJECT_DRIVE).length+1).includes('/')) throw Error('Write inside an existing synced folder');
       if (content.length > 262144) throw Error('Text editing is limited to 256K characters');
       if (expected !== undefined && await workspace.read(value) !== expected) throw Error('This file changed; reopen it before saving');
       const temporary = target.slice(0, target.lastIndexOf('/') + 1) + '.sync-' + Crypto.randomUUID();
@@ -156,25 +207,16 @@ export function folderSyncStorage(ref: LocalComputerRef, current: () => void = (
       if (!oldText || text.indexOf(oldText) < 0 || text.indexOf(oldText) !== text.lastIndexOf(oldText)) throw Error('Text must match exactly once');
       await workspace.write(value, text.replace(oldText, () => newText), text);
     },
-    async mkdir(value) { if (value.split('/').length < 5) throw Error('Create directories inside a synced folder'); await FS.makeDirectoryAsync(path(virtual(value)), { intermediates: false }); admit(); },
+    async mkdir(value) { if (!value.slice((value.startsWith('/synced-folders/')?'/synced-folders':MOBILE_PROJECT_DRIVE).length+1).includes('/')) throw Error('Create directories inside a synced folder'); await FS.makeDirectoryAsync(path(await virtual(value)), { intermediates: false }); admit(); },
     async remove(value) {
-      if (value.split('/').length < 5) throw Error('Stop synchronization in Settings to remove a folder');
-      const target = path(virtual(value)), info = await FS.getInfoAsync(target); admit();
+      if (!value.slice((value.startsWith('/synced-folders/')?'/synced-folders':MOBILE_PROJECT_DRIVE).length+1).includes('/')) throw Error('Stop synchronization in Settings to remove a folder');
+      const target = path(await virtual(value)), info = await FS.getInfoAsync(target); admit();
       if (info.exists && info.isDirectory && (await FS.readDirectoryAsync(target)).length) throw Error('Directory is not empty');
       admit(); await FS.deleteAsync(target); admit(); buffers.delete(binding.cacheKey + ':' + value);
     },
   };
   async function projects(teamId?: string) {
-    const result = [];
-    for (const entry of await workspace.list('/synced-folders')) {
-      const parts = entry.path.slice('/synced-folders/'.length).split('/');
-      const saved = JSON.parse(await FS.readAsStringAsync(path('/sync/' + parts.join('/') + '/state/config.json'))); admit();
-      if (saved.folder.team_id && saved.folder.team_id !== teamId || !saved.folder.account_group_id) continue;
-      const source = await FS.getInfoAsync(path('/sync/' + parts.join('/') + '/source')); admit();
-      if (!source.exists || !source.isDirectory) continue;
-      result.push({id:saved.folder.account_group_id as string,name:entry.name,path:entry.path,enabled:saved.folder.enabled === true});
-    }
-    return result;
+    return (await catalog()).filter(project=>!project.team||project.team===teamId).map(project=>({id:project.id,name:project.name,path:MOBILE_PROJECT_DRIVE+'/'+project.name,enabled:project.enabled}));
   }
   return { io, workspace, projects, cached: (value: string) => buffers.get(binding.cacheKey + ':' + value) };
 }
