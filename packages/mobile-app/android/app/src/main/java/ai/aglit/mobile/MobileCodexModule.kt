@@ -32,7 +32,11 @@ import java.util.concurrent.atomic.AtomicLong
   @Volatile private var namespace = ""
   init { context.addLifecycleEventListener(this) }
   override fun getName() = "MobileCodexModule"
-  override fun getConstants(): Map<String, Any> = mapOf("available" to linked)
+  override fun getConstants(): Map<String, Any> = if (linked) {
+    mapOf("available" to true, "nativeMemoryWorkflow" to 2)
+  } else {
+    mapOf("available" to false)
+  }
   private external fun nativeStart(root: String, generation: Long): Int
   private external fun nativeSend(message: String): Int
   private external fun nativeMemoryRequest(root: String, request: String): String
