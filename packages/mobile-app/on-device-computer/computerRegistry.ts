@@ -1,3 +1,4 @@
+import { mobileStringHash } from '../utils/mobileStringHash';
 import { retainMobileRuntimeState } from '../voice/retainMobileRuntimeState';
 import { createCustomerEmployeeName } from '../../host-setup-shared/src/contracts/customer-employee-name';
 import { resolveCustomerDefaultEmployeeName } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
@@ -82,7 +83,12 @@ export async function openLocalComputerRegistry(nativeAccountId: string) {
     if (id === 'legacy' && (nativeAccountId === DEVICE_LOCAL_COMPUTER_SCOPE || await read('legacy_owner_v2') !== namespace)) throw new Error('Legacy computer belongs to another account');
     const claim = id !== 'legacy' ? await readGuestComputerClaim(id) : null;
     if (namespace === DEVICE_LOCAL_NAMESPACE && claim) throw new Error('This employee belongs to an account');
-    if (namespace === DEVICE_LOCAL_NAMESPACE && value.providerNamespace !== undefined && value.providerNamespace !== await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, 'native-device-local-provider-v2\0' + id)) throw new Error('Invalid original native provider home');
+    if (namespace === DEVICE_LOCAL_NAMESPACE && value.providerNamespace !== undefined &&
+        value.providerNamespace !== mobileStringHash('native-device-local-provider-v2\0' + id) &&
+        // Retain only the old iOS-derived home of a persisted descriptor. New homes
+        // always include the ID; the existing home/claim ownership checks still apply.
+        !(Platform.OS === 'ios' && value.providerNamespace === mobileStringHash('native-device-local-provider-v2')))
+      throw new Error('Invalid original native provider home');
     if (namespace !== DEVICE_LOCAL_NAMESPACE && !value.deviceLocalOrigin && value.providerNamespace !== undefined) throw new Error('Invalid native provider home alias');
     if (value.deviceLocalOrigin) {
       if (!claim || claim.ownerNamespace !== namespace || claim.issuer !== nativeComputerIssuer() || claim.createdAt !== value.createdAt || value.providerNamespace !== claim.providerNamespace) throw new Error('Native employee account claim unavailable');
@@ -112,7 +118,7 @@ export async function openLocalComputerRegistry(nativeAccountId: string) {
     let appearance = 0; while (used.has(appearance) && appearance < 31) appearance++;
     if (Platform.OS !== 'web') await FileSystem.makeDirectoryAsync(root + id + '/', { intermediates: true });
     const providerNamespace = namespace === DEVICE_LOCAL_NAMESPACE && await readProviderHomeClaim(DEVICE_LOCAL_NAMESPACE)
-      ? await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, 'native-device-local-provider-v2\0' + id) : undefined;
+      ? mobileStringHash('native-device-local-provider-v2\0' + id) : undefined;
     await write(descriptorKey(id), JSON.stringify({ id, name: displayName, createdAt: Date.now(), appearance, ...(providerNamespace ? {providerNamespace} : {}) }));
     return load(id);
   }

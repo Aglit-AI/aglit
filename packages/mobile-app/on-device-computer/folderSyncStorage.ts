@@ -1,3 +1,4 @@
+import { mobileStringHash } from '../utils/mobileStringHash';
 import { recordNativeProjectCatalog } from './nativeComputerDiagnostics';
 import { NativeModules } from 'react-native';
 import * as FS from 'expo-file-system/legacy';
@@ -127,7 +128,7 @@ export function folderSyncStorage(ref: LocalComputerRef, current: () => void = (
     recordNativeProjectCatalog('opened',{deviceLocalOrigin:binding.deviceLocalOrigin === true,providerNamespaceEqualsOwner:(binding.providerNamespace ?? ref.accountNamespace) === ref.accountNamespace});
     const rootInfo=await FS.getInfoAsync(root);admit();
     if(!rootInfo.exists){recordNativeProjectCatalog('root_missing');return [];}
-    const profile=await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256,'current-employee-layout-v2\0'+ref.accountNamespace+':'+ref.id);admit();
+    const profile=mobileStringHash('current-employee-layout-v2\0'+ref.accountNamespace+':'+ref.id);admit();
     const indexPath=path('/sync/.profiles/'+profile+'.json'),indexInfo=await FS.getInfoAsync(indexPath);admit();
     if(!indexInfo.exists){recordNativeProjectCatalog('index_missing');return [];}
     if(indexInfo.isDirectory||indexInfo.size>65536)throw Error('Phone project index needs review');
