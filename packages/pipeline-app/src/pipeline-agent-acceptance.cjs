@@ -41,7 +41,7 @@ function candidateForWorkflow(run,node,readResult){
 function admitAgentAcceptance(policy,receipt,sourceCommit,context){
  if(policy?.target==='cli'){
   if(receipt?.status!=='succeeded'||receipt.closureConfirmed!==true)return receipt;
-  try{if(receipt.result?.truncated||typeof receipt.result?.message!=='string'||receipt.result.message.length>32768)throw Error();require('../../../scripts/deploy/cli-device-acceptance.cjs').admitReport(JSON.parse(receipt.result.message),context);return receipt;}catch{const {exitCode,executionStarted,...blocked}=receipt;return {...blocked,status:'waiting',error:'Blocked: selected-device CLI lifecycle proof is missing or differs from this candidate'};}
+  try{if(receipt.result?.truncated||typeof receipt.result?.message!=='string'||receipt.result.message.length>32768)throw Error();require('../../../scripts/deploy/cli-device-acceptance-report.cjs').admitReport(JSON.parse(receipt.result.message),context);return receipt;}catch{const {exitCode,executionStarted,...blocked}=receipt;return {...blocked,status:'waiting',error:'Blocked: selected-device CLI lifecycle proof is missing or differs from this candidate'};}
  }
  if(!policy||receipt?.status!=='succeeded'||receipt.closureConfirmed!==true)return receipt;
  let reason='Canary acceptance report is missing, invalid, or differs from this frozen run';

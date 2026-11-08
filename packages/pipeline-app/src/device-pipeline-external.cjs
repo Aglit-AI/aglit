@@ -120,7 +120,7 @@ function createExternalNodeService(deps,options){
     for(let tries=0;tries<4;tries++){
       projection=await options.executionAdapter.readOriginCliAcceptance({authorization:copy(grant),selector});
       if(projection?.kind!=='aglit-cli-origin-acceptance-v1'||projection.pending!==true)break;
-      require('../../../scripts/deploy/cli-device-acceptance.cjs').validate(projection,require('./pipeline-cli-origin-acceptance.schema.json').$defs.pending);
+      require('../../../scripts/deploy/cli-device-acceptance-report.cjs').validate(projection,require('./pipeline-cli-origin-acceptance.schema.json').$defs.pending);
       if(tries<3)await new Promise(resolve=>setTimeout(resolve,250));
     }
     const contract=require('./pipeline-cli-origin-acceptance.cjs');return candidateOnly==='publication'?contract.validatePublication(projection,selector):candidateOnly==='feature'?contract.validateFeatureCandidate(projection,selector):candidateOnly?contract.validateCandidate(projection,selector):contract.validateProjection(projection,selector);
