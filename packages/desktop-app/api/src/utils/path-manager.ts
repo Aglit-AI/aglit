@@ -1339,6 +1339,13 @@ export class PathManager {
       return cachedPath;
     }
 
+    const developmentNode = require('../../../shared/computer-use-development-node.cjs').readDevelopmentNodeExecutable();
+    if (developmentNode) {
+      if (!isUsableNodeBinary(developmentNode)) throw new Error('Original development Node runtime is unavailable');
+      cache.nodeExecutablePath = developmentNode;
+      return developmentNode;
+    }
+
     const executableName = process.platform === 'win32' ? 'node.exe' : 'node';
     const candidate = this.getRuntimePath('dist-electron', 'runtime', executableName);
     if (isUsableNodeBinary(candidate)) {
