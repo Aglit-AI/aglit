@@ -42,6 +42,7 @@ export function createMobileCodexMemories(getContext:()=>NativeDeviceAssetContex
   const members=()=>roster().filter(isOwnedPersonalEmployee).filter(row=>getContext().deviceIds.includes(row.id)).slice(0,64);
   const newPublication=()=>({version:1 as const,stage:'binding' as 'binding'|'disabled'|'heads'|'snapshot'|'validate'|'publish'|'complete'|'failed',
     failure:'none' as 'none'|'binding'|'session'|'transport'|'head_shape'|'snapshot'|'document_shape'|'byte_count'|'publish'|'aborted'|'other',
+    requestFailure:'none' as 'none'|'scope_changed'|'invalid_target'|'session'|'http'|'fetch'|'response'|'aborted'|'other',
     enabled:'unknown' as 'unknown'|'enabled'|'disabled',textEncoderAvailable:typeof TextEncoder==='function',
     rosterCount:Math.min(10000,roster().length),ownedPeerCount:Math.min(64,roster().filter(isOwnedPersonalEmployee).length),
     authorizedPeerCount:members().length,headsAttempted:0,headsSucceeded:0,headsFailed:0,
@@ -93,7 +94,15 @@ export function createMobileCodexMemories(getContext:()=>NativeDeviceAssetContex
         const failure=code==='verified_device_session_required'?'session':
           ['native_asset_scope_changed','invalid_device_request'].includes(code)?'binding':
           ['authenticated_asset_required','authenticated_device_response_required'].includes(code)?'head_shape':'transport';
-        report({failure,lastHttpStatus:httpStatus(error)});
+        const requestFailure:ReturnType<typeof newPublication>['requestFailure']=
+          /^native_asset_read_failed_[1-5]\d{2}$/.test(code)?'http':
+          code==='native_device_read_transport_failed'?'fetch':
+          code==='verified_device_session_required'?'session':
+          code==='native_asset_scope_changed'?'scope_changed':
+          code==='invalid_device_request'?'invalid_target':
+          ['authenticated_asset_required','authenticated_device_response_required'].includes(code)?'response':
+          code==='native_device_read_timed_out'?'aborted':'other';
+        report({failure,requestFailure,lastHttpStatus:httpStatus(error)});
       }
       throw error;
     }
