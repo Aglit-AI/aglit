@@ -1,7 +1,7 @@
 import { reportMobileDevVoice as reportMobileDevDiagnostic } from '../voice/devVoiceDiagnostics';
 import { deleteMobileComputer, mobileComputerDeletionAvailable } from './computerDeletion';
 import { openComputerPersistence } from './persistence';
-import { getLocalComputer, retireLocalComputer } from './localHost';
+import { getLocalComputer, retireLocalComputerForAdmission } from './localHost';
 import { DEVICE_LOCAL_NAMESPACE, nativeComputerIssuer, readGuestAdmissionIntent, readGuestComputerClaim, readProviderHomeClaim, type GuestAdmissionIntent, type VerifiedComputerAccount } from './nativeGuestAdmission';
 import { LinuxComputer } from './linuxComputer';
 import { AppState, Linking, Platform } from 'react-native';
@@ -11,7 +11,7 @@ import { isNativeTaskNotification, resolveNativeTaskNotification, selectNativeTa
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { MobileComputersBridge } from '../../host-setup-shared/src/contracts/mobile-computers';
 import { parseMobileComputerPageInput, parseMobileComputerSelection } from '../../host-setup-shared/src/contracts/mobile-computers';
-import { DEVICE_LOCAL_COMPUTER_SCOPE, openLocalComputerRegistry, type LocalComputerRef, type LocalComputerRegistry } from './computerRegistry';
+import { DEVICE_LOCAL_COMPUTER_SCOPE, computerStorageBinding, openLocalComputerRegistry, type LocalComputerRef, type LocalComputerRegistry } from './computerRegistry';
 import { bindNativeCodexAccount, invalidateNativeCodexAccount } from './provider';
 import { linuxPreviewDiagnostic } from './linuxPreviewDiagnostics';
 
@@ -52,9 +52,20 @@ export function useMobileComputers(accountId: string | null, automatic: boolean,
       const source = await guests.get(request.id); current();
       if (source.createdAt !== request.createdAt) throw new Error('Original native employee changed');
     }
-    // Cancel only this original physical provider scope; another mini's provider remains admitted.
-    invalidateNativeCodexAccount(request.providerNamespace);
-    await retireLocalComputer(DEVICE_LOCAL_NAMESPACE + ':' + request.id); current();
+    let admittedAlias = false;
+    if (claim && home && await registry.has(request.id)) {
+      current();
+      const existing = await registry.get(request.id); current();
+      const binding = computerStorageBinding(existing);
+      if (existing.accountNamespace !== registry.accountNamespace || existing.createdAt !== request.createdAt || !binding.deviceLocalOrigin || binding.providerNamespace !== request.providerNamespace || binding.ownerIssuer !== original.issuer) throw new Error('Native employee account alias changed');
+      admittedAlias = true;
+    }
+    if (!admittedAlias) {
+      await retireLocalComputerForAdmission(DEVICE_LOCAL_NAMESPACE + ':' + request.id, () => {
+        current();
+        invalidateNativeCodexAccount(request.providerNamespace);
+      }); current();
+    }
     const ref = await registry.admitDeviceLocalComputer(request, {...original, assertCurrent: current}); current();
     editOrigin.current = null; setEditRequest(0); explicitSelection.current = accountScope;
     setActive(ref); setVisible(true);
