@@ -106,11 +106,15 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
         Object.keys(input).some(key => !['version', 'operationId', 'pathParams', 'query', 'body'].includes(key)) ||
         !object(input.pathParams) || !object(input.query)) throw new Error('Unsupported native runtime request');
     const route = RUNTIME_API_ROUTE_DEFS[input.operationId as keyof typeof RUNTIME_API_ROUTE_DEFS];
+    const projectTransport = input.operationId === 'getAgentFolderSync' || input.operationId === 'exchangeFolderSync';
+    // These private selectors route through the native account's verified peer
+    // adapter; they are not public endpoint query declarations or caller identity.
+    const queryParams: readonly string[] = projectTransport ? ['deviceId', 'teamId'] : route.queryParams;
     if (Object.keys(input.pathParams).some(key => !(route.params as readonly string[]).includes(key)) ||
         route.params.some(key => typeof input.pathParams[key] !== 'string' || !input.pathParams[key]) ||
-        Object.keys(input.query).some(key => !(route.queryParams as readonly string[]).includes(key)) ||
-        Object.values(input.query).some(value => typeof value !== 'string' || value.length > 512)) throw new Error('Invalid native runtime selectors');
-    const projectTransport = input.operationId === 'getAgentFolderSync' || input.operationId === 'exchangeFolderSync';
+        Object.keys(input.query).some(key => !queryParams.includes(key)) ||
+        Object.values(input.query).some(value => typeof value !== 'string' || value.length > 512) ||
+        projectTransport && Object.values(input.query).some(value => !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(value as string))) throw new Error('Invalid native runtime selectors');
     if (!projectTransport && ((input.pathParams.employeeId && input.pathParams.employeeId !== sessions.employeeId) ||
         (input.query.employeeId && input.query.employeeId !== sessions.employeeId) ||
         (input.query.deviceId && input.query.deviceId !== sessions.deviceId) || input.query.remoteAuthUserEmail !== undefined)) throw new Error('Foreign mobile runtime scope denied');
