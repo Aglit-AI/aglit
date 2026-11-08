@@ -129,6 +129,11 @@ export function folderSync(storage: FileStorageManager) {
 }
 
 /** Native source replacement must not interrupt the engine carrying its update. */
+/** Native owner update admission pauses new transfers while existing frames drain. */
+export function pauseFolderSyncForUpdate(profile: string): void {
+  registry[registryKey]?.get(profile)?.engine.pauseForUpdate();
+}
+
 export function activeFolderSyncTransfers(profile: string): number {
   const service = registry[registryKey]?.get(profile);
   return service?.engine.activeTransfers ?? 0;
