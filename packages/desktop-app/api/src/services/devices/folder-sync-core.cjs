@@ -9,6 +9,7 @@ const crypto = require('node:crypto');
 const { promisify } = require('node:util');
 const execFile = promisify(require('node:child_process').execFile);
 const {folderSyncRoot}=require('./folder-sync-storage.cjs');
+const {AglitDriveReplicaSourceConflict}=require('./aglit-project-drive.cjs');
 const BLOCK = 64 * 1024;
 const {deflateRawSync,inflateRawSync}=require('node:zlib');
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
@@ -89,7 +90,7 @@ async function atomic(file, bytes) {
 }
 class FolderSyncCore {
   constructor({profile, root = folderSyncRoot(), authorize, request, connection, selectPeers, layout, now = Date.now}) {
-    this.layout=layout;this.projectSources=new Map();this.root=path.resolve(root); this.profile=hash('current-employee-layout-v2\0'+profile); this.authorize=authorize; this.request=request; this.now=now;
+    this.layout=layout;this.projectSources=new Map();this.layoutErrors=new Map();this.root=path.resolve(root); this.profile=hash('current-employee-layout-v2\0'+profile); this.authorize=authorize; this.request=request; this.now=now;
     this.index=path.join(this.root,'.profiles',this.profile+'.json'); this.jobs=new Map();  this.cache=new Map(); this.closed=false;
     this.queue=Promise.resolve(); this.budgetQueue=Promise.resolve(); this.connection=connection; this.selectPeers=selectPeers; this.documents=new Map(); this.locks=new Map(); this.sessions=new Map(); this.outbound=new Map(); this.watches=new Map(); this.dirty=new Set(); this.availableBlocks=new Set(); this.neededBlocks=new Map(); this.peerCursors=new Map(); this.blockSources=new Map(); this.updatePauseUntil=0;
   }
@@ -110,9 +111,16 @@ class FolderSyncCore {
       if(Object.hasOwn(record.scope,'workspaceId')||Object.hasOwn(record.folder.source??{},'workspace_id'))throw Error('Outdated project state; create a new synchronized folder');
       if(this.layout && await this.authorize(record.scope).then(()=>true,()=>false)) {
         const key=record.employeeId+'/'+record.folder.id;
-        const source=await this.layout.prepare(record,{...location,source:path.join(location.base,'source')},this.jobs.has(key)&&this.projectSources.has(key),ignored);
-        this.projectSources.set(key,source);
-        if(record.folder.path && record.folder.path!==source) {record.folder.path=source;await atomic(location.config,JSON.stringify(record));}
+        try {
+          const source=await this.layout.prepare(record,{...location,source:path.join(location.base,'source')},this.jobs.has(key)&&this.projectSources.has(key),ignored);
+          this.layoutErrors.delete(key);this.projectSources.set(key,source);
+          if(record.folder.path && record.folder.path!==source) {record.folder.path=source;await atomic(location.config,JSON.stringify(record));}
+        } catch(error) {
+          if(!(error instanceof AglitDriveReplicaSourceConflict))throw error;
+          // Keep the original record/index and both sources. Only this project's
+          // operations fail closed; unrelated owned projects must remain usable.
+          this.layoutErrors.set(key,error);
+        }
       }
       records.push(record);
     }
@@ -185,9 +193,10 @@ class FolderSyncCore {
     return Promise.all(records.map(async record=>{
       const location=this.locations(scope.employeeId,record.folder.id), receipt=await json(location.receipt,{});
       const stale=receipt.configuration_hash!==hash(JSON.stringify(record.folder));
+      const layoutError=this.layoutErrors.get(record.employeeId+'/'+record.folder.id);
       return {...record.folder,local_path:record.folder.path||location.source,
-        status:record.folder.enabled?(this.jobs.has(scope.employeeId+'/'+record.folder.id)?'syncing':stale?'pending':receipt.status||'pending'):'paused',
-        message:stale?'':receipt.message||'',revision:receipt.revision||'',last_synced_at:receipt.last_synced_at||'',transferred_bytes:transferred,
+        status:record.folder.enabled?(layoutError?'blocked':this.jobs.has(scope.employeeId+'/'+record.folder.id)?'syncing':stale?'pending':receipt.status||'pending'):'paused',
+        message:layoutError?layoutError.message:stale?'':receipt.message||'',revision:receipt.revision||'',last_synced_at:receipt.last_synced_at||'',transferred_bytes:transferred,
         ...(receipt.conflict_paths?{conflict_paths:receipt.conflict_paths}:{}),...(receipt.auth_challenge_id&&!stale?{auth_challenge_id:receipt.auth_challenge_id}:{}),...(receipt.console_url&&!stale?{console_url:receipt.console_url}:{})};
     }));
   }
@@ -195,6 +204,8 @@ class FolderSyncCore {
     await this.authorize(scope);
     const record=(await this.records()).find(r=>r.employeeId===scope.employeeId&&r.scope.employeeId===scope.employeeId&&r.scope.ownerId===scope.ownerId&&r.folder.id===folderId&&r.folder.enabled);
     if(!record) throw Error('Source folder is not shared');
+    const layoutError=this.layoutErrors.get(record.employeeId+'/'+record.folder.id);
+    if(layoutError)throw layoutError;
     return record;
   }
   async scan(record,knownPaths=[]) {
@@ -666,7 +677,7 @@ class FolderSyncCore {
     for(let offset=0;offset<records.length;offset++){
       if(this.closed)break;
       const index=(start+offset)%records.length,record=records[index];
-      if(!record.folder.enabled)continue;
+      if(!record.folder.enabled||this.layoutErrors.has(record.employeeId+'/'+record.folder.id))continue;
       const key=record.employeeId+'/'+record.folder.id,receipt=await json(this.locations(record.employeeId,record.folder.id).receipt,{});
       if((this.dirty.has(key)||(receipt.retry_at||0)<=this.now())&&!this.jobs.has(key)&&this.jobs.size<2){
         this.dirty.delete(key);this.tickCursor=(index+1)%records.length;

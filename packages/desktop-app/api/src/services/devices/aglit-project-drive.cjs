@@ -47,6 +47,10 @@ async function hide(file) {
   if(process.platform==='win32')await execFile('attrib',['+H',file,'/L'],{windowsHide:true}).catch(()=>{});
   if(process.platform==='darwin')await execFile('/usr/bin/chflags',['-h','hidden',file]).catch(()=>{});
 }
+// This conflict belongs to one retained replica, not every project in its profile.
+class AglitDriveReplicaSourceConflict extends Error {
+  constructor() { super('Replica has two different sources; preserve both copies'); this.name='AglitDriveReplicaSourceConflict'; }
+}
 class AglitProjectDrive {
   constructor(home=os.homedir()) {
     this.root=path.join(home,'aglit-ai');
@@ -131,7 +135,7 @@ class AglitProjectDrive {
           if(!current.isSymbolicLink()||await fs.realpath(locations.source)!==legacy||
             bound?.profile!==record.profile||bound.employeeId!==record.employeeId||bound.folder?.id!==record.folder.id||
             bound.folder.account_group_id!==record.folder.account_group_id||bound.scope?.ownerId!==record.scope.ownerId||bound.scope.deviceId!==record.scope.deviceId||
-            (await fs.readdir(legacy)).length)throw Error('Replica has two different sources; preserve both copies');
+            (await fs.readdir(legacy)).length)throw new AglitDriveReplicaSourceConflict();
           // Repair only the private alias left by an interrupted layout upgrade.
           // Its empty former directory and every visible file are retained.
           within(this.stateRoot,locations.source);await fs.unlink(locations.source);await hide(this.legacyRoot);
@@ -385,4 +389,4 @@ class AglitProjectDrive {
     }
   }
 }
-module.exports={AglitProjectDrive,projectFolderName};
+module.exports={AglitProjectDrive,AglitDriveReplicaSourceConflict,projectFolderName};
