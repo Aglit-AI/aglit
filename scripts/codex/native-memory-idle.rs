@@ -24,6 +24,17 @@ pub async fn generate_idle(
     let metadata=db.get_thread(thread_id).await?.ok_or_else(||anyhow::anyhow!("Original native root unavailable"))?;
     anyhow::ensure!(matches!(metadata.source.as_str(),"vscode"|"cli"|"aglit_native_conversation"|"aglit_mobile")
         && metadata.attached_thread_parent_id.is_none(), "Primary native root required");
+    // The idle exception is confined to the original admitted native database;
+    // never gather another account/home's outputs from an inherited shared index.
+    anyhow::ensure!(config.sqlite.home().canonicalize()?==config.codex_home.canonicalize()?,
+        "Original native memory database required");
+    anyhow::ensure!(db.get_thread_memory_mode(thread_id).await?.as_deref()==Some("enabled")
+        && metadata.archived_at.is_none(), "Native root memory generation is disabled");
+    let now=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as i64;
+    let age=now.saturating_sub(metadata.updated_at.timestamp_millis());
+    anyhow::ensure!(age>=config.memories.min_rollout_idle_hours.max(0).saturating_mul(3600000)
+        && age<=config.memories.max_rollout_age_days.max(0).saturating_mul(86400000),
+        "Original native root is outside memory generation eligibility");
     let permit=NativeMemoryIdlePermit::admit(&config.codex_home, &thread_id.to_string(), watermark,
         config.memories.min_rollout_idle_hours).map_err(anyhow::Error::msg)?;
     anyhow::ensure!(permit.matches_rollout(&metadata.rollout_path), "Original native rollout changed");
@@ -50,11 +61,12 @@ pub async fn generate_idle(
         seed_extension_instructions(&root).await?;
         phase1::run(Arc::clone(&context),Arc::clone(&selected)).await;
         NativeMemoryIdlePermit::assert_if_active().map_err(anyhow::Error::msg)?;
-        if context.idle_root_claimed() {
-            claimed=true;
-            phase2::run(context,selected,permissions.clone()).await;
-            NativeMemoryIdlePermit::assert_if_active().map_err(anyhow::Error::msg)?;
-        }
+        claimed|=context.idle_root_claimed();
+        // Original phase2 SQL leases/watermarks decide whether consolidation is
+        // pending. A successful prior extraction must still retry phase2 after
+        // cancellation/failure, even when no new stage1 job is claimed this time.
+        phase2::run(context,selected,permissions.clone()).await;
+        NativeMemoryIdlePermit::assert_if_active().map_err(anyhow::Error::msg)?;
     }
     Ok(claimed)
 }
