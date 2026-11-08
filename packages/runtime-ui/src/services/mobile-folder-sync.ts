@@ -7,7 +7,7 @@ import { readVerifiedDeviceFingerprint } from '../api/verified-device-identity';
 import { isMobileNativeRuntimeView, mobileNativeRuntimeEmployeeId, isPrivateNativeRuntimeView } from '../api/private-native-runtime';
 import { getRemoteDeviceId } from '../config/api';
 import { getRemoteUserEmail } from '../config/api-auth-storage';
-import type { MobileFolderSyncEngine, MobileFolderSyncScope } from 'virtual:aglit-mobile-folder-sync';
+import type { MobileFolderSyncEngine, MobileFolderSyncRecord, MobileFolderSyncScope } from 'virtual:aglit-mobile-folder-sync';
 
 type Folder = RuntimeApi.FolderSyncFolderView;
 type PhoneFolder = RuntimeApi.FolderSyncFolder;
@@ -28,6 +28,11 @@ class PhoneSync {
   private timer?: ReturnType<typeof setTimeout>;
   private pending?: Promise<void>;
   private closed = false;
+  private configurationQueue: Promise<void> = Promise.resolve();
+  private transferJobs = new Map<string, Promise<void>>();
+  private transferCursor = 0;
+  private rerunRequested = false;
+  private scheduledAt = 0;
   private constructor(readonly engine: MobileFolderSyncEngine, readonly ownerId: string, readonly deviceId: string, readonly bridge: NonNullable<ReturnType<typeof getMobileComputersBridge>>, private readonly revoke: () => void) {}
   static async open() {
     const bridge = getMobileComputersBridge();
@@ -76,28 +81,91 @@ class PhoneSync {
     if (!folder.enabled) throw Error('Resume this folder on the computer before syncing it to your phone');
     const connection = folder.connection;
     if (!connection || connection.employee_id !== employeeId || connection.folder_id !== folder.id || target && (connection.device_id !== target.deviceId || connection.identity_fingerprint !== target.fingerprint)) throw Error('Update the connected computer and refresh its verified folder settings');
-    const scope = this.scope(native ? mobileNativeRuntimeEmployeeId()! : employeeId), before = await this.engine.list(scope);
-    if (before.some(item => folder.account_group_id && item.account_group_id === folder.account_group_id || item.source?.device_id === connection.device_id && item.source.folder_id === folder.id && item.source.employee_id === connection.employee_id && item.source.identity_fingerprint === connection.identity_fingerprint && item.team_id === folder.team_id)) return;
-    await this.engine.configure(scope, [...before.map(configuration), { id: crypto.randomUUID(), name: folder.name, enabled: true, role: 'follow', excludes: folder.excludes, ...(folder.account_group_id ? { account_group_id: folder.account_group_id } : {}), ...(folder.team_id ? { team_id: folder.team_id } : {}),
-      source: { device_id: connection.device_id, employee_id: connection.employee_id, folder_id: connection.folder_id, identity_fingerprint: connection.identity_fingerprint },
-    }]);
-    if (run) await this.run();
+    const scope = this.scope(native ? mobileNativeRuntimeEmployeeId()! : employeeId);
+    let added = false;
+    await this.mutateConfiguration(async () => {
+      const before = await this.engine.list(scope);
+      if (before.some(item => folder.account_group_id && item.account_group_id === folder.account_group_id || item.source?.device_id === connection.device_id && item.source.folder_id === folder.id && item.source.employee_id === connection.employee_id && item.source.identity_fingerprint === connection.identity_fingerprint && item.team_id === folder.team_id)) return;
+      await this.engine.configure(scope, [...before.map(configuration), { id: crypto.randomUUID(), name: folder.name, enabled: true, role: 'follow', excludes: folder.excludes, ...(folder.account_group_id ? { account_group_id: folder.account_group_id } : {}), ...(folder.team_id ? { team_id: folder.team_id } : {}),
+        source: { device_id: connection.device_id, employee_id: connection.employee_id, folder_id: connection.folder_id, identity_fingerprint: connection.identity_fingerprint },
+      }]);
+      added = true;
+    });
+    if (run && added) await this.run();
+  }
+  private mutateConfiguration(operation: () => Promise<void>) {
+    const pending = this.configurationQueue.catch(() => {}).then(() => { this.check(); return operation(); });
+    this.configurationQueue = pending.catch(() => {});
+    return pending;
   }
   async configure(employeeId: string, folderId: string, enabled: boolean | null) {
-    this.check(); const scope = this.scope(employeeId), before = await this.engine.list(scope);
-    await this.engine.configure(scope, before.filter(item => enabled !== null || item.id !== folderId).map(item => ({ ...configuration(item), enabled: item.id === folderId ? enabled! : item.enabled })));
+    this.check(); const scope = this.scope(employeeId);
+    await this.mutateConfiguration(async () => {
+      const before = await this.engine.list(scope);
+      await this.engine.configure(scope, before.filter(item => enabled !== null || item.id !== folderId).map(item => ({ ...configuration(item), enabled: item.id === folderId ? enabled! : item.enabled })));
+    });
     events.dispatchEvent(new Event('change')); this.schedule(500);
+  }
+  private async metadata(records: { record: MobileFolderSyncRecord; shared: Folder }[]) {
+    // Re-read configurations inside the same queue as Pause/Stop/Add, so an
+    // earlier catalog read cannot re-enable or recreate a removed phone copy.
+    await this.mutateConfiguration(async () => {
+      const scopes = new Map<string, { scope: MobileFolderSyncScope; updates: Map<string, Folder> }>();
+      for (const { record, shared } of records) {
+        if (shared.name === record.folder.name && JSON.stringify(shared.excludes) === JSON.stringify(record.folder.excludes)) continue;
+        const key = JSON.stringify(record.scope);
+        let value = scopes.get(key);
+        if (!value) { value = { scope: record.scope, updates: new Map() }; scopes.set(key, value); }
+        value.updates.set(record.folder.id, shared);
+      }
+      for (const { scope, updates } of scopes.values()) {
+        const folders = await this.engine.list(scope);
+        await this.engine.configure(scope, folders.map(folder => {
+          const shared = updates.get(folder.id);
+          return { ...configuration(folder), ...(shared ? { name: shared.name, excludes: shared.excludes } : {}) };
+        }));
+      }
+    });
+    events.dispatchEvent(new Event('change'));
+  }
+  private transfer(records: MobileFolderSyncRecord[]) {
+    const start = this.transferCursor;
+    for (let offset = 0; offset < records.length && this.transferJobs.size < 2; offset++) {
+      if (this.closed || !foreground()) break;
+      const index = (start + offset) % records.length, record = records[index];
+      const key = JSON.stringify([record.scope, record.folder.id]);
+      if (this.transferJobs.has(key)) continue;
+      this.transferCursor = (index + 1) % records.length;
+      // Core keeps its existing per-folder locks and two-job cap. A large
+      // initial copy must not hold catalog refresh or another project's slot.
+      const job = Promise.resolve().then(async () => {
+        this.check();
+        if (foreground()) await this.engine.run(record.scope, record.folder.id);
+      }).catch(() => { /* Preserve saved bytes and retry through the normal wake. */ }).finally(async () => {
+        let more = false;
+        try { more = (await this.engine.list(record.scope)).some(folder => folder.id === record.folder.id && folder.enabled && folder.status === 'pending'); } catch { /* An account change revokes the old service. */ }
+        this.transferJobs.delete(key);
+        if (!this.closed) {
+          events.dispatchEvent(new Event('change'));
+          if (this.pending) this.rerunRequested = true;
+          else this.schedule(more ? 1000 : 30000);
+        }
+      });
+      this.transferJobs.set(key, job);
+    }
   }
   async resolve(employeeId: string, folderId: string, paths: string[]) {
     this.check(); await this.engine.run(this.scope(employeeId), folderId, undefined, paths.slice(0, 128)); events.dispatchEvent(new Event('change'));
   }
   schedule(delay = 30000) {
-    clearTimeout(this.timer); if (!this.closed) this.timer = setTimeout(() => { void this.run().catch(() => {}); }, delay);
+    const due = Date.now() + delay;
+    if (this.closed || this.timer && this.scheduledAt <= due) return;
+    clearTimeout(this.timer); this.scheduledAt = due;
+    this.timer = setTimeout(() => { this.timer = undefined; this.scheduledAt = 0; void this.run().catch(() => {}); }, delay);
   }
   run() {
-    if (this.pending) return this.pending;
-    clearTimeout(this.timer);
-    let more = false;
+    if (this.pending) { this.rerunRequested = true; return this.pending; }
+    clearTimeout(this.timer); this.timer = undefined; this.scheduledAt = 0;
     this.pending = (async () => {
       this.check();
       if (!foreground() || !phoneSyncAvailable()) return;
@@ -111,22 +179,17 @@ class PhoneSync {
         for (const folder of source.folders) if (folder.enabled && folder.account_group_id && folder.connection) {
           await this.add(folder.connection.employee_id,folder,false);
         }
+        const ready: { record: MobileFolderSyncRecord; shared: Folder }[] = [];
         for (const record of await this.engine.records()) {
           if (!foreground()) break;
           this.check();
           if (record.scope.ownerId !== this.ownerId || record.scope.employeeId !== employeeId || !record.folder.enabled) continue;
           const peer = record.folder.source;
-          const shared = peer && source.folders.find(folder=>folder.id===peer.folder_id && folder.connection?.device_id===peer.device_id && folder.connection.identity_fingerprint===peer.identity_fingerprint);
-          if (!shared?.enabled) continue;
-          if (shared.name !== record.folder.name || JSON.stringify(shared.excludes) !== JSON.stringify(record.folder.excludes)) {
-            const folders = await this.engine.list(record.scope);
-            await this.engine.configure(record.scope,folders.map(folder=>({...configuration(folder),...(folder.id===record.folder.id?{name:shared.name,excludes:shared.excludes}:{})})));
-          }
-          try {
-            await this.engine.run(record.scope,record.folder.id);
-            more ||= (await this.engine.list(record.scope)).some(folder=>folder.id===record.folder.id && folder.status==='pending');
-          } catch { /* A source needing owner authentication keeps its saved copy and retries on the next wake. */ }
+          const shared = peer && source.folders.find(folder=>folder.id===peer.folder_id && folder.team_id===record.folder.team_id && folder.connection?.employee_id===peer.employee_id && folder.connection.device_id===peer.device_id && folder.connection.identity_fingerprint===peer.identity_fingerprint);
+          if (shared?.enabled) ready.push({ record, shared });
         }
+        await this.metadata(ready);
+        this.transfer(ready.map(value => value.record));
         events.dispatchEvent(new Event('change')); return;
       }
       const target = remote();
@@ -149,6 +212,7 @@ class PhoneSync {
         }
       }
       const settings = new Map<string, RuntimeApi.FolderSyncSettings>();
+      const ready: { record: MobileFolderSyncRecord; shared: Folder }[] = [];
       for (const record of await this.engine.records()) {
         this.check(); if (!foreground()) break;
         if (record.scope.ownerId !== this.ownerId || !scoped(record.folder) || record.folder.source?.identity_fingerprint !== target.fingerprint) continue;
@@ -164,22 +228,20 @@ class PhoneSync {
         }
         const shared = source.folders.find(folder => folder.id === record.folder.source?.folder_id && folder.team_id === teamId && folder.connection?.employee_id === employeeId && folder.connection?.device_id === target.deviceId && folder.connection?.identity_fingerprint === target.fingerprint);
         if (!shared?.enabled || !record.folder.enabled) continue;
-        // Follow source exclusions before sending or materializing any file data.
-        if (shared.name !== record.folder.name || JSON.stringify(shared.excludes) !== JSON.stringify(record.folder.excludes)) {
-          const folders = await this.engine.list(record.scope);
-          await this.engine.configure(record.scope, folders.map(folder => ({ ...configuration(folder), ...(folder.id === record.folder.id ? { name: shared.name, excludes: shared.excludes } : {}) })));
-        }
-        await this.engine.run(record.scope, record.folder.id);
-        more ||= (await this.engine.list(record.scope)).some(folder => folder.id === record.folder.id && folder.enabled && folder.status === 'pending');
+        ready.push({ record, shared });
       }
+      // Every project's name/exclusions are reconciled before any new transfer.
+      await this.metadata(ready);
+      this.transfer(ready.map(value => value.record));
       events.dispatchEvent(new Event('change'));
     })().finally(() => {
       this.pending = undefined;
-      if (!this.closed) this.schedule(more ? 1000 : 30000);
+      const again = this.rerunRequested; this.rerunRequested = false;
+      if (!this.closed) this.schedule(again ? 1000 : 30000);
     });
     return this.pending;
   }
-  async close() { this.closed = true; this.revoke(); clearTimeout(this.timer); this.engine.stop(); await this.pending?.catch(() => {}); }
+  async close() { this.closed = true; this.revoke(); clearTimeout(this.timer); this.engine.stop(); await this.pending?.catch(() => {}); await this.configurationQueue; await Promise.allSettled([...this.transferJobs.values()]); }
 }
 function configuration(folder: Folder): PhoneFolder {
   return { id: folder.id, name: folder.name, role: 'follow', enabled: folder.enabled, excludes: folder.excludes, source: folder.source, ...(folder.account_group_id ? { account_group_id: folder.account_group_id } : {}), ...(folder.team_id ? { team_id: folder.team_id } : {}) };
