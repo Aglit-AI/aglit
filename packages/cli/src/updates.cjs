@@ -120,6 +120,7 @@ function writeStartup() {
   const source = fs.readFileSync(path.join(__dirname, 'launcher.cjs'));
   const staged = launcher + '.' + crypto.randomUUID(); fs.writeFileSync(staged, source, {flag: 'wx', mode: 0o600}); fs.renameSync(staged, launcher);
   writeJson(path.join(installation.root, 'cli-startup.json'), {kind: 'aglit-computer-use-cli-startup-v1', nodeExecutable: fs.realpathSync(process.execPath), launcher});
+  if (!installation.development && !installation.miniComputer) require('./startup.cjs').setStartup({root:installation.root,profile:installation.profile,environment:installation.environment.name,executable:installation.readInstallation().executable},true);
 }
 function initialize(channel) {
   need(channel === undefined || channels.includes(channel), 'Invalid update channel');
@@ -628,7 +629,9 @@ async function automatic(enabled) {
 }
 async function prepareUninstall() {
   await stopWorker(); const unlock = lock(path.join(installation.root, 'updating.lock'));
-  need(unlock, 'An update is still active; installation preserved. Retry uninstall after it finishes.'); return unlock;
+  need(unlock, 'An update is still active; installation preserved. Retry uninstall after it finishes.');
+  try { if (!installation.development && !installation.miniComputer) require('./startup.cjs').setStartup({root:installation.root,profile:installation.profile,environment:installation.environment.name,executable:installation.readInstallation().executable},false); } catch (error) { unlock(); throw error; }
+  return unlock;
 }
 function ensureWorker(runtimePid) {
   const value = initialize(); if (!value.automatic) return;

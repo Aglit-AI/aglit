@@ -11,6 +11,12 @@ const escape = (value: string) => value.replace(/&/g, '&amp;').replace(/</g, '&l
  * existing bundle identifier. Never replace Mini Computer's login item. */
 export function setComputerUseStartup(enabled: boolean): void {
   const executable = app.getPath('exe');
+  const root = path.dirname(app.getPath('userData'));
+  if (fs.existsSync(path.join(root, 'cli-startup.json'))) {
+    const environment = require('../shared/desktop-environment.cjs').packagedDescriptor()?.environment || 'production';
+    require('../../cli/src/startup.cjs').setStartup({root,profile:app.getPath('userData'),environment,executable},enabled);
+    return;
+  }
   if (process.platform === 'win32') {
     app.setLoginItemSettings({ openAtLogin: enabled, name: 'Aglit Computer Use', path: executable, args: ['--computer-use'] });
     return;
