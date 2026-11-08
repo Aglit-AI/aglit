@@ -15,6 +15,7 @@ import runpy
 import re
 import shutil
 import subprocess
+import tempfile
 
 def run(*args, cwd=None, env=None):
     subprocess.run(args, cwd=cwd, env=env, check=True)
@@ -35,6 +36,98 @@ def normalized_workspace_lock(original, version):
         sections[index]=re.sub(r'^version = "0\.0\.0"$',
             'version = "'+version+'"',section,flags=re.M)
     return "[[package]]".join(sections).encode()
+
+def write_source_receipt(marker, value):
+    # Publish complete source custody before optional cache-freshness work.
+    # A crash must not strand an otherwise fully applied patch without a receipt.
+    receipts=marker.parent.parent/'source-receipts'
+    receipts.mkdir(exist_ok=True)
+    fd,name=tempfile.mkstemp(prefix='source-receipt-',suffix='.json',dir=receipts)
+    temporary=Path(name)
+    try:
+        with os.fdopen(fd,'w',encoding='utf-8',newline='\n') as stream:
+            json.dump(value,stream,sort_keys=True)
+            stream.flush();os.fsync(stream.fileno())
+        os.replace(temporary,marker)
+    finally:
+        if temporary.exists():temporary.unlink()
+
+def preview_patched_sources(upstream,root,generated):
+    # Execute the exact current patch against immutable HEAD blobs in memory.
+    # Never reset/write the actual checkout or absorb a merely similar patch.
+    module=runpy.run_path(str(root/'scripts/codex/patch-native-memories.py'))
+    captured={}
+    original_read=Path.read_text
+    original_exists=Path.exists
+    original_mkdir=Path.mkdir
+    original_write=Path.write_text
+    def relative(value):
+        try:return value.relative_to(upstream).as_posix()
+        except ValueError:return None
+    def read(value,*args,**kwargs):
+        name=relative(value)
+        if name is None:return original_read(value,*args,**kwargs)
+        return subprocess.check_output(['git','-C',str(upstream),'show','HEAD:'+name]).decode('utf-8').replace('\r\n','\n').replace('\r','\n')
+    def exists(value):
+        if relative(value) in generated:return False
+        return original_exists(value)
+    def mkdir(value,*args,**kwargs):
+        if relative(value) is not None:return None
+        raise RuntimeError('Unexpected native projection directory')
+    def write(value,text,*args,**kwargs):
+        name=relative(value)
+        if name is None:raise RuntimeError('Unexpected native projection write')
+        captured[name]=text.encode('utf-8')
+        return len(text)
+    apply=module['apply']
+    apply.__globals__['write_utf8_lf']=write
+    try:
+        Path.read_text=read;Path.exists=exists;Path.mkdir=mkdir;Path.write_text=write
+        apply(upstream,root)
+    finally:
+        Path.read_text=original_read;Path.exists=original_exists
+        Path.mkdir=original_mkdir;Path.write_text=original_write
+    return captured
+
+def recover_interrupted_source(upstream,root,generated,marker,release,source_hashes):
+    if marker.exists() or marker.is_symlink():raise RuntimeError('Preserve existing native source receipt')
+    receipts=upstream.parent/'source-receipts'
+    prior=[]
+    if receipts.is_dir() and not receipts.is_symlink():
+        candidates=list(receipts.iterdir())
+        if len(candidates)>128:raise RuntimeError('Preserve native source receipt archive')
+        for file in candidates:
+            if not file.is_file() or file.is_symlink() or file.stat().st_size>8192:continue
+            try:value=json.loads(file.read_text())
+            except (ValueError,UnicodeError):continue
+            if value.get('revision')==release['revision'] and re.fullmatch('[a-f0-9]{64}',str(value.get('patchSha256',''))):prior.append(file.name)
+    if not prior:raise RuntimeError('Original interrupted-refresh source archive required')
+    expected=preview_patched_sources(upstream,root,generated)
+    original_lock=subprocess.check_output(['git','-C',str(upstream),'show','HEAD:codex-rs/Cargo.lock'])
+    expected['codex-rs/Cargo.lock']=normalized_workspace_lock(original_lock,release['version'])
+    expected_changed=set()
+    for name,data in expected.items():
+        file=upstream/name
+        if not file.is_file() or file.is_symlink() or file.read_bytes()!=data:
+            raise RuntimeError('Interrupted native source differs from exact canonical patch; preserve it')
+        if name not in generated:
+            original=subprocess.check_output(['git','-C',str(upstream),'show','HEAD:'+name])
+            if original!=data:expected_changed.add(name)
+    changed=set(subprocess.check_output(['git','-C',str(upstream),'diff','--name-only','-z','--no-renames','HEAD'],text=True).strip('\0').split('\0'))
+    changed.discard('')
+    if changed!=expected_changed:raise RuntimeError('Interrupted native source has unrelated tracked changes; preserve it')
+    raw=subprocess.check_output(['git','-C',str(upstream),'diff','--raw','-z','--no-renames','HEAD']).split(b'\0')
+    for index in range(0,len(raw)-1,2):
+        fields=raw[index].split()
+        if len(fields)!=5 or fields[0][1:]!=fields[1] or fields[4]!=b'M':
+            raise RuntimeError('Interrupted native source modes changed; preserve them')
+    untracked=set(subprocess.check_output(['git','-C',str(upstream),'ls-files','--others','--exclude-standard','-z'],text=True).strip('\0').split('\0'))
+    untracked.discard('')
+    if untracked!=set(generated):raise RuntimeError('Interrupted native source has unrelated untracked files; preserve them')
+    patch=subprocess.check_output(['git','-C',str(upstream),'diff','--binary','HEAD'])
+    write_source_receipt(marker,{'revision':release['revision'],'sources':source_hashes,
+        'patchSha256':hashlib.sha256(patch).hexdigest(),'recoveredInterruptedRefreshFrom':sorted(prior)})
+    print('Verified exact interrupted native source refresh; original receipts and caches preserved')
 
 def main():
     parser=argparse.ArgumentParser()
@@ -77,6 +170,8 @@ def main():
         "codex-rs/memories/write/src/aglit_idle.rs":root/sources[5]}
     identical_source_stamps={}
     if dirty.strip():
+        if not marker.exists() and not marker.is_symlink() and args.refresh_owned_source:
+            recover_interrupted_source(upstream,root,generated,marker,release,source_hashes)
         if not marker.is_file() or marker.is_symlink() or marker.stat().st_size > 8192:
             raise RuntimeError("Preserve the dirty upstream checkout; original build receipt required")
         previous=json.loads(marker.read_text())
@@ -171,19 +266,23 @@ def main():
         if (raw.replace(b"\r\n",b"\n") if os.name=="nt" else raw)!=original_lock:
             raise RuntimeError("Preserve unexpected native workspace lock")
         lock.write_bytes(normalized_workspace_lock(original_lock,release["version"]))
+        patch=subprocess.check_output(["git","-C",str(upstream),"diff","--binary","HEAD"])
+        write_source_receipt(marker,{"revision":release["revision"],"sources":source_hashes,
+            "patchSha256":hashlib.sha256(patch).hexdigest()})
         for name,(previous_digest,accessed,modified) in identical_source_stamps.items():
             source_path=upstream/name
             if source_path.is_file() and not source_path.is_symlink() and digest(source_path)==previous_digest:
-                if os.utime in os.supports_follow_symlinks:
-                    os.utime(source_path,ns=(accessed,modified),follow_symlinks=False)
-                else:
-                    # Windows lacks the no-follow flag; this exact owned source
-                    # was just checked nonsymlink and hash-identical under its
-                    # sole build lease. No untrusted/caller path is admitted.
-                    os.utime(source_path,ns=(accessed,modified))
-        patch=subprocess.check_output(["git","-C",str(upstream),"diff","--binary","HEAD"])
-        marker.write_text(json.dumps({"revision":release["revision"],"sources":source_hashes,
-            "patchSha256":hashlib.sha256(patch).hexdigest()}))
+                try:
+                    if os.utime in os.supports_follow_symlinks:
+                        os.utime(source_path,ns=(accessed,modified),follow_symlinks=False)
+                    else:
+                        # Exact nonsymlink/hash checks and the sole source lease
+                        # precede this portable Windows timestamp operation.
+                        os.utime(source_path,ns=(accessed,modified))
+                except (OSError,NotImplementedError):
+                    # Optional freshness must never strand valid source custody.
+                    # Cargo safely recompiles the unchanged source instead.
+                    pass
     native_platform={"Darwin":"darwin","Windows":"win32"}.get(platform.system())
     arch={"arm64":"arm64","aarch64":"arm64","AMD64":"x64","x86_64":"x64"}.get(platform.machine())
     if not native_platform or not arch: raise RuntimeError("Native memory harness currently targets Windows and macOS")
