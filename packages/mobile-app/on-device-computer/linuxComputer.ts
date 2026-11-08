@@ -134,7 +134,7 @@ export class LinuxComputer {
     while (this.files.size > 8) this.files.delete(this.files.keys().next().value!);
   }
   cachedFile(path: string) { return this.files.get(resolveWorkspacePath(path)); }
-  async execute(command: string, cwd: string, signal?: AbortSignal) {
+  async execute(command: string, cwd: string, signal?: AbortSignal, quiet = false) {
     await this.ready();
     if (signal?.aborted) throw new Error('Stopped');
     const started = await this.rawRequest('execute', { command, cwd });
@@ -144,9 +144,9 @@ export class LinuxComputer {
       const result = await this.request(signal?.aborted ? 'cancel' : 'poll', { job: started.job });
       if (typeof result.text !== 'string' || typeof result.cwd !== 'string' || (result.exit_code !== null && !Number.isInteger(result.exit_code))) throw new Error('Invalid Linux process result');
       const chunk = (result.truncated ? '\n[Earlier output truncated]\n' : '') + result.text;
-      if (chunk) { text = (text + chunk).slice(-64000); this.output(chunk); }
+      if (chunk) { text = (text + chunk).slice(-64000); if (!quiet) this.output(chunk); }
       if (result.exit_code !== null) {
-        this.files.clear(); this.changed();
+        this.files.clear(); if (!quiet) this.changed();
         if (signal?.aborted) throw new Error('Stopped');
         return { text, cwd: result.cwd, exitCode: result.exit_code as number };
       }
