@@ -144,11 +144,11 @@ def apply_idle_patch(upstream, repository, replace, changes):
     pub(crate) fn is_idle_root(&self) -> bool {self.idle_db.is_some()}
     pub(crate) fn note_idle_claim(&self, claimed: bool) {self.idle_claimed.store(claimed,std::sync::atomic::Ordering::Release);}
     pub(crate) fn idle_root_claimed(&self) -> bool {self.idle_claimed.load(std::sync::atomic::Ordering::Acquire)}
-    async fn source_snapshot(&self) -> (SessionSource,String,Option<String>) {
+    async fn source_snapshot(&self,config:&Config) -> (SessionSource,String,Option<String>,codex_protocol::models::PermissionProfile) {
         if let Some(thread)=&self.thread {
             let snapshot=thread.config_snapshot().await;
-            (snapshot.session_source,snapshot.originator,snapshot.service_tier)
-        }else{(self.idle_source.clone().expect("native idle source"),originator().value,None)}
+            (snapshot.session_source,snapshot.originator,snapshot.service_tier,snapshot.permission_profile)
+        }else{(self.idle_source.clone().expect("native idle source"),originator().value,None,config.permissions.effective_permission_profile())}
     }
     pub(crate) fn thread_id(&self) -> ThreadId {''')
     replace(relative,'''        match self
@@ -162,10 +162,10 @@ def apply_idle_patch(upstream, repository, replace, changes):
     path=upstream/relative
     text=changes.get(path,path.read_text())
     before='        let config_snapshot = self.thread.config_snapshot().await;'
-    after='        let (session_source,source_originator,service_tier)=self.source_snapshot().await;'
+    after='        let (session_source,source_originator,service_tier,permission_profile)=self.source_snapshot(config).await;'
     if before in text:
         if text.count(before)!=2:raise RuntimeError('Native idle runtime snapshot anchors changed')
-        text=text.replace(before,after).replace('config_snapshot.session_source','session_source').replace('config_snapshot.originator','source_originator').replace('config_snapshot.service_tier','service_tier')
+        text=text.replace(before,after).replace('config_snapshot.session_source','session_source').replace('config_snapshot.originator','source_originator').replace('config_snapshot.service_tier','service_tier').replace('config_snapshot.permission_profile','permission_profile')
         changes[path]=text
     elif text.count(after)!=2:raise RuntimeError('Native idle runtime snapshots unavailable')
     # Normal startup exclusion remains exactly unchanged. Only the proven idle
