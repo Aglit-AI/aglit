@@ -91,7 +91,7 @@ extern "C" JNIEXPORT jstring JNICALL Java_ai_aglit_mobile_MobileCodexModule_nati
     auto path = utf8(env, root), request = utf8(env, envelope);
     std::string response;
     auto context = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(&response));
-    if (aglit_codex_memory_request(path.c_str(), request.c_str(), receiveMemory, context) != 0 || response.size() > 524288)
+    if (aglit_codex_memory_request(path.c_str(), request.c_str(), receiveMemory, context) != 0 || response.size() > 16777216)
       return env->NewStringUTF("{\"version\":1,\"error\":\"Native memories are unavailable\"}");
     auto value = std::wstring_convert<std::codecvt_utf8_utf16<char16_t>, char16_t>().from_bytes(response);
     return env->NewString(reinterpret_cast<const jchar*>(value.data()), value.size());

@@ -147,7 +147,7 @@ import java.util.concurrent.atomic.AtomicLong
         val home = accountHome(namespace)
         check(isCurrent(epoch) && home.canonicalFile == home.absoluteFile)
         val response = nativeMemoryRequest(home.absolutePath, request)
-        check(response.toByteArray(Charsets.UTF_8).size <= 524288 &&
+        check(response.toByteArray(Charsets.UTF_8).size <= 16777216 &&
           org.json.JSONObject(response).getInt("version") == 1 &&
           isCurrent(epoch) && namespace == this.namespace)
         promise.resolve(response)

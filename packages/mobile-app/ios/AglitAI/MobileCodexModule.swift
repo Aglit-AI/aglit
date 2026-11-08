@@ -176,7 +176,7 @@ class MobileCodexModule: RCTEventEmitter, SFSafariViewControllerDelegate {
                             UInt64(UInt(bitPattern: Unmanaged.passUnretained(reply).toOpaque())))
                     } }
                 }
-                guard result == 0, let text = reply.text, text.utf8.count <= 524288,
+                guard result == 0, let text = reply.text, text.utf8.count <= 16777216,
                       let data = text.data(using: .utf8),
                       let response = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                       response["version"] as? Int == 1,

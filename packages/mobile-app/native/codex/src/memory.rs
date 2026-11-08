@@ -6,6 +6,7 @@ use super::{Callback, emit};
 const ROOTS: [&str; 2] = ["memories", "memories_v2"];
 const MAX_REQUEST: usize = 128 * 1024;
 const MAX_RESPONSE: usize = 512 * 1024;
+const MAX_SNAPSHOT_RESPONSE: usize = 16 * 1024 * 1024;
 
 fn admitted_home(home: &Path) -> bool {
     let Some(namespace) = home.parent() else { return false };
@@ -34,6 +35,37 @@ fn present_root(home: &Path, name: &str) -> Result<Option<PathBuf>, String> {
 
 async fn dispatch(home: PathBuf, operation: &str, query: Value) -> Result<Value, String> {
     if !query.is_object() { return Err("Invalid native memory query".into()); }
+    if operation == "snapshot" {
+        if query.as_object().is_none_or(|fields| !fields.is_empty()) {
+            return Err("Invalid native memory snapshot".into());
+        }
+        let mut captured = None;
+        for _ in 0..2 {
+        let mut documents = Vec::new();
+        let mut total = 0usize;
+        for name in ROOTS {
+            let Some(root) = present_root(&home, name)? else { continue };
+            let result = codex_memories_extension::aglit_backend::dispatch(root, "snapshot", json!({})).await?;
+            if result["complete"] != true { return Err("Incomplete native memory snapshot".into()); }
+            let entries = result["documents"].as_array().ok_or("Invalid native memory snapshot")?;
+            for entry in entries {
+                let path = entry["path"].as_str().ok_or("Invalid native memory document")?;
+                let content = entry["content"].as_str().ok_or("Invalid native memory document")?;
+                total = total.checked_add(content.len()).ok_or("Native memory snapshot exceeded limit")?;
+                if content.len() > 128 * 1024 || documents.len() >= 256 || total > 2 * 1024 * 1024 {
+                    return Err("Native memory snapshot exceeded limit".into());
+                }
+                documents.push(json!({"path":format!("{name}/{path}"),"content":content}));
+            }
+        }
+        if captured.as_ref().is_some_and(|previous| previous != &documents) {
+            return Err("Native memory changed during snapshot".into());
+        }
+        captured = Some(documents);
+        }
+        return Ok(json!({"complete":true,"documents":captured.unwrap_or_default()}));
+    }
+
     if operation == "read" {
         let path = query["path"].as_str().ok_or("Native memory path required")?;
         let (name, relative) = memory_path(path).ok_or("Original native memory path required")?;
@@ -100,12 +132,12 @@ pub(super) unsafe fn request(root: *const c_char, envelope: *const c_char,
     if fields.len() != 3 || value["version"].as_u64() != Some(1)
         || !fields.keys().all(|key| ["version", "operation", "query"].contains(&key.as_str())) { return -1; }
     let Some(operation) = value["operation"].as_str() else { return -1 };
-    if !["search", "read"].contains(&operation) { return -1; }
+    if !["search", "read", "snapshot"].contains(&operation) { return -1; }
     let response = std::panic::catch_unwind(|| {
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()
             .map_err(|_| "Native memory runtime unavailable".to_owned())?;
         let result = runtime.block_on(async {
-            tokio::time::timeout(Duration::from_secs(3), dispatch(home, operation, value["query"].clone()))
+            tokio::time::timeout(Duration::from_secs(if operation == "snapshot" { 10 } else { 3 }), dispatch(home, operation, value["query"].clone()))
                 .await.map_err(|_| "Native memory request timed out".to_owned())?
         });
         runtime.shutdown_timeout(Duration::from_millis(100));
@@ -115,7 +147,7 @@ pub(super) unsafe fn request(root: *const c_char, envelope: *const c_char,
         Ok(Ok(result)) => json!({"version":1,"result":result}),
         _ => json!({"version":1,"error":"Native memories are unavailable"}),
     };
-    if response.to_string().len() > MAX_RESPONSE {
+    if response.to_string().len() > if operation == "snapshot" { MAX_SNAPSHOT_RESPONSE } else { MAX_RESPONSE } {
         emit(callback, context, json!({"version":1,"error":"Native memory response exceeded its limit"}));
     } else { emit(callback, context, response); }
     0
