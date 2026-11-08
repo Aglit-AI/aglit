@@ -56,6 +56,9 @@ function prepareManagedMacSigningKeychain() {
   const result=spawnSync('/usr/bin/python3',['-I',path.join(__dirname,'macos-signing-context.py')],{input:JSON.stringify({keychain,keychainPassword:crypto.randomBytes(32).toString('base64url'),pkcs12Password:saved.pkcs12Password,pkcs12Base64:saved.pkcs12Base64}),encoding:'utf8',timeout:120000,stdio:['pipe','pipe','pipe']});
   need(!result.error && result.status===0 && result.stdout.trim()==='{"ready":true}');
   const identities=runSecurityTool(['find-identity','-v','-p','codesigning',keychain]);need(identities.toLowerCase().includes(CERTIFICATE) && identities.includes(IDENTITY));
+  // This owned store is deleted when its signing process exits. Its default
+  // five-minute lock can otherwise expire between serialized build variants.
+  runSecurityTool(['set-keychain-settings',keychain]);
   fs.writeFileSync(file,JSON.stringify({kind:'aglit-temporary-desktop-signing-v1',ownerPid:process.pid,keychain,identity:IDENTITY,certificateSha1:CERTIFICATE}),{flag:'wx',mode:0o600});
   const env=signingEnvironment(file);owned.environment=env;for(const key of Object.keys(env))owned.previous[key]={present:Object.hasOwn(process.env,key),value:process.env[key]};Object.assign(process.env,env);
   process.once('exit',closeManagedMacSigningKeychain);

@@ -272,10 +272,10 @@ module.exports = async function afterPack(context) {
       }
     }
     // Exercise the actual N-API loader, including its current prebuild layout.
-    const sqliteProbe = spawnSync(runtimeNode, ['-e',
+    const sqliteProbe = spawnSync(path.toNamespacedPath(runtimeNode), ['-e',
       `const Database=require(${JSON.stringify(sqlite)});const db=new Database(':memory:');if(db.prepare('SELECT 1 AS ready').get().ready!==1)process.exit(1);db.close();`],
       { timeout: 30000, stdio: 'pipe', windowsHide: true });
-    const tunnelProbe = spawnSync(cloudflared, ['--version'],
+    const tunnelProbe = spawnSync(path.toNamespacedPath(cloudflared), ['--version'],
       { timeout: 15000, stdio: 'pipe', windowsHide: true });
     if (sqliteProbe.status !== 0 || tunnelProbe.status !== 0) {
       throw new Error('Packaged Windows SQLite or cloudflared native admission failed');

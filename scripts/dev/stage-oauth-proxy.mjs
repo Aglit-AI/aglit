@@ -25,8 +25,29 @@ export async function stageOAuthProxy(directory, archiveFile) {
       if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 268435456) throw new Error('Bounded vendor archive required');
       archive = fs.readFileSync(archiveFile);
     } else {
-      const response = await fetch(`https://github.com/router-for-me/CLIProxyAPI/releases/download/v${oauthProxyLibraryRelease.version}/${release.name}`,
-        { signal: AbortSignal.timeout(60000) });
+      const downloadUrl = `https://github.com/router-for-me/CLIProxyAPI/releases/download/v${oauthProxyLibraryRelease.version}/${release.name}`;
+      let response = await fetch(downloadUrl, { signal: AbortSignal.timeout(60000) });
+      // GitHub's release download router can fail while its official asset API
+      // remains available. Both transports must produce the same pinned archive.
+      if ([429, 500, 502, 503, 504].includes(response.status)) {
+        await response.body?.cancel();
+        const metadata = await fetch(`https://api.github.com/repos/router-for-me/CLIProxyAPI/releases/tags/v${oauthProxyLibraryRelease.version}`,
+          { signal: AbortSignal.timeout(30000), headers: { Accept: 'application/vnd.github+json' } });
+        if (!metadata.ok) throw new Error('Vendor archive unavailable');
+        const text = await metadata.text();
+        if (Buffer.byteLength(text) > 1048576) throw new Error('Bounded vendor release metadata required');
+        const assets = JSON.parse(text).assets;
+        const matches = Array.isArray(assets) ? assets.filter(asset => asset.name === release.name) : [];
+        if (matches.length !== 1 || !Number.isSafeInteger(matches[0].id) || matches[0].id <= 0 ||
+            matches[0].browser_download_url !== downloadUrl || !Number.isSafeInteger(matches[0].size) ||
+            matches[0].size <= 0 || matches[0].size > 268435456) throw new Error('Pinned vendor asset required');
+        response = await fetch(`https://api.github.com/repos/router-for-me/CLIProxyAPI/releases/assets/${matches[0].id}`,
+          { signal: AbortSignal.timeout(60000), headers: { Accept: 'application/octet-stream' } });
+        const finalUrl = new URL(response.url);
+        if (finalUrl.protocol !== 'https:' || finalUrl.username || finalUrl.password ||
+            !['api.github.com', 'release-assets.githubusercontent.com'].includes(finalUrl.hostname))
+          throw new Error('Official vendor asset transport required');
+      }
       if (!response.ok || Number(response.headers.get('content-length') ?? 0) > 268435456) throw new Error('Vendor archive unavailable');
       const reader = response.body?.getReader(); if (!reader) throw new Error('Vendor archive unavailable');
       const chunks = []; let size = 0;
