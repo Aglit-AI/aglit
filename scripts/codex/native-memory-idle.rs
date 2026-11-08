@@ -27,6 +27,11 @@ pub async fn generate_idle(
     let permit=NativeMemoryIdlePermit::admit(&config.codex_home, &thread_id.to_string(), watermark,
         config.memories.min_rollout_idle_hours).map_err(anyhow::Error::msg)?;
     anyhow::ensure!(permit.matches_rollout(&metadata.rollout_path), "Original native rollout changed");
+    // The ordinary native cross-process writer lock proves that the completed
+    // root has no live writer anywhere, without loading/resuming its history.
+    let coordinator=Arc::new(codex_rollout::WriterLockCoordinator::new(&config.codex_home));
+    let _root_writer=coordinator.acquire(thread_id)?;
+    permit.assert_current().map_err(anyhow::Error::msg)?;
     permit.install().map_err(anyhow::Error::msg)?;
     if !guard::rate_limits_ok(&auth,&config).await {return Ok(false);}
     let versions=if config.memories.dual_write && config.memories.version==MemoryVersion::V1 {
