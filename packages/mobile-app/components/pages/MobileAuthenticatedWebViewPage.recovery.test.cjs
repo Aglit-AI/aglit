@@ -1,0 +1,75 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs'), path = require('path'), vm = require('vm'), ts = require('typescript');
+const origin = 'https://staging.example.invalid';
+function harness() {
+    let slots = [], cursor = 0, effects = [], pending = false, tree, props;
+    const react = { useRef(value) { const i = cursor++; return slots[i] ??= ({ current: value }); }, useState(value) { const i = cursor++; if (!slots[i])
+            slots[i] = { value }; return [slots[i].value, next => { const v = typeof next === 'function' ? next(slots[i].value) : next; if (!Object.is(v, slots[i].value)) {
+                slots[i].value = v;
+                pending = true;
+            } }]; }, useEffect(fn, deps) { const i = cursor++, prior = slots[i]; if (!prior || !deps || deps.some((v, j) => !Object.is(v, prior.deps[j]))) {
+            slots[i] = { deps, cleanup: prior?.cleanup };
+            effects.push(() => { slots[i].cleanup?.(); slots[i].cleanup = fn(); });
+        } } };
+    const noop = () => { };
+    const native = { Platform: { OS: 'ios' }, AppState: { currentState: 'active', addEventListener: () => ({ remove: noop }) }, Keyboard: { isVisible: () => false, addListener: () => ({ remove: noop }), dismiss: noop }, NativeModules: {}, Linking: { openURL: async () => { } }, KeyboardAvoidingView: 'KeyboardAvoidingView', Pressable: 'Pressable', Text: 'Text', View: 'View' };
+    const securityFile = path.resolve(__dirname, '../../utils/mobileWebViewSecurity.ts');
+    function compile(file, load) { const source = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText; const module = { exports: {} }; vm.runInNewContext(source, { module, exports: module.exports, require: load, __DEV__: false, URL, console, setTimeout: () => 1, clearTimeout: noop, Date, Math }); return module.exports; }
+    const security = compile(securityFile, () => ({}));
+    const mocks = { react, 'react/jsx-runtime': { jsx: (type, props, key) => ({ type, props, key }), jsxs: (type, props, key) => ({ type, props, key }) }, 'react-native': native, 'react-native-webview': { default: 'WebView' }, '@aglit-ai/types': { ACCOUNT_SESSION_SYNC_PATH: '/auth/session/sync' }, '../../voice/privateMetroRefresh': { holdPrivateMetroRefresh: noop }, '../../config/mobileBrowserPolicy': { mobileAppBoundDomains: true }, '../MobileLegalDocuments': { useMobileLegalDocuments: () => () => false }, '../MobileSubscriptionGate': { useMobileSubscriptionPlans: () => null }, '../MobileStartupStatus': { MobileStartupStatus: 'MobileStartupStatus' }, '../../utils/mobileWebSurface': { MOBILE_WEB_SURFACE_CSS: '' }, '../../config/mobileWebViewSecurity': { TRUSTED_MOBILE_WEB_ORIGIN: origin }, '../../utils/mobileWebViewSecurity': security, '../../utils/mobileWebViewDocumentBridge': { buildMobileWebViewDocumentBridge: x => x }, '../../utils/mobileWebViewLivenessRecovery': { createMobileWebViewLivenessRecovery: () => ({ cancelProbe: noop, dispose: noop, documentChanged: noop, documentAlive: noop, foreground: noop, acknowledge: noop, processTerminated: noop }) }, '../../utils/mobileWebViewRuntimeRecovery': { isMobileWebViewDocumentHttpError: (a, b) => Boolean(a && b && a === b) } };
+    const page = compile(path.join(__dirname, 'MobileAuthenticatedWebViewPage.tsx'), name => { if (!(name in mocks))
+        throw Error('Unmocked module ' + name); return mocks[name]; }).MobileAuthenticatedWebViewPage;
+    const base = { styles: {}, ready: false, webViewRef: { current: { injectJavaScript: noop } }, bridgeScript: 'true;', reloadKey: 0, onRetry: noop, onReturnToSignIn: noop, safeAreaInsets: { top: 0, bottom: 0, left: 0, right: 0 } };
+    function render(next) { props = { ...base, ...next }; let count = 0; do {
+        pending = false;
+        cursor = 0;
+        effects = [];
+        tree = page(props);
+        for (const effect of effects)
+            effect();
+        if (++count > 12)
+            throw Error('Recovery render loop');
+    } while (pending); return tree; }
+    function find(type, node = tree) { if (!node || typeof node !== 'object')
+        return null; if (node.type === type)
+        return node; for (const child of [node.props?.children].flat(Infinity)) {
+        const found = find(type, child);
+        if (found)
+            return found;
+    } return null; }
+    return { render, webview: () => find('WebView'), text: () => JSON.stringify(tree) };
+}
+function source(session) { return { uri: origin + '/auth/session/sync', baseUrl: origin + '/', html: '<form>synthetic-session-' + session + '</form>' }; }
+test('a repaired rejected bootstrap uses the fresh handoff and remounts once', () => { const h = harness(), old = source('expired'), fresh = source('renewed'); h.render({ source: old }); const original = h.webview(); assert.ok(original); original.props.onHttpError({ nativeEvent: { url: old.uri, statusCode: 401 } }); h.render({ source: old }); assert.match(h.text(), /Unable to open Aglit/); h.render({ source: fresh, reloadKey: 1 }); assert.equal(h.webview().props.source, fresh); assert.notEqual(h.webview().key, original.key); assert.doesNotMatch(h.text(), /Unable to open Aglit/); const recovered = h.webview(); h.render({ source: fresh, reloadKey: 1 }); assert.equal(h.webview().key, recovered.key); });
+test('ordinary bridge and employee refreshes retain the healthy document', () => { const h = harness(), old = source('current'); h.render({ source: old, ready: true }); const original = h.webview(); h.render({ source: source('refreshed'), ready: true, bridgeScript: 'updated;' }); assert.equal(h.webview().props.source, old); assert.equal(h.webview().key, original.key); });
+function authHarness(status = 200) {
+    let now = 100000;
+    const clock = class extends Date { static now() { return now; } };
+    const noop = () => { };
+    const values = { publicSessionIdRef: { current: 'synthetic-expired' }, csrfTokenRef: { current: 'synthetic-old-csrf' }, refreshTokenRef: { current: null }, signingKeysRef: { current: { preserved: true } }, encryptionKeysRef: { current: { preserved: true } } };
+    let reloads = 0, requests = 0;
+    const published = [];
+    const props = new Proxy(values, { get(target, key) { if (!(key in target)) {
+            const value = noop.bind(null);
+            value.current = null;
+            target[key] = value;
+        } return target[key]; } });
+    values.setWebViewReloadKey = update => { reloads = update(reloads); published.push(values.publicSessionIdRef.current); };
+    const defaultModule = new Proxy({}, { get: () => noop });
+    const store = select => select(new Proxy({}, { get: () => noop }));
+    const modules = { react: { useCallback: fn => fn, useEffect: noop, useRef: current => ({ current }) }, 'react-native': { Platform: { OS: 'ios' }, Alert: { alert: noop } }, '../../config/mobileRuntimeConfig': { API_BASE_URL: origin + '/api' }, '../../lib/publicApiClient': { createMobilePublicApiClient: () => ({ request: async () => { requests++; return { ok: status === 200, status, json: async () => ({ sessionId: 'synthetic-renewed', csrfToken: 'synthetic-new-csrf' }) }; } }) }, '../useMobileAuthSignIn': { useMobileAuthSignIn: () => ({}) }, '../../stores/mobile-account-drawer-store': { useMobileAccountDrawerStore: store }, '../../stores/mobile-main-section-store': { useMobileMainSectionStore: store }, '../../stores/mobile-nav-drawer-store': { useMobileNavDrawerStore: store } };
+    const file = path.resolve(__dirname, '../../hooks/core/useAuthSession.ts');
+    const output = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
+    const module = { exports: {} };
+    vm.runInNewContext(output, { module, exports: module.exports, require: name => modules[name] || defaultModule, console, setTimeout: () => 1, clearTimeout: noop, Date: clock, Math, Promise });
+    const hook = module.exports.useAuthSession(props);
+    return { hook, values, published, reloads: () => reloads, requests: () => requests, advance: ms => { now += ms; } };
+}
+test('successful session transfer publishes a fresh bootstrap after persisting the new handoff', async () => { const h = authHarness(); const a = h.hook.recoverWebSessionSync(), b = h.hook.recoverWebSessionSync(); assert.equal(a, b); await a; assert.equal(h.requests(), 1); assert.equal(h.values.publicSessionIdRef.current, 'synthetic-renewed'); assert.equal(h.values.csrfTokenRef.current, 'synthetic-new-csrf'); assert.equal(h.reloads(), 1); assert.deepEqual(h.published, ['synthetic-renewed']); assert.equal(h.values.signingKeysRef.current.preserved, true); assert.equal(h.values.encryptionKeysRef.current.preserved, true); });
+test('a transport failure retains the session and keys without restarting or signing out', async () => { const h = authHarness(503); await h.hook.recoverWebSessionSync(); assert.equal(h.reloads(), 0); assert.equal(h.values.publicSessionIdRef.current, 'synthetic-expired'); assert.equal(h.values.csrfTokenRef.current, 'synthetic-old-csrf'); assert.equal(h.values.signingKeysRef.current.preserved, true); assert.equal(h.values.encryptionKeysRef.current.preserved, true); });
+test('recovery waits for its fresh trusted source without consuming the reload request', () => { const h = harness(), old = source('expired'), fresh = source('renewed'); h.render({ source: old }); const initial = h.webview(); h.render({ source: old, reloadKey: 1 }); assert.equal(h.webview().key, initial.key); h.render({ source: { uri: 'https://foreign.example.invalid/' }, reloadKey: 1 }); assert.equal(h.webview().props.source, old); assert.equal(h.webview().key, initial.key); h.render({ source: fresh, reloadKey: 1 }); assert.equal(h.webview().props.source, fresh); assert.notEqual(h.webview().key, initial.key); });
+
+test('a newly issued handoff rejected immediately does not loop through transfers or reloads',async()=>{const h=authHarness();await h.hook.recoverWebSessionSync();assert.equal(h.reloads(),1);await h.hook.recoverWebSessionSync();assert.equal(h.requests(),1);assert.equal(h.reloads(),1);assert.equal(h.values.publicSessionIdRef.current,null);assert.equal(h.values.signingKeysRef.current.preserved,true);assert.equal(h.values.encryptionKeysRef.current.preserved,true);});
+
+test('a later genuine expiry can recover again after the immediate-loop guard window',async()=>{const h=authHarness();await h.hook.recoverWebSessionSync();h.advance(61000);await h.hook.recoverWebSessionSync();assert.equal(h.requests(),2);assert.equal(h.reloads(),2);assert.equal(h.values.publicSessionIdRef.current,'synthetic-renewed');assert.equal(h.values.encryptionKeysRef.current.preserved,true);});
