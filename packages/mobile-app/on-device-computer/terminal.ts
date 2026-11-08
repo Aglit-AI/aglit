@@ -1,5 +1,6 @@
-import { Bash, InMemoryFs } from 'just-bash/browser';
-import { MobileWorkspace, type WorkspaceSnapshot } from './workspace';
+import { Bash, InMemoryFs, MountableFs } from 'just-bash/browser';
+import { MobileWorkspace, resolveWorkspacePath, type ComputerWorkspace, type WorkspaceSnapshot } from './workspace';
+import { TerminalWorkspaceFs } from './terminalWorkspaceFs';
 
 export const TERMINAL_HELP = `Aglit mobile shell · just-bash
 Use Bash commands, pipes, redirection and small scripts in /home/mobile or /tmp.
@@ -40,7 +41,8 @@ const writable = (path: string) => path.startsWith('/home/mobile/') || path.star
 
 export class MobileTerminal {
   cwd = '/home/mobile';
-  constructor(private readonly workspace: MobileWorkspace, private readonly open: (url: string) => Promise<string>) {}
+  constructor(private readonly workspace: MobileWorkspace, private readonly open: (url: string) => Promise<string>,
+    private readonly driveWorkspace?: ComputerWorkspace, private readonly driveChanged: () => void = () => {}) {}
 
   async execute(command: string, signal?: AbortSignal): Promise<string> {
     if (!command.trim() || command.length > 16000 || command.includes('\0')) throw new Error('Enter a command (maximum 16000 characters)');
@@ -53,12 +55,30 @@ export class MobileTerminal {
     }
     const outcome = await this.workspace.transaction(async nodes => {
       if (signal?.aborted) throw new Error('Stopped');
-      const fs = new InMemoryFs({}, { maxTotalBytes: 4 * 1024 * 1024 });
+      const base = new InMemoryFs({}, { maxTotalBytes: 4 * 1024 * 1024 });
       for (const [path, node] of Object.entries(nodes).sort(([a], [b]) => a.length - b.length)) {
-        if (node.kind === 'directory') fs.mkdirSync(path, { recursive: true });
-        else fs.writeFileSync(path, node.content);
+        if (node.kind === 'directory') base.mkdirSync(path, { recursive: true });
+        else base.writeFileSync(path, node.content);
       }
-      const bash = new Bash({ fs, cwd: nodes[this.cwd]?.kind === 'directory' ? this.cwd : '/home/mobile',
+      const fs = new MountableFs({base});
+      if (this.driveWorkspace) {
+        const mount = new TerminalWorkspaceFs(this.driveWorkspace, '/home/mobile/aglit-ai', signal, this.driveChanged);
+        fs.mount('/home/mobile/aglit-ai', mount);
+        fs.mount('/synced-folders', mount);
+        const move = fs.mv.bind(fs);
+        fs.mv = async (source, target) => {
+          const mounted = (value: string) => {
+            const path = resolveWorkspacePath(value, '/');
+            return path === '/home/mobile/aglit-ai' || path.startsWith('/home/mobile/aglit-ai/') || path === '/synced-folders' || path.startsWith('/synced-folders/');
+          };
+          // A cross-mount move could remove native bytes before the virtual
+          // snapshot commits. Copying preserves the original on either side.
+          if (mounted(source) !== mounted(target)) throw Error('Copy files into or out of the shared drive instead of moving them');
+          await move(source,target);
+        };
+      }
+      const cwd = await fs.exists(this.cwd) && (await fs.stat(this.cwd)).isDirectory ? this.cwd : '/home/mobile';
+      const bash = new Bash({ fs, cwd,
         env: { HOME: '/home/mobile', USER: 'mobile' },
         commands: ['bash', 'sh', 'pwd', 'ls', 'cat', 'mkdir', 'touch', 'rm', 'cp', 'mv', 'echo', 'printf', 'head', 'tail', 'wc', 'sort', 'uniq', 'cut', 'tr', 'grep', 'find', 'sed', 'awk', 'jq', 'basename', 'dirname', 'date', 'true', 'false', 'seq', 'tee'],
         defenseInDepth: { enabled: 'auto' },
@@ -69,10 +89,10 @@ export class MobileTerminal {
       });
       const snapshot = async () => {
         const result: WorkspaceSnapshot = {};
-        for (const path of fs.getAllPaths()) {
-          const stat = await fs.lstat(path);
+        for (const path of base.getAllPaths()) {
+          const stat = await base.lstat(path);
           if (stat.isSymbolicLink) throw new Error('Symbolic links are unavailable in this workspace');
-          result[path] = stat.isDirectory ? { kind: 'directory' } : { kind: 'file', content: await fs.readFile(path) };
+          result[path] = stat.isDirectory ? { kind: 'directory' } : { kind: 'file', content: await base.readFile(path) };
         }
         return result;
       };

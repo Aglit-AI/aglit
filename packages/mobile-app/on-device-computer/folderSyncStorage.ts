@@ -1,9 +1,10 @@
 import { NativeModules } from 'react-native';
 import * as FS from 'expo-file-system/legacy';
-import { File } from 'expo-file-system';
+import { Directory, File } from 'expo-file-system';
 import * as Crypto from 'expo-crypto';
 import { computerStorageBinding, type LocalComputerRef } from './computerRegistry';
-import type { ComputerWorkspace, WorkspaceEntry } from './workspace';
+import type { WorkspaceEntry, WorkspaceSnapshot } from './workspace';
+import type { TerminalDriveWorkspace } from './terminalWorkspaceFs';
 
 export const MOBILE_PROJECT_DRIVE = '/home/mobile/aglit-ai';
 export const isSyncedFilePath = (path: string) => path === MOBILE_PROJECT_DRIVE || path.startsWith(MOBILE_PROJECT_DRIVE + '/') || path === '/synced-folders' || path.startsWith('/synced-folders/');
@@ -149,39 +150,96 @@ export function folderSyncStorage(ref: LocalComputerRef, current: () => void = (
     await rememberNames(projects);
     return projects;
   }
+  let driveMutation: Promise<unknown> = Promise.resolve();
+  function mutate<T>(operation: () => Promise<T>): Promise<T> {
+    const next = driveMutation.then(async () => { admit(); return operation(); });
+    driveMutation = next.catch(() => {}); return next;
+  }
+  function portableName(value: string) {
+    if (!value || value !== value.normalize('NFC') || value.length > 100 || value !== value.trim() ||
+      /[<>:"/\\|?*\u0000-\u001f\u007f]/.test(value) || /[. ]$/.test(value) || value.startsWith('.') ||
+      /^(?:folder-sync|con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(value)) throw Error('Choose a portable project folder name');
+    return value;
+  }
+  const pendingBase = '/sync/.pending-projects';
+  async function pendingProjects(): Promise<Array<{name: string; path: string}>> {
+    const info = await FS.getInfoAsync(path(pendingBase)); admit();
+    if (!info.exists) return [];
+    if (!info.isDirectory) throw Error('Pending project storage needs review');
+    const entries = await FS.readDirectoryAsync(path(pendingBase)); admit();
+    if (entries.length > 128) throw Error('Too many pending project folders');
+    const result: Array<{name: string; path: string}> = [];
+    for (const encoded of entries) {
+      const name = portableName(decodeURIComponent(encoded));
+      const child = await FS.getInfoAsync(path(pendingBase + '/' + name)); admit();
+      if (!child.exists || !child.isDirectory) throw Error('Pending project storage needs review');
+      result.push({name, path: MOBILE_PROJECT_DRIVE + '/' + name});
+    }
+    return result.sort((a,b) => a.name.localeCompare(b.name));
+  }
+  function driveParts(value: string) {
+    if (!value.startsWith(MOBILE_PROJECT_DRIVE + '/')) throw Error('Project drive path required');
+    const parts = value.slice(MOBILE_PROJECT_DRIVE.length + 1).split('/');
+    portableName(parts[0]);
+    // Validate every component through the same private native root resolver.
+    path(pendingBase + '/' + parts.join('/'));
+    return parts;
+  }
   const virtual = async (value: string) => {
     if (!isSyncedFilePath(value)) throw Error('Synced file required');
-    if(value===MOBILE_PROJECT_DRIVE||value==='/synced-folders')throw Error('Choose a project in the drive');
-    if(value.startsWith('/synced-folders/')) {
+    if (value === MOBILE_PROJECT_DRIVE || value === '/synced-folders') throw Error('Choose a project in the drive');
+    if (value.startsWith('/synced-folders/')) {
       const parts=value.slice('/synced-folders/'.length).split('/');
       if(parts.length<2)throw Error('Choose a project in the drive');
       return '/sync/'+parts.slice(0,2).join('/')+'/source'+(parts.length>2?'/'+parts.slice(2).join('/'):'');
     }
-    const parts=value.slice(MOBILE_PROJECT_DRIVE.length+1).split('/');
+    const parts = driveParts(value);
+    const pending = pendingBase + '/' + parts[0];
+    const pendingInfo = await FS.getInfoAsync(path(pending)); admit();
+    if (pendingInfo.exists) {
+      if (!pendingInfo.isDirectory) throw Error('Pending project storage needs review');
+      return pending + (parts.length > 1 ? '/' + parts.slice(1).join('/') : '');
+    }
     const projects=await catalog();
     const project=projects.find(project=>project.name===parts[0]) ?? projects.find(project=>project.id===aliases?.[parts[0]]);
-    if(!project)throw Error('Synced project not found');
+    if(!project)throw Error('ENOENT: synced project not found');
     return project.source+(parts.length>1?'/'+parts.slice(1).join('/'):'');
   };
-  const workspace: ComputerWorkspace = {
+  const workspace: TerminalDriveWorkspace = {
+    async canRemoveProject(value) {
+      const parts = driveParts(value);
+      if (parts.length !== 1 || (await catalog()).some(project=>project.name===parts[0])) return false;
+      return (await pendingProjects()).some(project=>project.name===parts[0]);
+    },
+    async stat(value) {
+      if (value === MOBILE_PROJECT_DRIVE || value === '/synced-folders') return {kind:'directory',size:0,modified:0};
+      let native: string;
+      try { native = path(await virtual(value)); } catch (error) { if (error instanceof Error && error.message.startsWith('ENOENT:')) return null; throw error; }
+      const info = await FS.getInfoAsync(native); admit();
+      return info.exists ? {kind:info.isDirectory?'directory':'file',size:info.size,modified:info.modificationTime*1000} : null;
+    },
     async list(value) {
-      if(value===MOBILE_PROJECT_DRIVE||value==='/synced-folders')return (await catalog()).map(project=>({name:project.name,kind:'directory' as const,path:MOBILE_PROJECT_DRIVE+'/'+project.name}));
+      if(value===MOBILE_PROJECT_DRIVE||value==='/synced-folders') {
+        const pending = await pendingProjects(), names = new Set(pending.map(project=>project.name));
+        return [...pending, ...(await catalog()).filter(project=>!names.has(project.name)).map(project=>({name:project.name,path:MOBILE_PROJECT_DRIVE+'/'+project.name}))]
+          .map(project=>({...project,kind:'directory' as const})).sort((a,b)=>a.name.localeCompare(b.name));
+      }
       const native = path(await virtual(value));
       const info = await FS.getInfoAsync(native); admit();
-      if (!info.exists && value === '/synced-folders') return [];
-      if (!info.exists || !info.isDirectory) throw Error('Synced directory not found');
+      if (!info.exists || !info.isDirectory) throw Error('ENOENT: synced directory not found');
+      const names = await FS.readDirectoryAsync(native); admit();
+      if (names.length > 1000) throw Error('Directory is too large for the phone file browser');
       const entries: WorkspaceEntry[] = [];
-      for (const encoded of await FS.readDirectoryAsync(native)) {
-        const name = decodeURIComponent(encoded);
-        if (value === '/synced-folders' && name === '.profiles') continue;
-        const child = value + '/' + name, childInfo = await FS.getInfoAsync(path(await virtual(child))); admit();
+      for (const encoded of names) {
+        const name = decodeURIComponent(encoded), child = value + '/' + name;
+        const childInfo = await FS.getInfoAsync(path(await virtual(child))); admit();
         if (childInfo.exists) entries.push({ name, path: child, kind: childInfo.isDirectory ? 'directory' : 'file' });
       }
       return entries.sort((a, b) => a.name.localeCompare(b.name));
     },
     async read(value) {
       const target = path(await virtual(value)), info = await FS.getInfoAsync(target); admit();
-      if (!info.exists || info.isDirectory) throw Error('Synced file not found');
+      if (!info.exists || info.isDirectory) throw Error('ENOENT: synced file not found');
       if (info.size > 1024 * 1024) throw Error('This file is synchronized, but is too large for the phone text editor');
       const text = await FS.readAsStringAsync(target); admit();
       if (text.length > 262144) throw Error('This file is synchronized, but is too large for the phone text editor');
@@ -190,33 +248,182 @@ export function folderSyncStorage(ref: LocalComputerRef, current: () => void = (
       while (buffers.size > 16) buffers.delete(buffers.keys().next().value!);
       return text;
     },
-    async write(value, content, expected) {
+    write(value, content, expected) { return mutate(async () => {
       const target = path(await virtual(value));
-      if (!value.slice((value.startsWith('/synced-folders/')?'/synced-folders':MOBILE_PROJECT_DRIVE).length+1).includes('/')) throw Error('Write inside an existing synced folder');
+      if (!value.slice((value.startsWith('/synced-folders/')?'/synced-folders':MOBILE_PROJECT_DRIVE).length+1).includes('/')) throw Error('Write inside a project folder');
       if (content.length > 262144) throw Error('Text editing is limited to 256K characters');
       if (expected !== undefined && await workspace.read(value) !== expected) throw Error('This file changed; reopen it before saving');
+      if (await FS.getFreeDiskStorageAsync() < content.length * 6 + 32 * 1024 * 1024) throw Error('Not enough free space to save this file safely');
+      admit();
       const temporary = target.slice(0, target.lastIndexOf('/') + 1) + '.sync-' + Crypto.randomUUID();
       try {
         await FS.writeAsStringAsync(temporary, content); admit();
         if (expected !== undefined && await workspace.read(value) !== expected) throw Error('This file changed; reopen it before saving');
         await replaceFile(temporary, target); admit(); buffers.set(binding.cacheKey + ':' + value, content);
       } finally { await FS.deleteAsync(temporary, { idempotent: true }); }
-    },
+    }); },
     async edit(value, oldText, newText) {
       const text = await workspace.read(value);
       if (!oldText || text.indexOf(oldText) < 0 || text.indexOf(oldText) !== text.lastIndexOf(oldText)) throw Error('Text must match exactly once');
       await workspace.write(value, text.replace(oldText, () => newText), text);
     },
-    async mkdir(value) { if (!value.slice((value.startsWith('/synced-folders/')?'/synced-folders':MOBILE_PROJECT_DRIVE).length+1).includes('/')) throw Error('Create directories inside a synced folder'); await FS.makeDirectoryAsync(path(await virtual(value)), { intermediates: false }); admit(); },
-    async remove(value) {
-      if (!value.slice((value.startsWith('/synced-folders/')?'/synced-folders':MOBILE_PROJECT_DRIVE).length+1).includes('/')) throw Error('Stop synchronization in Settings to remove a folder');
+    rename(source, target) { return mutate(async () => {
+      const from = driveParts(source), to = driveParts(target);
+      if (from.length === 1 || to.length === 1) {
+        if (from.length !== 1 || to.length !== 1 || (await catalog()).some(project=>project.name===from[0])) throw Error('Use rename_project to rename a shared project');
+        if ((await catalog()).some(project=>project.name===to[0]) || (await pendingProjects()).some(project=>project.name===to[0])) throw Error('EEXIST: project folder already exists');
+        const original = path(pendingBase+'/'+from[0]), info = await FS.getInfoAsync(original); admit();
+        if (!info.exists || !info.isDirectory) throw Error('ENOENT: pending project not found');
+        new Directory(original).move(new Directory(path(pendingBase+'/'+to[0]))); admit(); return;
+      }
+      if (from[0] !== to[0]) throw Error('Copy files between shared projects instead of moving them');
+      const original = path(await virtual(source)), destination = path(await virtual(target));
+      const info = await FS.getInfoAsync(original), existing = await FS.getInfoAsync(destination); admit();
+      if (!info.exists) throw Error('ENOENT: source file not found');
+      if (existing.exists) throw Error('EEXIST: destination already exists');
+      if (info.isDirectory) new Directory(original).move(new Directory(destination));
+      else new File(original).move(new File(destination));
+      admit(); buffers.delete(binding.cacheKey+':'+source); buffers.delete(binding.cacheKey+':'+target);
+    }); },
+    mkdir(value) { return mutate(async () => {
+      if (value === MOBILE_PROJECT_DRIVE) throw Error('Project drive already exists');
+      if (value.startsWith(MOBILE_PROJECT_DRIVE + '/') && driveParts(value).length === 1) {
+        const name = driveParts(value)[0];
+        if ((await catalog()).some(project=>project.name===name) || (await pendingProjects()).some(project=>project.name===name)) throw Error('EEXIST: project folder already exists');
+        await FS.makeDirectoryAsync(path(pendingBase), {intermediates:true}); admit();
+        await FS.makeDirectoryAsync(path(pendingBase+'/'+name), {intermediates:false}); admit(); return;
+      }
+      await FS.makeDirectoryAsync(path(await virtual(value)), {intermediates:false}); admit();
+    }); },
+    remove(value) { return mutate(async () => {
+      if (!value.slice((value.startsWith('/synced-folders/')?'/synced-folders':MOBILE_PROJECT_DRIVE).length+1).includes('/')) {
+        const name = driveParts(value)[0], pending = path(pendingBase+'/'+name), info = await FS.getInfoAsync(pending); admit();
+        if (!info.exists || !info.isDirectory) throw Error('Stop synchronization in Settings to remove a shared project');
+        if ((await FS.readDirectoryAsync(pending)).length) throw Error('Directory is not empty');
+        admit(); await FS.deleteAsync(pending); admit(); return;
+      }
       const target = path(await virtual(value)), info = await FS.getInfoAsync(target); admit();
       if (info.exists && info.isDirectory && (await FS.readDirectoryAsync(target)).length) throw Error('Directory is not empty');
       admit(); await FS.deleteAsync(target); admit(); buffers.delete(binding.cacheKey + ':' + value);
-    },
+    }); },
   };
+  async function promotePendingProject(value: string, groupId: string) {
+    return mutate(async () => {
+      const parts = driveParts(value);
+      if (parts.length !== 1 || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(groupId)) throw Error('Registered project required');
+      const project = (await catalog()).find(project=>project.id===groupId && project.name===parts[0] && project.enabled);
+      if (!project) throw Error('Wait for this registered project to finish connecting');
+      const pending = pendingBase+'/'+parts[0], pendingNative = path(pending), source = await FS.getInfoAsync(pendingNative); admit();
+      if (!source.exists) return;
+      if (!source.isDirectory) throw Error('Pending project storage needs review');
+      const entries: Array<{relative:string;directory:boolean;native:string;content?:string}> = [];
+      let total = 0;
+      const collect = async (directory: string, relative: string, depth: number): Promise<void> => {
+        if (depth > 32) throw Error('Project folder is too deeply nested');
+        const children = await FS.readDirectoryAsync(directory); admit();
+        for (const encoded of children) {
+          if (entries.length >= 500) throw Error('Project import exceeds the local workspace limit');
+          const name = decodeURIComponent(encoded), childRelative = relative ? relative+'/'+name : name;
+          const child = path(pending+'/'+childRelative), info = await FS.getInfoAsync(child); admit();
+          if (!info.exists) throw Error('Pending project changed; retry its import');
+          if (info.isDirectory) { entries.push({relative:childRelative,directory:true,native:child}); await collect(child,childRelative,depth+1); }
+          else {
+            total += info.size;
+            if (total > 2*1024*1024 || info.size > 1024*1024) throw Error('Project import exceeds the local workspace limit');
+            const content = await FS.readAsStringAsync(child); admit();
+            if (content.length > 262144 || content.includes('\uFFFD') || content.includes('\0')) throw Error('Use a desktop to import binary or large project files');
+            entries.push({relative:childRelative,directory:false,native:child,content});
+          }
+        }
+      };
+      await collect(pendingNative,'',0);
+      // Inspect the whole import before creating anything. Native File.copy is
+      // non-overwriting (FileManager.copyItem on iOS), including a concurrent creator.
+      for (const entry of entries) {
+        const target = path(project.source+'/'+entry.relative), info = await FS.getInfoAsync(target); admit();
+        if (info.exists && (info.isDirectory !== entry.directory || (!entry.directory && (info.size > 1024*1024 || await FS.readAsStringAsync(target) !== entry.content)))) throw Error('The shared project contains different files; your copied folder is retained');
+        admit();
+      }
+      if (await FS.getFreeDiskStorageAsync() < total*2 + 32*1024*1024) throw Error('Not enough free space to import this project safely');
+      admit();
+      for (const entry of entries) {
+        const target = path(project.source+'/'+entry.relative), info = await FS.getInfoAsync(target); admit();
+        if (entry.directory) {
+          if (!info.exists) { await FS.makeDirectoryAsync(target,{intermediates:false}); admit(); }
+          else if (!info.isDirectory) throw Error('The shared project changed; your copied folder is retained');
+        } else if (info.exists) {
+          if (info.isDirectory || info.size > 1024*1024 || await FS.readAsStringAsync(target) !== entry.content) throw Error('The shared project changed; your copied folder is retained');
+          admit();
+        } else {
+          admit(); new File(entry.native).copy(new File(target)); admit();
+        }
+      }
+      // An atomic native directory move preserves the original copied bytes for
+      // recovery and switches the visible path only after the complete import.
+      const archiveRoot = path('/sync/.pending-project-archive');
+      await FS.makeDirectoryAsync(archiveRoot,{intermediates:true}); admit();
+      new Directory(pendingNative).move(new Directory(archiveRoot+'/'+Crypto.randomUUID())); admit();
+    });
+  }
+  /** Preserve pre-mount virtual drive contents once, without moving the original snapshot. */
+  async function preserveLegacyDrive(snapshot: WorkspaceSnapshot) {
+    return mutate(async () => {
+      const saved = Object.entries(snapshot);
+      if (saved.length > 500) throw Error('Legacy workspace exceeds the local workspace limit');
+      const folders = saved.filter(([value,node]) => value.startsWith(MOBILE_PROJECT_DRIVE+'/') &&
+        !value.slice(MOBILE_PROJECT_DRIVE.length+1).includes('/') && node.kind === 'directory');
+      if (!folders.length) return;
+      const receiptPath = path('/sync/.legacy-drive-imports.json');
+      const receiptInfo = await FS.getInfoAsync(receiptPath); admit();
+      const receipts = Object.create(null) as Record<string,string>;
+      if (receiptInfo.exists) {
+        if (receiptInfo.isDirectory || receiptInfo.size > 65536) throw Error('Legacy drive receipt needs review');
+        const parsed: unknown = JSON.parse(await FS.readAsStringAsync(receiptPath)); admit();
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw Error('Legacy drive receipt needs review');
+        for (const [name,digest] of Object.entries(parsed)) {
+          portableName(name);
+          if (typeof digest !== 'string' || !/^[0-9a-f]{64}$/.test(digest)) throw Error('Legacy drive receipt needs review');
+          receipts[name] = digest;
+        }
+      }
+      for (const [folder] of folders) {
+        const name = portableName(folder.slice(MOBILE_PROJECT_DRIVE.length+1));
+        const contents = saved.filter(([value]) => value === folder || value.startsWith(folder+'/')).sort(([a],[b])=>a.length-b.length||a.localeCompare(b));
+        const digest = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256,JSON.stringify(contents)); admit();
+        if (receipts[name] === digest) continue;
+        let total = 0;
+        for (const [value,node] of contents) {
+          const relative = value.slice(folder.length), target = path(pendingBase+'/'+name+relative), info = await FS.getInfoAsync(target); admit();
+          if (node.kind === 'file') {
+            total += node.content.length*3;
+            if (node.content.length > 262144 || total > 2*1024*1024 || node.content.includes('\0')) throw Error('Legacy project exceeds the local workspace limit');
+          }
+          if (info.exists && (info.isDirectory !== (node.kind === 'directory') || node.kind === 'file' && (info.size > 1024*1024 || await FS.readAsStringAsync(target) !== node.content))) throw Error('Your original and copied project differ; both are retained');
+          admit();
+        }
+        if (await FS.getFreeDiskStorageAsync() < total*2+32*1024*1024) throw Error('Not enough space to preserve the original project safely');
+        admit(); await FS.makeDirectoryAsync(path(pendingBase),{intermediates:true}); admit();
+        const temporaryRoot = path('/sync/.pending-imports');
+        await FS.makeDirectoryAsync(temporaryRoot,{intermediates:true}); admit();
+        for (const [value,node] of contents) {
+          const target = path(pendingBase+'/'+name+value.slice(folder.length)), info = await FS.getInfoAsync(target); admit();
+          if (info.exists) continue;
+          if (node.kind === 'directory') { await FS.makeDirectoryAsync(target,{intermediates:false}); admit(); }
+          else {
+            const temporary = temporaryRoot+'/'+Crypto.randomUUID();
+            try { await FS.writeAsStringAsync(temporary,node.content); admit(); new File(temporary).copy(new File(target)); admit(); }
+            finally { await FS.deleteAsync(temporary,{idempotent:true}); }
+          }
+        }
+        receipts[name] = digest;
+        const temporary = path('/sync/.legacy-drive-'+Crypto.randomUUID());
+        try { await FS.writeAsStringAsync(temporary,JSON.stringify(receipts)); admit(); await replaceFile(temporary,receiptPath); admit(); }
+        finally { await FS.deleteAsync(temporary,{idempotent:true}); }
+      }
+    });
+  }
   async function projects(teamId?: string) {
     return (await catalog()).filter(project=>!project.team||project.team===teamId).map(project=>({id:project.id,name:project.name,path:MOBILE_PROJECT_DRIVE+'/'+project.name,enabled:project.enabled}));
   }
-  return { io, workspace, projects, cached: (value: string) => buffers.get(binding.cacheKey + ':' + value) };
+  return { io, workspace, projects, pendingProjects, promotePendingProject, preserveLegacyDrive, cached: (value: string) => buffers.get(binding.cacheKey + ':' + value) };
 }
