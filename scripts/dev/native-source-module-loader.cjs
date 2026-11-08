@@ -29,9 +29,11 @@ function rewriteWorkspaceDynamicImports(source,filename){
  for(const [start,end,text]of edits.sort((a,b)=>b[0]-a[0]))source=source.slice(0,start)+text+source.slice(end);
  return source;
 }
-function profileSourceStartup(sourceRoot){
- if(process.type!=='browser')return null;
- let session,deadline,closed=false;
+function profileSourceStartup(sourceRoot,windowName='startup'){
+ if(process.type!=='browser'||!['startup','scan'].includes(windowName))return null;
+ let session,deadline,closed=false,resolveCompleted;
+ const completed=new Promise(resolve=>{resolveCompleted=resolve;});
+ const disconnect=()=>{try{session?.disconnect();}catch{}resolveCompleted();};
  const stop=()=>{
   if(closed)return;closed=true;clearTimeout(deadline);
   try{session.post('Profiler.stop',(error,result)=>{
@@ -67,21 +69,36 @@ function profileSourceStartup(sourceRoot){
       handle=await fs.promises.open(file,fs.constants.O_WRONLY|fs.constants.O_APPEND|(fs.constants.O_NOFOLLOW||0));
       const held=await handle.stat(),current=await fs.promises.lstat(file);
       if(current.isSymbolicLink()||held.dev!==before.dev||held.ino!==before.ino||current.dev!==held.dev||current.ino!==held.ino||held.nlink!==1)return;
-      await handle.write(JSON.stringify({event:'NativeSourceLoaderCpu',observedAt:Date.now(),pid:process.pid,frames:summary})+'\n');
+      await handle.write(JSON.stringify({event:'NativeSourceLoaderCpu',window:windowName,observedAt:Date.now(),pid:process.pid,frames:summary})+'\n');
      }catch{/* Diagnostics must never delay or fail native startup. */}
      finally{try{await handle?.close();}catch{}}
     })();
-   }finally{try{session.disconnect();}catch{}}
-  });}catch{try{session?.disconnect();}catch{}}
+   }finally{disconnect();}
+  });}catch{disconnect();}
  };
  try{
   // This connection remains inside this process. It opens no inspector port.
   session=new (require('node:inspector').Session)();session.connect();
-  session.post('Profiler.enable');session.post('Profiler.start',error=>{if(error)stop();});
-  deadline=setTimeout(stop,30000);deadline.unref();
-  process.once('exit',()=>{clearTimeout(deadline);try{session.disconnect();}catch{}});
-  return {stop};
- }catch{try{session?.disconnect();}catch{}return null;}
+  session.post('Profiler.enable');session.post('Profiler.start',error=>{if(error){closed=true;clearTimeout(deadline);disconnect();}});
+  if(!closed){
+   deadline=setTimeout(stop,30000);deadline.unref();
+   process.once('exit',()=>{clearTimeout(deadline);disconnect();});
+  }
+  return {stop,completed};
+ }catch{disconnect();return null;}
+}
+function requestSourceScanProfile(sourceRoot,startupProfile){
+ const once=Symbol.for('aglit.native-source-scan-profile.v1');
+ if(process[once]||process.env.AGLIT_AUTO_PROFILE==='1'||process.type!=='browser'||process.env.NODE_ENV!=='development'||process.env.AGLIT_DEV_SOURCE_ROOT!==sourceRoot)return;
+ const admitted=()=>{
+  try{const receipt=require(path.join(sourceRoot,'packages/desktop-app/shared/computer-use-development.cjs')).readComputerUseDevelopment();return receipt?.sourceRoot===sourceRoot;}catch{return false;}
+ };
+ if(!admitted())return;
+ Object.defineProperty(process,once,{value:true});
+ // The existing startup inspector must disconnect before the one extra window.
+ void Promise.resolve(startupProfile?.completed).then(()=>{
+  if(process.env.AGLIT_AUTO_PROFILE!=='1'&&admitted())profileSourceStartup(sourceRoot,'scan');
+ }).catch(()=>{});
 }
 function installWorkspacePackageResolution(sourceRoot,nativeResolve){
  if(typeof nativeResolve!=='function')return null;
@@ -139,7 +156,7 @@ function installNativeSourceModuleLoader(sourceRoot,{nativeResolve}={}){
   report=setTimeout(()=>{report=undefined;startupProfile?.stop();console.info('[NativeSourceLoader]',JSON.stringify(snapshot()));},250);
   report.unref();
  };
- Object.defineProperty(process,Symbol.for('aglit.native-source-loader-performance.v1'),{value:Object.freeze({snapshot}),configurable:true});
+ Object.defineProperty(process,Symbol.for('aglit.native-source-loader-performance.v1'),{value:Object.freeze({snapshot,profileScan:()=>requestSourceScanProfile(sourceRoot,startupProfile)}),configurable:true});
  for(const extension of ['.ts','.tsx']){
   const previous=require.extensions[extension];
   require.extensions[extension]=(module,filename)=>{
