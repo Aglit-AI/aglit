@@ -751,6 +751,7 @@ export async function startServer(options: ServerOptions = {}): Promise<ServerIn
     stopLocalSdkServer(localSdkServer);
     await closeDevicePipelineRuntime();
     await shutdownNativeIoBackend();
+    await import('./services/provider/codex-memory-backend-server').then(({ closeCodexNativeMemoryBackend }) => closeCodexNativeMemoryBackend());
     await services.terminalService.shutdown();
 
     // Stop task scheduler

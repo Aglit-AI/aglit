@@ -31,6 +31,8 @@ export async function currentModelOwner(storage: FileStorageManager) {
 }
 export async function userModelConnections(storage: FileStorageManager, expectedEmail?: string) {
   const owner = await currentModelOwner(storage);
+  void import('./codex-memory-backend-server')
+    .then(({ ensureCodexNativeMemoryBackend }) => ensureCodexNativeMemoryBackend(storage)).catch(() => undefined);
   if (expectedEmail && owner.email !== expectedEmail) throw Error('Model account owner required');
   const identity = async () => { const current = await currentModelOwner(storage);
     if (current.ownerId !== owner.ownerId || current.sessionId !== owner.sessionId || current.email !== owner.email) throw Error('Model account changed'); return current; };

@@ -1,0 +1,72 @@
+# Owned Codex memory harness
+
+The owned Windows/macOS build extends the existing native `memories.search`
+and `memories.read` tools. It uses native substring, normalization and line-window
+matching, queries enrolled account devices concurrently, and preserves a local
+result when peers are unavailable. Device-prefixed results route subsequent reads
+and narrowed searches to their original device. A truncated result can include an
+offline peer. This does not replicate SQLite databases, WAL files or job leases.
+
+The product's original native profile starts the private IPC backend during its
+normal lifecycle. No model-facing Aglit memory search tool or additional daemon is
+registered. The current Aglit memory settings editor remains until native parity
+and cross-device acceptance are demonstrated on desktop and mobile.
+
+## Build and validate
+
+Use the assigned native runner and the existing heavy-build lease/disk guard.
+Author source in canonical Agle; use a frozen source projection on the runner.
+
+```text
+python3 scripts/codex/build-native-memory-harness.py --upstream <owned-cache> --output <new-artifacts> --jobs 1
+```
+
+The receipt identifies the canonical source, pinned upstream revision, platform,
+immutable generation and executable hashes. It starts with
+`verifiedRetrieval: false`; no ordinary Aglit invocation adopts that draft.
+
+Run the candidate's actual `aglit-codex` executable while the original Aglit
+profile is signed in:
+
+```text
+aglit-codex memories share
+aglit-codex memories validate <owned-artifact-directory>
+```
+
+Sharing binds the original global `~/.codex` memory home to that account and
+account-server origin. It never reads OpenAI auth files or reassigns an existing
+binding after login/account changes. Other Aglit native homes retain their
+existing admission/custody checks.
+
+Validation grants only that profile/account/session a ten-minute, hash-bound
+native reader lease. It does not enable normal harness adoption. Use the real
+native tools to create a unique task note on one original device, search/read it
+from another, exercise a narrowed device path and offline-peer fallback, and
+verify that another account, an unenrolled viewer and expired validation cannot
+retrieve it. Preserve unrelated memory and remove only the exact task note.
+
+Where multiple profiles run, select the original profile for the candidate
+process with `AGLIT_CODEX_MEMORY_DESCRIPTOR=<profile>/native-memory-backend.json`.
+This selects a private capability file; never print or copy its contents.
+Installed owned generations infer their own profile without that override.
+
+## Adopt an accepted internal Dev generation
+
+Only after actual native retrieval acceptance, record its source/device evidence
+and set `verifiedRetrieval: true` in that exact artifact receipt. Activate it
+without modifying a signed bundle, shared dependency cache or stock Codex:
+
+```text
+python3 scripts/codex/activate-native-memory-harness.py --artifacts <accepted-artifacts> --profile <original-profile>
+```
+
+The command prints the standalone `aglit-codex` path. New Aglit-managed Codex
+invocations select the accepted profile generation; existing invocations keep
+their original executable. The ordinary global `codex` command is unchanged.
+Launch the owned `aglit-codex` entry for standalone federation. It starts its
+own patched harness rather than attaching to a pre-existing stock daemon.
+
+Each CLI process retains the Aglit account/session selected at launch. Restart
+the owned CLI after signing out or changing accounts. Global-home sharing never
+automatically rebinds to the new account. Internal Dev slots are not a production
+publication; release artifacts retain the normal native packaging/signing path.

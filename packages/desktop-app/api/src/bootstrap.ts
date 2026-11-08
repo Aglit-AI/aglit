@@ -260,7 +260,6 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   container.registerInstance('SystemSettingsService', systemSettingsService);
   container.registerInstance(SystemSettingsService, systemSettingsService);
   systemSettingsService.registerExecutionAdmission(new NativeExecutionAdmission(storageManager, systemSettingsService));
-  folderSync(storageManager); // Device-local supervisor resumes configured bidirectional groups after restart.
 
   // Stamp install date on first ever launch
   await systemSettingsService.ensureInstalledAt();
@@ -402,6 +401,15 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   }
 
   // Browser control uses the preinstalled Codex extension; do not reinstall the retired Aglit host.
+
+  // All native Desktop/Computer Use entries resume their supervisors after
+  // trusted storage, original employee custody and DI are ready. A cloud API
+  // with no admitted native installation does not become a filesystem host.
+  void employeeManagementService.getInstalledEmployee().then(async () => {
+    folderSync(storageManager);
+    const { startCodexMemoryBackendLifecycle } = await import('./services/provider/codex-memory-backend-server');
+    startCodexMemoryBackendLifecycle(storageManager);
+  }).catch(() => undefined);
 
   const elapsed = Date.now() - startTime;
   console.log(`[Bootstrap] Services initialized in ${elapsed}ms`);

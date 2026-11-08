@@ -12,7 +12,8 @@ fn enabled(invocation: &ToolInvocation, name: &str) -> bool {
 }
 
 async fn request(invocation: &ToolInvocation, tool: &str, query: Value) -> Option<Value> {
-    if std::env::var("AGLIT_CODEX_FEDERATED_MEMORY").as_deref() != Ok("1") {
+    if !cfg!(any(target_os = "ios", target_os = "android"))
+        && std::env::var("AGLIT_CODEX_FEDERATED_MEMORY").as_deref() != Ok("1") {
         return tokio::time::timeout(Duration::from_secs(4), request_ipc(tool, query)).await.ok().flatten();
     }
     let cancellation = invocation.cancellation_token.child_token();
@@ -120,6 +121,24 @@ pub(super) async fn federate(
 }
 
 fn descriptor_path() -> Option<std::path::PathBuf> {
+    if let Some(selected) = std::env::var_os("AGLIT_CODEX_MEMORY_DESCRIPTOR") {
+        let selected = std::path::PathBuf::from(selected);
+        if selected.is_absolute()
+            && selected.file_name()?.to_str()? == "native-memory-backend.json"
+            && !selected.components().any(|part| matches!(part, std::path::Component::ParentDir)) {
+            return Some(selected);
+        }
+        return None;
+    }
+    if let Ok(executable) = std::env::current_exe() {
+        if let Some(generation) = executable.parent() {
+            if let Some(slot) = generation.parent() {
+                if slot.file_name().and_then(|name| name.to_str()) == Some("native-codex-memory-harness") {
+                    return Some(slot.parent()?.join("native-memory-backend.json"));
+                }
+            }
+        }
+    }
     let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })?;
     Some(std::path::PathBuf::from(home).join(".aglit-ai").join("native-memory-backend.json"))
 }
@@ -135,15 +154,18 @@ async fn request_ipc(tool: &str, query: Value) -> Option<Value> {
         if metadata.permissions().mode() & 0o077 != 0 { return None; }
     }
     let descriptor: Value = serde_json::from_slice(&tokio::fs::read(&file).await.ok()?).ok()?;
+    let owner = descriptor["ownerBinding"].as_str()?;
+    if NATIVE_MEMORY_OWNER.get_or_init(descriptor_owner).as_deref() != Some(owner) { return None; }
     let endpoint = descriptor["endpoint"].as_str()?;
     let capability = descriptor["capability"].as_str()?;
     if descriptor["version"] != 1 || capability.len() != 64
         || !capability.bytes().all(|c| c.is_ascii_hexdigit()) { return None; }
     #[cfg(unix)]
     let mut stream = {
-        let root = file.parent()?;
+        let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })?;
+        let root = std::path::PathBuf::from(home).join(".aglit-ai");
         let path = std::path::Path::new(endpoint);
-        if path.parent() != Some(root) || !path.file_name()?.to_str()?.starts_with("native-memory-backend-") {
+        if path.parent() != Some(root.as_path()) || !path.file_name()?.to_str()?.starts_with("native-memory-backend-") {
             return None;
         }
         tokio::net::UnixStream::connect(path).await.ok()?
@@ -169,4 +191,83 @@ async fn request_ipc(tool: &str, query: Value) -> Option<Value> {
         let value: Value = serde_json::from_slice(&response).ok()?;
         (value["version"] == 1).then_some(value)
     }
+}
+
+/// A device-prefixed search is already scoped. Do not ask the local filesystem
+/// to resolve it or broadcast its source namespace to unrelated peers.
+pub(super) async fn remote_search(
+    invocation: &ToolInvocation,
+) -> Option<Result<Box<dyn ToolOutput>, FunctionCallError>> {
+    if !enabled(invocation, "search") { return None; }
+    let args = arguments(invocation)?;
+    let path = args["path"].as_str()?;
+    if !path.starts_with("devices/") { return None; }
+    if !remote_path(path) {
+        return Some(Err(FunctionCallError::RespondToModel("Invalid originating memory path.".into())));
+    }
+    let Some(result) = request(invocation, "search", args.clone()).await else {
+        return Some(Err(FunctionCallError::RespondToModel(
+            "The originating memory device is unavailable or access changed.".into()
+        )));
+    };
+    let Some(entries) = result["matches"].as_array() else {
+        return Some(Err(FunctionCallError::RespondToModel("Invalid originating memory search.".into())));
+    };
+    let max_results = args["max_results"].as_u64().unwrap_or(200).clamp(1, 200) as usize;
+    let mut matches = Vec::new();
+    for entry in entries.iter().take(max_results) {
+        if !entry["path"].as_str().is_some_and(remote_path)
+            || !entry["content"].as_str().is_some_and(|content| content.len() <= 32768)
+            || !entry["match_line_number"].as_u64().is_some_and(|n| n > 0)
+            || !entry["content_start_line_number"].as_u64().is_some_and(|n| n > 0)
+            || !entry["matched_queries"].as_array().is_some_and(|queries|
+                queries.len() <= 32 && queries.iter().all(|q| q.as_str().is_some_and(|s| s.len() <= 4096)))
+        { continue; }
+        matches.push(json!({ "path": entry["path"], "match_line_number": entry["match_line_number"],
+            "content_start_line_number": entry["content_start_line_number"],
+            "content": entry["content"], "matched_queries": entry["matched_queries"] }));
+    }
+    Some(Ok(Box::new(JsonToolOutput::new(json!({
+        "queries": args["queries"], "match_mode": args.get("match_mode").filter(|value| !value.is_null()).cloned().unwrap_or(json!({"type":"any"})),
+        "path": path, "matches": matches, "next_cursor": Value::Null,
+        "truncated": result["truncated"] == true || result["partial"] == true || entries.len() > max_results
+    })).with_external_context())))
+}
+
+/** Explicit local CLI action; no native model tool can call this operation. */
+pub async fn adopt_global_memory_sharing() -> Result<(), String> {
+    let result = tokio::time::timeout(Duration::from_secs(4),
+        request_ipc("adopt_global_memory", json!({}))).await.ok().flatten();
+    if result.is_some_and(|value| value["adopted"] == true) { return Ok(()); }
+    Err("Open the original signed-in Aglit account before sharing global Codex memories. Existing owner bindings are preserved.".into())
+}
+
+/** Reader-only draft validation; ordinary model and remote APIs cannot grant it. */
+pub async fn validate_native_memory_harness(artifact_directory: String) -> Result<(), String> {
+    let result = tokio::time::timeout(Duration::from_secs(4),
+        request_ipc("validate_artifact", json!({ "artifact_directory": artifact_directory })))
+        .await.ok().flatten();
+    if result.is_some_and(|value| value["validation_active"] == true) { return Ok(()); }
+    Err("Native memory validation requires the original signed-in Aglit runtime and an intact owned pipeline artifact.".into())
+}
+
+static NATIVE_MEMORY_OWNER: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+
+fn descriptor_owner() -> Option<String> {
+    let file = descriptor_path()?;
+    let metadata = std::fs::symlink_metadata(&file).ok()?;
+    if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.len() > 4096 { return None; }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if metadata.permissions().mode() & 0o077 != 0 { return None; }
+    }
+    let descriptor: Value = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
+    let owner = descriptor["ownerBinding"].as_str()?;
+    (owner.len() == 64 && owner.bytes().all(|c| c.is_ascii_hexdigit())).then(|| owner.to_string())
+}
+
+/// Capture account/session authority before a standalone CLI opens a model turn.
+pub fn pin_native_memory_owner() {
+    NATIVE_MEMORY_OWNER.get_or_init(descriptor_owner);
 }

@@ -61,7 +61,7 @@ export function validateCodexMemorySearchQuery(value: unknown): CodexMemorySearc
   closed(value, ['queries', 'match_mode', 'path', 'cursor', 'context_lines', 'case_sensitive', 'normalized', 'max_results']);
   if (!Array.isArray(value.queries) || !value.queries.length || value.queries.length > 32 ||
       value.queries.some(q => typeof q !== 'string' || !q.trim() || q.length > 4096) ||
-      value.cursor != null || value.path != null && (!memoryPath(value.path) || value.path.startsWith('devices/')) ||
+      value.cursor != null || value.path != null && !memoryPath(value.path) ||
       value.context_lines != null && !integer(value.context_lines, 0, 100) ||
       value.max_results != null && !integer(value.max_results, 1, 200) ||
       value.case_sensitive != null && typeof value.case_sensitive !== 'boolean' ||
@@ -136,10 +136,19 @@ export function createCodexNativeMemoryBackend(authority: CodexMemoryBackendAuth
         return { version: 1, ...response, path: input.path };
       }
       const input = query as CodexMemorySearchQuery;
-      const selected = peers.slice(0, 32);
+      const scoped = input.path?.startsWith('devices/') === true;
+      let searchInput = input;
+      let selected = peers.slice(0, 32);
+      if (scoped) {
+        const [, origin, ...parts] = input.path!.split('/');
+        const peer = peers.find(peer => peer.deviceId === origin);
+        if (!peer) throw Error('Originating memory device unavailable');
+        selected = [peer];
+        searchInput = { ...input, path: parts.length ? parts.join('/') : null };
+      }
       const results: Array<{ matches: CodexMemorySearchMatch[]; truncated: boolean } | undefined> = [];
       let cursor = 0;
-      let partial = peers.length > selected.length;
+      let partial = !scoped && peers.length > selected.length;
       // Four workers share one deadline. A hung device cannot stall other peers
       // or multiply the deadline by the number of devices.
       await Promise.all(Array.from({ length: Math.min(4, selected.length) }, async () => {
@@ -148,7 +157,7 @@ export function createCodexNativeMemoryBackend(authority: CodexMemoryBackendAuth
           const peer = selected[index];
           try {
             await bounded(authority.assertCurrent(snapshot, abort.signal));
-            const response = await bounded(authority.search(peer, input, abort.signal));
+            const response = await bounded(authority.search(peer, searchInput, abort.signal));
             await bounded(authority.assertCurrent(snapshot, abort.signal));
             results[index] = response;
           } catch { partial = true; }
@@ -156,11 +165,19 @@ export function createCodexNativeMemoryBackend(authority: CodexMemoryBackendAuth
       }));
       // Revocation discards every result, including successes from earlier peers.
       let revocationDeadline: ReturnType<typeof setTimeout> | undefined;
+      const revocationAbort = new AbortController();
+      const revoke = () => revocationAbort.abort();
+      parentSignal.addEventListener('abort', revoke, { once: true });
+      if (parentSignal.aborted) revoke();
       try {
-        await Promise.race([authority.assertCurrent(snapshot, parentSignal), new Promise<never>((_, reject) => {
-          revocationDeadline = setTimeout(() => reject(Error('Native memory authority unavailable')), 250);
+        await Promise.race([authority.assertCurrent(snapshot, revocationAbort.signal), new Promise<never>((_, reject) => {
+          revocationDeadline = setTimeout(() => { revoke(); reject(Error('Native memory authority unavailable')); }, 500);
         })]);
-      } finally { if (revocationDeadline) clearTimeout(revocationDeadline); }
+      } finally {
+        if (revocationDeadline) clearTimeout(revocationDeadline);
+        parentSignal.removeEventListener('abort', revoke);
+        revoke();
+      }
       if (parentSignal.aborted) throw Error('Native memory retrieval cancelled');
       const matches: CodexMemorySearchMatch[] = [];
       const seen = new Set<string>();
@@ -182,12 +199,14 @@ export function createCodexNativeMemoryBackend(authority: CodexMemoryBackendAuth
           }
           const key = JSON.stringify([match.content, match.matched_queries]);
           if (seen.has(key)) continue;
-          if (bytes + match.content.length > 256 * 1024) { truncated = true; continue; }
-          seen.add(key);
-          bytes += match.content.length;
-          matches.push({ path: `devices/${selected[index].deviceId}/${match.path}`,
+          const candidate = { path: `devices/${selected[index].deviceId}/${match.path}`,
             match_line_number: match.match_line_number, content_start_line_number: match.content_start_line_number,
-            content: match.content, matched_queries: [...match.matched_queries] });
+            content: match.content, matched_queries: [...match.matched_queries] };
+          const encodedBytes = Buffer.byteLength(JSON.stringify(candidate), 'utf8');
+          if (bytes + encodedBytes > 256 * 1024) { truncated = true; continue; }
+          seen.add(key);
+          bytes += encodedBytes;
+          matches.push(candidate);
         }
       }
       matches.sort((a, b) => b.matched_queries.length - a.matched_queries.length || a.path.localeCompare(b.path) ||

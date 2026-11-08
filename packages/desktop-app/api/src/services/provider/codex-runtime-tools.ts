@@ -1,3 +1,4 @@
+import { resolveCodexMemoryHarness } from './codex-memory-harness';
 import { ensureCodexNativeMemoryBackend } from './codex-memory-backend-server';
 import { dispatchToolCall } from '@aglit-ai/runtime-api/provider/tools';
 import { container } from 'tsyringe';
@@ -21,7 +22,8 @@ export async function createCodexRuntimeTools(employeeId: string, sessionId: str
         description: tool.description || tool.shortDescription || tool.id, inputSchema: tool.inputSchema })) }];
   const nativeMemoryBackend = await ensureCodexNativeMemoryBackend(
     container.resolve<FileStorageManager>('StorageManager')).catch(() => undefined);
-  return { definitions, ...(nativeMemoryBackend ? { nativeMemoryBackend } : {}),
+  const nativeMemoryHarness = resolveCodexMemoryHarness(container.resolve<FileStorageManager>('StorageManager').userDataPath);
+  return { definitions, ...(nativeMemoryBackend ? { nativeMemoryBackend } : {}), ...(nativeMemoryHarness ? { nativeMemoryHarness } : {}),
     async execute(name: string, args: Record<string, unknown>, callId: string, signal?: AbortSignal): Promise<CallToolResult> {
       return dispatchToolCall(definitions, 'aglit', name, args, signal ?? new AbortController().signal, async (args, signal) => {
         // This is the same in-process controller as Desktop IPC. It retains generated

@@ -3,7 +3,7 @@
 
 The output directory must not exist. No installed binary, user config, memory
 database, or running session is replaced. Package this output at
-@openai/codex/aglit-native/<platform>-<arch>/ after native retrieval verification.
+the original profile-owned native artifact slot after real retrieval verification.
 """
 import argparse
 import hashlib
@@ -30,6 +30,7 @@ def main():
     parser.add_argument("--upstream",type=Path,required=True)
     parser.add_argument("--output",type=Path,required=True)
     parser.add_argument("--jobs",type=int,default=2)
+    parser.add_argument("--refresh-owned-source",action="store_true")
     args=parser.parse_args()
     root=Path(__file__).resolve().parents[2]
     release=json.loads((root/"packages/runtime-api/provider/codex-release.json").read_text())
@@ -47,22 +48,58 @@ def main():
     dirty=subprocess.check_output(["git","-C",str(upstream),"status","--porcelain"],text=True)
     if head != release["revision"]:
         raise RuntimeError("Use the pinned upstream revision; preserve existing builds")
-    sources=["scripts/codex/patch-native-memories.py","scripts/codex/native-memory-backend.rs","scripts/codex/native-memory-reader.rs"]
+    sources=["scripts/codex/patch-native-memories.py","scripts/codex/native-memory-backend.rs","scripts/codex/native-memory-reader.rs","scripts/codex/native-memory-service.rs","scripts/codex/native-memory-cli.rs"]
+    source_metadata=root/"source.json"
+    if source_metadata.is_file():
+        source_commit=json.loads(source_metadata.read_text()).get("sourceCommit", "")
+    else:
+        source_commit=subprocess.check_output(["git","-C",str(root),"rev-parse","HEAD"],text=True).strip()
+        run("git","-C",str(root),"diff","--quiet",source_commit,"--",*sources,"scripts/codex/build-native-memory-harness.py")
+    if len(source_commit)!=40 or any(c not in "0123456789abcdef" for c in source_commit):
+        raise RuntimeError("Canonical native memory source commit required")
     source_hashes={name:digest(root/name) for name in sources}
     marker=upstream/".aglit-native-memory-source.json"
     generated={"codex-rs/core/src/tools/handlers/aglit_memories.rs":root/sources[1],
-        "codex-rs/ext/memories/src/bin/aglit-codex-memory-backend.rs":root/sources[2]}
+        "codex-rs/ext/memories/src/bin/aglit-codex-memory-backend.rs":root/sources[2],
+        "codex-rs/ext/memories/src/aglit_backend.rs":root/sources[3],
+        "codex-rs/cli/src/aglit_memories_cli.rs":root/sources[4]}
     if dirty.strip():
-        if not marker.is_file() or marker.is_symlink() or marker.stat().st_size > 4096:
+        if not marker.is_file() or marker.is_symlink() or marker.stat().st_size > 8192:
             raise RuntimeError("Preserve the dirty upstream checkout; original build receipt required")
         previous=json.loads(marker.read_text())
         patch=subprocess.check_output(["git","-C",str(upstream),"diff","--binary","HEAD"])
         untracked=subprocess.check_output(["git","-C",str(upstream),"ls-files","--others","--exclude-standard"],text=True).splitlines()
-        if previous.get("revision") != release["revision"] or previous.get("sources") != source_hashes or previous.get("patchSha256") != hashlib.sha256(patch).hexdigest() or set(untracked)-set(generated)-{marker.name}:
+        if previous.get("revision") != release["revision"] or previous.get("patchSha256") != hashlib.sha256(patch).hexdigest() or set(untracked)-set(generated)-{marker.name}:
             raise RuntimeError("Native source changed; preserve existing build and inspect the source receipt")
-        if any(not (upstream/name).is_file() or digest(upstream/name)!=digest(source) for name,source in generated.items()):
-            raise RuntimeError("Generated native source changed; preserve the existing build")
-    else:
+        for name,source in generated.items():
+            expected=previous.get("sources",{}).get(str(source.relative_to(root)))
+            target=upstream/name
+            if expected is None:
+                if target.exists(): raise RuntimeError("Preserve unexpected generated native source")
+            elif not target.is_file() or target.is_symlink() or digest(target)!=expected:
+                raise RuntimeError("Generated native source changed; preserve the existing build")
+        if previous.get("sources") != source_hashes:
+            if not args.refresh_owned_source:
+                raise RuntimeError("New source requires --refresh-owned-source after the previous native writer closes")
+            changed=subprocess.check_output(["git","-C",str(upstream),"diff","--name-only","HEAD"],text=True).splitlines()
+            admitted={"codex-rs/core/src/tools/handlers/dynamic.rs","codex-rs/core/src/tools/handlers/extension_tools.rs",
+                "codex-rs/ext/memories/src/lib.rs","codex-rs/ext/memories/src/local.rs",
+                "codex-rs/ext/memories/src/tools/search.rs","codex-rs/features/src/lib.rs",
+                "codex-rs/config/src/types.rs","codex-rs/core/src/lib.rs","codex-rs/cli/src/main.rs"}
+            if set(changed)-admitted: raise RuntimeError("Preserve native source outside the owned patch")
+            receipts=upstream.parent/"source-receipts";receipts.mkdir(exist_ok=True)
+            archived=receipts/(previous["patchSha256"][:24]+".json")
+            if not archived.exists(): archived.write_text(json.dumps(previous,indent=2)+"\n")
+            # Restore only hash-verified files authored by this patch, never a
+            # checkout reset, another writer's source, or dependency/build caches.
+            for name in changed:
+                original=subprocess.check_output(["git","-C",str(upstream),"show","HEAD:"+name])
+                (upstream/name).write_bytes(original)
+            for name in generated:
+                target=upstream/name
+                if target.exists(): target.unlink()
+            marker.unlink()
+    if not marker.exists():
         runpy.run_path(str(root/"scripts/codex/patch-native-memories.py"))["apply"](upstream,root)
         patch=subprocess.check_output(["git","-C",str(upstream),"diff","--binary","HEAD"])
         marker.write_text(json.dumps({"revision":release["revision"],"sources":source_hashes,
@@ -80,16 +117,21 @@ def main():
     binaries={name:workspace/"target/release"/(name+suffix) for name in ["codex","aglit-codex-memory-backend"]}
     for source in binaries.values():
         if not source.is_file(): raise RuntimeError("Native harness build did not produce expected binaries")
+    if source_hashes!={name:digest(root/name) for name in sources}:
+        raise RuntimeError("Native source changed while building; preserve the build for inspection")
     output.mkdir(parents=True)
+    binaries["aglit-codex"]=binaries["codex"]
     receipts={}
     for name,source in binaries.items():
         target=output/(name+suffix)
         shutil.copy2(source,target)
         receipts[name]={"file":target.name,"sha256":digest(target),"bytes":target.stat().st_size}
-    sources=["scripts/codex/patch-native-memories.py","scripts/codex/native-memory-backend.rs","scripts/codex/native-memory-reader.rs"]
-    receipt={"version":1,"nativeMemoryProtocol":1,"codexVersion":release["version"],"revision":release["revision"],
+    sources=["scripts/codex/patch-native-memories.py","scripts/codex/native-memory-backend.rs","scripts/codex/native-memory-reader.rs","scripts/codex/native-memory-service.rs","scripts/codex/native-memory-cli.rs"]
+    receipt={"version":1,"nativeMemoryProtocol":1,"distribution":"development","sourceCommit":source_commit,
+        "codexVersion":release["version"],"revision":release["revision"],
         "platform":native_platform,"arch":arch,"binaries":receipts,
         "sources":{name:digest(root/name) for name in sources},"verifiedRetrieval":False}
+    receipt["generation"]=hashlib.sha256(json.dumps(receipt,sort_keys=True,separators=(",",":")).encode()).hexdigest()[:24]
     (output/"receipt.json").write_text(json.dumps(receipt,indent=2)+"\n")
     print("Built native memory harness; retrieval verification and packaging remain required:",output)
 

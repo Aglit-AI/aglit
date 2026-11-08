@@ -48,6 +48,8 @@ export function accountServerController(storage:FileStorageManager){
    const credential=applicationSessionCredential(origin,value);
    const session:UserOAuthSession={sessionId:value.sessionId,user:{id:String(value.user.id),userId:String(value.user.userId??value.user.id),email:String(value.user.email),firstName:String(value.user.firstName??''),lastName:String(value.user.lastName??''),provider:'oidc',providerId:String(value.user.id)},tokens:{accessToken:credential,tokenType:'Bearer',scopes:[],expiresAt:value.expiresAt},publicApiSession:{origin,sessionId:value.sessionId,csrfToken:value.csrfToken},session:{isActive:true,createdAt:new Date().toISOString(),lastActivity:new Date().toISOString(),expiresAt:value.expiresAt}};
    await storage.put(OAuthStorageHelper.STORAGE_KEY,'sessions',OAuthStorageHelper.addSession(data,session));
+   void import('../provider/codex-memory-backend-server')
+    .then(({ensureCodexNativeMemoryBackend})=>ensureCodexNativeMemoryBackend(storage)).catch(()=>undefined);
   },
  });controllers.set(storage.userDataPath,controller);return controller;
 }

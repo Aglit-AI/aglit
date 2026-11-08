@@ -10,10 +10,11 @@ export type EnrolledAccountDevice = {
   enabled?: boolean; localOnly?: boolean;
   employeeTeam?: { id: string; kind: string };
 };
-export async function readEnrolledAccountDevices(storage: FileStorageManager): Promise<EnrolledAccountDevice[]> {
+export async function readEnrolledAccountDevices(storage: FileStorageManager, signal?: AbortSignal): Promise<EnrolledAccountDevice[]> {
   const owner = await currentModelOwner(storage);
   const response = await fetch(createDesktopPublicApiClient().resolveUrl('/users/me/devices', {}), {
-    headers: createBearerAuthHeaders(owner.token), redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(10000),
+    headers: createBearerAuthHeaders(owner.token), redirect: 'error', cache: 'no-store',
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10000)]) : AbortSignal.timeout(10000),
   });
   if (!response.ok) throw Error(`Registered private devices are unavailable (HTTP ${response.status})`);
   if (Number(response.headers.get('content-length') ?? 0) > 1024 * 1024) throw Error('Private device inventory is too large');

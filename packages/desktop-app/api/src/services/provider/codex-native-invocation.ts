@@ -1,4 +1,3 @@
-import { resolveCodexMemoryHarness } from './codex-memory-harness';
 import { projectCodexResponse } from '@aglit-ai/runtime-api/provider/codex-response-stream';
 import { formatUntrustedToolData } from '@aglit-ai/runtime-api/provider/prompt';
 import { holdClosingCodexHistoryHome, releaseCodexHistoryHomeLaunch } from '@aglit-ai/runtime-api/provider/codex-history-custody';
@@ -1420,7 +1419,7 @@ export const spawnCodexNativeInvocation = (initialOptions: CodexNativeInvocation
   delete nativeCommand.env.AGLIT_CODEX_FEDERATED_MEMORY;
   let memoryHarness = false;
   if (options.tools.nativeMemoryBackend && nativeCommand.env.CODEX_MANAGED_PACKAGE_ROOT) {
-    const harness = resolveCodexMemoryHarness(nativeCommand.env.CODEX_MANAGED_PACKAGE_ROOT);
+    const harness = options.tools.nativeMemoryHarness;
     if (harness) {
       nativeCommand.command = harness.command;
       nativeCommand.env.AGLIT_CODEX_FEDERATED_MEMORY = '1';

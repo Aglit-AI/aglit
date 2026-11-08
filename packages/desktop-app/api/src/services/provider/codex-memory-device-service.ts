@@ -1,14 +1,13 @@
+import { authorizedGlobalCodexMemoryRoot } from './codex-global-memory-sharing';
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
 import { spawn } from 'node:child_process';
 import { container } from 'tsyringe';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { EmployeeManagementService } from '../agent/employee-management-service';
-import { PathManager } from '../../utils/path-manager';
 import { currentModelOwner } from './user-model-connections';
 import { admitNativeSessionHistory } from './codex-session-history';
-import { resolveCodexMemoryHarness } from './codex-memory-harness';
+import { resolveCodexMemoryHarness, readCodexMemoryValidationHarness } from './codex-memory-harness';
 import { validateCodexMemorySearchQuery, validateCodexMemoryReadQuery,
   type CodexMemorySearchMatch } from './codex-federated-memories';
 
@@ -33,7 +32,8 @@ async function roots(storage: FileStorageManager, assertAccount: () => Promise<v
   };
   // The original OS user's Codex CLI store is included explicitly. There is no
   // caller-controlled home selector, SQLite access, or imported auth/config.
-  append(path.join(os.homedir(), '.codex'), 'global', assertAccount);
+  const global = await authorizedGlobalCodexMemoryRoot(storage);
+  if (global) append(global.path, 'global', async () => { await assertAccount(); await global.assertCurrent(); });
   const employees = await container.resolve(EmployeeManagementService).getAllAgents(true);
   for (const employee of employees.slice(0, 64)) {
     if (signal.aborted || found.length >= 64) { truncated = true; break; }
@@ -126,8 +126,8 @@ export async function dispatchCodexMemoryDeviceRequest(
       throw Error('Native memory account changed');
   };
   try {
-    const launcher = fs.realpathSync(PathManager.getCodexCliPath());
-    const harness = resolveCodexMemoryHarness(path.join(path.dirname(launcher), '..'));
+    const harness = readCodexMemoryValidationHarness(storage.userDataPath, owner.ownerId, owner.sessionId ?? null)
+      ?? resolveCodexMemoryHarness(storage.userDataPath);
     if (!harness) throw Error('Verified native Codex memory reader is not installed');
     const inventory = await roots(storage, assertAccount, abort.signal);
     if (input.operation === 'read') {
@@ -141,29 +141,43 @@ export async function dispatchCodexMemoryDeviceRequest(
       if (result.path !== relative) throw Error('Native memory document changed');
       return { ...result, path: read.path };
     }
+    const search = query as import('./codex-federated-memories').CodexMemorySearchQuery;
+    const qualified = search.path === 'global' || search.path === 'agents' ||
+      search.path?.startsWith('global/') || search.path?.startsWith('agents/');
+    const selectedRoots = inventory.roots.flatMap(root => {
+      if (!qualified || !search.path) return [{ root, query: search }];
+      if (search.path === root.prefix || root.prefix.startsWith(search.path + '/'))
+        return [{ root, query: { ...search, path: null } }];
+      if (search.path.startsWith(root.prefix + '/'))
+        return [{ root, query: { ...search, path: search.path.slice(root.prefix.length + 1) } }];
+      return [];
+    });
     const matches: CodexMemorySearchMatch[] = [];
     let cursor = 0;
     let truncated = inventory.truncated;
     let bytes = 0;
-    await Promise.all(Array.from({ length: Math.min(4, inventory.roots.length) }, async () => {
-      while (cursor < inventory.roots.length && !abort.signal.aborted) {
-        const root = inventory.roots[cursor++];
+    await Promise.all(Array.from({ length: Math.min(4, selectedRoots.length) }, async () => {
+      while (cursor < selectedRoots.length && !abort.signal.aborted) {
+        const { root, query: rootQuery } = selectedRoots[cursor++];
         try {
           await root.assertCurrent();
-          const result = await retrieve(harness.reader, root.path, 'search', query, abort.signal);
+          const result = await retrieve(harness.reader, root.path, 'search', rootQuery, abort.signal);
           await root.assertCurrent();
           if (!Array.isArray(result.matches)) { truncated = true; continue; }
           truncated ||= result.truncated === true || result.matches.length > 200;
           for (const match of result.matches.slice(0, 200) as CodexMemorySearchMatch[]) {
             if (!match || typeof match.path !== 'string' || typeof match.content !== 'string' ||
-                match.content.length > 32768 || bytes + match.content.length > 256 * 1024) { truncated = true; continue; }
-            bytes += match.content.length;
-            matches.push({ ...match, path: root.prefix + '/' + match.path });
+                match.content.length > 32768) { truncated = true; continue; }
+            const candidate = { ...match, path: root.prefix + '/' + match.path };
+            const encodedBytes = Buffer.byteLength(JSON.stringify(candidate), 'utf8');
+            if (bytes + encodedBytes > 192 * 1024) { truncated = true; continue; }
+            bytes += encodedBytes;
+            matches.push(candidate);
           }
         } catch { truncated = true; }
       }
     }));
-    truncated ||= abort.signal.aborted || cursor < inventory.roots.length;
+    truncated ||= abort.signal.aborted || cursor < selectedRoots.length;
     await assertAccount();
     matches.sort((a, b) => b.matched_queries.length - a.matched_queries.length || a.path.localeCompare(b.path) ||
       a.match_line_number - b.match_line_number);
