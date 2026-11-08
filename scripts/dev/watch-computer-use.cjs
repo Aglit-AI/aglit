@@ -3,8 +3,8 @@
 const fs=require('node:fs'),path=require('node:path'),{spawn,execFileSync}=require('node:child_process'),{randomUUID,createHash}=require('node:crypto');
 const {parseArgs}=require('node:util');
 const windows=process.platform==='win32';
-function powershell(script, extra={}) {
- return JSON.parse(execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',"$ErrorActionPreference='Stop';"+script],{encoding:'utf8',windowsHide:true,timeout:15000,env:{...process.env,...extra}}).trim()||'[]');
+function powershell(script, extra={}, timeout=15000) {
+ return JSON.parse(execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',"$ErrorActionPreference='Stop';"+script],{encoding:'utf8',windowsHide:true,timeout,env:{...process.env,...extra}}).trim()||'[]');
 }
 // One fresh OS snapshot per ownership check. Never cache it across mutations.
 function nativeMetadata(){
@@ -32,7 +32,42 @@ require(path.join(source,'packages/desktop-app/shared/computer-use-development.c
 if(receipt.sourceRoot!==source)throw Error('Original source checkout required');
 const {control}=require(path.join(source,'packages/cli/src/control.cjs'));
 const config=path.join(root,'profile/ipc/sdk-ipc.json');
-const log=value=>console.log('[source-watch] '+new Date().toISOString()+' '+value);
+// Persist only the observer's existing events, never native child output.
+const watchLogHeader='aglit-source-watch-events-v1\n',watchLogLimit=4*1024*1024;
+let watchLogFd,watchLogIdentity,watchLogFailed=false;
+function appendWatchLog(line){
+ const file=path.join(root,'source-watch-events.log');
+ const same=(a,b)=>a.dev===b.dev&&a.ino===b.ino;
+ const privateFile=s=>s.isFile()&&s.nlink===1&&(windows||(s.uid===process.getuid()&&!(s.mode&0o077)));
+ const directory=fs.lstatSync(root);
+ if(!directory.isDirectory()||directory.isSymbolicLink()||fs.realpathSync(root)!==root||!windows&&(directory.uid!==process.getuid()||directory.mode&0o077))throw Error('Private watcher root required');
+ if(watchLogFd===undefined){
+  let created=false;
+  try{watchLogFd=fs.openSync(file,fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_RDWR,0o600);created=true;}
+  catch(error){if(error.code!=='EEXIST')throw error;const s=fs.lstatSync(file);if(s.isSymbolicLink()||!privateFile(s)||fs.realpathSync(file)!==file)throw Error('Private watcher log required');watchLogFd=fs.openSync(file,fs.constants.O_RDWR|(fs.constants.O_NOFOLLOW||0));}
+  const s=fs.fstatSync(watchLogFd),entry=fs.lstatSync(file);
+  if(!privateFile(s)||entry.isSymbolicLink()||!same(s,entry)||fs.realpathSync(file)!==file)throw Error('Watcher log identity differs');
+  if(created)fs.writeSync(watchLogFd,watchLogHeader,0);
+  if(windows)powershell("$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;$trusted=@($sid,'S-1-5-18','S-1-5-32-544');foreach($item in @($env:AGLIT_WATCH_LOG_ROOT,$env:AGLIT_WATCH_LOG_FILE)){$acl=[IO.File]::GetAccessControl($item);if($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $trusted){throw 'Watcher log owner differs'};foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Value -notin $trusted -and ([int64]$rule.FileSystemRights -band 852310)){throw 'Watcher log permissions differ'}}};'true'",{AGLIT_WATCH_LOG_ROOT:root,AGLIT_WATCH_LOG_FILE:file},2000);
+  if(!created){const header=Buffer.alloc(Buffer.byteLength(watchLogHeader));fs.readSync(watchLogFd,header,0,header.length,0);if(header.toString()!==watchLogHeader)throw Error('Watcher log format differs');}
+  watchLogIdentity=s;
+ }
+ const s=fs.fstatSync(watchLogFd),entry=fs.lstatSync(file);
+ if(!privateFile(s)||entry.isSymbolicLink()||!same(s,entry)||!same(s,watchLogIdentity)||fs.realpathSync(file)!==file)throw Error('Watcher log changed');
+ const text=Buffer.from(line.replace(/[\r\n\x00-\x1f\x7f]/g,' '));
+ let end=Math.min(text.length,4095);
+ if(end<text.length)while(end>0&&(text[end]&0xc0)===0x80)end--;
+ const event=Buffer.concat([text.subarray(0,end),Buffer.from('\n')]);
+ let offset=s.size;
+ if(s.size+event.length>watchLogLimit){const header=watchLogHeader+'[source-watch] Earlier events discarded at private log size limit\n';fs.ftruncateSync(watchLogFd,0);fs.writeSync(watchLogFd,header,0);offset=Buffer.byteLength(header);}
+ fs.writeSync(watchLogFd,event,0,event.length,offset);
+}
+const log=value=>{
+ const line='[source-watch] '+new Date().toISOString()+' '+value;
+ console.log(line);
+ if(watchLogFailed)return;
+ try{appendWatchLog(line);}catch{watchLogFailed=true;if(watchLogFd!==undefined){try{fs.closeSync(watchLogFd);}catch{}watchLogFd=undefined;}console.warn('[source-watch] Private event log unavailable; console logging continues');}
+};
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 if(values['inspect-profile']){
  void (async()=>{const {state,metadata}=await replacementAdmission(true);const originals=originalPids(metadata),listeners=listenerPids(undefined,metadata);
