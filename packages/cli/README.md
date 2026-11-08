@@ -144,8 +144,9 @@ checks. Enable the existing installation's updater once with `aglit updates on`;
 it keeps its selected channel. A separate staging installation uses
 `aglit --environment staging updates on` and follows `staging` by default.
 The CLI adopts published pairs itself; Pipelines has no separate update workflow.
-New ordinary installations follow `latest`; canary installations retain their
-canary channel.
+New ordinary installations follow `latest`; staging installations follow `staging`.
+Saved legacy canary settings migrate to the environment default on startup; an
+existing manual update pause is preserved.
 
 ## Current coexistence limitation
 

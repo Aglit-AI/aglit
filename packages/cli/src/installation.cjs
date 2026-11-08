@@ -291,7 +291,7 @@ async function install(channel, acceptUnsignedWindows = false, confirmUnsignedWi
   if (typeof migrateExistingProfile !== 'boolean') throw Error('Explicit profile migration decision required');
   if (confirmUnsignedWindows !== undefined && typeof confirmUnsignedWindows !== 'function') throw Error('Invalid Windows release confirmation');
   if (typeof acceptUnsignedWindows !== 'boolean' || acceptUnsignedWindows && process.platform !== 'win32') throw Error('Explicit Windows acceptance requires Windows');
-  if (channel !== undefined && !['latest', 'canary', 'embedded', 'staging'].includes(channel)) throw Error('Invalid npm channel');
+  if (channel !== undefined && !['latest', 'embedded', 'staging'].includes(channel)) throw Error('Invalid npm channel');
   if (fs.existsSync(path.join(root, 'uninstalling.json'))) throw Error('Finish aglit uninstall before reinstalling');
   if (!(process.platform === 'darwin' && process.arch === 'arm64') && !(process.platform === 'win32' && process.arch === 'x64')) throw Error('Published Computer Use releases currently support Apple silicon Macs and Windows x64');
   const release=miniComputer?require('./updates.cjs').lock(path.join(miniComputer.parent,'cli-installing.lock')):null;
