@@ -19,9 +19,27 @@ import type { FolderSyncCore, FolderSyncScope, FolderSyncRecord } from './folder
 type Registry = PublicApiSchemaResponseBody<'/api/users/me/folder-sync/groups','get'>;
 type Group = Registry['groups'][number];
 type Folder = RuntimeApi.FolderSyncFolder;
+type FolderChangeIntent = {folderId:string;registration:boolean};
 const config=(f:Folder):Folder=>({id:f.id,name:f.name,role:f.role,enabled:f.enabled,excludes:f.excludes,
   ...(f.team_id?{team_id:f.team_id}:{}),...(f.path?{path:f.path}:{}),...(f.source?{source:f.source}:{}),...(f.account_group_id?{account_group_id:f.account_group_id}:{})});
 const keyFingerprint=(key:string)=>createHash('sha256').update(createPublicKey(key).export({type:'spki',format:'der'})).digest('hex');
+
+const portableProjectKey=(name:string)=>projectFolderName(name).normalize('NFC').toLowerCase();
+function unusedDriveGroupId(ownerId:string,name:string,groups:readonly Group[]):string {
+  const occupied=new Set(groups.map(group=>group.id));
+  const seed='aglit-drive-v1\0'+ownerId+'\0'+portableProjectKey(name);
+  for(let attempt=0;attempt<=occupied.size;attempt++) {
+    const digest=createHash('sha256').update(seed+(attempt?'\0reuse\0'+attempt:'')).digest('hex');
+    const id=digest.slice(0,8)+'-'+digest.slice(8,12)+'-5'+digest.slice(13,16)+'-a'+digest.slice(17,20)+'-'+digest.slice(20,32);
+    if(!occupied.has(id))return id;
+  }
+  throw Error('A new project identity is unavailable');
+}
+function canonicalFolderSource(scope:FolderSyncScope,folder:Folder,group:Group,employeeId=scope.employeeId):Folder {
+  const original=group.source.device_id===scope.deviceId&&group.source.employee_id===employeeId&&group.source.folder_id===folder.id;
+  if(group.source.device_id===scope.deviceId&&!original)throw Error('The original project source is already registered on this computer');
+  return {...config(folder),role:original?'share':'follow',source:original?undefined:group.source};
+}
 
 /** Account metadata selects membership; file bytes use only sealed device transport. */
 export class AccountFolderSync {
@@ -92,15 +110,28 @@ export class AccountFolderSync {
       const folders=records.map(record=>config(record.folder));
       const index=folders.findIndex(value=>value.id===folder.id);
       if(index<0)folders.push(folder);else folders[index]=folder;
-      await this.configureNow(scope,folders,teamId);
+      await this.configureNow(scope,folders,teamId,{folderId:folder.id,registration:!existing&&!retained});
       return folder;
     });
   }
-  private async configureNow(scope:FolderSyncScope,folders:Folder[],teamId?:string){
+  private async configureNow(scope:FolderSyncScope,folders:Folder[],teamId?:string,intent?:FolderChangeIntent){
       const records=await this.engine.records();
       const {before,batches}=configurationBatches(records,scope,folders,config,teamId);
       const managed=[...before.map(r=>r.folder),...folders].some(f=>f.account_group_id);
       const registry=managed?await this.snapshot(true):undefined;
+      let joined:Group|undefined;
+      if(intent?.registration) {
+        const target=folders.find(folder=>folder.id===intent.folderId);
+        if(!target?.account_group_id)throw Error('Account project registration required');
+        joined=registry?.groups.find(group=>group.id===target.account_group_id);
+        if(joined) {
+          if(joined.deleted||joined.team_id!==teamId||portableProjectKey(joined.name)!==portableProjectKey(target.name))
+            throw Error('Project list changed; discovery will retry');
+          // Joining never rewrites an existing project's name, pause or source.
+          const employeeId=before.find(record=>record.folder.id===target.id&&record.folder.account_group_id===target.account_group_id)?.employeeId??scope.employeeId;
+          Object.assign(target,canonicalFolderSource(scope,target,joined,employeeId),{name:joined.name,enabled:joined.enabled,excludes:joined.excludes});
+        }
+      }
       for(const folder of [...before.map(record=>record.folder),...folders].filter(folder=>folder.account_group_id)){
         const group=registry!.groups.find(group=>group.id===folder.account_group_id);
         if(folder.team_id!==teamId||group&&group.team_id!==teamId)throw Error('Project belongs to another team');
@@ -109,6 +140,7 @@ export class AccountFolderSync {
       for(const batch of batches)await this.engine.configure(batch.scope,batch.folders);
       if(!registry)return;
       for(const folder of folders.filter(f=>f.account_group_id)){
+        if(intent&&(folder.id!==intent.folderId||intent.registration&&joined?.id===folder.account_group_id))continue;
         const id=folder.account_group_id!,previous=registry.groups.find(g=>g.id===id);
         let group:Omit<Group,'updated_at'>;
         if(previous)group={...previous,name:folder.name,enabled:folder.enabled,deleted:false,excludes:folder.excludes};
@@ -133,18 +165,27 @@ export class AccountFolderSync {
   /** Ordinary filesystem copies/links are the drive's registration operation. */
   private async discoverDrive(scope:FolderSyncScope,registry:Registry) {
     const drive=this.drive!;
-    for(const entry of await drive.entries(scope.ownerId)) {
+    const entries=await Promise.all((await drive.entries(scope.ownerId)).map(async entry=>({...entry,knownGroup:await drive.groupAt(scope.ownerId,entry.path)})));
+    // Apply retained-inode renames before a fresh folder reuses their old name.
+    entries.sort((a,b)=>Number(Boolean(b.knownGroup))-Number(Boolean(a.knownGroup)));
+    for(const entry of entries) {
       const name=projectFolderName(entry.name);
       const records=managementRecords(await this.engine.records(),scope);
-      const knownGroup=await drive.groupAt(scope.ownerId,entry.path);
+      const knownGroup=entry.knownGroup;
       let existing=records.find(record=>record.folder.account_group_id===knownGroup);
       if(!existing)for(const record of records) {
+        if(record.folder.account_group_id&&!knownGroup)continue;
         try {if(await realpath(record.folder.path||this.engine.locations(record.employeeId,record.folder.id).source)===entry.path){existing=record;break;}}catch { /* A renamed directory is matched by its retained inode above. */ }
       }
       if(existing) {
-        if(existing.folder.name===name && (!existing.folder.path||existing.folder.path===entry.path) && registry.groups.some(group=>group.id===existing!.folder.account_group_id))continue;
-        const folders=records.map(record=>record===existing?{...config(record.folder),name:name,...(record.folder.path?{path:entry.path}:{})}:config(record.folder));
-        await this.configureNow(scope,folders);
+        const group=registry.groups.find(group=>group.id===existing!.folder.account_group_id);
+        const canonical=group?canonicalFolderSource(existing.scope,existing.folder,group,existing.employeeId):config(existing.folder);
+        const sourceMatches=existing.folder.role===canonical.role&&JSON.stringify(existing.folder.source??null)===JSON.stringify(canonical.source??null);
+        if(existing.folder.name===name && (!existing.folder.path||existing.folder.path===entry.path) && group && sourceMatches)continue;
+        const rename=name!==existing.folder.name&&(!group||name!==group.name);
+        const folders=records.map(record=>record===existing?{...canonical,name:rename?name:group?.name??name,...(record.folder.path?{path:entry.path}:{})}:config(record.folder));
+        await this.configureNow(scope,folders,undefined,existing.folder.account_group_id?{folderId:existing.folder.id,registration:!rename}:undefined);
+        registry=await this.snapshot();
         continue;
       }
       if(knownGroup && registry.groups.some(group=>group.id===knownGroup&&(group.team_id||group.deleted||!group.enabled)))continue;
@@ -153,12 +194,14 @@ export class AccountFolderSync {
       const group=matching[0];
       // Concurrent first copies select one account identity. The account service
       // still admits the original source identity before publishing its bytes.
-      const digest=createHash('sha256').update('aglit-drive-v1\0'+scope.ownerId+'\0'+name.normalize('NFC').toLowerCase()).digest('hex');
-      const groupId=group?.id??digest.slice(0,8)+'-'+digest.slice(8,12)+'-5'+digest.slice(13,16)+'-a'+digest.slice(17,20)+'-'+digest.slice(20,32);
+      // Renames retain their ID, so an old name must skip that occupied ID.
+      // Identical current catalogs still converge on the same next free ID.
+      const groupId=group?.id??unusedDriveGroupId(scope.ownerId,name,registry.groups);
       const folder:Folder={id:randomUUID(),account_group_id:groupId,name:group?.name??name,
         enabled:group?.enabled??true,role:group&&group.source.device_id!==scope.deviceId?'follow':'share',
         path:entry.path,excludes:group?.excludes??[],...(group&&group.source.device_id!==scope.deviceId?{source:group.source}:{})};
-      await this.configureNow(scope,[...records.map(record=>config(record.folder)),folder]);
+      await this.configureNow(scope,[...records.map(record=>config(record.folder)),folder],undefined,{folderId:folder.id,registration:true});
+      registry=await this.snapshot();
     }
   }
   async reconcile(){
