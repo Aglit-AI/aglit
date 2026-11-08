@@ -22,7 +22,7 @@ try{
  $image=Hold $r.node $false $false;$imageLength=(Get-Item -LiteralPath $r.node).Length;Need ($imageLength-gt0-and$imageLength-le268435456)
  $nodeImage=[ordered]@{native=(Native $image);bytes=$imageLength;sha256=$image.Digest($imageLength)}
  Need (($nodeImage|ConvertTo-Json -Depth 10 -Compress)-ceq($r.expectedNode|ConvertTo-Json -Depth 10 -Compress))
- Need (@($r.sourceFiles).Count-eq13)
+ Need (@($r.sourceFiles).Count-eq17)
  foreach($q in $r.sourceFiles){Closed $q @('path','sha256');Verify $q.path $q.sha256}
  Add-Type -TypeDefinition @'
 using System;
