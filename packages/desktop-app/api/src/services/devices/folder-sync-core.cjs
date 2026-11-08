@@ -450,9 +450,11 @@ class FolderSyncCore {
       receipt.files[name]=entry.hash;receipt.executables[name]=entry.executable;
     }
     if(initial){delete receipt.initializing;delete receipt.seeded;}
-    receipt.conflict_paths=[...new Set(conflicts)];receipt.status=conflicts.length?'conflict':'current';
-    receipt.message=conflicts.length?'Concurrent versions retained in recovery. Explicitly resolve using the intended files.':'';
-    receipt.revision=document.heads();receipt.configuration_hash=hash(JSON.stringify(record.folder));receipt.last_synced_at=new Date(this.now()).toISOString();
+    const awaitingSource=Boolean(record.folder.source)&&(!receipt.source_confirmed_at||receipt.source_unavailable===true);
+    receipt.conflict_paths=[...new Set(conflicts)];receipt.status=conflicts.length?'conflict':awaitingSource?'pending':'current';
+    receipt.message=conflicts.length?'Concurrent versions retained in recovery. Explicitly resolve using the intended files.':awaitingSource?'Waiting for the configured source to finish syncing.':'';
+    receipt.revision=document.heads();receipt.configuration_hash=hash(JSON.stringify(record.folder));
+    receipt.last_synced_at=record.folder.source?(receipt.source_confirmed_at||''):new Date(this.now()).toISOString();
     await this.persist(context);
   }
   async reserve(bytes,request=false) {
@@ -537,7 +539,8 @@ class FolderSyncCore {
         if(!outgoing&&response.idle&&!peerWant.length&&!missing){
           const source=record.folder.source;
           if(source&&['device_id','employee_id','folder_id','identity_fingerprint'].every(key=>source[key]===peer[key]))
-            await this.locked(record,async context=>{if(context.receipt.initializing)await this.apply(record,context,true);});
+            await this.locked(record,async context=>{delete context.receipt.source_unavailable;context.receipt.source_confirmed_at=new Date(this.now()).toISOString();
+              if(context.receipt.initializing)await this.apply(record,context,true);else await this.persist(context);});
           this.outbound.delete(binding);return false;
         }
       }
@@ -567,8 +570,9 @@ class FolderSyncCore {
       for(let i=0;i<Math.min(primary?1:2,others.length);i++)selected.push(others[(cursor+i)%others.length]);
       const nextCursor=others.length?(cursor+selected.length-(primary?1:0))%others.length:0;
       this.peerCursors.set(peerKey,nextCursor);
-      const failures=[];let connected=0,pending=selected.length<peers.length&&nextCursor!==0;
-      for(const peer of selected){try{pending=await this.synchronize(record,peer,authentication)||pending;connected++;}catch(error){failures.push(error);}}
+      const failures=[];let sourceFailure,connected=0,pending=selected.length<peers.length&&nextCursor!==0;
+      for(const peer of selected){try{pending=await this.synchronize(record,peer,authentication)||pending;connected++;}catch(error){failures.push(error);if(peer===primary)sourceFailure=error;}}
+      if(sourceFailure){await this.locked(record,async context=>{context.receipt.source_unavailable=true;await this.persist(context);});throw sourceFailure;}
       if(failures.length&&!connected)throw failures[0];
       await this.locked(record,async context=>{await this.apply(record,context);context.receipt.failures=0;context.receipt.retry_at=0;
         if(initialRevision===context.document.heads()&&!failures.length&&!pending){context.receipt.idle_passes=Math.min(4,(context.receipt.idle_passes||0)+1);context.receipt.retry_at=this.now()+Math.min(300000,30000*2**context.receipt.idle_passes);}else context.receipt.idle_passes=0;
