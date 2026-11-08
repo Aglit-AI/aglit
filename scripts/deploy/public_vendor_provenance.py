@@ -301,7 +301,7 @@ def original_signature(row):
         deadline = time.monotonic() + 180
         with tempfile.TemporaryFile() as archive:
             digest, total = hashlib.sha256(), 0
-            with urllib.request.urlopen(request, timeout=30) as response:
+            with cloudflared_macos().open_public_release(request, deadline) as response:
                 while True:
                     chunk = response.read(1024 * 1024)
                     if not chunk:

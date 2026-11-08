@@ -7,7 +7,8 @@ import tarfile
 import tempfile
 import time
 import urllib.request
-from urllib.parse import urlsplit
+import urllib.error
+from urllib.parse import urlsplit, quote, unquote
 
 
 def require(value):
@@ -64,6 +65,56 @@ class PublicRedirect(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(request, response, code, message, headers, url)
 
 
+def open_public_release(request, deadline):
+    """Use GitHub's official asset API only for a transient release-router failure."""
+    parsed = urlsplit(request.full_url)
+    parts = parsed.path.split('/')
+    require(parsed.scheme == 'https' and parsed.hostname == 'github.com' and
+            parsed.port in (None, 443) and not any((parsed.username, parsed.password,
+            parsed.query, parsed.fragment)) and len(parts) == 7 and
+            tuple(parts[1:3]) in {('electron', 'electron'), ('cloudflare', 'cloudflared')} and
+            parts[3:5] == ['releases', 'download'] and parts[5] and parts[6])
+    opener = urllib.request.build_opener(PublicRedirect(deadline))
+    def get(value):
+        remaining = deadline - time.monotonic()
+        require(remaining > 0)
+        return opener.open(value, timeout=min(30, remaining))
+    try:
+        return get(request)
+    except urllib.error.HTTPError as error:
+        if error.code not in {429, 500, 502, 503, 504}:
+            raise
+        error.close()
+    repository = '/'.join(parts[1:3])
+    endpoint = 'https://api.github.com/repos/' + repository + '/releases/'
+    headers = {'User-Agent': 'aglit-release-vendor-inspector', 'Accept': 'application/vnd.github+json'}
+    with get(urllib.request.Request(endpoint + 'tags/' + quote(unquote(parts[5]), safe=''), headers=headers)) as response:
+        metadata = response.read(1024**2 + 1)
+    require(len(metadata) <= 1024**2 and time.monotonic() < deadline)
+    assets = json.loads(metadata).get('assets')
+    require(type(assets) is list)
+    matches = [item for item in assets if type(item) is dict and item.get('name') == unquote(parts[6])]
+    require(len(matches) == 1)
+    asset = matches[0]
+    require(type(asset.get('id')) is int and asset['id'] > 0 and
+            asset.get('browser_download_url') == request.full_url and
+            type(asset.get('size')) is int and 0 < asset['size'] <= 512 * 1024**2)
+    response = get(urllib.request.Request(endpoint + 'assets/' + str(asset['id']),
+        headers={**headers, 'Accept': 'application/octet-stream'}))
+    final = urlsplit(response.geturl())
+    try:
+        require(final.scheme == 'https' and final.hostname in
+                {'api.github.com', 'release-assets.githubusercontent.com'} and
+                not final.username and not final.password and
+                (response.headers.get('Content-Length') is None or
+                 int(response.headers['Content-Length']) == asset['size']))
+    except Exception:
+        response.close()
+        raise
+    # The original caller still checks the pinned archive and extracted binary.
+    return response
+
+
 @lru_cache(maxsize=1)
 def signature():
     source, row = packet()['source'], packet()['file']
@@ -71,7 +122,7 @@ def signature():
     request = urllib.request.Request(source['url'], headers={'User-Agent': 'aglit-release-connector-inspector'})
     with tempfile.TemporaryFile() as saved:
         digest, size = hashlib.sha256(), 0
-        with urllib.request.build_opener(PublicRedirect(deadline)).open(request, timeout=30) as response:
+        with open_public_release(request, deadline) as response:
             while chunk := response.read(1024 * 1024):
                 size += len(chunk)
                 require(size <= source['bytes'] and time.monotonic() < deadline)

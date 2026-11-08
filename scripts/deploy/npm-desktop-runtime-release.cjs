@@ -56,6 +56,7 @@ function capturePublicationSource(directory, source, reviewDirectory = directory
     'scripts/deploy/public_npm_provenance.py',
     'scripts/deploy/public_sdk_source_provenance.py','scripts/deploy/public-sdk-source-provenance.json',
     'scripts/deploy/public_vendor_provenance.py',
+    'scripts/deploy/public_cloudflared_macos_provenance.py',
     'scripts/deploy/windows-release-inspector.cjs',
     'scripts/deploy/verify-native-elicitation.cjs',
     'scripts/deploy/pipeline-publication-source-admission.cjs','scripts/deploy/package-publication-owner.cjs',
