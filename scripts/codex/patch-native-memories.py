@@ -16,14 +16,14 @@ def write_utf8_lf(path, text):
         stream.write(text)
 
 def apply(upstream: Path, repository: Path):
-    release = json.loads((repository / "packages/runtime-api/provider/codex-release.json").read_text())
+    release = json.loads((repository / "packages/runtime-api/provider/codex-release.json").read_text(encoding='utf-8'))
     revision = subprocess.check_output(["git", "-C", str(upstream), "rev-parse", "HEAD"], text=True).strip()
     if revision != release["revision"]:
         raise RuntimeError("Native memory patch requires the exact pinned Codex revision")
     changes = {}
     def replace(relative, before, after):
         path = upstream / relative
-        text = changes.get(path, path.read_text())
+        text = changes.get(path, path.read_text(encoding='utf-8'))
         if after in text:
             return
         if text.count(before) != 1:
@@ -71,9 +71,9 @@ def apply(upstream: Path, repository: Path):
             '        SessionSource::Custom("chatgpt".to_string()),',
             '        SessionSource::Custom("chatgpt".to_string()),\n        SessionSource::Custom("aglit_native_conversation".to_string()),\n        SessionSource::Custom("aglit_mobile".to_string()),')
 
-    reader = (repository / "scripts/codex/native-memory-reader.rs").read_text()
+    reader = (repository / "scripts/codex/native-memory-reader.rs").read_text(encoding='utf-8')
     reader_target = upstream / "codex-rs/ext/memories/src/bin/aglit-codex-memory-backend.rs"
-    if reader_target.exists() and reader_target.read_text() != reader:
+    if reader_target.exists() and reader_target.read_text(encoding='utf-8') != reader:
         raise RuntimeError("Preserve the existing native memory reader before replacing it")
     replace("codex-rs/features/src/lib.rs",
             'id: Feature::MemoryTool,\n        key: "memories",\n        stage: Stage::Stable,\n        default_enabled: false,',
@@ -83,31 +83,31 @@ def apply(upstream: Path, repository: Path):
             "Search Codex memory files for substring matches, optionally normalizing separators or requiring all query substrings on the same line or within a line window.",
             "Search Codex memory files across this account's reachable devices. Device-prefixed matches can be read with memories.read. Truncated results can include an offline device. Match query substrings, optionally normalizing separators or requiring them on the same line or within a line window.")
     core_library = upstream / "codex-rs/core/src/lib.rs"
-    library = changes.get(core_library, core_library.read_text())
+    library = changes.get(core_library, core_library.read_text(encoding='utf-8'))
     exported = "pub use tools::handlers::extension_tools::aglit_memories::{adopt_global_memory_sharing, validate_native_memory_harness, pin_native_memory_owner, NativeMemoryConsolidationScope, NativeMemoryIdlePermit};"
     if exported not in library:
         changes[core_library] = library + "\n" + exported + "\n"
     replace("codex-rs/cli/src/main.rs",
             "fn main() -> anyhow::Result<()> {\n    codex_build_info::initialize!();",
             '#[path = "aglit_memories_cli.rs"]\nmod aglit_memories_cli;\n\nfn main() -> anyhow::Result<()> {\n    if aglit_memories_cli::run()? { return Ok(()); }\n    codex_build_info::initialize!();')
-    service = (repository / "scripts/codex/native-memory-service.rs").read_text()
+    service = (repository / "scripts/codex/native-memory-service.rs").read_text(encoding='utf-8')
     service_target = upstream / "codex-rs/ext/memories/src/aglit_backend.rs"
-    if service_target.exists() and service_target.read_text() != service:
+    if service_target.exists() and service_target.read_text(encoding='utf-8') != service:
         raise RuntimeError("Preserve the existing native memory service before replacing it")
     memory_library = upstream / "codex-rs/ext/memories/src/lib.rs"
-    memory_exports = changes.get(memory_library, memory_library.read_text())
+    memory_exports = changes.get(memory_library, memory_library.read_text(encoding='utf-8'))
     if "pub mod aglit_backend;" not in memory_exports:
         changes[memory_library] = memory_exports + "\npub mod aglit_backend;\n"
-    cli = (repository / "scripts/codex/native-memory-cli.rs").read_text()
+    cli = (repository / "scripts/codex/native-memory-cli.rs").read_text(encoding='utf-8')
     cli_target = upstream / "codex-rs/cli/src/aglit_memories_cli.rs"
-    if cli_target.exists() and cli_target.read_text() != cli:
+    if cli_target.exists() and cli_target.read_text(encoding='utf-8') != cli:
         raise RuntimeError("Preserve the existing native memory CLI before replacing it")
     replace("codex-rs/cli/src/main.rs",
             "        .unwrap_or_else(|error| error.exit());\n    // Retain the launch target through TUI exit, even if a launcher changes selection.",
             "        .unwrap_or_else(|error| error.exit());\n    // The owned harness must not attach to an existing stock Codex daemon.\n    interactive.no_daemon = true;\n    // Retain the launch target through TUI exit, even if a launcher changes selection.")
-    source = (repository / "scripts/codex/native-memory-backend.rs").read_text()
+    source = (repository / "scripts/codex/native-memory-backend.rs").read_text(encoding='utf-8')
     target = upstream / "codex-rs/core/src/tools/handlers/aglit_memories.rs"
-    if target.exists() and target.read_text() != source:
+    if target.exists() and target.read_text(encoding='utf-8') != source:
         raise RuntimeError("Preserve the existing native memory patch before replacing it")
     apply_idle_patch(upstream, repository, replace, changes)
     # All anchors are checked before the first mutation.
@@ -127,8 +127,8 @@ def apply_idle_patch(upstream, repository, replace, changes):
     # Both startup and local idle maintenance use the same genuine pipeline.
     replace('codex-rs/memories/write/src/lib.rs', 'mod control;', 'mod aglit_idle;\npub use aglit_idle::generate_idle;\nmod control;')
     target=upstream/'codex-rs/memories/write/src/aglit_idle.rs'
-    source=(repository/'scripts/codex/native-memory-idle.rs').read_text()
-    if target.exists() and target.read_text()!=source:
+    source=(repository/'scripts/codex/native-memory-idle.rs').read_text(encoding='utf-8')
+    if target.exists() and target.read_text(encoding='utf-8')!=source:
         raise RuntimeError('Preserve existing native idle generation source')
     changes[target]=source
     relative='codex-rs/memories/write/src/runtime.rs'
@@ -165,7 +165,7 @@ def apply_idle_patch(upstream, repository, replace, changes):
         match state_db.memories_for_version(self.version).await''')
     # Two real source snapshots, neither requires creating/resuming a root thread.
     path=upstream/relative
-    text=changes.get(path,path.read_text())
+    text=changes.get(path,path.read_text(encoding='utf-8'))
     before='        let config_snapshot = self.thread.config_snapshot().await;'
     after='        let (session_source,source_originator,service_tier,permission_profile)=self.source_snapshot(config).await;'
     if before in text:
@@ -225,7 +225,7 @@ def apply_idle_patch(upstream, repository, replace, changes):
         '    ) -> bool {\n        if codex_core::NativeMemoryIdlePermit::assert_if_active().is_err(){return false;}\n        context.counter(MEMORY_PHASE_TWO_JOBS,')
     relative='codex-rs/memories/write/src/storage.rs'
     path=upstream/relative
-    text=changes.get(path,path.read_text())
+    text=changes.get(path,path.read_text(encoding='utf-8'))
     guard='codex_core::NativeMemoryIdlePermit::assert_if_active().map_err(std::io::Error::other)?;'
     for before in ['    ensure_layout(root).await?;',
         '        return tokio::fs::write(raw_memories_file(root), body).await;',
@@ -255,7 +255,7 @@ def apply_idle_patch(upstream, repository, replace, changes):
     # Local native administrator method. No model tool, CABI or peer route.
     relative='codex-rs/app-server-protocol/src/protocol/v2/memory.rs'
     path=upstream/relative
-    text=changes.get(path,path.read_text())
+    text=changes.get(path,path.read_text(encoding='utf-8'))
     addition='''
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]

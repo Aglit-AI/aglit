@@ -52,7 +52,7 @@ def write_source_receipt(marker, value):
     finally:
         if temporary.exists():temporary.unlink()
 
-def preview_patched_sources(upstream,root,generated):
+def preview_patched_sources(upstream,root,generated,legacy_encoding=None):
     # Execute the exact current patch against immutable HEAD blobs in memory.
     # Never reset/write the actual checkout or absorb a merely similar patch.
     module=runpy.run_path(str(root/'scripts/codex/patch-native-memories.py'))
@@ -66,8 +66,10 @@ def preview_patched_sources(upstream,root,generated):
         except ValueError:return None
     def read(value,*args,**kwargs):
         name=relative(value)
-        if name is None:return original_read(value,*args,**kwargs)
-        return subprocess.check_output(['git','-C',str(upstream),'show','HEAD:'+name]).decode('utf-8').replace('\r\n','\n').replace('\r','\n')
+        if name is None:
+            if legacy_encoding is not None:return value.read_bytes().decode(legacy_encoding).replace('\r\n','\n').replace('\r','\n')
+            return original_read(value,*args,**kwargs)
+        return subprocess.check_output(['git','-C',str(upstream),'show','HEAD:'+name]).decode(legacy_encoding or 'utf-8').replace('\r\n','\n').replace('\r','\n')
     def exists(value):
         if relative(value) in generated:return False
         return original_exists(value)
@@ -105,11 +107,22 @@ def recover_interrupted_source(upstream,root,generated,marker,release,source_has
     expected=preview_patched_sources(upstream,root,generated)
     original_lock=subprocess.check_output(['git','-C',str(upstream),'show','HEAD:codex-rs/Cargo.lock'])
     expected['codex-rs/Cargo.lock']=normalized_workspace_lock(original_lock,release['version'])
+    canonical=expected
+    legacy=False
+    def matches(projection):
+        return all((upstream/name).is_file() and not (upstream/name).is_symlink()
+            and (upstream/name).read_bytes()==data for name,data in projection.items())
+    if not matches(expected):
+        # Python's former Windows locale default misdecoded untouched UTF8 stock
+        # comments. Admit ONLY the complete independently reproduced old patch.
+        expected=preview_patched_sources(upstream,root,generated,'cp1252')
+        expected['codex-rs/Cargo.lock']=canonical['codex-rs/Cargo.lock']
+        if set(expected)!=set(canonical) or not matches(expected):
+            raise RuntimeError('Interrupted native source differs from exact canonical/legacy-locale patch; preserve it')
+        legacy=True
     expected_changed=set()
     for name,data in expected.items():
         file=upstream/name
-        if not file.is_file() or file.is_symlink() or file.read_bytes()!=data:
-            raise RuntimeError('Interrupted native source differs from exact canonical patch; preserve it')
         if name not in generated:
             original=subprocess.check_output(['git','-C',str(upstream),'show','HEAD:'+name])
             if original!=data:expected_changed.add(name)
@@ -125,6 +138,21 @@ def recover_interrupted_source(upstream,root,generated,marker,release,source_has
     untracked.discard('')
     if untracked!=set(generated):raise RuntimeError('Interrupted native source has unrelated untracked files; preserve them')
     patch=subprocess.check_output(['git','-C',str(upstream),'diff','--binary','HEAD'])
+    if legacy:
+        # Preserve the exact diagnosed bytes and complete diff before correction.
+        archive=Path(tempfile.mkdtemp(prefix='verified-legacy-locale-',dir=receipts))
+        (archive/'original.patch').write_bytes(patch)
+        for name,data in expected.items():
+            if data!=canonical[name]:
+                target=archive/name;target.parent.mkdir(parents=True,exist_ok=True)
+                target.write_bytes(data)
+        (archive/'evidence.json').write_text(json.dumps({'version':1,'encoding':'cp1252',
+            'originalPatchSha256':hashlib.sha256(patch).hexdigest(),
+            'originalReceipts':sorted(prior)},sort_keys=True),encoding='utf-8')
+        for name,data in canonical.items():
+            if expected[name]!=data:(upstream/name).write_bytes(data)
+        if not matches(canonical):raise RuntimeError('Canonical UTF8 recovery incomplete; preserve evidence')
+        patch=subprocess.check_output(['git','-C',str(upstream),'diff','--binary','HEAD'])
     write_source_receipt(marker,{'revision':release['revision'],'sources':source_hashes,
         'patchSha256':hashlib.sha256(patch).hexdigest(),'recoveredInterruptedRefreshFrom':sorted(prior)})
     print('Verified exact interrupted native source refresh; original receipts and caches preserved')
