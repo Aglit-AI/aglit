@@ -40,9 +40,12 @@ const validators = Object.fromEntries(['configureAgentFolderSync', 'runAgentFold
 
 let exchangeTimingWindow = 0;
 let exchangeTimingCount = 0;
-function reportExchangePhase(phase: 'authorize' | 'scope' | 'action' | 'reauthorize' | 'total', started: number): void {
+let exchangeTimingObserved = false;
+if (process.env.NODE_ENV === 'development' && process.env.AGLIT_DEV_SOURCE_ROOT)
+  console.info('[FolderSyncTiming]', { phase: 'handler-loaded', elapsedMs: 0 });
+function reportExchangePhase(phase: 'authorize' | 'scope' | 'action' | 'reauthorize' | 'total' | 'observed', started: number): void {
   const elapsedMs = Math.round(performance.now() - started);
-  if (elapsedMs < 1000) return;
+  if (elapsedMs < 1000 && phase !== 'observed') return;
   const now = Date.now();
   if (now - exchangeTimingWindow >= 60000) { exchangeTimingWindow = now; exchangeTimingCount = 0; }
   if (exchangeTimingCount++ >= 12) return;
@@ -73,6 +76,7 @@ export function createAgentFolderSyncHandlers(storage: FileStorageManager, autho
         const service = folderSync(storage);
         const deviceId = admitted && 'primaryLaptopDeviceId' in admitted && typeof admitted.primaryLaptopDeviceId === 'string' ? admitted.primaryLaptopDeviceId : getLocalSessionDeviceId();
         const scope = await service.scope(req.params.employeeId, deviceId); phase('scope');
+        if (timing && !exchangeTimingObserved) { exchangeTimingObserved = true; reportExchangePhase('observed', started); }
         const teamId = req.query.teamId;
         if (teamId !== undefined && (typeof teamId !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(teamId))) throw Error('Valid project team required');
         const result = await action(service, scope, req.body, teamId as string | undefined); phase('action');
