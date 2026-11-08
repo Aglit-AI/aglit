@@ -1,3 +1,5 @@
+import { watch, type FSWatcher } from 'node:fs';
+import { projectFolderName, type AglitProjectDrive } from './aglit-project-drive.cjs';
 import { realpath } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { createHash, createPublicKey, randomUUID } from 'node:crypto';
@@ -26,10 +28,12 @@ export class AccountFolderSync {
   error?:string;
   private cache?:{owner:string;session:string;at:number;registry:Registry};
   private timer?:ReturnType<typeof setInterval>;
+  private driveWatch?:FSWatcher;
+  private discoveryTimer?:ReturnType<typeof setTimeout>;
   private queue:Promise<unknown>=Promise.resolve();
   private peerEmployees=new Map<string,{id:string;until:number}>();
   constructor(private storage:FileStorageManager,private engine:FolderSyncCore,
-    private localScope:()=>Promise<FolderSyncScope>){}
+    private localScope:()=>Promise<FolderSyncScope>, private drive?:AglitProjectDrive){}
   private async api(method:'GET'|'PUT',group?:string,body?:unknown) {
     const owner=await currentModelOwner(this.storage);
     const url=new URL('/api/users/me/folder-sync/groups'+(group?'/'+encodeURIComponent(group):''),getPublicApiBaseUrl());
@@ -70,18 +74,21 @@ export class AccountFolderSync {
   async project(scope:FolderSyncScope,input:{path:string;name?:string;initialize?:boolean;rename?:boolean},teamId?:string):Promise<Folder>{
     return this.serialize(async()=>{
       const records=managementRecords(await this.engine.records(),scope,teamId);
+      const driveGroup=await this.drive?.groupAt(scope.ownerId,input.path);
       let existing:FolderSyncRecord|undefined;
       for(const record of records){
         const directory=record.folder.path||this.engine.locations(record.employeeId,record.folder.id).source;
-        try{if(await realpath(directory)===input.path){existing=record;break;}}catch{/* Unavailable paths are not matched by name. */}
+        try{if(driveGroup&&record.folder.account_group_id===driveGroup || await realpath(directory)===input.path){existing=record;break;}}catch{/* Unavailable paths are not matched by name. */}
       }
       if(input.rename&&!existing?.folder.account_group_id)throw Error('Initialize this project before renaming it');
       if(existing&&!existing.folder.account_group_id&&existing.folder.role!=='share')throw Error('Initialize this project on its original source computer');
-      const folder:Folder=existing?{...config(existing.folder),
+      const retained=driveGroup&&!existing?(await this.snapshot(true)).groups.find(group=>group.id===driveGroup&&group.team_id===teamId):undefined;
+      const retainedSource=retained&&retained.source.device_id===scope.deviceId;
+      const folder:Folder=existing?{...config(existing.folder),...(existing.folder.path?{path:input.path}:{}),
         ...(input.name?{name:input.name}:{}),...(input.initialize?{enabled:true}:{}),
         account_group_id:existing.folder.account_group_id||randomUUID()}:
-        {id:randomUUID(),account_group_id:randomUUID(),name:input.name||(basename(input.path)||'Project').slice(0,100),
-          role:'share',path:input.path,enabled:true,excludes:[],...(teamId?{team_id:teamId}:{})};
+        {id:retainedSource?retained!.source.folder_id:randomUUID(),account_group_id:retained?.id??randomUUID(),name:input.name||retained?.name||(basename(input.path)||'Project').slice(0,100),
+          role:retained&&!retainedSource?'follow':'share',path:input.path,enabled:true,excludes:retained?.excludes??[],...(retained&&!retainedSource?{source:retained.source}:{}),...(teamId?{team_id:teamId}:{})};
       const folders=records.map(record=>config(record.folder));
       const index=folders.findIndex(value=>value.id===folder.id);
       if(index<0)folders.push(folder);else folders[index]=folder;
@@ -123,9 +130,45 @@ export class AccountFolderSync {
       }
       this.error=undefined;
   }
+  /** Ordinary filesystem copies/links are the drive's registration operation. */
+  private async discoverDrive(scope:FolderSyncScope,registry:Registry) {
+    const drive=this.drive!;
+    for(const entry of await drive.entries(scope.ownerId)) {
+      const name=projectFolderName(entry.name);
+      const records=managementRecords(await this.engine.records(),scope);
+      const knownGroup=await drive.groupAt(scope.ownerId,entry.path);
+      let existing=records.find(record=>record.folder.account_group_id===knownGroup);
+      if(!existing)for(const record of records) {
+        try {if(await realpath(record.folder.path||this.engine.locations(record.employeeId,record.folder.id).source)===entry.path){existing=record;break;}}catch { /* A renamed directory is matched by its retained inode above. */ }
+      }
+      if(existing) {
+        if(existing.folder.name===name && (!existing.folder.path||existing.folder.path===entry.path) && registry.groups.some(group=>group.id===existing!.folder.account_group_id))continue;
+        const folders=records.map(record=>record===existing?{...config(record.folder),name:name,...(record.folder.path?{path:entry.path}:{})}:config(record.folder));
+        await this.configureNow(scope,folders);
+        continue;
+      }
+      if(knownGroup && registry.groups.some(group=>group.id===knownGroup&&(group.team_id||group.deleted||!group.enabled)))continue;
+      const matching=registry.groups.filter(group=>!group.deleted&&!group.team_id&&projectFolderName(group.name).toLowerCase()===name.toLowerCase());
+      if(matching.length>1)throw Error('Two shared projects use the drive folder '+name);
+      const group=matching[0];
+      // Concurrent first copies select one account identity. The account service
+      // still admits the original source identity before publishing its bytes.
+      const digest=createHash('sha256').update('aglit-drive-v1\0'+scope.ownerId+'\0'+name.normalize('NFC').toLowerCase()).digest('hex');
+      const groupId=group?.id??digest.slice(0,8)+'-'+digest.slice(8,12)+'-5'+digest.slice(13,16)+'-a'+digest.slice(17,20)+'-'+digest.slice(20,32);
+      const folder:Folder={id:randomUUID(),account_group_id:groupId,name:group?.name??name,
+        enabled:group?.enabled??true,role:group&&group.source.device_id!==scope.deviceId?'follow':'share',
+        path:entry.path,excludes:group?.excludes??[],...(group&&group.source.device_id!==scope.deviceId?{source:group.source}:{})};
+      await this.configureNow(scope,[...records.map(record=>config(record.folder)),folder]);
+    }
+  }
   async reconcile(){
     return this.serialize(async()=>{
-      const registry=await this.snapshot(true),own=await this.localScope();
+      const own=await this.localScope();
+      let registry=await this.snapshot(true);
+      if(this.drive) {
+        await this.discoverDrive(own,registry);
+        registry=await this.snapshot(true);
+      }
       const records=await this.engine.records();
       const batches=new Map<string,{scope:FolderSyncScope;folders:Folder[]}>();
       for(const group of registry.groups){
@@ -139,7 +182,9 @@ export class AccountFolderSync {
         const key=scope.employeeId+'\0'+scope.employeeId;
         let batch=batches.get(key);
         if(!batch){batch={scope,folders:records.filter(r=>r.scope.ownerId===scope.ownerId&&r.employeeId===scope.employeeId&&r.scope.employeeId===scope.employeeId).map(r=>config(r.folder))};batches.set(key,batch);}
-        const folder:Folder=existing?{...config(existing.folder),name:group.name,enabled:group.enabled&&!group.deleted&&enrolled,excludes:group.excludes,...(group.team_id?{team_id:group.team_id}:{})}:
+        const retained=driveGroup&&!existing?(await this.snapshot(true)).groups.find(group=>group.id===driveGroup&&group.team_id===teamId):undefined;
+      const retainedSource=retained&&retained.source.device_id===scope.deviceId;
+      const folder:Folder=existing?{...config(existing.folder),name:group.name,enabled:group.enabled&&!group.deleted&&enrolled,excludes:group.excludes,...(group.team_id?{team_id:group.team_id}:{})}:
           {id:group.id+'.'+own.deviceId,name:group.name,role:'follow',enabled:group.enabled&&!group.deleted&&enrolled,excludes:group.excludes,
             source:group.source,account_group_id:group.id,...(group.team_id?{team_id:group.team_id}:{})};
         const i=batch.folders.findIndex(f=>f.id===folder.id);if(i<0)batch.folders.push(folder);else batch.folders[i]=folder;
@@ -206,6 +251,15 @@ export class AccountFolderSync {
     return result;
   }
   start(){if(this.timer)return;void this.reconcile().catch(()=>undefined);
+    if(this.drive)void this.drive.entries('').then(()=>{
+      if(!this.timer)return;
+      const watcher=watch(this.drive!.root,{persistent:false},()=>{
+        clearTimeout(this.discoveryTimer);
+        this.discoveryTimer=setTimeout(()=>void this.reconcile().catch(()=>undefined),500);this.discoveryTimer.unref();
+      });
+      this.driveWatch=watcher;
+      watcher.on('error',()=>{watcher.close();if(this.driveWatch===watcher)this.driveWatch=undefined;});
+    }).catch(()=>undefined);
     this.timer=setInterval(()=>void this.reconcile().catch(()=>undefined),30000+Math.floor(Math.random()*5000));this.timer.unref();}
-  stop(){clearInterval(this.timer);this.timer=undefined;}
+  stop(){clearInterval(this.timer);clearTimeout(this.discoveryTimer);this.driveWatch?.close();this.driveWatch=undefined;this.timer=undefined;}
 }

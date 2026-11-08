@@ -1,0 +1,209 @@
+'use strict';
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const os = require('node:os');
+const crypto = require('node:crypto');
+const {promisify} = require('node:util');
+const execFile = promisify(require('node:child_process').execFile);
+const hash = value => crypto.createHash('sha256').update(value).digest('hex');
+const identity = value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(value) && !['.','..'].includes(value);
+function projectFolderName(value) {
+  let name = String(value).normalize('NFC').replace(/[<>:"/\\|?*\x00-\x1f]/g,'_').trim().slice(0,100).replace(/[. ]+$/,'');
+  if(!name)name='Project';
+  if(name.startsWith('.') || name.toLowerCase()==='folder-sync' || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name))name='_'+name;
+  return name;
+}
+async function stat(file) { try { return await fs.lstat(file); } catch(e) { if(e.code==='ENOENT')return null; throw e; } }
+async function directory(file) {
+  await fs.mkdir(file,{recursive:true,mode:0o700});
+  const s=await fs.lstat(file);
+  if(!s.isDirectory() || s.isSymbolicLink() || await fs.realpath(file)!==path.resolve(file) || process.getuid && s.uid!==process.getuid()) throw Error('Original user-owned drive directory required');
+}
+async function read(file) {
+  if(!await stat(file))return null;
+  const s=await fs.lstat(file);
+  if(!s.isFile() || s.isSymbolicLink() || process.getuid && s.uid!==process.getuid() || s.size>1024*1024) throw Error('Invalid private drive record');
+  return JSON.parse(await fs.readFile(file,'utf8'));
+}
+async function write(file,value) {
+  await directory(path.dirname(file));
+  const temporary=file+'.'+crypto.randomUUID()+'.tmp';
+  const bytes=JSON.stringify(value);if(JSON.stringify(await read(file))===bytes)return;
+  try { await fs.writeFile(temporary,bytes,{flag:'wx',mode:0o600});await fs.rename(temporary,file); }
+  finally { await fs.unlink(temporary).catch(e=>{if(e.code!=='ENOENT')throw e;}); }
+}
+function within(root,file) { const relative=path.relative(root,file);if(!relative || relative==='..' || relative.startsWith('..'+path.sep) || path.isAbsolute(relative))throw Error('Drive migration path leaves its owned directory'); }
+async function alias(target,file) {
+  const existing=await stat(file);
+  if(existing) {
+    if(await fs.realpath(file)===await fs.realpath(target))return;
+    throw Error('A different folder already exists at '+file);
+  }
+  await directory(path.dirname(file));
+  try {await fs.symlink(target,file,process.platform==='win32'?'junction':'dir');}
+  catch(error) {if(error.code!=='EEXIST'||await fs.realpath(file)!==await fs.realpath(target))throw error;}
+}
+async function hide(file) {
+  if(process.platform==='win32')await execFile('attrib',['+H',file],{windowsHide:true}).catch(()=>{});
+  if(process.platform==='darwin')await execFile('/usr/bin/chflags',['hidden',file]).catch(()=>{});
+}
+class AglitProjectDrive {
+  constructor(home=os.homedir()) {
+    this.root=path.join(home,'aglit-ai');
+    this.privateRoot=path.join(home,'.aglit-ai','drive');
+    this.stateRoot=path.join(this.privateRoot,'state');
+    this.legacyRoot=path.join(this.root,'folder-sync');
+    this.pending=new Map();this.queue=Promise.resolve();this.resolved=new Map();
+  }
+  async initialize(profile) {
+    if(this.pending.has(profile))return this.pending.get(profile);
+    const opening=(async()=>{
+      await directory(this.stateRoot);await directory(this.root);
+      const indexFile=path.join(this.legacyRoot,'.profiles',profile+'.json');
+      const index=await read(indexFile);
+      if(!index)return;
+      if(!Array.isArray(index)||index.length>256)throw Error('Invalid legacy drive index');
+      for(const key of index) {
+        if(!identity(key.employeeId)||!identity(key.folderId))throw Error('Invalid legacy drive identity');
+        const old=path.join(this.legacyRoot,key.employeeId,key.folderId), target=path.join(this.stateRoot,key.employeeId,key.folderId);
+        within(this.legacyRoot,old);within(this.stateRoot,target);
+        const s=await stat(old);if(!s)continue;
+        if(s.isSymbolicLink()) { if(await fs.realpath(old)!==target)throw Error('Legacy drive alias changed');continue; }
+        const record=await read(path.join(old,'state','config.json'));
+        if(record?.profile!==profile || record.employeeId!==key.employeeId || record.folder?.id!==key.folderId)throw Error('Legacy drive record belongs to another profile');
+        if(await stat(target))throw Error('Drive migration has two state directories; preserve both copies');
+        await directory(path.dirname(target));await fs.rename(old,target);await alias(target,old);
+      }
+      const profiles=path.join(this.stateRoot,'.profiles');await directory(profiles);
+      for(const suffix of ['.json','.sync-budget.json']) {
+        const from=path.join(this.legacyRoot,'.profiles',profile+suffix),to=path.join(profiles,profile+suffix);
+        if(await stat(from) && !await stat(to))await fs.copyFile(from,to,require('node:fs').constants.COPYFILE_EXCL);
+      }
+      await hide(this.legacyRoot);
+    })();
+    this.pending.set(profile,opening);opening.catch(()=>this.pending.delete(profile));return opening;
+  }
+  isProjectPath(source,name) {return path.dirname(source)===this.root && path.basename(source)===projectFolderName(name);}
+  groupFile(owner,group) { return path.join(this.privateRoot,'projects',hash(owner+'\0'+group)+'.json'); }
+  async groupAt(owner,source) {
+    const dir=path.join(this.privateRoot,'projects');if(!await stat(dir))return null;
+    const real=await fs.realpath(source),s=await fs.stat(real,{bigint:true});
+    for(const name of await fs.readdir(dir)) {
+      if(!/^[a-f0-9]{64}\.json$/.test(name))continue;
+      const record=await read(path.join(dir,name));
+      if(record?.owner!==owner)continue;
+      if(record.source===real || record.inode===String(s.dev)+':'+String(s.ino))return record.group;
+    }
+    return null;
+  }
+  async entries(owner) {
+    await directory(this.root);const entries=[],compatibility=new Set();
+    const projects=path.join(this.privateRoot,'projects');
+    if(await stat(projects))for(const name of await fs.readdir(projects)) {
+      if(!/^[a-f0-9]{64}\.json$/.test(name))continue;
+      const saved=await read(path.join(projects,name));
+      if(saved?.owner===owner)for(const alias of saved.aliases||[])compatibility.add(alias);
+    }
+    for(const entry of await fs.readdir(this.root,{withFileTypes:true})) {
+      if(entry.name.startsWith('.') || entry.name==='folder-sync' || !entry.isDirectory()&&!entry.isSymbolicLink())continue;
+      const visible=path.join(this.root,entry.name);
+      if(compatibility.has(visible))continue;
+      try {projectFolderName(entry.name);}catch {continue;}
+      let source,s;
+      try {source=await fs.realpath(visible);s=await fs.stat(source);}catch(error){if(['ENOENT','ELOOP'].includes(error.code))continue;throw error;}
+      if(!s.isDirectory() || process.getuid && s.uid!==process.getuid())continue;
+      if(source===path.parse(source).root || source===path.dirname(this.root) || source===this.root || source.startsWith(this.privateRoot+path.sep) || ['.aglit-ai','.ssh','.gnupg','.aws','.azure','.kube','.codex','.claude','.config','Library','AppData'].some(name=>{const root=path.join(path.dirname(this.root),name);return source===root||source.startsWith(root+path.sep);}))continue;
+      entries.push({name:entry.name,path:source});
+    }
+    return entries;
+  }
+  prepare(record,locations,busy,ignored) {
+    const next=this.queue.catch(()=>{}).then(()=>this.prepareNow(record,locations,busy,ignored));this.queue=next;return next;
+  }
+  async prepareNow(record,locations,busy,ignored) {
+    const cacheKey=record.scope.ownerId+'\0'+record.employeeId+'\0'+record.folder.id;
+    const signature=JSON.stringify(record.folder),cached=this.resolved.get(cacheKey);
+    if(cached?.signature===signature)return cached.source;
+    const folder=record.folder,group=folder.account_group_id;
+    if(!group)return folder.path||locations.source;
+    const file=this.groupFile(record.scope.ownerId,group),previous=await read(file);
+    if(!folder.enabled&&!previous)return folder.path||locations.source;
+    if(busy&&previous)return previous.source;
+    const name=projectFolderName(folder.name),visible=path.join(this.root,name),aliases=[...(previous?.aliases||[])],sourceAliases=[...(previous?.sourceAliases||[])];
+    within(this.root,visible);
+    const slot=path.join(this.privateRoot,'names',hash(name.toLowerCase())+'.json');
+    await directory(path.dirname(slot));
+    const claim={owner:record.scope.ownerId,group};
+    try {await fs.writeFile(slot,JSON.stringify(claim),{flag:'wx',mode:0o600});}
+    catch(e) {if(e.code!=='EEXIST')throw e;const saved=await read(slot);if(saved?.owner!==claim.owner||saved.group!==group)throw Error('Another project already uses the drive folder '+name);}
+    let source=folder.path||previous?.source||visible;
+    if(folder.role==='share') {
+      source=await fs.realpath(folder.path);
+      if(path.dirname(source)!==this.root)await alias(source,visible);
+      else if(source!==visible) {
+        if(await stat(visible) && await fs.realpath(visible)!==source)throw Error('A different folder already uses the renamed project path');
+        await fs.rename(source,visible);source=visible;
+      }
+    } else if(previous && previous.visible!==visible) {
+      source=previous.source;
+      const renamed=await stat(visible);
+      if(renamed && previous.inode===await fs.stat(visible,{bigint:true}).then(s=>String(s.dev)+':'+String(s.ino))) {
+        if(previous.source===previous.visible && previous.visible.toLowerCase()===visible.toLowerCase())await fs.rename(previous.visible,visible);
+        source=visible;
+      }
+      if(source===previous.visible) {
+        if(await stat(visible))throw Error('A different folder already uses the renamed project path');
+        within(this.root,source);await fs.rename(source,visible);source=visible;
+      } else if(source!==visible)await alias(source,visible);
+    } else {
+      source=previous?.source||visible;
+      const legacy=locations.source;
+      if(legacy!==source && await stat(legacy) && !(await fs.lstat(legacy)).isSymbolicLink()) {
+        if(!await stat(source)) {await directory(path.dirname(source));within(this.stateRoot,legacy);await fs.rename(legacy,source);}
+        else {
+          await this.copyMissing(legacy,source,folder.excludes,ignored);
+          const recovery=path.join(locations.recovery,'before-flat-'+crypto.randomUUID());
+          within(this.stateRoot,legacy);within(this.stateRoot,recovery);await directory(path.dirname(recovery));await fs.rename(legacy,recovery);
+          await write(path.join(locations.state,'flat-migration.json'),{source,recovery});
+        }
+        await alias(source,legacy);if(!sourceAliases.includes(legacy))sourceAliases.push(legacy);
+      }
+      await directory(source);
+    }
+    if(previous && previous.visible!==visible) {
+      const old=await stat(previous.visible);
+      if(old?.isSymbolicLink())await fs.unlink(previous.visible);
+      if(previous.source===previous.visible) {
+        await alias(source,previous.visible);await hide(previous.visible);
+        if(!aliases.includes(previous.visible))aliases.push(previous.visible);
+      }
+    }
+    for(const old of aliases) {
+      within(this.root,old);
+      if(old===visible)continue;
+      const oldStat=await stat(old);
+      if(oldStat?.isSymbolicLink() && await fs.realpath(old).catch(()=>null)!==source)await fs.unlink(old);
+      await alias(source,old);await hide(old);
+    }
+    for(const old of sourceAliases) {
+      within(this.stateRoot,old);
+      const link=await stat(old);
+      if(link?.isSymbolicLink() && await fs.realpath(old).catch(()=>null)!==source)await fs.unlink(old);
+      await alias(source,old);
+    }
+    const s=await fs.stat(source,{bigint:true});
+    await write(file,{...claim,name,visible,source,sourceAliases,aliases:aliases.filter(value=>value!==visible),inode:String(s.dev)+':'+String(s.ino)});
+    this.resolved.set(cacheKey,{signature,source});return source;
+  }
+  async copyMissing(from,to,excludes,ignored,prefix='') {
+    await directory(to);
+    for(const entry of await fs.readdir(from,{withFileTypes:true})) {
+      const relative=prefix?prefix+'/'+entry.name:entry.name;
+      if(ignored(relative,excludes)||entry.isSymbolicLink())continue;
+      const target=path.join(to,entry.name),original=path.join(from,entry.name);
+      if(entry.isDirectory()) {if(!await stat(target)||(await fs.lstat(target)).isDirectory())await this.copyMissing(original,target,excludes,ignored,relative);}
+      else if(entry.isFile())try {await fs.copyFile(original,target,require('node:fs').constants.COPYFILE_EXCL);}catch(e){if(e.code!=='EEXIST')throw e;}
+    }
+  }
+}
+module.exports={AglitProjectDrive,projectFolderName};

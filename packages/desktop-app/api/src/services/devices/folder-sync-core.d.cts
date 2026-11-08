@@ -11,7 +11,7 @@ export interface FolderSyncRecord {
 }
 export class FolderSyncCore {
   constructor(options: {
-    profile: string; root?: string;
+    profile: string; root?: string; layout?: import('./aglit-project-drive.cjs').AglitProjectDrive;
     authorize(scope: FolderSyncScope): Promise<void>;
     request(record: FolderSyncRecord, operation: 'exchange', input: unknown, authentication?: { challenge_id: string; code: string }): Promise<any>;
     connection(scope: FolderSyncScope, folderId: string): Promise<import('@aglit-ai/types').RuntimeApi.FolderSyncSource>;

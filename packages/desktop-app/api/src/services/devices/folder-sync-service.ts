@@ -1,3 +1,4 @@
+import { AglitProjectDrive } from './aglit-project-drive.cjs';
 import { ensureAglitDrive } from './aglit-drive-discovery.cjs';
 import { managementRecords } from './folder-sync-management.cjs';
 import { AccountFolderSync } from './account-folder-sync';
@@ -19,12 +20,14 @@ const registryKey = Symbol.for('aglit.folder-sync.supervisors.v1');
 const registry = globalThis as typeof globalThis & { [registryKey]?: Map<string, FolderSyncService> };
 
 export class FolderSyncService {
-  readonly engineVersion = 'automerge-account-disk-v16';
+  readonly engineVersion = 'automerge-flat-drive-v18';
   readonly engine: FolderSyncCore;
   readonly account: AccountFolderSync;
+  readonly drive: AglitProjectDrive;
   private inventory?: { ownerId: string; sessionId: string; expires: number; devices: Set<string> };
   constructor(private readonly storage: FileStorageManager) {
-    this.engine = new FolderSyncCore({ profile: storage.userDataPath,
+    this.drive = new AglitProjectDrive();
+    this.engine = new FolderSyncCore({ profile: storage.userDataPath, root:this.drive.stateRoot, layout:this.drive,
       authorize: scope => this.authorize(scope),
       selectPeers: (record,peers) => record.folder.account_group_id ? this.account.peers(record,peers) : Promise.resolve(peers),
       connection: async (scope, folderId) => ({ device_id: scope.deviceId, employee_id: scope.employeeId, folder_id: folderId,
@@ -74,7 +77,7 @@ export class FolderSyncService {
         return result;
       },
     });
-    this.account = new AccountFolderSync(storage,this.engine,async()=>{const deviceId=getLocalSessionDeviceId(),installed=await container.resolve(EmployeeManagementService).getInstalledEmployeeScope(deviceId);if(!installed)throw Error('Original installed employee identity required');return this.scope(installed.employeeId,deviceId);});
+    this.account = new AccountFolderSync(storage,this.engine,async()=>{const deviceId=getLocalSessionDeviceId(),installed=await container.resolve(EmployeeManagementService).getInstalledEmployeeScope(deviceId);if(!installed)throw Error('Original installed employee identity required');return this.scope(installed.employeeId,deviceId);},this.drive);
     void ensureAglitDrive().then(result => {
       if (result.status !== 'ready' && result.status !== 'skipped') console.warn('[Aglit Drive] Discovery setup incomplete:', result.status);
     }).catch(() => console.warn('[Aglit Drive] Discovery setup unavailable; synchronization continues'));
@@ -123,7 +126,7 @@ export class FolderSyncService {
 export function folderSync(storage: FileStorageManager) {
   const services = registry[registryKey] ??= new Map();
   let service = services.get(storage.userDataPath);
-  if (service && service.engineVersion !== 'automerge-account-disk-v16' && service.engine.activeTransfers === 0) { service.account?.stop(); service.engine.stop(); services.delete(storage.userDataPath); service = undefined; }
+  if (service && service.engineVersion !== 'automerge-flat-drive-v18' && service.engine.activeTransfers === 0) { service.account?.stop(); service.engine.stop(); services.delete(storage.userDataPath); service = undefined; }
   if (!service) { service = new FolderSyncService(storage); services.set(storage.userDataPath, service); }
   return service;
 }
