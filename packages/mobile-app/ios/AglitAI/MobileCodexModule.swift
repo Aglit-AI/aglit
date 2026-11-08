@@ -39,7 +39,7 @@ class MobileCodexModule: RCTEventEmitter, SFSafariViewControllerDelegate {
     override func stopObserving() { observing = false }
     override func constantsToExport() -> [AnyHashable: Any]! {
         #if AGLIT_CODEX_EMBEDDED
-        return ["available": true]
+        return ["available": true, "nativeMemoryWorkflow": 2]
         #else
         return ["available": false]
         #endif
