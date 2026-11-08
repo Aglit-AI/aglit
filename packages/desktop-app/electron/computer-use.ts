@@ -251,13 +251,14 @@ export function initializeComputerUse(setup: NativeSetup): void {
         return status();
       }
       case 'projects-list':
-      case 'projects-register': {
+      case 'projects-register':
+      case 'projects-rename': {
         await account();
         const installed = await container.resolve<EmployeeManagementService>('EmployeeManagementService').getInstalledEmployee();
         if (!installed) throw Error('Original installed employee is unavailable');
         const { projectPreferences } = await import('../api/src/services/provider/project-preferences');
-        return projectPreferences(storage,{action:input.action === 'projects-register' ? 'select_project' : 'get_project_preferences',
-          employee_id:installed.id,...(input.teamId?{team_id:input.teamId}:{}),...(input.path?{path:input.path}:{})});
+        return projectPreferences(storage,{action:input.action === 'projects-register' ? 'initialize_project' : input.action === 'projects-rename' ? 'rename_project' : 'get_project_preferences',
+          employee_id:installed.id,...(input.teamId?{team_id:input.teamId}:{}),...(input.path?{path:input.path}:{}),...(input.name?{name:input.name}:{})});
       }
       case 'pipelines-list':
       case 'pipelines-init': {

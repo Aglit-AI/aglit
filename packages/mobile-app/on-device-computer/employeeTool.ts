@@ -64,15 +64,15 @@ export function createMobileEmployeeTool(
   const managerTasks = createMobileRemoteManagerTasks(getContext, ensureSession, roster);
   const managerTerminal = createMobileRemoteManagerTerminal(getContext, ensureSession);
   const ssh = createMobileSsh(getContext, ensureSession);
-  async function employeeToolCall(deviceId:string,toolName:string,args:Record<string,unknown>,employeeId?:string) {
+  async function employeeToolCall(deviceId:string,toolName:string,args:Record<string,unknown>,employeeId?:string,execution?:MobileEmployeeExecutionMetadata) {
     const original=getContext();
     const current=()=>{const now=getContext();if(!original.accountId||now.accountId!==original.accountId||now.scopeId!==original.scopeId||!now.deviceIds.includes(deviceId)||!roster().some(employee=>employee.id===deviceId))throw Error('Selected employee account changed');};
     current(); await ensureSession(deviceId,undefined,true); current();
     const client=createRuntimeApiClient({baseUrl:original.runtimeBaseUrl,context:'remote'});
     const reply=await performVerifiedMobileDeviceRequest(original.scopeId,deviceId,{method:'POST',
       path:client.url(RuntimeApiEndpoint.EXECUTE_TOOL_PUBLIC,{}, {query:{deviceId}}),body:{jsonrpc:'2.0',id:'employee-settings-'+Date.now(),method:'tools/call',
-        params:{name:toolName,arguments:{...args,x_aglit_ai_tool_reason:toolName==='p1_employee'?'Remove selected employee registration':'Read selected employee identity',__userInitiated:true}},
-        context:{...(employeeId?{employeeId}:{}),userHidden:true},_meta:{source:'user',persistExecution:toolName==='p1_employee'}}},getContext);
+        params:{name:toolName,arguments:{...args,x_aglit_ai_tool_reason:execution?'Manage synced projects':toolName==='p1_employee'?'Remove selected employee registration':'Read selected employee identity',...(execution?{x_aglit_ai_risk_score:execution.riskScore}:{__userInitiated:true})}},
+        context:{...(employeeId?{employeeId}:{}),userHidden:true},_meta:{source:execution?'agent':'user',persistExecution:execution!==undefined||toolName==='p1_employee'}}},getContext);
     current();
     const result=reply.result as {isError?:boolean;_meta?:{result?:Record<string,unknown>};content?:{type:string;text?:string}[]}|undefined;
     if(reply.error||!result||result.isError)throw Error('Selected employee tool is unavailable or denied');
@@ -114,7 +114,7 @@ export function createMobileEmployeeTool(
     ssh,
     sharedModels: createMobileSharedCodexModels(getContext, roster, ensureSession),
     ensureSession,
-    description: 'Coordinate ICs authorized by the signed-in account. list returns all available employee computers; list_agents discovers the explicit employee_id for a target. list_chats pages authorized chat history with offset/limit; paginationConsistent=false means the page cannot establish exhaustion. search_chats searches one employee page, including message content by default; iterate every listed employee and every next_offset to cover all accessible history, and report failed/truncated pages. search_chat searches a chat message window; follow next_message_cursor with next_message_offset for older messages, reducing message_limit if text is truncated. get_chat reads original evidence with message_offset/message_cursor/message_limit. create_chat initializes an empty chat on an explicit employee_id/employee_id; continue sends an ordinary chat follow-up. Use create_task/continue_task below for durable delegated implementation tasks. Initialization/send timeouts have unknown outcomes: inspect chats before retrying. An acknowledgement is not completion. Roles grant no access; no account, employee or permission changes. ' + mobileSshDescription + ' ' + managerTasks.description + ' ' + managerTerminal.description + ' Other request_json actions must match: ' + JSON.stringify(schema),
+    description: 'Coordinate ICs authorized by the signed-in account. list returns all available employee computers; list_agents discovers the explicit employee_id for a target. list_chats pages authorized chat history with offset/limit; paginationConsistent=false means the page cannot establish exhaustion. search_chats searches one employee page, including message content by default; iterate every listed employee and every next_offset to cover all accessible history, and report failed/truncated pages. search_chat searches a chat message window; follow next_message_cursor with next_message_offset for older messages, reducing message_limit if text is truncated. get_chat reads original evidence with message_offset/message_cursor/message_limit. create_chat initializes an empty chat on an explicit employee_id/employee_id; continue sends an ordinary chat follow-up. Use create_task/continue_task below for durable delegated implementation tasks. Initialization/send timeouts have unknown outcomes: inspect chats before retrying. An acknowledgement is not completion. Roles grant no access; no account, employee or permission changes. ' + mobileSshDescription + ' ' + managerTasks.description + ' ' + managerTerminal.description + ' initialize_project and rename_project manage synced projects on an explicit authorized employee computer: use its native absolute path, with name required for rename; initialization enables sync and rename preserves its directory and project identity. Other request_json actions must match: ' + JSON.stringify(schema),
     async execute(input, signal, metadata) {
       if (metadata?.riskScore !== undefined && (!Number.isInteger(metadata.riskScore) || metadata.riskScore < 0 || metadata.riskScore > 100)) throw new Error('Invalid employee risk classification');
       if (signal?.aborted) throw new Error('Employee action stopped');
@@ -127,7 +127,14 @@ export function createMobileEmployeeTool(
           return managerTerminal.execute(input, signal, metadata);
       }
       validateNativeInput(schema, input);
-      const value = input as { action: string;  employeeId?: string; sessionId?: string; limit?: number; offset?: number; message?: string; employee_id?: string; query?: string; search_content?: boolean; session_id?: string; message_offset?: number; message_limit?: number; message_cursor?: string };
+      const value = input as { action: string;  employeeId?: string; sessionId?: string; limit?: number; offset?: number; message?: string; employee_id?: string; query?: string; path?: string; name?: string; team_id?: string; search_content?: boolean; session_id?: string; message_offset?: number; message_limit?: number; message_cursor?: string };
+      if (value.action==='initialize_project'||value.action==='rename_project') {
+        const target=await inspectEmployee(value.employee_id!);
+        const result=await employeeToolCall(target.deviceId,'p1_system',{action:value.action,employee_id:target.employeeId,path:value.path,
+          ...(value.name!==undefined?{name:value.name}:{}),...(value.team_id!==undefined?{team_id:value.team_id}:{})},target.employeeId,metadata??{});
+        if(result.success!==true)throw Error('Project operation was not confirmed by its owning computer');
+        return {...result,employee_id:target.deviceId};
+      }
       const context = getContext();
       if (!context.accountId) throw new Error('Sign in to communicate with other employees');
       const employees = roster();

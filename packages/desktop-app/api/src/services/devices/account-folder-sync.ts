@@ -1,5 +1,7 @@
-import { createHash, createPublicKey } from 'node:crypto';
-import { configurationBatches } from './folder-sync-management.cjs';
+import { realpath } from 'node:fs/promises';
+import { basename } from 'node:path';
+import { createHash, createPublicKey, randomUUID } from 'node:crypto';
+import { configurationBatches, managementRecords } from './folder-sync-management.cjs';
 import type { RuntimeApi } from '@aglit-ai/types';
 import type { PublicApiSchemaResponseBody } from '@aglit-ai/types/generated/public-api-types';
 import { requestPrivateDevice } from '../provider/remote-model-connection-client';
@@ -61,7 +63,33 @@ export class AccountFolderSync {
     const next=this.queue.catch(()=>undefined).then(action);this.queue=next;return next;
   }
   async configure(scope:FolderSyncScope,folders:Folder[],teamId?:string){
+    return this.serialize(()=>this.configureNow(scope,folders,teamId));
+  }
+  /** Read and update inside the same owner queue so concurrent initializations
+   * and renames cannot drop another registered project. */
+  async project(scope:FolderSyncScope,input:{path:string;name?:string;initialize?:boolean;rename?:boolean},teamId?:string):Promise<Folder>{
     return this.serialize(async()=>{
+      const records=managementRecords(await this.engine.records(),scope,teamId);
+      let existing:FolderSyncRecord|undefined;
+      for(const record of records){
+        const directory=record.folder.path||this.engine.locations(record.employeeId,record.folder.id).source;
+        try{if(await realpath(directory)===input.path){existing=record;break;}}catch{/* Unavailable paths are not matched by name. */}
+      }
+      if(input.rename&&!existing?.folder.account_group_id)throw Error('Initialize this project before renaming it');
+      if(existing&&!existing.folder.account_group_id&&existing.folder.role!=='share')throw Error('Initialize this project on its original source computer');
+      const folder:Folder=existing?{...config(existing.folder),
+        ...(input.name?{name:input.name}:{}),...(input.initialize?{enabled:true}:{}),
+        account_group_id:existing.folder.account_group_id||randomUUID()}:
+        {id:randomUUID(),account_group_id:randomUUID(),name:input.name||(basename(input.path)||'Project').slice(0,100),
+          role:'share',path:input.path,enabled:true,excludes:[],...(teamId?{team_id:teamId}:{})};
+      const folders=records.map(record=>config(record.folder));
+      const index=folders.findIndex(value=>value.id===folder.id);
+      if(index<0)folders.push(folder);else folders[index]=folder;
+      await this.configureNow(scope,folders,teamId);
+      return folder;
+    });
+  }
+  private async configureNow(scope:FolderSyncScope,folders:Folder[],teamId?:string){
       const records=await this.engine.records();
       const {before,batches}=configurationBatches(records,scope,folders,config,teamId);
       const managed=[...before.map(r=>r.folder),...folders].some(f=>f.account_group_id);
@@ -94,7 +122,6 @@ export class AccountFolderSync {
         registry.groups[registry.groups.findIndex(g=>g.id===id)]=saved;
       }
       this.error=undefined;
-    });
   }
   async reconcile(){
     return this.serialize(async()=>{
