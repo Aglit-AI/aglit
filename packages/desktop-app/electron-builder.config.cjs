@@ -589,7 +589,8 @@ require('./scripts/utils/open-computer-use-bundle.cjs').configure(config, __dirn
 if (privateDesktopSigning) {
   const scoped = require('../../scripts/deploy/macos-signing-keychain.cjs').signingEnvironment();
   const hook = require.resolve('./scripts/utils/macos-signing-hook.cjs');
-  if (config.mac?.sign && config.mac.sign !== hook) throw new Error('Conflicting Desktop native signing hook');
+  const existing = config.mac?.sign;
+  if (existing && (typeof existing !== 'string' || ![hook, require.resolve('./scripts/sign-mac.js')].includes(path.resolve(__dirname, existing)))) throw new Error('Conflicting Desktop native signing hook');
   config.mac = { ...(config.mac || baseConfig.mac || {}), sign: hook, identity: scoped.CSC_NAME.replace('Developer ID Application: ', '') };
 }
 module.exports = config;
