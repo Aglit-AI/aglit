@@ -1,3 +1,4 @@
+import { recordNativeProjectCatalog } from './nativeComputerDiagnostics';
 import { NativeModules } from 'react-native';
 import * as FS from 'expo-file-system/legacy';
 import { Directory, File } from 'expo-file-system';
@@ -123,14 +124,16 @@ export function folderSyncStorage(ref: LocalComputerRef, current: () => void = (
     await update;
   }
   async function catalog():Promise<Project[]> {
+    recordNativeProjectCatalog('opened',{deviceLocalOrigin:binding.deviceLocalOrigin === true,providerNamespaceEqualsOwner:(binding.providerNamespace ?? ref.accountNamespace) === ref.accountNamespace});
     const rootInfo=await FS.getInfoAsync(root);admit();
-    if(!rootInfo.exists)return [];
+    if(!rootInfo.exists){recordNativeProjectCatalog('root_missing');return [];}
     const profile=await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256,'current-employee-layout-v2\0'+ref.accountNamespace+':'+ref.id);admit();
     const indexPath=path('/sync/.profiles/'+profile+'.json'),indexInfo=await FS.getInfoAsync(indexPath);admit();
-    if(!indexInfo.exists)return [];
+    if(!indexInfo.exists){recordNativeProjectCatalog('index_missing');return [];}
     if(indexInfo.isDirectory||indexInfo.size>65536)throw Error('Phone project index needs review');
     const index:unknown=JSON.parse(await FS.readAsStringAsync(indexPath));admit();
     if(!Array.isArray(index)||index.length>256)throw Error('Phone project index needs review');
+    recordNativeProjectCatalog('index_loaded',{indexCount:index.length});
     const records=new Map<string,Project>();
     for(const key of index) {
       if(!key||typeof key!=='object'||Array.isArray(key)||Object.keys(key).some(name=>name!=='employeeId'&&name!=='folderId')||
@@ -158,6 +161,7 @@ export function folderSyncStorage(ref: LocalComputerRef, current: () => void = (
     }
     const projects = [...result.values()].sort((a,b)=>a.name.localeCompare(b.name));
     await rememberNames(projects);
+    recordNativeProjectCatalog('complete',{completeCount:projects.length});
     return projects;
   }
   let driveMutation: Promise<unknown> = Promise.resolve();

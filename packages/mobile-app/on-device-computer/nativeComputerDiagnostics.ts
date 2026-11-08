@@ -6,7 +6,8 @@ import { MOBILE_PINNED_APP_ORIGIN } from '../config/mobileAppIdentity';
 const gateKeys = ['issuerMatches','hasSession','needsNativeLogin','bootstrapReady','restoring','userPresent','rosterLoaded','rosterError','rosterOwnerMatches','deviceLocalScope','verifiedOwner','activeDeviceLocal'] as const;
 type Gates = Record<typeof gateKeys[number], boolean>;
 type Selection = {phase:'received'|'guest-link'|'linked'|'selected'|'failed';deviceLocalScope:boolean;owned:boolean;verifiedOwner:boolean};
-const latest: {gates?: Gates; selection?: Selection & {at:number}; operations?: Record<string,{status:number;count:number;error:string;at:number}>; peerInventory?: Record<string,{success:number;failed:number;status:number;code:string;folders?:number;registered?:number;at:number}>; turn?: {run:number;phase:string;elapsedMs:number;phaseMs:number;at:number}; bridge?: Record<string,boolean>; sync?: {phase:string;at:number}} = {};
+type ProjectCatalog = {phase:string;count:number;phases:Record<string,number>;linuxActive?:boolean;hasSyncedStorage?:boolean;deviceLocalOrigin?:boolean;providerNamespaceEqualsOwner?:boolean;indexCount?:number;completeCount?:number;at:number};
+const latest: {providerFailure?: {method:string;code:number|null;reason:string;count:number;at:number};projectCatalog?: ProjectCatalog;gates?: Gates; selection?: Selection & {at:number}; operations?: Record<string,{status:number;count:number;error:string;at:number}>; peerInventory?: Record<string,{success:number;failed:number;status:number;code:string;folders?:number;registered?:number;at:number}>; turn?: {run:number;phase:string;elapsedMs:number;phaseMs:number;at:number}; bridge?: Record<string,boolean>; sync?: {phase:string;at:number}} = {};
 let pending = Promise.resolve();
 function persist() {
   if (Application.applicationId !== 'ai.aglit.mobile.dev' || !FileSystem.cacheDirectory) return;
@@ -73,4 +74,30 @@ export function recordNativeTurnTiming(value: {run:number;phase:string;elapsedMs
   if (!['accepted','message_saved','runtime_ready','account_ready','thread_ready','turn_started','first_response','provider_complete','provider_error','complete','stopped','error'].includes(value.phase) ||
       [value.run,value.elapsedMs,value.phaseMs].some(item=>!Number.isSafeInteger(item)||item<0)) return;
   latest.turn = {...value,at:Date.now()}; persist();
+}
+
+/** Fixed catalog stages/counts only; never record a computer, profile or path. */
+export function recordNativeProjectCatalog(phase:'runtime'|'opened'|'root_missing'|'index_missing'|'index_loaded'|'complete', value: {
+  linuxActive?:boolean;hasSyncedStorage?:boolean;deviceLocalOrigin?:boolean;providerNamespaceEqualsOwner?:boolean;indexCount?:number;completeCount?:number;
+} = {}) {
+  if (Application.applicationId !== 'ai.aglit.mobile.dev' || !['runtime','opened','root_missing','index_missing','index_loaded','complete'].includes(phase)) return;
+  const booleans = ['linuxActive','hasSyncedStorage','deviceLocalOrigin','providerNamespaceEqualsOwner'];
+  if (Object.entries(value).some(([key,item]) => booleans.includes(key) ? typeof item !== 'boolean' : !['indexCount','completeCount'].includes(key) || typeof item !== 'number' || !Number.isSafeInteger(item) || item < 0 || item > 256)) return;
+  const previous = latest.projectCatalog, phases = {...previous?.phases};
+  phases[phase] = Math.min(10000,(phases[phase] ?? 0)+1);
+  latest.projectCatalog = {...previous,...value,phase,count:Math.min(10000,(previous?.count ?? 0)+1),phases,at:Date.now()};
+  persist();
+}
+
+/** Keep only closed RPC failure categories; native error text stays transient. */
+export function recordNativeProviderFailure(method:string, error:unknown) {
+  if (Application.applicationId !== 'ai.aglit.mobile.dev' || !['account/read','model/list','thread/start','thread/resume','turn/start'].includes(method)) return;
+  const failure = error && typeof error === 'object' ? error as {message?:unknown;code?:unknown} : {};
+  const message = typeof failure.message === 'string' ? failure.message : '';
+  const code = typeof failure.code === 'number' && Number.isSafeInteger(failure.code) ? failure.code : null;
+  const reason = /no rollout found/i.test(message) ? 'no_rollout'
+    : /list.?turns.*(?:unsupported|not supported|unavailable)|(?:unsupported|not supported).*list.?turns/i.test(message) ? 'list_turns_unsupported'
+    : code === -32602 ? 'invalid_params' : /account changed/i.test(message) ? 'account_changed' : 'other';
+  latest.providerFailure = {method,code,reason,count:Math.min(10000,(latest.providerFailure?.count ?? 0)+1),at:Date.now()};
+  persist();
 }

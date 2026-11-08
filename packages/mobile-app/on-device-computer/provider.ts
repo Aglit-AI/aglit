@@ -1,3 +1,4 @@
+import { recordNativeProviderFailure } from './nativeComputerDiagnostics';
 import { throwIfMobileAborted } from '../utils/mobileAbort';
 import type { MobileSharedCodexModels, SharedCodexTokens } from './mobileSharedCodexModels';
 import { getRemoteSurfaceHostUrl, REMOTE_ACCESS_API_URL } from '../config/mobileRuntimeConfig';
@@ -243,6 +244,7 @@ class MobileCodexConnection {
     if (bindingEpoch !== this.bindingEpoch) throw new Error('Provider account changed');
     try { return await this.rpc.request(method, params, { timeoutMs: 60000, onLateResult }); }
     catch (error) {
+      recordNativeProviderFailure(method,error);
       reportMobileDevVoice('native-rpc-error', { method,
         code: error instanceof Error && typeof (error as Error & { code?: number }).code === 'number'
           ? (error as Error & { code: number }).code : null });
