@@ -174,7 +174,13 @@ def main():
         for name,(previous_digest,accessed,modified) in identical_source_stamps.items():
             source_path=upstream/name
             if source_path.is_file() and not source_path.is_symlink() and digest(source_path)==previous_digest:
-                os.utime(source_path,ns=(accessed,modified),follow_symlinks=False)
+                if os.utime in os.supports_follow_symlinks:
+                    os.utime(source_path,ns=(accessed,modified),follow_symlinks=False)
+                else:
+                    # Windows lacks the no-follow flag; this exact owned source
+                    # was just checked nonsymlink and hash-identical under its
+                    # sole build lease. No untrusted/caller path is admitted.
+                    os.utime(source_path,ns=(accessed,modified))
         patch=subprocess.check_output(["git","-C",str(upstream),"diff","--binary","HEAD"])
         marker.write_text(json.dumps({"revision":release["revision"],"sources":source_hashes,
             "patchSha256":hashlib.sha256(patch).hexdigest()}))
