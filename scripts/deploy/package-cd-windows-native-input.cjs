@@ -13,10 +13,30 @@ function environment(base,admission){
  const env={...base};for(const k of Object.keys(env))if(k.startsWith('AGLIT_CUSTOMER_')||['AGLIT_GITHUB_WINDOWS_SIGNING_POLICY','APPLE_NOTARY_PROFILE','CSC_NAME','NODE_OPTIONS','NODE_PATH'].includes(k))delete env[k];
  return {...env,...admission.environment,AGLIT_GITHUB_WINDOWS_SIGNING_POLICY:admission.policy,AGLIT_LOW_RESOURCE_NICE:'19'};
 }
+// A completed staging build keeps its original input seal when separately reviewed
+// publication tooling changes. Fresh builds still pass begin()'s clean-source gate.
+function admitInputSource(sourceRoot,source,packageName,identity,policy){
+ const receipts=require('./package-build-receipt.cjs');
+ try{if(receipts.sourceHead(sourceRoot)!==source)fail();return null;}
+ catch(error){if(error?.message!=='Package source changed; tracked files must remain clean')throw error;}
+ if(packageName!=='desktop-app'||sourceRoot!==path.resolve(__dirname,'../..')||
+    process.env.AGLIT_STAGING_QUALIFICATION_COMMIT!==source||process.env.AGLIT_STAGING_QUALIFICATION_REF!=='refs/heads/dev')fail();
+ const selected=receipts.stateFile(sourceRoot,packageName),held=files.read(selected);if(!held)fail();
+ const built=JSON.parse(held.bytes);receipts.validateBuild(built,packageName,'win');
+ if(built.source!==source||built.windowsSigningPolicy!==policy||
+    JSON.stringify(built.aglitDesktopEnvironment)!==JSON.stringify(receipts.selectedEnvironment(packageName)))fail();
+ verifyBuild({sourceRoot,source,packageName,buildReceiptPath:selected,identity});
+ const publication=require('./npm-desktop-runtime-release.cjs'),selection=publication.stagingSelection(source);
+ selection.assertUnchanged();
+ const sourceUnchanged=publication.capturePublicationSource(sourceRoot,source,sourceRoot,true,false);
+ const assert=()=>{files.unchanged(selected,held);verifyBuild({sourceRoot,source,packageName,buildReceiptPath:selected,identity});selection.assertUnchanged();sourceUnchanged();};
+ assert();return assert;
+}
 async function admit({sourceRoot,source,packageName,selector=process.env.AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT}){
  if(process.platform!=='win32'||process.arch!=='x64'||!['desktop-app','host-app'].includes(packageName)||typeof selector!=='string'||!path.isAbsolute(selector)||path.resolve(selector)!==selector)fail();
  const original=files.read(selector);if(!original)fail();const value=parse(original.bytes);
- if(value.package!==packageName||typeof source!=='string'||!/^[a-f0-9]{40}$/.test(source)||require('./package-build-receipt.cjs').sourceHead(sourceRoot)!==source||process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==undefined&&process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==source)fail();
+ if(value.package!==packageName||typeof source!=='string'||!/^[a-f0-9]{40}$/.test(source)||process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==undefined&&process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==source)fail();
+ const sourceUnchanged=admitInputSource(sourceRoot,source,packageName,original.sha256,value.windowsSigningPolicy);
  const custody=require('./customer-controller-windows-custody.cjs');
  const inputs=Object.entries(value.inputs),proofs=inputs.length?custody.admitWindowsArtifactFiles(inputs.map(([,pin])=>pin.path)):[];
  for(let i=0;i<inputs.length;i++)if(proofs[i].sha256!==inputs[i][1].sha256)fail();
@@ -43,10 +63,10 @@ async function admit({sourceRoot,source,packageName,selector=process.env.AGLIT_P
   // This admits an existing genuine v2 baseline. It never invents its URL,
   // public signing policy, privacy result, native publisher or VM qualification.
  }
- files.unchanged(selector,original);
+ files.unchanged(selector,original);sourceUnchanged?.();
  const env=Object.fromEntries(inputs.map(([key,pin])=>[key,pin.path]));
  if(value.publisher)Object.assign(env,{WIN_CERT_SHA1:value.publisher.certificateThumbprint,AGLIT_CUSTOMER_WINDOWS_PUBLISHER_SUBJECT:value.publisher.subject,AGLIT_CUSTOMER_WINDOWS_CERTIFICATE_THUMBPRINT:value.publisher.certificateThumbprint});
- return {identity:original.sha256,policy:value.windowsSigningPolicy,environment:env,async verify(){const current=await admit({sourceRoot,source,packageName,selector});if(current.identity!==original.sha256)fail();}};
+ return {identity:original.sha256,policy:value.windowsSigningPolicy,environment:env,async verify(){sourceUnchanged?.();const current=await admit({sourceRoot,source,packageName,selector});if(current.identity!==original.sha256)fail();sourceUnchanged?.();}};
 }
 function binding({sourceRoot,source,packageName,buildReceiptPath,identity}){
  if(path.dirname(buildReceiptPath)!==path.join(sourceRoot,'.deploy-state')||![packageName+'-package.json',packageName+'-dev-package.json',packageName+'-staging-package.json'].includes(path.basename(buildReceiptPath))||!/^[a-f0-9]{64}$/.test(identity))fail();
