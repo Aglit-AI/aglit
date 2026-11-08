@@ -35,7 +35,7 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
     folders = [...personal.folders,...settings.folders.filter((folder:RuntimeApi.FolderSyncFolderView)=>!personal.folders.some((value:RuntimeApi.FolderSyncFolderView)=>value.id===folder.id))];
     syncUnavailable = !!settings.account_error || !!personal.account_error;
   }
-  const teamProjects = folders.filter(folder => folder.account_group_id).map(folder => ({id:folder.id,name:folder.name,path:folder.local_path,enabled:folder.enabled}));
+  const teamProjects = folders.filter(folder => folder.account_group_id).map(folder => ({id:folder.account_group_id!,name:folder.name,path:folder.local_path,enabled:folder.enabled}));
   if (action === 'get_team_projects') {
     await assertOwner();
     return {action,success:true,projects:[],team_projects:teamProjects,sync_unavailable:syncUnavailable};
@@ -74,11 +74,11 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
       if(action!=='select_project'){
         await assertOwner();
         return {action,success:true,project_id:folder.account_group_id,project_name:folder.name,sync_enabled:folder.enabled,
-          selected:path,projects:[...new Set([path,...folders.filter(value=>value.enabled&&value.account_group_id).map(value=>value.local_path)])],
-          team_projects:folders.filter(value=>value.account_group_id).map(value=>({id:value.id,name:value.name,path:value.local_path,enabled:value.enabled})),sync_unavailable:syncUnavailable};
+          selected:folder.local_path,projects:[...new Set([folder.local_path,...folders.filter(value=>value.enabled&&value.account_group_id).map(value=>value.local_path)])],
+          team_projects:folders.filter(value=>value.account_group_id).map(value=>({id:value.account_group_id!,name:value.name,path:value.local_path,enabled:value.enabled})),sync_unavailable:syncUnavailable};
       }
     }
-    choice = {teamId,deviceId,employeeId,path,groupId:folder.account_group_id};
+    choice = {teamId,deviceId,employeeId,path:folder.local_path,groupId:folder.account_group_id};
   }
   await assertOwner();
   const response = await fetch(url,{method:choice?'POST':'GET',headers:{...createBearerAuthHeaders(principal.token),...(choice?{'Content-Type':'application/json'}:{})},
@@ -89,7 +89,9 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
   const data = JSON.parse(text) as {projects?:Choice[]};
   if (!Array.isArray(data.projects) || data.projects.length > 20 || data.projects.some(p => !p || p.teamId !== teamId || typeof p.path !== 'string' || !p.path || p.path.length > 4096 || /[\u0000\r\n]/.test(p.path) || !/^(?:\/|[A-Za-z]:[\\/]|\\\\)/.test(p.path) || typeof p.deviceId !== 'string' || typeof p.employeeId !== 'string' || p.groupId !== undefined && typeof p.groupId !== 'string')) throw Error('Invalid project preferences');
   await assertOwner();
-  return {action,success:true,...resolveProjectChoices(data.projects,deviceId,employeeId,folders),
-    team_projects:folders.filter(folder => folder.account_group_id).map(folder => ({id:folder.id,name:folder.name,path:folder.local_path,enabled:folder.enabled})),
+  const resolved=resolveProjectChoices(data.projects,deviceId,employeeId,folders);
+  const selectedProject=folders.find(folder=>folder.local_path===resolved.selected && folder.account_group_id);
+  return {action,success:true,...resolved,...(selectedProject?{project_id:selectedProject.account_group_id,project_name:selectedProject.name}:{}),
+    team_projects:folders.filter(folder => folder.account_group_id).map(folder => ({id:folder.account_group_id!,name:folder.name,path:folder.local_path,enabled:folder.enabled})),
     sync_unavailable:syncUnavailable};
 }

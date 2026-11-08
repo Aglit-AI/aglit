@@ -2113,7 +2113,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       ? (isRemoteScopedRoute ? deviceDesktopEmployeeId : installedLocalEmployeeId)
       : requestedProjectEmployeeId;
   const projectScopeKey = JSON.stringify([submissionAccount, effectiveRemoteDeviceId ?? 'local', projectEmployeeId, selectedEmployee.id]);
-  const [projectDirectoryPreference, selectProjectDirectory, registeredProjects, projectPreferenceError] = useNewChatProjectDirectory(projectScopeKey, {employeeId: projectEmployeeId, deviceId: selectedLiveStreamDeviceId, teamId: selectedEmployee.teamId || undefined});
+  const [projectDirectoryPreference, selectProjectDirectory, registeredProjects, projectPreferenceError, projectDirectoryLabel] = useNewChatProjectDirectory(projectScopeKey, {employeeId: projectEmployeeId, deviceId: selectedLiveStreamDeviceId, teamId: selectedEmployee.teamId || undefined});
   const [projectAvailability, setProjectAvailability] = React.useState({ scope: '', available: false });
   const reportProjectAvailability = React.useCallback((available: boolean) => {
     setProjectAvailability({ scope: projectScopeKey, available });
@@ -5313,6 +5313,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                       teamId={selectedEmployee.teamId || undefined}
                       teamName={selectedEmployee.label}
                       value={projectDirectoryPreference}
+                      projectLabel={projectDirectoryLabel}
                       projects={registeredProjects}
                       preferenceError={projectPreferenceError}
                       onAvailabilityChange={reportProjectAvailability}

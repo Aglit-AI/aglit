@@ -1,4 +1,4 @@
-import { isSyncedFilePath } from './folderSyncStorage';
+import { isSyncedFilePath, MOBILE_PROJECT_DRIVE } from './folderSyncStorage';
 import { readMobileModelSelection, mobileModelProxyDevice, type MobileModelSelection } from './mobileModelSelection';
 import type { MobileSharedCodexModels } from './mobileSharedCodexModels';
 import { resolveCustomerDefaultEmployeeName } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
@@ -66,7 +66,7 @@ export class OnDeviceComputer {
   waitForLinux() { return this.linux?.previewReady() ?? Promise.resolve(); }
   get browserLinuxHandle() { return this.linux?.handle; }
   private fileWorkspace(path: string): ComputerWorkspace {
-    if (!isSyncedFilePath(path)) return this.workspace;
+    if (this.linux || !isSyncedFilePath(path)) return this.workspace;
     if (!this.storage.syncedFiles) throw Error('Synced files are unavailable for this employee');
     return this.storage.syncedFiles.workspace;
   }
@@ -91,7 +91,7 @@ export class OnDeviceComputer {
     }
     return projects;
   }
-  cachedFile(path: string) { if (isSyncedFilePath(path)) return this.storage.syncedFiles?.cached(path); return isUserFilePath(path) ? userFiles.cached(this.state().device_id, path) : this.linux ? this.linux.cachedFile(path) : (this.workspace as MobileWorkspace).read(path); }
+  cachedFile(path: string) { if (!this.linux && isSyncedFilePath(path)) return this.storage.syncedFiles?.cached(path); return isUserFilePath(path) ? userFiles.cached(this.state().device_id, path) : this.linux ? this.linux.cachedFile(path) : (this.workspace as MobileWorkspace).read(path); }
   workspace: ComputerWorkspace;
   private configuration: ConfigureOnDeviceComputerInput | null;
   private modelSelection: MobileModelSelection | null = null;
@@ -428,7 +428,7 @@ export class OnDeviceComputer {
       case 'files_list': {
         if (isUserFilePath(input.path) && input.path !== '/user-files') throw new Error('Selected documents are files. List /user-files to see selected items.');
         const entries = isUserFilePath(input.path) ? await userFiles.list(this.state().device_id) : await this.fileWorkspace(input.path).list(input.path);
-        if ((input.path === '/' || input.path === '/home/mobile') && this.storage.syncedFiles) entries.push({ kind: 'directory', name: 'Synced folders', path: '/synced-folders' });
+        if ((input.path === '/' || input.path === '/home/mobile') && this.storage.syncedFiles) entries.push({ kind: 'directory', name: 'aglit-ai', path: MOBILE_PROJECT_DRIVE });
         if (input.path === '/' && Platform.OS === 'ios') entries.push({ kind: 'directory', name: 'Selected files', path: '/user-files' });
         return { text: entries.map(entry => `${entry.kind === 'directory' ? 'directory' : 'file'} ${entry.path}`).join('\n'), entries };
       }
