@@ -304,9 +304,11 @@ function inspectUses(capsule){
 }
 function adoptedConsumers({includeNativeInputReaders=false}={}){
  need(typeof includeNativeInputReaders==='boolean','Explicit native input adoption inventory required');
- // Preserve the existing seven-consumer projection ABI. Native input planning
- // remains separately fail-closed until its reference authority is adopted.
+ // The public cohort verifier was removed in 2d877038997277de0bb78df1be521daa52ec2256.
+ // Keep its historical consumer/closed-scope contracts above, but do not require
+ // a deleted executable as current adoption. Selected legacy copies are still
+ // explicitly protected by the reference projection.
  const nativeInputs=new Set(['pipeline-host-native-input','pipeline-host-admission-publication-input','host-cd-native-input']);
- return Object.entries(CONSUMERS).filter(([consumer])=>includeNativeInputReaders||!nativeInputs.has(consumer)).map(([consumer,basename])=>{const file=path.join(__dirname,'../..',sourceRelative(basename));try{const bytes=fs.readFileSync(file),adopted=bytes.includes(Buffer.from("'"+consumer+"'"))&&bytes.includes(Buffer.from('package-output-use.cjs'));return {consumer,file,sourceSha256:sourceHash(consumer),adopted};}catch{return {consumer,file,adopted:false};}});
+ return Object.entries(CONSUMERS).filter(([consumer])=>consumer!=='public-cohort-zip-input'&&(includeNativeInputReaders||!nativeInputs.has(consumer))).map(([consumer,basename])=>{const file=path.join(__dirname,'../..',sourceRelative(basename));try{const bytes=fs.readFileSync(file),adopted=bytes.includes(Buffer.from("'"+consumer+"'"))&&bytes.includes(Buffer.from('package-output-use.cjs'));return {consumer,file,sourceSha256:sourceHash(consumer),adopted};}catch{return {consumer,file,adopted:false};}});
 }
 module.exports={locate,lock,waitLock,waitLockSync,begin,beginOwnedPaths,beginPrepared,beginSync,withRead,withReadSync,inspectUses,adoptedConsumers,CONSUMERS};

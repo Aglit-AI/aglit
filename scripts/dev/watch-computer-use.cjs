@@ -52,7 +52,8 @@ const ownedGenerations=[];
 function reclaim(directory){
  const base=path.join(root,'watched-generations');
  if(path.dirname(directory)!==base||!ownedGenerations.includes(directory)||fs.lstatSync(directory).isSymbolicLink()||fs.realpathSync(directory)!==directory)throw Error('Owned inactive generation required');
- fs.rmSync(directory,{recursive:true});
+ if(process.platform==='darwin')require('./computer-use-generation-slots.cjs').retire(root,directory,source);
+ else fs.rmSync(directory,{recursive:true});
  ownedGenerations.splice(ownedGenerations.indexOf(directory),1);
 }
 try {
@@ -105,7 +106,7 @@ function inputHashes(inputs){
  // Compiler scripts and schemas are control inputs, although esbuild does not
  // list its own configuration in the application import graph.
  for(const relative of ['packages/desktop-app/scripts','packages/desktop-app/shared','packages/types/schema'])scan(path.join(source,relative));
- files.add(__filename);files.add(path.join(source,'scripts/dev/run-computer-use.cjs'));files.add(path.join(source,'scripts/dev/native-source-module-loader.cjs'));
+ files.add(__filename);files.add(path.join(source,'scripts/dev/computer-use-generation-slots.cjs'));files.add(path.join(source,'scripts/dev/run-computer-use.cjs'));files.add(path.join(source,'scripts/dev/native-source-module-loader.cjs'));
  return Object.fromEntries([...files].sort().map(file=>[file,fileHash(file)]));
 }
 function currentSourceMatches(state){
@@ -194,8 +195,10 @@ async function rebuild(){if(running||closing)return;running=true;pending=false;
     log('Native API handlers adopted source; preserving chats, approvals and connections');return;
    }
   }
-  await replacementAdmission();directory=path.join(root,'watched-generations',randomUUID());
-  ownedGenerations.push(directory);
+  const servingGeneration=await replacementAdmission();directory=process.platform==='darwin'
+   ? require('./computer-use-generation-slots.cjs').allocate(root,source,{pid:servingGeneration?.pid??null,sourceEntry:servingGeneration?.sourceEntry??null})
+   : path.join(root,'watched-generations',randomUUID());
+  if(!ownedGenerations.includes(directory))ownedGenerations.push(directory);
   log('Compiling current checkout; running app remains available');
   const inputFile=path.join(directory,'source-inputs.json');
   const buildEnv={...env,AGLIT_DEV_SOURCE_API:'1',AGLIT_DEV_SOURCE_INPUTS_FILE:inputFile,AGLIT_ELECTRON_DIST_DIR:directory,AGLIT_SKIP_ELECTRON_TYPE_CHECK:'1'};
