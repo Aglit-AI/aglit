@@ -12,7 +12,8 @@ type SyncStorageCounts = Record<SyncStoragePhase,number>;
 type SyncStorageDiagnostics = {total:SyncStorageCounts;operations:Record<string,SyncStorageCounts>;lastOperation:string;lastPhase:SyncStoragePhase;at:number};
 type SyncCapabilities = {modulePresent:boolean;replaceFunctionPresent:boolean;storageSyncedFilesPresent:boolean;computerRefPresent:boolean};
 type FilesListing = {stage:'started'|'complete'|'failed';pathClass:'home'|'root'|'drive'|'other';storageSyncedFilesPresent:boolean;resultDriveIncluded?:boolean;count:number;phases:Record<string,number>;at:number};
-const latest: {filesListing?:FilesListing;memoryPublication?:Record<string,unknown>;syncCapabilities?:(SyncCapabilities & {count:number;at:number});syncStorage?:SyncStorageDiagnostics;memoryObservation?:{stage:string;available:boolean;count:number;at:number};memoryStatus?:Record<string,unknown>;providerFailure?: {method:string;code:number|null;reason:string;count:number;at:number};projectCatalog?: ProjectCatalog;gates?: Gates; selection?: Selection & {at:number}; operations?: Record<string,{status:number;count:number;error:string;at:number}>; peerInventory?: Record<string,{success:number;failed:number;status:number;code:string;folders?:number;registered?:number;at:number}>; turn?: {run:number;phase:string;elapsedMs:number;phaseMs:number;at:number}; bridge?: Record<string,boolean>; sync?: {phase:string;at:number}} = {};
+type FilesConsumer = {stage:'started'|'complete'|'discarded'|'failed'|'rendered';pathClass:'home'|'root'|'drive'|'other';count:number;driveIncluded:boolean;at:number};
+const latest: {filesConsumer?:FilesConsumer;filesListing?:FilesListing;memoryPublication?:Record<string,unknown>;syncCapabilities?:(SyncCapabilities & {count:number;at:number});syncStorage?:SyncStorageDiagnostics;memoryObservation?:{stage:string;available:boolean;count:number;at:number};memoryStatus?:Record<string,unknown>;providerFailure?: {method:string;code:number|null;reason:string;count:number;at:number};projectCatalog?: ProjectCatalog;gates?: Gates; selection?: Selection & {at:number}; operations?: Record<string,{status:number;count:number;error:string;at:number}>; peerInventory?: Record<string,{success:number;failed:number;status:number;code:string;folders?:number;registered?:number;at:number}>; turn?: {run:number;phase:string;elapsedMs:number;phaseMs:number;at:number}; bridge?: Record<string,boolean>; sync?: {phase:string;at:number}} = {};
 let pending = Promise.resolve();
 function persist() {
   if (Application.applicationId !== 'ai.aglit.mobile.dev' || !FileSystem.cacheDirectory) return;
@@ -215,4 +216,19 @@ export function recordNativeFilesListing(stage:FilesListing['stage'],value:Pick<
   latest.filesListing={stage,pathClass:value.pathClass,storageSyncedFilesPresent:value.storageSyncedFilesPresent,
     ...(value.resultDriveIncluded===undefined?{}:{resultDriveIncluded:value.resultDriveIncluded}),
     count:Math.min(10000,(previous?.count??0)+1),phases,at:Date.now()};persist();
+}
+
+let filesConsumerPersistTimer: ReturnType<typeof setTimeout> | undefined;
+/** Observe only the actual native Files consumer's closed listing metadata. */
+export function recordNativeFilesConsumer(stage: FilesConsumer['stage'], value: Omit<FilesConsumer,'stage'|'at'>) {
+  if (Application.applicationId !== 'ai.aglit.mobile.dev' ||
+    !['started','complete','discarded','failed','rendered'].includes(stage) ||
+    !['home','root','drive','other'].includes(value.pathClass) ||
+    !Number.isInteger(value.count) || value.count < 0 || value.count > 100000 ||
+    typeof value.driveIncluded !== 'boolean' ||
+    Object.keys(value).some(key => !['pathClass','count','driveIncluded'].includes(key))) return;
+  latest.filesConsumer = {stage,pathClass:value.pathClass,count:value.count,driveIncluded:value.driveIncluded,at:Date.now()};
+  if (filesConsumerPersistTimer === undefined) filesConsumerPersistTimer = setTimeout(() => {
+    filesConsumerPersistTimer = undefined; persist();
+  }, 200);
 }
