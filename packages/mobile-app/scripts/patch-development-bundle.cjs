@@ -1,6 +1,7 @@
 'use strict';
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
-function patch(ios) {
+function patch(ios, options = {}) {
+  if (Object.keys(options).some(key => key !== 'nativeFingerprint') || !/^[a-f0-9]{64}$/.test(options.nativeFingerprint || '')) throw Error('Genuine native compatibility proof required');
   ios = fs.realpathSync(ios);
   if (!ios.startsWith(fs.realpathSync(path.join(os.homedir(), '.aglit-ai/pipelines')) + path.sep)) throw Error('Generated Pipeline project required');
   const projectPath = path.join(ios, 'AglitAI.xcodeproj/project.pbxproj');
@@ -20,7 +21,10 @@ function patch(ios) {
   const startup = '    let delegate = ReactNativeDelegate()';
   if (source.split(startup).length !== 2) throw Error('Expected one React factory startup');
   source = source.replace(startup, '    RCTBundleURLProvider.sharedSettings().jsLocation = "metro.aglit.app:443"\n    RCTBundleURLProvider.sharedSettings().packagerScheme = "https"\n' + startup);
-  source += fs.readFileSync(path.join(__dirname, 'templates/development-bundle-connection.swift'), 'utf8');
+  const adapter = fs.readFileSync(path.join(__dirname, 'templates/development-bundle-connection.swift'), 'utf8');
+  const binding = '__AGLIT_NATIVE_COMPATIBILITY_FINGERPRINT__';
+  if (adapter.split(binding).length !== 2) throw Error('Expected one native compatibility binding');
+  source += adapter.replace(binding, options.nativeFingerprint);
   fs.writeFileSync(file, source);
   fs.appendFileSync(path.join(ios, 'AglitAI/AglitAI-Bridging-Header.h'), '\n#import <React/RCTReloadCommand.h>\n');
   fs.writeFileSync(path.join(ios, 'AglitAI/AglitAIDevLauncherBridge.m'), '#import <Foundation/Foundation.h>\nBOOL AglitAIHandleDevLauncherDeepLink(NSURL *url, NSDictionary *options) { return NO; }\nvoid AglitAILoadDevLauncherURL(NSURL *url) {}\n');

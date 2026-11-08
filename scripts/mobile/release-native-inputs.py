@@ -351,6 +351,42 @@ def prune(cohorts, current):
         completed.remove(candidate)
 
 
+def native_source_inputs(root=ROOT, source_ref=None):
+    """Read the same source closure used by native admission; never build or reserve caches."""
+    fixed = ['packages/runtime-api/provider/codex-release.json',
+             'scripts/mobile/release-native-inputs.py', 'scripts/mobile/build-codex-embed.py',
+             'scripts/mobile/build-vitre-embed.py']
+    fixed += ['scripts/codex/' + name for name in ['patch-native-memories.py',
+              'native-memory-backend.rs', 'native-memory-reader.rs',
+              'native-memory-service.rs', 'native-memory-cli.rs']]
+    directories = ['scripts/mobile/cli-proxy-embed', 'packages/mobile-app/native/codex',
+                   'packages/mobile-app/native/vitre']
+    suffixes = ['.py', '.go', '.rs', '.kt', '.toml', '.in', '.lock']
+    if source_ref is not None:
+        if not re.fullmatch(r'[a-f0-9]{40}', source_ref):
+            raise RuntimeError('Exact committed source revision required')
+        actual = output(['git', '-C', str(root), 'rev-parse', '--verify', source_ref + '^{commit}'])
+        if actual != source_ref:
+            raise RuntimeError('Exact committed source revision required')
+        names = subprocess.check_output(['git', '-C', str(root), 'ls-tree', '-r', '-z',
+                 '--name-only', source_ref, '--', *fixed, *directories]).decode().split('\0')
+        selected = set(fixed)
+        for name in filter(None, names):
+            for directory in directories:
+                if name.startswith(directory + '/'):
+                    relative = Path(name).relative_to(directory)
+                    if relative.suffix in suffixes and not any(part in ['target', '__pycache__'] for part in relative.parts):
+                        selected.add(name)
+        return {name: hashlib.sha256(subprocess.check_output(['git', '-C', str(root), 'show', source_ref + ':' + name])).hexdigest()
+                for name in sorted(selected)}
+    sources = [root / name for name in fixed]
+    for directory in directories:
+        source = root / directory
+        sources += [p for p in source.rglob('*') if p.is_file() and p.suffix in suffixes
+                    and not any(part in ['target', '__pycache__'] for part in p.relative_to(source).parts)]
+    return {str(path.relative_to(root)): digest(path) for path in sorted(set(sources))}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--cache-root', type=Path, required=True)
@@ -404,12 +440,7 @@ def main():
         archive = args.proxy_source_archive.resolve(strict=True)
         if digest(archive) != 'f4d23cd79d113a7ecbfe6964c6d2712ae75f7997b998990168815f72beccfdb1':
             raise RuntimeError('Pinned CLIProxyAPI8.0.39 source archive required')
-        sources = [ROOT / 'packages/runtime-api/provider/codex-release.json', ROOT / 'scripts/mobile/release-native-inputs.py', ROOT / 'scripts/mobile/build-codex-embed.py', ROOT / 'scripts/mobile/build-vitre-embed.py']
-        for name in ['patch-native-memories.py', 'native-memory-backend.rs', 'native-memory-reader.rs', 'native-memory-service.rs', 'native-memory-cli.rs']:
-            sources.append(ROOT / 'scripts/codex' / name)
-        for directory in [ROOT / 'scripts/mobile/cli-proxy-embed', ROOT / 'packages/mobile-app/native/codex', ROOT / 'packages/mobile-app/native/vitre']:
-            sources += [p for p in directory.rglob('*') if p.is_file() and p.suffix in ['.py', '.go', '.rs', '.kt', '.toml', '.in', '.lock'] and not any(x in p.relative_to(directory).parts for x in ['target', '__pycache__'])]
-        inputs = {str(path.relative_to(ROOT)): digest(path) for path in sorted(set(sources))}
+        inputs = native_source_inputs()
         identity = {'inputs': inputs, 'rust': rust_version, 'go': output([go, 'version']), 'java': java_version, 'sdk': sdk, 'sdkPath': sdk_path, 'xcode': sdk_build, 'target': 'iphoneos-arm64-15.1'}
         fingerprint = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
         cohorts = cache / 'cohorts'; cohorts.mkdir(exist_ok=True)
@@ -587,7 +618,14 @@ def main():
 
 if __name__ == '__main__':
     try:
-        main()
+        if sys.argv[1:2] == ['--source-inputs-only']:
+            parser = argparse.ArgumentParser(description='Read-only native source inventory')
+            parser.add_argument('--source-inputs-only', action='store_true', required=True)
+            parser.add_argument('--source-ref')
+            args = parser.parse_args()
+            print(json.dumps({'version': 1, 'inputs': native_source_inputs(source_ref=args.source_ref)}, sort_keys=True))
+        else:
+            main()
     except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
         print('Native release inputs unavailable: ' + str(error), file=sys.stderr)
         sys.exit(1)
