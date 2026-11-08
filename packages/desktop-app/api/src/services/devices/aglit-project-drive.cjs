@@ -11,7 +11,7 @@ function projectFolderName(value) {
   let name = String(value).normalize('NFC').replace(/[<>:"/\\|?*\x00-\x1f]/g,'_').trim().slice(0,100).replace(/[. ]+$/,'');
   if(!name)name='Project';
   if(name.startsWith('.') || name.toLowerCase()==='folder-sync' || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name))name='_'+name;
-  return name;
+  return name.slice(0,100).replace(/[. ]+$/,'');
 }
 async function stat(file) { try { return await fs.lstat(file); } catch(e) { if(e.code==='ENOENT')return null; throw e; } }
 async function directory(file) {
@@ -44,8 +44,8 @@ async function alias(target,file) {
   catch(error) {if(error.code!=='EEXIST'||await fs.realpath(file)!==await fs.realpath(target))throw error;}
 }
 async function hide(file) {
-  if(process.platform==='win32')await execFile('attrib',['+H',file],{windowsHide:true}).catch(()=>{});
-  if(process.platform==='darwin')await execFile('/usr/bin/chflags',['hidden',file]).catch(()=>{});
+  if(process.platform==='win32')await execFile('attrib',['+H',file,'/L'],{windowsHide:true}).catch(()=>{});
+  if(process.platform==='darwin')await execFile('/usr/bin/chflags',['-h','hidden',file]).catch(()=>{});
 }
 class AglitProjectDrive {
   constructor(home=os.homedir()) {
@@ -54,6 +54,10 @@ class AglitProjectDrive {
     this.stateRoot=path.join(this.privateRoot,'state');
     this.legacyRoot=path.join(this.root,'folder-sync');
     this.pending=new Map();this.queue=Promise.resolve();this.resolved=new Map();
+    // A running source checkout must retain its canonical physical path. Native
+    // profile/history custody and the development watcher are pinned to it.
+    this.pinnedSources=new Set();
+    this.protectedPaths=[process.cwd(),__dirname,process.env.AGLIT_DEV_SOURCE_ROOT].filter(value=>typeof value==='string'&&path.isAbsolute(value)).map(value=>path.resolve(value));
   }
   async initialize(profile) {
     if(this.pending.has(profile))return this.pending.get(profile);
@@ -69,10 +73,35 @@ class AglitProjectDrive {
         within(this.legacyRoot,old);within(this.stateRoot,target);
         const s=await stat(old);if(!s)continue;
         if(s.isSymbolicLink()) { if(await fs.realpath(old)!==target)throw Error('Legacy drive alias changed');continue; }
-        const record=await read(path.join(old,'state','config.json'));
+        const source=path.join(old,'source'),receiptFile=path.join(target,'legacy-layout.json');
+        const receipt=await read(receiptFile);
+        const resumed=receipt?.profile===profile&&receipt.employeeId===key.employeeId&&receipt.folderId===key.folderId&&receipt.legacy===old&&receipt.source===source;
+        const record=await read(path.join(old,'state','config.json'))||(resumed?await read(path.join(target,'state','config.json')):null);
         if(record?.profile!==profile || record.employeeId!==key.employeeId || record.folder?.id!==key.folderId)throw Error('Legacy drive record belongs to another profile');
-        if(await stat(target))throw Error('Drive migration has two state directories; preserve both copies');
-        await directory(path.dirname(target));await fs.rename(old,target);await alias(target,old);
+        const comparison=value=>process.platform==='win32'?value.toLowerCase():value;
+        const protectedSource=resumed||this.protectedPaths.some(value=>comparison(value)===comparison(source)||comparison(value).startsWith(comparison(source)+path.sep));
+        if(protectedSource) {
+          if(await fs.realpath(source)!==source || !(await fs.lstat(source)).isDirectory())throw Error('Original running source checkout required');
+          await directory(target);
+          // Write the bound receipt before moving any metadata, so an interrupted
+          // metadata migration resumes without moving or replacing the checkout.
+          await write(receiptFile,{profile,employeeId:key.employeeId,folderId:key.folderId,legacy:old,source});
+          for(const name of ['state','recovery','blocks','logs']) {
+            const from=path.join(old,name),to=path.join(target,name),entry=await stat(from);
+            within(old,from);within(target,to);
+            if(entry?.isSymbolicLink()) {if(await fs.realpath(from)!==to)throw Error('Legacy metadata alias changed');continue;}
+            if(entry) {
+              if(await stat(to))throw Error('Drive migration has two metadata directories; preserve both copies');
+              await fs.rename(from,to);
+            } else await directory(to);
+            await alias(to,from);
+          }
+          await alias(source,path.join(target,'source'));
+          this.pinnedSources.add(source);
+        } else {
+          if(await stat(target))throw Error('Drive migration has two state directories; preserve both copies');
+          await directory(path.dirname(target));await fs.rename(old,target);await alias(target,old);
+        }
       }
       const profiles=path.join(this.stateRoot,'.profiles');await directory(profiles);
       for(const suffix of ['.json','.sync-budget.json']) {
@@ -137,6 +166,7 @@ class AglitProjectDrive {
     try {await fs.writeFile(slot,JSON.stringify(claim),{flag:'wx',mode:0o600});}
     catch(e) {if(e.code!=='EEXIST')throw e;const saved=await read(slot);if(saved?.owner!==claim.owner||saved.group!==group)throw Error('Another project already uses the drive folder '+name);}
     let source=folder.path||previous?.source||visible;
+    const pinned=await fs.realpath(locations.source).catch(error=>{if(error.code==='ENOENT')return null;throw error;});
     if(folder.role==='share') {
       source=await fs.realpath(folder.path);
       if(path.dirname(source)!==this.root)await alias(source,visible);
@@ -144,6 +174,9 @@ class AglitProjectDrive {
         if(await stat(visible) && await fs.realpath(visible)!==source)throw Error('A different folder already uses the renamed project path');
         await fs.rename(source,visible);source=visible;
       }
+    } else if(this.pinnedSources.has(pinned)) {
+      source=pinned;await alias(source,visible);
+      if(!sourceAliases.includes(locations.source))sourceAliases.push(locations.source);
     } else if(previous && previous.visible!==visible) {
       source=previous.source;
       const renamed=await stat(visible);
