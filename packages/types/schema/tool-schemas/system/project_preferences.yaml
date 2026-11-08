@@ -8,11 +8,17 @@ $defs:
       employee_id: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$'}
       team_id: {type: string, maxLength: 200}
       path: {type: string, minLength: 1, maxLength: 4096, description: 'Absolute project directory on this employee computer. Initialization creates missing directories and enables account sync.'}
-      name: {type: string, minLength: 1, maxLength: 100, description: 'Shared project display name. Renaming preserves the project ID and local directory on every device.'}
+      name: {type: string, minLength: 1, maxLength: 100, description: 'Shared project display name. Initialization with only name creates the folder in this computer''s aglit-ai drive. Renaming preserves the project ID and local directory on every device.'}
     allOf:
       - if:
-          properties: {action: {enum: [select_project, initialize_project, rename_project]}}
+          properties: {action: {enum: [select_project, rename_project]}}
         then: {required: [path]}
+      - if:
+          properties: {action: {const: initialize_project}}
+        then:
+          anyOf:
+            - required: [path]
+            - required: [name]
       - if:
           properties: {action: {const: rename_project}}
         then: {required: [name]}

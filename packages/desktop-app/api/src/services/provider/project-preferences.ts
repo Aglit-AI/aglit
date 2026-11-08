@@ -1,7 +1,8 @@
 import {resolveProjectChoices, projectPreferencePrincipal, type Choice} from './project-preference-resolution';
 import type {ToolExecutionContext} from '../tool/tool-provider-types';
-import { stat, realpath, mkdir } from 'node:fs/promises';
-import { isAbsolute } from 'node:path';
+import { stat, lstat, realpath, mkdir } from 'node:fs/promises';
+import { isAbsolute, join, resolve } from 'node:path';
+import { AglitProjectDrive, projectFolderName } from '../devices/aglit-project-drive.cjs';
 import { container } from 'tsyringe';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import type { RuntimeApi } from '@aglit-ai/types';
@@ -45,8 +46,20 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
   url.searchParams.set('teamId', teamId);
   let choice: Choice | undefined;
   if (['select_project','initialize_project','rename_project'].includes(action)) {
-    if (typeof args.path !== 'string' || !args.path || !isAbsolute(args.path) || args.path.length > 4096 || /[\u0000\r\n]/.test(args.path)) throw Error('Invalid project directory');
     await container.resolve(SystemSettingsService).admitLocalExecution();
+    if (action === 'initialize_project' && args.path === undefined) {
+      if (principal.ownerId !== owner.ownerId || typeof args.name !== 'string' || !args.name.trim()) throw Error('A project name or absolute directory is required');
+      const name = projectFolderName(args.name);
+      if (name !== args.name.normalize('NFC').trim()) throw Error('Use a portable project folder name');
+      const root = new AglitProjectDrive().root;
+      await assertOwner();
+      await mkdir(root, {recursive:true,mode:0o700});
+      const original = await lstat(root);
+      if (!original.isDirectory() || original.isSymbolicLink() || await realpath(root) !== resolve(root) ||
+          process.getuid && original.uid !== process.getuid()) throw Error('Original project drive required');
+      args = {...args,path:join(root,name)};
+    }
+    if (typeof args.path !== 'string' || !args.path || !isAbsolute(args.path) || args.path.length > 4096 || /[\u0000\r\n]/.test(args.path)) throw Error('Invalid project directory');
     if (action === 'initialize_project') {
       if (principal.ownerId !== owner.ownerId) throw Error('Only the computer owner can initialize synced projects');
       await assertOwner();
