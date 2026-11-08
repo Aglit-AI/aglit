@@ -8,7 +8,8 @@ import { nativeComputerIssuer } from './nativeGuestAdmission';
 /** Closed adapters to the existing folder service, through native verified sessions.
  * No page-provided URL, credentials, account identity or arbitrary request is admitted. */
 export function createMobileProjectSync(getContext: () => NativeDeviceAssetContext,
-  roster: () => Array<{id:string}>, ensureSession: (id:string, signal?:AbortSignal, interactive?:boolean)=>Promise<void>) {
+  roster: () => Array<{id:string}>, ensureSession: (id:string, signal?:AbortSignal, interactive?:boolean)=>Promise<void>,
+  inspectInstalledEmployee?: (id:string,signal?:AbortSignal)=>Promise<{deviceId:string;employeeId:string}>) {
   let discoveryCursor = 0, discoveryAccount = '';
   const inventory = async (deviceId:string, teamId?:string, signal?:AbortSignal) => {
     let stage: 'session'|'agents'|'folders'|'bindings' = 'session';
@@ -34,8 +35,18 @@ export function createMobileProjectSync(getContext: () => NativeDeviceAssetConte
     };
     recordNativePeerInventory('session'); stage = 'agents';
     const agents = await read(RuntimeApiEndpoint.LIST_AGENTS);
-    const employeeId = agents.installedEmployeeId;
-    if (typeof employeeId !== 'string' || !Array.isArray(agents.agents) || !agents.agents.some(row=>row?.id===employeeId)) throw Error('Original project source unavailable');
+    if (!Array.isArray(agents.agents) || agents.agents.length > 100) throw Error('Original project source unavailable');
+    let employeeId = agents.installedEmployeeId;
+    if (typeof employeeId !== 'string' || !agents.agents.some(row=>row?.id===employeeId)) {
+      // Reuse the native settings identity read when a peer's catalogue does not
+      // identify its installed employee. Never guess from a name or list order.
+      if (!inspectInstalledEmployee) throw Error('Original project source unavailable');
+      const installed = await inspectInstalledEmployee(deviceId,signal); current();
+      if (installed.deviceId !== deviceId || typeof installed.employeeId !== 'string' ||
+          !agents.agents.some(row=>row?.id===installed.employeeId)) throw Error('Original project source unavailable');
+      employeeId = installed.employeeId;
+    }
+    if (typeof employeeId !== 'string' || !employeeId || employeeId.length > 128) throw Error('Original project source unavailable');
     recordNativePeerInventory('agents'); stage = 'folders';
     const settings = await read(RuntimeApiEndpoint.GET_AGENT_FOLDER_SYNC,employeeId) as unknown as RuntimeApi.FolderSyncSettings;
     const fingerprint = getContext().sessions[deviceId]?.verifiedIdentityFingerprint;
