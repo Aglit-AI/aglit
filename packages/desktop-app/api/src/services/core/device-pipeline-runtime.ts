@@ -18,6 +18,10 @@ import { createAutomaticControllerAdoption, type InstalledControllerUpdater } fr
 import { getInstalledControllerCandidate, holdControllerGenerationFiles, getDevelopmentControllerCandidate, holdDevelopmentControllerGenerationFiles } from './pipeline-controller-installed';
 
 type Service = ReturnType<typeof createDevicePipelineService>;
+type PipelineOptions = NonNullable<Parameters<typeof createDevicePipelineService>[0]>;
+const localNodeEnvironment: NonNullable<PipelineOptions['nodeEnvironment']> = ({ pipeline, run, node }) =>
+  readLocalPipelineExecution({ repositoryUrl: pipeline.repositoryUrl, packagePath: run.packagePath,
+    branch: node.branch, sourceCommit: run.sourceCommit })?.nativeEnvironment ?? {};
 type HostProtocol = NonNullable<NonNullable<Parameters<typeof createDevicePipelineService>[0]>['hostProtocol']>;
 let hostProtocol: HostProtocol | undefined;
 let installedRuntimeUpdater: InstalledControllerUpdater | undefined;
@@ -98,6 +102,8 @@ export function getDevicePipelineRuntime(): Service {
       holdGenerationFiles: holdDevelopmentControllerGenerationFiles,
       onError,
       options: {
+        localSdkControlPath: path.join(developmentProfile, 'ipc/sdk-ipc.json'),
+        nodeEnvironment: localNodeEnvironment,
         admissionPolicy: () => ({ allowed: sourceDevelopmentProfile() === developmentProfile }),
         externalAdmissionPolicy: () => ({ allowed: false, reason: 'Source development cannot admit cross-device execution' }),
         onError,
@@ -149,10 +155,7 @@ export function getDevicePipelineRuntime(): Service {
         return (await qualifyNewAdmission()).allowed;
       }};
     },
-    nodeEnvironment: ({ pipeline, run, node }) => readLocalPipelineExecution({
-      repositoryUrl: pipeline.repositoryUrl, packagePath: run.packagePath,
-      branch: node.branch, sourceCommit: run.sourceCommit,
-    })?.nativeEnvironment ?? {},
+    nodeEnvironment: localNodeEnvironment,
     agentAdapter: {
       getRepairScope: () => agentRuntime().getRepairScope(),
       start: input => agentRuntime().start(input),
