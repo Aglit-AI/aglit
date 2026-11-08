@@ -1564,8 +1564,13 @@ JSON.stringify(app ? {
         }), 6000)) as { windowId: number; tree: AccessibilityTreeNode; readiness?: SystemPromptReadiness; readinessDiagnostic?: 'native-focus-binding' | 'native-focus-unavailable' };
         if (result.windowId !== request.windowId || !result.tree) throw Error('Original system prompt unavailable');
         return { success: true, appId, windowId: result.windowId, tree: result.tree, localAccount, systemPromptReadiness: result.readiness, systemPromptReadinessDiagnostic: result.readinessDiagnostic };
-      } catch {
-        return { success: false, message: 'Failed to inspect original system dialog.' };
+      } catch (error) {
+        const message=error instanceof Error?error.message:String(error);
+        const diagnostic: AccessibilityTreeResponse['systemPromptObservationDiagnostic'] =
+          /SyntaxError|ReferenceError/.test(message)?'script-syntax':/TypeError/.test(message)?'bridge-type':
+          /timed out|timeout/i.test(message)?'timeout':/Accessibility|not authorized|permission/i.test(message)?'permission':
+          /bindFunction|symbol|signature/i.test(message)?'native-binding':/Original .*unavailable|required|changed/i.test(message)?'native-target-unavailable':'native-observation-unavailable';
+        return { success: false, message: 'Failed to inspect original system dialog.', systemPromptObservationDiagnostic:diagnostic };
       }
     }
 

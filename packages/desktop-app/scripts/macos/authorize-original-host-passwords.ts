@@ -18,7 +18,7 @@ let input:Buffer|undefined;let pipe:string|undefined;let descriptor:number|undef
   const hardware_uuid=/"IOPlatformUUID" = "([A-F0-9-]{36})"/.exec(identity)?.[1];
   if(!hardware_uuid)throw Error('Original hardware identity required');
   if(process.argv[2]==='--inspect'){
-    const result=await callLocalSdkIpc({method:'POST',path:'/computer-use/control',body:{action:'owner-passwords-bootstrap-preflight',username:os.userInfo().username,hardware_uuid}},{configPath:config,timeoutMs:20000}) as {status?:unknown;capabilityVersion?:unknown;guardedNativeInputReady?:unknown;readiness?:unknown;readinessDiagnostic?:unknown};
+    const result=await callLocalSdkIpc({method:'POST',path:'/computer-use/control',body:{action:'owner-passwords-bootstrap-preflight',username:os.userInfo().username,hardware_uuid}},{configPath:config,timeoutMs:20000}) as {status?:unknown;capabilityVersion?:unknown;guardedNativeInputReady?:unknown;readiness?:unknown;readinessDiagnostic?:unknown;readinessProbeVersion?:unknown;nativeStage?:unknown;observationDiagnostic?:unknown};
     if(typeof result.status!=='string'||!/^[a-z_]+$/.test(result.status))throw Error('Invalid native preflight');
     const readiness:Record<string,boolean|null>={};
     if(result.readiness&&typeof result.readiness==='object'&&!Array.isArray(result.readiness)){
@@ -27,7 +27,7 @@ let input:Buffer|undefined;let pipe:string|undefined;let descriptor:number|undef
         if(typeof value==='boolean'||value===null)readiness[key]=value;
       }
     }
-    process.stdout.write(JSON.stringify({status:result.status,capabilityVersion:result.capabilityVersion===1?1:undefined,guardedNativeInputReady:result.guardedNativeInputReady===true,readiness,readinessDiagnostic:typeof result.readinessDiagnostic==='string'&&['native-focus-binding','native-focus-unavailable'].includes(result.readinessDiagnostic)?result.readinessDiagnostic:undefined,credentialConsumed:false})+'\n');return;
+    process.stdout.write(JSON.stringify({status:result.status,readinessProbeVersion:result.readinessProbeVersion===1?1:undefined,nativeStage:typeof result.nativeStage==='string'&&['inventory','observation','capture','recheck'].includes(result.nativeStage)?result.nativeStage:undefined,observationDiagnostic:typeof result.observationDiagnostic==='string'&&['permission','script-syntax','bridge-type','native-binding','timeout','native-target-unavailable','native-observation-unavailable'].includes(result.observationDiagnostic)?result.observationDiagnostic:undefined,capabilityVersion:result.capabilityVersion===1?1:undefined,guardedNativeInputReady:result.guardedNativeInputReady===true,readiness,readinessDiagnostic:typeof result.readinessDiagnostic==='string'&&['native-focus-binding','native-focus-unavailable'].includes(result.readinessDiagnostic)?result.readinessDiagnostic:undefined,credentialConsumed:false})+'\n');return;
   }
   const chunks:Buffer[]=[];let size=0;
   for await(const chunk of process.stdin){const bytes=Buffer.isBuffer(chunk)?chunk:Buffer.from(chunk);size+=bytes.length;if(size>2048)throw Error('Bounded credential required');chunks.push(bytes);}
