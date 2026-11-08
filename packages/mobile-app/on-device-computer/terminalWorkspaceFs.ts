@@ -1,4 +1,4 @@
-import type { BufferEncoding, CpOptions, FileContent, FsStat, IFileSystem, MkdirOptions, RmOptions } from 'just-bash/browser';
+import { InMemoryFs, type BufferEncoding, type CpOptions, type FileContent, type FsStat, type IFileSystem, type MkdirOptions, type RmOptions } from 'just-bash/browser';
 import { resolveWorkspacePath, type ComputerWorkspace } from './workspace';
 type ReadFileOptions = {encoding?: BufferEncoding | null};
 type WriteFileOptions = {encoding?: BufferEncoding};
@@ -18,7 +18,7 @@ export class TerminalWorkspaceFs implements IFileSystem {
     private readonly signal?: AbortSignal, private readonly changed: () => void = () => {}) {}
   private check(size = 0) {
     if (this.signal?.aborted) throw Error('Stopped');
-    if (++this.operations > 10000 || (this.transferred += size) > 4 * 1024 * 1024) throw Error('Shell filesystem limit exceeded');
+    if (++this.operations > 10000 || (this.transferred += size) > 64 * 1024 * 1024) throw Error('Shell filesystem limit exceeded');
   }
   private local(value: string) {
     this.check();
@@ -27,24 +27,43 @@ export class TerminalWorkspaceFs implements IFileSystem {
     this.known.add(path); return path;
   }
   private path(value: string) { const path = this.local(value); return this.root + (path === '/' ? '' : path); }
-  private encoding(options?: ReadFileOptions | WriteFileOptions | BufferEncoding) {
-    const encoding = typeof options === 'string' ? options : options?.encoding;
-    if (encoding && encoding !== 'utf8' && encoding !== 'utf-8') throw Error('The mobile shell supports UTF-8 text files');
-  }
   async readFile(value: string, options?: ReadFileOptions | BufferEncoding) {
-    this.encoding(options); const text = await this.workspace.read(this.path(value)); this.check(text.length * 3); return text;
+    const bytes = await this.readFileBuffer(value);
+    return new InMemoryFs({'/value':bytes}).readFile('/value',options);
   }
-  async readFileBuffer(value: string) { return new TextEncoder().encode(await this.readFile(value)); }
+  async readFileBuffer(value: string) {
+    const path = this.path(value);
+    const bytes = this.workspace.readBytes ? await this.workspace.readBytes(path) : new TextEncoder().encode(await this.workspace.read(path));
+    if (bytes.byteLength > 16*1024*1024) throw Error('Shell file reads are limited to 16MiB');
+    this.check(bytes.byteLength); return bytes;
+  }
+  private async contentBytes(content: FileContent, options?: WriteFileOptions | BufferEncoding) {
+    const codec = new InMemoryFs({}, {maxTotalBytes:16*1024*1024});
+    await codec.writeFile('/value',content,options); return codec.readFileBuffer('/value');
+  }
+  private async writeBytes(value: string, bytes: Uint8Array, expected?: Uint8Array | null) {
+    if (bytes.byteLength > 16*1024*1024) throw Error('Shell file writes are limited to 16MiB');
+    this.check(bytes.byteLength);
+    const path = this.path(value);
+    if (this.workspace.writeBytes) await this.workspace.writeBytes(path,bytes,expected);
+    else {
+      const text = new TextDecoder('utf-8',{fatal:true}).decode(bytes);
+      if (text.includes('\0') || text.length > 262144) throw Error('This older workspace supports small text files only');
+      const previous = expected instanceof Uint8Array ? new TextDecoder('utf-8',{fatal:true}).decode(expected) : undefined;
+      if (expected === null && await this.exists(value)) throw Error('EEXIST: destination already exists');
+      await this.workspace.write(path,text,previous);
+    }
+    this.check(); this.changed();
+  }
   async writeFile(value: string, content: FileContent, options?: WriteFileOptions | BufferEncoding) {
-    this.encoding(options);
-    const text = typeof content === 'string' ? content : new TextDecoder('utf-8', { fatal: true }).decode(content);
-    if (text.includes('\0') || text.length > 262144) throw Error('The mobile shell supports text files up to 256K characters');
-    this.check(text.length * 3); await this.workspace.write(this.path(value), text); this.check(); this.changed();
+    await this.writeBytes(value,await this.contentBytes(content,options));
   }
   async appendFile(value: string, content: FileContent, options?: WriteFileOptions | BufferEncoding) {
-    const previous = await this.exists(value) ? await this.readFile(value) : '';
-    const text = typeof content === 'string' ? content : new TextDecoder('utf-8', { fatal: true }).decode(content);
-    await this.writeFile(value, previous + text, options);
+    const existed = await this.exists(value), previous = existed ? await this.readFileBuffer(value) : new Uint8Array();
+    const appended = await this.contentBytes(content,options);
+    if (previous.byteLength+appended.byteLength > 16*1024*1024) throw Error('Shell file writes are limited to 16MiB');
+    const combined = new Uint8Array(previous.byteLength+appended.byteLength); combined.set(previous); combined.set(appended,previous.byteLength);
+    await this.writeBytes(value,combined,existed?previous:null);
   }
   async stat(value: string): Promise<FsStat> {
     const local = this.local(value), path = this.path(value);
@@ -93,7 +112,7 @@ export class TerminalWorkspaceFs implements IFileSystem {
       if (!options?.recursive) throw Error('EISDIR: recursive copy required');
       if (!(await this.exists(target))) await this.mkdir(target);
       for (const name of await this.readdir(source)) await this.cp(source + '/' + name, target + '/' + name, options);
-    } else await this.writeFile(target, await this.readFile(source));
+    } else await this.writeFile(target, await this.readFileBuffer(source));
   }
   async mv(source: string, target: string) {
     if (!this.workspace.rename) throw Error('Use rename_project to rename a shared project');

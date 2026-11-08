@@ -3,6 +3,9 @@ export type WorkspaceSnapshot = Record<string, WorkspaceNode>;
 export type WorkspaceEntry = { name: string; path: string; kind: 'directory' | 'file' };
 
 export interface ComputerWorkspace {
+  stat?(path: string): Promise<{kind: 'directory' | 'file'; size: number; modified: number} | null>;
+  readBytes?(path: string): Promise<Uint8Array>;
+  writeBytes?(path: string, content: Uint8Array, expectedContent?: Uint8Array | null): Promise<void>;
   list(path: string): WorkspaceEntry[] | Promise<WorkspaceEntry[]>;
   read(path: string): string | Promise<string>;
   write(path: string, content: string, expectedContent?: string): Promise<void>;

@@ -205,7 +205,69 @@ export function folderSyncStorage(ref: LocalComputerRef, current: () => void = (
     if(!project)throw Error('ENOENT: synced project not found');
     return project.source+(parts.length>1?'/'+parts.slice(1).join('/'):'');
   };
+  const MAX_SHELL_FILE = 16*1024*1024;
+  async function readNativeBytes(target: string) {
+    const info = await FS.getInfoAsync(target); admit();
+    if (!info.exists || info.isDirectory) throw Error('ENOENT: synced file not found');
+    if (info.size > MAX_SHELL_FILE) throw Error('Shell file reads are limited to 16MiB');
+    const result = new Uint8Array(info.size), handle = new File(target).open();
+    try {
+      for (let offset=0; offset<result.length; offset+=CHUNK) {
+        admit(); handle.offset=offset;
+        const length=Math.min(CHUNK,result.length-offset), part=handle.readBytes(length);
+        if (part.length !== length) throw Error('This file changed; retry reading it');
+        result.set(part,offset);
+      }
+    } finally { handle.close(); }
+    admit(); return result;
+  }
+  async function matchesBytes(target: string, expected: Uint8Array) {
+    const info = await FS.getInfoAsync(target); admit();
+    if (!info.exists || info.isDirectory || info.size !== expected.length) return false;
+    const handle = new File(target).open();
+    try {
+      for (let offset=0; offset<expected.length; offset+=CHUNK) {
+        admit(); handle.offset=offset;
+        const length=Math.min(CHUNK,expected.length-offset), part=handle.readBytes(length);
+        if (part.length !== length) return false;
+        for (let index=0; index<length; index++) if (part[index] !== expected[offset+index]) return false;
+      }
+      admit(); return true;
+    } finally { handle.close(); }
+  }
+  async function equalNativeFiles(source: string, target: string, size: number) {
+    const info = await FS.getInfoAsync(target); admit();
+    if (!info.exists || info.isDirectory || info.size !== size) return false;
+    for (let offset=0; offset<size; offset+=CHUNK) {
+      const options={encoding:FS.EncodingType.Base64,position:offset,length:Math.min(CHUNK,size-offset)};
+      const original=await FS.readAsStringAsync(source,options); admit();
+      const existing=await FS.readAsStringAsync(target,options); admit();
+      if (original !== existing) return false;
+    }
+    return true;
+  }
   const workspace: TerminalDriveWorkspace = {
+    async readBytes(value) { return readNativeBytes(path(await virtual(value))); },
+    writeBytes(value, data, expected) { return mutate(async () => {
+      if (!(data instanceof Uint8Array) || data.byteLength > MAX_SHELL_FILE || expected !== undefined && expected !== null && (!(expected instanceof Uint8Array) || expected.byteLength > MAX_SHELL_FILE)) throw Error('Shell file writes are limited to 16MiB');
+      if (driveParts(value).length < 2) throw Error('Write inside a project folder');
+      const target=path(await virtual(value));
+      if (expected instanceof Uint8Array && !await matchesBytes(target,expected)) throw Error('This file changed; retry saving it');
+      if (expected === null && (await FS.getInfoAsync(target)).exists) throw Error('EEXIST: destination already exists');
+      admit();
+      if (await FS.getFreeDiskStorageAsync() < data.byteLength*2+32*1024*1024) throw Error('Not enough free space to save this file safely');
+      admit();
+      const temporary=target.slice(0,target.lastIndexOf('/')+1)+'.sync-'+Crypto.randomUUID(), file=new File(temporary);
+      try {
+        admit(); file.create({overwrite:false}); const handle=file.open();
+        try { for (let offset=0;offset<data.byteLength;offset+=CHUNK) {admit();handle.offset=offset;handle.writeBytes(data.subarray(offset,Math.min(offset+CHUNK,data.byteLength)));} }
+        finally {handle.close();}
+        if (expected instanceof Uint8Array && !await matchesBytes(target,expected)) throw Error('This file changed; retry saving it');
+        admit();
+        if (expected === null) file.copy(new File(target)); else await replaceFile(temporary,target);
+        admit(); buffers.delete(binding.cacheKey+':'+value);
+      } finally {await FS.deleteAsync(temporary,{idempotent:true});}
+    }); },
     async canRemoveProject(value) {
       const parts = driveParts(value);
       if (parts.length !== 1 || (await catalog()).some(project=>project.name===parts[0])) return false;
@@ -316,23 +378,21 @@ export function folderSyncStorage(ref: LocalComputerRef, current: () => void = (
       const pending = pendingBase+'/'+parts[0], pendingNative = path(pending), source = await FS.getInfoAsync(pendingNative); admit();
       if (!source.exists) return;
       if (!source.isDirectory) throw Error('Pending project storage needs review');
-      const entries: Array<{relative:string;directory:boolean;native:string;content?:string}> = [];
+      const entries: Array<{relative:string;directory:boolean;native:string;size:number}> = [];
       let total = 0;
       const collect = async (directory: string, relative: string, depth: number): Promise<void> => {
         if (depth > 32) throw Error('Project folder is too deeply nested');
         const children = await FS.readDirectoryAsync(directory); admit();
         for (const encoded of children) {
-          if (entries.length >= 500) throw Error('Project import exceeds the local workspace limit');
+          if (entries.length >= 32768) throw Error('Project import exceeds the phone file-count limit');
           const name = encoded, childRelative = relative ? relative+'/'+name : name;
           const child = path(pending+'/'+childRelative), info = await FS.getInfoAsync(child); admit();
           if (!info.exists) throw Error('Pending project changed; retry its import');
-          if (info.isDirectory) { entries.push({relative:childRelative,directory:true,native:child}); await collect(child,childRelative,depth+1); }
+          if (info.isDirectory) { entries.push({relative:childRelative,directory:true,native:child,size:0}); await collect(child,childRelative,depth+1); }
           else {
             total += info.size;
-            if (total > 2*1024*1024 || info.size > 1024*1024) throw Error('Project import exceeds the local workspace limit');
-            const content = await FS.readAsStringAsync(child); admit();
-            if (content.length > 262144 || content.includes('\uFFFD') || content.includes('\0')) throw Error('Use a desktop to import binary or large project files');
-            entries.push({relative:childRelative,directory:false,native:child,content});
+            if (!Number.isSafeInteger(total) || total > 1024*1024*1024) throw Error('Project import exceeds the phone storage budget');
+            entries.push({relative:childRelative,directory:false,native:child,size:info.size});
           }
         }
       };
@@ -341,7 +401,7 @@ export function folderSyncStorage(ref: LocalComputerRef, current: () => void = (
       // non-overwriting (FileManager.copyItem on iOS), including a concurrent creator.
       for (const entry of entries) {
         const target = path(project.source+'/'+entry.relative), info = await FS.getInfoAsync(target); admit();
-        if (info.exists && (info.isDirectory !== entry.directory || (!entry.directory && (info.size > 1024*1024 || await FS.readAsStringAsync(target) !== entry.content)))) throw Error('The shared project contains different files; your copied folder is retained');
+        if (info.exists && (info.isDirectory !== entry.directory || (!entry.directory && !await equalNativeFiles(entry.native,target,entry.size)))) throw Error('The shared project contains different files; your copied folder is retained');
         admit();
       }
       if (await FS.getFreeDiskStorageAsync() < total*2 + 32*1024*1024) throw Error('Not enough free space to import this project safely');
@@ -352,7 +412,7 @@ export function folderSyncStorage(ref: LocalComputerRef, current: () => void = (
           if (!info.exists) { await FS.makeDirectoryAsync(target,{intermediates:false}); admit(); }
           else if (!info.isDirectory) throw Error('The shared project changed; your copied folder is retained');
         } else if (info.exists) {
-          if (info.isDirectory || info.size > 1024*1024 || await FS.readAsStringAsync(target) !== entry.content) throw Error('The shared project changed; your copied folder is retained');
+          if (info.isDirectory || !await equalNativeFiles(entry.native,target,entry.size)) throw Error('The shared project changed; your copied folder is retained');
           admit();
         } else {
           admit(); new File(entry.native).copy(new File(target)); admit();
