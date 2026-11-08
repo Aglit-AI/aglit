@@ -1,0 +1,41 @@
+"use strict";
+const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process');
+const context=require('./macos-signing-keychain.cjs');
+function need(v){if(!v)throw Error('Exact private Desktop signing operation required');}
+function parseSigningArguments(args,env){
+ need(Array.isArray(args)&&args.every(a=>typeof a==='string')&&args.length<64);
+ const out={context:env.AGLIT_MAC_SIGNING_CONTEXT,target:null,identity:null,keychain:null,entitlements:null,timestamp:'default',requirements:null,identifier:null,flags:[],deep:false,force:false};
+ const seen=new Set();let force=false;
+ const take=(name,value)=>{need(!seen.has(name));seen.add(name);out[name]=value;};
+ for(let i=0;i<args.length;i++){
+  const a=args[i],next=()=>{need(i+1<args.length);return args[++i];};
+  if(a==='--force'||a==='-f'){need(!force);force=true;}
+  else if(a==='--sign'||a==='-s')take('identity',next());
+  else if(a==='--keychain')take('keychain',next());
+  else if(a==='--entitlements')take('entitlements',path.resolve(next()));
+  else if(a==='--identifier'||a==='-i')take('identifier',next());
+  else if(a==='--options'||a==='-o'){const flags=next().split(',');need(flags.length===1&&flags[0]==='runtime');take('flags',flags);}
+  else if(a==='--deep'){need(!out.deep);out.deep=true;}
+  else if(a==='--timestamp')take('timestamp','default');
+  else if(a.startsWith('--timestamp='))take('timestamp',a.slice(12));
+  else if(a==='--requirements')take('requirements',{type:'file',value:path.resolve(next())});
+  else if(a.startsWith('-r='))take('requirements',{type:'inline',value:a.slice(3)});
+  else if(a==='--'){need(i===args.length-2);take('target',path.resolve(next()));}
+  else {need(!a.startsWith('-')&&i===args.length-1);take('target',path.resolve(a));}
+ }
+ out.force=force;
+ need(out.target&&out.identity&&out.keychain&&out.context&&out.timestamp);
+ need(out.identity===env.CSC_NAME||out.identity.toLowerCase()==='037d572d42c4c78722434cc7d3932889aae140b0');
+ need(out.keychain===env.CSC_KEYCHAIN);
+ return out;
+}
+function signMacCode(args,{env=process.env,timeout=120000}={}){
+ need(process.platform==='darwin');const scoped=context.signingEnvironment(env.AGLIT_MAC_SIGNING_CONTEXT);
+ const input=parseSigningArguments(args,{...env,...scoped});
+ const result=cp.spawnSync('/usr/bin/python3',['-I',path.join(__dirname,'macos-signing-native.py')],{input:JSON.stringify(input),encoding:'utf8',timeout,stdio:['pipe','pipe','pipe'],env:{...env,...scoped}});
+ let proof;try{proof=JSON.parse(result.stdout||'null');}catch{}
+ need(!result.error&&result.status===0&&proof?.signed===true&&proof.identityKeyIsOwned===true);
+ const checked=cp.spawnSync('/usr/bin/codesign',['--verify','--strict',...(input.deep?['--deep']:[]),input.target],{encoding:'utf8',timeout,stdio:['ignore','pipe','pipe']});
+ need(!checked.error&&checked.status===0);return {status:0,stdout:'',stderr:''};
+}
+module.exports={parseSigningArguments,signMacCode};

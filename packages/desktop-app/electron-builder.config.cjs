@@ -2,6 +2,7 @@ require('../../scripts/dev/windows-build-scheduling.cjs').enableWindowsBuildSche
 const path = require('path');
 const { randomUUID } = require('node:crypto');
 const baseConfig = require('./package.json').build || {};
+const privateDesktopSigning = process.platform === 'darwin' && process.env.AGLIT_GITHUB_RELEASE === '1' && process.env.AGLIT_GITHUB_RELEASE_PACKAGE === 'desktop-app' && Boolean(process.env.AGLIT_MAC_SIGNING_CONTEXT) && (process.env.SKIP_CODE_SIGNING || '').trim() !== '1';
 const {
   collectProviderRuntimeDependencyClosure,
 } = require('./scripts/utils/provider-runtime-deps');
@@ -129,7 +130,7 @@ config.extraResources = config.extraResources.map(entry => entry === chromeResou
 
 if (
   (process.env.SKIP_CODE_SIGNING || '').trim() === '1' ||
-  (process.env.CSC_IDENTITY_AUTO_DISCOVERY || '').trim().toLowerCase() === 'false'
+  ((process.env.CSC_IDENTITY_AUTO_DISCOVERY || '').trim().toLowerCase() === 'false' && !privateDesktopSigning)
 ) {
   config.mac = {
     ...(baseConfig.mac || {}),
@@ -585,4 +586,10 @@ if (['darwin','win32'].includes(process.platform) && process.env.AGLIT_GITHUB_RE
 require('./scripts/utils/codex-computer-use-bundle.cjs').configure(config, __dirname);
 require('./scripts/utils/open-computer-use-bundle.cjs').configure(config, __dirname);
 
+if (privateDesktopSigning) {
+  const scoped = require('../../scripts/deploy/macos-signing-keychain.cjs').signingEnvironment();
+  const hook = require.resolve('./scripts/utils/macos-signing-hook.cjs');
+  if (config.mac?.sign && config.mac.sign !== hook) throw new Error('Conflicting Desktop native signing hook');
+  config.mac = { ...(config.mac || baseConfig.mac || {}), sign: hook, identity: scoped.CSC_NAME.replace('Developer ID Application: ', '') };
+}
 module.exports = config;

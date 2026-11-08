@@ -47,12 +47,7 @@ function resolveSigningIdentity() {
 }
 
 function resolveCodesignKeychain() {
-  const configured = (process.env.CSC_KEYCHAIN || '').trim();
-  if (configured) {
-    return configured.replace(/^~(?=$|\/)/, process.env.HOME || '~');
-  }
-  const home = process.env.HOME || '';
-  return home ? path.join(home, 'Library', 'Keychains', 'login.keychain-db') : null;
+  return require('./utils/managed-macos-signing-keychain').signingEnvironment().CSC_KEYCHAIN;
 }
 
 function hasExpectedSignature(targetPath, identity) {
@@ -128,7 +123,7 @@ function signIfConfigured(targetPath, label = 'helper') {
   });
   if (result.error?.code === 'ETIMEDOUT') {
     throw new Error(
-      `Signing ${label} timed out after five minutes. Retry the Pipeline build with the assigned guest available to approve the matching keychain prompt.`
+      `Signing ${label} timed out after five minutes. The unattended signing context did not complete; no interactive approval is supported.`
     );
   }
   if (result.error) {
