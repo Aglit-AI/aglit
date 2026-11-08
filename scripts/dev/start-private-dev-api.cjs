@@ -133,8 +133,41 @@ async function start() {
     '--local-upstream', origins.appHost, '--upstream-protocol', 'https', '--log-level', 'log'],
   {cwd: state, env: {...process.env, WRANGLER_SEND_METRICS: 'false'}, stdio: 'inherit'});
   let shuttingDown = false;
+  let checkingHealth = false, healthFailures = 0, healthReady = false;
+  const healthStartedAt = Date.now();
+  const inspectHealth = async () => {
+    if (shuttingDown || checkingHealth) return;
+    checkingHealth = true;
+    try {
+      const response = await fetch('http://127.0.0.1:58887/health', {
+        headers: {Host: origins.appHost}, signal: AbortSignal.timeout(5000),
+      });
+      const health = await response.json();
+      if (response.status !== 200 || health.status !== 'healthy' || health.environment !== 'development')
+        throw Error('Development API health unavailable');
+      if (healthFailures) console.log('[dev-api-health] Public API recovered; original worker retained');
+      else if (!healthReady) console.log('[dev-api-health] Public API ready; checking every 30 seconds');
+      healthReady = true; healthFailures = 0;
+    } catch {
+      if (shuttingDown || Date.now() - healthStartedAt < 90000) return;
+      healthFailures++;
+      console.error('[dev-api-health] Public API readiness failed (' + healthFailures + '/3)');
+      if (healthFailures >= 3) {
+        // Stop only this launcher's child. launchd owns recovery; persistent
+        // signing keys, accounts and Worker storage stay in their original paths.
+        shuttingDown = true;
+        console.error('[dev-api-health] Stopping original Worker for supervised recovery');
+        worker.kill('SIGTERM');
+      }
+    } finally { checkingHealth = false; }
+  };
+  const healthTimer = setInterval(inspectHealth, 30000);
+  healthTimer.unref();
+  const initialHealthTimer = setTimeout(inspectHealth, 1000);
+  initialHealthTimer.unref();
   const cleanup = async () => {
     shuttingDown = true;
+    clearInterval(healthTimer); clearTimeout(initialHealthTimer);
     await email?.stop();
     for (const file of runtimeEnvFiles) fs.rmSync(file, {force: true});
   };
