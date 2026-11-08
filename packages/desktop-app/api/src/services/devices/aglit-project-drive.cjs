@@ -155,6 +155,55 @@ class AglitProjectDrive {
     await alias(path.join(base,'source'),locations.source);
   }
   groupFile(owner,group) { return path.join(this.privateRoot,'projects',hash(owner+'\0'+group)+'.json'); }
+  async ownershipBindings() {
+    const directory=path.join(this.privateRoot,'projects'),bindings=[];
+    if(!await stat(directory))return bindings;
+    for(const name of await fs.readdir(directory)) {
+      if(!/^[a-f0-9]{64}\.json$/.test(name))continue;
+      const saved=await read(path.join(directory,name));
+      if(!saved||typeof saved.owner!=='string'||!saved.owner||typeof saved.source!=='string'||!path.isAbsolute(saved.source)||saved.inode!=null&&!/^\d+:\d+$/.test(saved.inode))throw Error('Invalid drive source ownership');
+      let inode=saved.inode;
+      if(inode==null) {
+        const current=await fs.stat(saved.source,{bigint:true}).catch(error=>{if(error.code==='ENOENT')return null;throw error;});
+        inode=current?String(current.dev)+':'+String(current.ino):null;
+      }
+      bindings.push({...saved,inode});
+    }
+    return bindings;
+  }
+  async sourceOwnership(owner,source,bindings) {
+    const nested=(parent,child)=>{const relative=path.relative(parent,child);return !relative||relative!=='..'&&!relative.startsWith('..'+path.sep)&&!path.isAbsolute(relative);};
+    let own=bindings.some(value=>value.owner===owner&&nested(value.source,source));
+    if(bindings.some(value=>value.owner!==owner&&(nested(value.source,source)||nested(source,value.source))))return {own,foreign:true};
+    const byInode=new Map(bindings.map(value=>[value.inode,value.owner]));
+    for(let current=source,depth=0;;depth++) {
+      if(depth>128)throw Error('Drive source ownership depth exceeds its bound');
+      const info=await fs.stat(current,{bigint:true}),inode=String(info.dev)+':'+String(info.ino);
+      const matches=bindings.filter(value=>value.inode===inode);
+      if(matches.some(value=>value.owner!==owner))return {own,foreign:true};
+      if(byInode.get(inode)===owner)own=true;
+      const claim=await read(path.join(this.privateRoot,'sources',hash(inode)+'.json'));
+      if(claim) {
+        if(typeof claim.owner!=='string'||!claim.owner||claim.inode!==inode)throw Error('Invalid drive source ownership claim');
+        if(claim.owner!==owner)return {own,foreign:true};
+        own=true;
+      }
+      const parent=path.dirname(current);if(parent===current)break;current=parent;
+    }
+    return {own,foreign:false};
+  }
+  async claimSource(owner,source) {
+    if(!await stat(source))return;
+    source=await fs.realpath(source);
+    if((await this.sourceOwnership(owner,source,await this.ownershipBindings())).foreign)throw Error('Project source belongs to another account');
+    const info=await fs.stat(source,{bigint:true}),inode=String(info.dev)+':'+String(info.ino);
+    const file=path.join(this.privateRoot,'sources',hash(inode)+'.json');await directory(path.dirname(file));
+    try {await fs.writeFile(file,JSON.stringify({owner,inode}),{flag:'wx',mode:0o600});}
+    catch(error) {
+      if(error.code!=='EEXIST')throw error;
+      const saved=await read(file);if(saved?.owner!==owner||saved.inode!==inode)throw Error('Project source belongs to another account');
+    }
+  }
   async groupAt(owner,source) {
     const dir=path.join(this.privateRoot,'projects');if(!await stat(dir))return null;
     const real=await fs.realpath(source),s=await fs.stat(real,{bigint:true});
@@ -168,11 +217,13 @@ class AglitProjectDrive {
   }
   async entries(owner) {
     await directory(this.root);const entries=[],compatibility=new Set();
-    const projects=path.join(this.privateRoot,'projects');
-    if(await stat(projects))for(const name of await fs.readdir(projects)) {
-      if(!/^[a-f0-9]{64}\.json$/.test(name))continue;
-      const saved=await read(path.join(projects,name));
-      if(saved?.owner===owner)for(const alias of saved.aliases||[])compatibility.add(alias);
+    const bindings=await this.ownershipBindings();let unresolvedForeign=false;
+    for(const saved of bindings) {
+      if(saved.owner===owner)for(const alias of saved.aliases||[])compatibility.add(alias);
+      else {
+        const current=await fs.stat(saved.source,{bigint:true}).catch(error=>{if(error.code==='ENOENT')return null;throw error;});
+        if(!current||String(current.dev)+':'+String(current.ino)!==saved.inode)unresolvedForeign=true;
+      }
     }
     for(const entry of await fs.readdir(this.root,{withFileTypes:true})) {
       if(entry.name.startsWith('.') || entry.name==='folder-sync' || !entry.isDirectory()&&!entry.isSymbolicLink())continue;
@@ -183,6 +234,10 @@ class AglitProjectDrive {
       try {source=await fs.realpath(visible);s=await fs.stat(source);}catch(error){if(['ENOENT','ELOOP'].includes(error.code))continue;throw error;}
       if(!s.isDirectory() || process.getuid && s.uid!==process.getuid())continue;
       if(source===path.parse(source).root || source===path.dirname(this.root) || source===this.root || source.startsWith(this.privateRoot+path.sep) || ['.aglit-ai','.ssh','.gnupg','.aws','.azure','.kube','.codex','.claude','.config','Library','AppData'].some(name=>{const root=path.join(path.dirname(this.root),name);return source===root||source.startsWith(root+path.sep);}))continue;
+      const ownership=await this.sourceOwnership(owner,source,bindings);
+      // A missing foreign source may have been renamed, including with its
+      // parent. Unknown folders are not implicit consent to share its bytes.
+      if(ownership.foreign||unresolvedForeign&&!ownership.own)continue;
       entries.push({name:entry.name,path:source});
     }
     return entries;
@@ -193,13 +248,15 @@ class AglitProjectDrive {
   async prepareNow(record,locations,busy,ignored) {
     const cacheKey=record.scope.ownerId+'\0'+record.employeeId+'\0'+record.folder.id;
     const signature=JSON.stringify(record.folder),cached=this.resolved.get(cacheKey);
-    if(cached?.signature===signature)return cached.source;
+    if(cached?.signature===signature){await this.claimSource(record.scope.ownerId,cached.source);return cached.source;}
+    if(record.folder.path)await this.claimSource(record.scope.ownerId,record.folder.path);
     const folder=record.folder,group=folder.account_group_id;
     await this.ensureReplicaSource(record,locations);
     const pinned=await fs.realpath(locations.source).catch(error=>{if(error.code==='ENOENT')return null;throw error;});
     const retainedSource=(this.pinnedSources.has(pinned)||this.isReplicaPath(pinned,record.employeeId,folder.id))?pinned:null;
     if(!group)return retainedSource||folder.path||locations.source;
     const file=this.groupFile(record.scope.ownerId,group),previous=await read(file);
+    if(previous?.source)await this.claimSource(record.scope.ownerId,previous.source);
     if(!folder.enabled&&!previous)return retainedSource||folder.path||locations.source;
     if(busy&&previous&&await stat(previous.source))return previous.source;
     const name=projectFolderName(folder.name),visible=path.join(this.root,name),aliases=[...(previous?.aliases||[])],sourceAliases=[...(previous?.sourceAliases||[])];
@@ -274,6 +331,7 @@ class AglitProjectDrive {
       if(link?.isSymbolicLink() && await fs.realpath(old).catch(()=>null)!==source)await fs.unlink(old);
       await alias(source,old);
     }
+    await this.claimSource(record.scope.ownerId,source);
     const s=await fs.stat(source,{bigint:true});
     await write(file,{...claim,name,visible,source,sourceAliases,aliases:aliases.filter(value=>value!==visible),inode:String(s.dev)+':'+String(s.ino)});
     this.resolved.set(cacheKey,{signature,source});return source;
