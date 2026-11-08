@@ -1556,10 +1556,10 @@ JSON.stringify(app ? {
       } catch { return { success: false, message: 'System prompt process identity unavailable.' }; }
     }
 
-    if (request.systemPrompt && appId === 'com.apple.SecurityAgent') {
+    if (request.systemPrompt) {
       try {
         const result = JSON.parse(await this.executeJXA(buildNativeSystemPromptTreeScript({
-          pid: request.processId!, windowId: request.windowId!, maxDepth: Math.max(1, Math.min(request.maxDepth ?? 7, 10)),
+          appId, pid: request.processId!, windowId: request.windowId!, maxDepth: Math.max(1, Math.min(request.maxDepth ?? 7, 10)),
         }), 6000)) as { windowId: number; tree: AccessibilityTreeNode };
         if (result.windowId !== request.windowId || !result.tree) throw Error('Original system prompt unavailable');
         return { success: true, appId, windowId: result.windowId, tree: result.tree, localAccount };
@@ -2786,7 +2786,7 @@ function transformAppleScriptMenuStructure(result: string, maxDepth: number): Me
 
 
 /** System Events omits SecurityAgent's protected windows. Read the original CG window through native AX. */
-function buildNativeSystemPromptTreeScript(target: { pid: number; windowId: number; maxDepth: number }): string {
+function buildNativeSystemPromptTreeScript(target: { appId: string; pid: number; windowId: number; maxDepth: number }): string {
   return String.raw`
 ObjC.import('Foundation');
 ObjC.import('AppKit');
@@ -2846,9 +2846,13 @@ function node(element, depth) {
 function inspect() {
   if (!$.AXIsProcessTrusted()) throw Error('Accessibility unavailable');
   const identity = $.NSRunningApplication.runningApplicationWithProcessIdentifier(target.pid);
-  if (!identity || ObjC.unwrap(identity.bundleIdentifier) !== 'com.apple.SecurityAgent' ||
-      ObjC.unwrap(identity.executableURL.path) !== '/System/Library/Frameworks/Security.framework/Versions/A/MachServices/SecurityAgent.bundle/Contents/MacOS/SecurityAgent')
-    throw Error('Original SecurityAgent required');
+  const executables = {
+    'com.apple.SecurityAgent': '/System/Library/Frameworks/Security.framework/Versions/A/MachServices/SecurityAgent.bundle/Contents/MacOS/SecurityAgent',
+    'com.apple.Passwords': '/System/Applications/Passwords.app/Contents/MacOS/Passwords',
+  };
+  if (!executables[target.appId] || !identity || ObjC.unwrap(identity.bundleIdentifier) !== target.appId ||
+      ObjC.unwrap(identity.executableURL.path) !== executables[target.appId])
+    throw Error('Original Apple system prompt required');
   const app = $.AXUIElementCreateApplication(target.pid);
   $.AXUIElementSetMessagingTimeout(app, 0.1);
   const matches = children(attribute(app, 'AXWindows'), 8).filter(window => {
@@ -2856,6 +2860,27 @@ function inspect() {
     return $._AXUIElementGetWindow(window, number) === 0 && Number(number[0]) === target.windowId;
   });
   if (matches.length !== 1) throw Error('Original system prompt window unavailable');
+  if (target.appId === 'com.apple.Passwords') {
+    // Do not enumerate an unlocked vault or read an editable/secure AXValue.
+    // The observed lock layout contains groups, static labels and one secure field.
+    const labels = [];
+    let secure = 0, unsupported = false, count = 0;
+    function lockLayout(element, depth) {
+      if (++count > 60) throw Error('Passwords lock layout limit');
+      const role = text(attribute(element, 'AXRole'));
+      const subrole = text(attribute(element, 'AXSubrole'));
+      if (subrole === 'AXSecureTextField') { secure++; return; }
+      if (role === 'AXStaticText') { labels.push(element); return; }
+      if (['AXSplitGroup', 'AXTable', 'AXOutline', 'AXCollection', 'AXTextArea', 'AXTextField'].includes(role)) {
+        unsupported = true; return;
+      }
+      if (depth < 3 && ['AXWindow', 'AXGroup'].includes(role))
+        children(attribute(element, 'AXChildren'), 40).forEach(child => lockLayout(child, depth + 1));
+    }
+    lockLayout(matches[0], 0);
+    if (unsupported || secure !== 1 || !labels.some(element => text(attribute(element, 'AXValue')) === 'Passwords Is Locked'))
+      return { windowId: target.windowId, tree: { role: 'AXWindow', title: 'Passwords', children: [] } };
+  }
   return { windowId: target.windowId, tree: node(matches[0], 1) };
 }
 JSON.stringify(inspect());

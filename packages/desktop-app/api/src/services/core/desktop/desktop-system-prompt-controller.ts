@@ -9,6 +9,7 @@ export type SystemPromptScope = { employeeId: string; sessionId: string };
 export type SystemPromptCredential = { username: string; password: string };
 export type SystemPromptResult = {
   status: string;
+  native_stage?: "inventory" | "observation" | "capture" | "recheck";
   challenge_id?: string;
   expires_at?: string;
   screenshotPath?: string;
@@ -256,11 +257,13 @@ export class DesktopSystemPromptController {
     const inspection = Symbol(),
       scopeKey = this.key(scope);
     this.inspections.set(scopeKey, inspection);
+    let stage: NonNullable<SystemPromptResult["native_stage"]> = "inventory";
     try {
       const windows = (await this.desktop.getWindows()).filter((window) =>
         supportedApps.has(window.appId),
       );
       if (windows.length > 8) return { status: "ambiguous_prompt" };
+      stage = "observation";
       const matches: Snapshot[] = [];
       for (const window of windows) {
         signal?.throwIfAborted();
@@ -282,12 +285,14 @@ export class DesktopSystemPromptController {
         return { status: "execution_cancelled" };
       // Capture only the inspected window; never substitute a full desktop or
       // a different prompt. Recheck its identity after the native capture.
+      stage = "capture";
       let screenshotPath: string | undefined;
       try {
         screenshotPath = await this.desktop.captureSystemPromptFrame(scope, matches[0].prompt) ?? undefined;
       } catch { /* Inspection remains usable when window capture is unavailable. */ }
       await authorize();
       signal?.throwIfAborted();
+      stage = "recheck";
       const current = await this.current(matches[0]);
       if (!current || current.fingerprint !== matches[0].fingerprint ||
           this.inspections.get(scopeKey) !== inspection) return { status: "stale_challenge" };
@@ -324,6 +329,7 @@ export class DesktopSystemPromptController {
     } catch {
       return {
         status: signal?.aborted ? "execution_cancelled" : "native_unavailable",
+        native_stage: stage,
       };
     } finally {
       if (this.inspections.get(scopeKey) === inspection)

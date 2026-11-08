@@ -112,6 +112,17 @@ export function executeComputerUseControl(request: ControlRequest): Promise<unkn
 }
 
 async function dispatch(request: ControlRequest): Promise<unknown> {
+  if((request.body as {action?:unknown}|undefined)?.action==='owner-passwords-bootstrap'){
+    const input=request.body as Record<string,string>;
+    if(request.method!=='POST'||request.path!==COMPUTER_USE_CONTROL_PATH||
+      Object.keys(request).some(key=>!['method','path','body','params','headers'].includes(key))||
+      [request.params,request.headers].some(value=>value!==undefined&&(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length))||
+      Object.keys(input).some(key=>!['action','pipe','username','hardware_uuid'].includes(key))||
+      Object.values(input).some(value=>typeof value!=='string'))throw Error('Invalid owner native bootstrap request');
+    const {bootstrapOriginalHostPasswords}=await import('./original-host-passwords-bootstrap');
+    return bootstrapOriginalHostPasswords(input);
+  }
+
   // The existing native SDK handshake admits only this closed read-only action
   // on an ordinary original runtime; Computer Use mutation mode guards remain below.
   if((request.body as {action?:unknown}|undefined)?.action==='pipelines-cli-acceptance'){

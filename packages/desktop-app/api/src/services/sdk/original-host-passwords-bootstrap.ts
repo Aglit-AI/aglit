@@ -1,0 +1,76 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { container } from 'tsyringe';
+import { DesktopService } from '../core/desktop-automation-service';
+import { PathManager } from '../../utils/path-manager';
+
+let active = false;
+/** Private native SDK only. Credential bytes travel once through an owner FIFO. */
+export async function bootstrapOriginalHostPasswords(input: Record<string,string>) {
+  if (active || process.platform !== 'darwin' || !process.versions.electron ||
+      process.env.AGLIT_LOCAL_GUEST === '1' ||
+      !/^[A-F0-9-]{36}$/.test(input.hardware_uuid ?? '') ||
+      input.username !== os.userInfo().username ||
+      !/^owner-passwords-[a-f0-9-]{36}\.fifo$/.test(input.pipe ?? ''))
+    throw Error('Original signed host and owner FIFO required');
+  active = true;
+  const scope = {employeeId:'owner-native-passwords-bootstrap',sessionId:input.pipe.slice(0,-5)};
+  const deadline = Date.now()+30000;
+  let descriptor: number | undefined;
+  let bytes: Buffer | undefined;
+  let secret = '';
+  let desktop: DesktopService | undefined;
+  const authorize = async () => {
+    if (Date.now()>deadline || os.userInfo().username!==input.username)
+      throw Error('Original host changed');
+    const hardware=execFileSync('/usr/sbin/ioreg',['-rd1','-c','IOPlatformExpertDevice'],{encoding:'utf8',timeout:3000});
+    if (!hardware.includes('"IOPlatformUUID" = "'+input.hardware_uuid+'"'))
+      throw Error('Original host changed');
+  };
+  try {
+    await authorize();
+    desktop=container.resolve<DesktopService>('DesktopService');
+    const challenge=await desktop.inspectSystemPrompt(scope,authorize);
+    if(challenge.status!=='pending'||!challenge.challenge_id||
+        challenge.prompt?.app_id!=='com.apple.Passwords'||
+        challenge.prompt.credential_type!=='system'||!challenge.prompt.requires_authentication||
+        !challenge.prompt.text.includes('Passwords Is Locked'))
+      return {status:challenge.status,credentialConsumed:false};
+    const directory=fs.realpathSync(path.join(PathManager.getUserDataPath(),'ipc'));
+    const folder=fs.statSync(directory);
+    if(folder.uid!==process.getuid?.() || (folder.mode&0o077)!==0)
+      throw Error('Owner-private IPC directory required');
+    const filename=path.join(directory,input.pipe);
+    const initial=fs.lstatSync(filename);
+    if(!initial.isFIFO()||initial.uid!==process.getuid?.()||(initial.mode&0o777)!==0o600||
+        initial.nlink!==1||Date.now()-initial.mtimeMs>30000)
+      throw Error('Fresh owner-private FIFO required');
+    descriptor=fs.openSync(filename,fs.constants.O_RDONLY|fs.constants.O_NONBLOCK|fs.constants.O_NOFOLLOW);
+    const opened=fs.fstatSync(descriptor);
+    if(!opened.isFIFO()||opened.ino!==initial.ino||opened.dev!==initial.dev)
+      throw Error('Original FIFO changed');
+    // One consumer; unlink immediately so no later request can reuse this pipe.
+    fs.unlinkSync(filename);
+    bytes=Buffer.alloc(2049);let length=0;
+    while(Date.now()<deadline){
+      let count=0;
+      try{count=fs.readSync(descriptor,bytes,length,bytes.length-length,null);}
+      catch(error){if((error as NodeJS.ErrnoException).code!=='EAGAIN')throw error;}
+      if(count>0){length+=count;if(length>2048)throw Error('Bounded credential required');}
+      else if(length>0)break;
+      await new Promise(resolve=>setTimeout(resolve,25));
+    }
+    secret=bytes.subarray(0,length).toString('utf8');bytes.fill(0);
+    if(!secret||secret.length>512||/[\x00-\x1f\x7f]/.test(secret))throw Error('Invalid protected credential');
+    await authorize();
+    let consumed=false;
+    const result=await desktop.respondSystemPrompt(scope,challenge.challenge_id,'allow_once',authorize,async()=>{
+      if(consumed)throw Error('Credential already consumed');consumed=true;
+      return {username:input.username,password:secret};
+    });
+    return {status:result.status,credentialConsumed:consumed};
+  }catch{return {status:'protected_passwords_bootstrap_failed',credentialValuesLogged:false};}
+  finally{secret='';bytes?.fill(0);if(descriptor!==undefined)fs.closeSync(descriptor);desktop?.closeSystemPrompts(scope);active=false;}
+}
