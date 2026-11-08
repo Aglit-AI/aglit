@@ -49,7 +49,7 @@ async function supervise(file) {
       NX_CACHE_DIRECTORY:path.join(runtimeCache,'nx'),NX_WORKSPACE_DATA_DIRECTORY:path.join(runtimeCache,'nx-workspace'),
       NODE_COMPILE_CACHE:path.join(runtimeCache,'node'),NX_SKIP_NX_CACHE:'false'};
     if(plan.cliAcceptanceControlPath!==undefined){
-      if(plan.script!=='deploy'||path.relative(plan.buildDirectory,plan.cwd).split(path.sep).join('/')!=='packages/cli'||typeof plan.cliAcceptanceControlPath!=='string'||!path.isAbsolute(plan.cliAcceptanceControlPath)||path.basename(plan.cliAcceptanceControlPath)!=='sdk-ipc.json'||path.basename(path.dirname(plan.cliAcceptanceControlPath))!=='ipc')throw Error('Invalid original CLI acceptance SDK context');
+      if(!(['deploy','deploy:verify-production'].includes(plan.script)&&path.relative(plan.buildDirectory,plan.cwd).split(path.sep).join('/')==='packages/cli'||['deploy:staging','deploy:staging-check','deploy:staging-verify'].includes(plan.script)&&['packages/desktop-app','packages/cli'].includes(path.relative(plan.buildDirectory,plan.cwd).split(path.sep).join('/')))||typeof plan.cliAcceptanceControlPath!=='string'||!path.isAbsolute(plan.cliAcceptanceControlPath)||path.basename(plan.cliAcceptanceControlPath)!=='sdk-ipc.json'||path.basename(path.dirname(plan.cliAcceptanceControlPath))!=='ipc')throw Error('Invalid original CLI acceptance SDK context');
       environment.AGLIT_SDK_IPC_CONFIG_PATH=plan.cliAcceptanceControlPath;
     }
     let flush,progress;
