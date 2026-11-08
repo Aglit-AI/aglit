@@ -13,6 +13,7 @@ const {AglitDriveReplicaSourceConflict}=require('./aglit-project-drive.cjs');
 const BLOCK = 64 * 1024;
 const syncEngineTimingEnabled=process.env.NODE_ENV==='development'&&Boolean(process.env.AGLIT_DEV_SOURCE_ROOT);
 let syncEngineTimingWindow=0,syncEngineTimingCount=0;
+let syncEnginePerfObserved=false;
 function reportSyncEnginePhase(phase,started,counts={}) {
   if(!syncEngineTimingEnabled)return;
   const elapsedMs=Math.round(performance.now()-started);
@@ -22,6 +23,13 @@ function reportSyncEnginePhase(phase,started,counts={}) {
   const event={phase,elapsedMs};
   for(const key of ['offered','peers','selected','requestedBlocks','sentBlocks'])
     if(Number.isSafeInteger(counts[key])&&counts[key]>=0&&counts[key]<=100000)event[key]=counts[key];
+  // Prove one real completed capture in the existing performance sink even
+  // when Electron intentionally filters info-level console output.
+  if(phase==='capture'&&!syncEnginePerfObserved&&process.env.AGLIT_DEV_USER_DATA_PATH){
+    syncEnginePerfObserved=true;
+    void fs.appendFile(path.join(process.env.AGLIT_DEV_USER_DATA_PATH,'logs','perf.log'),
+      JSON.stringify({event:'DevFolderSyncPhase',phase,elapsedMs})+'\n','utf8').catch(()=>{syncEnginePerfObserved=false;});
+  }
   console.info('[FolderSyncEngineTiming]',event);
 }
 if(syncEngineTimingEnabled)console.info('[FolderSyncEngineTiming]',{phase:'engine-loaded',elapsedMs:0});
