@@ -32,9 +32,11 @@ function rewriteWorkspaceDynamicImports(source,filename){
 function installNativeSourceModuleLoader(sourceRoot){
  if(!path.isAbsolute(sourceRoot)||fs.realpathSync(sourceRoot)!==sourceRoot)
   throw Error('Canonical native source root required');
- const installedAt=clock(),metrics={modules:0,readMs:0,rewriteMs:0,transformMs:0};
+ const installedAt=clock(),metrics={modules:0,readMs:0,rewriteMs:0,transformMs:0,evaluateMs:0};
+ const loads=[],slowModules=[];
  let report;
- const snapshot=()=>Object.fromEntries(Object.entries({...metrics,compilerDependencyMs,elapsedMs:clock()-installedAt}).map(([key,value])=>[key,Math.round(value)]));
+ const snapshot=()=>({...Object.fromEntries(Object.entries({...metrics,compilerDependencyMs,elapsedMs:clock()-installedAt}).map(([key,value])=>[key,Math.round(value)])),
+  slowModules:slowModules.map(value=>({module:value.module,evaluateMs:Math.round(value.evaluateMs)}))});
  const scheduleReport=()=>{
   if(report||process.type!=='browser')return;
   report=setTimeout(()=>{report=undefined;console.info('[NativeSourceLoader]',JSON.stringify(snapshot()));},250);
@@ -49,14 +51,24 @@ function installNativeSourceModuleLoader(sourceRoot){
     if(!previous)throw Error('Source module outside the registered workspace');
     return previous(module,filename);
    }
-   let phase=clock();
-   const input=fs.readFileSync(filename,'utf8');metrics.readMs+=clock()-phase;
-   phase=clock();const source=rewriteWorkspaceDynamicImports(input,filename);metrics.rewriteMs+=clock()-phase;
-   phase=clock();const result=esbuild.transformSync(source,{loader:extension==='.tsx'?'tsx':'ts',
-    sourcefile:filename,format:'cjs',platform:'node',target:'node20',sourcemap:'inline',
-    tsconfigRaw:{compilerOptions:{experimentalDecorators:true,esModuleInterop:true}},logLevel:'silent'});
-   metrics.transformMs+=clock()-phase;metrics.modules++;scheduleReport();
-   module._compile(result.code,filename);
+   const frame={started:clock(),childrenMs:0,compilerMs:0};loads.push(frame);
+   try{
+    let phase=clock();
+    const input=fs.readFileSync(filename,'utf8');let duration=clock()-phase;metrics.readMs+=duration;frame.compilerMs+=duration;
+    phase=clock();const source=rewriteWorkspaceDynamicImports(input,filename);duration=clock()-phase;metrics.rewriteMs+=duration;frame.compilerMs+=duration;
+    phase=clock();const result=esbuild.transformSync(source,{loader:extension==='.tsx'?'tsx':'ts',
+     sourcefile:filename,format:'cjs',platform:'node',target:'node20',sourcemap:'inline',
+     tsconfigRaw:{compilerOptions:{experimentalDecorators:true,esModuleInterop:true}},logLevel:'silent'});
+    duration=clock()-phase;metrics.transformMs+=duration;frame.compilerMs+=duration;metrics.modules++;
+    module._compile(result.code,filename);
+   }finally{
+    const duration=clock()-frame.started,evaluateMs=Math.max(0,duration-frame.childrenMs-frame.compilerMs);
+    metrics.evaluateMs+=evaluateMs;loads.pop();
+    if(loads.length)loads[loads.length-1].childrenMs+=duration;
+    slowModules.push({module:relative.split(path.sep).join('/'),evaluateMs});
+    slowModules.sort((a,b)=>b.evaluateMs-a.evaluateMs);if(slowModules.length>6)slowModules.length=6;
+    scheduleReport();
+   }
   };
  }
 }
