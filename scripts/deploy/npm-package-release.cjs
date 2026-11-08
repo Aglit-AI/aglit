@@ -5,7 +5,7 @@ const fs = require('node:fs'), os = require('node:os'), path = require('node:pat
 const {spawnSync} = require('node:child_process');
 const {createRequire} = require('node:module');
 const root = path.resolve(__dirname, '../..');
-const files = ['README.md', 'bin/aglit.cjs', 'bin/aglit-mini-computer.cjs', 'src/mini-computer-installation.cjs', 'package.json', 'src/application-updates.cjs', 'src/browser-setup.cjs', 'src/control.cjs', 'src/command-groups.cjs', 'src/setup-account.cjs', 'src/setup-readiness.cjs', 'src/ssh.cjs', 'src/ssh-proxy.cjs', 'src/extract.cjs', 'src/installation.cjs', 'src/launcher.cjs', 'src/startup.cjs', 'src/model-connections.cjs', 'src/mac-audio.cjs', 'src/runtime-download.cjs', 'src/environment.cjs', 'src/staging-directory.cjs', 'src/ui.cjs', 'src/update-channels.cjs', 'src/update-worker.cjs', 'src/updates.cjs'];
+const files = ['README.md', 'bin/aglit.cjs', 'bin/aglit-mini-computer.cjs', 'src/mini-computer-installation.cjs', 'package.json', 'src/application-updates.cjs', 'src/browser-setup.cjs', 'src/control.cjs', 'src/command-groups.cjs', 'src/setup-account.cjs', 'src/setup-readiness.cjs', 'src/ssh.cjs', 'src/ssh-proxy.cjs', 'src/extract.cjs', 'src/installation.cjs', 'src/launcher.cjs', 'src/startup.cjs', 'src/model-connections.cjs', 'src/native-codex.cjs', 'src/native-codex-harness.cjs', 'src/mac-audio.cjs', 'src/runtime-download.cjs', 'src/environment.cjs', 'src/staging-directory.cjs', 'src/ui.cjs', 'src/update-channels.cjs', 'src/update-worker.cjs', 'src/updates.cjs'];
 const registry = 'https://registry.npmjs.org/';
 const privacy = require('./release-privacy-policy.cjs');
 function need(value, code) { if (!value) throw Object.assign(Error(code), {code}); }
@@ -31,6 +31,12 @@ function stagingVersion(core, revision, platform, iteration) {
 function prepare(directory, {revision, bootstrap = false} = {}) {
   need(revision === undefined || /^[a-f0-9]{40}$/.test(revision), 'RELEASE_SOURCE_REVISION');
   const source = path.join(root, 'packages/cli');
+  // Verify the same policy for both live-source and closed revision packages.
+  const readPolicy = name => revision ? run('git', ['show', revision + ':' + name], {cwd: root}) : fs.readFileSync(path.join(root, name), 'utf8');
+  const expectedValidator = require('../sync/sync-native-codex-cli.cjs').render(
+    readPolicy('packages/desktop-app/api/src/services/provider/codex-memory-harness.ts'),
+    JSON.parse(readPolicy('packages/runtime-api/provider/codex-release.json')));
+  need(readPolicy('packages/cli/src/native-codex-harness.cjs').replace(/\r\n/g, '\n') === expectedValidator, 'RELEASE_NATIVE_CODEX_VALIDATOR_STALE');
   for (const name of files) {
     const file = path.join(source, name), stat = fs.lstatSync(file);
     need(stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1 && stat.size <= 1024**2, 'RELEASE_SOURCE_FILE');

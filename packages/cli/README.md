@@ -353,3 +353,24 @@ name uses the folder name. `rename_project` requires an absolute `path` and the
 new `name`, preserving the same group ID. Use `get_team_projects` to list shared
 projects and local paths. Normal account, device and tool approval boundaries
 apply to MCP calls.
+
+## Codex with shared native memories
+
+Use the selected Aglit profile's native Codex entry:
+
+```sh
+aglit codex --help
+aglit codex memories share
+aglit codex
+```
+
+Start that Aglit profile and sign in first. The first `memories share` action
+binds the original global Codex memory home to the signed-in account. New
+standalone sessions enable native memory retrieval and learning; ordinary
+upstream idle, quota and opt-out rules still apply. Existing user `CODEX_HOME`,
+working directory and provider authentication are preserved.
+
+Codex arguments after `codex` pass through directly, including `--help`, model
+options and commands. Select another installation before the command with
+`aglit --environment dev codex ...`. The command requires that profile's
+accepted complete native harness and uses its private memory backend.
