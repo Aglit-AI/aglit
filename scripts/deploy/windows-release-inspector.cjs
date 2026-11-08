@@ -85,7 +85,7 @@ function parseInspectionFailure(stderr,prefix='GitHub release rejected',depth=0)
  try{
   need(['GitHub release rejected','Native guest privacy rejected'].includes(prefix));
   const text=Buffer.isBuffer(stderr)?stderr.toString('utf8'):stderr;need(typeof text==='string'&&Buffer.byteLength(text)<=4096);
-  const lines=text.trimEnd().split(/\r?\n/),last=lines.pop(),match=new RegExp('^'+prefix+': ([a-z-]{1,64})$').exec(last);need(match&&lines.length<=2);
+  const lines=text.trimEnd().split(/\r?\n/),last=lines.pop(),match=new RegExp('^'+prefix+': ([a-z0-9-]{1,64})$').exec(last);need(match&&lines.length<=2);
   const category=match[1];let diagnostic=null;
   const electron=lines[0]?.startsWith('Windows Electron proof failure: ')?windowsElectronFailureDiagnostic(lines.shift(),category):null;need(lines.length<=1);
   if(lines.length&&lines[0].startsWith('Windows guardian failure: ')){
@@ -137,6 +137,23 @@ const environment=given=>{
  const env=Object.fromEntries(['PATH','SystemRoot','ProgramFiles','TEMP','TMP','TMPDIR','LANG','LC_ALL','AGLIT_NATIVE_ELICITATION_TYPESCRIPT'].filter(k=>given[k]!==undefined).map(k=>[k,given[k]]));
  env.PATH=path.dirname(process.execPath)+path.delimiter+(env.PATH||'');return env;
 };
+// Match the scanner's existing full-7-Zip availability requirement before the
+// expensive ZIP pass. This is not an installer/payload proof or a tool substitute.
+function archivePrerequisite(script,args,options){
+ if(script!=='scan-github-release.py')return;
+ checkedArgs(script,args);need(options&&Object.keys(options).every(key=>['env','input'].includes(key)));
+ const env=environment(options.env||process.env);
+ const code="import os,pathlib,shutil,sys; program=shutil.which('7z') or str(pathlib.Path(os.environ.get('ProgramFiles','C:/Program Files'),'7-Zip/7z.exe')); sys.exit(0 if pathlib.Path(program).is_file() else 3)";
+ let result;
+ try{result=spawnSync('python',['-I','-B','-c',code],{cwd:ROOT,env,encoding:'utf8',stdio:['ignore','pipe','pipe'],windowsHide:true,timeout:30000,maxBuffer:4096});}
+ catch(cause){const error=Error('Native Windows archive prerequisite unavailable');annotateInspectionFailure(error,script,'guardian-process','launch',cause);throw error;}
+ if(!result.error&&result.status===0&&!result.signal&&!result.stdout&&!result.stderr)return;
+ const error=Error('Native Windows archive prerequisite unavailable');
+ if(!result.error&&result.status===3&&!result.signal&&!result.stdout&&!result.stderr){
+  Object.defineProperty(error,'stderr',{value:Buffer.from('GitHub release rejected: native-7zip-required\n'),writable:true,configurable:true});
+ }else annotateInspectionFailure(error,script,'guardian-process','execution',result.error||error);
+ throw error;
+}
 const stamp=s=>[s.dev,s.ino,s.size,s.mtimeMs,s.ctimeMs,s.mode,s.nlink].join(':');
 function prepareOriginal(script,args,options){
  checkedArgs(script,args);need(options&&Object.keys(options).every(key=>['env','input'].includes(key))&&Buffer.byteLength(options.input||'')<=16*1024**2);
@@ -183,6 +200,7 @@ function prepareOriginal(script,args,options){
  }catch(error){for(const row of held)fs.closeSync(row.fd);throw error;}
 }
 function prepare(script,args,options){
+ archivePrerequisite(script,args,options);
  try{
   const owned=prepareOriginal(script,args,options);
   return {...owned,close(){try{return owned.close();}catch(error){annotateInspectionFailure(error,script,'source-custody',closePhases.includes(error.inspectionClosePhase)?error.inspectionClosePhase:'close');throw error;}}};
