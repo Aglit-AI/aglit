@@ -20,3 +20,30 @@ export async function requestMobileBootstrapSessionTransfer(
     console.info('[bootstrap] session transfer settled', { durationMs: Date.now() - startedAt });
   }
 }
+
+
+/** Keep the public-session deadline active until its body has been consumed. */
+export async function requestMobileBootstrapPublicSession(
+  client: ReturnType<typeof createMobilePublicApiClient>,
+  options: { headers?: Record<string, string>; credentials?: RequestCredentials } = {}
+) {
+  const startedAt = Date.now();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), BOOTSTRAP_SESSION_TRANSFER_TIMEOUT_MS);
+  try {
+    const response = await client.request('/users/me', {}, { ...options, signal: controller.signal });
+    let payload: { user?: { email?: unknown } } | null = null;
+    if (response.ok) {
+      try {
+        payload = await response.json();
+      } catch (error) {
+        // Preserve the existing malformed-body policy, but never hide a deadline.
+        if (controller.signal.aborted) throw error;
+      }
+    }
+    return { response, payload };
+  } finally {
+    clearTimeout(timer);
+    console.info('[bootstrap] public session settled', { durationMs: Date.now() - startedAt });
+  }
+}

@@ -1,5 +1,5 @@
 import { PUBLIC_SESSION_ID_STORAGE_KEY } from '../config/mobileStorageKeys';
-import { requestMobileBootstrapSessionTransfer } from './mobileBootstrapSessionTransfer';
+import { requestMobileBootstrapSessionTransfer, requestMobileBootstrapPublicSession as probeBootstrapPublicSession } from './mobileBootstrapSessionTransfer';
 import { mobileDeviceIdentityStorageKey } from '../utils/mobileDeviceIdentity';
 import { publicMobileSigningMaterial, publicMobileEncryptionMaterial } from '../utils/mobileWebViewSecurity';
 import { AppState, Platform } from 'react-native';
@@ -16,17 +16,6 @@ import {
   generateECDHKeyPair,
   generateEd25519KeyPair,
 } from '@aglit-ai/public-api-client/mobile-remote-session-client';
-
-// An unreachable private origin must not hold the native startup screen forever.
-const probeBootstrapPublicSession = (
-  client: ReturnType<typeof createMobilePublicApiClient>,
-  options: { headers?: Record<string, string>; credentials?: RequestCredentials } = {}
-) => {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 8000);
-  return client.request('/users/me', {}, { ...options, signal: controller.signal })
-    .finally(() => clearTimeout(timer));
-};
 
 const resolveMountedTargetDeviceId = (
   target: { deviceId?: unknown } | null | undefined,
@@ -529,7 +518,7 @@ true;
               );
               const pending = probeBootstrapPublicSession(client, { headers, credentials: 'omit' })
                 .then(
-                  response => ({ response }),
+                  result => result,
                   error => ({ error })
                 );
               return { client, headers, pending };
@@ -866,7 +855,7 @@ true;
               setIsRestoringSession(false);
               return;
             }
-            const payload = await response.json().catch(() => null);
+            const payload = probe.payload;
             const recoveredEmail =
               typeof payload?.user?.email === 'string' && payload.user.email.trim().length > 0
                 ? payload.user.email.trim().toLowerCase()
@@ -907,9 +896,8 @@ true;
             );
           try {
             const publicApiClient = createMobilePublicApiClient(apiBaseUrl);
-            const response = await probeBootstrapPublicSession(publicApiClient);
+            const { response, payload } = await probeBootstrapPublicSession(publicApiClient);
             if (response.ok) {
-              const payload = await response.json().catch(() => null);
               const recoveredEmail =
                 typeof payload?.user?.email === 'string' && payload.user.email.trim().length > 0
                   ? payload.user.email.trim().toLowerCase()
