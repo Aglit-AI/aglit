@@ -95,7 +95,7 @@ def main():
         if previous.get("revision") != release["revision"] or not patch_matches or set(untracked)-set(generated)-{marker.name}:
             raise RuntimeError("Native source changed; preserve existing build and inspect the source receipt")
         for name,source in generated.items():
-            expected=previous.get("sources",{}).get(str(source.relative_to(root)))
+            expected=previous.get("sources",{}).get(source.relative_to(root).as_posix())
             target=upstream/name
             if target.is_symlink(): raise RuntimeError("Preserve symbolic generated native source")
             if expected is None:
