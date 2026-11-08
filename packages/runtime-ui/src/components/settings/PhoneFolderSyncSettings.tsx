@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { isMobileNativeRuntimeView, mobileNativeRuntimeEmployeeId } from '../../api/private-native-runtime';
 import type { RuntimeApi } from '@aglit-ai/types';
-import { phoneFolderSync, phoneSyncAvailable, subscribePhoneSync } from '../../services/mobile-folder-sync';
+import { phoneFolderSync, phoneSyncAvailable, subscribePhoneSync, type PhoneSyncChange } from '../../services/mobile-folder-sync';
 const button = 'min-h-11 rounded-xl border border-neutral-200 px-3 py-2 text-xs disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2';
 export function PhoneFolderSyncSettings({ employeeId, folders, sourceInventoryKnown = true }: { employeeId: string; folders: RuntimeApi.FolderSyncFolderView[]; sourceInventoryKnown?: boolean }) {
   const [available, setAvailable] = useState(phoneSyncAvailable);
@@ -10,17 +10,17 @@ export function PhoneFolderSyncSettings({ employeeId, folders, sourceInventoryKn
   const load = async () => { setPhone(await (await phoneFolderSync()).list(employeeId)); setError(''); };
   useEffect(() => {
     let alive = true;
-    const refresh = () => { if (alive && phoneSyncAvailable()) void phoneFolderSync().then(service => service.list(employeeId)).then(value => { if (alive) setPhone(value); }).catch(() => { if (alive) setError('Couldn’t load phone copies. Try again.'); }); };
+    const refresh = (change?: PhoneSyncChange) => { if (alive && change?.employeeId === employeeId) { setPhone(change.folders); return; } if (alive && phoneSyncAvailable()) void phoneFolderSync().then(service => service.list(employeeId)).then(value => { if (alive) setPhone(value); }).catch(() => { if (alive) setError('Couldn’t load phone copies. Try again.'); }); };
     const bridgeChanged = () => { setAvailable(phoneSyncAvailable()); refresh(); };
     const unsubscribe = subscribePhoneSync(refresh); refresh();
     window.addEventListener('aglit-mobile-computers-changed', bridgeChanged);
     return () => { alive = false; unsubscribe(); window.removeEventListener('aglit-mobile-computers-changed', bridgeChanged); };
   }, [employeeId]);
   if (!available) return null;
-  const perform = async (action: () => Promise<void>) => {
+  const perform = async (action: () => Promise<void | RuntimeApi.FolderSyncFolderView[]>) => {
     if (busy) return;
     setBusy(true); setError('');
-    try { await action(); await load(); } catch (failure) { setError(failure instanceof Error ? failure.message : 'Could not synchronize phone files'); }
+    try { const result = await action(); if (Array.isArray(result)) setPhone(result); else await load(); } catch (failure) { setError(failure instanceof Error ? failure.message : 'Could not synchronize phone files'); }
     finally { setBusy(false); }
   };
   const matches = (local: RuntimeApi.FolderSyncFolderView, source: RuntimeApi.FolderSyncFolderView) => Boolean(source.connection && local.source &&
@@ -44,9 +44,9 @@ export function PhoneFolderSyncSettings({ employeeId, folders, sourceInventoryKn
           <p className="break-all text-xs text-neutral-500">Files → aglit-ai → {folder.name}</p></>}
         <div className="flex flex-wrap gap-2">
           {!local ? <button type="button" className={button} disabled={busy || !folder.enabled || !source?.connection} onClick={() => void perform(async () => { await (await phoneFolderSync()).add(employeeId, source!); })}>Sync to this phone</button> : <>
-            <button type="button" className={button} disabled={busy} onClick={() => void perform(async () => { await (await phoneFolderSync()).configure(employeeId, local.id, !local.enabled); })}>{local.enabled ? 'Pause on this phone' : 'Resume on this phone'}</button>
+            <button type="button" className={button} disabled={busy} onClick={() => void perform(async () => (await phoneFolderSync()).configure(employeeId, local.id, !local.enabled))}>{local.enabled ? 'Pause on this phone' : 'Resume on this phone'}</button>
             <button type="button" className={button} disabled={busy || !local.enabled || (sourceInventoryKnown && !folder.enabled)} onClick={() => void perform(async () => { await (await phoneFolderSync()).run(); })}>Sync phone now</button>
-            <button type="button" className={button} disabled={busy} onClick={() => void perform(async () => { await (await phoneFolderSync()).configure(employeeId, local.id, null); })}>Stop on this phone</button>
+            <button type="button" className={button} disabled={busy} onClick={() => void perform(async () => (await phoneFolderSync()).configure(employeeId, local.id, null))}>Stop on this phone</button>
             {!!local.conflict_paths?.length && <button type="button" className={button} disabled={busy || !local.enabled} onClick={() => void perform(async () => { await (await phoneFolderSync()).resolve(employeeId, local.id, local.conflict_paths!); })}>Resolve using this phone’s files</button>}
           </>}
         </div>

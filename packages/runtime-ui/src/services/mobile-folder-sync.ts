@@ -14,7 +14,11 @@ type PhoneFolder = RuntimeApi.FolderSyncFolder;
 let service: Promise<PhoneSync> | undefined;
 let resetting: Promise<void> = Promise.resolve();
 const events = new EventTarget();
-export const subscribePhoneSync = (listener: () => void) => { events.addEventListener('change', listener); return () => events.removeEventListener('change', listener); };
+export type PhoneSyncChange = { employeeId: string; folders: RuntimeApi.FolderSyncFolderView[] };
+export const subscribePhoneSync = (listener: (change?: PhoneSyncChange) => void) => {
+  const receive = (event: Event) => listener((event as CustomEvent<PhoneSyncChange>).detail);
+  events.addEventListener('change', receive); return () => events.removeEventListener('change', receive);
+};
 export const phoneSyncAvailable = () => Boolean(getMobileComputersBridge()?.syncStorage && (!isPrivateNativeRuntimeView() || isMobileNativeRuntimeView()));
 function remote() {
   const deviceId = getRemoteDeviceId(), email = getRemoteUserEmail()?.trim().toLowerCase();
@@ -93,18 +97,26 @@ class PhoneSync {
     });
     if (run && added) await this.run();
   }
-  private mutateConfiguration(operation: () => Promise<void>) {
+  private mutateConfiguration<T>(operation: () => Promise<T>) {
     const pending = this.configurationQueue.catch(() => {}).then(() => { this.check(); return operation(); });
-    this.configurationQueue = pending.catch(() => {});
+    this.configurationQueue = pending.then(() => {}, () => {});
     return pending;
   }
   async configure(employeeId: string, folderId: string, enabled: boolean | null) {
     this.check(); const scope = this.scope(employeeId);
-    await this.mutateConfiguration(async () => {
-      const before = await this.engine.list(scope);
-      await this.engine.configure(scope, before.filter(item => enabled !== null || item.id !== folderId).map(item => ({ ...configuration(item), enabled: item.id === folderId ? enabled! : item.enabled })));
+    const folders = await this.mutateConfiguration(async () => {
+      // Configuration needs fresh admitted records, not every project's potentially
+      // large receipt. Core still authorizes and validates the complete mutation.
+      const records = await this.engine.records(); this.check();
+      const before = records.filter(record => record.employeeId === scope.employeeId &&
+        record.scope.ownerId === scope.ownerId && record.scope.employeeId === scope.employeeId);
+      if (before.some(record => record.scope.deviceId !== scope.deviceId)) throw Error('Phone configuration belongs to another device');
+      return this.engine.configure(scope, before.filter(record => enabled !== null || record.folder.id !== folderId)
+        .map(({ folder }) => ({ ...configuration(folder), enabled: folder.id === folderId ? enabled! : folder.enabled })));
     });
-    events.dispatchEvent(new Event('change')); this.schedule(500);
+    this.check();
+    events.dispatchEvent(new CustomEvent<PhoneSyncChange>('change', { detail: { employeeId, folders } }));
+    this.schedule(500); return folders;
   }
   private async metadata(records: { record: MobileFolderSyncRecord; shared: Folder }[]) {
     // Re-read configurations inside the same queue as Pause/Stop/Add, so an
@@ -243,7 +255,7 @@ class PhoneSync {
   }
   async close() { this.closed = true; this.revoke(); clearTimeout(this.timer); this.engine.stop(); await this.pending?.catch(() => {}); await this.configurationQueue; await Promise.allSettled([...this.transferJobs.values()]); }
 }
-function configuration(folder: Folder): PhoneFolder {
+function configuration(folder: Folder | RuntimeApi.FolderSyncFolder): PhoneFolder {
   return { id: folder.id, name: folder.name, role: 'follow', enabled: folder.enabled, excludes: folder.excludes, source: folder.source, ...(folder.account_group_id ? { account_group_id: folder.account_group_id } : {}), ...(folder.team_id ? { team_id: folder.team_id } : {}) };
 }
 export async function phoneFolderSync() {
