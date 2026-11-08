@@ -383,7 +383,7 @@ function setupRegistration() {
   const inspect = document.createElement('button'); inspect.type = 'button'; inspect.textContent = 'Discover Pipeline files';
   const file = document.createElement('select'); file.required = true; file.disabled = true;
   const selected = document.createElement('p'); selected.setAttribute('role', 'status');
-  let discovery: {deviceId: string; epoch: number; repositoryUrl: string; branch: string; sourceCommit: string; input: string; paths: string[]} | null = null;
+  let discovery: {deviceId: string; employeeId: string; identity: string; epoch: number; repositoryUrl: string; branch: string; sourceCommit: string; input: string; paths: string[]} | null = null;
   const inputKey = () => JSON.stringify([employee.value, repository.value.trim(), branch.value.trim()]);
   const invalidate = () => { discovery = null; file.replaceChildren(); file.disabled = true; selected.textContent = ''; submit.disabled = true; };
   const paintSelection = () => {
@@ -456,7 +456,7 @@ function setupRegistration() {
       assertScope(device.deviceId, operationEpoch);
       if (!dialog.open || inputKey() !== key || !Array.isArray(result.files) || !/^[a-f0-9]{40}$/.test(result.sourceCommit))
         throw Error('Discovery could not be confirmed. Select the repository again.');
-      discovery = {deviceId: device.deviceId, epoch: operationEpoch, input: key, repositoryUrl: result.repositoryUrl,
+      discovery = {deviceId: device.deviceId, employeeId: device.employeeId, identity: client.scopeIdentity(), epoch: operationEpoch, input: key, repositoryUrl: result.repositoryUrl,
         branch: result.branch, sourceCommit: result.sourceCommit, paths: result.files.map((value: Json) => value.configPath)};
       const placeholder = document.createElement('option'); placeholder.value = ''; placeholder.textContent = 'Select a package Pipeline file'; file.append(placeholder);
       for (const value of result.files) { const option = document.createElement('option'); option.value = value.configPath;
@@ -472,9 +472,9 @@ function setupRegistration() {
   form.onsubmit = async event => {
     event.preventDefault();
     if (busy || submit.disabled || !permission || permission.deviceId !== employee.value ||
-        permission.epoch !== epoch || permission.revision !== selectionRevision) return;
+        permission.revision !== selectionRevision) return;
     const snapshot = discovery, chosen = file.value;
-    if (!snapshot || snapshot.epoch !== epoch || snapshot.input !== inputKey() || !snapshot.paths.includes(chosen)) return;
+    if (!snapshot || snapshot.identity !== client.scopeIdentity() || snapshot.input !== inputKey() || !snapshot.paths.includes(chosen)) return;
     const selectedDeviceId = employee.value;
     const body = {repositoryUrl: snapshot.repositoryUrl, branch: snapshot.branch, configPath: chosen, sourceCommit: snapshot.sourceCommit};
     busy = true; permission = null; selectionRevision++;
@@ -490,7 +490,8 @@ function setupRegistration() {
       assertScope(device.deviceId, operationEpoch);
       if (result.permissions?.manage !== true) throw Error('Pipeline management permission is no longer available on this device.');
       if (employee.value !== selectedDeviceId || !dialog.open) throw Error('The selected device changed. Select it again before creating a pipeline.');
-      if (snapshot.epoch !== operationEpoch) throw Error('Employee access changed. Discover Pipeline files again.');
+      if (snapshot.identity !== client.scopeIdentity() || snapshot.deviceId !== device.deviceId || snapshot.employeeId !== device.employeeId)
+        throw Error('Employee access changed. Discover Pipeline files again.');
       status.textContent = 'Registering selected package Pipeline…';
       const saved = await pipeline<Json>(device, 'register_repository', body);
       assertScope(device.deviceId, operationEpoch);
