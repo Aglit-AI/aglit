@@ -87,10 +87,17 @@ def main():
                          'npm-text-member-required')
         manifest = json.loads(archive.extractfile('package/package.json').read())
         scanner.need(manifest.get('name') == '@aglit-ai/cli'
-                     and re.fullmatch(r'\d+\.\d+\.\d+(?:-staging\.[a-f0-9]{12}(?:\.(?:darwin-arm64|win32-x64))?)?', manifest.get('version', ''))
+                     and re.fullmatch(r'\d+\.\d+\.\d+(?:-staging\.[a-f0-9]{12}(?:\.(?:darwin-arm64|win32-x64|0|[1-9]\d{0,2}))?)?', manifest.get('version', ''))
                      and not any(key.startswith('_') for key in manifest)
                      and not any(key in manifest for key in ('scripts', 'author', 'contributors', 'maintainers')),
                      'npm-public-manifest')
+        if re.search(r'-staging\.[a-f0-9]{12}\.\d+$', manifest['version']):
+            keys = {'darwin-arm64', 'win32-x64'}
+            scanner.need(manifest.get('os') == ['darwin', 'win32'] and manifest.get('cpu') == ['arm64', 'x64']
+                         and set(manifest.get('aglitDesktopRuntimeVersions', {})) == keys
+                         and manifest.get('aglitDesktopRuntimeEnvironmentsVersion') == 1
+                         and set(manifest.get('aglitDesktopRuntimeEnvironments', {}).get('staging', {})) == keys,
+                         'npm-shared-staging-iteration-binding')
         target = re.search(r'-staging\.[a-f0-9]{12}\.(darwin-arm64|win32-x64)$', manifest['version'])
         if target:
             os_name, architecture = target[1].split('-')

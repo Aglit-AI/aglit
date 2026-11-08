@@ -21,6 +21,13 @@ function run(program, args, options = {}) {
   need(!result.error && !result.signal && result.status === 0, 'RELEASE_COMMAND_FAILED');
   return result.stdout;
 }
+function stagingVersion(core, revision, platform, iteration) {
+  need(/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(core) && /^[a-f0-9]{40}$/.test(revision), 'RELEASE_SOURCE_REVISION');
+  need(platform === undefined || ['mac','win'].includes(platform), 'RELEASE_STAGING_PLATFORM');
+  need(iteration === undefined || platform === undefined && typeof iteration === 'string' && /^(0|[1-9]\d{0,2})$/.test(iteration), 'RELEASE_STAGING_ITERATION');
+  return core + '-staging.' + revision.slice(0,12) +
+    (platform ? '.' + require('./npm-runtime-contract.cjs').platformKey(platform) : iteration === undefined ? '' : '.' + iteration);
+}
 function prepare(directory, {revision, bootstrap = false} = {}) {
   need(revision === undefined || /^[a-f0-9]{40}$/.test(revision), 'RELEASE_SOURCE_REVISION');
   const source = path.join(root, 'packages/cli');
@@ -192,6 +199,8 @@ async function main() {
   const staging = args[0]?.startsWith('--staging') === true;
   const stagingPlatform = process.env.AGLIT_CLI_STAGING_PLATFORM;
   need(stagingPlatform === undefined || staging && ['mac', 'win'].includes(stagingPlatform), 'RELEASE_STAGING_PLATFORM');
+  const stagingIteration = process.env.AGLIT_CLI_STAGING_ITERATION;
+  need(stagingIteration === undefined || staging && stagingPlatform === undefined && /^(0|[1-9]\d{0,2})$/.test(stagingIteration), 'RELEASE_STAGING_ITERATION');
   const check = args[0] === '--check' || args[0] === '--staging-check';
   const verify = args[0] === '--verify' || args[0] === '--staging-verify';
   const candidate = args[0] === '--candidate', tag = staging ? (stagingPlatform ? 'staging-' + require('./npm-runtime-contract.cjs').platformKey(stagingPlatform) : 'staging') : candidate ? 'cli-candidate' : 'latest';
@@ -251,8 +260,8 @@ async function main() {
         need((manifest.os || ['darwin']).includes(target.os) && (manifest.cpu || ['arm64']).includes(target.cpu), 'RELEASE_STAGING_PLATFORM_UNAVAILABLE');
         manifest.os = [target.os]; manifest.cpu = [target.cpu];
       }
-      manifest.version = require('./package-release-version.cjs').packageVersion(root, 'cli', revision, true) + '-staging.' + revision.slice(0, 12) +
-        (stagingPlatform ? '.' + require('./npm-runtime-contract.cjs').platformKey(stagingPlatform) : '');
+      manifest.version = stagingVersion(require('./package-release-version.cjs').packageVersion(root, 'cli', revision, true),
+        revision, stagingPlatform, stagingIteration);
       fs.writeFileSync(path.join(stage, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');
     }
     if (staging && !stagingPlatform) need(JSON.stringify(manifest.os) === '["darwin","win32"]' && JSON.stringify(manifest.cpu) === '["arm64","x64"]', 'RELEASE_SHARED_STAGING_PLATFORMS');
@@ -343,5 +352,5 @@ async function main() {
     throw Object.assign(Error('RELEASE_REGISTRY_SCAN_PENDING'), {code: 'RELEASE_REGISTRY_SCAN_PENDING'});
   } finally { fs.writeFileSync(config, 'registry=' + registry + '\n', {mode: 0o600}); }
 }
-module.exports = {prepare, registryMetadata, pairRuntime, candidateResult, promoteCandidate, stagingRuntimePending};
+module.exports = {stagingVersion, prepare, registryMetadata, pairRuntime, candidateResult, promoteCandidate, stagingRuntimePending};
 if (require.main === module) main().catch(error => { console.error('npm release stopped: ' + (/^RELEASE_[A-Z_]+$/.test(error.code || '') ? error.code : 'RELEASE_INSPECTION_INCOMPLETE')); if (Array.isArray(error.runtimeFailures) && error.runtimeFailures.length <= 2 && error.runtimeFailures.every(value => ['mac','win'].includes(value.platform) && /^NPM_RUNTIME_[A-Z_]+$/.test(value.reason))) console.error(JSON.stringify({runtimeFailures:error.runtimeFailures})); process.exitCode = 1; });
