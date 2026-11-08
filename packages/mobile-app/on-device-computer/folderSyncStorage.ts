@@ -64,7 +64,7 @@ export function folderSyncStorage(ref: LocalComputerRef, current: () => void = (
     switch (value.method) {
       case 'list': {
         if (!info.isDirectory) throw Error('Sync directory required');
-        const entries = await FS.readDirectoryAsync(target); admit(); return { entries: entries.map(name=>decodeURIComponent(name)) };
+        const entries = await FS.readDirectoryAsync(target); admit(); return { entries: entries };
       }
       case 'read': {
         if (info.isDirectory || !Number.isSafeInteger(value.offset) || Number(value.offset) < 0 || !Number.isInteger(value.length) || Number(value.length) < 0 || Number(value.length) > CHUNK) throw Error('Bounded sync read required');
@@ -170,7 +170,7 @@ export function folderSyncStorage(ref: LocalComputerRef, current: () => void = (
     if (entries.length > 128) throw Error('Too many pending project folders');
     const result: Array<{name: string; path: string}> = [];
     for (const encoded of entries) {
-      const name = portableName(decodeURIComponent(encoded));
+      const name = portableName(encoded);
       const child = await FS.getInfoAsync(path(pendingBase + '/' + name)); admit();
       if (!child.exists || !child.isDirectory) throw Error('Pending project storage needs review');
       result.push({name, path: MOBILE_PROJECT_DRIVE + '/' + name});
@@ -231,7 +231,7 @@ export function folderSyncStorage(ref: LocalComputerRef, current: () => void = (
       if (names.length > 1000) throw Error('Directory is too large for the phone file browser');
       const entries: WorkspaceEntry[] = [];
       for (const encoded of names) {
-        const name = decodeURIComponent(encoded), child = value + '/' + name;
+        const name = encoded, child = value + '/' + name;
         const childInfo = await FS.getInfoAsync(path(await virtual(child))); admit();
         if (childInfo.exists) entries.push({ name, path: child, kind: childInfo.isDirectory ? 'directory' : 'file' });
       }
@@ -323,7 +323,7 @@ export function folderSyncStorage(ref: LocalComputerRef, current: () => void = (
         const children = await FS.readDirectoryAsync(directory); admit();
         for (const encoded of children) {
           if (entries.length >= 500) throw Error('Project import exceeds the local workspace limit');
-          const name = decodeURIComponent(encoded), childRelative = relative ? relative+'/'+name : name;
+          const name = encoded, childRelative = relative ? relative+'/'+name : name;
           const child = path(pending+'/'+childRelative), info = await FS.getInfoAsync(child); admit();
           if (!info.exists) throw Error('Pending project changed; retry its import');
           if (info.isDirectory) { entries.push({relative:childRelative,directory:true,native:child}); await collect(child,childRelative,depth+1); }
