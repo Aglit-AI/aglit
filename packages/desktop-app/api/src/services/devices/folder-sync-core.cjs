@@ -236,6 +236,7 @@ class FolderSyncCore {
   }
   async scan(record,knownPaths=[]) {
     const folder=record.folder, root=path.resolve(folder.path); let names=[];
+    if(syncEngineTimingEnabled){try{process[Symbol.for('aglit.native-source-loader-performance.v1')]?.profileScan?.();}catch{}}
     const inventoryStarted=syncEngineTimingEnabled?performance.now():0;
     let pathAdmissionMs=0,contentReadMs=0,contentHashMs=0;
     try {
@@ -257,27 +258,51 @@ class FolderSyncCore {
     reportSyncEnginePhase('scan-inventory',inventoryStarted);
     names=[...new Set([...names,...knownPaths])];
     const files=[], seen=new Set();
-    for(const name of names.sort()) {
-      if(ignored(name,folder.excludes))continue; relative(name);
-      const folded=name.normalize('NFC').toLowerCase(); if(seen.has(folded))throw Error('Folder contains filenames that conflict across operating systems'); seen.add(folded);
-      let file,stat;
-      const pathStarted=syncEngineTimingEnabled?performance.now():0;
-      try {file=await sourceFile(root,name,folder.excludes);stat=await fs.lstat(file);}catch(error){if(error.code==='ENOENT')continue;throw error;}
-      finally{if(syncEngineTimingEnabled)pathAdmissionMs+=performance.now()-pathStarted;}
-      if(!stat.isFile()||stat.isSymbolicLink())throw Error('Only regular source files can synchronize');
-      const key=root+'\0'+name, signature=[stat.size,stat.mtimeMs,stat.ctimeMs,stat.ino].join(':');
-      let item=this.cache.get(key);
-      if(item?.signature!==signature) {
-        const readStarted=syncEngineTimingEnabled?performance.now():0;
-        const {bytes}=await readRegular(file); const blocks=[];
-        if(syncEngineTimingEnabled)contentReadMs+=performance.now()-readStarted;
-        const hashStarted=syncEngineTimingEnabled?performance.now():0;
-        for(let offset=0;offset<bytes.length;offset+=BLOCK)blocks.push(hash(bytes.subarray(offset,offset+BLOCK)));
-        item={signature,file:{path:name,size:bytes.length,hash:hash(bytes),blocks,executable:(stat.mode&0o111)!==0}};
-        if(syncEngineTimingEnabled)contentHashMs+=performance.now()-hashStarted;
-        this.cache.set(key,item);
+    const sorted=names.sort();
+    // Admit at most four paths at a time; content buffers remain strictly serial.
+    for(let offset=0;offset<sorted.length;offset+=4) {
+      const batchStarted=syncEngineTimingEnabled?performance.now():0;
+      const admissions=await Promise.allSettled(sorted.slice(offset,offset+4).map(async name=>{
+        if(ignored(name,folder.excludes))return null; relative(name);
+        const folded=name.normalize('NFC').toLowerCase(); if(seen.has(folded))throw Error('Folder contains filenames that conflict across operating systems'); seen.add(folded);
+        const key=root+'\0'+name,cached=this.cache.get(key);
+        // An empty cache still uses the original single, fresh serial guard.
+        if(!cached)return {name,key,item:null};
+        try {
+          const file=await sourceFile(root,name,folder.excludes),stat=await fs.lstat(file);
+          if(!stat.isFile()||stat.isSymbolicLink())throw Error('Only regular source files can synchronize');
+          const signature=[stat.size,stat.mtimeMs,stat.ctimeMs,stat.ino].join(':');
+          // Decide a hit immediately under this path's fresh checks, never from
+          // metadata retained across a preceding file's content read.
+          return {name,key,item:cached?.signature===signature?cached:null};
+        }catch(error){if(error.code==='ENOENT')return null;throw error;}
+      }));
+      if(syncEngineTimingEnabled)pathAdmissionMs+=performance.now()-batchStarted;
+      // Every admitted operation settles before any error escapes this batch.
+      for(const result of admissions)if(result.status==='rejected')throw result.reason;
+      for(const result of admissions) {
+        if(!result.value)continue;
+        const {name,key}=result.value;let item=result.value.item;
+        if(!item) {
+          // A miss may have waited behind another file. Recheck the complete
+          // unchanged path authority immediately before its sequential read.
+          let file,stat;const pathStarted=syncEngineTimingEnabled?performance.now():0;
+          try {file=await sourceFile(root,name,folder.excludes);stat=await fs.lstat(file);}
+          catch(error){if(error.code==='ENOENT')continue;throw error;}
+          finally{if(syncEngineTimingEnabled)pathAdmissionMs+=performance.now()-pathStarted;}
+          if(!stat.isFile()||stat.isSymbolicLink())throw Error('Only regular source files can synchronize');
+          const signature=[stat.size,stat.mtimeMs,stat.ctimeMs,stat.ino].join(':');
+          const readStarted=syncEngineTimingEnabled?performance.now():0;
+          const {bytes}=await readRegular(file); const blocks=[];
+          if(syncEngineTimingEnabled)contentReadMs+=performance.now()-readStarted;
+          const hashStarted=syncEngineTimingEnabled?performance.now():0;
+          for(let offset=0;offset<bytes.length;offset+=BLOCK)blocks.push(hash(bytes.subarray(offset,offset+BLOCK)));
+          item={signature,file:{path:name,size:bytes.length,hash:hash(bytes),blocks,executable:(stat.mode&0o111)!==0}};
+          if(syncEngineTimingEnabled)contentHashMs+=performance.now()-hashStarted;
+          this.cache.set(key,item);
+        }
+        files.push(item.file);
       }
-      files.push(item.file);
     }
     if(this.cache.size>100000)this.cache.clear();
     if(syncEngineTimingEnabled){
