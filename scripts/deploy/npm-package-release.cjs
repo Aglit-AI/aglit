@@ -6,6 +6,30 @@ const {spawnSync} = require('node:child_process');
 const {createRequire} = require('node:module');
 const root = path.resolve(__dirname, '../..');
 const files = ['README.md', 'bin/aglit.cjs', 'bin/aglit-mini-computer.cjs', 'src/mini-computer-installation.cjs', 'package.json', 'src/application-updates.cjs', 'src/browser-setup.cjs', 'src/control.cjs', 'src/command-groups.cjs', 'src/setup-account.cjs', 'src/setup-readiness.cjs', 'src/ssh.cjs', 'src/ssh-proxy.cjs', 'src/extract.cjs', 'src/installation.cjs', 'src/launcher.cjs', 'src/startup.cjs', 'src/model-connections.cjs', 'src/native-codex.cjs', 'src/native-codex-harness.cjs', 'src/mac-audio.cjs', 'src/runtime-download.cjs', 'src/environment.cjs', 'src/staging-directory.cjs', 'src/ui.cjs', 'src/update-channels.cjs', 'src/update-worker.cjs', 'src/updates.cjs'];
+// Only these historical closed inventories are supported: the original CLI,
+ // the scoped startup owner, and that owner plus the native Codex helper pair.
+const featureFiles=new Set(['src/startup.cjs','src/native-codex.cjs','src/native-codex-harness.cjs']);
+function sourceFiles(revision){
+ const source=path.join(root,'packages/cli');
+ let present,modes;
+ if(revision){
+  const rows=run('git',['ls-tree','-r','--full-tree','-z',revision,'--','packages/cli'],{cwd:root}).split('\0').filter(Boolean);
+  modes=new Map();
+  for(const row of rows){
+   const match=/^([0-7]{6}) blob [a-f0-9]{40}\tpackages\/cli\/(.+)$/.exec(row);
+   need(match&&!modes.has(match[2]),'RELEASE_SOURCE_TREE');
+   modes.set(match[2],match[1]);
+  }
+  present=new Set(modes.keys());
+ }else{
+  present=new Set(fs.readdirSync(path.join(source,'src')).map(name=>'src/'+name));
+ }
+ const native=present.has('src/native-codex.cjs')||present.has('src/native-codex-harness.cjs');
+ need(!native||present.has('src/startup.cjs')&&present.has('src/native-codex.cjs')&&present.has('src/native-codex-harness.cjs'),'RELEASE_SOURCE_COHORT');
+ const selected=files.filter(name=>!featureFiles.has(name)||present.has(name));
+ if(modes)need(selected.every(name=>['100644','100755'].includes(modes.get(name))),'RELEASE_SOURCE_TREE');
+ return selected;
+}
 const registry = 'https://registry.npmjs.org/';
 const privacy = require('./release-privacy-policy.cjs');
 function need(value, code) { if (!value) throw Object.assign(Error(code), {code}); }
@@ -31,13 +55,16 @@ function stagingVersion(core, revision, platform, iteration) {
 function prepare(directory, {revision, bootstrap = false} = {}) {
   need(revision === undefined || /^[a-f0-9]{40}$/.test(revision), 'RELEASE_SOURCE_REVISION');
   const source = path.join(root, 'packages/cli');
-  // Verify the same policy for both live-source and closed revision packages.
-  const readPolicy = name => revision ? run('git', ['show', revision + ':' + name], {cwd: root}) : fs.readFileSync(path.join(root, name), 'utf8');
-  const expectedValidator = require('../sync/sync-native-codex-cli.cjs').render(
-    readPolicy('packages/desktop-app/api/src/services/provider/codex-memory-harness.ts'),
-    JSON.parse(readPolicy('packages/runtime-api/provider/codex-release.json')));
-  need(readPolicy('packages/cli/src/native-codex-harness.cjs').replace(/\r\n/g, '\n') === expectedValidator, 'RELEASE_NATIVE_CODEX_VALIDATOR_STALE');
-  for (const name of files) {
+  const selectedFiles = sourceFiles(revision);
+  if (selectedFiles.includes('src/native-codex-harness.cjs')) {
+    // Verify the same policy for both live-source and closed revision packages.
+    const readPolicy = name => revision ? run('git', ['show', revision + ':' + name], {cwd: root}) : fs.readFileSync(path.join(root, name), 'utf8');
+    const expectedValidator = require('../sync/sync-native-codex-cli.cjs').render(
+      readPolicy('packages/desktop-app/api/src/services/provider/codex-memory-harness.ts'),
+      JSON.parse(readPolicy('packages/runtime-api/provider/codex-release.json')));
+    need(readPolicy('packages/cli/src/native-codex-harness.cjs').replace(/\r\n/g, '\n') === expectedValidator, 'RELEASE_NATIVE_CODEX_VALIDATOR_STALE');
+  }
+  for (const name of selectedFiles) {
     const file = path.join(source, name), stat = fs.lstatSync(file);
     need(stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1 && stat.size <= 1024**2, 'RELEASE_SOURCE_FILE');
     const output = path.join(directory, name);
@@ -47,7 +74,7 @@ function prepare(directory, {revision, bootstrap = false} = {}) {
   }
   // Imports of this CLI's own source must resolve in the publication. Syntax
   // checks alone miss a helper that only init loads inside an error handler.
-  for (const name of files.filter(name => name.endsWith('.cjs'))) {
+  for (const name of selectedFiles.filter(name => name.endsWith('.cjs'))) {
     const file = path.join(directory, name), resolve = createRequire(file).resolve;
     for (const match of fs.readFileSync(file, 'utf8').matchAll(/\brequire\s*\(\s*(['"])(\.\.?\/[^'"\r\n]+)\1\s*\)/g)) {
       // Source-only development adapters outside packages/cli are not shipped.
@@ -255,7 +282,8 @@ async function main() {
   };
   let manifestForReadback, receiptForReadback;
   try {
-    const manifest = prepare(stage, check && !staging ? {} : {revision});
+    const preparation = check && !staging ? {} : {revision};
+    const manifest = prepare(stage, preparation);
     if(promotionCandidate?.tag==='staging')manifest.version=promotionCandidate.version;
     if (staging) {
       const cliCommand = process.env.AGLIT_CLI_COMMAND || 'aglit-staging';
@@ -277,7 +305,7 @@ async function main() {
     const packed = JSON.parse(run('npm', ['pack', '--ignore-scripts', '--json', '--logs-max=0', '--pack-destination', directory], options));
     need(packed.length === 1 && /^[a-z0-9.-]+\.tgz$/.test(packed[0].filename), 'RELEASE_PACK_INVENTORY');
     const artifact = path.join(directory, packed[0].filename);
-    const receipt = JSON.parse(run(process.platform === 'win32' ? 'python' : 'python3', [path.join(__dirname, 'scan-npm-release.py'), artifact], {input: JSON.stringify(privacy.readPolicy())}));
+    const receipt = JSON.parse(run(process.platform === 'win32' ? 'python' : 'python3', [path.join(__dirname, 'scan-npm-release.py'), artifact], {input: JSON.stringify({kind:'aglit-cli-scan-input-v1',privacyPolicy:privacy.readPolicy(),cliMembers:sourceFiles(preparation.revision).map(name=>'package/'+name).sort()})}));
     need(receipt.name === manifest.name && receipt.version === manifest.version && receipt.integrity === packed[0].integrity, 'RELEASE_PACK_BINDING');
     if(promotionCandidate?.tag==='staging')need(receipt.integrity===promotionCandidate.integrity&&receipt.sha256===promotionCandidate.sha256&&JSON.stringify(manifest.aglitDesktopRuntimeVersions)===JSON.stringify(promotionCandidate.runtimePins)&&JSON.stringify(manifest.aglitDesktopRuntimeEnvironments)===JSON.stringify(promotionCandidate.runtimeEnvironmentPins),'RELEASE_STAGING_ACCEPTED_BYTES_CHANGED');
     manifestForReadback = manifest; receiptForReadback = receipt;
