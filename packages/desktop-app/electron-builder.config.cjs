@@ -44,6 +44,15 @@ const config = {
   },
 };
 
+// The locked Electron npm package ships the official artifact SHA256 map.
+// Keep artifact validation while avoiding a redundant upstream manifest fetch.
+// force:false also selects electron-builder's supported ElectronGetOptions path.
+config.electronDownload = {
+  ...(config.electronDownload || {}),
+  force: false,
+  checksums: require('electron/checksums.json'),
+};
+
 const unsignedGithubWindows = ['unsigned-user-accepted', 'unsigned-build-only'].includes(process.env.AGLIT_GITHUB_WINDOWS_SIGNING_POLICY);
 if (process.env.AGLIT_GITHUB_WINDOWS_SIGNING_POLICY) {
   const signerNames = ['CSC_LINK', 'WIN_CSC_LINK', 'CSC_KEY_PASSWORD', 'WIN_CSC_KEY_PASSWORD',
