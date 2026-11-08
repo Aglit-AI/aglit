@@ -44,7 +44,8 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   function clearProofUrls() { for (const url of proofUrls) URL.revokeObjectURL(url); proofUrls.clear(); }
   const visible = () => active && document.visibilityState === 'visible';
   let selectedPage: string | null = null;
-  const page = () => pageRoutes.find(route => route.name === selectedPage);
+  const pageKey = (route: PipelinePageRoute) => route.pipelineId || route.packageName || route.name;
+  const page = () => pageRoutes.find(route => pageKey(route) === selectedPage);
   const short = (sha?: string) => sha?.slice(0, 12) || 'Not reported';
   const date = (value: string) => new Date(value).toLocaleString();
   const reportCurrent = (queue?: Queue) => {
@@ -478,7 +479,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     list.replaceChildren(); detail.replaceChildren();
     if (!selected) {
       const nav = element('nav', undefined, 'pipeline-list'); nav.setAttribute('aria-label', 'Pipelines');
-      for (const route of pageRoutes) { const link = element('a', undefined, 'list-row'); link.href = '#'; link.onclick = event => { event.preventDefault(); selectedPage = route.name; render(); }; const copy = element('span', undefined, 'pipeline-copy'); append(copy, element('strong', route.name), element('small', route.description, 'pipeline-description')); const arrow = element('span', '→', 'list-arrow'); arrow.setAttribute('aria-hidden', 'true'); append(link, copy, cdBadge(route), arrow); append(nav, link); }
+      for (const route of pageRoutes) { const link = element('a', undefined, 'list-row'); link.href = '#'; link.onclick = event => { event.preventDefault(); selectedPage = pageKey(route); render(); }; const copy = element('span', undefined, 'pipeline-copy'); append(copy, element('strong', route.name), element('small', route.description, 'pipeline-description')); const arrow = element('span', '→', 'list-arrow'); arrow.setAttribute('aria-hidden', 'true'); append(link, copy, cdBadge(route), arrow); append(nav, link); }
       append(list, nav); return;
     }
     const { views, blockers, label, style } = pipelineState(selected); badge.textContent = label; badge.title = blockers.join(' '); badge.className = 'status cd-badge ' + style;
@@ -492,8 +493,8 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       append(flow, branches); append(detail, flow);
     }
     for (const view of views) if (view.management) append(detail, renderDeviceControls(view));
-    const history = element('details', undefined, 'pipeline-history'); history.open = openHistoryPages.has(selected.name);
-    history.ontoggle = () => { if (history.open) openHistoryPages.add(selected.name); else openHistoryPages.delete(selected.name); };
+    const history = element('details', undefined, 'pipeline-history'); history.open = openHistoryPages.has(pageKey(selected));
+    history.ontoggle = () => { if (history.open) openHistoryPages.add(pageKey(selected)); else openHistoryPages.delete(pageKey(selected)); };
     append(history, element('summary', 'History'));
     for (const view of views) append(history, renderHistory(view));
     append(detail, history);
