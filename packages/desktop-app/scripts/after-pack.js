@@ -402,7 +402,10 @@ module.exports = async function afterPack(context) {
       ];
 
       // Get signing identity - use Developer ID Application for notarization
-      const identity = 'Developer ID Application: Aglit AI, Inc. (8DVJD3J343)';
+      const signing = require('./utils/managed-macos-signing-keychain');
+      try { signing.prepareManagedMacSigningKeychain(); } catch { throw Object.assign(new Error('Unattended vendor signing context unavailable'), {code:'CODESIGN_FAILED'}); }
+      const signingContext = signing.signingEnvironment();
+      const identity = signingContext.CSC_NAME;
       if (!identity) {
         warn('⚠️  No signing identity found, skipping vendor binary signing');
       } else {
@@ -432,6 +435,8 @@ module.exports = async function afterPack(context) {
                   'codesign',
                   [
                     '--force',
+                    '--keychain',
+                    signingContext.CSC_KEYCHAIN,
                     '--sign',
                     identity,
                     '--options',
@@ -442,11 +447,8 @@ module.exports = async function afterPack(context) {
                   { encoding: 'utf8' }
                 );
 
-                if (signResult.status !== 0) {
-                  warn(`  ⚠️  Failed to sign: ${path.relative(vendorDir, executable)}`);
-                  if (signResult.stderr) {
-                    warn(`      ${signResult.stderr.trim()}`);
-                  }
+                if (signResult.error || signResult.status !== 0) {
+                  throw Object.assign(new Error('Unattended vendor signing failed'), {code:'CODESIGN_FAILED'});
                 } else {
                   log(`  ✅ Signed: ${path.relative(vendorDir, executable)}`);
                 }

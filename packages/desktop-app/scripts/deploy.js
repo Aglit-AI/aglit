@@ -2068,7 +2068,7 @@ async function packageInstallers({ noSign = false, version = '', standardArchive
       // Public prebuild signs native helpers before electron-builder runs. Give
       // those children the same existing keychain as the final bundle signer.
       const keychainPath = prepareManagedMacSigningKeychain({ log, warn });
-      if (keychainPath) env.CSC_KEYCHAIN = keychainPath;
+      if (keychainPath) Object.assign(env, require('./utils/managed-macos-signing-keychain').signingEnvironment());
     }
   }
 

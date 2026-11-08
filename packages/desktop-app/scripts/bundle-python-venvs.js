@@ -428,24 +428,11 @@ function signBinariesInVenv(venvPath) {
     return;
   }
 
-  if (process.env.CSC_IDENTITY_AUTO_DISCOVERY === 'false') {
-    log(`  ⏭️  Skipping binary signing (CSC_IDENTITY_AUTO_DISCOVERY=false)`);
-    return;
-  }
+  const signing = require('./utils/managed-macos-signing-keychain');
+  signing.prepareManagedMacSigningKeychain();
+  const signingContext = signing.signingEnvironment();
+  const identity = signingContext.CSC_NAME;
 
-  // Always use the full Developer ID Application identity for notarization
-  // CSC_NAME may be the short form which is ambiguous with Apple Distribution cert
-  let identity = process.env.CSC_NAME || 'Aglit AI, Inc. (8DVJD3J343)';
-  identity = identity.trim();
-  if (
-    (identity.startsWith('"') && identity.endsWith('"')) ||
-    (identity.startsWith("'") && identity.endsWith("'"))
-  ) {
-    identity = identity.slice(1, -1).trim();
-  }
-  if (!identity.startsWith('Developer ID Application:')) {
-    identity = `Developer ID Application: ${identity}`;
-  }
 
   log(`  🔏 Signing native binaries in venv with identity: ${identity}`);
 
@@ -516,6 +503,8 @@ function signBinariesInVenv(venvPath) {
       'codesign',
       [
         '--force',
+        '--keychain',
+        signingContext.CSC_KEYCHAIN,
         '--sign',
         identity,
         '--options',
@@ -543,6 +532,7 @@ function signBinariesInVenv(venvPath) {
     }
   }
 
+  if (errorCount > 0) throw new Error('Unattended Python binary signing failed');
   if (errors.length > 0) {
     log(`  ⚠️  Some signing errors:`);
     for (const err of errors) {

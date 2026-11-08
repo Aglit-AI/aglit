@@ -30,7 +30,7 @@ run(['--filter', '@aglit-ai/shared-ui', 'run', 'build:management'], 'dependency-
 nx(pipelineProject, 'build');
 if (process.platform === 'darwin' && env.SKIP_CODE_SIGNING !== '1') {
   const keychainPath = prepareManagedMacSigningKeychain();
-  if (keychainPath) env.CSC_KEYCHAIN = keychainPath;
+  if (keychainPath) Object.assign(env, require('./utils/managed-macos-signing-keychain').signingEnvironment());
 }
 for (const script of ['install:electron','build:screen-capture-helper','build:camera-capture-helper','build:windows-audio-capture-helper','build:windows-window-enumeration-helper','build:windows-input-helper','build:sdk-xpc-client','build:sdk-xpc-broker','patch:gradient-string','smart-rebuild']) {
   run(['--filter', '@aglit-ai/desktop-app', 'run', script], script.replace(/:/g, '-'));
