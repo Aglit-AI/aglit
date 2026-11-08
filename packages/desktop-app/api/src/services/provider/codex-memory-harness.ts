@@ -47,7 +47,20 @@ function checkedFile(root: string, relative: string, value: unknown) {
   if (!stat.isFile() || stat.isSymbolicLink() || stat.size !== entry.bytes) throw Error('Native memory runtime changed');
   const cacheKey = [candidate, stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs, entry.sha256].join(':');
   if (!hashes.has(cacheKey)) {
-    const digest = createHash('sha256').update(fs.readFileSync(candidate)).digest('hex');
+    const hash = createHash('sha256'), buffer = Buffer.allocUnsafe(1024 * 1024);
+    const descriptor = fs.openSync(candidate, 'r');
+    try {
+      let bytes = 0;
+      while (true) {
+        const count = fs.readSync(descriptor, buffer, 0, buffer.length, null);
+        if (!count) break;
+        bytes += count;
+        if (bytes > stat.size) throw Error('Native memory runtime changed');
+        hash.update(buffer.subarray(0, count));
+      }
+      if (bytes !== stat.size) throw Error('Native memory runtime changed');
+    } finally { fs.closeSync(descriptor); }
+    const digest = hash.digest('hex');
     const after = fs.lstatSync(candidate);
     if (digest !== entry.sha256 || !after.isFile() || after.isSymbolicLink() || after.dev !== stat.dev ||
         after.ino !== stat.ino || after.size !== stat.size || after.mtimeMs !== stat.mtimeMs || after.ctimeMs !== stat.ctimeMs)
