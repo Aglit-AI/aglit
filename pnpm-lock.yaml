@@ -1857,6 +1857,9 @@ importers:
       '@aglit-ai/server':
         specifier: workspace:*
         version: link:../server
+      '@aglit-ai/web-app':
+        specifier: workspace:*
+        version: link:../web-app
 
   packages/store-screenshots: {}
 

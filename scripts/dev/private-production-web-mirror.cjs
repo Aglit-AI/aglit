@@ -113,7 +113,13 @@ async function publish(){
  const source=target.directory,release=JSON.parse(read(path.join(source,'release.json'),4096));
  const production=await publicResponse('release.json'),identity=await production.json();
  if(!environmentBuild)need(JSON.stringify(identity)===JSON.stringify(release),'Retained website is not the current production revision');
- else {identity.revision=release.revision;const pushed=spawnSync('git',['ls-remote','origin','refs/heads/dev'],{cwd:repo,encoding:'utf8',timeout:60000});need(pushed.status===0&&spawnSync('git',['merge-base','--is-ancestor',identity.revision,pushed.stdout.split(/\s/)[0]],{cwd:repo,timeout:30000}).status===0,'Pushed environment Web source required');}
+  else {
+   need(/^[a-f0-9]{40}$/.test(release.revision),'Immutable environment Web source required');
+   identity.revision=release.revision;
+   const pushed=spawnSync('git',['ls-remote','origin','refs/heads/dev','refs/heads/master'],{cwd:repo,encoding:'utf8',timeout:60000});
+   const heads=(pushed.stdout||'').split('\n').map(line=>/^([a-f0-9]{40})\s+refs\/heads\/(?:dev|master)$/.exec(line)?.[1]).filter(Boolean);
+   need(pushed.status===0&&heads.some(head=>spawnSync('git',['merge-base','--is-ancestor',identity.revision,head],{cwd:repo,timeout:30000}).status===0),'Pushed environment Web source required');
+  }
  need(release.version===1&&release.entry==='website'&&/^[a-f0-9]{40}$/.test(identity.revision));
  if(!environmentBuild)await web.verifyPagesPublication(web.snapshotPagesBuild(target,identity.revision));
  const scan=spawnSync(process.execPath,[path.join(repo,'scripts/deploy/security-scan-web.js'),'--dirs',source],{cwd:repo,stdio:'inherit',timeout:120000});need(scan.status===0&&!scan.error,'Website security inspection failed');
