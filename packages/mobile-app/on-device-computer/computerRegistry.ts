@@ -199,7 +199,7 @@ export async function openLocalComputerRegistry(nativeAccountId: string) {
     accountNamespace: namespace,
     has: (id: string) => validId(id) ? read(descriptorKey(id)).then(value => value !== null) : Promise.resolve(false),
     get: (id: string) => load(id),
-    async prepareDeviceLocalAdmission(ref: LocalComputerRef, issuer: string, current: () => void) {
+    async prepareDeviceLocalAdmission(ref: LocalComputerRef, issuer: string, current: () => void, expectedOwnerNamespace?: string) {
       own(ref); current();
       if (namespace !== DEVICE_LOCAL_NAMESPACE || ref.id === 'legacy') throw new Error('Original device-local employee required');
       const binding = computerStorageBinding(ref);
@@ -211,7 +211,7 @@ export async function openLocalComputerRegistry(nativeAccountId: string) {
       const employeeId = await read(binding.keyPrefix + 'employee_id') ?? await read(binding.keyPrefix + 'agent_id');
       const deviceId = await read(binding.keyPrefix + 'device_id'); current();
       if (!employeeId || !deviceId) throw new Error('Open the original employee before connecting it');
-      return prepareGuestAdmission({id: ref.id, name: ref.name, createdAt: ref.createdAt, appearance: ref.appearance ?? 0, employeeId, deviceId, providerNamespace}, issuer, current);
+      return prepareGuestAdmission({id: ref.id, name: ref.name, createdAt: ref.createdAt, appearance: ref.appearance ?? 0, employeeId, deviceId, providerNamespace}, issuer, current, expectedOwnerNamespace);
     },
     async admitDeviceLocalComputer(request: GuestAdmissionIntent, authority: VerifiedComputerAccount) {
       return serial('device-local-admission', async () => {

@@ -104,7 +104,7 @@ export async function openComputerPersistence(computer?: LocalComputerRef, onMis
   return {
     ...(computer ? { providerNamespace: binding?.providerNamespace ?? computer.accountNamespace } : {}),
     ...(computer ? { employeeName: computer.name, appearance: computer.appearance } : {}),
-    ...(computer && mobileFolderSyncAvailable() ? { syncedFiles: folderSyncStorage(computer) } : {}),
+    ...(computer && mobileFolderSyncAvailable() ? { syncedFiles: folderSyncStorage(computer, undefined, {employeeId, deviceId}) } : {}),
     deviceId, employeeId, platform: Platform.OS === 'ios' ? 'ios' : Platform.OS === 'android' ? 'android' : 'web',
     async openBrowserProfile(accountKey: string): Promise<BrowserPersistence> {
       // The caller supplies the native account context, never a tool/page value.
