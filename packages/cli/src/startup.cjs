@@ -34,7 +34,8 @@ function startupPlan(input){
  }
  return {name,label:'ai.aglit.computer-use'+(environment==='production'?'':'.'+environment),args:[startup.nodeExecutable,startup.launcher,'ui'],installed};
 }
-function setStartup(input,enabled){
+function setStartup(input,enabled,{refreshOnly=false}={}){
+ need(typeof refreshOnly==='boolean','Explicit startup refresh policy required');
  need(typeof enabled==='boolean','Explicit startup setting required');
  const plan=startupPlan(input);
  const priorExecutables=[input.executable];
@@ -46,8 +47,8 @@ function setStartup(input,enabled){
   const powershell=path.join(process.env.SystemRoot||'C:\\Windows','System32/WindowsPowerShell/v1.0/powershell.exe');
   // Hidden PowerShell is the OS launcher only; the fixed private CLI owns app startup and updating.
   const command='"'+powershell+'" -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -Command "& '+plan.args.map(ps).join(' ')+'"';
-  const script=`$ErrorActionPreference='Stop';$k='HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';$n=$env:AGLIT_STARTUP_NAME;$old=Get-ItemPropertyValue -LiteralPath $k -Name $n -ErrorAction SilentlyContinue;$allowed=ConvertFrom-Json $env:AGLIT_STARTUP_ALLOWED;if($null -ne $old -and $old -cne $env:AGLIT_STARTUP_COMMAND -and $old -cnotin $allowed){throw 'Unrelated startup entry preserved'};if($env:AGLIT_STARTUP_ENABLED -eq '1'){New-Item -Path $k -Force|Out-Null;Set-ItemProperty -LiteralPath $k -Name $n -Value $env:AGLIT_STARTUP_COMMAND}else{Remove-ItemProperty -LiteralPath $k -Name $n -ErrorAction SilentlyContinue}`;
-  execFileSync(powershell,['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-Command',script],{windowsHide:true,timeout:10000,stdio:'pipe',env:{...process.env,AGLIT_STARTUP_NAME:plan.name,AGLIT_STARTUP_COMMAND:command,AGLIT_STARTUP_ALLOWED:JSON.stringify(priorExecutables.map(p=>'"'+p+'" --computer-use')),AGLIT_STARTUP_ENABLED:enabled?'1':'0'}});
+  const script=`$ErrorActionPreference='Stop';$k='HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';$n=$env:AGLIT_STARTUP_NAME;$old=Get-ItemPropertyValue -LiteralPath $k -Name $n -ErrorAction SilentlyContinue;if($env:AGLIT_STARTUP_REFRESH -eq '1' -and $null -eq $old){return};$allowed=ConvertFrom-Json $env:AGLIT_STARTUP_ALLOWED;if($null -ne $old -and $old -cne $env:AGLIT_STARTUP_COMMAND -and $old -cnotin $allowed){throw 'Unrelated startup entry preserved'};if($env:AGLIT_STARTUP_ENABLED -eq '1'){New-Item -Path $k -Force|Out-Null;Set-ItemProperty -LiteralPath $k -Name $n -Value $env:AGLIT_STARTUP_COMMAND}else{Remove-ItemProperty -LiteralPath $k -Name $n -ErrorAction SilentlyContinue}`;
+  execFileSync(powershell,['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-Command',script],{windowsHide:true,timeout:10000,stdio:'pipe',env:{...process.env,AGLIT_STARTUP_NAME:plan.name,AGLIT_STARTUP_COMMAND:command,AGLIT_STARTUP_ALLOWED:JSON.stringify(priorExecutables.map(p=>'"'+p+'" --computer-use')),AGLIT_STARTUP_ENABLED:enabled?'1':'0',AGLIT_STARTUP_REFRESH:refreshOnly?'1':'0'}});
   return {enabled,label:plan.name};
  }
  need(process.platform==='darwin','Unsupported CLI startup platform');
@@ -57,12 +58,12 @@ function setStartup(input,enabled){
   const s=fs.lstatSync(file);need(s.isFile()&&!s.isSymbolicLink()&&s.nlink===1&&s.uid===process.getuid()&&s.size<=65536,'Original startup entry required');
   const old=JSON.parse(execFileSync('/usr/bin/plutil',['-convert','json','-o','-',file],{encoding:'utf8',timeout:10000,maxBuffer:65536}));
   need(old.Label===plan.label&&[plan.args,...priorExecutables.map(p=>[p,'--computer-use'])].some(args=>JSON.stringify(old.ProgramArguments)===JSON.stringify(args)),'Unrelated startup entry preserved');
- }else if(!enabled)return {enabled:false,label:plan.label};
+ }else if(!enabled||refreshOnly)return {enabled:false,label:plan.label};
  const target='gui/'+process.getuid()+'/'+plan.label;
  if(!enabled){execFileSync('/bin/launchctl',['disable',target],{timeout:10000,stdio:'pipe'});fs.unlinkSync(file);return {enabled:false,label:plan.label};}
  const source='<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict><key>Label</key><string>'+plan.label+'</string><key>ProgramArguments</key><array>'+plan.args.map(a=>'<string>'+xml(a)+'</string>').join('')+'</array><key>RunAtLoad</key><true/></dict></plist>\n';
  const stage=path.join(input.root,'startup-'+crypto.randomUUID()+'.plist');fs.writeFileSync(stage,source,{flag:'wx',mode:0o600});
  try{fs.renameSync(stage,file);}finally{if(fs.existsSync(stage))fs.unlinkSync(stage);}
- execFileSync('/bin/launchctl',['enable',target],{timeout:10000,stdio:'pipe'});return {enabled:true,label:plan.label};
+ if(!refreshOnly)execFileSync('/bin/launchctl',['enable',target],{timeout:10000,stdio:'pipe'});return {enabled:true,label:plan.label};
 }
 module.exports={startupPlan,setStartup};
