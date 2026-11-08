@@ -16,6 +16,14 @@ function startupPlan(input){
  const name='Aglit Computer Use'+suffix;
  const base=process.platform==='darwin'?path.join(os.homedir(),'Library/Application Support'):process.env.APPDATA;
  need(base&&root===path.join(base,name)&&profile===path.join(root,environment==='production'?'profile':'Aglit AI'+suffix)&&fs.realpathSync(root)===root,'Original CLI startup installation required');
+ const rootStat=fs.lstatSync(root);
+ need(rootStat.isDirectory()&&!rootStat.isSymbolicLink()&&(process.platform==='win32'||rootStat.uid===process.getuid()&&!(rootStat.mode&0o077)),'Private CLI startup installation required');
+ need(typeof executable==='string'&&executable.startsWith(root+path.sep)&&fs.realpathSync(executable)===executable,'Original installed startup executable required');
+ if(process.platform==='win32'){
+  const powershell=path.join(process.env.SystemRoot||'C:\\Windows','System32/WindowsPowerShell/v1.0/powershell.exe');
+  const script='$ErrorActionPreference="Stop";$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User;$a=Get-Acl -LiteralPath $env:AGLIT_STARTUP_ROOT;if(!$a.AreAccessRulesProtected -or $a.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value){throw "Private startup owner required"};foreach($r in $a.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($r.AccessControlType -ne "Allow" -or $r.IdentityReference.Value -notin @($sid.Value,"S-1-5-18")){throw "Private startup ACL required"}}';
+  execFileSync(powershell,['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-Command',script],{windowsHide:true,timeout:10000,stdio:'pipe',env:{...process.env,AGLIT_STARTUP_ROOT:root}});
+ }
  const installed=privateJson(path.join(root,'installation.json'));
  need(installed.kind==='aglit-computer-use-installation-v1'&&installed.root===root&&installed.profile===profile&&installed.executable===executable&&
   (installed.environment||'production')===environment&&!installed.miniComputerOwnerSha256,'CLI startup installation differs');
