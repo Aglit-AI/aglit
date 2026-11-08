@@ -43,8 +43,10 @@ async fn dispatch(home: PathBuf, operation: &str, query: Value) -> Result<Value,
         for _ in 0..2 {
         let mut documents = Vec::new();
         let mut total = 0usize;
+        let mut present = false;
         for name in ROOTS {
             let Some(root) = present_root(&home, name)? else { continue };
+            present = true;
             let result = codex_memories_extension::aglit_backend::dispatch(root, "snapshot", json!({})).await?;
             if result["complete"] != true { return Err("Incomplete native memory snapshot".into()); }
             let entries = result["documents"].as_array().ok_or("Invalid native memory snapshot")?;
@@ -58,6 +60,7 @@ async fn dispatch(home: PathBuf, operation: &str, query: Value) -> Result<Value,
                 documents.push(json!({"path":format!("{name}/{path}"),"content":content}));
             }
         }
+        if !present { return Err("Native memory roots are unavailable".into()); }
         if captured.as_ref().is_some_and(|previous| previous != &documents) {
             return Err("Native memory changed during snapshot".into());
         }
