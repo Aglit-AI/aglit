@@ -182,9 +182,7 @@ export class AccountFolderSync {
         const key=scope.employeeId+'\0'+scope.employeeId;
         let batch=batches.get(key);
         if(!batch){batch={scope,folders:records.filter(r=>r.scope.ownerId===scope.ownerId&&r.employeeId===scope.employeeId&&r.scope.employeeId===scope.employeeId).map(r=>config(r.folder))};batches.set(key,batch);}
-        const retained=driveGroup&&!existing?(await this.snapshot(true)).groups.find(group=>group.id===driveGroup&&group.team_id===teamId):undefined;
-      const retainedSource=retained&&retained.source.device_id===scope.deviceId;
-      const folder:Folder=existing?{...config(existing.folder),name:group.name,enabled:group.enabled&&!group.deleted&&enrolled,excludes:group.excludes,...(group.team_id?{team_id:group.team_id}:{})}:
+        const folder:Folder=existing?{...config(existing.folder),name:group.name,enabled:group.enabled&&!group.deleted&&enrolled,excludes:group.excludes,...(group.team_id?{team_id:group.team_id}:{})}:
           {id:group.id+'.'+own.deviceId,name:group.name,role:'follow',enabled:group.enabled&&!group.deleted&&enrolled,excludes:group.excludes,
             source:group.source,account_group_id:group.id,...(group.team_id?{team_id:group.team_id}:{})};
         const i=batch.folders.findIndex(f=>f.id===folder.id);if(i<0)batch.folders.push(folder);else batch.folders[i]=folder;

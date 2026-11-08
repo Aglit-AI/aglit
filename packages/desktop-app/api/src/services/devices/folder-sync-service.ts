@@ -20,7 +20,7 @@ const registryKey = Symbol.for('aglit.folder-sync.supervisors.v1');
 const registry = globalThis as typeof globalThis & { [registryKey]?: Map<string, FolderSyncService> };
 
 export class FolderSyncService {
-  readonly engineVersion = 'automerge-flat-drive-v18';
+  readonly engineVersion = 'automerge-flat-drive-v19';
   readonly engine: FolderSyncCore;
   readonly account: AccountFolderSync;
   readonly drive: AglitProjectDrive;
@@ -126,7 +126,7 @@ export class FolderSyncService {
 export function folderSync(storage: FileStorageManager) {
   const services = registry[registryKey] ??= new Map();
   let service = services.get(storage.userDataPath);
-  if (service && service.engineVersion !== 'automerge-flat-drive-v18' && service.engine.activeTransfers === 0) { service.account?.stop(); service.engine.stop(); services.delete(storage.userDataPath); service = undefined; }
+  if (service && service.engineVersion !== 'automerge-flat-drive-v19' && service.engine.activeTransfers === 0) { service.account?.stop(); service.engine.stop(); services.delete(storage.userDataPath); service = undefined; }
   if (!service) { service = new FolderSyncService(storage); services.set(storage.userDataPath, service); }
   return service;
 }
