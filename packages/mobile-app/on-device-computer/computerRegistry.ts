@@ -6,6 +6,8 @@ import { Platform } from 'react-native';
 import * as Crypto from 'expo-crypto';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as SecureStore from 'expo-secure-store';
+import { DEVICE_LOCAL_NAMESPACE, cachedGuestComputerClaim, cachedProviderHomeClaim, commitGuestAdmission, finishGuestAdmission, guestClaimIds, nativeComputerIssuer, prepareGuestAdmission, readGuestComputerClaim, readProviderHomeClaim,
+  type GuestAdmissionIntent, type GuestComputerClaim, type VerifiedComputerAccount } from './nativeGuestAdmission';
 
 const PREFIX = 'aglit_on_device_computer_v1_';
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
@@ -15,7 +17,7 @@ export const DEVICE_LOCAL_COMPUTER_SCOPE = 'native-device-local';
 /** A capability issued only to the native composition. Never accept
  * a webpage's account/computer IDs as authority to construct or select this ref. */
 export type LocalComputerRef = Readonly<{ id: string; name: string; accountNamespace: string; createdAt: number; appearance?: number }>;
-type Binding = { keyPrefix: string; directory: string; cacheKey: string; deleted?: boolean };
+type Binding = { keyPrefix: string; directory: string; cacheKey: string; deleted?: boolean; providerNamespace?: string; deviceLocalOrigin?: boolean; ownerIssuer?: string };
 const { queues, deletedComputers, bindings } = retainMobileRuntimeState('computer-registry:v1', () => ({
   queues: new Map<string, Promise<unknown>>(),
   deletedComputers: new Set<string>(),
@@ -25,6 +27,10 @@ const { queues, deletedComputers, bindings } = retainMobileRuntimeState('compute
 export function computerStorageBinding(ref: LocalComputerRef): Binding {
   const binding = bindings.get(ref);
   if (!binding || binding.deleted || deletedComputers.has(binding.cacheKey)) throw new Error('Select a computer through the native registry');
+  const claim = cachedGuestComputerClaim(ref.id);
+  const home = cachedProviderHomeClaim(binding.providerNamespace ?? ref.accountNamespace);
+  if (ref.accountNamespace === DEVICE_LOCAL_NAMESPACE && (claim || home) || binding.deviceLocalOrigin &&
+      (!claim || !home || home.ownerNamespace !== ref.accountNamespace || home.issuer !== claim.issuer || claim.ownerNamespace !== ref.accountNamespace || claim.issuer !== binding.ownerIssuer || claim.issuer !== nativeComputerIssuer())) throw new Error('This employee belongs to another account');
   return binding;
 }
 
@@ -59,10 +65,8 @@ export async function openLocalComputerRegistry(nativeAccountId: string) {
   if (typeof nativeAccountId !== 'string' || !nativeAccountId.trim() || nativeAccountId.length > 512 || /[\u0000-\u001f]/.test(nativeAccountId)) throw new Error('A native computer scope is required');
   const namespace = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, nativeAccountId);
   const prefix = `account_${namespace}_`, root = `${FileSystem.documentDirectory}on-device-computers/${namespace}/`;
-  if (Platform.OS !== 'web') {
-    if (!FileSystem.documentDirectory) throw new Error('Native document storage is unavailable');
-    await FileSystem.makeDirectoryAsync(root, { intermediates: true });
-  }
+  if (!FileSystem.documentDirectory) throw new Error('Native document storage is unavailable');
+  await FileSystem.makeDirectoryAsync(root, { intermediates: true });
   const descriptorKey = (id: string) => prefix + id + '_descriptor';
   async function load(id: string, deleting = false): Promise<LocalComputerRef> {
     if (!deleting && (deletedComputers.has(namespace + ':' + id) || await read(prefix + id + '_deleted') === 'yes')) throw new Error('This computer was deleted');
@@ -71,11 +75,28 @@ export async function openLocalComputerRegistry(nativeAccountId: string) {
     if (saved === null) throw new Error('Unknown local computer');
     const value = JSON.parse(saved) as Record<string, unknown>;
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid local computer descriptor');
-    if (Object.keys(value).some(key => !['createdAt', 'id', 'name', 'appearance'].includes(key)) || (value.appearance !== undefined && (!Number.isInteger(value.appearance) || Number(value.appearance) < 0 || Number(value.appearance) >= 32)) || value.id !== id || typeof value.name !== 'string' || nameOf(value.name) !== value.name || typeof value.createdAt !== 'number' || !Number.isSafeInteger(value.createdAt) || value.createdAt < 0) throw new Error('Invalid local computer descriptor');
+    if (Object.keys(value).some(key => !['createdAt', 'id', 'name', 'appearance', 'deviceLocalOrigin', 'providerNamespace'].includes(key)) ||
+        value.deviceLocalOrigin !== undefined && value.deviceLocalOrigin !== true ||
+        value.providerNamespace !== undefined && (typeof value.providerNamespace !== 'string' || !/^[a-f0-9]{64}$/.test(value.providerNamespace)) ||
+        (value.appearance !== undefined && (!Number.isInteger(value.appearance) || Number(value.appearance) < 0 || Number(value.appearance) >= 32)) || value.id !== id || typeof value.name !== 'string' || nameOf(value.name) !== value.name || typeof value.createdAt !== 'number' || !Number.isSafeInteger(value.createdAt) || value.createdAt < 0) throw new Error('Invalid local computer descriptor');
     if (id === 'legacy' && (nativeAccountId === DEVICE_LOCAL_COMPUTER_SCOPE || await read('legacy_owner_v2') !== namespace)) throw new Error('Legacy computer belongs to another account');
+    const claim = id !== 'legacy' ? await readGuestComputerClaim(id) : null;
+    if (namespace === DEVICE_LOCAL_NAMESPACE && claim) throw new Error('This employee belongs to an account');
+    if (namespace === DEVICE_LOCAL_NAMESPACE && value.providerNamespace !== undefined && value.providerNamespace !== await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, 'native-device-local-provider-v2\0' + id)) throw new Error('Invalid original native provider home');
+    if (namespace !== DEVICE_LOCAL_NAMESPACE && !value.deviceLocalOrigin && value.providerNamespace !== undefined) throw new Error('Invalid native provider home alias');
+    if (value.deviceLocalOrigin) {
+      if (!claim || claim.ownerNamespace !== namespace || claim.issuer !== nativeComputerIssuer() || claim.createdAt !== value.createdAt || value.providerNamespace !== claim.providerNamespace) throw new Error('Native employee account claim unavailable');
+      const home = await readProviderHomeClaim(claim.providerNamespace);
+      if (!home || home.ownerNamespace !== namespace || home.issuer !== claim.issuer) throw new Error('Native provider home claim unavailable');
+      await sourceIdentity(claim);
+    } else if (namespace === DEVICE_LOCAL_NAMESPACE && await readProviderHomeClaim(typeof value.providerNamespace === 'string' ? value.providerNamespace : namespace)) {
+      throw new Error('This provider home belongs to an account');
+    }
     const ref = Object.freeze({ id, name: value.name, createdAt: value.createdAt, appearance: typeof value.appearance === 'number' ? value.appearance : 0, accountNamespace: namespace });
-    bindings.set(ref, { keyPrefix: id === 'legacy' ? '' : prefix + id + '_',
-      directory: id === 'legacy' ? `${FileSystem.documentDirectory}on-device-computer/` : root + id + '/', cacheKey: namespace + ':' + id, deleted: await read(prefix + id + '_deleted') === 'yes' });
+    bindings.set(ref, { keyPrefix: value.deviceLocalOrigin ? `account_${DEVICE_LOCAL_NAMESPACE}_${id}_` : id === 'legacy' ? '' : prefix + id + '_',
+      directory: value.deviceLocalOrigin ? `${FileSystem.documentDirectory}on-device-computers/${DEVICE_LOCAL_NAMESPACE}/${id}/` : id === 'legacy' ? `${FileSystem.documentDirectory}on-device-computer/` : root + id + '/',
+      ...(value.deviceLocalOrigin ? {deviceLocalOrigin: true, providerNamespace: claim!.providerNamespace, ownerIssuer: claim!.issuer} : typeof value.providerNamespace === 'string' ? {providerNamespace: value.providerNamespace} : {}),
+      cacheKey: namespace + ':' + id, deleted: await read(prefix + id + '_deleted') === 'yes' });
     return ref;
   }
   function own(ref: LocalComputerRef) {
@@ -90,7 +111,9 @@ export async function openLocalComputerRegistry(nativeAccountId: string) {
     }
     let appearance = 0; while (used.has(appearance) && appearance < 31) appearance++;
     if (Platform.OS !== 'web') await FileSystem.makeDirectoryAsync(root + id + '/', { intermediates: true });
-    await write(descriptorKey(id), JSON.stringify({ id, name: displayName, createdAt: Date.now(), appearance }));
+    const providerNamespace = namespace === DEVICE_LOCAL_NAMESPACE && await readProviderHomeClaim(DEVICE_LOCAL_NAMESPACE)
+      ? await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, 'native-device-local-provider-v2\0' + id) : undefined;
+    await write(descriptorKey(id), JSON.stringify({ id, name: displayName, createdAt: Date.now(), appearance, ...(providerNamespace ? {providerNamespace} : {}) }));
     return load(id);
   }
   async function legacyExists() {
@@ -99,14 +122,62 @@ export async function openLocalComputerRegistry(nativeAccountId: string) {
     return await read('configuration') !== null || await read('workspace_slot') !== null || await read('workspace') !== null;
   }
   async function storedIds(): Promise<string[]> {
-    if (Platform.OS !== 'web') return [...new Set((await FileSystem.readDirectoryAsync(root)).map(name => /^deleting-(legacy|[a-f0-9-]{36})\.json$/.exec(name)?.[1] ?? name).filter(validId))].sort();
+    if (Platform.OS !== 'web') {
+      const ids = [...new Set((await FileSystem.readDirectoryAsync(root)).map(name => /^deleting-(legacy|[a-f0-9-]{36})\.json$/.exec(name)?.[1] ?? name).filter(validId))].sort();
+      const available: string[] = [];
+      for (const id of ids) {
+        if (id !== 'legacy') {
+          const claim = await readGuestComputerClaim(id);
+          if (claim && (namespace === DEVICE_LOCAL_NAMESPACE || claim.ownerNamespace !== namespace || claim.issuer !== nativeComputerIssuer())) continue;
+          if (namespace === DEVICE_LOCAL_NAMESPACE) {
+            const descriptor = await read(descriptorKey(id));
+            const home = descriptor ? JSON.parse(descriptor).providerNamespace ?? namespace : namespace;
+            if (await readProviderHomeClaim(home)) continue;
+          }
+        }
+        available.push(id);
+      }
+      return available;
+    }
     const start = PREFIX + prefix, end = '_descriptor';
     return Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index) ?? '')
       .filter(key => key.startsWith(start) && key.endsWith(end))
       .map(key => key.slice(start.length, -end.length)).filter(validId).sort();
   }
-  const hasConfiguration = async (id: string) =>
-    await read(id === 'legacy' ? 'configuration' : prefix + id + '_configuration') !== null;
+  const hasConfiguration = async (id: string) => await read(computerStorageBinding(await load(id)).keyPrefix + 'configuration') !== null;
+  async function sourceIdentity(source: GuestAdmissionIntent) {
+    const sourcePrefix = `account_${DEVICE_LOCAL_NAMESPACE}_${source.id}_`;
+    const descriptor = await read(sourcePrefix + 'descriptor');
+    if (!descriptor || await read(sourcePrefix + 'deleted') === 'yes') throw new Error('Original device-local employee unavailable');
+    const value = JSON.parse(descriptor) as {id?: unknown; createdAt?: unknown; providerNamespace?: unknown};
+    const employeeId = await read(sourcePrefix + 'employee_id') ?? await read(sourcePrefix + 'agent_id');
+    const deviceId = await read(sourcePrefix + 'device_id');
+    if (value.id !== source.id || value.createdAt !== source.createdAt || (value.providerNamespace ?? DEVICE_LOCAL_NAMESPACE) !== source.providerNamespace || employeeId !== source.employeeId || deviceId !== source.deviceId) throw new Error('Original device-local identity changed');
+    const directory = `${FileSystem.documentDirectory}on-device-computers/${DEVICE_LOCAL_NAMESPACE}/${source.id}/`;
+    const info = await FileSystem.getInfoAsync(directory);
+    if (!info.exists || !info.isDirectory) throw new Error('Original device-local files unavailable');
+  }
+  async function installClaimAlias(claim: GuestComputerClaim) {
+    if (claim.ownerNamespace !== namespace || claim.issuer !== nativeComputerIssuer() || nativeAccountId === DEVICE_LOCAL_COMPUTER_SCOPE) throw new Error('Native employee belongs to another account');
+    await sourceIdentity(claim);
+    if (await read(prefix + claim.id + '_deleted') === 'yes') throw new Error('This employee was deleted');
+    const saved = await read(descriptorKey(claim.id));
+    if (saved !== null) {
+      const descriptor = JSON.parse(saved) as {deviceLocalOrigin?: unknown; createdAt?: unknown};
+      if (descriptor.deviceLocalOrigin !== true || descriptor.createdAt !== claim.createdAt) throw new Error('Another employee already uses this identity');
+      return load(claim.id);
+    }
+    const directory = root + claim.id + '/';
+    const info = await FileSystem.getInfoAsync(directory);
+    if (info.exists && (!info.isDirectory || (await FileSystem.readDirectoryAsync(directory)).length)) throw new Error('Existing employee files must be preserved');
+    await FileSystem.makeDirectoryAsync(directory, {intermediates: true});
+    await write(descriptorKey(claim.id), JSON.stringify({id: claim.id, name: claim.name, createdAt: claim.createdAt, appearance: claim.appearance, deviceLocalOrigin: true, providerNamespace: claim.providerNamespace}));
+    return load(claim.id);
+  }
+  if (nativeAccountId !== DEVICE_LOCAL_COMPUTER_SCOPE) for (const id of await guestClaimIds()) {
+    const claim = await readGuestComputerClaim(id);
+    if (claim?.ownerNamespace === namespace && claim.issuer === nativeComputerIssuer() && await read(prefix + id + '_deleted') !== 'yes') await installClaimAlias(claim);
+  }
   await serial(namespace, async () => {
     const ids = await storedIds();
     if (ids.length > 100) throw new Error('Local employee catalog needs review');
@@ -126,7 +197,43 @@ export async function openLocalComputerRegistry(nativeAccountId: string) {
   });
   return {
     accountNamespace: namespace,
+    has: (id: string) => validId(id) ? read(descriptorKey(id)).then(value => value !== null) : Promise.resolve(false),
     get: (id: string) => load(id),
+    async prepareDeviceLocalAdmission(ref: LocalComputerRef, issuer: string, current: () => void) {
+      own(ref); current();
+      if (namespace !== DEVICE_LOCAL_NAMESPACE || ref.id === 'legacy') throw new Error('Original device-local employee required');
+      const binding = computerStorageBinding(ref);
+      const providerNamespace = binding.providerNamespace ?? ref.accountNamespace;
+      for (const id of await storedIds()) if (id !== ref.id && await read(descriptorKey(id)) !== null) {
+        const other = await load(id);
+        if ((computerStorageBinding(other).providerNamespace ?? other.accountNamespace) === providerNamespace) throw new Error('More than one local employee uses this provider home');
+      }
+      const employeeId = await read(binding.keyPrefix + 'employee_id') ?? await read(binding.keyPrefix + 'agent_id');
+      const deviceId = await read(binding.keyPrefix + 'device_id'); current();
+      if (!employeeId || !deviceId) throw new Error('Open the original employee before connecting it');
+      return prepareGuestAdmission({id: ref.id, name: ref.name, createdAt: ref.createdAt, appearance: ref.appearance ?? 0, employeeId, deviceId, providerNamespace}, issuer, current);
+    },
+    async admitDeviceLocalComputer(request: GuestAdmissionIntent, authority: VerifiedComputerAccount) {
+      return serial('device-local-admission', async () => {
+        authority.assertCurrent();
+        if (nativeAccountId === DEVICE_LOCAL_COMPUTER_SCOPE || authority.accountId.trim().toLowerCase() !== nativeAccountId || authority.issuer !== nativeComputerIssuer()) throw new Error('Verified native account required');
+        await sourceIdentity(request); authority.assertCurrent();
+        const saved = await read(descriptorKey(request.id));
+        const existing = await readGuestComputerClaim(request.id); authority.assertCurrent();
+        if (saved !== null && (!existing || existing.ownerNamespace !== namespace || existing.nonce !== request.nonce || JSON.parse(saved).deviceLocalOrigin !== true)) throw new Error('Another employee already uses this identity');
+        const directory = root + request.id + '/';
+        if (!existing && (await FileSystem.getInfoAsync(directory)).exists && (await FileSystem.readDirectoryAsync(directory)).length) throw new Error('Existing employee files must be preserved');
+        authority.assertCurrent();
+        const claim = await commitGuestAdmission(request, authority);
+        authority.assertCurrent();
+        const ref = await installClaimAlias(claim);
+        authority.assertCurrent();
+        await write(prefix + 'default', ref.id);
+        authority.assertCurrent();
+        await finishGuestAdmission(request.nonce);
+        return ref;
+      });
+    },
     async isConfigured(ref: LocalComputerRef) { own(ref); return hasConfiguration(ref.id); },
     isDeleting: (id: string) => read(prefix + id + '_deleted').then(value => value === 'yes'),
     remove(id: string, cleanup: (plan: { ref: LocalComputerRef; directory: string; keyPrefix: string; cacheKey: string; deviceId: string | null; profiles: string[] }) => Promise<void>) {
@@ -167,7 +274,7 @@ export async function openLocalComputerRegistry(nativeAccountId: string) {
     },
     async preview(ref: LocalComputerRef) {
       own(ref);
-      const deviceId = await read((ref.id === 'legacy' ? '' : prefix + ref.id + '_') + 'device_id');
+      const deviceId = await read(computerStorageBinding(ref).keyPrefix + 'device_id');
       const background = computerAppearance(deviceId ?? ref.id, ref.appearance).sky;
       const file = computerStorageBinding(ref).directory + 'employee-preview.jpg';
       if (Platform.OS === 'web' || !(await FileSystem.getInfoAsync(file)).exists) return { background };
@@ -180,7 +287,8 @@ export async function openLocalComputerRegistry(nativeAccountId: string) {
       own(ref);
       return serial(namespace, async () => {
         const current = await load(ref.id);
-        await write(descriptorKey(ref.id), JSON.stringify({ id: ref.id, name: nameOf(name), createdAt: current.createdAt, appearance: current.appearance ?? 0 }));
+        const descriptor = JSON.parse((await read(descriptorKey(ref.id)))!);
+        await write(descriptorKey(ref.id), JSON.stringify({ ...descriptor, id: ref.id, name: nameOf(name), createdAt: current.createdAt, appearance: current.appearance ?? 0 }));
         return load(ref.id);
       });
     },
@@ -195,9 +303,11 @@ export async function openLocalComputerRegistry(nativeAccountId: string) {
     defaultComputer() {
       return serial(namespace, async () => {
         let selected = await read(prefix + 'default');
+        if (selected && namespace === DEVICE_LOCAL_NAMESPACE && await readGuestComputerClaim(selected)) { await erase(prefix + 'default'); selected = null; }
         if (selected && await read(prefix + selected + '_deleted') === 'yes') { await erase(prefix + 'default'); selected = null; }
         if (selected !== null) {
           const current = await load(selected);
+          if (computerStorageBinding(current).deviceLocalOrigin) return current;
           if (await hasConfiguration(selected)) return current;
           // Older New Employee actions selected a draft before setup completed.
           // Recover only an unambiguous configured employee in this same account.

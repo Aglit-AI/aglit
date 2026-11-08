@@ -1,18 +1,25 @@
 import { createRuntimeApiClient, RuntimeApiEndpoint, type RuntimeApi } from '@aglit-ai/types';
 import { performVerifiedMobileDeviceRequest, type NativeDeviceAssetContext } from '../utils/verifiedMobileDeviceRequest';
+import type { MobileEmployeeExecutionMetadata } from './employeeTool';
 
 /** Closed adapters to the existing folder service, through native verified sessions.
  * No page-provided URL, credentials, account identity or arbitrary request is admitted. */
 export function createMobileProjectSync(getContext: () => NativeDeviceAssetContext,
   roster: () => Array<{id:string}>, ensureSession: (id:string, signal?:AbortSignal, interactive?:boolean)=>Promise<void>) {
+  let discoveryCursor = 0, discoveryAccount = '';
   const inventory = async (deviceId:string, teamId?:string, signal?:AbortSignal) => {
     const original = getContext();
+    let pinnedFingerprint: string | undefined;
     const current = () => {
+      if (signal?.aborted) throw Error('Project request cancelled');
       const now = getContext();
       if (!original.accountId || now.accountId !== original.accountId || now.scopeId !== original.scopeId ||
-          !now.deviceIds.includes(deviceId) || !roster().some(row=>row.id===deviceId)) throw Error('Project synchronization account changed');
+          !now.deviceIds.includes(deviceId) || !roster().some(row=>row.id===deviceId) ||
+          pinnedFingerprint !== undefined && now.sessions[deviceId]?.verifiedIdentityFingerprint !== pinnedFingerprint) throw Error('Project synchronization account changed');
     };
     current(); await ensureSession(deviceId,signal,false); current();
+    pinnedFingerprint = getContext().sessions[deviceId]?.verifiedIdentityFingerprint;
+    if (!pinnedFingerprint) throw Error('Verified project source unavailable');
     const client = createRuntimeApiClient({baseUrl:original.runtimeBaseUrl,context:'remote'});
     const read = async (endpoint:typeof RuntimeApiEndpoint.LIST_AGENTS | typeof RuntimeApiEndpoint.GET_AGENT_FOLDER_SYNC, employeeId?:string) => {
       current();
@@ -32,7 +39,80 @@ export function createMobileProjectSync(getContext: () => NativeDeviceAssetConte
     }
     return {settings,current,client,employeeId,scopeId:original.scopeId};
   };
+  const portableName = (value: string) => {
+    if (typeof value !== 'string' || value !== value.trim() || value !== value.normalize('NFC') || !value || value.length > 100 ||
+        value.startsWith('.') || /[<>:"/\\|?*\u0000-\u001f\u007f]/.test(value) || /[. ]$/.test(value) ||
+        /^(?:folder-sync|con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(value)) throw Error('Choose a portable project folder name');
+    return value;
+  };
+  type Source = Awaited<ReturnType<typeof inventory>>;
+  async function projectSource(groupId: string | undefined, teamId: string | undefined, signal?: AbortSignal) {
+    const context = getContext();
+    const current = () => {
+      const now = getContext();
+      if (!context.accountId || now.accountId !== context.accountId || now.scopeId !== context.scopeId) throw Error('Project synchronization account changed');
+    };
+    const devices = roster().filter(device => context.deviceIds.includes(device.id)).slice(0, 64)
+      .sort((a, b) => Number(!!context.sessions[b.id]?.verifiedIdentityFingerprint) - Number(!!context.sessions[a.id]?.verifiedIdentityFingerprint));
+    for (const device of devices) {
+      current();
+      if (signal?.aborted) throw Error('Project request cancelled');
+      try {
+        const source = await inventory(device.id, teamId, signal);
+        current();
+        let folder = groupId ? source.settings.folders.find(folder => folder.account_group_id === groupId) : undefined;
+        if (groupId && !folder && teamId) {
+          const personal = await inventory(device.id, undefined, signal);
+          current();
+          folder = personal.settings.folders.find(folder => folder.account_group_id === groupId);
+          if (folder) return {source: personal, folder, deviceId: device.id};
+        }
+        if (!groupId || folder) return {source, folder, deviceId: device.id};
+      } catch { current(); if (signal?.aborted) throw Error('Project request cancelled'); }
+    }
+    throw Error('Connect to a verified computer to manage synced projects');
+  }
+  async function manage(source: Source, deviceId: string, args: {action: 'initialize_project' | 'rename_project'; name: string; path?: string; team_id?: string},
+    execution?: MobileEmployeeExecutionMetadata, signal?: AbortSignal) {
+    source.current();
+    if (signal?.aborted) throw Error('Project request cancelled');
+    const reply = await performVerifiedMobileDeviceRequest(source.scopeId, deviceId, {method: 'POST',
+      path: source.client.url(RuntimeApiEndpoint.EXECUTE_TOOL_PUBLIC, {}, {query: {deviceId}}), timeoutMs: 60000,
+      body: {jsonrpc: '2.0', id: 'native-project-' + Date.now(), method: 'tools/call', params: {name: 'p1_system', arguments: {
+        ...args, employee_id: source.employeeId, x_aglit_ai_tool_reason: execution?.toolReason || 'Manage synced projects',
+        ...(execution ? {x_aglit_ai_risk_score: execution.riskScore} : {__userInitiated: true}),
+      }}, context: {employeeId: source.employeeId, userHidden: true}, _meta: {source: execution ? 'agent' : 'user', persistExecution: execution !== undefined}},
+    }, () => ({...getContext(), ...(signal ? {signal} : {})}));
+    source.current();
+    const result = reply.result as {isError?: boolean; _meta?: {result?: Record<string, unknown>}; content?: {type: string; text?: string}[]} | undefined;
+    const text = result?.content?.find(item => item.type === 'text')?.text;
+    const data = result?._meta?.result ?? (text ? JSON.parse(text) : null);
+    if (reply.error || !result || result.isError || !data || data.success !== true || typeof data.project_id !== 'string') throw Error('Project change could not be verified');
+    return data as Record<string, unknown> & {project_id: string};
+  }
   return {
+    async initialize(name: string, execution?: MobileEmployeeExecutionMetadata, signal?: AbortSignal, teamId?: string): Promise<RuntimeApi.FolderSyncFolderView> {
+      portableName(name);
+      const {source, deviceId} = await projectSource(undefined, teamId, signal);
+      // A mutation is sent once. An uncertain response must not create another project on a different peer.
+      const saved = await manage(source, deviceId, {action: 'initialize_project', name, ...(teamId ? {team_id: teamId} : {})}, execution, signal);
+      const current = await inventory(deviceId, teamId, signal);
+      const folder = current.settings.folders.find(folder => folder.account_group_id === saved.project_id);
+      if (!folder?.enabled || folder.name !== name) throw Error('Project registration could not be verified');
+      return folder;
+    },
+    async rename(groupId: string, name: string, execution?: MobileEmployeeExecutionMetadata, signal?: AbortSignal, teamId?: string): Promise<RuntimeApi.FolderSyncFolderView> {
+      portableName(name);
+      if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/.test(groupId)) throw Error('Registered project required');
+      const {source, folder, deviceId} = await projectSource(groupId, teamId, signal);
+      if (!folder) throw Error('Registered project required');
+      const saved = await manage(source, deviceId, {action: 'rename_project', name, path: folder.local_path, ...(folder.team_id ? {team_id: folder.team_id} : {})}, execution, signal);
+      if (saved.project_id !== groupId) throw Error('Project identity changed');
+      const current = await inventory(deviceId, folder.team_id, signal);
+      const renamed = current.settings.folders.find(folder => folder.account_group_id === groupId);
+      if (!renamed || renamed.name !== name) throw Error('Project rename could not be verified');
+      return renamed;
+    },
     async list(employeeId:string, deviceId?:string, teamId?:string):Promise<RuntimeApi.FolderSyncSettings> {
       if (deviceId) {
         const source=await inventory(deviceId,teamId);
@@ -43,10 +123,18 @@ export function createMobileProjectSync(getContext: () => NativeDeviceAssetConte
       const folders:RuntimeApi.FolderSyncFolderView[]=[];
       let unavailable=false;
       const controller = new AbortController(), timer = setTimeout(()=>controller.abort(),12000);
-      const devices=roster().slice(0,64); let next=0;
+      const devices=roster().slice(0,64);
+      const accountKey=JSON.stringify([account.accountId,account.scopeId]);
+      if(discoveryAccount!==accountKey){discoveryAccount=accountKey;discoveryCursor=0;}
+      const start=devices.length?discoveryCursor%devices.length:0;
+      const rotated=[...devices.slice(start),...devices.slice(0,start)];
+      const preferred=rotated.find(device=>account.sessions[device.id]?.verifiedIdentityFingerprint);
+      const queue=[...(preferred?[{device:preferred,advance:false}]:[]),...rotated.filter(device=>device!==preferred).map(device=>({device,advance:true}))];
+      let next=0;
       const discover=async()=>{
-        while (!controller.signal.aborted && next<devices.length) {
-          const device=devices[next++];
+        while (!controller.signal.aborted && next<queue.length) {
+          const {device,advance}=queue[next++];
+          if(advance)discoveryCursor=(devices.findIndex(item=>item.id===device.id)+1)%devices.length;
           try { folders.push(...(await inventory(device.id,teamId,controller.signal)).settings.folders.filter(folder=>folder.account_group_id)); }
           catch { unavailable=true; }
         }
