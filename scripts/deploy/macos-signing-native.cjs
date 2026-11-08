@@ -5,6 +5,8 @@ function need(v){if(!v)throw Error('Exact private Desktop signing operation requ
 function parseSigningArguments(args,env){
  need(Array.isArray(args)&&args.every(a=>typeof a==='string')&&args.length<64);
  const out={context:env.AGLIT_MAC_SIGNING_CONTEXT,target:null,identity:null,keychain:null,entitlements:null,timestamp:'default',requirements:null,identifier:null,flags:[],deep:false,force:false};
+ // Swift's .build/release is a directory alias; pin the existing target before
+ // the private native signer validates its canonical path and ownership.
  const seen=new Set();let force=false;
  const take=(name,value)=>{need(!seen.has(name));seen.add(name);out[name]=value;};
  for(let i=0;i<args.length;i++){
@@ -20,8 +22,8 @@ function parseSigningArguments(args,env){
   else if(a.startsWith('--timestamp='))take('timestamp',a.slice(12));
   else if(a==='--requirements')take('requirements',{type:'file',value:path.resolve(next())});
   else if(a.startsWith('-r='))take('requirements',{type:'inline',value:a.slice(3)});
-  else if(a==='--'){need(i===args.length-2);take('target',path.resolve(next()));}
-  else {need(!a.startsWith('-')&&i===args.length-1);take('target',path.resolve(a));}
+  else if(a==='--'){need(i===args.length-2);take('target',fs.realpathSync(path.resolve(next())));}
+  else {need(!a.startsWith('-')&&i===args.length-1);take('target',fs.realpathSync(path.resolve(a)));}
  }
  out.force=force;
  need(out.target&&out.identity&&out.keychain&&out.context&&out.timestamp);
