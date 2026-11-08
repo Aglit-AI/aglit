@@ -123,7 +123,9 @@
     "windows:canary": "node ../../scripts/windows/pipeline-command.cjs canary",
     "windows:verify-canary": "node ../../scripts/windows/pipeline-command.cjs verify-canary",
     "windows:production": "node ../../scripts/windows/pipeline-command.cjs production",
-    "windows:verify-production": "node ../../scripts/windows/pipeline-command.cjs verify-production"
+    "windows:verify-production": "node ../../scripts/windows/pipeline-command.cjs verify-production",
+    "deploy:staging": "node scripts/package-commands.cjs staging",
+    "deploy:staging-verify": "node scripts/package-commands.cjs staging-verify"
   },
   "dependencies": {
     "@aglit-ai/crypto": "workspace:*",

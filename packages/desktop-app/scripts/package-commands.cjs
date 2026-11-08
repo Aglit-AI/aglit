@@ -23,16 +23,69 @@ function policy(value = platform === 'win' ? 'unsigned-user-accepted' : 'signed'
   return value;
 }
 const assets = (directory, version) => receiptCustody.assets(directory, version, 'desktop-app', platform);
+function writeStagingResult(value) {
+  const file = process.env.AGLIT_PIPELINE_RESULT_FILE;
+  if (file === undefined) return;
+  if (!path.isAbsolute(file) || process.env.AGLIT_PIPELINE_SOURCE_COMMIT !== value.sourceCommit ||
+      process.env.AGLIT_PIPELINE_PENDING_RESULT_VERSION !== '1' || !/^[a-f0-9-]{36}$/.test(process.env.AGLIT_PIPELINE_RUN_ID || ''))
+    throw Error('Bound native staging result context required');
+  receiptFiles.directory(path.dirname(file), true);
+  const previous = receiptFiles.read(file), bytes = JSON.stringify({version: 1, message: JSON.stringify(value)}) + '\n';
+  if (previous) receiptFiles.replace(file, bytes, previous); else receiptFiles.exclusive(file, bytes);
+}
+async function runStagingPair(verifyOnly) {
+  if (!platform) throw Error('Native Windows or Mac staging runner required');
+  const source = git('rev-parse', 'HEAD');
+  // The native input decision is separate from Pipeline source authority. Never
+  // fall back to the unsigned-user-accepted default when its selector is absent.
+  if (platform === 'win') {
+    const native = require('../../../scripts/deploy/package-cd-windows-native-input.cjs');
+    const admission = await native.admit({sourceRoot: root, source, packageName: 'desktop-app'});
+    if (admission.policy !== 'unsigned-build-only') throw Error('Unsigned Windows staging build inputs required');
+    await admission.verify();
+  }
+  if (!verifyOnly) await require('../../../scripts/deploy/package-build-dependencies.cjs').ensurePackageDependencies(path.join(root, 'packages/desktop-app'));
+  const runtimes = [];
+  for (const scope of [undefined, 'staging']) {
+    const env = {...process.env};
+    delete env.AGLIT_CLI_ENVIRONMENT;
+    if (scope) env.AGLIT_DESKTOP_ENVIRONMENT = scope; else delete env.AGLIT_DESKTOP_ENVIRONMENT;
+    // Fresh existing command processes select their own receipt and identity.
+    // Both builds share the original supervised stage and run serially.
+    for (const command of verifyOnly ? [['verify-staging']] : [['build'], ['deploy', '--channel', 'staging'], ['verify-staging']]) {
+      if (git('rev-parse', 'HEAD') !== source) throw Error('Native staging source changed');
+      execFileSync(process.execPath, [__filename, ...command], {cwd: path.join(root, 'packages/desktop-app'), env, stdio: 'inherit', windowsHide: true});
+    }
+    const file = path.join(root, '.deploy-state', 'desktop-app' + (scope ? '-' + scope : '') + '-package.json');
+    const held = receiptFiles.read(file);
+    if (!held) throw Error('Original native staging receipt required');
+    const built = JSON.parse(held.bytes); receiptCustody.validateBuild(built, 'desktop-app', platform);
+    if (built.source !== source || built.aglitDesktopEnvironment?.environment !== scope) throw Error('Native staging receipt identity changed');
+    const runtimeVersion = require('../../../scripts/deploy/npm-runtime-contract.cjs').runtimeVersion(built.version, platform, source, built.aglitDesktopEnvironment);
+    const verified = await require('../../../scripts/deploy/npm-runtime-readiness.cjs').qualifiedVersion(platform, runtimeVersion);
+    if (verified.sourceCommit !== source || verified.runtimeVersion !== runtimeVersion ||
+        verified.aglitDesktopEnvironment?.environment !== scope || verified.archiveSha256 !== built.assets.find(asset => asset.name.endsWith('.zip'))?.sha256)
+      throw Error('Native staging qualification changed');
+    receiptFiles.unchanged(file, held);
+    runtimes.push({environment: scope || 'production', runtimeVersion, archiveSha256: verified.archiveSha256});
+  }
+  const result = {kind: 'aglit-npm-staging-runtime-pair-v1', sourceCommit: source, platform, runtimes};
+  writeStagingResult(result); console.log(JSON.stringify(result));
+}
 async function main() {
   const [action, ...args] = process.argv.slice(2).filter(arg => arg !== '--');
+  if (['staging', 'staging-verify'].includes(action)) {
+    if (args.length) throw Error('Paired native staging takes no arguments');
+    return runStagingPair(action === 'staging-verify');
+  }
   if (args.includes('--help') || action === '--help') {
     console.log('build: create signed native installers once; deploy: publish the inspected runtime to npm; verify-canary and verify-production: verify npm publication and actual cohort tools. No GitHub release uploads. Builds and publication reuse the original native source, signing and custody guards.');
     return;
   }
-  if (!platform || !['build', 'deploy', 'verify-canary', 'verify-production'].includes(action) || !(args.length===0 || args.length===2 && args[0]==='--channel')) throw Error('Use build, deploy, verify-canary or verify-production with optional --channel canary|stable.');
-  const verificationChannel=action==='verify-canary'?'canary':action==='verify-production'?'stable':null;
+  if (!platform || !['build', 'deploy', 'verify-canary', 'verify-production', 'verify-staging'].includes(action) || !(args.length===0 || args.length===2 && args[0]==='--channel')) throw Error('Use build, deploy, verify-canary or verify-production with optional --channel canary|stable|staging.');
+  const verificationChannel=action==='verify-canary'?'canary':action==='verify-production'?'stable':action==='verify-staging'?'staging':null;
   const channel=args[1]??verificationChannel??'stable';
-  if (!['canary','stable'].includes(channel) || verificationChannel && channel!==verificationChannel) throw Error('Use the required canary or stable verification channel.');
+  if (!['canary','stable','staging'].includes(channel) || verificationChannel && channel!==verificationChannel) throw Error('Use the required verification channel.');
   const source = git('rev-parse', 'HEAD');
   if (action === 'build') {
 
@@ -102,7 +155,7 @@ async function main() {
   }
   await require('../../../scripts/deploy/npm-desktop-runtime-release.cjs').publish(channel);
   receiptFiles.unchanged(state,originalReceipt);acceptance?.verify();
-  console.log('Signed Desktop runtime published to npm.');
+  console.log('Desktop runtime published to npm.');
   } finally { acceptance?.close(); }
 }
 main().catch(error => { console.error(error.message); if(error.code==='ETIMEDOUT'&&error.path==='git')console.error('Native build Git admission timed out: '+JSON.stringify(error.spawnargs)); process.exitCode = 1; });
