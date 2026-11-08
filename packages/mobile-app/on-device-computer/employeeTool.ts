@@ -64,15 +64,15 @@ export function createMobileEmployeeTool(
   const managerTasks = createMobileRemoteManagerTasks(getContext, ensureSession, roster);
   const managerTerminal = createMobileRemoteManagerTerminal(getContext, ensureSession);
   const ssh = createMobileSsh(getContext, ensureSession);
-  async function employeeToolCall(deviceId:string,toolName:string,args:Record<string,unknown>,employeeId?:string,execution?:MobileEmployeeExecutionMetadata) {
+  async function employeeToolCall(deviceId:string,toolName:string,args:Record<string,unknown>,employeeId?:string,execution?:MobileEmployeeExecutionMetadata,signal?:AbortSignal,interactive=true) {
     const original=getContext();
-    const current=()=>{const now=getContext();if(!original.accountId||now.accountId!==original.accountId||now.scopeId!==original.scopeId||!now.deviceIds.includes(deviceId)||!roster().some(employee=>employee.id===deviceId))throw Error('Selected employee account changed');};
-    current(); await ensureSession(deviceId,undefined,true); current();
+    const current=()=>{if(signal?.aborted)throw Error('Employee identity request cancelled');const now=getContext();if(!original.accountId||now.accountId!==original.accountId||now.scopeId!==original.scopeId||!now.deviceIds.includes(deviceId)||!roster().some(employee=>employee.id===deviceId))throw Error('Selected employee account changed');};
+    current(); await ensureSession(deviceId,signal,interactive); current();
     const client=createRuntimeApiClient({baseUrl:original.runtimeBaseUrl,context:'remote'});
     const reply=await performVerifiedMobileDeviceRequest(original.scopeId,deviceId,{method:'POST',
       path:client.url(RuntimeApiEndpoint.EXECUTE_TOOL_PUBLIC,{}, {query:{deviceId}}),body:{jsonrpc:'2.0',id:'employee-settings-'+Date.now(),method:'tools/call',
         params:{name:toolName,arguments:{...args,x_aglit_ai_tool_reason:execution?'Manage synced projects':toolName==='p1_employee'?'Remove selected employee registration':'Read selected employee identity',...(execution?{x_aglit_ai_risk_score:execution.riskScore}:{__userInitiated:true})}},
-        context:{...(employeeId?{employeeId}:{}),userHidden:true},_meta:{source:execution?'agent':'user',persistExecution:execution!==undefined||toolName==='p1_employee'}}},getContext);
+        context:{...(employeeId?{employeeId}:{}),userHidden:true},_meta:{source:execution?'agent':'user',persistExecution:execution!==undefined||toolName==='p1_employee'}}},()=>({...getContext(),...(signal?{signal}:{})}));
     current();
     const result=reply.result as {isError?:boolean;_meta?:{result?:Record<string,unknown>};content?:{type:string;text?:string}[]}|undefined;
     if(reply.error||!result||result.isError)throw Error('Selected employee tool is unavailable or denied');
@@ -81,13 +81,13 @@ export function createMobileEmployeeTool(
     if(!data||typeof data!=='object')throw Error('Selected employee response unavailable');
     return data as Record<string,unknown>;
   }
-  async function inspectEmployee(deviceId:string) {
-    const data=await employeeToolCall(deviceId,'p1_system',{action:'get_device_metadata'});
+  async function inspectEmployee(deviceId:string,signal?:AbortSignal,interactive=true) {
+    const data=await employeeToolCall(deviceId,'p1_system',{action:'get_device_metadata'},undefined,undefined,signal,interactive);
     if(data.deviceId!==deviceId||typeof data.employeeId!=='string'||!data.employeeId.trim())throw Error('The selected computer could not identify its configured employee');
     return {deviceId,employeeId:data.employeeId};
   }
   return {
-    projectSync:createMobileProjectSync(getContext,roster,ensureSession),
+    projectSync:createMobileProjectSync(getContext,roster,ensureSession,(deviceId,signal)=>inspectEmployee(deviceId,signal,false)),
     inspectEmployee,
     async removeRegistration(deviceId) {
       const {employeeId}=await inspectEmployee(deviceId);
