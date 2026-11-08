@@ -45,7 +45,7 @@ if fresh_upstream or head.stdout.strip() != REVISION or not (upstream / "codex-r
     run("git", "checkout", "--detach", REVISION, cwd=upstream)
 
 # Keep the production mobile router on app dynamic tools plus the genuine
-# read-only native memories extension. No shell, MCP or other native executor.
+# native memories extension. No shell, MCP or other native executor.
 run(sys.executable, str(ROOT / "scripts/codex/patch-native-memories.py"),
     "--upstream", str(upstream))
 planner = upstream / "codex-rs/core/src/tools/spec_plan.rs"
@@ -71,6 +71,7 @@ replacement = """    let mut registry = ToolRegistry::with_tool_policy(Arc::clon
         let memories = extension_tool_executors(session, step_store).into_iter().filter(|executor| {
             let name = executor.tool_name();
             name == ToolName::namespaced("memories", "search") || name == ToolName::namespaced("memories", "read")
+                || name == ToolName::namespaced("memories", "list") || name == ToolName::namespaced("memories", "add_ad_hoc_note")
         });
         append_extension_tool_executors(turn_context, model_info, memories, &mut registry);
         append_dynamic_tool_runtimes(dynamic_tools, &mut registry);
