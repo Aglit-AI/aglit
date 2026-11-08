@@ -102,7 +102,7 @@ export async function openComputerPersistence(computer?: LocalComputerRef, onMis
   }
   const workspace = nativeSnapshot(root, 'workspace', readValue, writeValue, onMissing, 12 * 1024 * 1024);
   return {
-    ...(computer ? { providerNamespace: computer.accountNamespace } : {}),
+    ...(computer ? { providerNamespace: binding?.providerNamespace ?? computer.accountNamespace } : {}),
     ...(computer ? { employeeName: computer.name, appearance: computer.appearance } : {}),
     ...(computer && mobileFolderSyncAvailable() ? { syncedFiles: folderSyncStorage(computer) } : {}),
     deviceId, employeeId, platform: Platform.OS === 'ios' ? 'ios' : Platform.OS === 'android' ? 'android' : 'web',

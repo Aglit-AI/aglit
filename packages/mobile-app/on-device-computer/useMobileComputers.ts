@@ -1,21 +1,22 @@
 import { reportMobileDevVoice as reportMobileDevDiagnostic } from '../voice/devVoiceDiagnostics';
 import { deleteMobileComputer, mobileComputerDeletionAvailable } from './computerDeletion';
 import { openComputerPersistence } from './persistence';
-import { getLocalComputer } from './localHost';
+import { getLocalComputer, retireLocalComputer } from './localHost';
+import { DEVICE_LOCAL_NAMESPACE, nativeComputerIssuer, readGuestAdmissionIntent, readGuestComputerClaim, readProviderHomeClaim, type GuestAdmissionIntent, type VerifiedComputerAccount } from './nativeGuestAdmission';
 import { LinuxComputer } from './linuxComputer';
 import { AppState, Linking, Platform } from 'react-native';
 import { getInitialMobileLaunchURL, mobileBrowserLinkURL, type MobileBrowserLinkRequest } from './browserLinks';
 import * as Notifications from 'expo-notifications';
 import { isNativeTaskNotification, resolveNativeTaskNotification, selectNativeTaskNotificationTarget, setNativeTaskNotificationAccount, suspendNativeTaskNotifications } from './taskNotifications';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { MobileComputersBridge } from '../../host-setup-shared/src/contracts/mobile-computers';
 import { parseMobileComputerPageInput, parseMobileComputerSelection } from '../../host-setup-shared/src/contracts/mobile-computers';
 import { DEVICE_LOCAL_COMPUTER_SCOPE, openLocalComputerRegistry, type LocalComputerRef, type LocalComputerRegistry } from './computerRegistry';
-import { bindNativeCodexAccount } from './provider';
+import { bindNativeCodexAccount, invalidateNativeCodexAccount } from './provider';
 import { linuxPreviewDiagnostic } from './linuxPreviewDiagnostics';
 
 /** Only the native composition supplies the account or device-local scope. */
-export function useMobileComputers(accountId: string | null, automatic: boolean, accountReady = false) {
+export function useMobileComputers(accountId: string | null, automatic: boolean, accountReady = false, verifiedAccount?: VerifiedComputerAccount) {
   const [loaded, setLoaded] = useState<{ scope: object; registry: LocalComputerRegistry } | null>(null);
   const [active, setActive] = useState<LocalComputerRef | null>(null);
   const activeComputer = useRef(active); activeComputer.current = active;
@@ -32,6 +33,40 @@ export function useMobileComputers(accountId: string | null, automatic: boolean,
   if (scope.current.accountId !== accountId) scope.current = { accountId };
   const accountScope = scope.current;
   const registry = loaded?.scope === accountScope ? loaded.registry : null;
+  const authority = useRef(verifiedAccount); authority.current = verifiedAccount;
+  const verifiedAccountKey = verifiedAccount ? JSON.stringify([verifiedAccount.accountId, verifiedAccount.issuer]) : '';
+  const claimComputer = useCallback(async (request: GuestAdmissionIntent) => {
+    const original = authority.current;
+    if (!registry || !original || original.accountId !== accountId || accountId === DEVICE_LOCAL_COMPUTER_SCOPE) throw new Error('A verified native account is required');
+    const current = () => {
+      original.assertCurrent();
+      if (scope.current !== accountScope || authority.current?.accountId !== original.accountId || authority.current.issuer !== original.issuer) throw new Error('Native computer account changed');
+    };
+    current();
+    const claim = await readGuestComputerClaim(request.id); current();
+    if (claim && (claim.ownerNamespace !== registry.accountNamespace || claim.issuer !== original.issuer || claim.nonce !== request.nonce)) throw new Error('This employee already belongs to an account');
+    const home = await readProviderHomeClaim(request.providerNamespace); current();
+    if (home && (home.ownerNamespace !== registry.accountNamespace || home.issuer !== original.issuer)) throw new Error('This provider home already belongs to an account');
+    if (!claim && !home) {
+      const guests = await openLocalComputerRegistry(DEVICE_LOCAL_COMPUTER_SCOPE); current();
+      const source = await guests.get(request.id); current();
+      if (source.createdAt !== request.createdAt) throw new Error('Original native employee changed');
+    }
+    // Cancel only this original physical provider scope; another mini's provider remains admitted.
+    invalidateNativeCodexAccount(request.providerNamespace);
+    await retireLocalComputer(DEVICE_LOCAL_NAMESPACE + ':' + request.id); current();
+    const ref = await registry.admitDeviceLocalComputer(request, {...original, assertCurrent: current}); current();
+    editOrigin.current = null; setEditRequest(0); explicitSelection.current = accountScope;
+    setActive(ref); setVisible(true);
+    return ref;
+  }, [registry, accountId, accountScope]);
+  const prepareSignIn = useCallback(async () => {
+    if (accountId !== DEVICE_LOCAL_COMPUTER_SCOPE || !registry || !activeComputer.current) return;
+    const original = activeComputer.current;
+    const current = () => { if (scope.current !== accountScope || activeComputer.current !== original) throw new Error('Original phone employee changed'); };
+    current();
+    await registry.prepareDeviceLocalAdmission(original, nativeComputerIssuer(), current);
+  }, [registry, accountId, accountScope]);
   const automaticAccount = useRef<string | null>(null);
   const explicitSelection = useRef<object | null>(null);
   const registryAttempt = useRef(retry);
@@ -97,6 +132,18 @@ export function useMobileComputers(accountId: string | null, automatic: boolean,
     });
     return () => { alive = false; };
   }, [accountId, retry]);
+  useEffect(() => {
+    if (!registry || !verifiedAccountKey || accountId === DEVICE_LOCAL_COMPUTER_SCOPE) return;
+    let alive = true;
+    void (async () => {
+      const request = await readGuestAdmissionIntent();
+      if (!alive || scope.current !== accountScope || !request || computerAction.current) return;
+      computerAction.current = true;
+      try { await claimComputer(request); }
+      finally { computerAction.current = false; }
+    })().catch(error => { if (alive && scope.current === accountScope) setFailure({scope: accountScope, message: error.message}); });
+    return () => { alive = false; };
+  }, [registry, accountId, accountScope, verifiedAccountKey, claimComputer]);
   useEffect(() => {
     if (!registry) return;
     let alive = true;
@@ -193,13 +240,22 @@ export function useMobileComputers(accountId: string | null, automatic: boolean,
       } : {}),
       async list(input) {
         const page = parseMobileComputerPageInput(input); current();
-        const result = await registry.list(page); current();
-        const computers = await Promise.all(result.computers.map(async ref => {
-          const deleting = await registry.isDeleting(ref.id);
-          return { id: ref.id, name: ref.name, canDelete: mobileComputerDeletionAvailable(), canSelect: !deleting,
-            ...(deleting ? {} : await registry.preview(ref)) };
+        const owned = await registry.list({limit: 100}); current();
+        const candidates = owned.computers.map(ref => ({ref, source: registry, guest: false}));
+        if (accountId !== DEVICE_LOCAL_COMPUTER_SCOPE && authority.current?.accountId === accountId) {
+          authority.current.assertCurrent();
+          const guests = await openLocalComputerRegistry(DEVICE_LOCAL_COMPUTER_SCOPE); current();
+          const available = await guests.list({limit: 100}); current();
+          for (const ref of available.computers) if (!candidates.some(value => value.ref.id === ref.id)) candidates.push({ref, source: guests, guest: true});
+        }
+        const rows = candidates.filter(value => !page.cursor || value.ref.id > page.cursor).sort((a, b) => a.ref.id.localeCompare(b.ref.id));
+        const visible = rows.slice(0, 25);
+        const computers = await Promise.all(visible.map(async ({ref, source, guest}) => {
+          const deleting = await source.isDeleting(ref.id);
+          return {id: ref.id, name: ref.name, canDelete: !guest && mobileComputerDeletionAvailable(), canSelect: !deleting,
+            ...(deleting ? {} : await source.preview(ref))};
         }));
-        current(); return { computers, ...(result.nextCursor ? { nextCursor: result.nextCursor } : {}) };
+        current(); return {computers, ...(rows.length > visible.length ? {nextCursor: visible[visible.length - 1].ref.id} : {})};
       },
       async edit(input) {
         if (computerAction.current) throw new Error('Finish the current employee action first');
@@ -215,10 +271,30 @@ export function useMobileComputers(accountId: string | null, automatic: boolean,
           setEditRequest(++editSequence.current); setVisible(true);
         } finally { computerAction.current = false; }
       },
-      async select(input) { if (computerAction.current) throw new Error('Finish the current employee action first'); linuxPreviewDiagnostic('select-requested'); const { id } = parseMobileComputerSelection(input); current(); const selected = await registry.get(id); current(); const ref = await registry.select(selected); current(); editOrigin.current = null; setEditRequest(0); explicitSelection.current = accountScope; setActive(previous => previous?.id === ref.id && previous.accountNamespace === ref.accountNamespace ? previous : ref); setVisible(true); linuxPreviewDiagnostic('select-resolved'); },
+      async select(input) {
+        if (computerAction.current) throw new Error('Finish the current employee action first');
+        const {id} = parseMobileComputerSelection(input); current();
+        computerAction.current = true;
+        try {
+          if (!await registry.has(id) && accountId !== DEVICE_LOCAL_COMPUTER_SCOPE) {
+            const owner = authority.current;
+            if (!owner || owner.accountId !== accountId) throw new Error('A verified native account is required');
+            owner.assertCurrent();
+            const guests = await openLocalComputerRegistry(DEVICE_LOCAL_COMPUTER_SCOPE); current();
+            const source = await guests.get(id); current();
+            const request = await guests.prepareDeviceLocalAdmission(source, owner.issuer, () => {current(); owner.assertCurrent();}); current();
+            await claimComputer(request); return;
+          }
+          const selected = await registry.get(id); current();
+          const ref = await registry.select(selected); current();
+          editOrigin.current = null; setEditRequest(0); explicitSelection.current = accountScope;
+          setActive(previous => previous?.id === ref.id && previous.accountNamespace === ref.accountNamespace ? previous : ref); setVisible(true);
+          linuxPreviewDiagnostic('select-resolved');
+        } finally { computerAction.current = false; }
+      },
     };
-  }, [registry, accountId, active]);
-  return { computers, editRequest,
+  }, [registry, accountId, active, accountScope, verifiedAccountKey, claimComputer]);
+  return { computers, editRequest, prepareSignIn,
     cancelCreation: draftPrevious.current?.scope === accountScope && draftPrevious.current.createdId === active?.id ? () => {
       const previous = draftPrevious.current; if (!previous || previous.scope !== scope.current) return;
       draftPrevious.current = null; setEditRequest(0); setActive(previous.previous); setVisible(Boolean(previous.previous));
