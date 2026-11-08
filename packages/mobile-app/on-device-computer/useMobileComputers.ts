@@ -1,3 +1,4 @@
+import { recordNativeComputerSync } from './nativeComputerDiagnostics';
 import { recordNativeComputerSelection } from './nativeComputerDiagnostics';
 import { reportMobileDevVoice as reportMobileDevDiagnostic } from '../voice/devVoiceDiagnostics';
 import { deleteMobileComputer, mobileComputerDeletionAvailable } from './computerDeletion';
@@ -210,11 +211,13 @@ export function useMobileComputers(accountId: string | null, automatic: boolean,
         try {
           current(); const service = await getSync(); current();
           if (input && typeof input === 'object' && !Array.isArray(input) && Object.keys(input).join(',') === 'method' && (input as { method?: unknown }).method === 'binding') {
+            recordNativeComputerSync('binding-ready');
             reportMobileDevDiagnostic('project-sync-binding-ready');
             return service.binding;
           }
           return await service.io(input);
         } catch (error) {
+          recordNativeComputerSync('binding-failed');
           reportMobileDevDiagnostic('project-sync-storage-error', {message:error instanceof Error ? error.message : 'Storage unavailable'});
           throw error;
         }

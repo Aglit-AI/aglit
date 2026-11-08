@@ -1,3 +1,4 @@
+import { recordNativeComputerBridge } from './nativeComputerDiagnostics';
 import { NATIVE_RUNTIME_UI_HOST_URL } from '../config/mobileRuntimeConfig';
 import {mobileAccountServerController} from './accountServer';
 import {readMobileAccountServer} from '../config/accountServerSelection';
@@ -204,6 +205,7 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
   const ref = useRef<WebView>(null);
   const diagnosticRemaining = useRef(40);
   const diagnostic = (stage: string) => {
+    recordNativeComputerBridge({authorized,active,foreground:AppState.currentState === 'active',connected:stage === 'connected' || stage === 'replaced' || stage !== 'unmounted' && Boolean(host.current.document),syncAvailable:Boolean(computers?.syncStorage)});
     if (diagnosticRemaining.current-- > 0) onViewerDiagnostic?.(`chat-document/${stage}`);
   };
   useEffect(() => {
