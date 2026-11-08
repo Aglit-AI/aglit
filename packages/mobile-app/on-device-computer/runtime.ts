@@ -287,10 +287,11 @@ export class OnDeviceComputer {
     finally { this.providerBusy = false; }
   }
   codexMemories() { return this.adapter.memories(); }
-  /** Called only by the native host's human confirmation flow. */
-  async prepareNativeMemorySharing() {
+  /** Original native settings only; never selected by a model namespace. */
+  nativeMemorySharingState() { return this.adapter.nativeMemorySharingState(); }
+  async prepareNativeMemorySharing(enabled=true) {
     if (this.activeTurn || this.providerBusy) throw new Error('Wait for the current operation before sharing memories');
-    const share = await this.adapter.prepareNativeMemorySharing();
+    const share = await this.adapter.prepareNativeMemorySharing(enabled);
     return async () => {
       if (this.activeTurn || this.providerBusy) throw new Error('Wait for the current operation before sharing memories');
       this.providerBusy = true;

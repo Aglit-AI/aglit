@@ -477,27 +477,27 @@ export class MobileCodexAdapter {
       throw new Error('Native memory snapshot unavailable');
     return result.result as {complete:true;documents:{path:string;content:string}[]};
   }
-  /** Native settings consent callback only; never map this method into nativeRuntime
-   * or the employee/model tool catalogue. */
-  prepareNativeMemorySharing() {
-    this.bindSelection();
+  /** Original native settings only; no namespace is accepted from a page or model. */
+  async nativeMemorySharingState() {
+    const selected=this.selection?.(),memories=selected?.sharedModels?.memories;
+    if(selected?.provider!=='codex'||!selected.namespace||!memories)throw Error('Native Codex memory sharing unavailable.');
+    const shared=await memories.shared(selected.namespace),next=this.selection?.();
+    if(next?.namespace!==selected.namespace||next.sharedModels!==selected.sharedModels||next.provider!=='codex')throw Error('Native account changed');
+    return {shared};
+  }
+  prepareNativeMemorySharing(enabled=true) {
+    if(typeof enabled!=='boolean')throw Error('Memory sharing preference required');
     const selected=this.selection?.(),memories=selected?.sharedModels?.memories;
     if(selected?.provider!=='codex'||!selected.namespace||!memories||!native?.memoryRequest)
       throw new Error('Native Codex memory sharing unavailable.');
     const namespace=selected.namespace,generation=connection.generation;
-    // Capture account ownership before showing native consent, then revalidate
-    // it when the native Share button is pressed and after every async boundary.
-    const adopt=memories.prepareAdoption(namespace);
+    const current=()=>{const next=this.selection?.();if(generation!==connection.generation||next?.namespace!==namespace||
+      next.provider!=='codex'||next.sharedModels!==selected.sharedModels||next.proxyDeviceId!==selected.proxyDeviceId)throw Error('Native account changed');};
+    const save=memories.prepareSharingPreference(namespace,enabled);
     return async()=>{
-      if(generation!==connection.generation||this.selection?.().namespace!==namespace)throw new Error('Native account changed');
-      await connection.open();
-      if(this.selection?.().namespace!==namespace||!connection.isBound(namespace))throw new Error('Native account changed');
-      // Consent records intent even before Codex has learned its first note.
-      // An unavailable/incomplete capture never publishes an empty generation.
-      await adopt();
-      this.watchNativeMemories();
-      await memories.publish(namespace,()=>this.nativeMemorySnapshot(),true).catch(()=>{});
-
+      current();await save();current();
+      if(enabled){this.watchNativeMemories();if(connection.isBound(namespace))await memories.publish(namespace,()=>this.nativeMemorySnapshot(),true).catch(()=>{});}
+      else stopNativeMemoryPublication();
     };
   }
   private watchNativeMemories() {
