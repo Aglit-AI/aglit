@@ -1,3 +1,4 @@
+import { recordNativeTurnTiming } from './nativeComputerDiagnostics';
 let sequence = 0;
 type Phase = 'accepted' | 'message_saved' | 'runtime_ready' | 'account_ready' | 'thread_ready' | 'turn_started' | 'first_response' | 'provider_complete' | 'provider_error' | 'complete' | 'stopped' | 'error';
 
@@ -10,9 +11,9 @@ export function startMobileTurnTiming() {
     if (phases.has(phase)) return;
     phases.add(phase);
     const now = performance.now();
-    console.info('[MobileTurnTiming]', JSON.stringify({
-      run, phase, elapsedMs: Math.round(now - started), phaseMs: Math.round(now - previous),
-    }));
+    const value = { run, phase, elapsedMs: Math.round(now - started), phaseMs: Math.round(now - previous) };
+    recordNativeTurnTiming(value);
+    console.info('[MobileTurnTiming]', JSON.stringify(value));
     previous = now;
   } };
 }

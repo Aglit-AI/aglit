@@ -6,7 +6,7 @@ import { MOBILE_PINNED_APP_ORIGIN } from '../config/mobileAppIdentity';
 const gateKeys = ['issuerMatches','hasSession','needsNativeLogin','bootstrapReady','restoring','userPresent','rosterLoaded','rosterError','rosterOwnerMatches','deviceLocalScope','verifiedOwner','activeDeviceLocal'] as const;
 type Gates = Record<typeof gateKeys[number], boolean>;
 type Selection = {phase:'received'|'guest-link'|'linked'|'selected'|'failed';deviceLocalScope:boolean;owned:boolean;verifiedOwner:boolean};
-const latest: {gates?: Gates; selection?: Selection & {at:number}; operations?: Record<string,{status:number;count:number;error:string;at:number}>; peerInventory?: Record<string,{success:number;failed:number;status:number;code:string;folders?:number;registered?:number;at:number}>; bridge?: Record<string,boolean>; sync?: {phase:string;at:number}} = {};
+const latest: {gates?: Gates; selection?: Selection & {at:number}; operations?: Record<string,{status:number;count:number;error:string;at:number}>; peerInventory?: Record<string,{success:number;failed:number;status:number;code:string;folders?:number;registered?:number;at:number}>; turn?: {run:number;phase:string;elapsedMs:number;phaseMs:number;at:number}; bridge?: Record<string,boolean>; sync?: {phase:string;at:number}} = {};
 let pending = Promise.resolve();
 function persist() {
   if (Application.applicationId !== 'ai.aglit.mobile.dev' || !FileSystem.cacheDirectory) return;
@@ -66,4 +66,11 @@ export function recordNativePeerInventory(stage:'session'|'agents'|'folders'|'bi
   const previous = latest.peerInventory?.[stage];
   (latest.peerInventory ??= {})[stage] = {success:Math.min(10000,(previous?.success ?? 0)+(error === undefined ? 1 : 0)),failed:Math.min(10000,(previous?.failed ?? 0)+(error === undefined ? 0 : 1)),status:typeof failure.status === 'number' && Number.isInteger(failure.status) && failure.status >= 100 && failure.status <= 599 ? failure.status : 0,code,at:Date.now(),...(inventory ? {folders:Math.min(128,inventory.folders),registered:Math.min(128,inventory.registered)} : {})};
   persist();
+}
+
+/** Closed local timing only: no account, thread, prompt, tool result or credential. */
+export function recordNativeTurnTiming(value: {run:number;phase:string;elapsedMs:number;phaseMs:number}) {
+  if (!['accepted','message_saved','runtime_ready','account_ready','thread_ready','turn_started','first_response','provider_complete','provider_error','complete','stopped','error'].includes(value.phase) ||
+      [value.run,value.elapsedMs,value.phaseMs].some(item=>!Number.isSafeInteger(item)||item<0)) return;
+  latest.turn = {...value,at:Date.now()}; persist();
 }
