@@ -1,3 +1,5 @@
+import { appendFile } from 'node:fs/promises';
+import path from 'node:path';
 import { readInstalledDesktopOwner } from '../services/provider/installed-desktop-owner';
 import { container } from 'tsyringe';
 import { SystemSettingsService } from '../services/system-settings-service';
@@ -49,6 +51,9 @@ function reportExchangePhase(phase: 'authorize' | 'scope' | 'action' | 'reauthor
   const now = Date.now();
   if (now - exchangeTimingWindow >= 60000) { exchangeTimingWindow = now; exchangeTimingCount = 0; }
   if (exchangeTimingCount++ >= 12) return;
+  if(process.env.AGLIT_DEV_USER_DATA_PATH)void appendFile(
+    path.join(process.env.AGLIT_DEV_USER_DATA_PATH,'logs','perf.log'),
+    JSON.stringify({event:'DevFolderSyncHandlerPhase',observedAt:now,phase,elapsedMs})+'\n','utf8').catch(()=>{});
   console.info('[FolderSyncTiming]', { phase, elapsedMs });
 }
 

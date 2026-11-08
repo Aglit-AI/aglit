@@ -1,3 +1,5 @@
+import { appendFile } from 'node:fs/promises';
+import path from 'node:path';
 import { readRemoteDeviceIdentity } from '../remote/remote-device-identity';
 import { PathManager } from '../../utils/path-manager';
 import { createBearerAuthHeaders } from '../../utils/public-api-client';
@@ -46,6 +48,9 @@ function reportPrivateTransferPhase(operation: 'list-agents' | 'folder-exchange'
   const now = Date.now();
   if (now - privateTimingWindow >= 60000) { privateTimingWindow = now; privateTimingCount = 0; }
   if (privateTimingCount++ >= 24) return;
+  if(process.env.AGLIT_DEV_USER_DATA_PATH)void appendFile(
+    path.join(process.env.AGLIT_DEV_USER_DATA_PATH,'logs','perf.log'),
+    JSON.stringify({event:'DevPrivateTransferPhase',observedAt:now,operation,phase,elapsedMs})+'\n','utf8').catch(()=>{});
   console.info('[PrivateTransferTiming]', { operation, phase, elapsedMs });
 }
 /** Uses the existing viewer bootstrap, device identity proof, request signing,
