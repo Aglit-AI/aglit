@@ -38,19 +38,23 @@ export async function bootstrapOriginalHostPasswords(input: Record<string,string
     if(challenge.status!=='pending'||!challenge.challenge_id||
         challenge.prompt?.app_id!=='com.apple.Passwords'||
         challenge.prompt.credential_type!=='system'||!challenge.prompt.requires_authentication||
-        !challenge.prompt.text.includes('Passwords Is Locked'))
+        !challenge.prompt.text.includes('Passwords Is Locked')){
       let observationDiagnostic;
+      let passwordWindowCount=0;
+      const observations=[];
       if(input.action==='owner-passwords-bootstrap-preflight'){
         try{
           const windows=await desktop.getWindows('com.apple.Passwords');
-          if(windows.length===1){
-            const window=windows[0];
+          passwordWindowCount=windows.length;
+          for(const window of windows.slice(0,4)){
             const observed=await new MacOSDesktopAutomation().getAccessibilityTree({appId:'com.apple.Passwords',processId:window.ownerProcessId,windowId:Number(window.id),windowBounds:window.bounds,systemPrompt:true,maxDepth:3});
             observationDiagnostic=observed.systemPromptObservationDiagnostic;
+            observations.push({windowId:Number(window.id),pid:window.ownerProcessId,success:observed.success,diagnostic:observed.systemPromptObservationDiagnostic,readiness:observed.systemPromptReadiness,readinessDiagnostic:observed.systemPromptReadinessDiagnostic});
           }
         }catch(error){observationDiagnostic=error instanceof Error&&/permission|accessibility/i.test(error.message)?'permission':'native-observation-unavailable';}
       }
-      return {status:challenge.status,nativeStage:challenge.native_stage,readinessProbeVersion:1,observationDiagnostic,credentialConsumed:false};
+      return {status:challenge.status,nativeStage:challenge.native_stage,readinessProbeVersion:1,passwordWindowCount,observations,observationDiagnostic,credentialConsumed:false};
+    }
     if(input.action==='owner-passwords-bootstrap-preflight'){
       await desktop.prepareSystemPromptInput();
       await authorize();

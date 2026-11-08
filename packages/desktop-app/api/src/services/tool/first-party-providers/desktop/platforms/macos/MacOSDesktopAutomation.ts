@@ -2893,6 +2893,8 @@ function inspect() {
     if (unsupported || secure !== 1 || !labels.some(element => text(attribute(element, 'AXValue')) === 'Passwords Is Locked'))
       return { windowId: target.windowId, tree: { role: 'AXWindow', title: 'Passwords', children: [] } };
   }
+  // Complete the required dialog tree before optional focus diagnostics consume time.
+  const tree = node(matches[0], 1);
   function matchesWindow(element) {
     for (let depth = 0; element && depth < 12; depth++) {
       const number = Ref();
@@ -2919,7 +2921,7 @@ function inspect() {
     secureFieldHasValue: typeof numberOfCharacters === 'number' ? numberOfCharacters > 0 : null,
   };
   } catch (error) { readinessDiagnostic = String(error).includes('native-focus-binding') ? 'native-focus-binding' : 'native-focus-unavailable'; }
-  return { windowId: target.windowId, tree: node(matches[0], 1), readiness, readinessDiagnostic };
+  return { windowId: target.windowId, tree, readiness, readinessDiagnostic };
 }
 JSON.stringify(inspect());
 `;
