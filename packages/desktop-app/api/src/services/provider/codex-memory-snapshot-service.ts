@@ -10,7 +10,7 @@ import { isNativeMemoryPublisherCurrent,
 type Document={path:string;content:string};
 type Head={generation:string|null;source_version:number;digest:string|null};
 type Manifest={version:1;generation:string;source_version:number;digest:string;publishedAt:number;
-  evidence:NativeMemoryPublisherEvidence;documents:{path:string;physical:string}[];tombstones:string[]};
+  evidence:NativeMemoryPublisherEvidence;documents:{path:string;physical:string;contentDigest:string;bytes:number}[];tombstones:string[]};
 export type CodexMemorySnapshotRoot={prefix:string;path:string;projectPath:(relative:string)=>string|null;
   restorePath:(relative:string)=>string|null;assertCurrent:()=>Promise<void>};
 const hash=(value:string)=>createHash('sha256').update(value).digest('hex');
@@ -49,7 +49,7 @@ async function readManifest(file:string):Promise<Manifest> {
     if(!doc||typeof doc.path!=='string'||typeof doc.physical!=='string'||
       !/^(memories|memories_v2)\/.+\.md$/.test(doc.path)||
       doc.path.split('/').some(part=>!part||part==='.'||part==='..'||/[\\\x00-\x1f\x7f]/.test(part))||
-      physical(doc.path)!==doc.physical)throw fail();
+      physical(doc.path)!==doc.physical||!hex.test(doc.contentDigest)||!Number.isSafeInteger(doc.bytes)||doc.bytes<0||doc.bytes>128*1024)throw fail();
   }
   return value;
 }
@@ -78,6 +78,23 @@ function documents(value:unknown):Document[] {
 }
 const physical=(logical:string)=>logical.split('/').map((part,index,parts)=>
   hash(part)+(index===parts.length-1?'.md':'')).join('/');
+async function verifyGeneration(source:string,manifest:Manifest) {
+  const generation=path.join(source,'generations',manifest.generation);
+  const stat=await fs.lstat(generation);
+  if(!stat.isDirectory()||stat.isSymbolicLink()||
+    normalized(await fs.realpath(generation))!==normalized(path.resolve(generation)))throw fail();
+  for(const doc of manifest.documents) {
+    const file=path.join(generation,doc.physical);within(generation,file);
+    const stat=await fs.lstat(file);
+    if(!stat.isFile()||stat.isSymbolicLink()||stat.size!==doc.bytes||
+      normalized(await fs.realpath(file))!==normalized(path.resolve(file))||
+      hash(await fs.readFile(file,'utf8'))!==doc.contentDigest)throw fail();
+  }
+}
+async function durableWrite(file:string,text:string) {
+  const handle=await fs.open(file,'wx',0o600);
+  try{await handle.writeFile(text);await handle.sync();}finally{await handle.close();}
+}
 async function removeOwned(base:string,target:string) {
   within(base,target);
   const stat=await fs.lstat(target).catch(()=>null);
@@ -128,7 +145,9 @@ export async function dispatchCodexMemorySnapshot(storage:FileStorageManager,bod
     const before=await latest(source);
     if(input.operation==='head') {
       if(Object.keys(input).sort().join(',')!=='mini_source,operation,version')throw fail();
-      await principal.assertCurrent();return head(before);
+      await principal.assertCurrent();
+      if(before)try{await verifyGeneration(source,before);}catch{return {...head(before),digest:null};}
+      return head(before);
     }
     if(Object.keys(input).sort().join(',')!==
       'base_generation,complete,digest,documents,generation,mini_source,operation,source_version,version'||
@@ -138,7 +157,7 @@ export async function dispatchCodexMemorySnapshot(storage:FileStorageManager,bod
     const digest=hash(JSON.stringify(docs.map(doc=>[doc.path,doc.content])));
     if(digest!==input.digest)throw fail();
     if(before?.generation===input.generation&&before.digest===digest&&before.source_version===input.source_version)
-      return head(before);
+      {await verifyGeneration(source,before);return head(before);}
     if(input.base_generation!==(before?.generation??null)||input.source_version!==(before?.source_version??0)+1)throw conflict();
     // Bounds remain strict even if a publisher races many generations in one minute.
     if((await children(path.join(source,'generations'))).length>=8) {
@@ -154,16 +173,16 @@ export async function dispatchCodexMemorySnapshot(storage:FileStorageManager,bod
         signal?.throwIfAborted();
         const destination=path.join(generation,physical(doc.path));within(generation,destination);
         await directory(path.dirname(destination));
-        await fs.writeFile(destination,doc.content,{flag:'wx',mode:0o600});
+        await durableWrite(destination,doc.content);
       }
       const {assertCurrent:_,...evidence}=principal;
       const manifest:Manifest={version:1,generation:input.generation,source_version:input.source_version as number,
-        digest,publishedAt:Date.now(),evidence,documents:docs.map(doc=>({path:doc.path,physical:physical(doc.path)})),
+        digest,publishedAt:Date.now(),evidence,documents:docs.map(doc=>({path:doc.path,physical:physical(doc.path),contentDigest:hash(doc.content),bytes:Buffer.byteLength(doc.content,'utf8')})),
         tombstones:(before?.documents??[]).map(doc=>doc.path).filter(old=>!docs.some(doc=>doc.path===old))};
       await principal.assertCurrent();signal?.throwIfAborted();
       const temporary=path.join(source,'versions',randomUUID()+'.pending');
       try {
-        await fs.writeFile(temporary,JSON.stringify(manifest),{flag:'wx',mode:0o600});
+        await durableWrite(temporary,JSON.stringify(manifest));
         try {await fs.link(temporary,path.join(source,'versions',recordName(manifest.source_version)));}
         catch(error){if((error as NodeJS.ErrnoException).code==='EEXIST')throw conflict();throw error;}
         committed=true;
@@ -195,6 +214,7 @@ export async function acquireCodexMemorySnapshotRoots(storage:FileStorageManager
         const source=path.join(base,client.name,mini.name),manifest=await latest(source);
         if(!manifest||manifest.evidence.clientKeyFingerprint!==client.name||
           !await isNativeMemoryPublisherCurrent(storage,manifest.evidence,signal))continue;
+        try{await verifyGeneration(source,manifest);}catch{truncated=true;continue;}
         const leaseDir=path.join(source,'leases',manifest.generation);await directory(leaseDir);
         const lease=path.join(leaseDir,randomUUID()+'.json');
         await fs.writeFile(lease,'{}',{flag:'wx',mode:0o600});leases.push(lease);
@@ -203,6 +223,7 @@ export async function acquireCodexMemorySnapshotRoots(storage:FileStorageManager
           const current=await currentModelOwner(storage);
           if(current.ownerId!==owner.ownerId||current.sessionId!==owner.sessionId||
             codexMemoryAccountOrigin()!==issuer||!await isNativeMemoryPublisherCurrent(storage,manifest.evidence,signal))throw fail();
+          await verifyGeneration(source,manifest);
           // Renew a bounded reader lease only while the original owner remains admitted.
           await fs.utimes(lease,new Date(),new Date());
         };

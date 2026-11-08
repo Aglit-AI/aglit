@@ -125,7 +125,10 @@ def main():
     receipts={}
     for name,source in binaries.items():
         target=output/(name+suffix)
-        shutil.copy2(source,target)
+        # Both entry names are immutable files in this one new generation.
+        # Link the alias to its copied binary rather than duplicate 320 MiB.
+        if name=="aglit-codex": os.link(output/("codex"+suffix),target)
+        else: shutil.copy2(source,target)
         receipts[name]={"file":target.name,"sha256":digest(target),"bytes":target.stat().st_size}
     sources=["scripts/codex/patch-native-memories.py","scripts/codex/native-memory-backend.rs","scripts/codex/native-memory-reader.rs","scripts/codex/native-memory-service.rs","scripts/codex/native-memory-cli.rs"]
     receipt={"version":1,"nativeMemoryProtocol":1,"distribution":"development","sourceCommit":source_commit,
