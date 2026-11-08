@@ -6,7 +6,11 @@ export function privateDevOriginEnv<T extends PrivateDevEnv>(request: Request, e
   if (env.ENVIRONMENT !== 'development') return env;
   const url = new URL(request.url);
   const forwarded = request.headers.get('x-forwarded-host')?.toLowerCase();
-  if (url.hostname !== 'dev.aglit.ai' && forwarded !== 'dev.aglit.ai' && forwarded !== 'dev.aglit.ai:443') return env;
+  // The private TLS gateway overwrites this header from its admitted request
+  // Host. Wrangler's local-upstream rewrites request.url to dev.aglit.ai even
+  // for legacy console.aglit.app traffic, so its synthetic URL must not win.
+  const host = forwarded ?? url.host.toLowerCase();
+  if (host !== 'dev.aglit.ai' && host !== 'dev.aglit.ai:443') return env;
   let config: Record<string, unknown>;
   try {config = JSON.parse(env.AGLIT_PRIVATE_DEV_ACCOUNT_CONFIG || '');}
   catch {throw Error('Private Dev alias account configuration unavailable');}
