@@ -318,11 +318,22 @@ then retire only that old software and its standalone launch registration.
 
 ### Projects
 
-`aglit projects register [DIRECTORY] [--team TEAM_ID]` registers an existing directory
-(the current directory by default) through the same project service as the UI.
+`aglit projects init [DIRECTORY] [--name NAME] [--team TEAM_ID]` initializes a directory
+(the current directory by default), creating it when needed, and registers it through the same project service as the UI.
 Registered projects sync across authorized devices by default. Sign in for account
 sync; team projects retain team enrollment requirements. Existing paused projects
 stay paused when selected again. `aglit projects list [--team TEAM_ID] --json` lists
 the projects available on this computer, resolving shared IDs to local paths.
 Each UI remembers its own last project; a UI with no saved selection chooses its
 first available project.
+
+`aglit projects register` is an alias for `projects init`. Explicit initialization
+enables sync, including when resuming an existing paused project.
+`aglit projects rename DIRECTORY --name NAME [--team TEAM_ID]` updates the shared
+project name while keeping its ID, files and local directory unchanged.
+
+Default desktop employees expose the same operations through `p1_system` actions
+`initialize_project` and `rename_project`, with `employee_id`, an absolute `path`,
+and `name` (optional for initialization, required for renaming).
+Use `get_project_preferences` to list projects and their local paths. Normal
+account, device and tool approval boundaries apply to MCP calls.
