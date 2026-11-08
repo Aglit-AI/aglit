@@ -209,6 +209,13 @@ class AglitProjectDrive {
     const claim={owner:record.scope.ownerId,group};
     try {await fs.writeFile(slot,JSON.stringify(claim),{flag:'wx',mode:0o600});}
     catch(e) {if(e.code!=='EEXIST')throw e;const saved=await read(slot);if(saved?.owner!==claim.owner||saved.group!==group)throw Error('Another project already uses the drive folder '+name);}
+    if(previous&&previous.visible!==visible&&aliases.includes(visible)) {
+      const target=await stat(visible);
+      if(target?.isSymbolicLink()&&await fs.realpath(visible)===await fs.realpath(previous.source)) {
+        // Reclaim only this project's own earlier compatibility link.
+        await fs.unlink(visible);aliases.splice(aliases.indexOf(visible),1);
+      }
+    }
     let source=folder.path||previous?.source||visible;
     if(folder.role==='share') {
       source=await fs.realpath(folder.path);
@@ -250,7 +257,7 @@ class AglitProjectDrive {
       const old=await stat(previous.visible);
       if(old?.isSymbolicLink())await fs.unlink(previous.visible);
       if(previous.source===previous.visible) {
-        await alias(source,previous.visible);await hide(previous.visible);
+        await alias(source,previous.visible);if((await stat(previous.visible))?.isSymbolicLink())await hide(previous.visible);
         if(!aliases.includes(previous.visible))aliases.push(previous.visible);
       }
     }
@@ -259,7 +266,7 @@ class AglitProjectDrive {
       if(old===visible)continue;
       const oldStat=await stat(old);
       if(oldStat?.isSymbolicLink() && await fs.realpath(old).catch(()=>null)!==source)await fs.unlink(old);
-      await alias(source,old);await hide(old);
+      await alias(source,old);if((await stat(old))?.isSymbolicLink())await hide(old);
     }
     for(const old of sourceAliases) {
       within(this.stateRoot,old);
