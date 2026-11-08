@@ -31,7 +31,7 @@ function ensurePackageDependencies(directory){
   const installArgs=[
    // Desktop bundles model-proxy source through relative imports. Prepare that
    // build-only workspace closure without adding it to packaged production deps.
-    'install',...(cli?['--workspace-packages','packages/cli','--filter',manifest.name+'...','--node-linker=isolated']:['--filter',manifest.name+'...',...(desktop?['--filter','@aglit-ai/model-proxy-service...']:[])]),...(mobile?['--node-linker=isolated']:[]),'--frozen-lockfile','--ignore-scripts',...(windowsDesktop?['--node-linker=isolated']:[]),...(windowsDesktop||windowsHost?['--package-import-method=copy']:[]),...(process.platform==='darwin'?['--package-import-method=clone']:[])];
+    'install',...(cli?['--workspace-packages','packages/cli','--filter',manifest.name+'...','--node-linker=isolated']:['--filter',manifest.name+'...',...(desktop?['--filter','@aglit-ai/model-proxy-service...','--filter','@aglit-ai/server...']:[])]),...(mobile?['--node-linker=isolated']:[]),'--frozen-lockfile','--ignore-scripts',...(windowsDesktop?['--node-linker=isolated','--public-hoist-pattern=smol-toml']:[]),...(windowsDesktop||windowsHost?['--package-import-method=copy']:[]),...(process.platform==='darwin'?['--package-import-method=clone']:[])];
   // The mobile predicate above already requires Darwin and admitted normal CD.
   // Other platforms and direct/manual installs retain their original command.
   const command=[pnpm.executable,...pnpm.args,...installArgs];
