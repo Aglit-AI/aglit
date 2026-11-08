@@ -612,15 +612,17 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
 
   // ... (rest of the class)
 
-  async inspectWindowFocus(windowId: number, appId: string, processId: number): Promise<{focused:boolean;phase:string}> {
+  async inspectWindowFocus(windowId: number, appId: string, processId: number): Promise<{focused:boolean;phase:string;verifierVersion:number}> {
     this.ensureMacPlatform();
     await this.prewarm();
     if(appId!=='com.apple.Passwords')throw Error('Original Passwords focus observation required');
     const target=(await this.getWindows(appId)).find(window=>window.id===windowId&&window.ownerProcessId===processId);
-    if(!target)return {focused:false,phase:'identity'};
-    const result=JSON.parse(await this.executeJXA(macNativeWindowFocusScript({windowId,processId,appId},true,false),7000)) as {focused?:boolean;phase?:string};
+    const script=macNativeWindowFocusScript({windowId,processId,appId},true,false);
+    const verifierVersion=script.includes('NSRunLoop.currentRunLoop')?3:script.includes('verificationDeadline')?2:1;
+    if(!target)return {focused:false,phase:'identity',verifierVersion};
+    const result=JSON.parse(await this.executeJXA(script,7000)) as {focused?:boolean;phase?:string};
     const phase=['identity','window_lookup','exact_window','raise','activate','verify_focused_window'].includes(result.phase??'')?result.phase!:'native_unavailable';
-    return {focused:result.focused===true,phase};
+    return {focused:result.focused===true,phase,verifierVersion};
   }
 
   async focusWindow(
