@@ -38,7 +38,8 @@ function run(args){
  const env={...process.env};
  if(env.AGLIT_DEVELOPMENT_SOURCE_OWNER){const reader=path.join(__dirname,'source-preparation-reader.cjs').replace(/\\/g,'/');env.NODE_OPTIONS=(env.NODE_OPTIONS?env.NODE_OPTIONS+' ':'')+'--require '+JSON.stringify(reader)}
  const result=cp.spawnSync(process.platform==='win32'?'pnpm.cmd':'pnpm',args,{cwd:root,env,stdio:'inherit',shell:process.platform==='win32'});
- if(result.error||result.status!==0)throw Error('Shared package preparation failed: '+args.join(' '));
+ if(result.error)throw result.error;
+ if(result.status!==0)throw Error('Shared package preparation failed: '+args.join(' '));
 }
 function outputsExist(outputs){return outputs.every(relative=>{try{const file=path.join(root,relative),s=fs.lstatSync(file);return s.isFile()&&!s.isSymbolicLink()&&s.size>0}catch{return false}})}
 function prepareSharedStack({publicApi=true,web=false}={}){
