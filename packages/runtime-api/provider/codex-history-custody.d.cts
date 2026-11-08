@@ -3,3 +3,5 @@ export function withColdCodexHistoryHome<T>(home: string, operation: () => Promi
 export function reserveCodexHistoryHomeForLaunch(home: string): Promise<() => void>;
 export function holdClosingCodexHistoryHome(home: string | undefined): void;
 export function releaseCodexHistoryHomeLaunch(home: string | undefined): void;
+
+export function registerCodexMemoryMaintenanceCloser(home: string, close: () => Promise<void>): () => void;

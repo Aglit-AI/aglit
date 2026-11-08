@@ -304,6 +304,7 @@ export class CodexNativeConversation {
       onHistoryBinding?: (threadId: string, rolloutPath?: string) => Promise<void>;
       resident?: boolean;
       beforeTurnSubmission?: () => Promise<void>;
+      memoryTemplate?: { command: string; args: string[]; env: NodeJS.ProcessEnv; cwd: string };
       startupDiagnostics?: () => NativeStartupDiagnostics;
       protocolTiming?: (method: string, elapsedMs: number) => void;
       mcpStartupTiming?: (status: string, elapsedMs: number) => void;
@@ -511,6 +512,7 @@ export class CodexNativeConversation {
   }
 
   private async startInputTurn(resumed: boolean): Promise<void> {
+    await import('./codex-idle-memory').then(({ cancelIdleCodexMemory }) => cancelIdleCodexMemory(this.options.historyHome));
       await this.options.beforeTurnSubmission?.();
       if (this.stopped || this.options.resident && !this.nativeChildIsLive?.()) throw new Error('Original native owner closed before turn admission');
       if (
@@ -1187,6 +1189,16 @@ export class CodexNativeConversation {
           },
         } });
       }
+      if (this.threadId && this.rolloutPath && this.options.historyHome && this.options.memoryTemplate) {
+        const completedCount = this.completedTurns.size;
+        // A genuine completed root is eligible only after the normal idle window.
+        void import('./codex-idle-memory').then(({ recordCompletedCodexMemory }) =>
+          recordCompletedCodexMemory({ employeeId: this.options.employeeId,
+            sessionId: this.options.sessionId, threadId: this.threadId!, rolloutPath: this.rolloutPath!,
+            isCurrent: () => this.turnId === null && this.completedTurns.size === completedCount,
+            codexHome: this.options.historyHome!, modelProvider: this.options.input.nativeModelProvider, template: this.options.memoryTemplate! }))
+          .catch(() => {});
+      }
       this.emit({ type: 'turn.completed', usage: this.usage });
       if (this.options.resident) {
         this.idle = true;
@@ -1523,6 +1535,7 @@ export const spawnCodexNativeInvocation = (initialOptions: CodexNativeInvocation
     onHistoryBinding: (threadId, rolloutPath) => options.onHistoryBinding?.(threadId, rolloutPath) ?? Promise.resolve(),
     resident,
     beforeTurnSubmission: () => resident ? admission.promise : Promise.resolve(),
+    memoryTemplate: memoryHarness ? { ...nativeCommand, cwd: options.cwd } : undefined,
     startupDiagnostics: () => ({ childPid: child.pid ?? null, stdoutChars, stderrChars, stdoutLines, bufferedStdoutChars: buffer.length, stdinDestroyed: nativeStdin.destroyed, childClosed: closed !== null }),
     protocolTiming: (method, elapsedMs) => {
       const line = JSON.stringify({ type: 'native.protocol_timing', timestamp: new Date().toISOString(), method, elapsedMs }) + '\n';
