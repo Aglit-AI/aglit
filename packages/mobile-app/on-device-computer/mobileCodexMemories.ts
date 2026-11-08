@@ -21,7 +21,19 @@ const issuer=()=>new URL(API_BASE_URL).origin;
 type Binding={version:1;ownerId:string;issuer:string;namespace:string;clientKeyHash:string;enabled?:boolean};
 type NativeSnapshot={complete:true;documents:{path:string;content:string}[]};
 const key=(namespace:string)=>scopedMobileStorageKey('native-codex-memory-owner-'+namespace);
-const byteLength=(text:string)=>new TextEncoder().encode(text).length;
+const byteLength=(text:string)=>{
+  if(typeof TextEncoder==='function')return new TextEncoder().encode(text).length;
+  let bytes=0;
+  for(let index=0;index<text.length;index++){
+    const unit=text.charCodeAt(index);
+    if(unit<0x80)bytes++;
+    else if(unit<0x800)bytes+=2;
+    else if(unit>=0xd800&&unit<=0xdbff&&index+1<text.length&&
+      text.charCodeAt(index+1)>=0xdc00&&text.charCodeAt(index+1)<=0xdfff){bytes+=4;index++;}
+    else bytes+=3; // UTF-8 U+FFFD for each unpaired surrogate, like TextEncoder.
+  }
+  return bytes;
+};
 
 /** These methods are native-shell capabilities, never advertised model tools or
  * WebView APIs. Only Personal computers receive queries or derived snapshots. */
