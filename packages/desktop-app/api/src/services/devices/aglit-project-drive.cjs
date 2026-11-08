@@ -211,9 +211,55 @@ class AglitProjectDrive {
       if(!/^[a-f0-9]{64}\.json$/.test(name))continue;
       const record=await read(path.join(dir,name));
       if(record?.owner!==owner)continue;
-      if(record.source===real || record.inode===String(s.dev)+':'+String(s.ino))return record.group;
+      if(record.inode!=null?record.inode===String(s.dev)+':'+String(s.ino):record.source===real)return record.group;
     }
     return null;
+  }
+  async releaseVisibleCompatibility(record,previous,source,visible,aliases,inode) {
+    const owner=record.scope.ownerId,group=record.folder.account_group_id;
+    const samePath=(a,b)=>process.platform==='win32'?path.toNamespacedPath(path.resolve(a)).toLowerCase()===path.toNamespacedPath(path.resolve(b)).toLowerCase():path.resolve(a)===path.resolve(b);
+    const occurrence=(a,b)=>a&&b&&a.dev===b.dev&&a.ino===b.ino&&a.size===b.size&&a.mtimeNs===b.mtimeNs&&a.ctimeNs===b.ctimeNs;
+    const checked=async file=>fs.lstat(file,{bigint:true}).catch(error=>{if(error.code==='ENOENT')return null;throw error;});
+    const bound=async()=>{
+      const saved=await read(this.groupFile(owner,group)),current=await fs.stat(source,{bigint:true});
+      if(saved?.owner!==owner||saved.group!==group||!samePath(saved.source,source)||saved.inode!==inode||String(current.dev)+':'+String(current.ino)!==inode)
+        throw Error('Drive project binding changed during rename');
+    };
+    for(const old of new Set(aliases)) {
+      within(this.root,old);
+      if(path.dirname(old)!==this.root)throw Error('Compatibility path is outside the visible drive');
+      if(samePath(old,visible)||samePath(old,source)||projectFolderName(path.basename(old)).toLowerCase()===projectFolderName(path.basename(visible)).toLowerCase())continue;
+      const slot=path.join(this.privateRoot,'names',hash(projectFolderName(path.basename(old)).toLowerCase())+'.json');
+      const ownSlot=async()=>{
+        const saved=await read(slot);
+        return saved==null||saved.owner===owner&&saved.group===group&&Object.keys(saved).every(key=>['owner','group'].includes(key));
+      };
+      if(!await ownSlot())continue;
+      await bound();
+      const link=await checked(old);
+      if(link?.isSymbolicLink()) {
+        const targetMatches=async()=>{
+          const target=await fs.realpath(old).catch(error=>{if(error.code==='ENOENT')return null;throw error;});
+          if(target)return samePath(target,source);
+          const targetPath=path.resolve(path.dirname(old),await fs.readlink(old));
+          return previous?.owner===owner&&previous.group===group&&previous.inode===inode&&samePath(targetPath,previous.source);
+        };
+        if(await targetMatches()&&occurrence(link,await checked(old))&&await ownSlot()) {
+          await bound();
+          if(await targetMatches()&&occurrence(link,await checked(old)))await fs.unlink(old);
+        }
+      }
+      // Release only this renamed project's exact old name reservation. Real
+      // directories and unknown replacement links retain every byte and target.
+      const before=await checked(slot);
+      if(!before)continue;
+      if(!before.isFile()||before.isSymbolicLink()||before.nlink!==1n||before.size>16384n||process.getuid&&before.uid!==BigInt(process.getuid()))
+        throw Error('Drive name binding changed');
+      if(await ownSlot()&&occurrence(before,await checked(slot))) {
+        await bound();
+        if(await ownSlot()&&occurrence(before,await checked(slot)))await fs.unlink(slot);
+      }
+    }
   }
   async entries(owner) {
     await directory(this.root);const entries=[],compatibility=new Set();
@@ -228,7 +274,10 @@ class AglitProjectDrive {
     for(const entry of await fs.readdir(this.root,{withFileTypes:true})) {
       if(entry.name.startsWith('.') || entry.name==='folder-sync' || !entry.isDirectory()&&!entry.isSymbolicLink())continue;
       const visible=path.join(this.root,entry.name);
-      if(compatibility.has(visible))continue;
+      if(compatibility.has(visible)&&entry.isSymbolicLink()) {
+        const target=await fs.realpath(visible).catch(error=>{if(error.code==='ENOENT')return null;throw error;});
+        if(bindings.some(saved=>saved.owner===owner&&(saved.aliases||[]).includes(visible)&&saved.source===target))continue;
+      }
       try {projectFolderName(entry.name);}catch {continue;}
       let source,s;
       try {source=await fs.realpath(visible);s=await fs.stat(source);}catch(error){if(['ENOENT','ELOOP'].includes(error.code))continue;throw error;}
@@ -261,18 +310,19 @@ class AglitProjectDrive {
     if(busy&&previous&&await stat(previous.source))return previous.source;
     const name=projectFolderName(folder.name),visible=path.join(this.root,name),aliases=[...(previous?.aliases||[])],sourceAliases=[...(previous?.sourceAliases||[])];
     within(this.root,visible);
+    if(previous?.inode&&aliases.length) {
+      const original=await fs.stat(previous.source,{bigint:true}).catch(error=>{if(error.code==='ENOENT')return null;throw error;});
+      if(original&&String(original.dev)+':'+String(original.ino)===previous.inode) {
+        await this.releaseVisibleCompatibility(record,previous,previous.source,previous.visible,aliases,previous.inode);
+        aliases.length=0;
+      }
+    }
     const slot=path.join(this.privateRoot,'names',hash(name.toLowerCase())+'.json');
     await directory(path.dirname(slot));
     const claim={owner:record.scope.ownerId,group};
     try {await fs.writeFile(slot,JSON.stringify(claim),{flag:'wx',mode:0o600});}
     catch(e) {if(e.code!=='EEXIST')throw e;const saved=await read(slot);if(saved?.owner!==claim.owner||saved.group!==group)throw Error('Another project already uses the drive folder '+name);}
-    if(previous&&previous.visible!==visible&&aliases.includes(visible)) {
-      const target=await stat(visible);
-      if(target?.isSymbolicLink()&&await fs.realpath(visible)===await fs.realpath(previous.source)) {
-        // Reclaim only this project's own earlier compatibility link.
-        await fs.unlink(visible);aliases.splice(aliases.indexOf(visible),1);
-      }
-    }
+
     let source=folder.path||previous?.source||visible;
     if(folder.role==='share') {
       source=await fs.realpath(folder.path);
@@ -310,21 +360,7 @@ class AglitProjectDrive {
       }
       await directory(source);
     }
-    if(previous && previous.visible!==visible) {
-      const old=await stat(previous.visible);
-      if(old?.isSymbolicLink())await fs.unlink(previous.visible);
-      if(previous.source===previous.visible) {
-        await alias(source,previous.visible);if((await stat(previous.visible))?.isSymbolicLink())await hide(previous.visible);
-        if(!aliases.includes(previous.visible))aliases.push(previous.visible);
-      }
-    }
-    for(const old of aliases) {
-      within(this.root,old);
-      if(old===visible)continue;
-      const oldStat=await stat(old);
-      if(oldStat?.isSymbolicLink() && await fs.realpath(old).catch(()=>null)!==source)await fs.unlink(old);
-      await alias(source,old);if((await stat(old))?.isSymbolicLink())await hide(old);
-    }
+    const retiredAliases=[...aliases,...(previous&&previous.visible!==visible?[previous.visible]:[])];
     for(const old of sourceAliases) {
       within(this.stateRoot,old);
       const link=await stat(old);
@@ -333,7 +369,9 @@ class AglitProjectDrive {
     }
     await this.claimSource(record.scope.ownerId,source);
     const s=await fs.stat(source,{bigint:true});
-    await write(file,{...claim,name,visible,source,sourceAliases,aliases:aliases.filter(value=>value!==visible),inode:String(s.dev)+':'+String(s.ino)});
+    const inode=String(s.dev)+':'+String(s.ino);
+    await write(file,{...claim,name,visible,source,sourceAliases,aliases:[],inode});
+    await this.releaseVisibleCompatibility(record,previous,source,visible,retiredAliases,inode);
     this.resolved.set(cacheKey,{signature,source});return source;
   }
   async copyMissing(from,to,excludes,ignored,prefix='') {
