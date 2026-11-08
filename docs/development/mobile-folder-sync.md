@@ -76,3 +76,17 @@ Generated JavaScript and Automerge WASM are bundled locally. The phone never
 downloads an engine or executable. Engine/adapter qualification and actual native
 phone acceptance are separate evidence; PR validation records identify the tested
 binary, bundled JavaScript, original device, and verified transfers.
+
+## Registered Dev device acceptance
+
+Prepare the private Dev variant with
+`packages/mobile-app/scripts/prepare-development-client.cjs --domain-root dev.aglit.ai --registration <admitted-registration-file>`.
+The bundle identifier alone does not select the private Dev environment. The
+producer's legacy defaults intentionally retain the existing account environment.
+Check the signed app's admitted registration marker, canonical Firebase plist
+content, and callback roles against the official preparation receipt. Xcode may
+convert plist serialization, so byte differences alone do not prove a mismatch.
+Verify the actual native account origin after launch before qualifying project
+sync. Retain separate JavaScript, compiled native, and environment provenance.
+A successful archive or an intact bundle is not physical sync or memory-generation
+acceptance; record those observed outcomes separately.
