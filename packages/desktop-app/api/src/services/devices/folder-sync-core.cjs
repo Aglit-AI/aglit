@@ -174,7 +174,7 @@ class FolderSyncCore {
           }
         }
         for(const dir of [location.source,location.state,location.recovery,location.blocks,location.logs]) await directory(dir);
-        if(!existing&&folder.role==='follow')await atomic(location.receipt,JSON.stringify({files:{},initializing:true}));
+        if(!existing&&folder.role==='follow')await atomic(location.receipt,JSON.stringify({files:{},initializing:true,...(folder.path?{import_local_files:true}:{})}));
         await atomic(location.config,JSON.stringify({version:1,profile:this.profile,employeeId:scope.employeeId,scope,folder}));
         if(existing && JSON.stringify(existing.folder.excludes)!==JSON.stringify(folder.excludes)) {
           const receipt=await json(location.receipt,null);
@@ -306,7 +306,9 @@ class FolderSyncCore {
       }
       const {bytes}=await readRegular(await sourceFile(root,item.path,record.folder.excludes));if(hash(bytes)!==item.hash)throw Error('Local file changed while capturing: '+item.path);
       for(let offset=0;offset<bytes.length;offset+=BLOCK)await this.storeBlock(context,bytes.subarray(offset,offset+BLOCK));
-      if(!receipt.initializing)changes.push({entry:{...item,deleted:false},bytes:null});receipt.files[item.path]=item.hash;receipt.executables[item.path]=item.executable;
+      // A copied existing folder joins as a writer; its first local files are
+      // genuine CRDT changes, rather than disposable initial replica contents.
+      if(!receipt.initializing||receipt.import_local_files)changes.push({entry:{...item,deleted:false},bytes:null});receipt.files[item.path]=item.hash;receipt.executables[item.path]=item.executable;
     }
     if(!receipt.initializing)for(const name of new Set([...Object.keys(receipt.files),...resolution])){
       if(present.has(name)||ignored(name,record.folder.excludes))continue;const prior=known.get(name);
@@ -460,7 +462,7 @@ class FolderSyncCore {
       await this.persist(context);return;
     }
     const {document,receipt,root}=context,entries=document.entries(),folded=new Map(),conflicts=[];
-    if(initial){
+    if(initial&&!receipt.import_local_files){
       const known=new Set(entries.map(item=>item.entry.path));
       for(const name of Object.keys(receipt.files))if(!known.has(name))entries.push({entry:{path:name,size:0,hash:'',blocks:[],executable:false,deleted:true},versions:[]});
     }
@@ -519,7 +521,7 @@ class FolderSyncCore {
       }
       receipt.files[name]=entry.hash;receipt.executables[name]=entry.executable;
     }
-    if(initial){delete receipt.initializing;delete receipt.seeded;}
+    if(initial){delete receipt.initializing;delete receipt.seeded;delete receipt.import_local_files;}
     const awaitingSource=Boolean(record.folder.source)&&(!receipt.source_confirmed_at||receipt.source_unavailable===true);
     receipt.conflict_paths=[...new Set(conflicts)];receipt.status=conflicts.length?'conflict':awaitingSource?'pending':'current';
     receipt.message=conflicts.length?'Concurrent versions retained in recovery. Explicitly resolve using the intended files.':awaitingSource?'Waiting for the configured source to finish syncing.':'';
