@@ -34,7 +34,7 @@
     "access": "public"
   },
   "scripts": {
-    "build": "node ../../scripts/deploy/package-build-dependencies.cjs && node ../../scripts/deploy/npm-package-release.cjs --check",
+    "build": "node ../../scripts/sync/sync-native-codex-cli.cjs --check && node ../../scripts/deploy/package-build-dependencies.cjs && node ../../scripts/deploy/npm-package-release.cjs --check",
     "deploy": "node ../../scripts/deploy/npm-package-release.cjs",
     "deploy:staging": "node ../../scripts/deploy/npm-package-release.cjs --staging",
     "deploy:staging-check": "node ../../scripts/deploy/npm-package-release.cjs --staging-check",

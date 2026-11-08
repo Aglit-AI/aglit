@@ -6,7 +6,8 @@ const os = require('node:os');
 const { parseArgs } = require('node:util');
 const { createInterface } = require('node:readline/promises');
 function parseCommandLine() {
-  return parseArgs({ options: {
+  const native = require('../src/native-codex.cjs').splitCodexArguments(process.argv.slice(2));
+  const result = parseArgs({ args: native?.aglit ?? process.argv.slice(2), options: {
     environment: {type:'string'},
     'anywhere-access':{type:'boolean'}, server:{type:'string'}, 'auth-provider':{type:'string'},
     'codes-file': { type: 'string' }, 'allow-ssh': { type: 'string' }, command: { type: 'string' }, 'two-factor': { type: 'string' }, connections: { type: 'string' }, attempt: { type: 'string' }, reauth: {type:'boolean'},
@@ -14,6 +15,7 @@ function parseCommandLine() {
     device: { type: 'string' }, fingerprint: { type: 'string' }, challenge: { type: 'string' }, code: { type: 'string' }, connection: { type: 'string' }, model: { type: 'string' }, name: { type: 'string' }, provider: { type: 'string' }, account: { type: 'string' },
     home: { type: 'string' }, repo: { type: 'string' }, branch: { type: 'string' }, held: { type: 'boolean' }, team: { type: 'string' }, workspace: { type: 'string' }, check: { type: 'boolean' }, channel: { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
   }, allowPositionals: true, strict: true });
+  return { ...result, nativeCodexArguments: native?.codex };
 }
 let parsedArguments;
 try { parsedArguments = parseCommandLine(); require('../src/environment.cjs').configure(parsedArguments.values.environment); } catch { process.stderr.write('Invalid command or environment selection. Run aglit --help.\n'); process.exit(1); }
@@ -43,6 +45,7 @@ const help = `Aglit Computer Use
   aglit account-server [--server HTTPS_ORIGIN] [--auth-provider PROVIDER_ID] [--json]
   aglit rename --name "Computer name"
   aglit console
+  aglit codex [CODEX_ARGUMENTS...] Run Codex with shared native memories
   aglit update [--check] [--channel latest|embedded|staging] [--json]
   aglit update --build /absolute/path/to/built-package-receipt.json [--json]
   aglit updates on|off|status [--json]
@@ -102,6 +105,7 @@ async function main() {
   if (installation.miniComputer && !['install','status','update','updates'].includes(command))
     throw Error('Use the native mini computer entry; its enrollment and setup remain owned by the Host');
   const options = {
+    codex: [],
     'account-server':['server','auth-provider','json'],
     'projects-list': ['team','json'], 'projects-register': ['team','name','json'], 'projects-rename': ['team','name','json'],
     models: ['home','device','fingerprint','name','json','challenge','code','connection','connections','model','harness','attempt','reauth'],
@@ -114,7 +118,7 @@ async function main() {
   if (command === 'ssh' && (!email || (['on','off','status','list'].includes(email) ? values.fingerprint || values.command : !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(email) || !/^[a-f0-9]{64}$/.test(values.fingerprint ?? '') || values.json))) throw Error('Use aglit ssh status|list or aglit ssh DEVICE_ID --fingerprint VERIFIED_SHA256 [--command COMMAND].');
   if (values['two-factor'] !== undefined && values['two-factor'] !== 'on')
     throw Error('Security codes are required and cannot be disabled.');
-  if (installation.development && !['projects-list','projects-register','projects-rename','account-server','ssh','models','status','init','models-accounts','enable','disable','ui','browser','teams','team','team-enroll','invite','console','pipelines','pipelines-list','pipelines-init'].includes(command)) throw Error('Source profile supports model/setup, teams, access and window commands; installed runtime management is separate');
+  if (installation.development && !['codex','projects-list','projects-register','projects-rename','account-server','ssh','models','status','init','models-accounts','enable','disable','ui','browser','teams','team','team-enroll','invite','console','pipelines','pipelines-list','pipelines-init'].includes(command)) throw Error('Source profile supports model/setup, teams, access and window commands; installed runtime management is separate');
   if (command === 'projects-rename' && !values.name) throw Error('Provide --name for the project');
   if (command === 'browser' && !['setup','status'].includes(email)) throw Error('Use aglit browser setup|status');
   if (command === 'updates' && !['on', 'off', 'status'].includes(email)) throw Error('Use aglit updates on|off|status');
@@ -128,6 +132,7 @@ async function main() {
   if (values.account !== undefined && !validEmail(values.account)) throw Error('An individual account email address is required');
   if (command === 'invite' && (!recipient || !values.team)) throw Error('Invitations require an email address and --team TEAM_ID');
   if (values.name !== undefined && (!values.name.trim() || values.name.length > 100 || /[\x00-\x1f\x7f-\x9f]/.test(values.name))) throw Error((command.startsWith('projects-') ? 'Project' : 'Computer') + ' name must contain 1–100 printable characters');
+  if (command === 'codex') { await require('../src/native-codex.cjs').runCodex(installation, parsedArguments.nativeCodexArguments ?? []); return; }
   const ui = await createUi(interactive && !(command === 'ssh' && !['on','off','status','list'].includes(email)));
   const installed = () => fs.existsSync(path.join(installation.root, 'installation.json'));
   if (command === 'update') {
