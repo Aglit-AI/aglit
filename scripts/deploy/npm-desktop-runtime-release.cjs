@@ -50,6 +50,8 @@ function capturePublicationSource(directory, source, reviewDirectory = directory
     'scripts/deploy/windows_electron_inspection.py','scripts/deploy/package-windows-publication-acceptance.cjs',
     'scripts/deploy/package-windows-publication-acceptance.schema.json','scripts/deploy/windows-build-output-custody.cjs',
     'scripts/deploy/package-cd-windows-native-input.cjs','packages/desktop-app/shared/desktop-environment.cjs',
+    // Publication pair verification is operator tooling; fresh builds still require clean source in begin().
+    'packages/desktop-app/scripts/package-commands.cjs',
     'scripts/deploy/public_technical_literal_provenance.py','scripts/deploy/public-technical-literal-provenance.json',
     'scripts/deploy/public_renderer_literal_provenance.py',
     'scripts/deploy/public-electron-windows-provenance.json','scripts/deploy/public-electron-windows-provenance.cjs','scripts/deploy/public_electron_windows_sources.py',

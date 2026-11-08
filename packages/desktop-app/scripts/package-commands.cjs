@@ -61,7 +61,7 @@ async function runStagingPair(verifyOnly) {
     if (!held) throw Error('Original native staging receipt required');
     const built = JSON.parse(held.bytes); receiptCustody.validateBuild(built, 'desktop-app', platform);
     if (built.source !== source || built.aglitDesktopEnvironment?.environment !== scope) throw Error('Native staging receipt identity changed');
-    const runtimeVersion = require('../../../scripts/deploy/npm-runtime-contract.cjs').runtimeVersion(built.version, platform, source, built.aglitDesktopEnvironment);
+    const runtimeVersion = require('../../../scripts/deploy/npm-runtime-contract.cjs').runtimeVersion(built.version, platform, undefined, built.aglitDesktopEnvironment);
     const verified = await require('../../../scripts/deploy/npm-runtime-readiness.cjs').qualifiedVersion(platform, runtimeVersion);
     if (verified.sourceCommit !== source || verified.runtimeVersion !== runtimeVersion ||
         verified.aglitDesktopEnvironment?.environment !== scope || verified.archiveSha256 !== built.assets.find(asset => asset.name.endsWith('.zip'))?.sha256)
