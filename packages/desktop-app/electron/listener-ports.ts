@@ -30,6 +30,27 @@ export function isPortAvailable(port: number, host: string): Promise<boolean> {
   });
 }
 
+/** Ask the kernel for a loopback port when Windows excludes a default range. */
+export async function findOperatingSystemPort(
+  host: string,
+  reservedPorts: ReadonlySet<number> = new Set()
+): Promise<number> {
+  if (host !== '127.0.0.1') throw new Error('Loopback diagnostic listener required');
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const port = await new Promise<number>((resolve, reject) => {
+      const server = net.createServer();
+      server.once('error', reject);
+      server.listen(0, host, () => {
+        const address = server.address();
+        const selected = typeof address === 'object' && address ? address.port : 0;
+        server.close(error => error ? reject(error) : selected > 0 ? resolve(selected) : reject(new Error('Kernel listener port unavailable')));
+      });
+    });
+    if (!reservedPorts.has(port)) return port;
+  }
+  throw new Error('Kernel diagnostic listener overlaps planned runtime listeners');
+}
+
 export async function findAvailablePort(
   startPort: number,
   host: string,

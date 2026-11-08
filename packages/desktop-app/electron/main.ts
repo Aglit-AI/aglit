@@ -20,7 +20,7 @@ import { runtimeApiAuthorization } from '../api/src/middleware/local-sdk-http-au
 import { admitLocalSdkVoiceUpgrade } from '../api/src/middleware/local-sdk-voice-authorization';
 import { createCustomerGuestConsoleRouter } from '../api/src/routers/customer-guest-console-router';
 import { isProviderMediaFanoutEnabled } from '../shared/remote-media/remote-media-transport-policy';
-import { findAvailablePort, isPortAvailable, runtimeListenerPorts } from './listener-ports';
+import { findAvailablePort, findOperatingSystemPort, isPortAvailable, runtimeListenerPorts } from './listener-ports';
 import { customerVmHostHttpBoundary, isCustomerVmOnlyHost } from '../api/src/middleware/customer-vm-host-boundary';
 import { readCustomerGuestModelEnvironment } from './customer-guest-model-config';
 import { setupGuestMicrophoneCable } from './guest-microphone-cable-setup';
@@ -3353,13 +3353,24 @@ const ensureSelfAutomationDebugging = () => {
           `Self-automation port ${requestedPublicPort} is reserved for a runtime listener`
         );
       }
-      const chromePort = await findAvailablePort(randomInternalStart, host, 20, reservedPorts);
+      const automaticPort = async (start: number, otherPort?: number): Promise<number> => {
+        try { return await findAvailablePort(start, host, 20, reservedPorts); }
+        catch (error) {
+          // Explicit requests and installed apps retain their original failure
+          // behavior. Source Dev can hit an entire Windows excluded range.
+          if (Number.isFinite(requestedPublicPort) || process.platform !== 'win32' ||
+              process.env.NODE_ENV !== 'development' || app?.isPackaged ||
+              !require('../shared/computer-use-development.cjs').readComputerUseDevelopment()) throw error;
+          return findOperatingSystemPort(host, otherPort ? new Set([...reservedPorts, otherPort]) : reservedPorts);
+        }
+      };
+      const chromePort = await automaticPort(randomInternalStart);
       let publicPort = Number.isFinite(requestedPublicPort)
         ? requestedPublicPort
-        : await findAvailablePort(randomPublicStart, host, 20, reservedPorts);
+        : await automaticPort(randomPublicStart, chromePort);
 
       if (publicPort === chromePort) {
-        publicPort = await findAvailablePort(publicPort + 1, host, 20, reservedPorts);
+        publicPort = await automaticPort(publicPort + 1, chromePort);
       }
 
       app?.commandLine?.appendSwitch?.('remote-debugging-port', `${chromePort}`);
