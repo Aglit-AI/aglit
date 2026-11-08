@@ -154,8 +154,12 @@ function writeSourceCommand() {
 function writeStartup() {
   const launcher = path.join(installation.root, 'cli-launcher.cjs');
   const source = fs.readFileSync(path.join(__dirname, 'launcher.cjs'));
-  const staged = launcher + '.' + crypto.randomUUID(); fs.writeFileSync(staged, source, {flag: 'wx', mode: 0o600}); fs.renameSync(staged, launcher);
-  writeJson(path.join(installation.root, 'cli-startup.json'), {kind: 'aglit-computer-use-cli-startup-v1', nodeExecutable: fs.realpathSync(process.execPath), launcher});
+  if(fs.existsSync(launcher)){installation.canonical(launcher);need(fs.lstatSync(launcher).isFile()&&fs.lstatSync(launcher).nlink===1,'Original private CLI launcher required');}
+  if(!fs.existsSync(launcher)||!fs.readFileSync(launcher).equals(source)) {
+    const staged = launcher + '.' + crypto.randomUUID(); fs.writeFileSync(staged, source, {flag: 'wx', mode: 0o600}); fs.renameSync(staged, launcher);
+  }
+  const startupFile=path.join(installation.root,'cli-startup.json'),startup={kind:'aglit-computer-use-cli-startup-v1',nodeExecutable:fs.realpathSync(process.execPath),launcher};
+  if(!fs.existsSync(startupFile)||JSON.stringify(privateJson(startupFile))!==JSON.stringify(startup))writeJson(startupFile,startup);
   if(installation.development)writeSourceCommand();
   if (!installation.development && !installation.miniComputer) require('./startup.cjs').setStartup({root:installation.root,profile:installation.profile,environment:installation.environment.name,executable:installation.readInstallation().executable},true,{refreshOnly:true});
 }
