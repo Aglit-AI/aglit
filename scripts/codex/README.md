@@ -70,3 +70,27 @@ Each CLI process retains the Aglit account/session selected at launch. Restart
 the owned CLI after signing out or changing accounts. Global-home sharing never
 automatically rebinds to the new account. Internal Dev slots are not a production
 publication; release artifacts retain the normal native packaging/signing path.
+
+## Mobile native sharing
+
+The native Share confirmation binds this phone's original memory namespace to
+the current Aglit owner, account-server origin and native client key. Login,
+search, model tools and WebView requests cannot create or replace that binding.
+Consent can precede the first learned memory: unavailable roots remain pending,
+and are never published as an empty snapshot.
+
+While that native namespace and account remain active, the publisher retries
+every minute and on foreground. It reads a complete bounded Markdown snapshot
+through the genuine native backend and sends an immutable generation to the
+owner's Personal computers using the existing enrolled encrypted channel.
+SQLite, authentication and configuration files are excluded. Hidden caches
+retain original client/owner evidence; revoked sessions, changed keys and account
+switches fail closed. An unchanged snapshot is republished once per restored
+transport epoch so the cache retains current authorization evidence.
+
+Native search starts every admitted peer concurrently (maximum 64) within one
+shared deadline. Offline or unavailable peers mark the response partial; they
+cannot block a later online computer from being attempted. Publication similarly
+queries all bounded Personal peers, captures once, then publishes concurrently.
+Incomplete captures and stale generation conflicts retain the previous complete
+snapshot and retry with a fresh capture.

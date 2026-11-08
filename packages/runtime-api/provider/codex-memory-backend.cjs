@@ -116,7 +116,7 @@ function createCodexNativeMemoryBackend(authority) {
             const input = query;
             const scoped = input.path?.startsWith('devices/') === true;
             let searchInput = input;
-            let selected = peers.slice(0, 32);
+            let selected = peers.slice(0, 64);
             if (scoped) {
                 const [, origin, ...parts] = input.path.split('/');
                 const peer = peers.find(peer => peer.deviceId === origin);
@@ -128,9 +128,9 @@ function createCodexNativeMemoryBackend(authority) {
             const results = [];
             let cursor = 0;
             let partial = (snapshot.unavailablePeers ?? 0) > 0 || !scoped && peers.length > selected.length;
-            // Four workers share one deadline. A hung device cannot stall other peers
-            // or multiply the deadline by the number of devices.
-            await Promise.all(Array.from({ length: Math.min(4, selected.length) }, async () => {
+            // Every bounded enrolled peer starts within the same deadline.
+            // An offline first batch must not starve later online computers.
+            await Promise.all(Array.from({ length: selected.length }, async () => {
                 while (cursor < selected.length && !abort.signal.aborted) {
                     const index = cursor++;
                     const peer = selected[index];

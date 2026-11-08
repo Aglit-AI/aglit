@@ -2,6 +2,7 @@ import { createRuntimeApiClient, RuntimeApiEndpoint } from '@aglit-ai/types';
 import { sha256 } from '@noble/hashes/sha256';
 import * as SecureStore from 'expo-secure-store';
 import * as Crypto from 'expo-crypto';
+import { AppState } from 'react-native';
 import { createCodexNativeMemoryBackend, type CodexMemoryOwnerSnapshot,
   type CodexMemoryPeer, type CodexMemorySearchMatch } from '@aglit-ai/runtime-api/provider/codex-memory-backend';
 import { performVerifiedMobileDeviceRequest, type NativeDeviceAssetContext } from '../utils/verifiedMobileDeviceRequest';
@@ -44,7 +45,7 @@ export function createMobileCodexMemories(getContext:()=>NativeDeviceAssetContex
     const endpoint=operation==='backend'?RuntimeApiEndpoint.CODEX_MEMORY_BACKEND:RuntimeApiEndpoint.PUBLISH_CODEX_MEMORY_SNAPSHOT;
     const address=new URL(client.url(endpoint,{}));address.searchParams.set('deviceId',deviceId);
     const result=await performVerifiedMobileDeviceRequest(context.scopeId,deviceId,
-      {method:'POST',path:address.href,body,timeoutMs:operation==='snapshot'?12000:3000},
+      {method:'POST',path:address.href,body,timeoutMs:operation==='snapshot'&&(body as {operation?:string})?.operation==='publish'?12000:3000},
       ()=>({...getContext(),signal}));
     current(original);
     if(!members().some(row=>row.id===deviceId))throw denied();
@@ -109,55 +110,74 @@ export function createMobileCodexMemories(getContext:()=>NativeDeviceAssetContex
     return original;
   };
   const publishedEpochs=new Map<string,string>();
-  let running:Promise<void>|undefined,lastAttempt=0;
+  let running:Promise<void>|undefined,lastAttempt=0,activeAbort:AbortController|undefined;
   const publish=async(namespace:string,snapshot:()=>Promise<NativeSnapshot>,force=false)=>{
     if(running)return running;
     if(!force&&Date.now()-lastAttempt<60_000)return;
     lastAttempt=Date.now();
     running=(async()=>{
       const original=await requireBinding(namespace),controller=new AbortController();
+      activeAbort=controller;
       const timer=setTimeout(()=>controller.abort(),20000);
       try {
-        const peers=members();let next=0;
-        await Promise.all(Array.from({length:Math.min(2,peers.length)},async()=>{
-          while(next<peers.length&&!controller.signal.aborted) {
-            const peer=peers[next++];
-            try {
-              const head=await request(peer.id,'snapshot',{version:1,operation:'head',mini_source:namespace},controller.signal);
-              if(!(head.generation===null||typeof head.generation==='string')||
-                !Number.isSafeInteger(head.source_version)||Number(head.source_version)<0||
-                !(head.digest===null||typeof head.digest==='string'&&/^[a-f0-9]{64}$/.test(head.digest)))throw denied();
-              current(original);await requireBinding(namespace);
-              // Capture after reading the remote head. Conflicts are recaptured
-              // during the next attempt; a stale capture is never version-bumped.
-              const value=await snapshot();current(original);controller.signal.throwIfAborted();
-              if(value.complete!==true||!Array.isArray(value.documents)||value.documents.length>256)throw denied();
-              let total=0;const seen=new Set<string>();
-              const docs=value.documents.map(doc=>{
-                if(!doc||Object.keys(doc).sort().join(',')!=='content,path'||
-                  typeof doc.path!=='string'||typeof doc.content!=='string'||doc.path.length>1024||
-                  !/^(memories|memories_v2)\/.+\.md$/.test(doc.path)||doc.path.includes('\\')||
-                  doc.path.split('/').some(part=>!part||part==='.'||part==='..'||/[\x00-\x1f\x7f]/.test(part))||
-                  seen.has(doc.path))throw denied();
-                seen.add(doc.path);const size=byteLength(doc.content);total+=size;
-                if(size>128*1024||total>2*1024*1024)throw denied();return doc;
-              }).sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0);
-              const digest=hash(JSON.stringify(docs.map(doc=>[doc.path,doc.content])));
-              const session=getContext().sessions[peer.id];
-              const epoch=hash(JSON.stringify([original.ownerId,original.issuer,original.clientKeyHash,
-                session?.sessionId,session?.sessionToken]));
-              if(digest===head.digest&&publishedEpochs.get(peer.id)===epoch)continue;
-              await requireBinding(namespace);current(original);
-              await request(peer.id,'snapshot',{version:1,operation:'publish',mini_source:namespace,
-                generation:Crypto.randomUUID(),base_generation:head.generation,
-                source_version:Number(head.source_version)+1,complete:true,documents:docs,digest},controller.signal);
-              current(original);publishedEpochs.set(peer.id,epoch);
-            } catch { /* Offline, revoked, changed and conflicted peers retain the prior complete cache. */ }
-          }
+        // All bounded Personal peers get a head request immediately. A hung first
+        // pair cannot prevent later computers from receiving the next snapshot.
+        const heads=await Promise.all(members().map(async peer=>{
+          try {
+            const value=await request(peer.id,'snapshot',{version:1,operation:'head',mini_source:namespace},controller.signal);
+            if(!(value.generation===null||typeof value.generation==='string')||
+              !Number.isSafeInteger(value.source_version)||Number(value.source_version)<0||
+              !(value.digest===null||typeof value.digest==='string'&&/^[a-f0-9]{64}$/.test(value.digest)))throw denied();
+            const session=getContext().sessions[peer.id];
+            return {peer,head:value,epoch:hash(JSON.stringify([original.ownerId,original.issuer,
+              original.clientKeyHash,session?.sessionId,session?.sessionToken]))};
+          } catch {return null;}
         }));
-      } finally {clearTimeout(timer);}
+        current(original);await requireBinding(namespace);controller.signal.throwIfAborted();
+        const admitted=heads.filter((value):value is NonNullable<typeof value>=>value!==null);
+        if(!admitted.length)return;
+        // One genuine complete capture, after all remote heads. Never bump a
+        // stale capture's version after a conflict; the next tick recaptures.
+        const value=await snapshot();current(original);controller.signal.throwIfAborted();
+        if(value.complete!==true||!Array.isArray(value.documents)||value.documents.length>256)throw denied();
+        let total=0;const seen=new Set<string>();
+        const docs=value.documents.map(doc=>{
+          if(!doc||Object.keys(doc).sort().join(',')!=='content,path'||
+            typeof doc.path!=='string'||typeof doc.content!=='string'||doc.path.length>1024||
+            !/^(memories|memories_v2)\/.+\.md$/.test(doc.path)||doc.path.includes('\\')||
+            doc.path.split('/').some(part=>!part||part==='.'||part==='..'||/[\x00-\x1f\x7f]/.test(part))||
+            seen.has(doc.path))throw denied();
+          seen.add(doc.path);const size=byteLength(doc.content);total+=size;
+          if(size>128*1024||total>2*1024*1024)throw denied();return doc;
+        }).sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0);
+        const digest=hash(JSON.stringify(docs.map(doc=>[doc.path,doc.content]))),generation=Crypto.randomUUID();
+        await Promise.all(admitted.map(async({peer,head,epoch})=>{
+          try {
+            if(digest===head.digest&&publishedEpochs.get(peer.id)===epoch)return;
+            await requireBinding(namespace);current(original);controller.signal.throwIfAborted();
+            await request(peer.id,'snapshot',{version:1,operation:'publish',mini_source:namespace,
+              generation,base_generation:head.generation,source_version:Number(head.source_version)+1,
+              complete:true,documents:docs,digest},controller.signal);
+            current(original);publishedEpochs.set(peer.id,epoch);
+          } catch { /* Offline, revoked and conflicted peers retain their prior complete generation. */ }
+        }));
+      } finally {clearTimeout(timer);if(activeAbort===controller)activeAbort=undefined;}
     })().finally(()=>{running=undefined;});
     return running;
+  };
+  const watch=(namespace:string,snapshot:()=>Promise<NativeSnapshot>,isCurrent:()=>boolean)=>{
+    const original=capture();let stopped=false;
+    const stop=()=>{if(stopped)return;stopped=true;clearInterval(timer);subscription.remove();activeAbort?.abort();};
+    const attempt=()=>{
+      try{current(original);if(!isCurrent())throw denied();}
+      catch{stop();return;}
+      if(AppState.currentState==='active')void publish(namespace,snapshot).catch(()=>{});
+    };
+    const timer=setInterval(attempt,60_000);
+    const subscription=AppState.addEventListener('change',state=>{
+      if(state==='active')attempt();else activeAbort?.abort();
+    });
+    attempt();return stop;
   };
   return {
     backend,
@@ -176,6 +196,7 @@ export function createMobileCodexMemories(getContext:()=>NativeDeviceAssetContex
       };
     },
     publish,
+    watch,
     async shared(namespace:string) {try{await requireBinding(namespace);return true;}catch{return false;}},
   };
 }

@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import platform
 import runpy
+import re
 import shutil
 import subprocess
 
@@ -24,6 +25,16 @@ def digest(path):
         for block in iter(lambda: stream.read(1024*1024), b""):
             value.update(block)
     return value.hexdigest()
+
+def normalized_workspace_lock(original, version):
+    # Official release commits can retain 0.0.0 workspace versions in Cargo.lock.
+    # Cargo updates only source-less workspace entries to the pinned release.
+    sections=original.decode().split("[[package]]")
+    for index,section in enumerate(sections[1:],1):
+        if re.search(r'^source\s*=',section,re.M): continue
+        sections[index]=re.sub(r'^version = "0\.0\.0"$',
+            'version = "'+version+'"',section,flags=re.M)
+    return "[[package]]".join(sections).encode()
 
 def main():
     parser=argparse.ArgumentParser()
@@ -69,7 +80,19 @@ def main():
         previous=json.loads(marker.read_text())
         patch=subprocess.check_output(["git","-C",str(upstream),"diff","--binary","HEAD"])
         untracked=subprocess.check_output(["git","-C",str(upstream),"ls-files","--others","--exclude-standard"],text=True).splitlines()
-        if previous.get("revision") != release["revision"] or previous.get("patchSha256") != hashlib.sha256(patch).hexdigest() or set(untracked)-set(generated)-{marker.name}:
+        original_lock=subprocess.check_output(["git","-C",str(upstream),"show","HEAD:codex-rs/Cargo.lock"])
+        lock=upstream/"codex-rs/Cargo.lock"
+        if lock.is_symlink() or not lock.is_file():
+            raise RuntimeError("Preserve nonoriginal native workspace lock")
+        normalized_lock=normalized_workspace_lock(original_lock,release["version"])
+        # Admit legacy receipts only when the entire remaining patch still
+        # matches and Cargo's exact deterministic workspace-version edit is all
+        # that changed. Dependency URLs, hashes and versions remain pinned.
+        patch_matches=previous.get("patchSha256")==hashlib.sha256(patch).hexdigest()
+        if not patch_matches and lock.read_bytes()==normalized_lock:
+            without_lock=subprocess.check_output(["git","-C",str(upstream),"diff","--binary","HEAD","--",".",":(exclude)codex-rs/Cargo.lock"])
+            patch_matches=previous.get("patchSha256")==hashlib.sha256(without_lock).hexdigest()
+        if previous.get("revision") != release["revision"] or not patch_matches or set(untracked)-set(generated)-{marker.name}:
             raise RuntimeError("Native source changed; preserve existing build and inspect the source receipt")
         for name,source in generated.items():
             expected=previous.get("sources",{}).get(str(source.relative_to(root)))
@@ -83,7 +106,7 @@ def main():
             if not args.refresh_owned_source:
                 raise RuntimeError("New source requires --refresh-owned-source after the previous native writer closes")
             changed=subprocess.check_output(["git","-C",str(upstream),"diff","--name-only","HEAD"],text=True).splitlines()
-            admitted={"codex-rs/core/src/tools/handlers/dynamic.rs","codex-rs/core/src/tools/handlers/extension_tools.rs",
+            admitted={"codex-rs/Cargo.lock","codex-rs/core/src/tools/handlers/dynamic.rs","codex-rs/core/src/tools/handlers/extension_tools.rs",
                 "codex-rs/ext/memories/src/lib.rs","codex-rs/ext/memories/src/local.rs",
                 "codex-rs/ext/memories/src/tools/search.rs","codex-rs/features/src/lib.rs",
                 "codex-rs/config/src/types.rs","codex-rs/core/src/lib.rs","codex-rs/cli/src/main.rs"}
@@ -102,6 +125,11 @@ def main():
             marker.unlink()
     if not marker.exists():
         runpy.run_path(str(root/"scripts/codex/patch-native-memories.py"))["apply"](upstream,root)
+        original_lock=subprocess.check_output(["git","-C",str(upstream),"show","HEAD:codex-rs/Cargo.lock"])
+        lock=upstream/"codex-rs/Cargo.lock"
+        if lock.is_symlink() or not lock.is_file() or lock.read_bytes()!=original_lock:
+            raise RuntimeError("Preserve unexpected native workspace lock")
+        lock.write_bytes(normalized_workspace_lock(original_lock,release["version"]))
         patch=subprocess.check_output(["git","-C",str(upstream),"diff","--binary","HEAD"])
         marker.write_text(json.dumps({"revision":release["revision"],"sources":source_hashes,
             "patchSha256":hashlib.sha256(patch).hexdigest()}))

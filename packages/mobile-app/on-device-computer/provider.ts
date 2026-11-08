@@ -91,6 +91,11 @@ type NativeCodex = {
 };
 const native: NativeCodex | undefined = Platform.OS === 'ios' || Platform.OS === 'android' ? NativeModules.MobileCodexModule : undefined;
 
+let nativeMemoryPublication:{namespace:string;models:MobileSharedCodexModels;stop:()=>void}|undefined;
+function stopNativeMemoryPublication() {
+  nativeMemoryPublication?.stop();nativeMemoryPublication=undefined;
+}
+
 /** JSON-RPC transport only. The embedded upstream Rust app-server owns OAuth and the agent loop. */
 class MobileCodexConnection {
   private voiceEvents?: { threadId: string; generation: number; broker: ReturnType<typeof createCodexTurnEventBroker> };
@@ -141,6 +146,7 @@ class MobileCodexConnection {
     provider ??= this.namespace === namespace ? this.provider : 'codex';
     if (namespace && !/^[a-f0-9]{64}$/.test(namespace)) throw new Error('Native provider account scope required');
     if (!restart && this.namespace === namespace && this.provider === provider && this.authSource === authSource) return;
+    stopNativeMemoryPublication();
     this.bindingEpoch++;
     this.generation++;
     this.voiceEvents?.broker.close(); this.voiceEvents = undefined;
@@ -277,6 +283,7 @@ export class MobileCodexAdapter {
     // Keep the original native history home. Restart on auth-source changes;
     // native startup clears only ephemeral credentials, preserving local OAuth.
     connection.bind(selected.namespace, selected.provider, false, selected.proxyDeviceId ?? '');
+    this.watchNativeMemories();
   }
   private async authenticateSharedModel(model: string, signal: AbortSignal) {
     const selected = this.selection?.();
@@ -309,7 +316,7 @@ export class MobileCodexAdapter {
   }
   get available() { return connection.available; }
   supports(provider: MobileOAuthProvider) { return this.available && (provider === 'codex' || mobileProxyAvailable); }
-  clear() { this.thread = null; }
+  clear() { this.thread = null; stopNativeMemoryPublication(); }
   async accounts() {
     if (this.selection?.().proxyDeviceId) return [];
     this.bindSelection(); await connection.open();
@@ -415,14 +422,30 @@ export class MobileCodexAdapter {
     return async()=>{
       if(generation!==connection.generation||this.selection?.().namespace!==namespace)throw new Error('Native account changed');
       await connection.open();
-      const openedGeneration=connection.generation;
-      await this.nativeMemorySnapshot();
-      if(openedGeneration!==connection.generation||this.selection?.().namespace!==namespace)throw new Error('Native account changed');
+      if(this.selection?.().namespace!==namespace||!connection.isBound(namespace))throw new Error('Native account changed');
+      // Consent records intent even before Codex has learned its first note.
+      // An unavailable/incomplete capture never publishes an empty generation.
       await adopt();
-      await memories.publish(namespace,()=>this.nativeMemorySnapshot(),true);
+      this.watchNativeMemories();
+      await memories.publish(namespace,()=>this.nativeMemorySnapshot(),true).catch(()=>{});
+
     };
   }
+  private watchNativeMemories() {
+    const selected=this.selection?.(),models=selected?.sharedModels;
+    if(selected?.provider!=='codex'||!selected.namespace||!models?.memories||!native?.memoryRequest)return;
+    if(nativeMemoryPublication?.namespace===selected.namespace&&nativeMemoryPublication.models===models)return;
+    stopNativeMemoryPublication();
+    const namespace=selected.namespace;
+    try {
+      const stop=models.memories.watch(namespace,async()=>{
+        await connection.open();return this.nativeMemorySnapshot();
+      },()=>connection.isBound(namespace)&&this.selection?.().namespace===namespace&&this.selection?.().sharedModels===models);
+      nativeMemoryPublication={namespace,models,stop};
+    } catch { /* A signed-out cloud account cannot start sharing this local home. */ }
+  }
   private publishNativeMemories() {
+    this.watchNativeMemories();
     const selected=this.selection?.();
     if(selected?.provider!=='codex'||!selected.namespace||!selected.sharedModels?.memories||!native?.memoryRequest)return;
     void selected.sharedModels.memories.publish(selected.namespace,()=>this.nativeMemorySnapshot()).catch(()=>{});
