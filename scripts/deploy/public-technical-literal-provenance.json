@@ -528,6 +528,54 @@
       "matchOffset": 12,
       "matchBytes": 34,
       "matchSha256": "7eb6327c36aa5a561bba10676c7df9c876fba3a466bcd279d2b1d678cf1727f8"
+    },
+    {
+      "role": "npm-runtime-diagnostic-main-inspection-environment",
+      "category": "access-token",
+      "sourcePath": "scripts/deploy/npm-runtime-contract.cjs",
+      "sourceSnippet": "  need(JSON.stringify(value.aglitDesktopEnvironment) === JSON.stringify(receipt.aglitDesktopEnvironment), 'NPM_RUNTIME_INSPECTION_ENVIRONMENT');",
+      "sourceSnippetSha256": "172e1999c9aab8c4d6128ab7f114be955bcb9913128c2ee2edc8ab4ae976537a",
+      "context": "J(JSON.stringify(e.aglitDesktopEnvironment)===JSON.stringify(r.aglitDesktopEnvironment),\"NPM_RUNTIME_INSPECTION_ENVIRONMENT\")",
+      "contextSha256": "2bf40ad31c0b4607660a817a9f71b38165d4e29c3259609d4c6caf8dfab4f32e",
+      "matchOffset": 89,
+      "matchBytes": 34,
+      "matchSha256": "1aec891d5346097317bf7f20b618c8723c0983c1864d2ef510530e469fee5cb6"
+    },
+    {
+      "role": "npm-runtime-diagnostic-activation-inspection-environment",
+      "category": "access-token",
+      "sourcePath": "scripts/deploy/npm-runtime-contract.cjs",
+      "sourceSnippet": "  need(JSON.stringify(value.aglitDesktopEnvironment) === JSON.stringify(receipt.aglitDesktopEnvironment), 'NPM_RUNTIME_INSPECTION_ENVIRONMENT');",
+      "sourceSnippetSha256": "172e1999c9aab8c4d6128ab7f114be955bcb9913128c2ee2edc8ab4ae976537a",
+      "context": "J(JSON.stringify(e.aglitDesktopEnvironment)===JSON.stringify(r.aglitDesktopEnvironment),\"NPM_RUNTIME_INSPECTION_ENVIRONMENT\")",
+      "contextSha256": "2bf40ad31c0b4607660a817a9f71b38165d4e29c3259609d4c6caf8dfab4f32e",
+      "matchOffset": 89,
+      "matchBytes": 34,
+      "matchSha256": "1aec891d5346097317bf7f20b618c8723c0983c1864d2ef510530e469fee5cb6"
+    },
+    {
+      "role": "npm-runtime-diagnostic-main-environment",
+      "category": "access-token",
+      "sourcePath": "scripts/deploy/npm-runtime-readiness.cjs",
+      "sourceSnippet": "  need(contract.environmentName(selected.aglitDesktopEnvironment) === contract.environmentName(proof.aglitDesktopEnvironment), 'NPM_RUNTIME_QUALIFICATION_ENVIRONMENT');",
+      "sourceSnippetSha256": "7693e378f905830342c5bb7b80c4fcff44fecc5c72975935d686c16d5f60deb4",
+      "context": "N(de.environmentName(t.aglitDesktopEnvironment)===de.environmentName(i.aglitDesktopEnvironment),\"NPM_RUNTIME_QUALIFICATION_ENVIRONMENT\")",
+      "contextSha256": "066d91333731fef257a0f0c14b85de128aca6d90aed6b63b74e19a49099bac3b",
+      "matchOffset": 97,
+      "matchBytes": 37,
+      "matchSha256": "d062ab0bffaa9476b454115040d73376353a1eed05eb1c2b70ea19a8df48cfc9"
+    },
+    {
+      "role": "npm-runtime-diagnostic-activation-environment",
+      "category": "access-token",
+      "sourcePath": "scripts/deploy/npm-runtime-readiness.cjs",
+      "sourceSnippet": "  need(contract.environmentName(selected.aglitDesktopEnvironment) === contract.environmentName(proof.aglitDesktopEnvironment), 'NPM_RUNTIME_QUALIFICATION_ENVIRONMENT');",
+      "sourceSnippetSha256": "7693e378f905830342c5bb7b80c4fcff44fecc5c72975935d686c16d5f60deb4",
+      "context": "N(de.environmentName(t.aglitDesktopEnvironment)===de.environmentName(i.aglitDesktopEnvironment),\"NPM_RUNTIME_QUALIFICATION_ENVIRONMENT\")",
+      "contextSha256": "066d91333731fef257a0f0c14b85de128aca6d90aed6b63b74e19a49099bac3b",
+      "matchOffset": 97,
+      "matchBytes": 37,
+      "matchSha256": "d062ab0bffaa9476b454115040d73376353a1eed05eb1c2b70ea19a8df48cfc9"
     }
   ]
 }
