@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { isMobileNativeRuntimeView, mobileNativeRuntimeEmployeeId } from '../../api/private-native-runtime';
 import type { RuntimeApi } from '@aglit-ai/types';
 import { phoneFolderSync, phoneSyncAvailable, subscribePhoneSync } from '../../services/mobile-folder-sync';
 const button = 'min-h-11 rounded-xl border border-neutral-200 px-3 py-2 text-xs disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2';
@@ -6,10 +7,10 @@ export function PhoneFolderSyncSettings({ employeeId, folders, sourceInventoryKn
   const [available, setAvailable] = useState(phoneSyncAvailable);
   const [phone, setPhone] = useState<RuntimeApi.FolderSyncFolderView[]>([]);
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
-  const load = async () => { setPhone(await (await phoneFolderSync()).list(employeeId)); };
+  const load = async () => { setPhone(await (await phoneFolderSync()).list(employeeId)); setError(''); };
   useEffect(() => {
     let alive = true;
-    const refresh = () => { if (alive && phoneSyncAvailable()) void phoneFolderSync().then(service => service.list(employeeId)).then(value => { if (alive) setPhone(value); }).catch(() => {}); };
+    const refresh = () => { if (alive && phoneSyncAvailable()) void phoneFolderSync().then(service => service.list(employeeId)).then(value => { if (alive) setPhone(value); }).catch(() => { if (alive) setError('Couldn’t load phone copies. Try again.'); }); };
     const bridgeChanged = () => { setAvailable(phoneSyncAvailable()); refresh(); };
     const unsubscribe = subscribePhoneSync(refresh); refresh();
     window.addEventListener('aglit-mobile-computers-changed', bridgeChanged);
@@ -29,10 +30,11 @@ export function PhoneFolderSyncSettings({ employeeId, folders, sourceInventoryKn
     ...folders.map(source => ({ source: source as RuntimeApi.FolderSyncFolderView | undefined, local: phone.find(item => matches(item, source)) })),
     ...phone.filter(local => !folders.some(source => matches(local, source))).map(local => ({ source: undefined, local })),
   ];
-  return <section className="space-y-3 border-t border-neutral-200 pt-5" aria-label="Phone file synchronization">
+  return <section className="space-y-3 border-t border-neutral-200 pt-5" aria-label="Phone file synchronization" data-native-employee-matches={isMobileNativeRuntimeView() ? employeeId === mobileNativeRuntimeEmployeeId() : undefined}>
     <h4 className="text-sm font-semibold">Files on this phone</h4>
     <p className="text-xs leading-5 text-neutral-600">Keep a writable offline copy in this phone’s Files → Synced folders. Saved edits flow both ways while Aglit is active and connected to this computer. Switching accounts keeps each account’s files separate.</p>
-    {error && <p role="alert" className="text-xs text-red-700">{error}</p>}
+    {error && <div className="space-y-2"><p role="alert" className="text-xs text-red-700">{error}</p>
+      <button type="button" className={button} disabled={busy} onClick={() => void perform(load)}>Retry</button></div>}
     {rows.map(({ source, local }) => {
       const folder = source ?? { id: local!.id, name: local!.name, enabled: false };
       return <div key={folder.id} className="space-y-2 py-2">

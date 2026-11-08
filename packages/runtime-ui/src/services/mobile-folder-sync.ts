@@ -64,7 +64,11 @@ class PhoneSync {
     });
     return new PhoneSync(engine, binding.ownerId, binding.deviceId, bridge, () => { valid = false; });
   }
-  scope(employeeId: string): MobileFolderSyncScope { return { ownerId: this.ownerId, deviceId: this.deviceId, employeeId }; }
+  scope(employeeId: string): MobileFolderSyncScope {
+    const nativeEmployee = isMobileNativeRuntimeView() ? mobileNativeRuntimeEmployeeId() : null;
+    if (isMobileNativeRuntimeView() && !nativeEmployee) throw Error('Original phone employee unavailable');
+    return { ownerId: this.ownerId, deviceId: this.deviceId, employeeId: nativeEmployee ?? employeeId };
+  }
   private check() { if (this.closed || getMobileComputersBridge() !== this.bridge) throw Error('Phone synchronization is unavailable'); }
   async list(employeeId: string) { this.check(); return (await this.engine.list(this.scope(employeeId))).filter(folder => scoped(folder)); }
   async add(employeeId: string, folder: Folder, run = true) {
