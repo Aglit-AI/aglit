@@ -12,6 +12,9 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const desktopEnvironment = require('../../../scripts/deploy/package-build-receipt.cjs').selectedEnvironment('desktop-app');
+const macProductName = desktopEnvironment?.productName || 'Aglit AI';
+const macArtifactStem = desktopEnvironment ? 'Aglit.' + desktopEnvironment.environment : 'Aglit.AI';
 const { hasReleaseArtifacts } = require('../../../scripts/deploy/release-artifact-retention.cjs');
 const { runDeployStartupCleanup } = require('../../../scripts/deploy/deploy-startup-cleanup.cjs');
 
@@ -1822,7 +1825,7 @@ function assertNoBundledEnvFiles({ releaseDir, version }) {
   const appResourcesDir = path.join(
     releaseDir,
     `mac-${arch}`,
-    'Aglit AI.app',
+    `${macProductName}.app`,
     'Contents',
     'Resources'
   );
@@ -1958,7 +1961,7 @@ async function assertNoPersonalIdentifiers({ releaseDir }) {
   const resourcesDir = path.join(
     releaseDir,
     `mac-${arch}`,
-    'Aglit AI.app',
+    `${macProductName}.app`,
     'Contents',
     'Resources'
   );
@@ -1972,8 +1975,7 @@ async function assertNoPersonalIdentifiers({ releaseDir }) {
   ];
 
   if (!fs.existsSync(appAsarPath)) {
-    log(`⚠️ Unable to run personal identifier scan: missing ${appAsarPath}`);
-    return;
+    throw new Error(`Personal identifier scan requires packaged archive: ${appAsarPath}`);
   }
 
   for (const needle of needles) {
@@ -2119,11 +2121,11 @@ async function packageInstallers({ noSign = false, version = '', standardArchive
     try {
       const version = getCurrentVersion();
       const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
-      const appBundlePath = path.join(releaseDir, `mac-${arch}`, 'Aglit AI.app');
-      const dmgPath = path.join(releaseDir, `Aglit.AI-${version}-mac-${arch}.dmg`);
-      const dmgBlockmapPath = path.join(releaseDir, `Aglit.AI-${version}-mac-${arch}.dmg.blockmap`);
-      const zipPath = path.join(releaseDir, `Aglit.AI-${version}-mac-${arch}.zip`);
-      const zipBlockmapPath = path.join(releaseDir, `Aglit.AI-${version}-mac-${arch}.zip.blockmap`);
+      const appBundlePath = path.join(releaseDir, `mac-${arch}`, `${macProductName}.app`);
+      const dmgPath = path.join(releaseDir, `${macArtifactStem}-${version}-mac-${arch}.dmg`);
+      const dmgBlockmapPath = path.join(releaseDir, `${macArtifactStem}-${version}-mac-${arch}.dmg.blockmap`);
+      const zipPath = path.join(releaseDir, `${macArtifactStem}-${version}-mac-${arch}.zip`);
+      const zipBlockmapPath = path.join(releaseDir, `${macArtifactStem}-${version}-mac-${arch}.zip.blockmap`);
 
       const toIso = ms => new Date(ms).toISOString();
       const formatDur = ms => `${(ms / 1000).toFixed(1)}s`;
@@ -2213,9 +2215,9 @@ async function runPackagedSmokeTests({ version }) {
 
   if (process.platform === 'darwin') {
     const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
-    const appPath = path.join(releaseDir, `mac-${arch}`, 'Aglit AI.app');
+    const appPath = path.join(releaseDir, `mac-${arch}`, `${macProductName}.app`);
     const resourcesRoot = path.join(appPath, 'Contents', 'Resources');
-    const execPath = path.join(appPath, 'Contents', 'MacOS', 'Aglit AI');
+    const execPath = path.join(appPath, 'Contents', 'MacOS', macProductName);
 
     if (!fs.existsSync(resourcesRoot)) {
       error(`Smoke tests: packaged resources missing at ${resourcesRoot}`);
@@ -2364,7 +2366,7 @@ function validateMacReleaseArtifacts(releaseDir, version, { requireUpdaterManife
   }
 
   const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
-  const zipName = `Aglit.AI-${version}-mac-${arch}.zip`;
+  const zipName = `${macArtifactStem}-${version}-mac-${arch}.zip`;
   const requiredFiles = [zipName, `${zipName}.blockmap`];
   // The admitted GitHub publisher derives YAML from the actual inspected hashes.
   if (requireUpdaterManifest) requiredFiles.push('latest-mac.yml');
@@ -2399,7 +2401,7 @@ function assertMacNotarizationCredentials() {
 
 function verifyMacCodeSigning(releaseDir) {
   const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
-  const appPath = path.join(releaseDir, `mac-${arch}`, 'Aglit AI.app');
+  const appPath = path.join(releaseDir, `mac-${arch}`, `${macProductName}.app`);
   if (!fs.existsSync(appPath)) {
     error(`Mac app bundle not found for signature verification: ${appPath}`);
     process.exit(1);
@@ -2440,7 +2442,7 @@ function verifyMacCodeSigning(releaseDir) {
 
 function verifyMacNotarization(releaseDir) {
   const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
-  const appPath = path.join(releaseDir, `mac-${arch}`, 'Aglit AI.app');
+  const appPath = path.join(releaseDir, `mac-${arch}`, `${macProductName}.app`);
   if (!fs.existsSync(appPath)) {
     error(`Mac app bundle not found for notarization verification: ${appPath}`);
     process.exit(1);
