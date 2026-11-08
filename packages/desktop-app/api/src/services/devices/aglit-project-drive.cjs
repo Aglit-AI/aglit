@@ -130,15 +130,36 @@ class AglitProjectDrive {
       if(saved&&(saved.owner!==record.scope.ownerId||saved.group!==record.folder.account_group_id))throw Error('Drive project binding changed');
       if(saved?.source&&await stat(saved.source)) {
         const current=await stat(locations.source);
-        if(current&&await fs.realpath(locations.source)!==await fs.realpath(saved.source)) {
-          const bound=await read(path.join(locations.state,'config.json'));
-          if(!current.isSymbolicLink()||await fs.realpath(locations.source)!==legacy||
-            bound?.profile!==record.profile||bound.employeeId!==record.employeeId||bound.folder?.id!==record.folder.id||
-            bound.folder.account_group_id!==record.folder.account_group_id||bound.scope?.ownerId!==record.scope.ownerId||bound.scope.deviceId!==record.scope.deviceId||
-            (await fs.readdir(legacy)).length)throw new AglitDriveReplicaSourceConflict();
-          // Repair only the private alias left by an interrupted layout upgrade.
-          // Its empty former directory and every visible file are retained.
-          within(this.stateRoot,locations.source);await fs.unlink(locations.source);await hide(this.legacyRoot);
+        const currentTarget=current?await fs.realpath(locations.source).catch(error=>{if(error.code==='ENOENT')return null;throw error;}):null;
+        const originalTarget=await fs.realpath(saved.source);
+        if(current&&currentTarget!==originalTarget) {
+          const boundFile=path.join(locations.state,'config.json'),bound=await read(boundFile);
+          const boundIdentity=bound?.profile===record.profile&&bound.employeeId===record.employeeId&&bound.folder?.id===record.folder.id&&
+            bound.folder.account_group_id===record.folder.account_group_id&&bound.scope?.ownerId===record.scope.ownerId&&bound.scope.deviceId===record.scope.deviceId;
+          const occurrence=await fs.lstat(locations.source,{bigint:true}),sourceInfo=await fs.stat(saved.source,{bigint:true});
+          const samePath=(a,b)=>process.platform==='win32'?path.toNamespacedPath(path.resolve(a)).toLowerCase()===path.toNamespacedPath(path.resolve(b)).toLowerCase():path.resolve(a)===path.resolve(b);
+          let renamedAlias=false;
+          if(current.isSymbolicLink()&&boundIdentity&&(!bound.folder.path||bound.folder.path===saved.source)&&saved.inode===String(sourceInfo.dev)+':'+String(sourceInfo.ino)) {
+            if(currentTarget) {
+              const other=await this.groupAt(record.scope.ownerId,currentTarget);
+              renamedAlias=Boolean(other&&other!==record.folder.account_group_id);
+            } else {
+              const oldTarget=path.resolve(path.dirname(locations.source),await fs.readlink(locations.source));
+              renamedAlias=samePath(path.dirname(oldTarget),this.root)&&!await stat(oldTarget);
+            }
+          }
+          const interruptedAlias=currentTarget===legacy&&(await fs.readdir(legacy)).length===0;
+          if(!current.isSymbolicLink()||!boundIdentity||!renamedAlias&&!interruptedAlias)throw new AglitDriveReplicaSourceConflict();
+          // Repair only this bound private symlink. Every old target directory
+          // remains intact, including a separately registered replacement A.
+          within(this.stateRoot,locations.source);
+          const fresh=await fs.lstat(locations.source,{bigint:true}),freshTarget=await fs.realpath(locations.source).catch(error=>{if(error.code==='ENOENT')return null;throw error;});
+          const freshSource=await fs.stat(saved.source,{bigint:true});
+          if(!fresh.isSymbolicLink()||fresh.dev!==occurrence.dev||fresh.ino!==occurrence.ino||fresh.ctimeNs!==occurrence.ctimeNs||freshTarget!==currentTarget||
+            String(freshSource.dev)+':'+String(freshSource.ino)!==String(sourceInfo.dev)+':'+String(sourceInfo.ino)||
+            JSON.stringify(await read(boundFile))!==JSON.stringify(bound)||JSON.stringify(await read(this.groupFile(record.scope.ownerId,record.folder.account_group_id)))!==JSON.stringify(saved))
+            throw new AglitDriveReplicaSourceConflict();
+          await fs.unlink(locations.source);if(interruptedAlias)await hide(this.legacyRoot);
         }
         await alias(saved.source,locations.source);if(this.isReplicaPath(saved.source,record.employeeId,record.folder.id))await hide(this.legacyRoot);return;
       }
@@ -364,6 +385,7 @@ class AglitProjectDrive {
       }
       await directory(source);
     }
+    if(folder.role==='follow'&&locations.source!==source&&!sourceAliases.includes(locations.source))sourceAliases.push(locations.source);
     const retiredAliases=[...aliases,...(previous&&previous.visible!==visible?[previous.visible]:[])];
     for(const old of sourceAliases) {
       within(this.stateRoot,old);
