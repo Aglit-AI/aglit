@@ -54,8 +54,9 @@ export class PipelineTool extends BaseTool {
           { limit: 20, ...(args.before !== undefined ? { before: args.before } : {}) }); break;
         case 'get_run': result = await service.getRun(args.pipelineId, args.runId); break;
         case 'log': result = await service.getCommandLog(args.pipelineId, args.runId, args.commandId, args.attemptId); break;
+        case 'inspect_repository': result = await service.inspectRepository({ repositoryUrl: args.repositoryUrl, branch: args.branch }); break;
         case 'register_repository': result = await service.registerRepository({ repositoryUrl: args.repositoryUrl,
-          branch: args.branch, name: args.name, held: args.held }); break;
+          branch: args.branch, name: args.name, held: args.held, configPath: args.configPath, sourceCommit: args.sourceCommit }); break;
         case 'release_admission_hold': result = await service.releaseAdmissionHold(args.repositoryId,
           { expectedRevision: args.expectedRevision, expectedHold: args.expectedHold }); break;
         case 'set_gate': result = await service.setGate(args.pipelineId, args.commandId, args.enabled, args.expectedRevision); break;

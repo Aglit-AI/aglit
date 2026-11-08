@@ -379,18 +379,29 @@ function setupRegistration() {
   const employee = document.createElement('select'); employee.required = true;
   const repository = document.createElement('input'); repository.required = true; repository.placeholder = 'git@github.com:organization/repository.git'; repository.autocomplete = 'off';
   const branch = document.createElement('input'); branch.placeholder = 'Repository default branch'; branch.autocomplete = 'off';
-  const hint = document.createElement('p'); hint.textContent = 'Use an SSH Git URL. The selected device uses its existing Git credentials and discovers package .aglit/pipelines.yaml files.';
+  const hint = document.createElement('p'); hint.textContent = 'Use an enrolled device on the current account server (change it in Account settings before setup). The device uses its existing Git access to discover valid package .aglit/pipelines.yaml files. Choose one to register.';
+  const inspect = document.createElement('button'); inspect.type = 'button'; inspect.textContent = 'Discover Pipeline files';
+  const file = document.createElement('select'); file.required = true; file.disabled = true;
+  const selected = document.createElement('p'); selected.setAttribute('role', 'status');
+  let discovery: {deviceId: string; epoch: number; repositoryUrl: string; branch: string; sourceCommit: string; input: string; paths: string[]} | null = null;
+  const inputKey = () => JSON.stringify([employee.value, repository.value.trim(), branch.value.trim()]);
+  const invalidate = () => { discovery = null; file.replaceChildren(); file.disabled = true; selected.textContent = ''; submit.disabled = true; };
+  const paintSelection = () => {
+    const valid = discovery && discovery.epoch === epoch && discovery.input === inputKey() && discovery.paths.includes(file.value);
+    submit.disabled = busy || !valid || !permission;
+    selected.textContent = valid ? 'Selected: ' + file.value + ' · Source ' + discovery!.sourceCommit.slice(0, 12) : '';
+  };
   const status = document.createElement('p'); status.setAttribute('role', 'status');
   const submit = document.createElement('button'); submit.type = 'submit'; submit.textContent = 'Create Pipeline';
   const cancel = document.createElement('button'); cancel.type = 'button'; cancel.textContent = 'Cancel'; cancel.onclick = () => dialog.close();
   const field = (text: string, control: HTMLElement) => { const label = document.createElement('label'); label.append(text, control); return label; };
-  form.append(heading, field('Employee device', employee), field('Git repository', repository), field('Branch (optional)', branch), hint, status, cancel, submit);
+  form.append(heading, field('Employee device', employee), field('Git repository', repository), field('Branch (optional)', branch), hint, inspect, field('Package Pipeline file', file), selected, status, cancel, submit);
   dialog.append(form); (root instanceof Document ? root.body : root).append(dialog);
   let busy = false, selectionRevision = 0, dialogRevision = 0;
   let permission: { deviceId: string; epoch: number; revision: number } | null = null;
   const check = async (preserveStatus = false) => {
     const revision = ++selectionRevision, checkedEpoch = epoch, deviceId = employee.value;
-    permission = null; submit.disabled = true;
+    permission = null; inspect.disabled = true; submit.disabled = true;
     if (!preserveStatus) status.textContent = 'Checking device access…';
     const device = catalog?.devices.find(value => value.deviceId === deviceId);
     if (!device || !dialog.open || busy) return;
@@ -403,23 +414,25 @@ function setupRegistration() {
         return;
       }
       permission = { deviceId, epoch: checkedEpoch, revision };
-      submit.disabled = false;
+      inspect.disabled = false; paintSelection();
       if (!preserveStatus) status.textContent = '';
     } catch (error) {
       if (revision === selectionRevision && employee.value === deviceId && dialog.open && !busy)
         status.textContent = error instanceof Error ? error.message : 'Device unavailable.';
     }
   };
-  employee.onchange = () => { if (!busy) void check(); };
-  dialog.addEventListener('close', () => { dialogRevision++; selectionRevision++; permission = null; submit.disabled = true; });
+  employee.onchange = () => { invalidate(); if (!busy) void check(); };
+  repository.oninput = branch.oninput = invalidate;
+  file.onchange = paintSelection;
+  dialog.addEventListener('close', () => { dialogRevision++; selectionRevision++; permission = null; inspect.disabled = true; invalidate(); });
   dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
   window.addEventListener('aglit:pipeline-access-revoked', () => {
-    selectionRevision++; permission = null; submit.disabled = true;
+    selectionRevision++; permission = null; inspect.disabled = true; invalidate();
     if (dialog.open && !busy) status.textContent = 'Employee access changed. Select an available device to retry.';
   });
   button.onclick = async () => {
     if (busy) return;
-    dialog.showModal(); submit.disabled = true; permission = null;
+    dialog.showModal(); invalidate(); inspect.disabled = true; permission = null;
     const revision = ++dialogRevision; selectionRevision++;
     status.textContent = 'Loading employee devices…'; employee.replaceChildren();
     try {
@@ -430,14 +443,42 @@ function setupRegistration() {
       await check();
     } catch (error) { if (dialog.open && revision === dialogRevision) status.textContent = error instanceof Error ? error.message : 'Unable to load devices.'; }
   };
+  inspect.onclick = async () => {
+    if (busy || inspect.disabled || !permission || permission.epoch !== epoch || !repository.reportValidity()) return;
+    const device = catalog?.devices.find(value => value.deviceId === employee.value);
+    if (!device) return;
+    const key = inputKey(), operationEpoch = epoch;
+    invalidate(); busy = true; inspect.disabled = cancel.disabled = employee.disabled = repository.disabled = branch.disabled = true;
+    status.textContent = 'Discovering package Pipeline files…';
+    try {
+      const result = await pipeline<Json>(device, 'inspect_repository', {repositoryUrl: repository.value.trim(),
+        ...(branch.value.trim() ? {branch: branch.value.trim()} : {})});
+      assertScope(device.deviceId, operationEpoch);
+      if (!dialog.open || inputKey() !== key || !Array.isArray(result.files) || !/^[a-f0-9]{40}$/.test(result.sourceCommit))
+        throw Error('Discovery could not be confirmed. Select the repository again.');
+      discovery = {deviceId: device.deviceId, epoch: operationEpoch, input: key, repositoryUrl: result.repositoryUrl,
+        branch: result.branch, sourceCommit: result.sourceCommit, paths: result.files.map((value: Json) => value.configPath)};
+      const placeholder = document.createElement('option'); placeholder.value = ''; placeholder.textContent = 'Select a package Pipeline file'; file.append(placeholder);
+      for (const value of result.files) { const option = document.createElement('option'); option.value = value.configPath;
+        option.textContent = value.packageName + ' · ' + value.configPath; file.append(option); }
+      status.textContent = result.files.length ? 'Choose the package Pipeline file to register.' : 'No valid package Pipeline files found.';
+      if (result.configurationErrors?.length) status.textContent += ' ' + result.configurationErrors.map((value: Json) => value.configPath + ': ' + value.message).join(' · ');
+    } catch (error) { status.textContent = error instanceof Error ? error.message : 'Discovery unavailable.'; }
+    finally {
+      busy = false; cancel.disabled = employee.disabled = repository.disabled = branch.disabled = false;
+      file.disabled = !discovery; inspect.disabled = !permission || permission.epoch !== epoch; paintSelection();
+    }
+  };
   form.onsubmit = async event => {
     event.preventDefault();
     if (busy || submit.disabled || !permission || permission.deviceId !== employee.value ||
         permission.epoch !== epoch || permission.revision !== selectionRevision) return;
+    const snapshot = discovery, chosen = file.value;
+    if (!snapshot || snapshot.epoch !== epoch || snapshot.input !== inputKey() || !snapshot.paths.includes(chosen)) return;
     const selectedDeviceId = employee.value;
-    const body = { repositoryUrl: repository.value.trim(), ...(branch.value.trim() ? { branch: branch.value.trim() } : {}) };
+    const body = {repositoryUrl: snapshot.repositoryUrl, branch: snapshot.branch, configPath: chosen, sourceCommit: snapshot.sourceCommit};
     busy = true; permission = null; selectionRevision++;
-    submit.disabled = true; cancel.disabled = true; employee.disabled = true; repository.disabled = true; branch.disabled = true;
+    submit.disabled = true; inspect.disabled = true; file.disabled = true; cancel.disabled = true; employee.disabled = true; repository.disabled = true; branch.disabled = true;
     status.textContent = 'Checking current device access…';
     try {
       // A dialog may stay open indefinitely. Re-read both catalog authorization and
@@ -449,18 +490,21 @@ function setupRegistration() {
       assertScope(device.deviceId, operationEpoch);
       if (result.permissions?.manage !== true) throw Error('Pipeline management permission is no longer available on this device.');
       if (employee.value !== selectedDeviceId || !dialog.open) throw Error('The selected device changed. Select it again before creating a pipeline.');
-      status.textContent = 'Registering repository and discovering pipelines…';
+      if (snapshot.epoch !== operationEpoch) throw Error('Employee access changed. Discover Pipeline files again.');
+      status.textContent = 'Registering selected package Pipeline…';
       const saved = await pipeline<Json>(device, 'register_repository', body);
       assertScope(device.deviceId, operationEpoch);
-      const errors = saved.configurationErrors || [];
-      if (errors.length) status.textContent = errors.map((error: Json) => error.message || error.error || String(error)).join(' · ');
-      else if (!saved.pipelineIds?.length) status.textContent = 'Repository registered. Add a package .aglit/pipelines.yaml file and push it to the tracked branch.';
-      else dialog.close();
+      const readback = await pipeline<Json>(device, 'list');
+      assertScope(device.deviceId, operationEpoch);
+      if (!readback.repositories?.some((value: Json) => value.id === saved.id && value.pipelineIds?.some((id: string) =>
+        readback.pipelines?.some((value: Json) => value.id === id && value.configPath === chosen))))
+        throw Error('Registration readback could not be confirmed. Inspect saved state before retrying.');
+      dialog.close();
       window.dispatchEvent(new Event('aglit:pipelines-changed'));
     } catch (error) {
       status.textContent = error instanceof Error ? error.message : 'Registration failed. Check the saved repository before retrying.';
     } finally {
-      busy = false; cancel.disabled = false; employee.disabled = false; repository.disabled = false; branch.disabled = false;
+      busy = false; cancel.disabled = false; employee.disabled = false; repository.disabled = false; branch.disabled = false; file.disabled = !discovery;
       // Do not resurrect the permission from before a potentially 120-second
       // operation. Keep Create disabled until this selection is revalidated.
       submit.disabled = true;
