@@ -1,3 +1,4 @@
+import { throwIfMobileAborted } from '../utils/mobileAbort';
 import { createRuntimeApiClient, RuntimeApiEndpoint } from '@aglit-ai/types';
 import { sha256 } from '@noble/hashes/sha256';
 import * as SecureStore from 'expo-secure-store';
@@ -39,9 +40,9 @@ export function createMobileCodexMemories(getContext:()=>NativeDeviceAssetContex
       now.context.signing!==original.context.signing||now.context.encryption!==original.context.encryption)throw denied();
   };
   const request=async(deviceId:string,operation:'backend'|'snapshot',body:unknown,signal:AbortSignal)=>{
-    signal.throwIfAborted();const original=capture();
+    throwIfMobileAborted(signal);const original=capture();
     if(!members().some(row=>row.id===deviceId))throw denied();
-    await ensureSession(deviceId,signal,false);current(original);signal.throwIfAborted();
+    await ensureSession(deviceId,signal,false);current(original);throwIfMobileAborted(signal);
     const context=getContext(),client=createRuntimeApiClient({baseUrl:context.runtimeBaseUrl,context:'remote'});
     const endpoint=operation==='backend'?RuntimeApiEndpoint.CODEX_MEMORY_BACKEND:RuntimeApiEndpoint.PUBLISH_CODEX_MEMORY_SNAPSHOT;
     const address=new URL(client.url(endpoint,{}));address.searchParams.set('deviceId',deviceId);
@@ -55,10 +56,10 @@ export function createMobileCodexMemories(getContext:()=>NativeDeviceAssetContex
   const pinned=async(deviceId:string,signal:AbortSignal,prepare=true):Promise<CodexMemoryPeer>=>{
     const original=capture();
     if(prepare)await ensureSession(deviceId,signal,false);
-    current(original);signal.throwIfAborted();
+    current(original);throwIfMobileAborted(signal);
     const session=getContext().sessions[deviceId];
     const pin=await SecureStore.getItemAsync(mobileDeviceIdentityStorageKey(original.ownerId,deviceId));
-    current(original);signal.throwIfAborted();
+    current(original);throwIfMobileAborted(signal);
     if(!pin||!/^[a-f0-9]{64}$/.test(pin)||(prepare&&(!session||session.verifiedAccountId!==original.ownerId||
       session.verifiedIdentityFingerprint!==pin))||!members().some(row=>row.id===deviceId))throw denied();
     return {deviceId,identityFingerprint:pin};
@@ -72,7 +73,7 @@ export function createMobileCodexMemories(getContext:()=>NativeDeviceAssetContex
           const row=rows[next++];try{peers.push(await pinned(row.id,signal,false));}catch{unavailablePeers++;}
         }
       }));
-      current(original);signal.throwIfAborted();
+      current(original);throwIfMobileAborted(signal);
       const result:CodexMemoryOwnerSnapshot={ownerId:original.ownerId,
         sessionId:original.context.accountScopeId??original.context.scopeId,peers,
         unavailablePeers:unavailablePeers+rows.length-next};
@@ -80,10 +81,10 @@ export function createMobileCodexMemories(getContext:()=>NativeDeviceAssetContex
     },
     async assertCurrent(snapshot,signal) {
       const original=origins.get(snapshot);if(!original)throw denied();
-      current(original);signal.throwIfAborted();
+      current(original);throwIfMobileAborted(signal);
       await Promise.all(snapshot.peers.map(async peer=>{
         const pin=await SecureStore.getItemAsync(mobileDeviceIdentityStorageKey(original.ownerId,peer.deviceId));
-        current(original);signal.throwIfAborted();
+        current(original);throwIfMobileAborted(signal);
         if(pin!==peer.identityFingerprint||!members().some(row=>row.id===peer.deviceId))throw denied();
       }));
     },
@@ -134,12 +135,12 @@ export function createMobileCodexMemories(getContext:()=>NativeDeviceAssetContex
               original.clientKeyHash,session?.sessionId,session?.sessionToken]))};
           } catch {return null;}
         }));
-        current(original);await requireBinding(namespace);controller.signal.throwIfAborted();
+        current(original);await requireBinding(namespace);throwIfMobileAborted(controller.signal);
         const admitted=heads.filter((value):value is NonNullable<typeof value>=>value!==null);
         if(!admitted.length)return;
         // One genuine complete capture, after all remote heads. Never bump a
         // stale capture's version after a conflict; the next tick recaptures.
-        const value=await snapshot();current(original);controller.signal.throwIfAborted();
+        const value=await snapshot();current(original);throwIfMobileAborted(controller.signal);
         if(value.complete!==true||!Array.isArray(value.documents)||value.documents.length>256)throw denied();
         let total=0;const seen=new Set<string>();
         const docs=value.documents.map(doc=>{
@@ -155,7 +156,7 @@ export function createMobileCodexMemories(getContext:()=>NativeDeviceAssetContex
         await Promise.all(admitted.map(async({peer,head,epoch})=>{
           try {
             if(digest===head.digest&&publishedEpochs.get(peer.id)===epoch)return;
-            await requireBinding(namespace);current(original);controller.signal.throwIfAborted();
+            await requireBinding(namespace);current(original);throwIfMobileAborted(controller.signal);
             await request(peer.id,'snapshot',{version:1,operation:'publish',mini_source:namespace,
               generation,base_generation:head.generation,source_version:Number(head.source_version)+1,
               complete:true,documents:docs,digest},controller.signal);

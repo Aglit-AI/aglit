@@ -6,7 +6,7 @@ import { MOBILE_PINNED_APP_ORIGIN } from '../config/mobileAppIdentity';
 const gateKeys = ['issuerMatches','hasSession','needsNativeLogin','bootstrapReady','restoring','userPresent','rosterLoaded','rosterError','rosterOwnerMatches','deviceLocalScope','verifiedOwner','activeDeviceLocal'] as const;
 type Gates = Record<typeof gateKeys[number], boolean>;
 type Selection = {phase:'received'|'guest-link'|'linked'|'selected'|'failed';deviceLocalScope:boolean;owned:boolean;verifiedOwner:boolean};
-const latest: {gates?: Gates; selection?: Selection & {at:number}; operations?: Record<string,{status:number;count:number;error:string;at:number}>; bridge?: Record<string,boolean>; sync?: {phase:string;at:number}} = {};
+const latest: {gates?: Gates; selection?: Selection & {at:number}; operations?: Record<string,{status:number;count:number;error:string;at:number}>; peerInventory?: Record<string,{success:number;failed:number;status:number;code:string;folders?:number;registered?:number;at:number}>; bridge?: Record<string,boolean>; sync?: {phase:string;at:number}} = {};
 let pending = Promise.resolve();
 function persist() {
   if (Application.applicationId !== 'ai.aglit.mobile.dev' || !FileSystem.cacheDirectory) return;
@@ -53,4 +53,17 @@ export function recordNativeComputerBridge(value: {authorized:boolean;active:boo
 }
 export function recordNativeComputerSync(phase: 'binding-ready'|'binding-failed'|'discovery-started'|'discovery-empty'|'discovery-found'|'source-failed') {
   latest.sync = {phase,at:Date.now()}; persist();
+}
+
+/** Fixed stages and error identifiers only; never keep peer identities or response bodies. */
+export function recordNativePeerInventory(stage:'session'|'agents'|'folders'|'bindings', error?:unknown, inventory?:{folders:number;registered:number}) {
+  if (Application.applicationId !== 'ai.aglit.mobile.dev') return;
+  const failure = error && typeof error === 'object' ? error as {message?:unknown;status?:unknown} : {};
+  const message = typeof failure.message === 'string' ? failure.message : '';
+  const known:Record<string,string> = {'Verified project source unavailable':'source_unavailable','Original project source unavailable':'employee_unavailable','Verified project inventory unavailable':'inventory_invalid','Project source identity changed':'source_identity_changed','Project synchronization account changed':'account_changed','Device pairing required':'pairing_required','undefined is not a function':'unsupported_function','verified_device_session_required':'verified_session_required','native_asset_scope_changed':'scope_changed','native_device_read_timed_out':'request_timeout','native_device_read_transport_failed':'transport_failed','authenticated_asset_required':'content_type_invalid','authenticated_device_response_required':'response_invalid','invalid_device_request':'request_invalid'};
+  const code = error === undefined ? 'ok' : /^native_asset_read_failed_[1-5][0-9]{2}$/.test(message) ? message
+    : Object.prototype.hasOwnProperty.call(known,message) ? known[message] : 'other';
+  const previous = latest.peerInventory?.[stage];
+  (latest.peerInventory ??= {})[stage] = {success:Math.min(10000,(previous?.success ?? 0)+(error === undefined ? 1 : 0)),failed:Math.min(10000,(previous?.failed ?? 0)+(error === undefined ? 0 : 1)),status:typeof failure.status === 'number' && Number.isInteger(failure.status) && failure.status >= 100 && failure.status <= 599 ? failure.status : 0,code,at:Date.now(),...(inventory ? {folders:Math.min(128,inventory.folders),registered:Math.min(128,inventory.registered)} : {})};
+  persist();
 }
