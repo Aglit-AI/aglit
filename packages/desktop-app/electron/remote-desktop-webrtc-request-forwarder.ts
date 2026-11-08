@@ -106,12 +106,14 @@ export const isRemoteDesktopHostRendererUrl = (rawUrl?: string | null): boolean 
 
 export const createRemoteDesktopWebRtcRequestForwarder = (options: {
   getHostWindows: () => HostWindowLike[];
+  recoverOriginalHost?: () => Promise<void>;
   maxQueued?: number;
   onError?: (error: unknown, payload: RemoteDesktopWebRtcRequestPayload) => void;
 }) => {
   const maxQueued = options.maxQueued ?? MAX_QUEUED_REMOTE_DESKTOP_WEBRTC_REQUESTS;
   const queued: RemoteDesktopWebRtcRequestPayload[] = [];
   const unsubscribers: Array<() => void> = [];
+  let hostRecovery: Promise<void> | null = null;
 
   const liveHostWindows = (): HostWindowLike[] => {
     const seen = new Set<HostWindowLike>();
@@ -157,6 +159,15 @@ export const createRemoteDesktopWebRtcRequestForwarder = (options: {
   const handle = (payload: RemoteDesktopWebRtcRequestPayload): void => {
     if (!sendToHosts(payload)) {
       enqueue(payload);
+      // Cold renderer startup can fail before recovery listeners are installed.
+      // Retry only the runtime's original host, coalescing admitted requests.
+      if (!hostRecovery && options.recoverOriginalHost && unsubscribers.length > 0) {
+        const recovery = Promise.resolve().then(() => options.recoverOriginalHost!())
+          .then(() => { if (unsubscribers.length > 0) flush(); })
+          .catch(error => options.onError?.(error, payload))
+          .finally(() => { if (hostRecovery === recovery) hostRecovery = null; });
+        hostRecovery = recovery;
+      }
     }
   };
 

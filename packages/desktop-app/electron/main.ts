@@ -4461,6 +4461,10 @@ const collectRemoteDesktopHostWindows = (): any[] => {
 };
 const remoteDesktopWebRtcRequestForwarder = createRemoteDesktopWebRtcRequestForwarder({
   getHostWindows: collectRemoteDesktopHostWindows,
+  recoverOriginalHost: async () => {
+    if (!remoteDesktopHostDocumentUrl || deliberateUserQuitRequested || quitForUpdateInProgress) return;
+    await ensureRemoteDesktopHostWindow(new URL(remoteDesktopHostDocumentUrl).origin);
+  },
   onError: (error, payload) => {
     console.warn('[RemoteDesktopWebRtc] Failed to push WebRTC request to isolated host', {
       streamId: payload.streamId,
