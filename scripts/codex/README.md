@@ -83,11 +83,14 @@ publication; release artifacts retain the normal native packaging/signing path.
 
 ## Mobile native sharing
 
-The native Share confirmation binds this phone's original memory namespace to
-the current Aglit owner, account-server origin and native client key. Login,
-search, model tools and WebView requests cannot create or replace that binding.
-Consent can precede the first learned memory: unavailable roots remain pending,
-and are never published as an empty snapshot.
+Memory sharing defaults to enabled for a verified signed-in account. The first
+admitted native home is bound to its original Aglit owner, account-server origin
+and native client key; guest homes need their verified original-owner claim.
+A stored disabled preference is respected. Account changes never replace an
+existing home binding. The native settings toggle changes this preference for
+the currently admitted home; model tools cannot reassign ownership.
+Unavailable memory roots remain pending and are never published as an empty
+snapshot.
 
 While that native namespace and account remain active, the publisher retries
 every minute and on foreground. It reads a complete bounded Markdown snapshot
@@ -141,3 +144,12 @@ not a model tool, mobile bridge operation or peer API. A claimed job is not proo
 that a memory was generated; adoption still requires real native retrieval and
 workflow verification. QA may use the existing per-invocation idle-time override;
 the product default remains six hours.
+## Qualifying a Dev artifact
+
+`qualify-native-memory-harness.py --check-only` checks the closed runtime image
+against real same-source default native four-tool execution, settled genuine
+learning, exact generated-document hashes, and native cross-device retrieval
+proofs. Its required proof arguments identify private QA records, not memory
+contents. After review, `--output` creates a new qualified image with proof hashes;
+the original unqualified image and all native homes remain unchanged. Installation
+still uses the normal profile-owned activator and current signed-in account.
