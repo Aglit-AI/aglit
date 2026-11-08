@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { Router } from 'express';
 import { createHash, createPublicKey } from 'node:crypto';
 import { container } from 'tsyringe';
@@ -16,11 +18,25 @@ import { validateModelOperation } from './model-connections-router';
 
 type MemoryAdmissionStage='channel'|'schema'|'owner'|'live_session'|'roster'|'client_enrollment'|'publisher'|'dispatch'|'complete';
 const admissionLog=new Map<MemoryAdmissionStage,number>();
-const traceAdmission=(stage:MemoryAdmissionStage,outcome:'denied'|'accepted')=>{
+const traceAdmission=(storage:FileStorageManager,stage:MemoryAdmissionStage,outcome:'denied'|'accepted')=>{
   const now=Date.now();if(now-(admissionLog.get(stage)??0)<10000)return;
   admissionLog.set(stage,now);
   // Closed stages only: never log sessions, identities, keys or request contents.
   console.warn(`[NativeMemoryAdmission] stage=${stage} outcome=${outcome}`);
+  // Console sinks can suppress informational events. Keep one private, bounded
+  // stage record so authentication failures can be diagnosed without payloads.
+  try {
+    const directory=path.join(storage.userDataPath,'logs'),stat=fs.lstatSync(directory);
+    if(!stat.isDirectory()||stat.isSymbolicLink()||typeof process.getuid==='function'&&stat.uid!==process.getuid())return;
+    const file=path.join(directory,'native-memory-admission-diagnostics-v1.json');
+    if(fs.existsSync(file)){
+      const saved=fs.lstatSync(file);
+      if(!saved.isFile()||saved.isSymbolicLink()||saved.nlink!==1||typeof process.getuid==='function'&&saved.uid!==process.getuid())return;
+    }
+    const temporary=file+'.'+process.pid+'.'+now+'.tmp';
+    fs.writeFileSync(temporary,JSON.stringify({version:1,pid:process.pid,stage,outcome,at:now}),{flag:'wx',mode:0o600});
+    fs.renameSync(temporary,file);
+  }catch{ /* Troubleshooting cannot change authentication or response delivery. */ }
 };
 
 /** Private native callback only: no MCP tool, database transfer or caller-selected root.
@@ -37,7 +53,7 @@ export function createCodexMemoryRouter(storage:FileStorageManager) {
       const remote=req as RemoteAccessRequest & {decryptedBody?:unknown};
       const token=req.get('x-aglit-remote-session');
       if(getAuthenticatedRemoteChannel(req)?.kind!=='viewer'||!remote.encryptionKey||!remote.remoteSession||!remote.remoteUser?.email||!token)
-        {traceAdmission(stage,'denied');return res.status(403).json({error:'Encrypted enrolled account computer required'});}
+        {traceAdmission(storage,stage,'denied');return res.status(403).json({error:'Encrypted enrolled account computer required'});}
       const body=remote.decryptedBody??req.body;
       if(Object.keys(req.query).some(key=>key!=='deviceId'))return res.status(400).json({error:'Invalid Codex memory query'});
       stage='schema';
@@ -78,10 +94,10 @@ export function createCodexMemoryRouter(storage:FileStorageManager) {
           principal!,cancellation.signal)
         : await dispatchCodexMemoryDeviceRequest(storage,body,cancellation.signal);
       await assertCurrent();
-      stage='complete';traceAdmission(stage,'accepted');
+      stage='complete';traceAdmission(storage,stage,'accepted');
       res.setHeader('Cache-Control','no-store');return res.json(result);
     })().catch((error:unknown)=>{
-      traceAdmission(stage,'denied');
+      traceAdmission(storage,stage,'denied');
       if(res.headersSent)res.destroy();
       else if(!res.destroyed) {
         const conflict=snapshot&&error&&typeof error==='object'&&
