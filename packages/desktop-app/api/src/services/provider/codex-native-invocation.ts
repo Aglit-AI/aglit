@@ -1,3 +1,4 @@
+import { nativeMemoryInstructions } from '@aglit-ai/runtime-api/provider/native-memory-guidance';
 import { projectCodexResponse } from '@aglit-ai/runtime-api/provider/codex-response-stream';
 import { formatUntrustedToolData } from '@aglit-ai/runtime-api/provider/prompt';
 import { holdClosingCodexHistoryHome, releaseCodexHistoryHomeLaunch } from '@aglit-ai/runtime-api/provider/codex-history-custody';
@@ -293,6 +294,7 @@ export class CodexNativeConversation {
       cwd?: string;
       guard?: CodexNativeGuard;
       nativeControlEnabled?: boolean;
+      nativeMemoryTools?: boolean;
       input: CodexNativeInput;
       mailbox: NativeUserMailbox;
       tools: CodexRuntimeTools;
@@ -375,7 +377,7 @@ export class CodexNativeConversation {
       const resumed = Boolean(this.options.input.resumeSessionId);
       const response = await this.harness.openThread({
         threadId: this.options.input.resumeSessionId,
-        start: { experimentalRawEvents: true, dynamicTools: this.options.tools.definitions, ...(this.coldFallback ? { developerInstructions: this.options.input.developerInstructions } : {}) },
+        start: { experimentalRawEvents: true, dynamicTools: this.options.tools.definitions, ...(this.coldFallback || this.options.nativeMemoryTools ? { developerInstructions: this.options.input.developerInstructions } : {}) },
         resume: {
           ...(this.options.input.resumeRolloutPath ? { path: this.options.input.resumeRolloutPath } : {}),
           ...(this.options.input.developerInstructions !== undefined
@@ -1406,6 +1408,20 @@ function nativeTurnChannels() {
   };
 }
 
+/** Only a new invocation that actually selected the accepted native harness retires legacy model tools. */
+function nativeMemoryOptions(options:CodexNativeInvocationOptions):CodexNativeInvocationOptions {
+  const tools=options.tools;
+  return {...options,input:{...options.input,
+    developerInstructions:nativeMemoryInstructions(options.input.developerInstructions),
+    coldDeveloperInstructions:nativeMemoryInstructions(options.input.coldDeveloperInstructions)},
+    tools:{...tools,definitions:tools.definitions.map(namespace=>({...namespace,
+      tools:namespace.tools.filter(tool=>tool.name!=='p1_memory')})),
+      execute:(...args:Parameters<CodexRuntimeTools['execute']>)=>{
+        if(args[0]==='p1_memory')return Promise.reject(Error('Use the native memories tools in this conversation'));
+        return tools.execute(...args);
+      }}};
+}
+
 export const spawnCodexNativeInvocation = (initialOptions: CodexNativeInvocationOptions): CodexNativeInvocationHandle => {
   let options = initialOptions;
   const resident = initialOptions.resident, lifetimeCleanup = initialOptions.cleanupFn, onNativeClosed = initialOptions.onNativeClosed;
@@ -1429,6 +1445,7 @@ export const spawnCodexNativeInvocation = (initialOptions: CodexNativeInvocation
   // Stock binaries and already-running conversations retain their original host.
   nativeCommand.env = { ...nativeCommand.env };
   delete nativeCommand.env.AGLIT_CODEX_FEDERATED_MEMORY;
+  delete nativeCommand.env.AGLIT_CODEX_NATIVE_MEMORY_TOOLS;
   let memoryHarness = false;
   if (options.tools.nativeMemoryBackend && nativeCommand.env.CODEX_MANAGED_PACKAGE_ROOT) {
     const harness = options.tools.nativeMemoryHarness;
@@ -1443,6 +1460,15 @@ export const spawnCodexNativeInvocation = (initialOptions: CodexNativeInvocation
         '-c','memories.dedicated_tools=true');
       memoryHarness = true;
     }
+  }
+  if(memoryHarness){
+    options=nativeMemoryOptions(options);
+    nativeCommand.env.AGLIT_CODEX_NATIVE_MEMORY_TOOLS='1';
+    // This deny-only marker reaches only this invocation's existing owned MCP
+    // server. Do not create or modify any other MCP/global configuration.
+    const config=fs.readFileSync(path.join(nativeCommand.env.CODEX_HOME!,'config.toml'),'utf8');
+    if(/^\[mcp_servers\.aglit\]\s*$/m.test(config))
+      nativeCommand.args.push('-c','mcp_servers.aglit.env.AGLIT_CODEX_NATIVE_MEMORY_TOOLS="1"');
   }
   const originalGuard = options.guard;
   const unboundManifest = codexNativeGuardManifest(originalGuard);
@@ -1526,6 +1552,7 @@ export const spawnCodexNativeInvocation = (initialOptions: CodexNativeInvocation
     cwd: options.cwd,
     guard: options.guard,
     nativeControlEnabled: options.env.AGLIT_CODEX_COMPUTER_USE_ENABLED === '1',
+    nativeMemoryTools: memoryHarness,
     input: options.input,
     modelConnectionApiKey: options.input.nativeModelProvider === 'openai' && !usesCustomerDevelopmentCodexAccount()
       ? nativeCommand.env.AGLIT_PROXY_DUMMY_TOKEN : undefined,
@@ -1655,6 +1682,7 @@ export const spawnCodexNativeInvocation = (initialOptions: CodexNativeInvocation
         })]); } finally { if (timer) clearTimeout(timer); }
       },
       reattachNative: async next => {
+        if(memoryHarness)next=nativeMemoryOptions(next);
         await turn.settled();
         if (!conversation.canRetain()) throw new Error('Original native owner is not idle');
         // The ordinary config writer stages an unbound guard for a new process.

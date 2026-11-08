@@ -1,3 +1,4 @@
+import { MEMORY_GUIDELINES, MEMORY_GUIDELINES_COMPACT, ENTITY_MEMORY_GUIDELINES } from '@aglit-ai/runtime-api/provider/native-memory-guidance';
 import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { buildDeviceViewerGuidance } from '../devices/device-view-guidance';
 import { getAppBaseUrl, getPublicApiBaseUrl } from '../../config/remote-config';
@@ -38,10 +39,6 @@ const FINALIZE_MESSAGE_DESCRIPTION =
 const FINALIZE_MESSAGE_DESCRIPTION_COMPACT = FINALIZE_MESSAGE_DESCRIPTION;
 
 // Shared memory guideline description
-const MEMORY_GUIDELINES =
-  'Memory is optional and should only be updated when it changed. Prefer additive globalMemoryUpdates (create/update/delete by id); use memories full-rewrite only as legacy fallback. Keep total global memory <=5KB and store reusable context only.';
-const MEMORY_GUIDELINES_COMPACT =
-  'Memory optional; update only when changed. Prefer globalMemoryUpdates patch ops; keep <=5KB.';
 
 
 const TOOL_REJECTION_GUIDANCE =
@@ -88,11 +85,6 @@ export const resolveOsLabel = (platform: NodeJS.Platform = process.platform): st
 };
 
 // App and website memory guidelines
-const ENTITY_MEMORY_GUIDELINES = `
-Entity Memories: Store app/site-specific learnings in appSpecificMemories or websiteSpecificMemories (not global memories).
-Use p1_memory for app/site memory updates: appSpecificMemories: [{ appId, memories: [{ content }] }], websiteSpecificMemories: [{ urlKey, memories: [{ content }] }].
-To update: add "id". To delete: add "id" and "delete": true.
-`;
 
 
 /**
