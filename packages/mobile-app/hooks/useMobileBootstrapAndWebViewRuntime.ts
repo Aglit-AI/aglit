@@ -1,4 +1,5 @@
 import { PUBLIC_SESSION_ID_STORAGE_KEY } from '../config/mobileStorageKeys';
+import { requestMobileBootstrapSessionTransfer } from './mobileBootstrapSessionTransfer';
 import { mobileDeviceIdentityStorageKey } from '../utils/mobileDeviceIdentity';
 import { publicMobileSigningMaterial, publicMobileEncryptionMaterial } from '../utils/mobileWebViewSecurity';
 import { AppState, Platform } from 'react-native';
@@ -757,8 +758,7 @@ true;
           publicApiClient: ReturnType<typeof createMobilePublicApiClient>,
           headers: Record<string, string> = {}
         ): Promise<boolean> => {
-          const transfer = await publicApiClient
-            .invoke('/users/me/session-transfer', {}, { headers, credentials: 'include' })
+          const transfer = await requestMobileBootstrapSessionTransfer(publicApiClient, headers)
             .catch(error => {
               const status = (error as { status?: unknown } | null)?.status;
               const message =
