@@ -21,6 +21,14 @@ MEMBERS = {'package/' + name for name in (
     'package.json', 'README.md', 'bin/aglit.cjs', 'bin/aglit-mini-computer.cjs', 'src/mini-computer-installation.cjs', 'src/application-updates.cjs', 'src/browser-setup.cjs', 'src/control.cjs',
     'src/command-groups.cjs', 'src/setup-account.cjs', 'src/setup-readiness.cjs', 'src/ssh.cjs', 'src/ssh-proxy.cjs', 'src/environment.cjs', 'src/staging-directory.cjs', 'src/extract.cjs', 'src/installation.cjs', 'src/launcher.cjs', 'src/startup.cjs', 'src/model-connections.cjs', 'src/native-codex.cjs', 'src/native-codex-harness.cjs', 'src/mac-audio.cjs', 'src/runtime-download.cjs', 'src/ui.cjs',
     'src/update-channels.cjs', 'src/update-worker.cjs', 'src/updates.cjs')}
+# Source-aware publishers select one exact known inventory; arbitrary optional
+# members or an incomplete native helper pair are never admitted.
+_STARTUP = {'package/src/startup.cjs'}
+_NATIVE = {'package/src/native-codex.cjs', 'package/src/native-codex-harness.cjs'}
+_BASE = MEMBERS - _STARTUP - _NATIVE
+MEMBER_COHORTS = (_BASE, _BASE | _STARTUP, MEMBERS)
+
+
 # Permit only the public company email inside its exact publisher check.
 # Whole-file hashes make unrelated updater edits fail packaging indefinitely.
 PUBLIC_PUBLISHER_CHECK = (b"need(value.name === name && value._npmUser?.name === 'aglit-ai-dev' && "
@@ -33,11 +41,37 @@ def identity(value):
             value.st_ctime_ns, value.st_mode, value.st_nlink, value.st_uid, value.st_gid)
 
 
+def unique_input(pairs):
+    result = {}
+    for key, value in pairs:
+        scanner.need(key not in result, 'privacy-policy-required')
+        result[key] = value
+    return result
+
+
 def main():
     scanner.need(len(sys.argv) == 2, 'arguments')
-    policy = sys.stdin.buffer.read(65537)
-    scanner.need(0 < len(policy) <= 65536, 'privacy-policy-required')
-    scanner.configure_privacy(json.loads(policy))
+    raw_policy = sys.stdin.buffer.read(69633)
+    scanner.need(0 < len(raw_policy) <= 69632, 'privacy-policy-required')
+    request = json.loads(raw_policy, object_pairs_hook=unique_input)
+    scanner.need(type(request) is dict, 'privacy-policy-required')
+    members = MEMBERS
+    if 'privacyPolicy' in request or 'cliMembers' in request or request.get('kind') == 'aglit-cli-scan-input-v1':
+        scanner.need(set(request) == {'kind', 'privacyPolicy', 'cliMembers'} and
+                     request['kind'] == 'aglit-cli-scan-input-v1' and
+                     type(request['privacyPolicy']) is dict and type(request['cliMembers']) is list and
+                     len(request['cliMembers']) <= len(MEMBERS) and
+                     all(type(name) is str for name in request['cliMembers']), 'npm-source-inventory')
+        names = request['cliMembers']
+        scanner.need(any(names == sorted(cohort) for cohort in MEMBER_COHORTS), 'npm-source-inventory')
+        members = set(names)
+        policy = request['privacyPolicy']
+        scanner.need(0 < len(json.dumps(policy, ensure_ascii=False, separators=(',', ':')).encode('utf8')) <= 65536,
+                     'privacy-policy-required')
+    else:
+        scanner.need(len(raw_policy) <= 65536, 'privacy-policy-required')
+        policy = request
+    scanner.configure_privacy(policy)
     file = Path(sys.argv[1])
     before = file.lstat()
     scanner.need(stat.S_ISREG(before.st_mode) and not file.is_symlink() and before.st_nlink == 1
@@ -65,7 +99,7 @@ def main():
     public_ranges = []
     with tarfile.open(fileobj=io.BytesIO(raw), mode='r:') as archive:
         entries = archive.getmembers()
-        scanner.need(len(entries) == len(MEMBERS) and {m.name for m in entries} == MEMBERS,
+        scanner.need(len(entries) == len(members) and {m.name for m in entries} == members,
                      'npm-member-inventory')
         for member in entries:
             scanner.need(member.isfile() and not member.pax_headers and not member.linkname
@@ -114,7 +148,7 @@ def main():
     print(json.dumps({'kind': 'aglit-npm-release-privacy-v1', 'name': manifest['name'],
                       'version': manifest['version'], 'sha256': hashlib.sha256(data).hexdigest(),
                       'integrity': 'sha512-' + base64.b64encode(hashlib.sha512(data).digest()).decode(),
-                      'members': sorted(MEMBERS)}, separators=(',', ':')))
+                      'members': sorted(members)}, separators=(',', ':')))
 
 
 if __name__ == '__main__':
