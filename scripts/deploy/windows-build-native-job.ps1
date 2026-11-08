@@ -129,7 +129,11 @@ public static class AglitWindowsPackageBuildJob {
  $logs=@();foreach($name in @('windows-build.stdout','windows-build.stderr')){$p=Join-Path $r.capsule $name;$h=Hold $p $false $true;$b=[IO.File]::ReadAllBytes($p);Need ($b.Length-le65536);if($b.Length){Need ($h.Digest($b.Length)-ceq[AglitPublicationRetirement]::Hash($b))}else{$h.Current()};$logs+=,$b}
  Need ($logs[0].Length+$logs[1].Length-le65536)
  $childPath=Join-Path $r.capsule 'windows-build-job-child.json';$child=Hold $childPath $false $true;$childBytes=[IO.File]::ReadAllBytes($childPath);Need ($childBytes.Length-le65536-and$child.Digest($childBytes.Length)-ceq[AglitPublicationRetirement]::Hash($childBytes))
- foreach($h in $held){$h.Current()};Need ([AglitPublicationRetirement]::Process($r.requesterPid).birth-ceq$owner.birth)
+ foreach($h in $held){$h.Current()}
+ # Run held and verified the original owner handle/birth before launch, then
+ # drained its own Job Object and queried Active=0. Owner-exited cannot reopen
+ # that expected-dead PID; preserve the same birth recheck for every other exit.
+ if($result.CompletionReason-cne'owner-exited'){Need ([AglitPublicationRetirement]::Process($r.requesterPid).birth-ceq$owner.birth)}
  $record=[ordered]@{kind='aglit-original-windows-build-job-complete-v1';version=1;operationId=$r.operationId;originSha256=$r.originSha256;originalOperationSha256=$r.originalOperationSha256;owner=$owner;nodeImage=$nodeImage;launchInputScope='fixed-package-launchers-only';childPid=$result.ChildPid;childBirth=$result.ChildBirth;childRecordSha256=[AglitPublicationRetirement]::Hash($childBytes);exitCode=$result.ExitCode;completionReason=$result.CompletionReason;assignedBeforeResume=$true;jobEmptyVerified=$true;stdoutSha256=[AglitPublicationRetirement]::Hash($logs[0]);stderrSha256=[AglitPublicationRetirement]::Hash($logs[1]);sourceRetirementAuthorized=$false;nativeDescendantClosureVerified=$false}
  $bytes=[Text.UTF8Encoding]::new($false).GetBytes(($record|ConvertTo-Json -Depth 10 -Compress)+"`n");$p=Join-Path $r.capsule 'windows-build-job-complete.json';[AglitWindowsPackageBuildJob]::WriteBytes($p,$bytes)
  $completion=Hold $p $false $true;Need ($completion.Digest($bytes.Length)-ceq[AglitPublicationRetirement]::Hash($bytes));foreach($h in $held){$h.Current()}
