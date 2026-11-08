@@ -4,6 +4,24 @@ const os = require('node:os');
 const path = require('node:path');
 const { assertIsolatedDevUserDataPath } = require('./user-data-isolation');
 
+/** Staging is an installed npm CLI environment, never a source runtime. */
+function assertDevelopmentOnlySourceProfile(root, env = process.env) {
+  const reject = () => { throw Error('Staging must start through the npm CLI: aglit --environment staging ui. Source/Vite launch is not supported.'); };
+  if (env.AGLIT_CLI_ENVIRONMENT === 'staging' || env.AGLIT_DESKTOP_ENVIRONMENT === 'staging') reject();
+  const origins = [env.AGLIT_PUBLIC_API_URL, env.AGLIT_PUBLIC_API_BASE_URL, env.AGLIT_LOCAL_PUBLIC_API_ORIGIN, env.AGLIT_APP_ORIGIN];
+  const file = path.join(root, 'development.json');
+  if (fs.existsSync(file)) {
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 16384) throw Error('Bounded source development configuration required');
+    origins.push(JSON.parse(fs.readFileSync(file, 'utf8')).publicApiOrigin);
+  }
+  for (const origin of origins) {
+    if (typeof origin !== 'string' || !origin.trim()) continue;
+    let hostname; try { hostname = new URL(origin).hostname; } catch { continue; }
+    if (hostname.toLowerCase() === 'staging.aglit.ai') reject();
+  }
+}
+
 /** Explicit source-only profile. Never adopts an installed Computer Use identity. */
 function readComputerUseDevelopment(env = process.env) {
   if (!env.AGLIT_DEV_COMPUTER_USE_ROOT) return null;
@@ -12,6 +30,7 @@ function readComputerUseDevelopment(env = process.env) {
   if (!path.isAbsolute(root) || fs.realpathSync(root) !== root) throw Error('Canonical development profile required');
   const base = process.platform === 'darwin' ? path.join(os.homedir(), 'Library/Application Support') : process.platform === 'win32' ? env.APPDATA || path.join(os.homedir(), 'AppData/Roaming') : path.join(os.homedir(), '.config');
   for (const name of ['Aglit Computer Use', 'Aglit AI']) assertIsolatedDevUserDataPath(root, path.join(base, name));
+  assertDevelopmentOnlySourceProfile(root, env);
   const file = path.join(root, 'installation.json');
   for (const entry of [root, file]) {
     const stat = fs.lstatSync(entry);
@@ -71,3 +90,5 @@ function resolveComputerUseDevelopmentTailscaleOrigin(env = process.env) {
   return env.AGLIT_DEV_TAILSCALE_ORIGIN || readDevelopmentConfiguration(env).tailscaleOrigin || null;
 }
 module.exports = { readComputerUseDevelopment, resolveComputerUseDevelopmentNativeEnvironment, resolveComputerUseDevelopmentPublicOrigin, resolveComputerUseDevelopmentTailscaleOrigin };
+
+module.exports.assertDevelopmentOnlySourceProfile = assertDevelopmentOnlySourceProfile;
