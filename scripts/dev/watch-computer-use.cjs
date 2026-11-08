@@ -167,6 +167,7 @@ async function retire(){
  }
  return originalPids().length > 0;
 }
+let retryDelay=1000;
 async function rebuild(){if(running||closing)return;running=true;pending=false;
  let directory,prepared=false;
  try{
@@ -217,17 +218,19 @@ async function rebuild(){if(running||closing)return;running=true;pending=false;
   if(!ready)throw Error('Replacement readiness pending; inspect source startup logs');
   nativeReloadRequested=followNativeChanges;pending=false;
   log(followNativeChanges ? 'Native update complete; guarded source watching continues' : 'Native update complete; running app preserved');
+  retryDelay=1000;
   servingInputs=buildingInputs;
   adoptedHashes=JSON.parse(fs.readFileSync(path.join(directory,'source-input-hashes.json'),'utf8'));
   // Only this watcher's retired payloads are reclaimed, after exact native PID
   // and listener readiness. Keep one preceding successful candidate for review.
   while(ownedGenerations.length>2)reclaim(ownedGenerations[0]);
  }catch(e){log(e.message);
+  if(!values.once&&!closing){pending=true;retryDelay=Math.min(60000,Math.max(5000,retryDelay*2));log('Retrying source update in '+retryDelay+'ms');}
   // A compiler failure before preparation cannot have selected this payload.
   try{const selected=JSON.parse(fs.readFileSync(path.join(root,'source-app/package.json'),'utf8')).main;
    if(!prepared&&directory&&fs.existsSync(directory)&&!path.resolve(selected).startsWith(directory+path.sep))reclaim(directory);
   }catch(error){log('Candidate retained: '+error.message);}
- }finally{for(const file of changedDuringBuild)if(nativeReloadRequested&&affectsGeneration(file)){pending=true;pendingFiles.add(file);}changedDuringBuild.clear();buildingInputs=null;running=false;if(values.once){if(nativeReloadRequested)process.exitCode=1;await stopObserving();}else if(pending&&!closing)timer=setTimeout(rebuild,1000);}
+ }finally{for(const file of changedDuringBuild)if(nativeReloadRequested&&affectsGeneration(file)){pending=true;pendingFiles.add(file);}changedDuringBuild.clear();buildingInputs=null;running=false;if(values.once){if(nativeReloadRequested)process.exitCode=1;await stopObserving();}else if(pending&&!closing)timer=setTimeout(rebuild,retryDelay);}
 }
 // Renderer changes remain on Vite Fast Refresh; server/native changes compile before normal reload.
 const roots=['scripts/dev','packages/desktop-app/api','packages/desktop-app/electron','packages/desktop-app/shared','packages/desktop-app/scripts','packages/runtime-api','packages/crypto/src','packages/types/src','packages/types/schema','packages/public-api-client/src','packages/sdk/src','packages/host-setup-shared/src'];
