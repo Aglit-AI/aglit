@@ -730,6 +730,45 @@ function ensureLogDir() {
   }
 }
 
+// Deploy commands serialize through the existing deploy lease. Bound both raw
+// command output and formatted diagnostics in the same three 8 MiB segments.
+const DEPLOY_LOG_SEGMENT_BYTES = 8 * 1024 * 1024;
+function appendDeployLog(message) {
+  const targets = [DEPLOY_LOG_PATH, DEPLOY_LOG_PATH + '.1', DEPLOY_LOG_PATH + '.2'];
+  for (const target of targets) {
+    let fd;
+    try {
+      const named = fs.lstatSync(target);
+      if (!named.isFile() || named.isSymbolicLink()) throw new Error('Regular deploy log required');
+      fd = fs.openSync(target, fs.constants.O_RDWR | (fs.constants.O_NOFOLLOW || 0));
+      const held = fs.fstatSync(fd);
+      if (held.dev !== named.dev || held.ino !== named.ino || !held.isFile() || held.nlink !== 1 ||
+          (typeof process.getuid === 'function' && held.uid !== process.getuid())) {
+        throw new Error('Owned regular deploy log required');
+      }
+      if (held.size > DEPLOY_LOG_SEGMENT_BYTES) {
+        const tail = Buffer.alloc(DEPLOY_LOG_SEGMENT_BYTES);
+        const count = fs.readSync(fd, tail, 0, tail.length, held.size - tail.length);
+        fs.ftruncateSync(fd, 0);
+        fs.writeSync(fd, tail, 0, count, 0);
+      }
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    } finally {
+      if (fd !== undefined) fs.closeSync(fd);
+    }
+  }
+  let chunk = Buffer.isBuffer(message) ? message : Buffer.from(String(message));
+  if (chunk.length > DEPLOY_LOG_SEGMENT_BYTES) chunk = chunk.subarray(-DEPLOY_LOG_SEGMENT_BYTES);
+  const currentBytes = fs.existsSync(DEPLOY_LOG_PATH) ? fs.statSync(DEPLOY_LOG_PATH).size : 0;
+  if (currentBytes + chunk.length > DEPLOY_LOG_SEGMENT_BYTES) {
+    fs.rmSync(targets[2], { force: true });
+    if (fs.existsSync(targets[1])) fs.renameSync(targets[1], targets[2]);
+    if (fs.existsSync(targets[0])) fs.renameSync(targets[0], targets[1]);
+  }
+  fs.appendFileSync(DEPLOY_LOG_PATH, chunk, { mode: 0o600 });
+}
+
 function logToFile(message) {
   if (FILE_LOGGING_DISABLED) {
     return;
@@ -739,7 +778,7 @@ function logToFile(message) {
   const timestamp = new Date().toISOString();
   const logLine = `[${timestamp}] ${message}\n`;
   try {
-    fs.appendFileSync(DEPLOY_LOG_PATH, logLine);
+    appendDeployLog(logLine);
   } catch (error) {
     setFallbackDeployLogDir(
       `cannot append to ${quote(DEPLOY_LOG_PATH)} (${error?.code || 'unknown'})`
@@ -748,7 +787,7 @@ function logToFile(message) {
       return;
     }
     try {
-      fs.appendFileSync(DEPLOY_LOG_PATH, logLine);
+      appendDeployLog(logLine);
     } catch {
       FILE_LOGGING_DISABLED = true;
     }
@@ -770,7 +809,7 @@ function logRawToFile(message) {
 
   ensureLogDir();
   try {
-    fs.appendFileSync(DEPLOY_LOG_PATH, message);
+    appendDeployLog(message);
   } catch (error) {
     setFallbackDeployLogDir(
       `cannot append raw to ${quote(DEPLOY_LOG_PATH)} (${error?.code || 'unknown'})`
@@ -779,7 +818,7 @@ function logRawToFile(message) {
       return;
     }
     try {
-      fs.appendFileSync(DEPLOY_LOG_PATH, message);
+      appendDeployLog(message);
     } catch {
       FILE_LOGGING_DISABLED = true;
     }
