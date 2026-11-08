@@ -91,7 +91,7 @@ class FolderSyncCore {
   constructor({profile, root = folderSyncRoot(), authorize, request, connection, now = Date.now}) {
     this.root=path.resolve(root); this.profile=hash('current-employee-layout-v2\0'+profile); this.authorize=authorize; this.request=request; this.now=now;
     this.index=path.join(this.root,'.profiles',this.profile+'.json'); this.jobs=new Map();  this.cache=new Map(); this.closed=false;
-    this.queue=Promise.resolve(); this.budgetQueue=Promise.resolve(); this.connection=connection; this.documents=new Map(); this.locks=new Map(); this.sessions=new Map(); this.outbound=new Map(); this.watches=new Map(); this.dirty=new Set(); this.availableBlocks=new Set(); this.neededBlocks=new Map(); this.peerCursors=new Map();
+    this.queue=Promise.resolve(); this.budgetQueue=Promise.resolve(); this.connection=connection; this.documents=new Map(); this.locks=new Map(); this.sessions=new Map(); this.outbound=new Map(); this.watches=new Map(); this.dirty=new Set(); this.availableBlocks=new Set(); this.neededBlocks=new Map(); this.peerCursors=new Map(); this.blockSources=new Map();
   }
   locations(employeeId,folderId) {
     if (!id(employeeId) || !id(folderId)) throw Error('Invalid employee or folder identity');
@@ -234,7 +234,7 @@ class FolderSyncCore {
         document=new FolderDocument(bytes);this.documents.set(key,document);
       }
       const receipt=await json(location.receipt,{files:{}});receipt.files=Object.assign(Object.create(null),receipt.files||{});
-      return action({document,receipt,location,root:record.folder.path||location.source});
+      return action({document,receipt,location,record,root:record.folder.path||location.source});
     });
     this.locks.set(key,operation);try{return await operation;}finally{if(this.locks.get(key)===operation)this.locks.delete(key);}
   }
@@ -298,9 +298,31 @@ class FolderSyncCore {
     if(!/^[a-f0-9]{64}$/.test(digest))throw Error('Invalid block identity');
     const file=path.join(context.location.blocks,digest);
     try{const bytes=(await readRegular(file)).bytes;if(bytes.length>BLOCK||hash(bytes)!==digest)throw Error('Stored block integrity check failed');this.availableBlocks.add(file);return bytes;}
-    catch(error){if(error.code!=='ENOENT')throw error;}
+    catch(error){if(error.code!=='ENOENT')throw error;this.availableBlocks.delete(file);}
     const legacy=context.document.block(digest);
     if(legacy){await this.storeBlock(context,legacy);return legacy;}
+    // Block caches are disposable. Rehydrate only a complete manifest-matching
+    // local file; stale or partially received files cannot supply source bytes.
+    const signature=context.document.heads();let sources=this.blockSources.get(context.location.blocks);
+    if(sources?.signature!==signature){
+      const entries=new Map();
+      for(const {entry,versions}of context.document.entries())for(const version of [entry,...versions]){
+        if(version.deleted)continue;
+        version.blocks.forEach((block,index)=>{const candidates=entries.get(block)||[];candidates.push({entry:version,index});entries.set(block,candidates);});
+      }
+      sources={signature,entries};this.blockSources.set(context.location.blocks,sources);
+    }
+    for(const {entry,index}of sources.entries.get(digest)||[]){
+      try{
+        const record=context.record;
+        if(ignored(entry.path,record.folder.excludes))continue;
+        const file=await sourceFile(context.root,entry.path,record.folder.excludes),bytes=(await readRegular(file)).bytes;
+        if(bytes.length!==entry.size||hash(bytes)!==entry.hash)continue;
+        const block=bytes.subarray(index*BLOCK,Math.min(bytes.length,(index+1)*BLOCK));
+        if(hash(block)!==digest)continue;
+        await this.storeBlock(context,block);return block;
+      }catch(error){if(error.code!=='ENOENT')throw error;}
+    }
     return null;
   }
   async missingBlock(record,context) {
@@ -333,7 +355,10 @@ class FolderSyncCore {
   async wireBlocks(context,wanted=[]) {
     if(!Array.isArray(wanted)||wanted.length>256||new Set(wanted).size!==wanted.length)throw Error('Invalid requested blocks');
     const result=[];let size=0;
-    for(const digest of wanted){const block=await this.wireBlock(context,digest),length=Buffer.from(block.data,'base64').length;
+    // A multi-peer replica may know a manifest before it owns every block.
+    // Missing blocks must not abort the metadata exchange or other available data.
+    for(const digest of wanted){const block=await this.wireBlock(context,digest);if(!block)continue;
+      const length=Buffer.from(block.data,'base64').length;
       if(size+length>1024*1024)break;size+=length;result.push(block);
     }
     return result;
@@ -360,7 +385,7 @@ class FolderSyncCore {
     return bytes;
   }
   async wireBlock(context,digest) {
-    const bytes=await this.readBlock(context,digest);if(!bytes)throw Error('Requested file block is unavailable');
+    const bytes=await this.readBlock(context,digest);if(!bytes)return null;
     const compressed=deflateRawSync(bytes),use=compressed.length<bytes.length;
     return {hash:digest,encoding:use?'deflate':'raw',data:(use?compressed:bytes).toString('base64')};
   }
