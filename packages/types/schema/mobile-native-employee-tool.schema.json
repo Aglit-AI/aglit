@@ -160,7 +160,6 @@
         "action": {
           "const": "create_chat"
         },
-
         "employee_id": {
           "type": "string",
           "minLength": 1,
@@ -220,7 +219,6 @@
         "action": {
           "const": "search_chat"
         },
-
         "employee_id": {
           "type": "string",
           "minLength": 1,
@@ -253,6 +251,77 @@
           "minLength": 1,
           "maxLength": 8192,
           "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "action",
+        "employee_id",
+        "path"
+      ],
+      "properties": {
+        "action": {
+          "const": "initialize_project"
+        },
+        "employee_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9._:-]+$"
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Absolute project directory on the selected authorized employee computer."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "team_id": {
+          "type": "string",
+          "maxLength": 200
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "action",
+        "employee_id",
+        "path",
+        "name"
+      ],
+      "properties": {
+        "action": {
+          "const": "rename_project"
+        },
+        "employee_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9._:-]+$"
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Absolute project directory on the selected authorized employee computer."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "team_id": {
+          "type": "string",
+          "maxLength": 200
         }
       }
     }

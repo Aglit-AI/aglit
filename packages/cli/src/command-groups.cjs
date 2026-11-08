@@ -11,8 +11,9 @@ function commandGroups(positionals) {
   }
   if (group === 'projects') {
     if (action === 'list' && positionals.length === 2) return ['projects-list'];
-    if (action === 'register' && positionals.length <= 3) return ['projects-register', argument || '.'];
-    throw Error('Use aglit projects list or aglit projects register [DIRECTORY].');
+    if (['init','register'].includes(action) && positionals.length <= 3) return ['projects-register', argument || '.'];
+    if (action === 'rename' && argument && positionals.length === 3) return ['projects-rename',argument];
+    throw Error('Use aglit projects list, projects init [DIRECTORY], or projects rename DIRECTORY --name NAME.');
   }
   if (group === 'pipelines') {
     if (positionals.length === 2 && ['list','init','devices'].includes(action)) return [action === 'devices' ? 'pipelines' : 'pipelines-'+action];

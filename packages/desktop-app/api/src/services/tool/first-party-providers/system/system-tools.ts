@@ -506,6 +506,8 @@ export class SystemToolsProvider {
           }
           case 'get_team_projects':
           case 'get_project_preferences':
+          case 'initialize_project':
+          case 'rename_project':
           case 'select_project': {
             try {
               const result = await projectPreferences(container.resolve<FileStorageManager>('StorageManager'),args,context);
