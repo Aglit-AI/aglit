@@ -5,7 +5,7 @@ import path from 'node:path';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { currentModelOwner } from './user-model-connections';
 
-interface Binding { version: 1; ownerId: string; accountOrigin: string; codexHome: string }
+interface Binding { version: 1; ownerId: string; accountOrigin: string; codexHome: string; enabled?: boolean }
 export const codexMemoryAccountOrigin = () => new URL(getPublicApiBaseUrl()).origin;
 const originalHome = () => path.join(os.homedir(), '.codex');
 const bindingFile = () => path.join(os.homedir(), '.aglit-ai', 'native-global-codex-memory-sharing.json');
@@ -24,16 +24,16 @@ async function readBinding(): Promise<Binding | null> {
     if (bytesRead > 4096) throw Error('Invalid Codex memory sharing binding');
     const value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(buffer.subarray(0, bytesRead)));
     if (!value || typeof value !== 'object' || Array.isArray(value) ||
-        Object.keys(value).some(key => !['version', 'ownerId', 'accountOrigin', 'codexHome'].includes(key)) ||
-        value.version !== 1 || typeof value.accountOrigin !== 'string' || new URL(value.accountOrigin).origin !== value.accountOrigin || typeof value.ownerId !== 'string' || !value.ownerId.trim() ||
+        Object.keys(value).some(key => !['version', 'ownerId', 'accountOrigin', 'codexHome', 'enabled'].includes(key)) ||
+        value.version !== 1 || value.enabled !== undefined && typeof value.enabled !== 'boolean' || typeof value.accountOrigin !== 'string' || new URL(value.accountOrigin).origin !== value.accountOrigin || typeof value.ownerId !== 'string' || !value.ownerId.trim() ||
         value.codexHome !== originalHome()) throw Error('Invalid original Codex memory sharing binding');
     return value as Binding;
   } finally { await handle.close(); }
 }
 /**
- * Explicit adoption only. Never call this on login, account switch or discovery.
- * The authorized installer/CLI action supplies its freshly authenticated owner;
- * an existing binding cannot be reassigned by a different account.
+ * Bind the original OS home to its first verified signed-in account. Existing
+ * ownership and explicit disabled preferences are never reassigned or enabled
+ * by discovery, login, account switching, or repeated installer actions.
  */
 export async function bindGlobalCodexMemorySharing(storage: FileStorageManager, expectedOwnerId: string, expectedAccountOrigin: string): Promise<void> {
   const owner = await currentModelOwner(storage);
@@ -52,22 +52,29 @@ export async function bindGlobalCodexMemorySharing(storage: FileStorageManager, 
   const handle = await fs.promises.open(bindingFile(), fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL |
     fs.constants.O_NOFOLLOW, 0o600);
   try {
-    await handle.writeFile(JSON.stringify({ version: 1, ownerId: owner.ownerId, accountOrigin: expectedAccountOrigin, codexHome: originalHome() } satisfies Binding));
+    await handle.writeFile(JSON.stringify({ version: 1, ownerId: owner.ownerId, accountOrigin: expectedAccountOrigin, codexHome: originalHome(), enabled: true } satisfies Binding));
     await handle.sync();
   } finally { await handle.close(); }
   const after = await currentModelOwner(storage);
   if (after.ownerId !== owner.ownerId || after.sessionId !== owner.sessionId || codexMemoryAccountOrigin() !== expectedAccountOrigin) throw Error('Memory sharing account changed');
 }
-/** Missing or mismatched consent never grants a newly logged-in account access. */
+/** Default sharing is original-owner bound; future accounts cannot adopt it. */
 export async function authorizedGlobalCodexMemoryRoot(storage: FileStorageManager) {
   const owner = await currentModelOwner(storage);
-  const saved = await readBinding();
-  if (!saved || saved.ownerId !== owner.ownerId || saved.accountOrigin !== codexMemoryAccountOrigin()) return null;
+  let saved = await readBinding();
+  if (!saved) {
+    // currentModelOwner rejects anonymous callers. Exclusive creation pins the
+    // first verified owner and issuer without inspecting OpenAI credentials.
+    try { await bindGlobalCodexMemorySharing(storage, owner.ownerId, codexMemoryAccountOrigin()); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
+    saved = await readBinding();
+  }
+  if (!saved || saved.enabled === false || saved.ownerId !== owner.ownerId || saved.accountOrigin !== codexMemoryAccountOrigin()) return null;
   const assertCurrent = async () => {
     const current = await currentModelOwner(storage);
     const binding = await readBinding();
     if (current.ownerId !== owner.ownerId || current.sessionId !== owner.sessionId ||
-        binding?.ownerId !== owner.ownerId || binding.accountOrigin !== saved.accountOrigin ||
+        binding?.ownerId !== owner.ownerId || binding.enabled === false || binding.accountOrigin !== saved.accountOrigin ||
         codexMemoryAccountOrigin() !== saved.accountOrigin || binding.codexHome !== saved.codexHome)
       throw Error('Original Codex memory sharing authority changed');
   };
