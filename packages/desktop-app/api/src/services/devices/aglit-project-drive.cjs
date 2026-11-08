@@ -79,7 +79,8 @@ class AglitProjectDrive {
         const record=await read(path.join(old,'state','config.json'))||(resumed?await read(path.join(target,'state','config.json')):null);
         if(record?.profile!==profile || record.employeeId!==key.employeeId || record.folder?.id!==key.folderId)throw Error('Legacy drive record belongs to another profile');
         const comparison=value=>process.platform==='win32'?value.toLowerCase():value;
-        const protectedSource=resumed||this.protectedPaths.some(value=>comparison(value)===comparison(source)||comparison(value).startsWith(comparison(source)+path.sep));
+        // Reserved sources also retain their canonical path when Dev is stopped.
+        const protectedSource=resumed||Boolean(await stat(source))||this.protectedPaths.some(value=>comparison(value)===comparison(source)||comparison(value).startsWith(comparison(source)+path.sep));
         if(protectedSource) {
           if(await stat(target)&&!resumed)throw Error('Drive migration has an unbound state directory; preserve both copies');
           if(await fs.realpath(source)!==source || !(await fs.lstat(source)).isDirectory())throw Error('Original running source checkout required');
@@ -114,6 +115,22 @@ class AglitProjectDrive {
     this.pending.set(profile,opening);opening.catch(()=>this.pending.delete(profile));return opening;
   }
   isProjectPath(source,name) {return path.dirname(source)===this.root && path.basename(source)===projectFolderName(name);}
+  isReplicaPath(source,employeeId,folderId) {
+    return identity(employeeId)&&identity(folderId)&&source===path.join(this.legacyRoot,employeeId,folderId,'source');
+  }
+  async ensureReplicaSource(record,locations) {
+    if(record.folder.role!=='follow'||record.folder.path&&!this.isReplicaPath(record.folder.path,record.employeeId,record.folder.id)||await stat(locations.source))return;
+    if(!identity(record.employeeId)||!identity(record.folder.id))throw Error('Invalid managed replica identity');
+    const employee=path.join(this.legacyRoot,record.employeeId),base=path.join(employee,record.folder.id);
+    if(await stat(base)) {
+      const saved=await read(path.join(locations.state,'config.json'))||await read(path.join(base,'state','config.json'));
+      if(saved?.profile!==record.profile||saved.employeeId!==record.employeeId||saved.folder?.id!==record.folder.id||saved.scope?.ownerId!==record.scope.ownerId||saved.scope?.deviceId!==record.scope.deviceId)throw Error('Existing replica has no bound original configuration; preserve its source');
+    }
+    // Only aliases are flat. New automatically-managed projections use the
+    // reserved directory expected by source receipts and future Dev startup.
+    for(const directoryPath of [this.legacyRoot,employee,base,path.join(base,'source')])await directory(directoryPath);
+    await alias(path.join(base,'source'),locations.source);
+  }
   groupFile(owner,group) { return path.join(this.privateRoot,'projects',hash(owner+'\0'+group)+'.json'); }
   async groupAt(owner,source) {
     const dir=path.join(this.privateRoot,'projects');if(!await stat(dir))return null;
@@ -155,8 +172,9 @@ class AglitProjectDrive {
     const signature=JSON.stringify(record.folder),cached=this.resolved.get(cacheKey);
     if(cached?.signature===signature)return cached.source;
     const folder=record.folder,group=folder.account_group_id;
+    await this.ensureReplicaSource(record,locations);
     const pinned=await fs.realpath(locations.source).catch(error=>{if(error.code==='ENOENT')return null;throw error;});
-    const retainedSource=this.pinnedSources.has(pinned)?pinned:null;
+    const retainedSource=(this.pinnedSources.has(pinned)||this.isReplicaPath(pinned,record.employeeId,folder.id))?pinned:null;
     if(!group)return retainedSource||folder.path||locations.source;
     const file=this.groupFile(record.scope.ownerId,group),previous=await read(file);
     if(!folder.enabled&&!previous)return retainedSource||folder.path||locations.source;

@@ -136,7 +136,7 @@ class FolderSyncCore {
           }
         } else if(folder.path!==undefined && (typeof folder.path!=='string' || !path.isAbsolute(folder.path) ||
           await fs.realpath(folder.path)!==path.resolve(folder.path) || !(await fs.lstat(folder.path)).isDirectory() ||
-          !(this.layout && (await this.layout.groupAt(scope.ownerId,folder.path)===folder.account_group_id || this.layout.isProjectPath(folder.path,folder.name))) &&
+          !(this.layout && (this.layout.isReplicaPath(folder.path,scope.employeeId,folder.id) || await this.layout.groupAt(scope.ownerId,folder.path)===folder.account_group_id || this.layout.isProjectPath(folder.path,folder.name))) &&
           (path.dirname(path.dirname(path.dirname(path.resolve(folder.path))))!==this.root || path.basename(folder.path)!=='source'))) {
           throw Error('A replica path must be an existing canonical managed source directory');
         } else if(!folder.source || !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(folder.source.device_id||'') || !id(folder.source.employee_id) || !id(folder.source.folder_id) || !/^[a-f0-9]{64}$/.test(folder.source.identity_fingerprint||'')) throw Error('Valid source connection details are required');
