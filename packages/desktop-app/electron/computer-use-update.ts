@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { activeFolderSyncTransfers } from '../api/src/services/devices/folder-sync-service';
+import { activeFolderSyncTransfers, pauseFolderSyncForUpdate } from '../api/src/services/devices/folder-sync-service';
 
 // Electron's require.main can name its internal `electron` bootstrap. Resolve
 // the entry from the loaded CommonJS ancestry instead of a mutable selector.
@@ -35,7 +35,7 @@ export function createComputerUseUpdateControl(deps: {
       drain.activeProviderInvocations > 0;
     // Viewers reconnect after an update; only executing work retains the runtime.
     const source = (process as any)[Symbol.for('aglit.native-source-router-handoff.v1')];
-    return { supported: true, busy, pid: deps.pid, activeFolderSyncTransfers: syncing,
+    return { supported: true, busy, pid: deps.pid, activeProviderInvocations: drain.activeProviderInvocations, activeFolderSyncTransfers: syncing,
       ...(process.env.NODE_ENV === 'development' && source?.version === 1 && Object.isFrozen(source)
         ? { sourceApi: source.read() } : {}),
       // Report the loaded entry, not source-app/package.json: preparation can
@@ -47,7 +47,11 @@ export function createComputerUseUpdateControl(deps: {
   return async (action: string) => {
     if (action === 'update-status') return readiness();
     if (action === 'update-prepare') {
-      const ready = await readiness();
+      let ready = await readiness();
+      if (ready.activeProviderInvocations === 0 && process.env.NODE_ENV === 'development' && deps.installation.sourceRoot) {
+        pauseFolderSyncForUpdate(deps.profile);
+        ready = await readiness();
+      }
       if (ready.busy) return { ...ready, quitting: false };
       // Recheck after the native socket has delivered its acknowledgement.
       // Work that arrived meanwhile retains the runtime and its recovery record.

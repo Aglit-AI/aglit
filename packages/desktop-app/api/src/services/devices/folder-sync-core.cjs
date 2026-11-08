@@ -91,7 +91,7 @@ class FolderSyncCore {
   constructor({profile, root = folderSyncRoot(), authorize, request, connection, selectPeers, now = Date.now}) {
     this.root=path.resolve(root); this.profile=hash('current-employee-layout-v2\0'+profile); this.authorize=authorize; this.request=request; this.now=now;
     this.index=path.join(this.root,'.profiles',this.profile+'.json'); this.jobs=new Map();  this.cache=new Map(); this.closed=false;
-    this.queue=Promise.resolve(); this.budgetQueue=Promise.resolve(); this.connection=connection; this.selectPeers=selectPeers; this.documents=new Map(); this.locks=new Map(); this.sessions=new Map(); this.outbound=new Map(); this.watches=new Map(); this.dirty=new Set(); this.availableBlocks=new Set(); this.neededBlocks=new Map(); this.peerCursors=new Map(); this.blockSources=new Map();
+    this.queue=Promise.resolve(); this.budgetQueue=Promise.resolve(); this.connection=connection; this.selectPeers=selectPeers; this.documents=new Map(); this.locks=new Map(); this.sessions=new Map(); this.outbound=new Map(); this.watches=new Map(); this.dirty=new Set(); this.availableBlocks=new Set(); this.neededBlocks=new Map(); this.peerCursors=new Map(); this.blockSources=new Map(); this.updatePauseUntil=0;
   }
   locations(employeeId,folderId) {
     if (!id(employeeId) || !id(folderId)) throw Error('Invalid employee or folder identity');
@@ -491,15 +491,17 @@ class FolderSyncCore {
     });this.budgetQueue=operation;await operation;
   }
   async exchange(scope,input) {
+    if(this.updatePauseUntil>this.now())throw Error('Native update draining synchronization; retry later');
     const record=await this.shared(scope,input.folder_id);
     for(const [key,session]of this.sessions)if(session.expires<this.now())this.sessions.delete(key);
     const binding=JSON.stringify([scope.ownerId,scope.employeeId,scope.employeeId,input.folder_id,input.session_id]);
     let session=this.sessions.get(binding);
     if(!session){if(this.sessions.size>=4||input.offset!==0)throw Error('Synchronization session unavailable; retry later');
-      session={state:null,incoming:[],size:0,outgoing:null,offset:0,expires:this.now()+600000,busy:false,wantBlock:[]};this.sessions.set(binding,session);
-      await this.locked(record,async context=>{await this.capture(record,context);session.state=context.document.initSync();});
+      session={state:null,incoming:[],size:0,outgoing:null,offset:0,expires:this.now()+600000,busy:false,initializing:true,wantBlock:[]};this.sessions.set(binding,session);
+      try{await this.locked(record,async context=>{await this.capture(record,context);session.state=context.document.initSync();});}
+      catch(error){this.sessions.delete(binding);throw error;}finally{session.initializing=false;}
     }
-    if(session.busy)throw Error('Synchronization session is busy');session.busy=true;
+    if(session.busy||session.initializing)throw Error('Synchronization session is busy');session.busy=true;
     try{
       if(session.size!==input.offset)throw Error('Synchronization message offset changed');
       const bytes=Buffer.from(input.data,'base64');if(bytes.toString('base64')!==input.data||bytes.length>128*1024||!Number.isSafeInteger(session.size+bytes.length))throw Error('Synchronization message exceeds limits');
@@ -573,6 +575,7 @@ class FolderSyncCore {
   }
   async run(scope,folderId,authentication,resolvePaths=[]) {
     const key=scope.employeeId+'/'+folderId;if(this.closed)throw Error('Synchronization stopped');
+    if(this.updatePauseUntil>this.now())throw Error('Native update draining synchronization; retry later');
     if(this.jobs.has(key)){const active=this.jobs.get(key);return resolvePaths.length?active.then(()=>this.run(scope,folderId,authentication,resolvePaths)):active;}if(this.jobs.size>=2)throw Error('Two folder transfers are already active');
     const job=this.sync(scope,folderId,authentication,resolvePaths).finally(()=>this.jobs.delete(key));this.jobs.set(key,job);return job;
   }
@@ -629,11 +632,14 @@ class FolderSyncCore {
   }
   wake(){clearTimeout(this.wakeTimer);this.wakeTimer=setTimeout(()=>{if(this.closed)return;if(this.ticking){this.wake();return;}
     this.ticking=this.tick().catch(()=>{}).finally(()=>{this.ticking=null;});},500);this.wakeTimer.unref();}
-  async tick(){const records=await this.records();if(this.timer)await this.refreshWatches(records);for(const record of records){if(this.closed)break;if(record.folder.enabled){
+  async tick(){if(this.updatePauseUntil>this.now())return;const records=await this.records();if(this.timer)await this.refreshWatches(records);for(const record of records){if(this.closed)break;if(record.folder.enabled){
     const key=record.employeeId+'/'+record.folder.id,receipt=await json(this.locations(record.employeeId,record.folder.id).receipt,{});
     if((this.dirty.has(key)||(receipt.retry_at||0)<=this.now())&&!this.jobs.has(key)){this.dirty.delete(key);await this.run(record.scope,record.folder.id).catch(()=>{});}
   }}}
-  get activeTransfers(){return this.jobs.size;}
+  // A short renewable lease drains existing work without discarding sessions.
+  // An abandoned updater automatically releases synchronization.
+  pauseForUpdate(){this.updatePauseUntil=this.now()+15000;}
+  get activeTransfers(){return this.jobs.size+[...this.sessions.values()].filter(session=>session.busy||session.initializing).length;}
   start(){if(this.timer)return;this.closed=false;this.timer=setInterval(()=>this.wake(),30000+Math.floor(Math.random()*5000));this.timer.unref();this.wake();}
   stop(){this.closed=true;clearInterval(this.timer);clearTimeout(this.wakeTimer);this.timer=null;for(const {watcher}of this.watches.values())watcher.close();this.watches.clear();this.sessions.clear();this.outbound.clear();}
 }
