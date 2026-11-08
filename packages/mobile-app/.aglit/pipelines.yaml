@@ -48,6 +48,21 @@ inputs:
   - ../host-setup-shared
 stages:
   - parallel:
+      staging-ios:
+        - id: build
+          name: Build staging iPhone
+          command: build:staging:ios
+          runner:
+            platform: darwin
+          retry: automatic
+        - id: testflight
+          name: Staging TestFlight
+          command: deploy:staging:testflight
+          metadata:
+            - label: Staging TestFlight
+              url: https://appstoreconnect.apple.com/apps/6831792164/testflight
+          runner:
+            platform: darwin
       ios:
         - id: build
           name: Build

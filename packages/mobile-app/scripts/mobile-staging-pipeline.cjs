@@ -1,0 +1,74 @@
+'use strict';
+const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto');
+const {execFileSync,spawnSync}=require('node:child_process');
+const root=path.resolve(__dirname,'../../..'),bundle='ai.aglit.mobile.staging',appId='6831792164';
+const hash=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
+function validateContext(env,head){
+ if(!/^[a-f0-9]{40}$/.test(env.AGLIT_PIPELINE_SOURCE_COMMIT||'')||head!==env.AGLIT_PIPELINE_SOURCE_COMMIT||!/^[a-f0-9-]{36}$/.test(env.AGLIT_PIPELINE_RUN_ID||'')||!path.isAbsolute(env.AGLIT_PIPELINE_CACHE_DIRECTORY||'')||!path.isAbsolute(env.AGLIT_PIPELINE_RESULT_FILE||''))throw Error('Exact admitted staging Pipeline context required');
+ return {source:head,run:env.AGLIT_PIPELINE_RUN_ID,attempt:path.basename(path.dirname(env.AGLIT_PIPELINE_RESULT_FILE)),cache:env.AGLIT_PIPELINE_CACHE_DIRECTORY};
+}
+function validateReceipt(receipt,source){
+ if(receipt.kind!=='aglit-staging-ios-build-v1'||receipt.sourceCommit!==source||receipt.bundleId!==bundle||receipt.internalOnly!==true||receipt.uploaded!==false||!path.isAbsolute(receipt.ipa||'')||!/^[a-f0-9]{64}$/.test(receipt.sha256||''))throw Error('Exact genuine signed staging build required');
+ return receipt;
+}
+function writeNew(file,value){fs.writeFileSync(file,JSON.stringify(value,null,2),{flag:'wx',mode:0o600});}
+function readPrivate(file){const s=fs.lstatSync(file);if(!s.isFile()||s.isSymbolicLink()||s.uid!==process.getuid()||s.mode&0o077||s.size>65536)throw Error('Original private staging operator configuration required');return JSON.parse(fs.readFileSync(file,'utf8'));}
+function run(args,cwd=root,env=process.env){execFileSync(args[0],args.slice(1),{cwd,env,stdio:'inherit',timeout:3*60*60*1000});}
+async function main(action){
+ if(process.platform!=='darwin'||!['build','testflight'].includes(action))throw Error('Native staging build or TestFlight action required');
+ const git=(...a)=>execFileSync('git',a,{cwd:root,encoding:'utf8',timeout:20000}).trim();
+ const context=validateContext(process.env,git('rev-parse','HEAD'));
+ if(git('status','--porcelain','--untracked-files=no'))throw Error('Committed Pipeline source required');
+ if(action==='build'&&!process.env.AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID){const r=spawnSync(process.execPath,[path.join(root,'scripts/deploy/with-heavy-deploy-lease.js'),'--label','mobile-staging-pipeline','--',process.execPath,__filename,action],{stdio:'inherit',env:process.env});if(r.status!==0)throw Object.assign(Error('Staging build admission failed'),{exitCode:r.status===75?75:1});return;}
+ const config=readPrivate(path.join(os.homedir(),'.aglit-ai/staging/mobile-ios-release.json'));
+ if(Object.keys(config).sort().join(',')!=='registration,signing,version'||config.version!==1||![config.registration,config.signing].every(x=>typeof x==='string'&&path.isAbsolute(x)))throw Error('Closed original staging registration/signing configuration required');
+ const {operatorConfigurationRoots,readOperatorFile}=require('../../../scripts/deploy/pipeline-operator-config.cjs');
+ const roots=operatorConfigurationRoots({sourceRoot:root,packagePath:'packages/mobile-app'});
+ const allowed=new Set(['APP_STORE_CONNECT_KEY_ID','APP_STORE_CONNECT_ISSUER_ID','APP_STORE_CONNECT_KEY_PATH','APP_STORE_CONNECT_PRIVATE_KEY_PATH','ASC_KEY_ID','ASC_ISSUER_ID','ASC_KEY_PATH']);
+ for(const f of[path.join(roots.operatorRoot,'.env.development'),path.join(roots.operatorRoot,'.env.production'),path.join(roots.operatorPackageRoot,'.env.local')]){
+  const b=readOperatorFile(f,{bound:roots.bound});if(!b)continue;
+  for(const line of b.toString('utf8').split('\n')){const m=line.match(/^([^=:#]+)=(.*)$/);if(m&&allowed.has(m[1].trim())&&!process.env[m[1].trim()])process.env[m[1].trim()]=m[2].trim().replace(/^['"]|['"]$/g,'');}
+ }
+ const keyId=process.env.APP_STORE_CONNECT_KEY_ID||process.env.ASC_KEY_ID,raw=process.env.APP_STORE_CONNECT_KEY_PATH||process.env.APP_STORE_CONNECT_PRIVATE_KEY_PATH||process.env.ASC_KEY_PATH;
+ if(!keyId||!raw)throw Error('Original ASC key configuration required');
+ const key=path.resolve(roots.operatorPackageRoot,raw);if(path.basename(key)!=='AuthKey_'+keyId+'.p8')throw Error('Original ASC key path required');readOperatorFile(key,{bound:roots.bound,optional:false});
+ for(const name of ['APP_STORE_CONNECT_KEY_PATH','APP_STORE_CONNECT_PRIVATE_KEY_PATH','ASC_KEY_PATH'])process.env[name]=key;
+ const setIdentity=()=>Object.assign(process.env,{ASC_APP_ID:appId,APP_STORE_CONNECT_APP_ID:appId,APPLE_BUNDLE_ID:bundle,APPLE_TEAM_ID:'JXF6MR68Q8'});setIdentity();
+ const selection=path.join(context.cache,'staging-ios-'+context.run+'.json');
+ const flags=['--submit-only','--testflight-internal-only','--no-submit-for-review','--no-submit-beta-review','--skip-git'];
+ const selectedForSubmit=action==='testflight'?readPrivate(selection):null;
+ process.argv=[process.execPath,path.join(__dirname,'deploy-ios.js'),...flags,...(selectedForSubmit?['--output-dir',path.join(selectedForSubmit.out,'export')]:[])];
+ const native=require('./deploy-ios.js');setIdentity();
+ const client=native.createReadOnlyAppStoreClient(),app=await client.get('/apps/'+appId+'?fields[apps]=bundleId');if(app.data?.attributes?.bundleId!==bundle)throw Error('Exact existing staging App Store app required');
+ if(action==='build'){
+  if(fs.existsSync(selection))throw Error('Preserve selected completed staging candidate');
+  const version=JSON.parse(fs.readFileSync(path.join(root,'packages/mobile-app/app.json'))).expo.version;
+  const build=String(await native.reserveFreshBuildNumber(version));
+  const parent=path.join(os.homedir(),'.aglit-ai/pipelines/mobile-staging-ios');fs.mkdirSync(parent,{recursive:true,mode:0o700});
+  const out=path.join(parent,'pipeline-'+context.run+'-'+context.attempt);
+  await require('./prepare-staging-client.cjs').prepare(out,{sourceRef:context.source,build,platform:'ios',registration:config.registration});
+  const source=path.join(out,'source'),mobile=path.join(source,'packages/mobile-app');
+  const env={...process.env};for(const line of fs.readFileSync(path.join(out,'staging.env'),'utf8').trim().split('\n')){const i=line.indexOf('=');env[line.slice(0,i)]=JSON.parse(line.slice(i+1));}
+  const manager=require('../../../scripts/deploy/native-package-manager.cjs').nativePackageManager('pnpm',{env});
+  run([manager.executable,...manager.args,'--filter','@aglit-ai/mobile-app...','install','--frozen-lockfile','--ignore-scripts'],source,env);
+  run([process.execPath,'-e',"require('./scripts/mobile/prepare-build-source.cjs').prepareBuildSource(process.cwd())"],source,env);
+  const pod=require('./ios-pod-command.cjs').iosPodCommand();if(execFileSync(pod,['--version'],{env,encoding:'utf8',timeout:60000}).trim()!=='1.16.2')throw Error('Pinned CocoaPods 1.16.2 required');
+  run([pod,'install','--deployment'],path.join(mobile,'ios'),env);
+  run([process.execPath,path.join(mobile,'scripts/build-staging-client.cjs'),'archive',out,'--registration',config.registration],source,env);
+  run([process.execPath,path.join(source,'scripts/deploy/ios-signing-keychain.cjs'),'--prepare','--output-dir',out],source,env);
+  run([process.execPath,path.join(mobile,'scripts/build-staging-client.cjs'),'export',out,'--registration',config.registration,'--signing',config.signing],source,env);
+  const receipt=validateReceipt(JSON.parse(fs.readFileSync(path.join(out,'staging-build.json'))),context.source);if(hash(fs.readFileSync(receipt.ipa))!==receipt.sha256)throw Error('Signed staging artifact changed');
+  writeNew(selection,{version:1,run:context.run,source:context.source,out,sha256:receipt.sha256});console.log('Pipeline selected genuine signed staging iOS candidate');return;
+ }
+ const selected=selectedForSubmit;if(selected.version!==1||selected.run!==context.run||selected.source!==context.source||!path.isAbsolute(selected.out||''))throw Error('Same-run staging candidate required');
+ const receipt=validateReceipt(JSON.parse(fs.readFileSync(path.join(selected.out,'staging-build.json'))),context.source);if(selected.sha256!==receipt.sha256||hash(fs.readFileSync(receipt.ipa))!==receipt.sha256)throw Error('Original signed staging artifact changed');
+ const identity=native.assertExportedIpaApnsEnvironment(receipt.ipa);if(identity.bundleId!==bundle||identity.version!==receipt.version||identity.build!==receipt.build)throw Error('Signed staging identity differs');
+ const journal=path.join(selected.out,'pipeline-upload.json');if(fs.existsSync(journal))throw Error('Preserve original upload outcome; inspect Apple before retry');
+ const existing=await client.get('/builds?filter[app]='+appId+'&filter[version]='+receipt.build+'&limit=200');if(!Array.isArray(existing.data)||existing.data.length)throw Error('Staging build collision or unconfirmed inventory');
+ const state={phase:'upload-starting',source:context.source,run:context.run,sha256:receipt.sha256};writeNew(journal,state);
+ try{await native.uploadToAppStore(receipt.ipa);state.phase='upload-command-succeeded';}catch(e){state.phase='upload-failed-or-uncertain';throw e;}finally{fs.writeFileSync(journal,JSON.stringify(state,null,2),{mode:0o600});}
+ process.argv=[process.execPath,path.join(__dirname,'deploy-ios.js'),...flags,'--output-dir',path.join(selected.out,'export')];await native.main();
+ state.phase='internal-testflight-completed';fs.writeFileSync(journal,JSON.stringify(state,null,2),{mode:0o600});console.log('Pipeline completed staging internal TestFlight distribution');
+}
+module.exports={validateContext,validateReceipt,main};
+if(require.main===module)main(process.argv[2]).catch(e=>{console.error(e.message);process.exitCode=e.exitCode||1;});
