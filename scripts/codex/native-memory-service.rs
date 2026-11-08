@@ -1,8 +1,8 @@
 //! Read-only native memory retrieval shared by desktop and the mobile C bridge.
 use std::path::PathBuf;
-use crate::backend::{MemoriesBackend, ReadMemoryRequest, SearchMatchMode, SearchMemoriesRequest};
+use crate::backend::{ListMemoriesRequest, MemoryEntryType, MemoriesBackend, ReadMemoryRequest, SearchMatchMode, SearchMemoriesRequest};
 use crate::local::LocalMemoriesBackend;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 #[derive(Deserialize)]
@@ -20,7 +20,18 @@ pub async fn dispatch(root: PathBuf, operation: &str, query: Value) -> Result<Va
     if !root.is_absolute() { return Err("Unsupported native memory request".into()); }
     let metadata = tokio::fs::symlink_metadata(&root).await.map_err(|_| "Memory root unavailable")?;
     if metadata.file_type().is_symlink() || !metadata.is_dir() { return Err("Memory root unavailable".into()); }
-    let backend = LocalMemoriesBackend::from_memory_root(root);
+    let backend = LocalMemoriesBackend::from_memory_root(root.clone());
+    if operation == "snapshot" {
+        if query.as_object().is_none_or(|value| !value.is_empty()) {
+            return Err("Invalid native memory snapshot request".into());
+        }
+        let first = capture_snapshot(&backend, &root).await?;
+        let second = capture_snapshot(&backend, &root).await?;
+        if first != second { return Err("Native memory changed during snapshot capture".into()); }
+        return serde_json::to_value(serde_json::json!({
+            "complete": true, "documents": second
+        })).map_err(|_| "Native memory snapshot response failed".into());
+    }
     match operation {
         "search" => {
             let args: Search = serde_json::from_value(query).map_err(|_| "Invalid memory search")?;
@@ -48,4 +59,76 @@ pub async fn dispatch(root: PathBuf, operation: &str, query: Value) -> Result<Va
         }
         _ => Err("Unsupported native memory operation".into()),
     }
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+struct SnapshotDocument {
+    path: String,
+    content: String,
+}
+
+/// List/read only the existing native memory namespace. A rejected, oversized
+/// or changing capture never produces a complete snapshot or deletion manifest.
+async fn capture_snapshot(
+    backend: &LocalMemoriesBackend,
+    root: &std::path::Path,
+) -> Result<Vec<SnapshotDocument>, String> {
+    let mut directories = vec![None::<String>];
+    let mut visited = std::collections::HashSet::new();
+    let mut documents = Vec::new();
+    let mut entries_seen = 0usize;
+    let mut pages_seen = 0usize;
+    let mut bytes = 0usize;
+    while let Some(directory) = directories.pop() {
+        if !visited.insert(directory.clone()) || visited.len() > 64 {
+            return Err("Native memory snapshot directory budget exceeded".into());
+        }
+        let mut cursor = None;
+        loop {
+            pages_seen += 1;
+            if pages_seen > 128 { return Err("Native memory snapshot page budget exceeded".into()); }
+            let listed = backend.list(ListMemoriesRequest {
+                path: directory.clone(), cursor: cursor.clone(), max_results: 200,
+            }).await.map_err(|_| "Native memory snapshot inventory failed")?;
+            for entry in listed.entries {
+                entries_seen += 1;
+                if entries_seen > 1024 { return Err("Native memory snapshot inventory budget exceeded".into()); }
+                match entry.entry_type {
+                    MemoryEntryType::Directory => directories.push(Some(entry.path)),
+                    MemoryEntryType::File => {
+                        if !entry.path.to_ascii_lowercase().ends_with(".md") { continue; }
+                        if documents.len() >= 256 { return Err("Native memory snapshot document budget exceeded".into()); }
+                        let file = root.join(&entry.path);
+                        let before = tokio::fs::symlink_metadata(&file).await.map_err(|_| "Native memory snapshot file unavailable")?;
+                        if !before.is_file() || before.file_type().is_symlink() || before.len() > 128 * 1024 {
+                            return Err("Native memory snapshot file denied".into());
+                        }
+                        let document = backend.read(ReadMemoryRequest {
+                            path: entry.path.clone(), line_offset: 1, max_lines: None,
+                            // A fixed bound at least as large as the maximum
+                            // UTF-8 file bytes prevents partial/token-marked copies.
+                            max_tokens: 128 * 1024,
+                        }).await.map_err(|_| "Native memory snapshot read failed")?;
+                        let after = tokio::fs::symlink_metadata(&file).await.map_err(|_| "Native memory snapshot changed")?;
+                        if document.truncated || document.content.len() as u64 != before.len()
+                            || !after.is_file() || after.file_type().is_symlink()
+                            || before.len() != after.len() || before.modified().ok() != after.modified().ok() {
+                            return Err("Native memory snapshot changed or is incomplete".into());
+                        }
+                        bytes += document.content.len();
+                        if bytes > 2 * 1024 * 1024 { return Err("Native memory snapshot byte budget exceeded".into()); }
+                        documents.push(SnapshotDocument { path: entry.path, content: document.content });
+                    }
+                }
+            }
+            if listed.truncated && listed.next_cursor.is_none() {
+                return Err("Native memory snapshot inventory incomplete".into());
+            }
+            if listed.next_cursor.is_none() { break; }
+            if listed.next_cursor == cursor { return Err("Native memory snapshot cursor repeated".into()); }
+            cursor = listed.next_cursor;
+        }
+    }
+    documents.sort_by(|left, right| left.path.cmp(&right.path));
+    Ok(documents)
 }

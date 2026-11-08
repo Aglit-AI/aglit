@@ -74,6 +74,7 @@ def main():
         for name,source in generated.items():
             expected=previous.get("sources",{}).get(str(source.relative_to(root)))
             target=upstream/name
+            if target.is_symlink(): raise RuntimeError("Preserve symbolic generated native source")
             if expected is None:
                 if target.exists(): raise RuntimeError("Preserve unexpected generated native source")
             elif not target.is_file() or target.is_symlink() or digest(target)!=expected:
