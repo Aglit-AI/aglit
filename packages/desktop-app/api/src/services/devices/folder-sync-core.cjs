@@ -11,6 +11,20 @@ const execFile = promisify(require('node:child_process').execFile);
 const {folderSyncRoot}=require('./folder-sync-storage.cjs');
 const {AglitDriveReplicaSourceConflict}=require('./aglit-project-drive.cjs');
 const BLOCK = 64 * 1024;
+const syncEngineTimingEnabled=process.env.NODE_ENV==='development'&&Boolean(process.env.AGLIT_DEV_SOURCE_ROOT);
+let syncEngineTimingWindow=0,syncEngineTimingCount=0;
+function reportSyncEnginePhase(phase,started,counts={}) {
+  if(!syncEngineTimingEnabled)return;
+  const elapsedMs=Math.round(performance.now()-started);
+  if(elapsedMs<1000&&!['peer-selection','request-started'].includes(phase))return;
+  const now=Date.now();if(now-syncEngineTimingWindow>=60000){syncEngineTimingWindow=now;syncEngineTimingCount=0;}
+  if(syncEngineTimingCount++>=24)return;
+  const event={phase,elapsedMs};
+  for(const key of ['offered','peers','selected','requestedBlocks','sentBlocks'])
+    if(Number.isSafeInteger(counts[key])&&counts[key]>=0&&counts[key]<=100000)event[key]=counts[key];
+  console.info('[FolderSyncEngineTiming]',event);
+}
+if(syncEngineTimingEnabled)console.info('[FolderSyncEngineTiming]',{phase:'engine-loaded',elapsedMs:0});
 const {deflateRawSync,inflateRawSync}=require('node:zlib');
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const id = value => typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(value) && value !== '.' && value !== '..';
@@ -256,7 +270,9 @@ class FolderSyncCore {
   }
   async locked(record,action) {
     const key=record.employeeId+'/'+record.folder.id,previous=this.locks.get(key)||Promise.resolve();
+    const queuedAt=syncEngineTimingEnabled?performance.now():0;
     const operation=previous.catch(()=>{}).then(async()=>{
+      reportSyncEnginePhase('queue-wait',queuedAt);
       await this.authorize(record.scope);
       const current=await this.shared(record.scope,record.folder.id);
       if(JSON.stringify(current)!==JSON.stringify(record))throw Error('Folder configuration changed');
@@ -268,7 +284,10 @@ class FolderSyncCore {
         document=new FolderDocument(bytes);this.documents.set(key,document);
       }
       const receipt=await json(location.receipt,{files:{}});receipt.files=Object.assign(Object.create(null),receipt.files||{});
-      return action({document,receipt,location,record,root:record.folder.path||location.source});
+      const context={document,receipt,location,record,root:record.folder.path||location.source};
+      if(!syncEngineTimingEnabled)return action(context);
+      const workStarted=performance.now();
+      try{return await action(context);}finally{reportSyncEnginePhase('locked-work',workStarted);} 
     });
     this.locks.set(key,operation);try{return await operation;}finally{if(this.locks.get(key)===operation)this.locks.delete(key);}
   }
@@ -591,9 +610,14 @@ class FolderSyncCore {
       const transfer=await this.locked(record,async context=>({want:await this.missingBlocks(record,context),blocks:await this.wireBlocks(context,peerWant)}));
       await this.reserve(data.length+this.blockBytes(transfer.blocks),true);
       if(JSON.stringify(await this.shared(record.scope,record.folder.id))!==JSON.stringify(record))throw Error('Folder configuration changed');
-      const response=await this.request({...record,folder:{...record.folder,source:peer}},'exchange',
+      const requestStarted=syncEngineTimingEnabled?performance.now():0;
+      const requestCounts={requestedBlocks:transfer.want.length,sentBlocks:transfer.blocks.length};
+      reportSyncEnginePhase('request-started',requestStarted,requestCounts);
+      let response;
+      try{response=await this.request({...record,folder:{...record.folder,source:peer}},'exchange',
         {folder_id:peer.folder_id,session_id:sessionId,offset,data:data.toString('base64'),complete,
-          want_blocks:transfer.want,blocks:transfer.blocks},authentication);
+          want_blocks:transfer.want,blocks:transfer.blocks},authentication);}
+      finally{reportSyncEnginePhase('request',requestStarted,requestCounts);} 
       if(typeof response.data!=='string'||typeof response.complete!=='boolean'||typeof response.idle!=='boolean'||response.data.length>174764||
         response.want_blocks!==undefined&&(!Array.isArray(response.want_blocks)||response.want_blocks.length>256||response.want_blocks.some(h=>!/^[a-f0-9]{64}$/.test(h))))throw Error('Invalid synchronization response');
       const bytes=Buffer.from(response.data,'base64');if(bytes.toString('base64')!==response.data||bytes.length>128*1024||!Number.isSafeInteger(received+bytes.length))throw Error('Invalid synchronization frame');
@@ -630,7 +654,9 @@ class FolderSyncCore {
     const record=await this.shared(scope,folderId),location=this.locations(scope.employeeId,folderId);
     try {
       let members,initialRevision;
-      await this.locked(record,async context=>{initialRevision=context.receipt.revision;await this.capture(record,context,resolvePaths);members=context.document.members();});
+      const captureStarted=syncEngineTimingEnabled?performance.now():0;
+      try{await this.locked(record,async context=>{initialRevision=context.receipt.revision;await this.capture(record,context,resolvePaths);members=context.document.members();});}
+      finally{reportSyncEnginePhase('capture',captureStarted);} 
       const unique=new Map();if(record.folder.source)unique.set(JSON.stringify(record.folder.source),record.folder.source);
       for(const member of members){if(member.device_id===scope.deviceId&&member.employee_id===scope.employeeId&&member.folder_id===folderId)continue;
         if(Object.hasOwn(member,'workspace_id')||!id(member.employee_id)||!id(member.folder_id)||!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(member.device_id||'')||!/^[a-f0-9]{64}$/.test(member.identity_fingerprint||''))throw Error('Invalid synchronized peer');
@@ -647,6 +673,7 @@ class FolderSyncCore {
       for(let i=0;i<Math.min(primary?1:2,others.length);i++)selected.push(others[(cursor+i)%others.length]);
       const nextCursor=others.length?(cursor+selected.length-(primary?1:0))%others.length:0;
       this.peerCursors.set(peerKey,nextCursor);
+      reportSyncEnginePhase('peer-selection',syncEngineTimingEnabled?performance.now():0,{offered:offered.length,peers:peers.length,selected:selected.length});
       const failures=[];let sourceFailure,connected=0,pending=selected.length<peers.length&&nextCursor!==0;
       for(const peer of selected){try{pending=await this.synchronize(record,peer,authentication)||pending;connected++;}catch(error){failures.push(error);if(peer===primary)sourceFailure=error;}}
       if(sourceFailure){await this.locked(record,async context=>{context.receipt.source_unavailable=true;await this.persist(context);});throw sourceFailure;}
