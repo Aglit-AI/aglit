@@ -36,7 +36,7 @@ try{
  $image=Hold $r.node $false $false;$imageLength=(Get-Item -LiteralPath $r.node).Length;Need ($imageLength-gt0-and$imageLength-le268435456)
  $nodeImage=[ordered]@{native=(Native $image);bytes=$imageLength;sha256=$image.Digest($imageLength)}
  if($r.mode-ceq'seal'){Need (($nodeImage|ConvertTo-Json -Depth 10 -Compress)-ceq($r.expectedNode|ConvertTo-Json -Depth 10 -Compress))}
- Need (@($r.sourceFiles).Count-eq13-and@($r.controls).Count-eq$(if($r.mode-ceq'preflight'){1}else{6}))
+ Need (@($r.sourceFiles).Count-eq17-and@($r.controls).Count-eq$(if($r.mode-ceq'preflight'){1}else{6}))
  foreach($q in @($r.sourceFiles)+@($r.controls)){
   Closed $q @('path','sha256');Need ($q.sha256-cmatch'^[a-f0-9]{64}$')
   $h=Hold $q.path $false ($q.path.StartsWith($r.capsule+'\',[StringComparison]::OrdinalIgnoreCase))
