@@ -424,14 +424,33 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
                       ? await sync.rename(existing!.id, requestedName, execution, controller.signal, values.team_id as string | undefined)
                       : await sync.initialize(requestedName, execution, controller.signal, values.team_id as string | undefined);
                     const current = () => { admit(input); assertProjectOwner(); if (controller.signal.aborted) throw Error('Project operation stopped'); };
-                    const followed = await followNativeProject(options.computer, folder, () => options.projectsChanged?.(), current, values.team_id as string | undefined);
-                    const local = followed.local; folders = followed.folders;
                     current();
-                    if (pending) await options.computer.promotePendingProject(pending.path, local.id, current);
-                    else await copy?.(local.path, current);
+                    if (!folder.account_group_id || !folder.enabled) throw Error('Project registration was not confirmed');
+                    options.projectsChanged?.();
+                    let local: {id:string;name:string;path:string;enabled:boolean} | undefined;
+                    let localReady = false;
+                    try {
+                      // Registration is already authoritative. A slow phone copy
+                      // must not turn its successful mutation into a creation error.
+                      folders = await options.computer.projectDirectories(values.team_id as string | undefined);
+                      current();
+                      local = folders.find(project => project.id === folder.account_group_id && project.enabled && project.name === folder.name);
+                      if (local) {
+                        if (pending) await options.computer.promotePendingProject(pending.path, local.id, current);
+                        else await copy?.(local.path, current);
+                        current(); localReady = true;
+                      }
+                    } catch { current(); /* Retain original source files and report the unfinished local step. */ }
                     current(); options.projectsChanged?.();
-                    data = {action:values.action,success:true,project_id:local.id,project_name:local.name,sync_enabled:true,
-                      selected:local.path,projects:[...new Set([local.path,...folders.filter(project=>project.enabled).map(project=>project.path)])],team_projects:folders};
+                    if (localReady && local) {
+                      data = {action:values.action,success:true,project_id:local.id,project_name:local.name,sync_enabled:true,
+                        selected:local.path,projects:[...new Set([local.path,...folders.filter(project=>project.enabled).map(project=>project.path)])],team_projects:folders};
+                    } else {
+                      data = {action:values.action,success:true,project_id:folder.account_group_id,project_name:folder.name,sync_enabled:true,
+                        sync_pending:true,selection_unavailable:true,selected:null,
+                        ...(pending || copy ? {import_pending:true} : {}),
+                        projects:[...new Set(folders.filter(project=>project.enabled).map(project=>project.path))],team_projects:folders};
+                    }
                   } finally { invalidationListeners.delete(cancel); }
                 } else {
                   const projects = folders.filter(folder => folder.enabled).map(folder => folder.path);

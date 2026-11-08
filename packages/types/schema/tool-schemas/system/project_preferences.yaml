@@ -32,6 +32,8 @@ $defs:
       project_id: {type: string}
       project_name: {type: string}
       sync_enabled: {type: boolean}
+      sync_pending: {type: boolean, description: 'Registration succeeded, but the local synced copy is not ready. Do not create another project; wait for foreground synchronization and refresh project preferences.'}
+      import_pending: {type: boolean, description: 'Original source files are retained, but their import into the synced local copy is unfinished. Reusing the same initialization name, path and team resumes its existing registration.'}
       selected: {type: [string, 'null']}
       selection_unavailable: {type: boolean}
       projects: {type: array, items: {type: string}}
