@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
-import { captureHotModuleGraph, planHotModuleReload, beginHotModuleReplacement, invalidateHotModules, type HotModuleGraph } from './hmr-module-graph';
+import { canonicalHotModulePath, captureHotModuleGraph, planHotModuleReload, beginHotModuleReplacement, invalidateHotModules, type HotModuleGraph } from './hmr-module-graph';
 import { RouterHotSwapRegistry } from './hmr-router-registry';
 import { RouteRegistry } from './src/utils/route-registry';
 import type { RouterFactoryEntry } from './src/server';
@@ -23,7 +23,7 @@ export function createRegisteredRouterReload(options: {
   decorate?: (entry: RouterFactoryEntry, router: any) => void;
 }) {
   let graph: HotModuleGraph = new Map();
-  const apiRoot = options.apiRoot.replace(/\\/g, '/');
+  const apiRoot = canonicalHotModulePath(options.apiRoot);
   return (files: string[]) => {
     graph = captureHotModuleGraph(graph);
     const plan = planHotModuleReload(files, graph,
