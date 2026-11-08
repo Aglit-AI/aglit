@@ -182,6 +182,7 @@ export function useAuthSession(props: any) {
     state => state.resetSelectedMainSection
   );
   const setShowNavDrawer = useMobileNavDrawerStore(state => state.setShowNavDrawer);
+  const webSessionSyncRequiresLoginRef = useRef(false);
 
   const updateAccessToken = useCallback(
     (token: string | null | undefined) => {
@@ -209,6 +210,7 @@ export function useAuthSession(props: any) {
       if (typeof beforeClearAuthState === 'function') {
         await beforeClearAuthState();
       }
+      webSessionSyncRequiresLoginRef.current = true;
       refreshTokenRef.current = null;
       accessExpiryRef.current = null;
       publicSessionIdRef.current = null;
@@ -373,6 +375,12 @@ export function useAuthSession(props: any) {
 
       accessExpiryRef.current = clampExpiryToFallbackWindow(expiresAt);
       setIsRestoringSession(false);
+      if (hasCookieBackedSession && webSessionSyncRequiresLoginRef.current) {
+        // A completed protected sign-in must replace the failed/revoked bootstrap,
+        // while ordinary authenticated refreshes keep the healthy document.
+        webSessionSyncRequiresLoginRef.current = false;
+        setWebViewReloadKey((version: number) => version + 1);
+      }
     },
     [
       accessExpiryRef,
@@ -388,6 +396,7 @@ export function useAuthSession(props: any) {
       setUserEmail,
       updateAccessToken,
       USER_EMAIL_STORAGE_KEY,
+      setWebViewReloadKey,
     ]
   );
 
@@ -585,6 +594,7 @@ export function useAuthSession(props: any) {
         if (publicSessionIdRef.current !== rejectedSessionId) return;
         // Public authentication expired; retain remote keys, selection and chats.
         // clearAuthState is a full sign-out and must not be used for this repair.
+        webSessionSyncRequiresLoginRef.current = true;
         publicSessionIdRef.current = null;
         csrfTokenRef.current = null;
         setIsPublicLoginRequired(true);
