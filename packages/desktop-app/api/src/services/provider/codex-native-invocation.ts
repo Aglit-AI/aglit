@@ -1423,6 +1423,12 @@ export const spawnCodexNativeInvocation = (initialOptions: CodexNativeInvocation
     if (harness) {
       nativeCommand.command = harness.command;
       nativeCommand.env.AGLIT_CODEX_FEDERATED_MEMORY = '1';
+      // This accepted owned harness supersedes the stock adapter's legacy
+      // memories=false override. Keep upstream root-session eligibility, leases
+      // and generation rules; never change the user's global Codex config.
+      nativeCommand.args.push('-c','features.memories=true',
+        '-c','memories.generate_memories=true','-c','memories.use_memories=true',
+        '-c','memories.dedicated_tools=true');
       memoryHarness = true;
     }
   }
