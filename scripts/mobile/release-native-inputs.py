@@ -448,6 +448,27 @@ def main():
         prune(cohorts, current)
         current.mkdir(exist_ok=True)
         (current / 'owner.json').write_text(json.dumps({'owner': OWNER, 'fingerprint': fingerprint}) + '\n')
+        if components and not args.reuse_failed_cargo_cache and not (current / 'manifest.json').exists():
+            # Reuse only public Cargo downloads from the admitted completed cohort.
+            # APFS clones remain independent on write; no compiled object, patched
+            # upstream checkout, root Cargo config, credential or cache DB is copied.
+            downloads = prior / 'cargo-cache'
+            seeded = []
+            for relative in ['registry', 'git/db']:
+                source = downloads / relative
+                destination = current / 'cargo-cache' / relative
+                if source.exists():
+                    if downloads.is_symlink() or source.is_symlink() or source.resolve() != source or not source.is_dir() or source.stat().st_uid != os.getuid() or destination.exists():
+                        raise RuntimeError('Owned independent Cargo download seed required')
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    subprocess.run(['/bin/cp', '-cRP', str(source), str(destination)], check=True)
+                    seeded.append(relative)
+            if seeded:
+                (current / 'cargo-download-seed.json').write_text(json.dumps({
+                    'sourceManifest': components['sourceManifest'],
+                    'sourceManifestSha256': components['sourceManifestSha256'],
+                    'directories': seeded, 'method': 'APFS copy-on-write clone',
+                    'scope': 'Public registry and Git object downloads only; native code rebuilt and inspected'}) + '\n')
         if args.reuse_failed_cargo_cache:
             previous = args.reuse_failed_cargo_cache.absolute()
             if previous != previous.resolve() or previous.parent != cohorts or previous == current or not owned_cohort(previous) or (previous / 'manifest.json').exists() or pinned(previous):
