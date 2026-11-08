@@ -89,20 +89,28 @@ def main():
         # matches and Cargo's exact deterministic workspace-version edit is all
         # that changed. Dependency URLs, hashes and versions remain pinned.
         patch_matches=previous.get("patchSha256")==hashlib.sha256(patch).hexdigest()
-        if not patch_matches and lock.read_bytes()==normalized_lock:
+        lock_bytes=lock.read_bytes()
+        equivalent_lock=lock_bytes.replace(b"\r\n",b"\n") if os.name=="nt" else lock_bytes
+        if not patch_matches and equivalent_lock==normalized_lock:
             without_lock=subprocess.check_output(["git","-C",str(upstream),"diff","--binary","HEAD","--",".",":(exclude)codex-rs/Cargo.lock"])
             patch_matches=previous.get("patchSha256")==hashlib.sha256(without_lock).hexdigest()
         if previous.get("revision") != release["revision"] or not patch_matches or set(untracked)-set(generated)-{marker.name}:
             raise RuntimeError("Native source changed; preserve existing build and inspect the source receipt")
+        legacy_generated_line_endings=False
         for name,source in generated.items():
             expected=previous.get("sources",{}).get(source.relative_to(root).as_posix())
             target=upstream/name
             if target.is_symlink(): raise RuntimeError("Preserve symbolic generated native source")
             if expected is None:
                 if target.exists(): raise RuntimeError("Preserve unexpected generated native source")
-            elif not target.is_file() or target.is_symlink() or digest(target)!=expected:
+            elif not target.is_file() or target.is_symlink():
                 raise RuntimeError("Generated native source changed; preserve the existing build")
-        if previous.get("sources") != source_hashes:
+            elif digest(target)!=expected:
+                raw=target.read_bytes()
+                if os.name!="nt" or b"\r\n" not in raw or hashlib.sha256(raw.replace(b"\r\n",b"\n")).hexdigest()!=expected:
+                    raise RuntimeError("Generated native source changed; preserve the existing build")
+                legacy_generated_line_endings=True
+        if previous.get("sources") != source_hashes or legacy_generated_line_endings:
             if not args.refresh_owned_source:
                 raise RuntimeError("New source requires --refresh-owned-source after the previous native writer closes")
             changed=subprocess.check_output(["git","-C",str(upstream),"diff","--name-only","HEAD"],text=True).splitlines()
@@ -125,9 +133,22 @@ def main():
             marker.unlink()
     if not marker.exists():
         runpy.run_path(str(root/"scripts/codex/patch-native-memories.py"))["apply"](upstream,root)
+        for name,source in generated.items():
+            target=upstream/name
+            if not target.is_file() or target.is_symlink():
+                raise RuntimeError("Preserve unexpected generated native source")
+            raw=target.read_bytes()
+            canonical=source.read_bytes()
+            if raw!=canonical:
+                if os.name!="nt" or raw.replace(b"\r\n",b"\n")!=canonical:
+                    raise RuntimeError("Generated native source differs from canonical input")
+                target.write_bytes(canonical)
         original_lock=subprocess.check_output(["git","-C",str(upstream),"show","HEAD:codex-rs/Cargo.lock"])
         lock=upstream/"codex-rs/Cargo.lock"
-        if lock.is_symlink() or not lock.is_file() or lock.read_bytes()!=original_lock:
+        if lock.is_symlink() or not lock.is_file():
+            raise RuntimeError("Preserve unexpected native workspace lock")
+        raw=lock.read_bytes()
+        if (raw.replace(b"\r\n",b"\n") if os.name=="nt" else raw)!=original_lock:
             raise RuntimeError("Preserve unexpected native workspace lock")
         lock.write_bytes(normalized_workspace_lock(original_lock,release["version"]))
         patch=subprocess.check_output(["git","-C",str(upstream),"diff","--binary","HEAD"])
