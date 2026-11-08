@@ -10,6 +10,15 @@ function current(name=process.env.AGLIT_CLI_ENVIRONMENT||'production'){
  return Object.freeze({name,identity:identities[name]||null,rootName:name==='production'?'Aglit Computer Use':'Aglit Computer Use ('+(name==='dev'?'Dev':'Staging')+')',profileName:name==='production'?'profile':identities[name].profileName,productName:name==='production'?'Aglit AI':identities[name].productName,appId:name==='production'?'ai.aglit.desktop':identities[name].appId});
 }
 function configure(selected){
+ // npm changes the public bin name, not process.argv[1] (which still names aglit.cjs).
+ // Resolve the default from that package's own manifest before selecting a profile.
+ if(selected===undefined&&!process.env.AGLIT_CLI_ENVIRONMENT){
+  const manifest=JSON.parse(fs.readFileSync(path.join(__dirname,'../package.json'),'utf8'));
+  if(Object.hasOwn(manifest.bin||{},'aglit-staging')){
+   if(Object.keys(manifest.bin).length!==1||manifest.bin['aglit-staging']!=='bin/aglit.cjs')throw Error('Staging CLI launcher metadata differs');
+   selected='staging';
+  }
+ }
  if(selected!==undefined){
   if(!['production','dev','staging'].includes(selected))throw Error('CLI environment must be production, dev or staging');
   if(process.env.AGLIT_CLI_ENVIRONMENT&&process.env.AGLIT_CLI_ENVIRONMENT!==selected)throw Error('CLI environment conflicts with its launcher');
