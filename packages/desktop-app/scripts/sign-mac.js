@@ -5,6 +5,21 @@ const signingRoot = path.dirname(require.resolve('app-builder-lib', { paths: [bu
 const { signAsync } = require(require.resolve('@electron/osx-sign', { paths: [signingRoot] }));
 
 module.exports = async function signMac(options) {
+  // Remove Swift debugger paths before signatures and signed-input custody.
+  // Keep release privacy inspection unchanged; never touch vendor helpers.
+  if (options.platform === 'darwin') {
+    const fs = require('node:fs');
+    const { execFileSync } = require('node:child_process');
+    for (const name of ['sdk-xpc-client', 'aglit-sdk-extension', 'camera-capture-helper']) {
+      const file = path.join(options.app, 'Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/bin', name);
+      if (!fs.existsSync(file)) continue;
+      const stat = fs.lstatSync(file);
+      if (!stat.isFile() || stat.isSymbolicLink() || stat.uid !== process.getuid()) {
+        throw new Error('Owned native helper required for release debug cleanup');
+      }
+      execFileSync('/usr/bin/strip', ['-S', file], { stdio: ['ignore', 'pipe', 'pipe'] });
+    }
+  }
   // Developer ID builds do not require automatic provisioning-profile discovery.
   // That scan stats unrelated cwd entries, including optional runtime links.
   // Explicit profiles and Mac App Store signing retain the signer's normal path.
