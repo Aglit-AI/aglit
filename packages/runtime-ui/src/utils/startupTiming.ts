@@ -8,8 +8,31 @@ const rounded = (value: number) => Math.round(value);
 
 /** Uses the existing private-development reporter; never records API URLs or payloads. */
 export function startStartupTiming(): void {
-  if (installed || typeof window === 'undefined' || !(window as ReporterWindow).__AGLIT_REPORT_STARTUP_ERROR__) return;
+  if (installed || typeof window === 'undefined') return;
   installed = true;
+  // Record on the renderer's own clock: a delayed native debugging response
+  // must not inflate the time at which the user could actually type.
+  let usableObserver: MutationObserver | undefined;
+  let usableDeadline: ReturnType<typeof setTimeout> | undefined;
+  const noteUsableScreen = () => {
+    if (!document.querySelector('button[aria-label="Select employee"]') ||
+        !document.querySelector('[contenteditable="true"][aria-label="Message composer"], textarea[aria-label="Message composer"]')) return;
+    usableObserver?.disconnect();
+    clearTimeout(usableDeadline);
+    reportStartupTiming('First usable screen');
+    console.info('[bootstrap] First usable screen', { durationMs: rounded(performance.now()) });
+  };
+  usableObserver = new MutationObserver(noteUsableScreen);
+  usableObserver.observe(document.documentElement, {
+    childList: true, subtree: true, attributes: true,
+    attributeFilter: ['aria-label', 'contenteditable'],
+  });
+  usableDeadline = setTimeout(() => usableObserver?.disconnect(), 60_000);
+  window.addEventListener('pagehide', () => {
+    usableObserver?.disconnect();
+    clearTimeout(usableDeadline);
+  }, { once: true });
+  noteUsableScreen();
   performance.setResourceTimingBufferSize?.(2000);
   if (typeof PerformanceObserver !== 'undefined' && PerformanceObserver.supportedEntryTypes?.includes('longtask')) {
     observer = new PerformanceObserver(list => {
@@ -25,9 +48,9 @@ export function startStartupTiming(): void {
 
 export function reportStartupTiming(stage: string, startedAt?: number): void {
   if (typeof window === 'undefined') return;
+  performance.mark(`aglit-startup:${stage}`);
   const report = (window as ReporterWindow).__AGLIT_REPORT_STARTUP_ERROR__;
   if (!report) return;
-  performance.mark(`aglit-startup:${stage}`);
   const assets = (performance.getEntriesByType('resource') as PerformanceResourceTiming[])
     .flatMap(entry => {
       let path: string;
