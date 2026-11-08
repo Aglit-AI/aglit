@@ -6,8 +6,18 @@ const windows=process.platform==='win32';
 function powershell(script, extra={}) {
  return JSON.parse(execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',"$ErrorActionPreference='Stop';"+script],{encoding:'utf8',windowsHide:true,timeout:15000,env:{...process.env,...extra}}).trim()||'[]');
 }
-function listenerPids(port=receipt.ports[0]){
- if(windows)return [...new Set(powershell("ConvertTo-Json -Compress -InputObject @(Get-NetTCPConnection -State Listen -LocalPort $env:AGLIT_WATCH_PORT -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess)",{AGLIT_WATCH_PORT:String(port)}))];
+// One fresh OS snapshot per ownership check. Never cache it across mutations.
+function nativeMetadata(){
+ const value=powershell("$aglitWatchPorts=@($env:AGLIT_WATCH_PORTS.Split(',')|ForEach-Object {[int]$_});$aglitWatchNative=@(Get-CimInstance Win32_Process|Where-Object {$_.ExecutablePath -eq $env:AGLIT_WATCH_EXECUTABLE}|Select-Object ProcessId,ExecutablePath,CommandLine);$aglitWatchListeners=@(Get-NetTCPConnection -State Listen -LocalPort $aglitWatchPorts -ErrorAction SilentlyContinue|Select-Object LocalPort,OwningProcess);[ordered]@{native=$aglitWatchNative;listeners=$aglitWatchListeners}|ConvertTo-Json -Compress -Depth 3",
+  {AGLIT_WATCH_EXECUTABLE:receipt.executable,AGLIT_WATCH_PORTS:receipt.ports.join(',')});
+ if(!value||Object.keys(value).sort().join(',')!=='listeners,native'||!Array.isArray(value.native)||!Array.isArray(value.listeners)||
+    value.native.some(row=>!Number.isSafeInteger(row.ProcessId)||row.ProcessId<1)||
+    value.listeners.some(row=>!receipt.ports.includes(row.LocalPort)||!Number.isSafeInteger(row.OwningProcess)||row.OwningProcess<1))
+  throw Error('Complete native ownership metadata required; existing processes preserved');
+ return value;
+}
+function listenerPids(port=receipt.ports[0],metadata){
+ if(windows){if(metadata)return [...new Set(metadata.listeners.filter(row=>row.LocalPort===port).map(row=>row.OwningProcess))];return [...new Set(powershell("ConvertTo-Json -Compress -InputObject @(Get-NetTCPConnection -State Listen -LocalPort $env:AGLIT_WATCH_PORT -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess)",{AGLIT_WATCH_PORT:String(port)}))];}
  try{return [...new Set(execFileSync(process.platform==='darwin'?'/usr/sbin/lsof':'lsof',['-nP','-a','-iTCP:'+port,'-sTCP:LISTEN','-t'],{encoding:'utf8',timeout:5000}).trim().split(/\s+/).filter(Boolean).map(Number))];}catch(error){if(error.status===1)return [];throw error;}
 }
 const {values}=parseArgs({options:{root:{type:'string'},'reload-native':{type:'boolean',default:false},'inspect-profile':{type:'boolean',default:false},once:{type:'boolean',default:false}}});
@@ -25,7 +35,7 @@ const config=path.join(root,'profile/ipc/sdk-ipc.json');
 const log=value=>console.log('[source-watch] '+new Date().toISOString()+' '+value);
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 if(values['inspect-profile']){
- void (async()=>{const state=await replacementAdmission();const originals=originalPids(),listeners=listenerPids();
+ void (async()=>{const {state,metadata}=await replacementAdmission(true);const originals=originalPids(metadata),listeners=listenerPids(undefined,metadata);
   console.log(JSON.stringify({source,profile:receipt.profile,pid:state?.pid,busy:state?.busy,originalPids:originals,listenerPids:listeners,ready:Boolean(state&&originals.includes(state.pid)&&listeners.length===1&&listeners[0]===state.pid)}));
  })().catch(error=>{console.error(error.message);process.exitCode=1;});
 }else startWatcher();
@@ -226,7 +236,7 @@ async function rebuild(){if(running||closing)return;running=true;pending=false;
    if(values.once)launcher.unref();
   }
   const deadline=Date.now()+90000;let ready=false,windowRestoredDuringStartup=false;
-  while(Date.now()<deadline&&!closing){const state=await current(true);if(state){const owners=listenerPids();if(state.sourceEntry!==path.join(directory,'desktop-app/electron/main.js')||owners.length!==1||owners[0]!==state.pid){await wait(1000);continue;}
+  while(Date.now()<deadline&&!closing){const {state,metadata}=await inspectCurrent(true);if(state){const owners=listenerPids(undefined,metadata);if(state.sourceEntry!==path.join(directory,'desktop-app/electron/main.js')||owners.length!==1||owners[0]!==state.pid){await wait(1000);continue;}
    // Show the already-requested window as soon as its exact native owner can
    // answer. Waiting for renderer readiness first throttles its hidden load.
    if(originalWindow?.mode==='headed'&&!windowRestoredDuringStartup){
@@ -274,22 +284,35 @@ else log('Automatic generation replacement disabled. Registered source-API paths
 });
 
 }
-async function current(starting=false){try{const state=await control(config,'update-status');if(state.supported!==true||!Number.isSafeInteger(state.pid)||typeof state.busy!=='boolean')throw Error('Invalid source update status');const originals=originalPids();if(originals.length!==1||originals[0]!==state.pid)throw Error('Native control process differs');return state;}catch(error){const originals=originalPids();const occupied=receipt.ports.flatMap(port=>listenerPids(port));if(occupied.some(pid=>!originals.includes(pid)))throw Error('Unknown source listener owner; existing processes preserved');if(originals.length&&!starting)throw Error('Source control unavailable; existing process preserved');return null;}}
-function originalPids(){
+async function inspectCurrent(starting=false){
+ let state,controlFailed=false;
+ try{state=await control(config,'update-status');if(state.supported!==true||!Number.isSafeInteger(state.pid)||typeof state.busy!=='boolean')throw Error('Invalid source update status');}
+ catch{controlFailed=true;}
+ // Query after the asynchronous control reply, so this check has fresh facts.
+ const metadata=windows?nativeMetadata():undefined,originals=originalPids(metadata);
+ if(!controlFailed&&(originals.length!==1||originals[0]!==state.pid))controlFailed=true;
+ if(!controlFailed)return {state,metadata};
+ const occupied=receipt.ports.flatMap(port=>listenerPids(port,metadata));
+ if(occupied.some(pid=>!originals.includes(pid)))throw Error('Unknown source listener owner; existing processes preserved');
+ if(originals.length&&!starting)throw Error('Source control unavailable; existing process preserved');
+ return {state:null,metadata};
+}
+async function current(starting=false){return (await inspectCurrent(starting)).state;}
+function originalPids(metadata){
  const expected=[receipt.executable,path.join(root,'source-app'),'--computer-use'].join(' ');
  if(windows){
-  const rows=powershell("ConvertTo-Json -Compress -InputObject @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq $env:AGLIT_WATCH_EXECUTABLE } | Select-Object ProcessId,ExecutablePath,CommandLine)",{AGLIT_WATCH_EXECUTABLE:receipt.executable});
+  const rows=metadata?metadata.native:powershell("ConvertTo-Json -Compress -InputObject @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq $env:AGLIT_WATCH_EXECUTABLE } | Select-Object ProcessId,ExecutablePath,CommandLine)",{AGLIT_WATCH_EXECUTABLE:receipt.executable});
   return rows.filter(row=>typeof row.ExecutablePath==='string'&&path.resolve(row.ExecutablePath).toLowerCase()===receipt.executable.toLowerCase()&&
    typeof row.CommandLine==='string'&&row.CommandLine.replace(/"/g,'').trim().toLowerCase()===expected.toLowerCase()).map(row=>Number(row.ProcessId));
  }
  return execFileSync('/bin/ps',['-ww','-axo','pid=,args='],{encoding:'utf8'}).split('\n').flatMap(row=>{const match=/^\s*(\d+)\s+(.+)$/.exec(row);return match&&match[2]===expected?[Number(match[1])]:[];});
 }
 
-async function replacementAdmission(){
- const state=await current();
+async function replacementAdmission(withMetadata=false){
+ const inspected=await inspectCurrent(),{state,metadata}=inspected;
  for(const port of receipt.ports){
-  const listeners=listenerPids(port);
+  const listeners=listenerPids(port,metadata);
   if(listeners.some(pid=>pid!==state?.pid))throw Error('Unknown source listener owner; existing processes preserved');
  }
- return state;
+ return withMetadata?inspected:state;
 }
