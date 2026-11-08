@@ -225,10 +225,18 @@ async function rebuild(){if(running||closing)return;running=true;pending=false;
    launcher.on('error',e=>log('Launch failed: '+e.message));
    if(values.once)launcher.unref();
   }
-  const deadline=Date.now()+90000;let ready=false;
-  while(Date.now()<deadline&&!closing){const state=await current(true);if(state){const owners=listenerPids();if(state.sourceEntry!==path.join(directory,'desktop-app/electron/main.js')||owners.length!==1||owners[0]!==state.pid){await wait(1000);continue;}const descriptor=JSON.parse(fs.readFileSync(config,'utf8'));let response;try{response=await fetch(descriptor.httpBaseUrl+'/system/security/remote-sessions',{headers:{'x-aglit-sdk-authorization':descriptor.token},signal:AbortSignal.timeout(5000)});}catch{await wait(1000);continue;}if(!response.ok){await wait(1000);continue;}ready=true;log('Running watched generation PID '+state.pid+' from '+directory);break;}await wait(1000);}
+  const deadline=Date.now()+90000;let ready=false,windowRestoredDuringStartup=false;
+  while(Date.now()<deadline&&!closing){const state=await current(true);if(state){const owners=listenerPids();if(state.sourceEntry!==path.join(directory,'desktop-app/electron/main.js')||owners.length!==1||owners[0]!==state.pid){await wait(1000);continue;}
+   // Show the already-requested window as soon as its exact native owner can
+   // answer. Waiting for renderer readiness first throttles its hidden load.
+   if(originalWindow?.mode==='headed'&&!windowRestoredDuringStartup){
+    const restored=await control(config,'window',{mode:'headed'});
+    if(restored.mode!=='headed'||restored.windowVisible!==true)throw Error('Replacement window visibility pending');
+    windowRestoredDuringStartup=true;log('Restored headed window during native startup');
+   }
+   const descriptor=JSON.parse(fs.readFileSync(config,'utf8'));let response;try{response=await fetch(descriptor.httpBaseUrl+'/system/security/remote-sessions',{headers:{'x-aglit-sdk-authorization':descriptor.token},signal:AbortSignal.timeout(5000)});}catch{await wait(1000);continue;}if(!response.ok){await wait(1000);continue;}ready=true;log('Running watched generation PID '+state.pid+' from '+directory);break;}await wait(1000);}
   if(!ready)throw Error('Replacement readiness pending; inspect source startup logs');
-  if(originalWindow?.mode==='headed'){
+  if(originalWindow?.mode==='headed'&&!windowRestoredDuringStartup){
    const restored=await control(config,'window',{mode:'headed'});
    if(restored.mode!=='headed'||restored.windowVisible!==true)throw Error('Replacement window visibility pending');
    log('Restored headed window after native reload');
