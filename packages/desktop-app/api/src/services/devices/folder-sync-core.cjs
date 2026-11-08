@@ -236,6 +236,8 @@ class FolderSyncCore {
   }
   async scan(record,knownPaths=[]) {
     const folder=record.folder, root=path.resolve(folder.path); let names=[];
+    const inventoryStarted=syncEngineTimingEnabled?performance.now():0;
+    let pathAdmissionMs=0,contentReadMs=0,contentHashMs=0;
     try {
       // Local compiler metadata must not change a projection's sync inventory.
       if(await fs.stat(path.join(root,'.dev/folder-sync-git-projection.json')).then(()=>true,error=>{if(error.code==='ENOENT')return false;throw error;}))throw Error('Filesystem projection inventory');
@@ -252,25 +254,37 @@ class FolderSyncCore {
       }};
       await walk(root);
     }
+    reportSyncEnginePhase('scan-inventory',inventoryStarted);
     names=[...new Set([...names,...knownPaths])];
     const files=[], seen=new Set();
     for(const name of names.sort()) {
       if(ignored(name,folder.excludes))continue; relative(name);
       const folded=name.normalize('NFC').toLowerCase(); if(seen.has(folded))throw Error('Folder contains filenames that conflict across operating systems'); seen.add(folded);
       let file,stat;
+      const pathStarted=syncEngineTimingEnabled?performance.now():0;
       try {file=await sourceFile(root,name,folder.excludes);stat=await fs.lstat(file);}catch(error){if(error.code==='ENOENT')continue;throw error;}
+      finally{if(syncEngineTimingEnabled)pathAdmissionMs+=performance.now()-pathStarted;}
       if(!stat.isFile()||stat.isSymbolicLink())throw Error('Only regular source files can synchronize');
       const key=root+'\0'+name, signature=[stat.size,stat.mtimeMs,stat.ctimeMs,stat.ino].join(':');
       let item=this.cache.get(key);
       if(item?.signature!==signature) {
+        const readStarted=syncEngineTimingEnabled?performance.now():0;
         const {bytes}=await readRegular(file); const blocks=[];
+        if(syncEngineTimingEnabled)contentReadMs+=performance.now()-readStarted;
+        const hashStarted=syncEngineTimingEnabled?performance.now():0;
         for(let offset=0;offset<bytes.length;offset+=BLOCK)blocks.push(hash(bytes.subarray(offset,offset+BLOCK)));
         item={signature,file:{path:name,size:bytes.length,hash:hash(bytes),blocks,executable:(stat.mode&0o111)!==0}};
+        if(syncEngineTimingEnabled)contentHashMs+=performance.now()-hashStarted;
         this.cache.set(key,item);
       }
       files.push(item.file);
     }
     if(this.cache.size>100000)this.cache.clear();
+    if(syncEngineTimingEnabled){
+      reportSyncEnginePhase('scan-path-admission',performance.now()-pathAdmissionMs);
+      reportSyncEnginePhase('scan-content-read',performance.now()-contentReadMs);
+      reportSyncEnginePhase('scan-content-hash',performance.now()-contentHashMs);
+    }
     return {files,revision:hash(JSON.stringify(files))};
   }
   async locked(record,action) {
