@@ -3,6 +3,7 @@ import { RuntimeApiEndpoint, type RuntimeApi } from '@aglit-ai/types';
 import { isMobileNativeRuntimeView } from '../../../api/private-native-runtime';
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { Dialog } from '../../Dialog';
+import { PhoneFolderSyncSettings } from '../../settings/PhoneFolderSyncSettings';
 import { folderSyncConfiguration, folderSyncStatusLabels } from '../../settings/folderSyncSettings';
 import { projectName } from './projectDirectory';
 
@@ -10,8 +11,8 @@ const button = 'rounded-lg border border-neutral-200 px-3 py-2 text-xs text-neut
 type Props = { employeeId: string; teamId?: string; teamName?: string; path: string; onClose(): void; onSaved(enabled: boolean): void };
 export function ProjectSyncDialog(props: Props) {
   if (isMobileNativeRuntimeView()) return <Dialog isOpen onClose={props.onClose} title={`Sync ${projectName(props.path)}`} maxWidth="lg"
-    description="Projects created inside this phone’s mini computer can be used for local chats. Sharing these local folders across devices isn’t supported yet.">
-    <p className="text-sm leading-6 text-neutral-600">Connect to a computer to manage this team’s project sync. Local phone projects remain on this phone.</p>
+    description="Manage the project copies on this phone. Stopping a copy retains its files and recovery history; other computers keep syncing.">
+    <PhoneFolderSyncSettings employeeId={props.employeeId} folders={[]} sourceInventoryKnown={false} />
   </Dialog>;
   return <ConnectedProjectSyncDialog {...props} />;
 }
