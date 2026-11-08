@@ -457,12 +457,16 @@ pub struct NativeMemoryIdlePermit {
 static NATIVE_IDLE_MEMORY: std::sync::OnceLock<NativeMemoryIdlePermit> = std::sync::OnceLock::new();
 impl NativeMemoryIdlePermit {
     fn same_path(a:&std::path::Path,b:&std::path::Path)->bool {
-        // std::fs canonicalization uses the Windows extended prefix, while
-        // Node and dunce return conventional paths for the same original file.
-        // dunce simplifies only safe equivalent prefixes, never reparse targets.
+        // Compare existing files in the OS canonical format. dunce deliberately
+        // retains extended prefixes beyond MAX_PATH, so simplifying just one
+        // representation cannot establish equality for a long original rollout.
         if cfg!(windows){
-            dunce::simplified(a).to_string_lossy().to_lowercase()
-                ==dunce::simplified(b).to_string_lossy().to_lowercase()
+            if a.components().chain(b.components()).any(|part|
+                matches!(part,std::path::Component::ParentDir|std::path::Component::CurDir)) {return false;}
+            match (std::fs::canonicalize(a),std::fs::canonicalize(b)) {
+                (Ok(a),Ok(b))=>a.to_string_lossy().to_lowercase()==b.to_string_lossy().to_lowercase(),
+                _=>false,
+            }
         }else{a==b}
     }
     fn clock() -> Result<u64,String> {
@@ -471,7 +475,9 @@ impl NativeMemoryIdlePermit {
     }
     fn read_owned(file: &std::path::Path, limit: u64, private: bool) -> Result<Vec<u8>,String> {
         let denied=||"Original native idle-memory authority unavailable".to_string();
-        if !file.is_absolute() || !dunce::canonicalize(file).ok().is_some_and(|p|Self::same_path(&p,file))
+        if !file.is_absolute()
+            || file.components().any(|part|matches!(part,std::path::Component::ParentDir|std::path::Component::CurDir))
+            || !dunce::canonicalize(file).ok().is_some_and(|p|Self::same_path(&p,file))
             || !file.parent().is_some_and(|p|p.ancestors().all(|a|std::fs::symlink_metadata(a)
                 .is_ok_and(|m|m.is_dir()&&!NativeMemoryConsolidationScope::redirect(&m)))) { return Err(denied()); }
         let before=std::fs::symlink_metadata(file).map_err(|_|denied())?;
@@ -512,8 +518,12 @@ impl NativeMemoryIdlePermit {
         let rollout=std::path::PathBuf::from(value["rolloutPath"].as_str().ok_or_else(denied)?);
         let sessions=home.join("sessions");
         let contained=if cfg!(windows){
-            dunce::simplified(&rollout).to_string_lossy().to_lowercase()
-                .starts_with(&(dunce::simplified(&sessions).to_string_lossy().to_lowercase()+"\\"))
+            // Both paths must exist and identify the original physical ancestry;
+            // do not infer containment from a stripped or lexical path prefix.
+            match (std::fs::canonicalize(&rollout),std::fs::canonicalize(&sessions)) {
+                (Ok(rollout),Ok(sessions))=>rollout.starts_with(&sessions),
+                _=>false,
+            }
         }else{rollout.starts_with(&sessions)};
         if !contained || rollout.extension().and_then(|x|x.to_str())!=Some("jsonl") {return Err(denied());}
         let rollout_bytes=Self::read_owned(&rollout,32*1024*1024,false)?;
