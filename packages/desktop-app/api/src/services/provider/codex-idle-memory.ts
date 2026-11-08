@@ -73,7 +73,14 @@ async function run(storage: FileStorageManager, entry: Entry) {
   await assertCurrent(storage, entry);
   // A real live owner remains responsible for its home; never create a second writer.
   const { hasOwnedCodexHistoryOwner } = await import('./codex-native-invocation');
-  if (hasOwnedCodexHistoryOwner(r.sessionId, r.employeeId, r.codexHome)) throw Error('Original native chat remains resident');
+  if (!resolveCodexMemoryHarness(storage.userDataPath)) throw Error('Qualified native memory workflow unavailable');
+  if (hasOwnedCodexHistoryOwner(r.sessionId, r.employeeId, r.codexHome)) {
+    const { ProviderProcessManagerService } = await import('./provider-process-manager-service');
+    await container.resolve(ProviderProcessManagerService).retireIdleNativeHistoryOwner({
+      home:r.codexHome,employeeId:r.employeeId,threadId:r.threadId});
+    await assertCurrent(storage,entry);
+    if(hasOwnedCodexHistoryOwner(r.sessionId,r.employeeId,r.codexHome))throw Error('Original native chat remains active');
+  }
   await withColdCodexHistoryHome(r.codexHome, async () => {
     await assertCurrent(storage, entry);
     if (hasOwnedCodexHistoryOwner(r.sessionId, r.employeeId, r.codexHome)) throw Error('Original native chat remains resident');
