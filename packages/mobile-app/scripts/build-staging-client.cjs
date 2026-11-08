@@ -37,6 +37,24 @@ function inspect(output, registration) {
   Object.assign(env,{CI:'1',LANG:'en_US.UTF-8',LC_ALL:'en_US.UTF-8',RCT_NO_LAUNCH_PACKAGER:'1',RAYON_NUM_THREADS:'1'});
   return {receipt,source,mobile,ios,application,env};
 }
+function nativeInputProof(args) {
+  const flag=args.find(value=>value.startsWith('AGLIT_MOBILE_CODEX_LDFLAGS='));
+  const library=/^AGLIT_MOBILE_CODEX_LDFLAGS="([^"\r\n]+)"(?: |$)/.exec(flag??'')?.[1];
+  if(!library||!path.isAbsolute(library))throw Error('Original device-native Codex library required');
+  const cohort=path.resolve(path.dirname(library),'../../..');
+  if(!/^[a-f0-9]{64}$/.test(path.basename(cohort))||cohort!==path.join(os.homedir(),'.aglit-ai/pipelines/mobile-native-ios/cohorts',path.basename(cohort))||fs.realpathSync(cohort)!==cohort)throw Error('Original owned device-native cohort required');
+  const file=path.join(cohort,'manifest.json'),manifest=readJson(file),bytes=fs.readFileSync(file);
+  if(manifest.owner!=='aglit-mobile-release-native-v1'||manifest.fingerprint!==path.basename(cohort)||JSON.stringify(manifest.xcodebuildArgs)!==JSON.stringify(args)||manifest.artifacts?.codex?.path!==library)throw Error('Native archive inputs changed');
+  for(const artifact of Object.values(manifest.artifacts)){
+    const stat=fs.lstatSync(artifact.path);
+    if(!stat.isFile()||stat.isSymbolicLink()||stat.uid!==process.getuid()||stat.size!==artifact.bytes)throw Error('Original native artifact required');
+    const fd=fs.openSync(artifact.path,'r'),hash=crypto.createHash('sha256'),buffer=Buffer.alloc(1024**2);
+    try{let count;while((count=fs.readSync(fd,buffer,0,buffer.length,null))>0)hash.update(buffer.subarray(0,count));}
+    finally{fs.closeSync(fd);}
+    if(hash.digest('hex')!==artifact.sha256)throw Error('Native archive artifact changed');
+  }
+  return {bytes,receipt:{kind:'aglit-staging-device-native-inputs-v1',fingerprint:manifest.fingerprint,manifestSha256:sha(bytes)}};
+}
 function signingConfiguration(file) {
   const config=readJson(file);
   if(Object.keys(config).sort().join(',')!=='certificateSha1,keychain,profiles,teamId,version'||config.version!==1||config.teamId!==teamId||!/^[a-fA-F0-9]{40}$/.test(config.certificateSha1)||typeof config.keychain!=='string'||!path.isAbsolute(config.keychain))throw Error('Explicit original staging signer and profiles required');
@@ -82,6 +100,7 @@ async function run(action,output,registration,signingFile) {
     const nativeEnvironment={...process.env};Object.assign(process.env,env);let args;
     try {args=require(path.join(source,'scripts/mobile/device-native-inputs.cjs')).prepareDeviceNativeInputs(source);}
     finally {for(const key of Object.keys(process.env))if(!Object.hasOwn(nativeEnvironment,key))delete process.env[key];Object.assign(process.env,nativeEnvironment);}
+    const nativeInputs=nativeInputProof(args);
     const cache=require(path.join(source,'packages/mobile-app/scripts/ios-native-compiler-cache.cjs')).acquireCompilerCache(ios,env);
     try{
       execFileSync('xcodebuild',['archive','-workspace','AglitAI.xcworkspace','-scheme','AglitAI','-configuration','Release','-sdk','iphoneos','-destination','generic/platform=iOS','-derivedDataPath',cache.directory,'-archivePath',archive,'-jobs','1','CODE_SIGNING_ALLOWED=NO','CODE_SIGNING_REQUIRED=NO','CODE_SIGN_IDENTITY=','CURRENT_PROJECT_VERSION='+receipt.build,'MARKETING_VERSION='+application.expo.version,'DEVELOPMENT_TEAM='+teamId,'AppIdentifierPrefix='+teamId+'.','APS_ENVIRONMENT=production','COMPILER_INDEX_STORE_ENABLE=NO','CLANG_INDEX_STORE_ENABLE=NO',...args],{cwd:ios,env,stdio:'inherit',timeout:2*60*60*1000});
@@ -90,7 +109,9 @@ async function run(action,output,registration,signingFile) {
     const app=path.join(archive,'Products/Applications/AglitAI.app');
     const identity=scene.validateArchive({appPath:app,expectedBundleId:bundleId,expectedVersion:application.expo.version,expectedBuild:receipt.build,kind:'staging'});
     const info=readPlist(path.join(app,'Info.plist'));
-    fs.writeFileSync(archiveReceipt,JSON.stringify({kind:'aglit-staging-unsigned-archive-v1',sourceCommit:receipt.sourceCommit,...identity,binarySha256:sha(fs.readFileSync(path.join(app,info.CFBundleExecutable))),javascriptSha256:sha(fs.readFileSync(path.join(app,'main.jsbundle')))},null,2)+'\n',{flag:'wx',mode:0o600});
+    if(nativeInputProof(args).receipt.manifestSha256!==nativeInputs.receipt.manifestSha256)throw Error('Native inputs changed during archive');
+    fs.writeFileSync(path.join(output,'native-inputs.json'),nativeInputs.bytes,{flag:'wx',mode:0o600});
+    fs.writeFileSync(archiveReceipt,JSON.stringify({kind:'aglit-staging-unsigned-archive-v1',sourceCommit:receipt.sourceCommit,...identity,nativeInputs:nativeInputs.receipt,binarySha256:sha(fs.readFileSync(path.join(app,info.CFBundleExecutable))),javascriptSha256:sha(fs.readFileSync(path.join(app,'main.jsbundle')))},null,2)+'\n',{flag:'wx',mode:0o600});
   }
   // Unsigned archive creation and credential-backed export are separate phases.
   // The file signer verifies the archived identity and native signatures before upload.
