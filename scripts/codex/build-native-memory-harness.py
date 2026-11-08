@@ -59,7 +59,7 @@ def main():
     dirty=subprocess.check_output(["git","-C",str(upstream),"status","--porcelain"],text=True)
     if head != release["revision"]:
         raise RuntimeError("Use the pinned upstream revision; preserve existing builds")
-    sources=["scripts/codex/patch-native-memories.py","scripts/codex/native-memory-backend.rs","scripts/codex/native-memory-reader.rs","scripts/codex/native-memory-service.rs","scripts/codex/native-memory-cli.rs"]
+    sources=["scripts/codex/patch-native-memories.py","scripts/codex/native-memory-backend.rs","scripts/codex/native-memory-reader.rs","scripts/codex/native-memory-service.rs","scripts/codex/native-memory-cli.rs","scripts/codex/native-memory-idle.rs"]
     source_metadata=root/"source.json"
     if source_metadata.is_file():
         source_commit=json.loads(source_metadata.read_text()).get("sourceCommit", "")
@@ -73,7 +73,8 @@ def main():
     generated={"codex-rs/core/src/tools/handlers/aglit_memories.rs":root/sources[1],
         "codex-rs/ext/memories/src/bin/aglit-codex-memory-backend.rs":root/sources[2],
         "codex-rs/ext/memories/src/aglit_backend.rs":root/sources[3],
-        "codex-rs/cli/src/aglit_memories_cli.rs":root/sources[4]}
+        "codex-rs/cli/src/aglit_memories_cli.rs":root/sources[4],
+        "codex-rs/memories/write/src/aglit_idle.rs":root/sources[5]}
     if dirty.strip():
         if not marker.is_file() or marker.is_symlink() or marker.stat().st_size > 8192:
             raise RuntimeError("Preserve the dirty upstream checkout; original build receipt required")
@@ -120,7 +121,15 @@ def main():
                 "codex-rs/config/src/types.rs","codex-rs/core/src/lib.rs","codex-rs/cli/src/main.rs",
                 "codex-rs/core/src/session/session.rs","codex-rs/core/src/tools/registry.rs",
                 "codex-rs/core/src/tools/spec_plan.rs","codex-rs/ext/memories/src/extension.rs",
-                "codex-rs/rollout/src/lib.rs"}
+                "codex-rs/rollout/src/lib.rs",
+                "codex-rs/memories/write/src/lib.rs","codex-rs/memories/write/src/runtime.rs",
+                "codex-rs/memories/write/src/phase1.rs","codex-rs/memories/write/src/phase2.rs",
+                "codex-rs/memories/write/src/storage.rs",
+                "codex-rs/state/src/runtime/memories.rs",
+                "codex-rs/app-server-protocol/src/protocol/v2/memory.rs",
+                "codex-rs/app-server-protocol/src/protocol/common.rs",
+                "codex-rs/app-server/src/message_processor.rs",
+                "codex-rs/app-server/src/request_processors/memory_status.rs"}
             if set(changed)-admitted: raise RuntimeError("Preserve native source outside the owned patch")
             receipts=upstream.parent/"source-receipts";receipts.mkdir(exist_ok=True)
             archived=receipts/(previous["patchSha256"][:24]+".json")
@@ -185,8 +194,8 @@ def main():
         if name=="aglit-codex": os.link(output/("codex"+suffix),target)
         else: shutil.copy2(source,target)
         receipts[name]={"file":target.name,"sha256":digest(target),"bytes":target.stat().st_size}
-    sources=["scripts/codex/patch-native-memories.py","scripts/codex/native-memory-backend.rs","scripts/codex/native-memory-reader.rs","scripts/codex/native-memory-service.rs","scripts/codex/native-memory-cli.rs"]
-    receipt={"version":1,"nativeMemoryProtocol":1,"nativeMemoryWorkflow":1,"distribution":"development","sourceCommit":source_commit,
+    sources=["scripts/codex/patch-native-memories.py","scripts/codex/native-memory-backend.rs","scripts/codex/native-memory-reader.rs","scripts/codex/native-memory-service.rs","scripts/codex/native-memory-cli.rs","scripts/codex/native-memory-idle.rs"]
+    receipt={"version":1,"nativeMemoryProtocol":1,"nativeMemoryWorkflow":2,"distribution":"development","sourceCommit":source_commit,
         "codexVersion":release["version"],"revision":release["revision"],
         "platform":native_platform,"arch":arch,"binaries":receipts,
         "sources":{name:digest(root/name) for name in sources},"verifiedRetrieval":False}

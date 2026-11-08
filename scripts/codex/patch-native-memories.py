@@ -79,7 +79,7 @@ def apply(upstream: Path, repository: Path):
             "Search Codex memory files across this account's reachable devices. Device-prefixed matches can be read with memories.read. Truncated results can include an offline device. Match query substrings, optionally normalizing separators or requiring them on the same line or within a line window.")
     core_library = upstream / "codex-rs/core/src/lib.rs"
     library = changes.get(core_library, core_library.read_text())
-    exported = "pub use tools::handlers::extension_tools::aglit_memories::{adopt_global_memory_sharing, validate_native_memory_harness, pin_native_memory_owner, NativeMemoryConsolidationScope};"
+    exported = "pub use tools::handlers::extension_tools::aglit_memories::{adopt_global_memory_sharing, validate_native_memory_harness, pin_native_memory_owner, NativeMemoryConsolidationScope, NativeMemoryIdlePermit};"
     if exported not in library:
         changes[core_library] = library + "\n" + exported + "\n"
     replace("codex-rs/cli/src/main.rs",
@@ -104,18 +104,185 @@ def apply(upstream: Path, repository: Path):
     target = upstream / "codex-rs/core/src/tools/handlers/aglit_memories.rs"
     if target.exists() and target.read_text() != source:
         raise RuntimeError("Preserve the existing native memory patch before replacing it")
+    apply_idle_patch(upstream, repository, replace, changes)
     # All anchors are checked before the first mutation.
     for path, text in changes.items():
-        path.write_text(text)
+        path.write_text(text, newline="\n")
     if not target.exists():
-        target.write_text(source)
+        target.write_text(source, newline="\n")
     if not reader_target.exists():
         reader_target.parent.mkdir(parents=True, exist_ok=True)
-        reader_target.write_text(reader)
+        reader_target.write_text(reader, newline="\n")
     if not service_target.exists():
-        service_target.write_text(service)
+        service_target.write_text(service, newline="\n")
     if not cli_target.exists():
-        cli_target.write_text(cli)
+        cli_target.write_text(cli, newline="\n")
+
+def apply_idle_patch(upstream, repository, replace, changes):
+    # Both startup and local idle maintenance use the same genuine pipeline.
+    replace('codex-rs/memories/write/src/lib.rs', 'mod control;', 'mod aglit_idle;\npub use aglit_idle::generate_idle;\nmod control;')
+    target=upstream/'codex-rs/memories/write/src/aglit_idle.rs'
+    source=(repository/'scripts/codex/native-memory-idle.rs').read_text()
+    if target.exists() and target.read_text()!=source:
+        raise RuntimeError('Preserve existing native idle generation source')
+    changes[target]=source
+    relative='codex-rs/memories/write/src/runtime.rs'
+    replace(relative,'    thread: Arc<CodexThread>,\n    thread_manager:',
+        '    thread: Option<Arc<CodexThread>>,\n    idle_db: Option<codex_core::StateDbHandle>,\n    idle_source: Option<SessionSource>,\n    idle_claimed: std::sync::atomic::AtomicBool,\n    thread_manager:')
+    replace(relative,'            thread,\n            thread_manager,\n            auth_manager,\n            provider,\n            session_telemetry,',
+        '            thread: Some(thread),\n            idle_db: None,\n            idle_source: None,\n            idle_claimed: std::sync::atomic::AtomicBool::new(false),\n            thread_manager,\n            auth_manager,\n            provider,\n            session_telemetry,')
+    replace(relative,'    pub(crate) fn thread_id(&self) -> ThreadId {', '''    pub(crate) fn new_idle(
+        thread_manager: Arc<ThreadManager>, auth_manager: Arc<AuthManager>,
+        db: codex_core::StateDbHandle, thread_id: ThreadId, config: &Config, source: SessionSource,
+    ) -> Self {
+        let provider=create_model_provider(config.model_provider.clone(),Some(Arc::clone(&auth_manager)));
+        let session_telemetry=build_session_telemetry(&auth_manager,thread_id,config,source.clone(),
+            config.model.as_deref().unwrap_or("unknown"),originator().value);
+        Self{version:config.memories.version,thread_id,thread:None,idle_db:Some(db),idle_source:Some(source),
+            idle_claimed:std::sync::atomic::AtomicBool::new(false),thread_manager,auth_manager,provider,session_telemetry}
+    }
+    pub(crate) fn is_idle_root(&self) -> bool {self.idle_db.is_some()}
+    pub(crate) fn note_idle_claim(&self, claimed: bool) {self.idle_claimed.store(claimed,std::sync::atomic::Ordering::Release);}
+    pub(crate) fn idle_root_claimed(&self) -> bool {self.idle_claimed.load(std::sync::atomic::Ordering::Acquire)}
+    async fn source_snapshot(&self) -> (SessionSource,String,Option<String>) {
+        if let Some(thread)=&self.thread {
+            let snapshot=thread.config_snapshot().await;
+            (snapshot.session_source,snapshot.originator,snapshot.service_tier)
+        }else{(self.idle_source.clone().expect("native idle source"),originator().value,None)}
+    }
+    pub(crate) fn thread_id(&self) -> ThreadId {''')
+    replace(relative,'''        match self
+            .thread
+            .state_db()?
+            .memories_for_version(self.version)
+            .await''','''        if codex_core::NativeMemoryIdlePermit::assert_if_active().is_err() {return None;}
+        let state_db=self.idle_db.clone().or_else(||self.thread.as_ref().and_then(|t|t.state_db()))?;
+        match state_db.memories_for_version(self.version).await''')
+    # Two real source snapshots, neither requires creating/resuming a root thread.
+    path=upstream/relative
+    text=changes.get(path,path.read_text())
+    before='        let config_snapshot = self.thread.config_snapshot().await;'
+    after='        let (session_source,source_originator,service_tier)=self.source_snapshot().await;'
+    if before in text:
+        if text.count(before)!=2:raise RuntimeError('Native idle runtime snapshot anchors changed')
+        text=text.replace(before,after).replace('config_snapshot.session_source','session_source').replace('config_snapshot.originator','source_originator').replace('config_snapshot.service_tier','service_tier')
+        changes[path]=text
+    elif text.count(after)!=2:raise RuntimeError('Native idle runtime snapshots unavailable')
+    # Normal startup exclusion remains exactly unchanged. Only the proven idle
+    # root path calls this new exact-target claim with the real root worker ID.
+    relative='codex-rs/state/src/runtime/memories.rs'
+    replace(relative,'''    pub async fn claim_stage1_jobs_for_startup(
+        &self,
+        current_thread_id: ThreadId,
+        params: Stage1StartupClaimParams<'_>,
+    ) -> anyhow::Result<Vec<Stage1JobClaim>> {
+        let Stage1StartupClaimParams {''','''    pub async fn claim_stage1_jobs_for_startup(
+        &self, current_thread_id: ThreadId, params: Stage1StartupClaimParams<'_>,
+    ) -> anyhow::Result<Vec<Stage1JobClaim>> {
+        self.claim_stage1_jobs_filtered(current_thread_id,params,false).await
+    }
+    pub async fn claim_stage1_jobs_for_idle_root(
+        &self, current_thread_id: ThreadId, params: Stage1StartupClaimParams<'_>,
+    ) -> anyhow::Result<Vec<Stage1JobClaim>> {
+        self.claim_stage1_jobs_filtered(current_thread_id,params,true).await
+    }
+    async fn claim_stage1_jobs_filtered(
+        &self, current_thread_id: ThreadId, params: Stage1StartupClaimParams<'_>, idle_root: bool,
+    ) -> anyhow::Result<Vec<Stage1JobClaim>> {
+        let Stage1StartupClaimParams {''')
+    replace(relative,'            .push(" AND threads.id != ")',
+        '            .push(if idle_root {" AND threads.id = "}else{" AND threads.id != "})')
+    relative='codex-rs/memories/write/src/phase1.rs'
+    replace(relative,'    match state_db\n        .claim_stage1_jobs_for_startup(',
+        '    let claim_params = (')
+    replace(relative,'''                lease_seconds: crate::stage_one::JOB_LEASE_SECONDS,
+            },
+        )
+        .await
+    {
+        Ok(claims) => Some(claims),''','''                lease_seconds: crate::stage_one::JOB_LEASE_SECONDS,
+            },
+        );
+    let result=if context.is_idle_root() {
+        state_db.claim_stage1_jobs_for_idle_root(claim_params.0,claim_params.1).await
+    }else{state_db.claim_stage1_jobs_for_startup(claim_params.0,claim_params.1).await};
+    match result {
+        Ok(claims) => {context.note_idle_claim(!claims.is_empty());Some(claims)},''')
+    # All result persistence reopens through memory_store(), which checks the
+    # original permit, owner and complete rollout bytes after inference.
+    relative='codex-rs/memories/write/src/phase2.rs'
+    replace(relative,'    // 2. Ensure the memories root has a git baseline repository.',
+        '    if codex_core::NativeMemoryIdlePermit::assert_if_active().is_err(){return;}\n    // 2. Ensure the memories root has a git baseline repository.')
+    replace(relative,'    // 5. Sync the current inputs into the memory workspace.',
+        '    if codex_core::NativeMemoryIdlePermit::assert_if_active().is_err(){return;}\n    // 5. Sync the current inputs into the memory workspace.')
+    replace('codex-rs/memories/write/src/phase2.rs',
+        '    ) -> bool {\n        context.counter(MEMORY_PHASE_TWO_JOBS,',
+        '    ) -> bool {\n        if codex_core::NativeMemoryIdlePermit::assert_if_active().is_err(){return false;}\n        context.counter(MEMORY_PHASE_TWO_JOBS,')
+    relative='codex-rs/memories/write/src/storage.rs'
+    path=upstream/relative
+    text=changes.get(path,path.read_text())
+    guard='codex_core::NativeMemoryIdlePermit::assert_if_active().map_err(std::io::Error::other)?;'
+    for before in ['    ensure_layout(root).await?;',
+        '        return tokio::fs::write(raw_memories_file(root), body).await;',
+        '    tokio::fs::write(raw_memories_file(root), body).await',
+        '    tokio::fs::write(path, body).await']:
+        after='    '+guard+'\n'+before
+        if after not in text:
+            if before not in text:raise RuntimeError('Native idle storage guard anchor changed')
+            text=text.replace(before,after)
+    before='        if !keep.contains(stem)'
+    after='        '+guard+'\n'+before
+    if after not in text:
+        if text.count(before)!=1:raise RuntimeError('Native idle prune anchor changed')
+        text=text.replace(before,after)
+    changes[path]=text
+    relative='codex-rs/memories/write/src/phase2.rs'
+    replace(relative,'    agent::handle(\n        Arc::clone(&context),',
+        '    let completion=agent::handle(\n        Arc::clone(&context),')
+    replace(relative,'    // 10. Emit dispatch metrics.',
+        '    if context.is_idle_root(){let _=completion.await;}\n    // 10. Emit dispatch metrics.')
+    replace(relative,'        phase_two_e2e_timer: Option<codex_otel::Timer>,\n    ) {\n        tokio::spawn(async move {',
+        '        phase_two_e2e_timer: Option<codex_otel::Timer>,\n    ) -> tokio::task::JoinHandle<()> {\n        tokio::spawn(async move {')
+    replace(relative,'        });\n    }\n\n    async fn loop_agent(',
+        '        })\n    }\n\n    async fn loop_agent(')
+    replace(relative,'                if still_owns_lock {',
+        '                if still_owns_lock && codex_core::NativeMemoryIdlePermit::assert_if_active().is_ok() {')
+    # Local native administrator method. No model tool, CABI or peer route.
+    relative='codex-rs/app-server-protocol/src/protocol/v2/memory.rs'
+    path=upstream/relative
+    text=changes.get(path,path.read_text())
+    addition='''
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+#[ts(export_to="v2/")]
+pub struct MemoryGenerateIdleParams {pub thread_id:String,pub completed_watermark:String}
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
+#[serde(rename_all="camelCase")]
+#[ts(export_to="v2/")]
+pub struct MemoryGenerateIdleResponse {pub claimed:bool}
+'''
+    if addition not in text:changes[path]=text+addition
+    replace('codex-rs/app-server-protocol/src/protocol/common.rs',
+        '    #[experimental("memory/status")]\n    MemoryStatus',
+        '    MemoryGenerateIdle => "memory/generateIdle" {\n        params: v2::MemoryGenerateIdleParams,\n        serialization: global("memory"),\n        response: v2::MemoryGenerateIdleResponse,\n    },\n    #[experimental("memory/status")]\n    MemoryStatus')
+    replace('codex-rs/app-server/src/message_processor.rs',
+        '            ClientRequest::MemoryStatus { params, .. } => {',
+        '            ClientRequest::MemoryGenerateIdle { params, .. } => {\n                self.thread_processor.memory_generate_idle(params).await\n            }\n            ClientRequest::MemoryStatus { params, .. } => {')
+    relative='codex-rs/app-server/src/request_processors/memory_status.rs'
+    replace(relative,'impl ThreadRequestProcessor {','''impl ThreadRequestProcessor {
+    pub(crate) async fn memory_generate_idle(&self,params:codex_app_server_protocol::MemoryGenerateIdleParams)
+        -> Result<Option<ClientResponsePayload>,JSONRPCErrorError> {
+        let thread_id=codex_protocol::ThreadId::from_string(&params.thread_id)
+            .map_err(|_|invalid_params("Original native thread ID required"))?;
+        let db=self.state_db.clone().ok_or_else(||internal_error("Original native state unavailable"))?;
+        let claimed=codex_memories_write::generate_idle(Arc::clone(&self.thread_manager),Arc::clone(&self.auth_manager),
+            db,Arc::clone(&self.config),thread_id,&params.completed_watermark,
+            self.config.permissions.effective_permission_profile()).await
+            .map_err(|_|invalid_params("Original completed native thread is not eligible for idle memory generation"))?;
+        Ok(Some(codex_app_server_protocol::MemoryGenerateIdleResponse{claimed}.into()))
+    }
+''')
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()

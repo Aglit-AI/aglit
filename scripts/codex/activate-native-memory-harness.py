@@ -37,7 +37,7 @@ def main():
     release=json.loads((root/"packages/runtime-api/provider/codex-release.json").read_text())
     target={"Darwin":"darwin","Windows":"win32"}.get(platform.system())
     arch={"arm64":"arm64","aarch64":"arm64","AMD64":"x64","x86_64":"x64"}.get(platform.machine())
-    if receipt.get("version")!=1 or receipt.get("nativeMemoryProtocol")!=1 or receipt.get("nativeMemoryWorkflow")!=1 or receipt.get("distribution")!="development" or receipt.get("verifiedRetrieval") is not True or receipt.get("revision")!=release["revision"] or receipt.get("codexVersion")!=release["version"] or receipt.get("platform")!=target or receipt.get("arch")!=arch:
+    if receipt.get("version")!=1 or receipt.get("nativeMemoryProtocol")!=1 or receipt.get("nativeMemoryWorkflow")!=2 or receipt.get("distribution")!="development" or receipt.get("verifiedRetrieval") is not True or receipt.get("revision")!=release["revision"] or receipt.get("codexVersion")!=release["version"] or receipt.get("platform")!=target or receipt.get("arch")!=arch:
         raise RuntimeError("Real native retrieval proof and the pinned Dev artifact are required")
     generation=receipt.get("generation","")
     source=receipt.get("sourceCommit","")

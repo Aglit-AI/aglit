@@ -115,6 +115,19 @@ Markdown writes/removals require the exact complete prior text, validate
 canonical paths and every ancestor, and reject symlinks, Windows reparse points,
 ADS and DOS device aliases. The host/C ABI remains readonly.
 
-Normal adoption requires nativeMemoryWorkflow:1 as well as verified retrieval.
+Normal adoption requires nativeMemoryWorkflow:2 as well as verified retrieval.
 Earlier readonly build checkpoints can receive a temporary reader-validation
 lease but cannot become the default managed harness.
+
+Managed desktop chats retain separate native history homes. Workflow 2 adds the
+local administrator `memory/generateIdle` operation for their genuine completed
+root after the normal six-hour idle threshold. The owner-bound product scheduler
+must hold the original history-home maintenance lease, supply a private ten-minute
+permit and cancel/await maintenance before a new turn. Native code reads the real
+thread and complete rollout without resuming it, retains the existing SQL leases,
+source/age/opt-out/quota filters, and runs Codex's original extraction and
+consolidation pipeline. Ordinary startup still excludes the active root. This is
+not a model tool, mobile bridge operation or peer API. A claimed job is not proof
+that a memory was generated; adoption still requires real native retrieval and
+workflow verification. QA may use the existing per-invocation idle-time override;
+the product default remains six hours.
