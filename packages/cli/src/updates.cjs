@@ -524,6 +524,7 @@ async function update({check = false, channel} = {}) {
     if (!runtimeAvailable) {
       const pending = await stage(cli, path.join(installation.root, 'cli'), null, true); cancelled();
       savePointer({...state(), current: pointer(pending.directory, cli, cli.dist.integrity), previous: state().current}); writeStartup();
+      try { require('./software-retention.cjs').prune(installation.root); } catch { /* Retain unknown software; the verified CLI stays selected. */ }
       return {updated: true, version: cli.version, runtimeUpdated: false};
     }
     const pendingFile = path.join(installation.root, 'pending-update.json');
@@ -597,6 +598,7 @@ async function activatePreparedUpdate({prepared, installed, cli, cancelled, sele
       let windowRestored = true;
       if ((retiring?.mode || original.mode) === 'headed') { try { await control(config, 'window', {mode: 'headed'}); } catch { windowRestored = false; } }
       try { fs.unlinkSync(pendingFile); fs.unlinkSync(transaction); } catch { /* Accepted runtime stays active; next start settles only metadata. */ }
+      try { require('./software-retention.cjs').prune(installation.root); } catch { /* Accepted runtime and unknown software generations remain intact. */ }
       return {updated: true, version: cli.version, runtimeUpdated: true, runtimeVersion: runtime.version, runtimePid: replacement.pid, windowRestored};
     } catch (error) {
       if (accepted) return {updated: true, version: cli.version, runtimeUpdated: true, runtimeVersion: runtime.version, runtimePid: launched.pid, recoveryMetadataPending: true};

@@ -5,7 +5,7 @@ const { spawnSync } = require('child_process');
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-function hasRuntimeData(root) {
+function hasRuntimeData(root, allowCompilerLinks = false) {
   const pending = [root];
   let count = 0;
   while (pending.length) {
@@ -17,7 +17,10 @@ function hasRuntimeData(root) {
         )
       )
         return true;
-      if (entry.isSymbolicLink()) return true;
+      if (entry.isSymbolicLink()) {
+        if (!allowCompilerLinks) return true;
+        continue; // Removing a compiler link never traverses its target.
+      }
       if (entry.isDirectory()) pending.push(path.join(entry.parentPath || entry.path, entry.name));
     }
   }
@@ -422,6 +425,44 @@ function devResourceReferences(
   return references.filter(Boolean).join('\n');
 }
 
+function computerUseServingReference(profileRoot) {
+  const file = path.join(profileRoot, 'installation.json');
+  const installation = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const script = `const path=require('node:path');const {control}=require(path.join(process.argv[2],'packages/cli/src/control.cjs'));control(path.join(process.argv[1],'profile/ipc/sdk-ipc.json'),'update-status').then(v=>{if(v.supported!==true||!Number.isSafeInteger(v.pid)||typeof v.sourceEntry!=='string'||!path.isAbsolute(v.sourceEntry))throw Error('Original runtime selection unavailable');process.stdout.write(v.sourceEntry)}).catch(()=>{process.exitCode=1});`;
+  const result = spawnSync(process.execPath, ['-e', script, profileRoot, installation.sourceRoot],
+    { encoding: 'utf8', timeout: 10000, maxBuffer: 16384 });
+  if (result.error || result.signal || result.status !== 0 || !path.isAbsolute(result.stdout))
+    throw new Error('Original live source selection unavailable; cleanup deferred');
+  return result.stdout;
+}
+
+function computerUseCompilerReferences(profileRoot, generationRoot) {
+  if (!path.isAbsolute(profileRoot) || fs.realpathSync(profileRoot) !== profileRoot ||
+      generationRoot !== path.join(profileRoot, 'watched-generations'))
+    throw new Error('Original Computer Use compiler root required');
+  const read = file => {
+    const s = fs.lstatSync(file);
+    if (!s.isFile() || s.isSymbolicLink() || s.uid !== process.getuid() || s.nlink !== 1 || s.size > 1024 * 1024)
+      throw new Error('Computer Use selection custody unavailable');
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  };
+  const installation = read(path.join(profileRoot, 'installation.json'));
+  if (installation.profile !== path.join(profileRoot, 'profile') || !path.isAbsolute(installation.sourceRoot))
+    throw new Error('Computer Use installation binding unavailable');
+  const controls = [path.join(profileRoot, 'source-app/package.json'), ...fs.readdirSync(profileRoot)
+    .filter(name => name.endsWith('.json')).map(name => path.join(profileRoot, name))];
+  const app = read(controls[0]);
+  if (typeof app.main !== 'string' || !path.isAbsolute(app.main)) throw new Error('Canonical source entry selection required');
+  const references = [];
+  const visit = value => {
+    if (typeof value === 'string' && value.includes(generationRoot + path.sep)) references.push(value);
+    else if (Array.isArray(value)) value.forEach(visit);
+    else if (value && typeof value === 'object') Object.values(value).forEach(visit);
+  };
+  controls.forEach(file => visit(read(file)));
+  return references.join('\n');
+}
+
 function pruneDevGenerations(
   root,
   {
@@ -432,6 +473,8 @@ function pruneDevGenerations(
     getControllerReference = launcherControllerReference,
     getResourceReferences = () => devResourceReferences(root),
     stateRoots = [],
+    computerUseRoot,
+    getServingReference = () => computerUseRoot ? computerUseServingReference(computerUseRoot) : '',
     getDurableReferences = () => durableReferences(stateRoots),
     validateCandidate = process.platform === 'win32'
       ? dir => windowsInspection('validate', dir)
@@ -442,6 +485,8 @@ function pruneDevGenerations(
   } = {}
 ) {
   root = path.resolve(root);
+  const computerUseReferences = () => computerUseRoot ? computerUseCompilerReferences(computerUseRoot, root) : '';
+  if (computerUseRoot) computerUseReferences();
   if (!Number.isInteger(keep) || keep < 0 || minAgeMs < 60000)
     throw new Error('Keep must be a nonnegative integer; minimum age is 60 seconds');
   if (
@@ -470,7 +515,7 @@ function pruneDevGenerations(
     .sort((a, b) => fs.statSync(b.dir).mtimeMs - fs.statSync(a.dir).mtimeMs);
   const freshReferences = () => {
     const references = getReferences();
-    return references + '\n' + getControllerReference() + '\n' + getDurableReferences() + '\n' + getResourceReferences();
+    return references + '\n' + getControllerReference() + '\n' + getDurableReferences() + '\n' + getResourceReferences() + '\n' + computerUseReferences() + '\n' + getServingReference();
   };
   const references = freshReferences();
   const results = [];
@@ -490,10 +535,12 @@ function pruneDevGenerations(
     if (!reason) inspected++;
     // Only compiler output is disposable; never collect an unexpected runtime HOME.
     const entries = fs.readdirSync(candidate.dir);
-    if (entries.some(name => !['desktop-app', 'runtime', 'types'].includes(name))) {
+    const compilerEntries = ['desktop-app', 'runtime', 'types', ...(computerUseRoot ?
+      ['runtime-emulation', 'source-inputs.json', 'source-input-hashes.json', '.generation-slot.json'] : [])];
+    if (entries.some(name => !compilerEntries.includes(name))) {
       reason = 'unexpected-content';
     }
-    if (!reason && hasRuntimeData(candidate.dir)) reason = 'embedded-runtime-data';
+    if (!reason && hasRuntimeData(candidate.dir, Boolean(computerUseRoot))) reason = 'embedded-runtime-data';
     if (!reason) {
       try {
         validateCandidate(candidate.dir);
@@ -503,7 +550,7 @@ function pruneDevGenerations(
     }
     if (!reason && apply) {
       if (referenced(freshReferences(), candidate.dir)) reason = 'runtime-reference-recheck';
-      else if (hasRuntimeData(candidate.dir)) reason = 'embedded-runtime-data-recheck';
+      else if (hasRuntimeData(candidate.dir, Boolean(computerUseRoot))) reason = 'embedded-runtime-data-recheck';
       else {
         // Native Windows open/mapped files and exact directory handles are checked
         // again after refreshed supervisor/process selection, before any removal.
@@ -513,7 +560,7 @@ function pruneDevGenerations(
         // Native inspection can take seconds. Refresh selections after it too:
         // a pin acquired during inspection must prevent removal.
         if (referenced(freshReferences(), candidate.dir)) reason = 'runtime-reference-recheck';
-        else if (hasRuntimeData(candidate.dir)) reason = 'embedded-runtime-data-recheck';
+        else if (hasRuntimeData(candidate.dir, Boolean(computerUseRoot))) reason = 'embedded-runtime-data-recheck';
         else fs.rmSync(candidate.dir, { recursive: true });
       }
     }
@@ -544,6 +591,8 @@ if (require.main === module) {
       stateRoots.push(process.argv[++i]);
     }
   }
+  const computerUseIndex = process.argv.indexOf('--computer-use-root');
+  const computerUseRoot = computerUseIndex >= 0 ? process.argv[computerUseIndex + 1] : undefined;
   const rootIndex = process.argv.indexOf('--root');
   const budgetIndex = process.argv.indexOf('--max-candidates');
   const maxCandidates = budgetIndex >= 0 ? Number(process.argv[budgetIndex + 1]) : undefined;
@@ -554,6 +603,7 @@ if (require.main === module) {
   const results = pruneDevGenerations(root, {
     apply: process.argv.includes('--apply'),
     stateRoots,
+    computerUseRoot,
     maxCandidates,
   });
   console.log(

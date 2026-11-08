@@ -124,8 +124,13 @@ async function begin(options) {
       update({ state: success ? 'built' : 'build-attention', selectedReceiptPublished: published, finishedAt: new Date().toISOString(), nativeDescendantClosureVerified: false }); closed = true;
       try {
       if (success && published && sourceAdmission) sourcePolicy.selectBuild({sourceRoot, packageName, capsule, record, builtBytes:completedBytes});
-      // Completed builds retain their outputs. Optional disposal must not hold
-      // the queue after the immutable build receipt has been committed.
+      // Seal this producer's output while its original custody still exists.
+      // The existing collector uses nonwaiting maintenance admission and preserves
+      // selected/read/unknown outputs; it must never invalidate a built receipt.
+      if (allocation && platform === 'mac') {
+        try { await require('./package-output-retention.cjs').afterBuild(capsule); }
+        catch { console.warn('[PackageOutput] Build result retained; guarded output maintenance deferred.'); }
+      }
       if (success && windowsOutput) {
         try { return await require('./windows-build-output-custody.cjs').seal(windowsOutput,{record,operation:expected,builtBytes:completedBytes}); }
         catch { console.warn('[PackageOutput] Original Windows build result is complete; native asset witness deferred with all outputs preserved.'); return {disposition:'preserved',sourceRetirementAuthorized:false,nativeDescendantClosureVerified:false}; }
