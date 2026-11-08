@@ -7,6 +7,7 @@
 const WINDOWS_DEPLOY_INPUTS=Object.freeze([
  'scripts/deploy/prepare-mini-computer-cli.cjs',
  'scripts/deploy/customer-cli-bootstrap-vendors.json',
+ 'scripts/deploy/desktop-release-environment.schema.json',
  'scripts/deploy/verify-cli-bootstrap-vendor.py',
  'scripts/deploy/npm-package-release.cjs',
  'scripts/deploy/cli-device-acceptance.cjs',
