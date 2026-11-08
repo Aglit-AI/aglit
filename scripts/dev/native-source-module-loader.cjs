@@ -50,7 +50,27 @@ function profileSourceStartup(sourceRoot){
      const name=(frame.functionName||'(anonymous)').replace(/[^A-Za-z0-9_$ .<>()[\]-]/g,'').slice(0,80),key=name+' '+label.slice(0,180);
      times.set(key,(times.get(key)||0)+(result.profile.timeDeltas?.[i]||0));
     }
-    console.info('[NativeSourceLoader CPU]',JSON.stringify([...times].sort((a,b)=>b[1]-a[1]).slice(0,12).map(([frame,microseconds])=>({frame,ms:Math.round(microseconds/1000)}))));
+    const summary=[...times].sort((a,b)=>b[1]-a[1]).slice(0,12).map(([frame,microseconds])=>({frame,ms:Math.round(microseconds/1000)}));
+    console.info('[NativeSourceLoader CPU]',JSON.stringify(summary));
+    // The normal logger filters info output. Keep this existing closed summary,
+    // without raw samples, in the original Dev profile's existing performance log.
+    void (async()=>{
+     let handle;
+     try{
+      const receipt=require(path.join(sourceRoot,'packages/desktop-app/shared/computer-use-development.cjs')).readComputerUseDevelopment();
+      if(!receipt||receipt.sourceRoot!==sourceRoot)return;
+      const directory=path.join(receipt.profile,'logs'),file=path.join(directory,'perf.log');
+      for(const entry of [receipt.profile,directory]){const s=await fs.promises.lstat(entry);
+       if(!s.isDirectory()||s.isSymbolicLink()||await fs.promises.realpath(entry)!==entry||process.platform!=='win32'&&(s.uid!==process.getuid()||s.mode&0o022))return;}
+      const before=await fs.promises.lstat(file);
+      if(!before.isFile()||before.isSymbolicLink()||before.nlink!==1||before.size>64*1024*1024||process.platform!=='win32'&&(before.uid!==process.getuid()||before.mode&0o022))return;
+      handle=await fs.promises.open(file,fs.constants.O_WRONLY|fs.constants.O_APPEND|(fs.constants.O_NOFOLLOW||0));
+      const held=await handle.stat(),current=await fs.promises.lstat(file);
+      if(current.isSymbolicLink()||held.dev!==before.dev||held.ino!==before.ino||current.dev!==held.dev||current.ino!==held.ino||held.nlink!==1)return;
+      await handle.write(JSON.stringify({event:'NativeSourceLoaderCpu',observedAt:Date.now(),pid:process.pid,frames:summary})+'\n');
+     }catch{/* Diagnostics must never delay or fail native startup. */}
+     finally{try{await handle?.close();}catch{}}
+    })();
    }finally{try{session.disconnect();}catch{}}
   });}catch{try{session?.disconnect();}catch{}}
  };
