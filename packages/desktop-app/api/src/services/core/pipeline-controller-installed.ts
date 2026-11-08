@@ -92,7 +92,29 @@ function developmentRoot(): string {
     fs.realpathSync(process.execPath)!==receipt.executable||
     crypto.createHash('sha256').update(fs.readFileSync(receipt.executable)).digest('hex')!==receipt.sha256)
   throw Error('Original source development runtime required.');
- return installedRoot();
+ // Electron may expose its internal bootstrap as require.main. Only loaded
+ // CommonJS ancestry identifies this occurrence; source-app/package.json may
+ // already select the next generation while the current parent is still busy.
+ const seen=new Set<NodeModule>();
+ for(let current:NodeModule|null|undefined=module;current&&!seen.has(current);current=current.parent){
+  seen.add(current);
+  const entry=current.filename;
+  if(path.basename(entry)!=='main.js'||path.basename(path.dirname(entry))!=='electron')continue;
+  const relative=path.relative(path.join(receipt.root,'watched-generations'),entry).split(path.sep);
+  if(relative.length!==4||!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(relative[0])||
+     relative.slice(1).join('/')!=='desktop-app/electron/main.js')
+   throw Error('Original watched development generation required.');
+  for(let file=entry;file!==receipt.root;file=path.dirname(file)){
+   const stat=fs.lstatSync(file);
+   if(fs.realpathSync(file)!==file||stat.isSymbolicLink()||
+      process.platform!=='win32'&&(stat.uid!==process.getuid?.()||(stat.mode&0o022)))
+    throw Error('Development generation custody changed.');
+  }
+  if(!fs.existsSync(path.join(path.dirname(entry),'pipeline-controller-manifest.json')))
+   throw Error('Executing development generation has no pipeline worker.');
+  return path.dirname(entry);
+ }
+ throw Error('Executing watched development entry is unavailable.');
 }
 export async function holdDevelopmentControllerGenerationFiles(candidate:ControllerCandidate) {
  const executingRoot=developmentRoot(),root=fs.realpathSync(candidate.root);
@@ -122,7 +144,7 @@ export async function holdDevelopmentControllerGenerationFiles(candidate:Control
   }
   const actual=validateManifest(boundedJson(path.join(root,'pipeline-controller-manifest.json')));
   if(JSON.stringify(actual)!==JSON.stringify(candidate.manifest))throw Error('Source controller manifest changed.');
-  const files=[...actual.files.map(file=>path.join(root,file.path)),path.join(root,'pipeline-controller-manifest.json')];
+  const files=[...actual.files.map(file=>path.join(root,file.path)),path.join(root,'pipeline-controller-manifest.json'),...(root===executingRoot?[path.join(root,'main.js')]:[])];
   const custody=process.platform==='win32'
    ? await holdPublicFiles(path.dirname(root),files) as {assertCurrent():void;close():Promise<void>}
    : holdPosixFiles(files);

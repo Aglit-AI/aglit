@@ -131,6 +131,30 @@
           "properties": {
             "action": {
               "type": "string",
+              "const": "inspect_repository"
+            },
+            "repositoryUrl": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048
+            },
+            "branch": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "repositoryUrl"
+          ],
+          "properties": {
+            "action": {
+              "type": "string",
               "const": "register_repository"
             },
             "repositoryUrl": {
@@ -149,6 +173,15 @@
             },
             "held": {
               "type": "boolean"
+            },
+            "configPath": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            },
+            "sourceCommit": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{40}$"
             }
           }
         },

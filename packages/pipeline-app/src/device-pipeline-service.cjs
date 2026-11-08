@@ -203,7 +203,7 @@ function createDevicePipelineService(options = {}) {
     if (document.errors.length) throw Error('Invalid pipeline YAML: ' + document.errors[0].message);
     return document.toJS({maxAliasCount:0});
   }
-  async function discover(record, commit) {
+  async function discover(record, commit, preview=false) {
     const files = (await git(record,['ls-tree','-rz','--name-only',commit])).split('\0').filter(Boolean);
     if (files.length > 100000) throw Error('Repository exceeds bounded pipeline discovery limit');
     const configs = files.filter(file => /(^|\/)\.aglit\/pipelines\.yaml$/.test(file));
@@ -250,10 +250,10 @@ function createDevicePipelineService(options = {}) {
         found.push({id,repositoryId:record.id,name:plan.config.name,packageName:manifest.name || plan.config.name,
           packagePath,configPath,sourceCommit:commit,configRevision:digest(raw),config:plan.config,nodes:plan.nodes,
           dependencyPaths:[...dependencyPaths],sourcePaths:[...sourcePaths],publisherInputs:[...publisherInputs],status:'idle',updatedAt:now()});
-      } catch (error) { errors.push({configPath,message:String(error.message || error).slice(0,1000)}); if (state.pipelines[id]) { state.pipelines[id].status='configuration-error'; state.pipelines[id].configurationError=errors.at(-1).message; } }
+      } catch (error) { errors.push({configPath,message:String(error.message || error).slice(0,1000)}); if (!preview && state.pipelines[id]) { state.pipelines[id].status='configuration-error'; state.pipelines[id].configurationError=errors.at(-1).message; } }
     }
     // A removed or invalid config cannot silently execute a previous definition.
-    for (const old of Object.values(state.pipelines).filter(value=>value.repositoryId===record.id)) {
+    for (const old of (preview?[]:Object.values(state.pipelines)).filter(value=>value.repositoryId===record.id)) {
       if (!found.some(value=>value.id===old.id)) { old.status='configuration-error'; old.configurationError ||= 'Pipeline configuration removed or invalid'; delete old.pendingSourceCommit; }
     }
     record.configurationErrors=errors;
@@ -298,13 +298,13 @@ function createDevicePipelineService(options = {}) {
         return file===prefix || file.startsWith(prefix.endsWith('/') ? prefix : prefix+'/');
       }));
   }
-  async function refresh(record) {
+  async function refresh(record, force=false, selectedCommit) {
     const tracked=record.directory?'refs/remotes/origin/'+record.branch:'refs/heads/'+record.branch;
-    await git(record,['fetch','--no-tags','--prune','origin','+refs/heads/'+record.branch+':'+tracked]);
-    const commit=(await git(record,['rev-parse',tracked])).trim();
+    if(!selectedCommit)await git(record,['fetch','--no-tags','--prune','origin','+refs/heads/'+record.branch+':'+tracked]);
+    const commit=selectedCommit||(await git(record,['rev-parse',tracked])).trim();
     if (!commitId(commit)) throw Error('Invalid repository source commit');
-    if (record.sourceCommit===commit && !record.configurationErrors.length) { delete record.lastError; save(); return; }
-    const definitions=await discover(record,commit);
+    if (!force && record.sourceCommit===commit && !record.configurationErrors.length) { delete record.lastError; save(); return; }
+    const definitions=(await discover(record,commit)).filter(value=>!record.selectedConfigPaths||record.selectedConfigPaths.includes(value.configPath));
     for (const current of definitions) {
       const previous=state.pipelines[current.id];
       const changed=await affected(record,previous,current);
@@ -324,10 +324,16 @@ function createDevicePipelineService(options = {}) {
     record.sourceCommit=commit; record.pipelineIds=definitions.map(value=>value.id); record.updatedAt=now(); record.lastError=undefined;
     save();
   }
-  async function registerRepository(input) {
-    return exclusive(async()=>{
-      if (!input || Object.keys(input).some(key=>!['repositoryUrl','branch','name','displayName','held'].includes(key)) ||
-          input.held!==undefined&&typeof input.held!=='boolean') throw Error('Invalid repository registration');
+  function validateRepositorySelection(input) {
+    if (!input || Object.keys(input).some(key=>!['repositoryUrl','branch','name','displayName','held','configPath','sourceCommit'].includes(key)) ||
+        input.held!==undefined&&typeof input.held!=='boolean' ||
+        input.configPath!==undefined&&(typeof input.configPath!=='string'||input.configPath.length>1024||
+          !/^(?:[A-Za-z0-9_@.-]+\/)*\.aglit\/pipelines\.yaml$/.test(input.configPath)||input.configPath.split('/').some(part=>part==='..'||part==='.')) ||
+        input.sourceCommit!==undefined&&!commitId(input.sourceCommit))
+      throw Error('Invalid repository registration');
+  }
+  async function prepareRepository(input) {
+    validateRepositorySelection(input);
       const url=repositoryUrl(input.repositoryUrl);
       let requestedBranch=branchName(input.branch);
       if(!requestedBranch){
@@ -358,8 +364,39 @@ function createDevicePipelineService(options = {}) {
       }
       if (!record.branch) record.branch=(await git(record,['symbolic-ref','--short','HEAD'])).trim();
       branchName(record.branch);
-      state.repositories[id]=record; save();
-      try { await refresh(record); } catch (error) { record.lastError=String(error.message||error).slice(0,1000);save();throw error; }
+      return record;
+  }
+  async function inspectRepository(input) {
+    return exclusive(async()=>{
+      const record=await prepareRepository(input);
+      const tracked=record.directory?'refs/remotes/origin/'+record.branch:'refs/heads/'+record.branch;
+      await git(record,['fetch','--no-tags','--prune','origin','+refs/heads/'+record.branch+':'+tracked]);
+      const commit=(await git(record,['rev-parse',tracked])).trim();
+      if(!commitId(commit))throw Error('Invalid repository source commit');
+      const definitions=await discover(record,commit,true);
+      return {repositoryUrl:record.repositoryUrl,branch:record.branch,sourceCommit:commit,
+        files:definitions.map(value=>({configPath:value.configPath,packagePath:value.packagePath,packageName:value.packageName,name:value.name})),
+        configurationErrors:record.configurationErrors};
+    });
+  }
+  async function registerRepository(input) {
+    return exclusive(async()=>{
+      const record=await prepareRepository(input),existing=state.repositories[record.id];
+      let selectedCommit;
+      if(input.configPath){
+        const tracked=record.directory?'refs/remotes/origin/'+record.branch:'refs/heads/'+record.branch;
+        await git(record,['fetch','--no-tags','--prune','origin','+refs/heads/'+record.branch+':'+tracked]);
+        const commit=(await git(record,['rev-parse',tracked])).trim();
+        if(input.sourceCommit&&input.sourceCommit!==commit)throw Object.assign(Error('Repository changed. Discover Pipeline files again before registering.'),{code:'PIPELINE_CONFLICT'});
+        const definitions=await discover(record,commit,true);
+        if(!definitions.some(value=>value.configPath===input.configPath))throw Error('Invalid selected package Pipeline file');
+        selectedCommit=commit;
+        // Older registrations intentionally track every package. Never narrow
+        // them or alter their existing gates when adding an explicit selection.
+        if(!existing||record.selectedConfigPaths)record.selectedConfigPaths=[...new Set([...(record.selectedConfigPaths||[]),input.configPath])];
+      }else if(existing)return clone(existing);
+      state.repositories[record.id]=record;save();
+      try {await refresh(record,true,selectedCommit);}catch(error){record.lastError=String(error.message||error).slice(0,1000);save();throw error;}
       return clone(record);
     });
   }
@@ -861,7 +898,7 @@ function createDevicePipelineService(options = {}) {
   }
   const controls=createPipelineControls({pipeline,getRunRecord,reconcile,saveRun,save,safePublicPipeline,publicRun,now});
   return {
-    registerRepository,tick,
+    inspectRepository,registerRepository,tick,
     beginControllerDrain:()=>readOnly(()=>beginControllerDrain()),
     cancelControllerDrain:id=>readOnly(()=>cancelControllerDrain(id)),
     inspectControllerDrain:()=>readOnly(()=>controllerDrainInspection()),
