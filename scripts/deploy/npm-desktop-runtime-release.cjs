@@ -71,7 +71,7 @@ function capturePublicationSource(directory, source, reviewDirectory = directory
   function codeSnapshot(file) {
     files.canonical(file); const before = fs.lstatSync(file,{bigint:true});
     need(before.isFile() && !before.isSymbolicLink() && before.nlink === 1n && before.size > 0n && before.size <= 1048576n &&
-      !(before.mode & 0o022n) && (typeof process.getuid !== 'function' || before.uid === BigInt(process.getuid())), 'NPM_RUNTIME_TOOLING_SOURCE');
+      (process.platform === 'win32' || !(before.mode & 0o022n)) && (typeof process.getuid !== 'function' || before.uid === BigInt(process.getuid())), 'NPM_RUNTIME_TOOLING_SOURCE');
     const fd = fs.openSync(file,fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
     try {
       need(stamp(before) === stamp(fs.fstatSync(fd,{bigint:true})), 'NPM_RUNTIME_TOOLING_SOURCE');
@@ -80,6 +80,14 @@ function capturePublicationSource(directory, source, reviewDirectory = directory
         stamp(before) === stamp(fs.lstatSync(file,{bigint:true})), 'NPM_RUNTIME_TOOLING_SOURCE');
       return {bytes,stamp:stamp(before)};
     } finally { fs.closeSync(fd); }
+  }
+  function assertWindowsCodeSources() {
+    if (process.platform !== 'win32') return;
+    // NTFS mode bits do not express write authority. Re-admit the exact source
+    // set through existing native owner/ACL/identity/hash custody on every use.
+    const names = [...held.keys()];
+    const nativeBytes = require('./customer-controller-windows-custody.cjs').heldPublicWindowsBatch(names, 1048576);
+    need(nativeBytes.length === names.length && nativeBytes.every((bytes, index) => bytes.equals(held.get(names[index]).bytes)), 'NPM_RUNTIME_TOOLING_SOURCE');
   }
   // Snapshot the explicit dependency closure as well as overrides. A new file
   // receives no authority from being untracked: only this reviewed schema may
@@ -112,6 +120,7 @@ function capturePublicationSource(directory, source, reviewDirectory = directory
     need(current.bytes.equals(expected), 'NPM_RUNTIME_TOOLING_SOURCE');
     held.set(file,current);
   }
+  assertWindowsCodeSources();
   if(overrides.size) console.log(JSON.stringify({phase:'publication-tooling-source',sourceCommit:source,toolingCommit:reviewed,files:[...overrides].sort()}));
   return () => {
     strictSource();
@@ -119,6 +128,7 @@ function capturePublicationSource(directory, source, reviewDirectory = directory
       (!sourceHas(addedPath) && fs.existsSync(path.join(directory,addedPath))) === added, 'NPM_RUNTIME_CLEAN_SOURCE_REQUIRED');
     need(absent.every(file => !fs.existsSync(file)), 'NPM_RUNTIME_TOOLING_SOURCE');
     for(const [file,snapshot] of held) { const current = codeSnapshot(file); need(current.stamp === snapshot.stamp && current.bytes.equals(snapshot.bytes), 'NPM_RUNTIME_TOOLING_SOURCE'); }
+    assertWindowsCodeSources();
   };
 }
 // Independent operators keep immutable source selections in their own fixed
