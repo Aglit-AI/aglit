@@ -287,7 +287,7 @@ class FolderSyncCore {
       const context={document,receipt,location,record,root:record.folder.path||location.source};
       if(!syncEngineTimingEnabled)return action(context);
       const workStarted=performance.now();
-      try{return await action(context);}finally{reportSyncEnginePhase('locked-work',workStarted);} 
+      try{return await action(context);}finally{reportSyncEnginePhase('locked-work',workStarted);}
     });
     this.locks.set(key,operation);try{return await operation;}finally{if(this.locks.get(key)===operation)this.locks.delete(key);}
   }
@@ -617,7 +617,7 @@ class FolderSyncCore {
       try{response=await this.request({...record,folder:{...record.folder,source:peer}},'exchange',
         {folder_id:peer.folder_id,session_id:sessionId,offset,data:data.toString('base64'),complete,
           want_blocks:transfer.want,blocks:transfer.blocks},authentication);}
-      finally{reportSyncEnginePhase('request',requestStarted,requestCounts);} 
+      finally{reportSyncEnginePhase('request',requestStarted,requestCounts);}
       if(typeof response.data!=='string'||typeof response.complete!=='boolean'||typeof response.idle!=='boolean'||response.data.length>174764||
         response.want_blocks!==undefined&&(!Array.isArray(response.want_blocks)||response.want_blocks.length>256||response.want_blocks.some(h=>!/^[a-f0-9]{64}$/.test(h))))throw Error('Invalid synchronization response');
       const bytes=Buffer.from(response.data,'base64');if(bytes.toString('base64')!==response.data||bytes.length>128*1024||!Number.isSafeInteger(received+bytes.length))throw Error('Invalid synchronization frame');
@@ -656,7 +656,7 @@ class FolderSyncCore {
       let members,initialRevision;
       const captureStarted=syncEngineTimingEnabled?performance.now():0;
       try{await this.locked(record,async context=>{initialRevision=context.receipt.revision;await this.capture(record,context,resolvePaths);members=context.document.members();});}
-      finally{reportSyncEnginePhase('capture',captureStarted);} 
+      finally{reportSyncEnginePhase('capture',captureStarted);}
       const unique=new Map();if(record.folder.source)unique.set(JSON.stringify(record.folder.source),record.folder.source);
       for(const member of members){if(member.device_id===scope.deviceId&&member.employee_id===scope.employeeId&&member.folder_id===folderId)continue;
         if(Object.hasOwn(member,'workspace_id')||!id(member.employee_id)||!id(member.folder_id)||!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(member.device_id||'')||!/^[a-f0-9]{64}$/.test(member.identity_fingerprint||''))throw Error('Invalid synchronized peer');
