@@ -80,6 +80,40 @@ export class OnDeviceComputer {
     if (!this.linux) return this.storage.syncedFiles?.projects(teamId) ?? [];
     return linuxProjectDirectories(this.linux, teamId);
   }
+  /** Snapshot an explicitly chosen local folder; registration never moves its original files. */
+  async prepareProjectImport(source: string): Promise<(target: string) => Promise<void>> {
+    if (resolveWorkspacePath(source) !== source || !source.startsWith('/home/mobile/') || source === MOBILE_PROJECT_DRIVE) throw Error('Choose a project folder');
+    const workspace = this.fileWorkspace(source);
+    const snapshot: Array<{ relative: string; kind: 'directory' | 'file'; content?: string }> = [];
+    let total = 0;
+    const collect = async (directory: string, depth = 0): Promise<void> => {
+      if (depth > 32) throw Error('Project folder is too deeply nested');
+      for (const entry of await workspace.list(directory)) {
+        if (snapshot.length >= 500 || !entry.path.startsWith(directory + '/') || resolveWorkspacePath(entry.path) !== entry.path || entry.path.slice(directory.length + 1).includes('/')) throw Error('Project import exceeds the local workspace limit');
+        const relative = entry.path.slice(source.length + 1);
+        if (entry.kind === 'directory') { snapshot.push({relative,kind:'directory'}); await collect(entry.path, depth + 1); }
+        else {
+          const content = await workspace.read(entry.path); total += content.length * 3;
+          if (total > 2 * 1024 * 1024) throw Error('Project import exceeds the local workspace limit');
+          snapshot.push({relative,kind:'file',content});
+        }
+      }
+    };
+    await collect(source);
+    return async target => {
+      if (!target.startsWith(MOBILE_PROJECT_DRIVE + '/') || resolveWorkspacePath(target) !== target || target.slice(MOBILE_PROJECT_DRIVE.length + 1).includes('/')) throw Error('Shared project folder required');
+      if (target === source || !snapshot.length) return;
+      const destination = this.fileWorkspace(target);
+      // An existing different project must never be overwritten by a registration.
+      if ((await destination.list(target)).length) throw Error('The shared project already contains files; your original folder is retained');
+      for (const entry of snapshot) {
+        const file = target + '/' + entry.relative;
+        if (entry.kind === 'directory') await destination.mkdir(file);
+        else await destination.write(file, entry.content!);
+      }
+      this.workspaceListeners.forEach(listener => listener());
+    };
+  }
   cachedFile(path: string) { if (!this.linux && isSyncedFilePath(path)) return this.storage.syncedFiles?.cached(path); return isUserFilePath(path) ? userFiles.cached(this.state().device_id, path) : this.linux ? this.linux.cachedFile(path) : (this.workspace as MobileWorkspace).read(path); }
   workspace: ComputerWorkspace;
   private configuration: ConfigureOnDeviceComputerInput | null;

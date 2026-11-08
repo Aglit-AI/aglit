@@ -57,7 +57,7 @@ export function getLocalComputer(computerRef?: LocalComputerRef) {
   }
   return opening.then(runtime => {
     const selected = runtime.modelSettings();
-    bindNativeCodexAccount(computerRef?.accountNamespace, runtime.configuredProvider,
+    bindNativeCodexAccount(computerRef ? computerStorageBinding(computerRef).providerNamespace ?? computerRef.accountNamespace : undefined, runtime.configuredProvider,
       selected.useModelProxy ? selected.connectionId?.slice('remote:'.length) : '');
     return runtime;
   });
@@ -284,7 +284,9 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
   console.info('[MobileStartupTiming]', JSON.stringify({ stage: 'local-host-ready', ms: Math.round(performance.now() - started) }));
   runtime.setSharedModels(employeeTools.get(key)?.sharedModels);
   void runtime.initialProviderReady.then(connected => { if (connected && alive) tasks.wake(); });
+  const projectSyncListeners = new Set<() => void>();
   const base = createMobileNativeRuntime({
+    projectsChanged: () => { for (const listener of projectSyncListeners) listener(); },
     voiceGeneration: () => mobileCodexVoiceRpc.generation,
     employeeTool: employeeTools.get(key), computer: runtime, sessions: store, tasks, voiceAvailable: async () => { if (!runtime.state().provider_connected && !await runtime.providerStatus()) return false; return codexVoicePlanEligible(await mobileCodexVoicePlan(computerRef?.accountNamespace)); }, memories: () => runtime.codexMemories(), updateMemory: input => runtime.updateCodexMemory(input), updateName: name => runtime.updateName(name), updateSystemPrompt: prompt => runtime.updateSystemPrompt(prompt), settings: () => runtime.agentSettings(), updateApprovalSettings: settings => runtime.updateApprovalSettings(settings), updateSkillNotes: text => runtime.updateSkillNotes(text), models: () => runtime.providerModels(), modelSettings: () => runtime.modelSettings(), modelCatalog: (proxy, connectionId) => runtime.modelCatalog(proxy, connectionId), updateModelSelection: (provider, model, proxy) => runtime.updateModelSelection(provider, model, proxy), state: () => runtime.state(), validate: validateNativeInput, report });
   type VoiceCall = { callId: string; sessionId: string; preparing: boolean; negotiated?: boolean; accountPlan?: string;
@@ -452,10 +454,11 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
         ...(typeof action === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(action) ? { action } : {}) });
       return result;
     },
-    invalidate() { if (!alive) return; alive = false; unbindLocalToolRunner(); for (const controller of localActionControllers) controller.abort(); notifyLocalApproval(null); localApprovalListeners.clear(); voice.close(); clearPreviewRetry(); void tasks.close(); if (taskStores.get(key) === openingTasks) { taskStores.delete(key); taskTools.delete(key); employeeTools.delete(key); } delegationDelivery.close(); taskForeground.remove(); previewRevision++; queuedPreview = null; pendingPreview = null; unsubscribeBrowserStreams(); unsubscribeActivity(); activity.invalidate(); base.invalidate(); void streams.invalidate().catch(() => {}); surface = null; windowSurface = null; },
+    invalidate() { if (!alive) return; alive = false; projectSyncListeners.clear(); unbindLocalToolRunner(); for (const controller of localActionControllers) controller.abort(); notifyLocalApproval(null); localApprovalListeners.clear(); voice.close(); clearPreviewRetry(); void tasks.close(); if (taskStores.get(key) === openingTasks) { taskStores.delete(key); taskTools.delete(key); employeeTools.delete(key); } delegationDelivery.close(); taskForeground.remove(); previewRevision++; queuedPreview = null; pendingPreview = null; unsubscribeBrowserStreams(); unsubscribeActivity(); activity.invalidate(); base.invalidate(); void streams.invalidate().catch(() => {}); surface = null; windowSurface = null; },
   };
   hostRevokers.set(key, () => bridge.invalidate());
   return { computer: runtime, bridge,
+    subscribeProjectSync(listener: () => void) { projectSyncListeners.add(listener); return () => { projectSyncListeners.delete(listener); }; },
     subscribeLocalToolApproval(listener: (value: LocalApproval | null) => void) {
       localApprovalListeners.add(listener); listener(localApproval);
       return () => { localApprovalListeners.delete(listener); };

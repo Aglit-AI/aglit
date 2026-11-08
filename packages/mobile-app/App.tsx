@@ -1,3 +1,4 @@
+import { readMobileAccountServer } from './config/accountServerSelection';
 import { MOBILE_TERMS_URL, MOBILE_PRIVACY_URL, NATIVE_RUNTIME_UI_HOST_URL, QA_NATIVE_RUNTIME_UI_ORIGIN } from './config/mobileRuntimeConfig';
 import { MobileRuntimeBootstrap } from './components/MobileRuntimeBootstrap';
 import { MobileStartupBoundary, MobileStartupStatus } from './components/MobileStartupStatus';
@@ -95,6 +96,7 @@ import {
 import {
   ANDROID_GA_MEASUREMENT_ID,
   API_BASE_URL,
+  DEFAULT_ACCOUNT_SERVER_ORIGIN,
   IOS_GA_MEASUREMENT_ID,
   REMOTE_SURFACE_HOST_URL,
   WEB_GA_MEASUREMENT_ID,
@@ -1297,7 +1299,24 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     mobileComputerAccount && (shouldShowNativeLogin || hasNoAccessibleEmployees) &&
     !launchScopedChatTarget && !notificationChatTarget && !scopedChatTarget?.deviceId
   );
-  const localComputers = useMobileComputers(mobileComputerAccount, openMobileComputerAutomatically, Boolean(remoteAuthBootstrapReady && !isRestoringSession && (!hasSession || userEmail)));
+  const computerAdmissionSelection = readMobileAccountServer();
+  const computerAdmissionSelectionKey = JSON.stringify(computerAdmissionSelection);
+  const computerAdmissionIssuer = computerAdmissionSelection.origin ?? DEFAULT_ACCOUNT_SERVER_ORIGIN;
+  const computerAdmissionOwner = new URL(API_BASE_URL).origin === computerAdmissionIssuer && hasSession && !shouldShowNativeLogin && remoteAuthBootstrapReady && !isRestoringSession &&
+    userEmail && remoteDevicesLoaded && !remoteDevicesError && remoteDevicesAccountId === userEmail.trim().toLowerCase()
+      ? userEmail.trim().toLowerCase() : null;
+  const computerAdmissionRef = useRef({ owner: computerAdmissionOwner, issuer: computerAdmissionIssuer, selection: computerAdmissionSelectionKey });
+  computerAdmissionRef.current = { owner: computerAdmissionOwner, issuer: computerAdmissionIssuer, selection: computerAdmissionSelectionKey };
+  const verifiedComputerAccount = useMemo(() => computerAdmissionOwner ? {
+    accountId: computerAdmissionOwner, issuer: computerAdmissionIssuer,
+    assertCurrent() {
+      const current = computerAdmissionRef.current;
+      if (current.owner !== computerAdmissionOwner || current.issuer !== computerAdmissionIssuer || current.selection !== computerAdmissionSelectionKey || JSON.stringify(readMobileAccountServer()) !== computerAdmissionSelectionKey)
+        throw new Error('Native computer account changed');
+    },
+  } : undefined, [computerAdmissionOwner, computerAdmissionIssuer, computerAdmissionSelectionKey]);
+  const localComputers = useMobileComputers(mobileComputerAccount, openMobileComputerAutomatically,
+    Boolean(remoteAuthBootstrapReady && !isRestoringSession && (!hasSession || userEmail)), verifiedComputerAccount);
   // Once opened, closing setup returns to the remote list. Automatic startup
   // must not cover that destination with a loading screen for a hidden computer.
   const waitingForMobileComputer = openMobileComputerAutomatically && !localComputers.active;
@@ -1322,7 +1341,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     if (!localComputers.computers) return localComputers.computers;
     if (!remoteEmployeeAccount) return shouldShowNativeLogin ? {
       ...localComputers.computers,
-      async signIn() { setNativeAccountRequested(true); localComputers.close(); },
+      async signIn() { await localComputers.prepareSignIn(); setNativeAccountRequested(true); localComputers.close(); },
     } : localComputers.computers;
     const roster = () => {
       const value = mobileRosterRef.current;
@@ -3433,7 +3452,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         onDiagnostic={reportNativeComputerDiagnostic} editRequest={localComputers.editRequest}
         browserLink={localComputers.browserLink} onBrowserLinkHandled={localComputers.consumeBrowserLink}
         computerRef={mountedComputer} computers={mobileEmployeeComputers}
-        onNamed={localComputers.renamed} onSignIn={shouldShowNativeLogin ? () => { setNativeAccountRequested(true); localComputers.close(); } : undefined}
+        onNamed={localComputers.renamed} onSignIn={shouldShowNativeLogin ? () => { void localComputers.prepareSignIn().then(() => { setNativeAccountRequested(true); localComputers.close(); }).catch(() => {}); } : undefined}
         sourceUrl={`${NATIVE_RUNTIME_UI_HOST_URL.replace(/\/+$/, '')}/setup/local-employee?client=mobile`}
         onClose={localComputers.close} onCancelSetup={localComputers.cancelCreation} /></BrowserAccount.Provider>
     </View>}
