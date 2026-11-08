@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import runpy
 import shutil
 import tempfile
 
@@ -30,7 +31,7 @@ def main():
     if not artifacts.is_relative_to(pipelines.resolve()) or not profile.is_dir():
         raise RuntimeError("Original owned pipeline artifacts and an existing profile required")
     receipt_file=artifacts/"receipt.json"
-    if receipt_file.is_symlink() or not receipt_file.is_file() or receipt_file.stat().st_size>65536:
+    if receipt_file.is_symlink() or not receipt_file.is_file() or receipt_file.stat().st_size>262144:
         raise RuntimeError("Original native receipt required")
     receipt=json.loads(receipt_file.read_text())
     root=Path(__file__).resolve().parents[2]
@@ -43,12 +44,9 @@ def main():
     source=receipt.get("sourceCommit","")
     if len(generation)!=24 or len(source)!=40 or any(c not in "0123456789abcdef" for c in generation+source):
         raise RuntimeError("Canonical native source generation required")
-    names=["codex","aglit-codex-memory-backend","aglit-codex"]
-    for name in names:
-        item=receipt["binaries"][name]
-        file=artifacts/(name+(".exe" if target=="win32" else ""))
-        if item.get("file")!=file.name or file.is_symlink() or not file.is_file() or file.stat().st_size!=item.get("bytes") or sha(file)!=item.get("sha256"):
-            raise RuntimeError("Owned native artifact changed")
+    validate=runpy.run_path(str(root/"scripts/codex/package-native-memory-runtime.py"))["validate"]
+    validate(root,artifacts,True)
+    names=list(receipt["runtimeFiles"])
     slot=profile/"native-codex-memory-harness"
     slot.mkdir(mode=0o700,exist_ok=True)
     if slot.is_symlink() or slot.resolve()!=slot: raise RuntimeError("Original profile-owned native slot required")
@@ -56,20 +54,18 @@ def main():
     if destination.exists():
         if destination.is_symlink() or not (destination/"receipt.json").is_file() or sha(destination/"receipt.json")!=sha(receipt_file):
             raise RuntimeError("Preserve the existing native generation")
-        for name in names:
-            file=destination/receipt["binaries"][name]["file"]
-            if file.is_symlink() or sha(file)!=receipt["binaries"][name]["sha256"]: raise RuntimeError("Preserve changed native generation")
+        validate(root,destination,True)
     else:
         staging=Path(tempfile.mkdtemp(prefix=".native-memory-",dir=slot))
         try:
-            for name in names:
-                filename=receipt["binaries"][name]["file"]
-                if name=="aglit-codex":
-                    os.link(staging/receipt["binaries"]["codex"]["file"],staging/filename)
-                else:
-                    shutil.copy2(artifacts/filename,staging/filename)
-                if sha(staging/filename)!=receipt["binaries"][name]["sha256"]: raise RuntimeError("Native copy changed")
+            for filename in names:
+                target_file=staging/filename
+                target_file.parent.mkdir(parents=True,exist_ok=True)
+                shutil.copy2(artifacts/filename,target_file)
+                if sha(target_file)!=receipt["runtimeFiles"][filename]["sha256"]:
+                    raise RuntimeError("Native runtime copy changed")
             shutil.copy2(receipt_file,staging/"receipt.json")
+            validate(root,staging,True)
             staging.rename(destination)
         finally:
             # Only this invocation's newly generated directory can be removed.
