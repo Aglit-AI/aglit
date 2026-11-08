@@ -4,90 +4,160 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { p1_systemTools } from '../../../generated/tool-client';
 
 const key = (scope: string) => `aglit.new-chat.project:${scope}`;
-const read = (scope: string): string | null => {
-  try { return localStorage.getItem(key(scope)); } catch { return null; }
+const readValue = (scope: string, suffix = ''): string | null => {
+  try { return localStorage.getItem(key(scope) + suffix); } catch { return null; }
 };
 const readProjects = (scope: string): string[] => {
   try {
-    const values: unknown = JSON.parse(localStorage.getItem(key(scope) + ':projects') ?? '[]');
-    const saved = Array.isArray(values) ? values.filter((value): value is string => typeof value === 'string' && value.length > 0 && value.length <= 4096).slice(0, 20) : [];
-    const selected = read(scope);
+    const values: unknown = JSON.parse(readValue(scope, ':projects') ?? '[]');
+    const saved = Array.isArray(values) ? values.filter((value): value is string => typeof value === 'string' && value.length > 0 && value.length <= 4096) : [];
+    const selected = readValue(scope);
     return [...new Set([...(selected ? [selected] : []), ...saved])].slice(0, 20);
-  } catch { const selected = read(scope); return selected ? [selected] : []; }
+  } catch { const selected = readValue(scope); return selected ? [selected] : []; }
 };
-type SharedProject = {id:string;name:string;path:string;enabled:boolean};
-const readValue=(scope:string,suffix:string):string|null=>{try{return localStorage.getItem(key(scope)+suffix);}catch{return null;}};
+type SharedProject = {id: string; name: string; path: string; enabled: boolean};
 type ProjectContext = {employeeId?: string | null; deviceId?: string | null; teamId?: string};
+const sharedProjects = (data: unknown): SharedProject[] | null => {
+  if (!data || typeof data !== 'object' || !('team_projects' in data) || !Array.isArray(data.team_projects)) return null;
+  return data.team_projects.filter((value): value is SharedProject => !!value && typeof value.id === 'string' && typeof value.name === 'string' &&
+    typeof value.path === 'string' && value.path.length > 0 && value.path.length <= 4096 && typeof value.enabled === 'boolean');
+};
+const pathKey = (value: string) => {
+  const normalized = value.replace(/\\/g, '/').replace(/\/$/, '');
+  return /^(?:[A-Za-z]:\/|\/\/)/.test(normalized) ? normalized.toLowerCase() : normalized;
+};
+const managedDrivePath = (value: string) => /(?:^|\/)aglit-ai\//i.test(value.replace(/\\/g, '/'));
+const recentProjects = (selected: string | null, shared: SharedProject[], saved: string[], authoritative: boolean) => {
+  const registered = new Set(shared.map(project => pathKey(project.path)));
+  return [...new Set([...(selected ? [selected] : []), ...shared.filter(project => project.enabled).map(project => project.path),
+    ...saved.filter(path => !authoritative || !managedDrivePath(path) || registered.has(pathKey(path)))])].slice(0, 20);
+};
+
 export function useNewChatProjectDirectory(scope: string, context?: ProjectContext) {
-  const [selection, setSelection] = useState<{scope:string;path:string|null;projects:string[];label?:string}>(() => ({scope,path:read(scope) ?? readProjects(scope)[0] ?? null,projects:readProjects(scope),label:readValue(scope,':name') ?? undefined}));
-  const [failure, setFailure] = useState({scope,error:''});
-  const revision = useRef(0), activeScope = useRef(scope);
-  activeScope.current = scope;
+  const [selection, setSelection] = useState<{scope: string; path: string | null; projects: string[]; label?: string}>(() =>
+    ({scope, path: readValue(scope), projects: readProjects(scope), label: readValue(scope, ':name') ?? undefined}));
+  const [failure, setFailure] = useState({scope, error: ''});
+  const [refresh, setRefresh] = useState(0);
+  const revision = useRef(0);
   const writes = useRef(Promise.resolve());
-  const catalog=useRef<{scope:string;projects:SharedProject[]}>({scope,projects:[]});
-  const path = selection.scope === scope ? selection.path : read(scope) ?? readProjects(scope)[0] ?? null;
-  const projects = selection.scope === scope ? selection.projects : readProjects(scope);
+  const catalog = useRef<{scope: string; projects: SharedProject[]}>({scope, projects: []});
+  const rememberedChoice = useRef<{scope: string; path: string | null; id?: string; name?: string}>({scope, path: readValue(scope), id: readValue(scope, ':id') ?? undefined, name: readValue(scope, ':name') ?? undefined});
+  const registrations = useRef(new Map<string, Promise<void>>());
+  const pending = useRef<{scope: string; next: string; version: number} | null>(null);
   const employeeId = useProjectEmployeeIdentity(context?.employeeId);
   const deviceId = context?.deviceId ?? undefined, teamId = context?.teamId;
-  const persist = useCallback((next: string | null, projects: string[]) => {
-    const selected=catalog.current.scope===scope?catalog.current.projects.find(project=>project.path===next):undefined;
-    const label=selected?.name ?? (next ? projectName(next) : undefined);
-    setSelection({scope,path:next,projects,label});
+  const identity = JSON.stringify([scope, employeeId, deviceId, teamId]);
+  const activeIdentity = useRef(identity);
+  activeIdentity.current = identity;
+  const path = selection.scope === scope ? selection.path : readValue(scope);
+  const projects = selection.scope === scope ? selection.projects : readProjects(scope);
+
+  const persist = useCallback((next: string | null, recent: string[]) => {
+    const selected = catalog.current.scope === scope ? catalog.current.projects.find(project => next && pathKey(project.path) === pathKey(next)) : undefined;
+    const previous = rememberedChoice.current.scope === scope ? rememberedChoice.current : {scope, path: readValue(scope), id: readValue(scope, ':id') ?? undefined, name: readValue(scope, ':name') ?? undefined};
+    const unchanged = next === previous.path;
+    const label = selected?.name ?? (unchanged ? previous.name : undefined) ?? (next ? projectName(next) : undefined);
+    rememberedChoice.current = {scope, path: next, id: selected?.id ?? (unchanged ? previous.id : undefined), name: label};
+    setSelection({scope, path: next, projects: recent, label});
     try {
-      if (next) localStorage.setItem(key(scope),next);
+      if (next) localStorage.setItem(key(scope), next);
       else localStorage.removeItem(key(scope));
-      if(selected) {localStorage.setItem(key(scope)+':id',selected.id);localStorage.setItem(key(scope)+':name',selected.name);}
-      else {localStorage.removeItem(key(scope)+':id');localStorage.removeItem(key(scope)+':name');}
-      localStorage.setItem(key(scope)+':projects',JSON.stringify(projects));
-    } catch { /* Keep the current selection when browser storage is unavailable. */ }
-  },[scope]);
+      if (selected) {
+        localStorage.setItem(key(scope) + ':id', selected.id);
+        localStorage.setItem(key(scope) + ':name', selected.name);
+      } else if (!unchanged) {
+        localStorage.removeItem(key(scope) + ':id');
+        localStorage.removeItem(key(scope) + ':name');
+      }
+      localStorage.setItem(key(scope) + ':projects', JSON.stringify(recent));
+    } catch { /* The current UI choice also works without browser storage. */ }
+  }, [scope]);
+
   useEffect(() => {
     if (!employeeId) return;
     let current = true;
+    let latestLoad = 0;
     const load = async () => {
       await writes.current;
       if (!current) return;
+      const request = ++latestLoad;
       const version = revision.current;
       try {
-        const result = await p1_systemTools.system({action:'get_project_preferences',employee_id:employeeId,...(teamId?{team_id:teamId}:{})},'UI: Restore recent projects',
-          {employeeId,deviceId,userInitiated:true,source:'user',userHidden:true,persistExecution:false});
-        if (!current || version !== revision.current || activeScope.current !== scope) return;
+        const result = await p1_systemTools.system({action: 'get_team_projects', employee_id: employeeId, ...(teamId ? {team_id: teamId} : {})}, 'UI: Load synced projects',
+          {employeeId, deviceId, userInitiated: true, source: 'user', userHidden: true, persistExecution: false});
+        if (!current || request !== latestLoad || version !== revision.current || activeIdentity.current !== identity) return;
         const data = result.data;
-        if (!result.success || !data || !('projects' in data) || !Array.isArray(data.projects)) throw Error('Unable to restore shared project selection. Your local choice is retained.');
-        const remote = data.projects.filter((value):value is string => typeof value === 'string' && value.length > 0 && value.length <= 4096);
-        // A choice made in this UI belongs to this device. Other devices may
-        // register projects, but must not replace this device's remembered choice.
-        const shared:SharedProject[]='team_projects' in data && Array.isArray(data.team_projects)
-          ? data.team_projects.filter((value):value is SharedProject=>!!value && typeof value.id==='string' && typeof value.name==='string' && typeof value.path==='string' && typeof value.enabled==='boolean') : [];
-        catalog.current={scope,projects:shared};
-        const local=read(scope), rememberedId=readValue(scope,':id');
-        const remembered=shared.find(project=>project.enabled && (project.id===rememberedId || !rememberedId && !!local && local.includes(project.id)));
-        const selected = remembered?.path ?? local ?? remote[0] ?? null;
-        const projects = [...new Set([...(selected?[selected]:[]),...remote,...readProjects(scope)])];
-        persist(selected,projects); setFailure({scope,error:''});
-      } catch { if (current && version === revision.current) setFailure({scope,error:'Project selection is saved on this device. Sharing it is temporarily unavailable.'}); }
+        const shared = sharedProjects(data);
+        if (!result.success || !data || typeof data !== 'object' || !shared) return;
+        const authoritative = !('sync_unavailable' in data && data.sync_unavailable);
+        const saved = rememberedChoice.current.scope === scope ? rememberedChoice.current : {scope, path: readValue(scope), id: readValue(scope, ':id') ?? undefined};
+        if (!authoritative) {
+          const previous = catalog.current.scope === scope ? catalog.current.projects : [];
+          const available = [...shared, ...previous.filter(project => !shared.some(value => value.id === project.id))];
+          catalog.current = {scope, projects: available};
+          const selected = saved.path ?? available.find(project => project.enabled)?.path ?? null;
+          persist(selected, recentProjects(selected, available, readProjects(scope), false));
+          return;
+        }
+        catalog.current = {scope, projects: shared};
+        const local = saved.path, rememberedId = saved.id;
+        const remembered = shared.find(project => project.enabled && (project.id === rememberedId || !rememberedId && !!local && local.includes(project.id)));
+        const selected = remembered?.path ?? local ?? shared.find(project => project.enabled)?.path ?? null;
+        persist(selected, recentProjects(selected, shared, readProjects(scope), true));
+      } catch { /* Offline catalog refresh never replaces this UI's remembered choice. */ }
     };
     void load();
-    const focus = () => {void load();};
+    const focus = () => { void load(); };
     const visibility = () => { if (document.visibilityState !== 'hidden') void load(); };
-    const refresh = setInterval(visibility,30000);
-    window.addEventListener('focus',focus);
-    document.addEventListener('visibilitychange',visibility);
-    window.addEventListener('aglitMobileAppStateChange',visibility);
-    return () => {current=false;clearInterval(refresh);window.removeEventListener('focus',focus);document.removeEventListener('visibilitychange',visibility);window.removeEventListener('aglitMobileAppStateChange',visibility);};
-  },[scope,employeeId,deviceId,teamId,persist]);
+    const timer = setInterval(visibility, 30000);
+    window.addEventListener('focus', focus);
+    document.addEventListener('visibilitychange', visibility);
+    window.addEventListener('aglitMobileAppStateChange', visibility);
+    return () => { current = false; clearInterval(timer); window.removeEventListener('focus', focus); document.removeEventListener('visibilitychange', visibility); window.removeEventListener('aglitMobileAppStateChange', visibility); };
+  }, [scope, employeeId, deviceId, teamId, identity, persist, refresh]);
+
+  const register = useCallback((next: string, version: number) => {
+    if (!employeeId) { pending.current = {scope, next, version}; return; }
+    writes.current = writes.current.catch(() => undefined).then(async () => {
+      if (activeIdentity.current !== identity || revision.current !== version) return;
+      if (catalog.current.scope === scope && catalog.current.projects.some(project => pathKey(project.path) === pathKey(next))) return;
+      const registrationKey = JSON.stringify([identity, pathKey(next)]);
+      let registration = registrations.current.get(registrationKey);
+      if (!registration) {
+        registration = (async () => {
+          const result = await p1_systemTools.system({action: 'initialize_project', employee_id: employeeId, ...(teamId ? {team_id: teamId} : {}), path: next}, 'UI: Add synced project',
+            {employeeId, deviceId, userInitiated: true, source: 'user', userHidden: true, persistExecution: false});
+          if (!result.success) throw Error('Could not add project.');
+          if (activeIdentity.current !== identity) return;
+          const shared = sharedProjects(result.data);
+          if (shared) catalog.current = {scope, projects: shared};
+          if (revision.current === version) {
+            const selected = result.data && typeof result.data === 'object' && 'selected' in result.data && typeof result.data.selected === 'string' ? result.data.selected : next;
+            persist(selected, recentProjects(selected, catalog.current.scope === scope ? catalog.current.projects : [], readProjects(scope), false));
+          }
+          setRefresh(value => value + 1);
+        })();
+        registrations.current.set(registrationKey, registration);
+        void registration.then(() => { registrations.current.delete(registrationKey); }, () => { registrations.current.delete(registrationKey); });
+      }
+      await registration;
+    }).catch(() => {
+      if (activeIdentity.current === identity && revision.current === version) setFailure({scope, error: 'Could not add project.'});
+    });
+  }, [scope, employeeId, deviceId, teamId, identity, persist]);
+  useEffect(() => {
+    const request = pending.current;
+    if (!employeeId || !request) return;
+    pending.current = null;
+    if (request.scope === scope && request.version === revision.current) register(request.next, request.version);
+  }, [scope, employeeId, register]);
   const select = useCallback((next: string) => {
     const version = ++revision.current;
-    persist(next,[next,...readProjects(scope).filter(path=>path!==next)].slice(0,20));
-    setFailure({scope,error:''});
-    if (!employeeId) return;
-    writes.current = writes.current.catch(()=>undefined).then(async()=>{
-      if (activeScope.current !== scope) return;
-      const result = await p1_systemTools.system({action:'select_project',employee_id:employeeId,...(teamId?{team_id:teamId}:{}),path:next},'UI: Remember selected project',
-        {employeeId,deviceId,userInitiated:true,source:'user',userHidden:true,persistExecution:false});
-      if (!result.success) throw Error('Unable to share selected project');
-    }).catch(()=>{if(activeScope.current===scope && revision.current===version)setFailure({scope,error:'Project selection is saved on this device. Sharing it is temporarily unavailable.'});});
-  },[scope,employeeId,deviceId,teamId,persist]);
-  const label=selection.scope===scope?selection.label:readValue(scope,':name') ?? undefined;
-  return [path,select,projects,failure.scope===scope?failure.error:'',label] as const;
+    pending.current = null;
+    persist(next, [next, ...readProjects(scope).filter(path => pathKey(path) !== pathKey(next))].slice(0, 20));
+    setFailure({scope, error: ''});
+    if (catalog.current.scope !== scope || !catalog.current.projects.some(project => pathKey(project.path) === pathKey(next))) register(next, version);
+  }, [scope, persist, register]);
+  const label = selection.scope === scope ? selection.label : readValue(scope, ':name') ?? undefined;
+  return [path, select, projects, failure.scope === scope ? failure.error : '', label] as const;
 }
