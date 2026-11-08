@@ -15,7 +15,8 @@ import { createCodexMemoryAccountAuthority } from './codex-memory-account-author
 type Backend = ReturnType<typeof createCodexNativeMemoryBackend>;
 interface Owner { ownerId: string; sessionId?: string | null; accountOrigin: string }
 interface Running { profile: string; owner: Owner; backend: Backend; close(): Promise<void> }
-let running: Promise<Running> | undefined;
+interface Selection { profile: string; owner: Owner; promise: Promise<Running> }
+let running: Selection | undefined;
 let accepting = true;
 const lifecycles = new Map<string, { stopped: boolean; retry?: ReturnType<typeof setTimeout> }>();
 
@@ -42,15 +43,21 @@ export async function ensureCodexNativeMemoryBackend(storage: FileStorageManager
   await container.resolve(EmployeeManagementService).getInstalledEmployee();
   const owner = { ...await currentModelOwner(storage), accountOrigin: codexMemoryAccountOrigin() };
   if (!accepting) throw Error('Native memory runtime is closing');
-  if (running) {
-    const current = await running;
-    if (current.profile === storage.userDataPath && current.owner.ownerId === owner.ownerId &&
-        current.owner.sessionId === owner.sessionId && current.owner.accountOrigin === owner.accountOrigin) return current.backend;
-    await current.close();
-    running = undefined;
-  }
-  running = start(storage, owner).catch(error => { running = undefined; throw error; });
-  return (await running).backend;
+  const previous = running;
+  if (previous && previous.profile === storage.userDataPath && previous.owner.ownerId === owner.ownerId &&
+      previous.owner.sessionId === owner.sessionId && previous.owner.accountOrigin === owner.accountOrigin)
+    return (await previous.promise).backend;
+  // Publish the selected owner synchronously. Concurrent requests for it share
+  // one transition; a newer owner waits for this exact predecessor to close.
+  const pending = (async () => {
+    if (previous) await previous.promise.then(server => server.close(), () => undefined);
+    if (!accepting) throw Error('Native memory runtime is closing');
+    return start(storage, owner);
+  })();
+  const selection = { profile: storage.userDataPath, owner, promise: pending };
+  running = selection;
+  void pending.catch(() => { if (running === selection) running = undefined; });
+  return (await pending).backend;
 }
 async function start(storage: FileStorageManager, owner: Owner): Promise<Running> {
   const retrieval = createCodexNativeMemoryBackend(createCodexMemoryAccountAuthority(storage));
@@ -226,5 +233,5 @@ export async function closeCodexNativeMemoryBackend(): Promise<void> {
   lifecycles.clear();
   const current = running;
   running = undefined;
-  if (current) await current.then(server => server.close(), () => undefined);
+  if (current) await current.promise.then(server => server.close(), () => undefined);
 }
