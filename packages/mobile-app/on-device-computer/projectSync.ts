@@ -1,6 +1,8 @@
 import { createRuntimeApiClient, RuntimeApiEndpoint, type RuntimeApi } from '@aglit-ai/types';
 import { performVerifiedMobileDeviceRequest, type NativeDeviceAssetContext } from '../utils/verifiedMobileDeviceRequest';
 import type { MobileEmployeeExecutionMetadata } from './employeeTool';
+import * as Crypto from 'expo-crypto';
+import { nativeComputerIssuer } from './nativeGuestAdmission';
 
 /** Closed adapters to the existing folder service, through native verified sessions.
  * No page-provided URL, credentials, account identity or arbitrary request is admitted. */
@@ -91,9 +93,34 @@ export function createMobileProjectSync(getContext: () => NativeDeviceAssetConte
     return data as Record<string, unknown> & {project_id: string};
   }
   return {
+    async acquireOwner(accountNamespace: string): Promise<() => void> {
+      if (!/^[0-9a-f]{64}$/.test(accountNamespace)) throw Error('Native computer account required');
+      const original = getContext(), issuer = nativeComputerIssuer();
+      const current = () => {
+        const now = getContext();
+        if (!original.accountId || original.accountId === 'native-device-local' || original.signal?.aborted || now.signal?.aborted ||
+          now.accountId !== original.accountId || now.scopeId !== original.scopeId || now.accountScopeId !== original.accountScopeId ||
+          now.runtimeBaseUrl !== original.runtimeBaseUrl || new URL(now.runtimeBaseUrl).origin !== issuer || nativeComputerIssuer() !== issuer) throw Error('Project synchronization account changed');
+      };
+      current();
+      const namespace = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, original.accountId!);
+      current();
+      if (namespace !== accountNamespace) throw Error('This phone computer belongs to another account');
+      return current;
+    },
     async initialize(name: string, execution?: MobileEmployeeExecutionMetadata, signal?: AbortSignal, teamId?: string): Promise<RuntimeApi.FolderSyncFolderView> {
       portableName(name);
       const {source, deviceId} = await projectSource(undefined, teamId, signal);
+      const matching = source.settings.folders.filter(folder => folder.name === name &&
+        (teamId ? folder.team_id === teamId : !folder.team_id));
+      const groups = new Set(matching.map(folder => folder.account_group_id).filter(Boolean));
+      if (matching.length > 1 || groups.size > 1) throw Error('More than one shared project uses this name');
+      if (matching.length) {
+        const existing = matching[0]; source.current();
+        if (!existing.enabled) throw Error('This project is paused; resume it before adding it to this phone');
+        if (!existing.account_group_id || !existing.connection) throw Error('Wait for this project to finish connecting');
+        return existing;
+      }
       // A mutation is sent once. An uncertain response must not create another project on a different peer.
       const saved = await manage(source, deviceId, {action: 'initialize_project', name, ...(teamId ? {team_id: teamId} : {})}, execution, signal);
       const current = await inventory(deviceId, teamId, signal);
