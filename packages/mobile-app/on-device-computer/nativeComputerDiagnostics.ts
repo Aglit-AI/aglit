@@ -122,8 +122,13 @@ export function recordNativeMemoryStatus(value:unknown):boolean {
     !record(value.databases)||!exact(value.databases,['state','v1','v2']))return false;
   for(const [kind,db] of Object.entries(value.databases)){
     if(!record(db)||!['ok','missing','busy','unsupported_schema','corrupt','unavailable'].includes(String(db.status)))return false;
+    if(db.canonicalPathChanged!==undefined&&typeof db.canonicalPathChanged!=='boolean')return false;
+    const canonicalKeys=db.canonicalPathChanged===undefined?[]:['canonicalPathChanged'];
     if(db.status!=='ok'){
-      if(!exact(db,['status'])&&(!exact(db,['status','step','sqliteCode'])||
+      const extendedKeys=db.sqliteExtendedCode===undefined&&db.sqliteSystemError===undefined?[]:['sqliteExtendedCode','sqliteSystemError'];
+      if(extendedKeys.length&&(!count(db.sqliteExtendedCode)||Number(db.sqliteExtendedCode)>65535||
+        !count(db.sqliteSystemError)||Number(db.sqliteSystemError)>65535))return false;
+      if(!exact(db,['status',...canonicalKeys])&&(!exact(db,['status','step','sqliteCode',...extendedKeys,...canonicalKeys])||
         !['busy','corrupt','unavailable'].includes(String(db.status))||
         !['open','disable_extensions','query_only','trusted_schema','begin','read','rollback'].includes(String(db.step))||
         !count(db.sqliteCode)||Number(db.sqliteCode)>255))return false;
@@ -131,7 +136,7 @@ export function recordNativeMemoryStatus(value:unknown):boolean {
     }
     if(db.userVersion!==0)return false;
     if(kind==='state'){
-      if(!exact(db,['status','userVersion','sourceModes','ageCounts','staticCandidatesBeforeActiveRootAndJobChecks'])||
+      if(!exact(db,['status','userVersion','sourceModes','ageCounts','staticCandidatesBeforeActiveRootAndJobChecks',...canonicalKeys])||
         !Array.isArray(db.sourceModes)||db.sourceModes.length>28||!record(db.ageCounts)||
         !exact(db.ageCounts,['total','nonArchived','archived','underOneHour','oneToSixHours','sixHoursToTenDays','overTenDays','future'])||
         !Object.values(db.ageCounts).every(count)||!count(db.staticCandidatesBeforeActiveRootAndJobChecks))return false;
@@ -139,7 +144,7 @@ export function recordNativeMemoryStatus(value:unknown):boolean {
         !['cli','vscode','atlas','chatgpt','aglit_native_conversation','aglit_mobile','other'].includes(String(row.source))||
         !['enabled','disabled','polluted','other'].includes(String(row.mode))||!count(row.count)))return false;
     }else{
-      if(!exact(db,['status','userVersion','stage1Count','selectedCount','maxSourceWatermark','jobGroups','consolidatedThreadCount'])||
+      if(!exact(db,['status','userVersion','stage1Count','selectedCount','maxSourceWatermark','jobGroups','consolidatedThreadCount',...canonicalKeys])||
         !count(db.stage1Count)||!count(db.selectedCount)||!optionalCount(db.maxSourceWatermark)||!optionalCount(db.consolidatedThreadCount)||
         !Array.isArray(db.jobGroups)||db.jobGroups.length>10)return false;
       if(db.jobGroups.some(row=>!record(row)||!exact(row,['kind','status','count','maxLeaseUntil','maxRetryAt','maxLastSuccessWatermark'])||
