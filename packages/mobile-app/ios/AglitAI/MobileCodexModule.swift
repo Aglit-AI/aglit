@@ -409,7 +409,8 @@ private enum NativeCodexMemoryStatus {
     static func canonical(_ url: URL) throws -> URL {
         guard let pointer = url.path.withCString({ Darwin.realpath($0, nil) }) else { throw Failure.scope }
         defer { free(pointer) }
-        return URL(fileURLWithPath: String(cString: pointer), isDirectory: url.hasDirectoryPath).standardizedFileURL
+        // Foundation standardization rewrites /private/var to /var, undoing realpath.
+        return URL(fileURLWithPath: String(cString: pointer), isDirectory: url.hasDirectoryPath)
     }
     static func canonicalAncestors(_ held: [(URL, Identity)]) throws -> [(URL, Identity)] {
         guard let first = held.first else { throw Failure.scope }
