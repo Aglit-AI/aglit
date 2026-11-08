@@ -18,7 +18,7 @@ const IDLE_MS = 6 * 60 * 60 * 1000;
 type RecordV1 = { version: 1; employeeId: string; sessionId: string; threadId: string;
   codexHome: string; rolloutPath: string; rolloutSize: number; rolloutModifiedMs: number;
   completedAtUnixMs: number; ownerBinding: string; connectionId?: string; modelProvider: string };
-type Template = { command: string; args: string[]; env: NodeJS.ProcessEnv; cwd: string };
+type Template = { command: string; args: string[]; env: NodeJS.ProcessEnv; cwd: string; ownerBinding: string };
 type Entry = { record: RecordV1; template?: Template; timer?: ReturnType<typeof setTimeout>;
   stop?: () => Promise<void>; cancelled: boolean; unregister: () => void };
 const entries = new Map<string, Entry>();
@@ -169,11 +169,13 @@ function admit(storage: FileStorageManager, record: RecordV1, template?: Templat
 /** Native composition only: no model, WebView, HTTP, or peer entry point. */
 export async function recordCompletedCodexMemory(options: { employeeId: string; sessionId: string; threadId: string; rolloutPath: string; codexHome: string; template: Template; modelProvider?: string; isCurrent(): boolean }) {
   const storage = container.resolve<FileStorageManager>('StorageManager');
-  if (!id(options.employeeId) || !id(options.sessionId) || !id(options.threadId)) return;
+  if (!id(options.employeeId) || !id(options.sessionId) || !id(options.threadId) || !/^[a-f0-9]{64}$/.test(options.template.ownerBinding)) return;
+  const expectedOwner = options.template.ownerBinding;
+  if (await binding(storage) !== expectedOwner) return;
   // Observe the real recorder's final task_complete; never manufacture a timestamp.
   let st: fs.Stats | undefined;
   for (let attempt = 0; attempt < 20; attempt++) {
-    if (!options.isCurrent()) return;
+    if (!options.isCurrent() || await binding(storage) !== expectedOwner) return;
     const file = await fs.promises.open(options.rolloutPath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
     try {
       const before = await file.stat();
@@ -189,15 +191,18 @@ export async function recordCompletedCodexMemory(options: { employeeId: string; 
     if (st) break;
     await new Promise(resolve => setTimeout(resolve, 100));
   }
-  if (!st || !options.isCurrent()) return;
+  if (!st || !options.isCurrent() || await binding(storage) !== expectedOwner) return;
   const record: RecordV1 = { version: 1, employeeId: options.employeeId, sessionId: options.sessionId, threadId: options.threadId,
     codexHome: options.codexHome, rolloutPath: options.rolloutPath, rolloutSize: st.size, rolloutModifiedMs: Math.floor(st.mtimeMs),
-    completedAtUnixMs: Date.now(), ownerBinding: await binding(storage),
+    completedAtUnixMs: Date.now(), ownerBinding: expectedOwner,
     ...(options.template.env.AGLIT_MODEL_CONNECTION_ID ? { connectionId: options.template.env.AGLIT_MODEL_CONNECTION_ID } : {}),
     modelProvider: options.modelProvider ?? 'model_connection' };
   const old = entries.get(record.codexHome);
   if (old) { old.cancelled = true; clearTimeout(old.timer); await old.stop?.(); old.unregister(); entries.delete(record.codexHome); }
-  await updateJournal(storage, record); admit(storage, record, options.template);
+  if (await binding(storage) !== expectedOwner || !options.isCurrent()) return;
+  await updateJournal(storage, record);
+  if (await binding(storage) !== expectedOwner || !options.isCurrent()) return;
+  admit(storage, record, options.template);
 }
 /** Recovery re-admits account/history and obtains fresh broker credentials at execution. */
 export async function recoverIdleCodexMemories(storage: FileStorageManager) {

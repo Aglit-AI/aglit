@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto';
+import { currentModelOwner } from './user-model-connections';
+import { codexMemoryAccountOrigin } from './codex-global-memory-sharing';
 import { resolveCodexMemoryHarness } from './codex-memory-harness';
 import { ensureCodexNativeMemoryBackend } from './codex-memory-backend-server';
 import { dispatchToolCall } from '@aglit-ai/runtime-api/provider/tools';
@@ -23,7 +26,14 @@ export async function createCodexRuntimeTools(employeeId: string, sessionId: str
   const nativeMemoryBackend = await ensureCodexNativeMemoryBackend(
     container.resolve<FileStorageManager>('StorageManager')).catch(() => undefined);
   const nativeMemoryHarness = resolveCodexMemoryHarness(container.resolve<FileStorageManager>('StorageManager').userDataPath);
-  return { definitions, ...(nativeMemoryBackend ? { nativeMemoryBackend } : {}), ...(nativeMemoryHarness ? { nativeMemoryHarness } : {}),
+  let nativeMemoryOwnerBinding: string | undefined;
+  if (nativeMemoryBackend) {
+    const owner = await currentModelOwner(container.resolve<FileStorageManager>('StorageManager'));
+    nativeMemoryOwnerBinding = createHash('sha256').update(JSON.stringify([
+      codexMemoryAccountOrigin(), owner.ownerId, owner.sessionId ?? null])).digest('hex');
+  }
+
+  return { definitions, nativeMemoryOwnerBinding, ...(nativeMemoryBackend ? { nativeMemoryBackend } : {}), ...(nativeMemoryHarness ? { nativeMemoryHarness } : {}),
     async execute(name: string, args: Record<string, unknown>, callId: string, signal?: AbortSignal): Promise<CallToolResult> {
       return dispatchToolCall(definitions, 'aglit', name, args, signal ?? new AbortController().signal, async (args, signal) => {
         // This is the same in-process controller as Desktop IPC. It retains generated
