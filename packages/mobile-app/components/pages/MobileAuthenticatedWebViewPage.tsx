@@ -135,6 +135,7 @@ export function MobileAuthenticatedWebViewPage({
   }, [documentBridgeScript, webViewRef]);
   const [loadTimedOut, setLoadTimedOut] = useState(false);
   const [processGeneration, setProcessGeneration] = useState(0);
+  const appliedReloadKey = useRef(reloadKey);
   // Shell presentation is independent of selected-employee authentication.
   // An offline employee must not hide the shared employee selector.
   const [shellVisible, setShellVisible] = useState(false);
@@ -191,6 +192,21 @@ export function MobileAuthenticatedWebViewPage({
     documentRetryBlocked.current = false;
     setWebViewFailed(false);
   }, [processGeneration]);
+  useEffect(() => {
+    if (appliedReloadKey.current === reloadKey || !source || source === retainedSource.current || !('uri' in source) ||
+        !isTrustedMobileWebUrl(source.uri, TRUSTED_MOBILE_WEB_ORIGIN)) return;
+    // An explicit recovery must use its newly issued native-owned handoff.
+    // Retaining a rejected POST here replays expired credentials indefinitely.
+    appliedReloadKey.current = reloadKey;
+    retainedSource.current = source;
+    retainedDocumentReady.current = false;
+    documentBridgeInjectionPendingRef.current = true;
+    documentRetryBlocked.current = false;
+    setShellVisible(false);
+    setWebViewFailed(false);
+    setLoadTimedOut(false);
+    setProcessGeneration(value => value + 1);
+  }, [reloadKey, source]);
   useEffect(() => {
     setLoadTimedOut(false);
     if (__DEV__ || ready || shellVisible) {

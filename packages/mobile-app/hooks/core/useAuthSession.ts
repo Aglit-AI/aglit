@@ -574,6 +574,7 @@ export function useAuthSession(props: any) {
 
   const webSessionSyncRecoveryRef = useRef<Promise<void> | null>(null);
   const webSessionSyncAttemptRef = useRef<string | null>(null);
+  const webSessionSyncReplacementRef = useRef<{ sessionId: string; issuedAt: number } | null>(null);
   const recoverWebSessionSync = useCallback((): Promise<void> => {
     if (webSessionSyncRecoveryRef.current) {
       return webSessionSyncRecoveryRef.current;
@@ -593,7 +594,10 @@ export function useAuthSession(props: any) {
       };
       try {
         setIsRestoringSession(true);
-        if (!rejectedSessionId || webSessionSyncAttemptRef.current === rejectedSessionId) {
+        const replacement = webSessionSyncReplacementRef.current;
+        const rejectedFreshHandoff = replacement?.sessionId === rejectedSessionId &&
+          Date.now() - replacement.issuedAt < 60_000;
+        if (!rejectedSessionId || webSessionSyncAttemptRef.current === rejectedSessionId || rejectedFreshHandoff) {
           await requirePublicLogin();
           return;
         }
@@ -618,7 +622,11 @@ export function useAuthSession(props: any) {
           if (refreshResult === 'superseded') return;
           // A concurrent sign-in or refresh has already replaced the handoff.
           if (publicSessionIdRef.current !== rejectedSessionId) {
+            if (publicSessionIdRef.current) {
+              webSessionSyncReplacementRef.current = { sessionId: publicSessionIdRef.current, issuedAt: Date.now() };
+            }
             setAccessTokenVersion((version: number) => version + 1);
+            setWebViewReloadKey((version: number) => version + 1);
             return;
           }
           response = await requestTransfer();
@@ -634,9 +642,13 @@ export function useAuthSession(props: any) {
         if (!payload?.sessionId?.trim() || !payload?.csrfToken?.trim()) {
           throw new Error('Session transfer returned an incomplete handoff');
         }
+        // A newly issued handoff rejected immediately must not mint/reload forever.
+        webSessionSyncReplacementRef.current = { sessionId: payload.sessionId, issuedAt: Date.now() };
         await applyAuthPayload(payload);
-        // Publish refreshed cookies through the existing document bridge.
+        // The rejected bootstrap is an error document, not a mounted chat.
+        // Rebuild its POST with the fresh handoff instead of retaining that page.
         setAccessTokenVersion((version: number) => version + 1);
+        setWebViewReloadKey((version: number) => version + 1);
         injectMobileWebViewBridgeRepair(chatWebViewRef, 'session-cookie-repaired');
       } catch {
         // Transport failures are not evidence of invalid credentials.
