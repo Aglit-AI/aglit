@@ -319,22 +319,37 @@ then retire only that old software and its standalone launch registration.
 
 ### Projects
 
-`aglit projects init [DIRECTORY] [--name NAME] [--team TEAM_ID]` initializes a directory
-(the current directory by default), creating it when needed, and registers it through the same project service as the UI.
-Registered projects sync across authorized devices by default. Sign in for account
-sync; team projects retain team enrollment requirements. Existing paused projects
-stay paused when selected again. `aglit projects list [--team TEAM_ID] --json` lists
-the projects available on this computer, resolving shared IDs to local paths.
-Each UI remembers its own last project; a UI with no saved selection chooses its
-first available project.
+Copy a project folder into `~/aglit-ai` to register it and sync it across your
+authorized devices automatically. Sign in for account sync; team projects retain
+team enrollment requirements.
 
-`aglit projects register` is an alias for `projects init`. Explicit initialization
-enables sync, including when resuming an existing paused project.
-`aglit projects rename DIRECTORY --name NAME [--team TEAM_ID]` updates the shared
-project name while keeping its ID, files and local directory unchanged.
+`aglit projects init [DIRECTORY] [--name NAME] [--team TEAM_ID]` creates the directory
+when needed and registers it. `register` is an alias for `init`. Omitting DIRECTORY
+registers the current directory; `--name` sets its shared project name. Explicit
+initialization enables sync, including when resuming a paused project. Selecting
+a project in the UI preserves its existing pause setting.
 
-Default desktop employees expose the same operations through `p1_system` actions
-`initialize_project` and `rename_project`, with `employee_id`, an absolute `path`,
-and `name` (optional for initialization, required for renaming).
-Use `get_project_preferences` to list projects and their local paths. Normal
-account, device and tool approval boundaries apply to MCP calls.
+```sh
+aglit projects register
+aglit projects register . --name "My project"
+cd ~/aglit-ai
+aglit projects init NewProject
+aglit projects rename NewProject --name RenamedProject
+```
+
+`aglit projects list [--team TEAM_ID] --json` lists shared projects and their local
+paths. Each UI remembers its own last project and chooses its first available
+project when it has no saved selection.
+
+`aglit projects rename DIRECTORY --name NAME [--team TEAM_ID]` changes the shared
+name and the flat `aglit-ai` folder entry across devices while preserving the
+group ID and files. A linked project's original directory outside the drive
+stays in its original location.
+
+Default employees expose `p1_system` actions with `employee_id`:
+`initialize_project` accepts `name`, an absolute `path`, or both. A name without
+a path creates the folder in the computer's `aglit-ai` drive; a path without a
+name uses the folder name. `rename_project` requires an absolute `path` and the
+new `name`, preserving the same group ID. Use `get_team_projects` to list shared
+projects and local paths. Normal account, device and tool approval boundaries
+apply to MCP calls.
