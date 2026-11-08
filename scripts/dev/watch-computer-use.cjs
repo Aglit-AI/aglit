@@ -200,7 +200,9 @@ async function rebuild(){if(running||closing)return;running=true;pending=false;
   if(closing)return;
   const launchEnv={...env,AGLIT_DEV_RUNTIME_ROOT_BASE:path.join(directory,'runtime-emulation'),VITE_DEV_SERVER_URL:process.env.VITE_DEV_SERVER_URL||'http://127.0.0.1:58884/remote-access/',VITE_DESKTOP_APP_PORT:process.env.VITE_DESKTOP_APP_PORT||'58884',AGLIT_DEV_CAPTURE_STARTUP:'1'};
   const args=[path.join(source,'scripts/dev/run-computer-use.cjs'),'--root',root,'--entry',path.join(directory,'desktop-app/electron/main.js'),'--executable',receipt.executable,'--port',String(receipt.ports[0])];
-  await replacementAdmission();
+  const originalNative=await replacementAdmission();
+  const originalWindow=originalNative?await control(config,'status'):null;
+  if(originalWindow&&(originalWindow.pid!==originalNative.pid||!['headed','headless'].includes(originalWindow.mode)))throw Error('Original native window state changed');
   prepared=true;await command([...args,'--prepare-only'],launchEnv);const relaunched=await retire();
   if(!relaunched)await replacementAdmission();
   if(closing)return;
@@ -216,6 +218,11 @@ async function rebuild(){if(running||closing)return;running=true;pending=false;
   const deadline=Date.now()+90000;let ready=false;
   while(Date.now()<deadline&&!closing){const state=await current(true);if(state){const owners=listenerPids();if(state.sourceEntry!==path.join(directory,'desktop-app/electron/main.js')||owners.length!==1||owners[0]!==state.pid){await wait(1000);continue;}const descriptor=JSON.parse(fs.readFileSync(config,'utf8'));let response;try{response=await fetch(descriptor.httpBaseUrl+'/system/security/remote-sessions',{headers:{'x-aglit-sdk-authorization':descriptor.token},signal:AbortSignal.timeout(5000)});}catch{await wait(1000);continue;}if(!response.ok){await wait(1000);continue;}ready=true;log('Running watched generation PID '+state.pid+' from '+directory);break;}await wait(1000);}
   if(!ready)throw Error('Replacement readiness pending; inspect source startup logs');
+  if(originalWindow?.mode==='headed'){
+   const restored=await control(config,'window',{mode:'headed'});
+   if(restored.mode!=='headed'||restored.windowVisible!==true)throw Error('Replacement window visibility pending');
+   log('Restored headed window after native reload');
+  }
   nativeReloadRequested=followNativeChanges;pending=false;
   log(followNativeChanges ? 'Native update complete; guarded source watching continues' : 'Native update complete; running app preserved');
   retryDelay=1000;
