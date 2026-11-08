@@ -11,7 +11,8 @@ type SyncStoragePhase = 'started'|'complete'|'failed';
 type SyncStorageCounts = Record<SyncStoragePhase,number>;
 type SyncStorageDiagnostics = {total:SyncStorageCounts;operations:Record<string,SyncStorageCounts>;lastOperation:string;lastPhase:SyncStoragePhase;at:number};
 type SyncCapabilities = {modulePresent:boolean;replaceFunctionPresent:boolean;storageSyncedFilesPresent:boolean;computerRefPresent:boolean};
-const latest: {memoryPublication?:Record<string,unknown>;syncCapabilities?:(SyncCapabilities & {count:number;at:number});syncStorage?:SyncStorageDiagnostics;memoryObservation?:{stage:string;available:boolean;count:number;at:number};memoryStatus?:Record<string,unknown>;providerFailure?: {method:string;code:number|null;reason:string;count:number;at:number};projectCatalog?: ProjectCatalog;gates?: Gates; selection?: Selection & {at:number}; operations?: Record<string,{status:number;count:number;error:string;at:number}>; peerInventory?: Record<string,{success:number;failed:number;status:number;code:string;folders?:number;registered?:number;at:number}>; turn?: {run:number;phase:string;elapsedMs:number;phaseMs:number;at:number}; bridge?: Record<string,boolean>; sync?: {phase:string;at:number}} = {};
+type FilesListing = {stage:'started'|'complete'|'failed';pathClass:'home'|'root'|'drive'|'other';storageSyncedFilesPresent:boolean;resultDriveIncluded?:boolean;count:number;phases:Record<string,number>;at:number};
+const latest: {filesListing?:FilesListing;memoryPublication?:Record<string,unknown>;syncCapabilities?:(SyncCapabilities & {count:number;at:number});syncStorage?:SyncStorageDiagnostics;memoryObservation?:{stage:string;available:boolean;count:number;at:number};memoryStatus?:Record<string,unknown>;providerFailure?: {method:string;code:number|null;reason:string;count:number;at:number};projectCatalog?: ProjectCatalog;gates?: Gates; selection?: Selection & {at:number}; operations?: Record<string,{status:number;count:number;error:string;at:number}>; peerInventory?: Record<string,{success:number;failed:number;status:number;code:string;folders?:number;registered?:number;at:number}>; turn?: {run:number;phase:string;elapsedMs:number;phaseMs:number;at:number}; bridge?: Record<string,boolean>; sync?: {phase:string;at:number}} = {};
 let pending = Promise.resolve();
 function persist() {
   if (Application.applicationId !== 'ai.aglit.mobile.dev' || !FileSystem.cacheDirectory) return;
@@ -202,4 +203,16 @@ export function recordNativeMemoryPublication(value:unknown) {
     !count(record.at,Number.MAX_SAFE_INTEGER)||record.lastHttpStatus!==null&&
       !(typeof record.lastHttpStatus==='number'&&Number.isInteger(record.lastHttpStatus)&&record.lastHttpStatus>=100&&record.lastHttpStatus<=599))return;
   latest.memoryPublication={...record};persist();
+}
+
+/** Observe the actual Files actor without accepting a path or workspace contents. */
+export function recordNativeFilesListing(stage:FilesListing['stage'],value:Pick<FilesListing,'pathClass'|'storageSyncedFilesPresent'|'resultDriveIncluded'>) {
+  if(Application.applicationId!=='ai.aglit.mobile.dev'||!['started','complete','failed'].includes(stage)||
+    !['home','root','drive','other'].includes(value.pathClass)||typeof value.storageSyncedFilesPresent!=='boolean'||
+    value.resultDriveIncluded!==undefined&&typeof value.resultDriveIncluded!=='boolean'||
+    Object.keys(value).some(key=>!['pathClass','storageSyncedFilesPresent','resultDriveIncluded'].includes(key)))return;
+  const previous=latest.filesListing,phases={...previous?.phases};phases[stage]=Math.min(10000,(phases[stage]??0)+1);
+  latest.filesListing={stage,pathClass:value.pathClass,storageSyncedFilesPresent:value.storageSyncedFilesPresent,
+    ...(value.resultDriveIncluded===undefined?{}:{resultDriveIncluded:value.resultDriveIncluded}),
+    count:Math.min(10000,(previous?.count??0)+1),phases,at:Date.now()};persist();
 }
