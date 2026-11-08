@@ -35,12 +35,14 @@ fs.mkdirSync(output);
 if(execFileSync('pod',['--version'],{env,encoding:'utf8'}).trim()!=='1.16.2')throw Error('Pinned CocoaPods version unavailable');
 require('../../../scripts/mobile/ios-scene-lifecycle.cjs').validateSource({iosRoot:path.join(appRoot,'ios'),kind:'production'});
 const compilerCache=require('./ios-native-compiler-cache.cjs').acquireCompilerCache(path.join(appRoot,'ios'),env,recipe.compiledResources||null);
+let nativeIdentity;
 try {
 require('../../../scripts/mobile/prepare-build-source.cjs').prepareBuildSource(root,{bundleOutput:path.join(path.dirname(output),'bundle-preflight')});
 fs.writeFileSync(path.join(output,'required-components.json'),JSON.stringify(compilerCache.requiredComponents)+'\n',{flag:'wx',mode:0o600});
 run('pod',['install','--deployment'],path.join(appRoot,'ios'));
 const compiledResources=recipe.compiledResources?require('../../../scripts/deploy/ios-compiled-resources.cjs').applyCompiledResources(root,recipe.source,recipe.compiledResources,env):null;
 if(env.USE_CCACHE!=='1')throw Error('Unsigned compiler cache must be enabled');
+nativeIdentity=require('./ios-unsigned-build-identity.cjs').prepareUnsignedBuildIdentity(path.join(appRoot,'ios'),recipe.version,recipe.build);
 run('ccache',['--zero-stats']);
 run('ccache',['--show-stats','--verbose']);
 const archive=path.join(output,'AglitAI.xcarchive');
@@ -51,7 +53,7 @@ console.log('Native intermediate cache for selected Xcode/device SDK: '+derived)
 const buildPaths=['SYMROOT='+path.join(derived,'Build/Products'),'OBJROOT='+path.join(derived,'Build/Intermediates.noindex'),'ARCHS=arm64','ONLY_ACTIVE_ARCH=NO','OTHER_CFLAGS=$(inherited) -fdebug-compilation-dir=.','OTHER_CPLUSPLUSFLAGS=$(inherited) -fdebug-compilation-dir=.'];
 const signing=['CODE_SIGNING_ALLOWED=NO','CODE_SIGNING_REQUIRED=NO','CODE_SIGN_IDENTITY='];
 run('xcodebuild',['build','-jobs','1','-project','Pods/Pods.xcodeproj','-target','Pods-AglitAI','-configuration','Release','-sdk','iphoneos',...buildPaths,...signing,'COMPILER_INDEX_STORE_ENABLE=NO','CLANG_INDEX_STORE_ENABLE=NO'],path.join(appRoot,'ios'));
-run('xcodebuild',['build','-showBuildTimingSummary','-jobs','1','-project','AglitAI.xcodeproj','-target','AglitAI',...buildPaths,'-configuration','Release','-sdk','iphoneos',...signing,'COMPILER_INDEX_STORE_ENABLE=NO','CLANG_INDEX_STORE_ENABLE=NO','APS_ENVIRONMENT=production','AppIdentifierPrefix='+recipe.prefix+'.','DEVELOPMENT_TEAM=8DVJD3J343','ENTRY_FILE='+path.join(appRoot,'index.js')],path.join(appRoot,'ios'));
+run('xcodebuild',['build','-showBuildTimingSummary','-jobs','1','-project','AglitAI.xcodeproj','-target','AglitAI',...buildPaths,...nativeIdentity.buildArguments,'-configuration','Release','-sdk','iphoneos',...signing,'COMPILER_INDEX_STORE_ENABLE=NO','CLANG_INDEX_STORE_ENABLE=NO','APS_ENVIRONMENT=production','AppIdentifierPrefix='+recipe.prefix+'.','DEVELOPMENT_TEAM=8DVJD3J343','ENTRY_FILE='+path.join(appRoot,'index.js')],path.join(appRoot,'ios'));
 require('./ios-device-product-archive.cjs').assembleDeviceProductArchive(
  path.join(derived,'Build/Products/Release-iphoneos'),archive,recipe.version,recipe.build
 );
@@ -66,10 +68,12 @@ if(compiledResources){
 }
 const info=JSON.parse(execFileSync('plutil',['-convert','json','-o','-',path.join(application,'Info.plist')],{encoding:'utf8'}));
 if(info.CFBundleIdentifier!=='ai.aglit.mobile'||String(info.CFBundleVersion)!==recipe.build||info.CFBundleShortVersionString!==recipe.version)throw Error('Unsigned app metadata mismatch');
-fs.writeFileSync(path.join(output,'provenance.json'),JSON.stringify({...recipe,archiveMethod:'device-product-assembly',binarySha256:digest(fs.readFileSync(path.join(application,info.CFBundleExecutable)))})+'\n',{flag:'wx'});
+fs.writeFileSync(path.join(output,'provenance.json'),JSON.stringify({...recipe,nativeBuildIdentity:nativeIdentity.receipt,archiveMethod:'device-product-assembly',binarySha256:digest(fs.readFileSync(path.join(application,info.CFBundleExecutable)))})+'\n',{flag:'wx'});
+nativeIdentity.restore();
 compilerCache.close();
 console.log('Unsigned device archive retained; signing and Store upload remain local');
 } catch(error) {
+ try{nativeIdentity?.restore();}catch(guard){console.error(guard.message);}
  try{compilerCache.closeAfterFailure();}catch(guard){console.error(guard.message);}
  throw error;
 }

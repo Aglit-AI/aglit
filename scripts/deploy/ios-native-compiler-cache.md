@@ -97,3 +97,7 @@ flowchart LR
   Build --> Check[Verify archived resource hashes and restore generated inputs]
   Check --> Store[Existing scan, upload and review commands]
 ```
+
+## Unsigned recipe identity
+
+The unsigned compiler applies the recipe marketing version and native build to the app Info.plist and Xcode build settings after source admission. Literal native metadata can lag app.json; it must not silently produce another build number. The compiler records original/prepared Info.plist hashes in provenance and restores only its own unchanged temporary metadata. Unknown edits remain protected. Source-local compiler reservations and failed native owners are unchanged by identity preparation.
