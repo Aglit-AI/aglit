@@ -1,0 +1,60 @@
+'use strict';
+const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto');
+const {execFileSync}=require('node:child_process');
+const need=(value,message)=>{if(!value)throw Error(message);};
+const xml=value=>value.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&apos;');
+const ps=value=>"'"+value.replaceAll("'","''")+"'";
+function privateJson(file){
+ const s=fs.lstatSync(file);need(s.isFile()&&!s.isSymbolicLink()&&s.nlink===1&&s.size<=65536&&fs.realpathSync(file)===file&&
+  (process.platform==='win32'||s.uid===process.getuid()&&!(s.mode&0o077)),'Private CLI startup record required');
+ return JSON.parse(fs.readFileSync(file,'utf8'));
+}
+function startupPlan(input){
+ const {root,profile,environment,executable}=input;
+ need(['production','dev','staging'].includes(environment),'Explicit CLI startup environment required');
+ const suffix=environment==='production'?'':' ('+(environment==='dev'?'Dev':'Staging')+')';
+ const name='Aglit Computer Use'+suffix;
+ const base=process.platform==='darwin'?path.join(os.homedir(),'Library/Application Support'):process.env.APPDATA;
+ need(base&&root===path.join(base,name)&&profile===path.join(root,environment==='production'?'profile':'Aglit AI'+suffix)&&fs.realpathSync(root)===root,'Original CLI startup installation required');
+ const installed=privateJson(path.join(root,'installation.json'));
+ need(installed.kind==='aglit-computer-use-installation-v1'&&installed.root===root&&installed.profile===profile&&installed.executable===executable&&
+  (installed.environment||'production')===environment&&!installed.miniComputerOwnerSha256,'CLI startup installation differs');
+ const startup=privateJson(path.join(root,'cli-startup.json'));
+ need(startup.kind==='aglit-computer-use-cli-startup-v1'&&startup.launcher===path.join(root,'cli-launcher.cjs')&&typeof startup.nodeExecutable==='string','CLI startup launcher differs');
+ for(const file of [startup.launcher,startup.nodeExecutable]){
+  const s=fs.lstatSync(file);need(s.isFile()&&!s.isSymbolicLink()&&fs.realpathSync(file)===file&&(process.platform==='win32'||(s.uid===0||s.uid===process.getuid())&&!(s.mode&0o022)),'Original CLI startup executable required');
+ }
+ return {name,label:'ai.aglit.computer-use'+(environment==='production'?'':'.'+environment),args:[startup.nodeExecutable,startup.launcher,'ui'],installed};
+}
+function setStartup(input,enabled){
+ need(typeof enabled==='boolean','Explicit startup setting required');
+ const plan=startupPlan(input);
+ const priorExecutables=[input.executable];
+ const previous=path.join(input.root,'installation.previous.json');
+ if(fs.existsSync(previous)){
+  const p=privateJson(previous);need(p.kind==='aglit-computer-use-installation-v1'&&p.root===input.root&&p.profile===input.profile&&(p.environment||'production')===input.environment&&typeof p.executable==='string'&&p.executable.startsWith(input.root+path.sep),'Previous startup installation differs');priorExecutables.push(p.executable);
+ }
+ if(process.platform==='win32'){
+  const powershell=path.join(process.env.SystemRoot||'C:\\Windows','System32/WindowsPowerShell/v1.0/powershell.exe');
+  // Hidden PowerShell is the OS launcher only; the fixed private CLI owns app startup and updating.
+  const command='"'+powershell+'" -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -Command "& '+plan.args.map(ps).join(' ')+'"';
+  const script=`$ErrorActionPreference='Stop';$k='HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';$n=$env:AGLIT_STARTUP_NAME;$old=Get-ItemPropertyValue -LiteralPath $k -Name $n -ErrorAction SilentlyContinue;$allowed=ConvertFrom-Json $env:AGLIT_STARTUP_ALLOWED;if($null -ne $old -and $old -cne $env:AGLIT_STARTUP_COMMAND -and $old -cnotin $allowed){throw 'Unrelated startup entry preserved'};if($env:AGLIT_STARTUP_ENABLED -eq '1'){New-Item -Path $k -Force|Out-Null;Set-ItemProperty -LiteralPath $k -Name $n -Value $env:AGLIT_STARTUP_COMMAND}else{Remove-ItemProperty -LiteralPath $k -Name $n -ErrorAction SilentlyContinue}`;
+  execFileSync(powershell,['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-Command',script],{windowsHide:true,timeout:10000,stdio:'pipe',env:{...process.env,AGLIT_STARTUP_NAME:plan.name,AGLIT_STARTUP_COMMAND:command,AGLIT_STARTUP_ALLOWED:JSON.stringify(priorExecutables.map(p=>'"'+p+'" --computer-use')),AGLIT_STARTUP_ENABLED:enabled?'1':'0'}});
+  return {enabled,label:plan.name};
+ }
+ need(process.platform==='darwin','Unsupported CLI startup platform');
+ const directory=path.join(os.homedir(),'Library/LaunchAgents'),file=path.join(directory,plan.label+'.plist');
+ fs.mkdirSync(directory,{recursive:true,mode:0o755});need(fs.realpathSync(directory)===directory&&!fs.lstatSync(directory).isSymbolicLink(),'Canonical startup directory required');
+ if(fs.existsSync(file)){
+  const s=fs.lstatSync(file);need(s.isFile()&&!s.isSymbolicLink()&&s.nlink===1&&s.uid===process.getuid()&&s.size<=65536,'Original startup entry required');
+  const old=JSON.parse(execFileSync('/usr/bin/plutil',['-convert','json','-o','-',file],{encoding:'utf8',timeout:10000,maxBuffer:65536}));
+  need(old.Label===plan.label&&[plan.args,...priorExecutables.map(p=>[p,'--computer-use'])].some(args=>JSON.stringify(old.ProgramArguments)===JSON.stringify(args)),'Unrelated startup entry preserved');
+ }else if(!enabled)return {enabled:false,label:plan.label};
+ const target='gui/'+process.getuid()+'/'+plan.label;
+ if(!enabled){execFileSync('/bin/launchctl',['disable',target],{timeout:10000,stdio:'pipe'});fs.unlinkSync(file);return {enabled:false,label:plan.label};}
+ const source='<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict><key>Label</key><string>'+plan.label+'</string><key>ProgramArguments</key><array>'+plan.args.map(a=>'<string>'+xml(a)+'</string>').join('')+'</array><key>RunAtLoad</key><true/></dict></plist>\n';
+ const stage=path.join(input.root,'startup-'+crypto.randomUUID()+'.plist');fs.writeFileSync(stage,source,{flag:'wx',mode:0o600});
+ try{fs.renameSync(stage,file);}finally{if(fs.existsSync(stage))fs.unlinkSync(stage);}
+ execFileSync('/bin/launchctl',['enable',target],{timeout:10000,stdio:'pipe'});return {enabled:true,label:plan.label};
+}
+module.exports={startupPlan,setStartup};
