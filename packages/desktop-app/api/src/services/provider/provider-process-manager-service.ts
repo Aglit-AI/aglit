@@ -1,4 +1,4 @@
-import { singleton } from 'tsyringe';
+import { container, singleton } from 'tsyringe';
 import { reserveCodexHistoryHomeForLaunch } from '@aglit-ai/runtime-api/provider/codex-history-custody';
 import fs from 'fs';
 import { createCodexNativeGuard } from './codex-native-hooks';
@@ -58,6 +58,27 @@ export class ProviderProcessManagerService {
       }
       if (this.residentCodex.get(key) === owner) this.residentCodex.delete(key);
     })();
+  }
+
+  /** Native composition only: retire this exact completed owner, never another chat. */
+  async retireIdleNativeHistoryOwner(expected:{home:string;employeeId:string;threadId:string}):Promise<boolean> {
+    if(!path.isAbsolute(expected.home))throw Error('Original native home required');
+    const key=path.resolve(expected.home),owner=this.residentCodex.get(key);
+    if(!owner)return false;
+    if(owner.employeeId!==expected.employeeId || owner.threadId!==expected.threadId || owner.adopting ||
+        !owner.handle.isResidentIdle?.())return false;
+    await this.retireResident(key,owner);
+    return true;
+  }
+
+  /** Normal update-prepare may drain idle processes; status reads never call it. */
+  async retireIdleNativeOwnersForUpdate():Promise<number> {
+    let retired=0;
+    for(const [key,owner] of this.residentCodex){
+      if(owner.adopting || !owner.threadId || !owner.handle.isResidentIdle?.())continue;
+      await this.retireResident(key,owner);retired++;
+    }
+    return retired;
   }
 
   private async evictOtherIdle(keep: string): Promise<void> {
@@ -179,4 +200,9 @@ export class ProviderProcessManagerService {
     }
     throw new Error('Only native Codex invocations are supported');
   }
+}
+
+/** Original native update lifecycle only; no public or model administrator action. */
+export function retireIdleCodexNativeOwnersForUpdate():Promise<number>{
+  return container.resolve(ProviderProcessManagerService).retireIdleNativeOwnersForUpdate();
 }
