@@ -35,47 +35,101 @@ stages:
     command: check
     runner:
       platform: darwin
-  - id: build
-    name: Pack and inspect
-    command: build
+  - id: staging-ready
+    name: Wait for four same-source native runtime qualifications
+    command: deploy:staging-check
     runner:
       platform: darwin
-  - id: candidate
-    name: Prepare immutable device candidate
-    command: deploy:candidate
+  - id: staging
+    name: Publish the paired npm staging CLI
+    command: deploy:staging
     runner:
       platform: darwin
+    metadata:
+      - label: npm staging
+        url: https://www.npmjs.com/package/@aglit-ai/cli?activeTab=versions
     workflows:
-      - id: cli-device-journeys
-        name: Iris CLI lifecycle acceptance
+      - id: verify-staging
+        name: Verify the exact four runtime pins
+        command: deploy:staging-verify
+      - id: qa-mac
+        name: Mac npm installation, reconnect and self-update
+        runner:
+          platform: darwin
+        acceptance:
+          target: cli
+        agent: |
+          Read this source's packages/pipeline-app/src/pipeline-cli-acceptance.schema.json
+          and skills/aglit-remote-qa/references/pipeline-canary-acceptance.md CLI lifecycle section.
+          Use only this run's exact successful staging verification predecessor candidate.
+          Test on this node's enrolled original Mac through its authenticated native Pipeline execution.
+          Install the exact published npm staging CLI and verify all four immutable runtime pins,
+          including the default production identity and scoped Staging identity through the same CLI.
+          Preserve existing apps, accounts, enrollment, profiles, other tasks and reserved local Dev machines.
+          In a task-owned CLI test profile, observe native launch, retained-session reconnect, a harmless
+          real tool action, uninstall/reinstall, and an actual automatic update from a prior qualified
+          staging version to this exact candidate. An enabled update setting or first install is not proof.
+          Retain original screenshots and device tool evidence. Missing previous qualified version,
+          authentication, custody, runtime adoption or native evidence is Blocked, never Pass.
+          Preserve the complete Desktop functional suite in functionalJourneys: version, cold-launch,
+          send-message, follow-up, tools, approvals, clarification, stream-input, reconnect, google-oauth,
+          browser-proof, terminal-proof, two-factor, agent-settings, and pipelines. Run the corresponding
+          original PRD/runbook workflow manifests on this same CLI-installed scoped Staging candidate;
+          retain original screenshots and saved tool/readback evidence for every journey. The prior
+          Host/guest installer path is not a substitute for this npm installation.
+          Also apply docs/development/native-voice-chat-acceptance.md under send-message, follow-up,
+          tools and reconnect. Keep each journey's required chat/setup and record real native text/voice
+          timing, spoken execution, speech cards and End/reopen continuity as applicable. Missing account,
+          provider, microphone, approval, project/folder setup or source-bound evidence is Blocked.
+          Every required lifecycle case AND all fifteen functionalJourneys must pass; do not collapse
+          missing functional or voice coverage into a passing installation/tool-action case.
+          Return the closed staging CLI acceptance variant with this native run/attempt/device/execution
+          binding and all required cases. Do not publish, change gates or substitute source services.
+      - id: qa-windows
+        name: Windows npm installation, reconnect and self-update with SAC on
         runner:
           platform: win32
         acceptance:
           target: cli
         agent: |
-          Read skills/aglit-remote-qa/SKILL.md and its
-          references/pipeline-canary-acceptance.md CLI lifecycle section.
-          Use this run's exact successful candidate predecessor descriptor.
-          Test only on original Iris through its authenticated native Pipeline
-          execution, preserving the Store app, accounts, identities and profiles.
-          Install the exact cli-candidate version and inspect its integrity and
-          paired runtime pins. Observe runtime/status and a harmless real native
-          tool action, uninstall only the disposable Computer Use CLI profile,
-          then reinstall the same candidate and verify its runtime again.
-          Keep this durable task through waits; never substitute another device,
-          an older installed CLI, source services, or a simulator. Record original
-          native evidence for all five cases. Output the exact closed CLI report
-          from the runbook with this native run/attempt/device/execution binding.
-          Missing candidate, access or native proof is Blocked, never Pass.
+          Read this source's packages/pipeline-app/src/pipeline-cli-acceptance.schema.json
+          and skills/aglit-remote-qa/references/pipeline-canary-acceptance.md CLI lifecycle section.
+          Use only this run's exact successful staging verification predecessor candidate.
+          Test on this node's enrolled original Windows machine through authenticated native Pipeline execution.
+          Read back Smart App Control enabled before and after the check; never disable it, signing policy
+          or endpoint protection. Test the unsigned exact published npm staging CLI and all four immutable
+          runtime pins, including default production and scoped Staging identities through the same CLI.
+          Preserve existing apps, accounts, enrollment, profiles, other tasks and reserved local Dev machines.
+          In a task-owned CLI test profile, observe native launch, retained-session reconnect, a harmless
+          real tool action, uninstall/reinstall, and an actual automatic update from a prior qualified
+          staging version to this exact candidate. An enabled update setting or first install is not proof.
+          Retain original screenshots and device tool evidence. Missing SAC-on original device, previous
+          qualified version, authentication, custody, runtime adoption or native proof is Blocked, never Pass.
+          Preserve the complete Desktop functional suite in functionalJourneys: version, cold-launch,
+          send-message, follow-up, tools, approvals, clarification, stream-input, reconnect, google-oauth,
+          browser-proof, terminal-proof, two-factor, agent-settings, and pipelines. Run the corresponding
+          original PRD/runbook workflow manifests on this same CLI-installed scoped Staging candidate;
+          retain original screenshots and saved tool/readback evidence for every journey. The prior
+          Host/guest installer path is not a substitute for this npm installation.
+          Also apply docs/development/native-voice-chat-acceptance.md under send-message, follow-up,
+          tools and reconnect. Keep each journey's required chat/setup and record real native text/voice
+          timing, spoken execution, speech cards and End/reopen continuity as applicable. Missing account,
+          provider, microphone, approval, project/folder setup or source-bound evidence is Blocked.
+          Every required lifecycle case AND all fifteen functionalJourneys must pass; do not collapse
+          missing functional or voice coverage into a passing installation/tool-action case.
+          Return the closed staging CLI acceptance variant with this native run/attempt/device/execution
+          binding and all required cases. Do not publish, change gates or substitute source services.
   - id: default
     manualApproval: true
-    name: Publish npm
+    name: Promote the tested paired CLI to production
     command: deploy
+    runner:
+      platform: darwin
     metadata:
       - label: npm
         url: https://www.npmjs.com/package/@aglit-ai/cli
     workflows:
       - id: verify-production
-        name: Verify public package
+        name: Verify the exact production package
         command: deploy:verify-production
         retry: automatic
