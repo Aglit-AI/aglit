@@ -1,4 +1,4 @@
-import { recordNativeProjectCatalog } from './nativeComputerDiagnostics';
+import { recordNativeFilesListing, recordNativeProjectCatalog } from './nativeComputerDiagnostics';
 import { isSyncedFilePath, MOBILE_PROJECT_DRIVE } from './folderSyncStorage';
 import { readMobileModelSelection, mobileModelProxyDevice, type MobileModelSelection } from './mobileModelSelection';
 import type { MobileSharedCodexModels } from './mobileSharedCodexModels';
@@ -478,11 +478,16 @@ export class OnDeviceComputer {
       }
       case 'system_open_link': await userFiles.openLink(input.url); return { text: `Opened ${input.url}` };
       case 'files_list': {
+        const diagnostic={pathClass:(input.path==='/'?'root':input.path==='/home/mobile'?'home':isSyncedFilePath(input.path)?'drive':'other') as 'root'|'home'|'drive'|'other',storageSyncedFilesPresent:Boolean(this.storage.syncedFiles)};
+        recordNativeFilesListing('started',diagnostic);
+        try {
         if (isUserFilePath(input.path) && input.path !== '/user-files') throw new Error('Selected documents are files. List /user-files to see selected items.');
         const entries = isUserFilePath(input.path) ? await userFiles.list(this.state().device_id) : await this.fileWorkspace(input.path).list(input.path);
         if ((input.path === '/' || input.path === '/home/mobile') && this.storage.syncedFiles && !entries.some(entry => entry.path === MOBILE_PROJECT_DRIVE)) entries.push({ kind: 'directory', name: 'aglit-ai', path: MOBILE_PROJECT_DRIVE });
         if (input.path === '/' && Platform.OS === 'ios') entries.push({ kind: 'directory', name: 'Selected files', path: '/user-files' });
+        recordNativeFilesListing('complete',{...diagnostic,resultDriveIncluded:entries.some(entry=>entry.path===MOBILE_PROJECT_DRIVE)});
         return { text: entries.map(entry => `${entry.kind === 'directory' ? 'directory' : 'file'} ${entry.path}`).join('\n'), entries };
+        } catch(error) {recordNativeFilesListing('failed',diagnostic);throw error;}
       }
       case 'files_read': return { text: isUserFilePath(input.path) ? await userFiles.read(this.state().device_id, input.path) : await this.fileWorkspace(input.path).read(input.path), path: input.path };
       case 'files_write':
