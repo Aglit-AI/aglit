@@ -62,5 +62,37 @@ function resolveLocalPipelineContext(context,nativeEnvironment){
  need(!actual.electron&&fs.realpathSync(actual.executable)===config.value.nodeExecutable&&/^\d+\.\d+\.\d+$/.test(actual.node||'')&&Number(actual.node.split('.')[0])>=22,'Standalone supported Pipeline Node required');
  return {executable:config.value.nodeExecutable,environment:Object.freeze({...session,...(config.value.macNotaryProfile?{APPLE_NOTARY_PROFILE:config.value.macNotaryProfile}:{})}),context};
 }
+// Scoped native parents own <profile>/pipelines directly. The original
+// unscoped Computer Use queue remains <configured>/device. Both are fixed
+// private candidates; never search arbitrary profiles or create an alias.
+function pipelineStateRecord(file){
+ files.canonical(file);let before;try{before=fs.lstatSync(file,{bigint:true});}catch(error){if(error.code==='ENOENT')return null;throw error;}
+ need(before.isFile()&&!before.isSymbolicLink()&&before.nlink===1n&&before.size>0n&&before.size<=16777216n&&(typeof process.getuid!=='function'||before.uid===BigInt(process.getuid()))&&(process.platform==='win32'||!(before.mode&0o077n)),'Private original Pipeline state required');
+ const stamp=s=>[s.dev,s.ino,s.size,s.mode,s.uid,s.nlink,s.mtimeNs,s.ctimeNs].map(String).join(':'),fd=fs.openSync(file,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0));
+ try{need(stamp(before)===stamp(fs.fstatSync(fd,{bigint:true})),'Original Pipeline state changed');const body=process.platform==='win32'?require('../../../scripts/deploy/pipeline-windows-private.cjs').heldPrivateBytes(file,16777216):fs.readFileSync(fd);need(stamp(before)===stamp(fs.fstatSync(fd,{bigint:true}))&&stamp(before)===stamp(fs.lstatSync(file,{bigint:true})),'Original Pipeline state changed');return JSON.parse(body);}finally{fs.closeSync(fd);}
+}
+function resolvePipelineRunState(input){
+ need(exact(input,['commandContext','runId','configRevision',...(Object.hasOwn(input||{},'pipelineId')?['pipelineId']:[])])&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(input.runId||'')&&/^[a-f0-9]{64}$/.test(input.configRevision||''),'Exact original Pipeline run selector required');
+ const context=validateContext(input.commandContext),config=configuration();need(config&&config.saved.sha256===context.reference.sha256&&repositoryIdentity(config.value.repositoryUrl)===repositoryIdentity(context.repositoryUrl),'Frozen private Pipeline execution configuration changed');
+ const matches=[];
+ for(const stateRoot of [config.value.stateDirectory,path.join(config.value.stateDirectory,'device')]){
+  files.canonical(stateRoot);if(!fs.existsSync(stateRoot))continue;
+  files.directory(stateRoot);const state=pipelineStateRecord(path.join(stateRoot,'state.json'));if(!state||!state.pipelines||!state.repositories)continue;
+  files.directory(stateRoot,true);need(state.version===1&&typeof state.pipelines==='object'&&!Array.isArray(state.pipelines)&&typeof state.repositories==='object'&&!Array.isArray(state.repositories),'Original Pipeline state layout required');
+  const entries=Object.entries(state.pipelines);need(entries.length<=4096,'Bounded original Pipeline state required');
+  for(const [pipelineId,pipeline]of entries.filter(([,value])=>value.activeRunId===input.runId)){
+   need(/^pipeline-[a-f0-9]{32}$/.test(pipelineId)&&pipeline.id===pipelineId&&pipeline.packagePath===context.packagePath&&(input.pipelineId===undefined||input.pipelineId===pipelineId),'Original Pipeline package binding differs');
+   const repository=state.repositories[pipeline.repositoryId];need(repository&&repository.branch==='master'&&repositoryIdentity(repository.repositoryUrl)===repositoryIdentity(context.repositoryUrl),'Original master Pipeline repository required');
+   const runFile=path.join(stateRoot,'runs',pipelineId,input.runId+'.json'),run=pipelineStateRecord(runFile);
+   need(run&&run.id===input.runId&&run.pipelineId===pipelineId&&run.repositoryId===pipeline.repositoryId&&run.sourceCommit===context.sourceCommit&&run.configRevision===input.configRevision&&run.packagePath===context.packagePath&&run.status==='running'&&!run.imported&&!run.historicalOnly&&Array.isArray(run.commands)&&run.commands.length<=4096&&Array.isArray(run.nodes)&&run.nodes.length<=4096,'Original active Pipeline run differs');
+   matches.push({stateRoot,stateDirectory:config.value.stateDirectory,pipelineId,state,pipeline,run,runFile,commandContext:context});
+  }
+ }
+ need(matches.length<=1,'Original Pipeline run has ambiguous registered state roots');files.unchanged(config.file,config.saved);return matches[0]||null;
+}
+function assertPipelineRunLaunch(resolved,launch){
+ need(resolved&&launch&&launch.stateDirectory===resolved.stateRoot&&launch.nativeEnvironment?.AGLIT_PACKAGE_CD_STATE_DIRECTORY===resolved.stateDirectory&&launch.runId===resolved.run.id&&launch.sourceCommit===resolved.run.sourceCommit&&launch.configRevision===resolved.run.configRevision&&launch.commandContext?.reference?.path===resolved.commandContext.reference.path&&launch.commandContext.reference.sha256===resolved.commandContext.reference.sha256&&launch.commandContext.packagePath===resolved.run.packagePath&&launch.commandContext.sourceCommit===resolved.run.sourceCommit,'Original native Pipeline state/profile binding differs');
+ files.canonical(launch.stateDirectory);
+}
 function assertLocalPipelineExecutionConfigured(){if(!configuration())throw Error('Set up device-local Pipeline execution before using native maintenance');}
-module.exports={assertLocalPipelineExecutionConfigured,readLocalPipelineExecution,resolveLocalPipelineContext};
+module.exports={assertLocalPipelineExecutionConfigured,readLocalPipelineExecution,resolveLocalPipelineContext,resolvePipelineRunState,assertPipelineRunLaunch};

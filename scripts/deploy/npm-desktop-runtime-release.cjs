@@ -62,6 +62,9 @@ function capturePublicationSource(directory, source, reviewDirectory = directory
     'scripts/deploy/package-receipt-files.cjs','scripts/deploy/pipeline-windows-private.cjs',
     'scripts/deploy/customer-controller-windows-custody.cjs','scripts/deploy/pipeline-resource-windows-occurrence.cjs',
     'packages/cli/src/control.cjs','scripts/deploy/cli-device-acceptance.cjs',
+    'packages/pipeline-app/src/device-pipeline-local-execution.cjs',
+    'packages/pipeline-app/src/device-pipeline-local-execution.schema.json',
+    'packages/pipeline-app/src/device-pipeline-local-context.schema.json',
     'packages/pipeline-app/src/pipeline-cli-origin-acceptance.cjs','packages/pipeline-app/src/pipeline-cli-origin-acceptance.schema.json'];
   const held = new Map(), absent = [];
   function codeSnapshot(file) {

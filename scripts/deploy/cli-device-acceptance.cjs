@@ -70,10 +70,9 @@ function admitLocal(options){
  const runId=process.env.AGLIT_PIPELINE_RUN_ID;need(/^[a-f0-9-]{36}$/.test(runId||'')&&process.env.AGLIT_PIPELINE_SOURCE_COMMIT===source);
  const local=require('../../packages/pipeline-app/src/device-pipeline-local-execution.cjs');
  const configured=local.readLocalPipelineExecution({repositoryUrl:'https://github.com/Aglit-AI/monorepo.git',packagePath:'packages/cli',branch:'',sourceCommit:source});
- const configuredRoot=configured?path.join(configured.nativeEnvironment.AGLIT_PACKAGE_CD_STATE_DIRECTORY,'device'):null;
- const roots=[...new Set([configuredRoot,path.join(os.homedir(),'.aglit-ai/pipelines/device')].filter(Boolean))];
- const selectedRoots=roots.filter(directory=>{if(!fs.existsSync(path.join(directory,'runs')))return false;files.directory(directory,true);files.directory(path.join(directory,'runs'),true);const entries=fs.readdirSync(path.join(directory,'runs'));need(entries.length<=512);return entries.some(id=>/^[a-z0-9][a-z0-9-]{0,95}$/.test(id)&&fs.existsSync(path.join(directory,'runs',id,runId+'.json')));});
- need(selectedRoots.length===1);const root=selectedRoots[0],runs=path.join(root,'runs');
+ const registered=configured&&/^[a-f0-9]{64}$/.test(process.env.AGLIT_PIPELINE_CONFIG_REVISION||'')?local.resolvePipelineRunState({commandContext:configured.commandContext,runId,configRevision:process.env.AGLIT_PIPELINE_CONFIG_REVISION}):null;
+ // Only the retained v1 path may fall back to its original fixed legacy queue.
+ const root=registered?.stateRoot??path.join(os.homedir(),'.aglit-ai/pipelines/device'),runs=path.join(root,'runs');files.directory(root,true);files.directory(runs,true);
  const snapshots=[],fds=[];let closed=false;
  const read=file=>{const original=files.read(file);need(original);const fd=fs.openSync(file,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0));fds.push(fd);files.unchanged(file,original);snapshots.push([file,original]);return JSON.parse(original.bytes);};
  try{
@@ -94,7 +93,9 @@ function admitLocal(options){
   const verifyProfile=()=>{
    if(accepted.tag!=='staging')return;
    need(run.status==='running'&&!run.imported&&!run.historicalOnly&&promotionAttempt.closureConfirmed!==true);
-   need(configured&&root===configuredRoot&&promotionLaunch.commandContext?.reference?.sha256===configured.commandContext.reference.sha256&&promotionLaunch.commandContext.packagePath==='packages/cli'&&promotionLaunch.commandContext.sourceCommit===source&&promotionLaunch.commandContext.branch===(promotionNode.branch||'')&&promotionLaunch.nativeEnvironment?.AGLIT_PACKAGE_CD_STATE_DIRECTORY===configured.nativeEnvironment.AGLIT_PACKAGE_CD_STATE_DIRECTORY);
+   const current=registered?local.resolvePipelineRunState({commandContext:configured.commandContext,runId,configRevision:process.env.AGLIT_PIPELINE_CONFIG_REVISION,pipelineId:run.pipelineId}):null;
+   need(current&&current.stateRoot===root);local.assertPipelineRunLaunch(current,promotionLaunch);
+   need(configured&&promotionLaunch.commandContext?.reference?.sha256===configured.commandContext.reference.sha256&&promotionLaunch.commandContext.packagePath==='packages/cli'&&promotionLaunch.commandContext.sourceCommit===source&&promotionLaunch.commandContext.branch===(promotionNode.branch||'')&&promotionLaunch.nativeEnvironment?.AGLIT_PACKAGE_CD_STATE_DIRECTORY===configured.nativeEnvironment.AGLIT_PACKAGE_CD_STATE_DIRECTORY);
    const resolved=local.resolveLocalPipelineContext(promotionLaunch.commandContext,promotionLaunch.nativeEnvironment);need(fs.realpathSync(process.execPath)===resolved.executable);
    need(typeof promotionLaunch.supervisorEntry==='string'&&path.isAbsolute(promotionLaunch.supervisorEntry)&&/^[a-f0-9]{64}$/.test(promotionLaunch.supervisorEntrySha256||''));files.canonical(promotionLaunch.supervisorEntry);
    need(require('node:crypto').createHash('sha256').update(fs.readFileSync(promotionLaunch.supervisorEntry)).digest('hex')===promotionLaunch.supervisorEntrySha256&&nativeReceipt.status==='running'&&nativeReceipt.closureConfirmed!==true&&nativeReceipt.token===promotionAttempt.token&&nativeReceipt.supervisorPid===promotionAttempt.supervisorPid&&nativeReceipt.supervisorIdentity?.pid===nativeReceipt.supervisorPid&&nativeReceipt.supervisorIdentity.birth);

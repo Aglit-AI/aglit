@@ -44,7 +44,9 @@ function observe(binding){
   const {root,source,runId,revision,stateRoot,configurationSha256}=binding;
   const packagePath='packages/'+binding.packageName;
   files.directory(root);files.directory(stateRoot,true);
-  const state=record(path.join(stateRoot,'state.json'));
+  const registered=binding.supervisedStaging?local.resolvePipelineRunState({commandContext:binding.registeredContext,runId,configRevision:revision,pipelineId:binding.registeredPipelineId}):null;
+  if(binding.supervisedStaging)need(registered&&registered.stateRoot===stateRoot);
+  const state=registered?.state??record(path.join(stateRoot,'state.json'));
   need(state.version===1&&state.pipelines&&state.repositories);
   const entries=Object.entries(state.pipelines);need(entries.length<=4096);
   const selected=entries.filter(([,value])=>value.activeRunId===runId);need(selected.length===1);
@@ -64,10 +66,12 @@ function observe(binding){
       attempt.closureConfirmed===true||!uuid(attempt.id)||!node||node.platform!==undefined&&node.platform!==process.platform||!(binding.supervisedStaging?stagingStages:stages).has(node.command))continue;
     if(!node.needs.every(key=>{const previous=run.commands.find(value=>value.id===key);return previous?.status==='succeeded'&&previous.attempts.length>0&&previous.attempts.every(value=>value.closureConfirmed===true);}))continue;
     const directory=path.join(stateRoot,'commands',pipelineId,runId,attempt.id);files.directory(directory,true);
-    const launchPath=path.join(directory,'launch.json'),plan=record(launchPath,65536),receipt=record(path.join(directory,'receipt.json'),65536);
+    const launchPath=path.join(directory,'launch.json'),launchHeld=files.read(launchPath);need(launchHeld);
+    const plan=JSON.parse(launchHeld.bytes),receipt=record(path.join(directory,'receipt.json'),65536);
     const identity=receipt.supervisorIdentity;
     if(!identity?.birth||identity.pid!==receipt.supervisorPid)continue;
     if(binding.supervisedStaging){
+      local.assertPipelineRunLaunch(registered,plan);
       need(typeof plan.supervisorEntry==='string'&&path.isAbsolute(plan.supervisorEntry)&&/^[a-f0-9]{64}$/.test(plan.supervisorEntrySha256||''));
       files.canonical(plan.supervisorEntry);
       need(require('node:crypto').createHash('sha256').update(fs.readFileSync(plan.supervisorEntry)).digest('hex')===plan.supervisorEntrySha256);
@@ -87,8 +91,9 @@ function observe(binding){
       repositoryIdentity(plan.commandContext.repositoryUrl)==='github.com/aglit-ai/monorepo');
     const resolved=local.resolveLocalPipelineContext(plan.commandContext,plan.nativeEnvironment);
     need(fs.realpathSync(process.execPath)===resolved.executable&&
-      plan.nativeEnvironment.AGLIT_PACKAGE_CD_STATE_DIRECTORY===path.dirname(stateRoot));
-    return {pipelineId,attemptId:attempt.id,supervisorPid:identity.pid,birth:identity.birth};
+      plan.nativeEnvironment.AGLIT_PACKAGE_CD_STATE_DIRECTORY===(binding.supervisedStaging?binding.configuredStateDirectory:path.dirname(stateRoot)));
+    files.unchanged(launchPath,launchHeld);
+    return {pipelineId,attemptId:attempt.id,supervisorPid:identity.pid,birth:identity.birth,launchSha256:launchHeld.sha256,launchStamp:launchHeld.stamp};
   }
   throw Error('NPM_RUNTIME_PIPELINE_SOURCE_ADMISSION_UNAVAILABLE');
 }
@@ -102,8 +107,10 @@ function admitPipelinePublication(input){
   need((typeof process.getuid!=='function'||process.getuid()!==0)&&uuid(process.env.AGLIT_PIPELINE_RUN_ID)&&process.env.AGLIT_PIPELINE_SOURCE_COMMIT===input.source&&/^[a-f0-9]{64}$/.test(process.env.AGLIT_PIPELINE_CONFIG_REVISION||''));
   const configured=local.readLocalPipelineExecution({repositoryUrl:'https://github.com/Aglit-AI/monorepo.git',packagePath:'packages/'+input.packageName,branch:'',sourceCommit:input.source});
   if(!configured)return undefined;
-  const binding={...input,supervisedStaging,runId:process.env.AGLIT_PIPELINE_RUN_ID,revision:process.env.AGLIT_PIPELINE_CONFIG_REVISION,
-    configurationSha256:configured.commandContext.reference.sha256,stateRoot:path.join(configured.nativeEnvironment.AGLIT_PACKAGE_CD_STATE_DIRECTORY,'device')};
+  const registered=supervisedStaging?local.resolvePipelineRunState({commandContext:configured.commandContext,runId:process.env.AGLIT_PIPELINE_RUN_ID,configRevision:process.env.AGLIT_PIPELINE_CONFIG_REVISION}):null;
+  if(supervisedStaging&&!registered)return undefined;
+  const binding={...input,supervisedStaging,registeredContext:configured.commandContext,registeredPipelineId:registered?.pipelineId,configuredStateDirectory:configured.nativeEnvironment.AGLIT_PACKAGE_CD_STATE_DIRECTORY,runId:process.env.AGLIT_PIPELINE_RUN_ID,revision:process.env.AGLIT_PIPELINE_CONFIG_REVISION,
+    configurationSha256:configured.commandContext.reference.sha256,stateRoot:registered?.stateRoot??path.join(configured.nativeEnvironment.AGLIT_PACKAGE_CD_STATE_DIRECTORY,'device')};
   const original=observe(binding);
   const capability=Object.freeze({assertUnchanged(){binding.assertSource?.();const current=observe(binding);need(JSON.stringify(current)===JSON.stringify(original));}});
   capabilities.set(capability,binding);return capability;
