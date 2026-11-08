@@ -35,11 +35,14 @@ function remoteChallengeExpiry(expiresAt: unknown, now = Date.now()): number {
 // written to the model registry. A source OAuth session change drops old clients.
 const clients = new Map<string, ClientSession>();
 let currentScope: string | undefined;
-type PrivateTransferPhase = 'identity' | 'device-admission' | 'key-read' | 'enrollment' | 'bootstrap' | 'reauthorize' | 'send' | 'download' | 'decode' | 'total';
+type PrivateTransferPhase = 'identity' | 'device-admission' | 'key-read' | 'enrollment' | 'bootstrap' | 'reauthorize' | 'send' | 'download' | 'decode' | 'total' | 'entered';
 let privateTimingWindow = 0, privateTimingCount = 0;
+const privateTimingEntered = new Set<string>();
+if (process.env.NODE_ENV === 'development' && process.env.AGLIT_DEV_SOURCE_ROOT)
+  console.info('[PrivateTransferTiming]', { operation: 'module', phase: 'client-loaded', elapsedMs: 0 });
 function reportPrivateTransferPhase(operation: 'list-agents' | 'folder-exchange', phase: PrivateTransferPhase, started: number): void {
   const elapsedMs = Math.round(performance.now() - started);
-  if (elapsedMs < 1000) return;
+  if (elapsedMs < 1000 && phase !== 'entered') return;
   const now = Date.now();
   if (now - privateTimingWindow >= 60000) { privateTimingWindow = now; privateTimingCount = 0; }
   if (privateTimingCount++ >= 24) return;
@@ -65,6 +68,9 @@ export async function requestPrivateDevice(deps: {
   const timing = (operation === 'listAgents' || operation === 'exchangeFolderSync') && process.env.NODE_ENV === 'development' && Boolean(process.env.AGLIT_DEV_SOURCE_ROOT);
   const timingOperation = operation === 'listAgents' ? 'list-agents' : 'folder-exchange';
   const started = timing ? performance.now() : 0;
+  if (timing && !privateTimingEntered.has(timingOperation)) {
+    privateTimingEntered.add(timingOperation); reportPrivateTransferPhase(timingOperation, 'entered', started);
+  }
   let phaseStarted = started, waitingPhase: PrivateTransferPhase = 'identity';
   const completePhase = (phase: PrivateTransferPhase) => {
     if (timing) { reportPrivateTransferPhase(timingOperation, phase, phaseStarted); phaseStarted = performance.now(); }
