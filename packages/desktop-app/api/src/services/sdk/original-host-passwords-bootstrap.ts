@@ -43,7 +43,7 @@ export async function bootstrapOriginalHostPasswords(input: Record<string,string
         prepareSystemPromptInput:()=>desktop!.prepareSystemPromptInput(),
         getWindows:app=>desktop!.getWindows(app),
         getAccessibilityTree:request=>observer.getAccessibilityTree(request),
-        focusWindow:(app,id,name,pid)=>desktop!.focusWindow(app,id,name,pid),
+        focusWindow:(app,id,name,pid)=>observer.focusWindow(id,app,name,pid),
         clickInProcess:(pid,x,y,type,options)=>desktop!.clickInProcess(pid,x,y,type,options),
         typeToProcess:async()=>({success:false,error:"Credential input unavailable in focus probe"}),
         sendKeyToProcess:async()=>({success:false,error:"Key input unavailable in focus probe"}),
