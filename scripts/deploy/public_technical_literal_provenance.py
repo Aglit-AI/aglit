@@ -150,7 +150,7 @@ def _renamed_npm_contexts(rule, body, start, match):
             continue
         group = bindings.setdefault(name, 'binding' + str(len(bindings)))
         events.append((token.start(), token.end(), group))
-    if not 1 <= len(bindings) <= 3 or len(events) > 16:
+    if not 1 <= len(bindings) <= 4 or len(events) > 16:
         return
     begin = rule['matchOffset']
     events.append((begin, begin + len(match), 'finding'))
