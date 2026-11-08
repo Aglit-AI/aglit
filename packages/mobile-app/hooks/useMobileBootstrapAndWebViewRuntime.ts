@@ -475,7 +475,7 @@ true;
         );
         console.info('[bootstrap] secure storage restored', {
           durationMs: Date.now() - bootstrapStartedAt,
-          readCount: 13,
+          readCount: 12,
           concurrency: 'parallel',
         });
 
