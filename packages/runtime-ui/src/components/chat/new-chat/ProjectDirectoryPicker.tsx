@@ -2,7 +2,6 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ArrowUp, Folder } from 'lucide-react';
 import type { ToolOutput } from '@aglit-ai/types';
 import { p1_systemTools } from '../../../generated/tool-client';
-import { isMobileNativeRuntimeView } from '../../../api/private-native-runtime';
 import { Dialog } from '../../Dialog';
 import { browseProject, directoryCompletionQuery, projectName, projectSeparator, type ProjectDirectory } from './projectDirectory';
 
@@ -15,7 +14,6 @@ export function ProjectDirectoryPicker({ employeeId, teamId, value, projects, pr
   const [teamLoaded, setTeamLoaded] = useState(false);
   useEffect(() => {
     const controller = new AbortController(); setTeamProjects([]); setTeamError(''); setTeamLoaded(false);
-    if (isMobileNativeRuntimeView()) return () => controller.abort();
     void p1_systemTools.system({action:'get_team_projects',employee_id:employeeId,...(teamId?{team_id:teamId}:{})},
       'UI: Load team projects', {employeeId,userInitiated:true,source:'user',userHidden:true,persistExecution:false})
       .then(result => {

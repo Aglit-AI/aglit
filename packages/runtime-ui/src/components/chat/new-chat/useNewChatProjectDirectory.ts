@@ -48,15 +48,21 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
         if (!result.success || !data || !('projects' in data) || !Array.isArray(data.projects)) throw Error('Unable to restore shared project selection. Your local choice is retained.');
         const remote = data.projects.filter((value):value is string => typeof value === 'string' && value.length > 0 && value.length <= 4096);
         const unavailable = 'selection_unavailable' in data && data.selection_unavailable === true;
-        const selected = unavailable ? null : 'selected' in data && typeof data.selected === 'string' ? data.selected : read(scope);
-        const projects = [...new Set([...(selected?[selected]:[]),...remote,...readProjects(scope)])].slice(0,20);
+        // A choice made in this UI belongs to this device. Other devices may
+        // register projects, but must not replace this device's remembered choice.
+        const selected = read(scope) ?? remote[0] ?? null;
+        const projects = [...new Set([...(selected?[selected]:[]),...remote,...readProjects(scope)])];
         persist(selected,projects); setFailure({scope,error:unavailable?'Your last selected project is not available on this computer yet.':''});
       } catch { if (current && version === revision.current) setFailure({scope,error:'Project selection is saved on this device. Sharing it is temporarily unavailable.'}); }
     };
     void load();
     const focus = () => {void load();};
+    const visibility = () => { if (document.visibilityState !== 'hidden') void load(); };
+    const refresh = setInterval(visibility,30000);
     window.addEventListener('focus',focus);
-    return () => {current=false;window.removeEventListener('focus',focus);};
+    document.addEventListener('visibilitychange',visibility);
+    window.addEventListener('aglitMobileAppStateChange',visibility);
+    return () => {current=false;clearInterval(refresh);window.removeEventListener('focus',focus);document.removeEventListener('visibilitychange',visibility);window.removeEventListener('aglitMobileAppStateChange',visibility);};
   },[scope,employeeId,deviceId,teamId,persist]);
   const select = useCallback((next: string) => {
     const version = ++revision.current;

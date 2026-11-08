@@ -4,7 +4,7 @@ import { RuntimeApiEndpoint, type RuntimeApi } from '@aglit-ai/types';
 import { getMobileComputersBridge } from '../../../host-setup-shared/src/contracts/mobile-computers';
 import { getRuntimeAPI } from '../api/runtime-api';
 import { readVerifiedDeviceFingerprint } from '../api/verified-device-identity';
-import { isPrivateNativeRuntimeView } from '../api/private-native-runtime';
+import { isMobileNativeRuntimeView, mobileNativeRuntimeEmployeeId, isPrivateNativeRuntimeView } from '../api/private-native-runtime';
 import { getRemoteDeviceId } from '../config/api';
 import { getRemoteUserEmail } from '../config/api-auth-storage';
 import type { MobileFolderSyncEngine, MobileFolderSyncScope } from 'virtual:aglit-mobile-folder-sync';
@@ -15,7 +15,7 @@ let service: Promise<PhoneSync> | undefined;
 let resetting: Promise<void> = Promise.resolve();
 const events = new EventTarget();
 export const subscribePhoneSync = (listener: () => void) => { events.addEventListener('change', listener); return () => events.removeEventListener('change', listener); };
-export const phoneSyncAvailable = () => Boolean(getMobileComputersBridge()?.syncStorage && !isPrivateNativeRuntimeView());
+export const phoneSyncAvailable = () => Boolean(getMobileComputersBridge()?.syncStorage && (!isPrivateNativeRuntimeView() || isMobileNativeRuntimeView()));
 function remote() {
   const deviceId = getRemoteDeviceId(), email = getRemoteUserEmail()?.trim().toLowerCase();
   const fingerprint = deviceId && email ? readVerifiedDeviceFingerprint(deviceId, JSON.stringify([email, deviceId])) : null;
@@ -23,7 +23,7 @@ function remote() {
   return { deviceId, email, fingerprint };
 }
 const foreground = () => document.visibilityState !== 'hidden' && (window as Window & { __AGLIT_MOBILE_APP_STATE__?: string }).__AGLIT_MOBILE_APP_STATE__ === 'active';
-function scoped(folder: PhoneFolder) { return folder.source?.device_id === getRemoteDeviceId(); }
+function scoped(folder: PhoneFolder) { return isMobileNativeRuntimeView() ? !!folder.source : folder.source?.device_id === getRemoteDeviceId(); }
 class PhoneSync {
   private timer?: ReturnType<typeof setTimeout>;
   private pending?: Promise<void>;
@@ -32,17 +32,26 @@ class PhoneSync {
   static async open() {
     const bridge = getMobileComputersBridge();
     if (!bridge?.syncStorage) throw Error('Update the phone app to enable file synchronization');
-    const account = remote().email;
+    const native = isMobileNativeRuntimeView();
+    const account = native ? null : remote().email;
     const binding = await bridge.syncStorage({ method: 'binding' }) as { ownerId: string; deviceId: string; profile: string };
     if (!binding || typeof binding.ownerId !== 'string' || typeof binding.deviceId !== 'string' || typeof binding.profile !== 'string') throw Error('Phone storage unavailable');
     const { createMobileFolderSyncEngine } = await import('virtual:aglit-mobile-folder-sync');
     let valid = true;
-    const current = () => { if (!valid || getMobileComputersBridge() !== bridge || getRemoteUserEmail()?.trim().toLowerCase() !== account) throw Error('Mobile account changed'); };
+    const current = () => { if (!valid || getMobileComputersBridge() !== bridge || isMobileNativeRuntimeView() !== native || !native && getRemoteUserEmail()?.trim().toLowerCase() !== account) throw Error('Mobile account changed'); };
     const engine = await createMobileFolderSyncEngine({ profile: binding.profile,
       storage: async input => { current(); const result = await bridge.syncStorage!(input); current(); return result; },
       authorize: async scope => { current(); if (scope.ownerId !== binding.ownerId || scope.deviceId !== binding.deviceId) throw Error('Foreign phone storage denied'); },
       request: async (record, _operation, input) => {
-        current(); const target = remote(), peer = record.folder.source;
+        current(); const peer = record.folder.source;
+        if (native) {
+          if (!peer) throw Error('Verified project source required');
+          const result = await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.EXCHANGE_FOLDER_SYNC, {
+            input:{employeeId:peer.employee_id,...input},query:{deviceId:peer.device_id,...(record.folder.team_id?{teamId:record.folder.team_id}:{})},signal:AbortSignal.timeout(60000),
+          });
+          current(); return result;
+        }
+        const target = remote();
         if (!peer || peer.device_id !== target.deviceId || peer.identity_fingerprint !== target.fingerprint) throw Error('Connect to this folder’s original verified computer');
         // Preserve the existing owner admission and signed/encrypted mobile channel.
         const response = await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.EXCHANGE_FOLDER_SYNC, {
@@ -58,17 +67,17 @@ class PhoneSync {
   scope(employeeId: string): MobileFolderSyncScope { return { ownerId: this.ownerId, deviceId: this.deviceId, employeeId }; }
   private check() { if (this.closed || getMobileComputersBridge() !== this.bridge) throw Error('Phone synchronization is unavailable'); }
   async list(employeeId: string) { this.check(); return (await this.engine.list(this.scope(employeeId))).filter(folder => scoped(folder)); }
-  async add(employeeId: string, folder: Folder) {
-    this.check(); const target = remote();
+  async add(employeeId: string, folder: Folder, run = true) {
+    this.check(); const native = isMobileNativeRuntimeView(), target = native ? null : remote();
     if (!folder.enabled) throw Error('Resume this folder on the computer before syncing it to your phone');
     const connection = folder.connection;
-    if (!connection || connection.device_id !== target.deviceId || connection.employee_id !== employeeId || connection.folder_id !== folder.id || connection.identity_fingerprint !== target.fingerprint) throw Error('Update the connected computer and refresh its verified folder settings');
-    const scope = this.scope(employeeId), before = await this.engine.list(scope);
-    if (before.some(item => item.source?.device_id === target.deviceId && item.source.folder_id === folder.id && item.source.employee_id === connection.employee_id && item.source.identity_fingerprint === connection.identity_fingerprint && item.team_id === folder.team_id)) return;
+    if (!connection || connection.employee_id !== employeeId || connection.folder_id !== folder.id || target && (connection.device_id !== target.deviceId || connection.identity_fingerprint !== target.fingerprint)) throw Error('Update the connected computer and refresh its verified folder settings');
+    const scope = this.scope(native ? mobileNativeRuntimeEmployeeId()! : employeeId), before = await this.engine.list(scope);
+    if (before.some(item => folder.account_group_id && item.account_group_id === folder.account_group_id || item.source?.device_id === connection.device_id && item.source.folder_id === folder.id && item.source.employee_id === connection.employee_id && item.source.identity_fingerprint === connection.identity_fingerprint && item.team_id === folder.team_id)) return;
     await this.engine.configure(scope, [...before.map(configuration), { id: crypto.randomUUID(), name: folder.name, enabled: true, role: 'follow', excludes: folder.excludes, ...(folder.account_group_id ? { account_group_id: folder.account_group_id } : {}), ...(folder.team_id ? { team_id: folder.team_id } : {}),
       source: { device_id: connection.device_id, employee_id: connection.employee_id, folder_id: connection.folder_id, identity_fingerprint: connection.identity_fingerprint },
     }]);
-    await this.run();
+    if (run) await this.run();
   }
   async configure(employeeId: string, folderId: string, enabled: boolean | null) {
     this.check(); const scope = this.scope(employeeId), before = await this.engine.list(scope);
@@ -88,7 +97,53 @@ class PhoneSync {
     this.pending = (async () => {
       this.check();
       if (!foreground() || !phoneSyncAvailable()) return;
+      if (isMobileNativeRuntimeView()) {
+        const employeeId = mobileNativeRuntimeEmployeeId();
+        if (!employeeId) return;
+        const source = await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.GET_AGENT_FOLDER_SYNC, {
+          input:{employeeId},signal:AbortSignal.timeout(20000),
+        });
+        this.check();
+        for (const folder of source.folders) if (folder.enabled && folder.account_group_id && folder.connection) {
+          await this.add(folder.connection.employee_id,folder,false);
+        }
+        for (const record of await this.engine.records()) {
+          if (!foreground()) break;
+          this.check();
+          if (record.scope.ownerId !== this.ownerId || record.scope.employeeId !== employeeId || !record.folder.enabled) continue;
+          const peer = record.folder.source;
+          const shared = peer && source.folders.find(folder=>folder.id===peer.folder_id && folder.connection?.device_id===peer.device_id && folder.connection.identity_fingerprint===peer.identity_fingerprint);
+          if (!shared?.enabled) continue;
+          if (shared.name !== record.folder.name || JSON.stringify(shared.excludes) !== JSON.stringify(record.folder.excludes)) {
+            const folders = await this.engine.list(record.scope);
+            await this.engine.configure(record.scope,folders.map(folder=>({...configuration(folder),...(folder.id===record.folder.id?{name:shared.name,excludes:shared.excludes}:{})})));
+          }
+          try {
+            await this.engine.run(record.scope,record.folder.id);
+            more ||= (await this.engine.list(record.scope)).some(folder=>folder.id===record.folder.id && folder.status==='pending');
+          } catch { /* A source needing owner authentication keeps its saved copy and retries on the next wake. */ }
+        }
+        events.dispatchEvent(new Event('change')); return;
+      }
       const target = remote();
+      // Registered account projects are followed by default; Settings remains
+      // available to pause an existing copy without automatic re-enablement.
+      const roster = await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.LIST_AGENTS, {
+        input:{},query:{deviceId:target.deviceId},signal:AbortSignal.timeout(15000),
+      });
+      this.check();
+      const installed = roster.installedEmployeeId;
+      if (roster.success && installed && roster.agents?.some(agent => agent.id === installed)) {
+        const preferences = await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.GET_AGENT_FOLDER_SYNC, {
+          input:{employeeId:installed},query:{deviceId:target.deviceId},signal:AbortSignal.timeout(15000),
+        });
+        const after = remote();
+        if (after.deviceId !== target.deviceId || after.email !== target.email || after.fingerprint !== target.fingerprint) throw Error('Synchronization connection changed');
+        for (const folder of preferences.folders) {
+          if (!folder.account_group_id || !folder.enabled) continue;
+          await this.add(installed,folder,false);
+        }
+      }
       const settings = new Map<string, RuntimeApi.FolderSyncSettings>();
       for (const record of await this.engine.records()) {
         this.check(); if (!foreground()) break;

@@ -15,7 +15,7 @@ type RuntimeOptions = {
   sessions: NativeSessionStore;
   tasks?: NativeTaskStore;
   employeeTool?: import('./employeeTool').MobileEmployeeTool;
-  computer?: { state(): unknown; desktopState(): unknown; executeTool(input: { action: 'files_list'; path: string }): Promise<import('@aglit-ai/types/generated/runtime-api-types').OnDeviceComputerToolResult> };
+  computer?: { projectDirectories(teamId?: string): Promise<Array<{id:string;name:string;path:string;enabled:boolean}>>; state(): unknown; desktopState(): unknown; executeTool(input: { action: 'files_list'; path: string }): Promise<import('@aglit-ai/types/generated/runtime-api-types').OnDeviceComputerToolResult> };
   updateMemory?(input: { name: string; text: string; expectedText: string }): Promise<void>;
   memories?(): Promise<import('@aglit-ai/types').RuntimeApi.GetAgentCodexMemoriesOutput>;
   models?(): Promise<Array<{ id: string; name: string }>>;
@@ -33,7 +33,7 @@ type RuntimeOptions = {
   state(): { configured: boolean; assistant_name: string; model: string; provider?: string; provider_connected?: boolean; system_prompt?: string };
   validate(schema: Schema, input: unknown): void;
 };
-const operations = new Set(['getSshAccess','getAgentCodexMemories', 'updateAgentCodexMemory', 'getAgentSkillOverview', 'updateAgentSkills', 'updateAgentApprovalSettings', 'updateAgentName', 'updateAgentSystemPrompt', 'getAgentModelCatalog', 'updateAgentModelSelection', 'approveToolPublic', 'rejectToolPublic', 'executeAgentTool', 'getOnDeviceComputer', 'getOnDeviceComputerDesktop', 'listAgents', 'getAgent', 'getAgentChatConfig', 'initSession', 'getChat', 'providerStreamPublic', 'sessionEventsStream', 'listChats', 'activeChatsStream', 'stopChat', 'updateVoiceMode']);
+const operations = new Set(['getAgentFolderSync','exchangeFolderSync','getSshAccess','getAgentCodexMemories', 'updateAgentCodexMemory', 'getAgentSkillOverview', 'updateAgentSkills', 'updateAgentApprovalSettings', 'updateAgentName', 'updateAgentSystemPrompt', 'getAgentModelCatalog', 'updateAgentModelSelection', 'approveToolPublic', 'rejectToolPublic', 'executeAgentTool', 'getOnDeviceComputer', 'getOnDeviceComputerDesktop', 'listAgents', 'getAgent', 'getAgentChatConfig', 'initSession', 'getChat', 'providerStreamPublic', 'sessionEventsStream', 'listChats', 'activeChatsStream', 'stopChat', 'updateVoiceMode']);
 const streams = new Set(['providerStreamPublic', 'sessionEventsStream', 'activeChatsStream']);
 const jsonHeaders = { 'content-type': 'application/json' };
 const streamHeaders = { 'content-type': 'text/event-stream', 'cache-control': 'no-store' };
@@ -91,9 +91,11 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
         route.params.some(key => typeof input.pathParams[key] !== 'string' || !input.pathParams[key]) ||
         Object.keys(input.query).some(key => !(route.queryParams as readonly string[]).includes(key)) ||
         Object.values(input.query).some(value => typeof value !== 'string' || value.length > 512)) throw new Error('Invalid native runtime selectors');
-    if ((input.pathParams.employeeId && input.pathParams.employeeId !== sessions.employeeId) ||
+    const projectTransport = input.operationId === 'getAgentFolderSync' || input.operationId === 'exchangeFolderSync';
+    if (!projectTransport && ((input.pathParams.employeeId && input.pathParams.employeeId !== sessions.employeeId) ||
         (input.query.employeeId && input.query.employeeId !== sessions.employeeId) ||
-        (input.query.deviceId && input.query.deviceId !== sessions.deviceId) || input.query.remoteAuthUserEmail !== undefined) throw new Error('Foreign mobile runtime scope denied');
+        (input.query.deviceId && input.query.deviceId !== sessions.deviceId) || input.query.remoteAuthUserEmail !== undefined)) throw new Error('Foreign mobile runtime scope denied');
+    if (projectTransport && input.query.remoteAuthUserEmail !== undefined) throw Error('Project caller identity is native-owned');
     // Canonical device chat reads resolve the employee from the native-owned store.
     // An omitted employee still requires this exact device and an owned session.
     if (input.operationId === 'getChat' && input.query.employeeId !== sessions.employeeId &&
@@ -346,9 +348,10 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
             const selectors = [(context as Record<string, unknown>).sessionId, (meta as Record<string, unknown>).sessionId, (meta as Record<string, unknown>).conversationSessionId, ...(name === 'p1_system' && values.action === 'stop_session' ? [values.sessionId] : [])].filter(value => value !== undefined && value !== 'hidden');
             if (new Set(selectors).size > 1) throw new Error('Tool session selectors disagree');
             const settingsControl=name==='p1_system'&&['get_account_server','inspect_account_server','set_account_server','sign_in_account_server','get_device_metadata','get_agent_settings','update_agent_settings','model_proxy_read','model_proxy'].includes(String(values.action));
+            const projectPreferences = name === 'p1_system' && ['get_project_preferences','get_team_projects','select_project'].includes(String(values.action));
             const projectRead = name === 'p1_file' && values.action === 'browse';
             const projectSchemaRead = name === 'p1_system' && values.action === 'view_action_input_schema';
-            if (!settingsControl && !projectRead && !projectSchemaRead && name !== 'p1_task' && (selectors.length === 0 || typeof selectors[0] !== 'string')) throw new Error('Todo chat session required');
+            if (!projectPreferences && !settingsControl && !projectRead && !projectSchemaRead && name !== 'p1_task' && (selectors.length === 0 || typeof selectors[0] !== 'string')) throw new Error('Todo chat session required');
             if (name === 'p1_task' && !options.tasks) throw new Error('Native task tools unavailable');
             let data;
             if (name === 'p1_file') {
@@ -358,7 +361,18 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
               options.validate(schema as Schema, values);
               data = await browseNativeProjectDirectory(options.computer, values.path as string | undefined);
             } else if (name === 'p1_system') {
-              if (projectSchemaRead) {
+              if (projectPreferences) {
+                const schema = getToolSchema('p1_system')?.inputSchema;
+                if (!schema || !options.computer) throw Error('Native projects unavailable');
+                options.validate(schema as Schema, values);
+                if (values.employee_id !== sessions.employeeId) throw Error('Foreign project employee denied');
+                const folders = await options.computer.projectDirectories(values.team_id as string | undefined);
+                const projects = folders.filter(folder => folder.enabled).map(folder => folder.path);
+                const selected = values.action === 'select_project'
+                  ? (await browseNativeProjectDirectory(options.computer, values.path as string)).path
+                  : projects[0] ?? null;
+                data = {action:values.action,success:true,projects:[...new Set([...(selected?[selected]:[]),...projects])],selected,team_projects:folders};
+              } else if (projectSchemaRead) {
                 if (!options.computer || values.tool_name !== 'p1_file' || values.tool_action !== undefined && values.tool_action !== 'browse' ||
                     Object.keys(values).some(key => !['action', 'tool_name', 'tool_action'].includes(key))) throw Error('Unsupported native schema request');
                 const schema = getToolSchema('p1_file');
@@ -373,8 +387,17 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
               if (!options.employeeTool) throw new Error('Employee communication unavailable');
               data = await options.employeeTool.execute(values);
             } else data = name === 'p1_todo' ? await sessions.todo(selectors[0] as string, values) : await options.tasks!.execute(values);
-            if (projectRead || projectSchemaRead) admit(input);
+            if (projectPreferences || projectRead || projectSchemaRead) admit(input);
             return response(200, { jsonrpc: '2.0', id: body.id, result: { content: [{ type: 'text', text: JSON.stringify(data) }], _meta: { result: data } } });
+          }
+          case 'getAgentFolderSync': {
+            if (!options.employeeTool?.projectSync) throw Error('Sign in to synchronize projects');
+            if (!input.query.deviceId && input.pathParams.employeeId !== sessions.employeeId) throw Error('Original phone employee required');
+            return response(200,await options.employeeTool.projectSync.list(sessions.employeeId,input.query.deviceId as string | undefined,input.query.teamId as string | undefined));
+          }
+          case 'exchangeFolderSync': {
+            if (!options.employeeTool?.projectSync || !input.query.deviceId) throw Error('Verified project source required');
+            return response(200,await options.employeeTool.projectSync.exchange(input.query.deviceId as string,input.pathParams.employeeId,input.body as import('@aglit-ai/types').RuntimeApi.FolderSyncExchangeInput,input.query.teamId as string | undefined));
           }
           case 'getSshAccess': return response(200, describeMobileSshAccess());
           case 'getOnDeviceComputer':
