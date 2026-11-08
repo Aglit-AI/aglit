@@ -186,7 +186,15 @@ function createDevicePipelineService(options = {}) {
     const command=['-c','core.hooksPath=/dev/null',...(record.directory?['-C',record.directory]:['--git-dir',repositoryPath(record)]),...args];
     const environment=pipelineGitEnvironment(process.env);
     if(args[0]==='fetch')return refreshGitRepository({args:command,cwd:record.directory||repositoryPath(record),stateRoot,environment});
-    // Blob reads/diffs in a filtered clone may perform lazy fetches too.
+    // Cached blob reads need no build admission or disk reservation. Disable
+    // lazy fetch explicitly so this fast path cannot launch network work. An
+    // absent blob still falls through to the original supervised hydration.
+    if(args[0]==='show'){
+      try{return (await exec('git',['--no-lazy-fetch',...command.slice(0,command.length-args.length),'show','--no-ext-diff','--no-textconv',...args.slice(1)],{
+        timeout:120000,maxBuffer:8*1024*1024,...extra,env:{...environment,GIT_NO_LAZY_FETCH:'1'},
+      })).stdout;}catch{/* Supervised fallback below preserves partial-clone hydration. */}
+    }
+    // Mutations and any blob hydration keep their native process supervision.
     if(['worktree','config','show','diff'].includes(args[0]))return (await prepareCommand('git',command,{cwd:record.directory||repositoryPath(record),environment,maxBuffer:extra.maxBuffer||8*1024*1024})).stdout;
     return (await exec('git',command,{
       timeout:120000,maxBuffer:8*1024*1024,env:environment,...extra,
