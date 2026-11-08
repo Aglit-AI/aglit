@@ -62,17 +62,17 @@ print(json.dumps({'name':p.get('Name'),'expiry':str(p.get('ExpirationDate')),'de
   return {...config,bundleId,bundleIds:{app:bundleId,notificationService:bundles[1],voiceLiveActivity:bundles[2]},hasDistributionProfiles:true,distributionProfiles:profiles,distributionCertificate:config.certificateSha1.toUpperCase()};
 }
 async function run(action,output,registration,signingFile) {
-  if(process.platform!=='darwin'||!['build','export'].includes(action))throw Error('Native macOS build or export action required');
-  const candidate=inspect(output,registration), signing=signingConfiguration(signingFile);
+  if(process.platform!=='darwin'||!['archive','build','export'].includes(action))throw Error('Native macOS build or export action required');
+  const candidate=inspect(output,registration), signing=action==='archive'?null:signingConfiguration(signingFile);
   if(!process.env.AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID){
-    const result=spawnSync(process.execPath,[path.join(operatorSource,'scripts/deploy/with-heavy-deploy-lease.js'),'--label','mobile-staging-ios','--',process.execPath,__filename,action,output,'--registration',registration,'--signing',signingFile],{cwd:operatorSource,stdio:'inherit',env:process.env});
+    const result=spawnSync(process.execPath,[path.join(operatorSource,'scripts/deploy/with-heavy-deploy-lease.js'),'--label','mobile-staging-ios','--',process.execPath,__filename,action,output,'--registration',registration,...(action==='archive'?[]:['--signing',signingFile])],{cwd:operatorSource,stdio:'inherit',env:process.env});
     if(result.status!==0)throw Object.assign(Error('Staging native admission failed'),{exitCode:result.status===75?75:1});return;
   }
   const {source,mobile,ios,receipt,application,env}=candidate;
   const archive=path.join(output,'AglitStaging.xcarchive'), archiveReceipt=path.join(output,'archive-completed.json'), exported=path.join(output,'export');
   const scene=require(path.join(source,'scripts/mobile/ios-scene-lifecycle.cjs'));
   scene.validateSource({iosRoot:ios,kind:'staging'});
-  if(action==='build'){
+  if(action==='build'||action==='archive'){
     if(fs.existsSync(archive)||fs.existsSync(archiveReceipt)||fs.existsSync(exported))throw Error('Preserve the original staging build output; use its verified export action or retire closed generated output');
     // Dependencies/Pods are prepared through the existing frozen install before this action.
     // Generate only the declared shared interfaces and actual embedded JS preflight.
@@ -92,6 +92,9 @@ async function run(action,output,registration,signingFile) {
     const info=readPlist(path.join(app,'Info.plist'));
     fs.writeFileSync(archiveReceipt,JSON.stringify({kind:'aglit-staging-unsigned-archive-v1',sourceCommit:receipt.sourceCommit,...identity,binarySha256:sha(fs.readFileSync(path.join(app,info.CFBundleExecutable))),javascriptSha256:sha(fs.readFileSync(path.join(app,'main.jsbundle')))},null,2)+'\n',{flag:'wx',mode:0o600});
   }
+  // Unsigned archive creation and credential-backed export are separate phases.
+  // The file signer verifies the archived identity and native signatures before upload.
+  if(action==='archive'){console.log(JSON.stringify(readJson(archiveReceipt)));return;}
   const saved=readJson(archiveReceipt), app=path.join(archive,'Products/Applications/AglitAI.app'), info=readPlist(path.join(app,'Info.plist'));
   if(saved.kind!=='aglit-staging-unsigned-archive-v1'||saved.sourceCommit!==receipt.sourceCommit||saved.bundleId!==bundleId||saved.build!==receipt.build||saved.binarySha256!==sha(fs.readFileSync(path.join(app,info.CFBundleExecutable)))||saved.javascriptSha256!==sha(fs.readFileSync(path.join(app,'main.jsbundle'))))throw Error('Original unsigned staging archive changed; preserve it rather than replay signing');
   if(fs.existsSync(exported))throw Error('Original staging export exists; preserve its outcome');
@@ -110,6 +113,6 @@ async function run(action,output,registration,signingFile) {
 module.exports={run};
 if(require.main===module){
   const [action,output,registrationFlag,registration,signingFlag,signingFile,...extra]=process.argv.slice(2);
-  if(registrationFlag!=='--registration'||signingFlag!=='--signing'||extra.length)throw Error('Usage: build-staging-client.cjs build|export PREPARED_OUTPUT --registration JSON --signing JSON');
+  if(registrationFlag!=='--registration'||!registration||extra.length||(action==='archive'?(signingFlag!==undefined||signingFile!==undefined):(signingFlag!=='--signing'||!signingFile)))throw Error('Usage: build-staging-client.cjs archive PREPARED_OUTPUT --registration JSON; build|export additionally require --signing JSON');
   run(action,output,registration,signingFile).catch(error=>{console.error(error.message);process.exitCode=error.exitCode||1;});
 }
