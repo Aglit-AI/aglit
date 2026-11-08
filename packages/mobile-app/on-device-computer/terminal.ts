@@ -88,32 +88,39 @@ export class MobileTerminal {
           maxExecutionTimeMs: 5000, maxOutputSize: 32768, maxStringLength: 262144, maxArrayElements: 1000 },
       });
       const snapshot = async () => {
-        const result: WorkspaceSnapshot = {};
+        const result = new Map<string, {kind:'directory'} | {kind:'file';bytes:Uint8Array}>();
         for (const path of base.getAllPaths()) {
           const stat = await base.lstat(path);
           if (stat.isSymbolicLink) throw new Error('Symbolic links are unavailable in this workspace');
-          if (stat.isDirectory) result[path] = {kind:'directory'};
-          else {
-            const bytes = await base.readFileBuffer(path);
-            let text: string;
-            try { text = new TextDecoder('utf-8',{fatal:true}).decode(bytes); }
-            catch { throw Error('Keep binary files in the shared drive'); }
-            if (text.includes('\0')) throw Error('Keep binary files in the shared drive');
-            result[path] = {kind:'file',content:text};
-          }
+          result.set(path, stat.isDirectory ? {kind:'directory'} : {kind:'file',bytes:(await base.readFileBuffer(path)).slice()});
         }
         return result;
       };
-      // just-bash adds virtual command stubs. They are readable but never persisted.
+      const sameBytes = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((value,index) => value === b[index]);
+      // The library owns binary pseudo-files such as /proc/self/cmdline. Compare
+      // those bytes for integrity; only user workspace files become persisted text.
       const before = await snapshot();
       const result = await bash.exec(command, { signal });
       if (signal?.aborted) throw new Error('Stopped');
       const after = await snapshot();
-      for (const path of new Set([...Object.keys(before), ...Object.keys(after)])) {
-        if (!writable(path) && JSON.stringify(before[path]) !== JSON.stringify(after[path])) throw new Error('Write inside /home/mobile or /tmp');
+      for (const path of new Set([...before.keys(), ...after.keys()])) {
+        if (writable(path)) continue;
+        const a = before.get(path), b = after.get(path);
+        if (a?.kind !== b?.kind || a?.kind === 'file' && (b?.kind !== 'file' || !sameBytes(a.bytes,b.bytes)))
+          throw new Error('Write inside /home/mobile or /tmp');
       }
       const next: WorkspaceSnapshot = Object.fromEntries(Object.entries(nodes).filter(([path]) => !writable(path)));
-      for (const [path, node] of Object.entries(after)) if (writable(path)) next[path] = node;
+      const codec = new InMemoryFs({}, {maxTotalBytes:4*1024*1024});
+      for (const [path, node] of after) if (writable(path)) {
+        if (node.kind === 'directory') { next[path] = {kind:'directory'}; continue; }
+        let text = await base.readFile(path,'utf8');
+        // Some UTF-8 decoders consume a BOM. Retain it before the exact round trip.
+        if (node.bytes[0] === 0xef && node.bytes[1] === 0xbb && node.bytes[2] === 0xbf && text.charCodeAt(0) !== 0xfeff) text = '\ufeff' + text;
+        await codec.writeFile('/value',text);
+        if (text.includes('\0') || !sameBytes(node.bytes,await codec.readFileBuffer('/value')))
+          throw Error('Keep binary files in the shared drive');
+        next[path] = {kind:'file',content:text};
+      }
       return { nodes: next, result: { cwd: bash.getCwd(), text: (result.stdout + result.stderr).slice(0, 32768), exitCode: result.exitCode } };
     });
     this.cwd = outcome.cwd;
