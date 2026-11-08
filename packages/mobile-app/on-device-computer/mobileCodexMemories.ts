@@ -1,3 +1,4 @@
+import { guestClaimIds, readGuestComputerClaim, readProviderHomeClaim } from './nativeGuestAdmission';
 import { throwIfMobileAborted } from '../utils/mobileAbort';
 import { createRuntimeApiClient, RuntimeApiEndpoint } from '@aglit-ai/types';
 import { sha256 } from '@noble/hashes/sha256';
@@ -183,6 +184,33 @@ export function createMobileCodexMemories(getContext:()=>NativeDeviceAssetContex
   };
   return {
     backend,
+    /** Trusted native administration only; observation never adopts or publishes a home. */
+    prepareObservation(namespace:string) {
+      if(!/^[a-f0-9]{64}$/.test(namespace))throw denied();
+      const original=capture(),ownerNamespace=hash(original.ownerId.trim().toLowerCase());
+      const homeIdentity=async()=>{
+        current(original);
+        const home=await readProviderHomeClaim(namespace);current(original);
+        if(home&&(home.ownerNamespace!==ownerNamespace||home.issuer!==original.issuer))throw denied();
+        if(namespace===ownerNamespace)return home?JSON.stringify(home):'native-account-home';
+        if(!home)throw denied();
+        const ids=await guestClaimIds();current(original);
+        let admitted=false;
+        for(const id of ids){
+          const claim=await readGuestComputerClaim(id);current(original);
+          if(claim?.providerNamespace===namespace&&claim.ownerNamespace===ownerNamespace&&
+            claim.issuer===original.issuer&&claim.nonce===home.nonce)admitted=true;
+        }
+        if(!admitted)throw denied();
+        return JSON.stringify(home);
+      };
+      return async<T,>(read:()=>Promise<T>):Promise<T>=>{
+        const before=await homeIdentity();current(original);
+        const value=await read();current(original);
+        if(await homeIdentity()!==before)throw denied();
+        current(original);return value;
+      };
+    },
     /** Call only from explicit trusted native settings. Never from account restore,
      * a model tool, the WebView API, or discovery/search. Original custody persists. */
     prepareAdoption(namespace:string) {

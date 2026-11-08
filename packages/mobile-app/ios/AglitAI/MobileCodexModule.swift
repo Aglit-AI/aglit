@@ -1,4 +1,6 @@
 import Foundation
+import SQLite3
+import Darwin
 import React
 import SafariServices
 import CryptoKit
@@ -80,12 +82,12 @@ class MobileCodexModule: RCTEventEmitter, SFSafariViewControllerDelegate {
         #endif
     }
 
-    private func accountHome(_ namespace: String) throws -> URL {
+    private func accountHome(_ namespace: String, create: Bool = true) throws -> URL {
         guard namespace.count == 64, namespace.allSatisfy({ "0123456789abcdef".contains($0) }), namespace == self.namespace else {
             throw NSError(domain: "AglitMobileCodex", code: 1)
         }
         return try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
-            appropriateFor: nil, create: true).resolvingSymlinksInPath().appendingPathComponent("OnDeviceCodex/\(namespace)/codex", isDirectory: true)
+            appropriateFor: nil, create: create).resolvingSymlinksInPath().appendingPathComponent("OnDeviceCodex/\(namespace)/codex", isDirectory: true)
     }
     private func privateAccountBytes(_ file: URL) throws -> Data {
         let values = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
@@ -189,6 +191,27 @@ class MobileCodexModule: RCTEventEmitter, SFSafariViewControllerDelegate {
         #else
         reject("CODEX_UNAVAILABLE", "This build does not include native memory retrieval", nil)
         #endif
+    }
+
+
+    /** Trusted native diagnostics only. Never accepts a database, query or model request. */
+    @objc func memoryStatus(_ namespace: String, resolver resolve: @escaping RCTPromiseResolveBlock,
+                            rejecter reject: @escaping RCTPromiseRejectBlock) {
+        guard namespace.count == 64, namespace.allSatisfy({ "0123456789abcdef".contains($0) }), namespace == self.namespace else {
+            reject("CODEX_SCOPE", "Original native memory scope required", nil); return
+        }
+        let epoch = generation
+        worker.async {
+            do {
+                let home = try self.accountHome(namespace, create: false)
+                guard epoch == self.generation else { throw NativeCodexMemoryStatus.Failure.scope }
+                let status = try NativeCodexMemoryStatus.read(home: home)
+                DispatchQueue.main.async {
+                    guard epoch == self.generation, namespace == self.namespace else { reject("CODEX_SCOPE", "Native account changed", nil); return }
+                    resolve(status)
+                }
+            } catch { reject("CODEX_MEMORY_STATUS", "Native memory status is unavailable", nil) }
+        }
     }
 
     @objc func writeMemory(_ namespace: String, name: String, text: String, expectedText: String,
@@ -341,3 +364,156 @@ class MobileCodexModule: RCTEventEmitter, SFSafariViewControllerDelegate {
         super.invalidate()
     }
 }
+
+
+// BEGIN CLOSED NATIVE MEMORY STATUS OBSERVER
+/** Fixed readonly aggregate queries, bound to the existing admitted native home. */
+private enum NativeCodexMemoryStatus {
+    enum Failure: Error { case scope, schema, sqlite(Int32) }
+    struct Identity: Equatable { let device: dev_t; let inode: ino_t }
+    final class Deadline {
+        let end = ProcessInfo.processInfo.systemUptime + 1.5
+        var expired: Bool { ProcessInfo.processInfo.systemUptime >= end }
+    }
+    static func identity(_ url: URL, directory: Bool) throws -> Identity? {
+        var value = stat()
+        guard lstat(url.path, &value) == 0 else {
+            if errno == ENOENT { return nil }; throw Failure.scope
+        }
+        guard value.st_uid == getuid(), value.st_mode & S_IFMT == (directory ? S_IFDIR : S_IFREG),
+              directory || value.st_nlink == 1 else { throw Failure.scope }
+        return Identity(device: value.st_dev, inode: value.st_ino)
+    }
+    static func ancestors(_ home: URL) throws -> [(URL, Identity)] {
+        let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+            appropriateFor: nil, create: false).resolvingSymlinksInPath().standardizedFileURL
+        guard home.standardizedFileURL == home.resolvingSymlinksInPath().standardizedFileURL,
+              home.path.hasPrefix(support.path + "/OnDeviceCodex/") else { throw Failure.scope }
+        let relative = String(home.path.dropFirst(support.path.count + 1)).split(separator: "/")
+        guard relative.count == 3, relative[0] == "OnDeviceCodex", relative[2] == "codex" else { throw Failure.scope }
+        var cursor = support, result: [(URL, Identity)] = []
+        guard let base = try identity(cursor, directory: true) else { throw Failure.scope }
+        result.append((cursor, base))
+        for component in relative {
+            cursor.appendPathComponent(String(component), isDirectory: true)
+            guard let value = try identity(cursor, directory: true) else { throw Failure.scope }
+            result.append((cursor, value))
+        }
+        return result
+    }
+    static func recheck(_ values: [(URL, Identity)]) throws {
+        for (url, value) in values { guard try identity(url, directory: true) == value else { throw Failure.scope } }
+    }
+    static func query(_ db: OpaquePointer, _ sql: String, binds: [Int64] = [], limit: Int = 32) throws -> [[String?]] {
+        var statement: OpaquePointer?
+        let prepared = sqlite3_prepare_v2(db, sql, -1, &statement, nil)
+        guard prepared == SQLITE_OK, let statement else { throw Failure.sqlite(prepared) }
+        defer { sqlite3_finalize(statement) }
+        for (index, value) in binds.enumerated() {
+            let result = sqlite3_bind_int64(statement, Int32(index + 1), value)
+            guard result == SQLITE_OK else { throw Failure.sqlite(result) }
+        }
+        var rows: [[String?]] = []
+        while true {
+            let step = sqlite3_step(statement)
+            if step == SQLITE_DONE { return rows }
+            guard step == SQLITE_ROW, rows.count < limit else { throw Failure.sqlite(step) }
+            rows.append((0..<sqlite3_column_count(statement)).map { column in
+                guard sqlite3_column_type(statement, column) != SQLITE_NULL, let text = sqlite3_column_text(statement, column) else { return nil }
+                return String(cString: text)
+            })
+        }
+    }
+    static func command(_ db: OpaquePointer, _ sql: String) throws {
+        let result = sqlite3_exec(db, sql, nil, nil, nil)
+        guard result == SQLITE_OK else { throw Failure.sqlite(result) }
+    }
+    static func integer(_ value: String?) throws -> Int64 {
+        guard let value, let number = Int64(value), number >= 0, number <= 9_007_199_254_740_991 else { throw Failure.schema }
+        return number
+    }
+    static func optionalInteger(_ value: String?) throws -> Any { value == nil ? NSNull() : try integer(value) }
+    static func schema(_ db: OpaquePointer, _ tables: [String: Set<String>]) throws {
+        let version = try query(db, "PRAGMA user_version", limit: 1)
+        guard version.count == 1, version[0].count == 1, try integer(version[0][0]) == 0 else { throw Failure.schema }
+        for (table, required) in tables {
+            // Table names are compile-time literals from the fixed callers below.
+            let rows = try query(db, "PRAGMA table_info(\(table))", limit: 128)
+            let columns = Set(rows.compactMap { $0.count > 1 ? $0[1] : nil })
+            guard required.isSubset(of: columns) else { throw Failure.schema }
+        }
+    }
+    static let sources = "'cli','vscode','atlas','chatgpt','aglit_native_conversation','aglit_mobile'"
+    static func state(_ db: OpaquePointer, now: Int64) throws -> [String: Any] {
+        try schema(db, ["threads": ["source","memory_mode","archived_at","updated_at_ms"]])
+        let modes = try query(db, "SELECT CASE WHEN source IN (\(sources)) THEN source ELSE 'other' END, CASE WHEN memory_mode IN ('enabled','disabled','polluted') THEN memory_mode ELSE 'other' END,COUNT(*) FROM threads GROUP BY 1,2", limit: 28)
+        let buckets = try query(db, "SELECT COUNT(*),COALESCE(SUM(archived_at IS NULL),0),COALESCE(SUM(archived_at IS NOT NULL),0),COALESCE(SUM(updated_at_ms>?2 AND updated_at_ms<=?1),0),COALESCE(SUM(updated_at_ms>?3 AND updated_at_ms<=?2),0),COALESCE(SUM(updated_at_ms>=?4 AND updated_at_ms<=?3),0),COALESCE(SUM(updated_at_ms<?4),0),COALESCE(SUM(updated_at_ms>?1),0) FROM threads", binds: [now,now-3_600_000,now-21_600_000,now-864_000_000], limit: 1)
+        let candidates = try query(db, "SELECT COUNT(*) FROM threads WHERE archived_at IS NULL AND memory_mode='enabled' AND source IN (\(sources)) AND updated_at_ms BETWEEN ?1 AND ?2", binds: [now-864_000_000,now-21_600_000], limit: 1)
+        guard buckets.count == 1, buckets[0].count == 8, candidates.count == 1, candidates[0].count == 1 else { throw Failure.schema }
+        let names = ["total","nonArchived","archived","underOneHour","oneToSixHours","sixHoursToTenDays","overTenDays","future"]
+        var ages: [String: Any] = [:]
+        for (index, name) in names.enumerated() { ages[name] = try integer(buckets[0][index]) }
+        return ["status":"ok","userVersion":0,"sourceModes":try modes.map { row -> [String: Any] in
+            guard row.count == 3, let source = row[0], let mode = row[1] else { throw Failure.schema }
+            return ["source":source,"mode":mode,"count":try integer(row[2])]
+        },"ageCounts":ages,"staticCandidatesBeforeActiveRootAndJobChecks":try integer(candidates[0][0])]
+    }
+    static func memories(_ db: OpaquePointer) throws -> [String: Any] {
+        try schema(db, ["stage1_outputs":["selected_for_phase2","source_updated_at"],
+            "jobs":["kind","status","lease_until","retry_at","last_success_watermark"],"consolidation_progress":["max_thread_count"]])
+        let stage = try query(db, "SELECT COUNT(*),COALESCE(SUM(CASE WHEN selected_for_phase2<>0 THEN 1 ELSE 0 END),0),MAX(source_updated_at) FROM stage1_outputs", limit: 1)
+        let jobs = try query(db, "SELECT kind,CASE WHEN status IN ('pending','running','done','error') THEN status ELSE 'other' END,COUNT(*),MAX(lease_until),MAX(retry_at),MAX(last_success_watermark) FROM jobs WHERE kind IN ('memory_stage1','memory_consolidate_global') GROUP BY 1,2", limit: 10)
+        let consolidation = try query(db, "SELECT MAX(max_thread_count) FROM consolidation_progress", limit: 1)
+        guard stage.count == 1, stage[0].count == 3, consolidation.count == 1, consolidation[0].count == 1 else { throw Failure.schema }
+        return ["status":"ok","userVersion":0,"stage1Count":try integer(stage[0][0]),"selectedCount":try integer(stage[0][1]),
+            "maxSourceWatermark":try optionalInteger(stage[0][2]),"jobGroups":try jobs.map { row -> [String: Any] in
+                guard row.count == 6, let kind = row[0], let status = row[1] else { throw Failure.schema }
+                return ["kind":kind,"status":status,"count":try integer(row[2]),"maxLeaseUntil":try optionalInteger(row[3]),
+                    "maxRetryAt":try optionalInteger(row[4]),"maxLastSuccessWatermark":try optionalInteger(row[5])]
+            },"consolidatedThreadCount":try optionalInteger(consolidation[0][0])]
+    }
+    static func database(_ file: URL, deadline: Deadline, read: (OpaquePointer) throws -> [String: Any]) throws -> [String: Any] {
+        guard let before = try identity(file, directory: false) else { return ["status":"missing"] }
+        for suffix in ["-wal","-shm"] { _ = try identity(URL(fileURLWithPath: file.path + suffix), directory: false) }
+        var handle: OpaquePointer?
+        var outcome: [String: Any]
+        do {
+            guard !deadline.expired else { throw Failure.sqlite(SQLITE_INTERRUPT) }
+            let opened = sqlite3_open_v2(file.path, &handle, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX | SQLITE_OPEN_NOFOLLOW, nil)
+            guard opened == SQLITE_OK, let db = handle else { throw Failure.sqlite(opened) }
+            // iOS omits the extension-loading API. Require that native build property.
+            guard sqlite3_compileoption_used("OMIT_LOAD_EXTENSION") == 1 else { throw Failure.schema }
+            sqlite3_busy_timeout(db, 100)
+            sqlite3_progress_handler(db, 1000, { pointer in
+                guard let pointer else { return 1 }
+                return Unmanaged<Deadline>.fromOpaque(pointer).takeUnretainedValue().expired ? 1 : 0
+            }, Unmanaged.passUnretained(deadline).toOpaque())
+            try command(db,"PRAGMA query_only=ON")
+            try command(db,"PRAGMA trusted_schema=OFF")
+            try command(db,"BEGIN")
+            outcome = try read(db)
+            try command(db,"ROLLBACK")
+        } catch Failure.schema { outcome = ["status":"unsupported_schema"] }
+        catch Failure.sqlite(let code) {
+            outcome = ["status": [SQLITE_BUSY,SQLITE_LOCKED,SQLITE_INTERRUPT].contains(code & 255) ? "busy" : [SQLITE_CORRUPT,SQLITE_NOTADB].contains(code & 255) ? "corrupt" : "unavailable"]
+        }
+        catch { outcome = ["status":"unavailable"] }
+        if let handle { sqlite3_progress_handler(handle,0,nil,nil); sqlite3_close_v2(handle) }
+        guard try identity(file, directory: false) == before else { throw Failure.scope }
+        for suffix in ["-wal","-shm"] { _ = try identity(URL(fileURLWithPath: file.path + suffix), directory: false) }
+        return outcome
+    }
+    static func read(home: URL) throws -> [String: Any] {
+        let started = ProcessInfo.processInfo.systemUptime, deadline = Deadline()
+        let capturedAt = Int64(Date().timeIntervalSince1970 * 1000), held = try ancestors(home)
+        var databases: [String: Any] = [:]
+        databases["state"] = try database(home.appendingPathComponent("state_5.sqlite"),deadline:deadline) { try state($0,now:capturedAt) }
+        databases["v1"] = try database(home.appendingPathComponent("memories_1.sqlite"),deadline:deadline,read:memories)
+        databases["v2"] = try database(home.appendingPathComponent("memories_v2_1.sqlite"),deadline:deadline,read:memories)
+        try recheck(held)
+        return ["version":1,"capturedAtUnixMs":capturedAt,"durationMs":Int((ProcessInfo.processInfo.systemUptime-started)*1000),"scopeStable":true,
+            "policy":["basis":"pinnedDefaults","minIdleHours":6,"maxAgeDays":10,"maxPerStartup":2,"minQuotaRemainingPercent":25],
+            "databases":databases,"runtimeConfigObserved":false,"runtimeQuotaObserved":false]
+    }
+}
+// END CLOSED NATIVE MEMORY STATUS OBSERVER
