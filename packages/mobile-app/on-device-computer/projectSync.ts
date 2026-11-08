@@ -1,3 +1,4 @@
+import { recordNativeComputerSync } from './nativeComputerDiagnostics';
 import { createRuntimeApiClient, RuntimeApiEndpoint, type RuntimeApi } from '@aglit-ai/types';
 import { performVerifiedMobileDeviceRequest, type NativeDeviceAssetContext } from '../utils/verifiedMobileDeviceRequest';
 import type { MobileEmployeeExecutionMetadata } from './employeeTool';
@@ -147,6 +148,7 @@ export function createMobileProjectSync(getContext: () => NativeDeviceAssetConte
         return source.settings;
       }
       const account=getContext();
+      recordNativeComputerSync('discovery-started');
       const folders:RuntimeApi.FolderSyncFolderView[]=[];
       let unavailable=false;
       const controller = new AbortController(), timer = setTimeout(()=>controller.abort(),12000);
@@ -163,7 +165,7 @@ export function createMobileProjectSync(getContext: () => NativeDeviceAssetConte
           const {device,advance}=queue[next++];
           if(advance)discoveryCursor=(devices.findIndex(item=>item.id===device.id)+1)%devices.length;
           try { folders.push(...(await inventory(device.id,teamId,controller.signal)).settings.folders.filter(folder=>folder.account_group_id)); }
-          catch { unavailable=true; }
+          catch { unavailable=true; recordNativeComputerSync('source-failed'); }
         }
       };
       try { await Promise.all([discover(),discover(),discover()]); } finally { clearTimeout(timer); }
@@ -171,6 +173,7 @@ export function createMobileProjectSync(getContext: () => NativeDeviceAssetConte
       if(!account.accountId || current.accountId!==account.accountId || current.scopeId!==account.scopeId) throw Error('Project synchronization account changed');
       const unique=new Map<string,RuntimeApi.FolderSyncFolderView>();
       for(const folder of folders) if(!unique.has(folder.account_group_id!) || folder.role==='share') unique.set(folder.account_group_id!,folder);
+      recordNativeComputerSync(unique.size ? 'discovery-found' : 'discovery-empty');
       return {employee_id:employeeId,folders:[...unique.values()].sort((a,b)=>a.name.localeCompare(b.name)||a.id.localeCompare(b.id)),...(unavailable?{account_error:'Some project source computers are unavailable. Existing copies are retained.'}:{})};
     },
     async exchange(deviceId:string, employeeId:string, input:RuntimeApi.FolderSyncExchangeInput, teamId?:string) {

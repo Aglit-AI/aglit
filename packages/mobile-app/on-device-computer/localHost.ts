@@ -1,3 +1,4 @@
+import { recordNativeComputerOperation } from './nativeComputerDiagnostics';
 import { DEVICE_LOCAL_NAMESPACE } from './nativeGuestAdmission';
 import { retainMobileRuntimeState } from '../voice/retainMobileRuntimeState';
 import { holdPrivateMetroRefresh } from '../voice/privateMetroRefresh';
@@ -88,6 +89,8 @@ export async function retireLocalComputer(key: string) {
 }
 export type NativeRuntimeDiagnostic = { operationId: string; status: number; error?: string; tool?: string; action?: string };
 export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) => void, computerRef?: LocalComputerRef, employeeTool?: import('./employeeTool').MobileEmployeeTool) {
+  const suppliedReport = report;
+  report = event => { recordNativeComputerOperation(event); suppliedReport?.(event); };
   const started = performance.now();
   await requireMobileComputerTerms();
   const key = cacheKey(computerRef);
