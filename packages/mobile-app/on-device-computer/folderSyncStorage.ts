@@ -1,5 +1,5 @@
 import { mobileStringHash } from '../utils/mobileStringHash';
-import { recordNativeProjectCatalog } from './nativeComputerDiagnostics';
+import { recordNativeProjectCatalog, recordNativeSyncStorage } from './nativeComputerDiagnostics';
 import { NativeModules } from 'react-native';
 import * as FS from 'expo-file-system/legacy';
 import { Directory, File } from 'expo-file-system';
@@ -13,7 +13,11 @@ export const isSyncedFilePath = (path: string) => path === MOBILE_PROJECT_DRIVE 
 export const mobileFolderSyncAvailable = () => typeof NativeModules.MobileComputerExecutionModule?.replaceSyncFile === 'function';
 async function replaceFile(source: string, target: string) {
   if (!mobileFolderSyncAvailable()) throw Error('Update the phone app to enable safe file synchronization');
-  await NativeModules.MobileComputerExecutionModule.replaceSyncFile(source, target);
+  recordNativeSyncStorage('replace', 'started');
+  try {
+    await NativeModules.MobileComputerExecutionModule.replaceSyncFile(source, target);
+    recordNativeSyncStorage('replace', 'complete');
+  } catch (error) { recordNativeSyncStorage('replace', 'failed'); throw error; }
 }
 const CHUNK = 24 * 1024;
 const buffers = new Map<string, string>();
@@ -46,7 +50,7 @@ export function folderSyncStorage(ref: LocalComputerRef, current: () => void = (
     if (!info.exists) return { error: { code: 'ENOENT', message: 'Sync file does not exist' } };
     return { directory: info.isDirectory, size: info.size, modified: info.isDirectory ? info.modificationTime * 1000 : new File(path(value)).modificationTime ?? info.modificationTime * 1000 };
   }
-  async function io(input: unknown): Promise<unknown> {
+  async function ioImpl(input: unknown): Promise<unknown> {
     admit();
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw Error('Closed sync storage operation required');
     const value = input as Record<string, unknown>;
@@ -87,6 +91,22 @@ export function folderSyncStorage(ref: LocalComputerRef, current: () => void = (
         await replaceFile(target, destination); admit(); return {};
       }
       default: throw Error('Unsupported sync storage operation');
+    }
+  }
+  async function io(input: unknown): Promise<unknown> {
+    const method = input && typeof input === 'object' && !Array.isArray(input)
+      ? (input as Record<string, unknown>).method : undefined;
+    const operation = typeof method === 'string' &&
+      ['stat', 'list', 'mkdir', 'read', 'create', 'write', 'unlink', 'rename', 'free'].includes(method)
+      ? method as 'stat'|'list'|'mkdir'|'read'|'create'|'write'|'unlink'|'rename'|'free' : undefined;
+    if (operation) recordNativeSyncStorage(operation, 'started');
+    try {
+      const result = await ioImpl(input);
+      if (operation) recordNativeSyncStorage(operation, 'complete');
+      return result;
+    } catch (error) {
+      if (operation) recordNativeSyncStorage(operation, 'failed');
+      throw error;
     }
   }
   type Project = {id:string;name:string;directory:string;enabled:boolean;team?:string;source:string;local:boolean};
