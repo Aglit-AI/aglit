@@ -168,6 +168,12 @@ class MobileCodexConnection {
 
   get available() { return Boolean(native?.available); }
   isBound(namespace = '') { return this.namespace === namespace && this.provider === 'codex'; }
+  invalidate(namespace:string):boolean {
+    if(!/^[a-f0-9]{64}$/.test(namespace))throw new Error('Original native provider namespace required');
+    if(this.namespace!==namespace)return false;
+    this.bind('',this.provider,true);
+    return true;
+  }
   subscribe(listener: (message: RpcMessage) => void) { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; }
   private fail(error: Error) {
     this.rpc.reset(error);
@@ -230,6 +236,8 @@ const connection = new MobileCodexConnection();
 let threadNamingUnavailableGeneration: number | undefined;
 export const bindNativeCodexAccount = (namespace?: string, provider?: MobileOAuthProvider, sharedDeviceId = '') => connection.bind(namespace, provider, false, sharedDeviceId);
 export const isMobileCodexAccount = (namespace?: string) => connection.isBound(namespace);
+/** Native ownership transition: never invalidate another mini computer. */
+export const invalidateNativeCodexAccount = (namespace:string) => connection.invalidate(namespace);
 
 /** Account metadata stays inside the original native host; no credential export. */
 let voicePlanRead: { generation: number; at: number; pending: Promise<string> } | undefined;
