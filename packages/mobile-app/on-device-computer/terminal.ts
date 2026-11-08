@@ -85,7 +85,7 @@ export class MobileTerminal {
         executionLimitProfile: 'hardened',
         executionLimits: { maxSourceBytes: 16000, maxCommandCount: 500, maxLoopIterations: 1000,
           maxWorkUnits: 10000, maxTraversalEntries: 1000, maxFileSystemBytes: (this.driveWorkspace ? 64 : 4) * 1024 * 1024,
-          maxExecutionTimeMs: 5000, maxOutputSize: 32768, maxStringLength: 262144, maxArrayElements: 1000 },
+          maxExecutionTimeMs: this.driveWorkspace ? 30000 : 5000, maxOutputSize: 32768, maxStringLength: 262144, maxArrayElements: 1000 },
       });
       const snapshot = async () => {
         const result = new Map<string, {kind:'directory'} | {kind:'file';bytes:Uint8Array}>();
