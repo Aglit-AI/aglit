@@ -12,6 +12,7 @@ codex-app-server-protocol = { path = "@CODEX_RS@/app-server-protocol" }
 codex-arg0 = { path = "@CODEX_RS@/arg0" }
 codex-config = { path = "@CODEX_RS@/config" }
 codex-login = { path = "@CODEX_RS@/login" }
+codex-memories-extension = { path = "@CODEX_RS@/ext/memories" }
 codex-core = { path = "@CODEX_RS@/core" }
 codex-feedback = { path = "@CODEX_RS@/feedback" }
 codex-protocol = { path = "@CODEX_RS@/protocol" }

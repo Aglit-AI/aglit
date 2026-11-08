@@ -8,6 +8,13 @@ private typealias CodexCallback = @convention(c) (UnsafePointer<CChar>?, UInt64)
 @_silgen_name("aglit_codex_start") private func codexStart(_ root: UnsafePointer<CChar>, _ callback: CodexCallback, _ context: UInt64) -> Int32
 @_silgen_name("aglit_codex_send") private func codexSend(_ message: UnsafePointer<CChar>) -> Int32
 @_silgen_name("aglit_codex_stop") private func codexStop()
+@_silgen_name("aglit_codex_memory_request") private func codexMemoryRequest(_ root: UnsafePointer<CChar>, _ request: UnsafePointer<CChar>, _ callback: CodexCallback, _ context: UInt64) -> Int32
+private final class CodexMemoryReply { var text: String? }
+private func receiveCodexMemory(_ text: UnsafePointer<CChar>?, _ context: UInt64) {
+    guard let text, let pointer = UnsafeRawPointer(bitPattern: UInt(context)) else { return }
+    Unmanaged<CodexMemoryReply>.fromOpaque(pointer).takeUnretainedValue().text = String(cString: text)
+}
+
 private func receiveCodex(_ text: UnsafePointer<CChar>?, _ generation: UInt64) {
     guard let text else { return }
     let copied = String(cString: text)
@@ -149,6 +156,41 @@ class MobileCodexModule: RCTEventEmitter, SFSafariViewControllerDelegate {
             try self.saveAccountBytes(data, to: home.appendingPathComponent("auth.json")); resolve(nil)
         } catch { reject("CODEX_ACCOUNT", "The selected ChatGPT account is unavailable", nil) } }
     }
+    @objc func memoryRequest(_ namespace: String, request: String,
+                             resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+        #if AGLIT_CODEX_EMBEDDED
+        guard namespace.count == 64, namespace.allSatisfy({ "0123456789abcdef".contains($0) }),
+              namespace == self.namespace, request.utf8.count <= 131072 else {
+            reject("CODEX_SCOPE", "Original native memory scope required", nil); return
+        }
+        let epoch = generation
+        worker.async {
+            do {
+                let home = try self.accountHome(namespace)
+                guard epoch == self.generation else { throw NSError(domain: "AglitMemoryScope", code: 1) }
+                let reply = CodexMemoryReply()
+                // The Rust function is synchronous; retain the reply until its callback returns.
+                let result = withExtendedLifetime(reply) {
+                    home.path.withCString { root in request.withCString { envelope in
+                        codexMemoryRequest(root, envelope, receiveCodexMemory,
+                            UInt64(UInt(bitPattern: Unmanaged.passUnretained(reply).toOpaque())))
+                    } }
+                }
+                guard result == 0, let text = reply.text, text.utf8.count <= 524288,
+                      let data = text.data(using: .utf8),
+                      let response = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      response["version"] as? Int == 1,
+                      epoch == self.generation, namespace == self.namespace else {
+                    throw NSError(domain: "AglitMemoryScope", code: 1)
+                }
+                resolve(text)
+            } catch { reject("CODEX_MEMORIES", "Native memories are unavailable", nil) }
+        }
+        #else
+        reject("CODEX_UNAVAILABLE", "This build does not include native memory retrieval", nil)
+        #endif
+    }
+
     @objc func writeMemory(_ namespace: String, name: String, text: String, expectedText: String,
                            resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
         guard namespace.count == 64, namespace.allSatisfy({ "0123456789abcdef".contains($0) }), namespace == self.namespace,

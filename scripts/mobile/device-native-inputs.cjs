@@ -3,12 +3,14 @@ const os = require('node:os');
 const path = require('node:path');
 
 // Both physical-device development and store builds need the same native harness.
-function prepareDeviceNativeInputs(root) {
-  const output = execFileSync('/usr/bin/python3', [
+function prepareDeviceNativeInputs(root, options = {}) {
+  const args = [
     path.join(root, 'scripts/mobile/release-native-inputs.py'),
     '--cache-root', path.join(os.homedir(), '.aglit-ai/pipelines/mobile-native-ios'),
     '--consumer-pid', String(process.pid),
-  ], { cwd: root, encoding: 'utf8', timeout: 60 * 60 * 1000, maxBuffer: 1024 * 1024, stdio: ['ignore', 'pipe', 'inherit'] });
+  ];
+  if (options.reuseCompletedComponents) args.push('--reuse-completed-components', options.reuseCompletedComponents);
+  const output = execFileSync('/usr/bin/python3', args, { cwd: root, encoding: 'utf8', timeout: 60 * 60 * 1000, maxBuffer: 1024 * 1024, stdio: ['ignore', 'pipe', 'inherit'] });
   const manifest = JSON.parse(output);
   const names = new Set(['AGLIT_MOBILE_CODEX_LDFLAGS', 'AGLIT_MOBILE_CODEX_SWIFT_FLAGS',
     'AGLIT_MOBILE_VITRE_LDFLAGS', 'AGLIT_MOBILE_VITRE_SWIFT_FLAGS',

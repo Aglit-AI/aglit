@@ -35,6 +35,7 @@ import java.util.concurrent.atomic.AtomicLong
   override fun getConstants(): Map<String, Any> = mapOf("available" to linked)
   private external fun nativeStart(root: String, generation: Long): Int
   private external fun nativeSend(message: String): Int
+  private external fun nativeMemoryRequest(root: String, request: String): String
   private external fun nativeStop()
 
   @Keep fun isCurrent(epoch: Long): Boolean = !invalidated && generation.get() == epoch
@@ -135,6 +136,25 @@ import java.util.concurrent.atomic.AtomicLong
       } catch (_: Exception) { promise.reject("CODEX_ACCOUNT", "The selected ChatGPT account is unavailable") }
     }
   }
+  @ReactMethod fun memoryRequest(namespace: String, request: String, promise: Promise) {
+    if (!linked || !namespace.matches(Regex("[a-f0-9]{64}")) || namespace != this.namespace ||
+      request.toByteArray(Charsets.UTF_8).size > 131072) {
+      promise.reject("CODEX_SCOPE", "Original native memory scope required"); return
+    }
+    val epoch = generation.get()
+    worker.execute {
+      try {
+        val home = accountHome(namespace)
+        check(isCurrent(epoch) && home.canonicalFile == home.absoluteFile)
+        val response = nativeMemoryRequest(home.absolutePath, request)
+        check(response.toByteArray(Charsets.UTF_8).size <= 524288 &&
+          org.json.JSONObject(response).getInt("version") == 1 &&
+          isCurrent(epoch) && namespace == this.namespace)
+        promise.resolve(response)
+      } catch (_: Exception) { promise.reject("CODEX_MEMORIES", "Native memories are unavailable") }
+    }
+  }
+
   @ReactMethod fun writeMemory(namespace: String, name: String, text: String, expectedText: String, promise: Promise) {
     val names = setOf("memories/memory_summary.md", "memories/MEMORY.md", "memories_v2/memory_summary.md", "memories_v2/MEMORY.md")
     if (!namespace.matches(Regex("[a-f0-9]{64}")) || namespace != this.namespace || name !in names ||

@@ -17,6 +17,7 @@ extern "C" int syncfs(int fd) { return static_cast<int>(syscall(__NR_syncfs, fd)
 extern "C" {
 int32_t aglit_codex_start(const char*, void (*)(const char*, uint64_t), uint64_t);
 int32_t aglit_codex_send(const char*);
+int32_t aglit_codex_memory_request(const char*, const char*, void (*)(const char*, uint64_t), uint64_t);
 void aglit_codex_stop();
 #ifdef AGLIT_PROXY_EMBEDDED
 char* aglit_proxy_start(char*, char*, char*);
@@ -76,6 +77,25 @@ extern "C" JNIEXPORT jint JNICALL Java_ai_aglit_mobile_MobileCodexModule_nativeS
   { std::lock_guard<std::mutex> lock(ownerMutex); if (!owner || !env->IsSameObject(owner, self)) return -1; }
   try { auto text = utf8(env, message); return aglit_codex_send(text.c_str()); }
   catch (...) { return -1; }
+}
+// The Rust memory function completes synchronously before this stack reply expires.
+static void receiveMemory(const char* text, uint64_t context) {
+  if (text && context) *reinterpret_cast<std::string*>(static_cast<uintptr_t>(context)) = text;
+}
+extern "C" JNIEXPORT jstring JNICALL Java_ai_aglit_mobile_MobileCodexModule_nativeMemoryRequest(JNIEnv* env, jobject self, jstring root, jstring envelope) {
+  std::lock_guard<std::mutex> operation(operationMutex);
+  { std::lock_guard<std::mutex> lock(ownerMutex);
+    if (!owner || !env->IsSameObject(owner, self)) return env->NewStringUTF("{\"version\":1,\"error\":\"Native memory scope unavailable\"}");
+  }
+  try {
+    auto path = utf8(env, root), request = utf8(env, envelope);
+    std::string response;
+    auto context = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(&response));
+    if (aglit_codex_memory_request(path.c_str(), request.c_str(), receiveMemory, context) != 0 || response.size() > 524288)
+      return env->NewStringUTF("{\"version\":1,\"error\":\"Native memories are unavailable\"}");
+    auto value = std::wstring_convert<std::codecvt_utf8_utf16<char16_t>, char16_t>().from_bytes(response);
+    return env->NewString(reinterpret_cast<const jchar*>(value.data()), value.size());
+  } catch (...) { return env->NewStringUTF("{\"version\":1,\"error\":\"Native memories are unavailable\"}"); }
 }
 extern "C" JNIEXPORT void JNICALL Java_ai_aglit_mobile_MobileCodexModule_nativeStop(JNIEnv* env, jobject self) {
   std::lock_guard<std::mutex> operation(operationMutex);

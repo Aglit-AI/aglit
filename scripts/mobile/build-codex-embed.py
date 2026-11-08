@@ -8,6 +8,7 @@ import pathlib
 import re
 import shutil
 import subprocess
+import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 RELEASE = json.loads((ROOT / "packages/runtime-api/provider/codex-release.json").read_text())
@@ -43,13 +44,16 @@ if head.stdout.strip() != REVISION:
 if fresh_upstream or head.stdout.strip() != REVISION or not (upstream / "codex-rs/Cargo.toml").is_file():
     run("git", "checkout", "--detach", REVISION, cwd=upstream)
 
-# The mini computer supplies all tools through app-server dynamic tool calls.
-# On mobile, register no native shell/filesystem/MCP/extension tool executors.
-# The normal Codex conversation, OAuth, streaming, compaction and tool loop remain upstream.
+# Keep the production mobile router on app dynamic tools plus the genuine
+# read-only native memories extension. No shell, MCP or other native executor.
+run(sys.executable, str(ROOT / "scripts/codex/patch-native-memories.py"),
+    "--upstream", str(upstream))
 planner = upstream / "codex-rs/core/src/tools/spec_plan.rs"
 original = planner.read_text()
-anchor = "    let mut registry = ToolRegistry::default();\n    add_core_tool_sources(&context, &mut registry);"
-replacement = """    let mut registry = ToolRegistry::default();
+# Older builders accidentally patched only the test helper. Remove exactly that
+# owned legacy patch when rebuilding its original compiler cache.
+legacy_anchor = "    let mut registry = ToolRegistry::default();\n    add_core_tool_sources(&context, &mut registry);"
+legacy = """    let mut registry = ToolRegistry::default();
     #[cfg(any(target_os = "ios", target_os = "android"))]
     {
         append_dynamic_tool_runtimes(&turn_context.dynamic_tools, &mut registry);
@@ -59,10 +63,29 @@ replacement = """    let mut registry = ToolRegistry::default();
         );
     }
     add_core_tool_sources(&context, &mut registry);"""
+original = original.replace(legacy, legacy_anchor)
+anchor = "    let mut registry = ToolRegistry::with_tool_policy(Arc::clone(&session.tool_policy));\n    add_core_tool_sources(&context, &mut registry);"
+replacement = """    let mut registry = ToolRegistry::with_tool_policy(Arc::clone(&session.tool_policy));
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    {
+        let memories = extension_tool_executors(session, step_store).into_iter().filter(|executor| {
+            let name = executor.tool_name();
+            name == ToolName::namespaced("memories", "search") || name == ToolName::namespaced("memories", "read")
+        });
+        append_extension_tool_executors(turn_context, model_info, memories, &mut registry);
+        append_dynamic_tool_runtimes(dynamic_tools, &mut registry);
+        return finalize_tool_router(
+            turn_context, model_info, registry, Vec::new(),
+            &session.services.tool_search_handler_cache,
+        );
+    }
+    add_core_tool_sources(&context, &mut registry);"""
 if replacement not in original:
     if original.count(anchor) != 1:
-        raise SystemExit("Pinned Codex tool registry changed")
-    planner.write_text(original.replace(anchor, replacement, 1))
+        raise SystemExit("Pinned production Codex tool registry changed")
+    original = original.replace(anchor, replacement, 1)
+if planner.read_text() != original:
+    planner.write_text(original)
 
 # Model metadata can force code_mode_only even when the feature flag is off.
 # Mobile exposes supplied dynamic tools directly, without a standalone JS host process.

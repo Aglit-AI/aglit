@@ -405,6 +405,8 @@ def main():
         if digest(archive) != 'f4d23cd79d113a7ecbfe6964c6d2712ae75f7997b998990168815f72beccfdb1':
             raise RuntimeError('Pinned CLIProxyAPI8.0.39 source archive required')
         sources = [ROOT / 'packages/runtime-api/provider/codex-release.json', ROOT / 'scripts/mobile/release-native-inputs.py', ROOT / 'scripts/mobile/build-codex-embed.py', ROOT / 'scripts/mobile/build-vitre-embed.py']
+        for name in ['patch-native-memories.py', 'native-memory-backend.rs', 'native-memory-reader.rs', 'native-memory-service.rs', 'native-memory-cli.rs']:
+            sources.append(ROOT / 'scripts/codex' / name)
         for directory in [ROOT / 'scripts/mobile/cli-proxy-embed', ROOT / 'packages/mobile-app/native/codex', ROOT / 'packages/mobile-app/native/vitre']:
             sources += [p for p in directory.rglob('*') if p.is_file() and p.suffix in ['.py', '.go', '.rs', '.kt', '.toml', '.in', '.lock'] and not any(x in p.relative_to(directory).parts for x in ['target', '__pycache__'])]
         inputs = {str(path.relative_to(ROOT)): digest(path) for path in sorted(set(sources))}
@@ -423,8 +425,12 @@ def main():
             original_identity = saved['inputs']
             if saved.get('owner') != OWNER or saved.get('fingerprint') != prior.name or hashlib.sha256(json.dumps(original_identity, sort_keys=True).encode()).hexdigest() != prior.name:
                 raise RuntimeError('Completed native source identity changed')
-            codex_only = {'packages/mobile-app/native/codex/src/lib.rs', 'scripts/mobile/build-codex-embed.py', 'scripts/mobile/release-native-inputs.py'}
-            strip_codex = lambda value: {**value, 'inputs': {key: item for key, item in value['inputs'].items() if key not in codex_only}}
+            codex_only = {'scripts/mobile/build-codex-embed.py', 'scripts/mobile/release-native-inputs.py',
+                          'scripts/codex/patch-native-memories.py', 'scripts/codex/native-memory-backend.rs',
+                          'scripts/codex/native-memory-reader.rs', 'scripts/codex/native-memory-service.rs',
+                          'scripts/codex/native-memory-cli.rs'}
+            strip_codex = lambda value: {**value, 'inputs': {key: item for key, item in value['inputs'].items()
+                if key not in codex_only and not key.startswith('packages/mobile-app/native/codex/')}}
             if strip_codex(original_identity) != strip_codex(identity):
                 raise RuntimeError('Browser/OAuth source, toolchain or SDK changed')
             for key, relative in [('vitre', 'vitre/aglit-vitre-embed/build/bin/iosArm64/debugFramework/AglitVitre.framework/AglitVitre'), ('proxy', 'proxy/aglit-oauth-proxy-device-arm64.a')]:

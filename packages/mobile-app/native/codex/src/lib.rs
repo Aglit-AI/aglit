@@ -10,6 +10,8 @@ use codex_core::config::{ConfigBuilder, ConfigOverrides};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
+mod memory;
+
 type Callback = extern "C" fn(*const c_char, u64);
 struct Host { sender: mpsc::Sender<Value>, worker: thread::JoinHandle<()> }
 static HOST: OnceLock<Mutex<Option<Host>>> = OnceLock::new();
@@ -180,4 +182,11 @@ pub extern "C" fn aglit_codex_stop() {
         // Caller runs off the UI thread. Closing the channel drains the embedded runtime.
         let _ = host.worker.join();
     }
+}
+
+/// Read-only native memory retrieval for the already-admitted mobile account.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn aglit_codex_memory_request(root: *const c_char, envelope: *const c_char,
+    callback: Callback, context: u64) -> i32 {
+    unsafe { memory::request(root, envelope, callback, context) }
 }
