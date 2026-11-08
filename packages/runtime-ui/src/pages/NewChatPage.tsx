@@ -2624,7 +2624,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     return [
       {
         deviceId: fallbackHeaderDeviceId,
-        deviceName: 'Current computer',
+        deviceName: nativeAgent?.name?.trim() || normalizeEmployeeDisplayName(selectedEmployee.name) || 'Current computer',
         ...(window.electronAPI?.platform === 'win32' ? {platform: 'win' as const} : window.electronAPI?.platform === 'linux' ? {platform: 'linux' as const} : window.electronAPI?.platform === 'darwin' ? {platform: 'mac' as const} : {}),
         ...(nativeAgent ? {agentEmailBoxes: [{employeeId: nativeAgent.id}]} : {}),
       },
