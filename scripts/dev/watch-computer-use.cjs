@@ -187,7 +187,7 @@ async function nativeControl(endpoint,action){
   });
  });
 }
-async function retire(){
+async function retire(beforePrepare){
  await replacementAdmission();
  for(const pid of originalPids()){
   const prefix='sdk-'+pid.toString(36)+'-',dir=path.dirname(config);
@@ -207,6 +207,7 @@ async function retire(){
   for(;;){if(closing)throw Error('Watcher closing');const state=await nativeControl(endpoint,'update-status');
    if(state.supported!==true||state.pid!==pid||typeof state.busy!=='boolean')throw Error('Original source process changed');
    if(state.busy&&!(state.activeFolderSyncTransfers>0&&state.activeProviderInvocations===0)){log('Waiting for executing work before reload');await wait(2000);continue;}
+   await beforePrepare(pid);
    const result=await nativeControl(endpoint,'update-prepare');if(result.pid!==pid)throw Error('Source process changed');
    if(!result.quitting){await wait(1000);continue;}
    const deadline=Date.now()+60000;for(;;){if(closing)throw Error('Watcher closing');try{process.kill(pid,0);}catch(e){if(e.code==='ESRCH')break;throw e;}if(Date.now()>deadline)throw Error('Normal shutdown pending; preserving original process');await wait(250);}break;
@@ -261,10 +262,16 @@ async function rebuild(){if(running||closing)return;running=true;pending=false;
   const originalWindow=originalNative?await control(config,'status'):null;
   if(originalWindow&&(originalWindow.pid!==originalNative.pid||!['headed','headless'].includes(originalWindow.mode)))throw Error('Original native window state changed');
   if(originalWindow)lastVerifiedWindowMode=originalWindow.mode;
-  const requestedWindowMode=originalWindow?.mode||lastVerifiedWindowMode;
+  let requestedWindowMode=originalWindow?.mode||lastVerifiedWindowMode;
   assertCandidateCurrent();
   prepared=true;await command([...args,'--prepare-only'],launchEnv);
-  assertCandidateCurrent();const relaunched=await retire();
+  assertCandidateCurrent();const relaunched=await retire(async pid=>{
+   // Preparation and active work can outlast a later Show/Hide request.
+   // Capture the exact retiring owner's latest intent immediately before quit.
+   const latestWindow=await control(config,'status');
+   if(latestWindow.pid!==pid||!['headed','headless'].includes(latestWindow.mode))throw Error('Original native window state changed');
+   requestedWindowMode=latestWindow.mode;lastVerifiedWindowMode=latestWindow.mode;
+  });
   if(!relaunched)await replacementAdmission();
   if(closing)return;
   if(!relaunched){
