@@ -6,7 +6,7 @@ const crypto = require('node:crypto');
 const {execFileSync} = require('node:child_process');
 
 const phase = process.argv[2];
-if (process.argv.length !== 3 || !['review','publish'].includes(phase)) throw Error('Expected review or publish phase');
+if (process.argv.length !== 3 || !['review','publish','deploy'].includes(phase)) throw Error('Expected review, publish, or deploy phase');
 if (process.platform !== 'darwin') throw Error('Chrome extension preparation requires the configured macOS runner');
 const cache = process.env.AGLIT_PIPELINE_CACHE_DIRECTORY || path.join(os.homedir(),'.aglit-ai/pipelines/chrome-extension');
 if (!path.isAbsolute(cache)) throw Error('Absolute Pipeline cache required');
@@ -17,7 +17,7 @@ const actual = execFileSync('git',['rev-parse','HEAD'],{cwd:packageDirectory,enc
 if (actual !== source) throw Error('Preparation source differs from the admitted Pipeline source');
 const admitted = Boolean(process.env.AGLIT_PIPELINE_SOURCE_COMMIT);
 if (admitted) {
-  const inputs = ['packages/chrome-extension','scripts/deploy/prepare-chrome-extension-submission.cjs',
+  const inputs = ['packages/chrome-extension','scripts/deploy/prepare-chrome-extension-submission.cjs','scripts/deploy/chrome-webstore-release.cjs',
     'docs/chrome-extension/HOW-TO-PUBLISH-CHROME-EXTENSION.md','assets/icons/icon-128x128.png',
     'packages/store-screenshots/images/catalog.json','packages/store-screenshots/images/apple/mac'];
   const dirty = execFileSync('git',['status','--porcelain=v1','--untracked-files=normal','--',...inputs],
@@ -35,3 +35,8 @@ const receipt = {kind:'aglit-chrome-pipeline-candidate-v1',phase,sourceCommit:so
 fs.writeFileSync(path.join(output,'pipeline-candidate.json'),JSON.stringify(receipt,null,2)+'\n',{flag:'wx',mode:0o600});
 console.log(JSON.stringify({candidate:path.join(output,'pipeline-candidate.json'),phase,sourceCommit:source,
   sourceState:receipt.sourceState,runId,version:receipt.version,contentDigest:receipt.contentDigest,archiveSha256:receipt.archiveSha256}));
+if (phase === 'deploy') {
+  if (!admitted) throw Error('Unattended Chrome deployment requires an admitted Pipeline source');
+  execFileSync(process.execPath,[path.resolve(packageDirectory,'../../scripts/deploy/chrome-webstore-release.cjs'),
+    path.join(output,'pipeline-candidate.json')],{stdio:'inherit'});
+}

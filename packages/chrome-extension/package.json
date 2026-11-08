@@ -5,6 +5,7 @@
   "description": "Combined Aglit browser extension and Chrome Web Store review pipeline",
   "scripts": {
     "submission:prepare": "node scripts/pipeline-prepare.cjs review",
-    "publication:prepare": "node scripts/pipeline-prepare.cjs publish"
+    "publication:prepare": "node scripts/pipeline-prepare.cjs publish",
+    "submission:deploy": "node scripts/pipeline-prepare.cjs deploy"
   }
 }

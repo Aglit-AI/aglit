@@ -1,73 +1,84 @@
 # Chrome Web Store publishing
 
-Update the existing **Aglit AI** item. Never create a replacement listing merely
-because the local development extension uses a different key.
+Update the existing Aglit AI item only:
 
 - Publisher: `7767c08c-ee13-44ac-b013-7a20d8f9511b`
-- Store item: `bbobmchijgohbkajmidhccpdgmdfinno`
+- Item: `bbobmchijgohbkajmidhccpdgmdfinno`
 - Public identity: `packages/chrome-extension/store-identity.json`
 - Service account: `allen@aglit.ai`
-- Credential: Apple Passwords → **Aglit Labs** →
-  `aglit-chrome-webstore-service-account — 1 of 2` and `— 2 of 2`.
-  Concatenate the two password values in order, then base64-decode to recover
-  the JSON key. These entries were read back and verified against the working
-  API credential. Never log their values or commit the decoded key.
 
-The service account is linked to this publisher and has no project IAM roles.
-Use a signed JWT with the `https://www.googleapis.com/auth/chromewebstore`
-scope to obtain a short-lived access token. Obtain fresh credentials through
-Google Cloud if needed; preserve existing keys and require confirmation for
-new publisher grants or persistent keys.
+Allen authorized unattended future extension deployments and automatic
+publication immediately after Google approval on November 7, 2026. This
+supersedes the earlier staged-publication policy for new extension submissions.
+Google review remains required; never use `skipReview: true`.
 
-## Prepare the candidate
+## One-time runner credential setup
 
-Run from the existing owned checkout:
+Use the existing service-account key from Apple Passwords, Aglit Labs:
+`aglit-chrome-webstore-service-account — 1 of 2` and `— 2 of 2`.
+Concatenate the password values in order and base64-decode privately. Use the
+original runner's normal protected Passwords unlock flow and the documented
+credential for that exact verified device. Preserve other sessions and approvals.
+Never print, screenshot, commit, or place credentials in artifacts or shell arguments.
+
+Pass the decoded JSON through stdin to:
 
 ```sh
-node scripts/deploy/prepare-chrome-extension-submission.cjs <new-absolute-Pipeline-output-directory>
+node scripts/deploy/install-chrome-webstore-credential.cjs
 ```
 
-The command packages browser assets only, applies the verified Store public key,
-and prepares the existing Aglit desktop icon and five Mac store screenshots at
-1280×800. It does not install an extension, upload a package, or submit a review.
-Managed extension preparation continues to preserve per-device keys.
+The installer verifies a short-lived token and access to the pinned Store item
+before retaining the existing key in the runner-private file
+`~/.aglit-ai/pipelines/chrome-extension/credentials/service-account.json`.
+The directory must be owned by the runner user with mode 0700; the file must be
+owned by that user with mode 0600 and no links. It refuses to replace a credential.
+This creates no Google key, service account, IAM role, publisher grant, or scope.
+Apple Passwords remains the recovery copy. Clear task-owned clipboard contents
+and remove temporary decoded-key files after bootstrap. Do not remove this
+intentional private runner credential after each run.
 
-Before submission, verify the current Store version, ZIP manifest, public key,
-referenced browser assets, required permission explanations, and data disclosures.
-The bundled browser implementation can handle website content, browsing activity,
-authentication flows and user-selected data. Do not claim that it handles no user
-data or that all processing is local. Keep the declared remote-code behavior
-consistent with task-specific browser instructions and user-authored scripts.
-The browser implementation is MIT-licensed iFurySt/open-browser-use, pinned in
-`open-browser-use-receipt.json`; its redistribution license is included in the package.
+Verify access without a Store write:
 
-## Upload and review
+```sh
+node scripts/deploy/chrome-webstore-release.cjs --status
+```
 
-Use the Chrome Web Store API v2 to upload the candidate to the existing item.
-Replace the legacy listing images with the prepared Mac screenshot gallery and
-save the draft. Reconcile the actual placements and remove the prior images;
-a successful package upload does not update listing artwork.
+## Automatic delivery
 
-Submit with `publishType: STAGED_PUBLISH`, `skipReview: false`, and
-`blockOnWarnings: true`. This requests review and holds publication after approval.
-Do not change it to automatic publication without authorization. Read
-`fetchStatus` afterward and verify the submitted version and `PENDING_REVIEW`
-state separately from the currently published version. Capture the dashboard
-result and retain a non-secret receipt under Pipeline output.
+The registered package Pipeline invokes `submission:deploy` on its macOS runner.
+The command prepares the admitted clean source, validates the ZIP manifest,
+version, pinned public identity, inventory and hashes, reads Store status, and
+uploads the exact package. It polls an asynchronous upload until SUCCEEDED and
+submits with:
 
-Chrome's extension-based browser controls may reject the protected Web Store
-console. Use supported native Chrome controls when this is a browser capability
-limitation; never work around an explicit safety-policy denial. Google may also
-require the human's passkey verification. Do not ask for their Mac password.
+```json
+{"publishType":"DEFAULT_PUBLISH","skipReview":false,"blockOnWarnings":true}
+```
 
-After saving and verifying credential readback in Apple Passwords, remove owned
-temporary downloaded keys and access-token files. Keep secrets out of ZIPs,
-screenshots, command output and source history.
+Google publishes after approval. No second manual publication stage or vault
+interaction is required after credential setup. A pending review means submitted;
+it does not mean published. Check the exact version in `fetchStatus` and retain
+non-secret delivery receipts under the Pipeline cache `delivery/<version>.json`.
 
-## Release acceptance
+An occupied version requires a matching delivery receipt. Newer Store versions
+supersede older candidates. Preserve another active review; do not cancel it or
+overwrite its draft. A lost upload or submission response requires reconciliation
+against the saved intent and actual Store state before a retry. Never edit the
+admitted source or reuse a version for different bytes.
 
-Store review does not establish that the downloadable Desktop/Host release has
-adopted these source changes. Exercise fresh guest setup, original managed
-identities, browser control, user scripts and passkeys on the applicable real
-platforms before releasing the held update. Compilation, ZIP inspection and a
-review submission do not substitute for that behavioral validation.
+Routine package updates preserve the existing listing, screenshots, visibility,
+and disclosures. Listing or permission/data-handling changes require their own
+publisher-UI reconciliation before release. Preserve existing image placements
+unless an artwork update was requested; save and reopen actual placements when
+changing them. Browser content selected during tasks may be processed by the
+configured runtime and AI providers; do not claim no user data or local-only
+processing. The upstream browser-code redistribution license remains unverified.
+
+## Candidate-only inspection
+
+`submission:prepare` prepares files without Store writes. The publishing helper
+can also be invoked with the exact absolute `pipeline-candidate.json` path for an
+authorized recovery; never select another run's newest artifact. Existing package
+Pipeline gates and ownership apply. Compilation, packaging and Store review do
+not establish adoption by the downloadable Desktop/Host release. Keep device
+acceptance and actual published Store status distinct in reports.
