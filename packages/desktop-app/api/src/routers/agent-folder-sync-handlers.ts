@@ -38,6 +38,17 @@ const validators = Object.fromEntries(['configureAgentFolderSync', 'runAgentFold
   ajv.compile({ ...RUNTIME_API_ROUTE_DEFS[operation as keyof typeof RUNTIME_API_ROUTE_DEFS].requestBodySchema, components: { schemas: RUNTIME_API_COMPONENT_SCHEMAS } }),
 ]));
 
+let exchangeTimingWindow = 0;
+let exchangeTimingCount = 0;
+function reportExchangePhase(phase: 'authorize' | 'scope' | 'action' | 'reauthorize' | 'total', started: number): void {
+  const elapsedMs = Math.round(performance.now() - started);
+  if (elapsedMs < 1000) return;
+  const now = Date.now();
+  if (now - exchangeTimingWindow >= 60000) { exchangeTimingWindow = now; exchangeTimingCount = 0; }
+  if (exchangeTimingCount++ >= 12) return;
+  console.info('[FolderSyncTiming]', { phase, elapsedMs });
+}
+
 type AsyncRequestHandler = (req: Parameters<RequestHandler>[0], res: Parameters<RequestHandler>[1]) => Promise<void>;
 
 export function createAgentFolderSyncHandlers(storage: FileStorageManager, authorize: (req: Request) => (() => Promise<void>) | null): Record<'get' | 'configure' | 'run' | 'exchange', AsyncRequestHandler> {
@@ -49,18 +60,25 @@ export function createAgentFolderSyncHandlers(storage: FileStorageManager, autho
           (operation ? !validators[operation](req.body) : req.body && Object.keys(req.body).length)) {
         res.status(400).json({ error: 'Invalid or unknown folder synchronization input' }); return;
       }
+      const timing = operation === 'exchangeFolderSync' && process.env.NODE_ENV === 'development' && Boolean(process.env.AGLIT_DEV_SOURCE_ROOT);
+      const started = timing ? performance.now() : 0;
+      let phaseStarted = started;
+      const phase = (name: 'authorize' | 'scope' | 'action' | 'reauthorize') => {
+        if (timing) { reportExchangePhase(name, phaseStarted); phaseStarted = performance.now(); }
+      };
       try {
-        await assertCurrent();
+        await assertCurrent(); phase('authorize');
         const remote = req as RemoteAccessRequest;
         const admitted = customerGuestConsoleReceipt(req) ?? remote.authorizedDeviceSettingsScope ?? remote.authorizedAgentSettingsScope;
         const service = folderSync(storage);
         const deviceId = admitted && 'primaryLaptopDeviceId' in admitted && typeof admitted.primaryLaptopDeviceId === 'string' ? admitted.primaryLaptopDeviceId : getLocalSessionDeviceId();
-        const scope = await service.scope(req.params.employeeId, deviceId);
+        const scope = await service.scope(req.params.employeeId, deviceId); phase('scope');
         const teamId = req.query.teamId;
         if (teamId !== undefined && (typeof teamId !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(teamId))) throw Error('Valid project team required');
-        const result = await action(service, scope, req.body, teamId as string | undefined);
-        await assertCurrent(); res.setHeader('Cache-Control', 'no-store'); res.json(result);
+        const result = await action(service, scope, req.body, teamId as string | undefined); phase('action');
+        await assertCurrent(); phase('reauthorize'); res.setHeader('Cache-Control', 'no-store'); res.json(result);
       } catch (error) { res.status(409).json({ error: error instanceof Error ? error.message : 'Folder synchronization unavailable' }); }
+      finally { if (timing) reportExchangePhase('total', started); }
     };
   return {
     get: handler(undefined, (service, scope, _body, teamId) => service.list(scope, teamId)),
