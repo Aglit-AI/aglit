@@ -116,10 +116,14 @@ function stageMainRuntimeResources(outputDir) {
   fs.copyFileSync(automergeWasm, path.join(outputDir, 'automerge_wasm_bg.wasm'));
 
   assertWindowsReleaseInputCoverage(packageDir, [
+    path.resolve(packageDir, '../runtime-api/provider/codex-release.json'),
     ...rootSkillRuntimeResources.map(relative => path.resolve(packageDir, '../root-workspace', relative)),
     path.resolve(packageDir, '../../scripts/deploy/pipeline-host-capacity-sdk.cjs'),
     ...['create-task-worktree.py', 'task-worktree-profile.json'].map(name => path.resolve(packageDir, '../../scripts/dev', name)),
   ]);
+  fs.copyFileSync(path.resolve(packageDir, '../runtime-api/provider/codex-release.json'),
+    path.join(outputDir, 'codex-release.json'));
+
   // root-workspace is inlined by esbuild, so its __dirname becomes the directory
   // containing main.js. Keep all published instruction resources there.
   for (const relativePath of rootSkillRuntimeResources) {
@@ -293,6 +297,10 @@ async function build() {
             build.onResolve({ filter: /^@aglit-ai\/types\/generated\/runtime-api-types$/ }, () => ({
               path: path.resolve(packageDir, '../types/src/generated/runtime-api-types.ts'),
             }));
+            build.onResolve({ filter: /^@aglit-ai\/runtime-api\/provider\/codex-config$/ }, args =>
+              args.kind === 'require-resolve' &&
+              args.importer === path.join(packageDir, 'api/src/services/provider/codex-memory-harness.ts')
+                ? { path: './codex-release.json', external: true } : undefined);
             build.onResolve({ filter: /^@aglit-ai\/runtime-api\/node\/approvals\// }, args => ({
               path: path.resolve(packageDir, '../runtime-api/src/node',
                 args.path.slice('@aglit-ai/runtime-api/node/'.length) + '.ts'),
