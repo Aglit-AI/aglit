@@ -42,7 +42,7 @@ async function context(storage:FileStorageManager){
     try{const snapshot=await connection.read();await assertAccount();
       held.accounts??=new Map();const previous=held.accounts.get(identity.githubUserId);previous?.unmount();previous?.connection.close();
       const unmount=mountLocalModelConnection(held.ownerId,snapshot.id,async()=>{
-        try{return await connection.read()}
+        try{return {...await connection.read(),credentialInfo:{email:null,location:'native-model-credentials:'+storageKey+':'+identity.githubUserId}}}
         catch{await assertAccount();return {id:snapshot.id,name:snapshot.name,kind:'local' as const,available:false,models:[],dispatch:async()=>{throw unavailable()}}}
       },held.lifetime.signal);
       held.accounts.set(identity.githubUserId,{connection,unmount});

@@ -3562,7 +3562,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       const connectionSettings: ProviderModelSettings | undefined = useSystemConnectionSettings
         ? (await (systemSettingsService ?? container.resolve(SystemSettingsService)).getSettings()).providerSettings
         : effectiveAgentProviderSettings;
-      const useModelProxy=resolveModelProxyPreference({session:sessionModelConnectionSource === 'device' ? connectionSettings?.useModelProxy === true : sessionConfigUseModelProxy,agent:connectionSettings?.useModelProxy});
+      const useModelProxy=hasUserModelConnectionBroker() || resolveModelProxyPreference({session:sessionModelConnectionSource === 'device' ? connectionSettings?.useModelProxy === true : sessionConfigUseModelProxy,agent:connectionSettings?.useModelProxy});
       let selectedAccountProvider = effectiveProviderForAgent;
       const directCodexConnectionId = hasUserModelConnectionBroker()
         ? await resolveUserModelConnectionId(storageManager,selectedAccountProvider,useModelProxy,connectionSettings?.chatEndpointId) : undefined;
@@ -3705,7 +3705,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       // Codex harness talks only to the native broker; the old public inference
       // gateway and browser bearer-token forwarding are not model transports.
       if (useModelProxy || directCodexConnectionId) {
-        if (!hasUserModelConnectionBroker() || !catalogSelection)
+        if (!catalogSelection)
           throw new Error('Selected model proxy connection is unavailable. Sign in and reconnect the selected provider.');
         effectiveProviderForAgent = 'codex';
         effectiveModelForAgent = catalogSelection.model;

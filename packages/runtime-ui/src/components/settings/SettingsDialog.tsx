@@ -4,7 +4,6 @@ import { PasskeySettings } from './PasskeySettings';
 import { AnywhereAccessSettings } from './AnywhereAccessSettings';
 import { ManagementSettings } from './ManagementSettings';
 import { SubscriptionIntroduction } from './SubscriptionIntroduction';
-import { ModelProxySettings } from '../setup/ModelProxySettings';
 import {
   LANGUAGE_METADATA,
   type LanguagePreference,
@@ -1230,12 +1229,6 @@ export const SettingsDialog = memo(function SettingsDialog({
             label: 'Notifications',
             description: 'Task, todo, approval, and chat notification preferences.',
             Icon: Bell,
-          },
-          {
-            id: 'account-model-sharing',
-            label: 'Model proxying',
-            description: 'Manage provider accounts, account pools, and private endpoints.',
-            Icon: BrainCircuit,
           },
           ...(!companyServerCustom||companyBillingEnabled?[{
             id: 'billing-overview',label:'Billing',description:'Your plan and subscription.',Icon:CreditCard,status:undefined,
@@ -2645,8 +2638,6 @@ export const SettingsDialog = memo(function SettingsDialog({
             </div>
           </div>
         );
-      case 'account-model-sharing':
-        return <div className={settingsCardClassName}><ModelProxySettings standalone dialogZIndex={100040} /></div>;
       case 'ai-chat':
         return (
           <div className={settingsCardClassName}>

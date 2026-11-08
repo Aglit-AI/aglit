@@ -9,8 +9,10 @@ function selectModelConnection(connections, preferred, model) {
       : { status: 'preferred-unavailable', connection_id: null };
   }
   const available = connections.filter(eligible);
-  return available.length === 1 ? { status: 'selected', connection_id: available[0].id }
-    : { status: available.length ? 'choice-required' : 'setup-required', connection_id: null };
+  available.sort((a,b) => Number(a.kind !== 'local') - Number(b.kind !== 'local') ||
+    Number(a.id.startsWith('local:pool:')) - Number(b.id.startsWith('local:pool:')) || a.id.localeCompare(b.id));
+  return available.length ? { status: 'selected', connection_id: available[0].id }
+    : { status: 'setup-required', connection_id: null };
 }
 /** Native composition supplies this private loopback connection. Browser auth
  * and public inference endpoints are never provider credentials. */

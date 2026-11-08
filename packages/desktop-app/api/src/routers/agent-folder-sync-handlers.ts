@@ -33,6 +33,7 @@ export async function admitNativeFolderSync(req: Request, storage: FileStorageMa
 }
 
 const ajv = new Ajv({ strict: false });
+ajv.addFormat('uuid', {type:'string',validate:(value:string)=>/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)});
 const validators = Object.fromEntries(['configureAgentFolderSync', 'runAgentFolderSync', 'exchangeFolderSync'].map(operation => [operation,
   ajv.compile({ ...RUNTIME_API_ROUTE_DEFS[operation as keyof typeof RUNTIME_API_ROUTE_DEFS].requestBodySchema, components: { schemas: RUNTIME_API_COMPONENT_SCHEMAS } }),
 ]));
@@ -71,6 +72,14 @@ export function createAgentFolderSyncHandlers(storage: FileStorageManager, autho
       await service.engine.run(scope, body.folder_id, body.source_authentication, body.resolve_paths); return service.list(scope, teamId);
     }),
     exchange: handler('exchangeFolderSync', async (service, scope, body: RuntimeApi.FolderSyncExchangeInput) => {
+      if(body.account_group_id){
+        // The authenticated owner and existing group enrollment choose the local
+        // replica. Historical peer routing IDs cannot select a different owner.
+        const {record}=await service.account.admission(body.account_group_id);
+        await service.authorize(record.scope);
+        const {account_group_id:_,...exchange}=body;
+        return service.engine.exchange(record.scope,{...exchange,folder_id:record.folder.id});
+      }
       // Account groups can retain their original employee ID on this replica.
       // Resolve only folders already visible to this original owner/agent/device;
       // the public folder ID never supplies authority to select another scope.

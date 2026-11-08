@@ -4,75 +4,64 @@ Codex is the harness. A model connection supplies an authorized catalog and a
 Responses transport, either from a local native account or a registered Aglit
 runtime. Provider labels never select a separate CLI agent loop.
 
-## CLI
+## Automatic account discovery and proxying
 
-Use the existing Aglit provider setup to connect a model. On the computer that
-will make that model available to its other devices:
+Detected provider accounts are proxyable by default. User settings no longer
+contain a model-sharing panel, enable switch or per-model publication step.
+Native account admission and original-device ownership checks still apply.
 
-```sh
-aglit init
-aglit models list
-aglit models publish --connection local:codex --model MODEL_ID
+Codex checks the app provider home, the OS user's `~/.codex/auth.json`, configured
+`CODEX_HOME/auth.json`, and previously connected private homes. These bounded
+locations use the existing private-file custody checks; no recursive scan or
+credential copy occurs. Mac App Store builds do not probe external CLI homes.
+Other providers retain their existing admitted native account capabilities.
+
+On each authorized device, use the existing system tool:
+
+```json
+{"action":"model_proxy_read","model_action":"credentials"}
 ```
 
-The publication result includes its existing `device_id`, display name and
-`identity_fingerprint`. Publication requires existing Anywhere Access and is off by
-default for each model. Publishing one model does not share other models or
-accounts on that computer. It does not create a tunnel, new identity, provider login or access grant.
-Only the authenticated device owner may use the endpoint. A shared device viewer
-cannot spend the owner's model quota.
+The result lists connection IDs, names, providers, availability, account emails
+when present, and credential storage locations on that device. Unknown identity
+metadata is null. Tokens, refresh tokens, private keys and credential bindings
+are excluded. Discovery does not automatically visit other devices.
 
-On a consuming Computer Use installation:
+Use `model_action: "list"` for the catalog and all enrolled private devices. Devices on the signed-in account are discovered automatically; manual model-specific registration is optional.
+`model_action: "register"` takes `device_id`, `name`, `identity_fingerprint` and
+`expected_revision`. `model_action: "configure"` with `connection_id` and
+`expected_revision` selects the device, as do the CLI's existing `aglit models
+register`, `list` and `prefer` commands and the normal model selector.
 
-```sh
-aglit models register --device DEVICE_ID --fingerprint SHA256 --name "My model computer"
-aglit models list
-aglit init
-```
+Registration still proves existing device access, the verified original-device
+identity and encrypted owner channel. Existing Anywhere Access and two-factor
+handoffs remain required. Discovery never enables remote access, creates a
+tunnel, enrolls a device or grants access. Shared viewers cannot spend the owner's
+model quota. New device catalogs advertise Responses transport: inference runs
+on the hosting device, and the consumer receives responses instead of tokens.
+Older hosts that only export credentials must be updated to serve Responses; the consumer never falls back to copying provider tokens. API-key-backed custom endpoints are included in account discovery and authenticate requests on their hosting device. Account labels use the hosting employee name and account email.
 
-Registration verifies device access, the original device identity proof, the
-existing E2E owner channel and serving opt-in before persisting routing metadata.
-Copy the fingerprint from the serving device or another already verified trust
-channel; never trust a fingerprint learned only from the unverified relay.
-Existing Remote Access two-factor protection remains in force. Interactive
-registration accepts the existing challenge's code; unattended registration can
-supply `--challenge ID --code CODE`. Neither code nor provider credentials are
-stored in connection records. Mandatory Anywhere Access code verification controls
-this challenge. The hosting device uses its normal security-code dialog; CLI
-registration shows a console link and asks for that code. Authorization or worker
-identity failures are reported as failures, never as code challenges.
+All available accounts and their admitted models are exposed automatically,
+including newly detected accounts. Legacy enable/publication flags do not hide
+them. Disconnecting an account, expiry, lost original custody or owner sign-out
+revokes availability. Deprecated disable/unpublish operations return an explicit
+error directing callers to disconnect accounts rather than confirming an ignored
+opt-out.
 
-The shared selection policy is:
-
-- No available connection: provider setup is required.
-- One available connection and no saved preference: use it without prompting.
-- More than one available connection and no saved preference: ask once.
-- A saved preference: retain it. Offline, revoked or model-incompatible preferred
-  connections fail explicitly rather than selecting another billing account.
-
-```sh
-aglit models choose
-aglit models prefer CONNECTION_ID
-aglit models prefer auto
-aglit models remove remote:DEVICE_ID
-aglit models unpublish --connection local:codex --model MODEL_ID
-aglit models unserve
-```
-
-Unattended `choose`/`init` reports ambiguity without hanging for input. `prefer
-auto` explicitly clears the preference. Removing a preferred registration clears
-its preference in the same transaction. Existing streams are bound to their
-original connection; new selections apply to later dispatches. Sign-out cancels
-owned requests, and serving opt-out is rechecked during remote streams.
+No available connection requires provider setup. One available connection is
+selected automatically. When no preference is saved, an existing compatible account is selected automatically. Users can select another account or log in to add one. A saved
+preference is retained; unavailable or incompatible preferences fail instead of
+silently switching billing accounts. Existing voice calls stay bound to their
+original admitted account.
 
 ## Runtime ownership
 
 `provider/model-connections` owns the portable selection policy. The Node
 `providers/model-connection-service` owns discovery, registration, preference,
-per-model publication and dispatch. Native platforms inject protected account capabilities via
+automatic publication and dispatch. Native platforms inject protected account capabilities via
 `mountLocalModelConnection`; unmounting/aborting a capability revokes discovery.
 The CLI can also use the original installation owner's protected Codex account.
-No account-directory scan, credential copy or native sign-in is performed.
+No recursive account-directory scan, credential copy or native sign-in is performed.
 
 The registry is one bounded owner row in the existing SQLite worker, keyed by the
 backend-resolved signed-in owner. Registrations and preferences are scoped to
@@ -101,7 +90,7 @@ configuration. Model catalogs and ownership are checked again for dispatch.
 Local diagnostics exercised actual SQLite workers, CLI subprocess/native socket
 control, the model router, existing E2E bootstrap/signature/encryption/framing
 primitives, JSON catalogs and SSE, saved/offline/ambiguous choices, identity and
-unknown-input denial, serving opt-out and the two-factor handoff. Earlier actual
+unknown-input denial, account revocation and the two-factor handoff. Earlier actual
 Codex/LiteLLM checks covered namespaced tools, tool results, streaming, resume and
 cancellation. These checks use controlled provider/authentication fixtures.
 
@@ -116,7 +105,7 @@ response through that pool. Other OAuth provider transports remain until their
 subscription-specific parity checks pass.
 
 The existing Aglit provider remains the user-facing option. The desktop runtime
-serves opted-in models through its existing Remote Access routes and encryption;
+serves currently admitted models through its existing Remote Access routes and encryption;
 provider credentials remain on the serving device. A separately deployed model
 proxy may remain another configured connection. Moving its transport code into
 the desktop runtime does not require moving the public deployment or changing

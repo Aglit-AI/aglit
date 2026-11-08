@@ -1,10 +1,25 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createECDH, createHash, createPublicKey, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
+import { createECDH, createHash, createPublicKey, generateKeyPairSync, randomUUID, randomBytes, sign } from 'node:crypto';
 import { deviceIdentityProofData } from '@aglit-ai/crypto/device-identity';
 import { devicePairingConfirmation, startDevicePairingServer } from '@aglit-ai/crypto/remote-device-pairing';
 import { requestRemoteModel } from './remote-model-connection-client';
+import { deriveRemoteSessionAesKeyFromEcdh, encryptRemoteSessionPayload } from '@aglit-ai/crypto/remote-session-crypto';
 import { selectRemoteSecurityChallenge } from '../../../../electron/remote-security-challenge-selection';
+
+
+function encryptedBootstrap(payload: Record<string,unknown>, init: RequestInit, server: ReturnType<typeof createECDH>) {
+  const client=JSON.parse(String(init.body)), headers=new Headers(init.headers);
+  const raw=server.getPublicKey();
+  const serverEncryptionPublicKey=createPublicKey({format:'jwk',key:{kty:'EC',crv:'P-256',
+    x:raw.subarray(1,33).toString('base64url'),y:raw.subarray(33).toString('base64url')}}).export({type:'spki',format:'der'}).toString('base64');
+  const key=deriveRemoteSessionAesKeyFromEcdh({privateKeyBase64:server.getPrivateKey().toString('base64'),serverPublicKeyBase64:client.encryptionPublicKey});
+  return Response.json({bootstrapVersion:2,serverEncryptionPublicKey,envelope:encryptRemoteSessionPayload({
+    protocol:'aglit-remote-bootstrap-v2',requestNonce:headers.get('x-aglit-bootstrap-nonce'),method:'POST',
+    path:'/remote-access/api/auth',httpStatus:200,deviceId:payload.deviceId,authenticatedEmail:payload.authenticatedEmail,
+    clientEncryptionPublicKey:client.encryptionPublicKey,clientSigningPublicKey:client.signingPublicKey,payload,
+  },key,n=>new Uint8Array(randomBytes(n)))});
+}
 
 test('passive model discovery cannot create or repeat approval dialogs', async () => {
   const original = globalThis.fetch;
@@ -13,7 +28,7 @@ test('passive model discovery cannot create or repeat approval dialogs', async (
   globalThis.fetch = async (_input, init) => {
     bootstrapCalls++;
     authBodies.push(JSON.parse(String(init?.body)));
-    return new Response(JSON.stringify({requiresTwoFactor:true,challenge:{challengeId:'challenge-1'}}),{headers:{'content-type':'application/json'}});
+    return new Response(JSON.stringify({authenticated:false,requiresTwoFactor:true,challenge:{challengeId:'challenge-1'}}),{headers:{'content-type':'application/json'}});
   };
   const deps = { endpoint:{id:'remote:fixture',device_id:'fixture',name:'Fixture',identity_fingerprint:'a'.repeat(64)},
     origin:'https://fixture.invalid',identity:async()=>({ownerId:'fixture-owner',email:'owner@example.invalid',token:'fixture-token',sessionId:'fixture-session'}),
@@ -81,10 +96,10 @@ test('explicit model pairing completes PAKE and identity proof without sending t
       issuedAt: now, expiresAt: now + 300_000 };
     const deviceIdentityProof = { version: 2 as const, identityPublicKey, transcript,
       signature: sign('RSA-SHA256', Buffer.from(deviceIdentityProofData(transcript)), identity.privateKey).toString('base64') };
-    return Response.json({ authenticated: true, remoteSessionId: sessionId, sessionToken,
+    return encryptedBootstrap({ authenticated: true, deviceId, authenticatedEmail:binding.authenticatedEmail, remoteSessionId: sessionId, sessionToken,
       serverEncryptionPublicKey, deviceIdentityProof,
       devicePairingProof: { version: 1, exchangeId,
-        confirmation: devicePairingConfirmation(sessionKey, exchangeId, deviceIdentityProof) } });
+        confirmation: devicePairingConfirmation(sessionKey, exchangeId, deviceIdentityProof) } },init!,serverEcdh);
   };
   const deps = { endpoint: { device_id: deviceId, identity_fingerprint: fingerprint },
     origin: 'https://fixture.invalid',
@@ -92,10 +107,44 @@ test('explicit model pairing completes PAKE and identity proof without sending t
     assertDevice: async () => {} };
   try {
     await assert.rejects(requestRemoteModel(deps, 'catalog', {}, undefined,
-      { challenge_id: challengeId, code }), /session expired/);
+      { challenge_id: challengeId, code }), /Private device request unauthorized/);
     assert.deepEqual(authBodies.map(body => body.pairing.stage), ['start', 'finish']);
     assert.equal(protectedCalls, 1);
   } finally { globalThis.fetch = original; }
+});
+
+
+test('an enrolled private device can discover models without a new pairing dialog', async () => {
+  const original=globalThis.fetch,deviceId='fixture-enrolled';
+  const identity=generateKeyPairSync('rsa',{modulusLength:2048});
+  const publicKey=identity.publicKey.export({type:'spki',format:'der'}).toString('base64');
+  const fingerprint=createHash('sha256').update(Buffer.from(publicKey,'base64')).digest('hex');
+  const server=createECDH('prime256v1'),raw=server.generateKeys();
+  const serverEncryptionPublicKey=createPublicKey({format:'jwk',key:{kty:'EC',crv:'P-256',
+    x:raw.subarray(1,33).toString('base64url'),y:raw.subarray(33).toString('base64url')}}).export({type:'spki',format:'der'}).toString('base64');
+  let bootstraps=0,requests=0,enrollments=0;
+  globalThis.fetch=async(input,init)=>{
+    if(!new URL(String(input)).pathname.endsWith('/auth')){requests++;return new Response(null,{status:401});}
+    bootstraps++;const body=JSON.parse(String(init?.body));
+    assert.ok(body.enrollment);assert.equal(body.pairing,undefined);
+    const sessionToken='enrolled-fixture-token',sessionId='enrolled-fixture-session',now=Date.now();
+    const transcript={protocol:'aglit-bootstrap-v2' as const,deviceId,authenticatedEmail:'owner@example.invalid',sessionId,
+      sessionTokenHash:createHash('sha256').update(sessionToken).digest('hex'),
+      clientEncryptionPublicKey:body.encryptionPublicKey,clientSigningPublicKey:body.signingPublicKey,serverEncryptionPublicKey,
+      issuedAt:now,expiresAt:now+300000};
+    const proof={version:2 as const,identityPublicKey:publicKey,transcript,
+      signature:sign('RSA-SHA256',Buffer.from(deviceIdentityProofData(transcript)),identity.privateKey).toString('base64')};
+    return encryptedBootstrap({authenticated:true,deviceId,authenticatedEmail:'owner@example.invalid',
+      remoteSessionId:sessionId,sessionToken,serverEncryptionPublicKey,deviceIdentityProof:proof},init!,server);
+  };
+  try{
+    await assert.rejects(requestRemoteModel({
+      endpoint:{device_id:deviceId,identity_fingerprint:fingerprint},origin:'https://fixture.invalid',
+      identity:async()=>({ownerId:'enrolled-owner',email:'owner@example.invalid',token:'fixture',sessionId:'enrolled-scope'}),
+      assertDevice:async()=>{},enrollment:async()=>{enrollments++;return {signature:'fixture-certificate'} as any},
+    },'catalog',{}),/Private device request unauthorized/);
+    assert.equal(enrollments,1);assert.equal(bootstraps,1);assert.equal(requests,1);
+  }finally{globalThis.fetch=original;}
 });
 
 test('incoming requests cannot replace the code already displayed', () => {

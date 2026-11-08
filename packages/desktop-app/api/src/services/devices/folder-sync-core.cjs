@@ -88,10 +88,10 @@ async function atomic(file, bytes) {
   try { await fs.writeFile(temporary,bytes,{mode:0o600,flag:'wx'}); await fs.rename(temporary,file); } finally { await fs.unlink(temporary).catch(error => { if(error.code !== 'ENOENT') throw error; }); }
 }
 class FolderSyncCore {
-  constructor({profile, root = folderSyncRoot(), authorize, request, connection, now = Date.now}) {
+  constructor({profile, root = folderSyncRoot(), authorize, request, connection, selectPeers, now = Date.now}) {
     this.root=path.resolve(root); this.profile=hash('current-employee-layout-v2\0'+profile); this.authorize=authorize; this.request=request; this.now=now;
     this.index=path.join(this.root,'.profiles',this.profile+'.json'); this.jobs=new Map();  this.cache=new Map(); this.closed=false;
-    this.queue=Promise.resolve(); this.budgetQueue=Promise.resolve(); this.connection=connection; this.documents=new Map(); this.locks=new Map(); this.sessions=new Map(); this.outbound=new Map(); this.watches=new Map(); this.dirty=new Set(); this.availableBlocks=new Set(); this.neededBlocks=new Map(); this.peerCursors=new Map(); this.blockSources=new Map();
+    this.queue=Promise.resolve(); this.budgetQueue=Promise.resolve(); this.connection=connection; this.selectPeers=selectPeers; this.documents=new Map(); this.locks=new Map(); this.sessions=new Map(); this.outbound=new Map(); this.watches=new Map(); this.dirty=new Set(); this.availableBlocks=new Set(); this.neededBlocks=new Map(); this.peerCursors=new Map(); this.blockSources=new Map();
   }
   locations(employeeId,folderId) {
     if (!id(employeeId) || !id(folderId)) throw Error('Invalid employee or folder identity');
@@ -586,7 +586,9 @@ class FolderSyncCore {
         if(Object.hasOwn(member,'workspace_id')||!id(member.employee_id)||!id(member.folder_id)||!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(member.device_id||'')||!/^[a-f0-9]{64}$/.test(member.identity_fingerprint||''))throw Error('Invalid synchronized peer');
         unique.set(JSON.stringify(member),member);
       }
-      const peers=[...unique.values()],source=record.folder.source;
+      const offered=[...unique.values()];
+      const peers=this.selectPeers?await this.selectPeers(record,offered):offered,source=record.folder.source;
+      if(!Array.isArray(peers)||peers.some(peer=>!unique.has(JSON.stringify(peer))))throw Error('Invalid authorized synchronization peers');
       const primary=source?peers.find(peer=>JSON.stringify(peer)===JSON.stringify(source)):undefined;
       const others=peers.filter(peer=>peer!==primary),peerKey=scope.employeeId+'/'+folderId,cursor=this.peerCursors.get(peerKey)||0;
       // Keep the configured source responsive even when another enrolled peer is

@@ -6,6 +6,7 @@ import type { LocalModelConnection } from '@aglit-ai/runtime-api/node/providers/
  * metadata and the encrypted response stream leave it, never URL/headers. */
 export async function customModelConnections(deps: {
   assertOwner(): Promise<unknown>;
+  ownerEmail?: string;
   readEndpoints(): Promise<RegisteredEndpoint[]>;
 }): Promise<LocalModelConnection[]> {
   await deps.assertOwner();
@@ -24,9 +25,12 @@ export async function customModelConnections(deps: {
       const current = (await deps.readEndpoints()).find(value => value.id === endpoint.id);
       if (!current || createHash('sha256').update(JSON.stringify(current)).digest('hex') !== signature) throw Error('Custom endpoint changed');
     };
+    const hasKey=Boolean(endpoint.headers?.some(header => header.isSecret || /^(authorization|x-api-key|api-key)$/i.test(header.name)));
+    const provider=hasKey&&url.origin==='https://api.openai.com'?'codex':hasKey&&url.origin==='https://api.x.ai'?'grok':'custom';
     return { id:'local:custom:'+endpoint.id, name:endpoint.name, kind:'local',
+      ...(hasKey?{credentialInfo:{email:deps.ownerEmail??null,location:'system-settings:providerSettings.customEndpoints/'+endpoint.id+'/headers',kind:'api_key' as const}}:{}),
       available:endpoint.isHealthy !== false && models.length > 0,
-      models:models.map(model => ({ id:model.id, name:model.displayName ?? model.id, provider:'custom', transport:'private-endpoint' })),
+      models:models.map(model => ({ id:model.id, name:model.displayName ?? model.id, provider, transport:'private-endpoint' })),
       async dispatch(body, signal) {
         await live(); if (!models.some(model => model.id === body.model) || signal.aborted) throw Error('Custom endpoint model unavailable');
         const lifetime = new AbortController(), abort = () => lifetime.abort();

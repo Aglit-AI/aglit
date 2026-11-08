@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { app } from 'electron';
+import { modelCredentialEmail } from './model-credential-info';
 import { createLiteLLMAccountTransport } from '@aglit-ai/runtime-api/node/providers/litellm-account-transport';
 import { mountLocalModelConnection } from '@aglit-ai/runtime-api/node/providers/local-model-connections';
 import { codexVoicePlanEligible } from '@aglit-ai/runtime-api/provider/codex-voice';
@@ -23,7 +24,7 @@ export async function createCustomerLocalInference(deps: {
   ownerId:string;accountId:string;model:string;provider:'codex'|'grok'|'muse'|'antigravity'|'claude';
   codexCliPath:string;oauthLibraryPath?:string;assertOwner():Promise<unknown>;isManagedHost():boolean;
   credential():Buffer;rotateCredential(bytes:Buffer):void;
-  codexSession?:CustomerCodexSession;grokSession?:CustomerGrokSession;
+  codexSession?:CustomerCodexSession;grokSession?:CustomerGrokSession;credentialLocation?:string;
   authorizeGuestSession(sessionId:string):Promise<{ownerId:string;sessionId:string}>;
 }) {
   const unavailable=()=>Error('Customer inference unavailable');
@@ -104,8 +105,8 @@ export async function createCustomerLocalInference(deps: {
         }catch(error){await release().catch(()=>undefined);throw error}
       }};
     const connectionId='local:'+deps.provider+':'+deps.accountId;
-    unmount=mountLocalModelConnection(deps.ownerId,connectionId,async()=>{await live();const view=await catalog();admittedModels=view.models;const bytes=await credentialBytes();let revision:string,expiresAt:number|undefined;let nativeVoice=false;
-      try{revision=createHash('sha256').update(bytes).digest('hex');if(sdk)expiresAt=nativeInferenceBinding(deps,bytes,view.models).expiresAt;
+    unmount=mountLocalModelConnection(deps.ownerId,connectionId,async()=>{await live();const view=await catalog();admittedModels=view.models;const bytes=await credentialBytes();let revision:string,expiresAt:number|undefined;let nativeVoice=false;let email:string|null=null;
+      try{email=modelCredentialEmail(JSON.parse(bytes.toString('utf8')));revision=createHash('sha256').update(bytes).digest('hex');if(sdk)expiresAt=nativeInferenceBinding(deps,bytes,view.models).expiresAt;
         if(deps.provider==='codex')try{const auth=JSON.parse(bytes.toString('utf8'));
           if(!auth.OPENAI_API_KEY&&auth.tokens?.access_token){
             const claims=JSON.parse(Buffer.from(auth.tokens.access_token.split('.')[1],'base64url').toString('utf8'));
@@ -115,7 +116,7 @@ export async function createCustomerLocalInference(deps: {
           }
         }catch{/* Unknown token capabilities do not advertise voice. */}
       }finally{bytes.fill(0)}
-      return {id:connectionId,name:deps.provider+' account',kind:'local',available:view.models.length>0&&(expiresAt??Infinity)>Date.now(),accountRevision:revision,expiresAt,native_voice:nativeVoice,
+      return {credentialInfo:{email,location:deps.credentialLocation??path.join(app.getPath('userData'),'protected-local-accounts','accounts',createHash('sha256').update(deps.ownerId).digest('hex'),deps.accountId+'.json')},id:connectionId,name:deps.provider+' account',kind:'local',available:view.models.length>0&&(expiresAt??Infinity)>Date.now(),accountRevision:revision,expiresAt,native_voice:nativeVoice,
         models:view.models.map(model=>({...model,provider:deps.provider})),async readCredential(model){await live();const current=await binding();if(!current.models.some(value=>value.id===model))throw unavailable();return current},async dispatch(request,signal){await live();const sessionId=randomUUID();ownerSessions.add(sessionId);
           try{const result=await endpoint.dispatch(sessionId,'/v1/responses',Buffer.from(JSON.stringify(request)),signal);return {response:result.response,release:async()=>{try{await result.release()}finally{ownerSessions.delete(sessionId)}}}}
           catch(error){ownerSessions.delete(sessionId);throw error}}};
