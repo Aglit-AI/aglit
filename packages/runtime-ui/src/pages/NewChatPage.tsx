@@ -1043,7 +1043,7 @@ const normalizeEmployeeDisplayName = (value: string | null | undefined): string 
   const trimmed = value.trim();
   // Local identifies this computer; it is part of the employee's display name.
   if (/\(Local\)$/i.test(trimmed)) return trimmed;
-  return trimmed.replace(/\s*\([^)]*\)\s*$/, '').trim();
+  return trimmed;
 };
 
 const normalizeSessionEmployeeId = (value: string | null | undefined): string | null => {

@@ -500,7 +500,7 @@ export class SystemToolsProvider {
           case 'set_account_server':
           case 'sign_in_account_server': {
             try {
-              const result=await accountServerController(container.resolve<FileStorageManager>('StorageManager')).run({ ...args, action: args.action });
+              const result=await accountServerController(container.resolve<FileStorageManager>('StorageManager')).run({ action: args.action, ...(args.server_url !== undefined ? {server_url: args.server_url} : {}), ...(args.provider_id !== undefined ? {provider_id: args.provider_id} : {}) });
               return {content:[{type:'text',text:JSON.stringify(result)}],_meta:{result}};
             }catch(error){return this.createErrorResult(error instanceof Error?error.message:'Account server unavailable',{action:args.action});}
           }
