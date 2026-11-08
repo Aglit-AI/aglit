@@ -1,3 +1,4 @@
+import { recordNativeMemoryPublication } from './nativeComputerDiagnostics';
 import { guestClaimIds, readGuestComputerClaim, readProviderHomeClaim } from './nativeGuestAdmission';
 import { throwIfMobileAborted } from '../utils/mobileAbort';
 import { createRuntimeApiClient, RuntimeApiEndpoint } from '@aglit-ai/types';
@@ -17,7 +18,7 @@ const hex=(bytes:Uint8Array)=>Array.from(bytes,byte=>byte.toString(16).padStart(
 const hash=(text:string)=>hex(sha256(text));
 const denied=()=>Error('Original native memory account required');
 const issuer=()=>new URL(API_BASE_URL).origin;
-type Binding={version:1;ownerId:string;issuer:string;namespace:string;clientKeyHash:string};
+type Binding={version:1;ownerId:string;issuer:string;namespace:string;clientKeyHash:string;enabled?:boolean};
 type NativeSnapshot={complete:true;documents:{path:string;content:string}[]};
 const key=(namespace:string)=>scopedMobileStorageKey('native-codex-memory-owner-'+namespace);
 const byteLength=(text:string)=>new TextEncoder().encode(text).length;
@@ -27,6 +28,26 @@ const byteLength=(text:string)=>new TextEncoder().encode(text).length;
 export function createMobileCodexMemories(getContext:()=>NativeDeviceAssetContext,
   roster:()=>MobileEmployee[],ensureSession:(deviceId:string,signal?:AbortSignal,interactive?:boolean)=>Promise<void>) {
   const members=()=>roster().filter(isOwnedPersonalEmployee).filter(row=>getContext().deviceIds.includes(row.id)).slice(0,64);
+  const newPublication=()=>({version:1 as const,stage:'binding' as 'binding'|'disabled'|'heads'|'snapshot'|'validate'|'publish'|'complete'|'failed',
+    failure:'none' as 'none'|'binding'|'session'|'transport'|'head_shape'|'snapshot'|'document_shape'|'byte_count'|'publish'|'aborted'|'other',
+    enabled:'unknown' as 'unknown'|'enabled'|'disabled',textEncoderAvailable:typeof TextEncoder==='function',
+    rosterCount:Math.min(10000,roster().length),ownedPeerCount:Math.min(64,roster().filter(isOwnedPersonalEmployee).length),
+    authorizedPeerCount:members().length,headsAttempted:0,headsSucceeded:0,headsFailed:0,
+    publishAttempted:0,publishSucceeded:0,publishFailed:0,publishSkipped:0,snapshotDocuments:0,snapshotBytes:0,
+    lastHttpStatus:null as number|null,at:Date.now()});
+  let publication:ReturnType<typeof newPublication>|undefined;
+  const report=(value:Partial<ReturnType<typeof newPublication>>)=>{
+    if(!publication)return;Object.assign(publication,value,{at:Date.now()});recordNativeMemoryPublication({...publication});
+  };
+  const httpStatus=(error:unknown):number|null=>{
+    const value=error&&typeof error==='object'?error as {status?:unknown;statusCode?:unknown;message?:unknown}:{};
+    const code=value.status??value.statusCode;
+    if(typeof code==='number'&&Number.isSafeInteger(code)&&code>=100&&code<=599)return code;
+    const match=typeof value.message==='string'?value.message.match(/(?:HTTP|status)\s*[:=]?\s*([1-5]\d{2})\b/i):null;
+    return match?Number(match[1]):null;
+  };
+  const sharingDisabled=()=>Object.assign(Error('Native memory publishing is disabled'),{code:'NATIVE_MEMORY_SHARING_DISABLED'});
+  const isDisabled=(error:unknown)=>!!error&&typeof error==='object'&&'code'in error&&error.code==='NATIVE_MEMORY_SHARING_DISABLED';
   const capture=()=>{
     const context=getContext();
     if(!context.accountId||!context.signing.publicKeyBase64)throw denied();
@@ -43,13 +64,18 @@ export function createMobileCodexMemories(getContext:()=>NativeDeviceAssetContex
   const request=async(deviceId:string,operation:'backend'|'snapshot',body:unknown,signal:AbortSignal)=>{
     throwIfMobileAborted(signal);const original=capture();
     if(!members().some(row=>row.id===deviceId))throw denied();
-    await ensureSession(deviceId,signal,false);current(original);throwIfMobileAborted(signal);
+    try {await ensureSession(deviceId,signal,false);}catch(error){
+      if(operation==='snapshot')report({failure:'session',lastHttpStatus:httpStatus(error)});throw error;
+    }
+    current(original);throwIfMobileAborted(signal);
     const context=getContext(),client=createRuntimeApiClient({baseUrl:context.runtimeBaseUrl,context:'remote'});
     const endpoint=operation==='backend'?RuntimeApiEndpoint.CODEX_MEMORY_BACKEND:RuntimeApiEndpoint.PUBLISH_CODEX_MEMORY_SNAPSHOT;
     const address=new URL(client.url(endpoint,{}));address.searchParams.set('deviceId',deviceId);
-    const result=await performVerifiedMobileDeviceRequest(context.scopeId,deviceId,
+    let result:Record<string,unknown>;
+    try {result=await performVerifiedMobileDeviceRequest(context.scopeId,deviceId,
       {method:'POST',path:address.href,body,timeoutMs:operation==='snapshot'&&(body as {operation?:string})?.operation==='publish'?12000:3000},
-      ()=>({...getContext(),signal}));
+      ()=>({...getContext(),signal}));}
+    catch(error){if(operation==='snapshot')report({failure:'transport',lastHttpStatus:httpStatus(error)});throw error;}
     current(original);
     if(!members().some(row=>row.id===deviceId))throw denied();
     return result;
@@ -103,70 +129,116 @@ export function createMobileCodexMemories(getContext:()=>NativeDeviceAssetContex
       return result as {path:string;content:string;start_line_number:number;truncated:boolean};
     },
   });
-  const requireBinding=async(namespace:string)=>{
+  const homeIdentity=async(namespace:string,original:ReturnType<typeof capture>)=>{
     if(!/^[a-f0-9]{64}$/.test(namespace))throw denied();
-    const original=capture(),raw=await SecureStore.getItemAsync(key(namespace));current(original);
-    if(!raw||raw.length>2048)throw denied();
-    const binding=JSON.parse(raw) as Binding;
+    const ownerNamespace=hash(original.ownerId.trim().toLowerCase());current(original);
+    const home=await readProviderHomeClaim(namespace);current(original);
+    if(home&&(home.ownerNamespace!==ownerNamespace||home.issuer!==original.issuer))throw denied();
+    if(namespace===ownerNamespace)return home?JSON.stringify(home):'native-account-home';
+    if(!home)throw denied();
+    const ids=await guestClaimIds();current(original);let admitted=false;
+    for(const id of ids){const claim=await readGuestComputerClaim(id);current(original);
+      if(claim?.providerNamespace===namespace&&claim.ownerNamespace===ownerNamespace&&
+        claim.issuer===original.issuer&&claim.nonce===home.nonce)admitted=true;
+    }
+    if(!admitted)throw denied();return JSON.stringify(home);
+  };
+  const checkBinding=(binding:Binding,namespace:string,original:ReturnType<typeof capture>)=>{
     if(binding.version!==1||binding.namespace!==namespace||binding.ownerId!==original.ownerId||
-      binding.issuer!==original.issuer||binding.clientKeyHash!==original.clientKeyHash)throw denied();
-    return original;
+      binding.issuer!==original.issuer||binding.clientKeyHash!==original.clientKeyHash||
+      binding.enabled!==undefined&&typeof binding.enabled!=='boolean')throw denied();
+  };
+  const requireBinding=async(namespace:string)=>{
+    const original=capture(),identity=await homeIdentity(namespace,original);
+    const raw=await SecureStore.getItemAsync(key(namespace));current(original);
+    let binding:Binding;
+    if(raw){if(raw.length>2048)throw denied();binding=JSON.parse(raw) as Binding;checkBinding(binding,namespace,original);}
+    else {
+      // Default adoption is confined to an already admitted signed-in native
+      // home. A guest or another account's/issuer's home cannot create this grant.
+      binding={version:1,ownerId:original.ownerId,issuer:original.issuer,namespace,
+        clientKeyHash:original.clientKeyHash,enabled:true};
+      await SecureStore.setItemAsync(key(namespace),JSON.stringify(binding));current(original);
+    }
+    if(await homeIdentity(namespace,original)!==identity)throw denied();current(original);
+    if(binding.enabled===false)throw sharingDisabled();return original;
   };
   const publishedEpochs=new Map<string,string>();
-  let running:Promise<void>|undefined,lastAttempt=0,activeAbort:AbortController|undefined;
+  let running:Promise<void>|undefined,lastAttempt=0,activeAbort:AbortController|undefined,publishingNamespace:string|undefined;
+  const prepareSharingPreference=(namespace:string,enabled:boolean)=>{
+    if(!/^[a-f0-9]{64}$/.test(namespace)||typeof enabled!=='boolean')throw denied();
+    const original=capture();
+    return async()=>{
+      const identity=await homeIdentity(namespace,original),raw=await SecureStore.getItemAsync(key(namespace));current(original);
+      if(raw){if(raw.length>2048)throw denied();checkBinding(JSON.parse(raw) as Binding,namespace,original);}
+      if(!enabled&&publishingNamespace===namespace)activeAbort?.abort();
+      const binding:Binding={version:1,ownerId:original.ownerId,issuer:original.issuer,namespace,
+        clientKeyHash:original.clientKeyHash,enabled};
+      await SecureStore.setItemAsync(key(namespace),JSON.stringify(binding));current(original);
+      if(await homeIdentity(namespace,original)!==identity)throw denied();current(original);
+    };
+  };
   const publish=async(namespace:string,snapshot:()=>Promise<NativeSnapshot>,force=false)=>{
     if(running)return running;
     if(!force&&Date.now()-lastAttempt<60_000)return;
-    lastAttempt=Date.now();
+    lastAttempt=Date.now();publication=newPublication();report({stage:'binding'});
     running=(async()=>{
-      const original=await requireBinding(namespace),controller=new AbortController();
-      activeAbort=controller;
-      const timer=setTimeout(()=>controller.abort(),20000);
+      let controller:AbortController|undefined,timer:ReturnType<typeof setTimeout>|undefined;
       try {
-        // All bounded Personal peers get a head request immediately. A hung first
-        // pair cannot prevent later computers from receiving the next snapshot.
+        const original=await requireBinding(namespace);report({enabled:'enabled',stage:'heads'});
+        controller=new AbortController();const signal=controller.signal;
+        activeAbort=controller;publishingNamespace=namespace;timer=setTimeout(()=>controller?.abort(),20000);
         const heads=await Promise.all(members().map(async peer=>{
+          report({headsAttempted:(publication?.headsAttempted??0)+1});
           try {
-            const value=await request(peer.id,'snapshot',{version:1,operation:'head',mini_source:namespace},controller.signal);
+            const value=await request(peer.id,'snapshot',{version:1,operation:'head',mini_source:namespace},signal);
             if(!(value.generation===null||typeof value.generation==='string')||
               !Number.isSafeInteger(value.source_version)||Number(value.source_version)<0||
-              !(value.digest===null||typeof value.digest==='string'&&/^[a-f0-9]{64}$/.test(value.digest)))throw denied();
-            const session=getContext().sessions[peer.id];
+              !(value.digest===null||typeof value.digest==='string'&&/^[a-f0-9]{64}$/.test(value.digest))){
+              report({failure:'head_shape'});throw denied();
+            }
+            const session=getContext().sessions[peer.id];report({headsSucceeded:(publication?.headsSucceeded??0)+1});
             return {peer,head:value,epoch:hash(JSON.stringify([original.ownerId,original.issuer,
               original.clientKeyHash,session?.sessionId,session?.sessionToken]))};
-          } catch {return null;}
+          }catch{report({headsFailed:(publication?.headsFailed??0)+1});return null;}
         }));
-        current(original);await requireBinding(namespace);throwIfMobileAborted(controller.signal);
+        current(original);await requireBinding(namespace);throwIfMobileAborted(signal);
         const admitted=heads.filter((value):value is NonNullable<typeof value>=>value!==null);
-        if(!admitted.length)return;
-        // One genuine complete capture, after all remote heads. Never bump a
-        // stale capture's version after a conflict; the next tick recaptures.
-        const value=await snapshot();current(original);throwIfMobileAborted(controller.signal);
-        if(value.complete!==true||!Array.isArray(value.documents)||value.documents.length>256)throw denied();
-        let total=0;const seen=new Set<string>();
+        if(!admitted.length){report({stage:'complete'});return;}
+        report({stage:'snapshot'});let value:NativeSnapshot;
+        try{value=await snapshot();}catch(error){report({failure:'snapshot'});throw error;}
+        current(original);throwIfMobileAborted(signal);report({stage:'validate'});
+        if(value.complete!==true||!Array.isArray(value.documents)||value.documents.length>256){report({failure:'snapshot'});throw denied();}
+        report({snapshotDocuments:value.documents.length});let total=0;const seen=new Set<string>();
         const docs=value.documents.map(doc=>{
-          if(!doc||Object.keys(doc).sort().join(',')!=='content,path'||
-            typeof doc.path!=='string'||typeof doc.content!=='string'||doc.path.length>1024||
-            !/^(memories|memories_v2)\/.+\.md$/.test(doc.path)||doc.path.includes('\\')||
-            doc.path.split('/').some(part=>!part||part==='.'||part==='..'||/[\x00-\x1f\x7f]/.test(part))||
-            seen.has(doc.path))throw denied();
-          seen.add(doc.path);const size=byteLength(doc.content);total+=size;
-          if(size>128*1024||total>2*1024*1024)throw denied();return doc;
+          if(!doc||Object.keys(doc).sort().join(',')!=='content,path'||typeof doc.path!=='string'||typeof doc.content!=='string'||
+            doc.path.length>1024||!/^(memories|memories_v2)\/.+\.md$/.test(doc.path)||doc.path.includes('\\')||
+            doc.path.split('/').some(part=>!part||part==='.'||part==='..'||/[\x00-\x1f\x7f]/.test(part))||seen.has(doc.path)){
+            report({failure:'document_shape'});throw denied();
+          }
+          seen.add(doc.path);let size:number;
+          try{size=byteLength(doc.content);}catch(error){report({failure:'byte_count'});throw error;}
+          total+=size;if(size>128*1024||total>2*1024*1024){report({failure:'document_shape'});throw denied();}return doc;
         }).sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0);
+        report({snapshotBytes:total,stage:'publish'});
         const digest=hash(JSON.stringify(docs.map(doc=>[doc.path,doc.content]))),generation=Crypto.randomUUID();
         await Promise.all(admitted.map(async({peer,head,epoch})=>{
           try {
-            if(digest===head.digest&&publishedEpochs.get(peer.id)===epoch)return;
-            await requireBinding(namespace);current(original);throwIfMobileAborted(controller.signal);
+            if(digest===head.digest&&publishedEpochs.get(peer.id)===epoch){report({publishSkipped:(publication?.publishSkipped??0)+1});return;}
+            await requireBinding(namespace);current(original);throwIfMobileAborted(signal);
+            report({publishAttempted:(publication?.publishAttempted??0)+1});
             await request(peer.id,'snapshot',{version:1,operation:'publish',mini_source:namespace,
               generation,base_generation:head.generation,source_version:Number(head.source_version)+1,
-              complete:true,documents:docs,digest},controller.signal);
-            current(original);publishedEpochs.set(peer.id,epoch);
-          } catch { /* Offline, revoked and conflicted peers retain their prior complete generation. */ }
-        }));
-      } finally {clearTimeout(timer);if(activeAbort===controller)activeAbort=undefined;}
-    })().finally(()=>{running=undefined;});
-    return running;
+              complete:true,documents:docs,digest},signal);
+            current(original);publishedEpochs.set(peer.id,epoch);report({publishSucceeded:(publication?.publishSucceeded??0)+1});
+          }catch{report({publishFailed:(publication?.publishFailed??0)+1});}
+        }));report({stage:'complete'});
+      }catch(error){
+        if(isDisabled(error))report({stage:'disabled',enabled:'disabled',failure:'none'});
+        else report({stage:'failed',failure:controller?.signal.aborted?'aborted':publication?.failure==='none'?'binding':publication?.failure??'other'});
+        throw error;
+      }finally{if(timer)clearTimeout(timer);if(activeAbort===controller){activeAbort=undefined;publishingNamespace=undefined;}}
+    })().finally(()=>{running=undefined;});return running;
   };
   const watch=(namespace:string,snapshot:()=>Promise<NativeSnapshot>,isCurrent:()=>boolean)=>{
     const original=capture();let stopped=false;
@@ -187,44 +259,19 @@ export function createMobileCodexMemories(getContext:()=>NativeDeviceAssetContex
     /** Trusted native administration only; observation never adopts or publishes a home. */
     prepareObservation(namespace:string) {
       if(!/^[a-f0-9]{64}$/.test(namespace))throw denied();
-      const original=capture(),ownerNamespace=hash(original.ownerId.trim().toLowerCase());
-      const homeIdentity=async()=>{
-        current(original);
-        const home=await readProviderHomeClaim(namespace);current(original);
-        if(home&&(home.ownerNamespace!==ownerNamespace||home.issuer!==original.issuer))throw denied();
-        if(namespace===ownerNamespace)return home?JSON.stringify(home):'native-account-home';
-        if(!home)throw denied();
-        const ids=await guestClaimIds();current(original);
-        let admitted=false;
-        for(const id of ids){
-          const claim=await readGuestComputerClaim(id);current(original);
-          if(claim?.providerNamespace===namespace&&claim.ownerNamespace===ownerNamespace&&
-            claim.issuer===original.issuer&&claim.nonce===home.nonce)admitted=true;
-        }
-        if(!admitted)throw denied();
-        return JSON.stringify(home);
-      };
+      const original=capture();
+      const identity=()=>homeIdentity(namespace,original);
       return async<T,>(read:()=>Promise<T>):Promise<T>=>{
-        const before=await homeIdentity();current(original);
+        const before=await identity();current(original);
         const value=await read();current(original);
-        if(await homeIdentity()!==before)throw denied();
+        if(await identity()!==before)throw denied();
         current(original);return value;
       };
     },
-    /** Call only from explicit trusted native settings. Never from account restore,
-     * a model tool, the WebView API, or discovery/search. Original custody persists. */
-    prepareAdoption(namespace:string) {
-      if(!/^[a-f0-9]{64}$/.test(namespace))throw denied();
-      const original=capture();
-      return async()=>{
-        current(original);
-        const existing=await SecureStore.getItemAsync(key(namespace));current(original);
-        const binding:Binding={version:1,ownerId:original.ownerId,issuer:original.issuer,
-          namespace,clientKeyHash:original.clientKeyHash};
-        if(existing) {await requireBinding(namespace);current(original);return;}
-        current(original);await SecureStore.setItemAsync(key(namespace),JSON.stringify(binding));current(original);
-      };
-    },
+    /** Preferences are native administration only. Default enrollment still
+     * requires the same verified original owner/issuer/home custody checks. */
+    prepareSharingPreference,
+    prepareAdoption(namespace:string) {return prepareSharingPreference(namespace,true);},
     publish,
     watch,
     async shared(namespace:string) {try{await requireBinding(namespace);return true;}catch{return false;}},
