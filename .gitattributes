@@ -2,3 +2,6 @@
 # Current files are stored directly in Git; historical commits retain their pointers.
 * -filter
 
+
+# Native build admission compares committed environment files byte for byte.
+.env* text eol=lf
