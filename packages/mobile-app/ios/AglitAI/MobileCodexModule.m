@@ -7,7 +7,8 @@ int AglitDisableSQLiteExtensions(sqlite3 *database) {
   if (sqlite3_compileoption_used("OMIT_LOAD_EXTENSION")) return SQLITE_OK;
   int enabled = -1;
   int result = sqlite3_db_config(database, SQLITE_DBCONFIG_ENABLE_LOAD_EXTENSION, 0, &enabled);
-  return result == SQLITE_OK && enabled == 0 ? SQLITE_OK : SQLITE_ERROR;
+  if (result != SQLITE_OK) return result;
+  return enabled == 0 ? SQLITE_OK : SQLITE_ERROR;
 }
 
 @interface RCT_EXTERN_MODULE(MobileCodexModule, RCTEventEmitter)

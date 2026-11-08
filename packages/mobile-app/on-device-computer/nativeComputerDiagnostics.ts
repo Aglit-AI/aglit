@@ -118,7 +118,13 @@ export function recordNativeMemoryStatus(value:unknown):boolean {
     !record(value.databases)||!exact(value.databases,['state','v1','v2']))return false;
   for(const [kind,db] of Object.entries(value.databases)){
     if(!record(db)||!['ok','missing','busy','unsupported_schema','corrupt','unavailable'].includes(String(db.status)))return false;
-    if(db.status!=='ok'){if(!exact(db,['status']))return false;continue;}
+    if(db.status!=='ok'){
+      if(!exact(db,['status'])&&(!exact(db,['status','step','sqliteCode'])||
+        !['busy','corrupt','unavailable'].includes(String(db.status))||
+        !['open','disable_extensions','query_only','trusted_schema','begin','read','rollback'].includes(String(db.step))||
+        !count(db.sqliteCode)||Number(db.sqliteCode)>255))return false;
+      continue;
+    }
     if(db.userVersion!==0)return false;
     if(kind==='state'){
       if(!exact(db,['status','userVersion','sourceModes','ageCounts','staticCandidatesBeforeActiveRootAndJobChecks'])||
