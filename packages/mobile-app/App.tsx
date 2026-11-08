@@ -1,3 +1,5 @@
+import { recordNativeComputerGates } from './on-device-computer/nativeComputerDiagnostics';
+import { DEVICE_LOCAL_NAMESPACE } from './on-device-computer/nativeGuestAdmission';
 import { readMobileAccountServer } from './config/accountServerSelection';
 import { MOBILE_TERMS_URL, MOBILE_PRIVACY_URL, NATIVE_RUNTIME_UI_HOST_URL, QA_NATIVE_RUNTIME_UI_ORIGIN } from './config/mobileRuntimeConfig';
 import { MobileRuntimeBootstrap } from './components/MobileRuntimeBootstrap';
@@ -1317,6 +1319,15 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   } : undefined, [computerAdmissionOwner, computerAdmissionIssuer, computerAdmissionSelectionKey]);
   const localComputers = useMobileComputers(mobileComputerAccount, openMobileComputerAutomatically,
     Boolean(remoteAuthBootstrapReady && !isRestoringSession && (!hasSession || userEmail)), verifiedComputerAccount);
+  const nativeComputerGateSnapshot = JSON.stringify({
+    issuerMatches:new URL(API_BASE_URL).origin === computerAdmissionIssuer,hasSession,needsNativeLogin:shouldShowNativeLogin,
+    bootstrapReady:remoteAuthBootstrapReady,restoring:isRestoringSession,userPresent:Boolean(userEmail),
+    rosterLoaded:remoteDevicesLoaded,rosterError:Boolean(remoteDevicesError),
+    rosterOwnerMatches:Boolean(userEmail && remoteDevicesAccountId === userEmail.trim().toLowerCase()),
+    deviceLocalScope:mobileComputerAccount === DEVICE_LOCAL_COMPUTER_SCOPE,verifiedOwner:Boolean(computerAdmissionOwner),
+    activeDeviceLocal:localComputers.active?.accountNamespace === DEVICE_LOCAL_NAMESPACE,
+  });
+  useEffect(() => { recordNativeComputerGates(JSON.parse(nativeComputerGateSnapshot)); }, [nativeComputerGateSnapshot]);
   // Once opened, closing setup returns to the remote list. Automatic startup
   // must not cover that destination with a loading screen for a hidden computer.
   const waitingForMobileComputer = openMobileComputerAutomatically && !localComputers.active;

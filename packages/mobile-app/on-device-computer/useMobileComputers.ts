@@ -1,3 +1,4 @@
+import { recordNativeComputerSelection } from './nativeComputerDiagnostics';
 import { reportMobileDevVoice as reportMobileDevDiagnostic } from '../voice/devVoiceDiagnostics';
 import { deleteMobileComputer, mobileComputerDeletionAvailable } from './computerDeletion';
 import { openComputerPersistence } from './persistence';
@@ -287,22 +288,27 @@ export function useMobileComputers(accountId: string | null, automatic: boolean,
         if (computerAction.current) throw new Error('Finish the current employee action first');
         const {id} = parseMobileComputerSelection(input); current();
         computerAction.current = true;
+        let owned = false;
+        const diagnostic = (phase:'received'|'guest-link'|'linked'|'selected'|'failed') => recordNativeComputerSelection({phase,
+          owned,deviceLocalScope:accountId === DEVICE_LOCAL_COMPUTER_SCOPE,verifiedOwner:Boolean(authority.current)});
         try {
-          if (!await registry.has(id) && accountId !== DEVICE_LOCAL_COMPUTER_SCOPE) {
+          owned = await registry.has(id); current(); diagnostic('received');
+          if (!owned && accountId !== DEVICE_LOCAL_COMPUTER_SCOPE) {
+            diagnostic('guest-link');
             const owner = authority.current;
             if (!owner || owner.accountId !== accountId) throw new Error('A verified native account is required');
             owner.assertCurrent();
             const guests = await openLocalComputerRegistry(DEVICE_LOCAL_COMPUTER_SCOPE); current();
             const source = await guests.get(id); current();
             const request = await guests.prepareDeviceLocalAdmission(source, owner.issuer, () => {current(); owner.assertCurrent();}, registry.accountNamespace); current();
-            await claimComputer(request); return;
+            await claimComputer(request); diagnostic('linked'); return;
           }
           const selected = await registry.get(id); current();
           const ref = await registry.select(selected); current();
           editOrigin.current = null; setEditRequest(0); explicitSelection.current = accountScope;
           setActive(previous => previous?.id === ref.id && previous.accountNamespace === ref.accountNamespace ? previous : ref); setVisible(true);
-          linuxPreviewDiagnostic('select-resolved');
-        } finally { computerAction.current = false; }
+          linuxPreviewDiagnostic('select-resolved'); diagnostic('selected');
+        } catch (error) { diagnostic('failed'); throw error; } finally { computerAction.current = false; }
       },
     };
   }, [registry, accountId, active, accountScope, verifiedAccountKey, claimComputer]);
