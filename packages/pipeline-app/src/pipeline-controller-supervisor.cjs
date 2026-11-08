@@ -180,7 +180,18 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
     let requested;
     try{requested=await active.peer.call('beginControllerDrain');}catch(cause){phase='active';throw cause;}
     let drain;
-    try{drain=await active.peer.call('inspectControllerDrain');}
+    try{
+     // A scheduler poll already in progress retains its real owners. Let that
+     // bounded operation settle under the drain instead of cancelling the drain
+     // immediately and restarting the same work on every adoption interval.
+     const deadline=Date.now()+30000;
+     do{
+      drain=await active.peer.call('inspectControllerDrain');
+      if(drain?.drainId!==requested.drainId)throw Error('Original controller drain changed');
+      if(!drain.operationInFlight||Date.now()>=deadline)break;
+      await new Promise(resolve=>setTimeout(resolve,100));
+     }while(true);
+    }
     catch(error){await active.peer.call('cancelControllerDrain',[requested.drainId]);phase='active';throw error;}
     if(!drain?.ready||drain.operationInFlight||!Array.isArray(drain.owners)){await active.peer.call('cancelControllerDrain',[requested.drainId]);phase='active';throw Error('Waiting for positively retained execution owners');}
     receipt=await active.peer.call('closeControllerForHandoff');
