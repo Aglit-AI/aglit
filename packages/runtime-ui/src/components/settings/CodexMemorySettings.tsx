@@ -1,3 +1,4 @@
+import { isMobileNativeRuntimeView, mobileNativeRuntimeBridge } from '../../api/private-native-runtime';
 import { useAgentSettingsAction } from './agent-settings-action';
 import { useEffect, useState } from 'react';
 import { type RuntimeApi } from '@aglit-ai/types';
@@ -8,6 +9,19 @@ export function CodexMemorySettings({ employeeId }: { employeeId: string }) {
   const [view, setView] = useState<RuntimeApi.GetAgentCodexMemoriesOutput>();
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
+  const [sharing, setSharing] = useState(false);
+  const [shareNotice, setShareNotice] = useState('');
+  const [shareError, setShareError] = useState('');
+  const memorySharing = isMobileNativeRuntimeView() ? mobileNativeRuntimeBridge()?.requestMemorySharing : undefined;
+  const requestSharing = async () => {
+    if (!memorySharing || sharing) return;
+    setSharing(true); setShareNotice(''); setShareError('');
+    try {
+      const result = await memorySharing();
+      if (result.shared) setShareNotice('Memories are shared with your other devices.');
+    } catch { setShareError('Couldn’t share memories. Try again.'); }
+    finally { setSharing(false); }
+  };
   useEffect(() => {
     const controller = new AbortController();
     setView(undefined); setError('');
@@ -18,9 +32,14 @@ export function CodexMemorySettings({ employeeId }: { employeeId: string }) {
   return <div className="space-y-4">
     <div className="flex items-center justify-between gap-3">
       <h3 className="text-sm font-semibold text-neutral-950">Codex memories</h3>
-      <button type="button" className="text-xs underline" onClick={() => setAttempt(value => value + 1)}>Refresh</button>
+      <div className="flex items-center gap-3">
+        {memorySharing && <button type="button" disabled={sharing} className="text-xs underline disabled:opacity-50" onClick={() => void requestSharing()}>{sharing ? 'Sharing…' : 'Share across devices'}</button>}
+        <button type="button" className="text-xs underline" onClick={() => setAttempt(value => value + 1)}>Refresh</button>
+      </div>
     </div>
     <p className="text-xs text-neutral-500">Memories saved by Codex on this computer. Edits are checked against the latest saved contents.</p>
+    {shareNotice && <p role="status" className="text-xs text-neutral-500">{shareNotice}</p>}
+    {shareError && <p role="alert" className="text-xs text-red-700">{shareError}</p>}
     {!view && !error && <p role="status" className="text-sm text-neutral-500">Loading Codex memories…</p>}
     {error && <p role="alert" className="text-sm text-red-700">{error} <button type="button" className="underline" onClick={() => setAttempt(value => value + 1)}>Try again</button></p>}
     {view?.status === 'empty' && <p role="status" className="text-sm text-neutral-500">Codex hasn’t saved any memories on this computer yet.</p>}

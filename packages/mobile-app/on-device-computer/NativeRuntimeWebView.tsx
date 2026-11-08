@@ -39,6 +39,7 @@ export type NativeRuntimeWebViewProps = {
   sourceUrl: string;
   routeUrl?: string;
   onOpenComputer?: () => void;
+  onPrepareMemorySharing?: () => Promise<() => Promise<void>>;
   onSignIn?: () => void;
   onDocumentReset?: () => void;
   onViewerDiagnostic?: (stage: string) => void;
@@ -63,7 +64,7 @@ function pinnedOrigin(sourceUrl: string) {
 }
 function record(value: unknown): value is Record<string, unknown> { return value !== null && typeof value === 'object' && !Array.isArray(value); }
 
-function bootstrap(origin: string, secret: string, openComputer: boolean, connect: boolean, diagnostics: boolean, setup: boolean, voice: boolean, signIn: boolean) {
+function bootstrap(origin: string, secret: string, openComputer: boolean, connect: boolean, diagnostics: boolean, setup: boolean, voice: boolean, signIn: boolean, memorySharing: boolean) {
   return `(function(){
     if(window!==window.top||location.origin!==${JSON.stringify(origin)})return;
     if(!Object.prototype.hasOwnProperty.call(window,'__AGLIT_NATIVE_ACCOUNT_ORIGIN__'))Object.defineProperty(window,'__AGLIT_NATIVE_ACCOUNT_ORIGIN__',{value:${JSON.stringify(readMobileAccountServer().origin)},writable:false,configurable:false});
@@ -121,6 +122,7 @@ function bootstrap(origin: string, secret: string, openComputer: boolean, connec
       });},onInvalidated:function(listener){invalidated.add(listener);return function(){invalidated.delete(listener);};}
       ${openComputer ? ",openComputer:function(){return call('openComputer');}" : ''}
       ${connect ? ",connect:function(){return call('connect');}" : ''}
+      ${memorySharing ? ",requestMemorySharing:function(){return call('requestMemorySharing');}" : ''}
       ${voice ? ",voice:{answerOffer:function(input){return call('voiceOffer',input);},stop:function(callId){return call('voiceStop',{callId:callId});}}" : ''}
       ${setup ? ",setup:{version:1,kind:'mobile',getState:function(input){return call('setupState',input);},connectProvider:function(input){return call('setupConnect',input);},selectAccount:function(input){return call('setupSelectAccount',input);},saveConfiguration:function(input){return call('setupSave',input);},resetProviderSelection:function(){return call('setupReset');},cancel:function(){return call('setupCancel');}}" : ''}
     };
@@ -158,7 +160,7 @@ function bootstrap(origin: string, secret: string, openComputer: boolean, connec
 }
 
 /** The original product UI receives only the private runtime capability. The controlled browser is a different native surface. */
-export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceUrl, routeUrl, computers, active = true, agentSettingsRequest = 0, onOpenComputer, onSignIn, onDocumentReset, onViewerDiagnostic, onFullscreenChange, onClose }: NativeRuntimeWebViewProps) {
+export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceUrl, routeUrl, computers, active = true, agentSettingsRequest = 0, onOpenComputer, onPrepareMemorySharing, onSignIn, onDocumentReset, onViewerDiagnostic, onFullscreenChange, onClose }: NativeRuntimeWebViewProps) {
   const openLegalDocument = useMobileLegalDocuments();
   const [startupError, setStartupError] = useState<string | null>(null);
 
@@ -370,6 +372,8 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
     };
   }, [nativeRuntime, secret]);
 
+  const memorySharingPrompt = useRef(false);
+
   async function onMessage(event: Pick<WebViewMessageEvent, 'nativeEvent'>) {
     if (!authority.current.authorized || authority.current.runtime !== nativeRuntime ||
       runtimeLifetime.current.runtime !== nativeRuntime) return;
@@ -453,8 +457,8 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
       if (frame.payload !== undefined) return;
       state.requests.delete(frame.id); terminateStream(frame.id); return;
     }
-    if (!['accountServer', 'state', 'request', 'openStream', 'openComputer', 'signIn', 'signInWithProvider', 'connect', 'setupState', 'setupConnect', 'setupSelectAccount', 'setupSave', 'setupReset', 'setupCancel', 'voiceOffer', 'voiceStop', 'nativeVoiceStart', 'nativeVoiceStop'].includes(frame.method) || state.requests.has(frame.id) || state.streams.has(frame.id) || state.requests.size + state.streams.size >= 32) return;
-    if (['state', 'openComputer', 'signIn', 'connect', 'setupReset', 'setupCancel'].includes(frame.method) && frame.payload !== undefined) return;
+    if (!['requestMemorySharing', 'accountServer', 'state', 'request', 'openStream', 'openComputer', 'signIn', 'signInWithProvider', 'connect', 'setupState', 'setupConnect', 'setupSelectAccount', 'setupSave', 'setupReset', 'setupCancel', 'voiceOffer', 'voiceStop', 'nativeVoiceStart', 'nativeVoiceStop'].includes(frame.method) || state.requests.has(frame.id) || state.streams.has(frame.id) || state.requests.size + state.streams.size >= 32) return;
+    if (['requestMemorySharing', 'state', 'openComputer', 'signIn', 'connect', 'setupReset', 'setupCancel'].includes(frame.method) && frame.payload !== undefined) return;
     if (frame.method === 'request' || frame.method === 'openStream') {
       const input = frame.payload;
       if (!record(input) || input.version !== 1 || typeof input.operationId !== 'string' || input.operationId.length > 128 ||
@@ -499,6 +503,26 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
           await nativeRuntime.voice.stop(frame.payload.callId);
           state.voiceCalls.delete(frame.payload.callId);
         }
+      }
+      else if (frame.method === 'requestMemorySharing') {
+        if (!activeRef.current || !onPrepareMemorySharing || memorySharingPrompt.current)
+          throw new Error('Memory sharing is unavailable');
+        memorySharingPrompt.current = true;
+        try {
+          const share = await onPrepareMemorySharing();
+          if (!current() || !activeRef.current) throw new Error('Native settings changed');
+          result = await new Promise<{ shared: boolean }>((resolve, reject) => {
+            let selected = false;
+            Alert.alert('Share Codex memories?', 'Share this phone’s Codex memories with your other signed-in devices.', [
+              { text: 'Cancel', style: 'cancel', onPress: () => { selected = true; resolve({ shared: false }); } },
+              { text: 'Share', onPress: () => {
+                selected = true;
+                if (!current() || !activeRef.current) { reject(new Error('Native settings changed')); return; }
+                void share().then(() => resolve({ shared: true }), () => reject(new Error('Could not share Codex memories. Try again.')));
+              } },
+            ], { cancelable: true, onDismiss: () => { if (!selected) resolve({ shared: false }); } });
+          });
+        } finally { memorySharingPrompt.current = false; }
       }
       else if (frame.method === 'state') result = await nativeRuntime.getConnectionState();
       else if (frame.method === 'request') result = await nativeRuntime.request(frame.payload as PrivateNativeRuntimeRequest);
@@ -547,7 +571,7 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
     else requestAgentSettings();
   }, [agentSettingsRequest, active, authorized, nativeRuntime]);
 
-  const documentBootstrap = bootstrap(origin, secret, Boolean(onOpenComputer), Boolean(nativeRuntime.connect), Boolean(onViewerDiagnostic), Boolean(nativeRuntime.setup), Boolean(nativeRuntime.voice), Boolean(onSignIn)) +
+  const documentBootstrap = bootstrap(origin, secret, Boolean(onOpenComputer), Boolean(nativeRuntime.connect), Boolean(onViewerDiagnostic), Boolean(nativeRuntime.setup), Boolean(nativeRuntime.voice), Boolean(onSignIn), Boolean(onPrepareMemorySharing)) +
     computerBootstrap;
   return <View style={{ flex: 1 }}><WebView limitsNavigationsToAppBoundDomains={mobileAppBoundDomains} ref={ref} style={styles.webview} source={documentSource.current} webviewDebuggingEnabled={__DEV__}
     originWhitelist={['*']} injectedJavaScriptBeforeContentLoaded={documentBootstrap}
