@@ -7,6 +7,11 @@ exports.holdClosingCodexHistoryHome = holdClosingCodexHistoryHome;
 exports.releaseCodexHistoryHomeLaunch = releaseCodexHistoryHomeLaunch;
 const lanes = new Map();
 const coldClosers = new Map();
+const memoryClosers = new Map();
+exports.registerCodexMemoryMaintenanceCloser = (home, close) => {
+    memoryClosers.set(home, close);
+    return () => { if (memoryClosers.get(home) === close) memoryClosers.delete(home); };
+};
 function registerColdCodexHistoryCloser(home, close) {
     coldClosers.set(home, close);
     return () => { if (coldClosers.get(home) === close)
@@ -44,6 +49,8 @@ async function withColdCodexHistoryHome(home, operation) {
 }
 /** Reserve synchronously before awaiting readers, so later readers cannot race spawn. */
 async function reserveCodexHistoryHomeForLaunch(home) {
+    // Cancel maintenance BEFORE waiting on the cold lane it owns.
+    await memoryClosers.get(home)?.();
     const lane = laneFor(home);
     if (lane.launching) {
         await lane.launching;
