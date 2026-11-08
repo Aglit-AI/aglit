@@ -71,7 +71,28 @@ export async function readNativeMemoryClientEnrollment(storage: FileStorageManag
   session: RemoteClientSession, failure?:EnrollmentFailureObserver): Promise<RemoteClientEnrollment|null> {
   try {
     const owner = await currentModelOwner(storage);
-    const receipt = await storage.get<Receipt>(database,key(session.sessionId));
+    let receipt = await storage.get<Receipt>(database,key(session.sessionId));
+    if (!receipt && session.signingPublicKey && session.encryptionPublicKey) {
+      // A normal authenticated session rotation does not rotate the native client's
+      // keys. Certificates authorize those exact keys, not the old session ID.
+      // Reuse only original-owner public evidence; all live certificate/roster
+      // checks below still apply before this session can access any memories.
+      const receiptKeys = await storage.list(database);
+      if (receiptKeys.length <= 512) {
+        for (const receiptKey of receiptKeys) {
+          const candidate = await storage.get<Receipt>(database,receiptKey);
+          if (candidate?.version !== 1 || candidate.ownerId !== owner.ownerId ||
+              candidate.certificate?.signingPublicKey !== session.signingPublicKey ||
+              candidate.certificate?.encryptionPublicKey !== session.encryptionPublicKey ||
+              candidate.certificate.signingKeyAlgorithm !== session.signingKeyAlgorithm ||
+              !(candidate.certificate.expiresAt > Date.now())) continue;
+          if (!await verifyPersonalMemoryClient(storage,session,candidate.certificate,owner)) continue;
+          receipt = { ...candidate, sessionId: session.sessionId };
+          await storage.put<Receipt>(database,key(session.sessionId),receipt);
+          break;
+        }
+      }
+    }
     if(!receipt||receipt.version!==1||!receipt.certificate){failure?.('receipt_missing');return null;}
     if(receipt.ownerId!==owner.ownerId||receipt.sessionId!==session.sessionId){failure?.('receipt_owner');return null;}
     return await verifyPersonalMemoryClient(storage,session,receipt.certificate,owner,Date.now(),undefined,failure)
