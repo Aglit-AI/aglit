@@ -36,20 +36,23 @@ export async function bootstrapOriginalHostPasswords(input: Record<string,string
   try {
     await authorize();
     desktop=container.resolve<DesktopService>('DesktopService');
-    if(input.action==='owner-passwords-focus-probe'){
-      const observer=new MacOSDesktopAutomation();
-      fieldController=new DesktopSystemPromptController({
-        captureSystemPromptFrame:async()=>null,
-        prepareSystemPromptInput:()=>desktop!.prepareSystemPromptInput(),
-        getWindows:app=>desktop!.getWindows(app),
-        getAccessibilityTree:request=>observer.getAccessibilityTree(request),
-        focusWindow:(app,id,name,pid)=>observer.focusWindow(id,app,name,pid),
-        clickInProcess:(pid,x,y,type,options)=>desktop!.clickInProcess(pid,x,y,type,options),
-        typeToProcess:async()=>({success:false,error:"Credential input unavailable in focus probe"}),
-        sendKeyToProcess:async()=>({success:false,error:"Key input unavailable in focus probe"}),
-      });
-    }
-    const challenge=fieldController?await fieldController.inspect(scope,authorize):await desktop.inspectSystemPrompt(scope,authorize);
+    const observer=new MacOSDesktopAutomation();
+    const observationOnly=['owner-passwords-focus-probe','owner-passwords-bootstrap-preflight'].includes(input.action);
+    fieldController=new DesktopSystemPromptController({
+      captureSystemPromptFrame:async()=>null,
+      prepareSystemPromptInput:()=>desktop!.prepareSystemPromptInput(),
+      getWindows:app=>observer.getWindows(app),
+      getAccessibilityTree:request=>observer.getAccessibilityTree(request),
+      focusWindow:(app,id,name,pid)=>observer.focusWindow(id,app,name,pid),
+      clickInProcess:(pid,x,y,type,options)=>desktop!.clickInProcess(pid,x,y,type,options),
+      typeToProcess:(pid,text,options)=>observationOnly||options?.sensitive!==true
+        ?Promise.resolve({success:false,error:'Credential input unavailable in observation probe'})
+        :desktop!.typeToProcess(pid,text,options),
+      sendKeyToProcess:(pid,key,options)=>observationOnly
+        ?Promise.resolve({success:false,error:'Key input unavailable in observation probe'})
+        :desktop!.sendKeyToProcess(pid,key,options),
+    });
+    const challenge=await fieldController.inspect(scope,authorize);
     if(challenge.status!=='pending'||!challenge.challenge_id||
         challenge.prompt?.app_id!=='com.apple.Passwords'||
         challenge.prompt.credential_type!=='system'||!challenge.prompt.requires_authentication||
@@ -117,7 +120,7 @@ export async function bootstrapOriginalHostPasswords(input: Record<string,string
     secret=bytes.subarray(0,length).toString('utf8');bytes.fill(0);
     if(!secret||secret.length>512||/[\x00-\x1f\x7f]/.test(secret))throw Error('Invalid protected credential');
     await authorize();
-    const result=await desktop.respondSystemPrompt(scope,challenge.challenge_id,'allow_once',authorize,async()=>{
+    const result=await fieldController.respond(scope,challenge.challenge_id,'allow_once',authorize,async()=>{
       if(credentialConsumed)throw Error('Credential already consumed');credentialConsumed=true;
       return {username:input.username,password:secret};
     });
