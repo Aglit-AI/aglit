@@ -574,7 +574,7 @@ function createDevicePipelineService(options = {}) {
       try{
         if(!remote||run.packagePath!=='packages/cli')throw Error('CLI acceptance requires an explicitly authorized device');
         const target=require('./pipeline-cli-target.cjs');
-        target.assertBinding(external().getNativeBinding(run.pipelineId,'win32',node.key));
+        target.assertBinding(external().getNativeBinding(run.pipelineId,node.platform||'win32',node.key));
       }catch{command.waitReason='Set up and authorize a CLI acceptance device for this Pipeline node';command.admissionNotStarted=true;saveRun(run);return;}
     }
     const attempt={id:crypto.randomUUID(),status:'running',startedAt:now(),kind:remote?'remote':node.agent?'agent':'command'};

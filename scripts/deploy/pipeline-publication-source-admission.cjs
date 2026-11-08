@@ -83,7 +83,7 @@ function observe(binding){
     if(!binding.supervisedStaging){const commandLine=ps(identity.pid,'command');
       need(/device-pipeline-command\.(?:cjs|js)\s/.test(commandLine)&&commandLine.endsWith(launchPath));}
     need(plan.commandContext?.kind==='local-pipeline'&&plan.commandContext.reference.sha256===configurationSha256&&
-      plan.commandContext.sourceCommit===source&&plan.commandContext.packagePath===packagePath&&
+      plan.commandContext.sourceCommit===source&&plan.commandContext.packagePath===packagePath&&(!binding.supervisedStaging||plan.commandContext.branch===(node.branch||''))&&
       repositoryIdentity(plan.commandContext.repositoryUrl)==='github.com/aglit-ai/monorepo');
     const resolved=local.resolveLocalPipelineContext(plan.commandContext,plan.nativeEnvironment);
     need(fs.realpathSync(process.execPath)===resolved.executable&&
@@ -100,7 +100,7 @@ function admitPipelinePublication(input){
     need(['desktop-app','cli'].includes(input.packageName)&&((input.platform==='mac'&&process.platform==='darwin'&&process.arch==='arm64')||(input.packageName==='desktop-app'&&input.platform==='win'&&process.platform==='win32'&&process.arch==='x64')));
   }else if(input.packageName!=='desktop-app'||input.platform!=='mac'||process.platform!=='darwin'||process.arch!=='arm64'||process.env.AGLIT_PIPELINE_RUN_ID===undefined)return undefined;
   need((typeof process.getuid!=='function'||process.getuid()!==0)&&uuid(process.env.AGLIT_PIPELINE_RUN_ID)&&process.env.AGLIT_PIPELINE_SOURCE_COMMIT===input.source&&/^[a-f0-9]{64}$/.test(process.env.AGLIT_PIPELINE_CONFIG_REVISION||''));
-  const configured=local.readLocalPipelineExecution({repositoryUrl:'https://github.com/Aglit-AI/monorepo.git',packagePath:'packages/'+input.packageName,branch:supervisedStaging?'master':'',sourceCommit:input.source});
+  const configured=local.readLocalPipelineExecution({repositoryUrl:'https://github.com/Aglit-AI/monorepo.git',packagePath:'packages/'+input.packageName,branch:'',sourceCommit:input.source});
   if(!configured)return undefined;
   const binding={...input,supervisedStaging,runId:process.env.AGLIT_PIPELINE_RUN_ID,revision:process.env.AGLIT_PIPELINE_CONFIG_REVISION,
     configurationSha256:configured.commandContext.reference.sha256,stateRoot:path.join(configured.nativeEnvironment.AGLIT_PACKAGE_CD_STATE_DIRECTORY,'device')};
@@ -123,6 +123,8 @@ function closedPublisherAttempts(binding,pipelineId,script,attempts){
 }
 function assertClosedPublisherAttempts(capability){
   const binding=capabilities.get(capability);need(binding);
+  // Unknown prior remote publisher closure retains payloads; never infer absence.
+  if(binding.remote){binding.read();need(false);}
   const current=observe(binding),run=record(path.join(binding.stateRoot,'runs',current.pipelineId,binding.runId+'.json'));
   const command=run.commands.find(value=>value.attempts?.at(-1)?.id===current.attemptId),node=run.nodes.find(value=>value.key===command?.id);
   need(command&&node&&(binding.supervisedStaging?stagingStages:stages).has(node.command));
@@ -133,15 +135,53 @@ function isAdmittedPipelinePublication(capability,packageName,platform,source){
   const binding=capabilities.get(capability);if(!binding)return false;need(binding.packageName===packageName&&binding.platform===platform&&binding.source===source);
   capability.assertUnchanged();return true;
 }
+function remoteStaging(input,assertSource){
+ const config=process.env.AGLIT_SDK_IPC_CONFIG_PATH;
+ need(typeof config==='string'&&path.isAbsolute(config)&&path.basename(config)==='sdk-ipc.json'&&path.basename(path.dirname(config))==='ipc');
+ const heldConfig=files.read(config);need(heldConfig);
+ let original,heldLaunch,launchPath;
+ const read=()=>{
+  assertSource();files.unchanged(config,heldConfig);
+  let value;try{value=JSON.parse(execFileSync(process.execPath,[__filename,'--read-native-publication'],{input:JSON.stringify({configPath:config,runId:process.env.AGLIT_PIPELINE_RUN_ID,source:input.source}),encoding:'utf8',timeout:30000,maxBuffer:65536,windowsHide:true,stdio:['pipe','pipe','ignore']}));}catch{need(false);}
+  need(value&&Object.keys(value).sort().join(',')==='launchPath,projection,sourceRoot'&&value.sourceRoot===input.root&&typeof value.launchPath==='string');
+  const held=files.read(value.launchPath);need(held);const plan=JSON.parse(held.bytes),projection=value.projection;
+  require('../../packages/pipeline-app/src/pipeline-cli-origin-acceptance.cjs').validatePublication(projection,projection.workflow);
+  need(projection.workflow.runId===process.env.AGLIT_PIPELINE_RUN_ID&&projection.workflow.sourceCommit===input.source&&projection.workflow.configRevision===process.env.AGLIT_PIPELINE_CONFIG_REVISION&&projection.packagePath==='packages/'+input.packageName&&projection.platform===process.platform&&projection.branch==='master'&&stagingStages.has(projection.command));
+  need(plan.cliAcceptanceControlPath===config&&plan.runId===projection.workflow.runId&&plan.sourceCommit===input.source&&plan.configRevision===projection.workflow.configRevision&&plan.script===projection.command&&plan.buildDirectory===input.root&&plan.cwd===path.join(input.root,projection.packagePath)&&JSON.stringify(plan.originPublication)===JSON.stringify(projection)&&plan.commandContext?.branch===projection.graphBranch);
+  const manifest=record(path.join(plan.cwd,'package.json'),1024*1024,false);need(require('node:crypto').createHash('sha256').update(manifest.scripts[plan.script]).digest('hex')===projection.scriptSha256);
+  const resolved=local.resolveLocalPipelineContext(plan.commandContext,plan.nativeEnvironment);need(fs.realpathSync(process.execPath)===resolved.executable);
+  need(typeof plan.supervisorEntry==='string'&&path.isAbsolute(plan.supervisorEntry)&&/^[a-f0-9]{64}$/.test(plan.supervisorEntrySha256||''));
+  files.canonical(plan.supervisorEntry);
+  const receipt=record(plan.receiptPath,65536),identity=receipt.supervisorIdentity;
+  need(receipt.status==='running'&&receipt.closureConfirmed!==true&&receipt.token===plan.token&&identity?.pid===receipt.supervisorPid&&identity.birth&&require('node:crypto').createHash('sha256').update(fs.readFileSync(plan.supervisorEntry)).digest('hex')===plan.supervisorEntrySha256);
+  need(require('./package-publication-owner.cjs').assertPipelineSupervisorRole(identity.pid,{executable:process.execPath,entry:plan.supervisorEntry,launchPath:value.launchPath}).birth===identity.birth);
+  if(original){need(value.launchPath===launchPath&&JSON.stringify(value.projection)===JSON.stringify(original));files.unchanged(launchPath,heldLaunch);}else{original=value.projection;launchPath=value.launchPath;heldLaunch=held;}
+  files.unchanged(config,heldConfig);files.unchanged(value.launchPath,held);return value.projection;
+ };
+ read();const capability=Object.freeze({assertUnchanged(){read();}});capabilities.set(capability,{...input,remote:true,read});return capability;
+}
+async function readNativePublication(){
+ let body='';for await(const chunk of process.stdin){body+=chunk;need(body.length<=16384);}const input=JSON.parse(body);
+ need(input&&Object.keys(input).sort().join(',')==='configPath,runId,source'&&typeof input.configPath==='string'&&path.isAbsolute(input.configPath)&&uuid(input.runId)&&/^[a-f0-9]{40}$/.test(input.source));
+ const held=files.read(input.configPath);need(held);
+ const value=await require('../../packages/cli/src/control.cjs').control(input.configPath,'pipelines-cli-acceptance',{run_id:input.runId,source:input.source});files.unchanged(input.configPath,held);
+ need(value&&Object.keys(value).sort().join(',')==='launchPath,projection,sourceRoot');
+ require('../../packages/pipeline-app/src/pipeline-cli-origin-acceptance.cjs').validatePublication(value.projection,value.projection.workflow);
+ process.stdout.write(JSON.stringify(value));
+}
 function supervisedStaging(input){
+  need(input&&Object.keys(input).sort().join(',')==='packageName,platform,root,source'&&typeof input.root==='string'&&path.isAbsolute(input.root)&&path.resolve(input.root)===input.root&&/^[a-f0-9]{40}$/.test(input.source)&&['desktop-app','cli'].includes(input.packageName)&&((input.platform==='mac'&&process.platform==='darwin'&&process.arch==='arm64')||(input.packageName==='desktop-app'&&input.platform==='win'&&process.platform==='win32'&&process.arch==='x64')));
   need(hasPipelineContext()&&uuid(process.env.AGLIT_PIPELINE_RUN_ID)&&process.env.AGLIT_PIPELINE_SOURCE_COMMIT===input.source&&/^[a-f0-9]{64}$/.test(process.env.AGLIT_PIPELINE_CONFIG_REVISION||'')&&process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===input.source);
   need(process.env.AGLIT_CLI_STAGING_OWNER===undefined&&process.env.AGLIT_CLI_STAGING_PLATFORM===undefined&&process.env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION===undefined&&(process.env.AGLIT_CLI_STAGING_SOURCE_COMMIT===undefined||process.env.AGLIT_CLI_STAGING_SOURCE_COMMIT===input.source));
   const git=args=>execFileSync('git',args,{cwd:input.root,encoding:'utf8',timeout:15000,maxBuffer:1024**2,stdio:['ignore','pipe','ignore']}).trim();
   const assertSource=()=>need(git(['rev-parse','HEAD'])===input.source&&!git(['status','--porcelain','--untracked-files=normal']));
   assertSource();
-  const capability=admitPipelinePublication(input,true);need(capability);
+  let capability;try{capability=admitPipelinePublication(input,true);}catch(error){if(error.message!=='NPM_RUNTIME_PIPELINE_SOURCE_ADMISSION_UNAVAILABLE')throw error;}
+  if(!capability)return remoteStaging(input,assertSource);
   // Keep the original WeakMap identity used by publisher closure checks.
   const binding=capabilities.get(capability);binding.assertSource=assertSource;
   capability.assertUnchanged();return capability;
 }
 module.exports={hasPipelineContext,supervisedStaging,admitPipelinePublication,isAdmittedPipelinePublication,assertClosedPublisherAttempts};
+
+if(require.main===module&&process.argv[2]==='--read-native-publication')readNativePublication().catch(()=>{process.exitCode=1;});

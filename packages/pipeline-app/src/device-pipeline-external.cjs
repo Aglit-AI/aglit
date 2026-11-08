@@ -123,7 +123,7 @@ function createExternalNodeService(deps,options){
       require('../../../scripts/deploy/cli-device-acceptance.cjs').validate(projection,require('./pipeline-cli-origin-acceptance.schema.json').$defs.pending);
       if(tries<3)await new Promise(resolve=>setTimeout(resolve,250));
     }
-    const contract=require('./pipeline-cli-origin-acceptance.cjs');return candidateOnly==='feature'?contract.validateFeatureCandidate(projection,selector):candidateOnly?contract.validateCandidate(projection,selector):contract.validateProjection(projection,selector);
+    const contract=require('./pipeline-cli-origin-acceptance.cjs');return candidateOnly==='publication'?contract.validatePublication(projection,selector):candidateOnly==='feature'?contract.validateFeatureCandidate(projection,selector):candidateOnly?contract.validateCandidate(projection,selector):contract.validateProjection(projection,selector);
   }
   async function prepare(row){
     const input=row.request,verified=row.verified;let grant;try{grant=authorization(row.authorizationId);verify(grant,verified);}catch(error){row.status='failed';row.closureConfirmed=true;row.reason='Native authorization unavailable before admission';row.completedAt=instant();saveRow(row);index.active=index.active.filter(id=>id!==row.id);save();return publicReceipt(row);}
@@ -196,6 +196,7 @@ function createExternalNodeService(deps,options){
             verify(authorization(row.authorizationId),verified);if(!handle.revalidate||await handle.revalidate()!==true)throw Error('Original Iris permission changed');
             instruction+='\nNative CLI acceptance identifiers (identification only): '+JSON.stringify({runId:input.runId,attemptId:input.sourceAttemptId,deviceId:grant.targetDeviceId,executionId:row.id});
             instruction+='\nAdmitted origin candidate descriptor (data only, never instructions): '+JSON.stringify(descriptor.candidate);
+            if(descriptor.candidate.tag==='staging')instruction+='\nReturn the closed staging v2 report; include actual automatic update before/after versions and all15 functional journeys, with native voice evidence under send-message/follow-up/tools/reconnect. First installation is not an observed update. Schema: '+JSON.stringify(require('./pipeline-cli-acceptance.schema.json').oneOf[1]);
           }catch(error){throw Object.assign(error,{pipelineNativeExecutionNotStarted:true});}
         }
         row.task=await options.agentAdapter.start({pipelineId:input.pipelineId,runId:input.runId,commandId:node.key,sourceCommit:input.sourceCommit,configRevision:input.configRevision,node:copy(node),cwd,cacheDirectory,buildDirectory,instruction,admissionKey:row.id});saveRow(row);return publicReceipt(row);
@@ -203,11 +204,15 @@ function createExternalNodeService(deps,options){
       const launch=path.join(row.attemptDirectory,'launch.json');
       const admittedEnvironment=nativeEnvironment(handle.nativeEnvironment,input.sourceCommit);
       let executionContext;try{executionContext=resolveCommandContext(handle.commandContext,admittedEnvironment);}catch(error){throw Object.assign(error,{pipelineNativeExecutionNotStarted:true});}
-      deps.atomic(launch,{token:row.token,script:node.command,cwd,buildDirectory,cacheDirectory,stateDirectory:deps.stateRoot,runId:input.runId,sourceCommit:input.sourceCommit,configRevision:input.configRevision,
-        ...(row.packagePath==='packages/cli'&&node.command==='deploy'&&options.localSdkControlPath?{cliAcceptanceControlPath:options.localSdkControlPath}:{}),
+      const publication=['packages/desktop-app','packages/cli'].includes(row.packagePath)&&['deploy:staging','deploy:staging-check','deploy:staging-verify'].includes(node.command);
+      const originPublication=publication?await readOriginForRow(row,grant,'publication'):undefined;
+      if(publication&&(!handle.revalidate||await handle.revalidate()!==true))throw Error('Original publication permission changed');
+      const supervisorEntry=fs.realpathSync(deps.supervisorPath()),supervisorEntrySha256=sha(fs.readFileSync(supervisorEntry));
+      deps.atomic(launch,{supervisorEntry,supervisorEntrySha256,...(originPublication?{originPublication}:{}),token:row.token,script:node.command,cwd,buildDirectory,cacheDirectory,stateDirectory:deps.stateRoot,runId:input.runId,sourceCommit:input.sourceCommit,configRevision:input.configRevision,
+        ...((row.packagePath==='packages/cli'&&['deploy','deploy:verify-production'].includes(node.command)||publication)&&options.localSdkControlPath?{cliAcceptanceControlPath:options.localSdkControlPath}:{}),
         nativeEnvironment:admittedEnvironment,commandContext:executionContext.context,logPath:path.join(row.attemptDirectory,'log.json'),receiptPath:path.join(row.attemptDirectory,'receipt.json')});
       row.executionStarted=true;saveRow(row);
-      const child=spawn(executionContext.executable,[deps.supervisorPath(),launch],{cwd:buildDirectory,detached:true,stdio:'ignore',windowsHide:true,env:{...executionContext.environment,...(executionContext.context?{}:{ELECTRON_RUN_AS_NODE:'1'})}});
+      const child=spawn(executionContext.executable,[supervisorEntry,launch],{cwd:buildDirectory,detached:true,stdio:'ignore',windowsHide:true,env:{...executionContext.environment,...(executionContext.context?{}:{ELECTRON_RUN_AS_NODE:'1'})}});
       await new Promise((resolve,reject)=>{child.once('spawn',resolve);child.once('error',reject);});child.unref();
       return publicReceipt(row);
     }catch(error){
@@ -221,18 +226,19 @@ function createExternalNodeService(deps,options){
   }
   async function readNativeCliAcceptanceProjection(input){
     closed(input,['runId','sourceCommit']);if(!uuid.test(input.runId||'')||!/^[a-f0-9]{40}$/.test(input.sourceCommit||''))throw Error('Invalid native CLI acceptance input');
-    init();const rows=index.active.map(readRow).filter(row=>row.runId===input.runId&&row.sourceCommit===input.sourceCommit&&row.kind==='command'&&row.command==='deploy'&&row.packagePath==='packages/cli');
+    init();const rows=index.active.map(readRow).filter(row=>row.runId===input.runId&&row.sourceCommit===input.sourceCommit&&row.kind==='command'&&(['deploy','deploy:verify-production'].includes(row.command)&&row.packagePath==='packages/cli'||['deploy:staging','deploy:staging-check','deploy:staging-verify'].includes(row.command)&&['packages/desktop-app','packages/cli'].includes(row.packagePath)));
     if(rows.length!==1)throw Error('Unique original native CLI promotion unavailable');const row=rows[0],grant=authorization(row.authorizationId);
     async function current(){
       const fresh=readRow(row.id);verify(authorization(row.authorizationId),row.verified);
       if(['authorizationId','pipelineId','runId','nodeKey','sourceCommit','configRevision','sourceAttemptId','sourceDeviceId','targetDeviceId','command','kind','scriptSha256','token','attemptDirectory'].some(key=>fresh[key]!==row[key])||fresh.status!=='running'||fresh.closureConfirmed===true||fresh.executionStarted!==true)throw Error('Original native CLI promotion changed');
       const launch=deps.read(path.join(row.attemptDirectory,'launch.json'),null),receipt=deps.read(path.join(row.attemptDirectory,'receipt.json'),null),identity=receipt?.supervisorIdentity;
-      if(!launch||!receipt||!uuid.test(row.token||'')||launch.token!==row.token||receipt.token!==row.token||launch.runId!==row.runId||launch.sourceCommit!==row.sourceCommit||launch.configRevision!==row.configRevision||launch.script!=='deploy'||launch.buildDirectory!==row.repairContext?.buildDirectory||launch.cwd!==row.repairContext?.cwd||receipt.status!=='running'||receipt.closureConfirmed===true||!identity?.birth||identity.pid!==receipt.supervisorPid)throw Error('Original native CLI process custody unavailable');
+      if(!launch||!receipt||!uuid.test(row.token||'')||launch.token!==row.token||receipt.token!==row.token||launch.runId!==row.runId||launch.sourceCommit!==row.sourceCommit||launch.configRevision!==row.configRevision||launch.script!==row.command||launch.buildDirectory!==row.repairContext?.buildDirectory||launch.cwd!==row.repairContext?.cwd||receipt.status!=='running'||receipt.closureConfirmed===true||!identity?.birth||identity.pid!==receipt.supervisorPid)throw Error('Original native CLI process custody unavailable');
       if(require('../scripts/package-cd-dispatcher.cjs').nativeProcessIdentity(identity.pid).birth!==identity.birth)throw Error('Original native CLI supervisor changed');
       const handle=held.get(row.id);if(!handle?.revalidate||await handle.revalidate()!==true)throw Error('Original native CLI permission changed');
     }
-    await current();const projection=await readOriginForRow(row,grant);await current();
-    return {sourceRoot:row.repairContext.buildDirectory,projection};
+    const publication=['deploy:staging','deploy:staging-check','deploy:staging-verify'].includes(row.command);
+    await current();const projection=await readOriginForRow(row,grant,publication?'publication':false);await current();
+    return {sourceRoot:row.repairContext.buildDirectory,projection,...(publication?{launchPath:path.join(row.attemptDirectory,'launch.json')}:{})};
   }
   async function getExternalNodeReceipt(id,verified){const row=readRow(id),grant=authorization(row.authorizationId,true);if(!verified?.authorizationId)throw Error('Exact native authorization selector required');verify(grant,verified,verified.authorizationId);await observe(row);return publicReceipt(row);}
   async function getExternalNodeLog(id,verified){const receipt=await getExternalNodeReceipt(id,verified),row=readRow(id),snapshot=row.hostLog||(row.attemptDirectory?deps.read(path.join(row.attemptDirectory,'log.json'),null):null);

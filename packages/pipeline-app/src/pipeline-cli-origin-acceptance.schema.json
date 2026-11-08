@@ -50,138 +50,605 @@
       }
     },
     "report": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "kind",
-        "target",
-        "candidate",
-        "runId",
-        "attemptId",
-        "deviceId",
-        "executionId",
-        "cases"
-      ],
-      "properties": {
-        "kind": {
-          "const": "aglit-cli-device-acceptance-v1"
-        },
-        "target": {
-          "const": "cli"
-        },
-        "candidate": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "title": "Pipeline original-device CLI lifecycle acceptance",
+      "oneOf": [
+        {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "title": "Pipeline original-device CLI lifecycle acceptance",
           "type": "object",
           "additionalProperties": false,
           "required": [
-            "sourceCommit",
-            "version",
-            "integrity",
-            "sha256",
+            "kind",
+            "target",
             "candidate",
-            "tag",
-            "runtimePins"
+            "runId",
+            "attemptId",
+            "deviceId",
+            "executionId",
+            "cases"
           ],
           "properties": {
-            "sourceCommit": {
-              "type": "string",
-              "pattern": "^[a-f0-9]{40}$"
+            "kind": {
+              "const": "aglit-cli-device-acceptance-v1"
             },
-            "version": {
-              "type": "string",
-              "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
-            },
-            "integrity": {
-              "type": "string",
-              "pattern": "^sha512-[A-Za-z0-9+/]+={0,2}$"
-            },
-            "sha256": {
-              "type": "string",
-              "pattern": "^[a-f0-9]{64}$"
+            "target": {
+              "const": "cli"
             },
             "candidate": {
-              "const": true
-            },
-            "tag": {
-              "const": "cli-candidate"
-            },
-            "runtimePins": {
               "type": "object",
               "additionalProperties": false,
               "required": [
-                "darwin-arm64",
-                "win32-x64"
+                "sourceCommit",
+                "version",
+                "integrity",
+                "sha256",
+                "candidate",
+                "tag",
+                "runtimePins"
               ],
               "properties": {
-                "darwin-arm64": {
+                "sourceCommit": {
                   "type": "string",
-                  "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+-runtime\\.darwin-arm64$"
+                  "pattern": "^[a-f0-9]{40}$"
                 },
-                "win32-x64": {
+                "version": {
                   "type": "string",
-                  "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+-runtime\\.win32-x64$"
+                  "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+                },
+                "integrity": {
+                  "type": "string",
+                  "pattern": "^sha512-[A-Za-z0-9+/]+={0,2}$"
+                },
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                },
+                "candidate": {
+                  "const": true
+                },
+                "tag": {
+                  "const": "cli-candidate"
+                },
+                "runtimePins": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "darwin-arm64",
+                    "win32-x64"
+                  ],
+                  "properties": {
+                    "darwin-arm64": {
+                      "type": "string",
+                      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+-runtime\\.darwin-arm64$"
+                    },
+                    "win32-x64": {
+                      "type": "string",
+                      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+-runtime\\.win32-x64$"
+                    }
+                  }
+                }
+              }
+            },
+            "runId": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"
+            },
+            "attemptId": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"
+            },
+            "executionId": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"
+            },
+            "deviceId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "cases": {
+              "type": "array",
+              "minItems": 5,
+              "maxItems": 5,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "status",
+                  "evidence"
+                ],
+                "properties": {
+                  "id": {
+                    "enum": [
+                      "install",
+                      "runtime-status",
+                      "tool-action",
+                      "uninstall",
+                      "reinstall"
+                    ]
+                  },
+                  "status": {
+                    "enum": [
+                      "passed",
+                      "failed",
+                      "blocked",
+                      "not-verified"
+                    ]
+                  },
+                  "evidence": {
+                    "type": "array",
+                    "maxItems": 8,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2048
+                    }
+                  }
                 }
               }
             }
           }
         },
-        "runId": {
-          "type": "string",
-          "pattern": "^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"
-        },
-        "attemptId": {
-          "type": "string",
-          "pattern": "^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"
-        },
-        "executionId": {
-          "type": "string",
-          "pattern": "^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"
-        },
-        "deviceId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128
-        },
-        "cases": {
-          "type": "array",
-          "minItems": 5,
-          "maxItems": 5,
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [
-              "id",
-              "status",
-              "evidence"
-            ],
-            "properties": {
-              "id": {
-                "enum": [
-                  "install",
-                  "runtime-status",
-                  "tool-action",
-                  "uninstall",
-                  "reinstall"
-                ]
-              },
-              "status": {
-                "enum": [
-                  "passed",
-                  "failed",
-                  "blocked",
-                  "not-verified"
-                ]
-              },
-              "evidence": {
-                "type": "array",
-                "maxItems": 8,
-                "items": {
+        {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "title": "Pipeline original-device CLI lifecycle acceptance",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "target",
+            "candidate",
+            "runId",
+            "attemptId",
+            "deviceId",
+            "executionId",
+            "cases",
+            "platform",
+            "installationMode",
+            "automaticUpdate",
+            "functionalJourneys"
+          ],
+          "properties": {
+            "kind": {
+              "const": "aglit-cli-device-acceptance-v2"
+            },
+            "target": {
+              "const": "cli"
+            },
+            "candidate": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "sourceCommit",
+                "version",
+                "integrity",
+                "sha256",
+                "candidate",
+                "tag",
+                "runtimePins",
+                "runtimeEnvironmentPins"
+              ],
+              "properties": {
+                "sourceCommit": {
                   "type": "string",
-                  "minLength": 1,
-                  "maxLength": 2048
+                  "pattern": "^[a-f0-9]{40}$"
+                },
+                "version": {
+                  "type": "string",
+                  "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+-staging\\.[a-f0-9]{12}$"
+                },
+                "integrity": {
+                  "type": "string",
+                  "pattern": "^sha512-[A-Za-z0-9+/]+={0,2}$"
+                },
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                },
+                "candidate": {
+                  "const": true
+                },
+                "tag": {
+                  "const": "staging"
+                },
+                "runtimePins": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "darwin-arm64",
+                    "win32-x64"
+                  ],
+                  "properties": {
+                    "darwin-arm64": {
+                      "type": "string",
+                      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+-runtime\\.darwin-arm64\\.staging\\.[a-f0-9]{12}$"
+                    },
+                    "win32-x64": {
+                      "type": "string",
+                      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+-runtime\\.win32-x64\\.staging\\.[a-f0-9]{12}$"
+                    }
+                  }
+                },
+                "runtimeEnvironmentPins": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "staging"
+                  ],
+                  "properties": {
+                    "staging": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "darwin-arm64",
+                        "win32-x64"
+                      ],
+                      "properties": {
+                        "darwin-arm64": {
+                          "type": "string",
+                          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+-runtime\\.darwin-arm64\\.environment-staging\\.staging\\.[a-f0-9]{12}$"
+                        },
+                        "win32-x64": {
+                          "type": "string",
+                          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+-runtime\\.win32-x64\\.environment-staging\\.staging\\.[a-f0-9]{12}$"
+                        }
+                      }
+                    }
+                  }
                 }
+              }
+            },
+            "runId": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"
+            },
+            "attemptId": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"
+            },
+            "executionId": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"
+            },
+            "deviceId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "cases": {
+              "type": "array",
+              "minItems": 6,
+              "maxItems": 6,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "status",
+                  "evidence"
+                ],
+                "properties": {
+                  "id": {
+                    "enum": [
+                      "install",
+                      "launch",
+                      "reconnect",
+                      "observed-update",
+                      "tool-action",
+                      "reinstall"
+                    ]
+                  },
+                  "status": {
+                    "enum": [
+                      "passed",
+                      "failed",
+                      "blocked",
+                      "not-verified"
+                    ]
+                  },
+                  "evidence": {
+                    "type": "array",
+                    "maxItems": 8,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2048
+                    }
+                  }
+                }
+              }
+            },
+            "platform": {
+              "enum": [
+                "darwin",
+                "win32"
+              ]
+            },
+            "installationMode": {
+              "const": "npm"
+            },
+            "automaticUpdate": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "beforeVersion",
+                "afterVersion",
+                "afterIntegrity",
+                "evidence"
+              ],
+              "properties": {
+                "beforeVersion": {
+                  "type": "string",
+                  "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?:-[0-9A-Za-z.-]+)?$"
+                },
+                "afterVersion": {
+                  "type": "string",
+                  "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+-staging\\.[a-f0-9]{12}$"
+                },
+                "afterIntegrity": {
+                  "type": "string",
+                  "pattern": "^sha512-[A-Za-z0-9+/]+={0,2}$"
+                },
+                "evidence": {
+                  "type": "array",
+                  "maxItems": 8,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2048
+                  },
+                  "minItems": 1
+                }
+              }
+            },
+            "functionalJourneys": {
+              "type": "array",
+              "minItems": 15,
+              "maxItems": 15,
+              "items": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "id",
+                      "status",
+                      "evidence"
+                    ],
+                    "properties": {
+                      "id": {
+                        "enum": [
+                          "version",
+                          "cold-launch",
+                          "approvals",
+                          "clarification",
+                          "stream-input",
+                          "google-oauth",
+                          "browser-proof",
+                          "terminal-proof",
+                          "two-factor",
+                          "agent-settings",
+                          "pipelines"
+                        ]
+                      },
+                      "status": {
+                        "enum": [
+                          "passed",
+                          "failed",
+                          "blocked",
+                          "not-verified"
+                        ]
+                      },
+                      "evidence": {
+                        "type": "array",
+                        "maxItems": 8,
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 2048
+                        },
+                        "minItems": 1
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "id",
+                      "status",
+                      "evidence",
+                      "voiceEvidence"
+                    ],
+                    "properties": {
+                      "id": {
+                        "enum": [
+                          "send-message",
+                          "follow-up",
+                          "tools",
+                          "reconnect"
+                        ]
+                      },
+                      "status": {
+                        "enum": [
+                          "passed",
+                          "failed",
+                          "blocked",
+                          "not-verified"
+                        ]
+                      },
+                      "evidence": {
+                        "type": "array",
+                        "maxItems": 8,
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 2048
+                        },
+                        "minItems": 1
+                      },
+                      "voiceEvidence": {
+                        "type": "array",
+                        "maxItems": 8,
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 2048
+                        },
+                        "minItems": 1
+                      }
+                    }
+                  }
+                ]
               }
             }
           }
+        }
+      ],
+      "properties": {
+        "candidate": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "sourceCommit",
+                "version",
+                "integrity",
+                "sha256",
+                "candidate",
+                "tag",
+                "runtimePins"
+              ],
+              "properties": {
+                "sourceCommit": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{40}$"
+                },
+                "version": {
+                  "type": "string",
+                  "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+                },
+                "integrity": {
+                  "type": "string",
+                  "pattern": "^sha512-[A-Za-z0-9+/]+={0,2}$"
+                },
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                },
+                "candidate": {
+                  "const": true
+                },
+                "tag": {
+                  "const": "cli-candidate"
+                },
+                "runtimePins": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "darwin-arm64",
+                    "win32-x64"
+                  ],
+                  "properties": {
+                    "darwin-arm64": {
+                      "type": "string",
+                      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+-runtime\\.darwin-arm64$"
+                    },
+                    "win32-x64": {
+                      "type": "string",
+                      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+-runtime\\.win32-x64$"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "sourceCommit",
+                "version",
+                "integrity",
+                "sha256",
+                "candidate",
+                "tag",
+                "runtimePins",
+                "runtimeEnvironmentPins"
+              ],
+              "properties": {
+                "sourceCommit": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{40}$"
+                },
+                "version": {
+                  "type": "string",
+                  "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+-staging\\.[a-f0-9]{12}$"
+                },
+                "integrity": {
+                  "type": "string",
+                  "pattern": "^sha512-[A-Za-z0-9+/]+={0,2}$"
+                },
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                },
+                "candidate": {
+                  "const": true
+                },
+                "tag": {
+                  "const": "staging"
+                },
+                "runtimePins": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "darwin-arm64",
+                    "win32-x64"
+                  ],
+                  "properties": {
+                    "darwin-arm64": {
+                      "type": "string",
+                      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+-runtime\\.darwin-arm64\\.staging\\.[a-f0-9]{12}$"
+                    },
+                    "win32-x64": {
+                      "type": "string",
+                      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+-runtime\\.win32-x64\\.staging\\.[a-f0-9]{12}$"
+                    }
+                  }
+                },
+                "runtimeEnvironmentPins": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "staging"
+                  ],
+                  "properties": {
+                    "staging": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "darwin-arm64",
+                        "win32-x64"
+                      ],
+                      "properties": {
+                        "darwin-arm64": {
+                          "type": "string",
+                          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+-runtime\\.darwin-arm64\\.environment-staging\\.staging\\.[a-f0-9]{12}$"
+                        },
+                        "win32-x64": {
+                          "type": "string",
+                          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+-runtime\\.win32-x64\\.environment-staging\\.staging\\.[a-f0-9]{12}$"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          ]
         }
       }
     },
@@ -284,56 +751,273 @@
           }
         },
         "candidate": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "sourceCommit",
+                "version",
+                "integrity",
+                "sha256",
+                "candidate",
+                "tag",
+                "runtimePins"
+              ],
+              "properties": {
+                "sourceCommit": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{40}$"
+                },
+                "version": {
+                  "type": "string",
+                  "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+                },
+                "integrity": {
+                  "type": "string",
+                  "pattern": "^sha512-[A-Za-z0-9+/]+={0,2}$"
+                },
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                },
+                "candidate": {
+                  "const": true
+                },
+                "tag": {
+                  "const": "cli-candidate"
+                },
+                "runtimePins": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "darwin-arm64",
+                    "win32-x64"
+                  ],
+                  "properties": {
+                    "darwin-arm64": {
+                      "type": "string",
+                      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+-runtime\\.darwin-arm64$"
+                    },
+                    "win32-x64": {
+                      "type": "string",
+                      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+-runtime\\.win32-x64$"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "sourceCommit",
+                "version",
+                "integrity",
+                "sha256",
+                "candidate",
+                "tag",
+                "runtimePins",
+                "runtimeEnvironmentPins"
+              ],
+              "properties": {
+                "sourceCommit": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{40}$"
+                },
+                "version": {
+                  "type": "string",
+                  "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+-staging\\.[a-f0-9]{12}$"
+                },
+                "integrity": {
+                  "type": "string",
+                  "pattern": "^sha512-[A-Za-z0-9+/]+={0,2}$"
+                },
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                },
+                "candidate": {
+                  "const": true
+                },
+                "tag": {
+                  "const": "staging"
+                },
+                "runtimePins": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "darwin-arm64",
+                    "win32-x64"
+                  ],
+                  "properties": {
+                    "darwin-arm64": {
+                      "type": "string",
+                      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+-runtime\\.darwin-arm64\\.staging\\.[a-f0-9]{12}$"
+                    },
+                    "win32-x64": {
+                      "type": "string",
+                      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+-runtime\\.win32-x64\\.staging\\.[a-f0-9]{12}$"
+                    }
+                  }
+                },
+                "runtimeEnvironmentPins": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "staging"
+                  ],
+                  "properties": {
+                    "staging": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "darwin-arm64",
+                        "win32-x64"
+                      ],
+                      "properties": {
+                        "darwin-arm64": {
+                          "type": "string",
+                          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+-runtime\\.darwin-arm64\\.environment-staging\\.staging\\.[a-f0-9]{12}$"
+                        },
+                        "win32-x64": {
+                          "type": "string",
+                          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+-runtime\\.win32-x64\\.environment-staging\\.staging\\.[a-f0-9]{12}$"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "publication": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "workflow",
+        "packagePath",
+        "branch",
+        "graphBranch",
+        "platform",
+        "command",
+        "scriptSha256",
+        "prerequisites"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-pipeline-origin-publication-v1"
+        },
+        "workflow": {
           "type": "object",
           "additionalProperties": false,
           "required": [
+            "authorizationId",
+            "pipelineId",
+            "runId",
+            "nodeKey",
             "sourceCommit",
-            "version",
-            "integrity",
-            "sha256",
-            "candidate",
-            "tag",
-            "runtimePins"
+            "configRevision",
+            "sourceAttemptId",
+            "receiptId"
           ],
           "properties": {
+            "authorizationId": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"
+            },
+            "pipelineId": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,127}$"
+            },
+            "runId": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"
+            },
+            "nodeKey": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,63}(?:/[a-z0-9][a-z0-9-]{0,63}){0,8}$"
+            },
             "sourceCommit": {
               "type": "string",
               "pattern": "^[a-f0-9]{40}$"
             },
-            "version": {
-              "type": "string",
-              "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
-            },
-            "integrity": {
-              "type": "string",
-              "pattern": "^sha512-[A-Za-z0-9+/]+={0,2}$"
-            },
-            "sha256": {
+            "configRevision": {
               "type": "string",
               "pattern": "^[a-f0-9]{64}$"
             },
-            "candidate": {
-              "const": true
+            "sourceAttemptId": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"
             },
-            "tag": {
-              "const": "cli-candidate"
+            "receiptId": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"
+            }
+          }
+        },
+        "packagePath": {
+          "enum": [
+            "packages/desktop-app",
+            "packages/cli"
+          ]
+        },
+        "branch": {
+          "const": "master"
+        },
+        "graphBranch": {
+          "oneOf": [
+            {
+              "const": ""
             },
-            "runtimePins": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": [
-                "darwin-arm64",
-                "win32-x64"
-              ],
-              "properties": {
-                "darwin-arm64": {
-                  "type": "string",
-                  "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+-runtime\\.darwin-arm64$"
-                },
-                "win32-x64": {
-                  "type": "string",
-                  "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+-runtime\\.win32-x64$"
-                }
+            {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9:/-]*$",
+              "maxLength": 256
+            }
+          ]
+        },
+        "platform": {
+          "enum": [
+            "darwin",
+            "win32"
+          ]
+        },
+        "command": {
+          "enum": [
+            "deploy:staging",
+            "deploy:staging-check",
+            "deploy:staging-verify"
+          ]
+        },
+        "scriptSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "prerequisites": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 128,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "nodeKey",
+              "attemptId"
+            ],
+            "properties": {
+              "nodeKey": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "attemptId": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"
               }
             }
           }

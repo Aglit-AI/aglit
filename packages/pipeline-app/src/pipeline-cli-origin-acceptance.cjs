@@ -6,11 +6,12 @@ const same=(a,b)=>a&&b&&Object.keys(a).sort().join(',')===Object.keys(b).sort().
 function selector(value){lifecycle.validate(value,schema.$defs.request);return value;}
 function project({run,pipeline,repository,node,attempt,request,verified,binding,readResult}){
  selector(request);
+ const publication=!!(node?.command&&['deploy:staging','deploy:staging-check','deploy:staging-verify'].includes(node.command)&&['packages/desktop-app','packages/cli'].includes(run?.packagePath));
  const feature=!!(node?.agent&&node.acceptance&&node.acceptance.target!=='cli');
- need(run&&!run.imported&&run.status==='running'&&run.id===request.runId&&run.pipelineId===request.pipelineId&&run.sourceCommit===request.sourceCommit&&run.configRevision===request.configRevision&&(feature||run.packagePath==='packages/cli'));
+ need(run&&!run.imported&&run.status==='running'&&run.id===request.runId&&run.pipelineId===request.pipelineId&&run.sourceCommit===request.sourceCommit&&run.configRevision===request.configRevision&&(feature||publication||run.packagePath==='packages/cli'));
  need(pipeline?.activeRunId===run.id&&!pipeline.configurationError&&pipeline.status!=='configuration-error'&&!repository?.admissionHold&&(pipeline.gates[node?.key]??node?.enabledByDefault)!==false);
  const currentCommand=run.commands.find(value=>value.key===node?.key);need(currentCommand?.status==='running'&&currentCommand.attempts.at(-1)?.id===attempt?.id);
- need(node?.key===request.nodeKey&&(feature||node.command==='deploy'||node.agent&&node.acceptance?.target==='cli')&&attempt?.id===request.sourceAttemptId&&attempt.kind==='remote'&&attempt.status==='running');
+ need(node?.key===request.nodeKey&&(feature||publication||['deploy','deploy:verify-production'].includes(node.command)||node.agent&&node.acceptance?.target==='cli')&&attempt?.id===request.sourceAttemptId&&attempt.kind==='remote'&&attempt.status==='running');
  need(binding&&(feature?(binding.nodeKey===undefined||binding.nodeKey===node.key):binding.nodeKey===node.key)&&binding.authorizationId===request.authorizationId&&binding.sourcePipelineId===run.pipelineId&&binding.sourceDeviceId===verified?.targetDeviceId&&binding.targetDeviceId===verified.sourceDeviceId&&binding.sourceKeyFingerprint===verified.localKeyFingerprint&&binding.actorEmail===verified.actorEmail);
  if(binding.scopeKind==='owner-account')need(verified.scopeKind==='owner-account'&&binding.ownerId===verified.ownerId&&binding.targetKeyFingerprint===verified.sourceKeyFingerprint&&!binding.workspaceId);
  else throw Error('Owner-account Pipeline setup required');
@@ -18,20 +19,28 @@ function project({run,pipeline,repository,node,attempt,request,verified,binding,
  if(!attempt.execution)return {kind:'aglit-cli-origin-acceptance-v1',pending:true};
  const ref=attempt.execution;for(const key of schema.$defs.request.required)need((key==='receiptId'?ref.receiptId:ref[key])===request[key]);
  need(same(ref.binding,binding));
+ if(publication){
+  need(ref.kind==='command'&&ref.command===node.command&&repository?.branch==='master'&&require('./device-pipeline-repository.cjs').repositoryIdentity(repository.repositoryUrl)==='github.com/aglit-ai/monorepo');
+  const seen=new Set(),prerequisites=[];
+  function visit(key){need(!seen.has(key)&&seen.size<128);seen.add(key);const previous=run.commands.find(value=>value.key===key),item=run.nodes.find(value=>value.key===key),closed=previous?.attempts?.at(-1);need(item&&previous.status==='succeeded'&&closed?.status==='succeeded'&&closed.closureConfirmed===true&&previous.attempts.every(value=>value.closureConfirmed===true));prerequisites.push({nodeKey:key,attemptId:closed.id});for(const parent of item.needs)if(!seen.has(parent))visit(parent);}
+  for(const key of node.needs)if(!seen.has(key))visit(key);prerequisites.sort((a,b)=>a.nodeKey.localeCompare(b.nodeKey));
+  return {kind:'aglit-pipeline-origin-publication-v1',workflow:{...request},packagePath:run.packagePath,branch:'master',graphBranch:node.branch||'',platform:ref.platform,command:node.command,scriptSha256:require('node:crypto').createHash('sha256').update(run.scriptDefinitions[node.command]).digest('hex'),prerequisites};
+ }
  if(feature){need(ref.kind==='agent'&&pipeline.gates[(node.branch?node.branch+'/':'')+node.stageId]!==false);return {kind:'aglit-agent-origin-candidate-v1',workflow:{...request},candidate:require('./pipeline-agent-acceptance.cjs').candidateForWorkflow(run,node,readResult)};}
- if(node.agent){const target=require('./pipeline-cli-target.cjs');target.assertBinding(binding);need(ref.kind==='agent'&&node.acceptance?.target==='cli'&&ref.platform==='win32');return {kind:'aglit-cli-origin-candidate-v1',workflow:{...request},candidate:lifecycle.candidateForNode(run,node,readResult)};}
- need(ref.kind==='command'&&ref.command==='deploy');
- const qaNodes=run.nodes.filter(value=>value.acceptance?.target==='cli'&&node.needs.includes(value.key));need(qaNodes.length===1);
- const qa=qaNodes[0],command=run.commands.find(value=>value.key===qa.key),qaAttempt=command?.attempts.at(-1);need(command?.status==='succeeded'&&qaAttempt?.status==='succeeded'&&qaAttempt.closureConfirmed===true);
- const resolved=lifecycle.resolve(run,qa,qaAttempt,{status:qaAttempt.status,closureConfirmed:qaAttempt.closureConfirmed,result:readResult(qaAttempt)},readResult);
- return {kind:'aglit-cli-origin-acceptance-v1',promotion:{...request},report:resolved.report};
+ if(node.agent){const target=require('./pipeline-cli-target.cjs');target.assertBinding(binding);need(ref.kind==='agent'&&node.acceptance?.target==='cli'&&['darwin','win32'].includes(ref.platform)&&ref.platform===(node.platform||'win32'));return {kind:'aglit-cli-origin-candidate-v1',workflow:{...request},candidate:lifecycle.candidateForNode(run,node,readResult)};}
+ need(ref.kind==='command'&&['deploy','deploy:verify-production'].includes(ref.command)&&ref.command===node.command);
+ const qaNodes=lifecycle.acceptanceNodes(run,node);need(qaNodes.length>=1&&qaNodes.length<=2);
+ const reports=qaNodes.map(qa=>{const command=run.commands.find(value=>value.key===qa.key),qaAttempt=command?.attempts.at(-1);need(command?.status==='succeeded'&&qaAttempt?.status==='succeeded'&&qaAttempt.closureConfirmed===true);return lifecycle.resolve(run,qa,qaAttempt,{status:qaAttempt.status,closureConfirmed:qaAttempt.closureConfirmed,result:readResult(qaAttempt)},readResult).report;});
+ const candidate=lifecycle.acceptedCandidate(reports);
+ return candidate.tag==='staging'?{kind:'aglit-cli-origin-acceptance-v2',promotion:{...request},reports}:{kind:'aglit-cli-origin-acceptance-v1',promotion:{...request},report:reports[0]};
+}
+function validatePublication(value,expected){
+ lifecycle.validate(value,schema.$defs.publication);for(const key of schema.$defs.request.required)need(value.workflow[key]===expected[key]);return value;
 }
 function validateProjection(value,expected){
- need(value&&Object.keys(value).sort().join(',')==='kind,promotion,report'&&value.kind==='aglit-cli-origin-acceptance-v1');selector(value.promotion);
+ need(value&&['aglit-cli-origin-acceptance-v1','aglit-cli-origin-acceptance-v2'].includes(value.kind));const staged=value.kind==='aglit-cli-origin-acceptance-v2';need(Object.keys(value).sort().join(',')===(staged?'kind,promotion,reports':'kind,promotion,report'));selector(value.promotion);
  for(const key of schema.$defs.request.required)need(value.promotion[key]===expected[key]);
- lifecycle.validate(value.report,schema.$defs.report);need(value.report.runId===expected.runId&&value.report.candidate.sourceCommit===expected.sourceCommit);
- lifecycle.admitReport(value.report,{candidate:value.report.candidate,runId:value.report.runId,attemptId:value.report.attemptId,deviceId:value.report.deviceId,executionId:value.report.executionId});
- return value;
+ const reports=staged?value.reports:[value.report];for(const report of reports){lifecycle.validate(report,schema.$defs.report);need(report.runId===expected.runId&&report.candidate.sourceCommit===expected.sourceCommit);lifecycle.admitReport(report,{candidate:report.candidate,platform:report.platform,runId:report.runId,attemptId:report.attemptId,deviceId:report.deviceId,executionId:report.executionId});}const candidate=lifecycle.acceptedCandidate(reports);need(staged===(candidate.tag==='staging'));return value;
 }
 function validateCandidate(value,expected){
  lifecycle.validate(value,schema.$defs.candidate);for(const key of schema.$defs.request.required)need(value.workflow[key]===expected[key]);need(value.candidate.sourceCommit===expected.sourceCommit);return value;
@@ -44,4 +53,4 @@ function validateFeatureCandidate(value,expected){
  require('./pipeline-agent-acceptance.cjs').validateCandidate(value.candidate);need(value.candidate.sourceCommit===expected.sourceCommit);
  return value;
 }
-module.exports={selector,project,validateProjection,validateCandidate,validateFeatureCandidate};
+module.exports={selector,project,validatePublication,validateProjection,validateCandidate,validateFeatureCandidate};
