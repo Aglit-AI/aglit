@@ -23,7 +23,7 @@ import { withMobileComputerExecution, bindMobileBrowserExecution, canContinueMob
 
 export type BrowserAction = Extract<ExecuteOnDeviceComputerToolInput, { action: `browser_${string}` }>;
 export type ComputerPersistence = {
-  syncedFiles?: { io(input:unknown):Promise<unknown>; workspace: ComputerWorkspace; projects(teamId?: string): Promise<Array<{id:string;name:string;path:string;enabled:boolean}>>; cached(path: string): string | undefined };
+  syncedFiles?: { io(input:unknown):Promise<unknown>; workspace: ComputerWorkspace; projects(teamId?: string): Promise<Array<{id:string;name:string;path:string;enabled:boolean}>>; cached(path: string): string | undefined; pendingProjects?(): Promise<Array<{name:string;path:string}>>; promotePendingProject?(path:string,groupId:string,assertCurrent?:()=>void): Promise<void>; preserveLegacyDrive?(snapshot: WorkspaceSnapshot): Promise<void> };
   deviceId: string;
   employeeId: string;
   openBrowserProfile(accountKey: string): Promise<import('./browserState').BrowserPersistence>;
@@ -74,14 +74,26 @@ export class OnDeviceComputer {
   async syncStorage(input: unknown):Promise<unknown> {
     if (this.linux) return this.linux.syncStorage(input);
     if (!this.storage.syncedFiles) throw Error('Phone project sync storage unavailable');
-    return this.storage.syncedFiles.io(input);
+    const result = await this.storage.syncedFiles.io(input);
+    if (input && typeof input === 'object' && 'method' in input && ['rename','unlink','mkdir'].includes(String(input.method)) && 'path' in input && typeof input.path === 'string' && input.path.includes('/source/')) this.workspaceListeners.forEach(listener => listener());
+    return result;
   }
   async projectDirectories(teamId?: string) {
     if (!this.linux) return this.storage.syncedFiles?.projects(teamId) ?? [];
     return linuxProjectDirectories(this.linux, teamId);
   }
+  projectFilesBusy() { return Boolean(this.activeTurn || this.activeTerminal || this.providerBusy); }
+  pendingProjects() { return this.linux ? Promise.resolve([]) : this.storage.syncedFiles?.pendingProjects?.() ?? Promise.resolve([]); }
+  async promotePendingProject(path: string, groupId: string, assertCurrent?: () => void) {
+    if (this.linux || !this.storage.syncedFiles?.promotePendingProject) throw Error('Pending project storage unavailable');
+    await this.storage.syncedFiles.promotePendingProject(path, groupId, assertCurrent);
+    this.workspaceListeners.forEach(listener => listener());
+  }
+  assertIdleForAccountLink() {
+    if (this.activeTurn || this.activeTerminal || this.providerBusy) throw Error('Finish the current computer operation before linking its account');
+  }
   /** Snapshot an explicitly chosen local folder; registration never moves its original files. */
-  async prepareProjectImport(source: string): Promise<(target: string) => Promise<void>> {
+  async prepareProjectImport(source: string): Promise<(target: string, assertCurrent?: () => void) => Promise<void>> {
     if (resolveWorkspacePath(source) !== source || !source.startsWith('/home/mobile/') || source === MOBILE_PROJECT_DRIVE) throw Error('Choose a project folder');
     const workspace = this.fileWorkspace(source);
     const snapshot: Array<{ relative: string; kind: 'directory' | 'file'; content?: string }> = [];
@@ -100,13 +112,15 @@ export class OnDeviceComputer {
       }
     };
     await collect(source);
-    return async target => {
+    return async (target, assertCurrent) => {
+      assertCurrent?.();
       if (!target.startsWith(MOBILE_PROJECT_DRIVE + '/') || resolveWorkspacePath(target) !== target || target.slice(MOBILE_PROJECT_DRIVE.length + 1).includes('/')) throw Error('Shared project folder required');
       if (target === source || !snapshot.length) return;
       const destination = this.fileWorkspace(target);
       // An existing different project must never be overwritten by a registration.
       if ((await destination.list(target)).length) throw Error('The shared project already contains files; your original folder is retained');
       for (const entry of snapshot) {
+        assertCurrent?.();
         const file = target + '/' + entry.relative;
         if (entry.kind === 'directory') await destination.mkdir(file);
         else await destination.write(file, entry.content!);
@@ -149,7 +163,7 @@ export class OnDeviceComputer {
   private constructor(private readonly storage: ComputerPersistence, saved: unknown, configuration: ConfigureOnDeviceComputerInput | null) {
     this.configuration = configuration; this.selectedProvider = configuration?.provider ?? 'codex';
     this.workspace = new MobileWorkspace(saved, snapshot => storage.saveWorkspace(snapshot), () => this.workspaceListeners.forEach(listener => listener()));
-    this.terminal = new MobileTerminal(this.workspace as MobileWorkspace, async url => (await this.browserAction({ action: 'browser_navigate', url })).text);
+    this.terminal = new MobileTerminal(this.workspace as MobileWorkspace, async url => (await this.browserAction({ action: 'browser_navigate', url })).text, storage.syncedFiles?.workspace, () => this.workspaceListeners.forEach(listener => listener()));
     this.adapter = new MobileCodexAdapter((input, signal, execution, _id, riskScore) => this.executeTool(input, signal, execution, undefined, riskScore), event => this.emit(event), undefined, () => ({ namespace: storage.providerNamespace, provider: this.selectedProvider, model: this.modelSelection?.model ?? this.configuration?.model, proxyDeviceId: this.localProviderPreview ? undefined : mobileModelProxyDevice(this.modelSelection), sharedModels: this.sharedModels }));
     // The closure is the native capability. No HTTP server, IDs, or web-page messages grant access.
     const transport: RuntimeApiTransport = async request => {
@@ -188,6 +202,8 @@ export class OnDeviceComputer {
       computer.workspace = computer.linux.workspace;
       computer.terminal = new LinuxTerminal(computer.linux, async url => (await computer.browserAction({ action: 'browser_navigate', url })).text);
       computer.appendTerminal((computer.linux.nativeAndroid ? 'Native Android shell and Node.js ready. Project port 8000 is available at ' : 'Starting this computer’s ARM64 Linux guest. Its port 8000 is available at ') + computer.linux.origin + '\n');
+    } else if (storage.syncedFiles?.preserveLegacyDrive) {
+      await storage.syncedFiles.preserveLegacyDrive((computer.workspace as MobileWorkspace).exportSnapshot());
     }
     // Opening saved local work must not wait for provider startup or account RPCs.
     // Inference and setup still verify the original provider through the adapter.
@@ -461,7 +477,7 @@ export class OnDeviceComputer {
       case 'files_list': {
         if (isUserFilePath(input.path) && input.path !== '/user-files') throw new Error('Selected documents are files. List /user-files to see selected items.');
         const entries = isUserFilePath(input.path) ? await userFiles.list(this.state().device_id) : await this.fileWorkspace(input.path).list(input.path);
-        if ((input.path === '/' || input.path === '/home/mobile') && this.storage.syncedFiles) entries.push({ kind: 'directory', name: 'aglit-ai', path: MOBILE_PROJECT_DRIVE });
+        if ((input.path === '/' || input.path === '/home/mobile') && this.storage.syncedFiles && !entries.some(entry => entry.path === MOBILE_PROJECT_DRIVE)) entries.push({ kind: 'directory', name: 'aglit-ai', path: MOBILE_PROJECT_DRIVE });
         if (input.path === '/' && Platform.OS === 'ios') entries.push({ kind: 'directory', name: 'Selected files', path: '/user-files' });
         return { text: entries.map(entry => `${entry.kind === 'directory' ? 'directory' : 'file'} ${entry.path}`).join('\n'), entries };
       }

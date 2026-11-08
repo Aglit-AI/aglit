@@ -1,3 +1,4 @@
+import { DEVICE_LOCAL_NAMESPACE } from './nativeGuestAdmission';
 import { retainMobileRuntimeState } from '../voice/retainMobileRuntimeState';
 import { holdPrivateMetroRefresh } from '../voice/privateMetroRefresh';
 import { sessionEmployeeTool, watchDelegatedTasks } from './delegatedTaskDelivery';
@@ -14,7 +15,7 @@ import { OnDeviceComputer } from './runtime';
 import { openComputerPersistence, openNativeSessionPersistence, openNativeTaskPersistence, openNativePreviewPersistence, type MissingSnapshotKind } from './persistence';
 import { computerStorageBinding, type LocalComputerRef } from './computerRegistry';
 import { NativeSessionStore, normalizeNativeHarnessEvents } from './sessionStore';
-import { createMobileNativeRuntime, nativeRuntimeBase64 } from './nativeRuntime';
+import { createMobileNativeRuntime, nativeRuntimeBase64, followNativeProject } from './nativeRuntime';
 import { bindNativeCodexAccount, isMobileCodexAccount, mobileComputerInstructions, mobileCodexVoiceRpc, mobileCodexVoicePlan } from './provider';
 import { createCodexVoiceGateway, createCodexVoiceTranscript, codexVoicePlanEligible, codexVoiceFailureMessage } from '@aglit-ai/runtime-api/provider/codex-voice';
 import { OPENAI_CODEX_REALTIME_VOICES } from '@aglit-ai/types';
@@ -62,6 +63,20 @@ export function getLocalComputer(computerRef?: LocalComputerRef) {
     return runtime;
   });
 }
+const projectToolRunners = retainMobileRuntimeState('native-project-tools:v1', () => new Map<string, (sessionId: string, input: unknown, signal?: AbortSignal) => Promise<Record<string, unknown>>>());
+const admissionChecks = retainMobileRuntimeState('local-host-admission:v1', () => new Map<string, () => boolean>());
+/** Claiming an original guest must preserve executing work and authentication handoffs. */
+export async function retireLocalComputerForAdmission(key: string, beforeRetire: () => void) {
+  const [runtime, sessions, tasks] = await Promise.all([computers.get(key), sessionStores.get(key), taskStores.get(key)]);
+  runtime?.assertIdleForAccountLink();
+  if (sessions?.isBusy() || tasks?.hasActiveWork() || admissionChecks.get(key)?.() === false ||
+      sessions?.summaries().some(summary => summary.hasPendingApproval || summary.awaitingUserMessage || summary.pausedAction ||
+        sessions.conversation(summary.id).pendingApprovals?.some(approval => approval.status === 'pending')))
+    throw Error('Finish the current chat, task, or approval before linking this computer');
+  // No await between the final checks and synchronous revocation/retirement.
+  beforeRetire();
+  return retireLocalComputer(key);
+}
 export async function retireLocalComputer(key: string) {
   retiredComputers.add(key);
   const tasks = taskStores.get(key), sessions = sessionStores.get(key), computer = computers.get(key);
@@ -76,6 +91,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
   const started = performance.now();
   await requireMobileComputerTerms();
   const key = cacheKey(computerRef);
+  const providerNamespace = computerRef ? computerStorageBinding(computerRef).providerNamespace ?? computerRef.accountNamespace : undefined;
   if (employeeTool) employeeTools.set(key, employeeTool); else employeeTools.delete(key);
   const runtime = await getLocalComputer(computerRef);
   runtime.setSsh(employeeTool?.ssh);
@@ -91,6 +107,11 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
         approveTool: (id, input, signal): Promise<boolean> => store.requestToolApproval(sessionId, id, input, signal),
         requestUserInput: (request, signal) => store.requestUserInput(sessionId, request, signal),
         setChatTitle: title => store.setChatTitle(sessionId, title),
+        projectTool: { execute: (input, signal) => {
+          const run = projectToolRunners.get(key);
+          if (!run) return Promise.reject(Error('Native project runtime is opening; retry shortly'));
+          return run(sessionId, input, signal);
+        } },
         todoTool: { execute: input => store.todo(sessionId, input) },
         clientMessageId, threadId, timing, employeeTool: sessionEmployeeTool(store, sessionId, () => runtime.state().assistant_name, () => employeeTools.get(key)), taskTool: taskTools.get(key), instructions: mobileComputerInstructions(runtime.state().assistant_name, runtime.state().system_prompt) + (taskId ? `\nThis chat belongs to saved local task ${JSON.stringify(taskId)}. Inspect it with p1_task get. A finished response does not complete the task. For a one-time task, use p1_task update with status completed only after verifying the requested work is done. If progress needs a concrete user answer or user-only login action, finish independent work, then call native request_user_input and wait; do not end with only blocked or a prose question. Preserve native tool approvals in their original UI. Keep unfinished work open; machine/resource waits use supported recovery and waiting. Keep recurring tasks active.` : ''),
         publish: normalizeNativeHarnessEvents(publish),
@@ -288,14 +309,42 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
   const base = createMobileNativeRuntime({
     projectsChanged: () => { for (const listener of projectSyncListeners) listener(); },
     voiceGeneration: () => mobileCodexVoiceRpc.generation,
-    employeeTool: employeeTools.get(key), computer: runtime, sessions: store, tasks, voiceAvailable: async () => { if (!runtime.state().provider_connected && !await runtime.providerStatus()) return false; return codexVoicePlanEligible(await mobileCodexVoicePlan(computerRef?.accountNamespace)); }, memories: () => runtime.codexMemories(), updateMemory: input => runtime.updateCodexMemory(input), updateName: name => runtime.updateName(name), updateSystemPrompt: prompt => runtime.updateSystemPrompt(prompt), settings: () => runtime.agentSettings(), updateApprovalSettings: settings => runtime.updateApprovalSettings(settings), updateSkillNotes: text => runtime.updateSkillNotes(text), models: () => runtime.providerModels(), modelSettings: () => runtime.modelSettings(), modelCatalog: (proxy, connectionId) => runtime.modelCatalog(proxy, connectionId), updateModelSelection: (provider, model, proxy) => runtime.updateModelSelection(provider, model, proxy), state: () => runtime.state(), validate: validateNativeInput, report });
+    accountNamespace: computerRef?.accountNamespace, employeeTool: employeeTools.get(key), computer: runtime, sessions: store, tasks, voiceAvailable: async () => { if (!runtime.state().provider_connected && !await runtime.providerStatus()) return false; return codexVoicePlanEligible(await mobileCodexVoicePlan(providerNamespace)); }, memories: () => runtime.codexMemories(), updateMemory: input => runtime.updateCodexMemory(input), updateName: name => runtime.updateName(name), updateSystemPrompt: prompt => runtime.updateSystemPrompt(prompt), settings: () => runtime.agentSettings(), updateApprovalSettings: settings => runtime.updateApprovalSettings(settings), updateSkillNotes: text => runtime.updateSkillNotes(text), models: () => runtime.providerModels(), modelSettings: () => runtime.modelSettings(), modelCatalog: (proxy, connectionId) => runtime.modelCatalog(proxy, connectionId), updateModelSelection: (provider, model, proxy) => runtime.updateModelSelection(provider, model, proxy), state: () => runtime.state(), validate: validateNativeInput, report });
+  const runProjectTool = async (sessionId: string, input: unknown, signal?: AbortSignal): Promise<Record<string, unknown>> => {
+    if (!alive || signal?.aborted) throw Error('Project operation stopped');
+    if (!input || typeof input !== 'object' || Array.isArray(input)) throw Error('Project arguments required');
+    const args = input as Record<string, unknown>;
+    if (!['get_team_projects', 'initialize_project', 'rename_project'].includes(String(args.action)) ||
+        args.employee_id !== undefined && args.employee_id !== store.employeeId) throw Error('Unsupported native project request');
+    store.conversation(sessionId);
+    const reply = await base.request({version:1,operationId:'executeAgentTool',pathParams:{employeeId:store.employeeId},query:{},body:{
+      jsonrpc:'2.0',id:Crypto.randomUUID(),method:'tools/call',params:{name:'p1_system',arguments:{...args,employee_id:store.employeeId}},
+      context:{sessionId,employeeId:store.employeeId},_meta:{sessionId,conversationSessionId:sessionId,stream:false,persistExecution:false}}});
+    if (!alive || signal?.aborted) throw Error('Project operation stopped');
+    // This private bridge returns UTF-8 JSON; decode without Node or WebView globals.
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+    let bits = 0, value = 0, encoded = '';
+    if (reply.bodyBase64.length > 4 * 1024 * 1024) throw Error('Project response too large');
+    for (const char of reply.bodyBase64) {
+      if (char === '=') break;
+      const digit = alphabet.indexOf(char); if (digit < 0) throw Error('Invalid project response');
+      value = (value << 6) | digit; bits += 6;
+      if (bits >= 8) { bits -= 8; encoded += '%' + ((value >> bits) & 255).toString(16).padStart(2,'0'); }
+    }
+    const payload = JSON.parse(decodeURIComponent(encoded));
+    if (reply.status !== 200 || payload.error) throw Error(typeof payload.error === 'string' ? payload.error : 'Native project operation failed');
+    const data = payload.result?._meta?.result;
+    if (!data || typeof data !== 'object' || Array.isArray(data)) throw Error('Invalid project result');
+    return data;
+  };
+  projectToolRunners.set(key, runProjectTool);
   type VoiceCall = { callId: string; sessionId: string; preparing: boolean; negotiated?: boolean; accountPlan?: string;
     owner?: ReturnType<typeof createCodexVoiceGateway>; unsubscribe?: () => void };
   let voiceCall: VoiceCall | undefined;
   let voiceStop: Promise<void> = Promise.resolve();
   const voiceFailureListeners = new Set<(failure: { callId: string; message: string }) => void>();
   const voiceReady = () => alive && runtime.state().configured && runtime.state().provider_connected &&
-    isMobileCodexAccount(computerRef?.accountNamespace);
+    isMobileCodexAccount(providerNamespace);
   if (__DEV__) console.info('[NativeVoiceTiming]', JSON.stringify({ stage: 'host-bound', revision: 7 }));
   reportMobileDevVoice('host-bound', { revision: 7 });
   const voiceGateway: PrivateNativeVoiceGateway = {
@@ -326,7 +375,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
         // Finish that stop before starting another call on the same thread.
         await voiceStop;
         if (!voiceReady() || voiceCall !== call) throw new Error('Voice start was cancelled.');
-        call.accountPlan = await mobileCodexVoicePlan(computerRef?.accountNamespace);
+        call.accountPlan = await mobileCodexVoicePlan(providerNamespace);
         if (!voiceReady() || voiceCall !== call) throw new Error('Voice start was cancelled.');
         if (!codexVoicePlanEligible(call.accountPlan)) throw new Error('Codex voice requires an eligible paid ChatGPT account or a configured voice-capable proxy.');
         mark('account-ready');
@@ -417,6 +466,59 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
     },
   };
   const voice = { gateway: voiceGateway, close() { if (voiceCall) void voiceGateway.stop(voiceCall.callId); } };
+  let pendingProjectTimer: ReturnType<typeof setTimeout> | undefined;
+  let pendingProjectActive = false, pendingProjectClosed = false;
+  let pendingProjectOperation: AbortController | undefined;
+  const wakeProjectSync = () => { for (const listener of projectSyncListeners) listener(); };
+  const schedulePendingProjects = (delay = 30000) => {
+    if (pendingProjectClosed) return;
+    clearTimeout(pendingProjectTimer);
+    pendingProjectTimer = setTimeout(() => { void registerPendingProjects(); }, delay);
+  };
+  const registerPendingProjects = async () => {
+    if (pendingProjectClosed || pendingProjectActive || !alive || AppState.currentState !== 'active') return;
+    pendingProjectActive = true;
+    const controller = new AbortController(); pendingProjectOperation = controller;
+    try {
+      if (!computerRef || computerRef.accountNamespace === DEVICE_LOCAL_NAMESPACE) return;
+      const tool = employeeTools.get(key), sync = tool?.projectSync;
+      if (!sync) return;
+      const assertOwner = await sync.acquireOwner(computerRef.accountNamespace);
+      const current = () => {
+        assertOwner(); computerStorageBinding(computerRef);
+        if (!alive || pendingProjectClosed || controller.signal.aborted || AppState.currentState !== 'active' || employeeTools.get(key)?.projectSync !== sync)
+          throw Error('Project synchronization scope changed');
+      };
+      current(); const pending = await runtime.pendingProjects(); current();
+      for (const project of pending.slice(0, 8)) {
+        current();
+        // Let a complete copy/terminal action settle before moving its staging directory.
+        if (runtime.projectFilesBusy() || localActionControllers.size || localApproval) break;
+        const folder = await sync.initialize(project.name, {riskScore:20,toolReason:'Register a folder copied to the project drive'}, controller.signal);
+        current();
+        await followNativeProject(runtime, folder, wakeProjectSync, current);
+        current();
+        if (runtime.projectFilesBusy() || localActionControllers.size || localApproval) break;
+        await runtime.promotePendingProject(project.path, folder.account_group_id!, current); current();
+        wakeProjectSync();
+      }
+    } catch { /* Offline or ambiguous sources retain the original staged folder for the next foreground wake. */ }
+    finally {
+      if (pendingProjectOperation === controller) pendingProjectOperation = undefined;
+      pendingProjectActive = false; schedulePendingProjects();
+    }
+  };
+  const releaseProjectWorkspace = runtime.subscribeWorkspace(() => schedulePendingProjects(750));
+  const projectForeground = AppState.addEventListener('change', state => {
+    if (state === 'active') schedulePendingProjects(500);
+    else pendingProjectOperation?.abort();
+  });
+  const closePendingProjects = () => {
+    pendingProjectClosed = true; clearTimeout(pendingProjectTimer); pendingProjectOperation?.abort();
+    releaseProjectWorkspace(); projectForeground.remove();
+  };
+  schedulePendingProjects(1000);
+  const admissionReady = () => alive && !localApproval && localActionControllers.size === 0 && !voiceCall;
   const bridge = { ...base, voice: voice.gateway,
     async openStream(input: Parameters<typeof base.openStream>[0], listener: Parameters<typeof base.openStream>[1]) {
       try { return await base.openStream(input, listener); }
@@ -454,9 +556,10 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
         ...(typeof action === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(action) ? { action } : {}) });
       return result;
     },
-    invalidate() { if (!alive) return; alive = false; projectSyncListeners.clear(); unbindLocalToolRunner(); for (const controller of localActionControllers) controller.abort(); notifyLocalApproval(null); localApprovalListeners.clear(); voice.close(); clearPreviewRetry(); void tasks.close(); if (taskStores.get(key) === openingTasks) { taskStores.delete(key); taskTools.delete(key); employeeTools.delete(key); } delegationDelivery.close(); taskForeground.remove(); previewRevision++; queuedPreview = null; pendingPreview = null; unsubscribeBrowserStreams(); unsubscribeActivity(); activity.invalidate(); base.invalidate(); void streams.invalidate().catch(() => {}); surface = null; windowSurface = null; },
+    invalidate() { if (!alive) return; alive = false; if (projectToolRunners.get(key) === runProjectTool) projectToolRunners.delete(key); closePendingProjects(); if (admissionChecks.get(key) === admissionReady) admissionChecks.delete(key); projectSyncListeners.clear(); unbindLocalToolRunner(); for (const controller of localActionControllers) controller.abort(); notifyLocalApproval(null); localApprovalListeners.clear(); voice.close(); clearPreviewRetry(); void tasks.close(); if (taskStores.get(key) === openingTasks) { taskStores.delete(key); taskTools.delete(key); employeeTools.delete(key); } delegationDelivery.close(); taskForeground.remove(); previewRevision++; queuedPreview = null; pendingPreview = null; unsubscribeBrowserStreams(); unsubscribeActivity(); activity.invalidate(); base.invalidate(); void streams.invalidate().catch(() => {}); surface = null; windowSurface = null; },
   };
   hostRevokers.set(key, () => bridge.invalidate());
+  admissionChecks.set(key, admissionReady);
   return { computer: runtime, bridge,
     subscribeProjectSync(listener: () => void) { projectSyncListeners.add(listener); return () => { projectSyncListeners.delete(listener); }; },
     subscribeLocalToolApproval(listener: (value: LocalApproval | null) => void) {

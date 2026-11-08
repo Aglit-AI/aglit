@@ -23,6 +23,16 @@ folder. `rename_project` resolves the owning desktop from verified inventory and
 preserves the shared project ID. These operations require an available verified
 desktop; they do not enroll the phone as a new incoming remote endpoint.
 
+The phone’s Files and fallback Terminal share the actual project drive. Copying
+or creating a top-level folder there keeps a durable local staging folder while
+offline and registers it on the next authorized foreground connection. Pending
+folders appear in Files immediately; the project picker lists confirmed shared
+projects. Promotion copies files exclusively, checks existing bytes, and keeps
+the original staging directory in private recovery storage. Account changes stop
+promotion. Shell reads and copies support binary files up to 16 MiB per file and
+64 MiB per command; the text editor retains its separate size limit. Registered
+project roots are renamed through `rename_project` so their identity is preserved.
+
 Saved copies remain readable offline. Transfers resume on ordinary launches and
 foreground return while the account and source connection remain authorized. OS
 suspension pauses progress; continuous iOS/Android background execution is not
