@@ -39,6 +39,56 @@ const customerHostSourceRoots = [
 
 const highlightJsPath = path.resolve(monorepoNodeModulesPath, 'highlight.js');
 
+// The runtime types barrel exports many feature contracts. Serve it as one
+// optimized dependency instead of hundreds of browser requests; invalidate by
+// actual source bytes and restart Vite when those workspace bytes change.
+const runtimeTypesRoot = path.resolve(__dirname, '../types/src');
+function runtimeTypesSourceHash(): string {
+  const hash = createHash('sha256');
+  const visit = (directory: string) => {
+    for (const entry of fs.readdirSync(directory, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const file = path.join(directory, entry.name);
+      if (entry.isDirectory()) visit(file);
+      else if (entry.isFile() && /\.(?:ts|tsx|js|json)$/.test(entry.name)) {
+        hash.update(path.relative(runtimeTypesRoot, file).replace(/\\/g, '/'));
+        hash.update('\0');
+        hash.update(fs.readFileSync(file));
+        hash.update('\0');
+      }
+    }
+  };
+  visit(runtimeTypesRoot);
+  return hash.digest('hex');
+}
+function runtimeTypesDependencyRefresh(): Plugin {
+  return {
+    name: 'aglit-runtime-types-dependency-refresh',
+    apply: 'serve',
+    configureServer(server) {
+      let current = runtimeTypesSourceHash();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const onChange = (file: string) => {
+        const relative = path.relative(runtimeTypesRoot, file);
+        if (relative.startsWith('..') || path.isAbsolute(relative)) return;
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          const next = runtimeTypesSourceHash();
+          if (next === current) return;
+          current = next;
+          console.info('[startup] Runtime contracts changed; refreshing interface dependencies');
+          void server.restart().catch(error => server.config.logger.error(String(error)));
+        }, 150);
+      };
+      server.watcher.add(runtimeTypesRoot);
+      server.watcher.on('change', onChange).on('add', onChange).on('unlink', onChange);
+      server.httpServer?.once('close', () => {
+        clearTimeout(timer);
+        server.watcher.off('change', onChange).off('add', onChange).off('unlink', onChange);
+      });
+    },
+  };
+}
+
 const DEFAULT_PRODUCTION_PUBLIC_API_BASE_URL = 'https://console.aglit.ai/api';
 const sourceHostUi = process.env.AGLIT_SOURCE_HOST_UI === '1';
 
@@ -482,7 +532,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
     ...(command === 'build' ? { oxc: { jsx: { development: false } } } : {}),
     plugins: [mobileFolderSyncPlugin(), ...(operatorEnvPlugin ? [operatorEnvPlugin] : []),
       ...(command === 'serve'
-        ? [rewriteViteClientHmrForPublicHttpsOrigin(), ...(sourceHostUi || env.AGLIT_DEV_COMPUTER_USE_ROOT ? [] : [localSdkToolExecutionBridge()])]
+        ? [runtimeTypesDependencyRefresh(), rewriteViteClientHmrForPublicHttpsOrigin(), ...(sourceHostUi || env.AGLIT_DEV_COMPUTER_USE_ROOT ? [] : [localSdkToolExecutionBridge()])]
         : []),
       // Excalidraw embeds its hosted-app Firebase configuration in the library.
       // Aglit does not use that service; omit its default from browser assets.
@@ -795,13 +845,12 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
       },
     },
     optimizeDeps: {
-      include: ['dayjs', 'mermaid', '@braintree/sanitize-url', '@tanstack/react-query', '@aglit-ai/host-setup-shared/desktop-oauth-callback', '@aglit-ai/host-setup-shared/customer-host-store', '@aglit-ai/runtime-api/provider/codex-voice', '@aglit-ai/runtime-api/provider/employee-profiles', '@aglit-ai/runtime-api/provider/teams', 'highlight.js/lib/common', 'electron-log/renderer', '@xterm/xterm', '@xterm/addon-fit', '@xterm/addon-unicode11'],
+      include: ['@aglit-ai/types', 'dayjs', 'mermaid', '@braintree/sanitize-url', '@tanstack/react-query', '@aglit-ai/host-setup-shared/desktop-oauth-callback', '@aglit-ai/host-setup-shared/customer-host-store', '@aglit-ai/runtime-api/provider/codex-voice', '@aglit-ai/runtime-api/provider/employee-profiles', '@aglit-ai/runtime-api/provider/teams', 'highlight.js/lib/common', 'electron-log/renderer', '@xterm/xterm', '@xterm/addon-fit', '@xterm/addon-unicode11'],
       // Exclude workspace packages from pre-bundling to enable HMR
       exclude: [
         'electron',
         '@aglit-ai/shared-ui',
         '@aglit-ai/crypto',
-        '@aglit-ai/types',
         '@aglit-ai/public-api-client',
       ],
       // Forced pre-bundling is CPU/memory heavy; enable only when explicitly requested.
@@ -815,6 +864,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
             // invalidates dependency URLs cached before app.localhost stopped forwarding Vite's
             // immutable headers, so existing local Chrome profiles recover without manual cleanup.
             __AGLIT_VITE_DEP_CACHE_SCHEMA__: JSON.stringify('app-localhost-no-immutable-v1'),
+            __AGLIT_RUNTIME_TYPES_SOURCE_SHA256__: JSON.stringify(runtimeTypesSourceHash()),
             // Workspace CommonJS source changes must also change immutable dependency URLs.
             __AGLIT_TEAM_ENROLLMENT_SOURCE_SHA256__: JSON.stringify(createHash('sha256')
               .update(fs.readFileSync(path.resolve(__dirname, '../runtime-api/provider/teams.cjs'))).digest('hex')),
