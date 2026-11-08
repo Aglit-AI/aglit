@@ -29,17 +29,38 @@ export type MobileProviderEvent =
   | { type: 'tool_error'; id: string; input?: ExecuteOnDeviceComputerToolInput; error: string; toolName?: string; toolReason?: string; riskScore?: number }
   | { type: 'thread'; threadId: string }
   | { type: 'user_message'; id: string; text: string; threadId: string; turnId: string };
-export type MobileCodexSession = { workingDirectory?: string; getChatTitle?: () => string; employeeTool?: import('./employeeTool').MobileEmployeeTool; clientMessageId?: string; requestUserInput?: (request: CodexUserInputRequest, signal: AbortSignal) => Promise<CodexUserInputResponse>; setChatTitle?: (title: string) => Promise<Record<string, unknown>>; approveTool?: (id: string, input: Readonly<{ action: string }>, signal: AbortSignal) => Promise<boolean>; todoTool?: { execute(input: unknown): Promise<Record<string, unknown>> }; taskTool?: { description: string; execute(input: unknown): Promise<Record<string, unknown>> }; threadId?: string; timing?: MobileTurnTiming; instructions: string; publish(event: MobileProviderEvent): Promise<void> };
+export type MobileCodexSession = { workingDirectory?: string; getChatTitle?: () => string; employeeTool?: import('./employeeTool').MobileEmployeeTool; clientMessageId?: string; requestUserInput?: (request: CodexUserInputRequest, signal: AbortSignal) => Promise<CodexUserInputResponse>; setChatTitle?: (title: string) => Promise<Record<string, unknown>>; approveTool?: (id: string, input: Readonly<{ action: string }>, signal: AbortSignal) => Promise<boolean>; todoTool?: { execute(input: unknown): Promise<Record<string, unknown>> }; projectTool?: { execute(input: unknown, signal?: AbortSignal): Promise<Record<string, unknown>> }; taskTool?: { description: string; execute(input: unknown): Promise<Record<string, unknown>> }; threadId?: string; timing?: MobileTurnTiming; instructions: string; publish(event: MobileProviderEvent): Promise<void> };
 // This envelope belongs to the provider transport, not the native computer API.
 // Its handler is bound by localHost to the same current-session stores as aglit tools.
 export const MOBILE_SESSION_TOOL_SCHEMA = {
   type: 'object', additionalProperties: false, required: ['action', 'tool', 'arguments'],
   properties: {
     action: { type: 'string', const: 'session_tool' },
-    tool: { type: 'string', enum: ['p1_todo', 'p1_task', 'p1_employee'] },
+    tool: { type: 'string', enum: ['p1_todo', 'p1_task', 'p1_employee', 'p1_system'] },
     arguments: { type: 'object' },
   },
 };
+const MOBILE_PROJECT_ACTIONS = ['get_team_projects', 'initialize_project', 'rename_project'];
+const MOBILE_PROJECT_PROPERTIES = {
+  name: { type: 'string', minLength: 1, maxLength: 100 },
+  path: { type: 'string', minLength: 1, maxLength: 4096 },
+  team_id: { type: 'string', minLength: 1, maxLength: 128 },
+  employee_id: { type: 'string', minLength: 1, maxLength: 128, description: 'Optional; this chat owns the employee automatically. Other employees are denied.' },
+  x_aglit_ai_tool_reason: { type: 'string', minLength: 1, maxLength: 240 },
+  x_aglit_ai_risk_score: { type: 'integer', minimum: 0, maximum: 100 },
+};
+const MOBILE_PROJECT_SCHEMAS = [
+  { type: 'object', additionalProperties: false, required: ['action', 'x_aglit_ai_tool_reason'], properties: {
+    ...MOBILE_PROJECT_PROPERTIES, action: { type: 'string', const: 'get_team_projects' },
+  } },
+  { type: 'object', additionalProperties: false, required: ['action', 'x_aglit_ai_tool_reason'],
+    anyOf: [{ required: ['name'] }, { required: ['path'] }], properties: {
+      ...MOBILE_PROJECT_PROPERTIES, action: { type: 'string', const: 'initialize_project' },
+    } },
+  { type: 'object', additionalProperties: false, required: ['action', 'path', 'name', 'x_aglit_ai_tool_reason'], properties: {
+    ...MOBILE_PROJECT_PROPERTIES, action: { type: 'string', const: 'rename_project' },
+  } },
+];
 export function mobileComputerInstructions(assistant: string, systemPrompt = '') {
   const schema = { oneOf: [RUNTIME_API_ROUTE_DEFS.executeOnDeviceComputerTool.requestBodySchema!, MOBILE_SESSION_TOOL_SCHEMA] };
   let platformInstructions = `You are ${assistant}, the assistant in an Aglit on-device mini computer.\n` +
@@ -670,13 +691,14 @@ export class MobileCodexAdapter {
           x_aglit_ai_risk_score: { type: 'integer', minimum: 0, maximum: 100, description: 'Assess the exact action: 0-75 routine/reversible; above 75 requires user approval. Missing scores require approval for browser interaction and commands.' },
           x_aglit_ai_tool_reason: { type: 'string', minLength: 1, maxLength: 240, description: 'Brief purpose of this action for the user, shown in its tool pill and approval.' },
         } };
-      const titleTool = this.session?.setChatTitle ? [{ type: 'function', name: 'p1_system',
-        description: 'Read private SSH connection conventions with get_ssh_access, or initialize/update this chat title with set_chat_title. SSH discovery does not enable access or open a shell.',
+      const titleTool = this.session?.setChatTitle || this.session?.projectTool ? [{ type: 'function', name: 'p1_system',
+        description: 'Read private SSH conventions with get_ssh_access, set this chat title with set_chat_title, or list/register/rename this employee\'s shared projects with get_team_projects/initialize_project/rename_project. Initialize with name or path; rename with existing path and name. Registered projects sync across devices by default. These project actions do not grant filesystem or shell access.',
         inputSchema: { oneOf: [
-          { type: 'object', additionalProperties: false, required: ['action', 'title'], properties: {
+          ...(this.session?.setChatTitle ? [{ type: 'object', additionalProperties: false, required: ['action', 'title'], properties: {
             action: { type: 'string', const: 'set_chat_title' }, title: { type: 'string', minLength: 1, maxLength: 100 },
-          } },
+          } }] : []),
           { type: 'object', additionalProperties: false, required: ['action'], properties: { action: { type: 'string', const: 'get_ssh_access' } } },
+          ...(this.session?.projectTool ? MOBILE_PROJECT_SCHEMAS : []),
         ] },
       }] : [];
       const todoTools = this.session?.todoTool ? [{ type: 'function', name: 'p1_todo', description: 'Manage this chat’s saved todos. request_json: {action:"add",items:["Outcome"]}, {action:"view",statusFilter?:"pending"|"in_progress"|"completed"|"not_possible"|"unresolved"|"resolved"}, or {action:"mark_done",todoId,completionSummary,proof:{toolExecutionId,caption?}}. Completion requires an earlier successful source tool in this chat. Cancel with cancelledType (not_possible/no_longer_needed/error/other) and cancelledReason instead of summary/proof. Keep blocked work open.', inputSchema: toolInputSchema }] : [];
@@ -694,7 +716,7 @@ export class MobileCodexAdapter {
         // threads resumable through its supported rollout history.
         model, historyMode: 'legacy', sandbox: 'workspace-write', ephemeral: !this.session, approvalPolicy: 'never', environments: [],
         config: { 'features.default_mode_request_user_input': visible && Boolean(this.session?.requestUserInput) },
-        baseInstructions: (this.session?.instructions ?? mobileComputerInstructions(assistant, systemPrompt)) + (this.session?.workingDirectory ? `\nThis chat’s project directory in the phone mini computer is ${JSON.stringify(this.session.workingDirectory)}. Relative filesystem and terminal operations start there.\n` : '') + currentManagerContract,
+        baseInstructions: (this.session?.instructions ?? mobileComputerInstructions(assistant, systemPrompt)) + (this.session?.workingDirectory ? `\nThis chat’s project directory in the phone mini computer is ${JSON.stringify(this.session.workingDirectory)}. Relative filesystem and terminal operations start there.\n` : '') + currentManagerContract + (visible && this.session?.projectTool ? '\nProject tools: use aglit.p1_system actions get_team_projects, initialize_project (name or path), and rename_project (existing path plus name). The current employee is implicit; all registered projects sync across devices by default. If an old persisted catalogue omits these actions, call mini_computer.local_tool with request_json encoding the session_tool envelope for tool p1_system and these arguments; include the usual outer risk score and tool reason. This calls the same account-authorized project handler.\n' : ''),
         dynamicTools: visible ? [...(this.session?.employeeTool || this.session?.taskTool || titleTool.length || todoTools.length ? [{ type: 'namespace', name: 'aglit', description: 'Chat and tasks saved on this phone', tools: [...titleTool, ...todoTools, ...(this.session?.employeeTool ? [{ type: 'function', name: 'p1_employee', description: this.session.employeeTool.description, inputSchema: toolInputSchema }] : []), ...(this.session?.taskTool ? [{ type: 'function', name: 'p1_task', description: this.session.taskTool.description, inputSchema: toolInputSchema }] : [])] }] : []), { type: 'namespace', name: 'mini_computer', description: 'This phone’s local computer', tools: [{
           type: 'function', name: 'local_tool', description: 'Use the on-device files and bounded terminal. Use mini_computer.browser for on-device browser actions.',
           inputSchema: { ...toolInputSchema, required: [...toolInputSchema.required, 'x_aglit_ai_risk_score'] },
@@ -795,8 +817,30 @@ export class MobileCodexAdapter {
         let eventToolName = params.namespace === 'aglit' ? params.tool : undefined;
         const callId = typeof params.callId === 'string' ? params.callId : String(envelope.id);
         try {
+          const runProject = async (values: Record<string, unknown>, projectSignal: AbortSignal) => {
+            if (!this.session?.projectTool || !MOBILE_PROJECT_ACTIONS.includes(String(values.action))) throw new Error('Project tool unavailable');
+            const request = { ...values,
+              ...(values.x_aglit_ai_risk_score === undefined && riskScore !== undefined ? { x_aglit_ai_risk_score: riskScore } : {}),
+              ...(values.x_aglit_ai_tool_reason === undefined && toolReason ? { x_aglit_ai_tool_reason: toolReason } : {}),
+            };
+            validateNativeInput({ oneOf: MOBILE_PROJECT_SCHEMAS }, request);
+            riskScore = mobileToolRiskScore(request.x_aglit_ai_risk_score);
+            toolReason = String(request.x_aglit_ai_tool_reason).trim();
+            input = request as unknown as ExecuteOnDeviceComputerToolInput;
+            eventToolName = 'p1_system';
+            projectSignal.throwIfAborted();
+            await publish({ type: 'tool_start', id: callId, input, toolName: eventToolName, toolReason, riskScore });
+            if (values.action !== 'get_team_projects' && (riskScore === undefined || riskScore > 75) &&
+                (!this.session.approveTool || !await this.session.approveTool(callId, input, projectSignal))) throw new Error('Project action was not approved');
+            projectSignal.throwIfAborted();
+            const result = await this.session.projectTool.execute(request, projectSignal);
+            projectSignal.throwIfAborted();
+            await publish({ type: 'tool_complete', id: callId, input, result: { text: JSON.stringify(result) }, toolName: eventToolName, toolReason, riskScore });
+            return { contentItems: [{ type: 'inputText' as const, text: formatMobileToolData(JSON.stringify(result)) }], success: true };
+          };
           return await dispatchToolCall(this.thread!.catalogue, params.namespace, params.tool, params.arguments, toolSignal, async (args, toolSignal) => {
-            if (params.tool === 'p1_system' && params.namespace === 'aglit' && this.session?.setChatTitle) {
+            if (params.tool === 'p1_system' && params.namespace === 'aglit') {
+              if (MOBILE_PROJECT_ACTIONS.includes(String(args.action))) return runProject(args, toolSignal);
               if (args.action === 'get_ssh_access') {
                 if (Object.keys(args).some(key => key !== 'action')) throw new Error('Unknown SSH discovery input');
                 const result = describeMobileSshAccess();
@@ -806,7 +850,7 @@ export class MobileCodexAdapter {
                 return { contentItems: [{ type: 'inputText', text: formatMobileToolData(JSON.stringify(result)) }], success: true };
               }
               if (Object.keys(args).some(key => !['action', 'title'].includes(key)) ||
-                  args.action !== 'set_chat_title' || typeof args.title !== 'string' ||
+                  !this.session?.setChatTitle || args.action !== 'set_chat_title' || typeof args.title !== 'string' ||
                   !args.title.trim() || args.title.trim().length > 100) throw new Error('Invalid chat title request');
               input = { action: args.action, title: args.title } as unknown as ExecuteOnDeviceComputerToolInput;
               await publish({ type: 'tool_start', id: callId, input, toolName: 'p1_system' });
@@ -839,10 +883,11 @@ export class MobileCodexAdapter {
               let sessionInput = decoded;
               if (compatibility) {
                 validateNativeInput(MOBILE_SESSION_TOOL_SCHEMA, decoded);
-                const envelope = decoded as { tool: 'p1_todo' | 'p1_task' | 'p1_employee'; arguments: Record<string, unknown> };
+                const envelope = decoded as { tool: 'p1_todo' | 'p1_task' | 'p1_employee' | 'p1_system'; arguments: Record<string, unknown> };
                 eventToolName = envelope.tool;
                 sessionInput = envelope.arguments;
               }
+              if (eventToolName === 'p1_system') return runProject(sessionInput as Record<string, unknown>, toolSignal);
               const handler = eventToolName === 'p1_todo' ? this.session?.todoTool : eventToolName === 'p1_employee' ? this.session?.employeeTool : this.session?.taskTool;
               if (!handler) throw new Error('This session tool is unavailable in this chat.');
               input = sessionInput as ExecuteOnDeviceComputerToolInput;
