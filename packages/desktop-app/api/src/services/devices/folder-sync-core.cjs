@@ -12,13 +12,15 @@ const {folderSyncRoot}=require('./folder-sync-storage.cjs');
 const {AglitDriveReplicaSourceConflict}=require('./aglit-project-drive.cjs');
 const BLOCK = 64 * 1024;
 const syncEngineTimingEnabled=process.env.NODE_ENV==='development'&&Boolean(process.env.AGLIT_DEV_SOURCE_ROOT);
-let syncEngineTimingWindow=0,syncEngineTimingCount=0;
+let syncEngineTimingWindow=0,syncEngineTimingCount=0,syncEngineOrdinaryTimingCount=0;
 function reportSyncEnginePhase(phase,started,counts={}) {
   if(!syncEngineTimingEnabled)return;
   const elapsedMs=Math.round(performance.now()-started);
   if(elapsedMs<1000&&!['peer-selection','request-started'].includes(phase))return;
-  const now=Date.now();if(now-syncEngineTimingWindow>=60000){syncEngineTimingWindow=now;syncEngineTimingCount=0;}
-  if(syncEngineTimingCount++>=24)return;
+  const now=Date.now();if(now-syncEngineTimingWindow>=60000){syncEngineTimingWindow=now;syncEngineTimingCount=0;syncEngineOrdinaryTimingCount=0;}
+  // Reserve half the unchanged total budget for slow completed phases.
+  if(syncEngineTimingCount>=24||elapsedMs<5000&&syncEngineOrdinaryTimingCount>=12)return;
+  syncEngineTimingCount++;if(elapsedMs<5000)syncEngineOrdinaryTimingCount++;
   const event={phase,elapsedMs};
   for(const key of ['offered','peers','selected','requestedBlocks','sentBlocks'])
     if(Number.isSafeInteger(counts[key])&&counts[key]>=0&&counts[key]<=100000)event[key]=counts[key];
