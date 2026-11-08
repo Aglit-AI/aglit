@@ -81,6 +81,7 @@ class AglitProjectDrive {
         const comparison=value=>process.platform==='win32'?value.toLowerCase():value;
         const protectedSource=resumed||this.protectedPaths.some(value=>comparison(value)===comparison(source)||comparison(value).startsWith(comparison(source)+path.sep));
         if(protectedSource) {
+          if(await stat(target)&&!resumed)throw Error('Drive migration has an unbound state directory; preserve both copies');
           if(await fs.realpath(source)!==source || !(await fs.lstat(source)).isDirectory())throw Error('Original running source checkout required');
           await directory(target);
           // Write the bound receipt before moving any metadata, so an interrupted
@@ -154,9 +155,11 @@ class AglitProjectDrive {
     const signature=JSON.stringify(record.folder),cached=this.resolved.get(cacheKey);
     if(cached?.signature===signature)return cached.source;
     const folder=record.folder,group=folder.account_group_id;
-    if(!group)return folder.path||locations.source;
+    const pinned=await fs.realpath(locations.source).catch(error=>{if(error.code==='ENOENT')return null;throw error;});
+    const retainedSource=this.pinnedSources.has(pinned)?pinned:null;
+    if(!group)return retainedSource||folder.path||locations.source;
     const file=this.groupFile(record.scope.ownerId,group),previous=await read(file);
-    if(!folder.enabled&&!previous)return folder.path||locations.source;
+    if(!folder.enabled&&!previous)return retainedSource||folder.path||locations.source;
     if(busy&&previous)return previous.source;
     const name=projectFolderName(folder.name),visible=path.join(this.root,name),aliases=[...(previous?.aliases||[])],sourceAliases=[...(previous?.sourceAliases||[])];
     within(this.root,visible);
@@ -166,7 +169,6 @@ class AglitProjectDrive {
     try {await fs.writeFile(slot,JSON.stringify(claim),{flag:'wx',mode:0o600});}
     catch(e) {if(e.code!=='EEXIST')throw e;const saved=await read(slot);if(saved?.owner!==claim.owner||saved.group!==group)throw Error('Another project already uses the drive folder '+name);}
     let source=folder.path||previous?.source||visible;
-    const pinned=await fs.realpath(locations.source).catch(error=>{if(error.code==='ENOENT')return null;throw error;});
     if(folder.role==='share') {
       source=await fs.realpath(folder.path);
       if(path.dirname(source)!==this.root)await alias(source,visible);
@@ -174,8 +176,8 @@ class AglitProjectDrive {
         if(await stat(visible) && await fs.realpath(visible)!==source)throw Error('A different folder already uses the renamed project path');
         await fs.rename(source,visible);source=visible;
       }
-    } else if(this.pinnedSources.has(pinned)) {
-      source=pinned;await alias(source,visible);
+    } else if(retainedSource) {
+      source=retainedSource;await alias(source,visible);
       if(!sourceAliases.includes(locations.source))sourceAliases.push(locations.source);
     } else if(previous && previous.visible!==visible) {
       source=previous.source;
