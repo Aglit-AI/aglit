@@ -2525,7 +2525,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     return [
       {
         deviceId: fallbackHeaderDeviceId,
-        deviceName: 'Current computer',
+        deviceName: selectedEmployee.name?.trim() || selectedEmployee.label?.trim() || 'Current computer',
         ...(window.electronAPI?.platform === 'win32' ? {platform: 'win' as const} : window.electronAPI?.platform === 'linux' ? {platform: 'linux' as const} : window.electronAPI?.platform === 'darwin' ? {platform: 'mac' as const} : {}),
       },
     ];
