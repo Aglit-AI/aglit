@@ -104,7 +104,7 @@ class PhoneSync {
   }
   async configure(employeeId: string, folderId: string, enabled: boolean | null) {
     this.check(); const scope = this.scope(employeeId);
-    const folders = await this.mutateConfiguration(async () => {
+    const folders = (await this.mutateConfiguration(async () => {
       // Configuration needs fresh admitted records, not every project's potentially
       // large receipt. Core still authorizes and validates the complete mutation.
       const records = await this.engine.records(); this.check();
@@ -113,7 +113,7 @@ class PhoneSync {
       if (before.some(record => record.scope.deviceId !== scope.deviceId)) throw Error('Phone configuration belongs to another device');
       return this.engine.configure(scope, before.filter(record => enabled !== null || record.folder.id !== folderId)
         .map(({ folder }) => ({ ...configuration(folder), enabled: folder.id === folderId ? enabled! : folder.enabled })));
-    });
+    })).filter(scoped);
     this.check();
     events.dispatchEvent(new CustomEvent<PhoneSyncChange>('change', { detail: { employeeId, folders } }));
     this.schedule(500); return folders;
