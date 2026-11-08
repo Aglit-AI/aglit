@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { realpathSync } from 'node:fs';
 
-type CachedModule = { filename?: string; children?: Array<{ filename: string }> };
+type CachedModule = { filename?: string; children?: Array<{ filename?: string }> };
 export type HotModuleGraph = Map<string, CachedModule>;
 
 function canonical(filename: string): string {
@@ -9,6 +9,8 @@ function canonical(filename: string): string {
   const resolved = path.resolve(filename).replace(/\\/g, '/');
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
 }
+
+export const canonicalHotModulePath = canonical;
 
 /** Include the last serving graph after a failed replacement. Removing a cache
  * entry must not make its next correction look like an unused module. */
@@ -31,6 +33,8 @@ export function planHotModuleReload(
   const parents = new Map<string, Set<string>>();
   for (const [filename, module] of graph) {
     for (const child of module.children ?? []) {
+      // Node/tsx can retain bootstrap children without a source filename.
+      if (typeof child?.filename !== 'string' || !child.filename) continue;
       const key = canonical(child.filename);
       const importers = parents.get(key) ?? new Set<string>();
       importers.add(filename);
