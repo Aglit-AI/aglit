@@ -193,8 +193,16 @@ async function rebuild(){if(running||closing)return;running=true;pending=false;
   changedDuringBuild.clear();
   for(const script of ['build-electron-main.js','build-mcp-stdio-server.js','sync-runtime-scripts.js'])await command([path.join(source,'packages/desktop-app/scripts',script)],buildEnv);
   buildingInputs=readDevelopmentInputs(inputFile);
-  fs.writeFileSync(path.join(directory,'source-input-hashes.json'),JSON.stringify(inputHashes(buildingInputs)));
-  if([...changedDuringBuild].some(affectsGeneration))throw Error('Source changed during compilation; retrying a coherent generation');
+  const compiledHashes=inputHashes(buildingInputs);
+  fs.writeFileSync(path.join(directory,'source-input-hashes.json'),JSON.stringify(compiledHashes));
+  const assertCandidateCurrent=()=>{
+   const actual=inputHashes(buildingInputs);
+   if([...changedDuringBuild].some(affectsGeneration) ||
+     Object.keys(actual).length!==Object.keys(compiledHashes).length ||
+     Object.keys(compiledHashes).some(file=>actual[file]!==compiledHashes[file]))
+    throw Error('Source changed during compilation or preparation; retrying a coherent generation');
+  };
+  assertCandidateCurrent();
   const previousEntry=JSON.parse(fs.readFileSync(path.join(root,'source-app/package.json'),'utf8')).main;
   const runtime=path.join(directory,'runtime'),nodeName=windows?'node.exe':'node';fs.mkdirSync(runtime,{recursive:true});fs.copyFileSync(path.resolve(path.dirname(previousEntry),'../../runtime/'+nodeName),path.join(runtime,nodeName),fs.constants.COPYFILE_FICLONE);
   if(closing)return;
@@ -203,7 +211,9 @@ async function rebuild(){if(running||closing)return;running=true;pending=false;
   const originalNative=await replacementAdmission();
   const originalWindow=originalNative?await control(config,'status'):null;
   if(originalWindow&&(originalWindow.pid!==originalNative.pid||!['headed','headless'].includes(originalWindow.mode)))throw Error('Original native window state changed');
-  prepared=true;await command([...args,'--prepare-only'],launchEnv);const relaunched=await retire();
+  assertCandidateCurrent();
+  prepared=true;await command([...args,'--prepare-only'],launchEnv);
+  assertCandidateCurrent();const relaunched=await retire();
   if(!relaunched)await replacementAdmission();
   if(closing)return;
   if(!relaunched){
