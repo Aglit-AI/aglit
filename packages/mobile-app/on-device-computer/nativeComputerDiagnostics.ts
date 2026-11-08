@@ -191,11 +191,12 @@ export function recordNativeMemoryPublication(value:unknown) {
   if(Application.applicationId!=='ai.aglit.mobile.dev'||!value||typeof value!=='object'||Array.isArray(value))return;
   const record=value as Record<string,unknown>;
   const counters=['rosterCount','ownedPeerCount','authorizedPeerCount','headsAttempted','headsSucceeded','headsFailed','publishAttempted','publishSucceeded','publishFailed','publishSkipped','snapshotDocuments','snapshotBytes'];
-  const keys=['version','stage','failure','enabled','textEncoderAvailable',...counters,'lastHttpStatus','at'];
+  const keys=['version','stage','failure','requestFailure','enabled','textEncoderAvailable',...counters,'lastHttpStatus','at'];
   const count=(v:unknown,max:number)=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=0&&v<=max;
   if(Object.keys(record).sort().join(',')!==keys.sort().join(',')||record.version!==1||
     !['binding','disabled','heads','snapshot','validate','publish','complete','failed'].includes(String(record.stage))||
     !['none','binding','session','transport','head_shape','snapshot','document_shape','byte_count','publish','aborted','other'].includes(String(record.failure))||
+    !['none','scope_changed','invalid_target','session','http','fetch','response','aborted','other'].includes(String(record.requestFailure))||
     !['unknown','enabled','disabled'].includes(String(record.enabled))||typeof record.textEncoderAvailable!=='boolean'||
     counters.some(key=>!count(record[key],key==='snapshotBytes'?2*1024*1024:key==='snapshotDocuments'?256:['rosterCount','ownedPeerCount','authorizedPeerCount'].includes(key)?64:10000))||
     !count(record.at,Number.MAX_SAFE_INTEGER)||record.lastHttpStatus!==null&&
