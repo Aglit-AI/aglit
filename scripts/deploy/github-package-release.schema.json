@@ -17,7 +17,7 @@
         "type": "object", "additionalProperties": false,
         "required": ["name", "size", "sha256", "sha512"],
         "properties": {
-          "name": {"type": "string", "pattern": "^Aglit\\.(?:Customer|AI)-[0-9]+\\.[0-9]+\\.[0-9]+-(?:mac-arm64|win-x64|windows-x64)\\.(?:dmg|zip|exe)(?:\\.blockmap)?$"},
+          "name": {"type": "string", "pattern": "^Aglit\\.(?:Customer|AI|dev|staging)-[0-9]+\\.[0-9]+\\.[0-9]+-(?:mac-arm64|win-x64|windows-x64)\\.(?:dmg|zip|exe)(?:\\.blockmap)?$"},
           "size": {"type": "integer", "minimum": 1, "maximum": 2147483648},
           "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
           "sha512": {"type": "string", "pattern": "^[A-Za-z0-9+/]{86}==$"}
