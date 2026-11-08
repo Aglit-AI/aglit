@@ -595,6 +595,9 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
       } : undefined,
       allowedHosts: true,
       open: false, // Prevent auto-opening browser since we use Electron
+      // Prepare the first screen while the server starts, instead of holding
+      // the browser's connection slots during dependency discovery.
+      warmup: { clientFiles: ['./src/main.tsx', '../runtime-ui/src/App.tsx'] },
       hmr: {
         overlay: true,
         path: LOCAL_DESKTOP_VITE_HMR_PATH,
