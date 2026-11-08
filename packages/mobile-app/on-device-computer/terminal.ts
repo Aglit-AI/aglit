@@ -84,7 +84,7 @@ export class MobileTerminal {
         defenseInDepth: { enabled: 'auto' },
         executionLimitProfile: 'hardened',
         executionLimits: { maxSourceBytes: 16000, maxCommandCount: 500, maxLoopIterations: 1000,
-          maxWorkUnits: 10000, maxTraversalEntries: 1000, maxFileSystemBytes: 4 * 1024 * 1024,
+          maxWorkUnits: 10000, maxTraversalEntries: 1000, maxFileSystemBytes: (this.driveWorkspace ? 64 : 4) * 1024 * 1024,
           maxExecutionTimeMs: 5000, maxOutputSize: 32768, maxStringLength: 262144, maxArrayElements: 1000 },
       });
       const snapshot = async () => {
@@ -92,7 +92,15 @@ export class MobileTerminal {
         for (const path of base.getAllPaths()) {
           const stat = await base.lstat(path);
           if (stat.isSymbolicLink) throw new Error('Symbolic links are unavailable in this workspace');
-          result[path] = stat.isDirectory ? { kind: 'directory' } : { kind: 'file', content: await base.readFile(path) };
+          if (stat.isDirectory) result[path] = {kind:'directory'};
+          else {
+            const bytes = await base.readFileBuffer(path);
+            let text: string;
+            try { text = new TextDecoder('utf-8',{fatal:true}).decode(bytes); }
+            catch { throw Error('Keep binary files in the shared drive'); }
+            if (text.includes('\0')) throw Error('Keep binary files in the shared drive');
+            result[path] = {kind:'file',content:text};
+          }
         }
         return result;
       };
