@@ -1,5 +1,5 @@
 import * as Application from 'expo-application';
-import { recordNativeProviderFailure, recordNativeMemoryStatus } from './nativeComputerDiagnostics';
+import { recordNativeProviderFailure, recordNativeMemoryStatus, recordNativeMemoryObservation } from './nativeComputerDiagnostics';
 import { throwIfMobileAborted } from '../utils/mobileAbort';
 import type { MobileSharedCodexModels, SharedCodexTokens } from './mobileSharedCodexModels';
 import { getRemoteSurfaceHostUrl, REMOTE_ACCESS_API_URL } from '../config/mobileRuntimeConfig';
@@ -434,10 +434,11 @@ export class MobileCodexAdapter {
   private nativeMemoryStatusAt=0;
   /** Private Dev observer; never starts, rebinds or mutates the native harness. */
   private observeNativeMemoryStatus(force=false) {
-    if(Application.applicationId!=='ai.aglit.mobile.dev'||!native?.memoryStatus||this.nativeMemoryStatusPending||
+    if(Application.applicationId!=='ai.aglit.mobile.dev'||this.nativeMemoryStatusPending||
       !force&&Date.now()-this.nativeMemoryStatusAt<15000)return;
+    if(!native?.memoryStatus){recordNativeMemoryObservation('missing_module');return;}
     const selected=this.selection?.(),namespace=selected?.namespace,models=selected?.sharedModels;
-    if(selected?.provider!=='codex'||!namespace||!models?.memories||!connection.isBound(namespace))return;
+    if(selected?.provider!=='codex'||!namespace||!models?.memories||!connection.isBound(namespace)){recordNativeMemoryObservation('skipped_binding');return;}
     const generation=connection.generation;
     const current=()=>{
       const next=this.selection?.();
@@ -446,16 +447,20 @@ export class MobileCodexAdapter {
     };
     this.nativeMemoryStatusAt=Date.now();
     this.nativeMemoryStatusPending=(async()=>{
+      const phase:{value:'owner_guard'|'native_read'}={value:'owner_guard'};
       try{
         current();const observe=models.memories.prepareObservation(namespace);
         const value=await observe(async()=>{
-          current();let timer:ReturnType<typeof setTimeout>|undefined;
-          try{return await Promise.race([native!.memoryStatus!(namespace),new Promise<never>((_,reject)=>{
+          current();phase.value='native_read';let timer:ReturnType<typeof setTimeout>|undefined;
+          try{const result=await Promise.race([native!.memoryStatus!(namespace),new Promise<never>((_,reject)=>{
             timer=setTimeout(()=>reject(Error('Native observation timed out')),3000);
-          })]);}finally{clearTimeout(timer);}
+          })]);phase.value='owner_guard';current();return result;}finally{clearTimeout(timer);}
         });
-        current();recordNativeMemoryStatus(value);
-      }catch{/* Unavailable, busy or revoked observation never changes the native task. */}
+        current();
+        if(!recordNativeMemoryStatus(value)){recordNativeMemoryObservation('projection_rejected');return;}
+        const databases=(value as {databases:Record<string,{status:string}>}).databases;
+        recordNativeMemoryObservation(Object.values(databases).some(db=>db.status==='busy')?'native_read_busy':'complete');
+      }catch{recordNativeMemoryObservation(phase.value==='owner_guard'?'owner_guard_denied':'native_read_unavailable');}
     })().finally(()=>{this.nativeMemoryStatusPending=undefined;});
   }
 

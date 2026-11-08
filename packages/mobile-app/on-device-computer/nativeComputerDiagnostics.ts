@@ -7,7 +7,7 @@ const gateKeys = ['issuerMatches','hasSession','needsNativeLogin','bootstrapRead
 type Gates = Record<typeof gateKeys[number], boolean>;
 type Selection = {phase:'received'|'guest-link'|'linked'|'selected'|'failed';deviceLocalScope:boolean;owned:boolean;verifiedOwner:boolean};
 type ProjectCatalog = {phase:string;count:number;phases:Record<string,number>;linuxActive?:boolean;hasSyncedStorage?:boolean;deviceLocalOrigin?:boolean;providerNamespaceEqualsOwner?:boolean;indexCount?:number;completeCount?:number;at:number};
-const latest: {memoryStatus?:Record<string,unknown>;providerFailure?: {method:string;code:number|null;reason:string;count:number;at:number};projectCatalog?: ProjectCatalog;gates?: Gates; selection?: Selection & {at:number}; operations?: Record<string,{status:number;count:number;error:string;at:number}>; peerInventory?: Record<string,{success:number;failed:number;status:number;code:string;folders?:number;registered?:number;at:number}>; turn?: {run:number;phase:string;elapsedMs:number;phaseMs:number;at:number}; bridge?: Record<string,boolean>; sync?: {phase:string;at:number}} = {};
+const latest: {memoryObservation?:{stage:string;available:boolean;count:number;at:number};memoryStatus?:Record<string,unknown>;providerFailure?: {method:string;code:number|null;reason:string;count:number;at:number};projectCatalog?: ProjectCatalog;gates?: Gates; selection?: Selection & {at:number}; operations?: Record<string,{status:number;count:number;error:string;at:number}>; peerInventory?: Record<string,{success:number;failed:number;status:number;code:string;folders?:number;registered?:number;at:number}>; turn?: {run:number;phase:string;elapsedMs:number;phaseMs:number;at:number}; bridge?: Record<string,boolean>; sync?: {phase:string;at:number}} = {};
 let pending = Promise.resolve();
 function persist() {
   if (Application.applicationId !== 'ai.aglit.mobile.dev' || !FileSystem.cacheDirectory) return;
@@ -103,8 +103,8 @@ export function recordNativeProviderFailure(method:string, error:unknown) {
 }
 
 /** Validate and retain only the signed native observer's closed aggregate schema. */
-export function recordNativeMemoryStatus(value:unknown) {
-  if(Application.applicationId!=='ai.aglit.mobile.dev')return;
+export function recordNativeMemoryStatus(value:unknown):boolean {
+  if(Application.applicationId!=='ai.aglit.mobile.dev')return false;
   const record=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
   const exact=(v:Record<string,unknown>,keys:string[])=>Object.keys(v).sort().join(',')===[...keys].sort().join(',');
   const count=(v:unknown)=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=0;
@@ -114,27 +114,34 @@ export function recordNativeMemoryStatus(value:unknown) {
     value.runtimeConfigObserved!==false||value.runtimeQuotaObserved!==false||!record(value.policy)||
     !exact(value.policy,['basis','minIdleHours','maxAgeDays','maxPerStartup','minQuotaRemainingPercent'])||
     value.policy.basis!=='pinnedDefaults'||value.policy.minIdleHours!==6||value.policy.maxAgeDays!==10||value.policy.maxPerStartup!==2||value.policy.minQuotaRemainingPercent!==25||
-    !record(value.databases)||!exact(value.databases,['state','v1','v2']))return;
+    !record(value.databases)||!exact(value.databases,['state','v1','v2']))return false;
   for(const [kind,db] of Object.entries(value.databases)){
-    if(!record(db)||!['ok','missing','busy','unsupported_schema','corrupt','unavailable'].includes(String(db.status)))return;
-    if(db.status!=='ok'){if(!exact(db,['status']))return;continue;}
-    if(db.userVersion!==0)return;
+    if(!record(db)||!['ok','missing','busy','unsupported_schema','corrupt','unavailable'].includes(String(db.status)))return false;
+    if(db.status!=='ok'){if(!exact(db,['status']))return false;continue;}
+    if(db.userVersion!==0)return false;
     if(kind==='state'){
       if(!exact(db,['status','userVersion','sourceModes','ageCounts','staticCandidatesBeforeActiveRootAndJobChecks'])||
         !Array.isArray(db.sourceModes)||db.sourceModes.length>28||!record(db.ageCounts)||
         !exact(db.ageCounts,['total','nonArchived','archived','underOneHour','oneToSixHours','sixHoursToTenDays','overTenDays','future'])||
-        !Object.values(db.ageCounts).every(count)||!count(db.staticCandidatesBeforeActiveRootAndJobChecks))return;
+        !Object.values(db.ageCounts).every(count)||!count(db.staticCandidatesBeforeActiveRootAndJobChecks))return false;
       if(db.sourceModes.some(row=>!record(row)||!exact(row,['source','mode','count'])||
         !['cli','vscode','atlas','chatgpt','aglit_native_conversation','aglit_mobile','other'].includes(String(row.source))||
-        !['enabled','disabled','polluted','other'].includes(String(row.mode))||!count(row.count)))return;
+        !['enabled','disabled','polluted','other'].includes(String(row.mode))||!count(row.count)))return false;
     }else{
       if(!exact(db,['status','userVersion','stage1Count','selectedCount','maxSourceWatermark','jobGroups','consolidatedThreadCount'])||
         !count(db.stage1Count)||!count(db.selectedCount)||!optionalCount(db.maxSourceWatermark)||!optionalCount(db.consolidatedThreadCount)||
-        !Array.isArray(db.jobGroups)||db.jobGroups.length>10)return;
+        !Array.isArray(db.jobGroups)||db.jobGroups.length>10)return false;
       if(db.jobGroups.some(row=>!record(row)||!exact(row,['kind','status','count','maxLeaseUntil','maxRetryAt','maxLastSuccessWatermark'])||
         !['memory_stage1','memory_consolidate_global'].includes(String(row.kind))||!['pending','running','done','error','other'].includes(String(row.status))||
-        !count(row.count)||![row.maxLeaseUntil,row.maxRetryAt,row.maxLastSuccessWatermark].every(optionalCount)))return;
+        !count(row.count)||![row.maxLeaseUntil,row.maxRetryAt,row.maxLastSuccessWatermark].every(optionalCount)))return false;
     }
   }
-  latest.memoryStatus=value;persist();
+  latest.memoryStatus=value;persist();return true;
+}
+
+/** Native admin observation readiness only, never exception text or identity. */
+export function recordNativeMemoryObservation(stage:'missing_module'|'skipped_binding'|'owner_guard_denied'|'native_read_unavailable'|'native_read_busy'|'projection_rejected'|'complete') {
+  if(Application.applicationId!=='ai.aglit.mobile.dev'||!['missing_module','skipped_binding','owner_guard_denied','native_read_unavailable','native_read_busy','projection_rejected','complete'].includes(stage))return;
+  latest.memoryObservation={stage,available:stage!=='missing_module',count:Math.min(10000,(latest.memoryObservation?.count ?? 0)+1),at:Date.now()};
+  persist();
 }
