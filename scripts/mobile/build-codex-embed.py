@@ -65,7 +65,7 @@ legacy = """    let mut registry = ToolRegistry::default();
     add_core_tool_sources(&context, &mut registry);"""
 original = original.replace(legacy, legacy_anchor)
 anchor = "    let mut registry = ToolRegistry::with_tool_policy(Arc::clone(&session.tool_policy));\n    add_core_tool_sources(&context, &mut registry);"
-replacement = """    let mut registry = ToolRegistry::with_tool_policy(Arc::clone(&session.tool_policy));
+prior_mobile_replacement = """    let mut registry = ToolRegistry::with_tool_policy(Arc::clone(&session.tool_policy));
     #[cfg(any(target_os = "ios", target_os = "android"))]
     {
         let memories = extension_tool_executors(session, step_store).into_iter().filter(|executor| {
@@ -75,6 +75,34 @@ replacement = """    let mut registry = ToolRegistry::with_tool_policy(Arc::clon
         });
         append_extension_tool_executors(turn_context, model_info, memories, &mut registry);
         append_dynamic_tool_runtimes(dynamic_tools, &mut registry);
+        return finalize_tool_router(
+            turn_context, model_info, registry, Vec::new(),
+            &session.services.tool_search_handler_cache,
+        );
+    }
+    add_core_tool_sources(&context, &mut registry);"""
+original = original.replace(prior_mobile_replacement, anchor)
+replacement = """    let mut registry = ToolRegistry::with_tool_policy(Arc::clone(&session.tool_policy));
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    {
+        let memory_consolidation = session.services.thread_extension_data
+            .get::<crate::NativeMemoryConsolidationScope>().is_some();
+        let memories = extension_tool_executors(session, step_store).into_iter().filter(|executor| {
+            let name = executor.tool_name();
+            if memory_consolidation {
+                return name == ToolName::namespaced("memory_workspace", "list")
+                    || name == ToolName::namespaced("memory_workspace", "read")
+                    || name == ToolName::namespaced("memory_workspace", "search")
+                    || name == ToolName::namespaced("memory_workspace", "write")
+                    || name == ToolName::namespaced("memory_workspace", "remove");
+            }
+            name == ToolName::namespaced("memories", "search") || name == ToolName::namespaced("memories", "read")
+                || name == ToolName::namespaced("memories", "list") || name == ToolName::namespaced("memories", "add_ad_hoc_note")
+        });
+        append_extension_tool_executors(turn_context, model_info, memories, &mut registry);
+        if !memory_consolidation {
+            append_dynamic_tool_runtimes(dynamic_tools, &mut registry);
+        }
         return finalize_tool_router(
             turn_context, model_info, registry, Vec::new(),
             &session.services.tool_search_handler_cache,
