@@ -1334,16 +1334,22 @@ export class PathManager {
 
   static getNodeExecutablePath(): string {
     const cache = getPathCache();
+    const development = require('../../../shared/computer-use-development-node.cjs');
+    const developmentNode = development.readDevelopmentNodeExecutable();
+    if (developmentNode) {
+      // Dev's original CLI Node lives outside the packaged runtime. Its held
+      // receipt/launcher/binary proof owns this cache, including invalidation.
+      if (!development.isDevelopmentNodeUsabilityCurrent?.(developmentNode)) {
+        if (!isUsableNodeBinary(developmentNode)) throw new Error('Original development Node runtime is unavailable');
+        development.rememberDevelopmentNodeUsability?.(developmentNode);
+      }
+      cache.nodeExecutablePath = developmentNode;
+      return developmentNode;
+    }
+
     const cachedPath = this.getValidCachedRuntimePath(cache.nodeExecutablePath);
     if (cachedPath && isUsableNodeBinary(cachedPath)) {
       return cachedPath;
-    }
-
-    const developmentNode = require('../../../shared/computer-use-development-node.cjs').readDevelopmentNodeExecutable();
-    if (developmentNode) {
-      if (!isUsableNodeBinary(developmentNode)) throw new Error('Original development Node runtime is unavailable');
-      cache.nodeExecutablePath = developmentNode;
-      return developmentNode;
     }
 
     const executableName = process.platform === 'win32' ? 'node.exe' : 'node';
