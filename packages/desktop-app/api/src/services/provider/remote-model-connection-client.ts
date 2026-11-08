@@ -35,6 +35,16 @@ function remoteChallengeExpiry(expiresAt: unknown, now = Date.now()): number {
 // written to the model registry. A source OAuth session change drops old clients.
 const clients = new Map<string, ClientSession>();
 let currentScope: string | undefined;
+type PrivateTransferPhase = 'identity' | 'device-admission' | 'key-read' | 'enrollment' | 'bootstrap' | 'reauthorize' | 'send' | 'download' | 'decode' | 'total';
+let privateTimingWindow = 0, privateTimingCount = 0;
+function reportPrivateTransferPhase(operation: 'list-agents' | 'folder-exchange', phase: PrivateTransferPhase, started: number): void {
+  const elapsedMs = Math.round(performance.now() - started);
+  if (elapsedMs < 1000) return;
+  const now = Date.now();
+  if (now - privateTimingWindow >= 60000) { privateTimingWindow = now; privateTimingCount = 0; }
+  if (privateTimingCount++ >= 24) return;
+  console.info('[PrivateTransferTiming]', { operation, phase, elapsedMs });
+}
 /** Uses the existing viewer bootstrap, device identity proof, request signing,
  * AES-GCM and response-frame decoder. No plaintext success or TOFU fallback. */
 export async function requestPrivateDevice(deps: {
@@ -52,8 +62,17 @@ export async function requestPrivateDevice(deps: {
   } else {
     route = buildRuntimeApiPath(operation, {});
   }
-  const owner = await deps.identity(); await deps.assertDevice(deps.endpoint.device_id);
-  const deviceIdentity = await readRemoteDeviceIdentity(PathManager.getUserDataPath());
+  const timing = (operation === 'listAgents' || operation === 'exchangeFolderSync') && process.env.NODE_ENV === 'development' && Boolean(process.env.AGLIT_DEV_SOURCE_ROOT);
+  const timingOperation = operation === 'listAgents' ? 'list-agents' : 'folder-exchange';
+  const started = timing ? performance.now() : 0;
+  let phaseStarted = started, waitingPhase: PrivateTransferPhase = 'identity';
+  const completePhase = (phase: PrivateTransferPhase) => {
+    if (timing) { reportPrivateTransferPhase(timingOperation, phase, phaseStarted); phaseStarted = performance.now(); }
+  };
+  try {
+  const owner = await deps.identity(); completePhase('identity'); waitingPhase = 'device-admission';
+  await deps.assertDevice(deps.endpoint.device_id); completePhase('device-admission'); waitingPhase = 'key-read';
+  const deviceIdentity = await readRemoteDeviceIdentity(PathManager.getUserDataPath()); completePhase('key-read');
   const original = new URL(deps.origin);
   if (original.protocol !== 'https:' && !(process.env.NODE_ENV === 'development' && original.protocol === 'http:' && original.hostname === '127.0.0.1')) throw Error('Secure Aglit origin required');
   const url = (route: string) => { const result = new URL('/remote-access/api' + route, original.origin); result.searchParams.set('deviceId', deps.endpoint.device_id); return result; };
@@ -78,8 +97,10 @@ export async function requestPrivateDevice(deps: {
   const { ecdh, encryptionPublicKey, signing, signingPublicKey } = held;
   const lifetime = signal ? AbortSignal.any([signal, AbortSignal.timeout(300000)]) : AbortSignal.timeout(300000);
   if (!held.auth) {
+    waitingPhase = 'enrollment';
     const enrollment = !authentication && deps.enrollment
       ? await deps.enrollment({clientInstanceId: held.clientId, signingPublicKey, encryptionPublicKey}) : null;
+    completePhase('enrollment'); waitingPhase = 'bootstrap';
     // Passive discovery must not create pairing approvals for untrusted/unregistered peers.
     if (['listAgents','getModelEndpointCatalog','codexMemoryBackend','publishCodexMemorySnapshot'].includes(operation) && !authentication && !enrollment)
       throw new RemoteModelAuthenticationRequired(held.challenge?.challengeId, consoleUrl);
@@ -161,10 +182,12 @@ export async function requestPrivateDevice(deps: {
       held.challenge=undefined;
       held.challengeExpiresAt=undefined;
     })().finally(()=>{held.pending=undefined});
-    await held.pending;
+    await held.pending; completePhase('bootstrap');
   }
+  waitingPhase = 'reauthorize';
   const auth=held.auth!;
   const current = await deps.identity(); if (current.ownerId !== owner.ownerId || current.email !== owner.email || current.token !== owner.token) throw Error('Model account changed');
+  completePhase('reauthorize'); waitingPhase = 'send';
   const target = url(route);
   // These are routing context only; the destination's consolidated middleware
   // independently authenticates the original employee and workspace owner.
@@ -183,6 +206,7 @@ export async function requestPrivateDevice(deps: {
   let response = await fetch(target, { method, redirect: 'error', signal: lifetime,
     headers: { ...prepared.headers, 'content-type': 'application/json',
       accept: operation === 'proxyModelResponses' && (body as { stream?: boolean })?.stream === true ? 'text/event-stream' : 'application/json' }, ...(method === 'GET' ? {} : { body: JSON.stringify(prepared.jsonBody) }) });
+  completePhase('send'); waitingPhase = 'download';
   const folderTransfer = operation === 'exchangeFolderSync';
   if (operation === 'openSshTunnel' || operation === 'closeSshTunnel' || folderTransfer) {
     const reader = response.body?.getReader(), chunks: Uint8Array[] = []; let size = 0;
@@ -193,6 +217,7 @@ export async function requestPrivateDevice(deps: {
     } finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
     response = new Response(Buffer.concat(chunks), { status: response.status, headers: response.headers });
   }
+  completePhase('download'); waitingPhase = 'decode';
   let rejectionCode='';
   if(response.status===401)try{
     const denial=await response.clone().json() as {code?:unknown;reason?:unknown;error?:unknown};
@@ -202,6 +227,7 @@ export async function requestPrivateDevice(deps: {
   const key = deriveRemoteSessionAesKeyFromEcdh(encryption);
   response = await decodeRemoteHttpResponse(response, { requestNonce: prepared.headers['x-aglit-request-nonce'], isEnvelope: isRemoteSessionEncryptedPayload,
     decrypt: envelope => decryptRemoteSessionPayload(key, envelope) });
+  completePhase('decode');
   if (response.status===401) {
     held.auth=undefined;
     // Only machine-readable denial identifiers, never response bodies or secrets.
@@ -213,6 +239,9 @@ export async function requestPrivateDevice(deps: {
     throw Error('Private device request unauthorized'+reason+'; reconnect the endpoint');
   }
   return response;
+  } finally {
+    if (timing) { reportPrivateTransferPhase(timingOperation, waitingPhase, phaseStarted); reportPrivateTransferPhase(timingOperation, 'total', started); }
+  }
 }
 
 /** Models and SSH share the same verified viewer bootstrap and encrypted channel. */
