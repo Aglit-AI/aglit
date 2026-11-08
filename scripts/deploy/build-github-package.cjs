@@ -21,7 +21,15 @@ function buildInside(packageName,platform,policy,reservation){
  const git=args=>execFileSync('git',args,{cwd:root,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
  // Match build-info's full dirty check before creating the release workspace.
  need(!git(['status','--porcelain']));
- for(const directory of [root,path.join(root,'packages',packageName)])need(!fs.readdirSync(directory).some(name=>name==='.env'||name.startsWith('.env.')));
+ // Committed configuration/examples are part of the frozen source. Private
+ // operator files remain forbidden; the child uses publicConfig below.
+ for(const directory of [root,path.join(root,'packages',packageName)])for(const name of fs.readdirSync(directory)){
+  if(name!=='.env'&&!name.startsWith('.env.'))continue;
+  const file=path.join(directory,name),relative=path.relative(root,file).split(path.sep).join('/');
+  need(fs.lstatSync(file).isFile(),'Private environment files are forbidden in native build inputs');
+  let committed;try{committed=execFileSync('git',['show','HEAD:'+relative],{cwd:root,stdio:['ignore','pipe','ignore']});}catch{need(false,'Private environment files are forbidden in native build inputs');}
+  need(fs.readFileSync(file).equals(committed),'Environment build inputs differ from the frozen source');
+ }
  const source=git(['rev-parse','HEAD']);
  if(packageName==='host-app'&&platform==='mac')require('./customer-macos-app-icon.cjs').materializeMacAppIcon(root,source);
  const version=require('./package-release-version.cjs').packageVersion(root,packageName,source,require('./package-release-version.cjs').continuousSource(source));
