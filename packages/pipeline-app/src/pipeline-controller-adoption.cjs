@@ -4,7 +4,7 @@
 function createAutomaticControllerAdoption({supervisor,initialCandidate,installedRuntime,onError=()=>{},intervalMs=60000}){
  if(!supervisor||typeof initialCandidate!=='function'||!Number.isSafeInteger(intervalMs)||intervalMs<30000||intervalMs>3600000)throw Error('Bounded controller adoption configuration required');
  let stopped=false,timer,current,lastInstalledCheck=0,lastError='',status={phase:'idle'};
- function report(message){status={...status,error:message};if(lastError!==message){lastError=message;onError(Error(message));}}
+ function report(message,cause){status={...status,error:message};if(lastError!==message){lastError=message;onError(cause===undefined?Error(message):Object.assign(Error(message),{cause}));}}
  async function reconcile(){
   if(stopped)return;
   if(installedRuntime){
@@ -23,7 +23,7 @@ function createAutomaticControllerAdoption({supervisor,initialCandidate,installe
     // handoff deferred for live owners. An unchanged candidate is a no-op.
     await supervisor.adopt(candidate);
     lastError='';
-   }catch{report('Installed pipeline worker readiness or custody could not be confirmed.');}
+   }catch(error){report('Installed pipeline worker readiness or custody could not be confirmed.',error);}
   }
   if(stopped||!installedRuntime||Date.now()-lastInstalledCheck<600000)return;
   lastInstalledCheck=Date.now();

@@ -90,7 +90,7 @@ export function getDevicePipelineRuntime(): Service {
     // Windows. Keep them in the existing scheduler worker, never Electron's
     // event loop that also serves stream signaling, auth and desktop input.
     const stateRoot = path.join(developmentProfile, 'pipelines');
-    const onError = () => console.warn('[Pipelines development] Controller is waiting; existing work is preserved.');
+    const onError = (error: unknown) => console.warn('[Pipelines development] Controller is waiting; existing work is preserved.', error);
     controller = createControllerSupervisor({
       stateRoot,
       workerExecPath: PathManager.getNodeExecutablePath(),
