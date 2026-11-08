@@ -454,13 +454,22 @@ async function publishPackage(item, context, token, native, deferReadback = fals
       // npm versions cannot be overwritten. Reuse only the exact inspected tarball;
       // an ambiguous response still requires authoritative registry integrity.
       try {
-        await npm.runAsync(packageRoot, ['publish', '.', '--ignore-scripts', '--access', 'public', '--registry=https://registry.npmjs.org/', '--tag', 'runtime-' + contract.platformKey(native) + '-staged', '--logs-max=0', '--json'], options);
+        const output = await npm.runAsync(packageRoot, ['publish', path.join(item.directory, packed[0].filename), '--dry-run=false', '--ignore-scripts', '--access', 'public', '--registry=https://registry.npmjs.org/', '--tag', 'runtime-' + contract.platformKey(native) + '-staged', '--logs-max=0', '--json'], options);
+        // Pinned npm 11.21.1 emits one package-keyed JSON record after its
+        // publish promise closes. Bind that acknowledgement to the inspected
+        // tarball before retaining an accepted intent; zero exit alone is not it.
+        const result = JSON.parse(output);
+        need(result && typeof result === 'object' && !Array.isArray(result) && Object.keys(result).length === 1 && Object.hasOwn(result, item.manifest.name), 'NPM_RUNTIME_PUBLISH_ACKNOWLEDGEMENT');
+        const acknowledged = result[item.manifest.name];
+        need(acknowledged && acknowledged.id === item.manifest.name + '@' + item.manifest.version && acknowledged.name === item.manifest.name && acknowledged.version === item.manifest.version && acknowledged.integrity === receipt.integrity, 'NPM_RUNTIME_PUBLISH_ACKNOWLEDGEMENT');
       } catch (error) {
         const observed = await registry.manifest(item.manifest.version);
         if (!observed) throw error;
         need(observed.dist.integrity === receipt.integrity, 'NPM_RUNTIME_PUBLIC_INTEGRITY');
+        if (context.staging) require('./npm-package-release.cjs').registryMetadata({versions: {[observed.version]: observed}}, item.manifest, {integrity: receipt.integrity}, null);
       }
       files.replace(intentFile, json({version: item.manifest.version, integrity: receipt.integrity, accepted: true}), files.read(intentFile));
+      console.log(JSON.stringify({phase: 'npm-runtime-acknowledged', version: item.manifest.version, integrity: receipt.integrity}));
     }
     const published = {version: item.manifest.version, integrity: receipt.integrity};
     // Native acceptance is durable, but it is not public visibility. Runtime
@@ -489,17 +498,13 @@ async function publishOriginal(context, channel) {
   const prepared = await prepare(context), plan = prepared.plan;
   const token = await publisherToken();
   const published = [];
-  // Archive parts have independent immutable versions and per-item intents.
-  // Await every in-flight attempt before reporting failure; publish the descriptor
-  // only after all parts close positively, then retain the common readback gate.
-  const parts = plan.packages.slice(0, -1);
-  for (let index = 0; index < parts.length; index += 3) {
-    const batch = await Promise.allSettled(parts.slice(index, index + 3).map(item => publishPackage(item, context, token, context.built.platform, true)));
-    const failed = batch.find(item => item.status === 'rejected');
-    if (failed) throw failed.reason;
-    published.push(...batch.map(item => item.value));
+  // Parts are immutable versions of the same registry package/packument.
+  // Serialize its writes and require each part's company/integrity readback
+  // before another publish. A closed acknowledgement is not public availability.
+  // Separate native hosts must serialize their publication phases too.
+  for (const item of plan.packages) {
+    published.push(await publishPackage(item, context, token, context.built.platform));
   }
-  published.push(await publishPackage(plan.packages.at(-1), context, token, context.built.platform, true));
   // Every immutable package must pass public company/integrity readback before
   // qualification exists. Qualification and promotion retain their strict gates.
   await waitPublishedPackages(published, context, plan.packages.map(item => item.manifest));
