@@ -22,7 +22,7 @@ import { withMobileComputerExecution, bindMobileBrowserExecution, canContinueMob
 
 export type BrowserAction = Extract<ExecuteOnDeviceComputerToolInput, { action: `browser_${string}` }>;
 export type ComputerPersistence = {
-  syncedFiles?: { workspace: ComputerWorkspace; cached(path: string): string | undefined };
+  syncedFiles?: { io(input:unknown):Promise<unknown>; workspace: ComputerWorkspace; projects(teamId?: string): Promise<Array<{id:string;name:string;path:string;enabled:boolean}>>; cached(path: string): string | undefined };
   deviceId: string;
   employeeId: string;
   openBrowserProfile(accountKey: string): Promise<import('./browserState').BrowserPersistence>;
@@ -69,6 +69,27 @@ export class OnDeviceComputer {
     if (!isSyncedFilePath(path)) return this.workspace;
     if (!this.storage.syncedFiles) throw Error('Synced files are unavailable for this employee');
     return this.storage.syncedFiles.workspace;
+  }
+  async syncStorage(input: unknown):Promise<unknown> {
+    if (this.linux) return this.linux.syncStorage(input);
+    if (!this.storage.syncedFiles) throw Error('Phone project sync storage unavailable');
+    return this.storage.syncedFiles.io(input);
+  }
+  async projectDirectories(teamId?: string) {
+    if (!this.linux) return this.storage.syncedFiles?.projects(teamId) ?? [];
+    const root = '/home/mobile/aglit-ai/folder-sync', projects=[];
+    await this.linux.syncStorage({method:'binding'});
+    for (const employee of await this.workspace.list(root)) {
+      if (employee.kind!=='directory' || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(employee.name)) continue;
+      for (const folder of await this.workspace.list(employee.path)) {
+        if (folder.kind!=='directory' || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(folder.name)) continue;
+        const saved=JSON.parse(await this.workspace.read(folder.path+'/state/config.json'));
+        if(saved.folder?.team_id && saved.folder.team_id!==teamId || !saved.folder.account_group_id) continue;
+        await this.workspace.list(folder.path+'/source');
+        projects.push({id:saved.folder.account_group_id as string,name:saved.folder.name as string,path:folder.path+'/source',enabled:saved.folder.enabled===true});
+      }
+    }
+    return projects;
   }
   cachedFile(path: string) { if (isSyncedFilePath(path)) return this.storage.syncedFiles?.cached(path); return isUserFilePath(path) ? userFiles.cached(this.state().device_id, path) : this.linux ? this.linux.cachedFile(path) : (this.workspace as MobileWorkspace).read(path); }
   workspace: ComputerWorkspace;

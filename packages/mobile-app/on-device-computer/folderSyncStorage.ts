@@ -164,5 +164,17 @@ export function folderSyncStorage(ref: LocalComputerRef, current: () => void = (
       admit(); await FS.deleteAsync(target); admit(); buffers.delete(binding.cacheKey + ':' + value);
     },
   };
-  return { io, workspace, cached: (value: string) => buffers.get(binding.cacheKey + ':' + value) };
+  async function projects(teamId?: string) {
+    const result = [];
+    for (const entry of await workspace.list('/synced-folders')) {
+      const parts = entry.path.slice('/synced-folders/'.length).split('/');
+      const saved = JSON.parse(await FS.readAsStringAsync(path('/sync/' + parts.join('/') + '/state/config.json'))); admit();
+      if (saved.folder.team_id && saved.folder.team_id !== teamId || !saved.folder.account_group_id) continue;
+      const source = await FS.getInfoAsync(path('/sync/' + parts.join('/') + '/source')); admit();
+      if (!source.exists || !source.isDirectory) continue;
+      result.push({id:saved.folder.account_group_id as string,name:entry.name,path:entry.path,enabled:saved.folder.enabled === true});
+    }
+    return result;
+  }
+  return { io, workspace, projects, cached: (value: string) => buffers.get(binding.cacheKey + ':' + value) };
 }

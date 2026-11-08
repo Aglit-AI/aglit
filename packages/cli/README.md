@@ -315,3 +315,14 @@ stops the migration without replacing either profile. A production or source
 profile cannot use this option. Keep the old standalone app until the CLI launch,
 reconnect and automatic update have been observed with the same device identity;
 then retire only that old software and its standalone launch registration.
+
+### Projects
+
+`aglit projects register [DIRECTORY] [--team TEAM_ID]` registers an existing directory
+(the current directory by default) through the same project service as the UI.
+Registered projects sync across authorized devices by default. Sign in for account
+sync; team projects retain team enrollment requirements. Existing paused projects
+stay paused when selected again. `aglit projects list [--team TEAM_ID] --json` lists
+the projects available on this computer, resolving shared IDs to local paths.
+Each UI remembers its own last project; a UI with no saved selection chooses its
+first available project.
