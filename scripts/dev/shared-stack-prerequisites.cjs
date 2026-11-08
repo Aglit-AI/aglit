@@ -37,7 +37,18 @@ function requiredSources(publicApi,web){
 function run(args){
  const env={...process.env};
  if(env.AGLIT_DEVELOPMENT_SOURCE_OWNER){const reader=path.join(__dirname,'source-preparation-reader.cjs').replace(/\\/g,'/');env.NODE_OPTIONS=(env.NODE_OPTIONS?env.NODE_OPTIONS+' ':'')+'--require '+JSON.stringify(reader)}
- const result=cp.spawnSync(process.platform==='win32'?'pnpm.cmd':'pnpm',args,{cwd:root,env,stdio:'inherit',shell:process.platform==='win32'});
+ // pnpm's native filtered runner writes a long task-state filename below
+ // node_modules. Windows folder-sync paths can exceed its path limit. npm runs
+ // the exact existing package script without that extra filtered-task log.
+ let command='pnpm',commandArgs=args;
+ if(process.platform==='win32'){
+  if(args.length!==3||args[0]!=='--filter'||!/^@aglit-ai\/[a-z0-9-]+$/.test(args[1])||!/^[a-z0-9:-]+$/.test(args[2]))throw Error('Exact shared package script required');
+  const relative='packages/'+args[1].slice('@aglit-ai/'.length);
+  const manifest=JSON.parse(fs.readFileSync(path.join(root,relative,'package.json'),'utf8'));
+  if(manifest.name!==args[1]||typeof manifest.scripts?.[args[2]]!=='string')throw Error('Shared package script identity differs');
+  command='npm.cmd';commandArgs=['--prefix',relative,'run',args[2]];
+ }
+ const result=cp.spawnSync(command,commandArgs,{cwd:root,env,stdio:'inherit',shell:process.platform==='win32'});
  if(result.error)throw result.error;
  if(result.status!==0)throw Error('Shared package preparation failed: '+args.join(' '));
 }
