@@ -2882,16 +2882,41 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       applyCorsHeaders(headers, requestOrigin, getRemoteEnv(c));
       return headers;
     };
-    const reject = (): Response => new Response(
-      JSON.stringify({ authenticated: false, reason: 'encrypted_bootstrap_required' }),
-      { status: 502, headers: authHeaders(false) }
-    );
+    let responseShapeCategory = 'other';
+    let errorCodeCategory = 'unknown';
+    const reject = (): Response => {
+      if (getRemoteEnv(c).ENVIRONMENT === 'development') {
+        const type = (response.headers.get('content-type') ?? '').toLowerCase();
+        console.warn('[RemoteAccessAuth] private bootstrap upstream rejected', {
+          upstreamStatus: response.status,
+          contentTypeCategory: !type ? 'empty' : type.includes('application/json') ? 'json' : type.includes('text/html') ? 'html' : 'other',
+          responseShapeCategory,
+          errorCodeCategory,
+        });
+      }
+      return new Response(
+        JSON.stringify({ authenticated: false, reason: 'encrypted_bootstrap_required' }),
+        { status: 502, headers: authHeaders(false) }
+      );
+    };
     const contentType = response.headers.get('content-type') ?? '';
     if (!contentType.toLowerCase().includes('application/json') ||
         [204, 205, 304].includes(response.status)) return reject();
     const bodyText = await response.text().catch(() => '');
     let parsed: unknown;
     try { parsed = JSON.parse(bodyText); } catch { return reject(); }
+    if (isRecord(parsed)) {
+      responseShapeCategory = parsed.bootstrapVersion === 2 || parsed._aglitEncrypted === true ? 'encrypted'
+        : parsed.pairing !== undefined || parsed.challenge !== undefined ? 'pairing'
+        : parsed.authenticated === false || typeof parsed.error === 'string' ? 'error' : 'other';
+      const code = parsed.reason ?? parsed.code ?? parsed.error;
+      // Only fixed generic identifiers; never upstream text, fields or account material.
+      if (typeof code === 'string' && [
+        'server_not_ready', 'authentication_required', 'unauthorized', 'device_not_found',
+        'remote_access_disabled', 'not_authenticated', 'sign_in_required', 'invalid_request',
+        'device_unavailable', 'encrypted_bootstrap_required',
+      ].includes(code)) errorCodeCategory = code;
+    }
 
     const v2AuthPost = c.req.method === 'POST' && response.ok &&
       c.req.header('x-aglit-bootstrap-version') === '2';
