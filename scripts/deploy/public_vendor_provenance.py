@@ -276,6 +276,28 @@ def macho_universal_profile_ranges(stream, length, expected):
     return tuple(sorted(ranges))
 
 
+@lru_cache(maxsize=1)
+def electron_archive():
+    # One immutable verified public archive serves all of its signed members.
+    # Re-fetching it per member needlessly repeats downloads and API quota use.
+    source = manifest('mac')['source']
+    url = urlsplit(source['url'])
+    require(url.scheme == 'https' and url.hostname == 'github.com' and
+            url.path.startswith('/electron/electron/releases/download/') and
+            not any((url.username, url.password, url.query, url.fragment)))
+    request = urllib.request.Request(source['url'], headers={'User-Agent': 'aglit-release-vendor-inspector'})
+    deadline = time.monotonic() + 180
+    digest, total, chunks = hashlib.sha256(), 0, []
+    with cloudflared_macos().open_public_release(request, deadline) as response:
+        while chunk := response.read(1024 * 1024):
+            total += len(chunk)
+            require(total <= 512 * 1024**2 and time.monotonic() < deadline)
+            digest.update(chunk)
+            chunks.append(chunk)
+    require(digest.hexdigest() == source['sha256'])
+    return b''.join(chunks)
+
+
 def original_signature(row):
     key = row['originalSha256']
     if key in _signatures:
@@ -292,26 +314,8 @@ def original_signature(row):
             result = public_cloudflared.signature()
             _signatures[key] = result
             return result
-        source = manifest('mac')['source']
-        url = urlsplit(source['url'])
-        require(url.scheme == 'https' and url.hostname == 'github.com' and
-                url.path.startswith('/electron/electron/releases/download/') and
-                not any((url.username, url.password, url.query, url.fragment)))
-        request = urllib.request.Request(source['url'], headers={'User-Agent': 'aglit-release-vendor-inspector'})
         deadline = time.monotonic() + 180
-        with tempfile.TemporaryFile() as archive:
-            digest, total = hashlib.sha256(), 0
-            with cloudflared_macos().open_public_release(request, deadline) as response:
-                while True:
-                    chunk = response.read(1024 * 1024)
-                    if not chunk:
-                        break
-                    total += len(chunk)
-                    require(total <= 512 * 1024**2 and time.monotonic() < deadline)
-                    digest.update(chunk)
-                    archive.write(chunk)
-            require(digest.hexdigest() == source['sha256'])
-            archive.seek(0)
+        with io.BytesIO(electron_archive()) as archive:
             with zipfile.ZipFile(archive) as zipped:
                 entries = [entry for entry in zipped.infolist() if entry.filename == row['sourcePath']]
                 require(len(entries) == 1 and entries[0].file_size == row['originalBytes'])
