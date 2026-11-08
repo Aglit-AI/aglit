@@ -14,9 +14,10 @@ import { NativeSessionStore } from './sessionStore';
 type Schema = Record<string, unknown>;
 type RuntimeOptions = {
   sessions: NativeSessionStore;
+  accountNamespace?: string;
   tasks?: NativeTaskStore;
   employeeTool?: import('./employeeTool').MobileEmployeeTool;
-  computer?: { prepareProjectImport(source: string): Promise<(target: string) => Promise<void>>; projectDirectories(teamId?: string): Promise<Array<{id:string;name:string;path:string;enabled:boolean}>>; state(): unknown; desktopState(): unknown; executeTool(input: { action: 'files_list'; path: string }): Promise<import('@aglit-ai/types/generated/runtime-api-types').OnDeviceComputerToolResult> };
+  computer?: { pendingProjects(): Promise<Array<{name:string;path:string}>>; promotePendingProject(path:string,groupId:string,assertCurrent?:()=>void): Promise<void>; prepareProjectImport(source: string): Promise<(target: string, assertCurrent?: () => void) => Promise<void>>; projectDirectories(teamId?: string): Promise<Array<{id:string;name:string;path:string;enabled:boolean}>>; state(): unknown; desktopState(): unknown; executeTool(input: { action: 'files_list'; path: string }): Promise<import('@aglit-ai/types/generated/runtime-api-types').OnDeviceComputerToolResult> };
   projectsChanged?(): void;
   updateMemory?(input: { name: string; text: string; expectedText: string }): Promise<void>;
   memories?(): Promise<import('@aglit-ai/types').RuntimeApi.GetAgentCodexMemoriesOutput>;
@@ -68,6 +69,22 @@ function integer(value: unknown, fallback: number, min: number, max: number) {
   return number;
 }
 function response(status: number, body: unknown): PrivateNativeRuntimeResponse { return { status, headers: jsonHeaders, bodyBase64: nativeRuntimeBase64(JSON.stringify(body)) }; }
+
+/** Native composition only: follow exactly the group returned by a verified source. */
+export async function followNativeProject(computer: NonNullable<RuntimeOptions['computer']>,
+  folder: import('@aglit-ai/types').RuntimeApi.FolderSyncFolderView, wake: () => void, current: () => void, teamId?: string) {
+  current();
+  if (!folder.account_group_id || !folder.enabled) throw Error('Project registration was not confirmed');
+  wake();
+  for (let attempt = 0; attempt < 30; attempt++) {
+    current();
+    const folders = await computer.projectDirectories(teamId); current();
+    const local = folders.find(project => project.id === folder.account_group_id && project.enabled && project.name === folder.name);
+    if (local) return {local,folders};
+    await new Promise(resolve => setTimeout(resolve, 500));
+  }
+  throw Error('Project is registered; reopen it after this phone finishes foreground synchronization');
+}
 
 /** Mounted only by the trusted native app shell. This does not enroll a public device. */
 export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativeRuntimeBridge & { invalidate(): void } {
@@ -373,6 +390,9 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
                 if (values.action === 'initialize_project' || values.action === 'rename_project') {
                   const sync = options.employeeTool?.projectSync;
                   if (!sync) throw Error('Sign in to synchronize projects');
+                  if (!options.accountNamespace) throw Error('Link this computer to the native account first');
+                  const assertProjectOwner = await sync.acquireOwner(options.accountNamespace);
+                  admit(input); assertProjectOwner();
                   const chosen = values.path === undefined ? undefined : await browseNativeProjectDirectory(options.computer, values.path as string).catch(error => {
                     // A new immediate child of the drive is a name request, never a native root selector.
                     const path = values.path;
@@ -381,6 +401,9 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
                     throw error;
                   });
                   const existing = chosen && folders.find(folder => folder.path === chosen.path);
+                  const pending = chosen && (await options.computer.pendingProjects()).find(project => project.path === chosen.path);
+                  assertProjectOwner(); admit(input);
+                  if (pending && (values.action === 'rename_project' || values.name !== undefined && values.name !== pending.name)) throw Error('Rename the copied folder in Files or Terminal before registering it');
                   if (values.action === 'rename_project' && !existing) throw Error('Choose a shared project before renaming it');
                   const requestedName = values.name ?? (chosen ? chosen.path.slice(chosen.path.lastIndexOf('/') + 1) : undefined);
                   if (typeof requestedName !== 'string' || !requestedName || requestedName.length > 100 || requestedName !== requestedName.normalize('NFC').trim() ||
@@ -396,19 +419,13 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
                     const folder = values.action === 'rename_project'
                       ? await sync.rename(existing!.id, requestedName, execution, controller.signal, values.team_id as string | undefined)
                       : await sync.initialize(requestedName, execution, controller.signal, values.team_id as string | undefined);
-                    admit(input);
-                    if (!folder.account_group_id || !folder.enabled) throw Error('Project registration was not confirmed');
-                    options.projectsChanged?.();
-                    let local: typeof folders[number] | undefined;
-                    for (let attempt = 0; attempt < 30 && !controller.signal.aborted; attempt++) {
-                      admit(input);
-                      folders = await options.computer.projectDirectories(values.team_id as string | undefined);
-                      local = folders.find(project => project.id === folder.account_group_id && project.enabled && project.name === folder.name);
-                      if (local) break;
-                      await new Promise(resolve => setTimeout(resolve, 500));
-                    }
-                    if (!local) throw Error('Project is registered; reopen it after this phone finishes foreground synchronization');
-                    admit(input); await copy?.(local.path); admit(input); options.projectsChanged?.();
+                    const current = () => { admit(input); assertProjectOwner(); if (controller.signal.aborted) throw Error('Project operation stopped'); };
+                    const followed = await followNativeProject(options.computer, folder, () => options.projectsChanged?.(), current, values.team_id as string | undefined);
+                    const local = followed.local; folders = followed.folders;
+                    current();
+                    if (pending) await options.computer.promotePendingProject(pending.path, local.id, current);
+                    else await copy?.(local.path, current);
+                    current(); options.projectsChanged?.();
                     data = {action:values.action,success:true,project_id:local.id,project_name:local.name,sync_enabled:true,
                       selected:local.path,projects:[...new Set([local.path,...folders.filter(project=>project.enabled).map(project=>project.path)])],team_projects:folders};
                   } finally { invalidationListeners.delete(cancel); }

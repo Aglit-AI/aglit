@@ -44,6 +44,7 @@ export class NativeTaskStore {
   private listeners = new Set<() => void>();
   private currentRun: string | null = null;
   private pumping = false;
+  private pendingRequests = 0;
   private closed = false;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private releaseSessions: (() => void) | undefined;
@@ -138,9 +139,13 @@ export class NativeTaskStore {
   private next(task: NativeTask, after = this.now()) { return task.status === 'active' ? nextNativeTaskRun(task.trigger, after) : null; }
   private async reschedule() { try { await this.options.reschedule(copy(this.snapshot.tasks)); } catch (error) { this.options.report?.(String(error)); } }
 
+  hasActiveWork() { return this.pendingRequests > 0 || this.pumping || this.currentRun !== null || this.snapshot.runs.some(run => run.status === 'running'); }
+
   execute(value: unknown): Promise<Record<string, unknown>> {
+    this.pendingRequests++;
     const pending = this.requests.then(() => this.executeRequest(value));
-    this.requests = pending.catch(() => {}); return pending;
+    this.requests = pending.catch(() => {});
+    return pending.finally(() => { this.pendingRequests--; });
   }
   private async executeRequest(value: unknown): Promise<Record<string, unknown>> {
     this.assertOpen();
