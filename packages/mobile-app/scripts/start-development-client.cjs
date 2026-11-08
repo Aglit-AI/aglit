@@ -58,9 +58,14 @@ if (require.main === module && process.argv[2] === '--metro-child') {
   const forkFile = path.join(path.dirname(cliPackage), 'build/src/start/server/metro/runServer-fork.js');
   const fork = require(forkFile);
   const runServer = fork.runServer;
-  const privateRunServer = (bundler, config, options, ...rest) => {
-    if (config.server.port !== 57882) throw Error('Private Metro port required');
-    return runServer(bundler, config, {...options, host: '127.0.0.1'}, ...rest);
+  const privateRunServer = async (bundler, config, options, ...rest) => {
+    if (config.server.port !== 57882 || fs.realpathSync(config.projectRoot) !== fs.realpathSync(process.cwd())) throw Error('Original private Metro project required');
+    const active = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), '../../../development-client.json'), 'utf8'));
+    const servingRoot = fs.realpathSync(path.resolve(__dirname, '../../..'));
+    if (fs.realpathSync(active.sourceRoot) !== servingRoot) throw Error('Native proof must match the actual serving source');
+    const running = await runServer(bundler, config, {...options, host: '127.0.0.1'}, ...rest);
+    require('./development-native-compatibility.cjs').installServerProof(running.server, servingRoot, [config.projectRoot, ...(config.watchFolders || [])]);
+    return running;
   };
   require.cache[forkFile].exports = {...fork, runServer: privateRunServer};
   const cli = path.join(path.resolve(__dirname, '../../..'), 'node_modules/expo/bin/cli');
