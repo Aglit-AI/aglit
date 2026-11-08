@@ -30,7 +30,6 @@ SOURCE_ROLE_ROOTS = ('packages/pipeline-app/scripts/package-cd-dispatch-reservat
                      'scripts/deploy/package-cd-controller-source-lock.py',
                      'scripts/deploy/package-cd-controller-source-collect.cjs',
                      'scripts/deploy/package-cd-controller-source-retention.cjs',
-                     'scripts/deploy/package-output-local-pipeline-inputs.cjs',
                      'scripts/deploy/package-output-native-custody.py',
                      'scripts/deploy/package-output-native-occurrence.py')
 # Bytes inspected as contracts, not imported/executed by the collector. Keep
