@@ -89,7 +89,7 @@ function prepareBuildSource(root, { bundleOutput } = {}) {
     if (!path.isAbsolute(bundleOutput) || path.resolve(bundleOutput).startsWith(root + path.sep) || fs.existsSync(bundleOutput)) throw Error('New external mobile bundle preflight directory required');
     fs.mkdirSync(bundleOutput, { mode: 0o700 });
     const expoPackage = require.resolve('@expo/cli/package.json', { paths: [mobile] });
-    execFileSync(process.execPath, [path.join(path.dirname(expoPackage), 'build/bin/cli'), 'export:embed', '--entry-file', path.join(mobile, 'index.js'), '--platform', 'ios', '--dev', 'false', '--bundle-output', path.join(bundleOutput, 'main.jsbundle'), '--assets-dest', path.join(bundleOutput, 'assets'), '--minify', 'false'], { cwd: mobile, env, stdio: 'inherit', timeout: 240000 });
+    execFileSync(process.execPath, [path.join(path.dirname(expoPackage), 'build/bin/cli'), 'export:embed', '--entry-file', path.join(mobile, 'index.js'), '--platform', 'ios', '--dev', 'false', '--bundle-output', path.join(bundleOutput, 'main.jsbundle'), '--assets-dest', path.join(bundleOutput, 'assets'), '--minify', 'false'], { cwd: mobile, env, stdio: 'inherit', timeout: 10 * 60 * 1000 });
     if (fs.statSync(path.join(bundleOutput, 'main.jsbundle')).size < 1) throw Error('Mobile bundle preflight produced no JavaScript');
   }
   return { interfaceGenerators: commands.length, bundleOutput: bundleOutput ?? null };
