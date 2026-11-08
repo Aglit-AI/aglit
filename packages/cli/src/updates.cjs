@@ -9,7 +9,7 @@ const installation = require('./installation.cjs');
 const { control } = require('./control.cjs');
 const ownPackage = path.resolve(__dirname, '..');
 const identity = JSON.parse(fs.readFileSync(path.join(ownPackage, 'package.json'), 'utf8'));
-const channels = ['latest', 'canary', 'embedded', 'staging'];
+const channels = require('./update-channels.cjs').channels;
 const registry = 'https://registry.npmjs.org/';
 const stateFile = path.join(installation.root, 'cli-installation.json');
 const settingsFile = path.join(installation.root, 'cli-update-settings.json');
@@ -61,11 +61,21 @@ function validatePointer(value) {
   need(sha(fs.readFileSync(entry)) === value.sha256, 'Installed CLI entry changed'); return value;
 }
 function settings() {
-  if (!fs.existsSync(settingsFile)) return {channel: installation.environment.name === 'staging' ? 'staging' : 'latest', automatic: true, revision: 0};
-  const value = privateJson(settingsFile);
-  need(value.kind === 'aglit-cli-update-settings-v1' && Object.keys(value).sort().join(',') === 'automatic,channel,kind,revision' && channels.includes(value.channel) &&
-    typeof value.automatic === 'boolean' && Number.isSafeInteger(value.revision) && value.revision >= 0, 'Invalid CLI update settings');
-  return {channel: value.channel, automatic: value.automatic, revision: value.revision};
+  const policy = require('./update-channels.cjs');
+  const environment = installation.environment?.name || 'production';
+  if (!fs.existsSync(settingsFile)) return {channel: policy.defaultChannel(environment), automatic: true, revision: 0};
+  return policy.readSettings(privateJson(settingsFile), environment);
+}
+function migrateLegacySettings() {
+  if (!fs.existsSync(settingsFile)) return;
+  const policy = require('./update-channels.cjs'), environment = installation.environment?.name || 'production';
+  const before = privateJson(settingsFile); policy.readSettings(before, environment);
+  if (before.channel !== 'canary') return;
+  const unlock = lock(path.join(installation.root, 'updater-settings.lock'));
+  if (!unlock) return; // The active writer owns settings; reads still use the normalized channel.
+  try { const current = privateJson(settingsFile), migrated = policy.migrateSettings(current, environment);
+    if (migrated !== current) writeJson(settingsFile, migrated);
+  } finally { unlock(); }
 }
 function saveSettings(patch) {
   const unlock = lock(path.join(installation.root, 'updater-settings.lock')); need(unlock, 'Update settings are busy; retry the command');
@@ -113,7 +123,7 @@ function writeStartup() {
 }
 function initialize(channel) {
   need(channel === undefined || channels.includes(channel), 'Invalid update channel');
-  installation.readInstallation(); let value = state();
+  installation.readInstallation(); migrateLegacySettings(); let value = state();
   if (channel && channel !== value.channel) { saveSettings({channel}); value = state(); }
   const updating = path.join(installation.root, 'updating.lock');
   if (fs.existsSync(updating)) { const owner = privateJson(updating); if (owner.pid !== process.pid && live(owner.pid)) return value; }
@@ -140,7 +150,7 @@ function delegate(entry) {
 }
 async function manifest(name, selector) {
   need(/^@aglit-ai\/(?:cli|desktop-runtime-(?:darwin-arm64|win32-x64)(?:-part-\d{2})?)$/.test(name), 'Unexpected npm package');
-  if (!channels.includes(selector) && !/^runtime-(?:darwin-arm64|win32-x64)-(?:latest|canary|embedded|staging)$/.test(selector)) compareVersions(selector, selector);
+  if (!channels.includes(selector) && !/^runtime-(?:darwin-arm64|win32-x64)-(?:latest|embedded|staging)$/.test(selector)) compareVersions(selector, selector);
   const url = new URL(encodeURIComponent(name) + '/' + encodeURIComponent(selector), registry);
   const response = await fetch(url, {redirect: 'error', signal: AbortSignal.timeout(30000)});
   if (!response.ok) {
