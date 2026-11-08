@@ -457,7 +457,13 @@ pub struct NativeMemoryIdlePermit {
 static NATIVE_IDLE_MEMORY: std::sync::OnceLock<NativeMemoryIdlePermit> = std::sync::OnceLock::new();
 impl NativeMemoryIdlePermit {
     fn same_path(a:&std::path::Path,b:&std::path::Path)->bool {
-        if cfg!(windows){a.to_string_lossy().to_lowercase()==b.to_string_lossy().to_lowercase()}else{a==b}
+        // std::fs canonicalization uses the Windows extended prefix, while
+        // Node and dunce return conventional paths for the same original file.
+        // dunce simplifies only safe equivalent prefixes, never reparse targets.
+        if cfg!(windows){
+            dunce::simplified(a).to_string_lossy().to_lowercase()
+                ==dunce::simplified(b).to_string_lossy().to_lowercase()
+        }else{a==b}
     }
     fn clock() -> Result<u64,String> {
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
@@ -505,7 +511,10 @@ impl NativeMemoryIdlePermit {
             || watermark!=format!("{size}:{modified}") {return Err(denied());}
         let rollout=std::path::PathBuf::from(value["rolloutPath"].as_str().ok_or_else(denied)?);
         let sessions=home.join("sessions");
-        let contained=if cfg!(windows){rollout.to_string_lossy().to_lowercase().starts_with(&(sessions.to_string_lossy().to_lowercase()+"\\"))}else{rollout.starts_with(&sessions)};
+        let contained=if cfg!(windows){
+            dunce::simplified(&rollout).to_string_lossy().to_lowercase()
+                .starts_with(&(dunce::simplified(&sessions).to_string_lossy().to_lowercase()+"\\"))
+        }else{rollout.starts_with(&sessions)};
         if !contained || rollout.extension().and_then(|x|x.to_str())!=Some("jsonl") {return Err(denied());}
         let rollout_bytes=Self::read_owned(&rollout,32*1024*1024,false)?;
         let metadata=std::fs::metadata(&rollout).map_err(|_|denied())?;
