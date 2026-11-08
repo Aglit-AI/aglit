@@ -14,7 +14,7 @@ function prepareRetainedDeviceNativeInputs(nativeInputRoot, { bundle, bundleSha2
     'AGLIT_MOBILE_PROXY_LDFLAGS', 'AGLIT_MOBILE_PROXY_SWIFT_FLAGS', 'FRAMEWORK_SEARCH_PATHS']);
   if (proof.validatedOnly !== false || proof.globalCacheMutated !== false || proof.cohortRelabeled !== false ||
       !Array.isArray(proof.xcodebuildArgs) || proof.xcodebuildArgs.length !== names.size ||
-      proof.xcodebuildArgs.some(value => typeof value !== 'string' || /[\r\n\0]/.test(value) ||
+      proof.xcodebuildArgs.some(value => typeof value !== 'string' || value.indexOf('=') <= 0 || /[\r\n\0]/.test(value) ||
         !names.delete(value.slice(0, value.indexOf('=')))) || names.size) throw Error('Complete retained native settings required');
   const pin = proof.consumerPinPath, expectedDirectory = path.join(fs.realpathSync(bundle), 'consumers');
   if (path.dirname(pin) !== expectedDirectory || fs.realpathSync(expectedDirectory) !== expectedDirectory ||
