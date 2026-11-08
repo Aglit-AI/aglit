@@ -271,3 +271,174 @@ fn descriptor_owner() -> Option<String> {
 pub fn pin_native_memory_owner() {
     NATIVE_MEMORY_OWNER.get_or_init(descriptor_owner);
 }
+
+/// Native-only authority created by Core after checking both reserved internal
+/// consolidation sources. No constructor or deserializer is exposed to clients.
+#[derive(Clone, Debug)]
+pub struct NativeMemoryConsolidationScope {
+    root: std::path::PathBuf,
+    valid: bool,
+    identity: Option<(u64,u64)>,
+    mutation: std::sync::Arc<std::sync::Mutex<()>>,
+}
+impl NativeMemoryConsolidationScope {
+    pub(crate) fn new(root: std::path::PathBuf) -> Self {
+        let canonical = dunce::canonicalize(&root).ok();
+        let valid = root.is_absolute() && canonical.is_some()
+            && root.ancestors().all(|ancestor| std::fs::symlink_metadata(ancestor)
+                .is_ok_and(|metadata| metadata.is_dir() && !Self::redirect(&metadata)));
+        let identity=std::fs::symlink_metadata(&root).ok().map(|metadata|Self::identity(&metadata));
+        Self { root: canonical.unwrap_or(root), valid, identity,
+            mutation: std::sync::Arc::new(std::sync::Mutex::new(())) }
+    }
+    fn identity(metadata:&std::fs::Metadata)->(u64,u64) {
+        #[cfg(unix)] {
+            use std::os::unix::fs::MetadataExt;
+            (metadata.dev(),metadata.ino())
+        }
+        #[cfg(windows)] {
+            use std::os::windows::fs::MetadataExt;
+            (metadata.creation_time(),0)
+        }
+    }
+    fn redirect(metadata: &std::fs::Metadata) -> bool {
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            metadata.file_type().is_symlink() || metadata.file_attributes() & 0x400 != 0
+        }
+        #[cfg(not(windows))]
+        { metadata.file_type().is_symlink() }
+    }
+    pub fn root(&self) -> &std::path::Path { &self.root }
+    pub fn assert_current(&self) -> Result<(), String> {
+        if !self.valid || dunce::canonicalize(&self.root).ok().as_ref() != Some(&self.root)
+            || std::fs::symlink_metadata(&self.root).ok().map(|metadata|Self::identity(&metadata))!=self.identity
+            || !self.root.ancestors().all(|ancestor| std::fs::symlink_metadata(ancestor)
+                .is_ok_and(|metadata| metadata.is_dir() && !Self::redirect(&metadata))) {
+            return Err("Original native memory workspace unavailable".into());
+        }
+        Ok(())
+    }
+    fn parts(relative: &str, file: bool) -> Result<Vec<&str>, String> {
+        if relative.is_empty() || relative.len() > 1024 || relative.contains('\\')
+            || relative.contains(':') || relative.chars().any(char::is_control) {
+            return Err("Invalid native memory path".into());
+        }
+        let parts: Vec<_> = relative.split('/').collect();
+        if parts.len() > 16 || parts.iter().any(|part| {
+            let stem = part.split('.').next().unwrap_or_default().to_ascii_uppercase();
+            part.is_empty() || part.len() > 128 || part.starts_with('.')
+                || part.ends_with('.') || part.ends_with(' ')
+                || part.chars().any(|c| "<>\"|?*".contains(c))
+                || matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+                    | "COM\u{b9}" | "COM\u{b2}" | "COM\u{b3}" | "LPT\u{b9}" | "LPT\u{b2}" | "LPT\u{b3}")
+                || (stem.len() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT"))
+                    && matches!(stem.as_bytes()[3], b'1'..=b'9'))
+        }) || file && !relative.ends_with(".md") {
+            return Err("Invalid native memory path".into());
+        }
+        Ok(parts)
+    }
+    pub fn check_path(&self, relative: Option<&str>, file: bool) -> Result<(), String> {
+        self.assert_current()?;
+        let Some(relative) = relative else {
+            return if file { Err("Native memory document required".into()) } else { Ok(()) };
+        };
+        let parts = Self::parts(relative, file)?;
+        let mut target = self.root.clone();
+        for (index, component) in parts.iter().enumerate() {
+            target.push(component);
+            match std::fs::symlink_metadata(&target) {
+                Ok(metadata) => {
+                    if Self::redirect(&metadata) || (index + 1 < parts.len() && !metadata.is_dir())
+                        || (index + 1 == parts.len() && file && !metadata.is_file())
+                        || dunce::canonicalize(&target).ok().is_none_or(|actual| !actual.starts_with(&self.root)) {
+                        return Err("Original native memory path unavailable".into());
+                    }
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                Err(_) => return Err("Native memory path unavailable".into()),
+            }
+        }
+        Ok(())
+    }
+    pub fn read_text(&self, relative: &str) -> Result<Option<String>, String> {
+        use std::io::Read;
+        self.check_path(Some(relative), true)?;
+        let target = self.root.join(relative);
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(libc::O_NOFOLLOW);
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            options.custom_flags(0x00200000); // FILE_FLAG_OPEN_REPARSE_POINT
+        }
+        let file = match options.open(&target) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(_) => return Err("Native memory document unavailable".into()),
+        };
+        let metadata = file.metadata().map_err(|_| "Native memory document unavailable")?;
+        if !metadata.is_file() || Self::redirect(&metadata) || metadata.len() > 128 * 1024 {
+            return Err("Native memory document exceeds its budget".into());
+        }
+        let mut bytes = Vec::new();
+        file.take(128 * 1024 + 1).read_to_end(&mut bytes).map_err(|_| "Native memory read failed")?;
+        self.check_path(Some(relative), true)?;
+        if bytes.len() > 128 * 1024 { return Err("Native memory document exceeds its budget".into()); }
+        String::from_utf8(bytes).map(Some).map_err(|_| "Native memory document is not Markdown text".into())
+    }
+    pub fn write_text(&self, relative: &str, content: &str, expected: Option<&str>) -> Result<(), String> {
+        use std::io::Write;
+        let _guard = self.mutation.lock().map_err(|_| "Native memory workspace unavailable")?;
+        if content.len() > 128 * 1024 || expected.is_some_and(|value| value.len() > 128 * 1024) {
+            return Err("Native memory document exceeds its budget".into());
+        }
+        self.check_path(Some(relative), true)?;
+        if self.read_text(relative)?.as_deref() != expected { return Err("Native memory document changed; reread it".into()); }
+        let parts = Self::parts(relative, true)?;
+        let mut directory = self.root.clone();
+        for (index, part) in parts[..parts.len() - 1].iter().enumerate() {
+            directory.push(part);
+            match std::fs::create_dir(&directory) {
+                Ok(()) => (),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => (),
+                Err(_) => return Err("Native memory directory unavailable".into()),
+            }
+            self.check_path(Some(&parts[..=index].join("/")), false)?;
+        }
+        let target = self.root.join(relative);
+        let parent = target.parent().ok_or("Native memory directory unavailable")?;
+        let mut pending = tempfile::Builder::new().prefix(".aglit-native-memory-")
+            .tempfile_in(parent).map_err(|_| "Native memory write unavailable")?;
+        self.check_path(Some(relative), true)?;
+        pending.write_all(content.as_bytes()).map_err(|_| "Native memory write failed")?;
+        pending.as_file().sync_all().map_err(|_| "Native memory write failed")?;
+        self.check_path(Some(relative), true)?;
+        if self.read_text(relative)?.as_deref() != expected { return Err("Native memory document changed; reread it".into()); }
+        if expected.is_some() { pending.persist(&target).map_err(|_| "Native memory write failed")?; }
+        else { pending.persist_noclobber(&target).map_err(|_| "Native memory document changed; reread it")?; }
+        self.check_path(Some(relative), true)?;
+        Ok(())
+    }
+    pub fn remove_text(&self, relative: &str, expected: &str) -> Result<(), String> {
+        let _guard = self.mutation.lock().map_err(|_| "Native memory workspace unavailable")?;
+        if expected.len() > 128 * 1024 { return Err("Native memory document exceeds its budget".into()); }
+        self.check_path(Some(relative), true)?;
+        if self.read_text(relative)?.as_deref() != Some(expected) { return Err("Native memory document changed; reread it".into()); }
+        self.check_path(Some(relative), true)?;
+        std::fs::remove_file(self.root.join(relative)).map_err(|_| "Native memory removal failed")?;
+        self.assert_current()
+    }
+}
+pub(crate) fn is_internal_memory_call(invocation: &ToolInvocation) -> bool {
+    invocation.session.services.thread_extension_data.get::<NativeMemoryConsolidationScope>().is_some()
+        && invocation.tool_name.namespace.as_deref() == Some("memory_workspace")
+        && matches!(invocation.tool_name.name.as_str(), "list" | "read" | "search" | "write" | "remove")
+}

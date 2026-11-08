@@ -94,3 +94,27 @@ cannot block a later online computer from being attempted. Publication similarly
 queries all bounded Personal peers, captures once, then publishes concurrently.
 Incomplete captures and stale generation conflicts retain the previous complete
 snapshot and retry with a fresh capture.
+
+## Native learning workflow
+
+Accepted managed invocations enable upstream memories after the legacy adapter's
+disabled default. Stock and running invocations retain their configuration.
+The owned fork recognizes Aglit's persistent desktop/mobile interactive roots;
+ephemeral setup/title sessions, native exec-only rollouts and subagents retain
+upstream exclusions. Normal upstream eligibility remains: six idle hours, at
+most two rollouts per startup, quota gating and original local job leases.
+A QA process may use supported timing overrides on genuine QA rollouts; never
+edit SQLite records, job leases, timestamps or fabricate history to force it.
+
+The genuine upstream phase-1/phase-2 generator remains responsible for learning
+and consolidation. Only the reserved native MemoryConsolidation session source
+AND thread source can receive Core's unforgeable workspace scope. That worker
+gets five native memory_workspace file tools, rooted to the admitted native
+memory version, and no shell, general filesystem, app or hosted tools.
+Markdown writes/removals require the exact complete prior text, validate
+canonical paths and every ancestor, and reject symlinks, Windows reparse points,
+ADS and DOS device aliases. The host/C ABI remains readonly.
+
+Normal adoption requires nativeMemoryWorkflow:1 as well as verified retrieval.
+Earlier readonly build checkpoints can receive a temporary reader-validation
+lease but cannot become the default managed harness.

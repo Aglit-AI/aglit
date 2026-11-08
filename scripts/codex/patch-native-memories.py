@@ -37,6 +37,35 @@ def apply(upstream: Path, repository: Path):
     replace("codex-rs/ext/memories/src/lib.rs", "mod local;", "pub mod local;")
     replace("codex-rs/ext/memories/src/local.rs", "pub(crate) struct LocalMemoriesBackend", "pub struct LocalMemoriesBackend")
     replace("codex-rs/ext/memories/src/local.rs", "pub(crate) fn from_memory_root", "pub fn from_memory_root")
+    # Both reserved Core sources, never a client/model role, mint native file authority.
+    replace('codex-rs/core/src/session/session.rs',
+            '        thread_extension_data.insert(crate::context::GuardianReviewEvidence::default());',
+            '        thread_extension_data.insert(crate::context::GuardianReviewEvidence::default());\n        if matches!(&session_configuration.session_source,\n            SessionSource::Internal(codex_protocol::protocol::InternalSessionSource::MemoryConsolidation))\n            && matches!(session_configuration.thread_source.as_ref(), Some(ThreadSource::MemoryConsolidation)) {\n            thread_extension_data.insert(crate::NativeMemoryConsolidationScope::new(\n                config.codex_home.join(config.memories.version.directory_name()).to_path_buf()));\n        }')
+    # Only scoped internal native memory calls bypass the external main-agent tool hook.
+    replace('codex-rs/core/src/tools/registry.rs',
+            '    fn pre_tool_use_payload(&self, invocation: &ToolInvocation) -> Option<PreToolUsePayload> {\n        let ToolPayload::Function',
+            '    fn pre_tool_use_payload(&self, invocation: &ToolInvocation) -> Option<PreToolUsePayload> {\n        if crate::tools::handlers::extension_tools::aglit_memories::is_internal_memory_call(invocation) {\n            return None;\n        }\n        let ToolPayload::Function')
+    # Internal consolidation cannot retain shell, general filesystem, hosted or app tools.
+    replace('codex-rs/core/src/tools/registry.rs',
+            '    pub(crate) fn with_tool_policy(tool_policy: Arc<ToolPolicy>) -> Self {',
+            '    pub(crate) fn retain_internal_memory_workspace(&mut self) {\n        self.tools.retain(|name, _| name.namespace.as_deref() == Some("memory_workspace")\n            && matches!(name.name.as_str(), "list" | "read" | "search" | "write" | "remove"));\n    }\n\n    pub(crate) fn with_tool_policy(tool_policy: Arc<ToolPolicy>) -> Self {')
+    # Apply the internal-only boundary after all normal native registrations.
+    replace('codex-rs/core/src/tools/spec_plan.rs',
+            '    let hosted_specs = hosted_model_tool_specs(\n        turn_context,\n        model_info,\n        standalone_web_search_tool.as_slice(),\n    );\n\n    finalize_tool_router(',
+            '    let mut hosted_specs = hosted_model_tool_specs(\n        turn_context,\n        model_info,\n        standalone_web_search_tool.as_slice(),\n    );\n    if session.services.thread_extension_data.get::<crate::NativeMemoryConsolidationScope>().is_some() {\n        registry.retain_internal_memory_workspace();\n        hosted_specs.clear();\n    }\n\n    finalize_tool_router(')
+    # Adjust only the native internal consolidator instructions to its actual file tools.
+    replace('codex-rs/ext/memories/src/extension.rs',
+            '        Box::pin(async move {\n            let Some(config) = thread_store.get::<MemoriesExtensionConfig>() else {',
+            '        Box::pin(async move {\n            if thread_store.get::<codex_core::NativeMemoryConsolidationScope>().is_some() {\n                return vec![PromptFragment::developer_policy(\n                    "You are the native internal memory consolidator. Follow the existing consolidation workflow using only memory_workspace.list/read/search/write/remove. All paths are relative to your fixed native memory workspace. Read complete existing Markdown before changing it and pass exact expected_text; use null only for a new file. No shell, general filesystem, app, network, or delegation tools are available. Preserve unrelated memory files.".to_string(),\n                    ContentItemKind("aglit_native_memory_workspace".to_string()))];\n            }\n            let Some(config) = thread_store.get::<MemoriesExtensionConfig>() else {')
+    # Normal tools stay gated; only the genuine reserved native worker receives file operations.
+    replace('codex-rs/ext/memories/src/extension.rs',
+            '\n        let Some(config) = thread_store.get::<MemoriesExtensionConfig>() else {\n            return Vec::new();\n        };\n        if !config.enabled || !config.dedicated_tools {',
+            '\n        if let Some(scope) = thread_store.get::<codex_core::NativeMemoryConsolidationScope>() {\n            return crate::aglit_backend::consolidation_tools(scope.as_ref().clone());\n        }\n        let Some(config) = thread_store.get::<MemoriesExtensionConfig>() else {\n            return Vec::new();\n        };\n        if !config.enabled || !config.dedicated_tools {')
+    # Recognize owned interactive Aglit roots without including ephemeral, exec or subagent rollouts.
+    replace('codex-rs/rollout/src/lib.rs',
+            '        SessionSource::Custom("chatgpt".to_string()),',
+            '        SessionSource::Custom("chatgpt".to_string()),\n        SessionSource::Custom("aglit_native_conversation".to_string()),\n        SessionSource::Custom("aglit_mobile".to_string()),')
+
     reader = (repository / "scripts/codex/native-memory-reader.rs").read_text()
     reader_target = upstream / "codex-rs/ext/memories/src/bin/aglit-codex-memory-backend.rs"
     if reader_target.exists() and reader_target.read_text() != reader:
@@ -50,7 +79,7 @@ def apply(upstream: Path, repository: Path):
             "Search Codex memory files across this account's reachable devices. Device-prefixed matches can be read with memories.read. Truncated results can include an offline device. Match query substrings, optionally normalizing separators or requiring them on the same line or within a line window.")
     core_library = upstream / "codex-rs/core/src/lib.rs"
     library = changes.get(core_library, core_library.read_text())
-    exported = "pub use tools::handlers::extension_tools::aglit_memories::{adopt_global_memory_sharing, validate_native_memory_harness, pin_native_memory_owner};"
+    exported = "pub use tools::handlers::extension_tools::aglit_memories::{adopt_global_memory_sharing, validate_native_memory_harness, pin_native_memory_owner, NativeMemoryConsolidationScope};"
     if exported not in library:
         changes[core_library] = library + "\n" + exported + "\n"
     replace("codex-rs/cli/src/main.rs",

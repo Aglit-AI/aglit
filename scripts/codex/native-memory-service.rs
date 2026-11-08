@@ -132,3 +132,137 @@ async fn capture_snapshot(
     documents.sort_by(|left, right| left.path.cmp(&right.path));
     Ok(documents)
 }
+
+/// Internal native consolidation tools. This factory requires Core's
+/// unforgeable scope; the readonly host/C ABI dispatcher never reaches it.
+pub fn consolidation_tools(scope: codex_core::NativeMemoryConsolidationScope)
+    -> Vec<std::sync::Arc<dyn for<'call> codex_extension_api::ToolExecutor<codex_extension_api::ToolCall<'call>>>> {
+    use codex_extension_api::ToolExecutor;
+    let backend = LocalMemoriesBackend::from_memory_root(scope.root().to_path_buf());
+    let mut tools: Vec<std::sync::Arc<dyn for<'call> ToolExecutor<codex_extension_api::ToolCall<'call>>>> =
+        crate::tools::memory_tools(backend, None).into_iter()
+            .filter(|tool| matches!(tool.tool_name().name.as_str(), "list" | "search"))
+            .map(|native| std::sync::Arc::new(WorkspaceTool {
+                name: native.tool_name().name.clone(), scope: scope.clone(), native: Some(native),
+            }) as std::sync::Arc<dyn for<'call> ToolExecutor<codex_extension_api::ToolCall<'call>>>).collect();
+    for name in ["read", "write", "remove"] {
+        tools.push(std::sync::Arc::new(WorkspaceTool { name:name.into(), scope:scope.clone(), native:None }));
+    }
+    tools
+}
+fn workspace_error<E>(_: E) -> codex_extension_api::FunctionCallError {
+    codex_extension_api::FunctionCallError::RespondToModel(
+        "Native memory workspace operation unavailable or changed; reread the document.".into())
+}
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct WorkspaceRead { #[schemars(length(min=1,max=1024))] path: String }
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct WorkspaceWrite {
+    /// Relative Markdown path within this native memory workspace.
+    #[schemars(length(min=1,max=1024))]
+    path: String,
+    /// Complete new Markdown text, at most 128 KiB.
+    #[schemars(length(max=131072))]
+    content: String,
+    /// Exact complete previous text from read, or null only to create a new file.
+    #[schemars(length(max=131072))]
+    expected_text: Option<String>,
+}
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct WorkspaceRemove {
+    #[schemars(length(min=1,max=1024))]
+    path: String,
+    /// Exact complete previous text; a changed file is never deleted.
+    #[schemars(length(max=131072))]
+    expected_text: String,
+}
+struct WorkspaceTool {
+    name: String,
+    scope: codex_core::NativeMemoryConsolidationScope,
+    native: Option<std::sync::Arc<dyn for<'call> codex_extension_api::ToolExecutor<codex_extension_api::ToolCall<'call>>>>,
+}
+impl<'call> codex_extension_api::ToolExecutor<codex_extension_api::ToolCall<'call>> for WorkspaceTool {
+    fn tool_name(&self) -> codex_extension_api::ToolName {
+        codex_extension_api::ToolName::namespaced("memory_workspace", self.name.clone())
+    }
+    fn spec(&self) -> codex_extension_api::ToolSpec {
+        use codex_extension_api::ToolSpec;
+        let mut spec = if let Some(native) = &self.native { native.spec() }
+            else if self.name == "read" {
+                crate::tools::memory_function_tool::<WorkspaceRead,Value>("read",
+                    "Read one complete Markdown file (at most 128 KiB) from this internal native memory workspace. Use its exact content as expected_text for write or remove.")
+            } else if self.name == "write" {
+                crate::tools::memory_function_tool::<WorkspaceWrite,Value>("write",
+                    "Atomically create or replace one Markdown file in this internal native memory workspace. Read the entire existing file first and pass its exact expected_text; use null only for a new file. No shell, root override or other filesystem access.")
+            } else {
+                crate::tools::memory_function_tool::<WorkspaceRemove,Value>("remove",
+                    "Remove one existing Markdown file from this internal native memory workspace only if its complete text still equals expected_text.")
+            };
+        if let ToolSpec::Namespace(ref mut namespace) = spec {
+            namespace.name = "memory_workspace".to_string();
+            for tool in &mut namespace.tools {
+                if let codex_tools::ResponsesApiNamespaceTool::Function(function) = tool {
+                    if self.name=="search" {
+                        function.description="Search Markdown only inside this fixed native consolidation workspace; no cross-device or general filesystem access.".into();
+                    } else if self.name=="list" {
+                        function.description="List this fixed native consolidation workspace. Omit path for its root; use native cursors for additional pages.".into();
+                    }
+                }
+            }
+        }
+        spec
+    }
+    fn handle<'a>(&'a self, call: codex_extension_api::ToolCall<'call>)
+        -> codex_extension_api::ToolExecutorFuture<'a> where 'call:'a {
+        Box::pin(async move {
+            use codex_extension_api::{FunctionCallError,JsonToolOutput};
+            self.scope.assert_current().map_err(workspace_error)?;
+            let arguments = call.function_arguments()?;
+            if arguments.len() > 512 * 1024 {
+                return Err(FunctionCallError::RespondToModel("Native memory workspace input exceeds its budget".into()));
+            }
+            let query:Value=serde_json::from_str(arguments).map_err(workspace_error)?;
+            if let Some(native)=&self.native {
+                let relative=query.get("path").and_then(Value::as_str);
+                self.scope.check_path(relative,self.name=="read").map_err(workspace_error)?;
+                // The genuine LocalMemoriesBackend owns read/list/search schemas,
+                // cursors, pagination, line counts and Markdown rendering.
+                let output=native.handle(call).await?;
+                self.scope.assert_current().map_err(workspace_error)?;
+                return Ok(output);
+            }
+            let scope=self.scope.clone();
+            if self.name=="read" {
+                let input:WorkspaceRead=serde_json::from_value(query).map_err(workspace_error)?;
+                let path=input.path.clone();
+                let full=tokio::task::spawn_blocking(move||scope.read_text(&path))
+                    .await.map_err(workspace_error)?.map_err(workspace_error)?
+                    .ok_or_else(||workspace_error(()))?;
+                let backend=LocalMemoriesBackend::from_memory_root(self.scope.root().to_path_buf());
+                let result=backend.read(ReadMemoryRequest {path:input.path,line_offset:1,
+                    max_lines:None,max_tokens:128*1024}).await.map_err(workspace_error)?;
+                self.scope.assert_current().map_err(workspace_error)?;
+                if result.truncated || result.content != full {return Err(workspace_error(()));}
+                Ok(Box::new(JsonToolOutput::new(serde_json::to_value(result).map_err(workspace_error)?))
+                    as Box<dyn codex_extension_api::ToolOutput>)
+            } else if self.name=="write" {
+                let input:WorkspaceWrite=serde_json::from_value(query).map_err(workspace_error)?;
+                let path=input.path.clone();
+                tokio::task::spawn_blocking(move||scope.write_text(&input.path,&input.content,input.expected_text.as_deref()))
+                    .await.map_err(workspace_error)?.map_err(workspace_error)?;
+                Ok(Box::new(JsonToolOutput::new(serde_json::json!({"path":path,"written":true})))
+                    as Box<dyn codex_extension_api::ToolOutput>)
+            } else {
+                let input:WorkspaceRemove=serde_json::from_value(query).map_err(workspace_error)?;
+                let path=input.path.clone();
+                tokio::task::spawn_blocking(move||scope.remove_text(&input.path,&input.expected_text))
+                    .await.map_err(workspace_error)?.map_err(workspace_error)?;
+                Ok(Box::new(JsonToolOutput::new(serde_json::json!({"path":path,"removed":true})))
+                    as Box<dyn codex_extension_api::ToolOutput>)
+            }
+        })
+    }
+}

@@ -117,7 +117,10 @@ def main():
             admitted={"codex-rs/Cargo.lock","codex-rs/core/src/tools/handlers/dynamic.rs","codex-rs/core/src/tools/handlers/extension_tools.rs",
                 "codex-rs/ext/memories/src/lib.rs","codex-rs/ext/memories/src/local.rs",
                 "codex-rs/ext/memories/src/tools/search.rs","codex-rs/features/src/lib.rs",
-                "codex-rs/config/src/types.rs","codex-rs/core/src/lib.rs","codex-rs/cli/src/main.rs"}
+                "codex-rs/config/src/types.rs","codex-rs/core/src/lib.rs","codex-rs/cli/src/main.rs",
+                "codex-rs/core/src/session/session.rs","codex-rs/core/src/tools/registry.rs",
+                "codex-rs/core/src/tools/spec_plan.rs","codex-rs/ext/memories/src/extension.rs",
+                "codex-rs/rollout/src/lib.rs"}
             if set(changed)-admitted: raise RuntimeError("Preserve native source outside the owned patch")
             receipts=upstream.parent/"source-receipts";receipts.mkdir(exist_ok=True)
             archived=receipts/(previous["patchSha256"][:24]+".json")
@@ -180,7 +183,7 @@ def main():
         else: shutil.copy2(source,target)
         receipts[name]={"file":target.name,"sha256":digest(target),"bytes":target.stat().st_size}
     sources=["scripts/codex/patch-native-memories.py","scripts/codex/native-memory-backend.rs","scripts/codex/native-memory-reader.rs","scripts/codex/native-memory-service.rs","scripts/codex/native-memory-cli.rs"]
-    receipt={"version":1,"nativeMemoryProtocol":1,"distribution":"development","sourceCommit":source_commit,
+    receipt={"version":1,"nativeMemoryProtocol":1,"nativeMemoryWorkflow":1,"distribution":"development","sourceCommit":source_commit,
         "codexVersion":release["version"],"revision":release["revision"],
         "platform":native_platform,"arch":arch,"binaries":receipts,
         "sources":{name:digest(root/name) for name in sources},"verifiedRetrieval":False}

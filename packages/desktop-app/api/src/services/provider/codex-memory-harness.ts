@@ -56,7 +56,7 @@ function directoryHarness(directory: string, requireRetrievalProof: boolean): Co
     reader: binary(root, receipt.binaries['aglit-codex-memory-backend'], 'aglit-codex-memory-backend'),
     standaloneCommand: binary(root, receipt.binaries['aglit-codex'], 'aglit-codex'),
     receiptPath, sourceCommit: receipt.sourceCommit, generation: receipt.generation };
-  return requireRetrievalProof && receipt.verifiedRetrieval !== true ? null : harness;
+  return requireRetrievalProof && (receipt.verifiedRetrieval !== true || receipt.nativeMemoryWorkflow !== 1) ? null : harness;
 }
 /** Profile-owned Dev generations never mutate signed bundles or shared stock packages. */
 export function resolveCodexMemoryHarness(profile: string): CodexMemoryHarness | null {
