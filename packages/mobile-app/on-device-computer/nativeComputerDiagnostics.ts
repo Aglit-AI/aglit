@@ -32,6 +32,7 @@ function persist() {
 /** Private Dev-only troubleshooting: closed booleans, never identities or auth material. */
 export function recordNativeComputerGates(value: Gates) {
   if (Object.keys(value).length !== gateKeys.length || gateKeys.some(key => typeof value[key] !== 'boolean')) return;
+  if(!value.verifiedOwner||value.deviceLocalScope)delete latest.memoryStatus;
   latest.gates = {...value}; persist();
 }
 export function recordNativeComputerSelection(value: Selection) {
@@ -142,6 +143,7 @@ export function recordNativeMemoryStatus(value:unknown):boolean {
 /** Native admin observation readiness only, never exception text or identity. */
 export function recordNativeMemoryObservation(stage:'missing_module'|'skipped_binding'|'owner_guard_denied'|'native_read_unavailable'|'native_read_busy'|'projection_rejected'|'complete') {
   if(Application.applicationId!=='ai.aglit.mobile.dev'||!['missing_module','skipped_binding','owner_guard_denied','native_read_unavailable','native_read_busy','projection_rejected','complete'].includes(stage))return;
+  if(!['complete','native_read_busy'].includes(stage))delete latest.memoryStatus;
   latest.memoryObservation={stage,available:stage!=='missing_module',count:Math.min(10000,(latest.memoryObservation?.count ?? 0)+1),at:Date.now()};
   persist();
 }
