@@ -4,6 +4,7 @@ import { ArrowUp, Folder } from 'lucide-react';
 import type { ToolOutput } from '@aglit-ai/types';
 import { p1_systemTools } from '../../../generated/tool-client';
 import { Dialog } from '../../Dialog';
+import { MiddleEllipsis } from '../../ui/MiddleEllipsis';
 import { browseProject, directoryCompletionQuery, projectName, projectSeparator, type ProjectDirectory } from './projectDirectory';
 
 const button = 'rounded-lg border border-neutral-200 px-3 py-2 text-xs text-neutral-900 disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-neutral-500';
@@ -124,7 +125,7 @@ export function ProjectDirectoryPicker({ employeeId, teamId, value, projects, pr
         <ul id={listId} role="listbox" aria-label="Folder suggestions" aria-busy={loading} className="max-h-56 overflow-y-auto rounded-lg border border-neutral-200">
           {suggestions.map((folder, index) => <li key={folder.path} id={listId + '-' + index} role="option" aria-selected={highlight === index}>
             <button type="button" disabled={saving} onPointerDown={event => event.preventDefault()} onClick={() => complete(folder.path)}
-              className={`flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm hover:bg-neutral-100 ${highlight === index ? 'bg-neutral-100' : ''}`}><Folder className="h-4 w-4 shrink-0" /><span className="truncate">{folder.name}</span></button>
+              className={`flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm hover:bg-neutral-100 ${highlight === index ? 'bg-neutral-100' : ''}`}><Folder className="h-4 w-4 shrink-0" /><MiddleEllipsis text={folder.name} className="flex-1" /></button>
           </li>)}
           {loading && <li role="presentation" className="p-3 text-xs text-neutral-500">Finding folders…</li>}
           {!loading && supported && !suggestions.length && <li role="presentation" className="p-3 text-xs text-neutral-500">No matching subfolders. You can still add the directory you entered.</li>}
