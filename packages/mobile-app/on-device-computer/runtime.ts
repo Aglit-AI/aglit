@@ -138,7 +138,10 @@ export class OnDeviceComputer {
   setSsh(ssh?: import('./employeeTool').MobileEmployeeTool['ssh']) { this.ssh = ssh; }
   private sharedModels?: MobileSharedCodexModels;
   setSharedModels(models?: MobileSharedCodexModels) {
-    if (this.sharedModels === models) return;
+    if (this.sharedModels === models) {
+      this.adapter.refreshNativeMemoryServices();
+      return;
+    }
     this.sharedModels = models;
     this.adapter.refreshNativeMemoryServices();
     if (this.modelSelection?.useModelProxy) {

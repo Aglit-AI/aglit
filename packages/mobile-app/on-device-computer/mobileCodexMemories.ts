@@ -288,16 +288,20 @@ export function createMobileCodexMemories(getContext:()=>NativeDeviceAssetContex
   const watch=(namespace:string,snapshot:()=>Promise<NativeSnapshot>,isCurrent:()=>boolean)=>{
     const original=capture();let stopped=false;
     const stop=()=>{if(stopped)return;stopped=true;clearInterval(timer);subscription.remove();activeAbort?.abort();};
+    const alive=()=>{
+      if(stopped)return false;
+      try{current(original);if(isCurrent())return true;}catch{}
+      stop();return false;
+    };
     const attempt=()=>{
-      try{current(original);if(!isCurrent())throw denied();}
-      catch{stop();return;}
+      if(!alive())return;
       if(AppState.currentState==='active')void publish(namespace,snapshot).catch(()=>{});
     };
     const timer=setInterval(attempt,60_000);
     const subscription=AppState.addEventListener('change',state=>{
       if(state==='active')attempt();else activeAbort?.abort();
     });
-    attempt();return {stop,active:()=>!stopped};
+    attempt();return {stop,active:alive};
   };
   return {
     backend,
