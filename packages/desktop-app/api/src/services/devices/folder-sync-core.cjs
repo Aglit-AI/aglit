@@ -195,6 +195,9 @@ class FolderSyncCore {
             this.layoutErrors.set(key,error);continue;
           }
         }
+        // An unchanged persisted binding already has its directories and config.
+        // Keep validation and layout reconciliation above, then only rewrite the index.
+        if(existing && isDeepStrictEqual(existing.scope,scope) && isDeepStrictEqual(existing.folder,folder))continue;
         for(const dir of [location.source,location.state,location.recovery,location.blocks,location.logs]) await directory(dir);
         if(!existing&&folder.role==='follow')await atomic(location.receipt,JSON.stringify({files:{},initializing:true,...(folder.path?{import_local_files:true}:{})}));
         await atomic(location.config,JSON.stringify({version:1,profile:this.profile,employeeId:scope.employeeId,scope,folder}));
