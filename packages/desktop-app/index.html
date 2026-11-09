@@ -561,14 +561,7 @@
         }
       })();
     </script>
-    <script type="module">
-      // Keep this entry independent of the application's failed import graph.
-      if (import.meta.hot) {
-        const retry = () => window.__AGLIT_RETRY_FAILED_STARTUP__?.();
-        import.meta.hot.on('vite:afterUpdate', retry);
-        import.meta.hot.dispose(() => import.meta.hot.off('vite:afterUpdate', retry));
-      }
-    </script>
+    <script type="module" src="/src/startup-recovery.ts"></script>
     <script type="module" src="/src/main.tsx"></script>
 
     <script>
