@@ -15,7 +15,7 @@ const sections: Record<string,string[]> = {
   skills:['text'], skill:['skill_id','name','description','content','actions'],
   memories:['name','text','expected_text'],
 };
-export async function agentSettings(storage:FileStorageManager,args:Record<string,any>,assertCurrent:()=>Promise<unknown>) {
+export async function agentSettings(storage:FileStorageManager,args:Record<string,any>,assertCurrent:()=>Promise<unknown>,sharedMemoryOwner=false) {
   const {action,employee_id:employeeId,section} = args;
   const write=action==='update_agent_settings';
   if (!['get_agent_settings','update_agent_settings'].includes(action) || !sections[section] ||
@@ -28,6 +28,7 @@ export async function agentSettings(storage:FileStorageManager,args:Record<strin
   const original=await agents.getAgent(employeeId,{skipProviderHydration:true});
   if(!original)throw Error('Agent unavailable');
   if(!write&&section==='memories'&&(args.memory_query!==undefined||args.memory_path!==undefined)){
+    if(!sharedMemoryOwner)throw Error('Original memory account owner required');
     if(original.providerSettings?.chatProvider&&original.providerSettings.chatProvider!=='codex')throw Error('Codex memories unavailable');
     const backend=createCodexNativeMemoryBackend(createCodexMemoryAccountAuthority(storage));
     const controller=new AbortController();
@@ -84,5 +85,5 @@ export async function agentSettings(storage:FileStorageManager,args:Record<strin
       if(actual?.text!==args.text&&!(args.text.trim()===''&&!actual))throw Error('Saved memory could not be verified');
     }
   }
-  return {action,success:true,employeeId,...value,...(section==='memories'?{sharedMemorySupported:!agent.providerSettings?.chatProvider||agent.providerSettings.chatProvider==='codex'}:{})};
+  return {action,success:true,employeeId,...value,...(section==='memories'?{sharedMemorySupported:sharedMemoryOwner&&(!agent.providerSettings?.chatProvider||agent.providerSettings.chatProvider==='codex')}:{})};
 }
