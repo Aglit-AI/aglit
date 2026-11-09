@@ -265,7 +265,7 @@ async function enforceTotalCap(
 
 export async function runDevLogJanitorOnce(): Promise<void> {
   // The owner-wide macOS diagnostic budget applies to production and development.
-  if (process.platform === 'darwin') enforceAglitLogBudget();
+  if (process.platform === 'darwin') await enforceAglitLogBudget();
   if (process.env.AGLIT_DISABLE_DEV_LOG_JANITOR === '1') return;
   // CLI diagnostics also accumulate when production task agents run development tools.
   // Keep this separate from the dev-only helper-log policy below.

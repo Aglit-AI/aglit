@@ -1467,7 +1467,7 @@ const rotateLogWithRetention = (
 
   cleanupArchivedLogs(parsed.dir, `${parsed.name}${parsed.ext}`, options.retentionWindowMs);
   if (process.platform === 'darwin') {
-    try { require('../shared/diagnostic-log-budget.cjs').enforceAglitLogBudget(); }
+    try { void require('../shared/diagnostic-log-budget.cjs').enforceAglitLogBudget().catch(() => {}); }
     catch { /* Diagnostics must not interrupt the running application. */ }
   }
 };
@@ -1896,6 +1896,9 @@ try {
 
   Object.assign(console, log.functions);
   protectConsoleOutput(console, []);
+  // Computer Use starts its own API path; diagnostic retention must start on
+  // this common logger path too. The janitor is idempotent across later startup.
+  startDevLogJanitor();
 
   try {
     const targetFile = log.transports.file.getFile();
