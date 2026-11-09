@@ -15,9 +15,11 @@ class NativeCacheTests(unittest.TestCase):
         self.root, self.build, self.ndk = base / "source", base / "build", base / "ndk"
         self.build.mkdir()
         self.ndk.mkdir()
-        self.source = self.root / "scripts/mobile/compiler.py"
-        self.source.parent.mkdir(parents=True)
-        self.source.write_text("original compiler")
+        for name in cache.ANDROID_BUILD_INPUTS:
+            source = self.root / name
+            source.parent.mkdir(parents=True, exist_ok=True)
+            source.write_text("original input " + name)
+        self.source = self.root / "scripts/mobile/build-codex-embed.py"
         native = self.root / "packages/mobile-app/native/codex/src/lib.rs"
         native.parent.mkdir(parents=True)
         native.write_text("original native implementation")
@@ -59,6 +61,22 @@ class NativeCacheTests(unittest.TestCase):
         kotlin.write_text("corrected Kotlin")
         self.assertEqual(signature, self.key())
         self.assertTrue(cache.load_cache(self.build, "arm64-v8a", self.key()))
+
+    def test_browser_and_ios_changes_reuse_native_outputs(self):
+        signature = self.seed()
+        for name in ("scripts/mobile/folder-sync-browser/entry.mjs",
+                     "scripts/mobile/export-staging-ios-file-signed.py"):
+            source = self.root / name
+            source.parent.mkdir(parents=True, exist_ok=True)
+            source.write_text("changed unrelated tool")
+        self.assertEqual(signature, self.key())
+        self.assertTrue(cache.load_cache(self.build, "arm64-v8a", self.key()))
+
+    def test_codex_memory_patch_input_invalidates_native_outputs(self):
+        signature = self.seed()
+        (self.root / "scripts/codex/native-memory-service.rs").write_text("changed native patch")
+        self.assertNotEqual(signature, self.key())
+        self.assertFalse(cache.load_cache(self.build, "arm64-v8a", self.key()))
 
     def test_native_source_change_invalidates_without_rewriting_record(self):
         signature = self.seed()

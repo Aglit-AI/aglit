@@ -69,7 +69,7 @@ class TransitionTests(unittest.TestCase):
 
     def test_reconstruction_matches_the_real_v1_filesystem_signature(self):
         self.assertEqual(self.old, cache.input_signature(
-            self.root, self.build, self.ndk, self.environment, self.commands))
+            self.root, self.build, self.ndk, self.environment, self.commands, legacy=True))
 
     def test_browser_change_is_explicitly_proved_while_original_key_is_preserved(self):
         p = self.root / "scripts/mobile/folder-sync-browser/entry.mjs"
