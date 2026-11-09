@@ -12,7 +12,7 @@ export function PhoneFolderSyncSettings({ employeeId, folders, sourceInventoryKn
   const load = async () => { setPhone(await (await phoneFolderSync()).list(employeeId)); setError(''); };
   useEffect(() => {
     let alive = true;
-    const refresh = (change?: PhoneSyncChange) => { if (alive && change?.employeeId === employeeId) { setPhone(change.folders); return; } if (alive && phoneSyncAvailable()) void phoneFolderSync().then(service => service.list(employeeId)).then(value => { if (alive) setPhone(value); }).catch(() => { if (alive) setError('Couldn’t load phone copies. Try again.'); }); };
+    const refresh = (change?: PhoneSyncChange) => { if (alive && change?.employeeId === employeeId) { setPhone(change.folders); return; } if (alive && phoneSyncAvailable()) void phoneFolderSync().then(service => service.list(employeeId)).then(value => { if (alive) setPhone(value); }).catch(failure => { if (alive) setError(failure instanceof Error ? failure.message : 'Couldn’t load phone copies. Try again.'); }); };
     const bridgeChanged = () => { setAvailable(phoneSyncAvailable()); refresh(); };
     const unsubscribe = subscribePhoneSync(refresh); refresh();
     window.addEventListener('aglit-mobile-computers-changed', bridgeChanged);

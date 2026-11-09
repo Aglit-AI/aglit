@@ -283,7 +283,7 @@ export const Dialog = memo(function Dialog({
           <ResponsiveOverlaySurface
             mobileSheet={mobileSheet}
             unstyled={variant !== 'default'}
-            className={`relative w-full flex flex-col overflow-hidden ${containerBaseClasses} ${mobilePage ? '!h-[100dvh] !max-h-[100dvh] !rounded-none !border-0 !shadow-none !ring-0 bg-white' : ''} ${
+            className={`relative w-full flex flex-col overflow-hidden ${containerBaseClasses} ${mobilePage ? '!rounded-none !border-0 !shadow-none !ring-0 bg-white' : ''} ${
               compactFullscreen
                 ? 'h-full max-w-none rounded-none'
                 : mobileSheet
@@ -291,7 +291,10 @@ export const Dialog = memo(function Dialog({
                   : maxWidthClass
             } ${className || ''} pointer-events-auto`.trim()}
             style={{
-              maxHeight: compactFullscreen
+              height: mobilePage ? viewportSize.height : undefined,
+              maxHeight: mobilePage
+                ? viewportSize.height
+                : compactFullscreen
                 ? '100%'
                 : mobileSheet
                   ? `min(92dvh, ${Math.max(320, viewportSize.height - 12)}px)`

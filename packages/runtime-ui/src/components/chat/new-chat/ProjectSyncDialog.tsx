@@ -11,6 +11,10 @@ import { projectName } from './projectDirectory';
 const button = 'rounded-lg border border-neutral-200 px-3 py-2 text-xs text-neutral-900 disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-neutral-500';
 type Props = { employeeId: string; teamId?: string; teamName?: string; path: string; onClose(): void; onSaved(enabled: boolean): void };
 export function ProjectSyncDialog(props: Props) {
+  useEffect(() => {
+    // The composer must release the keyboard before this full-page dialog opens.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  }, []);
   if (isMobileNativeRuntimeView()) return <Dialog isOpen onClose={props.onClose} title={`Sync ${projectName(props.path)}`} maxWidth="lg"
     description="Projects sync automatically across your devices. Remove a project to stop syncing it.">
     <PhoneFolderSyncSettings employeeId={props.employeeId} folders={[]} sourceInventoryKnown={false} />

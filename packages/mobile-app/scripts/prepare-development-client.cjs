@@ -84,10 +84,7 @@ async function prepareInput(output, options = {}) {
     if (fs.existsSync(input)) fs.symlinkSync(input, path.join(appRoot, name));
   }
   fs.writeFileSync(path.join(appRoot, 'metro.config.js'),
-    `const config = require(${JSON.stringify(path.join(mobileSource, 'metro.config.js'))});\nconfig.projectRoot = __dirname;\nconfig.watchFolders = [...new Set([...(config.watchFolders || []), ${JSON.stringify(mobileSource)}])];\nasync function prepare(output, options = {}) {
-  return require('./mobile-preparation-lifecycle.cjs').createLifecycle().withPreparation(output, 'development-ios', () => prepareInput(output,options));
-}
-module.exports = config;\n`);
+    `const config = require(${JSON.stringify(path.join(mobileSource, 'metro.config.js'))});\nconfig.projectRoot = __dirname;\nconfig.watchFolders = [...new Set([...(config.watchFolders || []), ${JSON.stringify(mobileSource)}])];\nmodule.exports = config;\n`);
   const info = path.join(appRoot, 'ios/AglitAI/Info.plist');
   execFileSync('/usr/libexec/PlistBuddy', ['-c', `Set :CFBundleDisplayName ${preparedSettings.name}`, info]);
   for (const filename of [info, ...['NotificationService', 'VoiceLiveActivity']
@@ -183,6 +180,9 @@ with open(p,'wb') as f: plistlib.dump(info,f)
   fs.writeFileSync(path.join(output, 'metro.env'), [...metroEnv,
     `EXPO_PACKAGER_PROXY_URL=${preparedSettings.metroOrigin}`, 'EXPO_NO_DOTENV=1', ''].join('\n'), {mode: 0o600});
   return {output, appRoot, ...preparedSettings, nativeRef, sourceFiles: sources.length};
+}
+async function prepare(output, options = {}) {
+  return require('./mobile-preparation-lifecycle.cjs').createLifecycle().withPreparation(output, 'development-ios', () => prepareInput(output,options));
 }
 module.exports = {prepare, settings};
 if (require.main === module) {

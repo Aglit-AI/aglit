@@ -44,6 +44,11 @@ async function prepareStagingDependencies(){
  unchanged();
  return {kind:'aglit-staging-preparation-dependencies-v1',packageManager:'pnpm@'+version,sharpVersion:sharp.versions.sharp,pngBytes:png.length,pngSha256:hash(png),inputs:Object.fromEntries(inputs.map(x=>[x.name,hash(x.bytes)]))};
 }
+function stagingIosToolchainEnvironment(environment){
+ const env={...environment,LANG:'en_US.UTF-8',LC_ALL:'en_US.UTF-8',EXPO_NO_DOTENV:'1'};
+ require('./resolve-xcode.cjs').selectXcode(env);
+ return env;
+}
 async function main(action){
  if(process.platform!=='darwin'||!['build','testflight'].includes(action))throw Error('Native staging build or TestFlight action required');
  const git=(...a)=>execFileSync('git',a,{cwd:root,encoding:'utf8',timeout:20000}).trim();
@@ -79,7 +84,8 @@ async function main(action){
   const out=path.join(parent,'pipeline-'+context.run+'-'+context.attempt);
   await require('./prepare-staging-client.cjs').prepare(out,{sourceRef:context.source,build,platform:'ios',registration:config.registration});
   const source=path.join(out,'source'),mobile=path.join(source,'packages/mobile-app');
-  const env={...process.env};for(const line of fs.readFileSync(path.join(out,'staging.env'),'utf8').trim().split('\n')){const i=line.indexOf('=');env[line.slice(0,i)]=JSON.parse(line.slice(i+1));}
+  const stagingEnv={...process.env};for(const line of fs.readFileSync(path.join(out,'staging.env'),'utf8').trim().split('\n')){const i=line.indexOf('=');stagingEnv[line.slice(0,i)]=JSON.parse(line.slice(i+1));}
+  const env=stagingIosToolchainEnvironment(stagingEnv);
   const manager=require('../../../scripts/deploy/native-package-manager.cjs').nativePackageManager('pnpm',{env});
   run([manager.executable,...manager.args,'--filter','@aglit-ai/mobile-app...','install','--frozen-lockfile','--ignore-scripts'],source,env);
   run([process.execPath,'-e',"require('./scripts/mobile/prepare-build-source.cjs').prepareBuildSource(process.cwd())"],source,env);
@@ -101,5 +107,5 @@ async function main(action){
  process.argv=[process.execPath,path.join(__dirname,'deploy-ios.js'),...flags,'--output-dir',path.join(selected.out,'export')];await native.main();
  state.phase='internal-testflight-completed';fs.writeFileSync(journal,JSON.stringify(state,null,2),{mode:0o600});console.log('Pipeline completed staging internal TestFlight distribution');
 }
-module.exports={validateContext,validateReceipt,assertStagingAppIdentity,prepareStagingDependencies,main};
+module.exports={validateContext,validateReceipt,assertStagingAppIdentity,prepareStagingDependencies,stagingIosToolchainEnvironment,main};
 if(require.main===module)main(process.argv[2]).catch(e=>{console.error(e.message);process.exitCode=e.exitCode||1;});
