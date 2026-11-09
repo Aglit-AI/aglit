@@ -86,6 +86,7 @@ import {
   stopLocalSdkServer,
   type LocalSdkServerHandle,
 } from '../api/src/services/sdk/local-sdk-server';
+import { resolveLocalSdkUnixEndpoint } from '../api/src/services/sdk/local-sdk-endpoint';
 import { callLocalSdkIpc } from '@aglit-ai/sdk';
 import { applyBundledRuntimeOverrides, setRuntimeMode } from '../shared/runtime/runtime-env';
 import { assertIsolatedDevUserDataPath } from '../shared/user-data-isolation';
@@ -4044,7 +4045,7 @@ const resolveSdkConsentSocketPath = (): string => {
   }
   const ipcDir =
     process.env.AGLIT_SDK_IPC_DIR?.trim() || path.join(PathManager.getUserDataPath(), 'ipc');
-  return path.join(ipcDir, 'sdk-consent.sock');
+  return resolveLocalSdkUnixEndpoint(ipcDir, 'sdk-consent');
 };
 
 const resolveTrustedAppsPath = (): string => {
