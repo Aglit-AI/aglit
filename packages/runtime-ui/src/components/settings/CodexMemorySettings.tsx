@@ -1,12 +1,12 @@
 import { isMobileNativeRuntimeView, mobileNativeRuntimeBridge } from '../../api/private-native-runtime';
-import { useAgentSettingsAction } from './agent-settings-action';
+import { useAgentSettingsAction, type AgentMemoryView } from './agent-settings-action';
+import { SharedCodexMemoryBrowser } from './SharedCodexMemoryBrowser';
 import { useEffect, useState } from 'react';
-import { type RuntimeApi } from '@aglit-ai/types';
 import { CodexMemoryDocumentEditor } from './CodexMemoryDocumentEditor';
 
 export function CodexMemorySettings({ employeeId }: { employeeId: string }) {
   const agentSettingsAction = useAgentSettingsAction();
-  const [view, setView] = useState<RuntimeApi.GetAgentCodexMemoriesOutput>();
+  const [view, setView] = useState<AgentMemoryView>();
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [sharing, setSharing] = useState(false);
@@ -56,6 +56,7 @@ export function CodexMemorySettings({ employeeId }: { employeeId: string }) {
     {view?.status === 'empty' && <p role="status" className="text-sm text-neutral-500">No memory summaries yet.</p>}
     {view?.status === 'unavailable' && <p role="status" className="text-sm text-neutral-500">This app version doesn’t support viewing native Codex memories yet.</p>}
     {view?.status === 'unsupported' && <p role="status" className="text-sm text-neutral-500">Codex memories are available when this computer uses Codex.</p>}
+    {view?.sharedMemorySupported && <SharedCodexMemoryBrowser key={employeeId} employeeId={employeeId} refresh={attempt} />}
     {view?.documents.map(document => <section key={document.name} className="space-y-2 rounded-xl border border-neutral-200 p-4">
       <CodexMemoryDocumentEditor key={document.name} employeeId={employeeId} name={document.name} text={document.text} onSaved={() => setAttempt(value => value + 1)} />
     </section>)}

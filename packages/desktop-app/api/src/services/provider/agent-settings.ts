@@ -3,6 +3,8 @@ import { container } from 'tsyringe';
 import { EmployeeManagementService } from '../agent/employee-management-service';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { readAgentCodexMemories, updateAgentCodexMemory } from './codex-memory-view';
+import { createCodexNativeMemoryBackend } from './codex-federated-memories';
+import { createCodexMemoryAccountAuthority } from './codex-memory-account-authority';
 import { getAgentSkillsOverview } from '../skills/skills-service';
 import { clearAgentSkills, writeAgentSkills } from '../agent/agent-skills-storage';
 import { listGlobalSkillsForAgent, updateGlobalSkill } from '../skills/global-skills-service';
@@ -18,12 +20,22 @@ export async function agentSettings(storage:FileStorageManager,args:Record<strin
   const write=action==='update_agent_settings';
   if (!['get_agent_settings','update_agent_settings'].includes(action) || !sections[section] ||
       typeof employeeId!=='string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/.test(employeeId) ||
-      Object.keys(args).some(key=>!['action','employee_id','section','x_aglit_ai_tool_reason','x_aglit_ai_risk_score','x_aglit_ai_approval_request','x_aglit_ai_tool_approval_image',...(write?sections[section]:[])].includes(key)))
+      Object.keys(args).some(key=>!['action','employee_id','section','x_aglit_ai_tool_reason','x_aglit_ai_risk_score','x_aglit_ai_approval_request','x_aglit_ai_tool_approval_image',...(write?sections[section]:section==='memories'?['memory_query','memory_path']:[])].includes(key)))
     throw Error('Invalid or unknown agent settings input');
+  if(args.memory_query!==undefined&&args.memory_path!==undefined)throw Error('Choose memory search or read');
   await assertCurrent();
   const agents=container.resolve(EmployeeManagementService);
   const original=await agents.getAgent(employeeId,{skipProviderHydration:true});
   if(!original)throw Error('Agent unavailable');
+  if(!write&&section==='memories'&&(args.memory_query!==undefined||args.memory_path!==undefined)){
+    if(original.providerSettings?.chatProvider&&original.providerSettings.chatProvider!=='codex')throw Error('Codex memories unavailable');
+    const backend=createCodexNativeMemoryBackend(createCodexMemoryAccountAuthority(storage));
+    const controller=new AbortController();
+    const result=await backend(args.memory_path===undefined?'search':'read',{version:1,query:args.memory_path===undefined?
+      {queries:[args.memory_query],path:null,max_results:50,context_lines:2}:{path:args.memory_path,max_lines:1000,max_tokens:20000}},controller.signal);
+    await assertCurrent();
+    return {action,success:true,employeeId,status:'available',documents:[],sharedMemorySupported:true,shared:result};
+  }
   if(write && section==='overview')throw Error('Agent overview is read-only');
   if(write) {
     const operations={name:'updateAgentName',prompt:'updateAgentSystemPrompt',approvals:'updateAgentApprovalSettings',skills:'updateAgentSkills',skill:'updateAgentSkill',memories:'updateAgentCodexMemory'} as const;
@@ -72,5 +84,5 @@ export async function agentSettings(storage:FileStorageManager,args:Record<strin
       if(actual?.text!==args.text&&!(args.text.trim()===''&&!actual))throw Error('Saved memory could not be verified');
     }
   }
-  return {action,success:true,employeeId,...value};
+  return {action,success:true,employeeId,...value,...(section==='memories'?{sharedMemorySupported:!agent.providerSettings?.chatProvider||agent.providerSettings.chatProvider==='codex'}:{})};
 }
