@@ -2,7 +2,7 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const {review,verifyPublication}=require('./mac-store-review.cjs');
 const candidate={appId:'6754395814',bundleId:'ai.aglit.mobile',version:'5.0.101',build:'11',sourceCommit:'a'.repeat(40),sha256:'b'.repeat(64),file:'/owned/Aglit.pkg'};
-function fixture({unresolved=false,deny=false,unknownCreate=false,queued=false,queuedState='WAITING_FOR_REVIEW',previousBuild='10',previousPlatform='MAC_OS',unknownCancel=false}={}){
+function fixture({unresolved=false,deny=false,unknownCreate=false,queued=false,queuedState='WAITING_FOR_REVIEW',previousBuild='10',previousPlatform='MAC_OS',unknownCancel=false,withdrawnState='CANCELED'}={}){
  const version={type:'appStoreVersions',id:'version-1',attributes:{platform:'MAC_OS',versionString:candidate.version,releaseType:'MANUAL',appStoreState:'PREPARE_FOR_SUBMISSION'},relationships:{build:{data:null}}};
  let submission=unresolved?{type:'reviewSubmissions',id:'review-old',attributes:{state:'UNRESOLVED_ISSUES'}}:null;
  const items=unresolved?[{relationships:{appStoreVersion:{data:{id:version.id}}}},{relationships:{subscriptionVersion:{data:{id:'preserve-subscription'}}}}]:[];
@@ -24,7 +24,7 @@ function fixture({unresolved=false,deny=false,unknownCreate=false,queued=false,q
    if(p==='/v1/reviewSubmissions'){submission={type:'reviewSubmissions',id:'review-new',attributes:{state:'READY_FOR_REVIEW'}};if(unknownCreate)throw Error('transport lost');return {data:submission};}
    if(p==='/v1/reviewSubmissionItems'){items.push({relationships:{appStoreVersion:{data:{id:version.id}}}});return {data:{id:'item-1'}};}
    if(p==='/v1/reviewSubmissions/review-old'&&body.data.attributes.canceled===true){
-    oldReview.attributes.state='CANCELED';
+    oldReview.attributes.state=withdrawnState;
     version.attributes.appStoreState='DEVELOPER_REJECTED';
     items.length=0;
     if(unknownCancel)throw Error('transport lost');
@@ -56,6 +56,13 @@ test('approved Mac pipeline cancels only the older queued review and confirms it
  assert.deepEqual(f.writes.map(x=>x.p),['/v1/reviewSubmissions/review-old','/v1/appStoreVersions/version-1/relationships/build','/v1/reviewSubmissions','/v1/reviewSubmissionItems','/v1/reviewSubmissions/review-new']);
  assert.equal((await review({...f,...approvedReplacement})).reused,true);
  assert.equal(f.writes.length,5);
+});
+test('Apple COMPLETE after withdrawal reopens the exact Mac version for replacement',async()=>{
+ const f=fixture({queued:true,withdrawnState:'COMPLETE'});
+ const result=await review({...f,...approvedReplacement});
+ assert.equal(result.state,'WAITING_FOR_REVIEW');
+ assert.equal(result.build,candidate.build);
+ assert.deepEqual([...f.intents],['cancel-previous-review','attach-build','create-submission','attach-version','submit-review']);
 });
 test('replacement protects newer, other-platform, unrelated, and unauthorized reviews',async()=>{
  for(const [f,pattern,authorize] of [

@@ -15,14 +15,21 @@ const pending=new Set(['WAITING_FOR_REVIEW','IN_REVIEW','PENDING_DEVELOPER_RELEA
 const editable=new Set(['PREPARE_FOR_SUBMISSION','READY_FOR_REVIEW','DEVELOPER_REJECTED','REJECTED','METADATA_REJECTED']);
 
 async function waitForCancellation(read,submissionId,versionId){
- for(let attempt=0;attempt<20;attempt++){
+ // Apple can spend several minutes processing a withdrawal.
+ for(let attempt=0;attempt<120;attempt++){
   const submission=(await read('/v1/reviewSubmissions/'+submissionId)).data;
   need(submission?.id===submissionId&&submission.attributes?.platform==='MAC_OS','Original Mac review cancellation is unconfirmed');
-  if(submission.attributes.state==='CANCELED'){
+  // Apple reports a processed withdrawal as COMPLETE with a Developer Rejected version.
+  const submissionState=submission.attributes.state;
+  if(['CANCELED','COMPLETE'].includes(submissionState)){
    const version=(await read('/v1/appStoreVersions/'+versionId+'?include=build')).data;
+   if(submissionState==='COMPLETE'){
+    need(state(version)==='DEVELOPER_REJECTED','Completed Mac review does not confirm withdrawal');
+    return version;
+   }
    if(editable.has(state(version)))return version;
-  }else need(['WAITING_FOR_REVIEW','CANCELING'].includes(submission.attributes.state),'Original Mac review cancellation is unconfirmed');
-  if(attempt<19)await delay(3000);
+  }else need(['WAITING_FOR_REVIEW','CANCELING'].includes(submissionState),'Original Mac review cancellation is unconfirmed');
+  if(attempt<119)await delay(5000);
  }
  throw Error('Mac review cancellation is still pending; reconcile the original submission before retrying');
 }
