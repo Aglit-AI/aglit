@@ -4,6 +4,8 @@ export type PrivateDeviceTransportEnv = {
   AGLIT_DEPLOYMENT_MODE?: string;
   AGLIT_REVERSE_RELAY?: { fetch(request: Request): Promise<Response> };
   AGLIT_DEVICE_TRANSPORT?: string;
+  DEV_REMOTE_ACCESS_DEVICE_ID?: string;
+  DEV_REMOTE_ACCESS_ORIGIN?: string;
   /** Deployment-owned ports, never caller-provided destinations. */
   AGLIT_PRIVATE_DEVICE_PORTS?: Record<string, number>;
   /** Non-production operator configuration only. Verified HTTPS Tailscale Serve origins. */
@@ -60,6 +62,22 @@ export const privateDevicePort = (env: PrivateDeviceTransportEnv, deviceId: stri
   return port!;
 };
 
+/** Preserve the exact local route already selected after device authorization.
+ * Other devices, origins and environments retain their configured transport. */
+function isConfiguredLocalDevelopmentRequest(env: PrivateDeviceTransportEnv, deviceId: string, request: Request): boolean {
+  const localDevice = env.DEV_REMOTE_ACCESS_DEVICE_ID?.trim();
+  if (env.ENVIRONMENT !== 'development' || !localDevice || deviceId !== localDevice ||
+      !env.DEV_REMOTE_ACCESS_ORIGIN?.trim()) return false;
+  try {
+    const configured = new URL(env.DEV_REMOTE_ACCESS_ORIGIN.trim());
+    const destination = new URL(request.url);
+    return configured.protocol === 'http:' && configured.hostname === '127.0.0.1' &&
+      Boolean(configured.port) && configured.pathname === '/' && !configured.search &&
+      !configured.hash && !configured.username && !configured.password &&
+      !destination.username && !destination.password && destination.origin === configured.origin;
+  } catch { return false; }
+}
+
 /** No public fallback or redirects: a private routing failure stays a failure. */
 export const fetchDeviceRequest = async (
   env: PrivateDeviceTransportEnv,
@@ -74,6 +92,7 @@ export const fetchDeviceRequest = async (
     const headers=new Headers(upstream.headers);headers.delete('host');headers.set('x-aglit-relay-device-id',deviceId);
     return env.AGLIT_REVERSE_RELAY.fetch(new Request(url,new Request(upstream,{headers,redirect:'manual'})));
   }
+  if (isConfiguredLocalDevelopmentRequest(env, deviceId, request)) return fetch(request, options);
   const developmentOrigin = developmentTailscaleOrigin(env, deviceId);
   if (developmentOrigin) {
     const original = new URL(request.url);
