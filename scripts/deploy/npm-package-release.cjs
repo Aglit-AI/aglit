@@ -109,6 +109,24 @@ async function pairRuntime(manifest, revision, manifestFile, channel = 'stable')
   const readiness = require('./npm-runtime-readiness.cjs');
   const scoped = manifest.aglitDesktopRuntimeEnvironmentsVersion === 1;
   need(!scoped || platforms.length === 2, 'RELEASE_ENVIRONMENT_PLATFORM_PAIR_REQUIRED');
+  if (Object.hasOwn(manifest.bin || {}, 'aglit-staging')) {
+    need(channel === 'staging' && scoped && Object.keys(manifest.bin).length === 1 && manifest.bin['aglit-staging'] === 'bin/aglit.cjs' &&
+      JSON.stringify(manifest.os) === '["darwin","win32"]' && JSON.stringify(manifest.cpu) === '["arm64","x64"]', 'RELEASE_STAGING_ONLY_MANIFEST');
+    need(!Object.hasOwn(manifest, 'aglitDesktopRuntimeVersions') && process.env.AGLIT_CLI_STAGING_RUNTIME_VERSIONS === undefined, 'RELEASE_STAGING_ONLY_PRODUCTION_PINS');
+    const identity = require(path.join(path.dirname(manifestFile), 'src/environment.cjs')).current('staging').identity;
+    const version = require('./package-release-version.cjs').packageVersion(root, 'desktop-app', revision, true);
+    const selected = platforms.map(platform => require('./npm-runtime-contract.cjs').runtimeVersion(version, platform, undefined, identity));
+    const results = await Promise.allSettled(platforms.map((platform,index) => readiness.qualifiedVersion(platform, selected[index])));
+    const runtimeFailures = results.flatMap((result,index) => result.status === 'fulfilled' ? [] : [{platform:platforms[index],environment:'staging',reason:/^NPM_RUNTIME_[A-Z_]+$/.test(result.reason?.code || result.reason?.message || '') ? (result.reason.code || result.reason.message) : 'NPM_RUNTIME_UNAVAILABLE'}]);
+    if (runtimeFailures.length) throw Object.assign(Error('RELEASE_STAGING_RUNTIME_NOT_QUALIFIED'), {code:'RELEASE_STAGING_RUNTIME_NOT_QUALIFIED',runtimeFailures});
+    const staging = results.map(result => result.value);
+    need(staging.every((runtime,index) => runtime.sourceCommit === revision && runtime.platform === platforms[index] && runtime.runtimeVersion === selected[index] &&
+      runtime.aglitDesktopEnvironment && Object.keys(runtime.aglitDesktopEnvironment).length === Object.keys(identity).length &&
+      Object.keys(identity).every(key => runtime.aglitDesktopEnvironment[key] === identity[key])), 'RELEASE_ENVIRONMENT_RUNTIME_SOURCE_MISMATCH');
+    manifest.aglitDesktopRuntimeEnvironments = {staging:Object.fromEntries(staging.map(runtime => [runtime.platform === 'mac' ? 'darwin-arm64' : 'win32-x64',runtime.runtimeVersion]))};
+    fs.writeFileSync(manifestFile, JSON.stringify(manifest, null, 2) + '\n');
+    return;
+  }
   let runtimes;
   if (channel === 'staging') {
     // Immutable selectors only: staging must never move a runtime channel tag.
