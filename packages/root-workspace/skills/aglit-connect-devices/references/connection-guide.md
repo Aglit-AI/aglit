@@ -37,7 +37,7 @@ Windows releases can require explicit unsigned-release acceptance. Explain the i
 
 ## Connect through Console
 
-Successful registration returns a direct Console link as `employeeUrl` in JSON output. Use that actual URL and deployment origin rather than fabricating a domain or device/employee ID. Open it on the controller and sign into the owning account. Complete any requested security-code challenge through the supported UI.
+Successful registration returns a direct Console link as `employeeUrl` in JSON output. Use that actual URL and deployment origin rather than fabricating a domain or device/employee ID. On a signed-in controller, prefer `aglit web` below to open the owning account with device verification completed. A browser opened manually retains the normal sign-in and security-code flow.
 
 On a configured local installation, these commands open Console or inspect accessible computers:
 
@@ -61,6 +61,46 @@ aglit disable
 
 Closing the Desktop window leaves Aglit running in the background. Explicitly quitting from its tray/menu stops the app. A sleeping, offline, or stopped computer may require local attention.
 
+## Open an authenticated browser from the CLI
+
+On an already signed-in, enrolled computer with Anywhere Access enabled:
+
+```sh
+aglit web
+# Local source Dev:
+aglit-dev web
+# Installed staging:
+aglit-staging web
+```
+
+The CLI environment selects the endpoint; do not pass a server URL. The command
+opens the normal browser, restores the existing Aglit account login and completes
+device verification automatically. Existing Google-based native logins work even
+when they predate saved browser-session cookies. First-time account login,
+required passkeys, native consent and local access approval remain in force.
+
+The enrolled computer signs a one-use encrypted handoff that expires after two
+minutes. Its private device key stays on that computer. The browser creates its
+own encryption/signing keys and receives the existing device-authorized enrollment
+needed for E2E sessions. In Console, select another trusted enrolled device and
+verify its live desktop. Use the WebRTC viewer for authorized visual control,
+including the existing keyboard, pointer and device toolbar controls. Confirm a
+harmless action with visible readback before claiming input works.
+
+For programmatic work on supported Macs, run `aglit ssh list`, then
+`aglit ssh DEVICE_ID --command "hostname"`. Use the registered device ID, not
+the employee ID or OS hostname. The CLI resolves the target's trusted enrolled key;
+do not request a fingerprint or disable host verification. Over that existing
+authorized SSH connection, discover the installed Aglit SDK and employee identity,
+then invoke the same canonical tool actions used by MCP. The plugin supplies
+instructions; it does not add an SDK, MCP connection, device trust or permissions.
+
+Check the installed `--help` and compatible native runtime. Dev acceptance for
+this implementation covered signed-out Windows browser login, Eglit live viewing,
+switching to Agle without another pairing code, and Mac-to-Mac SSH. Package or
+plugin inclusion alone does not establish that an older installed runtime supports
+these commands. Offline targets still need their existing service restored.
+
 ## Phones, simulators, and other peripherals
 
 After enrolling the control host, use the [device integration guide](device-integration.md) for discovery and assignment, iOS simulator keyboard/idb setup, Android USB authorization, and registering a vendor app or localhost device UI. These capabilities require the corresponding installed runtime schema and adapters. They do not imply standalone iOS, Android, or IoT computer enrollment.
@@ -73,27 +113,26 @@ On each Mac, after enrollment:
 
 ```sh
 aglit ssh status --json
-aglit ssh on
 ```
 
-Only enable SSH when requested. On the target, obtain its device ID and SHA-256 identity fingerprint from local status or another trusted channel. On the controller:
+SSH follows the existing OS-approved Anywhere Access setting. On the controller, select an enrolled registered device:
 
 ```sh
 aglit ssh list
-aglit ssh DEVICE_ID --fingerprint VERIFIED_SHA256
+aglit ssh DEVICE_ID
 ```
 
-Replace both placeholders with verified target values. The CLI expects the fingerprint as 64 lowercase hexadecimal characters. Discovery is for selection; independently verify the identity before connecting.
+Replace DEVICE_ID with the exact registered device ID, not an employee ID or hostname. The command resolves and verifies its key from account Personal enrollment automatically. Missing enrollment or a key mismatch fails closed.
 
 For an authorized, harmless identity check:
 
 ```sh
-aglit ssh DEVICE_ID --fingerprint VERIFIED_SHA256 --command "hostname"
+aglit ssh DEVICE_ID --command "hostname"
 ```
 
 If the target requires an Anywhere Access security code, connect interactively and enter the code displayed on that target. Codes are not printed in its terminal. The prompt requires a logged-in graphical desktop session. Do not turn off two-factor access to work around a prompt.
 
-This path uses Aglit's authenticated private transport; it does not require router port forwarding or enabling macOS System Remote Login. Preserve strict host verification. Disable SSH on a computer with `aglit ssh off` when the user requests it.
+This path uses Aglit's authenticated private transport; it does not require router port forwarding or enabling macOS System Remote Login. Preserve strict host verification. Disable Anywhere Access in local user settings, retaining its OS approval boundary, when the user requests disabling SSH.
 
 ## Troubleshooting
 

@@ -1,0 +1,120 @@
+import { createCipheriv, randomBytes, randomUUID, sign } from 'node:crypto';
+import { readRemoteDeviceIdentity } from '../api/src/services/remote/remote-device-identity';
+import type { RemoteSessionService } from '../api/src/services/remote/remote-session-service';
+
+type Dependencies = {
+  profile: string;
+  origin(): string;
+  account(): Promise<{ userId: string; email: string; headers: Record<string, string> }>;
+  device(): Promise<{ deviceId: string; ownerId: string; enabled: boolean }>;
+  sessionTransfer(): Promise<{ sessionId: string; csrfToken: string }>;
+  sessions: RemoteSessionService;
+  open(url: string): Promise<void>;
+};
+
+/** Legacy source aliases are the same original private Dev Worker (see
+ * scripts/dev/private-dev-origins.cjs), not a newly selected account server. */
+export function resolveComputerUseWebOrigin(environment: string, apiOrigin: string,
+  appOrigin: string, selected: string | null, sourceDevelopment: boolean) {
+  apiOrigin = new URL(apiOrigin).origin;
+  if (!['production','dev','staging'].includes(environment)) throw Error('CLI environment required');
+  if (selected) {
+    if (new URL(selected).origin !== apiOrigin) throw Error('Selected account server differs');
+    return new URL(selected).origin;
+  }
+  const expected = environment === 'dev' ? 'https://dev.aglit.ai' :
+    environment === 'staging' ? 'https://staging.aglit.ai' : new URL(appOrigin).origin;
+  const legacyDev = sourceDevelopment && environment === 'dev' &&
+    ['https://console.aglit.app','http://127.0.0.1:58887'].includes(apiOrigin);
+  const hostedEnvironment = /^(?:(?:api|console)\.)?(dev|staging)\.aglit\.ai$/.exec(new URL(apiOrigin).hostname)?.[1];
+  if ((environment === 'dev' || environment === 'staging') && apiOrigin !== expected && !legacyDev ||
+      environment === 'production' && hostedEnvironment)
+    throw Error('CLI and local runtime account environments differ');
+  return expected;
+}
+
+/** Older native Google logins predate persisted app-session cookies. Complete
+ * the ordinary account-provider flow rather than treating session transfer as
+ * available for every authenticated request. Its passkey/admission gates remain
+ * authoritative, and no provider token enters the browser handoff. */
+export async function transferComputerUseWebSession(
+  current: { user: { id: string; email: string; provider: string }; tokens: { accessToken: string };
+    publicApiSession?: { sessionId: string } },
+  request: (route: string, body: Record<string, unknown>, method?: 'GET' | 'POST') => Promise<any>,
+) {
+  if (current.publicApiSession?.sessionId || current.user.provider !== 'google')
+    return request('/users/me/session-transfer', {});
+  const result = await request('/users/create-with-oauth', {
+    provider: 'google', accessToken: current.tokens.accessToken,
+  }, 'POST');
+  if (result.user?.id !== current.user.id ||
+      result.user?.email?.trim().toLowerCase() !== current.user.email.trim().toLowerCase() ||
+      !result.sessionId || !result.csrfToken)
+    throw Error('Complete the existing account verification before opening Aglit web');
+  return { sessionId: result.sessionId, csrfToken: result.csrfToken };
+}
+
+/** Protected native bootstrap transport. Only the authenticated local SDK may
+ * invoke this; account/session credentials and pairing codes never enter tools,
+ * native command results, logs, URL queries or the remote relay in plaintext. */
+export async function openComputerUseWeb(deps: Dependencies) {
+  const origin = new URL(deps.origin()).origin;
+  if (!origin.startsWith('https://')) throw Error('Aglit web requires the selected HTTPS account origin');
+  const account = await deps.account(), device = await deps.device();
+  if (!device.enabled || device.ownerId !== account.userId || !device.deviceId)
+    throw Error('Sign in as this computer owner and enable Anywhere Access before running aglit web');
+  const transfer = await deps.sessionTransfer();
+  if (!transfer.sessionId || !transfer.csrfToken) throw Error('Sign in to this environment before running aglit web');
+  const handoffHeaders = { Cookie: 'aglit_session_id=' + encodeURIComponent(transfer.sessionId),
+    'X-AGLIT-CSRF': transfer.csrfToken };
+
+  const identity = await readRemoteDeviceIdentity(deps.profile);
+  const clientInstanceId = randomUUID(), expiresAt = Date.now() + 120000;
+  const challenge = await deps.sessions.ensurePendingChallenge({
+    userEmail: account.email, clientInstanceId,
+    deviceFingerprint: deps.sessions.computeDeviceFingerprint(account.email, undefined, clientInstanceId),
+    deviceLabel: 'Aglit web (local CLI)',
+  });
+  const pending = (await deps.sessions.getPendingChallengesForUser(account.email, true))
+    .find(value => value.challengeId === challenge.challengeId);
+  if (!pending?.code) throw Error('Local browser approval unavailable');
+  const key = randomBytes(32), iv = randomBytes(12);
+  const payload = JSON.stringify({ version: 1, origin, expiresAt, deviceId: device.deviceId,
+    account: account.email.trim().toLowerCase(), clientInstanceId, challengeId: challenge.challengeId,
+    code: pending.code, identityFingerprint: identity.fingerprint,
+    sessionId: transfer.sessionId, csrfToken: transfer.csrfToken });
+  const cipher = createCipheriv('aes-256-gcm', key, iv);
+  cipher.setAAD(Buffer.from(origin));
+  const ciphertext = Buffer.concat([cipher.update(payload, 'utf8'), cipher.final(), cipher.getAuthTag()]).toString('base64url');
+  const envelope = { deviceId: device.deviceId, ciphertext, iv: iv.toString('base64url'), expiresAt };
+  const signature = sign('RSA-SHA256', Buffer.from(JSON.stringify([
+    'aglit-web-handoff-v1', origin, envelope.deviceId, envelope.ciphertext, envelope.iv, expiresAt,
+  ])), identity.key).toString('base64');
+  // Resolve the account path on the same selected origin; never accept a CLI server override.
+  const endpoint = new URL('/api/users/me/web-handoff', origin);
+  const response = await fetch(endpoint, { method: 'POST', headers: {
+    ...handoffHeaders, Origin: origin, 'Content-Type': 'application/json',
+  }, body: JSON.stringify({ ...envelope, signature }), redirect: 'error', signal: AbortSignal.timeout(15000) });
+  if (!response.ok) throw Error('Browser authorization failed (' + response.status + ')');
+  const receipt = await response.json() as { ticket: string; expiresAt: number };
+  if (!/^[A-Za-z0-9_-]{43}$/.test(receipt.ticket) || receipt.expiresAt !== expiresAt)
+    throw Error('Invalid browser handoff response');
+  const cleanup = async () => {
+    await fetch(new URL(endpoint.pathname + '/' + receipt.ticket, origin), { method: 'DELETE',
+      headers: { ...handoffHeaders, Origin: origin }, redirect: 'error', signal: AbortSignal.timeout(10000) }).catch(() => undefined);
+  };
+  // Normal producer lifecycle retires an unopened encrypted handoff; no cleanup job.
+  const timer = setTimeout(() => { void cleanup(); }, 125000); timer.unref();
+  const current = await deps.account(), currentDevice = await deps.device();
+  if (deps.origin() !== origin || current.userId !== account.userId || current.email !== account.email ||
+      currentDevice.deviceId !== device.deviceId || !currentDevice.enabled) {
+    clearTimeout(timer); await cleanup(); throw Error('Account or device changed during browser authorization');
+  }
+  const url = new URL('/', origin);
+  url.searchParams.set('desktopWeb', '1');
+  url.hash = new URLSearchParams({ ticket: receipt.ticket, key: key.toString('base64url') }).toString();
+  key.fill(0);
+  try { await deps.open(url.href); }
+  catch { clearTimeout(timer); await cleanup(); throw Error('Unable to open authenticated Aglit web'); }
+  return { opened: true, url: new URL('/devices/' + encodeURIComponent(device.deviceId), origin).href };
+}

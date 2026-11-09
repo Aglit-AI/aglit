@@ -148,8 +148,8 @@ Obtain `device_id` and `identity_fingerprint` locally or through an already trus
 channel. On the connecting Mac:
 
 ```sh
-aglit ssh DEVICE_ID --fingerprint VERIFIED_SHA256
-aglit ssh DEVICE_ID --fingerprint VERIFIED_SHA256 --command 'uname -s'
+aglit ssh DEVICE_ID
+aglit ssh DEVICE_ID --command 'uname -s'
 ```
 
 SSH has no independent setup flag. Change Anywhere Access in local user settings

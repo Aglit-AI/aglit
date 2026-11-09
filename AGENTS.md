@@ -14,6 +14,8 @@ than creating another endpoint or copying credentials.
 
 ## Browser development and control
 
+- For authorized cross-computer work, run aglit web (aglit-dev web for Dev or aglit-staging web for staging) to open that environment with the local signed-in account and completed device verification, then use the Console WebRTC UI proxy for visual control when needed. On supported Macs, use aglit ssh list, then aglit ssh DEVICE_ID --command COMMAND; enrolled device trust resolves automatically. The target is a registered device ID, not an employee ID or hostname. Through an existing authorized SSH connection, use the installed Aglit SDK to discover the real employee and invoke the same canonical tool actions as MCP. Check installed help/runtime support and preserve account scope, E2E, native approvals and required authentication. 
+
 - Use https://dev.aglit.ai with normal sign-in and the Console for browser-based development and device control. Preserve the selected device, account and existing approval boundaries.
 
 ## Computer-use tool preference and recovery

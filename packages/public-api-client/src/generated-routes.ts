@@ -432,6 +432,10 @@ export interface GeneratedPublicApiRoutes {
 };
     output: components['schemas']['GenericObject'];
   };
+  '/users/auth/web-handoff/redeem': {
+    input: components['schemas']['GenericObject'];
+    output: components['schemas']['GenericObject'];
+  };
   '/users/create-with-oauth': {
     input: components['schemas']['PublicApiCreateUserWithOAuthRequest'];
     output: components['schemas']['PublicApiCreateUserWithOAuthResponse'];
@@ -601,6 +605,16 @@ export interface GeneratedPublicApiRoutes {
   "accessTokenExpiresAt"?: unknown;
 };
   };
+  '/users/me/web-handoff': {
+    input: components['schemas']['GenericObject'];
+    output: components['schemas']['GenericObject'];
+  };
+  '/users/me/web-handoff/:ticket': {
+    input: {
+  "ticket": string;
+};
+    output: components['schemas']['GenericObject'];
+  };
   '/users/oauth/meta/exchange': {
     input: {};
     output: components['schemas']['GenericObject'];
@@ -736,6 +750,10 @@ export interface GeneratedPublicApiRoutes {
   "success": boolean;
 };
   };
+  '/auth/web-handoff/redeem': {
+    input: components['schemas']['GenericObject'];
+    output: components['schemas']['GenericObject'];
+  };
   '/me/delete-account': {
     input: {};
     output: components['schemas']['GenericObject'];
@@ -829,6 +847,16 @@ export interface GeneratedPublicApiRoutes {
   "refreshToken"?: unknown;
   "accessTokenExpiresAt"?: unknown;
 };
+  };
+  '/me/web-handoff': {
+    input: components['schemas']['GenericObject'];
+    output: components['schemas']['GenericObject'];
+  };
+  '/me/web-handoff/:ticket': {
+    input: {
+  "ticket": string;
+};
+    output: components['schemas']['GenericObject'];
   };
   '/remote-access/api/devices/:deviceId/chats/:sessionId/remote-desktop/realtime/agents/:employeeId/orchestration': {
     input: {
@@ -1536,6 +1564,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     responseKind: 'json',
     requestBodyKeys: ["ticket","credential"],
   },
+  '/users/auth/web-handoff/redeem': {
+    pathTemplate: '/users/auth/web-handoff/redeem',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: [],
+  },
   '/users/create-with-oauth': {
     pathTemplate: '/users/create-with-oauth',
     method: 'POST',
@@ -1744,6 +1780,22 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     responseKind: 'json',
     requestBodyKeys: null,
   },
+  '/users/me/web-handoff': {
+    pathTemplate: '/users/me/web-handoff',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: [],
+  },
+  '/users/me/web-handoff/:ticket': {
+    pathTemplate: '/users/me/web-handoff/:ticket',
+    method: 'DELETE',
+    methods: ["DELETE"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
   '/users/oauth/meta/exchange': {
     pathTemplate: '/users/oauth/meta/exchange',
     method: 'POST',
@@ -1896,6 +1948,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     responseKind: 'json',
     requestBodyKeys: ["sessionId","csrfToken","accessToken","refreshToken","accessTokenExpiresAt"],
   },
+  '/auth/web-handoff/redeem': {
+    pathTemplate: '/auth/web-handoff/redeem',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'root',
+    responseKind: 'json',
+    requestBodyKeys: [],
+  },
   '/me/delete-account': {
     pathTemplate: '/me/delete-account',
     method: 'POST',
@@ -2044,6 +2104,22 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     pathTemplate: '/me/session-transfer',
     method: 'GET',
     methods: ["GET"],
+    target: 'root',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
+  '/me/web-handoff': {
+    pathTemplate: '/me/web-handoff',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'root',
+    responseKind: 'json',
+    requestBodyKeys: [],
+  },
+  '/me/web-handoff/:ticket': {
+    pathTemplate: '/me/web-handoff/:ticket',
+    method: 'DELETE',
+    methods: ["DELETE"],
     target: 'root',
     responseKind: 'json',
     requestBodyKeys: null,

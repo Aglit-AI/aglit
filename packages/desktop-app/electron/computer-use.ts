@@ -229,6 +229,29 @@ export function initializeComputerUse(setup: NativeSetup): void {
       case 'ssh-connect': return sshTunnels(storage).connect(input as { device_id: string; identity_fingerprint: string });
       case 'ssh-exchange': return sshTunnels(storage).exchangeOutgoing({ tunnel_id: input.tunnel_id, sequence: Number(input.sequence), data: input.data, eof: input.eof === 'true' });
       case 'ssh-close': await sshTunnels(storage).closeOutgoing(input.tunnel_id); return { closed: true };
+      case 'open-web': {
+        const { openComputerUseWeb, resolveComputerUseWebOrigin, transferComputerUseWebSession } = await import('./computer-use-web');
+        return openComputerUseWeb({ profile, origin: () => resolveComputerUseWebOrigin(input.environment, getPublicApiBaseUrl(), getAppBaseUrl(), selectedAccountServerOrigin(), Boolean(development)), account,
+          device: async () => {
+            const config = await settings.getSettings();
+            const owner = await storage.get<{ userId: string; deviceId: string }>('computer-use', 'registration-owner');
+            return { deviceId: config.remoteAccessDeviceId || '', ownerId: owner?.userId || '',
+              enabled: config.enableAnywhereAccess === true && owner?.deviceId === config.remoteAccessDeviceId };
+          },
+          sessionTransfer: async () => {
+            await account();
+            const data = await storage.get<UnifiedOAuthStorage>(OAuthStorageHelper.STORAGE_KEY, 'sessions');
+            const current = data && OAuthStorageHelper.getExplicitCurrentSession(data);
+            if (!current) throw Error('Sign in to Aglit before opening the web');
+            const result = await transferComputerUseWebSession(current, publicRequest);
+            const owner = await account();
+            if (owner.userId !== current.user.id || owner.email !== current.user.email)
+              throw Error('Account changed during browser authorization');
+            return result;
+          },
+          sessions: container.resolve(RemoteSessionService), open: url => shell.openExternal(url),
+        });
+      }
       case 'status': return status();
       case 'window': {
         const previous = headed;

@@ -22,3 +22,5 @@ so an installed archive does not rely on repository-relative files or runtime do
 `public-skills.json` records the bundled publication. Update these copies, package
 allowlist and repository discovery together when publishing a new public skill version.
 Package inclusion is separate from adoption by an already-running installed runtime.
+
+For authorized remote work, use `aglit web` (`aglit-dev web` for local Dev, `aglit-staging web` for staging) to open the existing account with device verification completed. Select a trusted device in Console for WebRTC UI control. On supported Macs, `aglit ssh list` and `aglit ssh DEVICE_ID --command "hostname"` resolve enrolled trust automatically; the target is a registered device ID. Use the installed SDK over an authorized SSH connection for the same canonical actions as MCP. See the bundled Connect devices skill and its connection guide for account, runtime and approval requirements.

@@ -17,6 +17,8 @@ Inspect repository instructions, existing dev commands, devices, live services a
 
 Explain that coherent commits will be pushed to `dev` and visual proof published in one rolling PR. Default-branch merging and production deployment are separate actions. This explanation is not a new confirmation gate for already-authorized reversible work. Obtain missing authorization before enrolling a device, altering network access policy, exposing a public service or performing a protected account/OS action.
 
+For an already signed-in enrolled controller, use `aglit web` (`aglit-dev web` for source Dev or `aglit-staging web` for staging) to open Console with account and device verification completed. The CLI environment selects the endpoint. Use Console WebRTC for authorized visual control, or `aglit ssh list` then `aglit ssh DEVICE_ID --command COMMAND` on supported Macs. SSH resolves enrolled device trust automatically; DEVICE_ID is not an employee ID or hostname. Over an existing authorized SSH connection, use the installed SDK and actual employee identity for the same canonical actions as MCP. Preserve passkeys, native approvals and E2E. See [Connect devices](../aglit-connect-devices/SKILL.md) for requirements.
+
 ## Establish private hot reload
 
 Verify each original host, account, repository and selected device. Honor the repository's canonical source location. For Aglit enrollment/access only, use [Connect devices](https://github.com/Aglit-AI/aglit-plugin/blob/main/skills/aglit-connect-devices/SKILL.md) when needed; inspect installed tools rather than invent CLI operations. Network reachability does not grant application authorization.

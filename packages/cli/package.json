@@ -5,7 +5,8 @@
   "license": "UNLICENSED",
   "type": "commonjs",
   "bin": {
-    "aglit": "bin/aglit.cjs"
+    "aglit": "bin/aglit.cjs",
+    "aglit-dev": "bin/aglit-dev.cjs"
   },
   "files": [
     "bin",

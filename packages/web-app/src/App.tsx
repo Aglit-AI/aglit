@@ -1,3 +1,4 @@
+import { DesktopWebPage } from '../../runtime-ui/src/pages/DesktopWebPage';
 import { detectMobileEmbed } from '../../runtime-ui/src/utils/mobileEmbed';
 import { NativeAppLinkHandoff } from '../../runtime-ui/src/components/NativeAppLinkHandoff';
 import { nativeAppRouteLink } from '../../runtime-ui/src/utils/nativeAppLinks';
@@ -515,6 +516,7 @@ function App() {
     }} />;
   }
 
+  if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('desktopWeb') === '1') return <DesktopWebPage />;
   if (typeof window !== 'undefined' && window.location.pathname === '/app-welcome') return <AppWelcomePage />;
   const nativeHost=typeof window!=='undefined'&&window.location.origin===APP_ORIGIN&&
     getCustomerLocalSetupBridge()&&!new URLSearchParams(window.location.search).has('cloud')&&

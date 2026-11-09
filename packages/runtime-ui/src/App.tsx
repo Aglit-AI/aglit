@@ -1,3 +1,4 @@
+import { DesktopWebPage } from './pages/DesktopWebPage';
 import { useMobileFolderSync } from './services/mobile-folder-sync';
 import { NativeAppLinkHandoff } from './components/NativeAppLinkHandoff';
 import { nativeAppRouteLink } from './utils/nativeAppLinks';
@@ -197,6 +198,7 @@ export default function App(props: AppProps = {}) {
   const [privateNativeSurface] = useState(() =>
     Boolean(mobileNativeRuntimeBridge()) || isPrivateNativeRuntimeView()
   );
+  if (typeof window !== 'undefined' && !privateNativeSurface && !isElectronDesktopContext() && new URLSearchParams(window.location.search).get('desktopWeb') === '1') return <DesktopWebPage />;
   if (privateNativeSurface) return <><AppShell {...props} remoteScoped={false} /><RemoteAccountSettings /></>;
   // Hosted entry pages share employee authentication and never bootstrap a local desktop.
   const isHostedBrowser =
