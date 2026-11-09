@@ -36,16 +36,16 @@ export function PhoneFolderSyncSettings({ employeeId, folders, sourceInventoryKn
   return <section className="space-y-3 border-t border-neutral-200 pt-5" aria-label="Phone file synchronization" data-native-employee-matches={isMobileNativeRuntimeView() ? employeeId === mobileNativeRuntimeEmployeeId() : undefined}>
     <h4 className="text-sm font-semibold">Files on this phone</h4>
     <p className="text-xs leading-5 text-neutral-600">Keep a writable offline copy in Files → aglit-ai. Edits sync with your other computers while Aglit is active and connected. Temporary failures retry automatically while Aglit is active and connected. Each account keeps its own copies.</p>
-    {error && <div className="flex items-center justify-between"><span className="text-xs">Phone sync</span><ProjectSyncStatus name="Phone sync" status="blocked" message={error} busy={busy} onCheck={()=>void perform(load)} /></div>}
+    {error && <div className="flex flex-wrap items-center justify-between"><span className="text-xs">Phone sync</span><ProjectSyncStatus name="Phone sync" status="blocked" message={error} busy={busy} onCheck={()=>void perform(load)} /></div>}
     {rows.map(({ source, local }) => {
       const folder = source ?? { id: local!.id, name: local!.name, enabled: false };
       const projectId=source?.account_group_id??local?.account_group_id;
       return <div key={folder.id} className="space-y-2 py-2">
-        <div className="flex items-center justify-between gap-2"><p className="text-xs font-semibold">{folder.name}</p>
+        <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-xs font-semibold">{folder.name}</p>
           <ProjectSyncStatus name={folder.name} status={local?.status??'pending'} message={local?.message} busy={busy} onCheck={local?()=>void perform(async()=>{await(await phoneFolderSync()).run();}):source?.connection?()=>void perform(async()=>{await(await phoneFolderSync()).add(employeeId,source);}):undefined} />
         </div>
         {sourceInventoryKnown && !source && <p className="text-xs text-neutral-600">This computer is not currently sharing this folder. Its phone copy is retained.</p>}
-        {local && <p className="text-xs text-neutral-500">Files  aglit-ai  {folder.name}</p>}
+        {local && <p className="text-xs text-neutral-500">Files → aglit-ai → {folder.name}</p>}
         <div className="flex flex-wrap gap-2">
           {!!local?.conflict_paths?.length && <button type="button" className={button} disabled={busy || !local.enabled} onClick={() => void perform(async () => { await (await phoneFolderSync()).resolve(employeeId, local.id, local.conflict_paths!); })}>Resolve using this phone's files</button>}
           {projectId && <button type="button" className={button} disabled={busy} onClick={()=>setConfirmRemoval(projectId)}>Remove project</button>}

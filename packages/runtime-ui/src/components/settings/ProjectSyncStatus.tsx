@@ -12,11 +12,11 @@ export function ProjectSyncStatus({name='Project sync',status='pending',message,
     /changed during read|file changed|source changed/i.test(message??'')?'A file changed during synchronization. Your edits are kept and will be retried.':
     /verification|pairing|authenticate|sign in/i.test(message??'')?'The source connection needs verification. Open Aglit on that device.':
     message?'The last sync attempt could not finish. Your local files are kept.':'This project is waiting for its next sync pass.';
-  return <details className="relative inline-block text-left">
-    <summary aria-label={`${name}: ${label}. Show sync status`} title={label} className={`inline-flex min-h-11 min-w-11 cursor-pointer list-none items-center justify-center rounded-lg focus-visible:outline focus-visible:outline-2 ${space||conflict||status==='blocked'?'text-amber-700':current?'text-emerald-700':'text-neutral-600'}`}>
+  return <details className="relative min-w-0 max-w-full text-left open:basis-full open:w-full">
+    <summary aria-label={`${name}: ${label}. Show sync status`} title={label} className={`ml-auto flex h-11 w-11 cursor-pointer list-none items-center justify-center rounded-lg focus-visible:outline focus-visible:outline-2 ${space||conflict||status==='blocked'?'text-amber-700':current?'text-emerald-700':'text-neutral-600'}`}>
       <Icon aria-hidden="true" className={`h-4 w-4 ${syncing?'animate-spin':''}`} /><span className="sr-only">{label}</span>
     </summary>
-    <div className="w-64 max-w-[80vw] space-y-2 rounded-xl border border-neutral-200 bg-white p-3 text-xs text-neutral-700 shadow-lg">
+    <div className="w-full max-w-full space-y-2 rounded-xl border border-neutral-200 bg-white p-3 text-xs text-neutral-700 shadow-lg">
       <p className="font-semibold">{label}</p><p>{reason}</p>
       {!current&&!conflict&&<p>Sync retries automatically while Aglit is active and connected.</p>}
       {onCheck&&<button type="button" disabled={busy} onClick={onCheck} className="min-h-11 underline disabled:opacity-50">Check now</button>}
