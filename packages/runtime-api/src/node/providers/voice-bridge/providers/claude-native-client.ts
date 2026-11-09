@@ -76,7 +76,7 @@ export function createClaudeNativeVoiceClient(options: ClaudeNativeVoiceOptions)
   const abort = () => close();
   const send = (data: string | Uint8Array) => {
     if (closed || !initialized || socket.readyState !== 1) throw Error('Claude voice is not ready');
-    if (socket.bufferedAmount + data.length > MAX_BUFFER) {
+    if (socket.bufferedAmount + (typeof data === 'string' ? new TextEncoder().encode(data).length : data.byteLength) > MAX_BUFFER) {
       fail('Claude voice backpressure limit reached');
       throw Error('Claude voice backpressure limit reached');
     }

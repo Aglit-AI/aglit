@@ -1,6 +1,6 @@
 import { resamplePcm16 } from './audio';
 import { CodexSideband } from './codex-sideband';
-import { createClaudeUpstream, type ClaudeSpeech } from './providers/claude';
+import { createClaudeNativeUpstream, type ClaudeNativeAccountTransport } from './providers/claude-native-upstream';
 import { createGeminiUpstream } from './providers/gemini';
 import type { VoiceUpstream, VoiceUpstreamHandlers } from './providers/types';
 import { createXaiUpstream } from './providers/xai';
@@ -14,7 +14,7 @@ export type TranslatedVoiceRequest = {
 } & (
   | { provider: 'grok' | 'xai'; authorization: string; voice?: string; voiceGender?: 'feminine' | 'masculine'; url?: string }
   | { provider: 'gemini'; apiKey: string; voice?: string; url?: string }
-  | { provider: 'claude'; apiKey: string; model?: string; speech: ClaudeSpeech; fetchImpl?: typeof fetch }
+  | { provider: 'claude'; account: ClaudeNativeAccountTransport; voice?: string; model?: string }
 );
 
 /**
@@ -37,8 +37,8 @@ export function connectTranslatedVoice(request: TranslatedVoiceRequest) {
     },
   };
   const upstream: VoiceUpstream = request.provider === 'claude'
-    ? createClaudeUpstream({
-      apiKey: request.apiKey, model: request.model, speech: request.speech, fetchImpl: request.fetchImpl, signal: request.signal, handlers,
+    ? createClaudeNativeUpstream({
+      ...request.account, voice: request.voice, model: request.model, signal: request.signal, handlers,
     })
     : request.provider === 'gemini'
       ? createGeminiUpstream({ apiKey: request.apiKey, voice: request.voice, url: request.url, signal: request.signal, handlers })
