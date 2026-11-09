@@ -55,7 +55,7 @@ async function main({ quiet = false } = {}) {
     conflictSource = declaration.getText(tree);
     source = source.replace(conflictImport, conflictSource);
   }
-  const sourceHash = crypto.createHash('sha256').update(source).update(conflictSource).update(fs.readFileSync(path.join(path.dirname(core), 'folder-sync-document.cjs'))).update(fs.readFileSync(path.join(__dirname, 'folder-sync-browser/adapters.mjs'))).update(fs.readFileSync(path.join(__dirname, 'folder-sync-browser/entry.mjs'))).digest('hex');
+  const sourceHash = crypto.createHash('sha256').update(source).update(conflictSource).update(fs.readFileSync(path.join(path.dirname(core), 'folder-sync-document.cjs'))).update(fs.readFileSync(path.join(__dirname, 'folder-sync-browser/adapters.mjs'))).update(fs.readFileSync(path.join(__dirname, 'folder-sync-browser/crypto.cjs'))).update(fs.readFileSync(path.join(__dirname, 'folder-sync-browser/globals.mjs'))).update(fs.readFileSync(path.join(__dirname, 'folder-sync-browser/entry.mjs'))).digest('hex');
   for (const [from, to] of lines) {
     if (!source.includes(from)) throw Error('Shared sync adapter boundary changed: ' + from);
     source = source.replace(from, to);
@@ -66,7 +66,7 @@ async function main({ quiet = false } = {}) {
   const result = await esbuild.build({ entryPoints: [path.join(__dirname, 'folder-sync-browser/entry.mjs')], bundle: true, write: false,
     format: 'esm', platform: 'browser', target: 'safari16', minify: true, legalComments: 'eof',
     inject: [path.join(__dirname, 'folder-sync-browser/globals.mjs')],
-    define: { 'process.platform': '"win32"', 'process.getuid': 'undefined' },
+    define: { 'process.platform': '"win32"', 'process.getuid': 'undefined', 'process.env': '{}' },
     plugins: [{ name: 'shared-folder-sync', setup(build) {
       build.onResolve({ filter: /^(?:buffer\/|@noble\/hashes\/sha256|fflate|@automerge\/automerge)$/ }, args => {
         if (args.pluginData?.phoneDependency) return;

@@ -1,15 +1,7 @@
 import { Buffer } from 'buffer/';
-import { sha256 } from '@noble/hashes/sha256';
 import { deflateSync, Inflate } from 'fflate';
 export { Buffer };
-export const crypto = {
-  randomUUID: () => globalThis.crypto.randomUUID(),
-  createHash(algorithm) {
-    if (algorithm !== 'sha256') throw Error('Unsupported sync digest');
-    let input;
-    return { update(bytes) { input = typeof bytes === 'string' ? Buffer.from(bytes) : bytes; return this; }, digest(format) { const hash = Buffer.from(sha256(input)); return format ? hash.toString(format) : hash; } };
-  },
-};
+export { default as crypto } from './crypto.cjs';
 const normalize = value => {
   const parts = [];
   for (const part of value.split('/')) { if (!part || part === '.') continue; if (part === '..') parts.pop(); else parts.push(part); }
