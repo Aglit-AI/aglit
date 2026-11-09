@@ -112,15 +112,13 @@ export function SessionParticipantsTab({ sessionId, employeeId, deviceId, taskId
       {error ? <p role="alert" className="text-xs text-red-600">{error}</p> : null}
       {notice ? <p role="status" className="text-xs text-neutral-600">{notice}</p> : null}
       <div className="max-h-56 space-y-1.5 overflow-y-auto">
-        {creatorEmail ? (
-          <div className="flex items-center justify-between gap-3 rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2">
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2">
             <div className="min-w-0">
-              <div className="truncate text-xs font-medium">{participantDisplayName(creatorEmail)}</div>
-              <div className="truncate text-[11px] text-neutral-500">{creatorEmail}</div>
+              <div className="truncate text-xs font-medium">{creatorEmail ? participantDisplayName(creatorEmail) : 'Creator not recorded'}</div>
+              {creatorEmail ? <div className="truncate text-[11px] text-neutral-500">{creatorEmail}</div> : null}
             </div>
             <span className="rounded-full bg-neutral-950 px-2 py-1 text-[10px] font-semibold text-white">Creator</span>
           </div>
-        ) : null}
         {invitedEmails.length ? invitedEmails.map(value => (
           <div key={value} className="flex items-center justify-between gap-2 rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2">
             <div className="min-w-0"><div className="truncate text-xs font-medium">{participantDisplayName(value)}</div>
