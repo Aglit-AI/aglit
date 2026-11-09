@@ -130,6 +130,8 @@ export function MobileProviderAccountSettings({ employeeId }: { employeeId: stri
     </label>}
     {!localAccountControls && <p className="text-sm text-neutral-500">Save a local model to manage this phone’s provider accounts.</p>}
     </>}
+    {connection?.available && connection.native_voice === true &&
+      <p role="status" className="text-xs text-emerald-700">Voice supported</p>}
     </CustomerProviderModelSelection>
     {useModelProxy && catalog && !accounts.length && <p role="status" className="text-sm text-neutral-500">No shared model connections are available.</p>}
     {busy && <p role="status" className="text-sm text-neutral-500">Checking model settings…</p>}

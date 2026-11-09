@@ -127,6 +127,8 @@ export function ProviderModelSelector({ employeeId, provider, model, onChange, c
           .map(value => <option key={value.id} value={value.id}>{value.name}</option>)}
       </select>
     </label>
+    {account?.available && account.native_voice === true && account.models.some(value => value.provider === provider) &&
+      <p role="status" className={appearance === 'light' ? 'text-xs text-emerald-700' : 'text-xs text-emerald-300'}>Voice supported</p>}
     {apiKeyControls ?? (showAccountControls && !isMobileNativeRuntimeView() && <AccountApiKeySettings key={provider} appearance={appearance} provider={provider} model={model}
       onSaved={() => setAttempt(value => value + 1)} />)}
     </div>
