@@ -492,6 +492,7 @@ async function publishPackage(item, context, token, native, deferReadback = fals
   if (existing) return existing;
   try {
     const intentFile = path.join(item.directory, 'publication.json'), held = files.read(intentFile);
+    const intentBytes = Buffer.from(json({version: item.manifest.version, integrity: receipt.integrity, accepted: false}));
     let previous;
     if (held) {
       previous = JSON.parse(held.bytes);
@@ -500,7 +501,7 @@ async function publishPackage(item, context, token, native, deferReadback = fals
         const closedAttempts = require('./pipeline-publication-source-admission.cjs').assertClosedPublisherAttempts(context.admission);
         console.log(JSON.stringify({phase: 'npm-runtime-immutable-retry', version: item.manifest.version, closedAttempts}));
       }
-    } else files.exclusive(intentFile, json({version: item.manifest.version, integrity: receipt.integrity, accepted: false}));
+    } else files.exclusive(intentFile, intentBytes);
     if (!previous?.accepted) {
       context.assert(); unchangedPackage(item);
       fs.appendFileSync(config, '//registry.npmjs.org/:_authToken=' + token + '\n');
@@ -524,7 +525,14 @@ async function publishPackage(item, context, token, native, deferReadback = fals
         need(observed.dist.integrity === receipt.integrity, 'NPM_RUNTIME_PUBLIC_INTEGRITY');
         if (context.staging) require('./npm-package-release.cjs').registryMetadata({versions: {[observed.version]: observed}}, item.manifest, {integrity: receipt.integrity}, null);
       }
-      files.replace(intentFile, json({version: item.manifest.version, integrity: receipt.integrity, accepted: true}), files.read(intentFile));
+      const accepted = Buffer.from(json({version: item.manifest.version, integrity: receipt.integrity, accepted: true}));
+      if (process.platform === 'win32') {
+        require('./customer-controller-windows-custody.cjs').replacePrivateWindowsReceipt(intentFile, held?.sha256 ?? sha(intentBytes), accepted);
+      } else {
+        const current = files.read(intentFile);
+        need(current?.sha256 === (held?.sha256 ?? sha(intentBytes)), 'NPM_RUNTIME_UPLOAD_UNCERTAIN');
+        files.replace(intentFile, accepted, current);
+      }
       console.log(JSON.stringify({phase: 'npm-runtime-acknowledged', version: item.manifest.version, integrity: receipt.integrity}));
     }
     const published = {version: item.manifest.version, integrity: receipt.integrity};
