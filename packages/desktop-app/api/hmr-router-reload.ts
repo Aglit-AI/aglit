@@ -8,7 +8,9 @@ import type { RouterFactoryEntry } from './src/server';
 function fingerprint(file: string): string | null {
   try { return createHash('sha256').update(fs.readFileSync(file)).digest('hex'); }
   catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    const code = (error as NodeJS.ErrnoException).code;
+    // Atomic source synchronization also reports parent directory events.
+    if (code === 'ENOENT' || code === 'EISDIR') return null;
     throw error;
   }
 }
