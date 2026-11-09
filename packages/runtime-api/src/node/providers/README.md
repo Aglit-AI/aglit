@@ -53,3 +53,11 @@ proxy inference through their original device's private tunnel. Catalog entries
 carry `provider-credential` or `private-endpoint`; consumers never infer that
 choice from model names. Connection snapshots omit credential readers and their
 secret results. Account pools are optional and retain multiple account logins.
+
+## Native consumer voice accounts
+
+Claude consumer voice uses its authenticated PCM WebSocket and same-origin tool-result POST. Desktop composition uses Electron's native HTTP stack for the POST. Gemini consumer voice uses the Oxygen ProcessSession WebChannel named in Google's shipped client, including its current sandbox-named Google hostname; it is separate from the developer Live API. Native Ogg Opus output is decoded by the platform's bundled FFmpeg. The consumer Gemini protocol currently has no exposed client function-result registration; it must not be advertised as Gemini developer API tool parity.
+
+The original-device account setup mounts a probed voice-only connection through mountNativeConsumerVoiceAccount. It exposes no text models or exportable credential. The canonical p1_system model_proxy operations voice_profiles, connect_voice, select_voice and disconnect_voice manage the owner-scoped binding. Select an exact returned browser_profile and provider; select_voice takes the returned connection_id, or null to restore model-account voice. Text account selection is independent. Disconnect preserves the browser's login.
+
+The current desktop reader supports the original macOS Chrome profile. It verifies profile ownership and the provider's account subject, honors cookie expiry, and keeps credential decryption and authenticated requests on that device. Only profile/account identifiers and the explicit voice selection persist in Aglit. Revocation, account replacement or changed selection closes the existing call. Failed protected authentication is not automatically replayed. A rejected provider verification remains unavailable; expired binding grace, different accounts and developer API keys are not fallback credentials. Windows/browser variants and selectable consumer voice presets require separate implementation and acceptance.

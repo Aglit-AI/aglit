@@ -54,7 +54,7 @@ export async function mountNativeConsumerVoiceAccount(options: {
       async readNativeVoice() {
         const current = await read();
         return { ownerId: options.ownerId, provider: current.provider, accountId: current.accountId, revision: current.revision, voice: current.provider === 'claude' ? 'buttery' : 'default',
-          open(args) { return open(current, { ...args, voice: current.provider === 'claude' ? 'buttery' : 'default' }); } };
+          open(args) { return open(current, { ...args, signal: AbortSignal.any([args.signal, options.signal]), voice: current.provider === 'claude' ? 'buttery' : 'default' }); } };
       } };
   };
   const unmount = mountLocalModelConnection(options.ownerId, id, readConnection, options.signal);

@@ -1,3 +1,4 @@
+import { listConsumerVoiceProfiles, connectConsumerVoiceAccount, disconnectConsumerVoiceAccount, selectConsumerVoiceConnection } from '../../../../provider/consumer-voice-connections';
 import { readAgentModelCatalog, saveAgentModelSelection } from '../../../../provider/agent-model-settings';
 import { randomUUID } from 'node:crypto';
 import { container } from 'tsyringe';
@@ -10,6 +11,7 @@ import { getAppBaseUrl } from '../../../../../config/remote-config';
 import { prepareSelectedUserModelConnection } from '../../../../provider/model-connection-broker';
 
 const fields: Record<string, string[]> = {
+  voice_profiles: [], connect_voice: ['provider','browser_profile'], disconnect_voice: ['connection_id'], select_voice: ['connection_id'],
   catalog: ['employee_id','use_model_proxy','connection_id'],
   select: ['employee_id','provider','model_id','use_model_proxy','connection_id'],
   list: [], credentials: [], discover: ['endpoint_url'], save: ['endpoint_url','model_id','endpoint_id','name','select_model'],
@@ -48,7 +50,7 @@ async function discover(url: string) {
  * enter the tool contract; the local endpoint owns authentication. */
 async function performModelProxy(args: Record<string, any>) {
   const operation = args.model_action;
-  if (args.action === 'model_proxy_read' && !['list','credentials','catalog','discover'].includes(operation)) throw Error('Read-only model action required');
+  if (args.action === 'model_proxy_read' && !['list','credentials','catalog','discover','voice_profiles'].includes(operation)) throw Error('Read-only model action required');
   const allowed = fields[operation];
   const metadata = ['action','model_action','x_aglit_ai_tool_reason','x_aglit_ai_risk_score','x_aglit_ai_approval_request','x_aglit_ai_tool_approval_image'];
   if (!allowed || Object.keys(args).some(key => !metadata.includes(key) && !allowed.includes(key)))
@@ -59,6 +61,21 @@ async function performModelProxy(args: Record<string, any>) {
     const current = await currentModelOwner(storage);
     if (current.ownerId !== owner.ownerId || current.sessionId !== owner.sessionId) throw Error('Model account changed');
   };
+  if (operation === 'voice_profiles') return { action: 'model_proxy', voice_profiles: listConsumerVoiceProfiles(owner) };
+  if (operation === 'connect_voice') {
+    const connected = await connectConsumerVoiceAccount(storage, owner, { provider: args.provider, profileId: args.browser_profile }, assertOwner);
+    return { action: 'model_proxy', native_voice_connection: connected, snapshot: await (await userModelConnections(storage)).snapshot() };
+  }
+  if (operation === 'select_voice') {
+    if (args.connection_id !== null && typeof args.connection_id !== 'string') throw Error('Native voice account required');
+    await selectConsumerVoiceConnection(storage, owner, args.connection_id, assertOwner);
+    return { action: 'model_proxy', success: true };
+  }
+  if (operation === 'disconnect_voice') {
+    if (typeof args.connection_id !== 'string') throw Error('Original native voice account required');
+    await disconnectConsumerVoiceAccount(storage, owner, args.connection_id, assertOwner);
+    return { action: 'model_proxy', success: true, snapshot: await (await userModelConnections(storage)).snapshot() };
+  }
   const settings = container.resolve(SystemSettingsService);
   if (operation === 'catalog' || operation === 'select') {
     if (typeof args.employee_id !== 'string' || !args.employee_id) throw Error('Agent required');

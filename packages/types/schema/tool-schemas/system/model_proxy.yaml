@@ -7,8 +7,9 @@ $defs:
       action: {type: string, enum: [model_proxy, model_proxy_read]}
       model_action:
         type: string
-        enum: [list, credentials, discover, save, delete, configure, publish, register, catalog, select]
-        description: Manage the current signed-in owner's models on the addressed device. Custom endpoints run on that device and handle their own authentication. Detected accounts are proxyable by default. credentials lists account emails and credential storage locations without secrets; address each authorized device separately. register pins a verified device for proxying. Sharing never enables Anywhere Access.
+        enum: [list, credentials, discover, save, delete, configure, publish, register, catalog, select, voice_profiles, connect_voice, disconnect_voice, select_voice]
+        description: Manage the current signed-in owner's models on the addressed device. Custom endpoints run on that device and handle their own authentication. Detected accounts are proxyable by default. credentials lists account emails and credential storage locations without secrets; address each authorized device separately. register pins a verified device for proxying. Sharing never enables Anywhere Access. voice_profiles lists owner-matching original Chrome profiles; connect_voice verifies and mounts native consumer voice on this device without exporting credentials. select_voice chooses a connected native voice account independently of text models; null restores model-account voice. disconnect_voice preserves the original browser login.
+      browser_profile: {type: string, maxLength: 80, description: Exact original Chrome profile ID returned by voice_profiles. Native consumer voice only; no cookies or passwords enter tool arguments.}
       employee_id: {type: string}
       provider: {type: string}
       use_model_proxy: {type: boolean}
@@ -32,6 +33,22 @@ $defs:
       catalog_result: {type: object, additionalProperties: true}
       snapshot: {type: object, additionalProperties: true}
       anywhere_access: {type: object, additionalProperties: true}
+      voice_profiles:
+        type: array
+        items:
+          type: object
+          additionalProperties: false
+          required: [profile_id, name]
+          properties:
+            profile_id: {type: string}
+            name: {type: string}
+      native_voice_connection:
+        type: object
+        additionalProperties: false
+        required: [connection_id, provider]
+        properties:
+          connection_id: {type: string}
+          provider: {type: string, enum: [claude, gemini]}
       credentials:
         type: array
         items:

@@ -27,14 +27,17 @@ test('a probed free consumer voice account mounts without text models, remains o
     assert.equal(sockets, 1); assert.equal(local.length, 1);
     assert.equal(local[0].native_voice, true); assert.deepEqual(local[0].models, []);
     assert.equal((await readLocalModelConnections('other-owner')).length, 0);
-    const service = new ModelConnectionService({ ownerId: 'fixture-native-owner', scopeId: 'original-login', assertOwner,
+    let selectedVoice: string | null = account.connectionId;
+    const service = new ModelConnectionService({ ownerId: 'fixture-native-owner', scopeId: 'original-login', assertOwner, nativeVoiceConnection: async () => selectedVoice,
       state: async () => ({ revision: 1, preferred_connection_id: null, endpoints: [], published_models: [], pools: [] }) as any,
       local: () => readLocalModelConnections('fixture-native-owner'), remote: async () => { throw Error('No remote'); } });
-    const voice = await service.acquireNativeVoiceAccount(account.connectionId);
+    const voice = await service.acquireNativeVoiceAccount('local:codex');
     assert.equal(voice.provider, 'claude'); assert.equal(voice.voice, 'buttery');
     assert.deepEqual(await voice.headers(), {});
     assert.equal((await service.catalog()).data.length, 0);
     assert.equal(sockets, 1, 'catalog reads reuse this exact revision initialization proof');
+    selectedVoice = null; await assert.rejects(voice.assertCurrent);
+    selectedVoice = account.connectionId;
     revision = 'changed'; await assert.rejects(voice.assertCurrent);
     owner = false; await assert.rejects(() => service.acquireNativeVoiceAccount(account.connectionId));
     lifetime.abort(); assert.equal((await readLocalModelConnections('fixture-native-owner')).length, 0);

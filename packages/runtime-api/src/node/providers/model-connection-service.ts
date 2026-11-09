@@ -29,6 +29,7 @@ export type ModelCredentialInfo = { email: string | null; location: string; kind
 export type LocalModelConnection = ModelConnection & { credentialInfo?: ModelCredentialInfo; readNativeVoice?(): Promise<NativeConsumerVoiceBinding>; readCredential?(model: string, requestId?: string): Promise<ModelAccessCredential>; accountRevision?: string; expiresAt?: number; dispatch(body: ModelResponseRequest, signal: AbortSignal): Promise<ModelDispatch> };
 export type ModelConnectionDependencies = {
   ownerId: string;
+  nativeVoiceConnection?(): Promise<string | null>;
   employee?: {name: string; email: string};
   scopeId: string;
   assertOwner(): Promise<unknown>;
@@ -44,6 +45,10 @@ export class ModelConnectionService {
   }
   async assertCurrentOwner() { await this.deps.assertOwner(); }
   async acquireNativeVoiceAccount(connectionId?: string): Promise<NativeVoiceAccount> {
+    await this.deps.assertOwner();
+    const voicePreference = await this.deps.nativeVoiceConnection?.() ?? null;
+    if (voicePreference && !connectionId?.startsWith('local:voice:')) connectionId = voicePreference;
+    const assertVoicePreference = async () => { if ((await this.deps.nativeVoiceConnection?.() ?? null) !== voicePreference) throw unavailable(); };
     const state = await this.state();
     const local = await this.local();
     const nativeOnly = connectionId && local.find(value => value.id === connectionId && value.readNativeVoice && nativeVoiceAccountAvailable(value));
@@ -65,6 +70,7 @@ export class ModelConnectionService {
       const original = { provider: first.provider, accountId: first.accountId, revision: first.revision, voice: first.voice };
       const read = async () => {
         await this.deps.assertOwner();
+        await assertVoicePreference();
         const currentState = await this.state();
         if (currentState.preferred_connection_id !== state.preferred_connection_id || pool &&
             JSON.stringify(currentState.pools?.find(value => value.id === connectionId)) !== JSON.stringify(pool)) throw unavailable();
@@ -144,6 +150,7 @@ export class ModelConnectionService {
   }
   private accountLabel(connection?: LocalModelConnection) {
     if (!this.deps.employee) return connection?.name;
+    if (connection?.readNativeVoice && !connection.models.length) return this.deps.employee.name + "'s " + connection.name;
     const email = connection?.credentialInfo?.email ?? this.deps.employee.email;
     const label = this.deps.employee.name + "'s (" + email + ")";
     return connection?.credentialInfo?.kind === 'api_key' ? label + ' · ' + connection.name + ' API key' : label;
