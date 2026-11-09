@@ -1003,6 +1003,10 @@ async function submitToGooglePlay(artifactPath, track, options = {}) {
   const bundleSha256 = crypto.createHash('sha256').update(bundleData).digest('hex');
   const uploadBaseUrl = `https://androidpublisher.googleapis.com/upload/androidpublisher/v3/applications/${packageName}`;
   const finishUpload = startStage('mobile-android', 'play-upload');
+  const recordUploadTiming = status => {
+    try { finishUpload(status); }
+    catch { log('Could not retain the Play upload timing'); }
+  };
   try {
     const uploadResult = await googlePlayRequest(
       `${uploadBaseUrl}/edits/${editId}/bundles?uploadType=media`,
@@ -1014,9 +1018,9 @@ async function submitToGooglePlay(artifactPath, track, options = {}) {
       }
     );
     versionCode = verifiedBundleCode(uploadResult, bundleSha256);
-    finishUpload('succeeded');
+    recordUploadTiming('succeeded');
   } catch (uploadError) {
-    finishUpload('failed');
+    recordUploadTiming('failed');
     const errorMessage = uploadError instanceof Error ? uploadError.message : String(uploadError);
     const duplicateVersionMatch = errorMessage.match(/Version code\s+(\d+)\s+has already been used/i);
     if (!duplicateVersionMatch) {
