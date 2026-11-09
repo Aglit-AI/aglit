@@ -29,3 +29,13 @@ export const isLongLivedRemoteChatProxyRequest = (
     );
   }
 };
+
+/** Native voice may resume its admitted chat owner before WebRTC negotiation. */
+export const isNativeVoiceOfferProxyRequest = (method: string, requestUrl: string): boolean => {
+  if (method.toUpperCase() !== 'POST') return false;
+  try {
+    return /^\/(?:remote-access\/api\/|api\/)?chats\/[A-Za-z0-9._-]{1,128}\/voice\/offer$/.test(
+      new URL(requestUrl, 'http://127.0.0.1').pathname
+    );
+  } catch { return false; }
+};
