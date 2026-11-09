@@ -1,6 +1,6 @@
 import { normalizeEmployeeVoiceSettings } from '@aglit-ai/types';
 import { container } from 'tsyringe';
-import { EmployeeManagementService } from '../agent/employee-management-service';
+import type { EmployeeManagementService } from '../agent/employee-management-service';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { readAgentCodexMemories, updateAgentCodexMemory } from './codex-memory-view';
 import { createCodexNativeMemoryBackend } from './codex-federated-memories';
@@ -24,7 +24,7 @@ export async function agentSettings(storage:FileStorageManager,args:Record<strin
     throw Error('Invalid or unknown agent settings input');
   if(args.memory_query!==undefined&&args.memory_path!==undefined)throw Error('Choose memory search or read');
   await assertCurrent();
-  const agents=container.resolve(EmployeeManagementService);
+  const agents=container.resolve<EmployeeManagementService>('EmployeeManagementService');
   const original=await agents.getAgent(employeeId,{skipProviderHydration:true});
   if(!original)throw Error('Agent unavailable');
   if(!write&&section==='memories'&&(args.memory_query!==undefined||args.memory_path!==undefined)){

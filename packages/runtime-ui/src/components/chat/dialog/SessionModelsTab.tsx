@@ -57,14 +57,15 @@ export function SessionModelsTab({
   };
 
   return (
-    <div className="space-y-5 rounded-xl border border-slate-800/70 bg-slate-950/45 p-4">
+    <div className="space-y-5 rounded-xl border border-neutral-200 bg-white p-4">
       <div>
-        <h3 className="text-sm font-semibold text-slate-100">Models</h3>
-        <p className="mt-1 text-[12px] text-slate-400">
+        <h3 className="text-sm font-semibold text-neutral-950">Model</h3>
+        <p className="mt-1 text-[12px] text-neutral-600">
           Choose the provider and model used for new responses in this chat.
         </p>
       </div>
       <ProviderModelSelector
+        appearance="light"
         employeeId={employeeId}
         provider={provider}
         model={model}
@@ -82,15 +83,15 @@ export function SessionModelsTab({
         }}
       />
       {disabled && disabledReason ? (
-        <p className="text-[11px] text-slate-500">{disabledReason}</p>
+        <p className="text-[11px] text-neutral-500">{disabledReason}</p>
       ) : null}
-      {error ? <p className="text-[11px] text-rose-300">{error}</p> : null}
+      {error ? <p className="text-[11px] text-red-600">{error}</p> : null}
       <div className="flex justify-end">
         <button
           type="button"
           onClick={() => void save()}
           disabled={!valid || !dirty || disabled || saving || !provider || !model || !onChange}
-          className="rounded-md bg-sky-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-sky-500 disabled:opacity-50"
+          className="rounded-md bg-neutral-950 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-neutral-800 disabled:opacity-50"
         >
           {saving ? 'Saving…' : 'Save'}
         </button>

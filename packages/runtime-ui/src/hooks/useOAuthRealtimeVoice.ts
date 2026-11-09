@@ -224,7 +224,11 @@ export function useOAuthRealtimeVoice(
           await next.start(callbacks.current.deviceId);
         }
       } catch (cause) {
-        reportDevVoice('start-error', { message: cause instanceof Error ? cause.message : 'Unable to start voice' });
+        const failure = cause as { body?: { category?: unknown; nativeCode?: unknown } } | null;
+        const category = failure?.body?.category;
+        reportDevVoice('start-error', { message: cause instanceof Error ? cause.message : 'Unable to start voice',
+          category: typeof category === 'string' && ['unsupported','invalid_request','feature_disabled','authorization','not_found','timeout','cancelled','not_ready','native_error'].includes(category) ? category : 'unknown',
+          nativeCode: typeof failure?.body?.nativeCode === 'number' ? failure.body.nativeCode : null });
         if (call.current === next) {
           stop();
           setError(cause instanceof Error ? cause.message : 'Unable to start voice.');

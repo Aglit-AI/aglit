@@ -24,6 +24,12 @@ test('actual LiteLLM SDK: account rotation, streaming, translation, isolation an
     if (req.headers.authorization === 'Bearer expired-key') { res.writeHead(401, { 'content-type': 'application/json' }); res.end('{"error":{"message":"expired","type":"authentication_error"}}'); return; }
     if (body.model === 'wait') return;
     if (req.url?.endsWith('/chat/completions')) {
+      if (req.headers.authorization === 'Bearer xai-tools') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ id: 'chatcmpl_xai', object: 'chat.completion', created: 1, model: body.model,
+          choices: [{ index: 0, message: { role: 'assistant', content: null, tool_calls: [{ id: 'call_xai', type: 'function', function: { name: body.tools[0].function.name, arguments: '{"value":"ok"}' } }] }, finish_reason: 'tool_calls' }],
+          usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } })); return;
+      }
       if (body.stream) {
         res.writeHead(200, { 'content-type': 'text/event-stream' });
         const chunk = { id: 'chatcmpl_fixture', object: 'chat.completion.chunk', created: 1, model: body.model };
@@ -172,6 +178,18 @@ test('actual LiteLLM SDK: account rotation, streaming, translation, isolation an
     try { assert.equal(result.response.status, 200); const body = await result.response.json() as any;
       assert.equal(body.output[0].name, 'lookup'); assert.equal(body.output[0].namespace, 'functions');
       assert.ok(seen[seen.length - 1].body.tools.length > 0);
+    } finally { await result.release(); }
+  });
+  await t.test('xAI namespace tools use the reversible SDK Chat adapter', async () => {
+    const result = await transport('xai-tools', 'xai', 'grok-4.7').dispatch(Buffer.from(JSON.stringify({
+      model: 'grok-4.7', input: 'lookup', tools: [{ type: 'namespace', name: 'functions',
+        tools: [{ type: 'function', name: 'lookup', parameters: { type: 'object', properties: { value: { type: 'string' } } } }] }],
+    })));
+    try { assert.equal(result.response.status, 200); const body = await result.response.json() as any;
+      assert.equal(body.output[0].name, 'lookup'); assert.equal(body.output[0].namespace, 'functions');
+      assert.deepEqual(JSON.parse(body.output[0].arguments), { value: 'ok' });
+      assert.equal(seen.at(-1)!.path, '/v1/chat/completions');
+      assert.equal(seen.at(-1)!.body.tools[0].type, 'function');
     } finally { await result.release(); }
   });
   await t.test('cancel kills an in-flight worker', async () => {
