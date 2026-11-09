@@ -22,7 +22,7 @@ export class FolderSyncCore {
   records(): Promise<FolderSyncRecord[]>;
   configure(scope: FolderSyncScope, folders: import('@aglit-ai/types').RuntimeApi.FolderSyncFolder[]): Promise<import('@aglit-ai/types').RuntimeApi.FolderSyncFolderView[]>;
   list(scope: FolderSyncScope): Promise<import('@aglit-ai/types').RuntimeApi.FolderSyncFolderView[]>;
-  exchange(scope: FolderSyncScope, input: import('@aglit-ai/types').RuntimeApi.FolderSyncExchangeInput): Promise<import('@aglit-ai/types').RuntimeApi.FolderSyncExchange>;
+  exchange(scope: FolderSyncScope, input: import('@aglit-ai/types').RuntimeApi.FolderSyncExchangeInput, sender?: string): Promise<import('@aglit-ai/types').RuntimeApi.FolderSyncExchange>;
   run(scope: FolderSyncScope, folderId: string, authentication?: { challenge_id: string; code: string }, resolvePaths?: string[]): Promise<void>;
   pauseForUpdate(): void;
   readonly activeTransfers: number;
