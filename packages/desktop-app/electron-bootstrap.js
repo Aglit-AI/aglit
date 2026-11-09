@@ -4,10 +4,14 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 // Establish the signed environment before the supervisor selects profiles or ports.
+let scopedComputerUseRoot;
 if (process.versions.electron && !process.defaultApp && process.resourcesPath) {
   const environmentEntry = path.join(process.resourcesPath, 'app.asar.unpacked',
     'dist-electron', 'desktop-app', 'electron', 'desktop-environment.js');
   try {
+    if (require('./package.json').aglitDesktopEnvironment) {
+      ({ scopedComputerUseRoot } = require(path.join(path.dirname(environmentEntry), 'computer-use-environment.js')));
+    }
     if (fs.existsSync(environmentEntry)) require(environmentEntry);
     else if (require('./package.json').aglitDesktopEnvironment || process.env.AGLIT_DESKTOP_ENVIRONMENT)
       throw new Error('Packaged Desktop environment initializer required');
@@ -16,12 +20,12 @@ if (process.versions.electron && !process.defaultApp && process.resourcesPath) {
     throw error;
   }
 }
-const computerUseRoot = path.join(process.platform === 'darwin' ? path.join(os.homedir(), 'Library/Application Support') :
+const computerUseRoot = scopedComputerUseRoot || path.join(process.platform === 'darwin' ? path.join(os.homedir(), 'Library/Application Support') :
   process.platform === 'win32' ? process.env.APPDATA || path.join(os.homedir(), 'AppData/Roaming') : path.join(os.homedir(), '.config'), 'Aglit Computer Use');
 const computerUseRequested = process.argv.includes('--computer-use') || process.execPath.startsWith(path.join(computerUseRoot, 'runtime') + path.sep);
-if (computerUseRequested && process.env.AGLIT_DESKTOP_ENVIRONMENT)
+if (computerUseRequested && process.env.AGLIT_DESKTOP_ENVIRONMENT && !scopedComputerUseRoot)
   throw new Error('Environment Desktop package requires a separately admitted Computer Use installation');
-if (computerUseRequested) {
+if (computerUseRequested && !scopedComputerUseRoot) {
   const receiptPath = path.join(computerUseRoot, 'installation.json');
   if (fs.lstatSync(computerUseRoot).isSymbolicLink() || fs.lstatSync(receiptPath).isSymbolicLink() || fs.statSync(receiptPath).size > 65536)
     throw new Error('Native Computer Use installation receipt required');
@@ -262,7 +266,7 @@ try {
   }
   const applicationSelector = path.join(computerUseRoot, 'profile', 'deploy', 'computer-use-application.json');
   let computerUseApplication = null;
-  if (computerUseRequested && fs.existsSync(applicationSelector)) {
+  if (computerUseRequested && !scopedComputerUseRoot && fs.existsSync(applicationSelector)) {
     const nativeEntry = path.join(process.resourcesPath, 'app.asar.unpacked',
       'dist-electron', 'desktop-app', 'electron', 'runtime-native-entry.js');
     computerUseApplication = require(nativeEntry).loadComputerUseApplication(path.join(computerUseRoot, 'profile'));
