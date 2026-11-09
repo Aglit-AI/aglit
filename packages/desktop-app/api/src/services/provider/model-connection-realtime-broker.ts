@@ -2,9 +2,10 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Duplex } from 'node:stream';
 import WebSocket, { WebSocketServer, type RawData } from 'ws';
 import type { NativeVoiceAccount } from '@aglit-ai/runtime-api/node/providers/model-connection-service';
+import { openAiCallId, openAiRealtimeCallUrl, openAiSidebandUrl } from './voice-bridge/providers/openai';
+import { translatedOfferResponse, type TranslatedVoiceProvider } from './voice-bridge/session';
 
 const callIdPattern = /^[A-Za-z0-9_-]{1,128}$/;
-const backend = 'https://chatgpt.com/backend-api/codex';
 const allowedQuery = (url: URL) => new Set(url.searchParams.keys()).size === [...url.searchParams].length &&
   [...url.searchParams].every(([key, value]) =>
     key === 'intent' && value === 'quicksilver' || key === 'architecture' && value === 'avas');
@@ -18,6 +19,8 @@ export function createModelConnectionRealtimeBroker(deps: {
   signal: AbortSignal;
   authenticate(req: IncomingMessage): boolean;
   account(req: IncomingMessage): Promise<NativeVoiceAccount>;
+  /** Omitted or openai keeps the ChatGPT forward. A translated provider is refused until a WebRTC peer exists. */
+  voiceProvider?: 'openai' | TranslatedVoiceProvider;
 }) {
   type Call = { account: NativeVoiceAccount; timer: ReturnType<typeof setTimeout>;
     native?: WebSocket; upstream?: WebSocket; checking?: boolean };
@@ -71,9 +74,15 @@ export function createModelConnectionRealtimeBroker(deps: {
             typeof body.sdp !== 'string' || body.sdp.length > 65536 || !body.sdp.startsWith('v=0') ||
             !/^m=audio /m.test(body.sdp) || !body.session || typeof body.session !== 'object' || Array.isArray(body.session))
           throw Error('Invalid native call');
+        const translated = translatedOfferResponse(deps.voiceProvider, body.sdp);
+        if (translated) {
+          res.writeHead(translated.status, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ error: translated.error }));
+          return true;
+        }
         const account = await deps.account(req); await live(account);
         const accountHeaders = await account.headers();
-        response = await fetch(backend + '/realtime/calls' + url.search, {
+        response = await fetch(openAiRealtimeCallUrl(url.search), {
           method: 'POST', redirect: 'error', signal: abort.signal,
           headers: { ...headers(req), ...accountHeaders, 'content-type': 'application/json' },
           body: JSON.stringify(body),
@@ -108,7 +117,7 @@ export function createModelConnectionRealtimeBroker(deps: {
             response.status + (reason ? '; ' + reason : '') + ')' })); return true;
         }
         const location = response.headers.get('location');
-        const id = location ? new URL(location, backend).pathname.split('/').filter(Boolean).pop() : undefined;
+        const id = location ? openAiCallId(location) : undefined;
         if (!id || !callIdPattern.test(id) || calls.has(id)) { await response.body?.cancel(); throw Error('Invalid native call'); }
         const reader = response.body?.getReader(); if (!reader) throw Error('Missing voice answer');
         const answer: Uint8Array[] = []; let size = 0;
@@ -148,8 +157,7 @@ export function createModelConnectionRealtimeBroker(deps: {
         await live(call.account);
         if (calls.get(id) !== call || call.native || call.upstream || socket.destroyed)
           throw Error('Original native call changed');
-        const upstreamUrl = match ? 'wss://api.openai.com/v1/live/' + encodeURIComponent(id) + url.search
-          : 'wss://api.openai.com/v1/realtime' + url.search;
+        const upstreamUrl = openAiSidebandUrl(id, url.search, Boolean(match));
         const upstream = call.upstream = new WebSocket(upstreamUrl, {
           headers: { ...headers(req), ...await call.account.headers() },
           handshakeTimeout: 10000, maxPayload: 1024 * 1024, perMessageDeflate: false,
