@@ -26,11 +26,11 @@ type RuntimeOptions = {
   modelCatalog?(useModelProxy?: boolean, connectionId?: string | null): Promise<{ models: Array<{ id: string; name: string; provider?: string }>; accounts: unknown[]; proxyingEnabled: boolean }>;
   voiceAvailable?(): Promise<boolean>;
   voiceGeneration?(): number;
-  settings?(): { enableAutopilotByDefault: boolean; riskInstructions: string; skillNotes: string };
+  settings?(): { enableAutopilotByDefault: boolean; riskInstructions: string; skillNotes: string; voiceGender?: 'feminine' | 'masculine' };
   updateApprovalSettings?(settings: { enableAutopilotByDefault: boolean; riskInstructions: string }): Promise<void>;
   updateSkillNotes?(text: string): Promise<void>;
   updateSystemPrompt?(systemPrompt: string): Promise<void>;
-  updateName?(name: string): Promise<void>;
+  updateName?(name: string, voiceGender?: 'feminine' | 'masculine'): Promise<void>;
   updateModelSelection?(provider: string, model: string, proxy?: { useModelProxy?: boolean; connectionId?: string | null }): Promise<void>;
   report?(event: { operationId: string; status: number; error?: string }): void;
   state(): { configured: boolean; assistant_name: string; model: string; provider?: string; provider_connected?: boolean; system_prompt?: string };
@@ -99,7 +99,7 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
     enableAutopilotByDefault: options.settings?.().enableAutopilotByDefault ?? false,
     riskInstructions: options.settings?.().riskInstructions ?? '',
     examplePhrases: DEFAULT_AGENT_EXAMPLE_PHRASES.map(example => ({ ...example })),
-    providerSettings: { chatProvider: options.state().provider ?? 'codex', chatModel: options.state().model, ...options.modelSettings?.() } });
+    providerSettings: { voiceGender: options.settings?.().voiceGender, chatProvider: options.state().provider ?? 'codex', chatModel: options.state().model, ...options.modelSettings?.() } });
   function admit(input: PrivateNativeRuntimeRequest) {
     if (invalidated || !options.state().configured) throw new Error('Mobile runtime is unavailable');
     if (!object(input) || input.version !== 1 || !operations.has(input.operationId) ||
@@ -214,8 +214,11 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
           case 'updateAgentName': {
             if (!options.updateName) throw new Error('Agent name editing unavailable');
             const name = (input.body as { name: string }).name.trim();
-            await options.updateName(name);
-            return ({ success: true, name });
+            const voiceGender = (input.body as { voiceGender?: 'feminine' | 'masculine' }).voiceGender;
+            await options.updateName(name,voiceGender);
+            const actual = options.settings?.().voiceGender;
+            if (options.state().assistant_name !== name || voiceGender !== undefined && actual !== voiceGender) throw Error('Saved name settings could not be verified');
+            return ({ success: true, name: options.state().assistant_name, voiceGender: actual });
           }
           case 'updateAgentModelSelection': {
             const body = input.body as { provider: string; model: string; useModelProxy?: boolean; connectionId?: string | null };
@@ -246,7 +249,7 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
       }else throw Error('This phone supports model catalog and selection; manage endpoint hosting on its original computer.');
     }else{
       const write=args.action==='update_agent_settings',section=args.section;
-      const fields:Record<string,string[]>={overview:[],name:['name'],prompt:['system_prompt'],approvals:['enable_autopilot_by_default','risk_instructions'],skills:['text'],memories:['name','text','expected_text']};
+      const fields:Record<string,string[]>={overview:[],name:['name','voice_gender'],prompt:['system_prompt'],approvals:['enable_autopilot_by_default','risk_instructions'],skills:['text'],memories:['name','text','expected_text']};
       if(typeof section!=='string'||!fields[section]||Object.keys(args).some(key=>!['action','employee_id','section',...(write?fields[section]:[])].includes(key)))throw Error('Invalid native settings fields');
       if(write&&section==='overview')throw Error('Agent overview is read-only');
       if(!write){
@@ -263,12 +266,12 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
           }
           return {action:args.action,success:true,employeeId:sessions.employeeId,agent:agent()};
         }
-        if(section==='name')return {action:args.action,success:true,employeeId:sessions.employeeId,name:options.state().assistant_name};
+        if(section==='name')return {action:args.action,success:true,employeeId:sessions.employeeId,name:options.state().assistant_name,voiceGender:options.settings?.().voiceGender};
         if(section==='prompt')return {action:args.action,success:true,employeeId:sessions.employeeId,systemPrompt:options.state().system_prompt??''};
         if(section==='approvals')return {action:args.action,success:true,employeeId:sessions.employeeId,settings:{enableAutopilotByDefault:options.settings?.().enableAutopilotByDefault??false,riskInstructions:options.settings?.().riskInstructions??''}};
       }
       operationId=section==='name'?'updateAgentName':section==='prompt'?'updateAgentSystemPrompt':section==='approvals'?'updateAgentApprovalSettings':section==='skills'?(write?'updateAgentSkills':'getAgentSkillOverview'):(write?'updateAgentCodexMemory':'getAgentCodexMemories');
-      if(write)body=section==='name'?{name:args.name}:section==='prompt'?{systemPrompt:args.system_prompt}:section==='approvals'?{enableAutopilotByDefault:args.enable_autopilot_by_default,riskInstructions:args.risk_instructions}:section==='skills'?{text:args.text}:{name:args.name,text:args.text,expectedText:args.expected_text};
+      if(write)body=section==='name'?{name:args.name,...(args.voice_gender===undefined?{}:{voiceGender:args.voice_gender})}:section==='prompt'?{systemPrompt:args.system_prompt}:section==='approvals'?{enableAutopilotByDefault:args.enable_autopilot_by_default,riskInstructions:args.risk_instructions}:section==='skills'?{text:args.text}:{name:args.name,text:args.text,expectedText:args.expected_text};
     }
     const input={version:1,operationId,pathParams:{employeeId:sessions.employeeId},query,...(body?{body}: {})} as PrivateNativeRuntimeRequest;
     if(body)input.body=Object.fromEntries(Object.entries(body).filter(([,value])=>value!==undefined));

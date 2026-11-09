@@ -350,7 +350,7 @@ export class OnDeviceComputer {
     finally { this.providerBusy = false; }
   }
   agentSettings() {
-    return { enableAutopilotByDefault: this.configuration?.enable_autopilot_by_default === true,
+    return { voiceGender: this.configuration?.voice_gender, enableAutopilotByDefault: this.configuration?.enable_autopilot_by_default === true,
       riskInstructions: this.configuration?.risk_instructions ?? '', skillNotes: this.configuration?.skill_notes ?? '' };
   }
   async updateApprovalSettings(settings: { enableAutopilotByDefault: boolean; riskInstructions: string }) {
@@ -374,10 +374,10 @@ export class OnDeviceComputer {
     const next = { ...this.configuration, system_prompt: systemPrompt };
     await this.storage.saveConfiguration(next); this.configuration = next;
   }
-  async updateName(name: string) {
+  async updateName(name: string, voiceGender?: 'feminine' | 'masculine') {
     if (!this.configuration) throw new Error('Finish computer setup first');
     if (this.activeTurn || this.providerBusy) throw new Error('Stop the current operation before changing the agent name');
-    const next = { ...this.configuration, assistant_name: name };
+    const next = { ...this.configuration, assistant_name: name, ...(voiceGender === undefined ? {} : { voice_gender: voiceGender }) };
     await this.storage.saveConfiguration(next); this.configuration = next;
   }
   async updateModelSelection(provider: string, model: string, proxy?: { useModelProxy?: boolean; connectionId?: string | null }) {

@@ -8,6 +8,7 @@ $defs:
       employee_id: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$'}
       section: {type: string, enum: [overview, name, prompt, approvals, skills, skill, memories]}
       name: {type: string}
+      voice_gender: {type: string, enum: [feminine, masculine]}
       system_prompt: {type: string, maxLength: 16000}
       text: {type: string, maxLength: 131072}
       expected_text: {type: string}

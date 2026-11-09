@@ -459,7 +459,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
 
   const allTabs: { id: AgentMemoryTab; label: string; icon: React.ReactNode }[] = [
     { id: 'name', label: 'Name', icon: <Pencil className="h-3.5 w-3.5" /> },
-    { id: 'overview', label: 'System Prompt', icon: <Bot className="h-3.5 w-3.5" /> },
+    { id: 'overview', label: 'Soul', icon: <Bot className="h-3.5 w-3.5" /> },
     { id: 'models', label: 'Models', icon: <Bot className="h-3.5 w-3.5" /> },
     { id: 'passwords', label: 'Passwords', icon: <KeyRound className="h-3.5 w-3.5" /> },
     { id: 'approvals', label: 'Approval Settings', icon: <ShieldCheck className="h-3.5 w-3.5" /> },
@@ -1025,7 +1025,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
           <div className="max-h-[calc(100dvh-12rem)] overflow-y-auto overscroll-contain pr-1 sm:max-h-[520px]">
             {activeTab === 'virtual-machine' && localVmSettingsAvailable ? localVmControlsOnly ? <CustomerVmControls /> : <CustomerLocalSetupPage embedded /> : activeTab === 'equipment' && isCustomerHostGuestView() ? renderEquipmentTab() : settingsReady ? (
               <>
-            {activeTab === 'name' && <AgentNameSettingsPanel key={skillsScope} employeeId={employeeId} name={agentDisplayName} onSaved={name => setAgentConfig(value => ({ ...value, name }))} />}
+            {activeTab === 'name' && <AgentNameSettingsPanel key={skillsScope} employeeId={employeeId} name={agentDisplayName} voiceGender={agentConfig?.providerSettings?.voiceGender} onSaved={(name,voiceGender) => setAgentConfig(value => ({ ...value, name, providerSettings: { ...value?.providerSettings, voiceGender } }))} />}
             {activeTab === 'overview' && <AgentSystemPromptSettingsPanel key={skillsScope} employeeId={employeeId} systemPrompt={agentConfig?.systemPrompt} onSaved={systemPrompt => setAgentConfig(value => ({ ...value, systemPrompt }))} />}
             {activeTab === 'memory' && (usesCodexMemories ? <CodexMemorySettings key={skillsScope} employeeId={employeeId} /> : renderLearningsTab())}
             {activeTab === 'skills' && renderSkillsTab()}
