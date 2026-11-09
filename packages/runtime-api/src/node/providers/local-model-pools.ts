@@ -7,8 +7,8 @@ import type { ModelAccountPool } from './model-connection-store';
 // Contains routing state only, never credentials or authorized transport handles.
 const policies = new Map<string, ModelAccountPoolPolicyState>();
 export const nativeVoiceAccountAvailable = (value: LocalModelConnection): boolean =>
-  value.available && value.native_voice === true && Boolean(value.readCredential) &&
-  (value.expiresAt ?? Infinity) > Date.now() && value.models.some(model => ['codex', 'grok', 'gemini'].includes(model.provider));
+  value.available && value.native_voice === true && Boolean(value.readCredential || value.readNativeVoice) &&
+  (value.expiresAt ?? Infinity) > Date.now() && value.models.some(model => ['codex', 'grok', 'gemini', 'claude'].includes(model.provider));
 export function localModelPools(deps: {
   ownerId: string; scopeId: string; pools: readonly ModelAccountPool[]; accounts: readonly LocalModelConnection[];
   assertOwner(): Promise<unknown>;

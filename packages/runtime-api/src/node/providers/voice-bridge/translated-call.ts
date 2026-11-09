@@ -1,5 +1,7 @@
 import { answerCodexOffer, type CodexVoicePeer } from './codex-peer';
 import { connectTranslatedVoice, type TranslatedVoiceRequest } from './session';
+import { CodexSideband } from './codex-sideband';
+import { resamplePcm16 } from './audio';
 import type { NativeVoiceAccount } from '../model-connection-service';
 
 export type TranslatedVoiceCall = { sdp: string; fromHarness(raw: string): void; close(): void };
@@ -21,7 +23,7 @@ export async function openTranslatedVoiceCall(options: {
     await options.account.assertCurrent();
     const headers = await options.account.headers();
     const authorization = headers.authorization;
-    if (!authorization || !['grok', 'gemini'].includes(options.account.provider ?? '')) throw Error('Account has no translated voice endpoint');
+    if (!options.account.openVoice && (!authorization || !['grok', 'gemini'].includes(options.account.provider ?? ''))) throw Error('Account has no translated voice endpoint');
     peer = await answerCodexOffer(options.sdp, {
       onPcm(pcm, rate) { voice?.sendCapturedPcm(pcm, rate); },
       onMessage(raw) { voice?.fromHarness(raw); }, onClose: close,
@@ -41,7 +43,18 @@ export async function openTranslatedVoiceCall(options: {
       },
       onToolCall() {}, onError() { close(); }, onClose: close,
     };
-    voice = connectTranslatedVoice(options.account.provider === 'grok' ? {
+    if (options.account.openVoice) {
+      let sideband: CodexSideband | undefined;
+      const upstream = options.account.openVoice({ voice: options.voice, signal: options.signal, handlers: {
+        ...handlers, onToolCall(call) { sideband?.deliver(call); },
+      } });
+      sideband = new CodexSideband(upstream, options.sendToHarness);
+      voice = { inputRate: upstream.inputRate, outputRate: upstream.outputRate,
+        sendCapturedPcm: (pcm, rate) => upstream.sendPcm(resamplePcm16(pcm, rate, upstream.inputRate)),
+        sendText: text => upstream.sendText(text), fromHarness: raw => sideband!.fromHarness(raw),
+        finishInput: () => upstream.finishInput(), close: () => upstream.close(),
+      };
+    } else voice = connectTranslatedVoice(options.account.provider === 'grok' ? {
       provider: 'grok', authorization, voice: options.voice, signal: options.signal, handlers,
       sendToHarness: options.sendToHarness,
     } : {

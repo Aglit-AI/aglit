@@ -20,6 +20,30 @@ async function assertStagingAppIdentity(client){
 function writeNew(file,value){fs.writeFileSync(file,JSON.stringify(value,null,2),{flag:'wx',mode:0o600});}
 function readPrivate(file){const s=fs.lstatSync(file);if(!s.isFile()||s.isSymbolicLink()||s.uid!==process.getuid()||s.mode&0o077||s.size>65536)throw Error('Original private staging operator configuration required');return JSON.parse(fs.readFileSync(file,'utf8'));}
 function run(args,cwd=root,env=process.env){execFileSync(args[0],args.slice(1),{cwd,env,stdio:'inherit',timeout:3*60*60*1000});}
+async function prepareStagingDependencies(){
+ const inputs=['package.json','pnpm-lock.yaml','pnpm-workspace.yaml'].map(name=>{
+  const file=path.join(root,name),s=fs.lstatSync(file,{bigint:true});
+  if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1n||s.size<1n||s.size>4n*1024n*1024n||fs.realpathSync(file)!==file)throw Error('Canonical staging dependency inputs required');
+  const bytes=fs.readFileSync(file),stamp=v=>[v.dev,v.ino,v.size,v.mtimeNs,v.ctimeNs].join(':');
+  if(stamp(fs.lstatSync(file,{bigint:true}))!==stamp(s))throw Error('Staging dependency inputs changed');
+  return {name,file,bytes,stamp:stamp(s)};
+ });
+ const manifest=JSON.parse(inputs[0].bytes),sharpRange=manifest.dependencies?.sharp||manifest.devDependencies?.sharp;
+ if(typeof sharpRange!=='string'||typeof manifest.packageManager!=='string')throw Error('Declared pinned staging preparation dependencies required');
+ const env={};for(const key of ['PATH','Path','HOME','USERPROFILE','APPDATA','LOCALAPPDATA','TEMP','TMP','SystemRoot','SYSTEMROOT','COMSPEC','PATHEXT','PNPM_HOME','COREPACK_HOME'])if(typeof process.env[key]==='string')env[key]=process.env[key];env.CI='true';
+ const manager=require('../../../scripts/deploy/native-package-manager.cjs').nativePackageManager('pnpm',{env});
+ const version=execFileSync(manager.executable,[...manager.args,'--version'],{cwd:root,env,encoding:'utf8',timeout:60000}).trim();
+ if(manifest.packageManager.split('+')[0]!=='pnpm@'+version)throw Error('Pinned staging preparation package manager required');
+ const unchanged=()=>{for(const x of inputs){const s=fs.lstatSync(x.file,{bigint:true});if(!s.isFile()||s.isSymbolicLink()||[s.dev,s.ino,s.size,s.mtimeNs,s.ctimeNs].join(':')!==x.stamp||!fs.readFileSync(x.file).equals(x.bytes))throw Error('Staging dependency inputs changed');}};
+ unchanged();
+ run([manager.executable,...manager.args,'--filter','.','install','--frozen-lockfile','--ignore-scripts'],root,env);
+ unchanged();
+ const sharp=require('sharp');if(typeof sharp!=='function'||!require('semver').satisfies(sharp.versions?.sharp||'',sharpRange))throw Error('Declared native Sharp preparation dependency required');
+ const png=await sharp({create:{width:1,height:1,channels:4,background:{r:0,g:0,b:0,alpha:0}}}).png().toBuffer();
+ if(png.length<8||!png.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])))throw Error('Native Sharp preparation readiness required');
+ unchanged();
+ return {kind:'aglit-staging-preparation-dependencies-v1',packageManager:'pnpm@'+version,sharpVersion:sharp.versions.sharp,pngBytes:png.length,pngSha256:hash(png),inputs:Object.fromEntries(inputs.map(x=>[x.name,hash(x.bytes)]))};
+}
 async function main(action){
  if(process.platform!=='darwin'||!['build','testflight'].includes(action))throw Error('Native staging build or TestFlight action required');
  const git=(...a)=>execFileSync('git',a,{cwd:root,encoding:'utf8',timeout:20000}).trim();
@@ -48,6 +72,7 @@ async function main(action){
  const client=native.createReadOnlyAppStoreClient();await assertStagingAppIdentity(client);
  if(action==='build'){
   if(fs.existsSync(selection))throw Error('Preserve selected completed staging candidate');
+  console.log(JSON.stringify({...await prepareStagingDependencies(),sourceCommit:context.source}));
   const version=JSON.parse(fs.readFileSync(path.join(root,'packages/mobile-app/app.json'))).expo.version;
   const build=String(await native.reserveFreshBuildNumber(version));
   const parent=path.join(os.homedir(),'.aglit-ai/pipelines/mobile-staging-ios');fs.mkdirSync(parent,{recursive:true,mode:0o700});
@@ -76,5 +101,5 @@ async function main(action){
  process.argv=[process.execPath,path.join(__dirname,'deploy-ios.js'),...flags,'--output-dir',path.join(selected.out,'export')];await native.main();
  state.phase='internal-testflight-completed';fs.writeFileSync(journal,JSON.stringify(state,null,2),{mode:0o600});console.log('Pipeline completed staging internal TestFlight distribution');
 }
-module.exports={validateContext,validateReceipt,assertStagingAppIdentity,main};
+module.exports={validateContext,validateReceipt,assertStagingAppIdentity,prepareStagingDependencies,main};
 if(require.main===module)main(process.argv[2]).catch(e=>{console.error(e.message);process.exitCode=e.exitCode||1;});

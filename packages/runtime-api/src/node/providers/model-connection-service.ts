@@ -1,3 +1,4 @@
+import type { VoiceUpstream, VoiceUpstreamHandlers } from './voice-bridge/providers/types';
 import { createHash } from 'node:crypto';
 import type { LiteLLMAccountBinding } from './litellm-account-transport';
 import type { RuntimeApi } from '@aglit-ai/types';
@@ -12,14 +13,19 @@ export type ModelDispatch = { response: Response; release(): Promise<void> };
 export type ModelAccessCredential = LiteLLMAccountBinding & { expiresAt?: number };
 /** Backend-only original-device capability; never serialized into a catalogue. */
 export type NativeVoiceAccount = {
-  provider?: 'codex' | 'grok' | 'gemini';
+  provider?: 'codex' | 'grok' | 'gemini' | 'claude';
+  openVoice?(options: { voice: string; signal: AbortSignal; handlers: VoiceUpstreamHandlers }): VoiceUpstream;
   connectionId: string;
   namespace: string;
   assertCurrent(): Promise<void>;
   headers(): Promise<Record<string, string>>;
 };
+export type NativeConsumerVoiceBinding = {
+  provider: 'claude' | 'gemini'; accountId: string; revision: string;
+  open(options: { voice: string; signal: AbortSignal; handlers: VoiceUpstreamHandlers }): VoiceUpstream;
+};
 export type ModelCredentialInfo = { email: string | null; location: string; kind?: 'oauth' | 'api_key' };
-export type LocalModelConnection = ModelConnection & { credentialInfo?: ModelCredentialInfo; readCredential?(model: string, requestId?: string): Promise<ModelAccessCredential>; accountRevision?: string; expiresAt?: number; dispatch(body: ModelResponseRequest, signal: AbortSignal): Promise<ModelDispatch> };
+export type LocalModelConnection = ModelConnection & { credentialInfo?: ModelCredentialInfo; readNativeVoice?(): Promise<NativeConsumerVoiceBinding>; readCredential?(model: string, requestId?: string): Promise<ModelAccessCredential>; accountRevision?: string; expiresAt?: number; dispatch(body: ModelResponseRequest, signal: AbortSignal): Promise<ModelDispatch> };
 export type ModelConnectionDependencies = {
   ownerId: string;
   employee?: {name: string; email: string};
@@ -48,9 +54,32 @@ export class ModelConnectionService {
     const accountId = pool ? pool.connection_ids.find(id => local.some(value =>
       value.id === id && !id.startsWith('local:pool:') && nativeVoiceAccountAvailable(value))) : connectionId;
     const own = local.find(value => value.id === accountId);
-    const model = own?.models.find(value => ['codex', 'grok', 'gemini'].includes(value.provider));
+    const model = own?.models.find(value => ['codex', 'grok', 'gemini', 'claude'].includes(value.provider));
     if (!own || !nativeVoiceAccountAvailable(own) || !model ||
         connectionId.startsWith('local:pool:') && !pool) throw unavailable();
+    if (own.readNativeVoice) {
+      const first = await own.readNativeVoice();
+      if (!['claude', 'gemini'].includes(first.provider) || first.provider !== model.provider || !first.accountId || !first.revision) throw unavailable();
+      const original = { provider: first.provider, accountId: first.accountId, revision: first.revision };
+      const read = async () => {
+        await this.deps.assertOwner();
+        const currentState = await this.state();
+        if (currentState.preferred_connection_id !== state.preferred_connection_id || pool &&
+            JSON.stringify(currentState.pools?.find(value => value.id === connectionId)) !== JSON.stringify(pool)) throw unavailable();
+        const current = (await this.local()).find(value => value.id === accountId);
+        if (!current || !nativeVoiceAccountAvailable(current) || !current.readNativeVoice ||
+            !current.models.some(value => value.id === model.id && value.provider === model.provider)) throw unavailable();
+        const binding = await current.readNativeVoice(); await this.deps.assertOwner();
+        if (binding.provider !== original.provider || binding.accountId !== original.accountId || binding.revision !== original.revision) throw unavailable();
+        return binding;
+      };
+      await read();
+      return { connectionId, provider: first.provider,
+        namespace: createHash('sha256').update(JSON.stringify([this.deps.ownerId, this.deps.scopeId, connectionId, accountId, original])).digest('hex'),
+        assertCurrent: async () => { await read(); }, headers: async () => { await read(); return {}; },
+        openVoice: options => first.open(options),
+      };
+    }
     const read = async () => {
       await this.deps.assertOwner();
       const currentState = await this.state();
