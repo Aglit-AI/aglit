@@ -182,7 +182,7 @@ test('actual LiteLLM SDK: account rotation, streaming, translation, isolation an
   });
   await t.test('xAI namespace tools use the reversible SDK Chat adapter', async () => {
     const result = await transport('xai-tools', 'xai', 'grok-4.7').dispatch(Buffer.from(JSON.stringify({
-      model: 'grok-4.7', input: 'lookup', tools: [{ type: 'namespace', name: 'functions',
+      model: 'grok-4.7', input: 'lookup', prompt_cache_key: 'fixture-affinity', tools: [{ type: 'namespace', name: 'functions',
         tools: [{ type: 'function', name: 'lookup', parameters: { type: 'object', properties: { value: { type: 'string' } } } }] }],
     })));
     try { assert.equal(result.response.status, 200); const body = await result.response.json() as any;
@@ -190,6 +190,7 @@ test('actual LiteLLM SDK: account rotation, streaming, translation, isolation an
       assert.deepEqual(JSON.parse(body.output[0].arguments), { value: 'ok' });
       assert.equal(seen.at(-1)!.path, '/v1/chat/completions');
       assert.equal(seen.at(-1)!.body.tools[0].type, 'function');
+      assert.equal(seen.at(-1)!.body.prompt_cache_key, undefined);
     } finally { await result.release(); }
   });
   await t.test('cancel kills an in-flight worker', async () => {

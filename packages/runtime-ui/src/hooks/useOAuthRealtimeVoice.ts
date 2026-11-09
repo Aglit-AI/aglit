@@ -49,30 +49,28 @@ export function useOAuthRealtimeVoice(
   const resolvingPreference = useRef(false);
   const preference = useRef<{
     resolve: NonNullable<UseOAuthRealtimeVoiceOptions['resolveProviderSettings']>;
-    employeeId: string; deviceId?: string | null; at: number;
+    employeeId: string; deviceId?: string | null;
     pending: Promise<ProviderModelSettings | null | undefined>;
   } | null>(null);
   const readPreference = useCallback((starting: UseOAuthRealtimeVoiceOptions) => {
     const resolve = starting.resolveProviderSettings!;
     const cached = preference.current;
     if (cached?.resolve === resolve && cached.employeeId === starting.employeeId &&
-      cached.deviceId === starting.runtimeDeviceId && Date.now() - cached.at < 30000)
+      cached.deviceId === starting.runtimeDeviceId)
       return cached.pending;
     const entry = { resolve, employeeId: starting.employeeId, deviceId: starting.runtimeDeviceId,
-      at: Date.now(), pending: Promise.resolve().then(resolve) };
+      pending: Promise.resolve().then(resolve) };
     preference.current = entry;
-    void entry.pending.catch(() => { if (preference.current === entry) preference.current = null; });
+    const clear = () => { if (preference.current === entry) preference.current = null; };
+    void entry.pending.then(clear, clear);
     return entry.pending;
   }, []);
-  useEffect(() => {
-    if (!options.disabled && options.resolveProviderSettings)
-      void readPreference(options).catch(() => {});
-  }, [options.disabled, options.employeeId, options.runtimeDeviceId, options.resolveProviderSettings, readPreference]);
   const activeEmployeeId = useVoiceServiceStore(state => state.activeEmployeeId);
   const activeSessionId = useVoiceServiceStore(state => state.activeSessionId);
   const stop = useCallback(() => {
     if (call.current) reportDevVoice('stop');
     preferenceRequest.current += 1;
+    preference.current = null;
     resolvingPreference.current = false;
     const ownedScope = scope.current;
     if (stopActiveBrowserVoice === stop) stopActiveBrowserVoice = null;
@@ -181,6 +179,10 @@ export function useOAuthRealtimeVoice(
             setAudioLevel(event.value);
             break;
           case 'output-level':
+            if (event.value > 0 && !observed.has('output-audio')) {
+              observed.add('output-audio');
+              reportDevVoice('output-audio', { provider: voiceSettings.chatProvider ?? 'codex', voice });
+            }
             outputLevelSeen.current = true;
             setOutputAudioLevel(event.value);
             break;

@@ -1,3 +1,4 @@
+import { agentSettingsAction } from '../../settings/agent-settings-action';
 import { AvatarRoom } from '../avatar/AvatarRoom';
 import { defaultStorybookForEmployee } from '@aglit-ai/types';
 import { AvatarScene } from '../avatar/AvatarScene';
@@ -3811,9 +3812,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // Voice is selected from the authorized employee's provider and gender flag.
   // Avatar state and team cosmetics must not block microphone negotiation.
   const resolveVoiceProviderSettings = useCallback(
-    async () => ({ ...agent?.providerSettings, ...resolvedApiAgent?.providerSettings,
-      ...currentSession?.sessionContext?.providerSettings }),
-    [agent?.providerSettings, resolvedApiAgent?.providerSettings, currentSession?.sessionContext?.providerSettings]
+    async () => {
+      const { agent: latest } = await agentSettingsAction('overview', employeeId, undefined, effectiveRemoteDeviceId ?? undefined);
+      const settings = { ...agent?.providerSettings, ...resolvedApiAgent?.providerSettings,
+        ...latest.providerSettings, ...currentSession?.sessionContext?.providerSettings };
+      // Name settings own gender. A mounted chat must not retain an older copy.
+      return { ...settings, voiceGender: latest.providerSettings?.voiceGender ?? settings.voiceGender };
+    },
+    [employeeId, effectiveRemoteDeviceId, agent?.providerSettings, resolvedApiAgent?.providerSettings, currentSession?.sessionContext?.providerSettings]
   );
 
   const [voiceInputDetected, setVoiceInputDetected] = useState(false);

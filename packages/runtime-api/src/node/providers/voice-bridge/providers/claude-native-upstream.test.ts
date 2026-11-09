@@ -14,12 +14,12 @@ class Socket {
   frame(value: unknown) { this.emit('message', { data: JSON.stringify(value) }); }
 }
 const org = '10000000-0000-4000-8000-000000000001', conversation = '10000000-0000-4000-8000-000000000002';
-function fixture() {
+function fixture(status = 200) {
   const socket = new Socket(), calls: any[] = [], posts: any[] = [], errors: Error[] = [];
   let ready = 0;
   const upstream = createClaudeNativeUpstream({ organizationId: org, conversationId: conversation,
     openSocket: () => socket,
-    async postToolResult(url, body, signal) { posts.push({ url, body: JSON.parse(body), signal }); return { ok: true }; },
+    async postToolResult(url, body, signal) { posts.push({ url, body: JSON.parse(body), signal }); return { ok: status >= 200 && status < 300, status }; },
     handlers: { onReady() { ready++; }, onAudio() {}, onTranscript() {}, onClose() {},
       onError(e) { errors.push(e); }, onToolCall(call) { calls.push(call); } },
   });
@@ -70,4 +70,15 @@ test('native Claude account capability is acquired without exporting a bearer an
   assert.equal(JSON.stringify(await service.snapshot()).includes('consumer-account'), false);
   revision = 'replacement'; await assert.rejects(account.assertCurrent);
   authorized = false; await assert.rejects(() => service.acquireNativeVoiceAccount(connection.id));
+});
+
+test('a denied native tool result reports original authorization failure without replay', async () => {
+  const f = fixture(403); f.socket.frame({ type: 'session_server_initialized' }); await Promise.resolve();
+  f.tool(); f.upstream.toolResult('fixture-call', 'Controlled response');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.posts.length, 1); assert.equal(f.errors.length, 1);
+  assert.equal((f.errors[0] as Error & { code?: string }).code, 'CLAUDE_VOICE_AUTH_REQUIRED');
+  assert.match(f.errors[0].message, /HTTP 403/); assert.equal(f.socket.readyState, 3);
+  assert.throws(() => f.upstream.toolResult('fixture-call', 'Duplicate'), /Original pending/);
+  assert.equal(f.posts.length, 1);
 });

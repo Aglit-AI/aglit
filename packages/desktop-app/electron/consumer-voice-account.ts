@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash, pbkdf2Sync, createDecipheriv, timingSafeEqual, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
-import { app, session as electronSession } from 'electron';
+import { app, net, session as electronSession } from 'electron';
 import WebSocket from 'ws';
 import type { NativeConsumerSession } from '@aglit-ai/runtime-api/node/providers/voice-bridge/consumer-account';
 import { GEMINI_CONSUMER_VOICE_URL } from '@aglit-ai/runtime-api/node/providers/voice-bridge/providers/gemini-native-client';
@@ -34,6 +34,51 @@ async function originalChromeKey(): Promise<Buffer> {
             resolve(pbkdf2Sync(password, 'saltysalt', 1003, 16, 'sha1')); } finally { stdout.fill(0); }
         });
     }));
+}
+/** Use explicit original-account cookies rather than Chromium's session jar.
+ * session.fetch may replace a manual Cookie header when a POST has a body.
+ * This private native request has no implicit cookie/account fallback. */
+async function originalClaudeHttp(http: Electron.Session, url: string, options: {
+  method: 'GET' | 'POST'; cookie: string; body?: string; signal: AbortSignal; maxBytes: number;
+}): Promise<Response> {
+  options.signal.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const request = net.request({ session: http, url, method: options.method,
+      redirect: 'error', useSessionCookies: false });
+    let settled = false;
+    const fail = () => { if (settled) return; settled = true;
+      options.signal.removeEventListener('abort', abort); reject(unavailable()); request.abort(); };
+    const abort = () => fail();
+    request.on('error', fail);
+    request.on('abort', fail);
+    request.on('response', incoming => {
+      const chunks: Buffer[] = []; let bytes = 0;
+      incoming.on('error', fail);
+      incoming.on('aborted', fail);
+      incoming.on('data', chunk => {
+        bytes += chunk.length;
+        if (bytes > options.maxBytes) fail(); else if (!settled) chunks.push(Buffer.from(chunk));
+      });
+      incoming.on('end', () => {
+        if (settled) return;
+        try {
+          const headers = new Headers();
+          if (incoming.headers['cf-mitigated']?.includes('challenge')) headers.set('cf-mitigated', 'challenge');
+          const response = new Response([204, 205].includes(incoming.statusCode) ? null : Buffer.concat(chunks),
+            { status: incoming.statusCode, headers });
+          settled = true; options.signal.removeEventListener('abort', abort); resolve(response);
+        } catch { fail(); }
+      });
+    });
+    options.signal.addEventListener('abort', abort, { once: true });
+    try {
+      options.signal.throwIfAborted();
+      request.setHeader('Cookie', options.cookie);
+      request.setHeader('Origin', 'https://claude.ai');
+      if (options.method === 'POST') request.setHeader('Content-Type', 'application/json');
+      request.end(options.body);
+    } catch { fail(); }
+  });
 }
 /** Explicit native account setup; never called from provider discovery until the
  * owner has saved this exact profile/provider selection through the tool. */
@@ -119,8 +164,8 @@ export async function createOriginalBrowserVoiceReader(options: {
     };
     if (options.provider === 'claude') {
       if (!cached || cached.revision !== revision || cached.expires <= Date.now()) {
-        const account = JSON.parse(await text(await http.fetch('https://claude.ai/api/account', {
-          headers: { Cookie: cookie, Origin: 'https://claude.ai' }, redirect: 'error', signal: AbortSignal.any([options.signal, AbortSignal.timeout(15000)]),
+        const account = JSON.parse(await text(await originalClaudeHttp(http, 'https://claude.ai/api/account', {
+          method: 'GET', cookie, maxBytes: 2000000, signal: AbortSignal.any([options.signal, AbortSignal.timeout(15000)]),
         })));
         if (typeof account.uuid !== 'string' || typeof account.email_address !== 'string' || !account.email_address) throw Error('Native Claude account identity was not supplied');
         bind(account.uuid);
@@ -144,9 +189,9 @@ export async function createOriginalBrowserVoiceReader(options: {
           async postToolResult(url, body, signal) {
             await live();
             if (url !== 'https://claude.ai/api/organizations/' + organizationId + '/chat_conversations/' + conversationId + '/tool_result') throw unavailable();
-            const response = await http.fetch(url, { method: 'POST', headers: { Cookie: cookie, Origin: 'https://claude.ai',
-              'Content-Type': 'application/json' }, body, signal, redirect: 'error' });
-            await response.body?.cancel(); await live(); return { ok: response.ok };
+            const response = await originalClaudeHttp(http, url, { method: 'POST', cookie, body,
+              maxBytes: 8192, signal: AbortSignal.any([signal, options.signal, AbortSignal.timeout(15000)]) });
+            await response.body?.cancel(); await live(); return { ok: response.ok, status: response.status };
           } } };
     }
     if (!cached || cached.revision !== revision || cached.expires <= Date.now()) {

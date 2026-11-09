@@ -1,3 +1,4 @@
+import { createOriginalGrokCredentialReader } from '@aglit-ai/runtime-api/node/providers/original-grok-credential';
 import { discoveredGrokConnection } from '@aglit-ai/runtime-api/node/providers/discovered-grok-connection';
 import { nativeInferenceBinding } from './native-inference-binding';
 import { mountLocalModelConnection } from '@aglit-ai/runtime-api/node/providers/local-model-connections';
@@ -188,9 +189,17 @@ async function prepareComputerUseGrokConnections(storage: FileStorageManager, ow
   }
   for (const account of found) if (!discovery.accounts.has(account.id)) {
     const stop = new AbortController();
+    const freshCredential = createOriginalGrokCredentialReader({ record: account.record,
+      assertOwner: async () => { await assertOwner(); stop.signal.throwIfAborted(); },
+      read: () => require('./computer-use-account-file.cjs').readComputerUseAccountCredential(account.home),
+      rotate: async (expected, replacement) => {
+        await assertOwner(); stop.signal.throwIfAborted();
+        await require('./computer-use-account-file.cjs').rotateComputerUseAccountCredential(account.home, expected, replacement);
+      },
+    });
     const readBinding = async () => {
       await assertOwner(); stop.signal.throwIfAborted();
-      const bytes = await require('./computer-use-account-file.cjs').readComputerUseAccountCredential(account.home);
+      const bytes = await freshCredential();
       let selected: Buffer | undefined;
       try {
         const credential = JSON.parse(bytes.toString('utf8'))[account.record];

@@ -638,6 +638,7 @@ type ExtractedLLMInfo = {
   channel?: 'task';
   contextText?: string | null;
   autoApproveTools?: boolean;
+  toolApprovalMode?: SessionContext['toolApprovalMode'];
   voiceMode?: boolean;
   sceneState?: SessionSceneState;
   lastDialogContent?: string | null;
@@ -2600,6 +2601,7 @@ export class ChatHistoryService {
       toolIds,
       securitySnapshot,
       autoApproveTools,
+      toolApprovalMode,
       voiceMode,
       sceneState,
       lastDialogContent,
@@ -2711,6 +2713,7 @@ export class ChatHistoryService {
         ...(toolIds ? { toolIds } : {}),
         ...(securitySnapshot ? { securitySnapshot } : {}),
         ...(autoApproveTools !== undefined ? { autoApproveTools } : {}),
+        ...(toolApprovalMode ? { toolApprovalMode } : {}),
         ...(voiceMode !== undefined ? { voiceMode } : {}),
         ...(sceneState ? { sceneState } : {}),
         ...(logScan.firstUserMessage ? { firstUserMessage: logScan.firstUserMessage } : {}),
@@ -3554,6 +3557,7 @@ ${toolsList}
         : {}),
       ...(channel ? { channel } : {}),
       ...(autoApproveTools !== undefined ? { autoApproveTools } : {}),
+      ...(toolApprovalMode ? { toolApprovalMode } : {}),
       ...(voiceMode !== undefined ? { voiceMode } : {}),
       ...(sceneState ? { sceneState } : {}),
       ...(lastDialogContent ? { lastDialogContent } : {}),

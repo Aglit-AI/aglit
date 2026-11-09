@@ -6,7 +6,6 @@ import analyticsService from '../../../analytics';
 import { stripPastedTags } from '../PastedContentInput';
 
 export const SessionNameTab = memo(function SessionNameTab({
-  label,
   displaySessionId,
   chatTitle,
   onSaveChatTitle,
@@ -64,7 +63,7 @@ export const SessionNameTab = memo(function SessionNameTab({
       {onSaveChatTitle ? (
         <div className="rounded-lg border border-neutral-200 bg-white px-3 py-2 flex items-center gap-2">
           <label htmlFor={nameInputId} className="text-[11px] sm:text-xs text-neutral-600 shrink-0">
-            {label} name
+            Name
           </label>
           <input
             id={nameInputId}

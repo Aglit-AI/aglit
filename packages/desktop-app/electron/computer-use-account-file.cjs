@@ -73,4 +73,20 @@ async function readComputerUseAccountCredential(home){
   return bytes;
  }catch(error){bytes?.fill(0);throw error;}finally{fs.closeSync(fd);}
 }
-module.exports={readComputerUseAccountCredential};
+/** Rotate only the unchanged original private file after the native owner refreshes it. */
+async function rotateComputerUseAccountCredential(home,expected,replacement){
+ if(!Buffer.isBuffer(expected)||!Buffer.isBuffer(replacement)||!replacement.length||replacement.length>1048576)throw unavailable();
+ const current=await readComputerUseAccountCredential(home),file=path.join(home,'auth.json');
+ let temporary;
+ try{
+  if(!current.equals(expected))throw unavailable();
+  const before=fs.lstatSync(file),parent=fs.lstatSync(home);
+  temporary=path.join(home,'.aglit-refresh-'+require('node:crypto').randomUUID());
+  fs.writeFileSync(temporary,replacement,{flag:'wx',mode:before.mode&0o777});
+  if(process.platform==='win32')await windowsAccountCustody(home,temporary);
+  const latest=fs.lstatSync(file),directory=fs.lstatSync(home);
+  if(latest.dev!==before.dev||latest.ino!==before.ino||latest.mtimeMs!==before.mtimeMs||latest.ctimeMs!==before.ctimeMs||directory.dev!==parent.dev||directory.ino!==parent.ino||!fs.readFileSync(file).equals(expected))throw unavailable();
+  fs.renameSync(temporary,file);temporary=undefined;
+ }finally{current.fill(0);if(temporary&&fs.existsSync(temporary))fs.unlinkSync(temporary);}
+}
+module.exports={readComputerUseAccountCredential,rotateComputerUseAccountCredential};

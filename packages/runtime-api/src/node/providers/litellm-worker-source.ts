@@ -79,6 +79,8 @@ async def run():
         # xAI's native Responses endpoint rejects Codex namespace tools. Use
         # the SDK's reversible Responses/Chat adapter, preserving tool ownership.
         kwargs['use_chat_completions_api'] = True
+        # Codex cache affinity is an optional optimization unsupported by xAI Chat.
+        request.pop('prompt_cache_key', None)
     streaming = request.get('stream', False)
     if protocol == 'chat-completions':
         if provider == 'openai' and binding['model'].startswith('chat_completions/'):
@@ -166,7 +168,9 @@ except BaseException as error:
             details['unsupported_parameters'] = [name for name in
                 ('reasoning', 'temperature', 'parallel_tool_calls', 'service_tier',
                  'store', 'stream_options', 'max_tokens', 'max_completion_tokens',
-                 'max_output_tokens', 'tools', 'tool_choice') if name in message]
+                 'max_output_tokens', 'tools', 'tool_choice', 'include', 'prompt_cache_key',
+                 'prompt_cache_retention', 'context_management', 'safety_identifier',
+                 'background', 'text', 'truncation', 'metadata') if name in message]
         if kind == 'BadRequestError':
             message = str(error).lower()
             constraints = {'developer_role': ('developer', 'role'),

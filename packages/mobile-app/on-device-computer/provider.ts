@@ -544,7 +544,7 @@ export class MobileCodexAdapter {
   }
   async sharedMemories(input:{memory_query?:string;memory_path?:string}) {
     const selected=this.selection?.();
-    if(selected?.provider!=='codex'||!selected.namespace||!selected.sharedModels?.memories)throw Error('Shared Codex memories unavailable');
+    if(!selected?.namespace||!selected.sharedModels?.memories)throw Error('Shared Codex memories unavailable');
     const namespace=selected.namespace,models=selected.sharedModels,generation=connection.generation;
     const controller=new AbortController();
     let result:unknown;
@@ -560,8 +560,9 @@ export class MobileCodexAdapter {
   }
   async memories(): Promise<import('@aglit-ai/types').RuntimeApi.GetAgentCodexMemoriesOutput & {sharedMemorySupported?:boolean}> {
     this.bindSelection();
-    if (connection.provider !== 'codex') return { status: 'unsupported', documents: [] };
-    if (!native?.readMemories) return { status: 'unavailable', documents: [] };
+    const sharedMemorySupported=!!this.selection?.().namespace&&!!this.selection?.().sharedModels?.memories;
+    if (connection.provider !== 'codex') return { status: 'unsupported', documents: [], sharedMemorySupported };
+    if (!native?.readMemories) return { status: 'unavailable', documents: [], sharedMemorySupported };
     await connection.open();
     const generation = connection.generation;
     const result = await native.readMemories(this.selection?.().namespace ?? '');

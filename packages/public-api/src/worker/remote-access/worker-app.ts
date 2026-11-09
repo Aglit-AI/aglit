@@ -87,7 +87,7 @@ import {
   normalizeRemoteSessionResponseCookies,
 } from './auth-session';
 import { registerRemoteDesktopRealtimeRoutes } from './realtime-handlers';
-import { isLongLivedRemoteChatProxyRequest } from './long-lived-proxy-request';
+import { isLongLivedRemoteChatProxyRequest, isNativeVoiceOfferProxyRequest } from './long-lived-proxy-request';
 import { createRemoteDesktopRealtimeHandlers } from './realtime-service';
 import {
   emailDomainForLog,
@@ -3343,6 +3343,8 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         const isEventStream = acceptHeader.toLowerCase().includes('text/event-stream');
         const upstreamTimeoutMs = isEventStream
           ? REMOTE_CHAT_PROXY_EVENT_STREAM_CONNECT_TIMEOUT_MS
+          : isNativeVoiceOfferProxyRequest(method, forwardedPath)
+            ? 75_000
           : isLongLivedRemoteChatProxyRequest(forwardedPath, acceptHeader)
             ? REMOTE_CHAT_PROXY_LONG_POLL_TIMEOUT_MS
             : canUseWorkspaceTunnelFallback(forwardedPath)

@@ -226,7 +226,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
       if (!current) return;
       if (!value.success) throw new Error('Memories unavailable');
       setMemories(value.memories); setMemoryEnabled(value.memoryEnabled);
-    }).catch(() => { if (current) setMemoryError('Couldn’t load memories.'); })
+    }).catch(() => { if (current) setMemoryError('Couldn’t load this agent’s local learnings.'); })
       .finally(() => { if (current) setMemoryLoading(false); });
     return () => { current = false; };
   }, [isOpen, settingsReady, activeTab, usesCodexMemories, employeeId, skillsScope, loadAttempt]);
@@ -1027,7 +1027,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
               <>
             {activeTab === 'name' && <AgentNameSettingsPanel key={skillsScope} employeeId={employeeId} name={agentDisplayName} voiceGender={agentConfig?.providerSettings?.voiceGender} onSaved={(name,voiceGender) => setAgentConfig(value => ({ ...value, name, providerSettings: { ...value?.providerSettings, voiceGender } }))} />}
             {activeTab === 'overview' && <AgentSystemPromptSettingsPanel key={skillsScope} employeeId={employeeId} systemPrompt={agentConfig?.systemPrompt} onSaved={systemPrompt => setAgentConfig(value => ({ ...value, systemPrompt }))} />}
-            {activeTab === 'memory' && (usesCodexMemories ? <CodexMemorySettings key={skillsScope} employeeId={employeeId} /> : renderLearningsTab())}
+            {activeTab === 'memory' && (usesCodexMemories ? <CodexMemorySettings key={skillsScope} employeeId={employeeId} /> : <><CodexMemorySettings key={skillsScope} employeeId={employeeId} sharedOnly />{renderLearningsTab()}</>)}
             {activeTab === 'skills' && renderSkillsTab()}
             {activeTab === 'equipment' && renderEquipmentTab()}
             {activeTab === 'passwords' && renderPasswordsTab()}

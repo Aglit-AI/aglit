@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { MarkdownRenderer } from '../MarkdownRenderer';
 import { useAgentSettingsDeviceId, useSharedMemoryAction, type SharedMemoryResult } from './agent-settings-action';
 
-const PAGE_SIZE = 10;
+const PAGE_SIZE = 5;
 function readableTitle(path: string, content: string) {
   const heading = /^#{1,3}\s+(.+)$/m.exec(content)?.[1];
   const raw = heading || path.split('/').at(-1)?.replace(/\.md$/i, '') || '';

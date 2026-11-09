@@ -1,7 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { executeTool } from '../../hooks/useToolsAPI';
-import { useSessionConversationStore } from '../../stores/sessionConversationStore';
+import {
+  selectEmployeeConversation,
+  selectScopedConversation,
+  useSessionConversationStore,
+} from '../../stores/sessionConversationStore';
 
 type ApprovalMode = 'intelligent' | 'read_only' | 'all';
 const options = [
@@ -24,13 +28,18 @@ const options = [
 
 export function ChatApprovalSettings({
   sessionId,
+  employeeId,
   deviceId,
 }: {
   sessionId?: string | null;
+  employeeId?: string | null;
   deviceId?: string | null;
 }) {
   const conversation = useSessionConversationStore(state =>
-    sessionId ? state.conversations[sessionId] : undefined
+    !sessionId ? null
+      : employeeId ? selectScopedConversation(state.conversations, sessionId, { employeeId, deviceId })
+      : deviceId ? selectEmployeeConversation(state.conversations, sessionId, { deviceId })
+      : state.conversations[sessionId]
   );
   const storedMode = conversation?.sessionContext?.toolApprovalMode;
   const savedMode = options.some(option => option.value === storedMode)
@@ -48,9 +57,13 @@ export function ChatApprovalSettings({
     setError('');
   }, [sessionId]);
 
-  const save = async () => {
+  const savingRef = useRef(false);
+  const save = async (nextMode: ApprovalMode) => {
     const employeeId = conversation?.employeeId;
-    if (!sessionId || !employeeId || busy) return;
+    if (!sessionId || !employeeId || savingRef.current) return;
+    savingRef.current = true;
+    const previousMode = mode;
+    setMode(nextMode);
     setBusy(true);
     setNotice('');
     setError('');
@@ -64,28 +77,32 @@ export function ChatApprovalSettings({
           session_id: sessionId,
           employee_id: employeeId,
           auto_approve_tools: false,
-          tool_approval_mode: mode,
+          tool_approval_mode: nextMode,
         },
         x_aglit_ai_tool_reason: 'UI: Save approval method',
         x_aglit_ai_risk_score: 40,
       });
       if (!result.success) throw new Error(result.error || 'Could not save approval method.');
       const store = useSessionConversationStore.getState();
-      const current = store.conversations[sessionId];
+      const current = selectScopedConversation(store.conversations, sessionId, {
+        employeeId, deviceId: conversation.sessionContext?.deviceId as string | undefined,
+      });
       if (current?.employeeId === employeeId) {
         store.updateConversation(sessionId, {
           ...current,
           sessionContext: {
             ...current.sessionContext,
             autoApproveTools: false,
-            toolApprovalMode: mode,
+            toolApprovalMode: nextMode,
           },
         });
       }
       setNotice('Approval method saved for this chat.');
     } catch (cause) {
+      setMode(previousMode);
       setError(cause instanceof Error ? cause.message : 'Could not save approval method.');
     } finally {
+      savingRef.current = false;
       setBusy(false);
     }
   };
@@ -93,9 +110,9 @@ export function ChatApprovalSettings({
   return (
     <div className="min-w-0 space-y-2">
       <select
-        aria-label="Approval method"
+        aria-label="Approval mode"
         value={mode}
-        onChange={event => setMode(event.target.value as ApprovalMode)}
+        onChange={event => void save(event.target.value as ApprovalMode)}
         disabled={busy || !conversation?.employeeId}
         className="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-xs font-medium text-neutral-950 focus:border-neutral-950 focus:outline-none focus:ring-2 focus:ring-neutral-950/20 disabled:opacity-60"
       >
@@ -103,21 +120,7 @@ export function ChatApprovalSettings({
           <option key={option.value} value={option.value}>{option.label}</option>
         ))}
       </select>
-      <p className="text-[11px] text-neutral-600">
-        {options.find(option => option.value === mode)?.description}
-      </p>
-      <button
-        type="button"
-        onClick={() => void save()}
-        disabled={
-          busy ||
-          !conversation?.employeeId ||
-          (mode === savedMode && conversation.sessionContext?.autoApproveTools === false)
-        }
-        className="rounded-md bg-neutral-950 hover:bg-neutral-800 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
-      >
-        {busy ? 'Saving…' : 'Save approval method'}
-      </button>
+      {busy ? <p role="status" className="text-xs text-neutral-600">Saving…</p> : null}
       {error ? (
         <p role="alert" className="text-xs text-red-600">
           {error}
