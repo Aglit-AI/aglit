@@ -91,6 +91,7 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
     if(JSON.stringify(actual?.binding)!==JSON.stringify(activation))throw Error('Prepared activation has no exact durable catalog binding');
    }
    custody?.assertCurrent();
+   await custody?.completeAdmission?.();
    const selected={child,peer,exit,custody,hasExited:()=>exited,verified,revision,handoff,activationCallState:'never-sent',transferStarted:()=>transferStarted};resident=selected;return selected;
   }catch(error){
    // No activate frame has been sent from open(). Only this positively unstarted
@@ -109,7 +110,7 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
   const binding=existing||{version:1,id:randomUUID(),manifestSha256:next.verified.manifestSha256,previousStateSha256:next.revision.stateSha256};
   if(binding.manifestSha256!==next.verified.manifestSha256)throw Error('Activation belongs to another immutable generation');
   try{
-   recovery?.record(next,binding);recovery?.assertCurrent();
+   await recovery?.assertCurrent();await recovery?.record(next,binding);
    await persist({version:1,phase:'prepared',candidate,handoff:receipt||null,activation:binding,stateSha256:binding.previousStateSha256},recovery?.selectionBytes);
   }
   catch(cause){
@@ -282,10 +283,10 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
    // remains a drain; replacing its binding would strand its original owner.
    const activation=selected.phase==='ready'?selected.activation:undefined;
    if(selected.phase==='ready'&&!activation)throw Error('Original ready controller activation required');
-   const relocation=process.platform==='darwin'&&candidate?readyControllerRelocation(stateRoot,selected,candidate):undefined;
+   const relocation=candidate?(nativeMetadata?.readyRelocation?await nativeMetadata.readyRelocation(selected,candidate):process.platform==='darwin'?readyControllerRelocation(stateRoot,selected,candidate):undefined):undefined;
    const restored=relocation?.candidate||selected.candidate;
-   const next=await open(restored,receipt);
-   const actual=await activateConfirmed(restored,next,receipt,activation,relocation);active=next;phase='active';return actual;
+   try{const next=await open(restored,receipt);
+   const actual=await activateConfirmed(restored,next,receipt,activation,relocation);active=next;phase='active';return actual;}finally{await relocation?.close?.();}
   });
  }
  async function prepareInstalledPromotion(){
