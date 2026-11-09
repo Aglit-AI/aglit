@@ -164,6 +164,13 @@ with open(p,'wb') as f: plistlib.dump(info,f)
       generated = generated.replace(suffix, '').replace('react {', 'react {\n    debuggableVariants = []');
     }
     fs.writeFileSync(gradle, generated);
+    // This isolated channel lane admits one native compiler job on both channels.
+    const nativeRecipe = path.join(output, 'source/scripts/mobile/android_native_cache.py');
+    const recipe = fs.readFileSync(nativeRecipe, 'utf8');
+    const jobs = '"--target", target, "--release", "--jobs", "2"';
+    if (recipe.split(jobs).length !== 2) throw Error('Original Android native job recipe required');
+    fs.writeFileSync(nativeRecipe, recipe.replace(jobs, '"--target", target, "--release", "--jobs", "1"'));
+
     const manifest = path.join(appRoot, 'android/app/src/main/AndroidManifest.xml');
     fs.writeFileSync(manifest, fs.readFileSync(manifest, 'utf8').replaceAll('console.aglit.ai', new URL(selectedSettings.appOrigin).hostname).replaceAll('android:scheme="aglit-ai"', `android:scheme="${selectedSettings.scheme}"`));
     const strings = path.join(appRoot, 'android/app/src/main/res/values/strings.xml');
@@ -223,6 +230,7 @@ with open(p,'wb') as f: plistlib.dump(info,f)
   const receipt = {kind:channel === 'staging' ? 'aglit-isolated-staging-client-v1' : 'aglit-isolated-android-development-client-v1', ...selectedSettings, platform:options.platform, build:options.build,
     sourceCommit:commit, javascriptSource:'frozen-commit', releaseConfiguration:channel === 'development' ? 'Debug' : 'Release', metroOrigin:null,
     preparationScriptSha256:hash(fs.readFileSync(__filename)),
+    ...(options.platform === 'android' ? {androidNativeRecipeSha256:hash(fs.readFileSync(path.join(output,'source/scripts/mobile/android_native_cache.py'))),nativeBuildJobs:1} : {}),
     registrationSha256, firebaseSha256:hash(firebase), createdAt:new Date().toISOString()};
   fs.writeFileSync(path.join(output,channel + '-client.json'), JSON.stringify(receipt,null,2)+'\n',{mode:0o600});
   return {output,appRoot,...receipt};
