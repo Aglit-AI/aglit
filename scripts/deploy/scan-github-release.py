@@ -89,9 +89,9 @@ count = 0
 total = 0
 TARGET_PLATFORM = None
 PRIVATE_LITERALS = ()
-# Memoize pure privacy checks only within one admitted native Mac inspection.
-MAC_PRIVATE_WINDOW_LIMIT = 16_384
-mac_private_windows = set()
+# Memoize pure privacy checks only within one admitted native inspection.
+PRIVATE_WINDOW_LIMIT = 16_384
+private_windows = set()
 # Private structural observations; public release receipt remains its closed schema.
 # Header pre-sign metadata is never used as final unpacked-byte authority.
 ASAR_METADATA_OBSERVATIONS = []
@@ -997,7 +997,7 @@ def configure_privacy(value):
                  and not any(ord(c) < 32 for c in text) for text in value['privateLiterals'])
          and len({text.casefold() for text in value['privateLiterals']}) == len(value['privateLiterals']),
          'privacy-policy-required')
-    mac_private_windows.clear()
+    private_windows.clear()
     PRIVATE_LITERALS = tuple(text.casefold().encode('utf8') for text in value['privateLiterals'])
     RULES = tuple((name, pattern) for name, pattern in RULES if name != 'private-identity') + (
         ('private-identity', re.compile(b'|'.join(re.escape(text.encode('utf8'))
@@ -1121,8 +1121,8 @@ def scan_stream(stream, length, public_prefix=0, public_ranges=()):
         # Both containers still undergo independent structural and byte-level
         # checks. Reuse only a passing privacy verdict for the same transformed
         # window, including the carry that preserves cross-chunk matches.
-        window_hash = hashlib.sha256(window).digest() if TARGET_PLATFORM == 'mac' and len(window) >= 65536 else None
-        if window_hash is None or window_hash not in mac_private_windows:
+        window_hash = hashlib.sha256(window).digest() if TARGET_PLATFORM in ('mac', 'win') and len(window) >= 65536 else None
+        if window_hash is None or window_hash not in private_windows:
             views = private_data_views(window)
             for index, view in enumerate(views):
                 # Scan each distinct representation once.
@@ -1130,8 +1130,8 @@ def scan_stream(stream, length, public_prefix=0, public_ranges=()):
                     continue
                 reason = matches_private_data(view)
                 need(reason is None, reason)
-            if window_hash is not None and len(mac_private_windows) < MAC_PRIVATE_WINDOW_LIMIT:
-                mac_private_windows.add(window_hash)
+            if window_hash is not None and len(private_windows) < PRIVATE_WINDOW_LIMIT:
+                private_windows.add(window_hash)
         carry = window[-4096:]
     need(seen == length, 'entry-size')
     return digest.hexdigest()
