@@ -2,7 +2,10 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), vm = require('node:vm'), path = require('node:path');
 const { transformSync } = require('esbuild');
-function fixture(native) {
+const selection = { exports: {} };
+vm.runInNewContext(transformSync(fs.readFileSync(path.join(__dirname, '../../../types/src/realtime-voice-selection.ts'), 'utf8'), { loader: 'ts', format: 'cjs' }).code,
+  { module: selection, exports: selection.exports });
+function fixture(native, settings) {
   const calls = [];
   class Session {
     constructor(_emit, environment) { this.environment = environment; this.abort = new AbortController(); }
@@ -11,7 +14,7 @@ function fixture(native) {
   }
   const module = { exports: {} };
   const imports = {
-    '@aglit-ai/types': { RealtimeVoiceSession: Session, selectEmployeeRealtimeVoice: () => ({ voice: 'sol' }) },
+    '@aglit-ai/types': { ...selection.exports, RealtimeVoiceSession: Session },
     '@aglit-ai/public-api-client': { createPublicApiClient: () => ({ invoke: async () => { calls.push('public-gateway'); return { sdp: 'public-answer' }; } }) },
     '../config/api-auth-storage': { getRemotePublicApiAuthHeaders: () => ({}) },
   };
@@ -26,7 +29,7 @@ function fixture(native) {
   imports['./browserVoiceMicrophone'] = microphone.exports;
   vm.runInNewContext(transformSync(fs.readFileSync(path.join(__dirname, 'oauthRealtimeVoice.ts'), 'utf8'), { loader: 'ts', format: 'cjs' }).code,
     { module, exports: module.exports, require: name => imports[name], ...browserGlobals, crypto: { randomUUID: () => 'owned-call' } });
-  return { voice: new module.exports.OAuthRealtimeVoice(() => {}, undefined,
+  return { voice: new module.exports.OAuthRealtimeVoice(() => {}, settings,
     native?.voice ? { employeeId: 'agent', sessionId: 'chat' } : undefined), calls };
 }
 test('on-device voice negotiates through its native Codex account without a public gateway session', async () => {
@@ -37,7 +40,7 @@ test('on-device voice negotiates through its native Codex account without a publ
   } });
   assert.equal((await h.voice.start()).sdp, 'native-answer');
   assert.equal(nativeCalls[0].callId, 'owned-call');
-  assert.equal(nativeCalls[0].voice, 'sol');
+  assert.equal(nativeCalls[0].voice, 'maple');
   assert.equal(nativeCalls[0].employeeId, 'agent');
   assert.equal(nativeCalls[0].sessionId, 'chat');
   assert.equal(h.calls.length, 0);
@@ -55,4 +58,13 @@ test('browser voice retains its existing authenticated gateway', async () => {
   assert.equal((await h.voice.start()).sdp, 'public-answer');
   assert.deepEqual(h.calls, ['public-gateway']);
   h.voice.stop();
+});
+
+test('native Grok negotiation uses Eve or Rex from the stored gender and ignores custom voice IDs', async () => {
+  for (const [voiceGender, expected] of [['female','eve'],['male','rex']]) {
+    const calls=[];
+    const h=fixture({voice:{answerOffer:async input=>{calls.push(input);return {sdp:'answer'};},stop:async()=>{}}},
+      {chatProvider:'grok',voiceGender,realtimeVoice:'cove'});
+    await h.voice.start();assert.equal(calls[0].voice,expected);assert.equal(h.calls.length,0);h.voice.stop();
+  }
 });

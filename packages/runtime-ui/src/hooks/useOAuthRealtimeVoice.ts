@@ -170,7 +170,8 @@ export function useOAuthRealtimeVoice(
         if (['ready', 'partial', 'request', 'error'].includes(event.type) && !observed.has(event.type)) {
           observed.add(event.type);
           reportDevVoice(event.type, event.type === 'error' ? { message: event.message }
-            : event.type === 'partial' || event.type === 'request' ? { hasText: Boolean(event.text.trim()) } : {});
+            : event.type === 'partial' || event.type === 'request' ? { hasText: Boolean(event.text.trim()) }
+            : { provider: voiceSettings.chatProvider ?? 'codex', voice });
         }
         switch (event.type) {
           case 'ready':

@@ -1,6 +1,5 @@
 import { AvatarRoom } from '../avatar/AvatarRoom';
-import { resolveAvatarVoice } from '../avatar/resolveAvatarVoice';
-import { defaultStorybookForEmployee, withStorybookVoiceDefaults } from '@aglit-ai/types';
+import { defaultStorybookForEmployee } from '@aglit-ai/types';
 import { AvatarScene } from '../avatar/AvatarScene';
 import { useStorybook } from '../avatar/useStorybook';
 import { useCodexVoiceAvailability } from '../../../hooks/useCodexVoiceAvailability';
@@ -41,7 +40,6 @@ import { useConversationPipeline } from '../../../hooks/useConversationPipeline'
 import { useEscapeToClose } from '../../../hooks/useEscapeToClose';
 import { useOAuthRealtimeVoice } from '../../../hooks/useOAuthRealtimeVoice';
 import { createDesktopPublicApiClient } from '../../../lib/publicApiClient';
-import { resolveTeamRealtimeVoiceSettings } from '../../../utils/teamRealtimeVoiceSettings';
 import { useOAuthVoiceTimeline } from '../../../hooks/useOAuthVoiceTimeline';
 import { usePersistedTaskMetadata } from '../../../hooks/usePersistedTaskTitle';
 import { useTaskProjectChat } from '../../../hooks/useTaskProjectChat';
@@ -3070,7 +3068,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const voiceAvailable = useCodexVoiceAvailability(
     !effectiveVoiceProvider || effectiveVoiceProvider === 'system' ? systemChatProvider : effectiveVoiceProvider,
     mobileNativeRuntimeVoiceAvailable(),
-    employeeId
+    employeeId,
+    currentSession?.sessionContext?.providerSettings?.chatEndpointId ??
+      resolvedApiAgent?.providerSettings?.chatEndpointId ?? agent?.providerSettings?.chatEndpointId
   );
   // Capability discovery starts unavailable and can fail transiently. Keep the
   // selected scene mounted; the existing voice hook remains disabled until the
@@ -3762,7 +3762,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // Realtime endpointing dispatches through the canonical chat handler on every platform.
   const voiceServerLoopEnabled = false;
 
-  const voiceTeamId = effectiveRemoteDevice?.employeeTeam?.id;
   const [avatarVisible, setAvatarVisible] = useState(false);
   const avatarDefaults = useMemo(() => defaultStorybookForEmployee(resolvedAgentName, agent?.providerSettings?.voiceGender), [resolvedAgentName, agent?.providerSettings?.voiceGender]);
   const { settings: avatarSettings, run: runAvatarTool } = useStorybook(
@@ -3808,23 +3807,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       }, 0);
     };
   }, [runAvatarTool, avatarScopeKey, sessionIdForStreams, isVoiceMode, avatarVisible]);
+  // Voice is selected from the authorized employee's provider and gender flag.
+  // Avatar state and team cosmetics must not block microphone negotiation.
   const resolveVoiceProviderSettings = useCallback(
-    async () => {
-      const provider = await resolveTeamRealtimeVoiceSettings(
-        agent?.providerSettings, voiceTeamId,
-        teamId => createDesktopPublicApiClient().invoke(
-          '/companies/teams/:teamId/voice-preference', { teamId, action: 'read' }
-        )
-      );
-      // Read the same scoped snapshot used by the scene before opening the call.
-      // Missing avatar tools must not prevent ordinary voice on phone-local runtimes.
-      const avatarVoice = await resolveAvatarVoice(() => runAvatarTool({ action: 'get' }), avatarSettings.voice);
-      return {
-        ...withStorybookVoiceDefaults(resolvedAgentName, provider),
-        ...(avatarVoice ? { realtimeVoice: avatarVoice } : {}),
-      };
-    },
-    [agent?.providerSettings, voiceTeamId, resolvedAgentName, runAvatarTool, avatarSettings.voice]
+    async () => agent?.providerSettings,
+    [agent?.providerSettings]
   );
 
   const [voiceInputDetected, setVoiceInputDetected] = useState(false);

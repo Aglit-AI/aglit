@@ -47,7 +47,7 @@ export class ModelConnectionService {
   async acquireNativeVoiceAccount(connectionId?: string): Promise<NativeVoiceAccount> {
     await this.deps.assertOwner();
     const voicePreference = await this.deps.nativeVoiceConnection?.() ?? null;
-    if (voicePreference && !connectionId?.startsWith('local:voice:')) connectionId = voicePreference;
+    if (voicePreference && !connectionId) connectionId = voicePreference;
     const assertVoicePreference = async () => { if ((await this.deps.nativeVoiceConnection?.() ?? null) !== voicePreference) throw unavailable(); };
     const state = await this.state();
     const local = await this.local();
