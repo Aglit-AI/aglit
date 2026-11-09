@@ -4,7 +4,7 @@ import { SharedCodexMemoryBrowser } from './SharedCodexMemoryBrowser';
 import { useEffect, useState } from 'react';
 import { CodexMemoryDocumentEditor } from './CodexMemoryDocumentEditor';
 
-export function CodexMemorySettings({ employeeId }: { employeeId: string }) {
+export function CodexMemorySettings({ employeeId, sharedOnly = false }: { employeeId: string; sharedOnly?: boolean }) {
   const agentSettingsAction = useAgentSettingsAction();
   const [view, setView] = useState<AgentMemoryView>();
   const [error, setError] = useState('');
@@ -37,6 +37,11 @@ export function CodexMemorySettings({ employeeId }: { employeeId: string }) {
       .catch(() => { if (!controller.signal.aborted) setError('Couldn’t load Codex memories.'); });
     return () => controller.abort();
   }, [employeeId, attempt]);
+  if (sharedOnly) return <div className="space-y-4">
+    {!view && !error && <p role="status" className="text-sm text-neutral-500">Loading shared memories…</p>}
+    {error && <p role="alert" className="text-sm text-red-700">Couldn’t load shared memories. <button type="button" className="underline" onClick={() => setAttempt(value => value + 1)}>Try again</button></p>}
+    {view?.sharedMemorySupported && <SharedCodexMemoryBrowser key={employeeId} employeeId={employeeId} refresh={attempt} />}
+  </div>;
   return <div className="space-y-4">
     <div className="flex items-center justify-between gap-3">
       <h3 className="text-sm font-semibold text-neutral-950">Codex memories</h3>
