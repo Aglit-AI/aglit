@@ -269,7 +269,7 @@ async function main() {
   if (staging && !supervised) {
     // Every package byte is read from this pushed revision, so unrelated shared
     // checkout edits are preserved and cannot enter the publication.
-    const remote = run('git', ['ls-remote', 'origin', 'refs/heads/dev'], {cwd: root}).split(/\s/)[0];
+    const remote = run('git', ['ls-remote', 'origin', 'refs/heads/dev-swarm'], {cwd: root}).split(/\s/)[0];
     need(/^[a-f0-9]{40}$/.test(remote), 'RELEASE_STAGING_PUSHED_SOURCE_REQUIRED');
     stagingSourceSelection = require('./npm-desktop-runtime-release.cjs').stagingSelection(revision);
     stagingSourceSelection.assertUnchanged();

@@ -4,9 +4,9 @@ const {execFileSync}=require('node:child_process');
 // This opt-in admits qualification only; production source admission is unchanged.
 async function verifyStagingSource(root,env=process.env){
  const ref=env.AGLIT_STAGING_QUALIFICATION_REF,pinned=env.AGLIT_STAGING_QUALIFICATION_COMMIT;
- if(pinned!==undefined&&(ref!=='refs/heads/dev'||! /^[a-f0-9]{40}$/.test(pinned)))throw Error('Exact dev qualification commit requires the pushed dev ref');
+ if(pinned!==undefined&&(ref!=='refs/heads/dev-swarm'||! /^[a-f0-9]{40}$/.test(pinned)))throw Error('Exact qualification commit requires the pushed dev-swarm ref');
  if(ref===undefined)return {sourceSha:await require('../deploy/verify-public-api-release-source.cjs').verifyReleaseSource(root,env),sourceMode:'integrated-master',sourceRef:'refs/heads/master'};
- if(ref!=='refs/heads/dev'&&!/^refs\/heads\/review\/[a-z0-9][a-z0-9._-]*$/.test(ref))throw Error('Explicit pushed dev or review qualification ref required');
+ if(ref!=='refs/heads/dev-swarm'&&!/^refs\/heads\/review\/[a-z0-9][a-z0-9._-]*$/.test(ref))throw Error('Explicit pushed dev-swarm or review qualification ref required');
  for(const key of ['AGLIT_PIPELINE_RELEASE_AUTHORIZATION','AGLIT_PACKAGE_CD_SOURCE_COMMIT','AGLIT_DEPLOY_SOURCE_REVISION'])if(env[key]!==undefined)throw Error('Qualification cannot carry release authorization');
  const git=args=>execFileSync('git',args,{cwd:root,encoding:'utf8',timeout:60000,stdio:['ignore','pipe','pipe'],env:{...process.env,GIT_TERMINAL_PROMPT:'0',GIT_OPTIONAL_LOCKS:'0'}}).trim();
  if(fs.realpathSync(git(['rev-parse','--show-toplevel']))!==fs.realpathSync(root))throw Error('Original qualification Git root required');
@@ -22,8 +22,8 @@ async function verifyStagingSource(root,env=process.env){
  if(git(['rev-parse','HEAD'])!==sourceSha||git(['status','--porcelain','--untracked-files=normal']))throw Error('Clean exact pushed qualification source required');
  git(['fetch','--quiet','--no-auto-maintenance','--no-recurse-submodules','--no-write-fetch-head','--no-tags','--refmap=','origin',master,remoteSha]);
  git(['merge-base','--is-ancestor',master,sourceSha]);
- // A frozen dev build consumes an actual published ancestor, never a fabricated
- // release ID. Concurrent pushes may advance dev without changing these inputs.
+ // A frozen qualification build consumes an actual published ancestor, never a fabricated
+ // release ID. Concurrent pushes may advance dev-swarm without changing these inputs.
  git(['merge-base','--is-ancestor',sourceSha,remoteSha]);
  if(tip(ref)!==remoteSha||tip('refs/heads/master')!==master)throw Error('Qualification references changed during admission');
  return {sourceSha,sourceMode:'qualification-ref',sourceRef:ref};

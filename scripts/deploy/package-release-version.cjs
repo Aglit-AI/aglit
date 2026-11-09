@@ -19,7 +19,7 @@ function packageVersion(root,packageName,source,continuous=false){
 // Version selection is separate from native build/publication authority.
 function continuousSource(source,environment=process.env){
  return environment.AGLIT_PACKAGE_CD_SOURCE_COMMIT===source ||
-  environment.AGLIT_STAGING_QUALIFICATION_REF==='refs/heads/dev' &&
+  environment.AGLIT_STAGING_QUALIFICATION_REF==='refs/heads/dev-swarm' &&
   environment.AGLIT_STAGING_QUALIFICATION_COMMIT===source;
 }
 module.exports={continuousVersion,packageVersion,continuousSource};

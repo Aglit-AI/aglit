@@ -109,7 +109,7 @@ function capturePublicationSource(directory, source, reviewDirectory = directory
     files.directory(reviewDirectory);
     const {repositoryIdentity} = require('../../packages/pipeline-app/src/device-pipeline-repository.cjs');
     need(repositoryIdentity(git(directory,['remote','get-url','origin'])) === repositoryIdentity(git(reviewDirectory,['remote','get-url','origin'])), 'NPM_RUNTIME_TOOLING_REPOSITORY');
-    reviewed = staging ? git(reviewDirectory,['ls-remote','origin','refs/heads/dev']).split(/\s/)[0] : git(reviewDirectory,['rev-parse','refs/remotes/origin/master']);
+    reviewed = staging ? git(reviewDirectory,['ls-remote','origin','refs/heads/dev-swarm']).split(/\s/)[0] : git(reviewDirectory,['rev-parse','refs/remotes/origin/master']);
     need(/^[a-f0-9]{40}$/.test(reviewed), 'NPM_RUNTIME_TOOLING_SOURCE');
     // Negotiate the selected review commit before a path read can trigger a
     // cold partial-clone lazy fetch. Fetch objects only; preserve HEAD and refs.
@@ -153,10 +153,10 @@ function selectStagingSource(owner) {
     !process.env.AGLIT_PIPELINE_RUN_ID && !process.env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION, 'NPM_RUNTIME_STAGING_CONTEXT');
   const git = args => execFileSync('git',args,{cwd:root,encoding:'utf8',timeout:30000,stdio:['ignore','pipe','pipe']}).trim();
   need(['git@github.com:Aglit-AI/monorepo.git','https://github.com/Aglit-AI/monorepo.git'].includes(git(['remote','get-url','origin'])), 'NPM_RUNTIME_STAGING_REPOSITORY');
-  const source = git(['rev-parse','HEAD']), refs = () => git(['ls-remote','origin','refs/heads/dev','refs/heads/master']);
+  const source = git(['rev-parse','HEAD']), refs = () => git(['ls-remote','origin','refs/heads/dev-swarm','refs/heads/master']);
   const before = refs(), entries = new Map(before.split('\n').map(line => line.split(/\s+/).reverse()));
-  const sourceRef = entries.get('refs/heads/dev') === source ? 'refs/heads/dev' : entries.get('refs/heads/master') === source ? 'refs/heads/master' : null;
-  need(sourceRef && ['refs/heads/dev','refs/heads/master'].every(ref => /^[a-f0-9]{40}$/.test(entries.get(ref) || '')), 'NPM_RUNTIME_STAGING_PUSHED_SOURCE');
+  const sourceRef = entries.get('refs/heads/dev-swarm') === source ? 'refs/heads/dev-swarm' : entries.get('refs/heads/master') === source ? 'refs/heads/master' : null;
+  need(sourceRef && ['refs/heads/dev-swarm','refs/heads/master'].every(ref => /^[a-f0-9]{40}$/.test(entries.get(ref) || '')), 'NPM_RUNTIME_STAGING_PUSHED_SOURCE');
   git(['merge-base','--is-ancestor',entries.get('refs/heads/master'),source]);
   need(refs() === before, 'NPM_RUNTIME_STAGING_SOURCE_CHANGED');
   need(process.env.AGLIT_CLI_STAGING_OWNER === undefined || process.env.AGLIT_CLI_STAGING_OWNER === owner, 'NPM_RUNTIME_STAGING_OWNER');
@@ -176,7 +176,8 @@ function stagingSelection(source) {
   const value = JSON.parse(held.bytes);
   need(value?.kind === 'build-only-immutable-input-projection' && value.role === 'operator-authorized-npm-staging' &&
     value.sourceCommit === source && /^[a-f0-9]{40}$/.test(source) &&
-    (value.sourceRef === undefined || ['refs/heads/dev','refs/heads/master'].includes(value.sourceRef)) &&
+    // Existing sealed selections retain the ref recorded before the branch rename.
+    (value.sourceRef === undefined || ['refs/heads/dev-swarm','refs/heads/master','refs/heads/dev'].includes(value.sourceRef)) &&
     (value.sourceRef !== 'refs/heads/master' || value.masterAtSelection === source) &&
     typeof value.canonicalAuthoringRoot === 'string' && path.posix.isAbsolute(value.canonicalAuthoringRoot) &&
     typeof value.owner === 'string' && /^[a-f0-9-]{36}$/.test(value.owner) &&

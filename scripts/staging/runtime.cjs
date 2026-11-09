@@ -14,7 +14,8 @@ function digest(file){return crypto.createHash('sha256').update(fs.readFileSync(
 function manifestAt(directory){
  const manifest=JSON.parse(fs.readFileSync(path.join(directory,'manifest.json'),'utf8'));
  if(manifest.version!==2||manifest.engine!=='@aglit-ai/server'||manifest.qualificationOnly!==true||manifest.licenseMode!=='unlicensed-local-login-ledger'||JSON.stringify(manifest.services)!==JSON.stringify(['public-api','notification-capabilities'])||manifest.origin!==ORIGIN||!/^([a-f0-9]{40})$/.test(manifest.sourceSha)||!manifest.files||typeof manifest.files!=='object')throw Error('Source-bound staging manifest required');
- if(manifest.sourceMode!==undefined&&(manifest.sourceMode==='integrated-master'?manifest.sourceRef!=='refs/heads/master':manifest.sourceMode!=='qualification-ref'||!(manifest.sourceRef==='refs/heads/dev'||/^refs\/heads\/review\/[a-z0-9][a-z0-9._-]*$/.test(manifest.sourceRef||''))))throw Error('Invalid staging source admission');
+ // Existing manifests keep their original source ref after the branch rename.
+ if(manifest.sourceMode!==undefined&&(manifest.sourceMode==='integrated-master'?manifest.sourceRef!=='refs/heads/master':manifest.sourceMode!=='qualification-ref'||!(['refs/heads/dev-swarm','refs/heads/dev'].includes(manifest.sourceRef)||/^refs\/heads\/review\/[a-z0-9][a-z0-9._-]*$/.test(manifest.sourceRef||''))))throw Error('Invalid staging source admission');
  for(const [name,hash]of Object.entries(manifest.files)){
   if(name.startsWith('/')||name.split('/').some(s=>!s||s==='.'||s==='..')||!/^[a-f0-9]{64}$/.test(hash))throw Error('Invalid staging artifact path or hash');
   const file=path.join(directory,name),s=fs.lstatSync(file);

@@ -66,15 +66,17 @@ async function archive(commit, destination) {
     consumer.once('close', code => {consumerCode = code; finish();});
   });
 }
-function assertSourceOnMaster(commit) {
+function assertSourceOnBranch(commit, branch) {
   if (!/^[a-f0-9]{40}$/.test(commit)) throw Error('Exact staging source commit required');
   const head = git('rev-parse', 'HEAD');
   // Reusable Pipeline checkouts fetch the selected commit without necessarily
   // updating remote-tracking branches. Refresh the real branch before admission.
-  git('fetch', '--no-tags', '--no-auto-maintenance', 'origin', 'refs/heads/master:refs/remotes/origin/master');
-  if (git('rev-parse', 'HEAD') !== head) throw Error('Staging source HEAD changed during master refresh');
-  git('merge-base', '--is-ancestor', commit, 'origin/master');
-  if (git('rev-parse', 'HEAD') !== head) throw Error('Staging source HEAD changed during master admission');
+  const ref = 'refs/heads/' + branch;
+  const trackingRef = 'refs/remotes/origin/' + branch;
+  git('fetch', '--no-tags', '--no-auto-maintenance', 'origin', ref + ':' + trackingRef);
+  if (git('rev-parse', 'HEAD') !== head) throw Error('Staging source HEAD changed during branch refresh');
+  git('merge-base', '--is-ancestor', commit, trackingRef);
+  if (git('rev-parse', 'HEAD') !== head) throw Error('Staging source HEAD changed during branch admission');
 }
 async function prepareInput(output, options, channelSettings = settings) {
   const selectedSettings = channelSettings;
@@ -87,8 +89,7 @@ async function prepareInput(output, options, channelSettings = settings) {
       !/^[a-f0-9]{40}$/.test(options.sourceRef)) throw Error('Exact committed source, platform, positive build and registration required');
   const commit = git('rev-parse', '--verify', options.sourceRef + '^{commit}');
   if (commit !== options.sourceRef) throw Error('Exact staging source commit required');
-  if (channel === 'staging') assertSourceOnMaster(commit);
-  else git('merge-base', '--is-ancestor', commit, 'refs/heads/dev');
+  assertSourceOnBranch(commit, channel === 'staging' ? 'master' : 'dev-swarm');
   const {value: registration, firebase, registrationSha256} = readRegistration(options.registration, options.platform, selectedSettings.bundleId);
   const pipeline = fs.realpathSync(path.join(os.homedir(), '.aglit-ai/pipelines'));
   if (!path.isAbsolute(output) || path.resolve(output) !== output || !output.startsWith(pipeline + path.sep) || fs.existsSync(output))

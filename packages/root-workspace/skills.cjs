@@ -17,7 +17,7 @@ exports.ROOT_CODING_SKILL = {
     "performance",
     "review"
   ],
-  "content": "Work in the existing task. Follow AGENTS.md and the relevant skill; preserve other owners’ work and follow the repository's checkout/branch convention. For an Agentic Dev Swarm, use its shared dev branch and proof workflow. Implement the smallest useful change, run focused checks, and record results and remaining blockers in the task. Improve reusable skills from verified lessons.",
+  "content": "Work in the existing task. Follow AGENTS.md and the relevant skill; preserve other owners’ work and follow the repository's checkout/branch convention. For an Agentic Dev Swarm, use its shared dev-swarm branch and proof workflow. Implement the smallest useful change, run focused checks, and record results and remaining blockers in the task. Improve reusable skills from verified lessons.",
   "actions": [
     {
       "id": "prepare_worktree",
@@ -58,7 +58,7 @@ exports.ROOT_CODING_SKILL = {
         "commit",
         "evidence"
       ],
-      "content": "Commit coherent owned changes and publish through the repository's branch/PR convention with focused check results and original evidence. For an Agentic Dev Swarm, update the rolling dev PR with a concise task-linked before/after proof comment and inspect its attachments before calling it delivered. Keep them in the implementation task; no copied receipts, separate receiving task or manager acknowledgment is needed. Respect repository protections and separately authorized deployment."
+      "content": "Commit coherent owned changes and publish through the repository's branch/PR convention with focused check results and original evidence. For an Agentic Dev Swarm, update the rolling dev-swarm PR with a concise task-linked before/after proof comment and inspect its attachments before calling it delivered. Keep them in the implementation task; no copied receipts, separate receiving task or manager acknowledgment is needed. Respect repository protections and separately authorized deployment."
     }
   ]
 };

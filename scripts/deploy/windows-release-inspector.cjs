@@ -187,7 +187,7 @@ function prepareOriginal(script,args,options){
  if(originalStatus.trim()){
   // Only a real pre-build staging selection may reuse newer, committed
   // publication tools. The shared admission checks every changed path and byte
-  // against pushed dev, retaining the original product HEAD and held snapshots.
+  // against pushed dev-swarm, retaining the original product HEAD and held snapshots.
   const publication=require('./npm-desktop-runtime-release.cjs');
   const selection=publication.stagingSelection(source);selection.assertUnchanged();
   const unchanged=publication.capturePublicationSource(ROOT,source,ROOT,true);
