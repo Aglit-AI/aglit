@@ -8,8 +8,8 @@ import * as Crypto from 'expo-crypto';
 import { AppState } from 'react-native';
 import { createCodexNativeMemoryBackend, type CodexMemoryOwnerSnapshot,
   type CodexMemoryPeer, type CodexMemorySearchMatch } from '@aglit-ai/runtime-api/provider/codex-memory-backend';
-import { performVerifiedMobileDeviceRequest, type NativeDeviceAssetContext } from '../utils/verifiedMobileDeviceRequest';
-import { mobileDeviceIdentityStorageKey, readMobileIdentityPinState, subscribeMobileIdentityPinChanges } from '../utils/mobileDeviceIdentity';
+import { performVerifiedMobileDeviceRequest, type NativeDeviceAssetContext, type NativeDeviceReadObserver } from '../utils/verifiedMobileDeviceRequest';
+import { readMobileIdentityPinState, subscribeMobileIdentityPinChanges } from '../utils/mobileDeviceIdentity';
 import { scopedMobileStorageKey } from '../config/mobileStorageKeys';
 import { API_BASE_URL } from '../config/mobileRuntimeConfig';
 import { isOwnedPersonalEmployee, type MobileEmployee } from './personalTeamTasks';
@@ -78,20 +78,22 @@ export function createMobileCodexMemories(getContext:()=>NativeDeviceAssetContex
       (now.context.accountScopeId??now.context.scopeId)!==(original.context.accountScopeId??original.context.scopeId)||
       now.context.signing!==original.context.signing||now.context.encryption!==original.context.encryption)throw denied();
   };
-  const request=async(deviceId:string,operation:'backend'|'snapshot',body:unknown,signal:AbortSignal)=>{
+  const request=async(deviceId:string,operation:'backend'|'snapshot',body:unknown,signal:AbortSignal,expectedFingerprint?:string,measure:MemoryMeasure=async(_phase,action)=>action(),observe?:NativeDeviceReadObserver)=>{
     throwIfMobileAborted(signal);const original=capture();
     if(!members().some(row=>row.id===deviceId))throw denied();
-    try {await ensureSession(deviceId,signal,false);}catch(error){
+    try {await measure('session',()=>ensureSession(deviceId,signal,false));}catch(error){
       if(operation==='snapshot')report({failure:'session',lastHttpStatus:httpStatus(error)});throw error;
     }
     current(original);throwIfMobileAborted(signal);
+    await measure('authority',async()=>{const session=getContext().sessions[deviceId];
+      if(expectedFingerprint!==undefined&&(session?.verifiedAccountId!==original.ownerId||session.verifiedIdentityFingerprint!==expectedFingerprint))throw denied();});
     const context=getContext(),client=createRuntimeApiClient({baseUrl:context.runtimeBaseUrl,context:'remote'});
     const endpoint=operation==='backend'?RuntimeApiEndpoint.CODEX_MEMORY_BACKEND:RuntimeApiEndpoint.PUBLISH_CODEX_MEMORY_SNAPSHOT;
     const address=new URL(client.url(endpoint,{}));address.searchParams.set('deviceId',deviceId);
     let result:Record<string,unknown>;
     const send=()=>performVerifiedMobileDeviceRequest(context.scopeId,deviceId,
       {method:'POST',path:address.href,body,timeoutMs:operation==='snapshot'&&(body as {operation?:string})?.operation==='publish'?12000:3000},
-      ()=>({...getContext(),signal}));
+      ()=>({...getContext(),signal}),observe);
     try {
       try { result=await send(); }
       catch(error) {
@@ -127,29 +129,9 @@ export function createMobileCodexMemories(getContext:()=>NativeDeviceAssetContex
     }
     current(original);
     if(!members().some(row=>row.id===deviceId))throw denied();
-    return result;
-  };
-  // Pending reads only; every returned peer gets fresh physical reads before and after its request.
-  const pinReads=new WeakMap<AbortSignal,Map<string,Promise<string|null>>>();
-  const readPin=(ownerId:string,deviceId:string,signal:AbortSignal)=>{
-    let reads=pinReads.get(signal);if(!reads){reads=new Map();pinReads.set(signal,reads);}
-    const key=mobileDeviceIdentityStorageKey(ownerId,deviceId);let pending=reads.get(key);
-    if(!pending){pending=SecureStore.getItemAsync(key);reads.set(key,pending);const selected=pending;
-      const remove=()=>{if(reads!.get(key)===selected)reads!.delete(key);};void pending.then(remove,remove);}
-    return pending;
-  };
-  const pinned=async(deviceId:string,signal:AbortSignal,prepare=true,measure:MemoryMeasure=async(_phase,action)=>action()):Promise<CodexMemoryPeer>=>{
-    const original=capture();
-    if(prepare)await measure('session',()=>ensureSession(deviceId,signal,false));
-    current(original);throwIfMobileAborted(signal);
-    const session=getContext().sessions[deviceId];
-    const pin=await measure(prepare?'before-pin':'after-pin',()=>readPin(original.ownerId,deviceId,signal));
-    current(original);throwIfMobileAborted(signal);
     const latest=getContext().sessions[deviceId];
-    if(!pin||!/^[a-f0-9]{64}$/.test(pin)||!session||!latest||latest.verifiedAccountId!==original.ownerId||
-      latest.verifiedIdentityFingerprint!==pin||session.verifiedAccountId!==original.ownerId||
-      session.verifiedIdentityFingerprint!==pin||!members().some(row=>row.id===deviceId))throw denied();
-    return {deviceId,identityFingerprint:pin};
+    if(expectedFingerprint!==undefined&&(latest?.verifiedAccountId!==original.ownerId||latest.verifiedIdentityFingerprint!==expectedFingerprint))throw denied();
+    return result;
   };
   type MemoryOrigin=ReturnType<typeof capture>&{pinRevision:number;encryptionKeyHash:string};
   const memoryCapture=():MemoryOrigin=>{
@@ -162,7 +144,7 @@ export function createMobileCodexMemories(getContext:()=>NativeDeviceAssetContex
     if(state.pendingWrites||state.revision!==original.pinRevision||hash(getContext().encryption.publicKeyBase64??'')!==original.encryptionKeyHash)throw denied();
   };
   const origins=new WeakMap<CodexMemoryOwnerSnapshot,MemoryOrigin>();
-  const nativeBackend=(measure:MemoryMeasure)=>{
+  const nativeBackend=(measure:MemoryMeasure,observe:NativeDeviceReadObserver)=>{
     let snapshotSignal:AbortSignal|undefined;
     return createCodexNativeMemoryBackend({
     async snapshot(signal) {
@@ -190,16 +172,12 @@ export function createMobileCodexMemories(getContext:()=>NativeDeviceAssetContex
       });
     },
     async search(peer,query,signal) {
-      if((await pinned(peer.deviceId,signal,true,measure)).identityFingerprint!==peer.identityFingerprint)throw denied();
-      const result=await measure('network',()=>request(peer.deviceId,'backend',{version:1,operation:'search',query},signal));
-      if((await pinned(peer.deviceId,signal,false,measure)).identityFingerprint!==peer.identityFingerprint)throw denied();
+      const result=await request(peer.deviceId,'backend',{version:1,operation:'search',query},signal,peer.identityFingerprint,measure,observe);
       if(!Array.isArray(result.matches)||typeof result.truncated!=='boolean')throw denied();
       return {matches:result.matches as CodexMemorySearchMatch[],truncated:result.truncated};
     },
     async read(peer,query,signal) {
-      if((await pinned(peer.deviceId,signal,true,measure)).identityFingerprint!==peer.identityFingerprint)throw denied();
-      const result=await measure('network',()=>request(peer.deviceId,'backend',{version:1,operation:'read',query},signal));
-      if((await pinned(peer.deviceId,signal,false,measure)).identityFingerprint!==peer.identityFingerprint)throw denied();
+      const result=await request(peer.deviceId,'backend',{version:1,operation:'read',query},signal,peer.identityFingerprint,measure,observe);
       if(result.path!==query.path||typeof result.content!=='string'||
         !Number.isSafeInteger(result.start_line_number)||typeof result.truncated!=='boolean')throw denied();
       return result as {path:string;content:string;start_line_number:number;truncated:boolean};
@@ -227,6 +205,12 @@ export function createMobileCodexMemories(getContext:()=>NativeDeviceAssetContex
         row.httpStatus=httpStatus(error)??(suffix?Number(suffix[1]):null);throw error;}
       finally{const elapsed=Date.now()-begin;row.elapsedMs+=elapsed;row.maxMs=Math.max(row.maxMs,elapsed);}
     };
+    const observe:NativeDeviceReadObserver=event=>{
+      const row=phases[event.phase]??(phases[event.phase]={started:0,completed:0,failed:0,elapsedMs:0,maxMs:0,lastFailure:'none',httpStatus:null});
+      if(event.edge==='start')row.started++;
+      else{if(event.edge==='complete')row.completed++;else{row.failed++;row.lastFailure=event.failure;row.httpStatus=event.httpStatus;}
+        row.elapsedMs+=event.elapsedMs;row.maxMs=Math.max(row.maxMs,event.elapsedMs);}
+    };
     let result:Record<string,unknown>|undefined,failure:MemoryFailure='none',pinRevoked=false;
     const cancel=()=>controller.abort(),revoke=()=>{pinRevoked=true;cancel();};
     parentSignal.addEventListener('abort',cancel,{once:true});
@@ -234,7 +218,7 @@ export function createMobileCodexMemories(getContext:()=>NativeDeviceAssetContex
     try{
       const original=memoryCapture();
       if(parentSignal.aborted)cancel();memoryCurrent(original);throwIfMobileAborted(controller.signal);
-      result=await nativeBackend(measure)(tool,body,controller.signal);
+      result=await nativeBackend(measure,observe)(tool,body,controller.signal);
       memoryCurrent(original);throwIfMobileAborted(controller.signal);return result;
     }catch(error){failure=pinRevoked?'owner':parentSignal.aborted?'aborted':classify(error);throw error;}
     finally{unsubscribe();parentSignal.removeEventListener('abort',cancel);controller.abort();

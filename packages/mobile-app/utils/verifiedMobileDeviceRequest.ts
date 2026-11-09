@@ -69,11 +69,29 @@ export type NativeDeviceAssetContext = {
   signal?: AbortSignal;
 };
 
+export type NativeDeviceReadObservation={phase:'before-pin'|'network'|'after-pin';edge:'start'|'complete'|'failed';elapsedMs:number;
+  failure:'none'|'owner'|'session'|'transport'|'http'|'authentication'|'invalid'|'aborted'|'deadline'|'other';httpStatus:number|null};
+export type NativeDeviceReadObserver=(event:NativeDeviceReadObservation)=>void;
+
 /** Native callers construct closed operation requests; never expose this as a WebView HTTP proxy. */
 export async function performVerifiedMobileDeviceRequest(
   scopeId: string, deviceId: string, request: { method: 'GET' | 'POST'; path: string; body?: unknown; timeoutMs?: number },
-  getContext: () => NativeDeviceAssetContext
+  getContext: () => NativeDeviceAssetContext, observe?: NativeDeviceReadObserver
 ): Promise<Record<string, unknown>> {
+  const measured=async<T,>(phase:NativeDeviceReadObservation['phase'],action:()=>Promise<T>):Promise<T>=>{
+    if(!observe)return action();
+    const started=Date.now();
+    const notify=(edge:NativeDeviceReadObservation['edge'],error?:unknown)=>{
+      const text=error instanceof Error?error.message:'',status=error&&typeof error==='object'&&'status'in error?error.status:null;
+      const failure:NativeDeviceReadObservation['failure']=!error?'none':/scope_changed|account|owner/i.test(text)?'owner':
+        /verified_device_session|required.*session|pairing/i.test(text)?'session':/native_asset_read_failed_[1-5][0-9]{2}$/.test(text)?'http':
+        /transport|fetch/i.test(text)?'transport':/authenticated|signature/i.test(text)?'authentication':
+        /timed_out|deadline/i.test(text)?'deadline':/abort|cancel/i.test(text)?'aborted':/invalid/i.test(text)?'invalid':'other';
+      try{observe({phase,edge,elapsedMs:Date.now()-started,failure,httpStatus:typeof status==='number'&&status>=100&&status<=599?status:null});}catch{/* Observation cannot alter request authority or delivery. */}
+    };
+    notify('start');try{const value=await action();notify('complete');return value;}catch(error){notify('failed',error);throw error;}
+  };
+
   const context = getContext();
   const session = context.sessions[deviceId];
   const assertCurrent = () => {
@@ -92,9 +110,10 @@ export async function performVerifiedMobileDeviceRequest(
   if (!session?.sessionToken || !session.serverPublicKey) throw denied('verified_device_session_required', 401);
   if (session.verifiedAccountId !== context.accountId ||
       !/^[0-9a-f]{64}$/.test(session.verifiedIdentityFingerprint ?? '')) throw denied('verified_device_session_required');
-  const pin = await SecureStore.getItemAsync(mobileDeviceIdentityStorageKey(context.accountId!, deviceId));
-  assertCurrent();
-  if (pin !== session.verifiedIdentityFingerprint) throw denied('verified_device_session_required');
+  const pin = await measured('before-pin',async()=>{
+    const value=await SecureStore.getItemAsync(mobileDeviceIdentityStorageKey(context.accountId!, deviceId));
+    assertCurrent();if(value!==session.verifiedIdentityFingerprint)throw denied('verified_device_session_required');return value;
+  });
   const transportUrl = new URL(request.path, context.runtimeBaseUrl).toString();
   const prepare = request.method === 'GET' ? prepareSignedRemoteSessionRequest : prepareEncryptedRemoteSessionRequest;
   const prepared = prepare(request.body ?? {}, {
@@ -116,6 +135,7 @@ export async function performVerifiedMobileDeviceRequest(
   context.signal?.addEventListener('abort', abort, { once: true });
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
+    const {response,encoded}=await measured('network',async()=>{
     let response: Response;
     try {
       response = await fetch(transportUrl, {
@@ -142,9 +162,13 @@ export async function performVerifiedMobileDeviceRequest(
       throw Object.assign(denied(`native_asset_read_failed_${response.status}`, response.status), { diagnostic });
     }
     if (!response.headers.get('content-type')?.includes('application/json')) throw denied('authenticated_asset_required');
-    const encoded = await readBoundedResponse(response);
+    return {response,encoded:await readBoundedResponse(response)};
+    });
     assertCurrent();
-    if (await SecureStore.getItemAsync(mobileDeviceIdentityStorageKey(context.accountId!, deviceId)) !== pin) throw denied('native_asset_scope_changed');
+    await measured('after-pin',async()=>{
+      if(await SecureStore.getItemAsync(mobileDeviceIdentityStorageKey(context.accountId!, deviceId))!==pin)throw denied('native_asset_scope_changed');
+      assertCurrent();
+    });
     assertCurrent();
     if (encoded.length > 8 * 1024 * 1024) throw new Error('asset_too_large');
     const payload = prepared.decryptResponse?.(JSON.parse(encoded), response.status) as Record<string, unknown>;
