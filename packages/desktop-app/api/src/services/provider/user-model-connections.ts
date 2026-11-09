@@ -1,4 +1,4 @@
-import { restoreConsumerVoiceAccounts, selectedConsumerVoiceConnection } from './consumer-voice-connections';
+import { restoreConsumerVoiceAccounts, selectedConsumerVoiceConnection, prepareConsumerVoiceConnection } from './consumer-voice-connections';
 import { container } from 'tsyringe';
 import { SystemSettingsService } from '../system-settings-service';
 import { EmployeeManagementService } from '../agent/employee-management-service';
@@ -45,6 +45,7 @@ export async function userModelConnections(storage: FileStorageManager, expected
   return new ModelConnectionService({ ownerId: owner.ownerId, employee:{name:employee?.name??'This computer',email:owner.email}, scopeId: owner.sessionId, assertOwner,
     state: (action,payload) => storage.modelConnections(action,payload),
     nativeVoiceConnection: async () => { await assertOwner(); return selectedConsumerVoiceConnection(storage, owner); },
+    prepareNativeVoice: id => prepareConsumerVoiceConnection(storage, owner, id, assertOwner),
     endpoints: async () => { await assertOwner();const endpoints=await accountModelEndpoints(storage);await assertOwner();return endpoints; },
     local: async () => {
       await restoreConsumerVoiceAccounts(storage, owner, assertOwner);

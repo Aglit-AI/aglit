@@ -20,12 +20,12 @@ export class VoicePeerUnavailable extends Error {
 /** Node media adapter. Browser and mobile peers use the same authenticated offer.
  * The provider and Codex sideband never receive ICE credentials or microphone ownership. */
 export async function answerNativeCodexOffer(sdp: string, handlers: CodexVoicePeerHandlers,
-  options: { signal?: AbortSignal; iceServers?: RTCIceServer[] } = {}): Promise<CodexVoicePeer> {
+  options: { signal?: AbortSignal; iceServers?: RTCIceServer[]; rtcModulePath?: string } = {}): Promise<CodexVoicePeer> {
   if (typeof sdp !== 'string' || sdp.length > 65536 || !sdp.startsWith('v=0') || !/^m=audio /m.test(sdp))
     throw new Error('Invalid native call');
   if (options.signal?.aborted) throw new Error('Voice start was cancelled');
   let rtc: typeof Rtc;
-  try { rtc = require('@roamhq/wrtc'); } catch { throw new VoicePeerUnavailable(); }
+  try { rtc = options.rtcModulePath ? require(options.rtcModulePath) : require('@roamhq/wrtc'); } catch { throw new VoicePeerUnavailable(); }
   const peer = new rtc.RTCPeerConnection({ iceServers: options.iceServers ?? [] });
   const source = new rtc.nonstandard.RTCAudioSource();
   const output = source.createTrack();

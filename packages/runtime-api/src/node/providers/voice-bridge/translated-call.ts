@@ -13,6 +13,7 @@ export async function openTranslatedVoiceCall(options: {
   let peer: CodexVoicePeer | undefined;
   let voice: ReturnType<typeof connectTranslatedVoice> | undefined;
   let closed = false;
+  let setupStage: 'account' | 'peer' | 'provider' = 'account';
   let rejectReady: (error: Error) => void = () => {};
   const close = () => {
     if (closed) return;
@@ -24,10 +25,12 @@ export async function openTranslatedVoiceCall(options: {
     const headers = await options.account.headers();
     const authorization = headers.authorization;
     if (!options.account.openVoice && (!authorization || !['grok', 'gemini'].includes(options.account.provider ?? ''))) throw Error('Account has no translated voice endpoint');
+    setupStage = 'peer';
     peer = await answerCodexOffer(options.sdp, {
       onPcm(pcm, rate) { voice?.sendCapturedPcm(pcm, rate); },
-      onMessage(raw) { voice?.fromHarness(raw); }, onClose: close,
+      onMessage(raw) { voice?.fromHarness(raw); }, onClose() { rejectReady(Object.assign(Error('Native media peer closed'), { code: 'PEER_CLOSED' })); close(); },
     }, { signal: options.signal, nodeExecutable: options.nodeExecutable });
+    setupStage = 'provider';
     let resolveReady: () => void = () => {};
     const ready = new Promise<void>((resolve, reject) => { resolveReady = resolve; rejectReady = reject; });
     void ready.catch(() => {});
@@ -41,7 +44,7 @@ export async function openTranslatedVoiceCall(options: {
         const event = { type: role === 'user' ? 'input_transcript.added' : 'output_transcript.added', item: { text } };
         peer?.sendEvent(event); options.sendToHarness(JSON.stringify(event));
       },
-      onToolCall() {}, onError() { close(); }, onClose: close,
+      onToolCall() {}, onError(error) { rejectReady(error); close(); }, onClose() { rejectReady(Object.assign(Error('Native provider closed'), { code: 'PROVIDER_CLOSED' })); close(); },
     };
     if (options.account.openVoice) {
       let sideband: CodexSideband | undefined;
@@ -66,5 +69,19 @@ export async function openTranslatedVoiceCall(options: {
     await options.account.assertCurrent();
     if (closed || options.signal.aborted) throw Error('Voice start was cancelled');
     return { sdp: peer.sdp, fromHarness(raw) { if (!closed) voice?.fromHarness(raw); }, close };
-  } catch (error) { close(); throw error; }
+  } catch (error) {
+    close();
+    const message = error instanceof Error ? error.message : '';
+    // Diagnostic frames contain only internal file basenames and line numbers.
+    // Never log provider messages, URLs, request headers or account material.
+    const frames = error instanceof Error ? error.stack?.split('\n').slice(1, 6).map(line => line.match(/([a-zA-Z0-9_-]+\.(?:js|ts)):(\d+):(\d+)/)?.[0]).filter(Boolean) : [];
+    console.warn('[native-voice] setup failed', { stage: setupStage, kind: error instanceof TypeError ? 'TypeError' : error instanceof ReferenceError ? 'ReferenceError' : 'Error', frames });
+    const httpStatus = /^Gemini native voice HTTP (\d{3})$/.exec(message)?.[1];
+    const providerCode = setupStage !== 'provider' ? undefined :
+      httpStatus ? 'HTTP_' + httpStatus :
+      message === 'Gemini native authenticated request failed' ? 'REQUEST_FAILED' :
+      message === 'Gemini native voice connection failed' ? 'CONNECTION_FAILED' :
+      message === 'Gemini native voice initialization timed out' ? 'TIMEOUT' : undefined;
+    throw Object.assign(Error('Native voice setup failed'), { code: 'NATIVE_VOICE_' + setupStage.toUpperCase() + '_' + (providerCode ?? 'UNAVAILABLE') });
+  }
 }

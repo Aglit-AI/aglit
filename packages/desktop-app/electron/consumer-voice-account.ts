@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash, pbkdf2Sync, createDecipheriv, timingSafeEqual, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
-import { app, net } from 'electron';
+import { app, session as electronSession } from 'electron';
 import WebSocket from 'ws';
 import type { NativeConsumerSession } from '@aglit-ai/runtime-api/node/providers/voice-bridge/consumer-account';
 import { GEMINI_CONSUMER_VOICE_URL } from '@aglit-ai/runtime-api/node/providers/voice-bridge/providers/gemini-native-client';
@@ -49,8 +49,12 @@ export async function createOriginalBrowserVoiceReader(options: {
   if (!st.isDirectory() || !cs.isFile() || st.uid !== process.getuid?.() || cs.uid !== st.uid ||
       fs.realpathSync(profile) !== profile || fs.realpathSync(cookieFile) !== cookieFile) throw unavailable();
   const key = await originalChromeKey();
+  // A non-persistent native HTTP context must not inherit another account's
+  // default-session cookies or write into the original Chrome profile.
+  const http = electronSession.fromPartition('aglit-native-voice-' + randomUUID(), { cache: false });
   let disposed = false;
-  const close = () => { disposed = true; key.fill(0); options.signal.removeEventListener('abort', close); };
+  const close = () => { if (disposed) return; disposed = true; key.fill(0); options.signal.removeEventListener('abort', close);
+    void http.closeAllConnections().catch(() => {}); void http.clearStorageData({ storages: ['cookies'] }).catch(() => {}); };
   options.signal.addEventListener('abort', close, { once: true });
   const live = async () => {
     if (disposed) throw unavailable(); await options.assertOwner(); options.signal.throwIfAborted();
@@ -76,7 +80,6 @@ export async function createOriginalBrowserVoiceReader(options: {
     } finally { db.close(); }
     const values = new Map<string, string>(), pairs: string[] = [];
     for (const row of rows) {
-      if (options.provider === 'claude' && !/^(sessionKey|__Host-sessionBindingGrace$|anthropic-device-id$|lastActiveOrg$|routingHint$|cf_clearance$|__cf_bm$)/.test(row.name)) continue;
       const encrypted = Buffer.from(row.encrypted_value);
       if (encrypted.subarray(0, 3).toString() !== 'v10') throw unavailable();
       const decoder = createDecipheriv('aes-128-cbc', key, Buffer.alloc(16, 32));
@@ -93,7 +96,17 @@ export async function createOriginalBrowserVoiceReader(options: {
     if (!cookie || cookie.length > 65536) throw unavailable();
     const revision = createHash('sha256').update(cookie).digest('hex');
     const text = async (response: Response, max = 2000000) => {
-      if (!response.ok) throw Error('Native ' + options.provider + ' account verification rejected (HTTP ' + response.status + (response.headers.get('cf-mitigated') === 'challenge' ? '; browser authentication requires renewal' : '') + ')');
+      if (!response.ok) {
+        let hints = '';
+        try { const chunks: Uint8Array[] = []; let size = 0;
+          if (response.body) try { for await (const chunk of response.body as any) { size += chunk.length; if (size > 8192) throw unavailable(); chunks.push(chunk); } }
+            finally { await response.body.cancel().catch(() => {}); }
+          const body = JSON.parse(Buffer.concat(chunks).toString('utf8')), message = String(body?.error?.message ?? '');
+          hints = ['binding','session','csrf','cookie','origin','expired','organization','permission'].filter(word => message.toLowerCase().includes(word)).join(',');
+        } catch {}
+        throw Error('Native ' + options.provider + ' account verification rejected (HTTP ' + response.status +
+          (response.headers.get('cf-mitigated') === 'challenge' ? '; browser authentication requires renewal' : '') + (hints ? '; ' + hints : '') + ')');
+      }
       if (!response.body) throw unavailable();
       const chunks: Uint8Array[] = []; let bytes = 0;
       try { for await (const chunk of response.body as any) { bytes += chunk.length; if (bytes > max) throw unavailable(); chunks.push(chunk); }
@@ -101,7 +114,7 @@ export async function createOriginalBrowserVoiceReader(options: {
     };
     if (options.provider === 'claude') {
       if (!cached || cached.revision !== revision || cached.expires <= Date.now()) {
-        const account = JSON.parse(await text(await net.fetch('https://claude.ai/api/account', {
+        const account = JSON.parse(await text(await http.fetch('https://claude.ai/api/account', {
           headers: { Cookie: cookie, Origin: 'https://claude.ai' }, redirect: 'error', signal: AbortSignal.any([options.signal, AbortSignal.timeout(15000)]),
         })));
         if (typeof account.uuid !== 'string' || typeof account.email_address !== 'string' || !account.email_address) throw Error('Native Claude account identity was not supplied');
@@ -126,7 +139,7 @@ export async function createOriginalBrowserVoiceReader(options: {
           async postToolResult(url, body, signal) {
             await live();
             if (url !== 'https://claude.ai/api/organizations/' + organizationId + '/chat_conversations/' + conversationId + '/tool_result') throw unavailable();
-            const response = await net.fetch(url, { method: 'POST', headers: { Cookie: cookie, Origin: 'https://claude.ai',
+            const response = await http.fetch(url, { method: 'POST', headers: { Cookie: cookie, Origin: 'https://claude.ai',
               'Content-Type': 'application/json' }, body, signal, redirect: 'error' });
             await response.body?.cancel(); await live(); return { ok: response.ok };
           } } };
