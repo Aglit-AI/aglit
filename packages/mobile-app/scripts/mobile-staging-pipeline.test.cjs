@@ -1,6 +1,6 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
-const {validateContext,validateReceipt}=require('./mobile-staging-pipeline.cjs');
+const {validateContext,validateReceipt,assertStagingAppIdentity}=require('./mobile-staging-pipeline.cjs');
 const source='a'.repeat(40),env={AGLIT_PIPELINE_SOURCE_COMMIT:source,AGLIT_PIPELINE_RUN_ID:'12345678-1234-1234-1234-123456789012',AGLIT_PIPELINE_CACHE_DIRECTORY:'/private/cache',AGLIT_PIPELINE_RESULT_FILE:'/private/attempt/command-result.json'};
 test('staging command requires an exact admitted source and run',()=>{assert.equal(validateContext(env,source).source,source);assert.throws(()=>validateContext({...env,AGLIT_PIPELINE_SOURCE_COMMIT:'b'.repeat(40)},source));assert.throws(()=>validateContext({...env,AGLIT_PIPELINE_RUN_ID:''},source));});
 test('relative cache or result paths cannot select a candidate',()=>{for(const key of ['AGLIT_PIPELINE_CACHE_DIRECTORY','AGLIT_PIPELINE_RESULT_FILE'])assert.throws(()=>validateContext({...env,[key]:'relative'},source));});
@@ -13,4 +13,36 @@ test('actual Mobile config compiles with independent automatic staging build and
  const config=YAML.parse(fs.readFileSync(path.join(root,'packages/mobile-app/.aglit/pipelines.yaml'),'utf8'));const plan=compilePipelineConfig(config),build=plan.nodes.find(x=>x.key==='staging-ios/build'),upload=plan.nodes.find(x=>x.key==='staging-ios/testflight');
  assert.equal(build.command,'build:staging:ios');assert.equal(build.retry,'automatic');assert.equal(build.platform,'darwin');assert.equal(upload.command,'deploy:staging:testflight');assert.deepEqual(upload.needs,['staging-ios/build']);assert.equal(plan.nodes.find(x=>x.key==='ios/build').command,'build:ios');
  const scripts=JSON.parse(fs.readFileSync(path.join(root,'packages/mobile-app/package.json'))).scripts;assert.equal(scripts[build.command],'node scripts/mobile-staging-pipeline.cjs build');assert.equal(scripts[upload.command],'node scripts/mobile-staging-pipeline.cjs testflight');
+});
+
+// Exercise the ACTUAL factory without importing deployment side effects or
+// reading signing credentials. Only its ASC/config/JWT dependencies are replaced.
+function readOnlyClient(appId,request){
+ const code=fs.readFileSync(path.join(__dirname,'deploy-ios.js'),'utf8');
+ const start=code.indexOf('function createReadOnlyAppStoreClient() {'),end=code.indexOf('\nmodule.exports = {',start);
+ assert(start>=0&&end>start);const deadlines=[];
+ const factory=require('node:vm').runInNewContext('('+code.slice(start,end).trim()+')',{
+  resolveAppStoreConnectApiConfig:()=>({appId}),createAppStoreConnectJwt:()=> 'component-token',ascRequest:request,
+  AbortSignal:{timeout(ms){deadlines.push(ms);return AbortSignal.timeout(ms);}},
+ });
+ return {client:factory(),deadlines};
+}
+test('actual read-only factory and staging helper use fixed identity and bounded build GETs',async()=>{
+ const calls=[],{client,deadlines}=readOnlyClient('6831792164',async(token,route,options)=>{calls.push({route,options});assert.equal(token,'component-token');return {data:{attributes:{bundleId:'ai.aglit.mobile.staging'}}};});
+ await assertStagingAppIdentity(client);
+ assert.equal(calls[0].route,'/apps/6831792164?fields[apps]=bundleId');assert.equal(calls[0].options.method,'GET');assert(calls[0].options.signal instanceof AbortSignal);
+ await client.get('/builds?filter[app]=6831792164&limit=1');assert.equal(calls[1].options.method,'GET');assert.deepEqual(deadlines,[20000,20000]);
+ for(const route of ['/apps/6831792164?fields[apps]=bundleId','/builds','https://example.invalid/builds?','/users?'])await assert.rejects(client.get(route),/Fixed read-only App Store build query required/);
+ assert.equal(calls.length,2);
+});
+test('staging app identity rejects wrong configured app before reading and preserves read/bundle errors',async()=>{
+ let reads=0;const wrong=readOnlyClient('123',async()=>{reads++;return {data:{attributes:{bundleId:'ai.aglit.mobile.staging'}}};}).client;
+ await assert.rejects(assertStagingAppIdentity(wrong),/Exact existing staging App Store app required/);assert.equal(reads,0);
+ const failure=Error('component-read-error'),broken=readOnlyClient('6831792164',async()=>{throw failure;}).client;
+ await assert.rejects(assertStagingAppIdentity(broken),error=>error===failure);
+ for(const result of [null,{}, {data:{attributes:{bundleId:'ai.aglit.mobile'}}}]){
+  const client=readOnlyClient('6831792164',async()=>result).client;await assert.rejects(assertStagingAppIdentity(client),/Exact existing staging App Store app required/);
+ }
+ await assert.rejects(assertStagingAppIdentity({appId:'6831792164'}),/Exact existing staging App Store app required/);
+ const invalid=readOnlyClient('../apps/6831792164',async()=>{reads++;}).client;await assert.rejects(invalid.getAppIdentity(),/Fixed App Store app identity required/);assert.equal(reads,0);
 });

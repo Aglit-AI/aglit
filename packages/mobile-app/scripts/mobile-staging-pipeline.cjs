@@ -11,6 +11,12 @@ function validateReceipt(receipt,source){
  if(receipt.kind!=='aglit-staging-ios-build-v1'||receipt.sourceCommit!==source||receipt.bundleId!==bundle||receipt.internalOnly!==true||receipt.uploaded!==false||!path.isAbsolute(receipt.ipa||'')||!/^[a-f0-9]{64}$/.test(receipt.sha256||''))throw Error('Exact genuine signed staging build required');
  return receipt;
 }
+async function assertStagingAppIdentity(client){
+ if(!client||client.appId!==appId||typeof client.getAppIdentity!=='function')throw Error('Exact existing staging App Store app required');
+ const app=await client.getAppIdentity();
+ if(app?.data?.attributes?.bundleId!==bundle)throw Error('Exact existing staging App Store app required');
+ return app;
+}
 function writeNew(file,value){fs.writeFileSync(file,JSON.stringify(value,null,2),{flag:'wx',mode:0o600});}
 function readPrivate(file){const s=fs.lstatSync(file);if(!s.isFile()||s.isSymbolicLink()||s.uid!==process.getuid()||s.mode&0o077||s.size>65536)throw Error('Original private staging operator configuration required');return JSON.parse(fs.readFileSync(file,'utf8'));}
 function run(args,cwd=root,env=process.env){execFileSync(args[0],args.slice(1),{cwd,env,stdio:'inherit',timeout:3*60*60*1000});}
@@ -39,7 +45,7 @@ async function main(action){
  const selectedForSubmit=action==='testflight'?readPrivate(selection):null;
  process.argv=[process.execPath,path.join(__dirname,'deploy-ios.js'),...flags,...(selectedForSubmit?['--output-dir',path.join(selectedForSubmit.out,'export')]:[])];
  const native=require('./deploy-ios.js');setIdentity();
- const client=native.createReadOnlyAppStoreClient(),app=await client.get('/apps/'+appId+'?fields[apps]=bundleId');if(app.data?.attributes?.bundleId!==bundle)throw Error('Exact existing staging App Store app required');
+ const client=native.createReadOnlyAppStoreClient();await assertStagingAppIdentity(client);
  if(action==='build'){
   if(fs.existsSync(selection))throw Error('Preserve selected completed staging candidate');
   const version=JSON.parse(fs.readFileSync(path.join(root,'packages/mobile-app/app.json'))).expo.version;
@@ -70,5 +76,5 @@ async function main(action){
  process.argv=[process.execPath,path.join(__dirname,'deploy-ios.js'),...flags,'--output-dir',path.join(selected.out,'export')];await native.main();
  state.phase='internal-testflight-completed';fs.writeFileSync(journal,JSON.stringify(state,null,2),{mode:0o600});console.log('Pipeline completed staging internal TestFlight distribution');
 }
-module.exports={validateContext,validateReceipt,main};
+module.exports={validateContext,validateReceipt,assertStagingAppIdentity,main};
 if(require.main===module)main(process.argv[2]).catch(e=>{console.error(e.message);process.exitCode=e.exitCode||1;});

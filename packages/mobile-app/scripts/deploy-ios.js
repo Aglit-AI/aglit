@@ -4083,6 +4083,9 @@ function createReadOnlyAppStoreClient() {
   return { appId: config.appId, async get(route) {
     if (typeof route !== 'string' || !route.startsWith('/builds?')) throw Error('Fixed read-only App Store build query required');
     return ascRequest(token, route, { method: 'GET', signal: AbortSignal.timeout(20000) });
+  }, async getAppIdentity() {
+    if (typeof config.appId !== 'string' || !/^[0-9]{1,20}$/.test(config.appId)) throw Error('Fixed App Store app identity required');
+    return ascRequest(token, '/apps/' + config.appId + '?fields[apps]=bundleId', { method: 'GET', signal: AbortSignal.timeout(20000) });
   } };
 }
 
