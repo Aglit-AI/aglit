@@ -100,12 +100,19 @@ export function folderSyncStorage(ref: LocalComputerRef, current: () => void = (
       failed=false;return { data: remoteSessionBytesToBase64(data) };
       } finally { recordNativeSyncRead(readKind,whole?'snapshot':'legacy',Date.now()-started,failed); }
     }
-    const info = await FS.getInfoAsync(target); admit();
     if (value.method === 'create') {
       if (typeof value.exclusive !== 'boolean') throw Error('Explicit file creation required');
-      if (info.exists && (value.exclusive || info.isDirectory)) return { error: { code: 'EEXIST', message: 'Sync path already exists' } };
-      await FS.writeAsStringAsync(target, ''); admit(); return {};
+      const kind = Paths.info(target); admit();
+      if (kind.exists && (value.exclusive || kind.isDirectory)) return { error: { code: 'EEXIST', message: 'Sync path already exists' } };
+      new File(target).create({ overwrite: !value.exclusive, intermediates: false }); admit(); return {};
     }
+    const info = value.method === 'write' ? (() => {
+      const kind = Paths.info(target); admit();
+      if (!kind.exists || kind.isDirectory) return { exists: kind.exists, isDirectory: Boolean(kind.isDirectory), size: 0 };
+      const size = new File(target).size; admit();
+      if (size === null || !Number.isSafeInteger(size) || size < 0) throw Error('Sync file metadata unavailable');
+      return { exists: true, isDirectory: false, size };
+    })() : await FS.getInfoAsync(target); admit();
     if (!info.exists) return { error: { code: 'ENOENT', message: 'Sync file does not exist' } };
     switch (value.method) {
       case 'list': {
