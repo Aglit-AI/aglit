@@ -16,6 +16,8 @@
     "dev:android": "node ./scripts/start-expo.js --android",
     "dev:metro-only": "node ./scripts/start-expo.js --skip-build",
     "build:ios": "node scripts/package-commands.cjs build --ios",
+    "build:staging:ios": "node scripts/mobile-staging-pipeline.cjs build",
+    "deploy:staging:testflight": "node scripts/mobile-staging-pipeline.cjs testflight",
     "build:android": "node scripts/package-commands.cjs build --android",
     "android": "expo run:android",
     "ios": "node ./scripts/run-ios-device.js",
