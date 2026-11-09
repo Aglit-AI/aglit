@@ -230,6 +230,7 @@
   "dependencies": {
     "@aglit-ai/crypto": "workspace:*",
     "@aglit-ai/types": "workspace:*",
+    "@firebase/webchannel-wrapper": "1.0.5",
     "@roamhq/wrtc": "0.10.0",
     "ws": "8.21.0"
   },

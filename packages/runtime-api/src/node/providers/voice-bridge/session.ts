@@ -1,6 +1,7 @@
 import { resamplePcm16 } from './audio';
 import { CodexSideband } from './codex-sideband';
 import { createClaudeNativeUpstream, type ClaudeNativeAccountTransport } from './providers/claude-native-upstream';
+import { createGeminiNativeUpstream, type GeminiNativeAccountTransport } from './providers/gemini-native-upstream';
 import { createGeminiUpstream } from './providers/gemini';
 import type { VoiceUpstream, VoiceUpstreamHandlers } from './providers/types';
 import { createXaiUpstream } from './providers/xai';
@@ -14,6 +15,7 @@ export type TranslatedVoiceRequest = {
 } & (
   | { provider: 'grok' | 'xai'; authorization: string; voice?: string; voiceGender?: 'feminine' | 'masculine'; url?: string }
   | { provider: 'gemini'; apiKey: string; voice?: string; url?: string }
+  | { provider: 'gemini'; account: GeminiNativeAccountTransport }
   | { provider: 'claude'; account: ClaudeNativeAccountTransport; voice?: string; model?: string }
 );
 
@@ -41,7 +43,8 @@ export function connectTranslatedVoice(request: TranslatedVoiceRequest) {
       ...request.account, voice: request.voice, model: request.model, signal: request.signal, handlers,
     })
     : request.provider === 'gemini'
-      ? createGeminiUpstream({ apiKey: request.apiKey, voice: request.voice, url: request.url, signal: request.signal, handlers })
+      ? ('account' in request ? createGeminiNativeUpstream({ ...request.account, signal: request.signal, handlers })
+        : createGeminiUpstream({ apiKey: request.apiKey, voice: request.voice, url: request.url, signal: request.signal, handlers }))
       : createXaiUpstream({ authorization: request.authorization, voice: request.voice, voiceGender: request.voiceGender, url: request.url, signal: request.signal, handlers });
   sideband = new CodexSideband(upstream, request.sendToHarness);
   return {

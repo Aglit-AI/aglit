@@ -274,61 +274,28 @@ test('a Gemini tool call becomes a delegation and the reply is a tool response',
   }
 });
 
-test('Claude turns speech into a delegation and speaks the employee reply', async () => {
-  const requests = [];
-  const spoken = [];
-  const harness = [];
-  const errors = [];
-  let userTranscript = '';
-  const session = connectTranslatedVoice({
-    provider: 'claude',
-    apiKey: 'sk-test',
-    speech: {
-      async transcribe(pcm, rate) {
-        assert.equal(rate, 16000);
-        assert.equal(pcm.length, 8);
-        return '';
-      },
-      async synthesize(text) { spoken.push(text); return Buffer.from([9, 0]); },
-    },
-    fetchImpl: async (_url, init) => {
-      requests.push(JSON.parse(init.body));
-      assert.equal(init.headers['x-api-key'], 'sk-test');
-      return new Response(JSON.stringify({
-        content: [{ type: 'tool_use', id: 'toolu_1', name: 'delegate_to_employee', input: { request: 'Open the door' } }],
-      }));
-    },
-    handlers: {
-      onReady() {},
-      onAudio() {},
-      onTranscript(role, text) { if (role === 'user') userTranscript = text; },
-      onToolCall() {},
-      onError(error) { errors.push(error.message); },
-      onClose() {},
-    },
-    sendToHarness(json) { harness.push(json); },
-  });
+test('Claude sessions forward PCM and native delegation results without Messages or speech substitutes', async () => {
+  const listeners = new Map(), sent = [], posts = [], harness = [];
+  const socket = { readyState: 1, bufferedAmount: 0, binaryType: '',
+    addEventListener(type, fn) { listeners.set(type, fn); },
+    send(data) { sent.push(data); }, close() { this.readyState = 3; listeners.get('close')?.({}); } };
+  const frame = data => listeners.get('message')({ data: JSON.stringify(data) });
+  const session = connectTranslatedVoice({ provider: 'claude', account: {
+    organizationId: '10000000-0000-4000-8000-000000000001', conversationId: '10000000-0000-4000-8000-000000000002',
+    openSocket: () => socket, async postToolResult(url, body) { posts.push({ url, body: JSON.parse(body) }); return { ok: true }; },
+  }, handlers: { onReady() {}, onAudio() {}, onTranscript() {}, onToolCall() {}, onError(e) { throw e; }, onClose() {} },
+    sendToHarness: raw => harness.push(JSON.parse(raw)) });
   try {
-    const quiet = Buffer.alloc(4);
-    quiet.writeInt16LE(0, 0);
-    quiet.writeInt16LE(1000, 2);
-    session.sendCapturedPcm(quiet, 8000);
-    session.finishInput();
-    await new Promise(resolve => setImmediate(resolve));
-    session.sendText('Open the door');
-    await waitFor(() => harness.length === 1, 'Claude delegation was not created');
-    assert.equal(JSON.parse(harness[0]).item.content[0].text, 'Open the door');
-    assert.equal(requests[0].tools[0].name, 'delegate_to_employee');
-    assert.equal(requests[0].model, 'claude-sonnet-4-6');
-    session.fromHarness(JSON.stringify({
-      type: 'session.context.append', channel: 'speakable', content: [{ type: 'input_text', text: 'Done.' }],
-    }));
-    await waitFor(() => spoken.includes('Done.'), 'employee reply was not spoken');
-    assert.equal(userTranscript, '');
-    assert.deepEqual(errors, []);
-  } finally {
-    session.close();
-  }
+    frame({ type: 'session_server_initialized' });
+    session.sendCapturedPcm(Buffer.from([0, 0, 1, 0]), 16000);
+    assert.equal(sent[1] instanceof Uint8Array, true);
+    frame({ type: 'message_complete', data: { sender: 'assistant', content: [{ type: 'tool_use', id: 'call-fixture', name: 'delegate_to_employee', input: { request: 'Controlled request' } }] } });
+    assert.equal(harness[0].item.content[0].text, 'Controlled request');
+    session.fromHarness(JSON.stringify({ type: 'delegation.function_call_output.create', call_id: 'call-fixture', output: 'Controlled response' }));
+    await Promise.resolve();
+    assert.equal(posts[0].body.content[0].text, 'Controlled response');
+    assert.equal(posts[0].url.startsWith('https://claude.ai/api/organizations/'), true);
+  } finally { session.close(); }
 });
 
 function redact(value) {

@@ -55,7 +55,7 @@ test('malformed streamed tool input fails closed without posting or dispatching'
 });
 test('native Claude account capability is acquired without exporting a bearer and is revoked when its revision changes', async () => {
   let revision = 'original', authorized = true;
-  const binding = () => ({ provider: 'claude' as const, accountId: 'consumer-account', revision,
+  const binding = () => ({ provider: 'claude' as const, ownerId: 'owner', accountId: 'consumer-account', revision,
     open() { throw Error('Not opened during admission'); } });
   const connection: any = { id: 'local:claude:fixture', name: 'Claude fixture', kind: 'local', available: true,
     native_voice: true, models: [{ id: 'fixture', name: 'Fixture', provider: 'claude' }],

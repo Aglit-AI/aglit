@@ -97,8 +97,8 @@ export function createModelConnectionRealtimeBroker(deps: {
           abort.signal.addEventListener('abort', cancelOffer, { once: true });
           try {
             const requestedVoice = body.session.voice ?? body.session.audio?.output?.voice;
-            const voice = account.provider === 'grok' ? grokVoiceFromCodexWire(requestedVoice)
-              : selectProviderRealtimeVoice({ chatProvider: account.provider, realtimeVoice: requestedVoice }).voice;
+            const voice = account.voice ?? (account.provider === 'grok' ? grokVoiceFromCodexWire(requestedVoice)
+              : selectProviderRealtimeVoice({ chatProvider: account.provider, realtimeVoice: requestedVoice }).voice);
             if (typeof voice !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(voice)) throw Error('Provider voice required');
             call.translated = await openTranslatedVoiceCall({ account, sdp: body.sdp, voice,
               nodeExecutable: deps.nodeExecutable, signal: lifetime.signal, onClose: cancelOffer,
