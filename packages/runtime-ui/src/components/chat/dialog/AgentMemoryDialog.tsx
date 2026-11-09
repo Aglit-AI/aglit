@@ -226,7 +226,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
       if (!current) return;
       if (!value.success) throw new Error('Memories unavailable');
       setMemories(value.memories); setMemoryEnabled(value.memoryEnabled);
-    }).catch(() => { if (current) setMemoryError('Couldn’t load memories.'); })
+    }).catch(() => { if (current) setMemoryError('Couldn’t load this agent’s local learnings.'); })
       .finally(() => { if (current) setMemoryLoading(false); });
     return () => { current = false; };
   }, [isOpen, settingsReady, activeTab, usesCodexMemories, employeeId, skillsScope, loadAttempt]);
