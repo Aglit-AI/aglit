@@ -37,6 +37,22 @@ function compatibility(root,{sourceRef=null}={}){
  const ordered=Object.fromEntries(Object.keys(inputs).sort().map(name=>[name,inputs[name]]));
  return {version:1,fingerprint:sha(JSON.stringify({version:1,platform:'ios',inputs:ordered})),inputs:ordered,generation:sourceRef?null:sha(JSON.stringify(generation))};
 }
+function servedFingerprint(proof,root){
+ const receiptPath=process.env.AGLIT_METRO_NATIVE_LAYER_RECEIPT;
+ if(!receiptPath)return proof.fingerprint;
+ const stat=fs.lstatSync(receiptPath);
+ if(!stat.isFile()||stat.isSymbolicLink()||stat.uid!==process.getuid()||(stat.mode&0o077)!==0||stat.size>131072)throw Error('Owned native layer receipt required');
+ const receipt=JSON.parse(fs.readFileSync(receiptPath,'utf8'));
+ if(receipt.version!==1||receipt.kind!=='aglit-reviewed-native-layer-v1'||receipt.sourceRoot!==fs.realpathSync(root)||!/^[a-f0-9]{40}$/.test(receipt.nativeRef))throw Error('Bound native layer receipt required');
+ const fingerprint=inputs=>sha(JSON.stringify({version:1,platform:'ios',inputs:Object.fromEntries(Object.keys(inputs).sort().map(name=>[name,inputs[name]]))}));
+ if(!receipt.compiledInputs||!receipt.observedInputs||!Array.isArray(receipt.reviewedChanges)||receipt.reviewedChanges.length>8)throw Error('Complete reviewed native layer required');
+ const names=Object.keys(proof.inputs).sort();
+ if(names.length!==82||JSON.stringify(names)!==JSON.stringify(Object.keys(receipt.compiledInputs).sort())||JSON.stringify(names)!==JSON.stringify(Object.keys(receipt.observedInputs).sort()))throw Error('Exact native closure required');
+ if(names.some(name=>! /^[a-f0-9]{64}$/.test(receipt.compiledInputs[name])||proof.inputs[name]!==receipt.observedInputs[name]))throw Error('Unreviewed native source change');
+ const changed=names.filter(name=>receipt.compiledInputs[name]!==receipt.observedInputs[name]);
+ if(JSON.stringify(changed)!==JSON.stringify([...receipt.reviewedChanges].sort())||fingerprint(receipt.compiledInputs)!==receipt.compiledFingerprint||fingerprint(receipt.observedInputs)!==proof.fingerprint)throw Error('Native layer provenance mismatch');
+ return receipt.compiledFingerprint;
+}
 function installServerProof(server,root,servingPaths=[]){
  if(!server||typeof server.prependListener!=='function')throw Error('Actual Metro HTTP server required');
  const bindings=[...new Set([root,...servingPaths])].map(original=>{const resolved=fs.realpathSync(original),stat=fs.statSync(resolved);if(!stat.isDirectory())throw Error('Actual Metro source directories required');return {original,resolved,dev:stat.dev,ino:stat.ino};});
@@ -46,9 +62,9 @@ function installServerProof(server,root,servingPaths=[]){
   let before;try{if(!originalBindings())return;before=compatibility(root);}catch{return;}
   const writeHead=response.writeHead;
   response.writeHead=function(...args){
-   try{const after=compatibility(root);if(originalBindings()&&after.fingerprint===before.fingerprint&&after.generation===before.generation)this.setHeader(header,after.fingerprint);}catch{}
+   try{const after=compatibility(root);if(originalBindings()&&after.fingerprint===before.fingerprint&&after.generation===before.generation)this.setHeader(header,servedFingerprint(after,root));}catch{}
    return writeHead.apply(this,args);
   };
  });
 }
-module.exports={compatibility,installServerProof,header};
+module.exports={compatibility,installServerProof,header,servedFingerprint};
