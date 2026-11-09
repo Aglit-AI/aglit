@@ -1859,10 +1859,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       const disableToolsRequested = disableTools === true || disableTools === 'true';
       const isPrewarmInvocation = prewarm === true;
       // Only the verified internal Voice route may prepare an existing native
-      // thread without a user turn. Public empty-query requests stay rejected.
+      // owner without a user turn, including saved Aglit chats whose native
+      // thread is resolved below. Public empty-query requests stay rejected.
       const nativeVoicePreparation = internalDispatch && voiceMode === true && query === '' &&
         typeof sessionId === 'string' && !!sessionId &&
-        typeof codexResumeSessionId === 'string' && !!codexResumeSessionId &&
         recordUserMessage === false && suppressUserMessageLog === true;
       const trimmedIncomingQuery = typeof query === 'string' ? query.trim() : '';
       const queuedMessageId =
