@@ -100,11 +100,29 @@ function nativeOwnerFailure(program,args,stderr) {
   const value=categories[0];
   return /^(?:(?:package|native)-publication-[a-z0-9-]{1,44}|release-source-superseded)$/.test(value)?value:null;
 }
-function command(program, args, options = {}) {
+const macInspectionStages = new Set(['zip-shape', 'zip-content', 'dmg-signature', 'dmg-mount',
+  'mounted-app-signature', 'mounted-content', 'dmg-unmount', 'native-handler']);
+function reportMacInspectionTimings(output) {
+  if (typeof output !== 'string' || output.length > 4096) return;
+  try {
+    const lines = output.trim().split('\n').filter(Boolean);
+    if (lines.length > macInspectionStages.size) return;
+    const rows = lines.map(line => JSON.parse(line));
+    if (new Set(rows.map(row => row?.stage)).size !== rows.length || rows.some(row =>
+      !row || Object.keys(row).sort().join(',') !== 'elapsedMs,phase,stage,startedAtMs,success' ||
+      row.phase !== 'mac-native-inspection' || !macInspectionStages.has(row.stage) ||
+      !Number.isSafeInteger(row.startedAtMs) || row.startedAtMs <= 0 ||
+      !Number.isSafeInteger(row.elapsedMs) || row.elapsedMs < 0 || typeof row.success !== 'boolean')) return;
+    for (const row of rows) process.stderr.write(JSON.stringify(row) + '\n');
+  } catch { /* Missing telemetry cannot change the native verdict. */ }
+}
+function command(program, args, { macInspectionTimings = false, ...options } = {}) {
   try {
   const nativeOptions = { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 120000, maxBuffer: 4 * 1024**2, ...options };
-  if (!publicationStage?.observes(args, nativeOptions)) return execFileSync(program, args, nativeOptions);
-  const result = publicationStage.run(program, args, nativeOptions);
+  const observed = publicationStage?.observes(args, nativeOptions);
+  if (!observed && !macInspectionTimings) return execFileSync(program, args, nativeOptions);
+  const result = observed ? publicationStage.run(program, args, nativeOptions) : spawnSync(program, args, nativeOptions);
+  if (macInspectionTimings) reportMacInspectionTimings(result.output?.[3]);
   if (result.error || result.signal || result.status !== 0) {
     const error = result.error || Error('publication-command-failed');
     Object.assign(error, { stderr: result.stderr, stdout: result.stdout, status: result.status, signal: result.signal }); throw error;
@@ -350,7 +368,7 @@ function inspectOriginal(directory, packageName, platform, version, source, poli
     const args=[directory,packageName,platform,version,source,...(unsigned?['--allow-unsigned-windows']:[])], input=sourceInspectionInput(source,platform,environment);
     failurePhase='inspection';
     output = platform==='win' ? require('./windows-release-inspector.cjs').inspectSync('scan-github-release.py',args,{env,input}) :
-      command(python,[path.join(__dirname,'scan-github-release.py'),...args],{env,input,stdio:['pipe','pipe','pipe'],timeout:1800000});
+      command(python,[path.join(__dirname,'scan-github-release.py'),...args],{env:{...env,AGLIT_MAC_INSPECTION_TIMING_FD:'3'},input,stdio:['pipe','pipe','pipe','pipe'],timeout:1800000,macInspectionTimings:true});
   } catch (error) {
     // Only the local inspector owns these categories. Never echo a category
     // parsed from GitHub, native tool, or other remote subprocess diagnostics.
