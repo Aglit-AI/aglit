@@ -195,6 +195,13 @@ const setInitialStartupStatus = (message: string) => {
 };
 
 const hideInitialStartupScreen = () => {
+  const requestHide =
+    (window as any).__AGLIT_HIDE_STARTUP_SPLASH__ ??
+    (window as any).__AGLIT_REQUEST_STARTUP_HIDE__;
+  if (typeof requestHide === 'function') {
+    requestHide();
+    return;
+  }
   const splash = document.getElementById('initial-startup-screen');
   if (!splash) {
     return;
