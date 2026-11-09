@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import zipfile
 
 _vendor_spec = importlib.util.spec_from_file_location('release_public_vendor', pathlib.Path(__file__).with_name('public_vendor_provenance.py'))
@@ -1607,10 +1608,30 @@ def directory_inventory(root, prefix=''):
             context['windows_electron'].close()
 
 
+def measure_mac_inspection(stage, operation, *args):
+    if TARGET_PLATFORM != 'mac' or os.environ.get('AGLIT_MAC_INSPECTION_TIMING_FD') != '3':
+        return operation(*args)
+    started_at_ms = time.time_ns() // 1_000_000
+    started = time.monotonic_ns()
+    success = False
+    try:
+        result = operation(*args)
+        success = True
+        return result
+    finally:
+        row = {'phase': 'mac-native-inspection', 'stage': stage, 'startedAtMs': started_at_ms,
+               'elapsedMs': (time.monotonic_ns() - started) // 1_000_000, 'success': success}
+        try:
+            os.write(3, (json.dumps(row, separators=(',', ':')) + '\n').encode())
+        except OSError:
+            # Timing availability cannot change the signed inspection decision.
+            pass
+
+
 def inspect_mac(installer, zipped, package):
     need(sys.platform == 'darwin', 'native-mac-inspection-required')
     requirement = '=anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343" and certificate leaf[subject.CN] = "Developer ID Application: Aglit AI, Inc. (8DVJD3J343)"'
-    run(['/usr/bin/codesign', '--verify', '--strict', '-R', requirement, str(installer)])
+    measure_mac_inspection('dmg-signature', run, ['/usr/bin/codesign', '--verify', '--strict', '-R', requirement, str(installer)])
     if package == 'host-app':
         run(['/usr/bin/xcrun', 'stapler', 'validate', str(installer)])
         run(['/usr/sbin/spctl', '--assess', '--type', 'open', '--context', 'context:primary-signature', str(installer)])
@@ -1619,16 +1640,17 @@ def inspect_mac(installer, zipped, package):
         mount.mkdir()
         mounted = False
         try:
-            run(['/usr/bin/hdiutil', 'attach', '-readonly', '-nobrowse', '-noautoopen', '-mountpoint', str(mount), str(installer)])
+            measure_mac_inspection('dmg-mount', run, ['/usr/bin/hdiutil', 'attach', '-readonly', '-nobrowse', '-noautoopen', '-mountpoint', str(mount), str(installer)])
             mounted = True
             need(set(p.name for p in mount.iterdir()) <= {application_name(), 'Applications', '.background', '.DS_Store', '.VolumeIcon.icns', '.fseventsd', '.Trashes'}, 'dmg-inventory')
             application = mount / application_name()
             need(application.is_dir() and not application.is_symlink(), 'dmg-application')
-            run(['/usr/bin/codesign', '--verify', '--deep', '--strict', '-R', requirement + (' and identifier \"' + DESKTOP_ENVIRONMENT['appId'] + '\"' if DESKTOP_ENVIRONMENT else ''), str(application)])
+            measure_mac_inspection('mounted-app-signature', run, ['/usr/bin/codesign', '--verify', '--deep', '--strict', '-R', requirement + (' and identifier \"' + DESKTOP_ENVIRONMENT['appId'] + '\"' if DESKTOP_ENVIRONMENT else ''), str(application)])
             if package == 'host-app':
                 run(['/usr/bin/xcrun', 'stapler', 'validate', str(application)])
                 run(['/usr/sbin/spctl', '--assess', '--type', 'execute', str(application)])
-            need(directory_inventory(application, 'Aglit AI.app/') == zipped, 'installer-zip-payload-mismatch')
+            measure_mac_inspection('mounted-content', lambda: need(
+                directory_inventory(application, 'Aglit AI.app/') == zipped, 'installer-zip-payload-mismatch'))
             for extra in mount.iterdir():
                 if extra.name == 'Applications':
                     need(extra.is_symlink() and os.readlink(extra) == '/Applications', 'dmg-applications-link')
@@ -1641,7 +1663,7 @@ def inspect_mac(installer, zipped, package):
                             inspect_entry(extra.name, data, extra.stat().st_size, 0)
         finally:
             if mounted:
-                run(['/usr/bin/hdiutil', 'detach', str(mount)])
+                measure_mac_inspection('dmg-unmount', run, ['/usr/bin/hdiutil', 'detach', str(mount)])
 
 def extract_7z(program, archive, target):
     listing = run([program, 'l', '-slt', str(archive)]).decode('utf8')
@@ -1728,9 +1750,9 @@ def main():
     zip_path = root / next(name for name in names if name.endswith('.zip'))
     INSPECTION_PHASE = 'zip-inspection'
     if DESKTOP_ENVIRONMENT:
-        shared_zip.inspect(str(zip_path), platform, application_name())
+        measure_mac_inspection('zip-shape', shared_zip.inspect, str(zip_path), platform, application_name())
     else:
-        shared_zip.inspect(str(zip_path), platform)
+        measure_mac_inspection('zip-shape', shared_zip.inspect, str(zip_path), platform)
     if package == 'desktop-app' and platform == 'mac':
         connector = 'Aglit AI.app/Contents/Resources/app.asar.unpacked/node_modules/cloudflared/bin/cloudflared'
         with release_zip(zip_path) as archive:
@@ -1740,7 +1762,7 @@ def main():
             need(mode & stat.S_IXUSR,
                  'packaged-remote-connector-not-executable')
     with zip_path.open('rb') as data:
-        inventory = inspect_zip(data)
+        inventory = measure_mac_inspection('zip-content', inspect_zip, data)
     if package == 'desktop-app':
         need(DESKTOP_PACKAGE_METADATA_OBSERVATIONS == 1, 'desktop-environment-package-binding')
     # ditto preserves signed macOS metadata as scanned AppleDouble sidecars.
@@ -1784,7 +1806,7 @@ def main():
     # Source/build-info and native installer identity are admitted before any
     # selected artifact methods run; application/module initialization never runs.
     INSPECTION_PHASE = 'native-elicitation'
-    NATIVE_ELICITATION_CONTRACT.verify()
+    measure_mac_inspection('native-handler', NATIVE_ELICITATION_CONTRACT.verify)
     assets = []
     for name in names:
         INSPECTION_PHASE = 'asset-hash'
