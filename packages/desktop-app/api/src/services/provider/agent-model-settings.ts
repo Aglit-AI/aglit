@@ -1,6 +1,6 @@
 import type { RuntimeApi } from '@aglit-ai/types';
 import { container } from 'tsyringe';
-import { EmployeeManagementService } from '../agent/employee-management-service';
+import type { EmployeeManagementService } from '../agent/employee-management-service';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { prepareSelectedUserModelConnection, hasUserModelConnectionBroker, resolveUserModelConnectionId } from './model-connection-broker';
 import { userModelConnections } from './user-model-connections';
@@ -10,7 +10,7 @@ import { validateModelOperation } from '../../routers/model-connections-router';
 export async function readAgentModelCatalog(storageManager: FileStorageManager,employeeId:string,options:{useModelProxy?:boolean;connectionId?:string|null},assertCurrent:()=>Promise<unknown>) {
   await assertCurrent();
   const query = {useModelProxy:options.useModelProxy === undefined ? undefined : String(options.useModelProxy),connectionId:options.connectionId};
-  const employeeManagementService = container.resolve(EmployeeManagementService);
+  const employeeManagementService = container.resolve<EmployeeManagementService>('EmployeeManagementService');
   const agent = await employeeManagementService.getAgent(employeeId,{skipProviderHydration:true});
   if (!agent) throw Error('Agent unavailable');
   const settings = agent.providerSettings;
@@ -42,7 +42,7 @@ export async function readAgentModelCatalog(storageManager: FileStorageManager,e
 export async function saveAgentModelSelection(storageManager:FileStorageManager,employeeId:string,input:any,assertCurrent:()=>Promise<unknown>,nativeScope:boolean) {
   validateModelOperation('updateAgentModelSelection',input);
   await assertCurrent();
-  const employeeManagementService = container.resolve(EmployeeManagementService);
+  const employeeManagementService = container.resolve<EmployeeManagementService>('EmployeeManagementService');
   const agent = await employeeManagementService.getAgent(employeeId, { skipProviderHydration: true });
   if (!agent) throw Error('Agent unavailable');
   const saved = agent.providerSettings;

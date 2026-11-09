@@ -1,7 +1,7 @@
 import { restoreConsumerVoiceAccounts, selectedConsumerVoiceConnection, prepareConsumerVoiceConnection } from './consumer-voice-connections';
 import { container } from 'tsyringe';
 import { SystemSettingsService } from '../system-settings-service';
-import { EmployeeManagementService } from '../agent/employee-management-service';
+import type { EmployeeManagementService } from '../agent/employee-management-service';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { customModelConnections } from './custom-model-connections';
 import { ModelConnectionService } from '@aglit-ai/runtime-api/node/providers/model-connection-service';
@@ -38,7 +38,7 @@ export async function userModelConnections(storage: FileStorageManager, expected
   const identity = async () => { const current = await currentModelOwner(storage);
     if (current.ownerId !== owner.ownerId || current.sessionId !== owner.sessionId || current.email !== owner.email) throw Error('Model account changed'); return current; };
   const assertOwner = async () => { await identity(); };
-  const employees=container.resolve(EmployeeManagementService);
+  const employees=container.resolve<EmployeeManagementService>('EmployeeManagementService');
   const installed=await employees.getInstalledEmployeeScope(getLocalSessionDeviceId());
   const employee=installed?await employees.getAgent(installed.employeeId,{skipProviderHydration:true}):null;
   await assertOwner();
