@@ -182,6 +182,11 @@ with open(p,'wb') as f: plistlib.dump(info,f)
   app.expo.ios.bundleIdentifier = selectedSettings.bundleId; app.expo.ios.buildNumber = options.build;
   app.expo.android.package = selectedSettings.bundleId; app.expo.android.versionCode = Number(options.build);
   if (options.platform === 'android') {
+    const gradle=path.join(appRoot,'android/app/build.gradle');
+    const gradleSource=fs.readFileSync(gradle,'utf8');
+    const authoredCode=/findProperty\('ANDROID_VERSION_CODE'\)\s*\?:\s*'\d+'/g;
+    if((gradleSource.match(authoredCode)||[]).length!==1) throw new Error('One authored Android version-code default required');
+    fs.writeFileSync(gradle,gradleSource.replace(authoredCode,`findProperty('ANDROID_VERSION_CODE') ?: '${options.build}'`));
     const properties=path.join(appRoot,'android/gradle.properties');
     const current=fs.readFileSync(properties,'utf8').split('\n').filter(line=>!/^ANDROID_VERSION_(CODE|NAME)=/.test(line));
     fs.writeFileSync(properties,current.join('\n') + `\nANDROID_VERSION_CODE=${options.build}\nANDROID_VERSION_NAME=${app.expo.version}\n`);
