@@ -69,7 +69,7 @@ export type NativeDeviceAssetContext = {
   signal?: AbortSignal;
 };
 
-export type NativeDeviceReadObservation={phase:'before-pin'|'network'|'after-pin';edge:'start'|'complete'|'failed';elapsedMs:number;
+export type NativeDeviceReadObservation={phase:'before-pin'|'prepare'|'network'|'after-pin';edge:'start'|'complete'|'failed';elapsedMs:number;
   failure:'none'|'owner'|'session'|'transport'|'http'|'authentication'|'invalid'|'aborted'|'deadline'|'other';httpStatus:number|null};
 export type NativeDeviceReadObserver=(event:NativeDeviceReadObservation)=>void;
 
@@ -116,7 +116,13 @@ export async function performVerifiedMobileDeviceRequest(
   });
   const transportUrl = new URL(request.path, context.runtimeBaseUrl).toString();
   const prepare = request.method === 'GET' ? prepareSignedRemoteSessionRequest : prepareEncryptedRemoteSessionRequest;
-  const prepared = prepare(request.body ?? {}, {
+  const preparationStarted=Date.now();
+  const reportPreparation=(edge:'start'|'complete'|'failed')=>{
+    try{observe?.({phase:'prepare',edge,elapsedMs:Date.now()-preparationStarted,
+      failure:edge==='failed'?'other':'none',httpStatus:null});}catch{/* Diagnostics cannot alter signing. */}
+  };
+  reportPreparation('start');
+  const prepared = (()=>{try{const result=prepare(request.body ?? {}, {
     requestContext: { method: request.method, path: transportUrl },
     signing: context.signing,
     encryption: { ...context.encryption, serverPublicKeyBase64: session.serverPublicKey },
@@ -126,7 +132,7 @@ export async function performVerifiedMobileDeviceRequest(
     generateNonce,
     signRequest: ({ privateKeyBase64, dataToSign, algorithm }) => signRaw(privateKeyBase64, dataToSign, algorithm),
     getCachedAesKey: () => null,
-  });
+  });reportPreparation('complete');return result;}catch(error){reportPreparation('failed');throw error;}})();
   assertCurrent();
   const timeoutMs = request.timeoutMs ?? 15000;
   if (!Number.isInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 120000) throw denied('invalid_device_request_timeout', 400);
