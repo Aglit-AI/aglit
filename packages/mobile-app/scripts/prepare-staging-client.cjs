@@ -10,6 +10,7 @@ const {execFileSync, spawn} = require('node:child_process');
 const sourceRoot = path.resolve(__dirname, '../../..');
 const settings = Object.freeze({name: 'Aglit (Staging)', bundleId: 'ai.aglit.mobile.staging',
   scheme: 'aglit-ai-staging', appOrigin: 'https://staging.aglit.ai'});
+const androidDevelopmentSettings = Object.freeze({name: 'Aglit (Dev)', bundleId: 'ai.aglit.mobile.dev', scheme: 'aglit-ai-dev', appOrigin: 'https://dev.aglit.ai'});
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const git = (...args) => execFileSync('git', args, {cwd: sourceRoot, encoding: 'utf8',
   env: {...process.env, GIT_OPTIONAL_LOCKS: '0'}, timeout: 60000, maxBuffer: 8 * 1024 ** 2}).trim();
@@ -75,15 +76,20 @@ function assertSourceOnMaster(commit) {
   git('merge-base', '--is-ancestor', commit, 'origin/master');
   if (git('rev-parse', 'HEAD') !== head) throw Error('Staging source HEAD changed during master admission');
 }
-async function prepareInput(output, options) {
+async function prepareInput(output, options, channelSettings = settings) {
+  const selectedSettings = channelSettings;
+  if (selectedSettings !== settings && selectedSettings !== androidDevelopmentSettings) throw Error('Closed native channel configuration required');
+  const channel = selectedSettings === settings ? 'staging' : 'development';
+  if (channel === 'development' && options?.platform !== 'android') throw Error('Use the existing iOS development preparer');
   if (process.platform !== 'darwin') throw Error('Use the existing macOS native preparation runner');
   if (!options || Object.keys(options).sort().join(',') !== 'build,platform,registration,sourceRef' ||
       !['ios', 'android'].includes(options.platform) || !/^[1-9][0-9]{0,8}$/.test(options.build) ||
       !/^[a-f0-9]{40}$/.test(options.sourceRef)) throw Error('Exact committed source, platform, positive build and registration required');
   const commit = git('rev-parse', '--verify', options.sourceRef + '^{commit}');
   if (commit !== options.sourceRef) throw Error('Exact staging source commit required');
-  assertSourceOnMaster(commit);
-  const {value: registration, firebase, registrationSha256} = readRegistration(options.registration, options.platform);
+  if (channel === 'staging') assertSourceOnMaster(commit);
+  else git('merge-base', '--is-ancestor', commit, 'refs/heads/dev');
+  const {value: registration, firebase, registrationSha256} = readRegistration(options.registration, options.platform, selectedSettings.bundleId);
   const pipeline = fs.realpathSync(path.join(os.homedir(), '.aglit-ai/pipelines'));
   if (!path.isAbsolute(output) || path.resolve(output) !== output || !output.startsWith(pipeline + path.sep) || fs.existsSync(output))
     throw Error('New task-owned staging output under ~/.aglit-ai/pipelines required');
@@ -106,8 +112,8 @@ async function prepareInput(output, options) {
       if (entry.isDirectory()) replaceNative(file);
       else if (entry.isFile() && /\.(?:swift|m|mm|h|plist|entitlements|pbxproj|xcscheme|xcconfig|json)$/.test(file)) {
         const text = fs.readFileSync(file, 'utf8');
-        fs.writeFileSync(file, text.replaceAll('ai.aglit.mobile', settings.bundleId)
-          .replaceAll('console.aglit.ai', 'staging.aglit.ai').replaceAll('aglit-ai', settings.scheme));
+        fs.writeFileSync(file, text.replaceAll('ai.aglit.mobile', selectedSettings.bundleId)
+          .replaceAll('console.aglit.ai', new URL(selectedSettings.appOrigin).hostname).replaceAll('aglit-ai', selectedSettings.scheme));
       }
     }
   };
@@ -123,15 +129,15 @@ info['CFBundleDisplayName']=sys.argv[2]
 info['CFBundleVersion']=sys.argv[3]
 info['CFBundleURLTypes']=[{'CFBundleURLSchemes':[sys.argv[4]]+json.loads(sys.argv[5])}]
 with open(p,'wb') as f: plistlib.dump(info,f)
-`, plist, settings.name, options.build, settings.scheme, JSON.stringify(callbacks)]);
+`, plist, selectedSettings.name, options.build, selectedSettings.scheme, JSON.stringify(callbacks)]);
     fs.writeFileSync(path.join(appRoot, 'ios/AglitAI/AglitAIDevServer.generated.swift'), 'let AglitAIDevServerURLString: String? = nil\n');
     fs.writeFileSync(path.join(appRoot, 'ios/AglitAI/GoogleService-Info.plist'), firebase);
     execFileSync('python3', ['-c', `import plistlib,sys
 p=sys.argv[1]
 with open(p,'rb') as f: info=plistlib.load(f)
-info['WKAppBoundDomains']=['staging.aglit.ai','accounts.google.com','remotedesktop.google.com']
+info['WKAppBoundDomains']=[sys.argv[2],'accounts.google.com','remotedesktop.google.com']
 with open(p,'wb') as f: plistlib.dump(info,f)
-`, plist]);
+`, plist, new URL(selectedSettings.appOrigin).hostname]);
     for (const extension of ['NotificationService', 'VoiceLiveActivity']) {
       const info = path.join(appRoot, 'ios', extension, 'Info.plist');
       if (fs.existsSync(info)) execFileSync('python3', ['-c', `import plistlib,sys
@@ -149,50 +155,58 @@ with open(p,'wb') as f: plistlib.dump(info,f)
     const gradle = path.join(appRoot, 'android/app/build.gradle');
     const original = fs.readFileSync(gradle, 'utf8');
     if (original.split("applicationId 'ai.aglit.mobile'").length !== 2) throw Error('Expected one native Android application ID');
-    fs.writeFileSync(gradle, original.replace("applicationId 'ai.aglit.mobile'", `applicationId '${settings.bundleId}'`));
+    let generated = original.replace("applicationId 'ai.aglit.mobile'", `applicationId '${selectedSettings.bundleId}'`);
+    if (channel === 'development') {
+      const suffix = "if (computerEnabled) applicationIdSuffix '.linuxdev'";
+      if (generated.split(suffix).length !== 2 || generated.split('react {').length !== 2)
+        throw Error('Original Android development variant boundaries required');
+      // Keep the registered .dev package and DEBUG=true Metro/HMR host; also bundle assets.
+      generated = generated.replace(suffix, '').replace('react {', 'react {\n    debuggableVariants = []');
+    }
+    fs.writeFileSync(gradle, generated);
     const manifest = path.join(appRoot, 'android/app/src/main/AndroidManifest.xml');
-    fs.writeFileSync(manifest, fs.readFileSync(manifest, 'utf8').replaceAll('console.aglit.ai', 'staging.aglit.ai').replaceAll('android:scheme="aglit-ai"', `android:scheme="${settings.scheme}"`));
+    fs.writeFileSync(manifest, fs.readFileSync(manifest, 'utf8').replaceAll('console.aglit.ai', new URL(selectedSettings.appOrigin).hostname).replaceAll('android:scheme="aglit-ai"', `android:scheme="${selectedSettings.scheme}"`));
     const strings = path.join(appRoot, 'android/app/src/main/res/values/strings.xml');
-    fs.writeFileSync(strings, fs.readFileSync(strings, 'utf8').replace('<string name="app_name">Aglit</string>', `<string name="app_name">${settings.name}</string>`));
+    fs.writeFileSync(strings, fs.readFileSync(strings, 'utf8').replace('<string name="app_name">Aglit</string>', `<string name="app_name">${selectedSettings.name}</string>`));
     fs.writeFileSync(path.join(appRoot, 'android/app/google-services.json'), firebase);
   }
   const app = JSON.parse(fs.readFileSync(path.join(appRoot, 'app.json'), 'utf8'));
-  app.expo.name = settings.name; app.expo.slug = 'aglit-mobile-staging'; app.expo.scheme = settings.scheme;
-  app.expo.ios.bundleIdentifier = settings.bundleId; app.expo.ios.buildNumber = options.build;
-  app.expo.android.package = settings.bundleId; app.expo.android.versionCode = Number(options.build);
+  app.expo.name = selectedSettings.name; app.expo.slug = channel === 'staging' ? 'aglit-mobile-staging' : 'aglit-mobile-dev'; app.expo.scheme = selectedSettings.scheme;
+  app.expo.ios.bundleIdentifier = selectedSettings.bundleId; app.expo.ios.buildNumber = options.build;
+  app.expo.android.package = selectedSettings.bundleId; app.expo.android.versionCode = Number(options.build);
   if (options.platform === 'android') {
     const properties=path.join(appRoot,'android/gradle.properties');
     const current=fs.readFileSync(properties,'utf8').split('\n').filter(line=>!/^ANDROID_VERSION_(CODE|NAME)=/.test(line));
     fs.writeFileSync(properties,current.join('\n') + `\nANDROID_VERSION_CODE=${options.build}\nANDROID_VERSION_NAME=${app.expo.version}\n`);
   }
   app.expo.extra = {...app.expo.extra}; delete app.expo.extra.eas;
-  const rewrite = value => typeof value === 'string' ? value.replaceAll('ai.aglit.mobile', settings.bundleId)
-    .replaceAll('console.aglit.ai', 'staging.aglit.ai').replaceAll('aglit-ai://', settings.scheme + '://') :
+  const rewrite = value => typeof value === 'string' ? value.replaceAll('ai.aglit.mobile', selectedSettings.bundleId)
+    .replaceAll('console.aglit.ai', new URL(selectedSettings.appOrigin).hostname).replaceAll('aglit-ai://', selectedSettings.scheme + '://') :
     Array.isArray(value) ? value.map(rewrite) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key,item])=>[key,rewrite(item)])) : value;
   app.expo.ios.infoPlist = rewrite(app.expo.ios.infoPlist);
   app.expo.ios.entitlements = rewrite(app.expo.ios.entitlements);
   app.expo.android.intentFilters = rewrite(app.expo.android.intentFilters);
-  app.expo.ios.infoPlist.WKAppBoundDomains = ['staging.aglit.ai', 'accounts.google.com', 'remotedesktop.google.com'];
-  app.expo.ios.infoPlist.CFBundleURLTypes = [{CFBundleURLSchemes: [settings.scheme,
+  app.expo.ios.infoPlist.WKAppBoundDomains = [new URL(selectedSettings.appOrigin).hostname, 'accounts.google.com', 'remotedesktop.google.com'];
+  app.expo.ios.infoPlist.CFBundleURLTypes = [{CFBundleURLSchemes: [selectedSettings.scheme,
     ...(options.platform === 'ios' ? [registration.googleLoginIosClientId, registration.googleToolsIosClientId].map(client=>'com.googleusercontent.apps.' + client.split('.apps.googleusercontent.com')[0]) : [])]}];
   fs.writeFileSync(path.join(appRoot, 'app.json'), JSON.stringify(app, null, 2) + '\n');
   // Frozen JS callbacks must target this separately installed app, never Prod.
   // mobileAppIdentity selects callbacks from the actual staging bundle ID.
-  const endpoints = {ENVIRONMENT:'staging', DOMAIN:'staging.aglit.ai', API_BASE_URL:settings.appOrigin + '/api',
-    REMOTE_ACCESS_API_URL:settings.appOrigin + '/remote-access/api', REMOTE_SURFACE_HOST_URL:settings.appOrigin,
-    GOOGLE_OAUTH_REDIRECT_URI:settings.appOrigin + '/oauth/callback', FACEBOOK_OAUTH_REDIRECT_URI:settings.appOrigin + '/oauth/callback',
-    APPLE_OAUTH_REDIRECT_URI:settings.appOrigin + '/auth/apple/callback', X_OAUTH_REDIRECT_URI:settings.scheme + '://oauth/x/callback'};
-  const environment = {NODE_ENV:'production', EXPO_NO_DOTENV:'1', AGLIT_DEV_AUTO_CONNECT_METRO:'0', APPLE_BUNDLE_ID:settings.bundleId,
-    EXPO_PUBLIC_NATIVE_RUNTIME_UI_URL:settings.appOrigin, EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID:registration.googleToolsWebClientId,
+  const endpoints = {ENVIRONMENT:channel, DOMAIN:new URL(selectedSettings.appOrigin).hostname, API_BASE_URL:selectedSettings.appOrigin + '/api',
+    REMOTE_ACCESS_API_URL:selectedSettings.appOrigin + '/remote-access/api', REMOTE_SURFACE_HOST_URL:selectedSettings.appOrigin,
+    GOOGLE_OAUTH_REDIRECT_URI:selectedSettings.appOrigin + '/oauth/callback', FACEBOOK_OAUTH_REDIRECT_URI:selectedSettings.appOrigin + '/oauth/callback',
+    APPLE_OAUTH_REDIRECT_URI:selectedSettings.appOrigin + '/auth/apple/callback', X_OAUTH_REDIRECT_URI:selectedSettings.scheme + '://oauth/x/callback'};
+  const environment = {NODE_ENV:'production', EXPO_NO_DOTENV:'1', AGLIT_DEV_AUTO_CONNECT_METRO:'0', APPLE_BUNDLE_ID:selectedSettings.bundleId,
+    EXPO_PUBLIC_NATIVE_RUNTIME_UI_URL:selectedSettings.appOrigin, EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID:registration.googleToolsWebClientId,
     EXPO_PUBLIC_GOOGLE_LOGIN_WEB_CLIENT_ID:registration.googleLoginWebClientId,
     ...(options.platform === 'ios' ? {EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID:registration.googleToolsIosClientId, EXPO_PUBLIC_GOOGLE_LOGIN_IOS_CLIENT_ID:registration.googleLoginIosClientId} :
       {EXPO_PUBLIC_GOOGLE_ANDROID_NATIVE_CLIENT_ID:registration.googleAndroidNativeClientId, EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID:registration.googleToolsAndroidServerClientId,
        EXPO_PUBLIC_GOOGLE_LOGIN_ANDROID_CLIENT_ID:registration.googleLoginAndroidServerClientId})};
   for (const [key,value] of Object.entries(endpoints)) for (const suffix of ['', '_IOS', '_ANDROID']) environment[`EXPO_PUBLIC_${key}${suffix}`] = value;
-  fs.writeFileSync(path.join(output, 'staging.env'), Object.entries(environment).map(([key,value])=>key + '=' + JSON.stringify(value)).join('\n') + '\n', {mode:0o600});
+  fs.writeFileSync(path.join(output, channel + '.env'), Object.entries(environment).map(([key,value])=>key + '=' + JSON.stringify(value)).join('\n') + '\n', {mode:0o600});
   const icon = path.join(appRoot, 'assets/icon-ios.png');
   const sharp = require('sharp');
-  const badge = Buffer.from('<svg width="1024" height="1024" xmlns="http://www.w3.org/2000/svg"><rect x="32" y="780" width="960" height="164" rx="50" fill="#92400e"/><text x="512" y="900" font-family="Helvetica,Arial,sans-serif" font-weight="bold" font-size="112" text-anchor="middle" fill="white">STAGING</text></svg>');
+  const badge = Buffer.from(('<svg width="1024" height="1024" xmlns="http://www.w3.org/2000/svg"><rect x="32" y="780" width="960" height="164" rx="50" fill="#92400e"/><text x="512" y="900" font-family="Helvetica,Arial,sans-serif" font-weight="bold" font-size="112" text-anchor="middle" fill="white">STAGING</text></svg>').replace('>STAGING<', channel === 'staging' ? '>STAGING<' : '>DEV<'));
   const image = await sharp(icon).resize(1024,1024).composite([{input:badge}]).removeAlpha().png().toBuffer();
   fs.writeFileSync(icon, image);
   if (options.platform === 'ios') fs.writeFileSync(path.join(appRoot,'ios/AglitAI/Images.xcassets/AppIcon.appiconset/App-Icon-1024x1024@1x.png'), image);
@@ -206,17 +220,21 @@ with open(p,'wb') as f: plistlib.dump(info,f)
         fs.writeFileSync(file,await sharp(original).composite([{input:overlay}]).webp().toBuffer());
       }
   }
-  const receipt = {kind:'aglit-isolated-staging-client-v1', ...settings, platform:options.platform, build:options.build,
-    sourceCommit:commit, javascriptSource:'frozen-commit', releaseConfiguration:'Release', metroOrigin:null,
+  const receipt = {kind:channel === 'staging' ? 'aglit-isolated-staging-client-v1' : 'aglit-isolated-android-development-client-v1', ...selectedSettings, platform:options.platform, build:options.build,
+    sourceCommit:commit, javascriptSource:'frozen-commit', releaseConfiguration:channel === 'development' ? 'Debug' : 'Release', metroOrigin:null,
     preparationScriptSha256:hash(fs.readFileSync(__filename)),
     registrationSha256, firebaseSha256:hash(firebase), createdAt:new Date().toISOString()};
-  fs.writeFileSync(path.join(output,'staging-client.json'), JSON.stringify(receipt,null,2)+'\n',{mode:0o600});
+  fs.writeFileSync(path.join(output,channel + '-client.json'), JSON.stringify(receipt,null,2)+'\n',{mode:0o600});
   return {output,appRoot,...receipt};
 }
 async function prepare(output, options) {
   return require('./mobile-preparation-lifecycle.cjs').createLifecycle().withPreparation(output, 'staging-'+options.platform, () => prepareInput(output,options));
 }
-module.exports = {prepare, settings, readRegistration, assertSourceOnMaster};
+async function prepareAndroidDevelopment(output, options) {
+  if (options?.platform !== 'android') throw Error('Explicit Android development platform required');
+  return require('./mobile-preparation-lifecycle.cjs').createLifecycle().withPreparation(output, 'development-android', () => prepareInput(output, options, androidDevelopmentSettings));
+}
+module.exports = {prepare, prepareAndroidDevelopment, settings, readRegistration, assertSourceOnMaster};
 if (require.main === module) {
   const args=process.argv.slice(2), output=args.shift(), options={};
   while(args.length){const flag=args.shift(),value=args.shift(),key={'--build':'build','--source-ref':'sourceRef','--registration':'registration','--platform':'platform'}[flag];
