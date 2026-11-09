@@ -4,7 +4,6 @@ import { CustomerProviderModelSelection } from '../../../../host-setup-shared/sr
 import { ExistingModelsLoginLink } from './ExistingModelsLoginLink';
 import { useEffect, useRef, useState } from 'react';
 import { RuntimeApiEndpoint, type RuntimeApi } from '@aglit-ai/types';
-import { GlassSelectMenu } from '../shared/GlassSelectMenu';
 import { ProviderIcon } from './ProviderIcon';
 import { getRuntimeAPI } from '../../api/runtime-api';
 import { mobileNativeRuntimeEmployeeId, mobileNativeRuntimeBridge, isMobileNativeRuntimeView } from '../../api/private-native-runtime';
@@ -91,11 +90,12 @@ export function MobileProviderAccountSettings({ employeeId }: { employeeId: stri
   return <div className="space-y-5">
     <p className="text-sm text-neutral-500">Choose the provider and model for new chats. <ExistingModelsLoginLink /></p>
     <label className="block space-y-2 text-sm font-medium">Model source
-      <GlassSelectMenu ariaLabel="Model source" value={useModelProxy ? 'shared' : 'local'}
-        options={[{ value: 'local', label: 'This phone’s accounts' }, { value: 'shared', label: 'Shared models', disabled: saved?.provider !== 'codex',
-          description: saved?.provider !== 'codex' ? 'Save ChatGPT as this phone’s provider first.' : undefined }]}
-        disabled={busy || !saved} buttonClassName="w-full !border-neutral-200 !bg-none !bg-white !text-neutral-950"
-        onChange={source => selectSource(source === 'shared')} />
+      <select aria-label="Model source" value={useModelProxy ? 'shared' : 'local'}
+        disabled={busy || !saved} className="block w-full rounded-lg border border-neutral-200 bg-white px-3 py-2 text-neutral-950"
+        onChange={event => selectSource(event.target.value === 'shared')}>
+        <option value="local">This phone's accounts</option>
+        <option value="shared" disabled={saved?.provider !== 'codex'}>Shared models</option>
+      </select>
     </label>
     <CustomerProviderModelSelection layout="grid" providers={(useModelProxy
       ? [...new Set((connection?.models ?? []).map(value => value.provider ?? 'codex'))] : supported).map(id => ({
@@ -106,23 +106,27 @@ export function MobileProviderAccountSettings({ employeeId }: { employeeId: stri
       icon={id => <ProviderIcon provider={id} />} onModelChange={value => { setModel(value); setMessage(''); }}
       onProviderChange={provider => { if (!useModelProxy) void run(async () => { setModel(''); setCatalog(undefined); await loadLocal(provider as MobileOAuthProvider); }); }}>
     {useModelProxy ? <label className="block space-y-2 text-sm font-medium">Connection
-      <GlassSelectMenu ariaLabel="Shared model connection" value={connectionId}
-        options={accounts.map(account => ({ value: account.id, label: account.name, description: account.available ? undefined : 'Connect to verify and load shared models.' }))}
-        disabled={busy || !catalog} buttonClassName="w-full !border-neutral-200 !bg-none !bg-white !text-neutral-950"
-        placeholder="Choose a connection" onChange={id => void run(async () => {
+      <select aria-label="Shared model connection" value={connectionId ?? ''}
+        disabled={busy || !catalog} className="block w-full rounded-lg border border-neutral-200 bg-white px-3 py-2 text-neutral-950"
+        onChange={event => { const id = event.target.value; void run(async () => {
           setConnectionId(id); setModel(''); setCatalog(undefined);
           const value = await readCatalog(true, id); if (alive.current) setCatalog(value);
-        })} />
+        }); }}>
+        <option value="" disabled>Choose a connection</option>
+        {accounts.map(account => <option key={account.id} value={account.id}>{account.name}</option>)}
+      </select>
     </label> : <>
     {localAccountControls && state && state.accounts && state.accounts.length > 0 && <label className="block space-y-2 text-sm font-medium">Account
-      <GlassSelectMenu ariaLabel="Provider account" value={state.accounts.find(account => account.selected)?.id ?? null}
-        options={state.accounts.map(account => ({ value: account.id, label: account.label }))}
-        disabled={busy || !adapter.selectAccount || !localAccountControls} buttonClassName="w-full !border-neutral-200 !bg-none !bg-white !text-neutral-950"
-        placeholder="Choose an account" onChange={accountId => void run(async () => {
+      <select aria-label="Provider account" value={state.accounts.find(account => account.selected)?.id ?? ''}
+        disabled={busy || !adapter.selectAccount || !localAccountControls} className="block w-full rounded-lg border border-neutral-200 bg-white px-3 py-2 text-neutral-950"
+        onChange={event => { const accountId = event.target.value; void run(async () => {
           setModel(''); setCatalog(undefined);
           await adapter.selectAccount!({ provider: state.account.provider, accountId });
           await loadLocal(state.account.provider);
-        })} />
+        }); }}>
+        <option value="" disabled>Choose an account</option>
+        {state.accounts.map(account => <option key={account.id} value={account.id}>{account.label}</option>)}
+      </select>
     </label>}
     {!localAccountControls && <p className="text-sm text-neutral-500">Save a local model to manage this phone’s provider accounts.</p>}
     </>}
