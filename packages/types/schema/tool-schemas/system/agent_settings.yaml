@@ -8,10 +8,12 @@ $defs:
       employee_id: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$'}
       section: {type: string, enum: [overview, name, prompt, approvals, skills, skill, memories]}
       name: {type: string}
-      voice_gender: {type: string, enum: [feminine, masculine]}
+      voice_gender: {type: string, enum: [female, male]}
       system_prompt: {type: string, maxLength: 16000}
       text: {type: string, maxLength: 131072}
       expected_text: {type: string}
+      memory_query: {type: string, minLength: 1, maxLength: 4096, description: 'Read-only shared Codex memory search. Use only with get_agent_settings section memories.'}
+      memory_path: {type: string, minLength: 1, maxLength: 4096, description: 'Read a source path actually returned by shared memory search. Use only with get_agent_settings section memories.'}
       enable_autopilot_by_default: {type: boolean}
       risk_instructions: {type: string, maxLength: 20000}
       skill_id: {type: string}

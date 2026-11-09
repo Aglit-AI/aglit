@@ -55,11 +55,11 @@ export function smoothMouthOpening(current: number, target: number, elapsedSecon
 }
 
 /** Custom avatars/voices remain persisted; these are only first-use defaults. */
-export function defaultStorybookForEmployee(name?: string | null, voiceGender?: EmployeeVoiceGender): StorybookSettings {
+export function defaultStorybookForEmployee(name?: string | null, voiceGender?: EmployeeVoiceGender | 'male' | 'female'): StorybookSettings {
   const gender = voiceGender ?? generatedEmployeeVoiceGender(name) ?? 'masculine';
   return {
     ...structuredClone(DEFAULT_STORYBOOK),
-    avatar: gender === 'feminine'
+    avatar: gender === 'feminine' || gender === 'female'
       ? { name: 'Lucas · female', format: 'gif', url: '/models/lucas-female-idle-v5.gif', states: LUCAS_FEMALE_STATES, mouth: { x: 44.4, y: 34.8, width: 7, height: 2.2 } }
       : { ...STORYBOOK_AVATAR_PRESETS[0], name: 'Lucas · male' },
   };
@@ -68,5 +68,5 @@ export function defaultStorybookForEmployee(name?: string | null, voiceGender?: 
 /** Align untouched voice settings with the storybook fallback; saved selections win. */
 export function withStorybookVoiceDefaults(name: string | null | undefined, settings?: ProviderModelSettings | null): ProviderModelSettings {
   if (settings?.voiceGender || settings?.realtimeVoice?.trim() || settings?.ttsVoice?.trim()) return { ...settings };
-  return { ...settings, voiceGender: generatedEmployeeVoiceGender(name) ?? 'masculine' };
+  return { ...settings, voiceGender: generatedEmployeeVoiceGender(name) === 'feminine' ? 'female' : 'male' };
 }

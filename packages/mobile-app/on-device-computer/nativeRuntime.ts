@@ -21,16 +21,17 @@ type RuntimeOptions = {
   projectsChanged?(): void;
   updateMemory?(input: { name: string; text: string; expectedText: string }): Promise<void>;
   memories?(): Promise<import('@aglit-ai/types').RuntimeApi.GetAgentCodexMemoriesOutput>;
+  sharedMemories?(input:{memory_query?:string;memory_path?:string}):Promise<unknown>;
   models?(): Promise<Array<{ id: string; name: string }>>;
   modelSettings?(): { useModelProxy: boolean; connectionId: string | null };
   modelCatalog?(useModelProxy?: boolean, connectionId?: string | null): Promise<{ models: Array<{ id: string; name: string; provider?: string }>; accounts: unknown[]; proxyingEnabled: boolean }>;
   voiceAvailable?(): Promise<boolean>;
   voiceGeneration?(): number;
-  settings?(): { enableAutopilotByDefault: boolean; riskInstructions: string; skillNotes: string; voiceGender?: 'feminine' | 'masculine' };
+  settings?(): { enableAutopilotByDefault: boolean; riskInstructions: string; skillNotes: string; voiceGender?: 'female' | 'male' };
   updateApprovalSettings?(settings: { enableAutopilotByDefault: boolean; riskInstructions: string }): Promise<void>;
   updateSkillNotes?(text: string): Promise<void>;
   updateSystemPrompt?(systemPrompt: string): Promise<void>;
-  updateName?(name: string, voiceGender?: 'feminine' | 'masculine'): Promise<void>;
+  updateName?(name: string, voiceGender?: 'female' | 'male'): Promise<void>;
   updateModelSelection?(provider: string, model: string, proxy?: { useModelProxy?: boolean; connectionId?: string | null }): Promise<void>;
   report?(event: { operationId: string; status: number; error?: string }): void;
   state(): { configured: boolean; assistant_name: string; model: string; provider?: string; provider_connected?: boolean; system_prompt?: string };
@@ -214,7 +215,7 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
           case 'updateAgentName': {
             if (!options.updateName) throw new Error('Agent name editing unavailable');
             const name = (input.body as { name: string }).name.trim();
-            const voiceGender = (input.body as { voiceGender?: 'feminine' | 'masculine' }).voiceGender;
+            const voiceGender = (input.body as { voiceGender?: 'female' | 'male' }).voiceGender;
             await options.updateName(name,voiceGender);
             const actual = options.settings?.().voiceGender;
             if (options.state().assistant_name !== name || voiceGender !== undefined && actual !== voiceGender) throw Error('Saved name settings could not be verified');
@@ -250,7 +251,15 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
     }else{
       const write=args.action==='update_agent_settings',section=args.section;
       const fields:Record<string,string[]>={overview:[],name:['name','voice_gender'],prompt:['system_prompt'],approvals:['enable_autopilot_by_default','risk_instructions'],skills:['text'],memories:['name','text','expected_text']};
-      if(typeof section!=='string'||!fields[section]||Object.keys(args).some(key=>!['action','employee_id','section',...(write?fields[section]:[])].includes(key)))throw Error('Invalid native settings fields');
+      if(typeof section!=='string'||!fields[section]||Object.keys(args).some(key=>!['action','employee_id','section',...(write?fields[section]:section==='memories'?['memory_query','memory_path']:[])].includes(key)))throw Error('Invalid native settings fields');
+      if(!write&&section==='memories'&&(args.memory_query!==undefined||args.memory_path!==undefined)){
+        if(args.memory_query!==undefined&&args.memory_path!==undefined||!options.sharedMemories)throw Error('Shared memory read unavailable');
+        const admission:PrivateNativeRuntimeRequest={version:1,operationId:'getAgentCodexMemories',pathParams:{employeeId:sessions.employeeId},query:{}};
+        admit(admission);
+        const result=await options.sharedMemories({...(args.memory_query===undefined?{}:{memory_query:args.memory_query as string}),...(args.memory_path===undefined?{}:{memory_path:args.memory_path as string})});
+        admit(admission);
+        return {action:args.action,success:true,employeeId:sessions.employeeId,...result as Record<string,unknown>};
+      }
       if(write&&section==='overview')throw Error('Agent overview is read-only');
       if(!write){
         if(section==='overview'){

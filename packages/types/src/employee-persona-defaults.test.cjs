@@ -58,14 +58,15 @@ test('mouth follows output amplitude, clamps levels, and remains silent at zero 
 });
 
 
-test('new profile defaults persist name-aligned voice and preserve explicit overrides', () => {
-  assert.equal(persona.withEmployeeVoiceDefaults('Lucas', {}).voiceGender, 'masculine');
-  assert.equal(persona.withEmployeeVoiceDefaults('Lucas', {}).realtimeVoice, 'cove');
-  assert.equal(persona.withEmployeeVoiceDefaults('Luna', {}).voiceGender, 'feminine');
-  assert.equal(persona.withEmployeeVoiceDefaults('Luna', {}).realtimeVoice, 'juniper');
-  assert.equal(persona.withEmployeeVoiceDefaults('Lucas', {realtimeVoice:'juniper'}).realtimeVoice, 'juniper');
-  assert.equal(persona.withEmployeeVoiceDefaults('Lucas', {ttsVoice:'explicit-legacy'}).ttsVoice, 'explicit-legacy');
-  assert.equal(persona.withEmployeeVoiceDefaults('Custom name', {}).voiceGender, undefined);
+test('new profile defaults store only gender and migrate explicit vendor choices', () => {
+  assert.equal(persona.withEmployeeVoiceDefaults('Lucas', {}).voiceGender, 'male');
+  assert.equal(persona.withEmployeeVoiceDefaults('Luna', {}).voiceGender, 'female');
+  for (const settings of [{realtimeVoice:'juniper'},{ttsVoice:'explicit-legacy'},{voiceGender:'feminine',realtimeVoice:'rex'}]) {
+    const normalized=persona.withEmployeeVoiceDefaults('Custom name', settings);
+    assert.equal(normalized.voiceGender,'female');
+    assert.equal(Object.hasOwn(normalized,'realtimeVoice'),false);
+    assert.equal(Object.hasOwn(normalized,'ttsVoice'),false);
+  }
 });
 test('ordinary new-agent names come from the same persona catalog', () => {
   for(const gender of ['masculine','feminine'])for(let i=0;i<100;i++)

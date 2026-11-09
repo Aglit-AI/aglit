@@ -7,6 +7,22 @@ export const CARTESIA_VOICE_AGENT_VOICE_IDS = {
 } as const;
 
 export type EmployeeVoiceGender = 'feminine' | 'masculine';
+export type StoredVoiceGender = 'female' | 'male';
+/** Read older profiles, but only return the canonical persisted two-value flag. */
+export function normalizeVoiceGender(value: unknown): StoredVoiceGender | undefined {
+  if (value === 'male' || value === 'masculine') return 'male';
+  if (value === 'female' || value === 'feminine') return 'female';
+  if (value !== undefined && value !== null) throw Error('The configured employee voice gender is invalid.');
+  return undefined;
+}
+/** Every profile save removes vendor voice IDs; provider mapping happens at call creation. */
+export function normalizeEmployeeVoiceSettings(settings?: ProviderModelSettings | null): ProviderModelSettings {
+  const { realtimeVoice, ttsVoice, voiceGender, ...rest } = settings ?? {};
+  const migrated = normalizeVoiceGender(voiceGender) ??
+    (ttsVoice === CARTESIA_VOICE_AGENT_VOICE_IDS.masculine ||
+      ['rex','leo','breeze','cove','arbor','spruce'].includes(realtimeVoice ?? '') ? 'male' : 'female');
+  return { ...rest, voiceGender: migrated };
+}
 
 /** Selection enum observed in Codex Desktop 26.930.31730. Audio acceptance is separate. */
 export const OPENAI_CODEX_REALTIME_VOICES = [
@@ -29,6 +45,26 @@ export const OPENAI_CODEX_REALTIME_VOICE_CATALOG: RealtimeVoiceCatalog = {
   feminine: 'maple',
   masculine: 'breeze',
 };
+
+/** Grok Speech-to-Speech built-in voices. Actual account access is probed by the runtime. */
+export const GROK_REALTIME_VOICES = ['eve', 'ara', 'rex', 'sal', 'leo'] as const;
+export const GROK_REALTIME_VOICE_CATALOG: RealtimeVoiceCatalog = {
+  supported: GROK_REALTIME_VOICES, neutral: 'sal', feminine: 'eve', masculine: 'rex',
+};
+export const GEMINI_REALTIME_VOICE_CATALOG: RealtimeVoiceCatalog = {
+  supported: ['Kore', 'Puck'], neutral: 'Kore', feminine: 'Kore', masculine: 'Puck',
+};
+export const SUPPORTED_REALTIME_VOICES = [...OPENAI_CODEX_REALTIME_VOICES, ...GROK_REALTIME_VOICES] as const;
+export function realtimeVoiceCatalogForProvider(provider?: string | null): RealtimeVoiceCatalog {
+  if (provider === 'gemini') return GEMINI_REALTIME_VOICE_CATALOG;
+  return provider === 'grok' || provider === 'xai' ? GROK_REALTIME_VOICE_CATALOG : OPENAI_CODEX_REALTIME_VOICE_CATALOG;
+}
+/** The existing gender flag selects one fixed voice per provider. */
+export function selectProviderRealtimeVoice(settings?: Pick<ProviderModelSettings,
+  'chatProvider' | 'voiceGender' | 'realtimeVoice' | 'ttsVoice'> | null): EmployeeRealtimeVoiceSelection {
+  return selectEmployeeRealtimeVoice({ voiceGender: settings?.voiceGender },
+    realtimeVoiceCatalogForProvider(settings?.chatProvider), { gender: 'feminine' });
+}
 
 /** Gateway-maintained selection catalog; current-protocol audio acceptance is independent. */
 export interface RealtimeVoiceCatalog {
@@ -60,7 +96,8 @@ export function selectEmployeeRealtimeVoice(
     }
     return voice;
   };
-  const gender = settings?.voiceGender;
+  const normalizedGender = normalizeVoiceGender(settings?.voiceGender);
+  const gender = normalizedGender === 'male' ? 'masculine' : normalizedGender === 'female' ? 'feminine' : undefined;
   if (gender !== undefined && gender !== 'feminine' && gender !== 'masculine') {
     throw new Error('The configured employee voice gender is invalid.');
   }

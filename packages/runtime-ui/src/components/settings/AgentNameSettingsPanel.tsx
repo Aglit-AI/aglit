@@ -1,3 +1,4 @@
+import { normalizeVoiceGender } from '@aglit-ai/types';
 import { useAgentSettingsAction, useAgentSettingsDeviceId } from './agent-settings-action';
 import { useEffect, useRef, useState } from 'react';
 import { isPrivateNativeRuntimeView } from '../../api/private-native-runtime';
@@ -6,13 +7,13 @@ import { useAgentStore } from '../../stores/agentStore';
 import { customerSetupPrimaryButton } from '../../../../host-setup-shared/src/ui/CustomerSetupFields';
 
 export function AgentNameSettingsPanel({ employeeId, name, voiceGender, onSaved }: {
-  employeeId: string; name: string; voiceGender?: 'feminine' | 'masculine';
-  onSaved(name: string, voiceGender?: 'feminine' | 'masculine'): void;
+  employeeId: string; name: string; voiceGender?: 'female' | 'male';
+  onSaved(name: string, voiceGender?: 'female' | 'male'): void;
 }) {
   const agentSettingsAction = useAgentSettingsAction();
   const targetDeviceId = useAgentSettingsDeviceId();
   const [draft, setDraft] = useState(name);
-  const [gender, setGender] = useState<'feminine' | 'masculine'>(voiceGender ?? 'feminine');
+  const [gender, setGender] = useState<'female' | 'male'>(normalizeVoiceGender(voiceGender) ?? 'female');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -44,16 +45,16 @@ export function AgentNameSettingsPanel({ employeeId, name, voiceGender, onSaved 
     <fieldset className="space-y-2" disabled={saving}>
       <legend className="text-sm font-semibold text-neutral-800">Voice</legend>
       <div className="flex gap-4">
-        {(['feminine', 'masculine'] as const).map(value => <label key={value} className="flex items-center gap-2 text-sm">
+        {(['female', 'male'] as const).map(value => <label key={value} className="flex items-center gap-2 text-sm">
           <input type="radio" name="voice-gender" value={value} checked={gender === value}
             onChange={() => { setGender(value); setSaved(false); }} />
-          {value === 'feminine' ? 'Female' : 'Male'}
+          {value === 'female' ? 'Female' : 'Male'}
         </label>)}
       </div>
     </fieldset>
     {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
     {saved && <p role="status" className="text-sm text-neutral-600">Name and voice saved.</p>}
-    <button type="submit" className={customerSetupPrimaryButton} disabled={saving || !draft.trim() || draft.trim() === name && gender === (voiceGender ?? 'feminine')}>
+    <button type="submit" className={customerSetupPrimaryButton} disabled={saving || !draft.trim() || draft.trim() === name && gender === (normalizeVoiceGender(voiceGender) ?? 'female')}>
       {saving ? 'Saving…' : 'Save'}
     </button>
   </form>;

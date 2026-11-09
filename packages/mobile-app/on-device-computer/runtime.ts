@@ -291,6 +291,7 @@ export class OnDeviceComputer {
     finally { this.providerBusy = false; }
   }
   codexMemories() { return this.adapter.memories(); }
+  sharedCodexMemories(input:{memory_query?:string;memory_path?:string}) {return this.adapter.sharedMemories(input);}
   /** Original native settings only; never selected by a model namespace. */
   nativeMemorySharingState() { return this.adapter.nativeMemorySharingState(); }
   async prepareNativeMemorySharing(enabled=true) {
@@ -374,7 +375,7 @@ export class OnDeviceComputer {
     const next = { ...this.configuration, system_prompt: systemPrompt };
     await this.storage.saveConfiguration(next); this.configuration = next;
   }
-  async updateName(name: string, voiceGender?: 'feminine' | 'masculine') {
+  async updateName(name: string, voiceGender?: 'female' | 'male') {
     if (!this.configuration) throw new Error('Finish computer setup first');
     if (this.activeTurn || this.providerBusy) throw new Error('Stop the current operation before changing the agent name');
     const next = { ...this.configuration, assistant_name: name, ...(voiceGender === undefined ? {} : { voice_gender: voiceGender }) };
