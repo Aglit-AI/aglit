@@ -129,10 +129,11 @@ export class RealtimeVoiceSession {
         return;
       }
       this.microphone = microphone;
-      // Bound negotiation after the user-controlled permission request.
+      // A saved native chat may need its original provider owner resumed first.
+      // Keep capture permission separate and allow that bounded cold startup.
       this.readyTimeout = setTimeout(
         () => this.fail('Voice took too long to connect. Please try again.'),
-        20_000
+        this.environment.nativeConversation ? 60_000 : 20_000
       );
       const peer = this.environment.createPeer();
       this.peer = peer;

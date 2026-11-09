@@ -75,6 +75,10 @@ async def run():
             kwargs['extra_headers'] = {'Editor-Version': 'vscode/1.95.0',
                 'Editor-Plugin-Version': 'copilot-chat/0.26.7', 'User-Agent': 'GitHubCopilotChat/0.26.7',
                 'Copilot-Integration-Id': 'vscode-chat', 'X-GitHub-Api-Version': '2025-04-01', 'X-Initiator': 'user'}
+    if provider == 'xai' and protocol == 'responses':
+        # xAI's native Responses endpoint rejects Codex namespace tools. Use
+        # the SDK's reversible Responses/Chat adapter, preserving tool ownership.
+        kwargs['use_chat_completions_api'] = True
     streaming = request.get('stream', False)
     if protocol == 'chat-completions':
         if provider == 'openai' and binding['model'].startswith('chat_completions/'):
