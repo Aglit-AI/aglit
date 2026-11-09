@@ -1,7 +1,7 @@
 'use strict';
 // Native build authority and inspection precede every byte admitted to npm.
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os'), crypto = require('node:crypto');
-const {execFileSync, spawnSync} = require('node:child_process');
+const {execFile, execFileSync, spawnSync} = require('node:child_process');
 const files = require('./package-receipt-files.cjs');
 const builds = require('./package-build-receipt.cjs');
 const contract = require('./npm-runtime-contract.cjs');
@@ -421,12 +421,20 @@ function discardIncomplete(directory, base, original) {
   for (const item of directories) fs.rmdirSync(item);
   fs.rmdirSync(directory);
 }
-function scan(artifact, item) {
+async function scan(artifact, item) {
   const request = {kind: 'aglit-npm-runtime-inspection-v1', privacy: privacy.readPolicy(), manifest: item.manifest, payloads: item.payloads};
-  const result = spawnSync(process.platform === 'win32' ? 'python' : 'python3', [path.join(__dirname, 'scan-npm-runtime.py'), artifact], {input: JSON.stringify(request), encoding: 'utf8', timeout: 120000, maxBuffer: 65536, windowsHide: true});
-  if(result.error || result.status !== 0) { const reason = result.stderr?.match(/^npm runtime privacy rejected: ([a-z0-9-]{1,80})$/m)?.[1]; if(reason)console.error(JSON.stringify({phase:'npm-runtime-package-inspection',reason})); }
-  need(!result.error && result.status === 0, 'NPM_RUNTIME_PACKAGE_PRIVACY');
-  const receipt = JSON.parse(result.stdout); need(receipt.name === item.manifest.name && receipt.version === item.manifest.version, 'NPM_RUNTIME_PACK_BINDING'); return receipt;
+  const stdout = await new Promise((resolve, reject) => {
+    let inputFailed = false;
+    const child = execFile(process.platform === 'win32' ? 'python' : 'python3', [path.join(__dirname, 'scan-npm-runtime.py'), artifact], {encoding: 'utf8', timeout: 120000, maxBuffer: 65536, windowsHide: true}, (error, stdout, stderr) => {
+      if (!error && !inputFailed) { resolve(stdout); return; }
+      const reason = stderr?.match(/^npm runtime privacy rejected: ([a-z0-9-]{1,80})$/m)?.[1];
+      if (reason) console.error(JSON.stringify({phase:'npm-runtime-package-inspection',reason}));
+      reject(Error('NPM_RUNTIME_PACKAGE_PRIVACY'));
+    });
+    child.stdin.on('error', () => { inputFailed = true; });
+    child.stdin.end(JSON.stringify(request));
+  });
+  const receipt = JSON.parse(stdout); need(receipt.name === item.manifest.name && receipt.version === item.manifest.version, 'NPM_RUNTIME_PACK_BINDING'); return receipt;
 }
 async function download(metadata, file) {
   const response = await fetch(metadata.dist.tarball, {redirect: 'error', signal: AbortSignal.timeout(180000)});
@@ -453,28 +461,36 @@ async function waitPublishedPackages(packages, context, manifests) {
   }
   throw Error('NPM_RUNTIME_ACCEPTED_AVAILABILITY_PENDING');
 }
-async function publishPackage(item, context, token, native, deferReadback = false) {
-  need(typeof deferReadback === 'boolean', 'NPM_RUNTIME_READBACK_MODE');
-  context.assert(); unchangedPackage(item); const config = path.join(item.directory, 'npmrc');
+async function preparePackage(item, context) {
+  const started = Date.now();
+  unchangedPackage(item); const config = path.join(item.directory, 'npmrc');
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^npm_config_|^node_auth_token$|^npm_token$/i.test(key)));
   const previousConfig = files.read(config);
   if (previousConfig) files.replace(config, 'registry=https://registry.npmjs.org/\n', previousConfig);
   else files.exclusive(config, 'registry=https://registry.npmjs.org/\n');
   const options = {cwd: item.directory, env: {...env, NPM_CONFIG_USERCONFIG: config, NPM_CONFIG_FETCH_TIMEOUT: '1800000'}, timeout: 1800000};
   const metadata = await registry.manifest(item.manifest.version);
+  if (metadata) {
+    if (context.staging) require('./npm-package-release.cjs').registryMetadata({versions: {[metadata.version]: metadata}}, item.manifest, {integrity: metadata.dist.integrity}, null);
+    const saved = path.join(item.directory, 'registry-source.tgz');
+    if (!fs.existsSync(saved)) await download(metadata, saved);
+    const receipt = await scan(saved, item); unchangedPackage(item); need(receipt.integrity === metadata.dist.integrity, 'NPM_RUNTIME_EXISTING_CONTENT_DIFFERS');
+    return {existing: {version: metadata.version, integrity: metadata.dist.integrity}};
+  }
+  const packed = JSON.parse(await npm.runAsync(packageRoot, ['pack', '.', '--ignore-scripts', '--json', '--logs-max=0', '--pack-destination', item.directory], {...options, timeout: 120000}));
+  need(packed.length === 1 && /^[a-z0-9.-]+\.tgz$/.test(packed[0].filename), 'NPM_RUNTIME_PACK_INVENTORY');
+  const receipt = await scan(path.join(item.directory, packed[0].filename), item);
+  unchangedPackage(item);
+  need(receipt.integrity === packed[0].integrity, 'NPM_RUNTIME_PACK_INTEGRITY');
+  console.log(JSON.stringify({phase:'npm-runtime-package-prepared', version:item.manifest.version, elapsedMs:Date.now()-started}));
+  return {config, options, receipt};
+}
+async function publishPackage(item, context, token, native, deferReadback = false, prepared) {
+  need(typeof deferReadback === 'boolean', 'NPM_RUNTIME_READBACK_MODE');
+  const {existing, config, options, receipt} = prepared ?? await preparePackage(item, context);
+  context.assert(); unchangedPackage(item);
+  if (existing) return existing;
   try {
-    if (metadata) {
-      if (context.staging) require('./npm-package-release.cjs').registryMetadata({versions: {[metadata.version]: metadata}}, item.manifest, {integrity: metadata.dist.integrity}, null);
-      const saved = path.join(item.directory, 'registry-source.tgz');
-      if (!fs.existsSync(saved)) await download(metadata, saved);
-      const receipt = scan(saved, item); unchangedPackage(item); need(receipt.integrity === metadata.dist.integrity, 'NPM_RUNTIME_EXISTING_CONTENT_DIFFERS');
-      return {version: metadata.version, integrity: metadata.dist.integrity};
-    }
-    const packed = JSON.parse(npm.run(packageRoot, ['pack', '.', '--ignore-scripts', '--json', '--logs-max=0', '--pack-destination', item.directory], options));
-    need(packed.length === 1 && /^[a-z0-9.-]+\.tgz$/.test(packed[0].filename), 'NPM_RUNTIME_PACK_INVENTORY');
-    const receipt = scan(path.join(item.directory, packed[0].filename), item);
-    unchangedPackage(item);
-    need(receipt.integrity === packed[0].integrity, 'NPM_RUNTIME_PACK_INTEGRITY');
     const intentFile = path.join(item.directory, 'publication.json'), held = files.read(intentFile);
     let previous;
     if (held) {
@@ -486,7 +502,8 @@ async function publishPackage(item, context, token, native, deferReadback = fals
       }
     } else files.exclusive(intentFile, json({version: item.manifest.version, integrity: receipt.integrity, accepted: false}));
     if (!previous?.accepted) {
-      fs.appendFileSync(config, '//registry.npmjs.org/:_authToken=' + token + '\n'); context.assert();
+      context.assert(); unchangedPackage(item);
+      fs.appendFileSync(config, '//registry.npmjs.org/:_authToken=' + token + '\n');
       console.log(JSON.stringify({phase: 'npm-runtime-upload', version: item.manifest.version, role: item.role}));
       // Pinned npm publishes directory bytes with the inspected pack integrity.
       // Publishing its tarball instead injects private _from/_resolved paths.
@@ -541,8 +558,24 @@ async function publishOriginal(context, channel) {
   // An exact upload acknowledgement allows the next write while public
   // visibility catches up. The shared readback below still checks every part
   // and the descriptor before qualification is published.
-  for (const item of plan.packages) {
-    published.push(await publishPackage(item, context, token, context.built.platform, true));
+  const pending = [];
+  let next = 0;
+  const enqueue = () => {
+    const item = plan.packages[next++];
+    // Observe preparation failures immediately, then surface them in publish order.
+    pending.push(preparePackage(item, context).then(value => ({value}), error => ({error})));
+  };
+  try {
+    while (next < Math.min(2, plan.packages.length)) enqueue();
+    for (const item of plan.packages) {
+      const result = await pending.shift();
+      if (result.error) throw result.error;
+      if (next < plan.packages.length) enqueue();
+      published.push(await publishPackage(item, context, token, context.built.platform, true, result.value));
+    }
+  } finally {
+    // Never leave preparation children behind when a write or custody check fails.
+    await Promise.all(pending);
   }
   // Every immutable package must pass public company/integrity readback before
   // qualification exists. Qualification and promotion retain their strict gates.
