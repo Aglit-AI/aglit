@@ -5,7 +5,10 @@ import type { LiveStream, P1ChatInput, ProviderModelSettings } from '@aglit-ai/t
 import analyticsService from '../../../analytics';
 import { executeTool } from '../../../hooks/useToolsAPI';
 import { usePageStore } from '../../../stores/pageStore';
-import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
+import {
+  selectScopedConversation,
+  useSessionConversationStore,
+} from '../../../stores/sessionConversationStore';
 import type { ToolSummaryItem } from '../shared/ToolSummaryRow';
 import { ChatSessionSettingsDialog } from './ChatSessionSettingsDialog';
 import type {
@@ -117,8 +120,10 @@ export function ChatSettingsDialogPortal({
   const updateSession = useChatSettingsStore(state => state.updateSession);
   const currentSession = useSessionConversationStore(
     useCallback(
-      state => (resolvedSessionId ? (state.conversations[resolvedSessionId] ?? null) : null),
-      [resolvedSessionId]
+      state => resolvedSessionId
+        ? selectScopedConversation(state.conversations, resolvedSessionId, { employeeId, deviceId })
+        : null,
+      [resolvedSessionId, employeeId, deviceId]
     )
   );
   const updateConversation = useSessionConversationStore(state => state.updateConversation);
@@ -304,6 +309,7 @@ export function ChatSettingsDialogPortal({
       };
       const result = await executeTool({
         toolName: 'p1_chat',
+        deviceId: deviceId ?? undefined,
         args: setProviderSettingsArgs,
         employeeId: 'root-agent',
         x_aglit_ai_tool_reason: 'UI: Update session providers',
@@ -313,7 +319,9 @@ export function ChatSettingsDialogPortal({
       }
 
       const storeSnapshot = useSessionConversationStore.getState().conversations;
-      const baseConversation = storeSnapshot[resolvedSessionId] ?? currentSession;
+      const baseConversation = selectScopedConversation(storeSnapshot, resolvedSessionId, {
+        employeeId: normalizedEmployeeId, deviceId,
+      }) ?? currentSession;
       if (!baseConversation) {
         return;
       }
@@ -348,6 +356,7 @@ export function ChatSettingsDialogPortal({
     },
     [
       employeeId,
+      deviceId,
       currentSession,
       effectiveSessionProviderSettings.chatModel,
       effectiveSessionProviderSettings.chatProvider,

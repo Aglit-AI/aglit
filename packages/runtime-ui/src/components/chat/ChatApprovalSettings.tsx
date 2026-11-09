@@ -1,7 +1,11 @@
 import { useEffect, useState } from 'react';
 
 import { executeTool } from '../../hooks/useToolsAPI';
-import { useSessionConversationStore } from '../../stores/sessionConversationStore';
+import {
+  selectEmployeeConversation,
+  selectScopedConversation,
+  useSessionConversationStore,
+} from '../../stores/sessionConversationStore';
 
 type ApprovalMode = 'intelligent' | 'read_only' | 'all';
 const options = [
@@ -24,13 +28,18 @@ const options = [
 
 export function ChatApprovalSettings({
   sessionId,
+  employeeId,
   deviceId,
 }: {
   sessionId?: string | null;
+  employeeId?: string | null;
   deviceId?: string | null;
 }) {
   const conversation = useSessionConversationStore(state =>
-    sessionId ? state.conversations[sessionId] : undefined
+    !sessionId ? null
+      : employeeId ? selectScopedConversation(state.conversations, sessionId, { employeeId, deviceId })
+      : deviceId ? selectEmployeeConversation(state.conversations, sessionId, { deviceId })
+      : state.conversations[sessionId]
   );
   const storedMode = conversation?.sessionContext?.toolApprovalMode;
   const savedMode = options.some(option => option.value === storedMode)
@@ -71,7 +80,9 @@ export function ChatApprovalSettings({
       });
       if (!result.success) throw new Error(result.error || 'Could not save approval method.');
       const store = useSessionConversationStore.getState();
-      const current = store.conversations[sessionId];
+      const current = selectScopedConversation(store.conversations, sessionId, {
+        employeeId, deviceId: conversation.sessionContext?.deviceId as string | undefined,
+      });
       if (current?.employeeId === employeeId) {
         store.updateConversation(sessionId, {
           ...current,

@@ -12,7 +12,10 @@ import { Download, ShieldCheck, Trash2, Users, X } from 'lucide-react';
 
 import analyticsService from '../../../analytics';
 import { useChatSettingsIdentity } from '../../../hooks/useChatSettingsIdentity';
-import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
+import {
+  selectScopedConversation,
+  useSessionConversationStore,
+} from '../../../stores/sessionConversationStore';
 import { buildSessionExportData, downloadJson } from '../../../utils/downloadUtils';
 import { Dialog } from '../../Dialog';
 import { ChatApprovalSettings } from '../ChatApprovalSettings';
@@ -223,7 +226,9 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
 
   // Get session from store for export functionality
   const currentSession = useSessionConversationStore(
-    state => (sessionId ? state.conversations[sessionId] : null) ?? null
+    state => sessionId
+      ? selectScopedConversation(state.conversations, sessionId, { employeeId: identity.employeeId, deviceId })
+      : null
   );
 
   // Derive provider label for export
@@ -407,7 +412,12 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
                 </span>
                 <div className="min-w-0 flex-1">
                   <div className="text-xs font-semibold text-neutral-950">Approval mode</div>
-                  <ChatApprovalSettings key={sessionId} sessionId={sessionId} deviceId={deviceId} />
+                  <ChatApprovalSettings
+                    key={sessionId}
+                    sessionId={sessionId}
+                    employeeId={identity.employeeId}
+                    deviceId={deviceId}
+                  />
                 </div>
               </div>
             </div>
@@ -461,6 +471,7 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
               />
               <SessionDetailsTab
                 displaySessionId={displaySessionId}
+                employeeId={identity.employeeId}
                 deviceId={deviceId}
               />
             </div>

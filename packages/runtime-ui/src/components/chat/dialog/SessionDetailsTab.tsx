@@ -2,7 +2,10 @@ import { memo } from 'react';
 
 import type { Provider } from '@aglit-ai/types';
 
-import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
+import {
+  selectScopedConversation,
+  useSessionConversationStore,
+} from '../../../stores/sessionConversationStore';
 import { resolveSessionTaskId } from '../../../utils/persistedTaskTitle';
 import { TaskProjectSettingsCard } from '../TaskProjectSettingsCard';
 
@@ -36,16 +39,18 @@ export interface TeamEnergySummary {
 
 interface SessionDetailsTabProps {
   displaySessionId: string;
+  employeeId?: string | null;
   deviceId?: string | null;
 }
 
 /** Contextual task/project controls; chat preferences live in their dedicated tabs. */
 export const SessionDetailsTab = memo(function SessionDetailsTab({
   displaySessionId,
+  employeeId,
   deviceId,
 }: SessionDetailsTabProps) {
   const currentSession = useSessionConversationStore(
-    state => state.conversations[displaySessionId] ?? null
+    state => selectScopedConversation(state.conversations, displaySessionId, { employeeId, deviceId })
   );
   const linkedTaskId = resolveSessionTaskId(currentSession);
 
