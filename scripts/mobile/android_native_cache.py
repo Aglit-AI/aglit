@@ -11,6 +11,23 @@ import tempfile
 TARGETS = {"arm64-v8a": "aarch64-linux-android", "armeabi-v7a": "armv7-linux-androideabi",
            "x86_64": "x86_64-linux-android", "x86": "i686-linux-android"}
 
+# Android's native producers and the repository files they read. Browser, iOS,
+# and development tooling under scripts/mobile do not feed these compilers.
+ANDROID_BUILD_INPUTS = (
+    "scripts/mobile/android-native-inputs.py",
+    "scripts/mobile/android_native_cache.py",
+    "scripts/mobile/build-codex-embed.py",
+    "scripts/mobile/android-file-lock.rs",
+    "scripts/mobile/android-pagable.py",
+    "scripts/mobile/cli-proxy-embed/build.py",
+    "scripts/mobile/cli-proxy-embed/main.go",
+    "scripts/codex/patch-native-memories.py",
+    "scripts/codex/native-memory-backend.rs",
+    "scripts/codex/native-memory-cli.rs",
+    "scripts/codex/native-memory-reader.rs",
+    "scripts/codex/native-memory-service.rs",
+)
+
 
 def digest(path, owned=False):
     path = pathlib.Path(path)
@@ -46,9 +63,13 @@ def toolchain_identity(ndk, environment):
     }
 
 
-def input_signature(root, build, ndk, environment, commands):
-    inputs = {}
-    for directory in [root / "scripts/mobile", root / "packages/mobile-app/native/codex"]:
+def input_signature(root, build, ndk, environment, commands, *, legacy=False):
+    # Legacy signatures are only used to verify retained, historical records.
+    inputs = {} if legacy else {name: digest(root / name) for name in ANDROID_BUILD_INPUTS}
+    directories = [root / "packages/mobile-app/native/codex"]
+    if legacy:
+        directories.append(root / "scripts/mobile")
+    for directory in directories:
         for path in sorted(directory.rglob("*")):
             if path.is_file() and "__pycache__" not in path.parts and path.suffix != ".pyc":
                 inputs[path.relative_to(root).as_posix()] = digest(path)
@@ -61,7 +82,7 @@ def input_signature(root, build, ndk, environment, commands):
     compiler_environment = {key: value for key, value in environment.items()
                             if key.startswith(("RUST", "CARGO_", "CC_", "CXX_", "AR_")) or
                             key in go_names or key in {"CC", "CXX", "AR", "CFLAGS", "CXXFLAGS", "LDFLAGS", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"}}
-    value = {"version": 1, "inputs": inputs, "commands": commands,
+    value = {"version": 1 if legacy else 2, "inputs": inputs, "commands": commands,
              "toolchain": toolchain_identity(ndk, environment),
              "cargoLock": digest(lock) if lock.exists() else None,
              "proxySourceArchive": digest(archive), "environment": compiler_environment}
