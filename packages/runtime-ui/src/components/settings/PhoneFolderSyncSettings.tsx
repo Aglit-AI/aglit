@@ -1,3 +1,4 @@
+import { folderSyncNeedsSpace, folderSyncSpaceWarning } from './folderSyncSettings';
 import { p1_systemTools } from '../../generated/tool-client';
 import { useEffect, useState } from 'react';
 import { isMobileNativeRuntimeView, mobileNativeRuntimeEmployeeId } from '../../api/private-native-runtime';
@@ -34,7 +35,7 @@ export function PhoneFolderSyncSettings({ employeeId, folders, sourceInventoryKn
   ];
   return <section className="space-y-3 border-t border-neutral-200 pt-5" aria-label="Phone file synchronization" data-native-employee-matches={isMobileNativeRuntimeView() ? employeeId === mobileNativeRuntimeEmployeeId() : undefined}>
     <h4 className="text-sm font-semibold">Files on this phone</h4>
-    <p className="text-xs leading-5 text-neutral-600">Keep a writable offline copy in Files → aglit-ai. Edits sync with your other computers while Aglit is active and connected. Each account keeps its own copies.</p>
+    <p className="text-xs leading-5 text-neutral-600">Keep a writable offline copy in Files → aglit-ai. Edits sync with your other computers while Aglit is active and connected. Temporary failures retry automatically while Aglit is active and connected. Each account keeps its own copies.</p>
     {error && <div className="space-y-2"><p role="alert" className="text-xs text-red-700">{error}</p>
       <button type="button" className={button} disabled={busy} onClick={() => void perform(load)}>Retry</button></div>}
     {rows.map(({ source, local }) => {
@@ -43,6 +44,7 @@ export function PhoneFolderSyncSettings({ employeeId, folders, sourceInventoryKn
       return <div key={folder.id} className="space-y-2 py-2">
         <p className="text-xs font-semibold">{folder.name}</p>
         {sourceInventoryKnown && !source && <p className="text-xs text-neutral-600">This computer is not currently sharing this folder. Its phone copy is retained.</p>}
+        {local && folderSyncNeedsSpace(local.message) && <p role="alert" className="text-xs text-amber-800">{folderSyncSpaceWarning}</p>}
         {local && <><p role="status" className="text-xs text-neutral-600">{local.status === 'current' ? 'Available offline' : local.status === 'paused' ? 'Paused on this phone' : local.status === 'conflict' ? 'Concurrent edits need resolution' : local.message || 'Waiting to synchronize'}</p>
           <p className="break-all text-xs text-neutral-500">Files → aglit-ai → {folder.name}</p></>}
         {!local && <p role="status" className="text-xs text-neutral-600">Preparing project...</p>}

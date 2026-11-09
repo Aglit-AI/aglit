@@ -2,7 +2,7 @@ import { PhoneFolderSyncSettings } from './PhoneFolderSyncSettings';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { RuntimeApiEndpoint, type RuntimeApi } from '@aglit-ai/types';
 import { getRuntimeAPI } from '../../api/runtime-api';
-import { folderSyncConfiguration as configuration, folderSyncStatusLabels as labels } from './folderSyncSettings';
+import { folderSyncConfiguration as configuration, folderSyncStatusLabels as labels, folderSyncNeedsSpace, folderSyncSpaceWarning } from './folderSyncSettings';
 
 type Folder = RuntimeApi.FolderSyncFolder;
 type View = RuntimeApi.FolderSyncSettings;
@@ -73,6 +73,7 @@ export function AgentFolderSyncSettings({ employeeId }: { employeeId: string }) 
         </div>
         <p className="break-all text-xs text-neutral-600">{folder.local_path}</p>
         {folder.last_synced_at && <p className="text-xs text-neutral-500">Last checked {new Date(folder.last_synced_at).toLocaleString()}</p>}
+        {folderSyncNeedsSpace(folder.message) && <p role="alert" className="text-xs text-amber-800">{folderSyncSpaceWarning}</p>}
         {folder.message && <p className="break-words text-xs text-amber-800">{folder.message}</p>}
         {folder.auth_challenge_id && <label className="block space-y-2 text-xs"><span>Security code shown on the source computer</span>
           <input type="password" inputMode="numeric" autoComplete="off" maxLength={12} value={sourceCodes[folder.id] ?? ''} disabled={busy}

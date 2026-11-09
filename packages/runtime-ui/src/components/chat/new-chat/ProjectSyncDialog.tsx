@@ -5,7 +5,7 @@ import { isMobileNativeRuntimeView } from '../../../api/private-native-runtime';
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { Dialog } from '../../Dialog';
 import { PhoneFolderSyncSettings } from '../../settings/PhoneFolderSyncSettings';
-import { folderSyncStatusLabels } from '../../settings/folderSyncSettings';
+import { folderSyncStatusLabels, folderSyncNeedsSpace, folderSyncSpaceWarning } from '../../settings/folderSyncSettings';
 import { projectName } from './projectDirectory';
 
 const button = 'rounded-lg border border-neutral-200 px-3 py-2 text-xs text-neutral-900 disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-neutral-500';
@@ -75,6 +75,7 @@ function ConnectedProjectSyncDialog({ employeeId, teamId, teamName, path, onClos
     <div className="space-y-4 text-neutral-900" aria-busy={busy}>
       <p className="break-all text-xs text-neutral-600">{path}</p>
       {folder && <p role="status" className="text-sm">{folderSyncStatusLabels[folder.status]}{folder.message ? `: ${folder.message}` : ''}</p>}
+      {folderSyncNeedsSpace(folder?.message) && <p role="alert" className="text-xs text-amber-800">{folderSyncSpaceWarning}</p>}
       {!!folder?.conflict_paths?.length && <p className="text-xs leading-5 text-amber-800">Concurrent versions remain in recovery. Review this computer’s project files, then resolve to use those versions across the synced project.</p>}
       {(error || settings?.account_error) && <p role="alert" className="text-xs text-red-700">{error || settings?.account_error}</p>}
       {confirmRemoval&&<div className="space-y-2 rounded-xl border border-neutral-200 p-3">

@@ -7,3 +7,7 @@ export const folderSyncConfiguration = (folder: RuntimeApi.FolderSyncFolderView)
   ...(folder.account_group_id ? { account_group_id: folder.account_group_id } : {}),
   ...(folder.role === 'share' ? { path: folder.path } : { source: folder.source }),
 });
+
+/** Only existing capacity failures trigger a storage warning; transport errors do not. */
+export const folderSyncNeedsSpace = (message?: string) => !!message && /\b(?:ENOSPC|NSFileWriteOutOfSpaceError)\b|^Insufficient disk headroom(?: for synchronization state| for recovery)?$|^Not enough (?:free )?space to (?:save this file|import this project|preserve the original project) safely$/i.test(message);
+export const folderSyncSpaceWarning = 'Not enough free space on this device to sync this project. Free up storage; syncing will retry automatically.';
