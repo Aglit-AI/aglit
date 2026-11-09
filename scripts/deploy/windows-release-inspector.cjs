@@ -137,6 +137,26 @@ const environment=given=>{
  const env=Object.fromEntries(['PATH','SystemRoot','ProgramFiles','TEMP','TMP','TMPDIR','LANG','LC_ALL','AGLIT_NATIVE_ELICITATION_TYPESCRIPT'].filter(k=>given[k]!==undefined).map(k=>[k,given[k]]));
  env.PATH=path.dirname(process.execPath)+path.delimiter+(env.PATH||'');return env;
 };
+// Import only the original verifier tool and its pinned parser here. No
+// artifact/app methods run; the final source-bound 27-case gate stays mandatory.
+function elicitationPrerequisite(script,env){
+ const code='try{require(process.argv[1])}catch{process.exitCode=3}';let result,node;
+ // Match the final Python gate's clean-PATH interpreter selection, rather than
+ // assuming the publisher's own Node executable is the selected verifier Node.
+ try{
+  const selected=spawnSync('python',['-I','-B','-c',"import json,shutil;print(json.dumps(shutil.which('node')))"],{cwd:ROOT,env,encoding:'utf8',stdio:['ignore','pipe','pipe'],windowsHide:true,timeout:15000,maxBuffer:4096});
+  need(!selected.error&&selected.status===0&&!selected.signal&&!selected.stderr&&typeof selected.stdout==='string'&&Buffer.byteLength(selected.stdout)<=4096);
+  node=JSON.parse(selected.stdout);need(typeof node==='string'&&path.isAbsolute(node));
+ }catch(cause){const error=Error('Native elicitation verifier interpreter unavailable');annotateInspectionFailure(error,script,'guardian-process','execution',cause);throw error;}
+ try{result=spawnSync(node,['--max-old-space-size=128','-e',code,path.join(ROOT,'scripts/deploy/verify-native-elicitation.cjs')],{cwd:ROOT,env,encoding:'utf8',stdio:['ignore','pipe','pipe'],windowsHide:true,timeout:15000,maxBuffer:4096});}
+ catch(cause){const error=Error('Native elicitation verifier prerequisite unavailable');annotateInspectionFailure(error,script,'guardian-process','launch',cause);throw error;}
+ if(!result.error&&result.status===0&&!result.signal&&!result.stdout&&!result.stderr)return;
+ const error=Error('Native elicitation verifier prerequisite unavailable');
+ if(!result.error&&result.status===3&&!result.signal&&!result.stdout&&!result.stderr){
+  Object.defineProperty(error,'stderr',{value:Buffer.from('GitHub release rejected: native-elicitation-verifier\n'),writable:true,configurable:true});
+ }else annotateInspectionFailure(error,script,'guardian-process','execution',result.error||error);
+ throw error;
+}
 // Match the scanner's existing full-7-Zip availability requirement before the
 // expensive ZIP pass. This is not an installer/payload proof or a tool substitute.
 function archivePrerequisite(script,args,options){
@@ -200,11 +220,16 @@ function prepareOriginal(script,args,options){
  }catch(error){for(const row of held)fs.closeSync(row.fd);throw error;}
 }
 function prepare(script,args,options){
- archivePrerequisite(script,args,options);
+ archivePrerequisite(script,args,options);let owned;
+ try{owned=prepareOriginal(script,args,options);}
+ catch(error){annotateInspectionFailure(error,script,'source-custody','prepare');throw error;}
  try{
-  const owned=prepareOriginal(script,args,options);
-  return {...owned,close(){try{return owned.close();}catch(error){annotateInspectionFailure(error,script,'source-custody',closePhases.includes(error.inspectionClosePhase)?error.inspectionClosePhase:'close');throw error;}}};
- }catch(error){annotateInspectionFailure(error,script,'source-custody','prepare');throw error;}
+  if(script==='scan-github-release.py'&&args[1]==='desktop-app')elicitationPrerequisite(script,environment(owned.env));
+ }catch(error){
+  try{owned.close();}catch(cause){annotateInspectionFailure(cause,script,'source-custody',closePhases.includes(cause.inspectionClosePhase)?cause.inspectionClosePhase:'close',cause,error);throw cause;}
+  throw error;
+ }
+ return {...owned,close(){try{return owned.close();}catch(error){annotateInspectionFailure(error,script,'source-custody',closePhases.includes(error.inspectionClosePhase)?error.inspectionClosePhase:'close');throw error;}}};
 }
 // This bootstrap executes the exact admitted guardian/custody buffers. It reads
 // no module or packet source by reopening a candidate or caller-selected path.
