@@ -20,20 +20,70 @@ function directory(file, privateOnly = false) {
   need(s.isDirectory() && !s.isSymbolicLink() && (typeof process.getuid !== 'function' || s.uid === process.getuid()) && (process.platform === 'win32' || !(s.mode & (privateOnly ? 0o077 : 0o022))), 'Original package evidence directory required');
   if (process.platform === 'win32' && privateOnly) windows().admitPrivateDirectory(file);
 }
-function read(file) {
+// Explicit one-assert evidence. Native authority is established BEFORE verification.
+const privateAssertionBatches = new WeakMap();
+function assertionBatch(token, phase) {
+  const state = privateAssertionBatches.get(token);
+  need(state && state.phase === phase, 'Private package assertion batch closed');
+  return state;
+}
+function withPrivateAssertionBatch(collect, verify) {
+  need(process.platform === 'win32' && typeof collect === 'function' && typeof verify === 'function', 'Private package assertion callbacks required');
+  const token = Object.freeze({}), state = { phase: 'collect', rows: new Map() };
+  privateAssertionBatches.set(token, state);
+  try {
+    need(collect(token) === undefined, 'Synchronous private package collection required');
+    const rows = [...state.rows.values()];
+    const unchanged = row => stamp(fs.fstatSync(row.fd, { bigint: true })) === row.stamp &&
+      stamp(fs.lstatSync(row.file, { bigint: true })) === row.stamp;
+    for (const row of rows) need(unchanged(row), 'Package evidence changed');
+    if (rows.length) {
+      const bytes = require('./customer-controller-windows-custody.cjs').heldPrivateWindowsBatch(rows.map(row => row.file), 65536);
+      need(Array.isArray(bytes) && bytes.length === rows.length, 'Private package assertion batch incomplete');
+      for (const [index, row] of rows.entries()) need(Buffer.isBuffer(bytes[index]) && bytes[index].equals(row.bytes) && unchanged(row), 'Package evidence changed');
+    }
+    state.phase = 'verify';
+    need(verify(token) === undefined, 'Synchronous private package assertion required');
+    for (const row of rows) need(unchanged(row), 'Package evidence changed');
+  } finally {
+    state.phase = 'closed'; privateAssertionBatches.delete(token);
+    let failure;
+    for (const row of state.rows.values()) try { fs.closeSync(row.fd); } catch (error) { failure ||= error; }
+    if (failure) throw failure;
+  }
+}
+function collectPrivateAssertion(token, file, previous) {
+  const current = readOriginal(file, assertionBatch(token, 'collect'));
+  need(previous && current && current.stamp === previous.stamp && current.bytes.equals(previous.bytes), 'Selected package receipt changed; preserve both builds');
+}
+function read(file, token) {
+  return readOriginal(file, token === undefined ? undefined : assertionBatch(token, 'verify'));
+}
+function readOriginal(file, batch) {
+  if (batch?.phase === 'verify') need(typeof file === 'string' && batch.rows.has(file.toLowerCase()), 'Private package assertion evidence missing');
   canonical(file); let s;
   try { s = fs.lstatSync(file, { bigint: true }); } catch (error) { if (error.code === 'ENOENT') return null; throw error; }
   need(s.isFile() && !s.isSymbolicLink() && s.nlink === 1n && s.size > 0n && s.size <= 1048576n && (typeof process.getuid !== 'function' || s.uid === BigInt(process.getuid())) && (process.platform === 'win32' || !(s.mode & 0o077n)), 'Private original package receipt required');
+  if (batch) need(s.size <= 65536n, 'Private original package receipt required');
   const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
+  let retained = false;
   try {
     need(stamp(fs.fstatSync(fd, { bigint: true })) === stamp(s), 'Package evidence changed');
-    const bytes = process.platform === 'win32' ? windows().heldPrivateBytes(file, 65536) : fs.readFileSync(fd);
+    const bytes = process.platform === 'win32' && !batch ? windows().heldPrivateBytes(file, 65536) : fs.readFileSync(fd);
     need(BigInt(bytes.length) === s.size && stamp(fs.fstatSync(fd, { bigint: true })) === stamp(s) && stamp(fs.lstatSync(file, { bigint: true })) === stamp(s), 'Package evidence changed');
+    if (batch) {
+      const key = file.toLowerCase(), existing = batch.rows.get(key);
+      if (existing) need(existing.stamp === stamp(s) && existing.bytes.equals(bytes), 'Package evidence changed');
+      else {
+        need(batch.phase === 'collect' && batch.rows.size < 256, 'Private package assertion evidence missing');
+        batch.rows.set(key, { file, fd, stamp: stamp(s), bytes: Buffer.from(bytes) }); retained = true;
+      }
+    }
     return { bytes, stamp: stamp(s), sha256: hash(bytes) };
-  } finally { fs.closeSync(fd); }
+  } finally { if (!retained) fs.closeSync(fd); }
 }
-function unchanged(file, previous) {
-  const current = read(file);
+function unchanged(file, previous, token) {
+  const current = read(file, token);
   need(previous ? current && current.stamp === previous.stamp && current.bytes.equals(previous.bytes) : current === null, 'Selected package receipt changed; preserve both builds');
 }
 function syncDirectory(file) {
@@ -98,4 +148,4 @@ async function holdAssets(directoryPath, names, maximumBytes) {
     return { assets: rows, assertUnchanged, close };
   } catch (error) { close(); throw error; }
 }
-module.exports = { need, hash, canonical, directory, read, unchanged, syncDirectory, exclusive, replace, privateDirectory, exclusiveDirectory, holdAssets };
+module.exports = { need, hash, canonical, directory, read, unchanged, syncDirectory, exclusive, replace, privateDirectory, exclusiveDirectory, holdAssets, withPrivateAssertionBatch, collectPrivateAssertion };
