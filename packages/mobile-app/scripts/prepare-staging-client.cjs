@@ -65,7 +65,7 @@ async function archive(commit, destination) {
     consumer.once('close', code => {consumerCode = code; finish();});
   });
 }
-async function prepare(output, options) {
+async function prepareInput(output, options) {
   if (process.platform !== 'darwin') throw Error('Use the existing macOS native preparation runner');
   if (!options || Object.keys(options).sort().join(',') !== 'build,platform,registration,sourceRef' ||
       !['ios', 'android'].includes(options.platform) || !/^[1-9][0-9]{0,8}$/.test(options.build) ||
@@ -202,6 +202,9 @@ with open(p,'wb') as f: plistlib.dump(info,f)
     registrationSha256, firebaseSha256:hash(firebase), createdAt:new Date().toISOString()};
   fs.writeFileSync(path.join(output,'staging-client.json'), JSON.stringify(receipt,null,2)+'\n',{mode:0o600});
   return {output,appRoot,...receipt};
+}
+async function prepare(output, options) {
+  return require('./mobile-preparation-lifecycle.cjs').createLifecycle().withPreparation(output, 'staging-'+options.platform, () => prepareInput(output,options));
 }
 module.exports = {prepare, settings, readRegistration};
 if (require.main === module) {

@@ -5,6 +5,8 @@ import path from 'node:path';
 import { PathManager } from '../../utils/path-manager';
 import { pruneWranglerLogs } from './wrangler-log-retention';
 
+const { enforceAglitLogBudget } = require('../../../../shared/diagnostic-log-budget.cjs');
+
 type DevLogJanitorConfig = {
   logsDir: string;
   maxLogFileBytes: number;
@@ -262,6 +264,8 @@ async function enforceTotalCap(
 }
 
 export async function runDevLogJanitorOnce(): Promise<void> {
+  // The owner-wide macOS diagnostic budget applies to production and development.
+  if (process.platform === 'darwin') enforceAglitLogBudget();
   if (process.env.AGLIT_DISABLE_DEV_LOG_JANITOR === '1') return;
   // CLI diagnostics also accumulate when production task agents run development tools.
   // Keep this separate from the dev-only helper-log policy below.
@@ -304,7 +308,6 @@ let janitorStarted = false;
 
 export function startDevLogJanitor(): void {
   if (janitorStarted) return;
-  if (process.env.AGLIT_DISABLE_DEV_LOG_JANITOR === '1') return;
 
   janitorStarted = true;
 
@@ -313,7 +316,7 @@ export function startDevLogJanitor(): void {
     runDevLogJanitorOnce().catch(() => {});
   }, 3_000);
 
-  const intervalMs = Math.max(60_000, envInt('AGLIT_DEV_LOG_JANITOR_INTERVAL_MS', 10 * 60_000));
+  const intervalMs = Math.min(60_000, Math.max(1_000, envInt('AGLIT_DEV_LOG_JANITOR_INTERVAL_MS', 60_000)));
   setInterval(() => {
     runDevLogJanitorOnce().catch(() => {});
   }, intervalMs).unref?.();

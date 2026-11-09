@@ -134,6 +134,10 @@ async function run(action,output,registration,signingFile) {
   if(identity.bundleId!==bundleId||identity.build!==receipt.build||identity.version!==application.expo.version)throw Error('Exported staging native identity differs');
   const result={kind:'aglit-staging-ios-build-v1',sourceCommit:receipt.sourceCommit,...identity,ipa,sha256:sha(fs.readFileSync(ipa)),internalOnly:true,uploaded:false};
   fs.writeFileSync(path.join(output,'staging-build.json'),JSON.stringify(result,null,2)+'\n',{flag:'wx',mode:0o600});
+  // Retire superseded prepared inputs only after the replacement IPA is verified.
+  // The normal transaction owns this lifecycle; no background cleanup job is added.
+  try { console.log(JSON.stringify(require('./mobile-preparation-lifecycle.cjs').createLifecycle().complete(output))); }
+  catch (error) { console.error('Prepared-input retirement deferred: '+error.message); }
   console.log(JSON.stringify(result));
 }
 module.exports={run,acquireStagingCompilerCache};

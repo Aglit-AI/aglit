@@ -11,7 +11,7 @@ const sharp = require('sharp');
 const sourceRoot = path.resolve(__dirname, '../../..');
 const settings = Object.freeze({name: 'Aglit (Dev)', bundleId: 'ai.aglit.mobile.dev', scheme: 'aglit-ai-dev', version: '1.0.0', build: '4', metroOrigin: 'https://metro.aglit.app', appOrigin: 'https://console.aglit.app'});
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
-async function prepare(output, options = {}) {
+async function prepareInput(output, options = {}) {
   if (!options || typeof options !== 'object' || Array.isArray(options) ||
       Object.keys(options).some(key => !['build', 'nativeRef', 'domainRoot', 'registration'].includes(key))) throw Error('Closed development preparation options required');
   if (options.build !== undefined && (typeof options.build !== 'string' || !/^[1-9][0-9]{0,8}$/.test(options.build))) throw Error('Explicit positive Dev build required');
@@ -84,7 +84,10 @@ async function prepare(output, options = {}) {
     if (fs.existsSync(input)) fs.symlinkSync(input, path.join(appRoot, name));
   }
   fs.writeFileSync(path.join(appRoot, 'metro.config.js'),
-    `const config = require(${JSON.stringify(path.join(mobileSource, 'metro.config.js'))});\nconfig.projectRoot = __dirname;\nconfig.watchFolders = [...new Set([...(config.watchFolders || []), ${JSON.stringify(mobileSource)}])];\nmodule.exports = config;\n`);
+    `const config = require(${JSON.stringify(path.join(mobileSource, 'metro.config.js'))});\nconfig.projectRoot = __dirname;\nconfig.watchFolders = [...new Set([...(config.watchFolders || []), ${JSON.stringify(mobileSource)}])];\nasync function prepare(output, options = {}) {
+  return require('./mobile-preparation-lifecycle.cjs').createLifecycle().withPreparation(output, 'development-ios', () => prepareInput(output,options));
+}
+module.exports = config;\n`);
   const info = path.join(appRoot, 'ios/AglitAI/Info.plist');
   execFileSync('/usr/libexec/PlistBuddy', ['-c', `Set :CFBundleDisplayName ${preparedSettings.name}`, info]);
   for (const filename of [info, ...['NotificationService', 'VoiceLiveActivity']
