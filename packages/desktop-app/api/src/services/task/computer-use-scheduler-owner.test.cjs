@@ -3,10 +3,13 @@ const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),vm=require('node:vm');
 const {fork,spawn}=require('node:child_process'),{once}=require('node:events');
 const ts=require('typescript'),owner=require('./computer-use-scheduler-owner.cjs');
-function fixture(){
- const temporary=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'aglit-scheduler-owner-'))),root=path.join(temporary,'Aglit Computer Use'),profile=path.join(root,'profile');
+const desktopEnvironment=require('../../../../shared/desktop-environment.cjs');
+function fixture(scope){
+ const temporary=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'aglit-scheduler-owner-')));
+ const root=path.join(temporary,scope?.productName??'Aglit Computer Use'),profile=path.join(root,scope?.profileName??'profile');
  fs.mkdirSync(profile,{recursive:true,mode:0o700});fs.chmodSync(root,0o700);
- const file=path.join(root,'installation.json'),selection={kind:'aglit-computer-use-installation-v1',root,profile,executable:process.execPath};
+ const file=path.join(root,'installation.json'),selection={kind:'aglit-computer-use-installation-v1',root,profile,executable:process.execPath,
+  ...(scope?{environment:scope.environment}:{})};
  const select=value=>fs.writeFileSync(file,JSON.stringify(value),{mode:0o600});select(selection);
  return {temporary,root,profile,file,selection,select,close:()=>fs.rmSync(temporary,{recursive:true,force:true})};
 }
@@ -21,6 +24,17 @@ test('real private native occurrence and selection change; Node/env claims canno
   assert.throws(()=>owner.inspect(path.join(f.root,'foreign-profile'),process.execPath));
   fs.writeFileSync(path.join(f.root,'uninstalling.json'),'{}');assert.throws(()=>owner.inspect(f.profile,process.execPath));
  }finally{f.close();}
+});
+test('scoped scheduler matches the packaged staging profile and private receipt',t=>{
+ const scope=desktopEnvironment.descriptor('staging'),staging=fixture(scope),production=fixture();
+ try{
+  assert.throws(()=>owner.inspect(staging.profile,process.execPath),/Dedicated installed profile required/);
+  t.mock.method(desktopEnvironment,'packagedDescriptor',()=>scope);
+  assert.equal(owner.inspect(staging.profile,process.execPath).profile,staging.profile);
+  assert.throws(()=>owner.inspect(production.profile,process.execPath),/Dedicated installed profile required/);
+  staging.select({...staging.selection,environment:'dev'});
+  assert.throws(()=>owner.inspect(staging.profile,process.execPath),/Current installed scheduler executable required/);
+ }finally{staging.close();production.close();}
 });
 test('closed real child occurrence cannot qualify from retained PID',async()=>{
  const f=fixture(),child=spawn(process.execPath,['-e','setTimeout(()=>{},30000)'],{stdio:'ignore'});
