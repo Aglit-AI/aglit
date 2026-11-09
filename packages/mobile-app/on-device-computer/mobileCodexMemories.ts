@@ -192,7 +192,7 @@ export function createMobileCodexMemories(getContext:()=>NativeDeviceAssetContex
         !Number.isSafeInteger(result.start_line_number)||typeof result.truncated!=='boolean')throw denied();
       return result as {path:string;content:string;start_line_number:number;truncated:boolean};
     },
-  });
+  }, {snapshotTimeoutMs:10000});
   const homeIdentity=async(namespace:string,original:ReturnType<typeof capture>)=>{
     if(!/^[a-f0-9]{64}$/.test(namespace))throw denied();
     const ownerNamespace=hash(original.ownerId.trim().toLowerCase());current(original);
