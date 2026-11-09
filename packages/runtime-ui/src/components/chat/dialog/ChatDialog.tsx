@@ -4456,11 +4456,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   useEffect(() => {
     if (!voiceStoreSessionId) return;
     const mappedState =
-      recordingState === 'connecting'
-        ? 'recording'
-        : recordingState === 'error'
-          ? 'idle'
-          : (recordingState as 'idle' | 'recording' | 'processing');
+      recordingState === 'error'
+        ? 'idle'
+        : (recordingState as 'idle' | 'connecting' | 'recording' | 'processing');
     setVoiceRecordingState(voiceStoreSessionId, mappedState);
   }, [voiceStoreSessionId, recordingState, setVoiceRecordingState]);
 

@@ -26,7 +26,7 @@ function fixture(native, settings) {
   };
   const microphone = { exports: {} };
   vm.runInNewContext(transformSync(fs.readFileSync(path.join(__dirname, 'browserVoiceMicrophone.ts'), 'utf8'), { loader: 'ts', format: 'cjs' }).code,
-    { module: microphone, exports: microphone.exports, ...browserGlobals });
+    { module: microphone, exports: microphone.exports, setTimeout, clearTimeout, ...browserGlobals });
   imports['./browserVoiceMicrophone'] = microphone.exports;
   vm.runInNewContext(transformSync(fs.readFileSync(path.join(__dirname, 'oauthRealtimeVoice.ts'), 'utf8'), { loader: 'ts', format: 'cjs' }).code,
     { module, exports: module.exports, require: name => imports[name], ...browserGlobals, crypto: { randomUUID: () => 'owned-call' } });

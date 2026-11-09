@@ -144,6 +144,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   const voiceState = useVoiceSession(sessionId);
   const recordingState = useMemo((): RecordingState => {
     const storeState = voiceState.recordingState;
+    if (storeState === 'connecting') return 'connecting';
     if (storeState === 'recording') return 'recording';
     if (storeState === 'processing') return 'processing';
     return 'idle';
@@ -560,7 +561,9 @@ export const ChatInputPanel = memo(function ChatInputPanel({
               captureConfirmed={recordingState === 'recording'}
               iconOnly
               label={
-                recordingState === 'recording'
+                recordingState === 'connecting'
+                  ? 'Connecting voice · Cancel'
+                  : recordingState === 'recording'
                   ? 'Microphone on · End voice session'
                   : isVoiceActive
                     ? 'Voice session active · End voice session'

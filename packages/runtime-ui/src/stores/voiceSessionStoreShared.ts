@@ -50,7 +50,7 @@ export interface SpeakerSegment {
   end: number;
 }
 
-export type RecordingState = 'idle' | 'recording' | 'processing';
+export type RecordingState = 'idle' | 'connecting' | 'recording' | 'processing';
 
 export interface VoiceSessionState {
   recordingState: RecordingState;

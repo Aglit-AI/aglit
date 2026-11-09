@@ -5,7 +5,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { transformSync } = require('esbuild');
 const moduleUnderTest = {exports:{}};
-vm.runInNewContext(transformSync(fs.readFileSync(path.join(__dirname,'browserVoiceMicrophone.ts'),'utf8'),{loader:'ts',format:'cjs',target:'es2022'}).code,{module:moduleUnderTest,exports:moduleUnderTest.exports});
+vm.runInNewContext(transformSync(fs.readFileSync(path.join(__dirname,'browserVoiceMicrophone.ts'),'utf8'),{loader:'ts',format:'cjs',target:'es2022'}).code,{module:moduleUnderTest,exports:moduleUnderTest.exports,setTimeout,clearTimeout});
 const {captureVoiceMicrophone,VoiceMicrophoneError} = moduleUnderTest.exports;
 test('page policy failure is detected before capture without weakening that policy', async () => {
  let captures=0;
@@ -35,4 +35,14 @@ test('missing or busy hardware has a distinct actionable error', async () => {
 test('unknown capture failures are preserved', async () => {
  const cause=new Error('Unexpected capture failure');
  await assert.rejects(captureVoiceMicrophone({audio:true},{secureContext:true,capture:async()=>{throw cause}}),e=>e===cause);
+});
+
+test('an unresolved browser permission request times out without retrying capture',async()=>{
+ let calls=0;
+ await assert.rejects(captureVoiceMicrophone({audio:true},{secureContext:true,captureTimeoutMs:5,capture:()=>{calls++;return new Promise(()=>{});}}),e=>e.code==='access-pending');
+ assert.equal(calls,1);
+});
+test('a microphone granted after timeout is immediately released',async()=>{
+ let resolve,stops=0;const pending=captureVoiceMicrophone({audio:true},{secureContext:true,captureTimeoutMs:5,capture:()=>new Promise(done=>{resolve=done;})});
+ await assert.rejects(pending,e=>e.code==='access-pending');resolve({getTracks:()=>[{stop:()=>stops++}]});await Promise.resolve();await Promise.resolve();assert.equal(stops,1);
 });

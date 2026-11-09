@@ -1,4 +1,4 @@
-export type VoiceMicrophoneFailure = 'insecure-context' | 'unsupported-browser' | 'page-policy' | 'access-denied' | 'no-device' | 'device-unavailable';
+export type VoiceMicrophoneFailure = 'insecure-context' | 'unsupported-browser' | 'page-policy' | 'access-denied' | 'no-device' | 'device-unavailable' | 'access-pending';
 
 export class VoiceMicrophoneError extends Error {
   constructor(readonly code: VoiceMicrophoneFailure, message: string, readonly cause?: unknown) {
@@ -9,6 +9,7 @@ export class VoiceMicrophoneError extends Error {
 
 export type VoiceMicrophoneEnvironment = {
   secureContext: boolean;
+  captureTimeoutMs?: number;
   microphoneAllowed?: () => boolean;
   capture?: (constraints: MediaStreamConstraints) => Promise<MediaStream>;
 };
@@ -40,10 +41,22 @@ export async function captureVoiceMicrophone(
     'This page or its containing app blocks microphone access. Open Aglit directly in a microphone-capable browser or use the Aglit desktop/mobile app.');
   if (!environment.capture) throw new VoiceMicrophoneError('unsupported-browser',
     'This browser cannot capture microphone audio. Use a microphone-capable browser or the Aglit desktop/mobile app.');
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let timedOut = false;
   try {
     // Keep the capture invocation synchronous with this call; no permission
     // queries, network requests, or silent device substitutions before it.
-    return await environment.capture(constraints);
+    const pending = environment.capture(constraints);
+    void pending.then(stream => {
+      if (timedOut) stream.getTracks().forEach(track => track.stop());
+    }).catch(() => {});
+    return await Promise.race([pending,new Promise<never>((_resolve,reject) => {
+      timer = setTimeout(() => {
+        timedOut = true;
+        reject(new VoiceMicrophoneError('access-pending',
+          'The browser has not finished opening the microphone. Check its microphone permission and device, then start Voice again.'));
+      },environment.captureTimeoutMs ?? 20000);
+    })]);
   } catch (cause) {
     const name = cause && typeof cause === 'object' && 'name' in cause ? cause.name : '';
     if (name === 'NotAllowedError' || name === 'PermissionDeniedError') throw new VoiceMicrophoneError('access-denied',
@@ -53,5 +66,5 @@ export async function captureVoiceMicrophone(
     if (name === 'NotReadableError' || name === 'TrackStartError') throw new VoiceMicrophoneError('device-unavailable',
       'The microphone could not be opened. Check that it is enabled and available to this browser, then start Voice again.', cause);
     throw cause;
-  }
+  } finally { if (timer !== undefined) clearTimeout(timer); }
 }
