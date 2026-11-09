@@ -1,5 +1,5 @@
 import { mobileStringHash } from '../utils/mobileStringHash';
-import { recordNativeProjectCatalog, recordNativeSyncStorage } from './nativeComputerDiagnostics';
+import { recordNativeProjectCatalog, recordNativeSyncStorage, recordNativeSyncRead } from './nativeComputerDiagnostics';
 import { NativeModules } from 'react-native';
 import * as FS from 'expo-file-system/legacy';
 import { Directory, File, Paths } from 'expo-file-system';
@@ -72,6 +72,10 @@ export function folderSyncStorage(ref: LocalComputerRef, current: () => void = (
       // bounded here by the existing request limit or the canonical block size.
       const whole = (before.size ?? Infinity) <= CHUNK ||
         /\/blocks\/[a-f0-9]{64}$/.test(value.path as string) && (before.size ?? Infinity) <= 64 * 1024;
+      const started=Date.now(),readKind=/\/blocks\/[a-f0-9]{64}$/.test(value.path as string)?'block':
+        /\/state\//.test(value.path as string)?'state':/\/source(?:\/|$)/.test(value.path as string)?'source':'other';
+      let failed=true;
+      try {
       let data: Uint8Array;
       if (whole) {
         const snapshot = file.bytesSync(); admit();
@@ -85,7 +89,8 @@ export function folderSyncStorage(ref: LocalComputerRef, current: () => void = (
       const after = file.info(); admit();
       if (before.size !== after.size || before.modificationTime !== after.modificationTime ||
           data.length !== Math.min(Number(value.length), Math.max(0, (before.size ?? 0) - Number(value.offset)))) throw Error('Sync file changed during read');
-      return { data: remoteSessionBytesToBase64(data) };
+      failed=false;return { data: remoteSessionBytesToBase64(data) };
+      } finally { recordNativeSyncRead(readKind,whole?'snapshot':'legacy',Date.now()-started,failed); }
     }
     const info = await FS.getInfoAsync(target); admit();
     if (value.method === 'create') {
