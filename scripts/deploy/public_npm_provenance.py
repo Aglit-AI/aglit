@@ -146,15 +146,17 @@ class Provenance:
     def __init__(self, lock_bytes, mac_native_source=None):
         require(type(lock_bytes) is bytes and 0 < len(lock_bytes) <= 4 * 1024**2)
         self.lock_sha256 = hashlib.sha256(lock_bytes).hexdigest()
-        # Only the exact committed pnpm scalar+inline SHA512 resolution shape is
-        # supported. Other registries, aliases, git/file/workspace dependencies,
-        # peer snapshots and alternate YAML syntax acquire no proof accidentally.
+        # Admit only these scalar keys with a SHA512-only resolution. The block
+        # must end before another resolution field could override registry bytes.
         text = lock_bytes.decode('utf-8', errors='strict')
-        pattern = re.compile(r"^  ('?)(" + PACKAGE + ')@(' + VERSION +
-                             r")\1:\n    resolution: \{integrity: (sha512-[A-Za-z0-9+/]+={0,2})\}\n", re.M)
+        key_pattern = r"""^  (["']?)(""" + PACKAGE + ')@(' + VERSION + r')\1:\n'
+        integrity = r'(sha512-[A-Za-z0-9+/]+={0,2})'
+        pattern = re.compile(key_pattern + r'    resolution:(?: \{integrity: ' +
+                             integrity + r'\}\n|\n      integrity: ' + integrity +
+                             r'\n(?=(?:[ \t]*\n)*(?: {0,4}\S|\Z)))', re.M)
         self.sources = {}
         for match in pattern.finditer(text):
-            package, version, sri = match[2], match[3], match[4]
+            package, version, sri = match[2], match[3], match[4] or match[5]
             raw = base64.b64decode(sri[7:], validate=True)
             require(len(raw) == 64 and base64.b64encode(raw).decode() == sri[7:])
             key = package, version
