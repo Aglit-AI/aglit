@@ -20,13 +20,14 @@ function admitInputSource(sourceRoot,source,packageName,identity,policy){
  try{if(receipts.sourceHead(sourceRoot)!==source)fail();return null;}
  catch(error){if(error?.message!=='Package source changed; tracked files must remain clean')throw error;}
  if(packageName!=='desktop-app'||sourceRoot!==path.resolve(__dirname,'../..')||
-    process.env.AGLIT_STAGING_QUALIFICATION_COMMIT!==source||process.env.AGLIT_STAGING_QUALIFICATION_REF!=='refs/heads/dev')fail();
+    process.env.AGLIT_STAGING_QUALIFICATION_COMMIT!==source||!['refs/heads/dev','refs/heads/master'].includes(process.env.AGLIT_STAGING_QUALIFICATION_REF))fail();
  const selected=receipts.stateFile(sourceRoot,packageName),held=files.read(selected);if(!held)fail();
  const built=JSON.parse(held.bytes);receipts.validateBuild(built,packageName,'win');
  if(built.source!==source||built.windowsSigningPolicy!==policy||
     JSON.stringify(built.aglitDesktopEnvironment)!==JSON.stringify(receipts.selectedEnvironment(packageName)))fail();
  verifyBuild({sourceRoot,source,packageName,buildReceiptPath:selected,identity});
  const publication=require('./npm-desktop-runtime-release.cjs'),selection=publication.stagingSelection(source);
+ if((selection.value.sourceRef===undefined?'refs/heads/dev':selection.value.sourceRef)!==process.env.AGLIT_STAGING_QUALIFICATION_REF)fail();
  selection.assertUnchanged();
  const sourceUnchanged=publication.capturePublicationSource(sourceRoot,source,sourceRoot,true,false);
  const assert=()=>{files.unchanged(selected,held);verifyBuild({sourceRoot,source,packageName,buildReceiptPath:selected,identity});selection.assertUnchanged();sourceUnchanged();};

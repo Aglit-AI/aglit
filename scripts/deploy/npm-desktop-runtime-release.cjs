@@ -155,7 +155,8 @@ function selectStagingSource(owner) {
   need(['git@github.com:Aglit-AI/monorepo.git','https://github.com/Aglit-AI/monorepo.git'].includes(git(['remote','get-url','origin'])), 'NPM_RUNTIME_STAGING_REPOSITORY');
   const source = git(['rev-parse','HEAD']), refs = () => git(['ls-remote','origin','refs/heads/dev','refs/heads/master']);
   const before = refs(), entries = new Map(before.split('\n').map(line => line.split(/\s+/).reverse()));
-  need(entries.get('refs/heads/dev') === source && /^[a-f0-9]{40}$/.test(entries.get('refs/heads/master') || ''), 'NPM_RUNTIME_STAGING_PUSHED_SOURCE');
+  const sourceRef = entries.get('refs/heads/dev') === source ? 'refs/heads/dev' : entries.get('refs/heads/master') === source ? 'refs/heads/master' : null;
+  need(sourceRef && ['refs/heads/dev','refs/heads/master'].every(ref => /^[a-f0-9]{40}$/.test(entries.get(ref) || '')), 'NPM_RUNTIME_STAGING_PUSHED_SOURCE');
   git(['merge-base','--is-ancestor',entries.get('refs/heads/master'),source]);
   need(refs() === before, 'NPM_RUNTIME_STAGING_SOURCE_CHANGED');
   need(process.env.AGLIT_CLI_STAGING_OWNER === undefined || process.env.AGLIT_CLI_STAGING_OWNER === owner, 'NPM_RUNTIME_STAGING_OWNER');
@@ -164,7 +165,7 @@ function selectStagingSource(owner) {
   const value = {kind:'build-only-immutable-input-projection',owner,sourceCommit:source,canonicalAuthoringRoot:root,
     sourceRoot:path.join(directory,'source'),createdAtUnix:Date.now()/1000,
     nativeVersion:require('./package-release-version.cjs').packageVersion(root,'desktop-app',source,true),role:'operator-authorized-npm-staging',
-    sourceTree:git(['rev-parse',source+'^{tree}']),masterAtSelection:entries.get('refs/heads/master')};
+    sourceTree:git(['rev-parse',source+'^{tree}']),masterAtSelection:entries.get('refs/heads/master'),sourceRef};
   files.exclusive(path.join(directory,'selection.json'),json(value));
   return {sourceCommit:source,sourceTree:value.sourceTree,selected:true,productionAccepted:false};
 }
@@ -175,6 +176,8 @@ function stagingSelection(source) {
   const value = JSON.parse(held.bytes);
   need(value?.kind === 'build-only-immutable-input-projection' && value.role === 'operator-authorized-npm-staging' &&
     value.sourceCommit === source && /^[a-f0-9]{40}$/.test(source) &&
+    (value.sourceRef === undefined || ['refs/heads/dev','refs/heads/master'].includes(value.sourceRef)) &&
+    (value.sourceRef !== 'refs/heads/master' || value.masterAtSelection === source) &&
     typeof value.canonicalAuthoringRoot === 'string' && path.posix.isAbsolute(value.canonicalAuthoringRoot) &&
     typeof value.owner === 'string' && /^[a-f0-9-]{36}$/.test(value.owner) &&
     (process.env.AGLIT_CLI_STAGING_OWNER === undefined || value.owner === process.env.AGLIT_CLI_STAGING_OWNER) &&
