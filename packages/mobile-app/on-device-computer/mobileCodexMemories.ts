@@ -9,7 +9,7 @@ import { AppState } from 'react-native';
 import { createCodexNativeMemoryBackend, type CodexMemoryOwnerSnapshot,
   type CodexMemoryPeer, type CodexMemorySearchMatch } from '@aglit-ai/runtime-api/provider/codex-memory-backend';
 import { performVerifiedMobileDeviceRequest, type NativeDeviceAssetContext } from '../utils/verifiedMobileDeviceRequest';
-import { mobileDeviceIdentityStorageKey } from '../utils/mobileDeviceIdentity';
+import { mobileDeviceIdentityStorageKey, readMobileIdentityPinState, subscribeMobileIdentityPinChanges } from '../utils/mobileDeviceIdentity';
 import { scopedMobileStorageKey } from '../config/mobileStorageKeys';
 import { API_BASE_URL } from '../config/mobileRuntimeConfig';
 import { isOwnedPersonalEmployee, type MobileEmployee } from './personalTeamTasks';
@@ -125,7 +125,7 @@ export function createMobileCodexMemories(getContext:()=>NativeDeviceAssetContex
     if(!members().some(row=>row.id===deviceId))throw denied();
     return result;
   };
-  // Pending reads only. Final revocation uses a different signal and fresh physical reads.
+  // Pending reads only; every returned peer gets fresh physical reads before and after its request.
   const pinReads=new WeakMap<AbortSignal,Map<string,Promise<string|null>>>();
   const readPin=(ownerId:string,deviceId:string,signal:AbortSignal)=>{
     let reads=pinReads.get(signal);if(!reads){reads=new Map();pinReads.set(signal,reads);}
@@ -141,58 +141,71 @@ export function createMobileCodexMemories(getContext:()=>NativeDeviceAssetContex
     const session=getContext().sessions[deviceId];
     const pin=await readPin(original.ownerId,deviceId,signal);
     current(original);throwIfMobileAborted(signal);
-    if(!pin||!/^[a-f0-9]{64}$/.test(pin)||(prepare&&(!session||session.verifiedAccountId!==original.ownerId||
-      session.verifiedIdentityFingerprint!==pin))||!members().some(row=>row.id===deviceId))throw denied();
+    const latest=getContext().sessions[deviceId];
+    if(!pin||!/^[a-f0-9]{64}$/.test(pin)||!session||!latest||latest.verifiedAccountId!==original.ownerId||
+      latest.verifiedIdentityFingerprint!==pin||session.verifiedAccountId!==original.ownerId||
+      session.verifiedIdentityFingerprint!==pin||!members().some(row=>row.id===deviceId))throw denied();
     return {deviceId,identityFingerprint:pin};
   };
-  const origins=new WeakMap<CodexMemoryOwnerSnapshot,ReturnType<typeof capture>>();
-  const initialAssertions=new WeakSet<CodexMemoryOwnerSnapshot>();
-  const assertions=new WeakMap<CodexMemoryOwnerSnapshot,WeakMap<AbortSignal,Promise<void>>>();
-  const backend=createCodexNativeMemoryBackend({
+  type MemoryOrigin=ReturnType<typeof capture>&{pinRevision:number;encryptionKeyHash:string};
+  const memoryCapture=():MemoryOrigin=>{
+    const original=capture(),state=readMobileIdentityPinState();
+    if(state.pendingWrites)throw denied();
+    return {...original,pinRevision:state.revision,encryptionKeyHash:hash(original.context.encryption.publicKeyBase64??'')};
+  };
+  const memoryCurrent=(original:MemoryOrigin)=>{
+    current(original);const state=readMobileIdentityPinState();
+    if(state.pendingWrites||state.revision!==original.pinRevision||hash(getContext().encryption.publicKeyBase64??'')!==original.encryptionKeyHash)throw denied();
+  };
+  const origins=new WeakMap<CodexMemoryOwnerSnapshot,MemoryOrigin>();
+  const nativeBackend=createCodexNativeMemoryBackend({
     async snapshot(signal) {
-      const original=capture(),rows=members(),peers:CodexMemoryPeer[]=[];let next=0,unavailablePeers=0;
-      await Promise.all(Array.from({length:Math.min(4,rows.length)},async()=>{
-        while(next<rows.length&&!signal.aborted) {
-          const row=rows[next++];try{peers.push(await pinned(row.id,signal,false));}catch{unavailablePeers++;}
-        }
-      }));
-      current(original);throwIfMobileAborted(signal);
+      throwIfMobileAborted(signal);const original=memoryCapture(),rows=members(),peers:CodexMemoryPeer[]=[];
+      for(const row of rows){const session=getContext().sessions[row.id];
+        if(session?.sessionToken&&session.serverPublicKey&&session.verifiedAccountId===original.ownerId&&
+          typeof session.verifiedIdentityFingerprint==='string'&&/^[a-f0-9]{64}$/.test(session.verifiedIdentityFingerprint))
+          peers.push({deviceId:row.id,identityFingerprint:session.verifiedIdentityFingerprint});
+      }
+      memoryCurrent(original);throwIfMobileAborted(signal);
       const result:CodexMemoryOwnerSnapshot={ownerId:original.ownerId,
-        sessionId:original.context.accountScopeId??original.context.scopeId,peers,
-        unavailablePeers:unavailablePeers+rows.length-next};
-      origins.set(result,original);initialAssertions.add(result);return result;
+        sessionId:original.context.accountScopeId??original.context.scopeId,peers,unavailablePeers:rows.length-peers.length};
+      origins.set(result,original);return result;
     },
     async assertCurrent(snapshot,signal) {
       const original=origins.get(snapshot);if(!original)throw denied();
-      current(original);throwIfMobileAborted(signal);
-      if(snapshot.peers.some(peer=>!members().some(row=>row.id===peer.deviceId)))throw denied();
-      // Snapshot just physically read these pins. Only this immediate check is synchronous;
-      // every query still checks pins and final revocation always starts fresh reads.
-      if(initialAssertions.delete(snapshot))return;
-      let pendingBySignal=assertions.get(snapshot);if(!pendingBySignal){pendingBySignal=new WeakMap();assertions.set(snapshot,pendingBySignal);}
-      let pending=pendingBySignal.get(signal);
-      if(!pending){pending=Promise.all(snapshot.peers.map(async peer=>{
-        const pin=await readPin(original.ownerId,peer.deviceId,signal);current(original);
-        if(pin!==peer.identityFingerprint||!members().some(row=>row.id===peer.deviceId))throw denied();
-      })).then(()=>{});pendingBySignal.set(signal,pending);const selected=pending;
-        const remove=()=>{if(pendingBySignal!.get(signal)===selected)pendingBySignal!.delete(signal);};void pending.then(remove,remove);}
-      await pending;current(original);throwIfMobileAborted(signal);
-      if(snapshot.peers.some(peer=>!members().some(row=>row.id===peer.deviceId)))throw denied();
+      memoryCurrent(original);throwIfMobileAborted(signal);
+      if(snapshot.peers.some(peer=>{const session=getContext().sessions[peer.deviceId];
+        return !members().some(row=>row.id===peer.deviceId)||!session?.sessionToken||!session.serverPublicKey||
+          session.verifiedAccountId!==original.ownerId||session.verifiedIdentityFingerprint!==peer.identityFingerprint;
+      }))throw denied();
     },
     async search(peer,query,signal) {
       if((await pinned(peer.deviceId,signal)).identityFingerprint!==peer.identityFingerprint)throw denied();
       const result=await request(peer.deviceId,'backend',{version:1,operation:'search',query},signal);
+      if((await pinned(peer.deviceId,signal,false)).identityFingerprint!==peer.identityFingerprint)throw denied();
       if(!Array.isArray(result.matches)||typeof result.truncated!=='boolean')throw denied();
       return {matches:result.matches as CodexMemorySearchMatch[],truncated:result.truncated};
     },
     async read(peer,query,signal) {
       if((await pinned(peer.deviceId,signal)).identityFingerprint!==peer.identityFingerprint)throw denied();
       const result=await request(peer.deviceId,'backend',{version:1,operation:'read',query},signal);
+      if((await pinned(peer.deviceId,signal,false)).identityFingerprint!==peer.identityFingerprint)throw denied();
       if(result.path!==query.path||typeof result.content!=='string'||
         !Number.isSafeInteger(result.start_line_number)||typeof result.truncated!=='boolean')throw denied();
       return result as {path:string;content:string;start_line_number:number;truncated:boolean};
     },
-  }, {snapshotTimeoutMs:10000});
+  });
+  const backend=async(tool:string,body:unknown,parentSignal:AbortSignal)=>{
+    const original=memoryCapture(),controller=new AbortController();
+    const cancel=()=>controller.abort();
+    parentSignal.addEventListener('abort',cancel,{once:true});
+    const unsubscribe=subscribeMobileIdentityPinChanges(cancel);
+    try{
+      if(parentSignal.aborted)cancel();memoryCurrent(original);throwIfMobileAborted(controller.signal);
+      const result=await nativeBackend(tool,body,controller.signal);
+      memoryCurrent(original);throwIfMobileAborted(controller.signal);return result;
+    }finally{unsubscribe();parentSignal.removeEventListener('abort',cancel);controller.abort();}
+  };
   const homeIdentity=async(namespace:string,original:ReturnType<typeof capture>)=>{
     if(!/^[a-f0-9]{64}$/.test(namespace))throw denied();
     const ownerNamespace=hash(original.ownerId.trim().toLowerCase());current(original);

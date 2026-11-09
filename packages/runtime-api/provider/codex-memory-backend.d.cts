@@ -41,5 +41,5 @@ export interface CodexMemoryBackendAuthority {
 
 export declare function validateCodexMemorySearchQuery(value: unknown): CodexMemorySearchQuery;
 export declare function validateCodexMemoryReadQuery(value: unknown, requireDevicePrefix?: boolean): CodexMemoryReadQuery;
-export declare function createCodexNativeMemoryBackend(authority: CodexMemoryBackendAuthority, options?: { snapshotTimeoutMs: 10000 }):
+export declare function createCodexNativeMemoryBackend(authority: CodexMemoryBackendAuthority):
   (tool: string, body: unknown, parentSignal: AbortSignal) => Promise<Record<string, unknown>>;

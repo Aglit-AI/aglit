@@ -14,6 +14,20 @@ import {
 
 const hex = (bytes: Uint8Array) =>
   Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+let identityPinRevision = 0;
+let pendingIdentityPinWrites = 0;
+const identityPinListeners = new Set<() => void>();
+export const readMobileIdentityPinState = () => ({revision:identityPinRevision,pendingWrites:pendingIdentityPinWrites});
+export function subscribeMobileIdentityPinChanges(listener:()=>void):()=>void {
+  identityPinListeners.add(listener);return ()=>{identityPinListeners.delete(listener);};
+}
+const invalidateIdentityPins=()=>{identityPinRevision++;for(const listener of identityPinListeners){try{listener();}catch{/* One observer cannot prevent revocation. */}}};
+// Every legitimate pin mutation must cross this hook, including any future deletion.
+async function mutateIdentityPin(write:()=>Promise<void>):Promise<void> {
+  pendingIdentityPinWrites++;invalidateIdentityPins();
+  try{await write();}finally{pendingIdentityPinWrites--;invalidateIdentityPins();}
+}
+
 export const mobileDeviceIdentityStorageKey = (accountId: string, deviceId: string) =>
   scopedMobileStorageKey(`aglit_verified_device_identity_${hex(sha256(JSON.stringify([accountId.trim().toLowerCase(), deviceId])))}`);
 
@@ -144,7 +158,7 @@ export function createMobileDeviceIdentityVerifier(
         );
         if (!input.isScopeCurrent()) throw new Error('native_crypto_scope_mismatch');
         // Replacement requires the trusted pairing UI to verify the target identity.
-        if (candidate !== existingPin) await storage.setItemAsync(storageKey, candidate);
+        if (candidate !== existingPin) await mutateIdentityPin(()=>storage.setItemAsync(storageKey, candidate));
         if (input.clientEnrollment && input.clientEnrollment.issuerDeviceId === input.expected.deviceId) {
           // Bound to the now-verified source identity and exact native public keys.
           await verifyClientEnrollment(input.clientEnrollment, {
