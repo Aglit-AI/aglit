@@ -21,6 +21,7 @@ import {
   stopMcpCanaryChild,
 } from './mcp-canary-sdk-config';
 import { RSAOperations, derivePublicKeyFingerprint } from '@aglit-ai/crypto';
+import { assertInstalledEmployeeOwner, readInstalledEmployeeIdentity } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { signedManagedDeviceRequest } from '@aglit-ai/crypto/managed-device-request';
 import { GENERATED_PUBLIC_API_ROUTE_SPECS } from '@aglit-ai/public-api-client/generated-routes';
 import type { DeviceTunnelTokenApiResponse } from '@aglit-ai/types';
@@ -1876,6 +1877,20 @@ const getFallbackDeviceId = (): string =>
     .update([os.hostname(), os.platform(), os.arch()].join(':'))
     .digest('hex')
     .slice(0, 16);
+
+const getCloudflareConnectorDeviceId = (): string => {
+  const environment = process.env.AGLIT_DESKTOP_ENVIRONMENT;
+  if (environment !== 'staging' && environment !== 'dev') {
+    return getManagedRemoteAccessDeviceId() || getFallbackDeviceId();
+  }
+  const profile = PathManager.getUserDataPath();
+  const installed = readInstalledEmployeeIdentity(profile);
+  if (!installed) throw new Error('Scoped Cloudflare connector requires the installed employee identity');
+  const key = crypto.createPublicKey(fs.readFileSync(path.join(profile, 'app-rsa-key.pem')));
+  const fingerprint = crypto.createHash('sha256').update(key.export({ type: 'spki', format: 'der' })).digest('hex');
+  assertInstalledEmployeeOwner(installed, installed.deviceId, fingerprint);
+  return installed.deviceId;
+};
 
 type SupervisorRSAKeypair = {
   publicKey: string;
@@ -6515,7 +6530,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         return;
       }
 
-      const deviceId = getManagedRemoteAccessDeviceId() || getFallbackDeviceId();
+      const deviceId = getCloudflareConnectorDeviceId();
       const { connectorToken, transport } = await this.requestCloudflareConnectorToken(deviceId);
       // A managed connector outlives its launching controller. Reattach by the
       // current device's signed connector identity, never by an arbitrary cloudflared PID.
@@ -6626,7 +6641,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     try {
       const result = await signedManagedDeviceRequest({
         baseUrl: target.origin, path: target.pathname, method: 'GET',
-        deviceId: getManagedRemoteAccessDeviceId() || getFallbackDeviceId(),
+        deviceId: getCloudflareConnectorDeviceId(),
         privateKey: getOrGenerateSupervisorRSAKeypair().privateKey,
         fetchImpl: (await getFetch()) as typeof fetch, timeoutMs: 8000,
       });
