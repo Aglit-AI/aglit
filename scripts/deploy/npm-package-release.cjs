@@ -193,7 +193,7 @@ async function pairRuntime(manifest, revision, manifestFile, channel = 'stable',
 }
 function registryMetadata(value, manifest, receipt, tag = 'latest') {
   const version = value?.versions?.[manifest.version];
-  need(version?.dist?.integrity === receipt.integrity && (tag === null || value['dist-tags']?.[tag] === manifest.version) && JSON.stringify(version.aglitDesktopRuntimeVersions) === JSON.stringify(manifest.aglitDesktopRuntimeVersions) && version.aglitDesktopRuntimeEnvironmentsVersion === manifest.aglitDesktopRuntimeEnvironmentsVersion && JSON.stringify(version.aglitDesktopRuntimeEnvironments) === JSON.stringify(manifest.aglitDesktopRuntimeEnvironments), 'RELEASE_REGISTRY_INTEGRITY');
+  need(version?.dist?.integrity === receipt.integrity && (tag === null || value['dist-tags']?.[tag] === manifest.version) && require('node:util').isDeepStrictEqual(version.aglitDesktopRuntimeVersions, manifest.aglitDesktopRuntimeVersions) && version.aglitDesktopRuntimeEnvironmentsVersion === manifest.aglitDesktopRuntimeEnvironmentsVersion && require('node:util').isDeepStrictEqual(version.aglitDesktopRuntimeEnvironments, manifest.aglitDesktopRuntimeEnvironments), 'RELEASE_REGISTRY_INTEGRITY');
   need(!('_from' in version) && !('_resolved' in version), 'RELEASE_PRIVATE_REGISTRY_PATH');
   need(version._npmUser && Object.keys(version._npmUser).sort().join(',') === 'email,name' && version._npmUser.name === 'aglit-ai-dev' && version._npmUser.email === 'developers@aglit.ai', 'RELEASE_PUBLISHER_IDENTITY');
   for (const person of [...(value.maintainers || []), ...(version.maintainers || [])]) {
