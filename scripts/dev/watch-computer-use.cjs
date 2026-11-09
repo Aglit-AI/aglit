@@ -213,7 +213,9 @@ async function retire(beforePrepare){
    const deadline=Date.now()+60000;for(;;){if(closing)throw Error('Watcher closing');try{process.kill(pid,0);}catch(e){if(e.code==='ESRCH')break;throw e;}if(Date.now()>deadline)throw Error('Normal shutdown pending; preserving original process');await wait(250);}break;
   }
  }
- return originalPids().length > 0;
+ const survivingOriginals=originalPids().filter(alive);
+ log('Replacement launch decision: live originals='+survivingOriginals.length+'; '+(survivingOriginals.length?'awaiting verified source readiness':'starting owned candidate'));
+ return survivingOriginals.length > 0;
 }
 let retryDelay=1000;
 async function rebuild(){if(running||closing)return;running=true;pending=false;
