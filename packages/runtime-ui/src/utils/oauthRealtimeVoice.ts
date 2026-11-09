@@ -1,3 +1,4 @@
+import { reportDevVoice } from './devVoiceDiagnostics';
 import { captureVoiceMicrophone } from './browserVoiceMicrophone';
 import { createPublicApiClient } from '@aglit-ai/public-api-client';
 import {
@@ -38,7 +39,12 @@ export class OAuthRealtimeVoice extends RealtimeVoiceSession {
     };
     super(emit, {
       nativeConversation: Boolean(scope),
-      capture: constraints => captureVoiceMicrophone(constraints),
+      capture: async constraints => {
+        reportDevVoice('microphone-request');
+        const stream = await captureVoiceMicrophone(constraints);
+        reportDevVoice('microphone-ready');
+        return stream;
+      },
       createPeer: () => new RTCPeerConnection() as unknown as RealtimeVoicePeer,
       createOutput: () => {
         const output = document.createElement('audio');
@@ -62,6 +68,7 @@ export class OAuthRealtimeVoice extends RealtimeVoiceSession {
       incomingStream: event =>
         event.streams[0] ?? new MediaStream([event.track as MediaStreamTrack]),
       answerOffer: (sdp, signal) => {
+        reportDevVoice('offer', { provider: settings?.chatProvider ?? 'codex', voice });
         if (native) {
           if (!native.voice || !callId) throw new Error('This installation needs a mobile update to connect Codex Voice.');
           if (signal.aborted) throw new Error('Voice start was cancelled.');

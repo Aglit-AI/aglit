@@ -17,6 +17,7 @@ function fixture(native, settings) {
     '@aglit-ai/types': { ...selection.exports, RealtimeVoiceSession: Session },
     '@aglit-ai/public-api-client': { createPublicApiClient: () => ({ invoke: async () => { calls.push('public-gateway'); return { sdp: 'public-answer' }; } }) },
     '../config/api-auth-storage': { getRemotePublicApiAuthHeaders: () => ({}) },
+    './devVoiceDiagnostics': { reportDevVoice: () => {} },
   };
   const browserGlobals = {
     window: { isSecureContext: true, aglitNativeRuntime: native, location: { origin: 'https://console.example' } },
