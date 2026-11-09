@@ -170,15 +170,27 @@ class MobileCodexModule: RCTEventEmitter, SFSafariViewControllerDelegate {
         let epoch = generation
         worker.async {
             do {
-                let home = try self.accountHome(namespace)
-                guard epoch == self.generation else { throw NSError(domain: "AglitMemoryScope", code: 1) }
+                let home = try self.accountHome(namespace, create: false)
+                let held = try NativeCodexMemoryStatus.ancestors(home)
+                let canonicalHeld = try NativeCodexMemoryStatus.canonicalAncestors(held)
+                let homePath = try NativeCodexMemoryStatus.canonicalPath(home)
+                try NativeCodexMemoryStatus.recheck(held)
+                try NativeCodexMemoryStatus.recheck(canonicalHeld)
+                guard epoch == self.generation, namespace == self.namespace else {
+                    throw NSError(domain: "AglitMemoryScope", code: 1)
+                }
                 let reply = CodexMemoryReply()
                 // The Rust function is synchronous; retain the reply until its callback returns.
                 let result = withExtendedLifetime(reply) {
-                    home.path.withCString { root in request.withCString { envelope in
+                    homePath.withCString { root in request.withCString { envelope in
                         codexMemoryRequest(root, envelope, receiveCodexMemory,
                             UInt64(UInt(bitPattern: Unmanaged.passUnretained(reply).toOpaque())))
                     } }
+                }
+                try NativeCodexMemoryStatus.recheck(held)
+                try NativeCodexMemoryStatus.recheck(canonicalHeld)
+                guard try NativeCodexMemoryStatus.canonicalPath(home) == homePath else {
+                    throw NSError(domain: "AglitMemoryScope", code: 1)
                 }
                 guard result == 0, let text = reply.text, text.utf8.count <= 16777216,
                       let data = text.data(using: .utf8),
@@ -406,11 +418,14 @@ private enum NativeCodexMemoryStatus {
     static func recheck(_ values: [(URL, Identity)]) throws {
         for (url, value) in values { guard try identity(url, directory: true) == value else { throw Failure.scope } }
     }
-    static func canonical(_ url: URL) throws -> URL {
+    static func canonicalPath(_ url: URL) throws -> String {
         guard let pointer = url.path.withCString({ Darwin.realpath($0, nil) }) else { throw Failure.scope }
         defer { free(pointer) }
         // Foundation standardization rewrites /private/var to /var, undoing realpath.
-        return URL(fileURLWithPath: String(cString: pointer), isDirectory: url.hasDirectoryPath)
+        return String(cString: pointer)
+    }
+    static func canonical(_ url: URL) throws -> URL {
+        return URL(fileURLWithPath: try canonicalPath(url), isDirectory: url.hasDirectoryPath)
     }
     static func canonicalAncestors(_ held: [(URL, Identity)]) throws -> [(URL, Identity)] {
         guard let first = held.first else { throw Failure.scope }
