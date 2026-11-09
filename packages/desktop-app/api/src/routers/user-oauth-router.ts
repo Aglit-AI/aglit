@@ -3129,10 +3129,20 @@ export class UserOAuthRouter {
       // If provider is Google, we can validate against their public API
       if (provider === 'google') {
         // Test if the token is valid by making a quick API call to Google
-        const testResponse = await fetch(
-          'https://www.googleapis.com/oauth2/v1/tokeninfo?access_token=' + accessToken,
-          { signal: AbortSignal.timeout(5000) } // 5 second timeout
-        );
+        let testResponse: Awaited<ReturnType<typeof fetch>>;
+        try {
+          testResponse = await fetch(
+            'https://www.googleapis.com/oauth2/v1/tokeninfo?access_token=' + accessToken,
+            { signal: AbortSignal.timeout(5000) }
+          );
+        } catch {
+          // A transport outage is not a sign-out. Retain only the original
+          // active token while its persisted expiry is still in the future.
+          // Explicit 400/401 responses below still require a successful refresh.
+          const expiresAt = Date.parse(session.tokens.expiresAt);
+          return session.session.isActive && Number.isFinite(expiresAt) && expiresAt > Date.now()
+            ? accessToken : null;
+        }
 
         if (testResponse.ok) {
           // Cache the validated token
