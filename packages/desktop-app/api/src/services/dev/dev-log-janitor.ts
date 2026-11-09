@@ -5,7 +5,7 @@ import path from 'node:path';
 import { PathManager } from '../../utils/path-manager';
 import { pruneWranglerLogs } from './wrangler-log-retention';
 
-const { enforceAglitLogBudget } = require('../../../../shared/diagnostic-log-budget.cjs');
+const { enforceAglitLogBudget, startAglitLogBudget } = require('../../../../shared/diagnostic-log-budget.cjs');
 
 type DevLogJanitorConfig = {
   logsDir: string;
@@ -307,7 +307,9 @@ export async function runDevLogJanitorOnce(): Promise<void> {
 let janitorStarted = false;
 
 export function startDevLogJanitor(): void {
+  if (process.platform === 'darwin') startAglitLogBudget();
   if (janitorStarted) return;
+  if (process.env.AGLIT_DISABLE_DEV_LOG_JANITOR === '1') return;
 
   janitorStarted = true;
 
@@ -316,7 +318,7 @@ export function startDevLogJanitor(): void {
     runDevLogJanitorOnce().catch(() => {});
   }, 3_000);
 
-  const intervalMs = Math.min(60_000, Math.max(1_000, envInt('AGLIT_DEV_LOG_JANITOR_INTERVAL_MS', 60_000)));
+  const intervalMs = Math.max(60_000, envInt('AGLIT_DEV_LOG_JANITOR_INTERVAL_MS', 10 * 60_000));
   setInterval(() => {
     runDevLogJanitorOnce().catch(() => {});
   }, intervalMs).unref?.();

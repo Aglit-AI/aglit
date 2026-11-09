@@ -50,6 +50,8 @@ Use the existing reusable Pipeline target/platform/ABI lanes and shared compiler
 
 Before completing build/QA work, stop only its owned writers, remove its unused generated payload and report actual free-space readback. Keep small receipts, required proof and source patches. Preserve original Codex history, accounts/credentials, authored source and other tasks' sessions/approvals. Preserve a necessary source recovery copy once; do not move build payload into a recovery folder and call it cleanup. A task folder used by a live service must hand that service to its stable workspace before retirement.
 
+Ad hoc mobile preparations use the shared `mobile-preparation-lifecycle.cjs` catalog: two completed outputs plus one pending candidate per environment/platform. Staging export completes its preparation automatically. After independently validating a signed Dev app, finish its preparation with `node packages/mobile-app/scripts/mobile-preparation-lifecycle.cjs complete-development OUTPUT --app SIGNED_APP`; this verifies native identity/signature before retirement. Do not work around protected capacity by allocating another source/catalog.
+
 Codex serialization governs chat history, not these build files. Do not leave multi-GB toolchains or test payloads merely because the chat is closed. Do not add cron jobs or restore retired automatic cleanup jobs; use the normal producer/transaction lifecycle and its existing guarded retirement paths.
 
 ## Synced runner source location
