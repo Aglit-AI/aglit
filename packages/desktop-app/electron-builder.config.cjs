@@ -602,4 +602,41 @@ if (privateDesktopSigning) {
   if (existing && (typeof existing !== 'string' || ![hook, require.resolve('./scripts/sign-mac.js')].includes(path.resolve(__dirname, existing)))) throw new Error('Conflicting Desktop native signing hook');
   config.mac = { ...(config.mac || baseConfig.mac || {}), sign: hook, identity: scoped.CSC_NAME.replace('Developer ID Application: ', '') };
 }
+if (process.platform === 'win32' && process.env.AGLIT_GITHUB_RELEASE === '1' && process.env.AGLIT_GITHUB_RELEASE_PACKAGE === 'desktop-app') {
+  const { startStage } = require('../../scripts/deploy/build-stage.cjs');
+  const start = stage => startStage('desktop-windows', stage);
+  const materialization = new Map();
+  const before = config.beforePack, after = config.afterPack;
+  const measure = async (stage, hook, context) => {
+    const finish = start(stage);
+    let status = 'failed';
+    try {
+      await hook(context);
+      status = 'succeeded';
+    } finally {
+      finish(status);
+    }
+  };
+  config.beforePack = async context => {
+    await measure('before-pack', before, context);
+    materialization.set(context.appOutDir, start('asar-materialization'));
+  };
+  config.afterPack = async context => {
+    materialization.get(context.appOutDir)?.('succeeded');
+    materialization.delete(context.appOutDir);
+    await measure('after-pack', after, context);
+  };
+  if (!config.artifactBuildStarted && !config.artifactBuildCompleted) {
+    const artifacts = new Map();
+    config.artifactBuildStarted = ({ targetPresentableName, file }) => {
+      if (['zip', 'nsis'].includes(targetPresentableName) && !artifacts.has(file)) {
+        artifacts.set(file, start(targetPresentableName));
+      }
+    };
+    config.artifactBuildCompleted = ({ file }) => {
+      artifacts.get(file)?.('succeeded');
+      artifacts.delete(file);
+    };
+  }
+}
 module.exports = config;
