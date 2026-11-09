@@ -101,3 +101,7 @@ flowchart LR
 ## Unsigned recipe identity
 
 The unsigned compiler applies the recipe marketing version and native build to the app Info.plist and Xcode build settings after source admission. Literal native metadata can lag app.json; it must not silently produce another build number. The compiler records original/prepared Info.plist hashes in provenance and restores only its own unchanged temporary metadata. Unknown edits remain protected. Source-local compiler reservations and failed native owners are unchanged by identity preparation.
+
+## Batch JavaScript file maps
+
+CI archives use Metro's Node crawler so regenerated shared workspace interfaces do not depend on a resident Watchman file map. Interactive development preserves Expo's default. AGLIT_METRO_USE_WATCHMAN=1 explicitly selects Watchman; the existing value 0 selects Node. This changes no running Watchman service and clears no compiler, package or history cache.
