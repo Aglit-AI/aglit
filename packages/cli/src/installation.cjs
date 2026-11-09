@@ -280,13 +280,58 @@ async function existingProfileMigration(requested) {
     }
   };
   await assertStopped();
+  const origin = environment.identity.appOrigin;
+  const enrollmentFile = path.join(base, 'Aglit Computer Use', 'native-devices', crypto.createHash('sha256').update(origin).digest('hex') + '.json');
+  const readEnrollment = () => {
+    let stat;
+    try { stat = fs.lstatSync(enrollmentFile); }
+    catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+    canonical(enrollmentFile);
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size > 16384 ||
+        process.platform !== 'win32' && (stat.uid !== process.getuid() || stat.mode & 0o077))
+      throw Error('Original private native enrollment required');
+    return fs.readFileSync(enrollmentFile, 'utf8');
+  };
+  const enrollment = readEnrollment();
+  let relocatedEnrollment = null, enrollmentMoved = false;
+  if (enrollment !== null) {
+    const record = JSON.parse(enrollment);
+    if (Object.keys(record).sort().join(',') !== 'deviceId,kind,origin,profile' ||
+        record.kind !== 'aglit-native-computer-v1' || record.origin !== origin || record.profile !== source ||
+        typeof record.deviceId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/.test(record.deviceId))
+      throw Error('Original native enrollment does not match the environment profile');
+    relocatedEnrollment = JSON.stringify({...record, profile});
+  }
+  const replaceEnrollment = (expected, replacement) => {
+    const temp = enrollmentFile + '.' + crypto.randomUUID();
+    try {
+      fs.writeFileSync(temp, replacement, {flag: 'wx', mode: 0o600});
+      if (readEnrollment() !== expected) throw Error('Native enrollment changed during profile migration');
+      fs.renameSync(temp, enrollmentFile);
+    } finally { fs.rmSync(temp, {force: true}); }
+  };
   const settings = path.join(source,'system-settings.json');
   const settingsHash = () => {if(!fs.existsSync(settings))return null;canonical(settings);const stat=fs.lstatSync(settings);if(!stat.isFile()||stat.nlink!==1||stat.size>8*1024**2)throw Error('Original settings custody differs');return crypto.createHash('sha256').update(fs.readFileSync(settings)).digest('hex');};
   const digest = settingsHash(); let moved = false;
   const unchanged = () => {canonical(source);const stat=fs.lstatSync(source);if(stat.dev!==before.dev||stat.ino!==before.ino||settingsHash()!==digest)throw Error('Original environment profile changed; migration stopped');};
   return {source, settingsSha256:digest,
-    async commit() {unchanged();await assertStopped();unchanged();if(fs.existsSync(profile))throw Error('CLI profile appeared; original preserved');fs.renameSync(source,profile);moved=true;const stat=fs.lstatSync(profile);if(stat.dev!==before.dev||stat.ino!==before.ino)throw Error('Atomic profile migration custody differs');},
-    rollback() {if(moved&&!fs.existsSync(source)&&fs.existsSync(profile)){fs.renameSync(profile,source);moved=false;}},
+    async commit() {
+      unchanged(); await assertStopped(); unchanged();
+      if (fs.existsSync(profile) || readEnrollment() !== enrollment) throw Error('Profile or native enrollment changed during migration');
+      fs.renameSync(source, profile); moved = true;
+      const stat = fs.lstatSync(profile);
+      if (stat.dev !== before.dev || stat.ino !== before.ino) throw Error('Atomic profile migration custody differs');
+      if (relocatedEnrollment !== null) {
+        replaceEnrollment(enrollment, relocatedEnrollment);
+        enrollmentMoved = true;
+      }
+    },
+    rollback() {
+      if (moved && !fs.existsSync(source) && fs.existsSync(profile)) {
+        if (enrollmentMoved) replaceEnrollment(relocatedEnrollment, enrollment);
+        fs.renameSync(profile, source); moved = false; enrollmentMoved = false;
+      }
+    },
   };
 }
 

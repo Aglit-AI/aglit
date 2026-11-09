@@ -24,6 +24,7 @@ const generationRelative = path.relative(path.join(root, 'runtimes'), process.ex
 const generationLaunch = /^\d+\.\d+\.\d+-[A-Za-z0-9]{6}$/.test(generationRelative[0] || '') && generationRelative[1] === 'runtime';
 const installedLaunch = same(process.execPath.slice(0, initialRuntime.length + 1), initialRuntime + path.sep) || generationLaunch;
 const requested = process.argv.includes('--computer-use');
+export let scopedComputerUseRoot: string | null = null;
 // Mini Computer has a different, authenticated guest bootstrap and never adopts
 // a physical CLI receipt, including when launched from a shared runtime payload.
 if (!process.argv.includes('--aglit-mini-computer-cli') && (requested || installedLaunch)) {
@@ -108,4 +109,5 @@ if (!process.argv.includes('--aglit-mini-computer-cli') && (requested || install
     SERVER_PORT: String(ports[0]), REMOTE_ACCESS_SERVER_PORT: String(ports[1]), REMOTE_CHAT_PORT: String(ports[2]),
     REMOTE_WEBHOOK_PORT: String(ports[3]), ELECTRON_BRIDGE_PORT: String(ports[4]),
   });
+  if (identity) scopedComputerUseRoot = root;
 }
