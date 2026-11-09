@@ -448,12 +448,20 @@ async function waitPublishedPackages(packages, context, manifests) {
   need(Array.isArray(manifests) && manifests.length === packages.length && manifests.every((item,index) => item.version === packages[index].version), 'NPM_RUNTIME_PACK_BINDING');
   for (let attempt = 0; attempt < 60; attempt++) {
     context.assert(); const waiting = [];
-    for (const [index,item] of packages.entries()) {
-      const value = await registry.manifest(item.version);
-      if (!value) waiting.push(item);
-      else {
-        need(value.dist.integrity === item.integrity, 'NPM_RUNTIME_PUBLIC_INTEGRITY');
-        if (context.staging) require('./npm-package-release.cjs').registryMetadata({versions: {[value.version]: value}}, manifests[index], {integrity: item.integrity}, null);
+    // Read immutable metadata concurrently, with a bounded batch to avoid
+    // overwhelming the registry. All writes remain serialized.
+    for (let offset = 0; offset < packages.length; offset += 4) {
+      const batch = packages.slice(offset, offset + 4);
+      const results = await Promise.allSettled(batch.map(item => registry.manifest(item.version)));
+      context.assert();
+      for (const [index,result] of results.entries()) {
+        if (result.status === 'rejected') throw result.reason;
+        const item = batch[index], value = result.value;
+        if (!value) waiting.push(item);
+        else {
+          need(value.dist.integrity === item.integrity, 'NPM_RUNTIME_PUBLIC_INTEGRITY');
+          if (context.staging) require('./npm-package-release.cjs').registryMetadata({versions: {[value.version]: value}}, manifests[offset + index], {integrity: item.integrity}, null);
+        }
       }
     }
     if (!waiting.length) { context.assert(); return; }

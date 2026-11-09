@@ -64,7 +64,9 @@ function isIdleApprovalRun(run, gates = {}) {
 // compiler source namespace. No uncertain publication is eligible for this path.
 function canReplaceWindowsRunner(run, gates, currentNodes) {
   if(run.imported||run.historicalOnly||run.packagePath!=='packages/desktop-app'||
-    !currentNodes.some(node=>node.key==='windows/build'&&node.command==='windows:build'&&node.platform==='darwin')||
+    !currentNodes.some(node=>
+      node.key==='windows/build'&&node.command==='windows:build'&&node.platform==='darwin'||
+      node.key==='windows/staging'&&node.command==='deploy:staging'&&node.platform==='win32')||
     run.scriptDefinitions.build!=='node scripts/package-commands.cjs build')return false;
   const nodes=new Map(run.nodes.map(node=>[node.key,node]));
   if([...run.nodes,...currentNodes].some(node=>node.manualApproval===true&&
