@@ -131,6 +131,19 @@ class PhoneSync {
     events.dispatchEvent(new CustomEvent<PhoneSyncChange>('change', { detail: { employeeId, folders } }));
     this.schedule(500); return folders;
   }
+  private async reconcileRegisteredProjects(scope: MobileFolderSyncScope, before: PhoneFolder[], source: RuntimeApi.FolderSyncSettings, teamId?: string) {
+    // An omitted registry field means offline/partial authority, never deletion.
+    if(!source.registered_project_ids)return;
+    const registered=new Set(source.registered_project_ids);
+    const initial=new Map(before.filter(folder=>folder.account_group_id&&folder.team_id===teamId).map(folder=>[folder.id,JSON.stringify(configuration(folder))]));
+    await this.mutateConfiguration(async()=>{
+      const current=await this.configurationFolders(scope);
+      const retained=current.filter(folder=>!folder.account_group_id||folder.team_id!==teamId||registered.has(folder.account_group_id)||
+        initial.get(folder.id)!==JSON.stringify(configuration(folder)));
+      // Core removes the binding only; source bytes and recovery stay intact.
+      if(retained.length!==current.length)await this.engine.configure(scope,retained.map(configuration));
+    });
+  }
   private async metadata(records: { record: MobileFolderSyncRecord; shared: Folder }[]) {
     // Re-read configurations inside the same queue as Pause/Stop/Add, so an
     // earlier catalog read cannot re-enable or recreate a removed phone copy.
@@ -201,12 +214,14 @@ class PhoneSync {
       if (isMobileNativeRuntimeView()) {
         const employeeId = mobileNativeRuntimeEmployeeId();
         if (!employeeId) return;
+        const scope=this.scope(employeeId), initial=await this.configurationFolders(scope);
         const source = await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.GET_AGENT_FOLDER_SYNC, {
           input:{employeeId},signal:AbortSignal.timeout(20000),
         });
         this.check();
-        const configured = await this.configurationFolders(this.scope(employeeId));
-        for (const folder of source.folders) if (folder.enabled && folder.account_group_id && folder.connection) {
+        await this.reconcileRegisteredProjects(scope,initial,source);
+        const configured = await this.configurationFolders(scope);
+        for (const folder of source.folders) if (folder.enabled && folder.account_group_id && folder.connection && (!source.registered_project_ids || source.registered_project_ids.includes(folder.account_group_id))) {
           this.sourceFor(folder.connection.employee_id,folder);
           if (!knownProject(configured,folder)) await this.add(folder.connection.employee_id,folder,false);
         }
@@ -224,8 +239,7 @@ class PhoneSync {
         events.dispatchEvent(new Event('change')); return;
       }
       const target = remote();
-      // Registered account projects are followed by default; Settings remains
-      // available to pause an existing copy without automatic re-enablement.
+      // Registered account projects are followed by default.
       const roster = await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.LIST_AGENTS, {
         input:{},query:{deviceId:target.deviceId},signal:AbortSignal.timeout(15000),
       });
