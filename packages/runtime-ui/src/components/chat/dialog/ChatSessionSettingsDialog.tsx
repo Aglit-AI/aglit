@@ -16,6 +16,7 @@ import type { ToolSummaryItem } from '../shared/ToolSummaryRow';
 import type { SessionConfigSummary } from './SessionDetailsTab';
 import { SessionDetailsTab } from './SessionDetailsTab';
 import { SessionNameTab } from './SessionNameTab';
+import { SessionParticipantsTab } from './SessionParticipantsTab';
 import type { ProfileSecurityData, SessionProfilesSummary } from './SessionSecurityTab';
 
 // Re-export types for backwards compatibility
@@ -304,7 +305,9 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
 
         <section className="min-w-0 text-neutral-950">
           {selectedTab === 'participants' ? (
-            <div className="space-y-2">
+            <div className="space-y-4">
+              <SessionParticipantsTab key={`${deviceId}:${identity.employeeId}:${sessionId}`}
+                sessionId={sessionId} employeeId={identity.employeeId} deviceId={deviceId} taskId={identity.taskId} />
               {participants.length > 0 ? (
                 participants.map(participant => (
                   <div
@@ -337,11 +340,7 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
                     />
                   </div>
                 ))
-              ) : (
-                <div className="rounded-lg border border-neutral-200 bg-white p-4 text-center text-xs text-neutral-500">
-                  No additional participants are connected to this chat.
-                </div>
-              )}
+              ) : null}
             </div>
           ) : null}
           {selectedTab === 'approval' ? (
