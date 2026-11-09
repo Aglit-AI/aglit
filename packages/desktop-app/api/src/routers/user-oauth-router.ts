@@ -37,6 +37,7 @@ import { getInternalAdminEmail, isInternalAdminEmail } from '../utils/internal-a
 // TTL: 60 seconds (tokens are validated once per minute max)
 const TOKEN_VALIDATION_CACHE_TTL_MS = 60_000;
 let cachedAccessToken: { token: string; validatedAt: number } | null = null;
+const oauthValidationTransportBackoff = new WeakMap<FileStorageManager, { token: string; until: number }>();
 
 // Apple OAuth configuration
 const APPLE_CLIENT_ID = process.env.APPLE_CLIENT_ID || 'ai.aglit.signin'; // Services ID from Apple Developer Portal
@@ -3126,6 +3127,12 @@ export class UserOAuthRouter {
         return accessToken;
       }
 
+      const transportBackoff = oauthValidationTransportBackoff.get(storageManager);
+      if (provider === 'google' && transportBackoff?.token === accessToken &&
+          transportBackoff.until > Date.now() && session.session.isActive &&
+          Number.isFinite(Date.parse(session.tokens.expiresAt)) &&
+          Date.parse(session.tokens.expiresAt) > Date.now()) return accessToken;
+
       // If provider is Google, we can validate against their public API
       if (provider === 'google') {
         // Test if the token is valid by making a quick API call to Google
@@ -3140,8 +3147,11 @@ export class UserOAuthRouter {
           // active token while its persisted expiry is still in the future.
           // Explicit 400/401 responses below still require a successful refresh.
           const expiresAt = Date.parse(session.tokens.expiresAt);
-          return session.session.isActive && Number.isFinite(expiresAt) && expiresAt > Date.now()
-            ? accessToken : null;
+          if (!session.session.isActive || !Number.isFinite(expiresAt) || expiresAt <= Date.now()) return null;
+          // Sequential owner checks must not each repeat a five-second network
+          // outage. Re-read the original active identity and expiry on every call.
+          oauthValidationTransportBackoff.set(storageManager, { token: accessToken, until: Date.now() + 15000 });
+          return accessToken;
         }
 
         if (testResponse.ok) {

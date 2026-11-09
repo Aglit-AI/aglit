@@ -181,6 +181,10 @@ export function useOAuthRealtimeVoice(
             setAudioLevel(event.value);
             break;
           case 'output-level':
+            if (event.value > 0 && !observed.has('output-audio')) {
+              observed.add('output-audio');
+              reportDevVoice('output-audio', { provider: voiceSettings.chatProvider ?? 'codex', voice });
+            }
             outputLevelSeen.current = true;
             setOutputAudioLevel(event.value);
             break;
