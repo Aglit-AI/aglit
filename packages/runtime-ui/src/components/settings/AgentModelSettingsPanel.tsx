@@ -79,8 +79,8 @@ function DesktopAgentModelsSettings({ employeeId, providerSettings }: {
     <p className="text-sm text-neutral-500">Choose the provider and model for chats. <ExistingModelsLoginLink /></p>
     <ProviderModelSelector key={accountRevision} employeeId={employeeId} provider={provider} model={model}
       connectionId={connectionId} onConnectionChange={setConnectionId}
-      apiKeyControls={<AccountApiKeySettings key={provider} provider={provider} model={model} appearance="light" disabled={saving}
-        onSaved={() => { setAccountRevision(value => value + 1); setAttempt(value => value + 1); }} />}
+      apiKeyDisabled={saving} apiKeyControls={onClose => <AccountApiKeySettings provider={provider} model={model} appearance="light" disabled={saving} onCancel={onClose}
+        onSaved={() => { onClose(); setAccountRevision(value => value + 1); setAttempt(value => value + 1); }} />}
       showAccountControls={false} appearance="light" useModelProxy={useModelProxy} onModelProxyChange={setUseModelProxy} disabled={!ready || saving} onValidityChange={setValid} onChange={(nextProvider, nextModel) => {
         setProvider(nextProvider); setModel(nextModel); setMessage(null);
       }} />
@@ -88,7 +88,7 @@ function DesktopAgentModelsSettings({ employeeId, providerSettings }: {
     {error && <div role="alert" className="text-sm text-red-700">{error} {!ready && <button type="button" className="underline" onClick={() => setAttempt(value => value + 1)}>Try again</button>}</div>}
     {message && <p role="status" className="text-sm text-neutral-600">{message}</p>}
     <div className="flex flex-wrap items-center gap-3">
-    {localDesktop && <button type="button" className="rounded-xl border border-neutral-200 px-4 py-2 text-sm" onClick={() => setAccountsOpen(true)}>Switch account</button>}
+    {localDesktop && <button type="button" className="rounded-xl border border-neutral-200 px-4 py-2 text-sm" onClick={() => setAccountsOpen(true)}>Add Account</button>}
     <button type="button" className={customerSetupPrimaryButton} disabled={!ready || !valid || !provider || !model || saving}
       onClick={() => void save()}>{saving ? 'Saving…' : 'Save model'}</button>
     </div>

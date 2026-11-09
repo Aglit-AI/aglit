@@ -355,7 +355,7 @@ export function ProviderSetupDialog({ isOpen, onClose, accountSetupOnly=false, z
 
   const providerAuthAction = useMemo(() => {
     if (selectedProviderAuthenticated) {
-      return { mode: 'relogin' as const, label: 'Switch account' };
+      return { mode: 'relogin' as const, label: 'Add Account' };
     }
     return { mode: 'login' as const, label: 'Log in' };
   }, [selectedProviderAuthenticated]);
@@ -854,7 +854,7 @@ export function VisionProviderSetupDialog({ isOpen, onClose, accountSetupOnly = 
 
   const visionAuthAction = useMemo(() => {
     if (selectedVisionAuthenticated) {
-      return { mode: 'relogin' as const, label: 'Switch account' };
+      return { mode: 'relogin' as const, label: 'Add Account' };
     }
     return { mode: 'login' as const, label: 'Log in' };
   }, [selectedVisionAuthenticated]);
