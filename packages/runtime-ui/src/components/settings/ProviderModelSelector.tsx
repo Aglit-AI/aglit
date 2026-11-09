@@ -140,7 +140,7 @@ export function ProviderModelSelector({ employeeId, provider, model, onChange, c
     </div>
     </CustomerProviderModelSelection>
     {showAccountControls && (localDesktop ? <div className="space-y-1.5">
-      <button type="button" className="text-sm underline underline-offset-2" onClick={() => setAccountsOpen(true)}>Log in or switch provider account</button>
+      <button type="button" className="text-sm underline underline-offset-2" onClick={() => setAccountsOpen(true)}>Add Account</button>
       <ProviderSetupDialog accountSetupOnly initialProvider={provider === 'custom' ? undefined : provider ?? undefined} initialMode={provider === 'custom' ? 'custom' : 'builtin'} zIndex={100016} isOpen={accountsOpen} onClose={() => { setAccountsOpen(false); setAttempt(value => value + 1); }} />
     </div> : <p className="text-xs text-neutral-500">Add provider accounts in the desktop or mobile app on this mini computer.</p>)}
     {!loaded && failure !== scope && <p role="status" className="text-xs text-neutral-500">Checking available models…</p>}
