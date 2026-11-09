@@ -4,9 +4,6 @@ import type { RuntimeApi, ToolInput } from '@aglit-ai/types';
 import { p1_systemTools } from '../../generated/tool-client';
 
 type Values=Omit<Extract<ToolInput<'p1_system'>,{action:'get_agent_settings'|'update_agent_settings'}>,'action'|'employee_id'|'section'>;
-export type SharedMemoryMatch={path:string;match_line_number:number;content:string};
-export type SharedMemoryResult={matches?:SharedMemoryMatch[];partial?:boolean;truncated?:boolean;path?:string;content?:string;start_line_number?:number};
-export type AgentMemoryView=RuntimeApi.GetAgentCodexMemoriesOutput & {sharedMemorySupported?:boolean;shared?:SharedMemoryResult};
 export const AgentSettingsDeviceContext = createContext<string | undefined>(undefined);
 export const useAgentSettingsDeviceId = () => useContext(AgentSettingsDeviceContext);
 
@@ -17,13 +14,13 @@ type Responses={
   approvals:{success:boolean;employeeId:string;settings:{enableAutopilotByDefault:boolean;riskInstructions:string}};
   skills:RuntimeApi.GetAgentSkillOverviewOutput;
   skill:RuntimeApi.GetAgentSkillOverviewOutput;
-  memories:AgentMemoryView;
+  memories:RuntimeApi.GetAgentCodexMemoriesOutput;
 };
-export async function agentSettingsAction<S extends keyof Responses>(section:S,employeeId:string,values?:Values,deviceId?:string,readOnly=false):Promise<Responses[S]> {
+export async function agentSettingsAction<S extends keyof Responses>(section:S,employeeId:string,values?:Values,deviceId?:string):Promise<Responses[S]> {
   const result=await p1_systemTools.system(
-    {action:values&&!readOnly?'update_agent_settings':'get_agent_settings',employee_id:employeeId,section,...values},
-    values&&!readOnly?'Save agent settings':'Read agent settings',
-    {employeeId,deviceId,persistExecution:!!values&&!readOnly});
+    {action:values?'update_agent_settings':'get_agent_settings',employee_id:employeeId,section,...values},
+    values?'Save agent settings':'Read agent settings',
+    {employeeId,deviceId,persistExecution:!!values});
   if(!result.success||result.isError||!result.data||(result.data as {employeeId?:string}).employeeId!==employeeId)throw Error(result.error||'Agent settings unavailable');
   return result.data as unknown as Responses[S];
 }
@@ -32,11 +29,4 @@ export async function agentSettingsAction<S extends keyof Responses>(section:S,e
 export function useAgentSettingsAction() {
   const deviceId = useAgentSettingsDeviceId();
   return useCallback(<S extends keyof Responses>(section:S,employeeId:string,values?:Values) => agentSettingsAction(section,employeeId,values,deviceId),[deviceId]);
-}
-
-/** Shared documents use the same canonical read action and selected device. */
-export function useSharedMemoryAction() {
-  const deviceId=useAgentSettingsDeviceId();
-  return useCallback((employeeId:string,input:{memory_query?:string;memory_path?:string}) =>
-    agentSettingsAction('memories',employeeId,input,deviceId,true),[deviceId]);
 }
