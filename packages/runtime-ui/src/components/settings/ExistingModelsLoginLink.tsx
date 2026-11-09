@@ -21,6 +21,7 @@ function DesktopExistingModelsLoginLink() {
 
 /** Use the native capability even before a local computer is ready. */
 export function ExistingModelsLoginLink() {
+  const auth = useAuth();
   const [error, setError] = useState(false);
   const [, setAccountAvailability] = useState(0);
   useEffect(() => {
@@ -31,6 +32,7 @@ export function ExistingModelsLoginLink() {
     refresh();
     return () => window.removeEventListener('aglitNativeAccountAvailability', refresh);
   }, []);
+  if (!auth.isAuthResolved || auth.isAuthenticated || auth.isSigningIn) return null;
   const native = mobileNativeRuntimeBridge();
   const computers = getMobileComputersBridge();
   if (!native && !computers) return <DesktopExistingModelsLoginLink />;

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { Provider } from '@aglit-ai/types';
 import { ChevronDown } from 'lucide-react';
 import { createCustomEndpointState, modelCatalogUrl, readEndpointModels } from './custom-endpoint-config';
@@ -9,15 +9,17 @@ const endpoints = {
   grok: { name: 'Grok', url: 'https://api.x.ai/v1' },
 };
 
-export function AdvancedApiKeySettings({ disabled = false, appearance = 'dark', provider, model, onSaved }: {
+export function AccountApiKeySettings({ disabled = false, appearance = 'dark', provider, model, onSaved }: {
   disabled?: boolean; appearance?: 'light' | 'dark'; provider?: Provider | null; model?: string; onSaved(): void;
 }) {
   const [open, setOpen] = useState(false);
+  const [apiProvider, setApiProvider] = useState<'codex' | 'grok'>(provider === 'grok' ? 'grok' : 'codex');
+  useEffect(() => { if (!open) setApiProvider(provider === 'grok' ? 'grok' : 'codex'); }, [provider, open]);
   const [apiKey, setApiKey] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
-  const endpoint = provider === 'codex' || provider === 'grok' ? endpoints[provider] : null;
+  const endpoint = endpoints[apiProvider];
   const save = async () => {
     if (!endpoint || !apiKey.trim() || saving || disabled) return;
     setSaving(true); setError(null); setSaved(false);
@@ -33,13 +35,20 @@ export function AdvancedApiKeySettings({ disabled = false, appearance = 'dark', 
     } catch { setError('Couldn’t save this API key. Check it and try again.'); }
     finally { setSaving(false); }
   };
-  if (!endpoint) return null;
   return <div className="border-t border-neutral-500/20 pt-3">
     <button type="button" aria-expanded={open} disabled={disabled || saving}
       className="flex w-full items-center justify-between py-1 text-left text-sm disabled:opacity-50" onClick={() => setOpen(value => !value)}>
-      Advanced <ChevronDown aria-hidden="true" className={`h-4 w-4 ${open ? 'rotate-180' : ''}`} />
+      Add API key <ChevronDown aria-hidden="true" className={`h-4 w-4 ${open ? 'rotate-180' : ''}`} />
     </button>
     {open && <div className="mt-3 space-y-3">
+      <label className="block space-y-2 text-sm">API key provider
+        <select aria-label="API key provider" value={apiProvider} disabled={saving}
+          onChange={event => { setApiProvider(event.target.value as 'codex' | 'grok'); setApiKey(''); setError(null); setSaved(false); }}
+          className="block w-full rounded-lg border border-neutral-200 bg-white px-3 py-2 text-neutral-950">
+          <option value="codex">OpenAI</option><option value="grok">Grok</option>
+        </select>
+      </label>
+      <p className="text-xs text-neutral-500">Save once on this computer, then select the key through your model proxy on authorized devices.</p>
       <label className="block space-y-2 text-sm">API key
         <input type="password" autoComplete="off" spellCheck={false} value={apiKey} disabled={disabled || saving}
           onChange={event => { setApiKey(event.target.value); setSaved(false); setError(null); }}
