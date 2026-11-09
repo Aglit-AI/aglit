@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { createHash, createPublicKey, verify } from 'node:crypto';
 import type { RemoteClientSession } from '@aglit-ai/types';
 import { enrollmentData, type RemoteClientEnrollment } from '@aglit-ai/crypto/remote-client-enrollment';
@@ -12,6 +14,16 @@ const email = (value: string) => value.trim().toLowerCase();
 type Receipt = { version: 1; ownerId: string; sessionId: string; certificate: RemoteClientEnrollment };
 export type NativeMemoryEnrollmentFailure='client_binding'|'personal_team'|'roster'|'certificate'|'expired'|'owner_changed'|'receipt_missing'|'receipt_owner'|'lookup';
 type EnrollmentFailureObserver=(reason:NativeMemoryEnrollmentFailure)=>void;
+export function recordNativeMemoryEnrollmentRefresh(storage:FileStorageManager,stage:'client_instance'|'team'|'certificate'|'remember'|'complete'|`remember_${NativeMemoryEnrollmentFailure}`) {
+  try {
+    const directory=path.join(storage.userDataPath,'logs'),stat=fs.lstatSync(directory);
+    if(!stat.isDirectory()||stat.isSymbolicLink()||typeof process.getuid==='function'&&stat.uid!==process.getuid())return;
+    const file=path.join(directory,'native-memory-enrollment-refresh-v1.json');
+    if(fs.existsSync(file)){const prior=fs.lstatSync(file);if(!prior.isFile()||prior.isSymbolicLink()||prior.nlink!==1||typeof process.getuid==='function'&&prior.uid!==process.getuid())return;}
+    const at=Date.now(),temporary=file+'.'+process.pid+'.'+at+'.tmp';
+    fs.writeFileSync(temporary,JSON.stringify({version:1,pid:process.pid,stage,at}),{flag:'wx',mode:0o600});fs.renameSync(temporary,file);
+  }catch{ /* Closed diagnostics never affect authentication. */ }
+}
 
 /** Recheck the original certificate against today's Personal roster, never its
  * self-reported issuer or a generic viewer's account claim. The active session
@@ -53,11 +65,11 @@ export async function verifyPersonalMemoryClient(storage: FileStorageManager, se
  * enrollment succeeds. Optional delivery never changes authentication outcomes.
  * Persist only public signed evidence, not bearer tokens or private keys. */
 export async function rememberNativeMemoryClientEnrollment(storage: FileStorageManager,
-  session: RemoteClientSession, certificate: RemoteClientEnrollment | null) {
+  session: RemoteClientSession, certificate: RemoteClientEnrollment | null, failure?:EnrollmentFailureObserver) {
   try {
     if (!certificate || !session.sessionId) return;
     const owner = await currentModelOwner(storage);
-    if (!await verifyPersonalMemoryClient(storage,session,certificate,owner)) return;
+    if (!await verifyPersonalMemoryClient(storage,session,certificate,owner,Date.now(),undefined,failure)) return;
     await storage.put<Receipt>(database,key(session.sessionId),{
       version:1,ownerId:owner.ownerId,sessionId:session.sessionId,certificate,
     });
