@@ -106,6 +106,12 @@ for (const pattern of [
   if (!config.files.includes(pattern)) config.files.push(pattern);
 }
 if (process.env.AGLIT_GITHUB_RELEASE === '1' && process.env.AGLIT_GITHUB_RELEASE_PACKAGE === 'desktop-app') {
+  if (process.platform === 'win32' && process.arch === 'x64' && shouldBundleRuntimeTools) {
+    // The prepared npm bin already contains the pinned native Claude executable.
+    const firstMapping = config.files.findIndex(entry => typeof entry !== 'string');
+    config.files.splice(firstMapping < 0 ? config.files.length : firstMapping, 0,
+      '!**/node_modules/@anthropic-ai/claude-code-win32-x64/claude.exe');
+  }
   // Compiler caches and employee-bound control-plane schema inputs are not
   // customer runtime resources. Keep the generated client and tool schemas.
   for (const pattern of [
