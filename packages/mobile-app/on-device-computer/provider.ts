@@ -43,8 +43,9 @@ export const MOBILE_SESSION_TOOL_SCHEMA = {
     arguments: { type: 'object' },
   },
 };
-const MOBILE_PROJECT_ACTIONS = ['get_team_projects', 'initialize_project', 'rename_project'];
+const MOBILE_PROJECT_ACTIONS = ['get_team_projects', 'initialize_project', 'rename_project', 'remove_project'];
 const MOBILE_PROJECT_PROPERTIES = {
+  project_id: { type: 'string', format: 'uuid' },
   name: { type: 'string', minLength: 1, maxLength: 100 },
   path: { type: 'string', minLength: 1, maxLength: 4096 },
   team_id: { type: 'string', minLength: 1, maxLength: 128 },
@@ -62,6 +63,9 @@ const MOBILE_PROJECT_SCHEMAS = [
     } },
   { type: 'object', additionalProperties: false, required: ['action', 'path', 'name', 'x_aglit_ai_tool_reason'], properties: {
     ...MOBILE_PROJECT_PROPERTIES, action: { type: 'string', const: 'rename_project' },
+  } },
+  { type: 'object', additionalProperties: false, required: ['action', 'x_aglit_ai_tool_reason'], anyOf: [{required:['project_id']},{required:['path']}], properties: {
+    ...MOBILE_PROJECT_PROPERTIES, action: { type: 'string', const: 'remove_project' },
   } },
 ];
 export function mobileComputerInstructions(assistant: string, systemPrompt = '') {
@@ -743,7 +747,7 @@ export class MobileCodexAdapter {
           x_aglit_ai_tool_reason: { type: 'string', minLength: 1, maxLength: 240, description: 'Brief purpose of this action for the user, shown in its tool pill and approval.' },
         } };
       const titleTool = this.session?.setChatTitle || this.session?.projectTool ? [{ type: 'function', name: 'p1_system',
-        description: 'Read private SSH conventions with get_ssh_access, set this chat title with set_chat_title, or list/register/rename this employee\'s shared projects with get_team_projects/initialize_project/rename_project. Initialize with name or path; rename with existing path and name. Registered projects sync across devices by default. These project actions do not grant filesystem or shell access.',
+        description: 'Read private SSH conventions with get_ssh_access, set this chat title with set_chat_title, or list/register/rename this employee\'s shared projects with get_team_projects/initialize_project/rename_project/remove_project. Initialize with name or path; rename with existing path and name; remove with stable project_id or existing path. Removal stops account syncing and retains local files. Registered projects sync across devices by default. These project actions do not grant filesystem or shell access.',
         inputSchema: { oneOf: [
           ...(this.session?.setChatTitle ? [{ type: 'object', additionalProperties: false, required: ['action', 'title'], properties: {
             action: { type: 'string', const: 'set_chat_title' }, title: { type: 'string', minLength: 1, maxLength: 100 },
@@ -767,7 +771,7 @@ export class MobileCodexAdapter {
         // threads resumable through its supported rollout history.
         model, historyMode: 'legacy', sandbox: 'workspace-write', ephemeral: !this.session, approvalPolicy: 'never', environments: [],
         config: { 'features.default_mode_request_user_input': visible && Boolean(this.session?.requestUserInput) },
-        baseInstructions: (this.session?.instructions ?? mobileComputerInstructions(assistant, systemPrompt)) + (this.session?.workingDirectory ? `\nThis chat’s project directory in the phone mini computer is ${JSON.stringify(this.session.workingDirectory)}. Relative filesystem and terminal operations start there.\n` : '') + currentManagerContract + (visible && this.session?.projectTool ? '\nProject tools: use aglit.p1_system actions get_team_projects, initialize_project (name or path), and rename_project (existing path plus name). The current employee is implicit; all registered projects sync across devices by default. If an old persisted catalogue omits these actions, call mini_computer.local_tool with request_json encoding the session_tool envelope for tool p1_system and these arguments; include the usual outer risk score and tool reason. This calls the same account-authorized project handler.\n' : ''),
+        baseInstructions: (this.session?.instructions ?? mobileComputerInstructions(assistant, systemPrompt)) + (this.session?.workingDirectory ? `\nThis chat’s project directory in the phone mini computer is ${JSON.stringify(this.session.workingDirectory)}. Relative filesystem and terminal operations start there.\n` : '') + currentManagerContract + (visible && this.session?.projectTool ? '\nProject tools: use aglit.p1_system actions get_team_projects, initialize_project (name or path), rename_project (existing path plus name), and remove_project (stable project_id or existing path; local files retained). The current employee is implicit; all registered projects sync across devices by default. If an old persisted catalogue omits these actions, call mini_computer.local_tool with request_json encoding the session_tool envelope for tool p1_system and these arguments; include the usual outer risk score and tool reason. This calls the same account-authorized project handler.\n' : ''),
         dynamicTools: visible ? [...(this.session?.employeeTool || this.session?.taskTool || titleTool.length || todoTools.length ? [{ type: 'namespace', name: 'aglit', description: 'Chat and tasks saved on this phone', tools: [...titleTool, ...todoTools, ...(this.session?.employeeTool ? [{ type: 'function', name: 'p1_employee', description: this.session.employeeTool.description, inputSchema: toolInputSchema }] : []), ...(this.session?.taskTool ? [{ type: 'function', name: 'p1_task', description: this.session.taskTool.description, inputSchema: toolInputSchema }] : [])] }] : []), { type: 'namespace', name: 'mini_computer', description: 'This phone’s local computer', tools: [{
           type: 'function', name: 'local_tool', description: 'Use the on-device files and bounded terminal. Use mini_computer.browser for on-device browser actions.',
           inputSchema: { ...toolInputSchema, required: [...toolInputSchema.required, 'x_aglit_ai_risk_score'] },

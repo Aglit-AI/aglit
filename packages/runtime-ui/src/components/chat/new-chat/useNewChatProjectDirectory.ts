@@ -122,9 +122,10 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
     const visibility = () => { if (document.visibilityState !== 'hidden') void reload(); };
     const timer = setInterval(visibility, 30000);
     window.addEventListener('focus', focus);
+    window.addEventListener('aglit-projects-changed',focus);
     document.addEventListener('visibilitychange', visibility);
     window.addEventListener('aglitMobileAppStateChange', visibility);
-    return () => { current = false; unsubscribe(); clearInterval(timer); window.removeEventListener('focus', focus); document.removeEventListener('visibilitychange', visibility); window.removeEventListener('aglitMobileAppStateChange', visibility); };
+    return () => { current = false; unsubscribe(); clearInterval(timer); window.removeEventListener('focus', focus); window.removeEventListener('aglit-projects-changed',focus); document.removeEventListener('visibilitychange', visibility); window.removeEventListener('aglitMobileAppStateChange', visibility); };
   }, [scope, employeeId, deviceId, teamId, identity, persist, refresh]);
 
   const register = useCallback((next: string, version: number) => {

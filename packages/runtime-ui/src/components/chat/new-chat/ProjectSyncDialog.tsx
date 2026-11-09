@@ -1,3 +1,4 @@
+import { p1_systemTools } from '../../../generated/tool-client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { RuntimeApiEndpoint, type RuntimeApi } from '@aglit-ai/types';
 import { isMobileNativeRuntimeView } from '../../../api/private-native-runtime';
@@ -16,9 +17,10 @@ export function ProjectSyncDialog(props: Props) {
   </Dialog>;
   return <ConnectedProjectSyncDialog {...props} />;
 }
-function ConnectedProjectSyncDialog({ employeeId, teamId, teamName, path, onClose }: Props) {
+function ConnectedProjectSyncDialog({ employeeId, teamId, teamName, path, onClose, onSaved }: Props) {
   const [settings, setSettings] = useState<RuntimeApi.FolderSyncSettings>();
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
+  const [confirmRemoval,setConfirmRemoval]=useState(false);
   const lifetime = useRef(new AbortController());
   const load = useCallback(async (signal: AbortSignal) => {
     const result = await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.GET_AGENT_FOLDER_SYNC, { input: { employeeId }, ...(teamId ? { query: { teamId } } : {}), signal });
@@ -33,6 +35,17 @@ function ConnectedProjectSyncDialog({ employeeId, teamId, teamName, path, onClos
     return () => controller.abort();
   }, [load]);
   const folder = settings?.folders.find(value => value.local_path === path);
+  const remove=async()=>{
+    if(busy||!folder?.account_group_id)return;
+    const signal=lifetime.current.signal;setBusy(true);setError('');
+    try{
+      const result=await p1_systemTools.system({action:'remove_project',employee_id:employeeId,project_id:folder.account_group_id,...(teamId?{team_id:teamId}:{})},'UI: Remove project',
+        {employeeId,userInitiated:true,source:'user',userHidden:true,persistExecution:false});
+      if(signal.aborted)return;if(!result.success)throw Error('Could not remove project.');
+      window.dispatchEvent(new Event('aglit-projects-changed'));onSaved(false);onClose();
+    }catch(failure){if(!signal.aborted)setError(failure instanceof Error?failure.message:'Could not remove project.');}
+    finally{if(!signal.aborted)setBusy(false);}
+  };
   const synchronize = async (resolve: boolean) => {
     if (busy) return;
     const signal = lifetime.current.signal;
@@ -60,7 +73,13 @@ function ConnectedProjectSyncDialog({ employeeId, teamId, teamName, path, onClos
       {folder && <p role="status" className="text-sm">{folderSyncStatusLabels[folder.status]}{folder.message ? `: ${folder.message}` : ''}</p>}
       {!!folder?.conflict_paths?.length && <p className="text-xs leading-5 text-amber-800">Concurrent versions remain in recovery. Review this computer’s project files, then resolve to use those versions across the synced project.</p>}
       {(error || settings?.account_error) && <p role="alert" className="text-xs text-red-700">{error || settings?.account_error}</p>}
+      {confirmRemoval&&<div className="space-y-2 rounded-xl border border-neutral-200 p-3">
+        <p className="text-xs">Remove this project from your account on all devices? Local files and recovery copies are retained.</p>
+        <button type="button" className={button} disabled={busy} onClick={()=>void remove()}>Remove project from all devices</button>
+        <button type="button" className={button} disabled={busy} onClick={()=>setConfirmRemoval(false)}>Cancel</button>
+      </div>}
       <div className="flex flex-wrap gap-2">
+        {folder?.account_group_id&&<button type="button" className={button} disabled={busy||!!settings?.account_error} onClick={()=>setConfirmRemoval(true)}>Remove project</button>}
         <button type="button" className={button} disabled={busy || !folder?.enabled || !!settings?.account_error} onClick={() => void synchronize(false)}>Sync now</button>
         {!!folder?.conflict_paths?.length && <button type="button" className={button} disabled={busy || !folder.enabled || !!settings?.account_error} onClick={() => void synchronize(true)}>Resolve using this computer’s files ({Math.min(128, folder.conflict_paths.length)})</button>}
         <button type="button" className={button} disabled={busy} onClick={() => { setBusy(true); setError(''); const signal = lifetime.current.signal; void load(signal).catch(() => { if (!signal.aborted) setError('Couldn’t refresh sync settings.'); }).finally(() => { if (!signal.aborted) setBusy(false); }); }}>Refresh status</button>

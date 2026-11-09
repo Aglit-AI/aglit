@@ -1,3 +1,4 @@
+import { p1_systemTools } from '../../generated/tool-client';
 import { useEffect, useState } from 'react';
 import { isMobileNativeRuntimeView, mobileNativeRuntimeEmployeeId } from '../../api/private-native-runtime';
 import type { RuntimeApi } from '@aglit-ai/types';
@@ -7,6 +8,7 @@ export function PhoneFolderSyncSettings({ employeeId, folders, sourceInventoryKn
   const [available, setAvailable] = useState(phoneSyncAvailable);
   const [phone, setPhone] = useState<RuntimeApi.FolderSyncFolderView[]>([]);
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
+  const [confirmRemoval,setConfirmRemoval]=useState<string|null>(null);
   const load = async () => { setPhone(await (await phoneFolderSync()).list(employeeId)); setError(''); };
   useEffect(() => {
     let alive = true;
@@ -37,6 +39,7 @@ export function PhoneFolderSyncSettings({ employeeId, folders, sourceInventoryKn
       <button type="button" className={button} disabled={busy} onClick={() => void perform(load)}>Retry</button></div>}
     {rows.map(({ source, local }) => {
       const folder = source ?? { id: local!.id, name: local!.name, enabled: false };
+      const projectId=source?.account_group_id??local?.account_group_id;
       return <div key={folder.id} className="space-y-2 py-2">
         <p className="text-xs font-semibold">{folder.name}</p>
         {sourceInventoryKnown && !source && <p className="text-xs text-neutral-600">This computer is not currently sharing this folder. Its phone copy is retained.</p>}
@@ -48,7 +51,21 @@ export function PhoneFolderSyncSettings({ employeeId, folders, sourceInventoryKn
             <button type="button" className={button} disabled={busy || !local.enabled || (sourceInventoryKnown && !folder.enabled)} onClick={() => void perform(async () => { await (await phoneFolderSync()).run(); })}>Sync phone now</button>
             {!!local.conflict_paths?.length && <button type="button" className={button} disabled={busy || !local.enabled} onClick={() => void perform(async () => { await (await phoneFolderSync()).resolve(employeeId, local.id, local.conflict_paths!); })}>Resolve using this phone’s files</button>}
           </>}
+          {projectId && <button type="button" className={button} disabled={busy} onClick={()=>setConfirmRemoval(projectId)}>Remove project</button>}
         </div>
+        {projectId&&confirmRemoval===projectId&&<div className="space-y-2 rounded-xl border border-neutral-200 p-3">
+          <p className="text-xs">Remove this project from your account on all devices? Local files and recovery copies are retained.</p>
+          <button type="button" className={button} disabled={busy} onClick={()=>void perform(async()=>{
+            const targetEmployee=isMobileNativeRuntimeView()?mobileNativeRuntimeEmployeeId():employeeId;
+            if(!targetEmployee)throw Error('Original project employee unavailable');
+            const result=await p1_systemTools.system({action:'remove_project',employee_id:targetEmployee,project_id:projectId,...((source?.team_id??local?.team_id)?{team_id:source?.team_id??local?.team_id}:{})},'UI: Remove project',
+              {employeeId:targetEmployee,userInitiated:true,source:'user',userHidden:true,persistExecution:false});
+            if(!result.success)throw Error('Could not remove project.');
+            setConfirmRemoval(null);window.dispatchEvent(new Event('aglit-projects-changed'));
+            const service=await phoneFolderSync();await service.run();return service.list(employeeId);
+          })}>Remove project from all devices</button>
+          <button type="button" className={button} disabled={busy} onClick={()=>setConfirmRemoval(null)}>Cancel</button>
+        </div>}
       </div>;
     })}
     <p className="text-xs leading-5 text-neutral-500">Registered projects sync automatically across your devices. Remove a project to stop syncing it.</p>

@@ -317,7 +317,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
     if (!alive || signal?.aborted) throw Error('Project operation stopped');
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw Error('Project arguments required');
     const args = input as Record<string, unknown>;
-    if (!['get_team_projects', 'initialize_project', 'rename_project'].includes(String(args.action)) ||
+    if (!['get_team_projects', 'initialize_project', 'rename_project', 'remove_project'].includes(String(args.action)) ||
         args.employee_id !== undefined && args.employee_id !== store.employeeId) throw Error('Unsupported native project request');
     store.conversation(sessionId);
     const reply = await base.request({version:1,operationId:'executeAgentTool',pathParams:{employeeId:store.employeeId},query:{},body:{

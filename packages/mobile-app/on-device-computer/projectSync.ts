@@ -69,7 +69,7 @@ export function createMobileProjectSync(getContext: () => NativeDeviceAssetConte
     return value;
   };
   type Source = Awaited<ReturnType<typeof inventory>>;
-  async function projectSource(groupId: string | undefined, teamId: string | undefined, signal?: AbortSignal) {
+  async function projectSource(groupId: string | undefined, teamId: string | undefined, signal?: AbortSignal, strictTeam=false) {
     const context = getContext();
     const current = () => {
       const now = getContext();
@@ -83,8 +83,8 @@ export function createMobileProjectSync(getContext: () => NativeDeviceAssetConte
       try {
         const source = await inventory(device.id, teamId, signal);
         current();
-        let folder = groupId ? source.settings.folders.find(folder => folder.account_group_id === groupId) : undefined;
-        if (groupId && !folder && teamId) {
+        let folder = groupId ? source.settings.folders.find(folder => folder.account_group_id === groupId && (!strictTeam || folder.team_id === teamId)) : undefined;
+        if (groupId && !folder && teamId && !strictTeam) {
           const personal = await inventory(device.id, undefined, signal);
           current();
           folder = personal.settings.folders.find(folder => folder.account_group_id === groupId);
@@ -95,7 +95,7 @@ export function createMobileProjectSync(getContext: () => NativeDeviceAssetConte
     }
     throw Error('Connect to a verified computer to manage synced projects');
   }
-  async function manage(source: Source, deviceId: string, args: {action: 'initialize_project' | 'rename_project'; name: string; path?: string; team_id?: string},
+  async function manage(source: Source, deviceId: string, args: {action: 'initialize_project' | 'rename_project' | 'remove_project'; name?: string; path?: string; project_id?:string; team_id?: string},
     execution?: MobileEmployeeExecutionMetadata, signal?: AbortSignal) {
     source.current();
     if (signal?.aborted) throw Error('Project request cancelled');
@@ -160,6 +160,14 @@ export function createMobileProjectSync(getContext: () => NativeDeviceAssetConte
       const renamed = current.settings.folders.find(folder => folder.account_group_id === groupId);
       if (!renamed || renamed.name !== name) throw Error('Project rename could not be verified');
       return renamed;
+    },
+    async remove(groupId:string, execution?:MobileEmployeeExecutionMetadata, signal?:AbortSignal, teamId?:string){
+      if(!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(groupId))throw Error('Registered project required');
+      const {source,folder,deviceId}=await projectSource(groupId,teamId,signal,true);
+      if(!folder||folder.team_id!==teamId)throw Error('Choose a registered project in this team');
+      const saved=await manage(source,deviceId,{action:'remove_project',project_id:groupId,...(teamId?{team_id:teamId}:{})},execution,signal);
+      if(saved.project_id!==groupId||saved.sync_enabled!==false)throw Error('Project removal was not confirmed');
+      source.current();return {id:groupId,name:folder.name};
     },
     async list(employeeId:string, deviceId?:string, teamId?:string):Promise<RuntimeApi.FolderSyncSettings> {
       if (deviceId) {

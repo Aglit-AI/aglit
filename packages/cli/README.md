@@ -335,6 +335,7 @@ aglit projects register . --name "My project"
 cd ~/aglit-ai
 aglit projects init NewProject
 aglit projects rename NewProject --name RenamedProject
+aglit projects remove /absolute/path/to/project
 ```
 
 `aglit projects list [--team TEAM_ID] --json` lists shared projects and their local
@@ -374,3 +375,7 @@ Codex arguments after `codex` pass through directly, including `--help`, model
 options and commands. Select another installation before the command with
 `aglit --environment dev codex ...`. The command requires that profile's
 accepted complete native harness and uses its private memory backend.
+
+Explicit project removal
+
+Use `aglit projects remove DIRECTORY` or the project’s **Remove project** action to remove its account registration on all devices. Local files and recovery copies are retained. MCP clients use `p1_system` action `remove_project` with the stable `project_id` (or its exact local `path`) and optional `team_id`. Removing a filesystem directory while it is unavailable does not implicitly delete the account project.

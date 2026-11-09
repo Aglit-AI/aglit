@@ -371,7 +371,7 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
             const selectors = [(context as Record<string, unknown>).sessionId, (meta as Record<string, unknown>).sessionId, (meta as Record<string, unknown>).conversationSessionId, ...(name === 'p1_system' && values.action === 'stop_session' ? [values.sessionId] : [])].filter(value => value !== undefined && value !== 'hidden');
             if (new Set(selectors).size > 1) throw new Error('Tool session selectors disagree');
             const settingsControl=name==='p1_system'&&['get_account_server','inspect_account_server','set_account_server','sign_in_account_server','get_device_metadata','get_agent_settings','update_agent_settings','model_proxy_read','model_proxy'].includes(String(values.action));
-            const projectPreferences = name === 'p1_system' && ['get_project_preferences','get_team_projects','select_project','initialize_project','rename_project'].includes(String(values.action));
+            const projectPreferences = name === 'p1_system' && ['get_project_preferences','get_team_projects','select_project','initialize_project','rename_project','remove_project'].includes(String(values.action));
             const projectRead = name === 'p1_file' && values.action === 'browse';
             const projectSchemaRead = name === 'p1_system' && values.action === 'view_action_input_schema';
             if (!projectPreferences && !settingsControl && !projectRead && !projectSchemaRead && name !== 'p1_task' && (selectors.length === 0 || typeof selectors[0] !== 'string')) throw new Error('Todo chat session required');
@@ -391,7 +391,22 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
                 if (values.employee_id !== sessions.employeeId) throw Error('Foreign project employee denied');
                 if (values.action === 'select_project' && (typeof values.path !== 'string' || !values.path)) throw Error('Project directory required');
                 let folders = await options.computer.projectDirectories(values.team_id as string | undefined);
-                if (values.action === 'initialize_project' || values.action === 'rename_project') {
+                if(values.action==='remove_project'){
+                  const sync=options.employeeTool?.projectSync;
+                  if(!sync||!options.accountNamespace)throw Error('Link this computer to the native account first');
+                  const assertProjectOwner=await sync.acquireOwner(options.accountNamespace);admit(input);assertProjectOwner();
+                  const target=folders.find(folder=>values.project_id!==undefined?folder.id===values.project_id:folder.path===values.path);
+                  if(!target||values.path!==undefined&&values.path!==target.path)throw Error('Choose an exact registered project in this team');
+                  const controller=new AbortController(),cancel=()=>controller.abort();invalidationListeners.add(cancel);
+                  try{
+                    const execution={...(typeof args.x_aglit_ai_tool_reason==='string'?{toolReason:args.x_aglit_ai_tool_reason}:{}),...(typeof args.x_aglit_ai_risk_score==='number'?{riskScore:args.x_aglit_ai_risk_score}:{})};
+                    const removed=await sync.remove(target.id,execution,controller.signal,values.team_id as string|undefined);
+                    admit(input);assertProjectOwner();if(controller.signal.aborted)throw Error('Project operation stopped');
+                    folders=folders.filter(folder=>folder.id!==removed.id);options.projectsChanged?.();
+                    const projects=folders.filter(folder=>folder.enabled).map(folder=>folder.path);
+                    data={action:values.action,success:true,project_id:removed.id,project_name:removed.name,sync_enabled:false,selected:projects[0]??null,projects,team_projects:folders};
+                  }finally{invalidationListeners.delete(cancel);}
+                } else if (values.action === 'initialize_project' || values.action === 'rename_project') {
                   const sync = options.employeeTool?.projectSync;
                   if (!sync) throw Error('Sign in to synchronize projects');
                   if (!options.accountNamespace) throw Error('Link this computer to the native account first');

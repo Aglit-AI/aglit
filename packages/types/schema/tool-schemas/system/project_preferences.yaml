@@ -4,12 +4,19 @@ $defs:
     additionalProperties: false
     required: [action, employee_id]
     properties:
-      action: {type: string, enum: [get_project_preferences, select_project, get_team_projects, initialize_project, rename_project]}
+      action: {type: string, enum: [get_project_preferences, select_project, get_team_projects, initialize_project, rename_project, remove_project]}
       employee_id: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$'}
       team_id: {type: string, maxLength: 200}
+      project_id: {type: string, format: uuid, description: 'Stable registered project ID for explicit removal. Files and recovery copies are retained.'}
       path: {type: string, minLength: 1, maxLength: 4096, description: 'Absolute project directory on this employee computer. Initialization creates missing directories and enables account sync.'}
       name: {type: string, minLength: 1, maxLength: 100, description: 'Shared project display name. Initialization with only name creates the folder in this computer''s aglit-ai drive. Renaming preserves the project ID and local directory on every device.'}
     allOf:
+      - if:
+          properties: {action: {const: remove_project}}
+        then:
+          anyOf:
+            - required: [project_id]
+            - required: [path]
       - if:
           properties: {action: {enum: [select_project, rename_project]}}
         then: {required: [path]}
@@ -27,7 +34,7 @@ $defs:
     additionalProperties: false
     required: [action, success, projects]
     properties:
-      action: {type: string, enum: [get_project_preferences, select_project, get_team_projects, initialize_project, rename_project]}
+      action: {type: string, enum: [get_project_preferences, select_project, get_team_projects, initialize_project, rename_project, remove_project]}
       success: {type: boolean}
       project_id: {type: string}
       project_name: {type: string}

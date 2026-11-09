@@ -13,7 +13,8 @@ function commandGroups(positionals) {
     if (action === 'list' && positionals.length === 2) return ['projects-list'];
     if (['init','register'].includes(action) && positionals.length <= 3) return ['projects-register', argument || '.'];
     if (action === 'rename' && argument && positionals.length === 3) return ['projects-rename',argument];
-    throw Error('Use aglit projects list, projects init [DIRECTORY], or projects rename DIRECTORY --name NAME.');
+    if (action === 'remove' && argument && positionals.length === 3) return ['projects-remove',argument];
+    throw Error('Use aglit projects list, projects init [DIRECTORY], projects rename DIRECTORY --name NAME, or projects remove DIRECTORY.');
   }
   if (group === 'pipelines') {
     if (positionals.length === 2 && ['list','init','devices'].includes(action)) return [action === 'devices' ? 'pipelines' : 'pipelines-'+action];
