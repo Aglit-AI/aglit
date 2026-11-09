@@ -46,7 +46,7 @@ export async function userModelConnections(storage: FileStorageManager, expected
     endpoints: async () => { await assertOwner();const endpoints=await accountModelEndpoints(storage);await assertOwner();return endpoints; },
     local: async () => {
       const accounts = await readLocalModelConnections(owner.ownerId);
-      const endpoints = await customModelConnections({ assertOwner,ownerEmail:owner.email,
+      const endpoints = await customModelConnections({ assertOwner,ownerEmail:owner.email,ownerId:owner.ownerId,
         readEndpoints: async () => (await container.resolve(SystemSettingsService).getSettings()).providerSettings?.customEndpoints ?? [] });
       return [...accounts,...endpoints];
     },

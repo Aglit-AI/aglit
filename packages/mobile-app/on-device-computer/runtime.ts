@@ -292,6 +292,7 @@ export class OnDeviceComputer {
   }
   codexMemories() { return this.adapter.memories(); }
   sharedCodexMemories(input:{memory_query?:string;memory_path?:string}) {return this.adapter.sharedMemories(input);}
+  sharedCodexMemories(input:{memory_query?:string;memory_path?:string}) {return this.adapter.sharedMemories(input);}
   /** Original native settings only; never selected by a model namespace. */
   nativeMemorySharingState() { return this.adapter.nativeMemorySharingState(); }
   async prepareNativeMemorySharing(enabled=true) {

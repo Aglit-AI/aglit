@@ -1,3 +1,4 @@
+import { grokVoiceAccess } from '@aglit-ai/runtime-api/node/providers/voice-bridge/voice-access';
 import { createHash } from 'node:crypto';
 import type { RegisteredEndpoint } from '@aglit-ai/types';
 import type { LocalModelConnection } from '@aglit-ai/runtime-api/node/providers/model-connection-service';
@@ -7,12 +8,13 @@ import type { LocalModelConnection } from '@aglit-ai/runtime-api/node/providers/
 export async function customModelConnections(deps: {
   assertOwner(): Promise<unknown>;
   ownerEmail?: string;
+  ownerId?: string;
   readEndpoints(): Promise<RegisteredEndpoint[]>;
 }): Promise<LocalModelConnection[]> {
   await deps.assertOwner();
   const endpoints = await deps.readEndpoints();
   if (!Array.isArray(endpoints)) throw Error('Custom endpoint registry unavailable');
-  return endpoints.filter(endpoint => endpoint.id !== 'aglit-model-proxy' && endpoint.capabilities.includes('chat')).map((endpoint): LocalModelConnection => {
+  return Promise.all(endpoints.filter(endpoint => endpoint.id !== 'aglit-model-proxy' && endpoint.capabilities.includes('chat')).map(async (endpoint): Promise<LocalModelConnection> => {
     if (!/^[A-Za-z0-9._-]{1,140}$/.test(endpoint.id)) throw Error('Invalid saved endpoint');
     const url = new URL(endpoint.endpointUrl);
     if (!['http:','https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw Error('Invalid saved endpoint URL');
@@ -27,7 +29,15 @@ export async function customModelConnections(deps: {
     };
     const hasKey=Boolean(endpoint.headers?.some(header => header.isSecret || /^(authorization|x-api-key|api-key)$/i.test(header.name)));
     const provider=hasKey&&url.origin==='https://api.openai.com'?'codex':hasKey&&url.origin==='https://api.x.ai'?'grok':'custom';
-    return { id:'local:custom:'+endpoint.id, name:endpoint.name, kind:'local',
+    const authorization=endpoint.headers?.find(header=>header.name.toLowerCase()==='authorization')?.value;
+    const credential=provider==='grok'&&deps.ownerId&&authorization?.startsWith('Bearer ') ? {
+      ownerId:deps.ownerId,accountId:'local:custom:'+endpoint.id,provider:'xai' as const,baseUrl:'https://api.x.ai/v1',
+      apiKey:authorization.slice(7),models:models.map(model=>({id:model.id,gatewayModel:model.id})),
+    }:undefined;
+    const nativeVoice=credential ? await grokVoiceAccess(credential,signature) : false;
+    await live();
+    return { id:'local:custom:'+endpoint.id, name:endpoint.name, kind:'local', native_voice:nativeVoice,
+      ...(credential?{async readCredential(model:string){await live();if(!models.some(value=>value.id===model))throw Error('Custom endpoint model unavailable');return credential;}}:{}),
       ...(hasKey?{credentialInfo:{email:deps.ownerEmail??null,location:'system-settings:providerSettings.customEndpoints/'+endpoint.id+'/headers',kind:'api_key' as const}}:{}),
       available:endpoint.isHealthy !== false && models.length > 0,
       models:models.map(model => ({ id:model.id, name:model.displayName ?? model.id, provider, transport:'private-endpoint' })),
@@ -47,5 +57,5 @@ export async function customModelConnections(deps: {
         } catch(error) { await release(); throw error; }
       },
     };
-  });
+  }));
 }

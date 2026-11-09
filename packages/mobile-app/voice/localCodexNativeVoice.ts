@@ -1,4 +1,4 @@
-import { OPENAI_CODEX_REALTIME_VOICES, type RealtimeVoiceEvent } from '@aglit-ai/types';
+import { SUPPORTED_REALTIME_VOICES, type RealtimeVoiceEvent } from '@aglit-ai/types';
 import type { PrivateNativeRuntimeBridge } from '../../host-setup-shared/src/contracts/private-native-runtime';
 import { MobileCodexRealtimeVoice } from './mobileCodexRealtimeVoice';
 import type { NativeWebRTCModule } from './nativeRealtimeVoiceEnvironment';
@@ -21,7 +21,7 @@ export class LocalCodexNativeVoice {
   async start(ownerId: string, scope: Scope): Promise<void> {
     if (!/^[a-zA-Z0-9-]{1,80}$/.test(ownerId) || !scope.employeeId || !scope.sessionId ||
         scope.employeeId.length > 512 || scope.sessionId.length > 512 ||
-        !OPENAI_CODEX_REALTIME_VOICES.some(voice => voice === scope.voice)) throw new Error('Invalid native voice scope.');
+        !SUPPORTED_REALTIME_VOICES.some(voice => voice === scope.voice)) throw new Error('Invalid native voice scope.');
     if (this.active) throw new Error('Stop the current voice call before starting another.');
     const call: Call = { ownerId, scope, starting: Promise.resolve() };
     this.active = call;

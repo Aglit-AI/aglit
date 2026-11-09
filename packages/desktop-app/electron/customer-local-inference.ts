@@ -1,3 +1,4 @@
+import { grokVoiceAccess } from '@aglit-ai/runtime-api/node/providers/voice-bridge/voice-access';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
@@ -115,6 +116,7 @@ export async function createCustomerLocalInference(deps: {
             nativeVoice=codexVoicePlanEligible(plan);
           }
         }catch{/* Unknown token capabilities do not advertise voice. */}
+        if(deps.provider==='grok'&&sdk)nativeVoice=await grokVoiceAccess(nativeInferenceBinding(deps,bytes,view.models),revision);
       }finally{bytes.fill(0)}
       return {credentialInfo:{email,location:deps.credentialLocation??path.join(app.getPath('userData'),'protected-local-accounts','accounts',createHash('sha256').update(deps.ownerId).digest('hex'),deps.accountId+'.json')},id:connectionId,name:deps.provider+' account',kind:'local',available:view.models.length>0&&(expiresAt??Infinity)>Date.now(),accountRevision:revision,expiresAt,native_voice:nativeVoice,
         models:view.models.map(model=>({...model,provider:deps.provider})),async readCredential(model){await live();const current=await binding();if(!current.models.some(value=>value.id===model))throw unavailable();return current},async dispatch(request,signal){await live();const sessionId=randomUUID();ownerSessions.add(sessionId);

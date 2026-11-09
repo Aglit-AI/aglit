@@ -1,3 +1,14 @@
+/** Codex's RPC voice field is an enum. These transport aliases preserve the
+ * selected Grok voice without sending an unknown enum to the shared harness. */
+const grokWireVoices = Object.freeze({ eve: 'maple', ara: 'juniper', rex: 'breeze', sal: 'sol', leo: 'cove' });
+function codexVoiceWireName(voice) { return Object.hasOwn(grokWireVoices, voice) ? grokWireVoices[voice] : voice; }
+function grokVoiceFromCodexWire(voice) {
+  if (Object.hasOwn(grokWireVoices, voice)) return voice;
+  return Object.keys(grokWireVoices).find(value => grokWireVoices[value] === voice);
+}
+module.exports.codexVoiceWireName = codexVoiceWireName;
+module.exports.grokVoiceFromCodexWire = grokVoiceFromCodexWire;
+
 /** Account-bound Codex voice negotiation. Hosts own credentials and microphone capture. */
 function createCodexVoiceGateway(rpc, ready, supportedVoices, thread) {
   let closed = false;
@@ -50,7 +61,7 @@ function createCodexVoiceGateway(rpc, ready, supportedVoices, thread) {
           answer,
           rpc.request('thread/realtime/start', {
             threadId: call.threadId, transport: { type: 'webrtc', sdp: input.sdp },
-            outputModality: 'audio', voice: input.voice, version: 'v3',
+            outputModality: 'audio', voice: codexVoiceWireName(input.voice), version: 'v3',
             clientManagedHandoffs: false,
             initialItems: [{ role: 'developer', text:
               'You are connected to this same Codex chat and its computer tools. Delegate requests to use the browser, apps, files or terminal to the backing Codex agent in this thread. Report completed actions only from its actual tool results; retain its existing permissions and approvals.' +
@@ -99,7 +110,7 @@ function supportsCodexVoice(provider, nativeAvailable) {
 function codexVoicePlanEligible(plan) {
   return typeof plan === 'string' && ['plus', 'pro', 'prolite', 'pro_lite', 'team', 'business', 'enterprise', 'edu', 'ent26'].includes(plan);
 }
-module.exports = { createCodexVoiceGateway, supportsCodexVoice, codexVoicePlanEligible };
+module.exports = { createCodexVoiceGateway, supportsCodexVoice, codexVoicePlanEligible, codexVoiceWireName, grokVoiceFromCodexWire };
 
 /** Project speech from the native sideband; never dispatch tools from recognition text. */
 function createCodexVoiceTranscript(threadId, callId, publish, options = {}) {

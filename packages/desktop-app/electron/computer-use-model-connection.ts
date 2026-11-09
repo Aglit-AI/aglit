@@ -1,3 +1,5 @@
+import { discoveredGrokConnection } from '@aglit-ai/runtime-api/node/providers/discovered-grok-connection';
+import { nativeInferenceBinding } from './native-inference-binding';
 import { mountLocalModelConnection } from '@aglit-ai/runtime-api/node/providers/local-model-connections';
 import type { FileStorageManager } from '../api/src/services/core/file-storage-manager';
 import fs from 'node:fs';
@@ -145,6 +147,72 @@ async function codexCredentialInfo(home: string, assertOwner: () => Promise<unkn
   finally { bytes?.fill(0); }
 }
 
+type DiscoveredGrokAccount = { home: string; record: string; id: string; accountId: string };
+let grokDiscovery: { ownerId: string; sessionId: string; accounts: Map<string, { home: string; stop: AbortController; unmount(): void }> } | undefined;
+async function prepareComputerUseGrokConnections(storage: FileStorageManager, owner: { ownerId: string; sessionId: string }) {
+  const { currentModelOwner } = await import('../api/src/services/provider/user-model-connections');
+  if (grokDiscovery && (grokDiscovery.ownerId !== owner.ownerId || grokDiscovery.sessionId !== owner.sessionId)) {
+    for (const entry of grokDiscovery.accounts.values()) { entry.stop.abort(); entry.unmount(); }
+    grokDiscovery = undefined;
+  }
+  const discovery = grokDiscovery ??= { ownerId: owner.ownerId, sessionId: owner.sessionId, accounts: new Map() };
+  const assertOwner = async () => {
+    const current = await currentModelOwner(storage);
+    if (grokDiscovery !== discovery || current.ownerId !== owner.ownerId || current.sessionId !== owner.sessionId)
+      throw Error('Original Grok account owner changed');
+  };
+  await assertOwner();
+  // Only the native resolver and the original user's standard CLI home. No
+  // arbitrary-directory scan, credential import, login or permission mutation.
+  const homes = [PathManager.getProviderHomes().grok.configDir];
+  const examined = new Set<string>();
+  const found: DiscoveredGrokAccount[] = [];
+  for (const home of homes) {
+    let bytes: Buffer | undefined;
+    try {
+      bytes = await require('./computer-use-account-file.cjs').readComputerUseAccountCredential(home);
+      await assertOwner();
+      const value = JSON.parse(bytes!.toString('utf8'));
+      if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+      examined.add(home);
+      for (const [record, credential] of Object.entries(value) as [string, { key?: unknown; oidc_issuer?: unknown }][]) {
+        if (typeof credential?.key !== 'string' || credential.oidc_issuer !== 'https://auth.x.ai') continue;
+        const accountId = createHash('sha256').update(JSON.stringify([home, record])).digest('hex').slice(0, 24);
+        found.push({ home, record, accountId, id: 'local:grok:' + accountId });
+      }
+    } catch { await assertOwner(); }
+    finally { bytes?.fill(0); }
+  }
+  for (const [id, entry] of discovery.accounts) if (examined.has(entry.home) && !found.some(value => value.id === id)) {
+    entry.stop.abort(); entry.unmount(); discovery.accounts.delete(id);
+  }
+  for (const account of found) if (!discovery.accounts.has(account.id)) {
+    const stop = new AbortController();
+    const readBinding = async () => {
+      await assertOwner(); stop.signal.throwIfAborted();
+      const bytes = await require('./computer-use-account-file.cjs').readComputerUseAccountCredential(account.home);
+      let selected: Buffer | undefined;
+      try {
+        const credential = JSON.parse(bytes.toString('utf8'))[account.record];
+        if (!credential || credential.oidc_issuer !== 'https://auth.x.ai') throw Error('Original Grok account unavailable');
+        selected = Buffer.from(JSON.stringify({ [account.record]: credential }));
+        const result = nativeInferenceBinding({ ownerId: owner.ownerId, accountId: account.accountId, provider: 'grok' }, selected, []);
+        await assertOwner(); return result;
+      } finally { bytes.fill(0); selected?.fill(0); }
+    };
+    const read = discoveredGrokConnection({ ...owner, ...account, assertOwner, readBinding,
+      credentialLocation: path.join(account.home, 'auth.json'), signal: stop.signal,
+      python: getVenvPythonPath('litellm'), prepare: ensureModelPythonRuntime });
+    const unmount = mountLocalModelConnection(owner.ownerId, account.id, async () => {
+      try { return await read(); }
+      catch { await assertOwner(); return { id: account.id, name: 'Grok account', kind: 'local', available: false,
+        models: [], native_voice: false, credentialInfo: { email: null, location: path.join(account.home, 'auth.json') },
+        dispatch: async () => { throw Error('Original Grok account unavailable'); } }; }
+    }, stop.signal);
+    discovery.accounts.set(account.id, { home: account.home, stop, unmount });
+  }
+}
+
 type ImportedCodexAccount = { home: string; id: string; name: string; accountId: string };
 let current: { ownerId: string; sessionId: string; signature: string; lifetime: AbortController } | undefined;
 export async function prepareComputerUseModelConnections(storage: FileStorageManager) {
@@ -152,6 +220,7 @@ export async function prepareComputerUseModelConnections(storage: FileStorageMan
   const owner = await currentModelOwner(storage);
   const registration = await storage.get<{ userId: string }>('computer-use', 'registration-owner');
   if (registration && registration.userId !== owner.ownerId) throw Error('Original Computer Use owner required');
+  await prepareComputerUseGrokConnections(storage, owner);
   const imported = await readImportedCodexAccounts(storage, owner.ownerId);
   for (const account of await readKnownCodexAccounts()) if (!imported.some(value => value.id === account.id || value.home === account.home)) imported.push(account);
   const signature = JSON.stringify(imported);

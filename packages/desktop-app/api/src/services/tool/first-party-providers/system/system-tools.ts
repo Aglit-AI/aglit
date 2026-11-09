@@ -1,4 +1,5 @@
 import { projectPreferences } from '../../../provider/project-preferences';
+import { projectPreferencePrincipal } from '../../../provider/project-preference-resolution';
 import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import {accountServerController} from '../../../user/account-server-service';
 import { agentSettings } from '../../../provider/agent-settings';
@@ -520,10 +521,12 @@ export class SystemToolsProvider {
             try {
               const storage = container.resolve<FileStorageManager>('StorageManager');
               const owner = await currentModelOwner(storage);
+              let sharedMemoryOwner=false;
+              try {sharedMemoryOwner=projectPreferencePrincipal(owner,context).ownerId===owner.ownerId;} catch { /* Existing local-summary access remains unchanged. */ }
               const result = await agentSettings(storage,args,async()=>{
                 const current = await currentModelOwner(storage);
                 if(current.ownerId!==owner.ownerId || current.sessionId!==owner.sessionId) throw Error('Agent settings owner changed');
-              });
+              },sharedMemoryOwner);
               return {content:[{type:'text',text:JSON.stringify(result)}],_meta:{result}};
             } catch(error) {
               return this.createErrorResult(error instanceof Error ? error.message : 'Agent settings unavailable',{action:args.action});

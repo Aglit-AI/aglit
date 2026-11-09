@@ -542,7 +542,18 @@ export class MobileCodexAdapter {
     await native.writeMemory(this.selection?.().namespace ?? '', input.name, input.text, input.expectedText);
     if (generation !== connection.generation) throw new Error('Native account changed');
   }
-  async memories(): Promise<import('@aglit-ai/types').RuntimeApi.GetAgentCodexMemoriesOutput> {
+  async sharedMemories(input:{memory_query?:string;memory_path?:string}) {
+    const selected=this.selection?.();
+    if(selected?.provider!=='codex'||!selected.namespace||!selected.sharedModels?.memories)throw Error('Shared Codex memories unavailable');
+    const namespace=selected.namespace,models=selected.sharedModels,generation=connection.generation;
+    const controller=new AbortController();
+    const result=await models.memories.backend(input.memory_path===undefined?'search':'read',{version:1,query:input.memory_path===undefined?
+      {queries:[input.memory_query],path:null,max_results:50,context_lines:2}:{path:input.memory_path,max_lines:1000,max_tokens:20000}},controller.signal);
+    const current=this.selection?.();
+    if(connection.generation!==generation||current?.namespace!==namespace||current.sharedModels!==models)throw Error('Native memory account changed');
+    return {status:'available' as const,documents:[],sharedMemorySupported:true,shared:result};
+  }
+  async memories(): Promise<import('@aglit-ai/types').RuntimeApi.GetAgentCodexMemoriesOutput & {sharedMemorySupported?:boolean}> {
     this.bindSelection();
     if (connection.provider !== 'codex') return { status: 'unsupported', documents: [] };
     if (!native?.readMemories) return { status: 'unavailable', documents: [] };
@@ -552,7 +563,7 @@ export class MobileCodexAdapter {
     if (generation !== connection.generation) throw new Error('Native account changed');
     if (!result || !['available', 'empty', 'unavailable', 'unsupported'].includes(result.status) || !Array.isArray(result.documents) || result.documents.length > 32 ||
         result.documents.some(document => !document || Object.keys(document).sort().join(',') !== 'name,text' || typeof document.name !== 'string' || document.name.length > 256 || typeof document.text !== 'string' || document.text.length > 131072)) throw new Error('Native memory response unavailable');
-    return result;
+    return {...result,sharedMemorySupported:!!this.selection?.().sharedModels?.memories};
   }
 
   async authorize(model: string, signal: AbortSignal, onChallenge: (challenge: LoginChallenge | null) => void, forceLogin = false) {

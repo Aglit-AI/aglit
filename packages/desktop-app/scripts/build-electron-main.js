@@ -30,6 +30,7 @@ const entryPoints = {
   // only the fixed guest-service adapter, never these generation entrypoints.
   'customer-mac-guest-worker': path.join(electronDir, 'customer-mac-guest-worker.ts'),
   'customer-windows-guest-worker': path.join(electronDir, 'customer-windows-guest-worker.ts'),
+  'codex-peer-worker': path.resolve(packageDir, '../runtime-api/src/node/providers/voice-bridge/codex-peer-worker.ts'),
   'conversation-search-worker': path.resolve(packageDir, '../runtime-api/src/node/conversations/conversation-search-worker.ts'),
   main: path.join(electronDir, 'main.ts'),
   'runtime-supervisor': path.join(electronDir, 'runtime-supervisor.ts'),
@@ -93,6 +94,7 @@ const externalModules = [
   'electron',
   'original-fs',
   'better-sqlite3',
+  '@roamhq/wrtc',
   'fsevents',
   'get-windows',
   '@mapbox/node-pre-gyp',

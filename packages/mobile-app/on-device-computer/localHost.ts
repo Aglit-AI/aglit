@@ -19,7 +19,7 @@ import { NativeSessionStore, normalizeNativeHarnessEvents } from './sessionStore
 import { createMobileNativeRuntime, nativeRuntimeBase64, followNativeProject } from './nativeRuntime';
 import { bindNativeCodexAccount, isMobileCodexAccount, mobileComputerInstructions, mobileCodexVoiceRpc, mobileCodexVoicePlan } from './provider';
 import { createCodexVoiceGateway, createCodexVoiceTranscript, codexVoicePlanEligible, codexVoiceFailureMessage } from '@aglit-ai/runtime-api/provider/codex-voice';
-import { OPENAI_CODEX_REALTIME_VOICES } from '@aglit-ai/types';
+import { SUPPORTED_REALTIME_VOICES } from '@aglit-ai/types';
 import { RUNTIME_API_ROUTE_DEFS } from '@aglit-ai/types/generated/runtime-api-types';
 import type { PrivateNativeVoiceGateway } from '../../host-setup-shared/src/contracts/private-native-runtime';
 import { validateNativeInput } from './schemaValidation';
@@ -312,7 +312,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
   const base = createMobileNativeRuntime({
     projectsChanged: () => { for (const listener of projectSyncListeners) listener(); },
     voiceGeneration: () => mobileCodexVoiceRpc.generation,
-    accountNamespace: computerRef?.accountNamespace, employeeTool: employeeTools.get(key), computer: runtime, sessions: store, tasks, voiceAvailable: async () => { if (!runtime.state().provider_connected && !await runtime.providerStatus()) return false; return codexVoicePlanEligible(await mobileCodexVoicePlan(providerNamespace)); }, memories: () => runtime.codexMemories(), updateMemory: input => runtime.updateCodexMemory(input), updateName: (name,gender) => runtime.updateName(name,gender), updateSystemPrompt: prompt => runtime.updateSystemPrompt(prompt), settings: () => runtime.agentSettings(), updateApprovalSettings: settings => runtime.updateApprovalSettings(settings), updateSkillNotes: text => runtime.updateSkillNotes(text), models: () => runtime.providerModels(), modelSettings: () => runtime.modelSettings(), modelCatalog: (proxy, connectionId) => runtime.modelCatalog(proxy, connectionId), updateModelSelection: (provider, model, proxy) => runtime.updateModelSelection(provider, model, proxy), state: () => runtime.state(), validate: validateNativeInput, report });
+    accountNamespace: computerRef?.accountNamespace, employeeTool: employeeTools.get(key), computer: runtime, sessions: store, tasks, voiceAvailable: async () => { if (!runtime.state().provider_connected && !await runtime.providerStatus()) return false; return codexVoicePlanEligible(await mobileCodexVoicePlan(providerNamespace)); }, memories: () => runtime.codexMemories(), sharedMemories: input => runtime.sharedCodexMemories(input), updateMemory: input => runtime.updateCodexMemory(input), updateName: (name,gender) => runtime.updateName(name,gender), updateSystemPrompt: prompt => runtime.updateSystemPrompt(prompt), settings: () => runtime.agentSettings(), updateApprovalSettings: settings => runtime.updateApprovalSettings(settings), updateSkillNotes: text => runtime.updateSkillNotes(text), models: () => runtime.providerModels(), modelSettings: () => runtime.modelSettings(), modelCatalog: (proxy, connectionId) => runtime.modelCatalog(proxy, connectionId), updateModelSelection: (provider, model, proxy) => runtime.updateModelSelection(provider, model, proxy), state: () => runtime.state(), validate: validateNativeInput, report });
   const runProjectTool = async (sessionId: string, input: unknown, signal?: AbortSignal): Promise<Record<string, unknown>> => {
     if (!alive || signal?.aborted) throw Error('Project operation stopped');
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw Error('Project arguments required');
@@ -387,7 +387,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
         if (!voiceReady() || voiceCall !== call) throw new Error('Voice start was cancelled.');
         mark('thread-ready');
         call.owner = createCodexVoiceGateway(mobileCodexVoiceRpc,
-          () => voiceReady() && voiceCall === call, OPENAI_CODEX_REALTIME_VOICES, {
+          () => voiceReady() && voiceCall === call, SUPPORTED_REALTIME_VOICES, {
             voiceInstructions: 'You are connected to the user’s Aglit mini computer on this phone. When asked to use its browser, files or terminal, delegate the work to the backing Codex agent in this same chat, which has the mini_computer tools. Wait for its actual results before claiming an action completed. The mini computer browser is separate from other iPhone apps.',
             getThreadId: async () => {
               if (store.nativeThreadId(sessionId) !== threadId) throw new Error('The native chat changed.');

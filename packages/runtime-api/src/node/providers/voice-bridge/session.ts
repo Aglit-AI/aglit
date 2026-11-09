@@ -1,5 +1,4 @@
 import { resamplePcm16 } from './audio';
-import { answerCodexOffer, VoicePeerUnavailable } from './codex-peer';
 import { CodexSideband } from './codex-sideband';
 import { createClaudeUpstream, type ClaudeSpeech } from './providers/claude';
 import { createGeminiUpstream } from './providers/gemini';
@@ -25,13 +24,7 @@ export type TranslatedVoiceRequest = {
 export function translatedOfferResponse(provider: 'openai' | TranslatedVoiceProvider | undefined, sdp: string): { status: number; error: string } | null {
   if (!provider || provider === 'openai') return null;
   if (provider !== 'grok' && provider !== 'xai' && provider !== 'gemini' && provider !== 'claude') throw new Error('Unknown voice provider');
-  try {
-    answerCodexOffer(sdp);
-  } catch (error) {
-    if (error instanceof VoicePeerUnavailable) return { status: 503, error: error.message };
-    throw error;
-  }
-  throw new Error('Voice peer did not answer');
+  return { status: 503, error: 'The selected account has no configured translated voice transport.' };
 }
 
 export function connectTranslatedVoice(request: TranslatedVoiceRequest) {

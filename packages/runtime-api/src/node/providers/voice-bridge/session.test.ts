@@ -160,7 +160,7 @@ test('a translated provider does not invent an SDP answer or dial ChatGPT', asyn
     try {
       const response = await post(server.port, offer);
       assert.equal(response.status, 503);
-      assert.match(JSON.parse(response.body).error, /No WebRTC peer/);
+      assert.match(JSON.parse(response.body).error, /no configured translated voice transport/);
       assert.equal(response.body.includes('v=0'), false);
       assert.equal(server.accountReads(), 0);
     } finally { await server.close(); }

@@ -1,3 +1,4 @@
+import { PathManager } from '../../utils/path-manager';
 import { createServer } from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import type { FileStorageManager } from '../core/file-storage-manager';
@@ -55,6 +56,7 @@ export async function prepareUserModelConnectionBroker(storage: FileStorageManag
     return supplied.length === expected.length && timingSafeEqual(supplied, expected);
   };
   const realtime = createModelConnectionRealtimeBroker({ signal: lifetime.signal, authenticate: authenticated,
+    nodeExecutable: PathManager.getNodeExecutablePath(),
     account: async req => {
       await assertOwner();
       const id = req.headers['x-aglit-model-connection-id'];

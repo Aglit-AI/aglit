@@ -4,6 +4,7 @@ const path = require('path');
 const DEFAULT_PROVIDER_ENTRY_PACKAGES = [
   '@anthropic-ai/claude-code',
   '@openai/codex',
+  '@roamhq/wrtc',
   '@qwen-code/qwen-code',
   // Required at runtime for Anywhere Access tunnels and smoke checks.
   'cloudflared',
@@ -28,6 +29,7 @@ function normalizeTargetArch(arch) {
 
 function parsePlatformVariant(packageName) {
   const patterns = [
+    { prefix: '@roamhq/wrtc-', parse: suffix => { const [platform, arch] = suffix.split('-'); return platform && arch ? { platform, arch } : null; } },
     {
       prefix: '@openai/codex-',
       parse: suffix => {

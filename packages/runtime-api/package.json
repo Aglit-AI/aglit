@@ -229,7 +229,9 @@
   },
   "dependencies": {
     "@aglit-ai/crypto": "workspace:*",
-    "@aglit-ai/types": "workspace:*"
+    "@aglit-ai/types": "workspace:*",
+    "@roamhq/wrtc": "0.10.0",
+    "ws": "8.21.0"
   },
   "scripts": {
     "build:node": "tsc -p tsconfig.node.json",
@@ -237,6 +239,7 @@
   },
   "devDependencies": {
     "@types/node": "^20.19.39",
+    "@types/ws": "^8.18.1",
     "typescript": "^5.9.3"
   },
   "files": [

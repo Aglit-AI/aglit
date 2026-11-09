@@ -21,3 +21,6 @@ export function createCodexVoiceTranscript(threadId: string, callId: string,
 ): (message: { method?: string; params?: any }) => Promise<void> | undefined;
 export function codexVoiceMessage(threadId: string, transcript: CodexVoiceTranscript, timestamp?: Date | string): import('@aglit-ai/types').SessionMessage;
 export function codexVoiceFailureMessage(message?: string): string;
+
+export function codexVoiceWireName(voice: string): string;
+export function grokVoiceFromCodexWire(voice: string): string | undefined;

@@ -6,7 +6,7 @@ import type {
   UseVoiceServiceOptions,
   UseVoiceServiceResult,
 } from './voiceControls';
-import { selectEmployeeRealtimeVoice, OPENAI_CODEX_REALTIME_VOICE_CATALOG, type ProviderModelSettings } from '@aglit-ai/types';
+import { selectProviderRealtimeVoice, type ProviderModelSettings } from '@aglit-ai/types';
 import { useVoiceServiceStore } from '../stores/voiceServiceStore';
 
 // Stop the previous microphone synchronously before opening another chat's call.
@@ -148,9 +148,9 @@ export function useOAuthRealtimeVoice(
         ttsVoice: starting.ttsVoiceOverride ?? providerSettings?.ttsVoice,
       };
       // Reject unsupported preferences before acquiring microphone ownership.
-      let voice: ReturnType<typeof selectEmployeeRealtimeVoice>['voice'];
+      let voice: ReturnType<typeof selectProviderRealtimeVoice>['voice'];
       try {
-        voice = selectEmployeeRealtimeVoice(voiceSettings, OPENAI_CODEX_REALTIME_VOICE_CATALOG).voice;
+        voice = selectProviderRealtimeVoice(voiceSettings).voice;
       } catch (cause) {
         stop();
         setError(cause instanceof Error ? cause.message : 'Unable to read team voice.');
