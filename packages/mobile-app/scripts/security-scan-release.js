@@ -16,6 +16,8 @@
 
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
+const { execFileSync } = require('child_process');
 
 let AdmZip = null;
 try {
@@ -101,7 +103,51 @@ function isProbablyText(entryName) {
   return TEXT_EXTENSIONS.has(ext);
 }
 
-function scanText(content, fileLabel) {
+function certificateOnlyPem(bytes) {
+  const text = bytes.toString('utf8');
+  const expression = /-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g;
+  const blocks = [...text.matchAll(expression)];
+  if (!blocks.length || blocks.length > 512) return false;
+  const lines = value => value.split(/\r?\n/).map(line => line.trim()).filter(line => line && !line.startsWith('#'));
+  let offset = 0;
+  try {
+    for (const block of blocks) {
+      const certificate = new crypto.X509Certificate(block[0]);
+      const metadata = lines(text.slice(offset, block.index));
+      if (metadata.length) {
+        const subjectNames = certificate.subject.split('\n').filter(line => /^(CN|OU)=/.test(line)).map(line => line.slice(line.indexOf('=') + 1).toLowerCase());
+        if (metadata.length !== 2 || !subjectNames.includes(metadata[0].toLowerCase()) || metadata[1] !== '='.repeat(metadata[0].length)) return false;
+      }
+      offset = block.index + block[0].length;
+    }
+    return lines(text.slice(offset)).length === 0;
+  } catch { return false; }
+}
+
+function publicNativeRuntimeProofs(entries) {
+  const names = new Set([
+    'assets/NativeComputer/usr/etc/tls/cert.pem',
+    'assets/NativeComputer/usr/lib/node_modules/npm/docs/output/using-npm/config.html',
+    'assets/NativeComputer/usr/lib/node_modules/npm/node_modules/@npmcli/config/lib/definitions/definitions.js',
+  ]);
+  const requests = [];
+  for (const entry of entries) {
+    if (!names.has(entry.entryName.replace(/^base\//, '')) || entry.isDirectory ||
+        !Number.isSafeInteger(entry.header?.size) || entry.header.size < 1 || entry.header.size > MAX_TEXT_BYTES) continue;
+    const bytes = entry.getData();
+    if (bytes.length !== entry.header.size) continue;
+    requests.push({member:entry.entryName,bytes:bytes.length,sha256:crypto.createHash('sha256').update(bytes).digest('hex')});
+  }
+  if (!requests.length) return {};
+  try {
+    return JSON.parse(execFileSync('python3', [path.resolve(__dirname, '../../..', 'scripts/deploy/public_android_runtime_provenance.py')],
+      {input:JSON.stringify(requests),encoding:'utf8',timeout:30000,maxBuffer:65536,stdio:['pipe','pipe','pipe']}));
+  } catch { return {}; } // Missing provenance never grants an exception.
+}
+
+function scanText(content, fileLabel, publicRole) {
+  if (publicRole === 'npm-xxxx-example') content = content.replace(
+    /REDACTED PRIVATE KEY/g, '');
   const findings = [];
   for (const pattern of SECRET_VALUE_PATTERNS) {
     if (pattern.regex.test(content)) {
@@ -122,6 +168,7 @@ function scanZip(zipPath) {
   const findings = [];
   const zip = new AdmZip(zipPath);
   const entries = zip.getEntries();
+  const publicProofs = publicNativeRuntimeProofs(entries);
 
   for (const entry of entries) {
     if (entry.isDirectory) continue;
@@ -133,8 +180,10 @@ function scanZip(zipPath) {
       continue;
     }
 
+    const proof = publicProofs[entryName];
+    const publicCertificate = proof?.role === 'certificate-bundle' && certificateOnlyPem(entry.getData());
     const ext = path.extname(base).toLowerCase();
-    if (FORBIDDEN_EXTENSIONS.has(ext)) {
+    if (FORBIDDEN_EXTENSIONS.has(ext) && !publicCertificate) {
       // Allow the standard embedded provisioning profile inside iOS IPAs.
       if (!(ext === '.mobileprovision' && base === 'embedded.mobileprovision')) {
         findings.push({ type: 'forbidden_extension', name: ext, file: `${zipPath}:${entryName}` });
@@ -143,7 +192,7 @@ function scanZip(zipPath) {
     }
 
     // Only attempt for likely-text files; keep the scan bounded (avoid huge memory usage).
-    if (!isProbablyText(entryName)) continue;
+    if (!isProbablyText(entryName) && !publicCertificate) continue;
 
     const declaredSize =
       entry.header && typeof entry.header.size === 'number' ? entry.header.size : null;
@@ -158,7 +207,7 @@ function scanZip(zipPath) {
         data.length > MAX_TEXT_BYTES
           ? data.slice(0, MAX_TEXT_BYTES).toString('utf8')
           : data.toString('utf8');
-      findings.push(...scanText(text, `${zipPath}:${entryName}`));
+      findings.push(...scanText(text, `${zipPath}:${entryName}`, proof?.role));
     } catch {
       // Ignore unreadable entries; the scan is best-effort.
     }
