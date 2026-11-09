@@ -145,7 +145,7 @@ export function MobileProviderAccountSettings({ employeeId }: { employeeId: stri
         if (!state) return;
         await adapter.connectProvider({ provider: state.account.provider, source: 'new-login' });
         setModel(''); await loadLocal(state.account.provider);
-      })}>{busy ? 'Opening sign-in…' : connected ? 'Switch account' : 'Log in'}</button>}
+      })}>{busy ? 'Opening sign-in…' : connected ? 'Add Account' : 'Log in'}</button>}
     <button type="button" className={customerSetupPrimaryButton} disabled={busy || !valid} onClick={() => void run(async () => {
       const provider = useModelProxy ? 'codex' : localProvider as MobileOAuthProvider;
       await modelProxyAction({model_action:'select',employee_id:employeeId,provider,model_id:model,use_model_proxy:useModelProxy,connection_id:useModelProxy?connectionId:null});

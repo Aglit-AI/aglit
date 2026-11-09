@@ -20,16 +20,18 @@ interface Props {
   employeeId: string; provider: Provider | null; model: string; onChange(provider: Provider, model: string): void;
   connectionId?: string | null; onConnectionChange?(id: string | null): void;
   showAccountControls?: boolean; disabled?: boolean; appearance?: 'light' | 'dark'; onValidityChange?(valid: boolean): void;
-  apiKeyControls?: ReactNode;
+  apiKeyControls?: (onClose: () => void) => ReactNode; apiKeyDisabled?: boolean;
   useModelProxy?: boolean; onModelProxyChange?(enabled: boolean): void;
 }
 export function ProviderModelSelector({ employeeId, provider, model, onChange, connectionId = null, onConnectionChange,
-  disabled = false, appearance = 'dark', onValidityChange, useModelProxy = true, onModelProxyChange, showAccountControls = true, apiKeyControls }: Props) {
+  disabled = false, appearance = 'dark', onValidityChange, useModelProxy = true, onModelProxyChange, showAccountControls = true, apiKeyControls, apiKeyDisabled = false }: Props) {
   const { user } = useAuth();
   const settingsDeviceId = useAgentSettingsDeviceId();
   const agentSettingsAction = useAgentSettingsAction();
   const modelProxyAction = (args: Parameters<typeof executeModelProxyAction>[0]) => executeModelProxyAction(args,settingsDeviceId,employeeId);
   const [accountsOpen, setAccountsOpen] = useState(false);
+  const [addingApiKey, setAddingApiKey] = useState(false);
+  const canAddApiKey = Boolean(apiKeyControls || showAccountControls && !isMobileNativeRuntimeView());
   const localDesktop = !settingsDeviceId && !getRemoteRuntime().enabled && typeof window !== 'undefined' && typeof (window as unknown as { electronAPI?: { invoke?: unknown } }).electronAPI?.invoke === 'function';
   const settingsOpen = useSettingsStore(state => state.isOpen);
   const routeDeviceId = useRemoteScopeStore(state => state.deviceId), epoch = useRemoteScopeStore(state => state.cacheEpoch);
@@ -87,13 +89,13 @@ export function ProviderModelSelector({ employeeId, provider, model, onChange, c
     if (recommended) onChange(recommended.provider as Provider, recommended.id);
   }, [loaded, disabled, failure, scope, account, accounts, catalog, provider, model, useModelProxy, connectionId, onConnectionChange, onChange, onModelProxyChange]);
   const modelOptions = availableModels.map(value => ({ value: value.id, label: value.name ?? value.id }));
-  const valid = Boolean(loaded && failure !== scope && providerOptions.some(value => value.id === provider) && Boolean(result?.proxyingEnabled) &&
+  const valid = Boolean(!addingApiKey && loaded && failure !== scope && providerOptions.some(value => value.id === provider) && Boolean(result?.proxyingEnabled) &&
     (!accounts || account) && modelOptions.some(value => value.value === model));
   useEffect(() => { onValidityChange?.(valid); }, [valid, onValidityChange]);
   const labelClassName = `text-xs font-medium ${appearance === 'light' ? 'text-neutral-600' : 'text-slate-300'}`;
   return <div className="space-y-4">
     <CustomerProviderModelSelection providers={providerOptions} provider={provider}
-      disabled={disabled || !loaded} appearance={appearance} icon={id => <ProviderIcon provider={id} />}
+      disabled={disabled || !loaded || addingApiKey} appearance={appearance} icon={id => <ProviderIcon provider={id} />}
       models={availableModels.map(value => ({ ...value, name: value.name ?? value.id }))} model={model}
       onModelChange={id => { const selected = availableModels.find(value => value.id === id); if (selected) onChange(selected.provider as Provider, id); }}
       onProviderChange={id => {
@@ -109,11 +111,13 @@ export function ProviderModelSelector({ employeeId, provider, model, onChange, c
         onChange(id as Provider, selected?.models.some(value => value.provider === id && value.id === model) ? model : next?.id ?? '');
       }}>
     <div className="space-y-2" role="group" aria-label="Account/API Key"><label className="block space-y-1.5"><span className={labelClassName}>Account/API Key</span>
-      <select value={account?.id ?? ''} disabled={disabled || !loaded || !onConnectionChange}
+      <select value={addingApiKey ? '__add_api_key__' : account?.id ?? ''} disabled={canAddApiKey ? apiKeyDisabled : disabled || !loaded || !onConnectionChange}
         aria-label="Provider account"
         className={'block w-full rounded-xl border px-3 py-2 text-sm ' + (appearance === 'light' ? 'border-neutral-200 bg-white text-neutral-950' : 'border-slate-600 bg-slate-900 text-slate-100')}
         onChange={event => {
           const id = event.target.value;
+          if (id === '__add_api_key__') { setAddingApiKey(true); return; }
+          setAddingApiKey(false);
           const selected = accountOptions.find(value => value.id === id); if (!selected) return;
           const proxy = true;
           onModelProxyChange?.(proxy);
@@ -122,15 +126,17 @@ export function ProviderModelSelector({ employeeId, provider, model, onChange, c
             selected.models.find(value => value.provider === provider) ?? selected.models[0];
           onChange((next?.provider ?? provider ?? 'codex') as Provider, next?.id ?? '');
         }}>
+        {canAddApiKey && <option value="__add_api_key__">Add API key…</option>}
         <option value="" disabled>Select an account</option>
         {[...new Map([...(account ? [account] : []), ...accountOptions].map(value => [value.id, value])).values()]
           .map(value => <option key={value.id} value={value.id}>{value.name}</option>)}
       </select>
     </label>
-    {account?.available && account.native_voice === true && account.models.some(value => value.provider === provider) &&
+    {!addingApiKey && account?.available && account.native_voice === true && account.models.some(value => value.provider === provider) &&
       <p role="status" className={appearance === 'light' ? 'text-xs text-emerald-700' : 'text-xs text-emerald-300'}>Voice supported</p>}
-    {apiKeyControls ?? (showAccountControls && !isMobileNativeRuntimeView() && <AccountApiKeySettings key={provider} appearance={appearance} provider={provider} model={model}
-      onSaved={() => setAttempt(value => value + 1)} />)}
+    {addingApiKey && (apiKeyControls ? apiKeyControls(() => setAddingApiKey(false)) :
+      <AccountApiKeySettings appearance={appearance} provider={provider} model={model} disabled={apiKeyDisabled}
+        onCancel={() => setAddingApiKey(false)} onSaved={() => { setAddingApiKey(false); setAttempt(value => value + 1); }} />)}
     </div>
     </CustomerProviderModelSelection>
     {showAccountControls && (localDesktop ? <div className="space-y-1.5">

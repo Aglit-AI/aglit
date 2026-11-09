@@ -1,6 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { Provider } from '@aglit-ai/types';
-import { ChevronDown } from 'lucide-react';
 import { createCustomEndpointState, modelCatalogUrl, readEndpointModels } from './custom-endpoint-config';
 import { saveCustomChatEndpoint } from './save-custom-chat-endpoint';
 
@@ -9,12 +8,10 @@ const endpoints = {
   grok: { name: 'Grok', url: 'https://api.x.ai/v1' },
 };
 
-export function AccountApiKeySettings({ disabled = false, appearance = 'dark', provider, model, onSaved }: {
-  disabled?: boolean; appearance?: 'light' | 'dark'; provider?: Provider | null; model?: string; onSaved(): void;
+export function AccountApiKeySettings({ disabled = false, appearance = 'dark', provider, model, onSaved, onCancel }: {
+  disabled?: boolean; appearance?: 'light' | 'dark'; provider?: Provider | null; model?: string; onSaved(): void; onCancel?(): void;
 }) {
-  const [open, setOpen] = useState(false);
   const [apiProvider, setApiProvider] = useState<'codex' | 'grok'>(provider === 'grok' ? 'grok' : 'codex');
-  useEffect(() => { if (!open) setApiProvider(provider === 'grok' ? 'grok' : 'codex'); }, [provider, open]);
   const [apiKey, setApiKey] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -35,12 +32,8 @@ export function AccountApiKeySettings({ disabled = false, appearance = 'dark', p
     } catch { setError('Couldn’t save this API key. Check it and try again.'); }
     finally { setSaving(false); }
   };
-  return <div className="border-t border-neutral-500/20 pt-3">
-    <button type="button" aria-expanded={open} disabled={disabled || saving}
-      className="flex w-full items-center justify-between py-1 text-left text-sm disabled:opacity-50" onClick={() => setOpen(value => !value)}>
-      Add API key <ChevronDown aria-hidden="true" className={`h-4 w-4 ${open ? 'rotate-180' : ''}`} />
-    </button>
-    {open && <div className="mt-3 space-y-3">
+  return <div className="space-y-3">
+    <div className="text-sm font-medium">Add API key</div>
       <label className="block space-y-2 text-sm">API key provider
         <select aria-label="API key provider" value={apiProvider} disabled={saving}
           onChange={event => { setApiProvider(event.target.value as 'codex' | 'grok'); setApiKey(''); setError(null); setSaved(false); }}
@@ -56,8 +49,8 @@ export function AccountApiKeySettings({ disabled = false, appearance = 'dark', p
       </label>
       <button type="button" disabled={disabled || saving || !apiKey.trim()} onClick={() => void save()}
         className="rounded-lg border border-neutral-400 px-3 py-2 text-sm disabled:opacity-40">{saving ? 'Saving…' : 'Save API key'}</button>
+      {onCancel && <button type="button" disabled={saving} onClick={onCancel} className="ml-3 text-sm underline disabled:opacity-40">Cancel</button>}
       {error && <p role="alert" className="text-xs text-red-600">{error}</p>}
       {saved && <p role="status" className="text-xs text-emerald-600">API key saved.</p>}
-    </div>}
   </div>;
 }
