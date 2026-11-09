@@ -72,7 +72,7 @@ export function createCodexNativeVoiceHandler(storage: FileStorageManager, stop:
               requirePersistedScope: true });
           }
           await assertAuthorized();
-          return invokeSession({ employeeId, sessionId, query: '', provider: 'codex',
+          return invokeSession({ employeeId, sessionId, query: '',
             voiceMode: true, recordUserMessage: false, suppressUserMessageLog: true,
             ...(history ? { codexResumeSessionId: history.binding.threadId } : {}),
             returnAfterStart: true, signal });
