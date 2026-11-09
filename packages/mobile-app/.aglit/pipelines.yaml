@@ -54,6 +54,7 @@ stages:
           command: build:staging:ios
           runner:
             platform: darwin
+            employeeId: 39469cef-b153-4de8-8975-ef881ec5c4ee
           retry: automatic
         - id: testflight
           name: Staging TestFlight
@@ -63,12 +64,14 @@ stages:
               url: https://appstoreconnect.apple.com/apps/6831792164/testflight
           runner:
             platform: darwin
+            employeeId: 39469cef-b153-4de8-8975-ef881ec5c4ee
       ios:
         - id: build
           name: Build
           command: build:ios
           runner:
             platform: darwin
+            employeeId: 39469cef-b153-4de8-8975-ef881ec5c4ee
           retry: automatic
         - id: testflight
           name: TestFlight
@@ -349,6 +352,8 @@ stages:
             - id: verify-production
               name: Store approval and publication
               command: deploy:verify-production
+              runner:
+                platform: darwin
               retry: automatic
       android:
         - id: build
@@ -356,6 +361,7 @@ stages:
           command: build:android
           runner:
             platform: darwin
+            employeeId: 904b8eea-ec3b-4dc8-aa45-73bbb6be4610
           retry: automatic
         - id: internal
           name: Internal testing
@@ -619,5 +625,7 @@ stages:
             - id: verify-production
               name: Store approval and publication
               command: deploy:verify-production
+              runner:
+                platform: darwin
               retry: automatic
           retry: automatic
