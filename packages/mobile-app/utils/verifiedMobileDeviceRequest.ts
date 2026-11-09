@@ -110,8 +110,10 @@ export async function performVerifiedMobileDeviceRequest(
   if (!session?.sessionToken || !session.serverPublicKey) throw denied('verified_device_session_required', 401);
   if (session.verifiedAccountId !== context.accountId ||
       !/^[0-9a-f]{64}$/.test(session.verifiedIdentityFingerprint ?? '')) throw denied('verified_device_session_required');
+  // Identity fingerprints are public, non-authenticated pins. Read physically through
+  // Expo's existing sync API to avoid the shared serial AsyncFunction queue.
   const pin = await measured('before-pin',async()=>{
-    const value=await SecureStore.getItemAsync(mobileDeviceIdentityStorageKey(context.accountId!, deviceId));
+    const value=SecureStore.getItem(mobileDeviceIdentityStorageKey(context.accountId!, deviceId));
     assertCurrent();if(value!==session.verifiedIdentityFingerprint)throw denied('verified_device_session_required');return value;
   });
   const transportUrl = new URL(request.path, context.runtimeBaseUrl).toString();
@@ -172,7 +174,7 @@ export async function performVerifiedMobileDeviceRequest(
     });
     assertCurrent();
     await measured('after-pin',async()=>{
-      if(await SecureStore.getItemAsync(mobileDeviceIdentityStorageKey(context.accountId!, deviceId))!==pin)throw denied('native_asset_scope_changed');
+      if(SecureStore.getItem(mobileDeviceIdentityStorageKey(context.accountId!, deviceId))!==pin)throw denied('native_asset_scope_changed');
       assertCurrent();
     });
     assertCurrent();
