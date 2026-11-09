@@ -71,10 +71,7 @@ function validateSnapshot(snapshot) {
     }).sort((a, b) => a.deviceId.localeCompare(b.deviceId));
 }
 /** No listener, process environment changes, or model-facing tool registration. */
-function createCodexNativeMemoryBackend(authority, options) {
-    // Trusted mobile factory configuration, never a model/tool argument.
-    if (options !== undefined && (!isRecord(options) || Object.keys(options).some(key => key !== 'snapshotTimeoutMs') || options.snapshotTimeoutMs !== 10000))
-        throw Error('Unsupported native memory authority configuration');
+function createCodexNativeMemoryBackend(authority) {
     return async (tool, body, parentSignal) => {
         if (!isRecord(body) || body.version !== 1)
             throw Error('Unsupported native memory backend version');
@@ -94,16 +91,12 @@ function createCodexNativeMemoryBackend(authority, options) {
             abort.signal.addEventListener('abort', stop, { once: true });
             if (abort.signal.aborted)
                 stop();
-            deadline = setTimeout(() => abort.abort(), options?.snapshotTimeoutMs ?? 3000);
+            deadline = setTimeout(() => abort.abort(), 3000);
         });
         const bounded = (pending) => Promise.race([pending, expired]);
         try {
             const snapshot = await bounded(authority.snapshot(abort.signal));
             const peers = validateSnapshot(snapshot);
-            if (options?.snapshotTimeoutMs) {
-                clearTimeout(deadline);
-                deadline = setTimeout(() => abort.abort(), 3000);
-            }
             memoryPhase = 'initial-authority';
             await bounded(authority.assertCurrent(snapshot, abort.signal));
             if (tool === 'read') {
