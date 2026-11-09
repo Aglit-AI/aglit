@@ -460,7 +460,15 @@ class FolderSyncCore {
     }
     return null;
   }
-  async missingBlock(record,context) {
+  async emptySeedBlockIndex(context) {
+    if(!context.receipt.initializing||!context.receipt.seeded)return null;
+    if((await fs.readdir(context.root)).length)return null;
+    // Only cache absence, never trust a filename as verified content. A file
+    // arriving after this snapshot can simply be requested again next round.
+    return new Set(await fs.readdir(context.location.blocks));
+  }
+  async missingBlock(record,context,index) {
+    if(index===undefined)index=await this.emptySeedBlockIndex(context);
     const signature=context.document.heads()+'\0'+JSON.stringify(record.folder.excludes);
     let needed=this.neededBlocks.get(context.location.blocks);
     if(needed?.signature!==signature){
@@ -473,17 +481,18 @@ class FolderSyncCore {
     }
     while(needed.cursor<needed.hashes.length){
       const digest=needed.hashes[needed.cursor];
-      if(!this.availableBlocks.has(path.join(context.location.blocks,digest))&&!await this.readBlock(context,digest))return digest;
+      if(!this.availableBlocks.has(path.join(context.location.blocks,digest))&&((index&&!index.has(digest)&&!context.document.block(digest))||!await this.readBlock(context,digest)))return digest;
       needed.cursor++;
     }
     return null;
   }
   async missingBlocks(record,context) {
-    if(!await this.missingBlock(record,context))return [];
+    const index=await this.emptySeedBlockIndex(context);
+    if(!await this.missingBlock(record,context,index))return [];
     const needed=this.neededBlocks.get(context.location.blocks),result=[];
     for(let i=needed.cursor;i<needed.hashes.length&&result.length<256;i++){
       const digest=needed.hashes[i];
-      if(!this.availableBlocks.has(path.join(context.location.blocks,digest))&&!await this.readBlock(context,digest))result.push(digest);
+      if(!this.availableBlocks.has(path.join(context.location.blocks,digest))&&((index&&!index.has(digest)&&!context.document.block(digest))||!await this.readBlock(context,digest)))result.push(digest);
     }
     return result;
   }
