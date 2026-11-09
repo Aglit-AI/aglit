@@ -79,6 +79,11 @@ print(json.dumps({'name':p.get('Name'),'expiry':str(p.get('ExpirationDate')),'de
   if(!identities.toLowerCase().includes(config.certificateSha1.toLowerCase()))throw Error('Original local distribution signing identity unavailable');
   return {...config,bundleId,bundleIds:{app:bundleId,notificationService:bundles[1],voiceLiveActivity:bundles[2]},hasDistributionProfiles:true,distributionProfiles:profiles,distributionCertificate:config.certificateSha1.toUpperCase()};
 }
+// Cache ownership is operator policy, not frozen application source. Older
+// source snapshots must not restore an obsolete per-source compiler pool.
+function acquireStagingCompilerCache(ios,env) {
+  return require('./ios-native-compiler-cache.cjs').acquireCompilerCache(ios,env);
+}
 async function run(action,output,registration,signingFile) {
   if(process.platform!=='darwin'||!['archive','build','export'].includes(action))throw Error('Native macOS build or export action required');
   const candidate=inspect(output,registration), signing=action==='archive'?null:signingConfiguration(signingFile);
@@ -101,7 +106,7 @@ async function run(action,output,registration,signingFile) {
     try {args=require(path.join(source,'scripts/mobile/device-native-inputs.cjs')).prepareDeviceNativeInputs(source);}
     finally {for(const key of Object.keys(process.env))if(!Object.hasOwn(nativeEnvironment,key))delete process.env[key];Object.assign(process.env,nativeEnvironment);}
     const nativeInputs=nativeInputProof(args);
-    const cache=require(path.join(source,'packages/mobile-app/scripts/ios-native-compiler-cache.cjs')).acquireCompilerCache(ios,env);
+    const cache=acquireStagingCompilerCache(ios,env);
     try{
       execFileSync('xcodebuild',['archive','-workspace','AglitAI.xcworkspace','-scheme','AglitAI','-configuration','Release','-sdk','iphoneos','-destination','generic/platform=iOS','-derivedDataPath',cache.directory,'-archivePath',archive,'-jobs','1','CODE_SIGNING_ALLOWED=NO','CODE_SIGNING_REQUIRED=NO','CODE_SIGN_IDENTITY=','CURRENT_PROJECT_VERSION='+receipt.build,'MARKETING_VERSION='+application.expo.version,'DEVELOPMENT_TEAM='+teamId,'AppIdentifierPrefix='+teamId+'.','APS_ENVIRONMENT=production','COMPILER_INDEX_STORE_ENABLE=NO','CLANG_INDEX_STORE_ENABLE=NO',...args],{cwd:ios,env,stdio:'inherit',timeout:2*60*60*1000});
       cache.close();
@@ -131,7 +136,7 @@ async function run(action,output,registration,signingFile) {
   fs.writeFileSync(path.join(output,'staging-build.json'),JSON.stringify(result,null,2)+'\n',{flag:'wx',mode:0o600});
   console.log(JSON.stringify(result));
 }
-module.exports={run};
+module.exports={run,acquireStagingCompilerCache};
 if(require.main===module){
   const [action,output,registrationFlag,registration,signingFlag,signingFile,...extra]=process.argv.slice(2);
   if(registrationFlag!=='--registration'||!registration||extra.length||(action==='archive'?(signingFlag!==undefined||signingFile!==undefined):(signingFlag!=='--signing'||!signingFile)))throw Error('Usage: build-staging-client.cjs archive PREPARED_OUTPUT --registration JSON; build|export additionally require --signing JSON');
