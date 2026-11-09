@@ -242,7 +242,7 @@ export function recordNativeMemoryRetrieval(value:unknown):void {
   if(!['settings','native','other'].includes(v.origin)||![true,false,null].includes(v.selectedBackend)||
     !['complete','failed'].includes(v.stage)||!count(v.elapsedMs)||!failures.includes(v.failure)||
     ![true,false,null].includes(v.partial)||!(v.matches===null||count(v.matches))||!v.phases||typeof v.phases!=='object')return;
-  for(const name of ['snapshot','session','before-pin','network','after-pin','authority','final-authority']){
+  for(const name of ['snapshot','session','before-pin','prepare','network','after-pin','authority','final-authority']){
     const row=v.phases[name];if(!row)continue;
     if(!['started','completed','failed','elapsedMs','maxMs'].every(key=>count(row[key]))||!failures.includes(row.lastFailure)||
       !(row.httpStatus===null||Number.isInteger(row.httpStatus)&&row.httpStatus>=100&&row.httpStatus<=599))return;

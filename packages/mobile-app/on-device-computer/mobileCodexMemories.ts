@@ -35,7 +35,7 @@ const byteLength=(text:string)=>{
   return bytes;
 };
 
-type MemoryPhase='snapshot'|'session'|'before-pin'|'network'|'after-pin'|'authority'|'final-authority';
+type MemoryPhase='snapshot'|'session'|'before-pin'|'prepare'|'network'|'after-pin'|'authority'|'final-authority';
 type MemoryFailure='none'|'owner'|'session'|'transport'|'http'|'authentication'|'invalid'|'aborted'|'deadline'|'other';
 type MemoryMeasure=<T>(phase:MemoryPhase,action:()=>Promise<T>)=>Promise<T>;
 
