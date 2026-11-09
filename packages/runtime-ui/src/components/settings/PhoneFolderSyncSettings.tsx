@@ -44,14 +44,12 @@ export function PhoneFolderSyncSettings({ employeeId, folders, sourceInventoryKn
           <p className="break-all text-xs text-neutral-500">Files → aglit-ai → {folder.name}</p></>}
         <div className="flex flex-wrap gap-2">
           {!local ? <button type="button" className={button} disabled={busy || !folder.enabled || !source?.connection} onClick={() => void perform(async () => { await (await phoneFolderSync()).add(employeeId, source!); })}>Sync to this phone</button> : <>
-            <button type="button" className={button} disabled={busy} onClick={() => void perform(async () => (await phoneFolderSync()).configure(employeeId, local.id, !local.enabled))}>{local.enabled ? 'Pause on this phone' : 'Resume on this phone'}</button>
             <button type="button" className={button} disabled={busy || !local.enabled || (sourceInventoryKnown && !folder.enabled)} onClick={() => void perform(async () => { await (await phoneFolderSync()).run(); })}>Sync phone now</button>
-            <button type="button" className={button} disabled={busy} onClick={() => void perform(async () => (await phoneFolderSync()).configure(employeeId, local.id, null))}>Stop on this phone</button>
             {!!local.conflict_paths?.length && <button type="button" className={button} disabled={busy || !local.enabled} onClick={() => void perform(async () => { await (await phoneFolderSync()).resolve(employeeId, local.id, local.conflict_paths!); })}>Resolve using this phone’s files</button>}
           </>}
         </div>
       </div>;
     })}
-    <p className="text-xs leading-5 text-neutral-500">Pausing or stopping on this phone retains its files and recovery history. Other computers keep synchronizing.</p>
+    <p className="text-xs leading-5 text-neutral-500">Registered projects sync automatically across your devices. Remove a project to stop syncing it.</p>
   </section>;
 }
