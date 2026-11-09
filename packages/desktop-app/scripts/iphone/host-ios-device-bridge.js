@@ -1592,6 +1592,12 @@ async function waitForWda(udid, startedAt, passcode, getRunnerLogText = () => ''
     );
   };
   while (Date.now() - startedAt < WDA_RUNNER_TIMEOUT_MS) {
+    const runnerLog = String(getRunnerLogText() || '').slice(-16000);
+    if (runnerLog.includes('Failed to initialize for UI testing:') &&
+        runnerLog.includes('Timed out while enabling automation mode.')) {
+      return { ok: false, error: 'WebDriverAgent failed to enable automation mode',
+        runnerLogShowsStartup: runnerLogShowsStartup(), passcodeAttempt };
+    }
     const rsdArguments = await getWdaRsdArguments(udid);
     const rawStatus = rsdArguments ? await runPymobiledevice3(['developer', 'wda', 'status', ...rsdArguments], {
       // A healthy physical USB status probe takes ~3.4s on this host. The old
