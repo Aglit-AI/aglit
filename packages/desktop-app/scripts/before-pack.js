@@ -400,6 +400,7 @@ module.exports = async function beforePack(context) {
     const finishPython = platform === 'win32' && process.env.AGLIT_GITHUB_RELEASE === '1' &&
       process.env.AGLIT_GITHUB_RELEASE_PACKAGE === 'desktop-app'
       ? require('../../../scripts/deploy/build-stage.cjs').startStage('desktop-windows', 'python-venv') : null;
+    let pythonStatus = 'failed';
     try {
       const { spawnSync } = require('child_process');
       const bundleScript = path.join(__dirname, 'bundle-python-venvs.js');
@@ -410,11 +411,12 @@ module.exports = async function beforePack(context) {
       if (result.status !== 0) {
         throw new Error('Required Python model runtime bundling failed');
       }
+      pythonStatus = 'succeeded';
     } catch (error) {
-      finishPython?.('failed');
       throw new Error(`Python venv bundling error: ${error.message}`);
+    } finally {
+      try { finishPython?.(pythonStatus); } catch { /* Preserve the Python bundling result. */ }
     }
-    finishPython?.('succeeded');
     endTimer('bundle python venvs');
 
     // Validate bundled venvs to avoid shipping broken Python helper bundles.

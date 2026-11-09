@@ -604,7 +604,12 @@ if (privateDesktopSigning) {
 }
 if (process.platform === 'win32' && process.env.AGLIT_GITHUB_RELEASE === '1' && process.env.AGLIT_GITHUB_RELEASE_PACKAGE === 'desktop-app') {
   const { startStage } = require('../../scripts/deploy/build-stage.cjs');
-  const start = stage => startStage('desktop-windows', stage);
+  const start = stage => {
+    const finish = startStage('desktop-windows', stage);
+    return status => {
+      try { finish(status); } catch { /* Keep packaging outcomes independent of timing writes. */ }
+    };
+  };
   const materialization = new Map();
   const before = config.beforePack, after = config.afterPack;
   const measure = async (stage, hook, context) => {
