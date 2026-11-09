@@ -103,7 +103,7 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
         catalog.current = {scope, projects: shared};
         const local = saved.path, rememberedId = saved.id;
         const remembered = shared.find(project => project.enabled && (project.id === rememberedId || !rememberedId && !!local && local.includes(project.id)));
-        const selected = remembered?.path ?? local ?? shared.find(project => project.enabled)?.path ?? null;
+        const selected = remembered?.path ?? (rememberedId ? null : local) ?? shared.find(project => project.enabled)?.path ?? null;
         persist(selected, recentProjects(selected, shared, readProjects(scope), true));
       } catch { /* Offline catalog refresh never replaces this UI's remembered choice. */ }
     };
