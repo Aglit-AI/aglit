@@ -99,13 +99,13 @@ export function ComputerFiles({ computer, active = true }: { computer: OnDeviceC
   };
   return <View style={[s.flex, { padding: 16, gap: 12 }]}>
     <View style={[s.row, s.spread]}>
-      <Text selectable style={[s.small, s.flex]}>{selected ?? path}</Text>
+      <Text selectable numberOfLines={1} ellipsizeMode="middle" accessibilityLabel={selected ?? path} style={[s.small, s.flex]}>{selected ?? path}</Text>
       <InputPressable inputVisible={active} accessibilityRole="button" disabled={busy} style={s.link} onPress={() => { if (selected) void closeFile(); else if (path !== '/') setPath(resolveWorkspacePath('..', path)); }}><Text style={s.linkText}>{selected ? 'Close file' : 'Up'}</Text></InputPressable>
     </View>
     {!!error && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
     {!!status && <Text style={s.success}>{status}</Text>}
     {selected ? <>
-      {selectedPhoto ? <View style={[s.flex, { justifyContent: 'center', alignItems: 'center' }]}><Text style={s.heading}>{decodeURIComponent(selected.split('/').pop()!)}</Text><Text style={s.small}>Photo</Text></View> : <View style={s.flex}>
+      {selectedPhoto ? <View style={[s.flex, { justifyContent: 'center', alignItems: 'center' }]}><Text numberOfLines={1} ellipsizeMode="middle" accessibilityLabel={decodeURIComponent(selected.split('/').pop()!)} style={[s.heading, { maxWidth: '100%' }]}>{decodeURIComponent(selected.split('/').pop()!)}</Text><Text style={s.small}>Photo</Text></View> : <View style={s.flex}>
         <View collapsable={false} style={[s.flex, preview && { opacity: 0 }]} pointerEvents={preview ? 'none' : 'auto'} accessibilityElementsHidden={preview} importantForAccessibility={preview ? 'no-hide-descendants' : 'auto'}>
           <CodeEditor ref={editor} filename={selected} value={content} onChangeText={setContent} readOnly={busy} active={active && !preview} />
         </View>
@@ -139,7 +139,7 @@ export function ComputerFiles({ computer, active = true }: { computer: OnDeviceC
         setError(''); setStatus('');
         if (entry.kind === 'directory') setPath(entry.path);
         else void operation(() => openFile(entry));
-      }}><Text style={s.heading}>{entry.kind === 'directory' ? '▸ ' : ''}{entry.name}</Text><Text style={s.small}>{entry.kind === 'directory' ? 'Folder' : 'File'}</Text></InputPressable>)}</ScrollView>
+      }}><Text numberOfLines={1} ellipsizeMode="middle" accessibilityLabel={entry.name} style={s.heading}>{entry.kind === 'directory' ? '▸ ' : ''}{entry.name}</Text><Text style={s.small}>{entry.kind === 'directory' ? 'Folder' : 'File'}</Text></InputPressable>)}</ScrollView>
       {path !== '/user-files' && <><InputTextField inputVisible={active} editable={!busy} accessibilityLabel="New file or folder name" style={s.input} value={newName} onChangeText={setNewName} autoCapitalize="none" placeholder="New file or folder name" maxLength={120} />
       <View style={s.row}>{(['file', 'folder'] as const).map(kind => <InputPressable inputVisible={active} accessibilityRole="button" key={kind} disabled={busy || !newName.trim()} style={[s.button, s.flex, (!newName.trim() || busy) && s.disabled]} onPress={() => void operation(async () => {
         if (!newName.trim() || /[\/\\]/.test(newName) || ['.', '..'].includes(newName.trim())) throw new Error('Enter a file or folder name without slashes');

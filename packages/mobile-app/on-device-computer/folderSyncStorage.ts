@@ -191,7 +191,7 @@ export function folderSyncStorage(ref: LocalComputerRef, current: () => void = (
   }
   async function catalog():Promise<Project[]> {
     recordNativeProjectCatalog('opened',{deviceLocalOrigin:binding.deviceLocalOrigin === true,providerNamespaceEqualsOwner:(binding.providerNamespace ?? ref.accountNamespace) === ref.accountNamespace});
-    const rootInfo=await FS.getInfoAsync(root);admit();
+    const rootInfo=Paths.info(root);admit();
     if(!rootInfo.exists){recordNativeProjectCatalog('root_missing');return [];}
     const profile=mobileStringHash('current-employee-layout-v2\0'+ref.accountNamespace+':'+ref.id);admit();
     const indexPath=path('/sync/.profiles/'+profile+'.json'),indexInfo=await FS.getInfoAsync(indexPath);admit();
@@ -214,7 +214,7 @@ export function folderSyncStorage(ref: LocalComputerRef, current: () => void = (
       if(typeof saved.folder.name!=='string'||typeof saved.folder.account_group_id!=='string')continue;
       const name=saved.folder.name.normalize('NFC').replace(/[<>:"/\\|?*\u0000-\u001f]/g,'_').replace(/[. ]+$/,'').trim().slice(0,100);
       if(!name||name.startsWith('.')||name==='folder-sync')continue;
-      const source=await FS.getInfoAsync(path(base+'/source'));admit();if(!source.exists||!source.isDirectory)continue;
+      const source=Paths.info(path(base+'/source'));admit();if(!source.exists||!source.isDirectory)continue;
       const project:Project={id:saved.folder.account_group_id,name,directory:base,source:base+'/source',enabled:saved.folder.enabled===true,local:key.employeeId===nativeIdentity?.employeeId,...(saved.folder.team_id?{team:saved.folder.team_id}:{})};
       const previous=records.get(project.id);
       if(!previous||project.local&&!previous.local||project.local===previous.local&&project.enabled&&!previous.enabled)records.set(project.id,project);
