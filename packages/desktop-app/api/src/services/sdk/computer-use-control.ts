@@ -36,7 +36,7 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
     'ssh-discover': [], 'ssh-status': [], 'ssh-configure': ['enabled'], 'ssh-connect': ['device_id', 'identity_fingerprint', 'challenge_id', 'code'],
     'ssh-exchange': ['tunnel_id', 'sequence', 'data', 'eof'], 'ssh-close': ['tunnel_id'],
     'application-status': [], 'application-prepare': ['archive_sha256'], 'application-activate': ['archive_sha256'], 'application-accept': ['source'],
-    'update-status': [], 'update-prepare': [], 'update-accept': [], status: [], login: ['provider_id'], 'account-server':['operation','server_url','provider_id'], 'account-sign-out': [], 'pipelines-list': [], 'pipelines-cli-acceptance': ['run_id','source'], 'pipelines-init': ['repository_url','branch','held'], permissions: [], providers: [], 'browser-setup': [], 'browser-status': [], configure: ['name', 'teamId', 'provider', 'model_connection_id'], window: ['mode'],
+    'update-status': [], 'update-prepare': [], 'update-accept': [], status: [], 'open-web': ['environment'], login: ['provider_id'], 'account-server':['operation','server_url','provider_id'], 'account-sign-out': [], 'pipelines-list': [], 'pipelines-cli-acceptance': ['run_id','source'], 'pipelines-init': ['repository_url','branch','held'], permissions: [], providers: [], 'browser-setup': [], 'browser-status': [], configure: ['name', 'teamId', 'provider', 'model_connection_id'], window: ['mode'],
     'models-list': [], 'models-setup': ['connection_id'], 'models-import': ['provider_id','home','name'], 'models-proxying': ['enabled'], 'models-login': ['provider_id','reauth'], 'models-login-status': ['provider_id','attempt_id'], 'models-register': ['device_id','name','identity_fingerprint','challenge_id','code'],
     'models-prefer': ['connection_id'], 'models-remove': ['connection_id'], 'models-publish': ['connection_id','model_id','published'], 'models-unpublish-all': [],
     'models-pool-save': ['pool_id', 'name', 'connection_ids'],
@@ -47,13 +47,14 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
     throw new Error('Unknown Computer Use command or field');
   if (['projects-register','projects-rename','projects-remove'].includes(input.action) && (typeof input.path !== 'string' || !input.path || input.path.length > 4096 || /[\u0000\r\n]/.test(input.path))) throw Error('A project directory is required');
   if (input.action === 'projects-rename' && input.name === undefined || ['projects-register','projects-rename'].includes(input.action) && input.name !== undefined && (typeof input.name !== 'string' || !input.name.trim() || input.name.length > 100 || /[\u0000-\u001f\u007f]/.test(input.name))) throw Error('A printable project name is required');
+  if (input.action === 'open-web' && !['production','dev','staging'].includes(input.environment)) throw Error('CLI environment required');
   if (input.action.startsWith('ssh-')) {
     if (Object.values(input).some(value => typeof value !== 'string')) throw Error('SSH control fields must be strings');
     if (input.action === 'ssh-configure')
       throw Error('SSH follows Anywhere Access. Change Anywhere Access in local user settings with OS authentication.');
     if (input.action === 'ssh-connect' && (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(input.device_id ?? '') ||
-        !/^[a-f0-9]{64}$/.test(input.identity_fingerprint ?? '') || Boolean(input.challenge_id) !== Boolean(input.code) ||
-        input.code && (!/^[0-9]{4,12}$/.test(input.code) || !/^[A-Za-z0-9._:-]{1,256}$/.test(input.challenge_id)))) throw Error('Device and independently verified fingerprint required');
+        input.identity_fingerprint !== undefined && !/^[a-f0-9]{64}$/.test(input.identity_fingerprint) || Boolean(input.challenge_id) !== Boolean(input.code) ||
+        input.code && (!/^[0-9]{4,12}$/.test(input.code) || !/^[A-Za-z0-9._:-]{1,256}$/.test(input.challenge_id)))) throw Error('A registered SSH device and valid challenge are required');
     if (['ssh-exchange', 'ssh-close'].includes(input.action) && !/^[a-f0-9-]{36}$/.test(input.tunnel_id ?? '')) throw Error('SSH tunnel ID required');
     if (input.action === 'ssh-exchange' && (!/^(0|[1-9][0-9]{0,15})$/.test(input.sequence ?? '') || !Number.isSafeInteger(Number(input.sequence)) ||
         !['true', 'false'].includes(input.eof) || typeof input.data !== 'string' || input.data.length > 21848 ||

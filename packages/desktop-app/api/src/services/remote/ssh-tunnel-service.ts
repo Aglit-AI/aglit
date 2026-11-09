@@ -1,3 +1,5 @@
+import { personalDeviceEnrollmentTeam } from './personal-device-enrollment';
+import { trustedSshFingerprint } from './ssh-peer-identity';
 import { promises as fs } from 'node:fs';
 import type { Duplex } from 'node:stream';
 import type WebSocket from 'ws';
@@ -127,16 +129,24 @@ export class SshTunnelService {
     await this.assertIncoming(email, token, sessionId);
     return this.incoming.claim(JSON.stringify([email, sessionId]), tunnelId);
   }
-  async connect(input: { device_id: string; identity_fingerprint: string; challenge_id?: string; code?: string }) {
+  async connect(input: { device_id: string; identity_fingerprint?: string; challenge_id?: string; code?: string }) {
     if (this.outgoing.size + this.connecting >= 4) throw Error('SSH tunnel capacity reached');
     this.connecting++;
     try { return await this.connectPrepared(input); }
     finally { this.connecting--; }
   }
-  private async connectPrepared(input: { device_id: string; identity_fingerprint: string; challenge_id?: string; code?: string }) {
+  private async connectPrepared(input: { device_id: string; identity_fingerprint?: string; challenge_id?: string; code?: string }) {
     const owner = await this.owner(), status = await this.status();
     if (!status.enabled || !status.available) throw Error('Enable Anywhere Access before using private SSH');
-    const endpoint = { device_id: input.device_id, identity_fingerprint: input.identity_fingerprint };
+    if (!status.device_id) throw Error('SSH local registered device required');
+    const team = await personalDeviceEnrollmentTeam(this.storage, status.device_id);
+    const fingerprint = trustedSshFingerprint(input.device_id, team?.computers ?? []);
+    if (input.identity_fingerprint !== undefined && input.identity_fingerprint !== fingerprint)
+      throw Error('SSH target identity changed');
+    const refreshed = await this.owner();
+    if (refreshed.ownerId !== owner.ownerId || refreshed.sessionId !== owner.sessionId ||
+        refreshed.email !== owner.email) throw Error('SSH account changed during identity resolution');
+    const endpoint = { device_id: input.device_id, identity_fingerprint: fingerprint };
     const identity = async (requireEnabled: boolean) => {
       const current = await this.owner(), access = requireEnabled ? await this.status() : null;
       if (current.ownerId !== owner.ownerId || current.sessionId !== owner.sessionId || current.email !== owner.email || access && (!access.enabled || !access.available))

@@ -2784,6 +2784,108 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/GenericObject'
+  /me/web-handoff:
+    post:
+      operationId: alias_post__api_users_me_web-handoff
+      summary: Protected desktop browser authentication handoff
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenericObject'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/users/me/web-handoff:
+    post:
+      operationId: post__api_users_me_web-handoff
+      summary: Protected desktop browser authentication handoff
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenericObject'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /me/web-handoff/{ticket}:
+    delete:
+      operationId: alias_delete__api_users_me_web-handoff_ticket
+      summary: Protected desktop browser authentication handoff
+      parameters:
+        - name: ticket
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/users/me/web-handoff/{ticket}:
+    delete:
+      operationId: delete__api_users_me_web-handoff_ticket
+      summary: Protected desktop browser authentication handoff
+      parameters:
+        - name: ticket
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/users/auth/web-handoff/redeem:
+    post:
+      operationId: alias_post__auth_web-handoff_redeem
+      summary: Protected desktop browser authentication handoff
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenericObject'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /auth/web-handoff/redeem:
+    post:
+      operationId: post__auth_web-handoff_redeem
+      summary: Protected desktop browser authentication handoff
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenericObject'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
   /api/users/me/session-transfer:
     get:
       operationId: get_api_users_me_session_transfer

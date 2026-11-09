@@ -35,7 +35,7 @@ const env={...process.env,AGLIT_REMOTE_ACCESS_ENABLED:process.env.AGLIT_REMOTE_A
 // Trust the same private Dev Worker as the web launcher. Import only its public
 // identity; the Worker's private signing key never enters the Desktop process.
 const publicApi=(env.AGLIT_PUBLIC_API_URL||env.PUBLIC_API_URL||'').replace(/\/$/,'');
-if(['https://console.aglit.app','https://console.aglit.app/api','http://127.0.0.1:58887','http://127.0.0.1:58887/api'].includes(publicApi)){
+if(['https://dev.aglit.ai','https://dev.aglit.ai/api','https://console.aglit.app','https://console.aglit.app/api','http://127.0.0.1:58887','http://127.0.0.1:58887/api'].includes(publicApi)){
   const vars=path.join(os.homedir(),'.aglit-ai/development/private-dev-api/.dev.vars');
   const supplied=env.AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY?.trim();
   const entries=supplied?[]:[...fs.readFileSync(vars,'utf8').matchAll(/^AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY\s*=\s*(.+)$/gm)];

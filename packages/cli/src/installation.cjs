@@ -12,11 +12,12 @@ const environments = require('./environment.cjs');
 const environment = environments.current();
 const development = process.env.AGLIT_DEV_COMPUTER_USE_ROOT ? require('../../desktop-app/shared/computer-use-development.cjs').readComputerUseDevelopment() : null;
 const miniComputer = require('./mini-computer-installation.cjs').current();
-if (environment.name !== 'production' && (miniComputer || development)) throw Error('Scoped public installations cannot adopt Mini Computer or source profiles');
+if (environment.name !== 'production' && (miniComputer || development && environment.name !== 'dev'))
+  throw Error('Scoped installations cannot adopt another source environment');
 if (miniComputer && development) throw Error('Mini computer and source profiles must remain separate');
 const root = miniComputer?.root || development?.root || path.join(process.platform === 'darwin' ? path.join(os.homedir(), 'Library/Application Support') :
   process.platform === 'win32' ? process.env.APPDATA || path.join(os.homedir(), 'AppData/Roaming') : path.join(os.homedir(), '.config'), environment.rootName);
-const profile = miniComputer?.profile || path.join(root, environment.profileName);
+const profile = miniComputer?.profile || development?.profile || path.join(root, environment.profileName);
 const receiptPath = path.join(root, 'installation.json');
 const same = (a, b) => process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
 function canonical(file) {
@@ -63,7 +64,7 @@ function readInstallation(allowPartialCleanup = false) {
   canonical(receiptPath);
   if (fs.statSync(receiptPath).size > 65536) throw Error('Installation receipt too large');
   const value = JSON.parse(fs.readFileSync(receiptPath, 'utf8'));
-  if ((value.environment || 'production') !== environment.name) throw Error('Installation environment differs');
+  if ((value.environment || (development && environment.name === 'dev' ? 'dev' : 'production')) !== environment.name) throw Error('Installation environment differs');
   if (value.miniComputerOwnerSha256 !== miniComputer?.ownerSha256) throw Error('Installation enrollment differs');
   if (value.kind !== (development ? 'aglit-computer-use-development-v1' : 'aglit-computer-use-installation-v1') || value.root !== root ||
       value.profile !== profile || typeof value.executable !== 'string' ||

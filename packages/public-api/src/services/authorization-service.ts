@@ -1581,8 +1581,8 @@ export class AuthorizationService {
     return signedSession;
   }
 
-  async sessionIsRevoked(sessionId: string): Promise<boolean> {
-    return this.isSessionRevoked(sessionId);
+  async sessionIsRevoked(sessionId: string, options: { throwOnUnavailable?: boolean } = {}): Promise<boolean> {
+    return this.isSessionRevoked(sessionId, options);
   }
 
   /**

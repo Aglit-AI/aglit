@@ -145,10 +145,13 @@ function writeSourceCommand() {
   const quote=value=>"'"+value.replaceAll("'","'\"'\"'")+"'";
   const entry="'use strict';const fs=require('node:fs'),path=require('node:path');const root=path.resolve(__dirname,'..'),receipt=JSON.parse(fs.readFileSync(path.join(root,'installation.json'),'utf8'));if(receipt.kind!=='aglit-computer-use-development-v1'||receipt.root!==root)throw Error('Original source profile required');Object.assign(process.env,{NODE_ENV:'development',AGLIT_DEV_SOURCE_ROOT:receipt.sourceRoot,AGLIT_DEV_COMPUTER_USE_ROOT:root});require(path.join(root,'cli-launcher.cjs'));\n";
   const commands={'aglit.cjs':entry,...(process.platform==='win32'?{'aglit.cmd':'@echo off\r\n"'+fs.realpathSync(process.execPath).replaceAll('%','%%')+'" "%~dp0aglit.cjs" %*\r\n'}:{aglit:'#!/bin/sh\nexec '+quote(fs.realpathSync(process.execPath))+' "$(dirname "$0")/aglit.cjs" "$@"\n'})};
+  commands['aglit-dev.cjs'] = entry.replace("NODE_ENV:'development',", "NODE_ENV:'development',AGLIT_CLI_ENVIRONMENT:'dev',");
+  if (process.platform === 'win32') commands['aglit-dev.cmd'] = commands['aglit.cmd'].replaceAll('aglit.cjs', 'aglit-dev.cjs');
+  else commands['aglit-dev'] = commands.aglit.replaceAll('aglit.cjs', 'aglit-dev.cjs');
   for(const [name,bytes]of Object.entries(commands)) {
     const target=path.join(directory,name);
     if(fs.existsSync(target)){const info=fs.lstatSync(target);need(info.isFile()&&!info.isSymbolicLink()&&info.nlink===1&&fs.readFileSync(target,'utf8')===bytes,'Existing Dev command differs; preserve it');continue;}
-    fs.writeFileSync(target,bytes,{flag:'wx',mode:name==='aglit'?0o700:0o600});
+    fs.writeFileSync(target,bytes,{flag:'wx',mode:['aglit','aglit-dev'].includes(name)?0o700:0o600});
   }
 }
 function writeStartup() {

@@ -1,3 +1,4 @@
+import { validateWebHandoff, issueWebHandoff, redeemWebHandoff, cancelWebHandoff } from '../auth/desktop-web-handoff';
 import { isDeviceDirectoryInventory } from '@aglit-ai/types/device-registration';
 import type { NativeBuiltinContext } from '../auth/native-builtin-context';
 import { accountAuthProviders, AuthProviderError, type AccountAuthIdentity } from '../auth/provider-spi';
@@ -157,6 +158,7 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv, DeploymentEnv {
   EMAIL_TO_USER_ID: KVNamespace;
   USER_TUNNELS: KVNamespace;
   USER_SESSIONS: KVNamespace;
+  AGLIT_ARTIFACTS?: import('@cloudflare/workers-types').R2Bucket;
   SUBDOMAIN_REGISTRY: KVNamespace;
   SUBSCRIPTION_REGISTRY: KVNamespace;
   PUSH_DEVICES: KVNamespace;
@@ -2715,6 +2717,7 @@ export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) =
 // ======================================================================// USER MANAGEMENT ROUTES
 // ======================================================================
 const USER_WORKER_ROOT_PUBLIC_ROUTES = [
+  buildRouteMatcher('POST', /^\/auth\/web-handoff\/redeem$/),
   buildRouteMatcher('GET', /^\/oauth\/microsoft\/client-config$/),
   buildRouteMatcher('GET', /^\/oauth\/x\/client-config$/),
   buildRouteMatcher('GET', /^\/oauth\/x\/request-token$/),
@@ -5307,6 +5310,68 @@ app.delete('/me', requireAuth, handleAccountDeletion);
 
 // POST /me/delete-account - Explicit account deletion entrypoint
 app.post('/me/delete-account', requireAuth, handleAccountDeletion);
+
+
+// Protected native-account bootstrap transport: never exposed as an agent credential tool.
+app.post('/me/web-handoff', requireAuth, async c => {
+  c.header('Cache-Control', 'no-store');
+  try {
+    if (!c.env.AGLIT_ARTIFACTS) return c.json({ error: 'web_handoff_unavailable' }, 503);
+    if (Number(c.req.header('content-length') || 0) > 40000) return c.json({ error: 'invalid_request' }, 400);
+    const raw = await c.req.text();
+    if (raw.length > 40000) return c.json({ error: 'invalid_request' }, 400);
+    const body = JSON.parse(raw), user = c.get('authenticatedUser');
+    if (!user?.id) return c.json({ error: 'account_session_required' }, 401);
+    const identity = await enrolledComputerIdentity(c.env, body.deviceId, { requireEnabled: true });
+    if (!identity || identity.ownerUserId !== user.id) return c.json({ error: 'device_not_authorized' }, 403);
+    const origin = new URL(c.req.url).origin;
+    const value = validateWebHandoff(body, origin, identity.publicKey);
+    const auth = c.get('authService') as AuthorizationService;
+    const sourceId = c.get('sessionId');
+    const source = sourceId ? await auth.validateSession(sourceId) : null;
+    if (!source) return c.json({ error: 'account_session_required' }, 401);
+    const sourceSessionId = source.sessionId;
+    const ticket = await issueWebHandoff(c.env.AGLIT_ARTIFACTS, value, {
+      origin, ownerId: user.id, sourceSessionId, email: source.email,
+      sourceExpiresAt: Date.parse(source.expiresAt), passkeyVersion: source.passkeyVersion,
+      identityFingerprint: identity.publicKeyFingerprint,
+    });
+    return c.json({ ticket, expiresAt: value.expiresAt });
+  } catch { return c.json({ error: 'web_handoff_denied' }, 400); }
+});
+app.post('/auth/web-handoff/redeem', async c => {
+  c.header('Cache-Control', 'no-store'); c.header('Referrer-Policy', 'no-referrer');
+  try {
+    const origin = new URL(c.req.url).origin;
+    if (c.req.header('Origin') !== origin) return c.json({ error: 'invalid_origin' }, 403);
+    if (!c.env.AGLIT_ARTIFACTS) return c.json({ error: 'web_handoff_unavailable' }, 503);
+    const raw = await c.req.text();
+    if (raw.length > 128) return c.json({ error: 'invalid_request' }, 400);
+    const body = JSON.parse(raw);
+    if (!body || Object.keys(body).join(',') !== 'ticket') return c.json({ error: 'invalid_request' }, 400);
+    const auth = c.get('authService') as AuthorizationService;
+    const value = await redeemWebHandoff(c.env.AGLIT_ARTIFACTS, body.ticket, origin, async record => {
+      if (await auth.sessionIsRevoked(record.sourceSessionId, { throwOnUnavailable: true })) return false;
+      const policy = await accountPasskeyPolicy(c.env, record.email, {
+        sessionId: record.sourceSessionId, passkeyVersion: record.passkeyVersion,
+      });
+      const identity = await enrolledComputerIdentity(c.env, record.deviceId, { requireEnabled: true });
+      return policy.allowed && identity?.ownerUserId === record.ownerId &&
+        identity.publicKeyFingerprint === record.identityFingerprint;
+    });
+    return c.json(value);
+  } catch { return c.json({ error: 'web_handoff_expired_or_used' }, 401); }
+});
+app.delete('/me/web-handoff/:ticket', requireAuth, async c => {
+  c.header('Cache-Control', 'no-store');
+  try {
+    if (!c.env.AGLIT_ARTIFACTS) return c.json({ error: 'web_handoff_unavailable' }, 503);
+    const ticket = c.req.param('ticket'), user = c.get('authenticatedUser');
+    if (!ticket || !user?.id) return c.json({ error: 'account_session_required' }, 401);
+    await cancelWebHandoff(c.env.AGLIT_ARTIFACTS, ticket, user.id);
+    return c.json({ canceled: true });
+  } catch { return c.json({ error: 'web_handoff_denied' }, 403); }
+});
 
 // GET /me/session-transfer - Return the authenticated session transfer payload for trusted app-host handoff
 app.get('/me/session-transfer', requireAuth, async c => {

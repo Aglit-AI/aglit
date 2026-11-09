@@ -139,6 +139,7 @@ export const PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG = {
     'POST /api/demo-requests',
     'POST /auth/apple/callback',
     'POST /auth/session/sync',
+    'POST /auth/web-handoff/redeem',
     'GET /health',
     'GET /remote-access/api/pipelines',
     'GET /users/me/remote-pipeline-devices',

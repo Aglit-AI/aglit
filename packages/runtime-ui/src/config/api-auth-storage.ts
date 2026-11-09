@@ -1271,6 +1271,15 @@ export const getRemoteSessionClientId = (): string => {
     return generateClientInstanceId();
   }
 
+  // Native CLI browser approval belongs to this tab, never other open tabs.
+  if (!isNativeRemoteSessionContext()) {
+    try {
+      const record = JSON.parse(window.sessionStorage.getItem('aglit.desktopWeb.client.v1') || 'null');
+      if (record && record.account === getRemoteUserEmail()?.trim().toLowerCase() &&
+          typeof record.clientInstanceId === 'string' && /^[a-f0-9-]{36}$/.test(record.clientInstanceId))
+        return record.clientInstanceId;
+    } catch { /* Ordinary browser enrollment remains the fallback. */ }
+  }
   const cached = sanitizeToken((window as any).__AGLIT_REMOTE_CLIENT_ID__);
   let stored: string | null = null;
   try {

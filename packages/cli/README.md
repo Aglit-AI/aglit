@@ -202,9 +202,9 @@ a downloaded Desktop runtime.
 **Anywhere Access** controls private SSH on supported personal Macs. Enable it in
 local user settings on both Macs with the existing OS approval; there is no
 separate SSH prompt or switch. Disabling Anywhere Access closes SSH sessions.
-On the target, `aglit ssh status --json` reports its device ID and identity
-fingerprint. Obtain those locally or through a trusted channel, then connect with
-`aglit ssh DEVICE_ID --fingerprint VERIFIED_SHA256`.
+Use `aglit ssh list` to select a registered device, then connect with
+`aglit ssh DEVICE_ID`. The native command resolves its verified public key
+from the current account Personal enrollment; no manual fingerprint is needed.
 
 Standard OpenSSH runs over the existing authenticated private Cloudflare WebSocket
 route. No public SSH hostname, public tunnel ingress, LAN SSH listener or router
@@ -381,3 +381,11 @@ accepted complete native harness and uses its private memory backend.
 Explicit project removal
 
 Use `aglit projects remove DIRECTORY` or the project’s **Remove project** action to remove its account registration on all devices. Local files and recovery copies are retained. MCP clients use `p1_system` action `remove_project` with the stable `project_id` (or its exact local `path`) and optional `team_id`. Removing a filesystem directory while it is unavailable does not implicitly delete the account project.
+
+### Open authenticated Aglit web
+
+Run `aglit web` to open the CLI environment website using the signed-in local Computer Use owner. `aglit-dev web` selects Dev; `aglit-staging web` selects staging. Source-profile bin directories also provide `aglit-dev` after the normal CLI snapshot refresh. A source profile must use https://dev.aglit.ai. No server argument is accepted.
+
+Requires an existing login, registered device and locally approved Anywhere Access. A two-minute, one-use encrypted handoff restores the website session and completes existing PAKE verification. The private desktop device key stays on desktop. Browser keys stay non-extractable in the browser. Use Console’s device selector to reach another trusted enrolled computer with its existing E2E authorization. Use the WebRTC UI proxy for visual control, or `aglit ssh DEVICE_ID` on supported Macs and the installed SDK for programmatic tool access. The target is a registered device ID, not an employee ID or hostname.
+
+Existing native Google-based Aglit logins are supported even without a saved browser cookie; the command completes the ordinary account sign-in exchange automatically. Required passkeys and native access approvals remain in force. First-time sign-in is still required.

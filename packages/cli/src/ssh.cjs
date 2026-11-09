@@ -20,12 +20,12 @@ async function sshCommand(control, command, values, question) {
   if (['on','off'].includes(command)) throw Error('SSH follows Anywhere Access. Change Anywhere Access in local user settings.');
   if (command === 'status') return control('ssh-status');
   if (process.platform !== 'darwin') throw Error('Private SSH connections are currently qualified on macOS only.');
-  let connection = await control('ssh-connect', { device_id: command, identity_fingerprint: values.fingerprint });
+  let connection = await control('ssh-connect', { device_id: command });
   if (connection.authentication_required) {
     if (!question || !connection.challenge_id) throw Error('Remote Access security code required. Connect interactively to complete authentication.');
     const code = (await question('Remote Access security code shown on the target computer: ')).trim();
     if (!/^[0-9]{4,12}$/.test(code)) throw Error('Numeric security code required');
-    connection = await control('ssh-connect', { device_id: command, identity_fingerprint: values.fingerprint, challenge_id: connection.challenge_id, code });
+    connection = await control('ssh-connect', { device_id: command, challenge_id: connection.challenge_id, code });
   }
   if (connection.authentication_required || !/^[a-f0-9-]{36}$/.test(connection.tunnel_id ?? '')) throw Error('SSH authentication did not complete');
   // ProxyCommand is interpreted by the local OpenSSH shell. Quote fixed local
