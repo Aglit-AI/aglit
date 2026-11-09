@@ -2,7 +2,8 @@ import { mobileStringHash } from '../utils/mobileStringHash';
 import { recordNativeProjectCatalog, recordNativeSyncStorage } from './nativeComputerDiagnostics';
 import { NativeModules } from 'react-native';
 import * as FS from 'expo-file-system/legacy';
-import { Directory, File } from 'expo-file-system';
+import { Directory, File, Paths } from 'expo-file-system';
+import { remoteSessionBytesToBase64 } from '@aglit-ai/public-api-client/mobile-remote-session-client';
 import * as Crypto from 'expo-crypto';
 import { computerStorageBinding, type LocalComputerRef } from './computerRegistry';
 import type { WorkspaceEntry, WorkspaceSnapshot } from './workspace';
@@ -46,9 +47,10 @@ export function folderSyncStorage(ref: LocalComputerRef, current: () => void = (
   }
   async function stat(value: string) {
     if (value === '/') return { directory: true, size: 0, modified: 0 };
-    const info = await FS.getInfoAsync(path(value)); admit();
-    if (!info.exists) return { error: { code: 'ENOENT', message: 'Sync file does not exist' } };
-    return { directory: info.isDirectory, size: info.size, modified: info.isDirectory ? info.modificationTime * 1000 : new File(path(value)).modificationTime ?? info.modificationTime * 1000 };
+    const target = path(value), kind = Paths.info(target); admit();
+    if (!kind.exists) return { error: { code: 'ENOENT', message: 'Sync file does not exist' } };
+    const info = kind.isDirectory ? new Directory(target).info() : new File(target).info(); admit();
+    return { directory: kind.isDirectory, size: info.size ?? 0, modified: info.modificationTime ?? 0 };
   }
   async function ioImpl(input: unknown): Promise<unknown> {
     admit();
@@ -60,6 +62,24 @@ export function folderSyncStorage(ref: LocalComputerRef, current: () => void = (
     if (value.method === 'stat') return stat(value.path as string);
     const target = path(value.path);
     if (value.method === 'mkdir') { await FS.makeDirectoryAsync(target, { intermediates: false }); admit(); return {}; }
+    if (value.method === 'read') {
+      if (!Number.isSafeInteger(value.offset) || Number(value.offset) < 0 || !Number.isInteger(value.length) || Number(value.length) < 0 || Number(value.length) > CHUNK) throw Error('Bounded sync read required');
+      const kind = Paths.info(target); admit();
+      if (!kind.exists) return { error: { code: 'ENOENT', message: 'Sync file does not exist' } };
+      if (kind.isDirectory) throw Error('Bounded sync read required');
+      const file = new File(target), before = file.info(); admit();
+      const handle = file.open();
+      try {
+        admit();
+        if (handle.size !== before.size) throw Error('Sync file changed during read');
+        handle.offset = Number(value.offset);
+        const data = handle.readBytes(Number(value.length));
+        const after = file.info(); admit();
+        if (handle.size !== before.size || before.size !== after.size || before.modificationTime !== after.modificationTime ||
+            data.length !== Math.min(Number(value.length), Math.max(0, (before.size ?? 0) - Number(value.offset)))) throw Error('Sync file changed during read');
+        return { data: remoteSessionBytesToBase64(data) };
+      } finally { handle.close(); }
+    }
     const info = await FS.getInfoAsync(target); admit();
     if (value.method === 'create') {
       if (typeof value.exclusive !== 'boolean') throw Error('Explicit file creation required');
@@ -71,10 +91,6 @@ export function folderSyncStorage(ref: LocalComputerRef, current: () => void = (
       case 'list': {
         if (!info.isDirectory) throw Error('Sync directory required');
         const entries = await FS.readDirectoryAsync(target); admit(); return { entries: entries };
-      }
-      case 'read': {
-        if (info.isDirectory || !Number.isSafeInteger(value.offset) || Number(value.offset) < 0 || !Number.isInteger(value.length) || Number(value.length) < 0 || Number(value.length) > CHUNK) throw Error('Bounded sync read required');
-        const data = await FS.readAsStringAsync(target, { encoding: FS.EncodingType.Base64, position: Number(value.offset), length: Number(value.length) }); admit(); return { data };
       }
       case 'write': {
         if (info.isDirectory || !Number.isSafeInteger(value.offset) || Number(value.offset) < 0 || Number(value.offset) > info.size || typeof value.data !== 'string' || value.data.length > CHUNK / 3 * 4) throw Error('Bounded sync write required');
