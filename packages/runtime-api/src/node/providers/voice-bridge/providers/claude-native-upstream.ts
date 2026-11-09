@@ -4,7 +4,7 @@ import { DELEGATE_INSTRUCTIONS, DELEGATE_TOOL, type VoiceUpstream, type VoiceUps
 export type ClaudeNativeAccountTransport = Pick<ClaudeNativeVoiceOptions,
   'organizationId' | 'conversationId' | 'openSocket' | 'language' | 'timezone'> & {
   /** Authenticated on the original device; fixed same-origin tool-result URL only. */
-  postToolResult(url: string, body: string, signal: AbortSignal): Promise<{ ok: boolean }>;
+  postToolResult(url: string, body: string, signal: AbortSignal): Promise<{ ok: boolean; status?: number }>;
 };
 export function createClaudeNativeUpstream(options: ClaudeNativeAccountTransport & {
   voice?: string; model?: string; signal?: AbortSignal; handlers: VoiceUpstreamHandlers;
@@ -72,7 +72,14 @@ export function createClaudeNativeUpstream(options: ClaudeNativeAccountTransport
     // No retries: an interrupted tool-result POST has an uncertain outcome.
     void options.postToolResult('https://claude.ai/api/organizations/' + options.organizationId +
       '/chat_conversations/' + options.conversationId + '/tool_result', body, signal)
-      .then(result => { if (!result.ok) fail(); }).catch(fail);
+      .then(result => {
+        if (result.ok || closed) return;
+        const status = Number.isInteger(result.status) && result.status! >= 100 && result.status! <= 599 ? result.status : undefined;
+        const error = Object.assign(Error('Claude native tool result rejected' + (status ? ' (HTTP ' + status + ')' : '')), {
+          code: status === 401 || status === 403 ? 'CLAUDE_VOICE_AUTH_REQUIRED' : 'CLAUDE_VOICE_TOOL_RESULT_FAILED',
+        });
+        try { options.handlers.onError(error); } finally { close(); }
+      }).catch(() => fail());
   };
   return { inputRate: client.inputRate, outputRate: client.outputRate,
     sendPcm: pcm => client.sendPcm(pcm),
