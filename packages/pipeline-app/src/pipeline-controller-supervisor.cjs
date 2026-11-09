@@ -7,6 +7,50 @@ const {verifyManifest}=require('./pipeline-controller-manifest.cjs');
 const {createControllerParentRetention}=require('./pipeline-controller-custody.cjs');
 const {createControllerSelection}=require('./pipeline-controller-selection.cjs');
 const {methods,callbacks,randomUUID}=require('./pipeline-controller-protocol.cjs');
+function readyControllerRelocation(stateRoot,selected,candidate){
+ const crypto=require('node:crypto'),files=require('../../../scripts/deploy/package-receipt-files.cjs');
+ const {validateManifest}=require('./pipeline-controller-manifest.cjs');
+ const sha=value=>crypto.createHash('sha256').update(value).digest('hex'),json=value=>JSON.stringify(value),same=(a,b)=>json(a)===json(b);
+ const need=value=>{if(!value)throw Error('Committed controller relocation custody unavailable');};
+ const uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
+ const closed=(value,keys)=>value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).sort().join(',')===keys.slice().sort().join(',');
+ function exited(pid){try{process.kill(pid,0);return false;}catch(error){return error.code==='ESRCH';}}
+function held(file,maximum=2*1024*1024){
+ files.canonical(file);const s=fs.lstatSync(file,{bigint:true}),stamp=x=>[x.dev,x.ino,x.uid,x.gid,x.mode,x.nlink,x.size,x.mtimeNs,x.ctimeNs].join(':');
+ need(s.isFile()&&!s.isSymbolicLink()&&s.uid===BigInt(process.getuid())&&s.nlink===1n&&!(s.mode&0o077n)&&s.size>0n&&s.size<=BigInt(maximum));
+ const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
+ try{need(stamp(s)===stamp(fs.fstatSync(fd,{bigint:true})));const buffer=Buffer.alloc(Number(s.size)+1),length=fs.readSync(fd,buffer,0,buffer.length,0),bytes=buffer.subarray(0,length);need(BigInt(length)===s.size&&stamp(s)===stamp(fs.fstatSync(fd,{bigint:true}))&&stamp(s)===stamp(fs.lstatSync(file,{bigint:true})));return {bytes,value:JSON.parse(bytes),sha256:sha(bytes),assertCurrent(){const current=held(file,maximum);need(current.stamp===stamp(s)&&current.bytes.equals(bytes));},stamp:stamp(s)};}finally{fs.closeSync(fd);}
+}
+function absent(file){files.canonical(file);try{fs.lstatSync(file);need(false);}catch(error){if(error.code!=='ENOENT')throw error;}}
+ if(process.platform!=='darwin'||selected?.phase!=='ready'||!candidate||candidate.root===selected.candidate?.root)return;
+ // Existing and non-source installations keep their ordinary restore path.
+ try{fs.lstatSync(selected.candidate.root);return;}catch(error){if(error.code!=='ENOENT')throw error;}
+ const profileRoot=path.resolve(stateRoot,'../..'),generationRoot=value=>{
+  if(typeof value!=='string'||!path.isAbsolute(value)||path.normalize(value)!==value)return false;
+  const parts=path.relative(profileRoot,value).split(path.sep);
+  return parts.length===4&&parts[0]==='watched-generations'&&uuid.test(parts[1])&&parts[2]==='desktop-app'&&parts[3]==='electron';
+ };
+ if(!path.isAbsolute(stateRoot)||path.normalize(stateRoot)!==stateRoot||path.basename(stateRoot)!=='pipelines'||path.basename(path.dirname(stateRoot))!=='profile'||!generationRoot(selected.candidate.root)||!generationRoot(candidate.root))return;
+ files.directory(stateRoot,true);
+ const selection=held(path.join(stateRoot,'controller-selection.json')),catalog=held(path.join(stateRoot,'state.json'));
+ need(same(selection.value,selected)&&selection.bytes.equals(Buffer.from(json(selected))));
+ need(closed(selected,['version','phase','candidate','activation','stateSha256','occurrence'])&&selected.version===1);
+ need(closed(selected.candidate,['root','manifest'])&&closed(selected.occurrence,['pid','birth'])&&Number.isSafeInteger(selected.occurrence.pid)&&selected.occurrence.pid>1&&typeof selected.occurrence.birth==='string'&&selected.occurrence.birth.length>0);
+ const original=validateManifest(selected.candidate.manifest),binding=selected.activation;
+ need(closed(binding,['version','id','manifestSha256','previousStateSha256'])&&binding.version===1&&uuid.test(binding.id)&&binding.manifestSha256===sha(json(original))&&/^[a-f0-9]{64}$/.test(binding.previousStateSha256)&&/^[a-f0-9]{64}$/.test(selected.stateSha256));
+ need(same(catalog.value.controllerActivation,binding)&&!Object.hasOwn(catalog.value,'controllerDrain'));
+ verifyManifest(candidate.root,candidate.manifest);
+ const relocated={root:candidate.root,manifest:original};
+ const assertCurrent=()=>{
+  selection.assertCurrent();catalog.assertCurrent();need(generationRoot(selected.candidate.root)&&generationRoot(candidate.root));absent(selected.candidate.root);
+  need(exited(selected.occurrence.pid));
+  verifyManifest(candidate.root,candidate.manifest);
+  need(verifyManifest(relocated.root,original).manifestSha256===binding.manifestSha256);
+ };
+ assertCurrent();
+ return {candidate:relocated,selectionBytes:selection.bytes,assertCurrent,record(next,actual){assertCurrent();need(same(actual,binding)&&next.verified.root===relocated.root&&next.verified.manifestSha256===binding.manifestSha256);}};
+}
+
 function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=process.execPath,options={},holdGenerationFiles,nativeMetadata,onError=()=>{}}){
  if(!path.isAbsolute(workerExecPath)||process.versions.electron&&workerExecPath===process.execPath)throw Error('Packaged pipeline controller requires its bundled Node executable');
  stateRoot=path.resolve(stateRoot);selectionFile=path.resolve(selectionFile);
@@ -238,8 +282,10 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
    // remains a drain; replacing its binding would strand its original owner.
    const activation=selected.phase==='ready'?selected.activation:undefined;
    if(selected.phase==='ready'&&!activation)throw Error('Original ready controller activation required');
-   const next=await open(selected.candidate,receipt);
-   const actual=await activateConfirmed(selected.candidate,next,receipt,activation);active=next;phase='active';return actual;
+   const relocation=process.platform==='darwin'&&candidate?readyControllerRelocation(stateRoot,selected,candidate):undefined;
+   const restored=relocation?.candidate||selected.candidate;
+   const next=await open(restored,receipt);
+   const actual=await activateConfirmed(restored,next,receipt,activation,relocation);active=next;phase='active';return actual;
   });
  }
  async function prepareInstalledPromotion(){

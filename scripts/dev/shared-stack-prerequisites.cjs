@@ -67,10 +67,16 @@ function prepareSharedStack({publicApi=true,web=false}={}){
  {id:'pipeline-ui',deps:['types','shared-ui','public-api-client'],inputs:['packages/runtime-ui/src/management','packages/runtime-ui/tsconfig.management.json','packages/runtime-ui/scripts/build-management.cjs','scripts/build/fix-esm-imports.js','packages/pipeline-app/src','packages/pipeline-app/scripts','packages/pipeline-app/package.json','packages/pipeline-app/tsconfig.app.json'],outputs:['packages/runtime-ui/dist/management/pipelines/index.js','packages/runtime-ui/dist/management/pipeline-config.js','packages/runtime-ui/dist/management/pipeline-config.d.ts','packages/pipeline-app/dist/index.js','packages/pipeline-app/dist/index.d.ts','packages/pipeline-app/dist/remote-browser-source.js','packages/pipeline-app/dist/package-cd-report.cjs'],commands:[['--filter','@aglit-ai/pipeline-app','build:ui']]},
  ]:[])];
  const proofs=new Map(),rules=()=>sourceStamp(['pnpm-lock.yaml','tsconfig.base.json','scripts/dev/shared-stack-prerequisites.cjs']),ruleStamp=rules();
- function inputFor(target){
+ function inputFor(target,validated=new Set()){
   const dependencies=(target.deps||[]).map(id=>{
    const proof=proofs.get(id);
-   if(!proof||inputFor(proof.target)!==proof.input||!outputsExist(proof.target.outputs)||sourceStamp(proof.target.outputs)!==proof.output)throw Error('Shared dependency changed during preparation: '+id);
+   if(!proof)throw Error('Shared dependency changed during preparation: '+id);
+   // Validate a shared dependency once per synchronous traversal of the DAG.
+   // Every top-level check starts fresh, including the post-compilation check.
+   if(!validated.has(id)){
+    if(inputFor(proof.target,validated)!==proof.input||!outputsExist(proof.target.outputs)||sourceStamp(proof.target.outputs)!==proof.output)throw Error('Shared dependency changed during preparation: '+id);
+    validated.add(id);
+   }
    return[id,proof.input,proof.output];
   });
   return hash([ruleStamp,sourceStamp(target.inputs),dependencies]);

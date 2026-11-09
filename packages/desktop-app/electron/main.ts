@@ -1466,6 +1466,10 @@ const rotateLogWithRetention = (
   }
 
   cleanupArchivedLogs(parsed.dir, `${parsed.name}${parsed.ext}`, options.retentionWindowMs);
+  if (process.platform === 'darwin') {
+    try { require('../shared/diagnostic-log-budget.cjs').enforceAglitLogBudget(); }
+    catch { /* Diagnostics must not interrupt the running application. */ }
+  }
 };
 
 const parsePortFromEnv = (name: string, fallback: number): number => {

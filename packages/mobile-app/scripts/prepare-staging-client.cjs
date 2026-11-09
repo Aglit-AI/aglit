@@ -12,7 +12,7 @@ const settings = Object.freeze({name: 'Aglit (Staging)', bundleId: 'ai.aglit.mob
   scheme: 'aglit-ai-staging', appOrigin: 'https://staging.aglit.ai'});
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const git = (...args) => execFileSync('git', args, {cwd: sourceRoot, encoding: 'utf8',
-  env: {...process.env, GIT_OPTIONAL_LOCKS: '0'}, maxBuffer: 8 * 1024 ** 2}).trim();
+  env: {...process.env, GIT_OPTIONAL_LOCKS: '0'}, timeout: 60000, maxBuffer: 8 * 1024 ** 2}).trim();
 function readRegistration(file, platform, bundleId = settings.bundleId) {
   if (!path.isAbsolute(file)) throw Error('Absolute staging registration JSON required');
   const stat = fs.lstatSync(file);
@@ -65,14 +65,24 @@ async function archive(commit, destination) {
     consumer.once('close', code => {consumerCode = code; finish();});
   });
 }
-async function prepare(output, options) {
+function assertSourceOnMaster(commit) {
+  if (!/^[a-f0-9]{40}$/.test(commit)) throw Error('Exact staging source commit required');
+  const head = git('rev-parse', 'HEAD');
+  // Reusable Pipeline checkouts fetch the selected commit without necessarily
+  // updating remote-tracking branches. Refresh the real branch before admission.
+  git('fetch', '--no-tags', '--no-auto-maintenance', 'origin', 'refs/heads/master:refs/remotes/origin/master');
+  if (git('rev-parse', 'HEAD') !== head) throw Error('Staging source HEAD changed during master refresh');
+  git('merge-base', '--is-ancestor', commit, 'origin/master');
+  if (git('rev-parse', 'HEAD') !== head) throw Error('Staging source HEAD changed during master admission');
+}
+async function prepareInput(output, options) {
   if (process.platform !== 'darwin') throw Error('Use the existing macOS native preparation runner');
   if (!options || Object.keys(options).sort().join(',') !== 'build,platform,registration,sourceRef' ||
       !['ios', 'android'].includes(options.platform) || !/^[1-9][0-9]{0,8}$/.test(options.build) ||
       !/^[a-f0-9]{40}$/.test(options.sourceRef)) throw Error('Exact committed source, platform, positive build and registration required');
   const commit = git('rev-parse', '--verify', options.sourceRef + '^{commit}');
   if (commit !== options.sourceRef) throw Error('Exact staging source commit required');
-  execFileSync('git', ['merge-base', '--is-ancestor', commit, 'origin/master'], {cwd: sourceRoot, stdio:'ignore'});
+  assertSourceOnMaster(commit);
   const {value: registration, firebase, registrationSha256} = readRegistration(options.registration, options.platform);
   const pipeline = fs.realpathSync(path.join(os.homedir(), '.aglit-ai/pipelines'));
   if (!path.isAbsolute(output) || path.resolve(output) !== output || !output.startsWith(pipeline + path.sep) || fs.existsSync(output))
@@ -203,7 +213,10 @@ with open(p,'wb') as f: plistlib.dump(info,f)
   fs.writeFileSync(path.join(output,'staging-client.json'), JSON.stringify(receipt,null,2)+'\n',{mode:0o600});
   return {output,appRoot,...receipt};
 }
-module.exports = {prepare, settings, readRegistration};
+async function prepare(output, options) {
+  return require('./mobile-preparation-lifecycle.cjs').createLifecycle().withPreparation(output, 'staging-'+options.platform, () => prepareInput(output,options));
+}
+module.exports = {prepare, settings, readRegistration, assertSourceOnMaster};
 if (require.main === module) {
   const args=process.argv.slice(2), output=args.shift(), options={};
   while(args.length){const flag=args.shift(),value=args.shift(),key={'--build':'build','--source-ref':'sourceRef','--registration':'registration','--platform':'platform'}[flag];

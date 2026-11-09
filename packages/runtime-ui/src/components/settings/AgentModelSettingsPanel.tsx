@@ -1,11 +1,11 @@
 import { useAgentSettingsDeviceId } from './agent-settings-action';
 import { modelProxyAction as executeModelProxyAction } from '../setup/model-proxy-action';
 import { ExistingModelsLoginLink } from './ExistingModelsLoginLink';
-import { AdvancedApiKeySettings } from '../setup/AdvancedApiKeySettings';
+import { AccountApiKeySettings } from '../setup/AdvancedApiKeySettings';
 import { ProviderSetupDialog } from '../setup/ProviderSetupDialog';
 import { getRemoteRuntime } from '../../config/remote-runtime';
 import { MobileProviderAccountSettings } from './MobileProviderAccountSettings';
-import { isMobileNativeRuntimeView } from '../../api/private-native-runtime';
+import { isMobileNativeRuntimeView, mobileNativeRuntimeEmployeeId } from '../../api/private-native-runtime';
 import type { ApiAgent } from '../../types/api';
 import { customerSetupPrimaryButton } from '../../../../host-setup-shared/src/ui/CustomerSetupFields';
 
@@ -39,7 +39,7 @@ function DesktopAgentModelsSettings({ employeeId, providerSettings }: {
     const controller = new AbortController();
     const timeout = setTimeout(() => {
       current = false; controller.abort(); setError('Couldn’t load model settings. Try again.');
-    }, 12000);
+    }, 20000);
     setReady(false);
     setValid(false);
     setError(null);
@@ -85,14 +85,14 @@ function DesktopAgentModelsSettings({ employeeId, providerSettings }: {
     <p className="text-sm text-neutral-500">Choose the provider and model for chats. <ExistingModelsLoginLink /></p>
     <ProviderModelSelector key={accountRevision} employeeId={employeeId} provider={provider} model={model}
       connectionId={connectionId} onConnectionChange={setConnectionId}
+      apiKeyControls={<AccountApiKeySettings key={provider} provider={provider} model={model} appearance="light" disabled={saving}
+        onSaved={() => { setAccountRevision(value => value + 1); setAttempt(value => value + 1); }} />}
       showAccountControls={false} appearance="light" useModelProxy={useModelProxy} onModelProxyChange={setUseModelProxy} disabled={!ready || saving} onValidityChange={setValid} onChange={(nextProvider, nextModel) => {
         setProvider(nextProvider); setModel(nextModel); setMessage(null);
       }} />
     {!ready && !error && <p role="status">Loading model settings…</p>}
     {error && <div role="alert" className="text-sm text-red-700">{error} {!ready && <button type="button" className="underline" onClick={() => setAttempt(value => value + 1)}>Try again</button>}</div>}
     {message && <p role="status" className="text-sm text-neutral-600">{message}</p>}
-    <AdvancedApiKeySettings key={provider} provider={provider} model={model} appearance="light" disabled={!ready || saving}
-      onSaved={() => setAccountRevision(value => value + 1)} />
     <div className="flex flex-wrap items-center gap-3">
     {localDesktop && <button type="button" className="rounded-xl border border-neutral-200 px-4 py-2 text-sm" onClick={() => setAccountsOpen(true)}>Switch account</button>}
     <button type="button" className={customerSetupPrimaryButton} disabled={!ready || !valid || !provider || !model || saving}
@@ -103,7 +103,7 @@ function DesktopAgentModelsSettings({ employeeId, providerSettings }: {
 }
 
 export function AgentModelsSettings(props: { employeeId: string; providerSettings?: ApiAgent['providerSettings'] }) {
-  return isMobileNativeRuntimeView()
+  return isMobileNativeRuntimeView() && mobileNativeRuntimeEmployeeId() === props.employeeId
     ? <MobileProviderAccountSettings employeeId={props.employeeId} />
     : <DesktopAgentModelsSettings {...props} />;
 }

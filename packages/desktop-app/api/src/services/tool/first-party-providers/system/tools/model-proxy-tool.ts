@@ -155,6 +155,8 @@ async function performModelProxy(args: Record<string, any>) {
 // Serialize registry read/modify/write operations to preserve simultaneous UI and agent saves.
 let pending: Promise<unknown> = Promise.resolve();
 export function manageModelProxy(args: Record<string, any>) {
+  // Reads validate their original account independently and do not mutate registry state.
+  if (args.action === 'model_proxy_read') return performModelProxy(args).then(result => ({...result,action:args.action}));
   const result = pending.then(async () => ({...await performModelProxy(args),action:args.action}));
   pending = result.catch(() => undefined);
   return result;
