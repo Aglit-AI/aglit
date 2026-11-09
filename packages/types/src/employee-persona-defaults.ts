@@ -1,4 +1,4 @@
-import { OPENAI_CODEX_REALTIME_VOICE_CATALOG, type EmployeeVoiceGender } from './realtime-voice-selection';
+import { normalizeEmployeeVoiceSettings, type EmployeeVoiceGender } from './realtime-voice-selection';
 import type { ProviderModelSettings } from './generated/tool-schemas';
 
 /** Names produced by our generator, not gender inference for arbitrary user names. */
@@ -22,9 +22,9 @@ export function generateEmployeeName(gender?: EmployeeVoiceGender): string {
   return names[Math.floor(Math.random() * names.length)];
 }
 
-/** New profiles only: preserve explicit supported/legacy choices for the voice resolver. */
+/** Generated profiles store only the gender flag, never a vendor voice ID. */
 export function withEmployeeVoiceDefaults(name: string, settings?: ProviderModelSettings): ProviderModelSettings {
-  if (settings?.voiceGender || settings?.realtimeVoice?.trim() || settings?.ttsVoice?.trim()) return { ...settings };
-  const gender = generatedEmployeeVoiceGender(name);
-  return { ...settings, ...(gender ? { voiceGender: gender, realtimeVoice: OPENAI_CODEX_REALTIME_VOICE_CATALOG[gender] } : {}) };
+  const generated = generatedEmployeeVoiceGender(name);
+  return normalizeEmployeeVoiceSettings({ ...settings,
+    ...(!settings?.voiceGender && generated ? { voiceGender: generated === 'masculine' ? 'male' : 'female' } : {}) });
 }

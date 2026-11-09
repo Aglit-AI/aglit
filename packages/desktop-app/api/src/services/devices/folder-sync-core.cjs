@@ -16,14 +16,17 @@ let syncEngineTimingWindow=0,syncEngineTimingCount=0,syncEngineOrdinaryTimingCou
 function reportSyncEnginePhase(phase,started,counts={}) {
   if(!syncEngineTimingEnabled)return;
   const elapsedMs=Math.round(performance.now()-started);
-  if(elapsedMs<1000&&!['peer-selection','request-started'].includes(phase))return;
+  if(elapsedMs<1000&&!['peer-selection','request-started','exchange-session-rejected'].includes(phase))return;
   const now=Date.now();if(now-syncEngineTimingWindow>=60000){syncEngineTimingWindow=now;syncEngineTimingCount=0;syncEngineOrdinaryTimingCount=0;}
   // Reserve half the unchanged total budget for slow completed phases.
   if(syncEngineTimingCount>=24||elapsedMs<5000&&syncEngineOrdinaryTimingCount>=12)return;
   syncEngineTimingCount++;if(elapsedMs<5000)syncEngineOrdinaryTimingCount++;
   const event={phase,elapsedMs};
-  for(const key of ['offered','peers','selected','requestedBlocks','sentBlocks'])
+  for(const key of ['offered','peers','selected','requestedBlocks','sentBlocks','scannedFiles'])
     if(Number.isSafeInteger(counts[key])&&counts[key]>=0&&counts[key]<=100000)event[key]=counts[key];
+  if(Number.isSafeInteger(counts.scannedBytes)&&counts.scannedBytes>=0&&counts.scannedBytes<=2**40)event.scannedBytes=counts.scannedBytes;
+  if(Number.isSafeInteger(counts.receiverSessions)&&counts.receiverSessions>=0&&counts.receiverSessions<=4)event.receiverSessions=counts.receiverSessions;
+  if(counts.nonzeroOffset===0||counts.nonzeroOffset===1)event.nonzeroOffset=counts.nonzeroOffset;
   if(process.env.AGLIT_DEV_USER_DATA_PATH)void fs.appendFile(
     path.join(process.env.AGLIT_DEV_USER_DATA_PATH,'logs','perf.log'),
     JSON.stringify({event:'DevFolderSyncPhase',observedAt:now,...event})+'\n','utf8').catch(()=>{});
@@ -192,6 +195,9 @@ class FolderSyncCore {
             this.layoutErrors.set(key,error);continue;
           }
         }
+        // An unchanged persisted binding already has its directories and config.
+        // Keep validation and layout reconciliation above, then only rewrite the index.
+        if(existing && isDeepStrictEqual(existing.scope,scope) && isDeepStrictEqual(existing.folder,folder))continue;
         for(const dir of [location.source,location.state,location.recovery,location.blocks,location.logs]) await directory(dir);
         if(!existing&&folder.role==='follow')await atomic(location.receipt,JSON.stringify({files:{},initializing:true,...(folder.path?{import_local_files:true}:{})}));
         await atomic(location.config,JSON.stringify({version:1,profile:this.profile,employeeId:scope.employeeId,scope,folder}));
@@ -306,9 +312,10 @@ class FolderSyncCore {
     }
     if(this.cache.size>100000)this.cache.clear();
     if(syncEngineTimingEnabled){
-      reportSyncEnginePhase('scan-path-admission',performance.now()-pathAdmissionMs);
-      reportSyncEnginePhase('scan-content-read',performance.now()-contentReadMs);
-      reportSyncEnginePhase('scan-content-hash',performance.now()-contentHashMs);
+      const counts={scannedFiles:files.length,scannedBytes:files.reduce((total,item)=>total+item.size,0)};
+      reportSyncEnginePhase('scan-path-admission',performance.now()-pathAdmissionMs,counts);
+      reportSyncEnginePhase('scan-content-read',performance.now()-contentReadMs,counts);
+      reportSyncEnginePhase('scan-content-hash',performance.now()-contentHashMs,counts);
     }
     return {files,revision:hash(JSON.stringify(files))};
   }
@@ -624,7 +631,10 @@ class FolderSyncCore {
     for(const [key,session]of this.sessions)if(session.expires<this.now())this.sessions.delete(key);
     const binding=JSON.stringify([scope.ownerId,scope.employeeId,scope.employeeId,input.folder_id,input.session_id]);
     let session=this.sessions.get(binding);
-    if(!session){if(this.sessions.size>=4||input.offset!==0)throw Error('Synchronization session unavailable; retry later');
+    if(!session){if(this.sessions.size>=4||input.offset!==0){
+      if(syncEngineTimingEnabled)try{reportSyncEnginePhase('exchange-session-rejected',performance.now(),{receiverSessions:this.sessions.size,nonzeroOffset:input.offset===0?0:1});}catch{} // Diagnostics cannot replace the original rejection.
+      throw Error('Synchronization session unavailable; retry later');
+    }
       session={state:null,incoming:[],size:0,outgoing:null,offset:0,expires:this.now()+600000,busy:false,initializing:true,wantBlock:[]};this.sessions.set(binding,session);
       try{await this.locked(record,async context=>{await this.capture(record,context);session.state=context.document.initSync();});}
       catch(error){this.sessions.delete(binding);throw error;}finally{session.initializing=false;}

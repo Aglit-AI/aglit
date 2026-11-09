@@ -415,6 +415,36 @@ export function folderSyncStorage(ref: LocalComputerRef, current: () => void = (
       const pending = pendingBase+'/'+parts[0], pendingNative = path(pending), source = await FS.getInfoAsync(pendingNative); check();
       if (!source.exists) return;
       if (!source.isDirectory) throw Error('Pending project storage needs review');
+      const requireSeedReady = async () => {
+        check();
+        const active = (await catalog()).find(value => value.id === groupId && value.name === parts[0] && value.enabled);
+        check();
+        if (!active || active.directory !== project.directory || !nativeIdentity) throw Error('Wait for this registered project to finish connecting');
+        const config = path(project.directory+'/state/config.json'), configInfo = await FS.getInfoAsync(config); check();
+        if (!configInfo.exists || configInfo.isDirectory || configInfo.size > 65536) throw Error('Phone project configuration needs review');
+        const saved = JSON.parse(await FS.readAsStringAsync(config)); check();
+        const profile = mobileStringHash('current-employee-layout-v2\0'+ref.accountNamespace+':'+ref.id);
+        if (saved?.version !== 1 || saved.profile !== profile || saved.employeeId !== nativeIdentity.employeeId ||
+            saved.scope?.ownerId !== ref.accountNamespace || saved.scope.employeeId !== saved.employeeId ||
+            saved.scope.deviceId !== nativeIdentity.deviceId || saved.folder?.account_group_id !== groupId ||
+            saved.folder.enabled !== true || saved.folder.role !== 'follow' ||
+            project.directory !== '/sync/'+saved.employeeId+'/'+saved.folder.id || saved.folder.name !== project.name)
+          throw Error('Phone project ownership changed');
+        const receiptFile = path(project.directory+'/state/receipt.json'), receiptInfo = await FS.getInfoAsync(receiptFile); check();
+        if (!receiptInfo.exists || receiptInfo.isDirectory || receiptInfo.size > 32*1024*1024) throw Error('Wait for the initial project copy before importing these files');
+        const receipt = JSON.parse(await FS.readAsStringAsync(receiptFile)); check();
+        const configurationHash = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, JSON.stringify(saved.folder)); check();
+        // Core removes these flags only after applying the complete initial
+        // source snapshot; capture/failure receipts alone do not prove readiness.
+        if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt) ||
+            Object.hasOwn(receipt,'initializing') || Object.hasOwn(receipt,'seeded') || Object.hasOwn(receipt,'import_local_files') ||
+            typeof receipt.revision !== 'string' || !/^[a-f0-9]{64}(?:,[a-f0-9]{64})*$/.test(receipt.revision) ||
+            receipt.configuration_hash !== configurationHash || typeof receipt.source_confirmed_at !== 'string' ||
+            !Number.isFinite(Date.parse(receipt.source_confirmed_at)) || receipt.last_synced_at !== receipt.source_confirmed_at ||
+            !receipt.files || typeof receipt.files !== 'object' || Array.isArray(receipt.files))
+          throw Error('Wait for the initial project copy before importing these files');
+      };
+      await requireSeedReady();
       const entries: Array<{relative:string;directory:boolean;native:string;size:number}> = [];
       let total = 0;
       const collect = async (directory: string, relative: string, depth: number): Promise<void> => {
@@ -459,7 +489,8 @@ export function folderSyncStorage(ref: LocalComputerRef, current: () => void = (
       // recovery and switches the visible path only after the complete import.
       const archiveRoot = path('/sync/.pending-project-archive');
       await FS.makeDirectoryAsync(archiveRoot,{intermediates:true}); check();
-      new Directory(pendingNative).move(new Directory(archiveRoot+'/'+Crypto.randomUUID())); check();
+      await requireSeedReady();
+      check(); new Directory(pendingNative).move(new Directory(archiveRoot+'/'+Crypto.randomUUID())); check();
     });
   }
   /** Preserve pre-mount virtual drive contents once, without moving the original snapshot. */

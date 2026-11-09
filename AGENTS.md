@@ -42,6 +42,16 @@ than creating another endpoint or copying credentials.
 - Self-hosted reverse relay connections use the enabled enrolled RSA identity at the consolidated API boundary, fresh nonce protection, and an outbound WSS connector targeting a fixed loopback port. Keep viewer/device authorization before relay dispatch; connectivity grants no access. Preserve signed/encrypted application payloads, bounded backpressure, revocation and no replay of interrupted actions. No Cloudflare resource is provisioned by this transport. See [server setup](packages/server/README.md).
 - Development HMR is scoped to explicitly registered router paths; see [backend HMR](docs/development/backend-hot-reload.md). Unused edits do nothing; global/native changes require an explicit owned restart. Do not restart shared runtimes or contact other chats to validate an unrelated source edit.
 
+## Generated build and task storage
+
+Allen's working target is roughly 100 GB of generated build/test/cache data per development host, including useful iOS tooling. Treat this as a storage budget to measure, not a claim that a filesystem quota exists.
+
+Use the existing reusable Pipeline target/platform/ABI lanes and shared compiler/dependency pools. Do not create permanent task-, date-, chat- or commit-named copies of repositories, node_modules, runtimes, compiler caches or virtual devices. An isolated preparation required by an existing producer is temporary job input: retire its unselected generated payload after native closure rather than leaving it as a permanent task folder. Keep only current, rollback and genuinely pending outputs; a historical receipt or folder name alone is not current use.
+
+Before completing build/QA work, stop only its owned writers, remove its unused generated payload and report actual free-space readback. Keep small receipts, required proof and source patches. Preserve original Codex history, accounts/credentials, authored source and other tasks' sessions/approvals. Preserve a necessary source recovery copy once; do not move build payload into a recovery folder and call it cleanup. A task folder used by a live service must hand that service to its stable workspace before retirement.
+
+Codex serialization governs chat history, not these build files. Do not leave multi-GB toolchains or test payloads merely because the chat is closed. Do not add cron jobs or restore retired automatic cleanup jobs; use the normal producer/transaction lifecycle and its existing guarded retirement paths.
+
 ## Synced runner source location
 
 Use `~/aglit-ai/folder-sync/<employee-id>/<folder-id>/source` for synced runner source projections. Do not create hidden or task/provider-named parallel source folders such as `~/.aglit-ai/host-provider-dev-src`. Rebind existing services and projects to the reserved path before retiring their old source location; keep machine-local credentials and runtime state on their original device. Source authoring remains in Agle’s canonical checkout.

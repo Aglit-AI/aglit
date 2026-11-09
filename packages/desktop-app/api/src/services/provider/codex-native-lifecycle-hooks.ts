@@ -39,6 +39,46 @@ process.stdin.on('end',()=>{try{
   fs.writeFileSync(path.join(env.CODEX_HOME!, CODEX_LIFECYCLE_HOOK_FILENAME), script, { mode: 0o600 });
 }
 
+const MAX_FOREIGN_HOOKS = 64;
+const MAX_FOREIGN_HOOK_BYTES = 32 * 1024 * 1024;
+/** Preserve unrelated-thread telemetry without attributing it to the user's turn.
+ * Native consolidation workers inherit hooks, but their receipts grant no access
+ * and must never become this conversation's tool results. */
+function quarantineForeignHook(directory:string,file:string,name:string,input:Record<string,unknown>,stat:fs.Stats):void {
+  const owned=(value:fs.Stats)=>process.platform==='win32'||
+    (value.mode&0o077)===0&&(typeof process.getuid!=='function'||value.uid===process.getuid());
+  const directoryStat=fs.lstatSync(directory);
+  if(!directoryStat.isDirectory()||directoryStat.isSymbolicLink()||!owned(directoryStat)||
+    !/^[a-f0-9-]{36}$/.test(path.basename(directory))||path.basename(path.dirname(directory))!=='native-hooks'||
+    stat.nlink!==1||!owned(stat)||Object.keys(input).some(key=>!['hook_event_name','session_id','turn_id','tool_use_id','tool_name','tool_input','tool_response'].includes(key))||input.hook_event_name!=='PostToolUse'||
+    typeof input.session_id!=='string'||!/^[a-f0-9-]{36}$/.test(input.session_id)||
+    typeof input.turn_id!=='string'||!/^[a-f0-9-]{36}$/.test(input.turn_id)||
+    typeof input.tool_use_id!=='string'||input.tool_use_id.length>256||!input.tool_use_id||
+    typeof input.tool_name!=='string'||!/^[A-Za-z0-9_.:-]{1,256}$/.test(input.tool_name))
+    throw Error('Invalid foreign native lifecycle evidence');
+  const quarantine=path.join(directory,'unattributed');
+  try{fs.mkdirSync(quarantine,{mode:0o700});}catch(error){if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error;}
+  const quarantineStat=fs.lstatSync(quarantine);
+  if(!quarantineStat.isDirectory()||quarantineStat.isSymbolicLink()||!owned(quarantineStat))
+    throw Error('Private native lifecycle quarantine required');
+  const entries=fs.readdirSync(quarantine);let total=stat.size;
+  if(entries.length>=MAX_FOREIGN_HOOKS)throw Error('Native lifecycle quarantine is full');
+  for(const entry of entries){
+    if(!/^[a-f0-9-]{36}\.json$/.test(entry))throw Error('Invalid native lifecycle quarantine entry');
+    const saved=fs.lstatSync(path.join(quarantine,entry));
+    if(!saved.isFile()||saved.isSymbolicLink()||saved.nlink!==1||!owned(saved))
+      throw Error('Original native lifecycle quarantine evidence required');
+    total+=saved.size;
+  }
+  if(total>MAX_FOREIGN_HOOK_BYTES)throw Error('Native lifecycle quarantine exceeds its budget');
+  const after=fs.lstatSync(file);
+  if(after.dev!==stat.dev||after.ino!==stat.ino||after.size!==stat.size||after.mtimeMs!==stat.mtimeMs||after.ctimeMs!==stat.ctimeMs)
+    throw Error('Native lifecycle receipt changed during isolation');
+  const target=path.join(quarantine,name);
+  if(fs.existsSync(target))throw Error('Preserve existing native lifecycle quarantine evidence');
+  fs.renameSync(file,target);
+}
+
 /** Drain only this owned invocation's atomic receipts. Never scan session assets. */
 export function drainCodexLifecycleHooks(directory: string, threadId: string, turnId: string,
   emit: (hook: Record<string, unknown>) => void): void {
@@ -48,7 +88,11 @@ export function drainCodexLifecycleHooks(directory: string, threadId: string, tu
     const stat = fs.lstatSync(file);
     if (!stat.isFile() || stat.size > MAX_HOOK_BYTES) throw new Error('Invalid native hook receipt');
     const input = JSON.parse(fs.readFileSync(file, 'utf8'));
-    if (input.session_id !== threadId || input.turn_id !== turnId) {
+    if (input.session_id !== threadId) {
+      quarantineForeignHook(directory,file,name,input,stat);
+      continue;
+    }
+    if (input.turn_id !== turnId) {
       throw new Error('Native lifecycle receipt does not belong to the active provider turn');
     }
     emit(input);

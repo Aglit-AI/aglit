@@ -170,15 +170,27 @@ class MobileCodexModule: RCTEventEmitter, SFSafariViewControllerDelegate {
         let epoch = generation
         worker.async {
             do {
-                let home = try self.accountHome(namespace)
-                guard epoch == self.generation else { throw NSError(domain: "AglitMemoryScope", code: 1) }
+                let home = try self.accountHome(namespace, create: false)
+                let held = try NativeCodexMemoryStatus.ancestors(home)
+                let canonicalHeld = try NativeCodexMemoryStatus.canonicalAncestors(held)
+                let homePath = try NativeCodexMemoryStatus.canonicalPath(home)
+                try NativeCodexMemoryStatus.recheck(held)
+                try NativeCodexMemoryStatus.recheck(canonicalHeld)
+                guard epoch == self.generation, namespace == self.namespace else {
+                    throw NSError(domain: "AglitMemoryScope", code: 1)
+                }
                 let reply = CodexMemoryReply()
                 // The Rust function is synchronous; retain the reply until its callback returns.
                 let result = withExtendedLifetime(reply) {
-                    home.path.withCString { root in request.withCString { envelope in
+                    homePath.withCString { root in request.withCString { envelope in
                         codexMemoryRequest(root, envelope, receiveCodexMemory,
                             UInt64(UInt(bitPattern: Unmanaged.passUnretained(reply).toOpaque())))
                     } }
+                }
+                try NativeCodexMemoryStatus.recheck(held)
+                try NativeCodexMemoryStatus.recheck(canonicalHeld)
+                guard try NativeCodexMemoryStatus.canonicalPath(home) == homePath else {
+                    throw NSError(domain: "AglitMemoryScope", code: 1)
                 }
                 guard result == 0, let text = reply.text, text.utf8.count <= 16777216,
                       let data = text.data(using: .utf8),
@@ -406,6 +418,28 @@ private enum NativeCodexMemoryStatus {
     static func recheck(_ values: [(URL, Identity)]) throws {
         for (url, value) in values { guard try identity(url, directory: true) == value else { throw Failure.scope } }
     }
+    static func canonicalPath(_ url: URL) throws -> String {
+        guard let pointer = url.path.withCString({ Darwin.realpath($0, nil) }) else { throw Failure.scope }
+        defer { free(pointer) }
+        // Foundation standardization rewrites /private/var to /var, undoing realpath.
+        return String(cString: pointer)
+    }
+    static func canonical(_ url: URL) throws -> URL {
+        return URL(fileURLWithPath: try canonicalPath(url), isDirectory: url.hasDirectoryPath)
+    }
+    static func canonicalAncestors(_ held: [(URL, Identity)]) throws -> [(URL, Identity)] {
+        guard let first = held.first else { throw Failure.scope }
+        let base = try canonical(first.0)
+        var values: [(URL, Identity)] = []
+        for (index, entry) in held.enumerated() {
+            let resolved = try canonical(entry.0)
+            var expected = base
+            if index > 0 { for part in held.dropFirst().prefix(index) { expected.appendPathComponent(part.0.lastPathComponent, isDirectory: true) } }
+            guard resolved.path == expected.path, try identity(resolved, directory: true) == entry.1 else { throw Failure.scope }
+            values.append((resolved, entry.1))
+        }
+        return values
+    }
     static func query(_ db: OpaquePointer, _ sql: String, binds: [Int64] = [], limit: Int = 32) throws -> [[String?]] {
         var statement: OpaquePointer?
         let prepared = sqlite3_prepare_v2(db, sql, -1, &statement, nil)
@@ -474,15 +508,19 @@ private enum NativeCodexMemoryStatus {
                     "maxRetryAt":try optionalInteger(row[4]),"maxLastSuccessWatermark":try optionalInteger(row[5])]
             },"consolidatedThreadCount":try optionalInteger(consolidation[0][0])]
     }
-    static func database(_ file: URL, deadline: Deadline, read: (OpaquePointer) throws -> [String: Any]) throws -> [String: Any] {
-        guard let before = try identity(file, directory: false) else { return ["status":"missing"] }
-        for suffix in ["-wal","-shm"] { _ = try identity(URL(fileURLWithPath: file.path + suffix), directory: false) }
+    static func database(_ file: URL, canonicalFile: URL, deadline: Deadline, read: (OpaquePointer) throws -> [String: Any]) throws -> [String: Any] {
+        guard let before = try identity(file, directory: false) else { return ["status":"missing","canonicalPathChanged":file.path != canonicalFile.path] }
+        guard try canonical(file).path == canonicalFile.path, try identity(canonicalFile, directory: false) == before else { throw Failure.scope }
+        for suffix in ["-wal","-shm"] {
+            let original = URL(fileURLWithPath: file.path + suffix), resolved = URL(fileURLWithPath: canonicalFile.path + suffix)
+            guard try identity(original, directory: false) == identity(resolved, directory: false) else { throw Failure.scope }
+        }
         var handle: OpaquePointer?
         var outcome: [String: Any]
         var step = "open"
         do {
             guard !deadline.expired else { throw Failure.sqlite(SQLITE_INTERRUPT) }
-            let opened = sqlite3_open_v2(file.path, &handle, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX | SQLITE_OPEN_NOFOLLOW, nil)
+            let opened = sqlite3_open_v2(canonicalFile.path, &handle, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX | SQLITE_OPEN_NOFOLLOW, nil)
             guard opened == SQLITE_OK, let db = handle else { throw Failure.sqlite(opened) }
             // Omitted loaders are already disabled; otherwise explicitly disable both APIs.
             step = "disable_extensions"
@@ -505,22 +543,29 @@ private enum NativeCodexMemoryStatus {
             try command(db,"ROLLBACK")
         } catch Failure.schema { outcome = ["status":"unsupported_schema"] }
         catch Failure.sqlite(let code) {
-            outcome = ["status": [SQLITE_BUSY,SQLITE_LOCKED,SQLITE_INTERRUPT].contains(code & 255) ? "busy" : [SQLITE_CORRUPT,SQLITE_NOTADB].contains(code & 255) ? "corrupt" : "unavailable", "step":step, "sqliteCode":Int(code & 255)]
+            outcome = ["status": [SQLITE_BUSY,SQLITE_LOCKED,SQLITE_INTERRUPT].contains(code & 255) ? "busy" : [SQLITE_CORRUPT,SQLITE_NOTADB].contains(code & 255) ? "corrupt" : "unavailable", "step":step, "sqliteCode":Int(code & 255), "sqliteExtendedCode":handle.map { Int(sqlite3_extended_errcode($0)) } ?? Int(code), "sqliteSystemError":handle.map { Int(sqlite3_system_errno($0)) } ?? 0]
         }
         catch { outcome = ["status":"unavailable"] }
         if let handle { sqlite3_progress_handler(handle,0,nil,nil); sqlite3_close_v2(handle) }
-        guard try identity(file, directory: false) == before else { throw Failure.scope }
-        for suffix in ["-wal","-shm"] { _ = try identity(URL(fileURLWithPath: file.path + suffix), directory: false) }
+        outcome["canonicalPathChanged"] = file.path != canonicalFile.path
+        guard try identity(file, directory: false) == before, try identity(canonicalFile, directory: false) == before,
+              try canonical(file).path == canonicalFile.path else { throw Failure.scope }
+        for suffix in ["-wal","-shm"] {
+            let original = URL(fileURLWithPath: file.path + suffix), resolved = URL(fileURLWithPath: canonicalFile.path + suffix)
+            guard try identity(original, directory: false) == identity(resolved, directory: false) else { throw Failure.scope }
+        }
         return outcome
     }
     static func read(home: URL) throws -> [String: Any] {
         let started = ProcessInfo.processInfo.systemUptime, deadline = Deadline()
         let capturedAt = Int64(Date().timeIntervalSince1970 * 1000), held = try ancestors(home)
+        let canonicalHeld = try canonicalAncestors(held)
+        guard let canonicalHome = canonicalHeld.last?.0 else { throw Failure.scope }
         var databases: [String: Any] = [:]
-        databases["state"] = try database(home.appendingPathComponent("state_5.sqlite"),deadline:deadline) { try state($0,now:capturedAt) }
-        databases["v1"] = try database(home.appendingPathComponent("memories_1.sqlite"),deadline:deadline,read:memories)
-        databases["v2"] = try database(home.appendingPathComponent("memories_v2_1.sqlite"),deadline:deadline,read:memories)
-        try recheck(held)
+        databases["state"] = try database(home.appendingPathComponent("state_5.sqlite"),canonicalFile:canonicalHome.appendingPathComponent("state_5.sqlite"),deadline:deadline) { try state($0,now:capturedAt) }
+        databases["v1"] = try database(home.appendingPathComponent("memories_1.sqlite"),canonicalFile:canonicalHome.appendingPathComponent("memories_1.sqlite"),deadline:deadline,read:memories)
+        databases["v2"] = try database(home.appendingPathComponent("memories_v2_1.sqlite"),canonicalFile:canonicalHome.appendingPathComponent("memories_v2_1.sqlite"),deadline:deadline,read:memories)
+        try recheck(held); try recheck(canonicalHeld)
         return ["version":1,"capturedAtUnixMs":capturedAt,"durationMs":Int((ProcessInfo.processInfo.systemUptime-started)*1000),"scopeStable":true,
             "policy":["basis":"pinnedDefaults","minIdleHours":6,"maxAgeDays":10,"maxPerStartup":2,"minQuotaRemainingPercent":25],
             "databases":databases,"runtimeConfigObserved":false,"runtimeQuotaObserved":false]

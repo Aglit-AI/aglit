@@ -4521,7 +4521,7 @@ components:
           type: string
         voiceGender:
           type: string
-          enum: [feminine, masculine]
+          enum: [female, male]
           description: Configured employee voice gender. Omit for a neutral default; never infer from the employee name.
         realtimeVoice:
           type: string

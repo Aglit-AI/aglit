@@ -380,8 +380,8 @@ $defs:
       voiceGender:
         type: string
         enum:
-          - feminine
-          - masculine
+          - female
+          - male
         description: Configured employee voice gender; omitted means a neutral default.
           Never infer from a name.
       realtimeVoice:

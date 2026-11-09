@@ -2,7 +2,7 @@ import { devicePairingConfirmation, type DevicePairingRequest } from '@aglit-ai/
 import { teamEnrollmentHash, type TeamEnrollmentProposal, type RemoteClientEnrollment,
   type RemoteClientEnrollmentRequest } from '@aglit-ai/crypto/remote-client-enrollment';
 import { rememberTeamApproval, verifyTeamActivation, activateEnrollmentTeam } from '../services/remote/team-enrollment-state';
-import { rememberNativeMemoryClientEnrollment } from '../services/remote/native-memory-client-enrollment';
+import { rememberNativeMemoryClientEnrollment, recordNativeMemoryEnrollmentRefresh } from '../services/remote/native-memory-client-enrollment';
 import { issueClientEnrollment, verifyEnrollmentRequest } from '../services/remote/remote-client-enrollment';
 import { currentEnrollmentTeam } from '../services/remote/team-enrollment-trust';
 import { broadcastClientEnrollment } from '../services/remote/team-enrollment-broadcast';
@@ -906,20 +906,25 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
       // An already paired key may have missed optional sharing while the native
       // account was unavailable. Retry only after its original grant, exact keys,
       // fresh possession proof and current account ACL have all passed above.
+      let enrollmentStage:'client_instance'|'team'|'certificate'|'remember'|'complete'='client_instance';
       res.locals.clientEnrollment = await (async () => {
         const clientInstanceId = typeof signedBody.clientInstanceId === 'string' ? signedBody.clientInstanceId.trim() : '';
         if (!clientInstanceId || clientInstanceId.length > 256 ||
             service.computeDeviceFingerprint(trustedOAuthEmail, session.userAgent, clientInstanceId) !== session.deviceFingerprint)
           throw Error('Original paired client instance required');
+        enrollmentStage='team';
         const storage = getStorageManager(), team = await currentEnrollmentTeam(storage, deviceId, true);
+        enrollmentStage='certificate';
         const certificate = await issueClientEnrollment({ profile: storage.userDataPath, deviceId,
           account: trustedOAuthEmail, team, clientInstanceId,
           signingPublicKey: session.signingPublicKey!, signingKeyAlgorithm: session.signingKeyAlgorithm!,
           encryptionPublicKey: session.encryptionPublicKey! });
         if (certificate && team) await broadcastClientEnrollment(storage, certificate, team).catch(() => undefined);
-        void rememberNativeMemoryClientEnrollment(storage,session,certificate);
+        enrollmentStage='remember';
+        if(!certificate)recordNativeMemoryEnrollmentRefresh(storage,'certificate');
+        void rememberNativeMemoryClientEnrollment(storage,session,certificate,reason=>recordNativeMemoryEnrollmentRefresh(storage,`remember_${reason}`));
         return certificate;
-      })().catch(() => { console.warn('[RemoteAccessAuth] session_enrollment_refresh_deferred'); return null; });
+      })().catch(() => { recordNativeMemoryEnrollmentRefresh(getStorageManager(),enrollmentStage); console.warn('[RemoteAccessAuth] session_enrollment_refresh_deferred'); return null; });
       // Reuse the completed 2FA grant; never mint a session or replace its keys.
       res.json({ ...buildRemoteSessionAuthSuccessPayload(session, resume.sessionToken,
         await resolveScopedOwnerSessionPayload(req)),

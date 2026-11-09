@@ -9,7 +9,7 @@ import * as crypto from 'crypto';
 import { Request, Response } from 'express';
 import { inject, singleton } from 'tsyringe';
 import type { ToolId } from '@aglit-ai/types';
-import { AgentConfig, AgentToolContext, ALWAYS_ENABLED_TOOL_IDS, CallToolResult, withEmployeeVoiceDefaults, getToolSchema, normalizeProviderInput, withDefaultAgentExamplePhrases, resolveProviderModelSelection } from '@aglit-ai/types';
+import { AgentConfig, AgentToolContext, ALWAYS_ENABLED_TOOL_IDS, CallToolResult, withEmployeeVoiceDefaults, normalizeEmployeeVoiceSettings, getToolSchema, normalizeProviderInput, withDefaultAgentExamplePhrases, resolveProviderModelSelection } from '@aglit-ai/types';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { type ToolExecutionContext } from '../tool/tool-provider-types';
 import { ToolsProviderService } from '../tool/tools-provider-service';
@@ -855,6 +855,7 @@ export class EmployeeManagementService {
     const updatedAgent: AgentConfig = {
       ...existingAgent,
       ...updates,
+      providerSettings: normalizeEmployeeVoiceSettings(updates.providerSettings ?? existingAgent.providerSettings),
       id: employeeId, // Always preserve the original ID
       updatedAt: now,
       toolIds: normalizedToolIds,

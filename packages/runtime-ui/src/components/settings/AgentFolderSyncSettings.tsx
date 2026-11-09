@@ -59,7 +59,7 @@ export function AgentFolderSyncSettings({ employeeId }: { employeeId: string }) 
   return <div className="space-y-6 text-neutral-900">
     <div className="space-y-2">
       <h3 className="text-sm font-semibold">Synced folders</h3>
-      <p className="text-xs leading-5 text-neutral-600">Keep folders synchronized across computers. Every participant can make changes; updates flow both ways through Aglit’s existing encrypted connection. Synchronization runs inside Aglit.</p>
+      <p className="text-xs leading-5 text-neutral-600">Registered projects sync automatically across computers. Remove a project to stop syncing it. Every participant can make changes; updates flow both ways through Aglit’s existing encrypted connection. Synchronization runs inside Aglit.</p>
       <p className="text-xs leading-5 text-neutral-600">Dependencies, Git metadata, credentials and build outputs stay on each computer. Concurrent edits retain every version for explicit resolution.</p>
     </div>
     {view?.account_error && <p role="status" className="text-xs text-amber-800">{view.account_error}</p>}
@@ -82,9 +82,6 @@ export function AgentFolderSyncSettings({ employeeId }: { employeeId: string }) 
         {folder.console_url?.startsWith('https://') && <a href={folder.console_url} target="_blank" rel="noopener noreferrer" className="inline-block text-xs underline">Open source computer</a>}
         {folder.status === 'conflict' && <p className="text-xs leading-5 text-neutral-600">Concurrent versions are retained in recovery. Put the intended versions in this computer’s folder, then explicitly resolve those paths. Other files continue synchronizing.</p>}
         <div className="flex flex-wrap gap-2">
-          <button type="button" className={button} disabled={busy} onClick={() => void perform(async signal => {
-            await save(view.folders.map(configuration).map(value => value.id === folder.id ? { ...value, enabled: !value.enabled } : value), signal);
-          })}>{folder.enabled ? (folder.account_group_id ? 'Pause on all computers' : 'Pause') : (folder.account_group_id ? 'Resume on all computers' : 'Resume')}</button>
           {<button type="button" className={button} disabled={busy || !folder.enabled} onClick={() => void perform(async signal => {
             const code = sourceCodes[folder.id]?.trim();
             if (code && !/^[0-9]{4,12}$/.test(code)) throw Error('Enter the numeric security code shown on the source computer.');
@@ -99,10 +96,6 @@ export function AgentFolderSyncSettings({ employeeId }: { employeeId: string }) 
             await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.RUN_AGENT_FOLDER_SYNC, { input: { employeeId, folder_id: folder.id, resolve_paths: folder.conflict_paths!.slice(0, 128) }, signal });
             await load(signal);
           })}>Resolve using this computer’s files ({Math.min(128, folder.conflict_paths.length)})</button>}
-          <button type="button" className={button} disabled={busy} onClick={() => void perform(async signal => {
-            await save(view.folders.filter(value => value.id !== folder.id).map(configuration), signal);
-            if (!signal.aborted) setNotice('Folder removed from synchronization. Local files were retained.');
-          })}>{folder.account_group_id ? 'Stop on all computers' : 'Stop syncing'}</button>
         </div>
         <details className="text-xs">
           <summary className="cursor-pointer text-neutral-700">Additional exclusions</summary>
@@ -123,7 +116,7 @@ export function AgentFolderSyncSettings({ employeeId }: { employeeId: string }) 
       <h4 className="text-sm font-semibold">Add folder</h4>
       <p className="text-xs leading-5 text-neutral-600">Choose the source folder once. All enrolled computers on this account automatically receive a writable copy, including computers added later.</p>
       <label className="block space-y-2 text-xs"><span>Name</span><input required maxLength={100} value={name} disabled={busy} onChange={event => setName(event.target.value)} className={field} /></label>
-      <label className="block space-y-2 text-xs"><span>Existing folder path</span><input required maxLength={4096} value={sourcePath} disabled={busy} onChange={event => setSourcePath(event.target.value)} className={field} /><span className="block leading-5 text-neutral-500">Use the full path on this computer. Other computers receive managed folders under folder-sync; existing checkouts stay in place.</span></label>
+      <label className="block space-y-2 text-xs"><span>Existing folder path</span><input required maxLength={4096} value={sourcePath} disabled={busy} onChange={event => setSourcePath(event.target.value)} className={field} /><span className="block leading-5 text-neutral-500">Use the full path on this computer. Other computers receive the project in aglit-ai; existing checkouts stay in place.</span></label>
       <label className="block space-y-2 text-xs"><span>Additional exclusions, one per line</span><textarea value={exclusions} disabled={busy} rows={3} maxLength={12800} onChange={event => setExclusions(event.target.value)} className={field} /></label>
       <button type="submit" className={`${button} bg-black text-white`} disabled={busy || !name.trim() || !sourcePath.trim()}>{busy ? 'Saving…' : 'Add folder'}</button>
     </form>}

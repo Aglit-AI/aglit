@@ -9,7 +9,7 @@ export const useAgentSettingsDeviceId = () => useContext(AgentSettingsDeviceCont
 
 type Responses={
   overview:{success:boolean;employeeId:string;agent:ApiAgent};
-  name:{success:boolean;employeeId:string;name:string};
+  name:{success:boolean;employeeId:string;name:string;voiceGender?:'female'|'male'};
   prompt:{success:boolean;employeeId:string;systemPrompt:string};
   approvals:{success:boolean;employeeId:string;settings:{enableAutopilotByDefault:boolean;riskInstructions:string}};
   skills:RuntimeApi.GetAgentSkillOverviewOutput;

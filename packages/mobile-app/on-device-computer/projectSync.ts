@@ -1,3 +1,5 @@
+import { createMobilePublicApiClient } from '../lib/publicApiClient';
+import { API_BASE_URL } from '../config/mobileRuntimeConfig';
 import { recordNativeComputerSync, recordNativePeerInventory } from './nativeComputerDiagnostics';
 import { createRuntimeApiClient, RuntimeApiEndpoint, type RuntimeApi } from '@aglit-ai/types';
 import { performVerifiedMobileDeviceRequest, type NativeDeviceAssetContext } from '../utils/verifiedMobileDeviceRequest';
@@ -67,7 +69,7 @@ export function createMobileProjectSync(getContext: () => NativeDeviceAssetConte
     return value;
   };
   type Source = Awaited<ReturnType<typeof inventory>>;
-  async function projectSource(groupId: string | undefined, teamId: string | undefined, signal?: AbortSignal) {
+  async function projectSource(groupId: string | undefined, teamId: string | undefined, signal?: AbortSignal, strictTeam=false) {
     const context = getContext();
     const current = () => {
       const now = getContext();
@@ -81,8 +83,8 @@ export function createMobileProjectSync(getContext: () => NativeDeviceAssetConte
       try {
         const source = await inventory(device.id, teamId, signal);
         current();
-        let folder = groupId ? source.settings.folders.find(folder => folder.account_group_id === groupId) : undefined;
-        if (groupId && !folder && teamId) {
+        let folder = groupId ? source.settings.folders.find(folder => folder.account_group_id === groupId && (!strictTeam || folder.team_id === teamId)) : undefined;
+        if (groupId && !folder && teamId && !strictTeam) {
           const personal = await inventory(device.id, undefined, signal);
           current();
           folder = personal.settings.folders.find(folder => folder.account_group_id === groupId);
@@ -93,7 +95,7 @@ export function createMobileProjectSync(getContext: () => NativeDeviceAssetConte
     }
     throw Error('Connect to a verified computer to manage synced projects');
   }
-  async function manage(source: Source, deviceId: string, args: {action: 'initialize_project' | 'rename_project'; name: string; path?: string; team_id?: string},
+  async function manage(source: Source, deviceId: string, args: {action: 'initialize_project' | 'rename_project' | 'remove_project'; name?: string; path?: string; project_id?:string; team_id?: string},
     execution?: MobileEmployeeExecutionMetadata, signal?: AbortSignal) {
     source.current();
     if (signal?.aborted) throw Error('Project request cancelled');
@@ -159,6 +161,14 @@ export function createMobileProjectSync(getContext: () => NativeDeviceAssetConte
       if (!renamed || renamed.name !== name) throw Error('Project rename could not be verified');
       return renamed;
     },
+    async remove(groupId:string, execution?:MobileEmployeeExecutionMetadata, signal?:AbortSignal, teamId?:string){
+      if(!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(groupId))throw Error('Registered project required');
+      const {source,folder,deviceId}=await projectSource(groupId,teamId,signal,true);
+      if(!folder||folder.team_id!==teamId)throw Error('Choose a registered project in this team');
+      const saved=await manage(source,deviceId,{action:'remove_project',project_id:groupId,...(teamId?{team_id:teamId}:{})},execution,signal);
+      if(saved.project_id!==groupId||saved.sync_enabled!==false)throw Error('Project removal was not confirmed');
+      source.current();return {id:groupId,name:folder.name};
+    },
     async list(employeeId:string, deviceId?:string, teamId?:string):Promise<RuntimeApi.FolderSyncSettings> {
       if (deviceId) {
         const source=await inventory(deviceId,teamId);
@@ -169,6 +179,24 @@ export function createMobileProjectSync(getContext: () => NativeDeviceAssetConte
       recordNativeComputerSync('discovery-started');
       const folders:RuntimeApi.FolderSyncFolderView[]=[];
       let unavailable=false;
+      // Only the authenticated account registry can prove project deletion.
+      // Peer inventories may be incomplete while a computer is offline.
+      const registryController = new AbortController(), registryTimer = setTimeout(()=>registryController.abort(),12000);
+      const registryCurrent = () => {
+        const now=getContext();
+        if(!account.accountId || now.accountId!==account.accountId || now.scopeId!==account.scopeId ||
+            now.accountScopeId!==account.accountScopeId || now.runtimeBaseUrl!==account.runtimeBaseUrl ||
+            nativeComputerIssuer()!==new URL(API_BASE_URL).origin || new URL(account.runtimeBaseUrl).origin!==nativeComputerIssuer()) throw Error('Project synchronization account changed');
+      };
+      const registered = (async () => {
+        registryCurrent();
+        const registry=await createMobilePublicApiClient(API_BASE_URL,{headers:account.headers}).invoke('/users/me/folder-sync/groups',{}, {signal:registryController.signal});
+        registryCurrent();
+        if(!Array.isArray(registry.groups)||registry.groups.length>256)throw Error('Registered project catalog unavailable');
+        type RegisteredGroup={id:string;deleted:boolean;team_id?:string};
+        if(registry.groups.some((group:RegisteredGroup)=>!group||typeof group.id!=='string'||typeof group.deleted!=='boolean'||!(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(group.id))||group.team_id!==undefined&&typeof group.team_id!=='string'))throw Error('Registered project catalog unavailable');
+        return (registry.groups as RegisteredGroup[]).filter(group=>!group.deleted&&group.team_id===teamId).map(group=>group.id).sort();
+      })().catch(()=>undefined).finally(()=>clearTimeout(registryTimer));
       const controller = new AbortController(), timer = setTimeout(()=>controller.abort(),12000);
       const devices=roster().slice(0,64);
       const accountKey=JSON.stringify([account.accountId,account.scopeId]);
@@ -182,17 +210,18 @@ export function createMobileProjectSync(getContext: () => NativeDeviceAssetConte
         while (!controller.signal.aborted && next<queue.length) {
           const {device,advance}=queue[next++];
           if(advance)discoveryCursor=(devices.findIndex(item=>item.id===device.id)+1)%devices.length;
-          try { folders.push(...(await inventory(device.id,teamId,controller.signal)).settings.folders.filter(folder=>folder.account_group_id)); }
+          try { const settings=(await inventory(device.id,teamId,controller.signal)).settings; if(settings.account_error)unavailable=true; folders.push(...settings.folders.filter(folder=>folder.account_group_id)); }
           catch { unavailable=true; recordNativeComputerSync('source-failed'); }
         }
       };
-      try { await Promise.all([discover(),discover(),discover()]); } finally { clearTimeout(timer); }
+      try { await Promise.all([discover(),discover(),discover()]); if(controller.signal.aborted||next<queue.length)unavailable=true; } finally { clearTimeout(timer); }
+      const registeredProjectIds=await registered; registryCurrent();
       const current=getContext();
       if(!account.accountId || current.accountId!==account.accountId || current.scopeId!==account.scopeId) throw Error('Project synchronization account changed');
       const unique=new Map<string,RuntimeApi.FolderSyncFolderView>();
       for(const folder of folders) if(!unique.has(folder.account_group_id!) || folder.role==='share') unique.set(folder.account_group_id!,folder);
       recordNativeComputerSync(unique.size ? 'discovery-found' : 'discovery-empty');
-      return {employee_id:employeeId,folders:[...unique.values()].sort((a,b)=>a.name.localeCompare(b.name)||a.id.localeCompare(b.id)),...(unavailable?{account_error:'Some project source computers are unavailable. Existing copies are retained.'}:{})};
+      return {employee_id:employeeId,folders:[...unique.values()].sort((a,b)=>a.name.localeCompare(b.name)||a.id.localeCompare(b.id)),...(registeredProjectIds?{registered_project_ids:registeredProjectIds}:{}),...(unavailable?{account_error:'Some project source computers are unavailable. Existing copies are retained.'}:{})};
     },
     async exchange(deviceId:string, employeeId:string, input:RuntimeApi.FolderSyncExchangeInput, teamId?:string) {
       const source=await inventory(deviceId,teamId);

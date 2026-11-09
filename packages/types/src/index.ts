@@ -6,6 +6,13 @@ export type { RemoteClientEnrollment, RemoteClientEnrollmentRequest, TeamEnrollm
 export { buildTaskChatRouteLink } from './task-chat-route-link';
 export {
   selectEmployeeRealtimeVoice,
+  normalizeVoiceGender,
+  normalizeEmployeeVoiceSettings,
+  selectProviderRealtimeVoice,
+  realtimeVoiceCatalogForProvider,
+  GROK_REALTIME_VOICES,
+  GROK_REALTIME_VOICE_CATALOG,
+  SUPPORTED_REALTIME_VOICES,
   OPENAI_CODEX_REALTIME_VOICES,
   OPENAI_CODEX_REALTIME_VOICE_CATALOG,
 } from './realtime-voice-selection';

@@ -286,6 +286,14 @@ async function withRead(input,consumer,callback){
  const use=await begin(input,consumer);
  try{return await callback();}finally{if(use)try{await use.close();}catch{console.warn('[PackageOutput] Input scope completed; original reader cleanup evidence deferred.');}}
 }
+// A validated v2 terminal closes the registered input scope. Historical source
+// qualification stays unchanged; once both recorded native actors are absent,
+// it must not reserve an unselected payload forever. Retirement still requires
+// fresh selectors and the component's independent native file/inode checks.
+function closedReaderActorsAbsent(value,closed,rows){
+ if(!closed||value?.version!==2||!nativeOwner(value.owner)||!Array.isArray(rows)||rows.length===0||rows.some(row=>!Number.isSafeInteger(row.pid)||row.pid<1||!Number.isSafeInteger(row.pgid)||row.pgid<0))return false;
+ return !rows.some(row=>row.pid===value.owner.pid||row.pgid===value.owner.pgid);
+}
 function inspectUses(capsule){
  const directory=path.join(capsule,'reader-uses'),initial=files.read(path.join(capsule,'original-operation.json'));need(initial,'Original package operation unavailable');const operation=JSON.parse(initial.bytes);
  if(!fs.existsSync(directory))return {complete:true,uses:[],active:[],unknownReaders:[],controls:[],sha256:hash('[]')};
@@ -298,7 +306,11 @@ function inspectUses(capsule){
   const leafs=fs.readdirSync(root).sort();need(equal(leafs,['use.json'])||equal(leafs,['terminal.json','use.json']),'Unknown package reader evidence protected');
   const terminal=files.read(path.join(root,'terminal.json'));let closed=false;
   if(terminal){const t=JSON.parse(terminal.bytes);need(Object.keys(t).sort().join(',')==='completedAt,id,inputScopeClosed,kind,nativeDescendantClosureVerified,operationId,owner,useSha256,version'&&Number.isFinite(Date.parse(t.completedAt))&&t.kind==='aglit-normal-package-reader-terminal-v'+v.version&&t.version===v.version&&t.id===id&&t.operationId===operation.id&&t.useSha256===entry.raw.sha256&&equal(t.owner,v.owner)&&t.inputScopeClosed===true&&t.nativeDescendantClosureVerified===false,'Unknown package reader close protected');closed=true;}
-  controls.push({path:path.join(root,'use.json'),sha256:entry.raw.sha256,terminalSha256:terminal?.sha256||null});const row={id,inputPaths:v.inputPaths,owner:v.owner,consumer:v.consumer,closed};uses.push(row);if(!closed)active.push(row);if(closed&&!closedCompatible(v))unknownReaders.push({id,consumer:v.consumer,reason:'reader-source-version-unqualified'});
+  controls.push({path:path.join(root,'use.json'),sha256:entry.raw.sha256,terminalSha256:terminal?.sha256||null});const row={id,inputPaths:v.inputPaths,owner:v.owner,consumer:v.consumer,closed};uses.push(row);if(!closed)active.push(row);if(closed&&!closedCompatible(v)){
+   const native=lifecycle.nativeSnapshot();
+   if(closedReaderActorsAbsent(v,closed,native.rows))controls.push({path:path.join(root,'use.json'),historicalSourceQualification:false,nativeClosedInputScope:{owner:v.owner,ownerAbsent:true,groupAbsent:true,descendantGenealogyClaimed:false}});
+   else unknownReaders.push({id,consumer:v.consumer,reason:'reader-source-version-unqualified'});
+  }
  }
  need(equal(names,fs.readdirSync(directory).sort()),'Package reader registrations changed');return {complete:unknownReaders.length===0,uses,active,unknownReaders,controls,sha256:hash(JSON.stringify({controls,unknownReaders}))};
 }
@@ -311,4 +323,4 @@ function adoptedConsumers({includeNativeInputReaders=false}={}){
  const nativeInputs=new Set(['pipeline-host-native-input','pipeline-host-admission-publication-input','host-cd-native-input']);
  return Object.entries(CONSUMERS).filter(([consumer])=>consumer!=='public-cohort-zip-input'&&(includeNativeInputReaders||!nativeInputs.has(consumer))).map(([consumer,basename])=>{const file=path.join(__dirname,'../..',sourceRelative(basename));try{const bytes=fs.readFileSync(file),adopted=bytes.includes(Buffer.from("'"+consumer+"'"))&&bytes.includes(Buffer.from('package-output-use.cjs'));return {consumer,file,sourceSha256:sourceHash(consumer),adopted};}catch{return {consumer,file,adopted:false};}});
 }
-module.exports={locate,lock,waitLock,waitLockSync,begin,beginOwnedPaths,beginPrepared,beginSync,withRead,withReadSync,inspectUses,adoptedConsumers,CONSUMERS};
+module.exports={locate,lock,waitLock,waitLockSync,begin,beginOwnedPaths,beginPrepared,beginSync,withRead,withReadSync,inspectUses,closedReaderActorsAbsent,adoptedConsumers,CONSUMERS};

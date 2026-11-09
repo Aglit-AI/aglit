@@ -114,6 +114,26 @@ export class AccountFolderSync {
       return folder;
     });
   }
+  /** Explicit owner removal tombstones registration; source/recovery bytes remain. */
+  async removeProject(scope:FolderSyncScope,groupId:string,teamId?:string){
+    return this.serialize(async()=>{
+      const current=async()=>{const own=await this.localScope();if(own.ownerId!==scope.ownerId||own.deviceId!==scope.deviceId)throw Error('Project account changed');};
+      await current();
+      if(!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(groupId))throw Error('Registered project required');
+      const registry=await this.snapshot(true);await current();
+      const group=registry.groups.find(value=>value.id===groupId&&value.team_id===teamId);
+      if(!group)throw Error('Registered project is unavailable in this account and team');
+      const records=managementRecords(await this.engine.records(),scope,teamId);
+      if(records.some(record=>record.folder.account_group_id===groupId)){
+        await this.configureNow(scope,records.filter(record=>record.folder.account_group_id!==groupId).map(record=>config(record.folder)),teamId,{folderId:'',registration:false});
+      }else if(!group.deleted){
+        const {id,updated_at,...body}=group;
+        await current();const saved=(await this.api('PUT',id,{...body,enabled:false,deleted:true})).result as Group;
+        registry.groups[registry.groups.findIndex(value=>value.id===id)]=saved;
+      }
+      await current();this.error=undefined;return {id:group.id,name:group.name};
+    });
+  }
   private async configureNow(scope:FolderSyncScope,folders:Folder[],teamId?:string,intent?:FolderChangeIntent){
       const records=await this.engine.records();
       const {before,batches}=configurationBatches(records,scope,folders,config,teamId);
@@ -225,6 +245,7 @@ export class AccountFolderSync {
         const key=scope.employeeId+'\0'+scope.employeeId;
         let batch=batches.get(key);
         if(!batch){batch={scope,folders:records.filter(r=>r.scope.ownerId===scope.ownerId&&r.employeeId===scope.employeeId&&r.scope.employeeId===scope.employeeId).map(r=>config(r.folder))};batches.set(key,batch);}
+        if(group.deleted){batch.folders=batch.folders.filter(folder=>folder.account_group_id!==group.id);continue;}
         const folder:Folder=existing?{...config(existing.folder),name:group.name,enabled:group.enabled&&!group.deleted&&enrolled,excludes:group.excludes,...(group.team_id?{team_id:group.team_id}:{})}:
           {id:group.id+'.'+own.deviceId,name:group.name,role:'follow',enabled:group.enabled&&!group.deleted&&enrolled,excludes:group.excludes,
             source:group.source,account_group_id:group.id,...(group.team_id?{team_id:group.team_id}:{})};

@@ -53,6 +53,7 @@ const help = `Aglit Computer Use
   aglit projects list [--team TEAM_ID] [--json]
   aglit projects init|register [DIRECTORY] [--name NAME] [--team TEAM_ID] [--json]
   aglit projects rename DIRECTORY --name NAME [--team TEAM_ID] [--json]
+  aglit projects remove DIRECTORY [--team TEAM_ID] [--json]
                                 Register a project and sync it across your devices
   aglit teams list
   aglit teams init --name "Team name" [--team TEAM_ID] [--workspace WORKSPACE_ID]
@@ -107,18 +108,18 @@ async function main() {
   const options = {
     codex: [],
     'account-server':['server','auth-provider','json'],
-    'projects-list': ['team','json'], 'projects-register': ['team','name','json'], 'projects-rename': ['team','name','json'],
+    'projects-list': ['team','json'], 'projects-register': ['team','name','json'], 'projects-rename': ['team','name','json'], 'projects-remove': ['team','json'],
     models: ['home','device','fingerprint','name','json','challenge','code','connection','connections','model','harness','attempt','reauth'],
     install: ['json', 'channel', 'accept-unsigned-windows', 'migrate-existing-profile'], init: ['name', 'provider', 'account', 'json', 'channel', 'accept-unsigned-windows', 'allow-ssh', 'anywhere-access'],
     ssh: ['fingerprint', 'command', 'json'], ui: ['json', 'channel'], status: ['json'], update: ['check', 'channel', 'json', 'application', 'build'], updates: ['json'], enable: ['two-factor'], disable: [], rename: ['name', 'json'], console: ['json'], teams: ['json'], 'team-enroll': ['team','codes-file','json'], team: ['name', 'team', 'workspace', 'json'], pipelines: ['json'], 'pipelines-list': ['json'], 'pipelines-init': ['repo','branch','held','json'], 'models-accounts': ['json'], browser: ['json'], invite: ['team'], uninstall: [],
   };
-  if (!Object.hasOwn(options, command) || Object.keys(values).some(key => key !== 'environment' && !options[command].includes(key)) || require('../src/command-groups.cjs').commandGroups(positionals).length > (command === 'models' ? 3 : ['invite', 'updates', 'browser', 'ssh', 'projects-register', 'projects-rename'].includes(command) ? 2 : 1)) throw Error('Invalid command or options. Run aglit --help.');
+  if (!Object.hasOwn(options, command) || Object.keys(values).some(key => key !== 'environment' && !options[command].includes(key)) || require('../src/command-groups.cjs').commandGroups(positionals).length > (command === 'models' ? 3 : ['invite', 'updates', 'browser', 'ssh', 'projects-register', 'projects-rename', 'projects-remove'].includes(command) ? 2 : 1)) throw Error('Invalid command or options. Run aglit --help.');
   if (values['allow-ssh'] !== undefined) throw Error('SSH follows Anywhere Access. Remove --allow-ssh and change Anywhere Access in local user settings.');
   if (command === 'ssh' && ['on','off'].includes(email)) throw Error('SSH follows Anywhere Access. Change Anywhere Access in local user settings.');
   if (command === 'ssh' && (!email || (['on','off','status','list'].includes(email) ? values.fingerprint || values.command : !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(email) || !/^[a-f0-9]{64}$/.test(values.fingerprint ?? '') || values.json))) throw Error('Use aglit ssh status|list or aglit ssh DEVICE_ID --fingerprint VERIFIED_SHA256 [--command COMMAND].');
   if (values['two-factor'] !== undefined && values['two-factor'] !== 'on')
     throw Error('Security codes are required and cannot be disabled.');
-  if (installation.development && !['codex','projects-list','projects-register','projects-rename','account-server','ssh','models','status','init','models-accounts','enable','disable','ui','browser','teams','team','team-enroll','invite','console','pipelines','pipelines-list','pipelines-init'].includes(command)) throw Error('Source profile supports model/setup, teams, access and window commands; installed runtime management is separate');
+  if (installation.development && !['codex','projects-list','projects-register','projects-rename','projects-remove','account-server','ssh','models','status','init','models-accounts','enable','disable','ui','browser','teams','team','team-enroll','invite','console','pipelines','pipelines-list','pipelines-init'].includes(command)) throw Error('Source profile supports model/setup, teams, access and window commands; installed runtime management is separate');
   if (command === 'projects-rename' && !values.name) throw Error('Provide --name for the project');
   if (command === 'browser' && !['setup','status'].includes(email)) throw Error('Use aglit browser setup|status');
   if (command === 'updates' && !['on', 'off', 'status'].includes(email)) throw Error('Use aglit updates on|off|status');
@@ -221,10 +222,10 @@ async function main() {
     if (['on','off','status','list'].includes(email)) { ui.result(result); ui.finish('SSH settings'); }
     return;
   }
-  if (command === 'projects-list' || command === 'projects-register' || command === 'projects-rename') {
+  if (command === 'projects-list' || command === 'projects-register' || command === 'projects-rename' || command === 'projects-remove') {
     const result = await control(command, {...(values.team ? {teamId:values.team} : {}),
       ...(command !== 'projects-list' ? {path:path.resolve(email)} : {}),...(values.name?{name:values.name}:{})});
-    ui.result(result); ui.finish(command === 'projects-register' ? 'Project initialized with sync enabled' : command === 'projects-rename' ? 'Project renamed across devices' : 'Registered projects'); return;
+    ui.result(result); ui.finish(command === 'projects-register' ? 'Project initialized with sync enabled' : command === 'projects-rename' ? 'Project renamed across devices' : command === 'projects-remove' ? 'Project removed; local files retained' : 'Registered projects'); return;
   }
   if (command === 'models') {
     ui.result(await require('../src/model-connections.cjs').modelCommand(control,email,connectionId,values,modelQuestion,interactive ? ui.modelConnection : undefined));

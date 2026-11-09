@@ -43,8 +43,9 @@ export const MOBILE_SESSION_TOOL_SCHEMA = {
     arguments: { type: 'object' },
   },
 };
-const MOBILE_PROJECT_ACTIONS = ['get_team_projects', 'initialize_project', 'rename_project'];
+const MOBILE_PROJECT_ACTIONS = ['get_team_projects', 'initialize_project', 'rename_project', 'remove_project'];
 const MOBILE_PROJECT_PROPERTIES = {
+  project_id: { type: 'string', format: 'uuid' },
   name: { type: 'string', minLength: 1, maxLength: 100 },
   path: { type: 'string', minLength: 1, maxLength: 4096 },
   team_id: { type: 'string', minLength: 1, maxLength: 128 },
@@ -62,6 +63,9 @@ const MOBILE_PROJECT_SCHEMAS = [
     } },
   { type: 'object', additionalProperties: false, required: ['action', 'path', 'name', 'x_aglit_ai_tool_reason'], properties: {
     ...MOBILE_PROJECT_PROPERTIES, action: { type: 'string', const: 'rename_project' },
+  } },
+  { type: 'object', additionalProperties: false, required: ['action', 'x_aglit_ai_tool_reason'], anyOf: [{required:['project_id']},{required:['path']}], properties: {
+    ...MOBILE_PROJECT_PROPERTIES, action: { type: 'string', const: 'remove_project' },
   } },
 ];
 export function mobileComputerInstructions(assistant: string, systemPrompt = '') {
@@ -477,30 +481,37 @@ export class MobileCodexAdapter {
       throw new Error('Native memory snapshot unavailable');
     return result.result as {complete:true;documents:{path:string;content:string}[]};
   }
-  /** Native settings consent callback only; never map this method into nativeRuntime
-   * or the employee/model tool catalogue. */
-  prepareNativeMemorySharing() {
-    this.bindSelection();
+  /** Original native settings only; no namespace is accepted from a page or model. */
+  async nativeMemorySharingState() {
+    const selected=this.selection?.(),memories=selected?.sharedModels?.memories;
+    if(selected?.provider!=='codex'||!selected.namespace||!memories)throw Error('Native Codex memory sharing unavailable.');
+    const shared=await memories.shared(selected.namespace),next=this.selection?.();
+    if(next?.namespace!==selected.namespace||next.sharedModels!==selected.sharedModels||next.provider!=='codex')throw Error('Native account changed');
+    return {shared};
+  }
+  prepareNativeMemorySharing(enabled=true) {
+    if(typeof enabled!=='boolean')throw Error('Memory sharing preference required');
     const selected=this.selection?.(),memories=selected?.sharedModels?.memories;
     if(selected?.provider!=='codex'||!selected.namespace||!memories||!native?.memoryRequest)
       throw new Error('Native Codex memory sharing unavailable.');
     const namespace=selected.namespace,generation=connection.generation;
-    // Capture account ownership before showing native consent, then revalidate
-    // it when the native Share button is pressed and after every async boundary.
-    const adopt=memories.prepareAdoption(namespace);
+    const current=()=>{const next=this.selection?.();if(generation!==connection.generation||next?.namespace!==namespace||
+      next.provider!=='codex'||next.sharedModels!==selected.sharedModels||next.proxyDeviceId!==selected.proxyDeviceId)throw Error('Native account changed');};
+    const save=memories.prepareSharingPreference(namespace,enabled);
     return async()=>{
-      if(generation!==connection.generation||this.selection?.().namespace!==namespace)throw new Error('Native account changed');
-      await connection.open();
-      if(this.selection?.().namespace!==namespace||!connection.isBound(namespace))throw new Error('Native account changed');
-      // Consent records intent even before Codex has learned its first note.
-      // An unavailable/incomplete capture never publishes an empty generation.
-      await adopt();
-      this.watchNativeMemories();
-      await memories.publish(namespace,()=>this.nativeMemorySnapshot(),true).catch(()=>{});
-
+      current();await save();current();
+      if(enabled){this.watchNativeMemories();if(connection.isBound(namespace))await memories.publish(namespace,()=>this.nativeMemorySnapshot(),true).catch(()=>{});}
+      else stopNativeMemoryPublication();
     };
   }
-  private watchNativeMemories() {
+  /** Refresh attached services only for the already admitted native selection. */
+  refreshNativeMemoryServices() {
+    const selected=this.selection?.();
+    if(selected?.provider!=='codex'||!selected.namespace||!connection.isBound(selected.namespace))return;
+    this.watchNativeMemories(true);
+    this.observeNativeMemoryStatus();
+  }
+  private watchNativeMemories(alreadyBoundOnly=false) {
     const selected=this.selection?.(),models=selected?.sharedModels;
     if(selected?.provider!=='codex'||!selected.namespace||!models?.memories||!native?.memoryRequest)return;
     if(nativeMemoryPublication?.namespace===selected.namespace&&nativeMemoryPublication.models===models&&nativeMemoryPublication.active())return;
@@ -508,7 +519,10 @@ export class MobileCodexAdapter {
     const namespace=selected.namespace;
     try {
       const watch=models.memories.watch(namespace,async()=>{
-        await connection.open();return this.nativeMemorySnapshot();
+        if(alreadyBoundOnly){
+          if(!connection.isBound(namespace))throw Error('Native memory account changed');
+        }else await connection.open();
+        return this.nativeMemorySnapshot();
       },()=>connection.isBound(namespace)&&this.selection?.().namespace===namespace&&this.selection?.().sharedModels===models);
       nativeMemoryPublication={namespace,models,...watch};
     } catch { /* A signed-out cloud account cannot start sharing this local home. */ }
@@ -733,7 +747,7 @@ export class MobileCodexAdapter {
           x_aglit_ai_tool_reason: { type: 'string', minLength: 1, maxLength: 240, description: 'Brief purpose of this action for the user, shown in its tool pill and approval.' },
         } };
       const titleTool = this.session?.setChatTitle || this.session?.projectTool ? [{ type: 'function', name: 'p1_system',
-        description: 'Read private SSH conventions with get_ssh_access, set this chat title with set_chat_title, or list/register/rename this employee\'s shared projects with get_team_projects/initialize_project/rename_project. Initialize with name or path; rename with existing path and name. Registered projects sync across devices by default. These project actions do not grant filesystem or shell access.',
+        description: 'Read private SSH conventions with get_ssh_access, set this chat title with set_chat_title, or list/register/rename this employee\'s shared projects with get_team_projects/initialize_project/rename_project/remove_project. Initialize with name or path; rename with existing path and name; remove with stable project_id or existing path. Removal stops account syncing and retains local files. Registered projects sync across devices by default. These project actions do not grant filesystem or shell access.',
         inputSchema: { oneOf: [
           ...(this.session?.setChatTitle ? [{ type: 'object', additionalProperties: false, required: ['action', 'title'], properties: {
             action: { type: 'string', const: 'set_chat_title' }, title: { type: 'string', minLength: 1, maxLength: 100 },
@@ -757,7 +771,7 @@ export class MobileCodexAdapter {
         // threads resumable through its supported rollout history.
         model, historyMode: 'legacy', sandbox: 'workspace-write', ephemeral: !this.session, approvalPolicy: 'never', environments: [],
         config: { 'features.default_mode_request_user_input': visible && Boolean(this.session?.requestUserInput) },
-        baseInstructions: (this.session?.instructions ?? mobileComputerInstructions(assistant, systemPrompt)) + (this.session?.workingDirectory ? `\nThis chat’s project directory in the phone mini computer is ${JSON.stringify(this.session.workingDirectory)}. Relative filesystem and terminal operations start there.\n` : '') + currentManagerContract + (visible && this.session?.projectTool ? '\nProject tools: use aglit.p1_system actions get_team_projects, initialize_project (name or path), and rename_project (existing path plus name). The current employee is implicit; all registered projects sync across devices by default. If an old persisted catalogue omits these actions, call mini_computer.local_tool with request_json encoding the session_tool envelope for tool p1_system and these arguments; include the usual outer risk score and tool reason. This calls the same account-authorized project handler.\n' : ''),
+        baseInstructions: (this.session?.instructions ?? mobileComputerInstructions(assistant, systemPrompt)) + (this.session?.workingDirectory ? `\nThis chat’s project directory in the phone mini computer is ${JSON.stringify(this.session.workingDirectory)}. Relative filesystem and terminal operations start there.\n` : '') + currentManagerContract + (visible && this.session?.projectTool ? '\nProject tools: use aglit.p1_system actions get_team_projects, initialize_project (name or path), rename_project (existing path plus name), and remove_project (stable project_id or existing path; local files retained). The current employee is implicit; all registered projects sync across devices by default. If an old persisted catalogue omits these actions, call mini_computer.local_tool with request_json encoding the session_tool envelope for tool p1_system and these arguments; include the usual outer risk score and tool reason. This calls the same account-authorized project handler.\n' : ''),
         dynamicTools: visible ? [...(this.session?.employeeTool || this.session?.taskTool || titleTool.length || todoTools.length ? [{ type: 'namespace', name: 'aglit', description: 'Chat and tasks saved on this phone', tools: [...titleTool, ...todoTools, ...(this.session?.employeeTool ? [{ type: 'function', name: 'p1_employee', description: this.session.employeeTool.description, inputSchema: toolInputSchema }] : []), ...(this.session?.taskTool ? [{ type: 'function', name: 'p1_task', description: this.session.taskTool.description, inputSchema: toolInputSchema }] : [])] }] : []), { type: 'namespace', name: 'mini_computer', description: 'This phone’s local computer', tools: [{
           type: 'function', name: 'local_tool', description: 'Use the on-device files and bounded terminal. Use mini_computer.browser for on-device browser actions.',
           inputSchema: { ...toolInputSchema, required: [...toolInputSchema.required, 'x_aglit_ai_risk_score'] },

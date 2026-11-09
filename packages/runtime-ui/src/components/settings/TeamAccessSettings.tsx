@@ -4,7 +4,6 @@ import { useCallback, useEffect, useState } from 'react';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 
 import { createDesktopPublicApiClient } from '../../lib/publicApiClient';
-import { TeamVoiceSettings } from './TeamVoiceSettings';
 
 type Policy = components['schemas']['PublicApiTeamAccess'];
 const client = createDesktopPublicApiClient();
@@ -111,7 +110,6 @@ export function TeamAccessSettings({ teamId }: { teamId?: string }) {
             {policy.teamName} · Manager: {policy.managerName} &lt;
             {policy.managerEmail}&gt;
           </p>
-          <TeamVoiceSettings key={teamId} teamId={teamId} />
           <form
             className="flex flex-col gap-3"
             onSubmit={event => {

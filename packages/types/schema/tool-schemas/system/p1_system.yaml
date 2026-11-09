@@ -21,7 +21,7 @@ p1_system:
     disable_anywhere_access_two_factor: "Disable remote access verification"
     view_tool_result: "View tool result"
     computer_metrics: "View computer resource usage"
-  description: Core session/system actions, including initialize_project to register a directory with sync enabled, rename_project to update its shared name, and get_project_preferences to list available projects.
+  description: Core session/system actions, including initialize_project to register a directory with sync enabled, rename_project to update its shared name, remove_project to remove its account registration while retaining local files, and get_project_preferences to list available projects.
   x_aglit_ai_autoexecute:
     - get_account_server
     - inspect_account_server
@@ -101,6 +101,7 @@ p1_system:
         select_project: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
         initialize_project: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
         rename_project: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
+        remove_project: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
         get_agent_settings: ./agent_settings.yaml#/$defs/P1SystemAgentSettingsInput
         update_agent_settings: ./agent_settings.yaml#/$defs/P1SystemAgentSettingsInput
         model_proxy: ./model_proxy.yaml#/$defs/P1SystemModelProxyInput

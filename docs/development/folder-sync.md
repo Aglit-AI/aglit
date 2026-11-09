@@ -65,11 +65,13 @@ shortcut failure does not block synchronization. No files, profiles or installat
 paths move, and no driver, service, mount or additional transport is installed.
 
 
-1. Select the team, choose an existing folder from the project chip above the
-   chat input, then use Sync → Enable sync for the team. Already accessible
-   synced projects appear in the picker without browser directory registration. The authenticated
-   account registry stores its group ID, pinned source identity and settings;
-   it never stores absolute filesystem paths or file contents.
+1. Copy a project folder into `~/aglit-ai` to register it and enable synchronization
+   automatically. Alternatively, register an existing directory with
+   `aglit projects register`, or initialize a named project through `p1_system`.
+   The project picker discovers the shared catalog. Each device remembers its
+   own selected project and otherwise selects the first available project.
+   The authenticated account registry stores the stable group ID, pinned source
+   identity and settings; it never stores absolute paths or file contents.
 2. Other compatible signed-in runtimes on the account discover the group and
    create their managed writable folder automatically. No per-device opt-in or
    copied connection JSON is needed. Offline devices join when they return.
@@ -88,18 +90,27 @@ limited capability does not grant desktop control or bypass generic Remote
 Access approvals. Legacy manual groups retain their existing owner pairing.
 
 ```text
-~/aglit-ai/folder-sync/
-  <employee-id>/<folder-id>/
-    source/                       # writable managed path for joined folders
+~/aglit-ai/
+  <project-name>/                 # visible writable project folder
+
+~/.aglit-ai/drive/
+  state/<employee-id>/<folder-id>/
     state/config.json
     state/receipt.json
-    state/document.automerge      # persistent library state, including history
-    blocks/<sha256>               # immutable verified file chunks
+    state/document.automerge
+    blocks/<sha256>
     recovery/<content-version>/<relative-file>
     logs/
-  .profiles/<runtime-profile-hash>.json
-  .profiles/<runtime-profile-hash>.sync-budget.json
+  state/.profiles/<runtime-profile-hash>.json
+  state/.profiles/<runtime-profile-hash>.sync-budget.json
+  projects/                      # private owner/group and source bindings
 ```
+
+An existing external directory can be exposed through a top-level Mac symlink or
+Windows junction. Its contents synchronize; other devices receive a normal
+project directory. Renaming preserves the group ID and updates the visible drive
+name. Existing external original directories remain in place. Private metadata,
+recovery and compatibility aliases are not additional projects.
 
 Managed employees use their authoritative employee assignment; personal employees
 use their stable local agent ID. Profile, owner, employee and original-device
@@ -199,13 +210,13 @@ or source binding of the production employee fleet. No production deployment or 
 
 ### Starting from an existing checkout
 
-A new follower treats its existing files as a cache during its first synchronization. It records the local baseline and content-addressed blocks without publishing file versions, then converges with the configured source before applying that initial snapshot. Matching blocks are reused. Stale or source-absent seed files are retained in the follower's recovery directory before replacement or removal. Changes made after the baseline scan remain protected by the normal racing-writer check. After catch-up, ordinary edits synchronize in both directions. A failed initial connection never publishes the seed as new edits.
+An explicitly configured follower that uses an existing checkout as a seed treats its files as a cache during its first synchronization. It records the local baseline and content-addressed blocks without publishing file versions, then converges with the configured source before applying that initial snapshot. Matching blocks are reused. Stale or source-absent seed files are retained in the follower's recovery directory before replacement or removal. Changes made after the baseline scan remain protected by the normal racing-writer check. After catch-up, ordinary edits synchronize in both directions. A failed initial connection never publishes that cache seed as new edits. A newly copied top-level drive folder joining an existing same-name group instead retains its explicit local-import intent: its files participate in synchronization with the normal racing-writer and conflict-recovery protections.
 
-Windows preserves Unix executable metadata received from peers because its filesystem does not expose those permission bits. Files and directories remain device-local until configured; dependency folders and private state remain excluded. Retained Automerge history, file blocks and recovery copies are not an independent backup or a verified catastrophic-restore guarantee.
+Windows preserves Unix executable metadata received from peers because its filesystem does not expose those permission bits. Folders outside the drive remain device-local until registered; top-level drive folders register automatically. Dependency folders and private state remain excluded. Retained Automerge history, file blocks and recovery copies are not an independent backup or a verified catastrophic-restore guarantee.
 
 Each device persists its last observed executable permissions separately from incoming metadata. A pending remote content/permission change must not cause unchanged local bytes to be republished. A genuine local permission-only edit preserves pending remote content. Existing receipts establish this baseline without treating the first observation as a new edit. Explicit conflict resolution also accepts retained filesystem-writer conflicts.
 
-The reserved runner source location is `~/aglit-ai/folder-sync/<employee-id>/<folder-id>/source`. Do not create parallel source directories with task/provider names. Only the current storage layout is opened. New development employee assignments and sync configuration start empty; no old identity aliases, membership documents or hidden storage directories are converted. Reconnect projects through the normal authenticated configuration flow. Machine-local `.dev` profiles, VM data and `.dev.vars` files are excluded from synchronization.
+Existing native runners may retain their originally admitted physical source at `~/aglit-ai/folder-sync/<employee-id>/<folder-id>/source`. This is a runner custody compatibility path, not the visible project layout or a place for users to copy new projects. The flat drive entry points to that original source; private managed aliases retain the same source identity across rename and name reuse. Do not relocate a running runner or create a parallel task/provider checkout. Any later runner source relocation must use its supported shutdown, source-admission and restart workflow. Current-profile legacy sync metadata migrates into the private drive state with original account/device checks and retained recovery; unknown or foreign bindings are not adopted. Machine-local `.dev` profiles, VM data and `.dev.vars` files remain excluded.
 
 A transient storage-move error is retried by the existing supervisor; it does not poison that runtime until restart. Concurrent startup also recognizes a migration already completed by another profile while it was checking the legacy directory. Real conflicting storage trees still require reconciliation.
 

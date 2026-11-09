@@ -11,14 +11,22 @@ export function CodexMemorySettings({ employeeId }: { employeeId: string }) {
   const [attempt, setAttempt] = useState(0);
   const [sharing, setSharing] = useState(false);
   const [shareNotice, setShareNotice] = useState('');
+  const [shared, setShared] = useState<boolean>();
   const [shareError, setShareError] = useState('');
   const memorySharing = isMobileNativeRuntimeView() ? mobileNativeRuntimeBridge()?.requestMemorySharing : undefined;
-  const requestSharing = async () => {
+  const sharingState = isMobileNativeRuntimeView() ? mobileNativeRuntimeBridge()?.memorySharingState : undefined;
+  useEffect(() => {
+    let current = true; setShared(undefined); setShareError('');
+    if(sharingState)void sharingState().then(value=>{if(current)setShared(value.shared);})
+      .catch(()=>{if(current)setShareError('Couldn’t load memory sharing settings. Try again.');});
+    return ()=>{current=false;};
+  }, [employeeId, attempt, sharingState]);
+  const requestSharing = async (enabled=true) => {
     if (!memorySharing || sharing) return;
     setSharing(true); setShareNotice(''); setShareError('');
     try {
-      const result = await memorySharing();
-      if (result.shared) setShareNotice('Memory sharing is enabled.');
+      const result = await memorySharing(enabled);
+      setShared(result.shared); setShareNotice(result.shared ? 'Memory sharing is enabled.' : 'Memory sharing is paused.');
     } catch { setShareError('Couldn’t share memories. Try again.'); }
     finally { setSharing(false); }
   };
@@ -33,7 +41,10 @@ export function CodexMemorySettings({ employeeId }: { employeeId: string }) {
     <div className="flex items-center justify-between gap-3">
       <h3 className="text-sm font-semibold text-neutral-950">Codex memories</h3>
       <div className="flex items-center gap-3">
-        {memorySharing && <button type="button" disabled={sharing} className="text-xs underline disabled:opacity-50" onClick={() => void requestSharing()}>{sharing ? 'Sharing…' : 'Share across devices'}</button>}
+        {memorySharing && (sharingState ? <label className="flex items-center gap-2 text-xs">
+          <input type="checkbox" checked={shared ?? true} disabled={sharing || shared === undefined}
+            onChange={event=>void requestSharing(event.target.checked)} /> Share across devices
+        </label> : <button type="button" disabled={sharing} className="text-xs underline disabled:opacity-50" onClick={() => void requestSharing()}>{sharing ? 'Sharing…' : 'Share across devices'}</button>)}
         <button type="button" className="text-xs underline" onClick={() => setAttempt(value => value + 1)}>Refresh</button>
       </div>
     </div>
@@ -42,7 +53,7 @@ export function CodexMemorySettings({ employeeId }: { employeeId: string }) {
     {shareError && <p role="alert" className="text-xs text-red-700">{shareError}</p>}
     {!view && !error && <p role="status" className="text-sm text-neutral-500">Loading Codex memories…</p>}
     {error && <p role="alert" className="text-sm text-red-700">{error} <button type="button" className="underline" onClick={() => setAttempt(value => value + 1)}>Try again</button></p>}
-    {view?.status === 'empty' && <p role="status" className="text-sm text-neutral-500">Codex hasn’t saved any memories on this computer yet.</p>}
+    {view?.status === 'empty' && <p role="status" className="text-sm text-neutral-500">No memory summaries yet.</p>}
     {view?.status === 'unavailable' && <p role="status" className="text-sm text-neutral-500">This app version doesn’t support viewing native Codex memories yet.</p>}
     {view?.status === 'unsupported' && <p role="status" className="text-sm text-neutral-500">Codex memories are available when this computer uses Codex.</p>}
     {view?.documents.map(document => <section key={document.name} className="space-y-2 rounded-xl border border-neutral-200 p-4">

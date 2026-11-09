@@ -103,7 +103,7 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
         catalog.current = {scope, projects: shared};
         const local = saved.path, rememberedId = saved.id;
         const remembered = shared.find(project => project.enabled && (project.id === rememberedId || !rememberedId && !!local && local.includes(project.id)));
-        const selected = remembered?.path ?? local ?? shared.find(project => project.enabled)?.path ?? null;
+        const selected = remembered?.path ?? (rememberedId ? null : local) ?? shared.find(project => project.enabled)?.path ?? null;
         persist(selected, recentProjects(selected, shared, readProjects(scope), true));
       } catch { /* Offline catalog refresh never replaces this UI's remembered choice. */ }
     };
@@ -122,9 +122,10 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
     const visibility = () => { if (document.visibilityState !== 'hidden') void reload(); };
     const timer = setInterval(visibility, 30000);
     window.addEventListener('focus', focus);
+    window.addEventListener('aglit-projects-changed',focus);
     document.addEventListener('visibilitychange', visibility);
     window.addEventListener('aglitMobileAppStateChange', visibility);
-    return () => { current = false; unsubscribe(); clearInterval(timer); window.removeEventListener('focus', focus); document.removeEventListener('visibilitychange', visibility); window.removeEventListener('aglitMobileAppStateChange', visibility); };
+    return () => { current = false; unsubscribe(); clearInterval(timer); window.removeEventListener('focus', focus); window.removeEventListener('aglit-projects-changed',focus); document.removeEventListener('visibilitychange', visibility); window.removeEventListener('aglitMobileAppStateChange', visibility); };
   }, [scope, employeeId, deviceId, teamId, identity, persist, refresh]);
 
   const register = useCallback((next: string, version: number) => {

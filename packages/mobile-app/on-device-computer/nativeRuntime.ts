@@ -21,16 +21,17 @@ type RuntimeOptions = {
   projectsChanged?(): void;
   updateMemory?(input: { name: string; text: string; expectedText: string }): Promise<void>;
   memories?(): Promise<import('@aglit-ai/types').RuntimeApi.GetAgentCodexMemoriesOutput>;
+  sharedMemories?(input:{memory_query?:string;memory_path?:string}):Promise<unknown>;
   models?(): Promise<Array<{ id: string; name: string }>>;
   modelSettings?(): { useModelProxy: boolean; connectionId: string | null };
   modelCatalog?(useModelProxy?: boolean, connectionId?: string | null): Promise<{ models: Array<{ id: string; name: string; provider?: string }>; accounts: unknown[]; proxyingEnabled: boolean }>;
   voiceAvailable?(): Promise<boolean>;
   voiceGeneration?(): number;
-  settings?(): { enableAutopilotByDefault: boolean; riskInstructions: string; skillNotes: string };
+  settings?(): { enableAutopilotByDefault: boolean; riskInstructions: string; skillNotes: string; voiceGender?: 'female' | 'male' };
   updateApprovalSettings?(settings: { enableAutopilotByDefault: boolean; riskInstructions: string }): Promise<void>;
   updateSkillNotes?(text: string): Promise<void>;
   updateSystemPrompt?(systemPrompt: string): Promise<void>;
-  updateName?(name: string): Promise<void>;
+  updateName?(name: string, voiceGender?: 'female' | 'male'): Promise<void>;
   updateModelSelection?(provider: string, model: string, proxy?: { useModelProxy?: boolean; connectionId?: string | null }): Promise<void>;
   report?(event: { operationId: string; status: number; error?: string }): void;
   state(): { configured: boolean; assistant_name: string; model: string; provider?: string; provider_connected?: boolean; system_prompt?: string };
@@ -99,7 +100,7 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
     enableAutopilotByDefault: options.settings?.().enableAutopilotByDefault ?? false,
     riskInstructions: options.settings?.().riskInstructions ?? '',
     examplePhrases: DEFAULT_AGENT_EXAMPLE_PHRASES.map(example => ({ ...example })),
-    providerSettings: { chatProvider: options.state().provider ?? 'codex', chatModel: options.state().model, ...options.modelSettings?.() } });
+    providerSettings: { voiceGender: options.settings?.().voiceGender, chatProvider: options.state().provider ?? 'codex', chatModel: options.state().model, ...options.modelSettings?.() } });
   function admit(input: PrivateNativeRuntimeRequest) {
     if (invalidated || !options.state().configured) throw new Error('Mobile runtime is unavailable');
     if (!object(input) || input.version !== 1 || !operations.has(input.operationId) ||
@@ -214,8 +215,11 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
           case 'updateAgentName': {
             if (!options.updateName) throw new Error('Agent name editing unavailable');
             const name = (input.body as { name: string }).name.trim();
-            await options.updateName(name);
-            return ({ success: true, name });
+            const voiceGender = (input.body as { voiceGender?: 'female' | 'male' }).voiceGender;
+            await options.updateName(name,voiceGender);
+            const actual = options.settings?.().voiceGender;
+            if (options.state().assistant_name !== name || voiceGender !== undefined && actual !== voiceGender) throw Error('Saved name settings could not be verified');
+            return ({ success: true, name: options.state().assistant_name, voiceGender: actual });
           }
           case 'updateAgentModelSelection': {
             const body = input.body as { provider: string; model: string; useModelProxy?: boolean; connectionId?: string | null };
@@ -246,8 +250,16 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
       }else throw Error('This phone supports model catalog and selection; manage endpoint hosting on its original computer.');
     }else{
       const write=args.action==='update_agent_settings',section=args.section;
-      const fields:Record<string,string[]>={overview:[],name:['name'],prompt:['system_prompt'],approvals:['enable_autopilot_by_default','risk_instructions'],skills:['text'],memories:['name','text','expected_text']};
-      if(typeof section!=='string'||!fields[section]||Object.keys(args).some(key=>!['action','employee_id','section',...(write?fields[section]:[])].includes(key)))throw Error('Invalid native settings fields');
+      const fields:Record<string,string[]>={overview:[],name:['name','voice_gender'],prompt:['system_prompt'],approvals:['enable_autopilot_by_default','risk_instructions'],skills:['text'],memories:['name','text','expected_text']};
+      if(typeof section!=='string'||!fields[section]||Object.keys(args).some(key=>!['action','employee_id','section',...(write?fields[section]:section==='memories'?['memory_query','memory_path']:[])].includes(key)))throw Error('Invalid native settings fields');
+      if(!write&&section==='memories'&&(args.memory_query!==undefined||args.memory_path!==undefined)){
+        if(args.memory_query!==undefined&&args.memory_path!==undefined||!options.sharedMemories)throw Error('Shared memory read unavailable');
+        const admission:PrivateNativeRuntimeRequest={version:1,operationId:'getAgentCodexMemories',pathParams:{employeeId:sessions.employeeId},query:{}};
+        admit(admission);
+        const result=await options.sharedMemories({...(args.memory_query===undefined?{}:{memory_query:args.memory_query as string}),...(args.memory_path===undefined?{}:{memory_path:args.memory_path as string})});
+        admit(admission);
+        return {action:args.action,success:true,employeeId:sessions.employeeId,...result as Record<string,unknown>};
+      }
       if(write&&section==='overview')throw Error('Agent overview is read-only');
       if(!write){
         if(section==='overview'){
@@ -263,12 +275,12 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
           }
           return {action:args.action,success:true,employeeId:sessions.employeeId,agent:agent()};
         }
-        if(section==='name')return {action:args.action,success:true,employeeId:sessions.employeeId,name:options.state().assistant_name};
+        if(section==='name')return {action:args.action,success:true,employeeId:sessions.employeeId,name:options.state().assistant_name,voiceGender:options.settings?.().voiceGender};
         if(section==='prompt')return {action:args.action,success:true,employeeId:sessions.employeeId,systemPrompt:options.state().system_prompt??''};
         if(section==='approvals')return {action:args.action,success:true,employeeId:sessions.employeeId,settings:{enableAutopilotByDefault:options.settings?.().enableAutopilotByDefault??false,riskInstructions:options.settings?.().riskInstructions??''}};
       }
       operationId=section==='name'?'updateAgentName':section==='prompt'?'updateAgentSystemPrompt':section==='approvals'?'updateAgentApprovalSettings':section==='skills'?(write?'updateAgentSkills':'getAgentSkillOverview'):(write?'updateAgentCodexMemory':'getAgentCodexMemories');
-      if(write)body=section==='name'?{name:args.name}:section==='prompt'?{systemPrompt:args.system_prompt}:section==='approvals'?{enableAutopilotByDefault:args.enable_autopilot_by_default,riskInstructions:args.risk_instructions}:section==='skills'?{text:args.text}:{name:args.name,text:args.text,expectedText:args.expected_text};
+      if(write)body=section==='name'?{name:args.name,...(args.voice_gender===undefined?{}:{voiceGender:args.voice_gender})}:section==='prompt'?{systemPrompt:args.system_prompt}:section==='approvals'?{enableAutopilotByDefault:args.enable_autopilot_by_default,riskInstructions:args.risk_instructions}:section==='skills'?{text:args.text}:{name:args.name,text:args.text,expectedText:args.expected_text};
     }
     const input={version:1,operationId,pathParams:{employeeId:sessions.employeeId},query,...(body?{body}: {})} as PrivateNativeRuntimeRequest;
     if(body)input.body=Object.fromEntries(Object.entries(body).filter(([,value])=>value!==undefined));
@@ -371,7 +383,7 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
             const selectors = [(context as Record<string, unknown>).sessionId, (meta as Record<string, unknown>).sessionId, (meta as Record<string, unknown>).conversationSessionId, ...(name === 'p1_system' && values.action === 'stop_session' ? [values.sessionId] : [])].filter(value => value !== undefined && value !== 'hidden');
             if (new Set(selectors).size > 1) throw new Error('Tool session selectors disagree');
             const settingsControl=name==='p1_system'&&['get_account_server','inspect_account_server','set_account_server','sign_in_account_server','get_device_metadata','get_agent_settings','update_agent_settings','model_proxy_read','model_proxy'].includes(String(values.action));
-            const projectPreferences = name === 'p1_system' && ['get_project_preferences','get_team_projects','select_project','initialize_project','rename_project'].includes(String(values.action));
+            const projectPreferences = name === 'p1_system' && ['get_project_preferences','get_team_projects','select_project','initialize_project','rename_project','remove_project'].includes(String(values.action));
             const projectRead = name === 'p1_file' && values.action === 'browse';
             const projectSchemaRead = name === 'p1_system' && values.action === 'view_action_input_schema';
             if (!projectPreferences && !settingsControl && !projectRead && !projectSchemaRead && name !== 'p1_task' && (selectors.length === 0 || typeof selectors[0] !== 'string')) throw new Error('Todo chat session required');
@@ -391,7 +403,22 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
                 if (values.employee_id !== sessions.employeeId) throw Error('Foreign project employee denied');
                 if (values.action === 'select_project' && (typeof values.path !== 'string' || !values.path)) throw Error('Project directory required');
                 let folders = await options.computer.projectDirectories(values.team_id as string | undefined);
-                if (values.action === 'initialize_project' || values.action === 'rename_project') {
+                if(values.action==='remove_project'){
+                  const sync=options.employeeTool?.projectSync;
+                  if(!sync||!options.accountNamespace)throw Error('Link this computer to the native account first');
+                  const assertProjectOwner=await sync.acquireOwner(options.accountNamespace);admit(input);assertProjectOwner();
+                  const target=folders.find(folder=>values.project_id!==undefined?folder.id===values.project_id:folder.path===values.path);
+                  if(!target||values.path!==undefined&&values.path!==target.path)throw Error('Choose an exact registered project in this team');
+                  const controller=new AbortController(),cancel=()=>controller.abort();invalidationListeners.add(cancel);
+                  try{
+                    const execution={...(typeof args.x_aglit_ai_tool_reason==='string'?{toolReason:args.x_aglit_ai_tool_reason}:{}),...(typeof args.x_aglit_ai_risk_score==='number'?{riskScore:args.x_aglit_ai_risk_score}:{})};
+                    const removed=await sync.remove(target.id,execution,controller.signal,values.team_id as string|undefined);
+                    admit(input);assertProjectOwner();if(controller.signal.aborted)throw Error('Project operation stopped');
+                    folders=folders.filter(folder=>folder.id!==removed.id);options.projectsChanged?.();
+                    const projects=folders.filter(folder=>folder.enabled).map(folder=>folder.path);
+                    data={action:values.action,success:true,project_id:removed.id,project_name:removed.name,sync_enabled:false,selected:projects[0]??null,projects,team_projects:folders};
+                  }finally{invalidationListeners.delete(cancel);}
+                } else if (values.action === 'initialize_project' || values.action === 'rename_project') {
                   const sync = options.employeeTool?.projectSync;
                   if (!sync) throw Error('Sign in to synchronize projects');
                   if (!options.accountNamespace) throw Error('Link this computer to the native account first');
@@ -424,14 +451,33 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
                       ? await sync.rename(existing!.id, requestedName, execution, controller.signal, values.team_id as string | undefined)
                       : await sync.initialize(requestedName, execution, controller.signal, values.team_id as string | undefined);
                     const current = () => { admit(input); assertProjectOwner(); if (controller.signal.aborted) throw Error('Project operation stopped'); };
-                    const followed = await followNativeProject(options.computer, folder, () => options.projectsChanged?.(), current, values.team_id as string | undefined);
-                    const local = followed.local; folders = followed.folders;
                     current();
-                    if (pending) await options.computer.promotePendingProject(pending.path, local.id, current);
-                    else await copy?.(local.path, current);
+                    if (!folder.account_group_id || !folder.enabled) throw Error('Project registration was not confirmed');
+                    options.projectsChanged?.();
+                    let local: {id:string;name:string;path:string;enabled:boolean} | undefined;
+                    let localReady = false;
+                    try {
+                      // Registration is already authoritative. A slow phone copy
+                      // must not turn its successful mutation into a creation error.
+                      folders = await options.computer.projectDirectories(values.team_id as string | undefined);
+                      current();
+                      local = folders.find(project => project.id === folder.account_group_id && project.enabled && project.name === folder.name);
+                      if (local) {
+                        if (pending) await options.computer.promotePendingProject(pending.path, local.id, current);
+                        else await copy?.(local.path, current);
+                        current(); localReady = true;
+                      }
+                    } catch { current(); /* Retain original source files and report the unfinished local step. */ }
                     current(); options.projectsChanged?.();
-                    data = {action:values.action,success:true,project_id:local.id,project_name:local.name,sync_enabled:true,
-                      selected:local.path,projects:[...new Set([local.path,...folders.filter(project=>project.enabled).map(project=>project.path)])],team_projects:folders};
+                    if (localReady && local) {
+                      data = {action:values.action,success:true,project_id:local.id,project_name:local.name,sync_enabled:true,
+                        selected:local.path,projects:[...new Set([local.path,...folders.filter(project=>project.enabled).map(project=>project.path)])],team_projects:folders};
+                    } else {
+                      data = {action:values.action,success:true,project_id:folder.account_group_id,project_name:folder.name,sync_enabled:true,
+                        sync_pending:true,selection_unavailable:true,selected:null,
+                        ...(pending || copy ? {import_pending:true} : {}),
+                        projects:[...new Set(folders.filter(project=>project.enabled).map(project=>project.path))],team_projects:folders};
+                    }
                   } finally { invalidationListeners.delete(cancel); }
                 } else {
                   const projects = folders.filter(folder => folder.enabled).map(folder => folder.path);

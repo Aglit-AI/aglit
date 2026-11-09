@@ -52,7 +52,8 @@ export interface PrivateNativeRuntimeBridge {
   voice?: PrivateNativeVoiceGateway;
   openComputer?(): Promise<void>;
   /** Requests a native confirmation. Only its human Share gesture can adopt memories. */
-  requestMemorySharing?(): Promise<{ shared: boolean }>;
+  memorySharingState?(): Promise<{ shared: boolean }>;
+  requestMemorySharing?(enabled?: boolean): Promise<{ shared: boolean }>;
   /** Opens the app-owned account flow from the existing shared account control. */
   signIn?(): Promise<void>;
   /** Protected account bootstrap; invokes the same canonical account-server controller as p1_system. */

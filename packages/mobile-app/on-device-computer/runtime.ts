@@ -1,4 +1,4 @@
-import { recordNativeProjectCatalog } from './nativeComputerDiagnostics';
+import { recordNativeFilesListing, recordNativeProjectCatalog } from './nativeComputerDiagnostics';
 import { isSyncedFilePath, MOBILE_PROJECT_DRIVE } from './folderSyncStorage';
 import { readMobileModelSelection, mobileModelProxyDevice, type MobileModelSelection } from './mobileModelSelection';
 import type { MobileSharedCodexModels } from './mobileSharedCodexModels';
@@ -138,8 +138,12 @@ export class OnDeviceComputer {
   setSsh(ssh?: import('./employeeTool').MobileEmployeeTool['ssh']) { this.ssh = ssh; }
   private sharedModels?: MobileSharedCodexModels;
   setSharedModels(models?: MobileSharedCodexModels) {
-    if (this.sharedModels === models) return;
+    if (this.sharedModels === models) {
+      this.adapter.refreshNativeMemoryServices();
+      return;
+    }
     this.sharedModels = models;
+    this.adapter.refreshNativeMemoryServices();
     if (this.modelSelection?.useModelProxy) {
       this.initialProviderReady = this.providerStatus().catch(() => false);
     }
@@ -287,10 +291,12 @@ export class OnDeviceComputer {
     finally { this.providerBusy = false; }
   }
   codexMemories() { return this.adapter.memories(); }
-  /** Called only by the native host's human confirmation flow. */
-  async prepareNativeMemorySharing() {
+  sharedCodexMemories(input:{memory_query?:string;memory_path?:string}) {return this.adapter.sharedMemories(input);}
+  /** Original native settings only; never selected by a model namespace. */
+  nativeMemorySharingState() { return this.adapter.nativeMemorySharingState(); }
+  async prepareNativeMemorySharing(enabled=true) {
     if (this.activeTurn || this.providerBusy) throw new Error('Wait for the current operation before sharing memories');
-    const share = await this.adapter.prepareNativeMemorySharing();
+    const share = await this.adapter.prepareNativeMemorySharing(enabled);
     return async () => {
       if (this.activeTurn || this.providerBusy) throw new Error('Wait for the current operation before sharing memories');
       this.providerBusy = true;
@@ -345,7 +351,7 @@ export class OnDeviceComputer {
     finally { this.providerBusy = false; }
   }
   agentSettings() {
-    return { enableAutopilotByDefault: this.configuration?.enable_autopilot_by_default === true,
+    return { voiceGender: this.configuration?.voice_gender, enableAutopilotByDefault: this.configuration?.enable_autopilot_by_default === true,
       riskInstructions: this.configuration?.risk_instructions ?? '', skillNotes: this.configuration?.skill_notes ?? '' };
   }
   async updateApprovalSettings(settings: { enableAutopilotByDefault: boolean; riskInstructions: string }) {
@@ -369,10 +375,10 @@ export class OnDeviceComputer {
     const next = { ...this.configuration, system_prompt: systemPrompt };
     await this.storage.saveConfiguration(next); this.configuration = next;
   }
-  async updateName(name: string) {
+  async updateName(name: string, voiceGender?: 'female' | 'male') {
     if (!this.configuration) throw new Error('Finish computer setup first');
     if (this.activeTurn || this.providerBusy) throw new Error('Stop the current operation before changing the agent name');
-    const next = { ...this.configuration, assistant_name: name };
+    const next = { ...this.configuration, assistant_name: name, ...(voiceGender === undefined ? {} : { voice_gender: voiceGender }) };
     await this.storage.saveConfiguration(next); this.configuration = next;
   }
   async updateModelSelection(provider: string, model: string, proxy?: { useModelProxy?: boolean; connectionId?: string | null }) {
@@ -477,11 +483,16 @@ export class OnDeviceComputer {
       }
       case 'system_open_link': await userFiles.openLink(input.url); return { text: `Opened ${input.url}` };
       case 'files_list': {
+        const diagnostic={pathClass:(input.path==='/'?'root':input.path==='/home/mobile'?'home':isSyncedFilePath(input.path)?'drive':'other') as 'root'|'home'|'drive'|'other',storageSyncedFilesPresent:Boolean(this.storage.syncedFiles)};
+        recordNativeFilesListing('started',diagnostic);
+        try {
         if (isUserFilePath(input.path) && input.path !== '/user-files') throw new Error('Selected documents are files. List /user-files to see selected items.');
         const entries = isUserFilePath(input.path) ? await userFiles.list(this.state().device_id) : await this.fileWorkspace(input.path).list(input.path);
-        if ((input.path === '/' || input.path === '/home/mobile') && this.storage.syncedFiles && !entries.some(entry => entry.path === MOBILE_PROJECT_DRIVE)) entries.push({ kind: 'directory', name: 'aglit-ai', path: MOBILE_PROJECT_DRIVE });
+        if ((input.path === '/' || input.path === '/home/mobile') && this.storage.syncedFiles && !entries.some(entry => entry.path === MOBILE_PROJECT_DRIVE)) entries.unshift({ kind: 'directory', name: 'aglit-ai', path: MOBILE_PROJECT_DRIVE });
         if (input.path === '/' && Platform.OS === 'ios') entries.push({ kind: 'directory', name: 'Selected files', path: '/user-files' });
+        recordNativeFilesListing('complete',{...diagnostic,resultDriveIncluded:entries.some(entry=>entry.path===MOBILE_PROJECT_DRIVE)});
         return { text: entries.map(entry => `${entry.kind === 'directory' ? 'directory' : 'file'} ${entry.path}`).join('\n'), entries };
+        } catch(error) {recordNativeFilesListing('failed',diagnostic);throw error;}
       }
       case 'files_read': return { text: isUserFilePath(input.path) ? await userFiles.read(this.state().device_id, input.path) : await this.fileWorkspace(input.path).read(input.path), path: input.path };
       case 'files_write':

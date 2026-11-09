@@ -11,7 +11,9 @@ type SyncStoragePhase = 'started'|'complete'|'failed';
 type SyncStorageCounts = Record<SyncStoragePhase,number>;
 type SyncStorageDiagnostics = {total:SyncStorageCounts;operations:Record<string,SyncStorageCounts>;lastOperation:string;lastPhase:SyncStoragePhase;at:number};
 type SyncCapabilities = {modulePresent:boolean;replaceFunctionPresent:boolean;storageSyncedFilesPresent:boolean;computerRefPresent:boolean};
-const latest: {memoryPublication?:Record<string,unknown>;syncCapabilities?:(SyncCapabilities & {count:number;at:number});syncStorage?:SyncStorageDiagnostics;memoryObservation?:{stage:string;available:boolean;count:number;at:number};memoryStatus?:Record<string,unknown>;providerFailure?: {method:string;code:number|null;reason:string;count:number;at:number};projectCatalog?: ProjectCatalog;gates?: Gates; selection?: Selection & {at:number}; operations?: Record<string,{status:number;count:number;error:string;at:number}>; peerInventory?: Record<string,{success:number;failed:number;status:number;code:string;folders?:number;registered?:number;at:number}>; turn?: {run:number;phase:string;elapsedMs:number;phaseMs:number;at:number}; bridge?: Record<string,boolean>; sync?: {phase:string;at:number}} = {};
+type FilesListing = {stage:'started'|'complete'|'failed';pathClass:'home'|'root'|'drive'|'other';storageSyncedFilesPresent:boolean;resultDriveIncluded?:boolean;count:number;phases:Record<string,number>;at:number};
+type FilesConsumer = {stage:'started'|'complete'|'discarded'|'failed'|'rendered';pathClass:'home'|'root'|'drive'|'other';count:number;driveIncluded:boolean;at:number};
+const latest: {filesConsumer?:FilesConsumer;filesListing?:FilesListing;memoryPublication?:Record<string,unknown>;syncCapabilities?:(SyncCapabilities & {count:number;at:number});syncStorage?:SyncStorageDiagnostics;memoryObservation?:{stage:string;available:boolean;count:number;at:number};memoryStatus?:Record<string,unknown>;providerFailure?: {method:string;code:number|null;reason:string;count:number;at:number};projectCatalog?: ProjectCatalog;gates?: Gates; selection?: Selection & {at:number}; operations?: Record<string,{status:number;count:number;error:string;at:number}>; peerInventory?: Record<string,{success:number;failed:number;status:number;code:string;folders?:number;registered?:number;at:number}>; turn?: {run:number;phase:string;elapsedMs:number;phaseMs:number;at:number}; bridge?: Record<string,boolean>; sync?: {phase:string;at:number}} = {};
 let pending = Promise.resolve();
 function persist() {
   if (Application.applicationId !== 'ai.aglit.mobile.dev' || !FileSystem.cacheDirectory) return;
@@ -122,8 +124,13 @@ export function recordNativeMemoryStatus(value:unknown):boolean {
     !record(value.databases)||!exact(value.databases,['state','v1','v2']))return false;
   for(const [kind,db] of Object.entries(value.databases)){
     if(!record(db)||!['ok','missing','busy','unsupported_schema','corrupt','unavailable'].includes(String(db.status)))return false;
+    if(db.canonicalPathChanged!==undefined&&typeof db.canonicalPathChanged!=='boolean')return false;
+    const canonicalKeys=db.canonicalPathChanged===undefined?[]:['canonicalPathChanged'];
     if(db.status!=='ok'){
-      if(!exact(db,['status'])&&(!exact(db,['status','step','sqliteCode'])||
+      const extendedKeys=db.sqliteExtendedCode===undefined&&db.sqliteSystemError===undefined?[]:['sqliteExtendedCode','sqliteSystemError'];
+      if(extendedKeys.length&&(!count(db.sqliteExtendedCode)||Number(db.sqliteExtendedCode)>65535||
+        !count(db.sqliteSystemError)||Number(db.sqliteSystemError)>65535))return false;
+      if(!exact(db,['status',...canonicalKeys])&&(!exact(db,['status','step','sqliteCode',...extendedKeys,...canonicalKeys])||
         !['busy','corrupt','unavailable'].includes(String(db.status))||
         !['open','disable_extensions','query_only','trusted_schema','begin','read','rollback'].includes(String(db.step))||
         !count(db.sqliteCode)||Number(db.sqliteCode)>255))return false;
@@ -131,7 +138,7 @@ export function recordNativeMemoryStatus(value:unknown):boolean {
     }
     if(db.userVersion!==0)return false;
     if(kind==='state'){
-      if(!exact(db,['status','userVersion','sourceModes','ageCounts','staticCandidatesBeforeActiveRootAndJobChecks'])||
+      if(!exact(db,['status','userVersion','sourceModes','ageCounts','staticCandidatesBeforeActiveRootAndJobChecks',...canonicalKeys])||
         !Array.isArray(db.sourceModes)||db.sourceModes.length>28||!record(db.ageCounts)||
         !exact(db.ageCounts,['total','nonArchived','archived','underOneHour','oneToSixHours','sixHoursToTenDays','overTenDays','future'])||
         !Object.values(db.ageCounts).every(count)||!count(db.staticCandidatesBeforeActiveRootAndJobChecks))return false;
@@ -139,7 +146,7 @@ export function recordNativeMemoryStatus(value:unknown):boolean {
         !['cli','vscode','atlas','chatgpt','aglit_native_conversation','aglit_mobile','other'].includes(String(row.source))||
         !['enabled','disabled','polluted','other'].includes(String(row.mode))||!count(row.count)))return false;
     }else{
-      if(!exact(db,['status','userVersion','stage1Count','selectedCount','maxSourceWatermark','jobGroups','consolidatedThreadCount'])||
+      if(!exact(db,['status','userVersion','stage1Count','selectedCount','maxSourceWatermark','jobGroups','consolidatedThreadCount',...canonicalKeys])||
         !count(db.stage1Count)||!count(db.selectedCount)||!optionalCount(db.maxSourceWatermark)||!optionalCount(db.consolidatedThreadCount)||
         !Array.isArray(db.jobGroups)||db.jobGroups.length>10)return false;
       if(db.jobGroups.some(row=>!record(row)||!exact(row,['kind','status','count','maxLeaseUntil','maxRetryAt','maxLastSuccessWatermark'])||
@@ -186,14 +193,42 @@ export function recordNativeMemoryPublication(value:unknown) {
   if(Application.applicationId!=='ai.aglit.mobile.dev'||!value||typeof value!=='object'||Array.isArray(value))return;
   const record=value as Record<string,unknown>;
   const counters=['rosterCount','ownedPeerCount','authorizedPeerCount','headsAttempted','headsSucceeded','headsFailed','publishAttempted','publishSucceeded','publishFailed','publishSkipped','snapshotDocuments','snapshotBytes'];
-  const keys=['version','stage','failure','enabled','textEncoderAvailable',...counters,'lastHttpStatus','at'];
+  const keys=['version','stage','failure','requestFailure','enabled','textEncoderAvailable',...counters,'lastHttpStatus','at'];
   const count=(v:unknown,max:number)=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=0&&v<=max;
   if(Object.keys(record).sort().join(',')!==keys.sort().join(',')||record.version!==1||
     !['binding','disabled','heads','snapshot','validate','publish','complete','failed'].includes(String(record.stage))||
     !['none','binding','session','transport','head_shape','snapshot','document_shape','byte_count','publish','aborted','other'].includes(String(record.failure))||
+    !['none','scope_changed','invalid_target','session','http','fetch','response','aborted','other'].includes(String(record.requestFailure))||
     !['unknown','enabled','disabled'].includes(String(record.enabled))||typeof record.textEncoderAvailable!=='boolean'||
     counters.some(key=>!count(record[key],key==='snapshotBytes'?2*1024*1024:key==='snapshotDocuments'?256:['rosterCount','ownedPeerCount','authorizedPeerCount'].includes(key)?64:10000))||
     !count(record.at,Number.MAX_SAFE_INTEGER)||record.lastHttpStatus!==null&&
       !(typeof record.lastHttpStatus==='number'&&Number.isInteger(record.lastHttpStatus)&&record.lastHttpStatus>=100&&record.lastHttpStatus<=599))return;
   latest.memoryPublication={...record};persist();
+}
+
+/** Observe the actual Files actor without accepting a path or workspace contents. */
+export function recordNativeFilesListing(stage:FilesListing['stage'],value:Pick<FilesListing,'pathClass'|'storageSyncedFilesPresent'|'resultDriveIncluded'>) {
+  if(Application.applicationId!=='ai.aglit.mobile.dev'||!['started','complete','failed'].includes(stage)||
+    !['home','root','drive','other'].includes(value.pathClass)||typeof value.storageSyncedFilesPresent!=='boolean'||
+    value.resultDriveIncluded!==undefined&&typeof value.resultDriveIncluded!=='boolean'||
+    Object.keys(value).some(key=>!['pathClass','storageSyncedFilesPresent','resultDriveIncluded'].includes(key)))return;
+  const previous=latest.filesListing,phases={...previous?.phases};phases[stage]=Math.min(10000,(phases[stage]??0)+1);
+  latest.filesListing={stage,pathClass:value.pathClass,storageSyncedFilesPresent:value.storageSyncedFilesPresent,
+    ...(value.resultDriveIncluded===undefined?{}:{resultDriveIncluded:value.resultDriveIncluded}),
+    count:Math.min(10000,(previous?.count??0)+1),phases,at:Date.now()};persist();
+}
+
+let filesConsumerPersistTimer: ReturnType<typeof setTimeout> | undefined;
+/** Observe only the actual native Files consumer's closed listing metadata. */
+export function recordNativeFilesConsumer(stage: FilesConsumer['stage'], value: Omit<FilesConsumer,'stage'|'at'>) {
+  if (Application.applicationId !== 'ai.aglit.mobile.dev' ||
+    !['started','complete','discarded','failed','rendered'].includes(stage) ||
+    !['home','root','drive','other'].includes(value.pathClass) ||
+    !Number.isInteger(value.count) || value.count < 0 || value.count > 100000 ||
+    typeof value.driveIncluded !== 'boolean' ||
+    Object.keys(value).some(key => !['pathClass','count','driveIncluded'].includes(key))) return;
+  latest.filesConsumer = {stage,pathClass:value.pathClass,count:value.count,driveIncluded:value.driveIncluded,at:Date.now()};
+  if (filesConsumerPersistTimer === undefined) filesConsumerPersistTimer = setTimeout(() => {
+    filesConsumerPersistTimer = undefined; persist();
+  }, 200);
 }

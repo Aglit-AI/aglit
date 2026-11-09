@@ -85,7 +85,7 @@ function parseInspectionFailure(stderr,prefix='GitHub release rejected',depth=0)
  try{
   need(['GitHub release rejected','Native guest privacy rejected'].includes(prefix));
   const text=Buffer.isBuffer(stderr)?stderr.toString('utf8'):stderr;need(typeof text==='string'&&Buffer.byteLength(text)<=4096);
-  const lines=text.trimEnd().split(/\r?\n/),last=lines.pop(),match=new RegExp('^'+prefix+': ([a-z-]{1,64})$').exec(last);need(match&&lines.length<=2);
+  const lines=text.trimEnd().split(/\r?\n/),last=lines.pop(),match=new RegExp('^'+prefix+': ([a-z0-9-]{1,64})$').exec(last);need(match&&lines.length<=2);
   const category=match[1];let diagnostic=null;
   const electron=lines[0]?.startsWith('Windows Electron proof failure: ')?windowsElectronFailureDiagnostic(lines.shift(),category):null;need(lines.length<=1);
   if(lines.length&&lines[0].startsWith('Windows guardian failure: ')){
@@ -137,6 +137,43 @@ const environment=given=>{
  const env=Object.fromEntries(['PATH','SystemRoot','ProgramFiles','TEMP','TMP','TMPDIR','LANG','LC_ALL','AGLIT_NATIVE_ELICITATION_TYPESCRIPT'].filter(k=>given[k]!==undefined).map(k=>[k,given[k]]));
  env.PATH=path.dirname(process.execPath)+path.delimiter+(env.PATH||'');return env;
 };
+// Import only the original verifier tool and its pinned parser here. No
+// artifact/app methods run; the final source-bound 27-case gate stays mandatory.
+function elicitationPrerequisite(script,env){
+ const code='try{require(process.argv[1])}catch{process.exitCode=3}';let result,node;
+ // Match the final Python gate's clean-PATH interpreter selection, rather than
+ // assuming the publisher's own Node executable is the selected verifier Node.
+ try{
+  const selected=spawnSync('python',['-I','-B','-c',"import json,shutil;print(json.dumps(shutil.which('node')))"],{cwd:ROOT,env,encoding:'utf8',stdio:['ignore','pipe','pipe'],windowsHide:true,timeout:15000,maxBuffer:4096});
+  need(!selected.error&&selected.status===0&&!selected.signal&&!selected.stderr&&typeof selected.stdout==='string'&&Buffer.byteLength(selected.stdout)<=4096);
+  node=JSON.parse(selected.stdout);need(typeof node==='string'&&path.isAbsolute(node));
+ }catch(cause){const error=Error('Native elicitation verifier interpreter unavailable');annotateInspectionFailure(error,script,'guardian-process','execution',cause);throw error;}
+ try{result=spawnSync(node,['--max-old-space-size=128','-e',code,path.join(ROOT,'scripts/deploy/verify-native-elicitation.cjs')],{cwd:ROOT,env,encoding:'utf8',stdio:['ignore','pipe','pipe'],windowsHide:true,timeout:15000,maxBuffer:4096});}
+ catch(cause){const error=Error('Native elicitation verifier prerequisite unavailable');annotateInspectionFailure(error,script,'guardian-process','launch',cause);throw error;}
+ if(!result.error&&result.status===0&&!result.signal&&!result.stdout&&!result.stderr)return;
+ const error=Error('Native elicitation verifier prerequisite unavailable');
+ if(!result.error&&result.status===3&&!result.signal&&!result.stdout&&!result.stderr){
+  Object.defineProperty(error,'stderr',{value:Buffer.from('GitHub release rejected: native-elicitation-verifier\n'),writable:true,configurable:true});
+ }else annotateInspectionFailure(error,script,'guardian-process','execution',result.error||error);
+ throw error;
+}
+// Match the scanner's existing full-7-Zip availability requirement before the
+// expensive ZIP pass. This is not an installer/payload proof or a tool substitute.
+function archivePrerequisite(script,args,options){
+ if(script!=='scan-github-release.py')return;
+ checkedArgs(script,args);need(options&&Object.keys(options).every(key=>['env','input'].includes(key)));
+ const env=environment(options.env||process.env);
+ const code="import os,pathlib,shutil,sys; program=shutil.which('7z') or str(pathlib.Path(os.environ.get('ProgramFiles','C:/Program Files'),'7-Zip/7z.exe')); sys.exit(0 if pathlib.Path(program).is_file() else 3)";
+ let result;
+ try{result=spawnSync('python',['-I','-B','-c',code],{cwd:ROOT,env,encoding:'utf8',stdio:['ignore','pipe','pipe'],windowsHide:true,timeout:30000,maxBuffer:4096});}
+ catch(cause){const error=Error('Native Windows archive prerequisite unavailable');annotateInspectionFailure(error,script,'guardian-process','launch',cause);throw error;}
+ if(!result.error&&result.status===0&&!result.signal&&!result.stdout&&!result.stderr)return;
+ const error=Error('Native Windows archive prerequisite unavailable');
+ if(!result.error&&result.status===3&&!result.signal&&!result.stdout&&!result.stderr){
+  Object.defineProperty(error,'stderr',{value:Buffer.from('GitHub release rejected: native-7zip-required\n'),writable:true,configurable:true});
+ }else annotateInspectionFailure(error,script,'guardian-process','execution',result.error||error);
+ throw error;
+}
 const stamp=s=>[s.dev,s.ino,s.size,s.mtimeMs,s.ctimeMs,s.mode,s.nlink].join(':');
 function prepareOriginal(script,args,options){
  checkedArgs(script,args);need(options&&Object.keys(options).every(key=>['env','input'].includes(key))&&Buffer.byteLength(options.input||'')<=16*1024**2);
@@ -183,21 +220,29 @@ function prepareOriginal(script,args,options){
  }catch(error){for(const row of held)fs.closeSync(row.fd);throw error;}
 }
 function prepare(script,args,options){
+ archivePrerequisite(script,args,options);let owned;
+ try{owned=prepareOriginal(script,args,options);}
+ catch(error){annotateInspectionFailure(error,script,'source-custody','prepare');throw error;}
  try{
-  const owned=prepareOriginal(script,args,options);
-  return {...owned,close(){try{return owned.close();}catch(error){annotateInspectionFailure(error,script,'source-custody',closePhases.includes(error.inspectionClosePhase)?error.inspectionClosePhase:'close');throw error;}}};
- }catch(error){annotateInspectionFailure(error,script,'source-custody','prepare');throw error;}
+  if(script==='scan-github-release.py'&&args[1]==='desktop-app')elicitationPrerequisite(script,environment(owned.env));
+ }catch(error){
+  try{owned.close();}catch(cause){annotateInspectionFailure(cause,script,'source-custody',closePhases.includes(cause.inspectionClosePhase)?cause.inspectionClosePhase:'close',cause,error);throw cause;}
+  throw error;
+ }
+ return {...owned,close(){try{return owned.close();}catch(error){annotateInspectionFailure(error,script,'source-custody',closePhases.includes(error.inspectionClosePhase)?error.inspectionClosePhase:'close');throw error;}}};
 }
 // This bootstrap executes the exact admitted guardian/custody buffers. It reads
 // no module or packet source by reopening a candidate or caller-selected path.
 const BOOTSTRAP=String.raw`const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');let n=0,chunks=[],b=Buffer.alloc(65536),c;while((c=fs.readSync(0,b,0,b.length,null))){n+=c;if(n>25165824)throw Error('bound');chunks.push(Buffer.from(b.subarray(0,c)));}const v=JSON.parse(Buffer.concat(chunks).toString());if(v.kind!=='aglit-windows-release-inspector-bootstrap-v1'||!path.isAbsolute(v.root))throw Error('frame');const cache=new Map(),core=new Set(['node:fs','node:path','node:os','node:crypto','node:child_process','node:events','node:vm']);function load(id){if(cache.has(id))return cache.get(id).exports;const text=v.files[id];if(typeof text!=='string')throw Error('source');const bytes=Buffer.from(text,'base64');if(bytes.toString('base64')!==text)throw Error('source');const m={exports:{}};cache.set(id,m);if(id.endsWith('.json'))m.exports=JSON.parse(bytes);else{const r=name=>{if(core.has(name))return require(name);if(!name.startsWith('./'))throw Error('module');return load(path.posix.normalize(path.posix.join(path.posix.dirname(id),name)));};vm.runInThisContext('(function(module,exports,require,__filename,__dirname){'+bytes.toString('utf8')+'\n})',{filename:id})(m,m.exports,r,path.join(v.root,id),path.dirname(path.join(v.root,id)));}return m.exports;}load('scripts/deploy/windows-release-inspector.cjs').guardian(v).catch(()=>{process.stderr.write((v.script==='scan-public-native-guest.py'?'Native guest privacy rejected: ':'GitHub release rejected: ')+'windows-electron-provenance-unavailable'+String.fromCharCode(10));process.exitCode=1;});`;
-// Both ZIP and extracted NSIS payload retain full inspection. The observed cold
-// ZIP pass took 27 minutes; bound the Windows wrapper to 60 minutes and its
-// guardian to 59 minutes so the second native pass can finish and close safely.
+// Full Windows release inspection scans both ZIP and extracted NSIS payload.
+// The measured first pass took 42m40s; budget both complete passes plus custody
+// and extraction, without skipping any bytes. ZIP-only guest inspection retains
+// its existing 60-minute outer / 59-minute guardian bounds.
+const FULL_SCAN_TIMEOUT_MS=7200000, ZIP_SCAN_TIMEOUT_MS=3600000;
 function inspectSync(script,args,options={}){
  const owned=prepare(script,args,options);let result,failure;
  try{
-  result=spawnSync(process.execPath,['-e',BOOTSTRAP],{cwd:ROOT,env:owned.env,input:owned.input,encoding:'utf8',stdio:['pipe','pipe','pipe'],windowsHide:true,timeout:3600000,maxBuffer:4*1024**2});
+  result=spawnSync(process.execPath,['-e',BOOTSTRAP],{cwd:ROOT,env:owned.env,input:owned.input,encoding:'utf8',stdio:['pipe','pipe','pipe'],windowsHide:true,timeout:script==='scan-github-release.py'?FULL_SCAN_TIMEOUT_MS:ZIP_SCAN_TIMEOUT_MS,maxBuffer:4*1024**2});
   if(result.error||result.status!==0){failure=Error('Native Windows release inspection rejected');failure.stderr=Buffer.from(result.stderr||'');if(result.error)annotateInspectionFailure(failure,script,'guardian-process','execution',result.error);}
  }catch(error){annotateInspectionFailure(error,script,'guardian-process','launch');failure=error;}
  try{owned.close();}catch(error){annotateInspectionFailure(error,script,'source-custody',closePhases.includes(error.inspectionClosePhase)?error.inspectionClosePhase:'close',error,failure);throw error;}
@@ -249,7 +294,7 @@ async function runGuardian(value,state){
   python.stderr.on('data',chunk=>{errorBytes+=chunk.length;if(errorBytes>4096)stop('python-error-bound');else errors.push(chunk);});
   python.stdin.on('error',()=>{});python.stdio[4].on('error',()=>{});python.stdin.end(input);
   const closure=pythonClosed=new Promise(resolve=>{python.once('error',error=>{state.fail('python-launch',error);failed=true;});python.once('close',(code,signal)=>resolve({code,signal}));});
-  timer=setTimeout(()=>stop('guardian-deadline'),3540000);
+  timer=setTimeout(()=>stop('guardian-deadline'),(value.script==='scan-github-release.py'?FULL_SCAN_TIMEOUT_MS:ZIP_SCAN_TIMEOUT_MS)-60000);
   watchdog=setInterval(()=>{try{need(JSON.stringify(occurrence.identity(process.ppid))===JSON.stringify(parent));}catch(error){stop('parent-watchdog',error);}},15000);
   const onSignal=()=>stop(state.phase);process.once('SIGTERM',onSignal);process.once('SIGINT',onSignal);
   state.phase='hello';

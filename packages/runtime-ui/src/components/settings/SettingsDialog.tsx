@@ -82,6 +82,7 @@ interface SettingsDialogProps {
   onClose: () => void;
   remoteAccountLabel?: string | null;
   onRemoteAccountLogout?: (() => void | Promise<void>) | null;
+  onVerifyConnection?: () => void;
 }
 
 type SettingsSidebarTab =
@@ -570,6 +571,7 @@ export const SettingsDialog = memo(function SettingsDialog({
   onClose,
   remoteAccountLabel,
   onRemoteAccountLogout,
+  onVerifyConnection,
 }: SettingsDialogProps) {
   const { t } = useTypedTranslation();
   const { defaultTab, defaultSection } = useSettingsStore();
@@ -2075,6 +2077,12 @@ export const SettingsDialog = memo(function SettingsDialog({
               )}
             </div>
 
+            {onVerifyConnection ? <section className="space-y-2">
+              <h3 className="text-sm font-semibold">Connection</h3>
+              <p className="text-sm text-neutral-600">Verify this phone with the selected computer.</p>
+              <button type="button" onClick={onVerifyConnection} className="min-h-11 rounded-xl bg-neutral-900 px-4 py-3 text-sm font-semibold text-white">Verify connection</button>
+            </section> : null}
+
             {hasEffectiveAccount && !companyServerCustom && <PasskeySettings openExternal={isCustomerHostGuestView() || typeof window.electronAPI?.invoke === 'function' ? handleOpenExternalUrl : undefined} />}
             <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-neutral-200 bg-white p-4">
               <div className="flex min-w-0 flex-1 items-center gap-3">
@@ -2222,6 +2230,7 @@ export const SettingsDialog = memo(function SettingsDialog({
       case 'devices-overview':
         return (
           <div className="space-y-6">
+
             <AnywhereAccessSettings onChange={setBuilderAccessEnabled} />
             <RemoteAccessDevices />
           </div>

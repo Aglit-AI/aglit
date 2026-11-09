@@ -15,11 +15,12 @@ import { createDesktopPublicApiClient, createBearerAuthHeaders } from '../../uti
 
 export async function projectPreferences(storage: FileStorageManager, args: Record<string,any>, context?: ToolExecutionContext) {
   const {action,employee_id:employeeId,team_id:teamId = ''} = args;
-  if (!['get_project_preferences','select_project','get_team_projects','initialize_project','rename_project'].includes(action) || typeof employeeId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/.test(employeeId) || typeof teamId !== 'string' || teamId.length > 200 || /[\u0000\r\n]/.test(teamId) ||
-    Object.keys(args).some(k => !['action','employee_id','team_id','path','name','x_aglit_ai_tool_reason','x_aglit_ai_risk_score','x_aglit_ai_approval_request','x_aglit_ai_tool_approval_image'].includes(k)) ||
-    !['select_project','initialize_project','rename_project'].includes(action) && args.path !== undefined ||
+  if (!['get_project_preferences','select_project','get_team_projects','initialize_project','rename_project','remove_project'].includes(action) || typeof employeeId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/.test(employeeId) || typeof teamId !== 'string' || teamId.length > 200 || /[\u0000\r\n]/.test(teamId) ||
+    Object.keys(args).some(k => !['action','employee_id','team_id','path','name','project_id','x_aglit_ai_tool_reason','x_aglit_ai_risk_score','x_aglit_ai_approval_request','x_aglit_ai_tool_approval_image'].includes(k)) ||
+    !['select_project','initialize_project','rename_project','remove_project'].includes(action) && args.path !== undefined ||
     !['initialize_project','rename_project'].includes(action) && args.name !== undefined ||
     args.name !== undefined && (typeof args.name !== 'string' || !args.name.trim() || args.name.length > 100 || /[\u0000-\u001f\u007f]/.test(args.name)) ||
+    args.project_id !== undefined && action !== 'remove_project' ||
     action === 'rename_project' && args.name === undefined) throw Error('Invalid project preference input');
   const owner = await currentModelOwner(storage);
   const principal = projectPreferencePrincipal(owner,context);
@@ -41,11 +42,33 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
     await assertOwner();
     return {action,success:true,projects:[],team_projects:teamProjects,sync_unavailable:syncUnavailable};
   }
+  if(action==='remove_project'){
+    if(principal.ownerId!==owner.ownerId)throw Error('Only the computer owner can remove synced projects');
+    await container.resolve(SystemSettingsService).admitLocalExecution();
+    if(args.project_id!==undefined&&(typeof args.project_id!=='string'||!(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(args.project_id))))throw Error('Registered project ID required');
+    let groupId=args.project_id as string|undefined;
+    if(args.path!==undefined){
+      if(typeof args.path!=='string'||!isAbsolute(args.path)||args.path.length>4096||/[\u0000\r\n]/.test(args.path))throw Error('Invalid project directory');
+      const path=await realpath(args.path);const matching=[];
+      for(const folder of folders.filter(value=>value.account_group_id&&value.team_id===(teamId||undefined))){try{if(await realpath(folder.local_path)===path)matching.push(folder);}catch{}}
+      const groups=[...new Set(matching.map(folder=>folder.account_group_id!))];
+      if(groups.length!==1||groupId&&groupId!==groups[0])throw Error('Choose an exact registered project in this team');
+      groupId=groups[0];
+    }
+    if(!groupId)throw Error('Choose a registered project to remove');
+    await assertOwner();const sync=folderSync(storage),scope=await sync.scope(employeeId,deviceId);
+    const removed=await sync.account.removeProject(scope,groupId,teamId||undefined);await assertOwner();
+    const listed:RuntimeApi.FolderSyncSettings=await sync.list(scope,teamId||undefined);await assertOwner();
+    const remaining=listed.folders.filter(folder=>folder.account_group_id!==groupId);
+    return {action,success:true,project_id:removed.id,project_name:removed.name,sync_enabled:false,
+      selected:remaining.find(folder=>folder.enabled)?.local_path??null,projects:remaining.filter(folder=>folder.enabled).map(folder=>folder.local_path),
+      team_projects:remaining.filter(folder=>folder.account_group_id).map(folder=>({id:folder.account_group_id!,name:folder.name,path:folder.local_path,enabled:folder.enabled})),sync_unavailable:!!listed.account_error};
+  }
   const client = createDesktopPublicApiClient();
   const url = new URL(client.resolveUrl('/users/me/project-preferences', {}));
   url.searchParams.set('teamId', teamId);
   let choice: Choice | undefined;
-  if (['select_project','initialize_project','rename_project'].includes(action)) {
+  if (['select_project','initialize_project','rename_project','remove_project'].includes(action)) {
     await container.resolve(SystemSettingsService).admitLocalExecution();
     if (action === 'initialize_project' && args.path === undefined) {
       if (principal.ownerId !== owner.ownerId || typeof args.name !== 'string' || !args.name.trim()) throw Error('A project name or absolute directory is required');

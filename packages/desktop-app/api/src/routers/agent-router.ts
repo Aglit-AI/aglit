@@ -41,6 +41,7 @@ export interface AgentRouterDependencies {
 }
 
 export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRouterConfig) {
+  process.stderr.write("[aglit-owned-reload-proof-20261108] handler-v2" + String.fromCharCode(10));
   const ipcRouter = new BaseRouter({ ...config, mode: 'ipc' });
   const restRouter = new BaseRouter({ ...config, mode: 'rest' });
 
@@ -393,7 +394,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
 
   const callAgentSettings = (req: Request,section:string,write:boolean,assertCurrent:()=>Promise<unknown>) => {
     const body=req.body ?? {};
-    const values=section==='name'?{name:body.name}:section==='prompt'?{system_prompt:body.systemPrompt}:
+    const values=section==='name'?{name:body.name,...(body.voiceGender===undefined?{}:{voice_gender:body.voiceGender})}:section==='prompt'?{system_prompt:body.systemPrompt}:
       section==='approvals'?{enable_autopilot_by_default:body.enableAutopilotByDefault,risk_instructions:body.riskInstructions}:
       section==='skills'?{text:body.text}:section==='memories'?{name:body.name,text:body.text,expected_text:body.expectedText}:
       {skill_id:req.params.skillId,name:body.name,description:body.description,content:body.content,actions:body.actions};

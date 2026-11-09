@@ -15,6 +15,7 @@ import { requestAccountDeviceApprovals, findAcceptedDevice, routeToAcceptedDevic
 interface RemoteTwoFactorPageProps {
   targetDeviceName?: string; externalPublicKey?: string;
   onComplete?(result: { sessionToken: string; sessionId: string; publicKeyBase64?: string }): void;
+  onCancel?(): void;
 }
 const postToMobile = (message: Record<string, unknown>) => {
   const bridge = (window as any).ReactNativeWebView;
@@ -22,7 +23,7 @@ const postToMobile = (message: Record<string, unknown>) => {
 };
 
 /** The entered code identifies the accepting device; the old route cannot choose its issuer. */
-export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwoFactorPageProps) {
+export function RemoteTwoFactorPage({ onComplete, onCancel, externalPublicKey }: RemoteTwoFactorPageProps) {
   const [stage, setStage] = useState<'loading' | 'entry' | 'connecting' | 'complete' | 'error' | 'cancelled'>('loading');
   const [challenges, setChallenges] = useState<DeviceApprovalChallenge[]>([]);
   const [code, setCode] = useState('');
@@ -32,6 +33,7 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
   const generation = useRef(0);
   const account = useRef<string | null>(null);
   const completed = useRef(onComplete); completed.current = onComplete;
+  const cancelled = useRef(onCancel); cancelled.current = onCancel;
   const stageRef = useRef(stage); stageRef.current = stage;
   const initializedScope = useRef<string | null>(null);
   const destination = getRemoteDeviceId();
@@ -41,6 +43,9 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
     generation.current++; clearPendingDeviceApproval(); account.current = null;
     setCode(''); setChallenges([]); setError(''); setStage('cancelled');
     setBusy(false);
+    // An explicit settings overlay owns its dismissal. Standalone and normal
+    // bootstrap pages retain their existing route/native-back behavior below.
+    if (cancelled.current) { cancelled.current(); return; }
     // Employee selection pushes an in-document route on both web and mobile.
     // Closing the native chat leaves that route on the cancelled challenge.
     if (window.history.length > 1) window.history.back();

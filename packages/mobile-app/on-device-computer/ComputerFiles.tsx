@@ -1,3 +1,5 @@
+import { recordNativeFilesConsumer } from './nativeComputerDiagnostics';
+import { isSyncedFilePath, MOBILE_PROJECT_DRIVE } from './folderSyncStorage';
 import { mobileAppBoundDomains } from '../config/mobileBrowserPolicy';
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -13,7 +15,8 @@ import { InputTextField } from './InputTextField';
 
 export function ComputerFiles({ computer, active = true }: { computer: OnDeviceComputer; active?: boolean }) {
   const [path, setPath] = useState('/home/mobile');
-  const [entries, setEntries] = useState<WorkspaceEntry[]>([]);
+  const [listingResult, setListingResult] = useState<{computer: OnDeviceComputer; path: string; entries: WorkspaceEntry[]} | null>(null);
+  const entries = listingResult?.computer === computer && listingResult.path === path ? listingResult.entries : [];
   const [selected, setSelected] = useState<string | null>(null);
   const [selectedPhoto, setSelectedPhoto] = useState(false);
   const [content, setContent] = useState('');
@@ -25,11 +28,41 @@ export function ComputerFiles({ computer, active = true }: { computer: OnDeviceC
   const [preview, setPreview] = useState(false);
   const [previewContent, setPreviewContent] = useState<string | null>(null);
   const editor = useRef<CodeEditorHandle>(null);
+  const listing = useRef({ computer, path, active, request: 0 });
+  if (listing.current.computer !== computer || listing.current.path !== path || listing.current.active !== active)
+    listing.current = { computer, path, active, request: 0 };
+  const metadata = (value: WorkspaceEntry[]) => ({
+    pathClass: (path === '/home/mobile' ? 'home' : path === '/' ? 'root' : isSyncedFilePath(path) ? 'drive' : 'other') as 'home'|'root'|'drive'|'other',
+    count: value.length, driveIncluded: value.some(entry => entry.path === MOBILE_PROJECT_DRIVE),
+  });
   const refresh = async () => {
-    try { const result = await computer.client.execute('executeOnDeviceComputerTool', { action: 'files_list', path }); setEntries(result.entries ?? []); }
-    catch (failure) { setError((failure as Error).message); }
+    const context = listing.current;
+    if (!context.active || context.computer !== computer || context.path !== path) return;
+    const request = ++context.request;
+    recordNativeFilesConsumer('started', metadata([]));
+    try {
+      const result = await computer.client.execute('executeOnDeviceComputerTool', { action: 'files_list', path });
+      const next = result.entries ?? [];
+      if (listing.current !== context || context.request !== request) {
+        recordNativeFilesConsumer('discarded', metadata(next)); return;
+      }
+      recordNativeFilesConsumer('complete', metadata(next));
+      setListingResult({ computer, path, entries: [...next] });
+    } catch (failure) {
+      if (listing.current !== context || context.request !== request) return;
+      recordNativeFilesConsumer('failed', metadata([])); setError((failure as Error).message);
+    }
   };
-  useEffect(() => { void refresh(); return computer.subscribeWorkspace(() => void refresh()); }, [computer, path]);
+  useEffect(() => {
+    const context = listing.current;
+    if (!active) return;
+    void refresh(); const unsubscribe = computer.subscribeWorkspace(() => void refresh());
+    return () => { context.request++; unsubscribe(); };
+  }, [computer, path, active]);
+  useEffect(() => {
+    if (active && selected === null && listingResult?.computer === computer && listingResult.path === path)
+      recordNativeFilesConsumer('rendered', metadata(listingResult.entries));
+  }, [listingResult, computer, path, active, selected]);
   const operation = async (action: () => Promise<unknown>) => {
     if (busy) return;
     setBusy(true); setError(''); setStatus('');

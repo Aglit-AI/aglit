@@ -71,11 +71,10 @@ const mobileDependencyEntryMap = Object.fromEntries(
 
 const config = getDefaultConfig(__dirname);
 
-// The isolated Dev launcher can use Metro's directory-pruning Node crawler.
-// Its system-find fallback traverses native build outputs before filtering them.
-if (process.env.AGLIT_METRO_USE_WATCHMAN === '0') {
-  config.resolver.useWatchman = false;
-}
+// Batch builds avoid stale Watchman file maps for generated shared inputs.
+// Development retains Expo's default and the existing explicit override.
+const useWatchman = require('./scripts/metro-crawler-policy.cjs').metroUseWatchman();
+if (useWatchman !== undefined) config.resolver.useWatchman = useWatchman;
 
 config.transformer = {
   ...(config.transformer || {}),
