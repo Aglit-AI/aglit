@@ -29,7 +29,7 @@ function sourceAllowed(relative){
  if(['scripts/deploy/windows-native-chrome-extension-settings.ps1','scripts/deploy/windows-native-pipe.cjs','scripts/deploy/windows-guest-power-settings.ps1','scripts/deploy/managed-macos-tcc.py','scripts/deploy/managed-macos-customer-vendor-policy.py','scripts/deploy/install-managed-chrome-file-url-policy.sh','scripts/deploy/initialize-windows-native-chrome-profile.ps1'].includes(relative))return true;
  // Pure ordered manifest digest shared with the Desktop producer; never its runtime.
  if(relative==='packages/desktop-app/scripts/utils/build-info-fingerprint.js')return true;
- if(['public-release-selection.cjs','public-update-poll-journal.cjs','github-package-contract.cjs','github-package-release.schema.json','customer-installer-manifest.schema.json','customer-installer-windows-manifest.schema.json'].some(name=>relative==='scripts/deploy/'+name))return true;
+ if(['public-release-selection.cjs','public-update-poll-journal.cjs','github-package-contract.cjs','github-package-release.schema.json','desktop-release-environment.schema.json','customer-installer-manifest.schema.json','customer-installer-windows-manifest.schema.json'].some(name=>relative==='scripts/deploy/'+name))return true;
  if(relative.includes('node_modules/'))return !/(@openai|@anthropic|gemini|qwen|copilot|onnx|transformers|mediapipe|better-sqlite|robotjs|sharp|cloudflared)/i.test(relative)&&!/(?:^|\/)(?:react|react-dom|postcss|tailwindcss)(?:@|\/|$)/i.test(relative);
  // The existing native credential-policy module imports this authoritative contract.
  if(['customer-windows-guest-credential-policy.schema.json','host-generation.schema.json'].some(name=>relative==='packages/host-app/schema/'+name))return true;
@@ -42,7 +42,7 @@ function sourceAllowed(relative){
 }
 function browserSourceAllowed(relative){
  if(relative==='packages/host-setup-shared/src/billing/release-policy.json')return true;
- if(['packages/host-app/src/setup-renderer.tsx','packages/types/src/provider-types.ts','packages/types/src/realtime-voice-selection.ts'].includes(relative))return true;
+ if(['packages/host-app/src/setup-renderer.tsx','packages/types/src/provider-types.ts','packages/types/src/realtime-voice-selection.ts','packages/types/src/employee-persona-defaults.ts'].includes(relative))return true;
  if(['CustomerWindowsSetupProgress.tsx','CustomerProviderModelSelection.tsx','CustomerSetupFields.tsx','CustomerSetupEntry.tsx','CustomerLocalSetupPage.tsx','ComputerSetupAdvancedSettings.tsx','CustomerProgressRing.tsx','CustomerSetupStateHeader.tsx','CustomerVmResourceSettings.tsx','CustomerVmControls.tsx','customerSetupBridge.ts','customerSetupFailureMessage.ts','customerProviderImages.ts','ProductIntroduction.tsx','product-intro-copy.json','product-intro-assets.ts','subscription-copy.json'].some(name=>relative==='packages/host-setup-shared/src/ui/'+name))return true;
  if(['customer-local-setup-contract.ts','customer-host-console.ts','provider-selection.ts','customer-employee-name.ts','customer-windows-configured-agent.ts','customer-windows-setup-save-failure.ts','customer-guest-app-install-failure.ts','customer-oauth-account.ts','customer-computer-resources.ts','customer-computer-setup.ts'].some(name=>relative==='packages/host-setup-shared/src/contracts/'+name))return true;
  // React's browser renderer and the pure name generator; no Node, Electron or provider runtime.
@@ -102,7 +102,9 @@ async function build(output){
  const publicVendorSchema={...nativeVendorSchema,$defs:{receipt:nativeVendorSchema.$defs.receipt,nativeManifest:nativeVendorSchema.$defs.nativeManifest}};
  if(JSON.stringify(consumerVendorSchema)!==JSON.stringify(publicVendorSchema))throw Error('Public vendor contract differs from native bootstrap');
  const maintenanceContract=JSON.parse(execFileSync('git',['-C',repo,'show',source+':packages/host-setup-shared/src/contracts/customer-qualification-maintenance.schema.json'],{stdio:['ignore','pipe','ignore']}));
- for(const [platform,name]of [['mac','mac.py'],['win','windows.ps1']])if(hash(execFileSync('git',['-C',repo,'show',source+':scripts/deploy/customer-qualification-maintenance-'+name],{stdio:['ignore','pipe','ignore']}))!==maintenanceContract['x-aglit-maintenance-helper-sources']?.[platform])throw Error('Reviewed maintenance helper source pin differs');
+ const maintenanceHelpers=[['mac','mac.py']];
+ if(windows)maintenanceHelpers.push(['win','windows.ps1']);
+ for(const [platform,name]of maintenanceHelpers)if(hash(execFileSync('git',['-C',repo,'show',source+':scripts/deploy/customer-qualification-maintenance-'+name],{stdio:['ignore','pipe','ignore']}))!==maintenanceContract['x-aglit-maintenance-helper-sources']?.[platform])throw Error('Reviewed maintenance helper source pin differs');
  compileStage='native-queues';
  if(windows)windows.admitCanonicalWindowsQueues(repo);else if(admitCanonicalQueues)admitCanonicalQueues(repo);else throw Error('Native controller build platform required');
  compileStage='viewer-policy';
