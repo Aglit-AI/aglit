@@ -12,7 +12,7 @@ export async function openTranslatedVoiceCall(options: {
 }): Promise<TranslatedVoiceCall> {
   let peer: CodexVoicePeer | undefined;
   let voice: ReturnType<typeof connectTranslatedVoice> | undefined;
-  let closed = false;
+  let closed = false, providerReady = false;
   let setupStage: 'account' | 'peer' | 'provider' = 'account';
   let rejectReady: (error: Error) => void = () => {};
   const close = () => {
@@ -27,7 +27,7 @@ export async function openTranslatedVoiceCall(options: {
     if (!options.account.openVoice && (!authorization || !['grok', 'gemini'].includes(options.account.provider ?? ''))) throw Error('Account has no translated voice endpoint');
     setupStage = 'peer';
     peer = await answerCodexOffer(options.sdp, {
-      onPcm(pcm, rate) { voice?.sendCapturedPcm(pcm, rate); },
+      onPcm(pcm, rate) { if (providerReady) voice?.sendCapturedPcm(pcm, rate); },
       onMessage(raw) { voice?.fromHarness(raw); }, onClose() { rejectReady(Object.assign(Error('Native media peer closed'), { code: 'PEER_CLOSED' })); close(); },
     }, { signal: options.signal, nodeExecutable: options.nodeExecutable });
     setupStage = 'provider';
@@ -36,6 +36,7 @@ export async function openTranslatedVoiceCall(options: {
     void ready.catch(() => {});
     const handlers: TranslatedVoiceRequest['handlers'] = {
       onReady() {
+        providerReady = true;
         const event = { type: 'session.updated', session: { voice: options.voice } };
         peer?.sendEvent(event); options.sendToHarness(JSON.stringify(event)); resolveReady();
       },
@@ -75,7 +76,7 @@ export async function openTranslatedVoiceCall(options: {
     // Diagnostic frames contain only internal file basenames and line numbers.
     // Never log provider messages, URLs, request headers or account material.
     const frames = error instanceof Error ? error.stack?.split('\n').slice(1, 6).map(line => line.match(/([a-zA-Z0-9_-]+\.(?:js|ts)):(\d+):(\d+)/)?.[0]).filter(Boolean) : [];
-    console.warn('[native-voice] setup failed', { stage: setupStage, kind: error instanceof TypeError ? 'TypeError' : error instanceof ReferenceError ? 'ReferenceError' : 'Error', frames });
+    console.error('[native-voice] setup failed', { stage: setupStage, kind: error instanceof TypeError ? 'TypeError' : error instanceof ReferenceError ? 'ReferenceError' : 'Error', frames });
     const httpStatus = /^Gemini native voice HTTP (\d{3})$/.exec(message)?.[1];
     const providerCode = setupStage !== 'provider' ? undefined :
       httpStatus ? 'HTTP_' + httpStatus :
