@@ -3062,7 +3062,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     if (!isPrivateNativeRuntimeView() && (!configuredVoiceProvider || configuredVoiceProvider === 'system'))
       void useProviderSettingsStore.getState().refresh().catch(() => {});
   }, [configuredVoiceProvider, employeeId]);
-  const sessionVoiceProvider = storeActiveSession?.provider ?? currentSession?.sessionContext?.providerSettings?.chatProvider;
+  // The execution harness is always Codex; the saved account provider owns voice.
+  const sessionVoiceProvider = currentSession?.sessionContext?.providerSettings?.chatProvider;
   const effectiveVoiceProvider = sessionVoiceProvider && sessionVoiceProvider !== 'system'
     ? sessionVoiceProvider : configuredVoiceProvider;
   const voiceAvailable = useCodexVoiceAvailability(
@@ -3810,8 +3811,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // Voice is selected from the authorized employee's provider and gender flag.
   // Avatar state and team cosmetics must not block microphone negotiation.
   const resolveVoiceProviderSettings = useCallback(
-    async () => agent?.providerSettings,
-    [agent?.providerSettings]
+    async () => ({ ...agent?.providerSettings, ...resolvedApiAgent?.providerSettings,
+      ...currentSession?.sessionContext?.providerSettings }),
+    [agent?.providerSettings, resolvedApiAgent?.providerSettings, currentSession?.sessionContext?.providerSettings]
   );
 
   const [voiceInputDetected, setVoiceInputDetected] = useState(false);
