@@ -29,7 +29,6 @@ export async function agentSettings(storage:FileStorageManager,args:Record<strin
   if(!original)throw Error('Agent unavailable');
   if(!write&&section==='memories'&&(args.memory_query!==undefined||args.memory_path!==undefined)){
     if(!sharedMemoryOwner)throw Error('Original memory account owner required');
-    if(original.providerSettings?.chatProvider&&original.providerSettings.chatProvider!=='codex')throw Error('Codex memories unavailable');
     const backend=createCodexNativeMemoryBackend(createCodexMemoryAccountAuthority(storage));
     const controller=new AbortController();
     const result=await backend(args.memory_path===undefined?'search':'read',{version:1,query:args.memory_path===undefined?
@@ -85,5 +84,5 @@ export async function agentSettings(storage:FileStorageManager,args:Record<strin
       if(actual?.text!==args.text&&!(args.text.trim()===''&&!actual))throw Error('Saved memory could not be verified');
     }
   }
-  return {action,success:true,employeeId,...value,...(section==='memories'?{sharedMemorySupported:sharedMemoryOwner&&(!agent.providerSettings?.chatProvider||agent.providerSettings.chatProvider==='codex')}:{})};
+  return {action,success:true,employeeId,...value,...(section==='memories'?{sharedMemorySupported:sharedMemoryOwner}:{})};
 }
