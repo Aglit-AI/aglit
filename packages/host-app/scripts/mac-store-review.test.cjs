@@ -2,10 +2,17 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const {review,verifyPublication}=require('./mac-store-review.cjs');
 const candidate={appId:'6754395814',bundleId:'ai.aglit.mobile',version:'5.0.101',build:'11',sourceCommit:'a'.repeat(40),sha256:'b'.repeat(64),file:'/owned/Aglit.pkg'};
-function fixture({unresolved=false,deny=false,unknownCreate=false}={}){
+function fixture({unresolved=false,deny=false,unknownCreate=false,queued=false,queuedState='WAITING_FOR_REVIEW',previousBuild='10',previousPlatform='MAC_OS',unknownCancel=false}={}){
  const version={type:'appStoreVersions',id:'version-1',attributes:{platform:'MAC_OS',versionString:candidate.version,releaseType:'MANUAL',appStoreState:'PREPARE_FOR_SUBMISSION'},relationships:{build:{data:null}}};
  let submission=unresolved?{type:'reviewSubmissions',id:'review-old',attributes:{state:'UNRESOLVED_ISSUES'}}:null;
  const items=unresolved?[{relationships:{appStoreVersion:{data:{id:version.id}}}},{relationships:{subscriptionVersion:{data:{id:'preserve-subscription'}}}}]:[];
+ const oldReview={type:'reviewSubmissions',id:'review-old',attributes:{state:queuedState,platform:'MAC_OS'}};
+ if(queued){
+  submission=oldReview;
+  Object.assign(version.attributes,{releaseType:'AFTER_APPROVAL',appStoreState:queuedState==='CANCELING'?'WAITING_FOR_REVIEW':queuedState});
+  version.relationships.build.data={type:'builds',id:'build-old'};
+  items.push({relationships:{appStoreVersion:{data:{id:version.id}}}});
+ }
  const writes=[],intents=new Set();
  const request=async(route,init)=>{
   const url=new URL(route,'https://api.appstoreconnect.apple.com/v1/'),p=url.pathname,body=init?JSON.parse(init.body):null;
@@ -16,20 +23,64 @@ function fixture({unresolved=false,deny=false,unknownCreate=false}={}){
    if(p.endsWith('/relationships/build')){version.relationships.build.data=body.data;return {};}
    if(p==='/v1/reviewSubmissions'){submission={type:'reviewSubmissions',id:'review-new',attributes:{state:'READY_FOR_REVIEW'}};if(unknownCreate)throw Error('transport lost');return {data:submission};}
    if(p==='/v1/reviewSubmissionItems'){items.push({relationships:{appStoreVersion:{data:{id:version.id}}}});return {data:{id:'item-1'}};}
+   if(p==='/v1/reviewSubmissions/review-old'&&body.data.attributes.canceled===true){
+    oldReview.attributes.state='CANCELED';
+    version.attributes.appStoreState='DEVELOPER_REJECTED';
+    items.length=0;
+    if(unknownCancel)throw Error('transport lost');
+    return {data:oldReview};
+   }
    if(p==='/v1/reviewSubmissions/review-new'){submission.attributes.state='WAITING_FOR_REVIEW';version.attributes.appStoreState='WAITING_FOR_REVIEW';return {data:submission};}
    throw Error('Unexpected write '+p);
   }
   if(p==='/v1/apps/'+candidate.appId)return {data:{type:'apps',id:candidate.appId,attributes:{bundleId:candidate.bundleId}}};
   if(p==='/v1/builds')return {data:[{type:'builds',id:'build-11',attributes:{version:candidate.build,processingState:'VALID',expired:false},relationships:{preReleaseVersion:{data:{type:'preReleaseVersions',id:'train-1'}}}}],included:[{type:'preReleaseVersions',id:'train-1',attributes:{platform:'MAC_OS',version:candidate.version}}]};
+  if(p==='/v1/builds/build-old')return {data:{type:'builds',id:'build-old',attributes:{version:previousBuild},relationships:{preReleaseVersion:{data:{type:'preReleaseVersions',id:'train-1'}}}},included:[{type:'preReleaseVersions',id:'train-1',attributes:{platform:previousPlatform,version:candidate.version}}]};
   if(p.endsWith('/appStoreVersions'))return {data:[version]};
   if(p==='/v1/appStoreVersions/version-1')return {data:version};
   if(p.endsWith('/reviewSubmissions'))return {data:submission?[submission]:[]};
   if(p.endsWith('/items'))return {data:items};
   if(p==='/v1/reviewSubmissions/review-new')return {data:submission};
+  if(p==='/v1/reviewSubmissions/review-old')return {data:oldReview};
   throw Error('Unexpected read '+p);
  };
  return {request,candidate,buildId:'build-11',authorize:async()=>({authorized:!deny,submitForReview:!deny}),intent:name=>{assert(!intents.has(name),'No blind replay');intents.add(name);},writes,items,intents};
 }
+const approvedReplacement={automaticPublication:true,authorize:async()=>({authorized:true,submitForReview:true,automaticPublication:true})};
+test('approved Mac pipeline cancels only the older queued review and confirms its replacement',async()=>{
+ const f=fixture({queued:true});
+ const preview=await review({...f,...approvedReplacement,preview:true});
+ assert.equal(preview.replacesSubmissionId,'review-old');assert.equal(f.writes.length,0);
+ const result=await review({...f,...approvedReplacement});
+ assert.equal(result.build,candidate.build);assert.equal(result.state,'WAITING_FOR_REVIEW');assert.equal(result.releaseType,'AFTER_APPROVAL');
+ assert.deepEqual(f.writes.map(x=>x.p),['/v1/reviewSubmissions/review-old','/v1/appStoreVersions/version-1/relationships/build','/v1/reviewSubmissions','/v1/reviewSubmissionItems','/v1/reviewSubmissions/review-new']);
+ assert.equal((await review({...f,...approvedReplacement})).reused,true);
+ assert.equal(f.writes.length,5);
+});
+test('replacement protects newer, other-platform, unrelated, and unauthorized reviews',async()=>{
+ for(const [f,pattern,authorize] of [
+  [fixture({queued:true,previousBuild:'12'}),/must be newer/],
+  [fixture({queued:true,previousPlatform:'IOS'}),/must be newer/],
+  [fixture({queued:true,queuedState:'IN_REVIEW'}),/Existing Host review must be preserved/],
+  [fixture({queued:true}),/review authority/,async()=>undefined],
+  [fixture({queued:true}),/review authority/,async()=>({authorized:false})],
+ ]){
+  await assert.rejects(review({...f,...approvedReplacement,...(authorize?{authorize}:{})}),pattern);
+  assert.equal(f.writes.length,0);
+ }
+ const f=fixture({queued:true});
+ f.items.push({relationships:{appStoreVersion:{data:{id:'other-version'}}}});
+ await assert.rejects(review({...f,...approvedReplacement}),/unrelated review items/);
+ assert.equal(f.writes.length,0);
+});
+test('retry after an uncertain cancel resumes from the observed Apple state',async()=>{
+ const f=fixture({queued:true,unknownCancel:true});
+ await assert.rejects(review({...f,...approvedReplacement}),/operation unconfirmed/);
+ assert.equal(f.writes.length,1);
+ const result=await review({...f,...approvedReplacement});
+ assert.equal(result.state,'WAITING_FOR_REVIEW');
+ assert.equal(f.writes.filter(x=>x.p==='/v1/reviewSubmissions/review-old').length,1);
+});
 test('exact completed upload reaches review and a retry reuses the provider record',async()=>{
  const f=fixture(),result=await review(f);assert.equal(result.submittedForReview,true);assert.equal(result.released,false);
  assert.equal(result.state,'WAITING_FOR_REVIEW');const count=f.writes.length;
