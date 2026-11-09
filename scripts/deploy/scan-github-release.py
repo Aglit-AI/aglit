@@ -59,8 +59,12 @@ CODEX_COMPUTER_USE_PIN = None
 MAX_FILE = 2 * 1024**3
 MAX_TOTAL = 16 * 1024**3
 MAX_ENTRIES = 150000
+EMAIL_LOCAL_BYTE = rb"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]"
+EMAIL_DOMAIN_START = rb'@[A-Za-z0-9]'
+EMAIL_LOCAL_CANDIDATE = re.compile(EMAIL_LOCAL_BYTE)
+EMAIL_DOMAIN_CANDIDATE = re.compile(EMAIL_DOMAIN_START)
 RULES = (
-    ('email-address', rb"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,128}@[A-Za-z0-9][A-Za-z0-9.-]{0,190}\.[A-Za-z]{2,63}\b"),
+    ('email-address', EMAIL_LOCAL_BYTE + rb'{1,128}' + EMAIL_DOMAIN_START + rb'[A-Za-z0-9.-]{0,190}\.[A-Za-z]{2,63}\b'),
     ('private-key', rb'-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----'),
     # Stateless GitHub tokens include an App ID, underscores and JWT separators.
     ('access-token', rb'\b(?:gh[pousr]_[A-Za-z0-9._-]{30,8192}|github_pat_[A-Za-z0-9_]{30,255}|sk-(?:proj-|ant-)?[A-Za-z0-9_-]{32,255}|(?:AKIA|ASIA)[A-Z0-9]{16}|npm_[A-Za-z0-9_]{30,255}|glpat-[A-Za-z0-9_-]{20,255}|AIza[A-Za-z0-9_-]{30,100}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b'),
@@ -995,20 +999,37 @@ def configure_privacy(value):
                                                for text in value['privateLiterals']), re.I)),)
 
 
+def email_candidate_offsets(view):
+    for match in EMAIL_DOMAIN_CANDIDATE.finditer(view):
+        at = match.start()
+        if (at > 0 and EMAIL_LOCAL_CANDIDATE.match(view, at - 1)
+                and view.find(b'.', at + 2, at + 193) >= 0):
+            yield at
+
+
+def has_email_address(view, pattern):
+    # Retain the original search windows, including their boundary semantics.
+    # Only skip windows that cannot contain any start of an email match.
+    offsets = email_candidate_offsets(view)
+    candidate = next(offsets, len(view))
+    at = view.find(b'@')
+    while at >= 0 and candidate < len(view):
+        start, end = max(0, at - 128), min(len(view), at + 320)
+        while candidate <= start:
+            candidate = next(offsets, len(view))
+        if candidate < end and pattern.search(view[start:end]):
+            return True
+        at = view.find(b'@', at + 1)
+    return False
+
+
 def matches_private_data(view):
     if PRIVATE_LITERALS:
         normalized = view.decode('utf8', 'replace').casefold().encode('utf8')
         if any(literal in normalized for literal in PRIVATE_LITERALS):
             return 'private-identity'
-    # An email regex over every position in megabytes of minified JavaScript is
-    # needlessly expensive. Its bounded match must contain a literal @, so inspect
-    # only those candidate windows while preserving the exact same rule.
-    email_pattern = RULES[0][1]
-    at = view.find(b'@')
-    while at >= 0:
-        if email_pattern.search(view[max(0, at - 128):at + 320]):
-            return 'email-address'
-        at = view.find(b'@', at + 1)
+    if has_email_address(view, RULES[0][1]):
+        return 'email-address'
     lower = view.lower()
     markers = {
         'private-key': b'private key',

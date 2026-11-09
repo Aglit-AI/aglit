@@ -3,6 +3,7 @@
 // Review is metadata-only: use the exact completed native upload, never rebuild.
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto');
 const {execFileSync}=require('node:child_process');
+const {setTimeout:delay}=require('node:timers/promises');
 const files=require('../../../scripts/deploy/package-receipt-files.cjs');
 const upload=require('../../../scripts/deploy/mac-app-store-upload.cjs');
 const compliance=require('../../../scripts/deploy/apple-subscription-review.cjs');
@@ -11,6 +12,27 @@ const id=value=>typeof value==='string'&&/^[A-Za-z0-9-]{1,100}$/.test(value);
 const need=(value,message)=>{if(!value)throw Error(message);};
 const state=row=>row?.attributes?.appVersionState??row?.attributes?.appStoreState;
 const pending=new Set(['WAITING_FOR_REVIEW','IN_REVIEW','PENDING_DEVELOPER_RELEASE','PENDING_APPLE_RELEASE','PROCESSING_FOR_DISTRIBUTION','READY_FOR_DISTRIBUTION','READY_FOR_SALE']);
+const editable=new Set(['PREPARE_FOR_SUBMISSION','READY_FOR_REVIEW','DEVELOPER_REJECTED','REJECTED','METADATA_REJECTED']);
+
+async function waitForCancellation(read,submissionId,versionId){
+ // Apple can spend several minutes processing a withdrawal.
+ for(let attempt=0;attempt<120;attempt++){
+  const submission=(await read('/v1/reviewSubmissions/'+submissionId)).data;
+  need(submission?.id===submissionId&&submission.attributes?.platform==='MAC_OS','Original Mac review cancellation is unconfirmed');
+  // Apple reports a processed withdrawal as COMPLETE with a Developer Rejected version.
+  const submissionState=submission.attributes.state;
+  if(['CANCELED','COMPLETE'].includes(submissionState)){
+   const version=(await read('/v1/appStoreVersions/'+versionId+'?include=build')).data;
+   if(submissionState==='COMPLETE'){
+    need(state(version)==='DEVELOPER_REJECTED','Completed Mac review does not confirm withdrawal');
+    return version;
+   }
+   if(editable.has(state(version)))return version;
+  }else need(['WAITING_FOR_REVIEW','CANCELING'].includes(submissionState),'Original Mac review cancellation is unconfirmed');
+  if(attempt<119)await delay(5000);
+ }
+ throw Error('Mac review cancellation is still pending; reconcile the original submission before retrying');
+}
 
 async function review({request,candidate,buildId,verify=async()=>{},authorize=async()=>{},intent=()=>{},preview=false,automaticPublication=false}){
  need(candidate?.appId===upload.appId&&candidate.bundleId===upload.bundleId&&id(buildId),'Exact uploaded Host build required for review');
@@ -20,6 +42,7 @@ async function review({request,candidate,buildId,verify=async()=>{},authorize=as
  const mutate=async(name,route,body)=>{
   await verify();const authorization=await authorize();
   need(authorization===undefined||authorization.authorized===true&&authorization.submitForReview===true&&authorization.compileOnly!==true,'Pipeline Host review authority required');
+  if(name==='cancel-previous-review')need(authorization?.authorized===true,'Pipeline Host review authority required to replace a queued submission');
   if(automaticPublication)need(authorization===undefined||authorization.automaticPublication===true,'Automatic Host publication authority required');
   intent(name,body);
   // A failed response is uncertain. The durable intent prevents blind replay.
@@ -51,6 +74,7 @@ async function review({request,candidate,buildId,verify=async()=>{},authorize=as
  }
  need(active.length<=1,'Multiple Host review submissions must be reconciled; existing reviews preserved');
  let submission=active[0];
+ let required;
  if(submission){
   need(id(submission.id),'Exact Host review identity required');
   const items=await read('/v1/reviewSubmissions/'+submission.id+'/items?include=appStoreVersion,subscriptionVersion,subscriptionGroupVersion&limit=200');
@@ -61,14 +85,37 @@ async function review({request,candidate,buildId,verify=async()=>{},authorize=as
    need(version.attributes.releaseType===releaseType,'Existing Host publication hold preserved');
    return {version:candidate.version,build:candidate.build,buildId,submissionId:submission.id,state:submission.attributes.state,submittedForReview:true,released:false,reused:true,releaseType};
   }
-  need(submission.attributes.state==='READY_FOR_REVIEW','Existing Host review must be preserved');
+  const submissionState=submission.attributes.state;
+  if(automaticPublication&&submission.attributes.platform==='MAC_OS'&&version.attributes.releaseType===releaseType&&
+    (submissionState==='WAITING_FOR_REVIEW'&&state(version)==='WAITING_FOR_REVIEW'||
+     submissionState==='CANCELING'&&(state(version)==='WAITING_FOR_REVIEW'||editable.has(state(version))))){
+   const priorBuildId=version.relationships?.build?.data?.id;
+   need(id(priorBuildId)&&priorBuildId!==buildId,'Exact previous Mac build required for replacement');
+   const previous=(await read('/v1/builds/'+priorBuildId+'?include=preReleaseVersion'));
+   const previousTrain=previous.included?.find(row=>row.type==='preReleaseVersions'&&row.id===previous.data?.relationships?.preReleaseVersion?.data?.id);
+   const previousNumber=previous.data?.attributes?.version;
+   need(previous.data?.id===priorBuildId&&previousTrain?.attributes?.platform==='MAC_OS'&&
+     previousTrain.attributes.version===candidate.version&&/^[0-9]{1,9}$/.test(previousNumber??'')&&
+     /^[0-9]{1,9}$/.test(candidate.build)&&Number(previousNumber)<Number(candidate.build),'Replacement must be newer than the exact queued Mac build');
+   required=await compliance.subscriptionReviewPlan(read,upload.appId);
+   compliance.assertReviewItems(items.data,version.id,required);
+   if(preview)return {version:candidate.version,build:candidate.build,buildId,versionId:version.id,eligible:true,replacesSubmissionId:submission.id,submittedForReview:false,released:false};
+   if(submissionState==='WAITING_FOR_REVIEW'){
+    await mutate('cancel-previous-review','/v1/reviewSubmissions/'+submission.id,{data:{type:'reviewSubmissions',id:submission.id,attributes:{canceled:true}}});
+   }
+   const versionId=version.id;
+   version=await waitForCancellation(read,submission.id,versionId);
+   need(version?.id===versionId&&version.attributes?.platform==='MAC_OS'&&version.attributes.versionString===candidate.version&&
+    version.attributes.releaseType===releaseType&&version.relationships?.build?.data?.id===priorBuildId,'Original Mac version or build changed during cancellation');
+   submission=undefined;
+  }else need(submissionState==='READY_FOR_REVIEW','Existing Host review must be preserved');
  }
  if(!submission&&pending.has(state(version))&&version.relationships?.build?.data?.id===buildId){
   need(version.attributes.releaseType===releaseType,'Existing Host publication hold preserved');
   return {version:candidate.version,build:candidate.build,buildId,versionId:version.id,state:state(version),submittedForReview:true,released:false,reused:true,releaseType};
  }
- need(['PREPARE_FOR_SUBMISSION','READY_FOR_REVIEW','DEVELOPER_REJECTED','REJECTED','METADATA_REJECTED'].includes(state(version)),'Host Store version is not editable; existing release preserved');
- const required=await compliance.subscriptionReviewPlan(read,upload.appId);
+ need(editable.has(state(version)),'Host Store version is not editable; existing release preserved');
+ required??=await compliance.subscriptionReviewPlan(read,upload.appId);
  if(submission){
   const items=await read('/v1/reviewSubmissions/'+submission.id+'/items?include=appStoreVersion,subscriptionVersion,subscriptionGroupVersion&limit=200');
   compliance.assertReviewItems(items.data,version.id,required);
