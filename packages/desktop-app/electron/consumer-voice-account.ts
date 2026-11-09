@@ -78,7 +78,7 @@ export async function createOriginalBrowserVoiceReader(options: {
         ? db.prepare("SELECT host_key,name,encrypted_value FROM cookies WHERE host_key IN ('.claude.ai','claude.ai') AND path IN ('/','/api') AND (expires_utc=0 OR expires_utc>?) ORDER BY length(path) DESC,creation_utc ASC").all((Date.now() + 11644473600000) * 1000)
         : db.prepare("SELECT host_key,name,encrypted_value FROM cookies WHERE host_key = '.google.com' AND path='/' AND (expires_utc=0 OR expires_utc>?) AND name IN ('SID','HSID','SSID','APISID','SAPISID','__Secure-1PAPISID','__Secure-3PAPISID','__Secure-1PSID','__Secure-3PSID','__Secure-1PSIDTS','__Secure-3PSIDTS','__Secure-1PSIDCC','__Secure-3PSIDCC','AEC','NID')").all((Date.now() + 11644473600000) * 1000);
     } finally { db.close(); }
-    const values = new Map<string, string>(), pairs: string[] = [];
+    const values = new Map<string, string>(), pairs: string[] = [], authentication: string[] = [];
     for (const row of rows) {
       const encrypted = Buffer.from(row.encrypted_value);
       if (encrypted.subarray(0, 3).toString() !== 'v10') throw unavailable();
@@ -90,11 +90,16 @@ export async function createOriginalBrowserVoiceReader(options: {
         const value = plain.subarray(32).toString('utf8');
         if (!values.has(row.name)) values.set(row.name, value);
         pairs.push(row.name + '=' + value);
+        if (options.provider === 'claude' ? /^sessionKey/.test(row.name) :
+            /^(?:SID|HSID|SSID|APISID|SAPISID|__Secure-[13]P(?:SID|APISID))$/.test(row.name)) authentication.push(row.host_key + ':' + row.name + '=' + value);
       } finally { plain.fill(0); }
     }
     const cookie = pairs.join('; ');
     if (!cookie || cookie.length > 65536) throw unavailable();
-    const revision = createHash('sha256').update(cookie).digest('hex');
+    if (!authentication.length) throw unavailable();
+    // Rotating analytics/clearance cookies are not an account replacement.
+    // The full current jar still goes only to the pinned provider transport.
+    const revision = createHash('sha256').update(JSON.stringify([authentication.sort(), options.provider === 'claude' ? values.get('lastActiveOrg') : null])).digest('hex');
     const text = async (response: Response, max = 2000000) => {
       if (!response.ok) {
         let hints = '';
