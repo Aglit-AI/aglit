@@ -58,14 +58,17 @@ export function initializeComputerUse(setup: NativeSetup): void {
   const storage = container.resolve<FileStorageManager>('FileStorageManager');
   const profile = storage.userDataPath;
   const root = path.dirname(profile);
-  if (path.basename(root) !== 'Aglit Computer Use' || path.basename(profile) !== 'profile' ||
+  const scope = require('../shared/desktop-environment.cjs').packagedDescriptor();
+  const rootName = scope ? 'Aglit Computer Use (' + (scope.environment === 'staging' ? 'Staging' : 'Dev') + ')' : 'Aglit Computer Use';
+  if (path.basename(root) !== rootName || path.basename(profile) !== (scope?.profileName || 'profile') ||
       fs.realpathSync(root) !== root || fs.lstatSync(profile).isSymbolicLink())
     throw new Error('Dedicated Computer Use installation profile required');
   const development = require('../shared/computer-use-development.cjs').readComputerUseDevelopment();
   if (development && development.profile !== profile) throw Error('Source profile differs');
   const installation = JSON.parse(fs.readFileSync(path.join(root, 'installation.json'), 'utf8'));
   if (installation.kind !== (development ? 'aglit-computer-use-development-v1' : 'aglit-computer-use-installation-v1') ||
-      fs.realpathSync(installation.executable) !== fs.realpathSync(app.getPath('exe')))
+      fs.realpathSync(installation.executable) !== fs.realpathSync(app.getPath('exe')) ||
+      (scope && (installation.environment !== scope.environment || installation.root !== root || installation.profile !== profile)))
     throw new Error('Computer Use installed executable differs');
   if (!development) {
     const releaseSchedulerOwner = require('../api/src/services/task/computer-use-scheduler-owner.cjs').mount(profile);
