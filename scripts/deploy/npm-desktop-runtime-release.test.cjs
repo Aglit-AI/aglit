@@ -28,14 +28,21 @@ function fixture({baseline=false,pending=false,wrongIntegrity=false,wrongCompany
   queueMicrotask(resolve);
  }
  vm.runInNewContext(registrySource,{module:registryModule,exports:registryModule.exports,require:createRequire(path.join(__dirname,'npm-runtime-readiness.cjs')),Buffer,URL,AbortSignal,Response,TypeError,console:{log(){}},setTimeout:delay,fetch:fakeFetch});
- const npm={...realNpm,run(packageRoot,args,options){
-  if(args[0]==='publish'){
-   const manifest=JSON.parse(fs.readFileSync(path.join(options.cwd,'package.json'))),bytes=fs.readFileSync(args[1]);assert(!records.has(manifest.version),'An accepted immutable version must never be reuploaded');
+ let uploading=false;
+ const npm={...realNpm,async runAsync(_packageRoot,args,options){
+  assert.equal(args[0],'publish');assert.equal(args[1],'.');assert(!uploading,'Registry writes must stay serial');uploading=true;
+  try {
+   await Promise.resolve();
+   const manifest=JSON.parse(fs.readFileSync(path.join(options.cwd,'package.json')));
+   const tarballs=fs.readdirSync(options.cwd).filter(name=>name.endsWith('.tgz')&&name!=='registry-source.tgz');
+   assert.equal(tarballs.length,1);const bytes=fs.readFileSync(path.join(options.cwd,tarballs[0]));assert(!records.has(manifest.version),'An accepted immutable version must never be reuploaded');
    if(manifest.version.endsWith('.qualification')){assert(visible,'Qualification upload requires all parts public');assert(qvisible===false);}
    assert(fs.readFileSync(options.env.NPM_CONFIG_USERCONFIG,'utf8').includes('npm_'+ 'x'.repeat(30)));events.push(['upload',manifest.version]);uploads.push(manifest.version);
    if(unknown){unknown=false;throw Error('RELEASE_NPM_COMMAND_FAILED');}
-   records.set(manifest.version,{manifest,bytes,integrity:integrity(bytes)});return '{}';
-  }
+   const digest=integrity(bytes);records.set(manifest.version,{manifest,bytes,integrity:digest});
+   return JSON.stringify({[manifest.name]:{id:manifest.name+'@'+manifest.version,name:manifest.name,version:manifest.version,integrity:digest}});
+  } finally {uploading=false;}
+ },run(packageRoot,args,options){
   if(args.includes('dist-tag')){assert(qvisible);assert(visible);promotions.push(args);tags.set(args[args.indexOf('add')+2],args[args.indexOf('add')+1].slice('@aglit-ai/cli@'.length));return '';}
   assert.equal(args[0],'pack');return realNpm.run(packageRoot,args,options);
  }};

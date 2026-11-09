@@ -537,12 +537,12 @@ async function publishOriginal(context, channel) {
   const prepared = await prepare(context), plan = prepared.plan;
   const token = await publisherToken();
   const published = [];
-  // Parts are immutable versions of the same registry package/packument.
-  // Serialize its writes and require each part's company/integrity readback
-  // before another publish. A closed acknowledgement is not public availability.
-  // Separate native hosts must serialize their publication phases too.
+  // The registry writes must stay serial, including across native hosts.
+  // An exact upload acknowledgement allows the next write while public
+  // visibility catches up. The shared readback below still checks every part
+  // and the descriptor before qualification is published.
   for (const item of plan.packages) {
-    published.push(await publishPackage(item, context, token, context.built.platform));
+    published.push(await publishPackage(item, context, token, context.built.platform, true));
   }
   // Every immutable package must pass public company/integrity readback before
   // qualification exists. Qualification and promotion retain their strict gates.
