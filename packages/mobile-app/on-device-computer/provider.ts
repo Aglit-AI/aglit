@@ -549,7 +549,7 @@ export class MobileCodexAdapter {
     const controller=new AbortController();
     let result:unknown;
     try{result=await models.memories.backend(input.memory_path===undefined?'search':'read',{version:1,query:input.memory_path===undefined?
-      {queries:[input.memory_query],path:null,max_results:50,context_lines:2}:{path:input.memory_path,max_lines:1000,max_tokens:20000}},controller.signal);}
+      {queries:[input.memory_query],path:null,max_results:50,context_lines:2}:{path:input.memory_path,max_lines:1000,max_tokens:20000}},controller.signal,{origin:'settings',selectedBackend:true});}
     catch(error){const phase=error&&typeof error==='object'&&'memoryPhase'in error?error.memoryPhase:undefined;
       if(error instanceof Error&&error.message==='Native memory retrieval unavailable'&&
         typeof phase==='string'&&['snapshot','initial-authority','search','read'].includes(phase))throw Error('Shared memory deadline '+phase);
@@ -875,7 +875,7 @@ export class MobileCodexAdapter {
               namespace!==this.selection?.().namespace||params.threadId!==threadId||
               !['search','read'].includes(params.tool))throw new Error('Native memory callback unavailable');
             throwIfMobileAborted(toolSignal);
-            const result=await memoryBackend.backend(params.tool,params.arguments,toolSignal);
+            const result=await memoryBackend.backend(params.tool,params.arguments,toolSignal,{origin:'native',selectedBackend:memoryBackend===this.selection?.().sharedModels?.memories});
             if(generation!==connection.generation||namespace!==this.selection?.().namespace)throw new Error('Native account changed');
             return {contentItems:[{type:'inputText',text:JSON.stringify(result)}],success:true};
           } catch {

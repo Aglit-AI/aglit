@@ -1,4 +1,4 @@
-import { recordNativeMemoryPublication } from './nativeComputerDiagnostics';
+import { recordNativeMemoryPublication, recordNativeMemoryRetrieval } from './nativeComputerDiagnostics';
 import { guestClaimIds, readGuestComputerClaim, readProviderHomeClaim } from './nativeGuestAdmission';
 import { throwIfMobileAborted } from '../utils/mobileAbort';
 import { createRuntimeApiClient, RuntimeApiEndpoint } from '@aglit-ai/types';
@@ -34,6 +34,10 @@ const byteLength=(text:string)=>{
   }
   return bytes;
 };
+
+type MemoryPhase='snapshot'|'session'|'before-pin'|'network'|'after-pin'|'authority'|'final-authority';
+type MemoryFailure='none'|'owner'|'session'|'transport'|'http'|'authentication'|'invalid'|'aborted'|'deadline'|'other';
+type MemoryMeasure=<T>(phase:MemoryPhase,action:()=>Promise<T>)=>Promise<T>;
 
 /** These methods are native-shell capabilities, never advertised model tools or
  * WebView APIs. Only Personal computers receive queries or derived snapshots. */
@@ -134,12 +138,12 @@ export function createMobileCodexMemories(getContext:()=>NativeDeviceAssetContex
       const remove=()=>{if(reads!.get(key)===selected)reads!.delete(key);};void pending.then(remove,remove);}
     return pending;
   };
-  const pinned=async(deviceId:string,signal:AbortSignal,prepare=true):Promise<CodexMemoryPeer>=>{
+  const pinned=async(deviceId:string,signal:AbortSignal,prepare=true,measure:MemoryMeasure=async(_phase,action)=>action()):Promise<CodexMemoryPeer>=>{
     const original=capture();
-    if(prepare)await ensureSession(deviceId,signal,false);
+    if(prepare)await measure('session',()=>ensureSession(deviceId,signal,false));
     current(original);throwIfMobileAborted(signal);
     const session=getContext().sessions[deviceId];
-    const pin=await readPin(original.ownerId,deviceId,signal);
+    const pin=await measure(prepare?'before-pin':'after-pin',()=>readPin(original.ownerId,deviceId,signal));
     current(original);throwIfMobileAborted(signal);
     const latest=getContext().sessions[deviceId];
     if(!pin||!/^[a-f0-9]{64}$/.test(pin)||!session||!latest||latest.verifiedAccountId!==original.ownerId||
@@ -158,8 +162,11 @@ export function createMobileCodexMemories(getContext:()=>NativeDeviceAssetContex
     if(state.pendingWrites||state.revision!==original.pinRevision||hash(getContext().encryption.publicKeyBase64??'')!==original.encryptionKeyHash)throw denied();
   };
   const origins=new WeakMap<CodexMemoryOwnerSnapshot,MemoryOrigin>();
-  const nativeBackend=createCodexNativeMemoryBackend({
+  const nativeBackend=(measure:MemoryMeasure)=>{
+    let snapshotSignal:AbortSignal|undefined;
+    return createCodexNativeMemoryBackend({
     async snapshot(signal) {
+      snapshotSignal=signal;return measure('snapshot',async()=>{
       throwIfMobileAborted(signal);const original=memoryCapture(),rows=members(),peers:CodexMemoryPeer[]=[];
       for(const row of rows){const session=getContext().sessions[row.id];
         if(session?.sessionToken&&session.serverPublicKey&&session.verifiedAccountId===original.ownerId&&
@@ -170,41 +177,70 @@ export function createMobileCodexMemories(getContext:()=>NativeDeviceAssetContex
       const result:CodexMemoryOwnerSnapshot={ownerId:original.ownerId,
         sessionId:original.context.accountScopeId??original.context.scopeId,peers,unavailablePeers:rows.length-peers.length};
       origins.set(result,original);return result;
+      });
     },
     async assertCurrent(snapshot,signal) {
+      return measure(signal===snapshotSignal?'authority':'final-authority',async()=>{
       const original=origins.get(snapshot);if(!original)throw denied();
       memoryCurrent(original);throwIfMobileAborted(signal);
       if(snapshot.peers.some(peer=>{const session=getContext().sessions[peer.deviceId];
         return !members().some(row=>row.id===peer.deviceId)||!session?.sessionToken||!session.serverPublicKey||
           session.verifiedAccountId!==original.ownerId||session.verifiedIdentityFingerprint!==peer.identityFingerprint;
       }))throw denied();
+      });
     },
     async search(peer,query,signal) {
-      if((await pinned(peer.deviceId,signal)).identityFingerprint!==peer.identityFingerprint)throw denied();
-      const result=await request(peer.deviceId,'backend',{version:1,operation:'search',query},signal);
-      if((await pinned(peer.deviceId,signal,false)).identityFingerprint!==peer.identityFingerprint)throw denied();
+      if((await pinned(peer.deviceId,signal,true,measure)).identityFingerprint!==peer.identityFingerprint)throw denied();
+      const result=await measure('network',()=>request(peer.deviceId,'backend',{version:1,operation:'search',query},signal));
+      if((await pinned(peer.deviceId,signal,false,measure)).identityFingerprint!==peer.identityFingerprint)throw denied();
       if(!Array.isArray(result.matches)||typeof result.truncated!=='boolean')throw denied();
       return {matches:result.matches as CodexMemorySearchMatch[],truncated:result.truncated};
     },
     async read(peer,query,signal) {
-      if((await pinned(peer.deviceId,signal)).identityFingerprint!==peer.identityFingerprint)throw denied();
-      const result=await request(peer.deviceId,'backend',{version:1,operation:'read',query},signal);
-      if((await pinned(peer.deviceId,signal,false)).identityFingerprint!==peer.identityFingerprint)throw denied();
+      if((await pinned(peer.deviceId,signal,true,measure)).identityFingerprint!==peer.identityFingerprint)throw denied();
+      const result=await measure('network',()=>request(peer.deviceId,'backend',{version:1,operation:'read',query},signal));
+      if((await pinned(peer.deviceId,signal,false,measure)).identityFingerprint!==peer.identityFingerprint)throw denied();
       if(result.path!==query.path||typeof result.content!=='string'||
         !Number.isSafeInteger(result.start_line_number)||typeof result.truncated!=='boolean')throw denied();
       return result as {path:string;content:string;start_line_number:number;truncated:boolean};
     },
-  });
-  const backend=async(tool:string,body:unknown,parentSignal:AbortSignal)=>{
-    const original=memoryCapture(),controller=new AbortController();
-    const cancel=()=>controller.abort();
+  });};
+  const backend=async(tool:string,body:unknown,parentSignal:AbortSignal,diagnostic?:{origin:'native'|'settings';selectedBackend:boolean})=>{
+    const started=Date.now(),controller=new AbortController();
+    const phases:Partial<Record<MemoryPhase,{started:number;completed:number;failed:number;elapsedMs:number;maxMs:number;lastFailure:MemoryFailure;httpStatus:number|null}>>={};
+    const classify=(error:unknown):MemoryFailure=>{
+      const text=error instanceof Error?error.message:'';
+      if(/account|owner|scope_changed/i.test(text))return 'owner';
+      if(/verified_device_session_required|pairing|verification/i.test(text))return 'session';
+      if(/native_asset_read_failed_[1-5][0-9]{2}$/.test(text))return 'http';
+      if(/transport|fetch/i.test(text))return 'transport';
+      if(/authenticated|signature/i.test(text))return 'authentication';
+      if(/timed out|deadline|retrieval unavailable|authority unavailable/i.test(text))return 'deadline';
+      if(/abort|cancel/i.test(text))return 'aborted';
+      if(/invalid|schema/i.test(text))return 'invalid';return 'other';
+    };
+    const measure:MemoryMeasure=async(phase,action)=>{
+      const row=phases[phase]??(phases[phase]={started:0,completed:0,failed:0,elapsedMs:0,maxMs:0,lastFailure:'none',httpStatus:null});
+      row.started++;const begin=Date.now();
+      try{const value=await action();row.completed++;return value;}
+      catch(error){row.failed++;row.lastFailure=classify(error);const suffix=error instanceof Error?/_([1-5][0-9]{2})$/.exec(error.message):null;
+        row.httpStatus=httpStatus(error)??(suffix?Number(suffix[1]):null);throw error;}
+      finally{const elapsed=Date.now()-begin;row.elapsedMs+=elapsed;row.maxMs=Math.max(row.maxMs,elapsed);}
+    };
+    let result:Record<string,unknown>|undefined,failure:MemoryFailure='none',pinRevoked=false;
+    const cancel=()=>controller.abort(),revoke=()=>{pinRevoked=true;cancel();};
     parentSignal.addEventListener('abort',cancel,{once:true});
-    const unsubscribe=subscribeMobileIdentityPinChanges(cancel);
+    const unsubscribe=subscribeMobileIdentityPinChanges(revoke);
     try{
+      const original=memoryCapture();
       if(parentSignal.aborted)cancel();memoryCurrent(original);throwIfMobileAborted(controller.signal);
-      const result=await nativeBackend(tool,body,controller.signal);
+      result=await nativeBackend(measure)(tool,body,controller.signal);
       memoryCurrent(original);throwIfMobileAborted(controller.signal);return result;
-    }finally{unsubscribe();parentSignal.removeEventListener('abort',cancel);controller.abort();}
+    }catch(error){failure=pinRevoked?'owner':parentSignal.aborted?'aborted':classify(error);throw error;}
+    finally{unsubscribe();parentSignal.removeEventListener('abort',cancel);controller.abort();
+      recordNativeMemoryRetrieval({origin:diagnostic?.origin??'other',selectedBackend:diagnostic?.selectedBackend??null,
+        stage:failure==='none'?'complete':'failed',elapsedMs:Date.now()-started,failure,
+        partial:typeof result?.partial==='boolean'?result.partial:null,matches:Array.isArray(result?.matches)?result.matches.length:null,phases});}
   };
   const homeIdentity=async(namespace:string,original:ReturnType<typeof capture>)=>{
     if(!/^[a-f0-9]{64}$/.test(namespace))throw denied();
