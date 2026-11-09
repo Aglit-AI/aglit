@@ -20,13 +20,14 @@ spec.loader.exec_module(scanner)
 MEMBERS = {'package/' + name for name in (
     'package.json', 'README.md', 'bin/aglit.cjs', 'bin/aglit-mini-computer.cjs', 'src/mini-computer-installation.cjs', 'src/application-updates.cjs', 'src/browser-setup.cjs', 'src/control.cjs',
     'src/command-groups.cjs', 'src/setup-account.cjs', 'src/setup-readiness.cjs', 'src/ssh.cjs', 'src/ssh-proxy.cjs', 'src/environment.cjs', 'src/staging-directory.cjs', 'src/extract.cjs', 'src/installation.cjs', 'src/launcher.cjs', 'src/startup.cjs', 'src/model-connections.cjs', 'src/native-codex.cjs', 'src/native-codex-harness.cjs', 'src/mac-audio.cjs', 'src/runtime-download.cjs', 'src/ui.cjs',
-    'src/update-channels.cjs', 'src/update-worker.cjs', 'src/updates.cjs')}
+    'src/update-channels.cjs', 'src/update-worker.cjs', 'src/updates.cjs', 'src/software-retention.cjs')}
 # Source-aware publishers select one exact known inventory; arbitrary optional
 # members or an incomplete native helper pair are never admitted.
 _STARTUP = {'package/src/startup.cjs'}
 _NATIVE = {'package/src/native-codex.cjs', 'package/src/native-codex-harness.cjs'}
-_BASE = MEMBERS - _STARTUP - _NATIVE
-MEMBER_COHORTS = (_BASE, _BASE | _STARTUP, MEMBERS)
+_LEGACY = MEMBERS - {'package/src/software-retention.cjs'}
+_BASE = _LEGACY - _STARTUP - _NATIVE
+MEMBER_COHORTS = (_BASE, _BASE | _STARTUP, _LEGACY, MEMBERS)
 
 
 # Permit only the public company email inside its exact publisher check.
