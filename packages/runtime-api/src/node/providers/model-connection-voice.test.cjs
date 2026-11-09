@@ -98,3 +98,20 @@ test('direct paid accounts retain their existing voice path', async () => {
   const f = fixture(); f.state.preferred_connection_id = 'local:paid';
   assert.equal((await (await f.service.acquireNativeVoiceAccount()).headers())['chatgpt-account-id'], 'local:paid');
 });
+
+
+test('an admitted Grok voice account remains account-bound and never carries ChatGPT headers', async () => {
+  const f = fixture();
+  f.state.preferred_connection_id = 'local:paid';
+  const account = f.accounts[1];
+  account.models = [{ id: 'grok-test', provider: 'grok', name: 'Grok test' }];
+  account.readCredential = async () => ({ ownerId: 'owner', accountId: 'original-grok-account',
+    provider: 'xai', baseUrl: 'https://api.x.ai/v1', apiKey: 'fixture-grok-only', models: account.models });
+  const voice = await f.service.acquireNativeVoiceAccount();
+  assert.equal(voice.provider, 'grok');
+  const headers = await voice.headers();
+  assert.equal(headers.authorization, 'Bearer fixture-grok-only');
+  assert.equal(headers['chatgpt-account-id'], undefined);
+  account.native_voice = false;
+  await assert.rejects(voice.assertCurrent(), /unavailable/);
+});

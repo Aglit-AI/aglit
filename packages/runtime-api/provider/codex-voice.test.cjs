@@ -43,3 +43,14 @@ test('voice startup diagnostics identify native failure stage without logging cr
   assert.equal(JSON.stringify(diagnostics).includes('account@'), false);
   assert.equal(JSON.stringify(diagnostics).includes(offer.sdp), false);
 });
+
+
+test('Grok voice aliases round-trip through Codex RPC enum without changing Codex voices', () => {
+  const { codexVoiceWireName, grokVoiceFromCodexWire } = require('./codex-voice.cjs');
+  for (const voice of ['eve','ara','rex','sal','leo']) {
+    assert.equal(grokVoiceFromCodexWire(codexVoiceWireName(voice)), voice);
+    assert.equal(grokVoiceFromCodexWire(voice), voice);
+  }
+  assert.equal(codexVoiceWireName('juniper'), 'juniper');
+  assert.equal(grokVoiceFromCodexWire('unsupported'), undefined);
+});

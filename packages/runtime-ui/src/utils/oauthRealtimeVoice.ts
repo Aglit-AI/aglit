@@ -2,8 +2,7 @@ import { captureVoiceMicrophone } from './browserVoiceMicrophone';
 import { createPublicApiClient } from '@aglit-ai/public-api-client';
 import {
   RealtimeVoiceSession,
-  selectEmployeeRealtimeVoice,
-  OPENAI_CODEX_REALTIME_VOICE_CATALOG,
+  selectProviderRealtimeVoice,
   type ProviderModelSettings,
   type OpenAiCodexRealtimeVoice,
   type RealtimeVoiceEvent,
@@ -22,11 +21,11 @@ export class OAuthRealtimeVoice extends RealtimeVoiceSession {
   private stopNativeCall: (() => void) | undefined;
   constructor(
     emit: (event: RealtimeVoiceEvent) => void,
-    settings?: Pick<ProviderModelSettings, 'voiceGender' | 'realtimeVoice' | 'ttsVoice'> | null,
+    settings?: Pick<ProviderModelSettings, 'chatProvider' | 'voiceGender' | 'realtimeVoice' | 'ttsVoice'> | null,
     scope?: CodexVoiceScope
   ) {
     // Settings come from the authorized employee read; invalid preferences fail before capture.
-    const { voice } = selectEmployeeRealtimeVoice(settings, OPENAI_CODEX_REALTIME_VOICE_CATALOG);
+    const { voice } = selectProviderRealtimeVoice(settings);
     const native = (window as unknown as { aglitNativeRuntime?: PrivateNativeRuntimeBridge }).aglitNativeRuntime;
     const callId = native ? crypto.randomUUID() : null;
     const transport = scope && !native ? createCodexVoiceTransport(scope, voice as OpenAiCodexRealtimeVoice, runtimeAPI.requestEndpoint) : null;

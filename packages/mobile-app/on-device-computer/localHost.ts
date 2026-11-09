@@ -19,7 +19,7 @@ import { NativeSessionStore, normalizeNativeHarnessEvents } from './sessionStore
 import { createMobileNativeRuntime, nativeRuntimeBase64, followNativeProject } from './nativeRuntime';
 import { bindNativeCodexAccount, isMobileCodexAccount, mobileComputerInstructions, mobileCodexVoiceRpc, mobileCodexVoicePlan } from './provider';
 import { createCodexVoiceGateway, createCodexVoiceTranscript, codexVoicePlanEligible, codexVoiceFailureMessage } from '@aglit-ai/runtime-api/provider/codex-voice';
-import { OPENAI_CODEX_REALTIME_VOICES } from '@aglit-ai/types';
+import { SUPPORTED_REALTIME_VOICES } from '@aglit-ai/types';
 import { RUNTIME_API_ROUTE_DEFS } from '@aglit-ai/types/generated/runtime-api-types';
 import type { PrivateNativeVoiceGateway } from '../../host-setup-shared/src/contracts/private-native-runtime';
 import { validateNativeInput } from './schemaValidation';
@@ -387,7 +387,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
         if (!voiceReady() || voiceCall !== call) throw new Error('Voice start was cancelled.');
         mark('thread-ready');
         call.owner = createCodexVoiceGateway(mobileCodexVoiceRpc,
-          () => voiceReady() && voiceCall === call, OPENAI_CODEX_REALTIME_VOICES, {
+          () => voiceReady() && voiceCall === call, SUPPORTED_REALTIME_VOICES, {
             voiceInstructions: 'You are connected to the user’s Aglit mini computer on this phone. When asked to use its browser, files or terminal, delegate the work to the backing Codex agent in this same chat, which has the mini_computer tools. Wait for its actual results before claiming an action completed. The mini computer browser is separate from other iPhone apps.',
             getThreadId: async () => {
               if (store.nativeThreadId(sessionId) !== threadId) throw new Error('The native chat changed.');

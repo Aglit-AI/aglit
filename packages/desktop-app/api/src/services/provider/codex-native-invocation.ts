@@ -4,7 +4,7 @@ import { formatUntrustedToolData } from '@aglit-ai/runtime-api/provider/prompt';
 import { holdClosingCodexHistoryHome, releaseCodexHistoryHomeLaunch } from '@aglit-ai/runtime-api/provider/codex-history-custody';
 import { createCodexVoiceGateway, createCodexVoiceTranscript, codexVoiceMessage, codexVoiceFailureMessage } from '@aglit-ai/runtime-api/provider/codex-voice';
 import type { CodexHistoryOwner } from '@aglit-ai/runtime-api/provider/codex-history';
-import { OPENAI_CODEX_REALTIME_VOICES } from '@aglit-ai/types';
+import { SUPPORTED_REALTIME_VOICES } from '@aglit-ai/types';
 import type { CodexRuntimeTools } from './codex-runtime-tools';
 import { codexAmbientTurnContext, type CodexAmbientContext } from './codex-native-ambient-context';
 import { CodexAdapter, codexTextInput, resolveCodexUserInput } from '@aglit-ai/runtime-api/provider/codex-adapter';
@@ -1115,7 +1115,7 @@ export class CodexNativeConversation {
       generation: this.nativeChild?.childPid ?? 0, provider: 'codex',
       request: (method, params) => this.request(method, params),
       subscribe: listener => { this.nativeVoiceListeners.add(listener); return () => this.nativeVoiceListeners.delete(listener); },
-    }, () => !this.stopped && Boolean(this.threadId), OPENAI_CODEX_REALTIME_VOICES, {
+    }, () => !this.stopped && Boolean(this.threadId), SUPPORTED_REALTIME_VOICES, {
       getThreadId: async () => this.threadId!,
     });
     this.voiceLease = true; this.voiceCallId = input.callId;

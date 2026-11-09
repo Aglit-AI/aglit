@@ -29,6 +29,7 @@
   "main": "electron-bootstrap.js",
   "type": "commonjs",
   "dependencies": {
+    "@roamhq/wrtc": "0.10.0",
     "@aglit-ai/crypto": "workspace:*",
     "@aglit-ai/public-api-client": "workspace:*",
     "@aglit-ai/root-workspace": "workspace:*",
@@ -137,6 +138,7 @@
     "chalk": "4.1.2"
   },
   "devDependencies": {
+    "assert": "2.1.0",
     "@commitlint/cli": "^21.0.1",
     "@commitlint/config-conventional": "^21.0.1",
     "nx": "22.7.12",

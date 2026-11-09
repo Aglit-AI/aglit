@@ -12,6 +12,7 @@ export type ModelDispatch = { response: Response; release(): Promise<void> };
 export type ModelAccessCredential = LiteLLMAccountBinding & { expiresAt?: number };
 /** Backend-only original-device capability; never serialized into a catalogue. */
 export type NativeVoiceAccount = {
+  provider?: 'codex' | 'grok' | 'gemini';
   connectionId: string;
   namespace: string;
   assertCurrent(): Promise<void>;
@@ -47,7 +48,7 @@ export class ModelConnectionService {
     const accountId = pool ? pool.connection_ids.find(id => local.some(value =>
       value.id === id && !id.startsWith('local:pool:') && nativeVoiceAccountAvailable(value))) : connectionId;
     const own = local.find(value => value.id === accountId);
-    const model = own?.models.find(value => value.provider === 'codex');
+    const model = own?.models.find(value => ['codex', 'grok', 'gemini'].includes(value.provider));
     if (!own || !nativeVoiceAccountAvailable(own) || !model ||
         connectionId.startsWith('local:pool:') && !pool) throw unavailable();
     const read = async () => {
@@ -57,13 +58,17 @@ export class ModelConnectionService {
           JSON.stringify(currentState.pools?.find(value => value.id === connectionId)) !== JSON.stringify(pool)) throw unavailable();
       const current = (await this.local()).find(value => value.id === accountId);
       if (!current || !nativeVoiceAccountAvailable(current) || !current.readCredential ||
-          !current.models.some(value => value.id === model.id && value.provider === 'codex')) throw unavailable();
+          !current.models.some(value => value.id === model.id && value.provider === model.provider)) throw unavailable();
       const binding = await current.readCredential(model.id);
       await this.deps.assertOwner();
-      if (binding.ownerId !== this.deps.ownerId || binding.provider !== 'codex' ||
-          binding.baseUrl !== 'https://chatgpt.com/backend-api/codex' || !binding.accountId ||
-          typeof binding.upstreamAccountId !== 'string' || !binding.upstreamAccountId ||
-          binding.upstreamAccountId.length > 256 || /[\x00-\x1f\x7f]/.test(binding.upstreamAccountId) ||
+      const providerMatches = model.provider === 'codex'
+        ? binding.provider === 'codex' && binding.baseUrl === 'https://chatgpt.com/backend-api/codex' &&
+          typeof binding.upstreamAccountId === 'string' && Boolean(binding.upstreamAccountId) &&
+          binding.upstreamAccountId.length <= 256 && !/[\x00-\x1f\x7f]/.test(binding.upstreamAccountId)
+        : model.provider === 'grok'
+          ? binding.provider === 'xai' && ['https://api.x.ai/v1', 'https://cli-chat-proxy.grok.com/v1'].includes(binding.baseUrl)
+          : binding.provider === 'gemini' && binding.baseUrl === 'https://generativelanguage.googleapis.com/v1beta';
+      if (binding.ownerId !== this.deps.ownerId || !providerMatches || !binding.accountId ||
           typeof binding.apiKey !== 'string' || !binding.apiKey || binding.apiKey.length > 65536 ||
           /[\x00-\x1f\x7f]/.test(binding.apiKey) || binding.expiresAt !== undefined &&
           (!Number.isFinite(binding.expiresAt) || binding.expiresAt <= Date.now())) throw unavailable();
@@ -80,10 +85,10 @@ export class ModelConnectionService {
         throw unavailable();
       return binding;
     };
-    return { namespace, connectionId,
+    return { namespace, connectionId, provider: model.provider as 'codex' | 'grok' | 'gemini',
       assertCurrent: async () => { await current(); },
       headers: async () => { const binding = await current(); return {
-        authorization: 'Bearer ' + binding.apiKey, 'chatgpt-account-id': binding.upstreamAccountId!,
+        authorization: 'Bearer ' + binding.apiKey, ...(model.provider === 'codex' ? { 'chatgpt-account-id': binding.upstreamAccountId! } : {}),
       }; },
     };
   }

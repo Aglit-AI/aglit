@@ -22,7 +22,7 @@ const lines = [
   ['module.exports={FolderSyncCore,BLOCK,hash,ignored,relative};', 'return {FolderSyncCore,BLOCK,hash,ignored,relative};'],
 ];
 function licenses() {
-  const packages = { '@automerge/automerge': ['@automerge/automerge', '3.5.0'], 'buffer/': ['buffer', '5.7.1'], '@noble/hashes/sha256': ['@noble/hashes', '1.8.0'], fflate: ['fflate', '0.8.3'], 'base64-js': ['base64-js', '1.5.1'], ieee754: ['ieee754', '1.2.1'] };
+  const packages = { 'assert/build/internal/util/comparisons': ['assert', '2.1.0'], '@automerge/automerge': ['@automerge/automerge', '3.5.0'], 'buffer/': ['buffer', '5.7.1'], '@noble/hashes/sha256': ['@noble/hashes', '1.8.0'], fflate: ['fflate', '0.8.3'], 'base64-js': ['base64-js', '1.5.1'], ieee754: ['ieee754', '1.2.1'] };
   return Object.entries(packages).map(([module, [name, version]]) => {
     const resolver = ['base64-js', 'ieee754'].includes(module) ? createRequire(requireUI.resolve('buffer/')) : requireUI;
     let directory = path.dirname(resolver.resolve(module));
@@ -41,14 +41,28 @@ async function main({ quiet = false } = {}) {
   // A shared checkout may contain another owner's unfinished engine edits.
   // An explicit base plus this task's document/adapters is a reviewable input.
   let source = revision ? execFileSync('git', ['show', revision + ':packages/desktop-app/api/src/services/devices/folder-sync-core.cjs'], { cwd: root, encoding: 'utf8' }) : fs.readFileSync(core, 'utf8');
-  const sourceHash = crypto.createHash('sha256').update(source).update(fs.readFileSync(path.join(path.dirname(core), 'folder-sync-document.cjs'))).update(fs.readFileSync(path.join(__dirname, 'folder-sync-browser/adapters.mjs'))).update(fs.readFileSync(path.join(__dirname, 'folder-sync-browser/entry.mjs'))).digest('hex');
+  // Preserve the current shared equality and conflict semantics when adapting
+  // the native engine. The error class is compiled from its canonical source.
+  source = source.replace("const { promisify, isDeepStrictEqual } = require('node:util');", "const { promisify } = require('node:util');");
+  const conflictImport = "const {AglitDriveReplicaSourceConflict}=require('./aglit-project-drive.cjs');";
+  let conflictSource = '';
+  if (source.includes(conflictImport)) {
+    const ts = require('typescript');
+    const driveFile = path.join(path.dirname(core), 'aglit-project-drive.cjs');
+    const tree = ts.createSourceFile(driveFile, fs.readFileSync(driveFile, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+    const declaration = tree.statements.find(node => ts.isClassDeclaration(node) && node.name?.text === 'AglitDriveReplicaSourceConflict');
+    if (!declaration) throw Error('Shared replica conflict class unavailable');
+    conflictSource = declaration.getText(tree);
+    source = source.replace(conflictImport, conflictSource);
+  }
+  const sourceHash = crypto.createHash('sha256').update(source).update(conflictSource).update(fs.readFileSync(path.join(path.dirname(core), 'folder-sync-document.cjs'))).update(fs.readFileSync(path.join(__dirname, 'folder-sync-browser/adapters.mjs'))).update(fs.readFileSync(path.join(__dirname, 'folder-sync-browser/entry.mjs'))).digest('hex');
   for (const [from, to] of lines) {
     if (!source.includes(from)) throw Error('Shared sync adapter boundary changed: ' + from);
     source = source.replace(from, to);
   }
   source = source.replace('members=context.document.members();', 'members=[];'); // Only the authenticated viewer connection is dialable from a phone.
   source = source.replace("const {folderSyncRoot}=require('./folder-sync-storage.cjs');", "const folderSyncRoot=()=>'/desktop-only-sync';");
-  source = 'export function createFolderSyncCore({fs,path,os,crypto,zlib,execFile,Buffer}){\nconst unavailableWatch=()=>{throw Error("Native watch is unavailable in this renderer")};\n' + source + '\n}';
+  source = 'import {isDeepStrictEqual} from '+JSON.stringify(requireUI.resolve('assert/build/internal/util/comparisons'))+';\nexport function createFolderSyncCore({fs,path,os,crypto,zlib,execFile,Buffer}){\nconst unavailableWatch=()=>{throw Error("Native watch is unavailable in this renderer")};\n' + source + '\n}';
   const result = await esbuild.build({ entryPoints: [path.join(__dirname, 'folder-sync-browser/entry.mjs')], bundle: true, write: false,
     format: 'esm', platform: 'browser', target: 'safari16', minify: true, legalComments: 'eof',
     inject: [path.join(__dirname, 'folder-sync-browser/globals.mjs')],

@@ -8,7 +8,7 @@ import type { ModelAccountPool } from './model-connection-store';
 const policies = new Map<string, ModelAccountPoolPolicyState>();
 export const nativeVoiceAccountAvailable = (value: LocalModelConnection): boolean =>
   value.available && value.native_voice === true && Boolean(value.readCredential) &&
-  (value.expiresAt ?? Infinity) > Date.now() && value.models.some(model => model.provider === 'codex');
+  (value.expiresAt ?? Infinity) > Date.now() && value.models.some(model => ['codex', 'grok', 'gemini'].includes(model.provider));
 export function localModelPools(deps: {
   ownerId: string; scopeId: string; pools: readonly ModelAccountPool[]; accounts: readonly LocalModelConnection[];
   assertOwner(): Promise<unknown>;
