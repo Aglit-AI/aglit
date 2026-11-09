@@ -88,7 +88,10 @@ function reclaim(directory){
  const base=path.join(root,'watched-generations');
  if(path.dirname(directory)!==base||!ownedGenerations.includes(directory)||fs.lstatSync(directory).isSymbolicLink()||fs.realpathSync(directory)!==directory)throw Error('Owned inactive generation required');
  if(process.platform==='darwin')require('./computer-use-generation-slots.cjs').retire(root,directory,source);
- else fs.rmSync(directory,{recursive:true});
+ else {
+  if(require('./computer-use-generation-slots.cjs').controllerSelected(root,directory))throw Error('Selected Pipeline controller generation preserved');
+  fs.rmSync(directory,{recursive:true});
+ }
  ownedGenerations.splice(ownedGenerations.indexOf(directory),1);
 }
 try {

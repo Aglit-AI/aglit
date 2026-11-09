@@ -73,6 +73,7 @@ async function main(action){
  const flags=['--submit-only','--testflight-internal-only','--no-submit-for-review','--no-submit-beta-review','--skip-git'];
  const selectedForSubmit=action==='testflight'?readPrivate(selection):null;
  process.argv=[process.execPath,path.join(__dirname,'deploy-ios.js'),...flags,...(selectedForSubmit?['--output-dir',path.join(selectedForSubmit.out,'export')]:[])];
+ if(action==='testflight')Object.assign(process.env,stagingIosToolchainEnvironment(process.env));
  const native=require('./deploy-ios.js');setIdentity();
  const client=native.createReadOnlyAppStoreClient();await assertStagingAppIdentity(client);
  if(action==='build'){
