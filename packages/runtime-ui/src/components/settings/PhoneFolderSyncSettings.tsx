@@ -42,8 +42,9 @@ export function PhoneFolderSyncSettings({ employeeId, folders, sourceInventoryKn
         {sourceInventoryKnown && !source && <p className="text-xs text-neutral-600">This computer is not currently sharing this folder. Its phone copy is retained.</p>}
         {local && <><p role="status" className="text-xs text-neutral-600">{local.status === 'current' ? 'Available offline' : local.status === 'paused' ? 'Paused on this phone' : local.status === 'conflict' ? 'Concurrent edits need resolution' : local.message || 'Waiting to synchronize'}</p>
           <p className="break-all text-xs text-neutral-500">Files → aglit-ai → {folder.name}</p></>}
+        {!local && <p role="status" className="text-xs text-neutral-600">Preparing project...</p>}
         <div className="flex flex-wrap gap-2">
-          {!local ? <button type="button" className={button} disabled={busy || !folder.enabled || !source?.connection} onClick={() => void perform(async () => { await (await phoneFolderSync()).add(employeeId, source!); })}>Sync to this phone</button> : <>
+          {!local ? <button type="button" className={button} disabled={busy || !folder.enabled || !source?.connection} onClick={() => void perform(async () => { await (await phoneFolderSync()).add(employeeId, source!); })}>Retry sync</button> : <>
             <button type="button" className={button} disabled={busy || !local.enabled || (sourceInventoryKnown && !folder.enabled)} onClick={() => void perform(async () => { await (await phoneFolderSync()).run(); })}>Sync phone now</button>
             {!!local.conflict_paths?.length && <button type="button" className={button} disabled={busy || !local.enabled} onClick={() => void perform(async () => { await (await phoneFolderSync()).resolve(employeeId, local.id, local.conflict_paths!); })}>Resolve using this phone’s files</button>}
           </>}
