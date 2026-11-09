@@ -109,6 +109,11 @@ export function folderSyncStorage(ref: LocalComputerRef, current: () => void = (
       const size = new File(target).size; admit();
       if (size === null || !Number.isSafeInteger(size) || size < 0) throw Error('Sync file metadata unavailable');
       return { exists: true, isDirectory: false, size };
+    })() : value.method === 'list' ? (() => {
+      // Listing needs only a fresh kind check; legacy directory getInfo
+      // recursively totals the growing cache before enumerating its names.
+      const kind = Paths.info(target); admit();
+      return { exists: kind.exists, isDirectory: Boolean(kind.isDirectory), size: 0 };
     })() : await FS.getInfoAsync(target); admit();
     if (!info.exists) return { error: { code: 'ENOENT', message: 'Sync file does not exist' } };
     switch (value.method) {
