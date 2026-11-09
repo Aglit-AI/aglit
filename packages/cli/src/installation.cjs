@@ -4,7 +4,7 @@ const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
 const { spawn, execFileSync } = require('node:child_process');
-const { pipeline } = require('node:stream/promises');
+const { pipeline, finished } = require('node:stream/promises');
 const { once } = require('node:events');
 const { createRequire } = require('node:module');
 
@@ -150,6 +150,8 @@ function embeddedRelease(platform, packageDirectory = path.resolve(__dirname, '.
 }
 async function copyArchive(bundle, archive) {
   const output = fs.createWriteStream(archive, { flags: 'wx', mode: 0o600 });
+  const completion = finished(output);
+  completion.catch(() => {}); // Observe write failures while input is still being verified.
   const sha256 = crypto.createHash('sha256'), sha512 = crypto.createHash('sha512');
   let received = 0;
   try {
@@ -166,10 +168,10 @@ async function copyArchive(bundle, archive) {
       if (size !== part.size || part256.digest('hex') !== part.sha256 || part512.digest('base64') !== part.sha512 ||
           ['dev', 'ino', 'size', 'mtimeMs', 'ctimeMs'].some(key => before[key] !== after[key])) throw Error('Desktop part checksum differs; archive was not executed');
     }
-    output.end(); await once(output, 'finish');
+    output.end(); await completion;
     if (received !== bundle.asset.size || sha256.digest('hex') !== bundle.asset.sha256 || sha512.digest('base64') !== bundle.asset.sha512)
       throw Error('Desktop archive checksum differs; archive was not executed');
-  } catch (error) { output.destroy(); throw error; }
+  } catch (error) { output.destroy(); await completion.catch(() => {}); throw error; }
 }
 async function stageRuntime(bundle, runtime, acceptUnsignedWindows = false) {
   const unsigned = bundle.release.windowsSigningPolicy === 'unsigned-user-accepted';
@@ -287,8 +289,10 @@ async function existingProfileMigration(requested) {
   };
 }
 
-async function install(channel, acceptUnsignedWindows = false, confirmUnsignedWindows, migrateExistingProfile = false) {
+async function install(channel, acceptUnsignedWindows = false, confirmUnsignedWindows, migrateExistingProfile = false, buildReceipt) {
   if (typeof migrateExistingProfile !== 'boolean') throw Error('Explicit profile migration decision required');
+  if (buildReceipt !== undefined && (typeof buildReceipt !== 'string' || !path.isAbsolute(buildReceipt) || channel !== undefined || miniComputer || development))
+    throw Error('Local build installation requires an original receipt without a channel or another runtime owner');
   if (confirmUnsignedWindows !== undefined && typeof confirmUnsignedWindows !== 'function') throw Error('Invalid Windows release confirmation');
   if (typeof acceptUnsignedWindows !== 'boolean' || acceptUnsignedWindows && process.platform !== 'win32') throw Error('Explicit Windows acceptance requires Windows');
   if (channel !== undefined && !['latest', 'embedded', 'staging'].includes(channel)) throw Error('Invalid npm channel');
@@ -311,7 +315,7 @@ async function install(channel, acceptUnsignedWindows = false, confirmUnsignedWi
   }
   if (fs.existsSync(root)) throw Error(`Existing unowned installation directory preserved: ${root}`);
   const platform = process.platform === 'darwin' ? 'mac' : 'win';
-  let bundled = miniComputer ? null : embeddedRelease(platform), bootstrap;
+  let bundled = buildReceipt !== undefined ? await require('./updates.cjs').localBuildBundle(buildReceipt) : miniComputer ? null : embeddedRelease(platform), bootstrap;
   if (!bundled) {
     bootstrap = await require('./updates.cjs').bootstrap(channel);
     bundled = embeddedRelease(platform, bootstrap.packageDirectory);
