@@ -20,14 +20,11 @@ import { SecureImage } from '../../shared/SecureMedia';
 import { ProjectSettingsTasksTab } from '../ProjectSettingsTasksTab';
 import { CollapsedStreamPreview } from '../live-stream/CollapsedStreamPreview';
 import type { ToolSummaryItem } from '../shared/ToolSummaryRow';
-import { ToolSummaryList } from '../shared/ToolSummaryRow';
-import { SessionAudioTab } from './SessionAudioTab';
 import type { SessionConfigSummary } from './SessionDetailsTab';
 import { SessionDetailsTab } from './SessionDetailsTab';
 import { SessionModelsTab } from './SessionModelsTab';
 import { SessionNameTab } from './SessionNameTab';
 import type { ProfileSecurityData, SessionProfilesSummary } from './SessionSecurityTab';
-import { SessionSecurityTab } from './SessionSecurityTab';
 
 // Re-export types for backwards compatibility
 export type { SessionConfigSummary, ProfileSecurityData, SessionProfilesSummary };
@@ -143,13 +140,7 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
   activeTab,
   onTabChange,
   sessionId,
-  sessionConfigSummary,
-  toolSummary,
-  sessionProfiles,
-  autoApproveTools,
-  onAutoApproveChange,
   onCloseResources,
-  closeResourcesLoading = false,
   closeResourcesOnDialogClose = false,
   chatTitle,
   onSaveChatTitle,
@@ -157,12 +148,10 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
   onDeleteChat,
   deleteDisabled = false,
   onNavigateToBrowserProfile: _onNavigateToBrowserProfile,
-  onToolClick,
   sessionProviderSettings,
   onProviderSettingsChange,
   providerSettingsDisabled = false,
   providerSettingsDisabledReason,
-  voiceControls,
   analyticsContext,
   participants = [],
   auditStreams = [],
@@ -276,71 +265,23 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
     [activeTab, onTabChange, trackSettingsEvent]
   );
 
-  const handleToolClick = useCallback(
-    (tool: ToolSummaryItem) => {
-      trackSettingsEvent('chat_settings_tool_card_clicked', {
-        tool_id: tool.name,
-        tool_display_name: tool.displayName,
-        tool_count: tool.count,
-      });
-      onToolClick?.(tool.name);
-    },
-    [onToolClick, trackSettingsEvent]
-  );
-
-  const handleToolExpandChange = useCallback(
-    (tool: ToolSummaryItem, expanded: boolean) => {
-      trackSettingsEvent('chat_settings_tool_card_toggled', {
-        tool_id: tool.name,
-        tool_display_name: tool.displayName,
-        expanded: expanded ? 1 : 0,
-      });
-    },
-    [trackSettingsEvent]
-  );
-
-  const handleToolPageChange = useCallback(
-    (page: number, direction: 'next' | 'prev') => {
-      trackSettingsEvent('chat_settings_tool_page_changed', {
-        page_index: page,
-        page_number: page + 1,
-        direction,
-        total_tools: toolSummary.length,
-      });
-    },
-    [toolSummary.length, trackSettingsEvent]
-  );
-
   const tabs: { id: ChatSessionSettingsTab; label: string }[] = [
-    { id: 'details', label: identity.label },
+    { id: 'details', label: `${identity.label} name` },
+    { id: 'approval', label: 'Approval mode' },
     { id: 'participants', label: 'Participants' },
-    { id: 'approval', label: 'Approval method' },
     { id: 'audit', label: 'Audit' },
     ...(identity.kind === 'project' ? [{ id: 'tasks' as const, label: 'Tasks' }] : []),
-    { id: 'models', label: 'Models' },
-    { id: 'audio', label: t('common.sessionSettings.tabs.audio') },
-    { id: 'tools', label: t('common.sessionSettings.tabs.tools') },
-    { id: 'profiles', label: t('common.sessionSettings.tabs.security') },
+    { id: 'models', label: 'Model' },
   ];
+
+  // Legacy callers and persisted selections can still request retired tabs.
+  const selectedTab = tabs.some(tab => tab.id === activeTab) ? activeTab : 'details';
 
   const displaySessionId = sessionId ?? t('common.sessionSettings.unavailable');
 
-  const renderToolsTab = () => (
-    <div className="space-y-2 text-xs sm:text-sm text-slate-200">
-      <ToolSummaryList
-        tools={toolSummary}
-        filterInternal
-        pageSize={3}
-        onToolClick={handleToolClick}
-        onToolExpandChange={handleToolExpandChange}
-        onPageChange={handleToolPageChange}
-      />
-    </div>
-  );
-
   const customHeader = (
-    <div className="flex items-center justify-between px-3 sm:px-4 py-2 sm:py-2.5 bg-slate-800/60 border-b border-slate-700/40 flex-shrink-0">
-      <h2 className="text-[11px] sm:text-xs font-semibold text-slate-200">
+    <div className="flex items-center justify-between px-3 sm:px-4 py-2 sm:py-2.5 bg-white border-b border-neutral-200 flex-shrink-0">
+      <h2 className="text-[11px] sm:text-xs font-semibold text-neutral-950">
         {identity.settingsLabel}
       </h2>
       <div className="flex items-center gap-1">
@@ -348,7 +289,7 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
           <button
             type="button"
             onClick={handleDownloadExportClick}
-            className="p-1 rounded hover:bg-slate-700/50 text-slate-400 hover:text-slate-200 transition-colors"
+            className="p-1 rounded hover:bg-neutral-100 text-neutral-500 hover:text-neutral-950 transition-colors"
             aria-label={t('common.sessionSettings.download')}
             title={t('common.sessionSettings.download')}
           >
@@ -360,7 +301,7 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
             type="button"
             onClick={handleDeleteChatClick}
             disabled={deleteDisabled}
-            className="p-1 rounded hover:bg-slate-700/50 text-slate-400 hover:text-rose-400 transition-colors disabled:opacity-50"
+            className="p-1 rounded hover:bg-neutral-100 text-neutral-500 hover:text-red-600 transition-colors disabled:opacity-50"
             aria-label={t('common.sessionSettings.delete')}
             title={t('common.sessionSettings.delete')}
           >
@@ -370,7 +311,7 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
         <button
           type="button"
           onClick={() => handleDialogClose('header_close')}
-          className="p-1 rounded hover:bg-slate-700/50 text-slate-400 hover:text-slate-200 transition-colors"
+          className="p-1 rounded hover:bg-neutral-100 text-neutral-500 hover:text-neutral-950 transition-colors"
           aria-label={t('dialogs.closeDialog')}
         >
           <X size={14} />
@@ -384,165 +325,156 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
       isOpen={isOpen}
       onClose={() => handleDialogClose('dialog_dismiss')}
       headerContent={customHeader}
-      maxWidth="5xl"
+      maxWidth="3xl"
       zIndex={100015}
       showCloseButton={false}
-      variant="floating-window"
+      variant="default"
       overlayClassName="pointer-events-none"
       contentClassName="pointer-events-auto px-3 sm:px-4 py-3 sm:py-4"
     >
-      <div className="space-y-3 text-xs sm:text-sm">
-        <div className="overflow-x-auto -mx-3 sm:-mx-6 px-3 sm:px-6">
-          <div className="flex border-b border-slate-700 min-w-max">
-            {tabs.map(tab => {
-              const isActive = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  aria-pressed={isActive}
-                  onClick={() => handleTabChange(tab.id)}
-                  className={`px-3 py-1.5 text-[11px] sm:text-xs font-semibold transition-colors border-b-2 whitespace-nowrap ${
-                    isActive
-                      ? 'text-sky-400 border-sky-400'
-                      : 'text-slate-400 border-transparent hover:text-slate-200 hover:border-slate-600'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
+      <div className="grid gap-4 text-xs sm:text-sm sm:min-h-[320px] sm:grid-cols-[155px_minmax(0,1fr)]">
+        <nav
+          aria-label="Chat settings sections"
+          className="flex gap-1 overflow-x-auto border-b border-neutral-200 pb-2 sm:flex-col sm:border-b-0 sm:border-r sm:pb-0 sm:pr-3"
+        >
+          {tabs.map(tab => {
+            const isActive = selectedTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                aria-pressed={isActive}
+                onClick={() => handleTabChange(tab.id)}
+                className={`flex min-h-10 shrink-0 items-center rounded-lg px-3 text-xs font-semibold whitespace-nowrap transition-colors ${
+                  isActive
+                    ? 'bg-neutral-950 text-white'
+                    : 'text-neutral-600 hover:bg-neutral-100 hover:text-neutral-950'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </nav>
 
-        {activeTab === 'participants' ? (
-          <div className="space-y-2">
-            {participants.length > 0 ? (
-              participants.map(participant => (
-                <div
-                  key={`${participant.employeeId}:${participant.deviceId}:${participant.sessionId}`}
-                  className="flex items-center gap-3 rounded-lg border border-slate-700/70 bg-slate-950/45 p-2.5"
-                >
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-slate-700 bg-slate-900 text-slate-400">
-                    {participant.thumbnailUri ? (
-                      <SecureImage
-                        src={participant.thumbnailUri}
-                        alt=""
-                        className="h-full w-full object-cover"
-                        fallback={<Users className="h-4 w-4" />}
-                      />
-                    ) : (
-                      <Users className="h-4 w-4" />
-                    )}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-xs font-semibold text-slate-100">
-                      {participant.displayName}
+        <section className="min-w-0 text-neutral-950">
+          {selectedTab === 'participants' ? (
+            <div className="space-y-2">
+              {participants.length > 0 ? (
+                participants.map(participant => (
+                  <div
+                    key={`${participant.employeeId}:${participant.deviceId}:${participant.sessionId}`}
+                    className="flex items-center gap-3 rounded-lg border border-neutral-200 bg-white p-2.5"
+                  >
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-neutral-200 bg-neutral-100 text-neutral-500">
+                      {participant.thumbnailUri ? (
+                        <SecureImage
+                          src={participant.thumbnailUri}
+                          alt=""
+                          className="h-full w-full object-cover"
+                          fallback={<Users className="h-4 w-4" />}
+                        />
+                      ) : (
+                        <Users className="h-4 w-4" />
+                      )}
                     </div>
-                    <div className="truncate text-[11px] text-slate-400">
-                      {participant.desktopLabel}
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-xs font-semibold text-neutral-950">
+                        {participant.displayName}
+                      </div>
+                      <div className="truncate text-[11px] text-neutral-500">
+                        {participant.desktopLabel}
+                      </div>
                     </div>
+                    <span
+                      className={`h-2 w-2 rounded-full ${participant.isActive ? 'bg-neutral-950' : 'bg-neutral-300'}`}
+                      aria-label={participant.isActive ? 'Active' : 'Inactive'}
+                    />
                   </div>
-                  <span
-                    className={`h-2 w-2 rounded-full ${participant.isActive ? 'bg-emerald-400' : 'bg-slate-600'}`}
-                    aria-label={participant.isActive ? 'Active' : 'Inactive'}
-                  />
+                ))
+              ) : (
+                <div className="rounded-lg border border-neutral-200 bg-white p-4 text-center text-xs text-neutral-500">
+                  No additional participants are connected to this chat.
                 </div>
-              ))
-            ) : (
-              <div className="rounded-lg border border-slate-700/70 bg-slate-950/45 p-4 text-center text-xs text-slate-400">
-                No additional participants are connected to this chat.
-              </div>
-            )}
-          </div>
-        ) : null}
-        {activeTab === 'approval' ? (
-          <div className="rounded-lg border border-slate-700/70 bg-slate-950/45 p-3">
-            <div className="flex items-start gap-3">
-              <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-sky-500/10 text-sky-300">
-                <ShieldCheck className="h-4 w-4" />
-              </span>
-              <div className="min-w-0 flex-1">
-                <div className="text-xs font-semibold text-slate-100">Approval method</div>
-                <ChatApprovalSettings key={sessionId} sessionId={sessionId} deviceId={deviceId} />
+              )}
+            </div>
+          ) : null}
+          {selectedTab === 'approval' ? (
+            <div className="rounded-lg border border-neutral-200 bg-white p-3">
+              <div className="flex items-start gap-3">
+                <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-neutral-100 text-neutral-700">
+                  <ShieldCheck className="h-4 w-4" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-semibold text-neutral-950">Approval mode</div>
+                  <ChatApprovalSettings key={sessionId} sessionId={sessionId} deviceId={deviceId} />
+                </div>
               </div>
             </div>
-          </div>
-        ) : null}
-        {activeTab === 'audit' ? (
-          <div className="space-y-2">
-            <p className="text-[11px] leading-5 text-slate-400">
-              Open a preview to review its frames, actions, and focus controls.
-            </p>
-            {auditStreams.length > 0 ? (
-              <div className="flex max-w-full flex-wrap gap-2">
-                {auditStreams.map(stream => (
-                  <CollapsedStreamPreview
-                    key={`${stream.sessionId}:${stream.streamId}`}
-                    sessionId={stream.sessionId}
-                    streamId={stream.streamId}
-                    stream={stream}
-                    displayName={
-                      stream.displayName ?? stream.tabName ?? stream.windowName ?? stream.appName
-                    }
-                    deviceId={deviceId}
-                    allowLiveWebRtcPreview={false}
-                    onExpand={() => onOpenAuditStream?.(stream)}
-                    onOpenAudit={() => onOpenAuditStream?.(stream)}
-                  />
-                ))}
-              </div>
-            ) : (
-              <div className="rounded-lg border border-slate-700/70 bg-slate-950/45 p-4 text-center text-xs text-slate-400">
-                No auditable stream activity has been recorded yet.
-              </div>
-            )}
-          </div>
-        ) : null}
-        {activeTab === 'tasks' && identity.kind === 'project' ? (
-          <ProjectSettingsTasksTab
-            projectId={identity.taskId}
-            employeeId={identity.employeeId || 'root-agent'}
-            deviceId={deviceId}
-            onClose={onClose}
-          />
-        ) : null}
-        {activeTab === 'name' || activeTab === 'details' || activeTab === 'session' ? (
-          <div className="space-y-3">
-            <SessionNameTab
-              label={identity.label}
-              displaySessionId={displaySessionId}
-              chatTitle={chatTitle}
-              onSaveChatTitle={onSaveChatTitle}
-              renameSaving={renameSaving}
-            />
-            <SessionDetailsTab
-              sessionConfigSummary={sessionConfigSummary}
-              displaySessionId={displaySessionId}
-              autoApproveTools={autoApproveTools}
-              onAutoApproveChange={onAutoApproveChange}
-              onCloseResources={onCloseResources}
-              closeResourcesLoading={closeResourcesLoading}
-              hasExportData={hasExportData}
-              onDownloadExport={handleDownloadExport}
-              onDeleteChat={onDeleteChat}
-              deleteDisabled={deleteDisabled}
+          ) : null}
+          {selectedTab === 'audit' ? (
+            <div className="space-y-2">
+              <p className="text-[11px] leading-5 text-neutral-500">
+                Open a preview to review its frames, actions, and focus controls.
+              </p>
+              {auditStreams.length > 0 ? (
+                <div className="flex max-w-full flex-wrap gap-2">
+                  {auditStreams.map(stream => (
+                    <CollapsedStreamPreview
+                      key={`${stream.sessionId}:${stream.streamId}`}
+                      sessionId={stream.sessionId}
+                      streamId={stream.streamId}
+                      stream={stream}
+                      displayName={
+                        stream.displayName ?? stream.tabName ?? stream.windowName ?? stream.appName
+                      }
+                      deviceId={deviceId}
+                      allowLiveWebRtcPreview={false}
+                      onExpand={() => onOpenAuditStream?.(stream)}
+                      onOpenAudit={() => onOpenAuditStream?.(stream)}
+                    />
+                  ))}
+                </div>
+              ) : (
+                <div className="rounded-lg border border-neutral-200 bg-white p-4 text-center text-xs text-neutral-500">
+                  No auditable stream activity has been recorded yet.
+                </div>
+              )}
+            </div>
+          ) : null}
+          {selectedTab === 'tasks' && identity.kind === 'project' ? (
+            <ProjectSettingsTasksTab
+              projectId={identity.taskId}
+              employeeId={identity.employeeId || 'root-agent'}
               deviceId={deviceId}
+              onClose={onClose}
             />
-          </div>
-        ) : null}
-        {activeTab === 'models' ? (
-          <SessionModelsTab
-            employeeId={identity.employeeId || 'root-agent'}
-            settings={sessionProviderSettings}
-            onChange={onProviderSettingsChange}
-            disabled={providerSettingsDisabled}
-            disabledReason={providerSettingsDisabledReason}
-          />
-        ) : null}
-        {activeTab === 'audio' ? <SessionAudioTab voiceControls={voiceControls} /> : null}
-        {activeTab === 'tools' ? renderToolsTab() : null}
-        {activeTab === 'profiles' ? <SessionSecurityTab sessionProfiles={sessionProfiles} /> : null}
+          ) : null}
+          {selectedTab === 'name' || selectedTab === 'details' || selectedTab === 'session' ? (
+            <div className="space-y-3">
+              <SessionNameTab
+                label={identity.label}
+                displaySessionId={displaySessionId}
+                chatTitle={chatTitle}
+                onSaveChatTitle={onSaveChatTitle}
+                renameSaving={renameSaving}
+              />
+              <SessionDetailsTab
+                displaySessionId={displaySessionId}
+                deviceId={deviceId}
+              />
+            </div>
+          ) : null}
+          {selectedTab === 'models' ? (
+            <SessionModelsTab
+              employeeId={identity.employeeId || 'root-agent'}
+              settings={sessionProviderSettings}
+              onChange={onProviderSettingsChange}
+              disabled={providerSettingsDisabled}
+              disabledReason={providerSettingsDisabledReason}
+            />
+          ) : null}
+        </section>
       </div>
     </Dialog>
   );

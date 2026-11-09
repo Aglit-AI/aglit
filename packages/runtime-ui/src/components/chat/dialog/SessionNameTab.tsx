@@ -59,11 +59,11 @@ export const SessionNameTab = memo(function SessionNameTab({
   }, [displaySessionId, localTitle, onSaveChatTitle]);
 
   return (
-    <div className="space-y-3 text-xs sm:text-sm text-slate-200">
+    <div className="space-y-3 text-xs sm:text-sm text-neutral-950">
       {/* Chat name field */}
       {onSaveChatTitle ? (
-        <div className="rounded-lg border border-slate-800/70 bg-slate-900/70 px-3 py-2 flex items-center gap-2">
-          <label htmlFor={nameInputId} className="text-[11px] sm:text-xs text-slate-400 shrink-0">
+        <div className="rounded-lg border border-neutral-200 bg-white px-3 py-2 flex items-center gap-2">
+          <label htmlFor={nameInputId} className="text-[11px] sm:text-xs text-neutral-600 shrink-0">
             {label} name
           </label>
           <input
@@ -78,14 +78,14 @@ export const SessionNameTab = memo(function SessionNameTab({
             }}
             disabled={renameSaving}
             placeholder={t('common.sessionSettings.namePlaceholder')}
-            className="min-w-0 flex-1 rounded-md border border-slate-700/70 bg-slate-950/60 px-2.5 py-1.5 text-[11px] sm:text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400/60 focus:outline-none focus:ring-1 focus:ring-sky-500/50 disabled:opacity-60"
+            className="min-w-0 flex-1 rounded-md border border-neutral-300 bg-neutral-50 px-2.5 py-1.5 text-[11px] sm:text-xs text-neutral-950 placeholder:text-neutral-400 focus:border-neutral-950 focus:outline-none focus:ring-1 focus:ring-neutral-950/20 disabled:opacity-60"
           />
           {titleDirty && localTitle.trim() ? (
             <button
               type="button"
               onClick={() => void handleSaveTitle()}
               disabled={renameSaving}
-              className="rounded-md bg-sky-600 px-2.5 py-1.5 text-[11px] sm:text-xs font-semibold text-white transition hover:bg-sky-500 disabled:opacity-60"
+              className="rounded-md bg-neutral-950 px-2.5 py-1.5 text-[11px] sm:text-xs font-semibold text-white transition hover:bg-neutral-800 disabled:opacity-60"
             >
               {renameSaving ? t('common.sessionSettings.saving') : t('common.sessionSettings.save')}
             </button>
@@ -94,7 +94,7 @@ export const SessionNameTab = memo(function SessionNameTab({
       ) : null}
 
       {!onSaveChatTitle ? (
-        <div className="text-slate-400">{chatTitle || 'Name unavailable'}</div>
+        <div className="text-neutral-600">{chatTitle || 'Name unavailable'}</div>
       ) : null}
     </div>
   );

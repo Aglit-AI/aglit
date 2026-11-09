@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 
 import { executeTool } from '../../hooks/useToolsAPI';
 import { useSessionConversationStore } from '../../stores/sessionConversationStore';
-import { GlassSelectMenu } from '../shared/GlassSelectMenu';
 
 type ApprovalMode = 'intelligent' | 'read_only' | 'all';
 const options = [
@@ -93,16 +92,18 @@ export function ChatApprovalSettings({
 
   return (
     <div className="min-w-0 space-y-2">
-      <GlassSelectMenu
+      <select
+        aria-label="Approval method"
         value={mode}
-        options={options}
-        onChange={setMode}
+        onChange={event => setMode(event.target.value as ApprovalMode)}
         disabled={busy || !conversation?.employeeId}
-        ariaLabel="Approval method"
-        align="start"
-        buttonClassName="w-full justify-between px-2.5 py-1.5 text-xs font-medium text-white"
-      />
-      <p className="text-[11px] text-slate-400">
+        className="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-xs font-medium text-neutral-950 focus:border-neutral-950 focus:outline-none focus:ring-2 focus:ring-neutral-950/20 disabled:opacity-60"
+      >
+        {options.map(option => (
+          <option key={option.value} value={option.value}>{option.label}</option>
+        ))}
+      </select>
+      <p className="text-[11px] text-neutral-600">
         {options.find(option => option.value === mode)?.description}
       </p>
       <button
@@ -113,17 +114,17 @@ export function ChatApprovalSettings({
           !conversation?.employeeId ||
           (mode === savedMode && conversation.sessionContext?.autoApproveTools === false)
         }
-        className="rounded-md bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+        className="rounded-md bg-neutral-950 hover:bg-neutral-800 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
       >
         {busy ? 'Saving…' : 'Save approval method'}
       </button>
       {error ? (
-        <p role="alert" className="text-xs text-rose-300">
+        <p role="alert" className="text-xs text-red-600">
           {error}
         </p>
       ) : null}
       {notice ? (
-        <p role="status" className="text-xs text-slate-300">
+        <p role="status" className="text-xs text-neutral-700">
           {notice}
         </p>
       ) : null}
