@@ -31,7 +31,8 @@ test('a probed free consumer voice account mounts without text models, remains o
     const service = new ModelConnectionService({ ownerId: 'fixture-native-owner', scopeId: 'original-login', assertOwner, nativeVoiceConnection: async () => selectedVoice,
       state: async () => ({ revision: 1, preferred_connection_id: null, endpoints: [], published_models: [], pools: [] }) as any,
       local: () => readLocalModelConnections('fixture-native-owner'), remote: async () => { throw Error('No remote'); } });
-    const voice = await service.acquireNativeVoiceAccount('local:codex');
+    await assert.rejects(() => service.acquireNativeVoiceAccount('local:codex'), 'explicit account selection cannot silently change providers');
+    const voice = await service.acquireNativeVoiceAccount();
     assert.equal(voice.provider, 'claude'); assert.equal(voice.voice, 'buttery');
     assert.deepEqual(await voice.headers(), {});
     assert.equal((await service.catalog()).data.length, 0);

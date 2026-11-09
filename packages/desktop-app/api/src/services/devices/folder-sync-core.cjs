@@ -625,17 +625,28 @@ class FolderSyncCore {
       budget.bytes+=bytes;budget.requests=(budget.requests||0)+(request?1:0);await atomic(file,JSON.stringify(budget));
     });this.budgetQueue=operation;await operation;
   }
-  async exchange(scope,input) {
+  async exchange(scope,input,sender) {
     if(this.updatePauseUntil>this.now())throw Error('Native update draining synchronization; retry later');
     const record=await this.shared(scope,input.folder_id);
     for(const [key,session]of this.sessions)if(session.expires<this.now())this.sessions.delete(key);
     const binding=JSON.stringify([scope.ownerId,scope.employeeId,scope.employeeId,input.folder_id,input.session_id]);
     let session=this.sessions.get(binding);
+    if(input.replaces_session_id!==undefined){
+      if(!/^[a-f0-9]{64}$/.test(sender||'')||input.offset!==0||input.replaces_session_id!==input.session_id)throw Error('Verified synchronization session reset required');
+      if(session){
+        if(session.sender!==sender)throw Error('Synchronization session belongs to another connection');
+        if(session.busy||session.initializing)throw Error('Synchronization session is busy');
+        // The sender knows its own persisted UUID. Only that inactive stream is
+        // reset; document changes and received blocks are already durable.
+        this.sessions.delete(binding);session=undefined;
+      }
+    }
+    if(session&&session.sender&&session.sender!==sender)throw Error('Synchronization session belongs to another connection');
     if(!session){if(this.sessions.size>=4||input.offset!==0){
       if(syncEngineTimingEnabled)try{reportSyncEnginePhase('exchange-session-rejected',performance.now(),{receiverSessions:this.sessions.size,nonzeroOffset:input.offset===0?0:1});}catch{} // Diagnostics cannot replace the original rejection.
       throw Error('Synchronization session unavailable; retry later');
     }
-      session={state:null,incoming:[],size:0,outgoing:null,offset:0,expires:this.now()+600000,busy:false,initializing:true,wantBlock:[]};this.sessions.set(binding,session);
+      session={sender,state:null,incoming:[],size:0,outgoing:null,offset:0,expires:this.now()+600000,busy:false,initializing:true,wantBlock:[]};this.sessions.set(binding,session);
       try{await this.locked(record,async context=>{await this.capture(record,context);session.state=context.document.initSync();});}
       catch(error){this.sessions.delete(binding);throw error;}finally{session.initializing=false;}
     }
@@ -667,11 +678,22 @@ class FolderSyncCore {
   }
   async synchronize(record,peer,authentication) {
     const binding=JSON.stringify([record.scope.ownerId,record.employeeId,record.folder.id,peer]);
+    const sessionKey=hash(JSON.stringify([record.scope.ownerId,record.scope.deviceId,record.scope.employeeId,record.folder.id,peer.device_id,peer.employee_id,peer.folder_id,peer.identity_fingerprint]));
     for(const [key,item]of this.outbound)if(item.expires<this.now())this.outbound.delete(key);
     let held=this.outbound.get(binding);
     if(!held){if(this.outbound.size>=4)throw Error('Four partial peer transfers are already active');
-      held={sessionId:crypto.randomUUID(),state:null,outgoing:null,offset:0,incoming:[],received:0,peerWant:[],expires:this.now()+600000};this.outbound.set(binding,held);
-      await this.locked(record,async context=>{held.state=context.document.initSync();const generated=context.document.generate(held.state);held.state=generated[0];held.outgoing=generated[1];});}
+      await this.locked(record,async context=>{
+        const saved=context.receipt.peer_sessions;
+        if(saved!==undefined&&(!saved||typeof saved!=='object'||Array.isArray(saved)))throw Error('Invalid synchronization session receipt');
+        const key=sessionKey,previous=saved?.[key];
+        if(previous!==undefined&&!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(previous))throw Error('Invalid synchronization session receipt');
+        const sessionId=previous||crypto.randomUUID();
+        context.receipt.peer_sessions={...saved,[key]:sessionId};
+        // Commit the stream identity before network I/O, including first ACK loss.
+        await atomic(context.location.receipt,JSON.stringify(context.receipt));
+        held={sessionId,replacesSessionId:previous?sessionId:undefined,state:null,outgoing:null,offset:0,incoming:[],received:0,peerWant:[],expires:this.now()+600000};
+        held.state=context.document.initSync();const generated=context.document.generate(held.state);held.state=generated[0];held.outgoing=generated[1];
+      });this.outbound.set(binding,held);}
     const {sessionId}=held;let {state,outgoing,offset,incoming,received,peerWant}=held;
     const deadline=this.now()+5000;
     const pause=()=>{Object.assign(held,{state,outgoing,offset,incoming,received,peerWant,expires:this.now()+600000});return true;};
@@ -687,11 +709,12 @@ class FolderSyncCore {
       reportSyncEnginePhase('request-started',requestStarted,requestCounts);
       let response;
       try{response=await this.request({...record,folder:{...record.folder,source:peer}},'exchange',
-        {folder_id:peer.folder_id,session_id:sessionId,offset,data:data.toString('base64'),complete,
+        {folder_id:peer.folder_id,session_id:sessionId,...(held.replacesSessionId?{replaces_session_id:held.replacesSessionId}:{}),offset,data:data.toString('base64'),complete,
           want_blocks:transfer.want,blocks:transfer.blocks},authentication);}
       finally{reportSyncEnginePhase('request',requestStarted,requestCounts);}
       if(typeof response.data!=='string'||typeof response.complete!=='boolean'||typeof response.idle!=='boolean'||response.data.length>174764||
         response.want_blocks!==undefined&&(!Array.isArray(response.want_blocks)||response.want_blocks.length>256||response.want_blocks.some(h=>!/^[a-f0-9]{64}$/.test(h))))throw Error('Invalid synchronization response');
+      held.replacesSessionId=undefined;
       const bytes=Buffer.from(response.data,'base64');if(bytes.toString('base64')!==response.data||bytes.length>128*1024||!Number.isSafeInteger(received+bytes.length))throw Error('Invalid synchronization frame');
       await this.reserve(bytes.length+this.blockBytes(response.blocks));
       incoming.push(bytes);received+=bytes.length;peerWant=response.want_blocks??[];
@@ -711,6 +734,10 @@ class FolderSyncCore {
           if(source&&['device_id','employee_id','folder_id','identity_fingerprint'].every(key=>source[key]===peer[key]))
             await this.locked(record,async context=>{delete context.receipt.source_unavailable;context.receipt.source_confirmed_at=new Date(this.now()).toISOString();
               if(context.receipt.initializing)await this.apply(record,context,true);else await this.persist(context);});
+          await this.locked(record,async context=>{
+            const key=sessionKey;
+            if(context.receipt.peer_sessions?.[key]===sessionId){delete context.receipt.peer_sessions[key];await atomic(context.location.receipt,JSON.stringify(context.receipt));}
+          });
           this.outbound.delete(binding);return false;
         }
       }

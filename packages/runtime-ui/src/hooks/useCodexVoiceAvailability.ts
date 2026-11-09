@@ -1,53 +1,41 @@
 import { useEffect, useState } from 'react';
-import { executeTool } from './useToolsAPI';
+import { modelProxyAction } from '../components/setup/model-proxy-action';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
+import { selectedCatalogVoiceAvailable } from '../utils/selectedCatalogVoiceAvailable';
 
-/** Render the selected account's backend capability; provider identity is insufficient. */
-export function useCodexVoiceAvailability(provider: string | null | undefined, nativeAvailable: boolean | undefined, employeeId: string | null | undefined) {
+/** Only the selected employee account may advertise voice, never a global default. */
+export function useCodexVoiceAvailability(provider: string | null | undefined, nativeAvailable: boolean | undefined,
+  employeeId: string | null | undefined, connectionId?: string | null) {
   const deviceId = useRemoteScopeStore(state => state.deviceId);
-  const [capability, setCapability] = useState<{ employeeId: string | null | undefined; deviceId: string | null; provider: string | null | undefined; available: boolean }>();
+  const epoch = useRemoteScopeStore(state => state.cacheEpoch);
+  const scope = JSON.stringify([employeeId,deviceId,epoch,provider,connectionId]);
+  const [capability, setCapability] = useState<{scope:string;available:boolean}>();
   useEffect(() => {
     setCapability(undefined);
     if (nativeAvailable !== undefined || !employeeId) return;
-    const controller = new AbortController();
-    let revision = 0;
+    let alive = true, pending = false, failures = 0;
+    let retry: ReturnType<typeof setTimeout> | undefined;
     const refresh = async () => {
-      const current = ++revision;
+      if (!alive || pending) return;
+      if (retry) { clearTimeout(retry); retry = undefined; }
+      pending = true;
       try {
-        const result = await executeTool({
-          toolName: 'p1_system',
-          args: { action: 'model_proxy_read', model_action: 'list' },
-          employeeId,
-          deviceId: deviceId ?? undefined,
-          userHidden: true,
-          persistExecution: false,
-          x_aglit_ai_tool_reason: 'Checking voice availability',
-        });
-        if (!result.success) throw Error(result.error ?? 'Voice capability unavailable');
-        let data: unknown = result.data;
-        if (!data || typeof data !== 'object' || !('snapshot' in data)) {
-          for (const block of (result.raw as { content?: { type: string; text?: string }[] } | undefined)?.content ?? []) {
-            if (block.type === 'text' && block.text) {
-              try { const value = JSON.parse(block.text); if (value?.snapshot) data = value; } catch {}
-            }
-          }
+        const {catalog_result} = await modelProxyAction({model_action:'catalog',employee_id:employeeId,
+          ...(connectionId ? {use_model_proxy:true,connection_id:connectionId} : {})},deviceId ?? undefined);
+        const available = selectedCatalogVoiceAvailable(catalog_result,provider,connectionId);
+        if (alive) { failures = 0; setCapability({scope,available}); }
+      } catch {
+        if (alive) {
+          setCapability({scope,available:false});
+          // Retry read-only discovery after a transient update/auth transport error.
+          // This is bounded, cancelled on scope change, and never replays a mutation.
+          if (failures < 3) retry = setTimeout(refresh,[1000,3000,10000][failures++]);
         }
-        const snapshot = (data as { snapshot?: {
-          selection: { status: string; connection_id?: string };
-          connections: { id: string; available: boolean; native_voice?: boolean }[];
-        } } | undefined)?.snapshot;
-        if (!snapshot?.selection || !Array.isArray(snapshot.connections)) throw Error('Invalid voice capability');
-        if (!controller.signal.aborted && current === revision) setCapability({ employeeId, deviceId, provider, available: snapshot.selection.status === 'selected' &&
-          snapshot.connections.some(connection => connection.id === snapshot.selection.connection_id &&
-            connection.available && connection.native_voice === true) });
-      } catch { if (!controller.signal.aborted && current === revision) setCapability({ employeeId, deviceId, provider, available: false }); }
+      } finally { pending = false; }
     };
     void refresh();
-    window.addEventListener('focus', refresh);
-    return () => { controller.abort(); window.removeEventListener('focus', refresh); };
-  }, [provider, nativeAvailable, deviceId, employeeId]);
-  const available = capability?.employeeId === employeeId && capability?.deviceId === deviceId && capability?.provider === provider && capability.available;
-  // Account selection is authoritative. The legacy provider hint can be unset
-  // for an inherited/default account; it must not hide an advertised capability.
-  return nativeAvailable ?? Boolean(available);
+    window.addEventListener('focus',refresh);
+    return () => { alive = false; if (retry) clearTimeout(retry); window.removeEventListener('focus',refresh); };
+  }, [scope,nativeAvailable,employeeId,deviceId,provider,connectionId]);
+  return nativeAvailable ?? Boolean(capability?.scope === scope && capability.available);
 }

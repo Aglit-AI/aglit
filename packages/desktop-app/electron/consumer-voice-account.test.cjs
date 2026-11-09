@@ -16,7 +16,7 @@ function fixture() {
     constructor(file, options) { assert.equal(options.readOnly, true); assert.match(file, /Profile 11\/Cookies$/); }
     prepare(sql) { assert.match(sql, /expires_utc/); assert.match(sql, /path IN/);
       return { all(cutoff) { assert.equal(typeof cutoff, 'number');
-        return ['sessionKey','lastActiveOrg'].map((name) => {
+        return ['sessionKey','lastActiveOrg','ion-vk'].map((name) => {
           const value = name === 'lastActiveOrg' ? '10000000-0000-4000-8000-000000000001' : cookie;
           const host_key = '.claude.ai', cipher = crypto.createCipheriv('aes-128-cbc', key, Buffer.alloc(16, 32));
           const plain = Buffer.concat([crypto.createHash('sha256').update(host_key).digest(), Buffer.from(value)]);
@@ -26,7 +26,7 @@ function fixture() {
     }
     close() {}
   }
-  const fakeNet = { async fetch(url, init) {
+  const fakeNet = { async closeAllConnections() {}, async clearStorageData() {}, async fetch(url, init) {
     requests.push({ url, init });
     if (url.endsWith('/api/account')) return new Response(JSON.stringify({ uuid: subject,
       email_address: 'provider-alias@example.invalid', memberships: [{ organization: { uuid: '10000000-0000-4000-8000-000000000001' } }] }));
@@ -35,7 +35,7 @@ function fixture() {
   } };
   class Socket { constructor(url, options) { socketHeaders.push({ url, headers: options.headers }); } }
   const module = { exports: {} };
-  const imports = { 'node:fs': fakeFs, 'node:os': { homedir: () => '/fixture' }, electron: { app: { isReady: () => true }, net: fakeNet },
+  const imports = { 'node:fs': fakeFs, 'node:os': { homedir: () => '/fixture' }, electron: { app: { isReady: () => true }, session: { fromPartition(name) { assert.equal(name.startsWith('persist:'), false); return fakeNet; } } },
     'node:child_process': { execFile(file, args, options, callback) {
       assert.equal(file, '/usr/bin/security');
       if (args.includes('-w')) keyReads++;
@@ -70,6 +70,7 @@ test('Claude binds its actual subject independently of the browser email, pins b
       '/chat_conversations/' + session.transport.conversationId;
     session.transport.openSocket(url);
     assert.equal(f.socketHeaders[0].headers.Cookie.includes('controlled-session-fixture'), true);
+    assert.equal(f.socketHeaders[0].headers.Cookie.includes('ion-vk='), true, 'retain the provider current first-party security cookies');
     assert.equal(JSON.stringify({ accountId: session.accountId, revision: session.revision }).includes('controlled-session-fixture'), false);
     f.replaceAccount(); await assert.rejects(reader.read);
     life.abort(); await assert.rejects(reader.read);

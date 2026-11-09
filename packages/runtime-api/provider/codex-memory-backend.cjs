@@ -80,13 +80,14 @@ function createCodexNativeMemoryBackend(authority) {
         if (!query)
             throw Error('Unsupported native memory backend operation');
         const abort = new AbortController();
+        let memoryPhase = 'snapshot';
         let deadline;
         const cancel = () => abort.abort();
         parentSignal.addEventListener('abort', cancel, { once: true });
         if (parentSignal.aborted)
             abort.abort();
         const expired = new Promise((_, reject) => {
-            const stop = () => reject(Error('Native memory retrieval unavailable'));
+            const stop = () => reject(Object.assign(Error('Native memory retrieval unavailable'), {memoryPhase}));
             abort.signal.addEventListener('abort', stop, { once: true });
             if (abort.signal.aborted)
                 stop();
@@ -96,8 +97,10 @@ function createCodexNativeMemoryBackend(authority) {
         try {
             const snapshot = await bounded(authority.snapshot(abort.signal));
             const peers = validateSnapshot(snapshot);
+            memoryPhase = 'initial-authority';
             await bounded(authority.assertCurrent(snapshot, abort.signal));
             if (tool === 'read') {
+                memoryPhase = 'read';
                 const input = query;
                 const [, origin, ...parts] = input.path.split('/');
                 const peer = peers.find(peer => peer.deviceId === origin);
@@ -114,6 +117,7 @@ function createCodexNativeMemoryBackend(authority) {
                 return { version: 1, ...response, path: input.path };
             }
             const input = query;
+            memoryPhase = 'search';
             const scoped = input.path?.startsWith('devices/') === true;
             let searchInput = input;
             let selected = peers.slice(0, 64);

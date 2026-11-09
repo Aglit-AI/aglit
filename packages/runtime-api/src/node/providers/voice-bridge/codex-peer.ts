@@ -12,6 +12,9 @@ export async function answerCodexOffer(sdp: string, handlers: CodexVoicePeerHand
   if (options.signal?.aborted) throw Error('Voice start was cancelled');
   if ((process as NodeJS.Process & { type?: string }).type && !options.nodeExecutable)
     throw Error('Original host Node executable required for voice');
+  // Resolve from the admitted parent installation; the credential-free child
+  // may live in a generated directory without a node_modules ancestor.
+  const rtcModulePath = require.resolve('@roamhq/wrtc');
   const source = __filename.endsWith('.ts');
   const child = fork(path.join(__dirname, 'codex-peer-worker.' + (source ? 'ts' : 'js')), [], {
     execPath: options.nodeExecutable ?? process.execPath,
@@ -57,7 +60,7 @@ export async function answerCodexOffer(sdp: string, handlers: CodexVoicePeerHand
         try { handlers.onMessage(message.message); } catch { close(); }
       } else if (message?.type === 'closed' || message?.type === 'error') close();
     });
-    send({ type: 'offer', sdp, iceServers: options.iceServers });
+    send({ type: 'offer', sdp, iceServers: options.iceServers, rtcModulePath });
     if (options.signal?.aborted) close();
   });
 }

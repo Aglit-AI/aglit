@@ -20,7 +20,7 @@ const pools = load('local-model-pools.ts', {
 });
 const { ModelConnectionService } = load('model-connection-service.ts', { './local-model-pools': pools });
 
-function fixture() {
+function fixture(voicePreference) {
   let authorized = true;
   const reads = [];
   const account = (id, voice) => ({ id, name: id, kind: 'local', available: true,
@@ -35,6 +35,7 @@ function fixture() {
     published_models: [], proxying_enabled: true, serving_enabled: false,
     pools: [{ id: 'local:pool:test', name: 'Pool', connection_ids: ['local:free', 'local:paid'] }] };
   const service = new ModelConnectionService({ ownerId: 'owner', scopeId: 'session',
+    async nativeVoiceConnection() { return voicePreference ?? null; },
     async assertOwner() { if (!authorized) throw Error('Owner changed'); },
     async state(action) { assert.equal(action, 'read'); return structuredClone(state); },
     async local() { return accounts; },
@@ -114,4 +115,10 @@ test('an admitted Grok voice account remains account-bound and never carries Cha
   assert.equal(headers['chatgpt-account-id'], undefined);
   account.native_voice = false;
   await assert.rejects(voice.assertCurrent(), /unavailable/);
+});
+
+test('an explicit model account is never replaced by a global voice preference',async()=>{
+ const f=fixture('local:other-paid');const voice=await f.service.acquireNativeVoiceAccount('local:paid');
+ assert.equal(voice.connectionId,'local:paid');assert.equal((await voice.headers())['chatgpt-account-id'],'local:paid');
+ assert.ok(f.reads.every(id=>id==='local:paid'));
 });

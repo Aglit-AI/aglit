@@ -547,8 +547,13 @@ export class MobileCodexAdapter {
     if(selected?.provider!=='codex'||!selected.namespace||!selected.sharedModels?.memories)throw Error('Shared Codex memories unavailable');
     const namespace=selected.namespace,models=selected.sharedModels,generation=connection.generation;
     const controller=new AbortController();
-    const result=await models.memories.backend(input.memory_path===undefined?'search':'read',{version:1,query:input.memory_path===undefined?
-      {queries:[input.memory_query],path:null,max_results:50,context_lines:2}:{path:input.memory_path,max_lines:1000,max_tokens:20000}},controller.signal);
+    let result:unknown;
+    try{result=await models.memories.backend(input.memory_path===undefined?'search':'read',{version:1,query:input.memory_path===undefined?
+      {queries:[input.memory_query],path:null,max_results:50,context_lines:2}:{path:input.memory_path,max_lines:1000,max_tokens:20000}},controller.signal);}
+    catch(error){const phase=error&&typeof error==='object'&&'memoryPhase'in error?error.memoryPhase:undefined;
+      if(error instanceof Error&&error.message==='Native memory retrieval unavailable'&&
+        typeof phase==='string'&&['snapshot','initial-authority','search','read'].includes(phase))throw Error('Shared memory deadline '+phase);
+      throw error;}
     const current=this.selection?.();
     if(connection.generation!==generation||current?.namespace!==namespace||current.sharedModels!==models)throw Error('Native memory account changed');
     return {status:'available' as const,documents:[],sharedMemorySupported:true,shared:result};

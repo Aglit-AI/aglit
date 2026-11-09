@@ -286,7 +286,7 @@ export class AccountFolderSync {
     let employee=this.peerEmployees.get(key);
     if(!employee||employee.until<Date.now()){
       const roster=await requestPrivateDevice(privateAccountDeviceChannel(this.storage,endpoint),'listAgents',{},AbortSignal.timeout(15000),authentication);
-      if(!roster.ok){await roster.body?.cancel();throw Error('Private peer employee discovery denied');}
+      if(!roster.ok){await roster.body?.cancel();throw Error('Private peer employee discovery denied (HTTP '+roster.status+')');}
       const reader=roster.body?.getReader();if(!reader)throw Error('Missing private peer employee inventory');
       const chunks:Uint8Array[]=[];let size=0;
       try{for(;;){const next=await reader.read();if(next.done)break;size+=next.value.byteLength;

@@ -1,5 +1,6 @@
 'use strict';
-const fs = require('node:fs');
+// Electron's normal fs virtualizes ASARs; retention must inspect physical files.
+const fs = process.versions.electron && process.type ? require('original-fs') : require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const MAX_TOTAL_BYTES = 5_000_000_000;
@@ -62,10 +63,34 @@ async function applyAglitLogBudget(options = {}) {
 // A long-running process coalesces its own rotation/timer requests. In-place
 // diagnostic cropping is idempotent across applications; no persistent lock can
 // strand retention after a crash. Async traversal keeps the UI responsive.
-const running=new Map();
+const running=globalThis[Symbol.for('ai.aglit.diagnostic-log-budget.running')] ||= new Map();
 function enforceAglitLogBudget(options={}) {
  const key=JSON.stringify([options.directory||path.join(os.homedir(),'Library/Logs'),options.maxBytes,options.targetBytes,options.perFileBytes,options.keepBytes]);
  if(running.has(key))return running.get(key);
- const work=applyAglitLogBudget(options).finally(()=>running.delete(key));running.set(key,work);return work;
+ const startedAt=Date.now();reportLogBudget(options,{phase:'scanning',startedAt});
+ const work=applyAglitLogBudget(options).then(result=>{reportLogBudget(options,{phase:'complete',startedAt,finishedAt:Date.now(),...result});return result;},error=>{reportLogBudget(options,{phase:'error',startedAt,errorCode:error.code||error.name,reason:['Invalid diagnostic log budget','Canonical log root required','Original user log root required','Diagnostic inventory bound exceeded','Unqualified log owner or volume','Diagnostic inode changed','Diagnostic write stopped'].includes(error.message)?error.message:undefined});throw error;}).finally(()=>running.delete(key));running.set(key,work);return work;
 }
-module.exports={enforceAglitLogBudget,ownedName,MAX_TOTAL_BYTES,TARGET_TOTAL_BYTES};
+function reportLogBudget(options,value) {
+ // A single bounded local health record makes a failed diagnostic policy visible;
+ // never copy log content, credentials or session data into this record.
+ const directory=path.resolve(options.directory||path.join(os.homedir(),'Library/Logs'));
+ let temporary;
+ try {
+  if(!fs.existsSync(directory)||fs.realpathSync(directory)!==directory)return;
+  const st=fs.lstatSync(directory);if(!st.isDirectory()||(process.getuid&&st.uid!==process.getuid()))return;
+  const file=path.join(directory,'.aglit-diagnostic-budget.json');
+  if(fs.existsSync(file)){const old=fs.lstatSync(file);if(!old.isFile()||old.isSymbolicLink()||old.nlink!==1||(process.getuid&&old.uid!==process.getuid()))return;}
+  temporary=file+'.'+process.pid+'.'+require('node:crypto').randomUUID()+'.tmp';
+  fs.writeFileSync(temporary,JSON.stringify({kind:'aglit-diagnostic-log-budget-v1',ownerPid:process.pid,...value})+'\n',{flag:'wx',mode:0o600});fs.renameSync(temporary,file);temporary=undefined;
+ } catch {} finally {if(temporary)try{fs.unlinkSync(temporary);}catch{}}
+}
+function startAglitLogBudget(options={}) {
+ const scopes=globalThis[Symbol.for('ai.aglit.diagnostic-log-budget.started')] ||= new Map();
+ const key=path.resolve(options.directory||path.join(os.homedir(),'Library/Logs'));
+ if(scopes.has(key))return scopes.get(key);
+ const run=()=>{void enforceAglitLogBudget(options).catch(()=>{});};
+ const initial=setTimeout(run,3000);initial.unref?.();const interval=setInterval(run,60000);interval.unref?.();
+ const owner={stop(){clearTimeout(initial);clearInterval(interval);scopes.delete(key);}};
+ scopes.set(key,owner);reportLogBudget(options,{phase:'scheduled',startedAt:Date.now()});return owner;
+}
+module.exports={enforceAglitLogBudget,startAglitLogBudget,ownedName,MAX_TOTAL_BYTES,TARGET_TOTAL_BYTES};

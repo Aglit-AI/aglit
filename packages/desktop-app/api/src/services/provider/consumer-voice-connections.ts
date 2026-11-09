@@ -93,3 +93,10 @@ export async function selectConsumerVoiceConnection(storage: FileStorageManager,
   if (connectionId !== null && !(await choices(storage, owner)).some(v => v.connectionId === connectionId)) throw Error('Original native voice account required');
   await storage.put(database, owner.ownerId + ':selected', connectionId); await assertOwner();
 }
+
+export async function prepareConsumerVoiceConnection(storage: FileStorageManager, owner: Owner, connectionId: string,
+  assertOwner: () => Promise<unknown>) {
+  await assertOwner(); const choice = (await choices(storage, owner)).find(value => value.connectionId === connectionId);
+  if (!choice) throw Error('Original native voice account required');
+  await start(storage, owner, choice, assertOwner); await assertOwner();
+}

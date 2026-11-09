@@ -164,9 +164,11 @@ export function createModelConnectionRealtimeBroker(deps: {
         calls.set(id, { account, timer: setTimeout(() => closeCall(id), 20000) });
         res.writeHead(response.status, { 'content-type': 'application/sdp', location: '/v1/realtime/calls/' + id });
         res.end(sdp);
-      } catch {
+      } catch (error) {
+        const code = (error as { code?: unknown })?.code;
+        const nativeCode = typeof code === 'string' && /^NATIVE_VOICE_(?:ACCOUNT_UNAVAILABLE|PEER_UNAVAILABLE|PROVIDER_(?:UNAVAILABLE|REQUEST_FAILED|CONNECTION_FAILED|TIMEOUT|HTTP_[0-9]{3}))$/.test(code) ? code : undefined;
         if (!res.headersSent) { res.writeHead(503, { 'content-type': 'application/json' });
-          res.end(JSON.stringify({ error: 'Original native voice account unavailable' })); }
+          res.end(JSON.stringify({ error: 'Original native voice account unavailable', ...(nativeCode ? { code: nativeCode } : {}) })); }
         else res.destroy();
       } finally { if (reserved) starting--; clearTimeout(deadline); stop();
         await response?.body?.cancel().catch(() => {});

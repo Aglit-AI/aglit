@@ -124,4 +124,18 @@ function createLifecycle(options={}) {
  function complete(output){destination(output);for(const kind of ['development-ios','staging-ios','staging-android']){const dir=catalog(kind),file=path.join(dir,id(output)+'.json');if(!fs.existsSync(file))continue;return locked(kind,()=>{const r=read(file);if(r.output!==output||!['prepared','complete'].includes(r.status))throw Error('Original prepared input required');write(file,{...r,status:'complete',completedAt:Math.max(Date.now(),...records(dir,kind).map(x=>(x.r.completedAt||0)+1)),snapshot:snapshot(output)});return {retired:retire(dir,kind),boundedPool:kind};});}return {legacyOutputPreserved:true};}
  return {withPreparation,complete,begin,failConsumer,retire:kind=>locked(kind,dir=>retire(dir,kind))};
 }
-module.exports={createLifecycle};
+function completeDevelopmentPreparation(output,appPath) {
+ if(process.platform!=='darwin')throw Error('Verify a signed development app on its macOS build host');
+ const root=fs.realpathSync(output),app=fs.realpathSync(appPath);
+ if(root!==output||!app.startsWith(root+path.sep)||!app.endsWith('.app'))throw Error('Original app inside its preparation output required');
+ const file=path.join(root,'development-client.json'),st=fs.lstatSync(file);
+ if(!st.isFile()||st.isSymbolicLink()||st.size>1024**2||st.uid!==process.getuid())throw Error('Original development preparation required');
+ const receipt=JSON.parse(fs.readFileSync(file,'utf8'));
+ if(receipt.kind!=='aglit-isolated-ios-development-client-v1'||receipt.bundleId!=='ai.aglit.mobile.dev')throw Error('Separate native Dev identity required');
+ const identity=require('../../../scripts/mobile/ios-scene-lifecycle.cjs').validateArchive({appPath:app,expectedBundleId:receipt.bundleId,expectedBuild:receipt.build,expectedVersion:receipt.version,kind:'development'});
+ cp.execFileSync('/usr/bin/codesign',['--verify','--deep','--strict',app],{stdio:['ignore','pipe','pipe'],timeout:30000,maxBuffer:1024**2});
+ return {identity,...createLifecycle().complete(output)};
+}
+module.exports={createLifecycle,completeDevelopmentPreparation};
+if(require.main===module){const[action,output,flag,app,...extra]=process.argv.slice(2);if(action!=='complete-development'||flag!=='--app'||!app||extra.length)throw Error('Usage: mobile-preparation-lifecycle.cjs complete-development OUTPUT --app SIGNED_APP');console.log(JSON.stringify(completeDevelopmentPreparation(output,app)));}
+

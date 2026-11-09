@@ -3,7 +3,7 @@ const assert = require('node:assert/strict'), fs = require('node:fs'), vm = requ
 const { transformSync } = require('esbuild');
 function fixture() {
   const records = new Map(), mounts = [], owner = { ownerId: 'owner-fixture', email: 'owner@example.invalid', sessionId: 'original-login' };
-  let reads = 0, closes = 0, failRead = false, failWrite = false, authorized = true;
+  let reads = 0, closes = 0, failRead = false, failWrite = false, authorized = true, readGate;
   const assertOwner = async () => { if (!authorized) throw Error('Owner signed out'); };
   const storage = { userDataPath: '/fixture/native-profile', async get(db, key) { return records.get(db + '/' + key) ?? null; },
     async put(db, key, value) { if (failWrite) throw Error('Fixture write rejected'); records.set(db + '/' + key, JSON.parse(JSON.stringify(value))); } };
@@ -11,7 +11,7 @@ function fixture() {
     '../../../../electron/consumer-voice-account': {
       originalVoiceBrowserProfiles: email => email === owner.email ? [{ profile_id: 'Profile 11', name: 'Owned fixture' }] : [],
       async createOriginalBrowserVoiceReader(options) {
-        reads++; await options.assertOwner(); if (failRead) throw Error('Protected credential access unavailable');
+        reads++; await options.assertOwner(); if (readGate) await readGate; if (failRead) throw Error('Protected credential access unavailable');
         const accountId = 'a'.repeat(64);
         return { accountId, async read() { return { ownerId: owner.ownerId, accountId, revision: 'original-session',
           provider: options.provider, transport: { marker: 'controlled-private-transport-fixture' } }; }, close() { closes++; } };
@@ -32,7 +32,7 @@ function fixture() {
   vm.runInNewContext(source, { module, exports: module.exports, AbortController, Buffer,
     require: id => id in imports ? imports[id] : require(id) });
   return { ...module.exports, owner, storage, assertOwner, records, mounts, get reads() { return reads; }, get closes() { return closes; },
-    failReads() { failRead = true; }, failWrites() { failWrite = true; }, revoke() { authorized = false; } };
+    pauseReads() { let release; readGate = new Promise(resolve => { release = resolve; }); return release; }, failReads() { failRead = true; }, failWrites() { failWrite = true; }, revoke() { authorized = false; } };
 }
 test('native connect persists identifiers only; independent voice selection and disconnect preserve browser custody', async () => {
   const f = fixture();
@@ -64,4 +64,19 @@ test('unowned profiles and revoked owners cannot connect or persist native crede
   f.revoke();
   await assert.rejects(() => f.connectConsumerVoiceAccount(f.storage, f.owner, { provider: 'gemini', profileId: 'Profile 11' }, f.assertOwner));
   assert.equal(f.records.size, 0);
+});
+
+test('a cold voice call waits for its saved account restoration without opening another credential reader', async () => {
+  const f = fixture(), accountId = 'a'.repeat(64), connectionId = 'local:voice:claude:' + crypto.createHash('sha256')
+    .update(JSON.stringify([f.owner.ownerId, accountId])).digest('hex').slice(0, 32);
+  f.records.set('native-consumer-voice/' + f.owner.ownerId, [{ provider: 'claude', profileId: 'Profile 11', accountId, connectionId }]);
+  const release = f.pauseReads();
+  await f.restoreConsumerVoiceAccounts(f.storage, f.owner, f.assertOwner);
+  let ready = false;
+  const call = f.prepareConsumerVoiceConnection(f.storage, f.owner, connectionId, f.assertOwner).then(() => { ready = true; });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(ready, false); assert.equal(f.reads, 1); assert.equal(f.mounts.length, 0);
+  release(); await call;
+  assert.equal(ready, true); assert.equal(f.reads, 1); assert.equal(f.mounts.length, 1);
+  await assert.rejects(() => f.prepareConsumerVoiceConnection(f.storage, f.owner, 'local:voice:claude:' + '0'.repeat(32), f.assertOwner));
 });

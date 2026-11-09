@@ -1896,9 +1896,7 @@ try {
 
   Object.assign(console, log.functions);
   protectConsoleOutput(console, []);
-  // Computer Use starts its own API path; diagnostic retention must start on
-  // this common logger path too. The janitor is idempotent across later startup.
-  startDevLogJanitor();
+
 
   try {
     const targetFile = log.transports.file.getFile();
@@ -1919,6 +1917,13 @@ try {
     '⚠️ Failed to initialize electron-log. Falling back to console output only:',
     logInitError
   );
+}
+
+// The file logger owns its diagnostic bound in every app mode, including
+// Computer Use and console-only fallback. API startup may run independently.
+if (process.platform === 'darwin') {
+  try { require('../shared/diagnostic-log-budget.cjs').startAglitLogBudget(); }
+  catch { /* Original application startup must remain available. */ }
 }
 
 const rendererConsoleLevelMap: Record<number, 'info' | 'warn' | 'error'> = {

@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { getAuthenticatedRemoteChannel } from '../middleware/remote-channel-principal';
 import { appendFile } from 'node:fs/promises';
 import path from 'node:path';
 import { readInstalledDesktopOwner } from '../services/provider/installed-desktop-owner';
@@ -60,7 +62,7 @@ function reportExchangePhase(phase: 'authorize' | 'scope' | 'action' | 'reauthor
 type AsyncRequestHandler = (req: Parameters<RequestHandler>[0], res: Parameters<RequestHandler>[1]) => Promise<void>;
 
 export function createAgentFolderSyncHandlers(storage: FileStorageManager, authorize: (req: Request) => (() => Promise<void>) | null): Record<'get' | 'configure' | 'run' | 'exchange', AsyncRequestHandler> {
-  const handler = (operation: string | undefined, action: (service: ReturnType<typeof folderSync>, scope: Awaited<ReturnType<ReturnType<typeof folderSync>['scope']>>, body: any, teamId?: string) => Promise<unknown>): AsyncRequestHandler =>
+  const handler = (operation: string | undefined, action: (service: ReturnType<typeof folderSync>, scope: Awaited<ReturnType<ReturnType<typeof folderSync>['scope']>>, body: any, teamId?: string, sender?: string) => Promise<unknown>): AsyncRequestHandler =>
     async (req, res) => {
       const assertCurrent = authorize(req) ?? nativeOwners.get(req);
       if (!assertCurrent) { res.status(403).json({ error: 'Original employee owner required' }); return; }
@@ -84,7 +86,9 @@ export function createAgentFolderSyncHandlers(storage: FileStorageManager, autho
         if (timing && !exchangeTimingObserved) { exchangeTimingObserved = true; reportExchangePhase('observed', started); }
         const teamId = req.query.teamId;
         if (teamId !== undefined && (typeof teamId !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(teamId))) throw Error('Valid project team required');
-        const result = await action(service, scope, req.body, teamId as string | undefined); phase('action');
+        const signingKey=getAuthenticatedRemoteChannel(req)?.kind==='viewer'?remote.remoteSession?.signingPublicKey:undefined;
+        const sender=typeof signingKey==='string'&&signingKey.length>0&&signingKey.length<=16384?createHash('sha256').update(signingKey).digest('hex'):undefined;
+        const result = await action(service, scope, req.body, teamId as string | undefined, sender); phase('action');
         await assertCurrent(); phase('reauthorize'); res.setHeader('Cache-Control', 'no-store'); res.json(result);
       } catch (error) { res.status(409).json({ error: error instanceof Error ? error.message : 'Folder synchronization unavailable' }); }
       finally { if (timing) reportExchangePhase('total', started); }
@@ -98,14 +102,14 @@ export function createAgentFolderSyncHandlers(storage: FileStorageManager, autho
       if (!managementRecords(await service.engine.records(), scope, teamId).some(record => record.folder.id === body.folder_id)) throw Error('Project is not in the selected team');
       await service.engine.run(scope, body.folder_id, body.source_authentication, body.resolve_paths); return service.list(scope, teamId);
     }),
-    exchange: handler('exchangeFolderSync', async (service, scope, body: RuntimeApi.FolderSyncExchangeInput) => {
+    exchange: handler('exchangeFolderSync', async (service, scope, body: RuntimeApi.FolderSyncExchangeInput, _teamId, sender) => {
       if(body.account_group_id){
         // The authenticated owner and existing group enrollment choose the local
         // replica. Historical peer routing IDs cannot select a different owner.
         const {record}=await service.account.admission(body.account_group_id);
         await service.authorize(record.scope);
         const {account_group_id:_,...exchange}=body;
-        return service.engine.exchange(record.scope,{...exchange,folder_id:record.folder.id});
+        return service.engine.exchange(record.scope,{...exchange,folder_id:record.folder.id},sender);
       }
       // Account groups can retain their original employee ID on this replica.
       // Resolve only folders already visible to this original owner/agent/device;
@@ -114,7 +118,7 @@ export function createAgentFolderSyncHandlers(storage: FileStorageManager, autho
         record.folder.id === body.folder_id && record.folder.enabled);
       if (records.length !== 1) throw Error('Source folder is unavailable or ambiguous');
       await service.authorize(records[0].scope);
-      return service.engine.exchange(records[0].scope, body);
+      return service.engine.exchange(records[0].scope, body,sender);
     }),
   };
 }

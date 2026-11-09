@@ -125,18 +125,29 @@ export function createMobileCodexMemories(getContext:()=>NativeDeviceAssetContex
     if(!members().some(row=>row.id===deviceId))throw denied();
     return result;
   };
+  // Pending reads only. Final revocation uses a different signal and fresh physical reads.
+  const pinReads=new WeakMap<AbortSignal,Map<string,Promise<string|null>>>();
+  const readPin=(ownerId:string,deviceId:string,signal:AbortSignal)=>{
+    let reads=pinReads.get(signal);if(!reads){reads=new Map();pinReads.set(signal,reads);}
+    const key=mobileDeviceIdentityStorageKey(ownerId,deviceId);let pending=reads.get(key);
+    if(!pending){pending=SecureStore.getItemAsync(key);reads.set(key,pending);const selected=pending;
+      const remove=()=>{if(reads!.get(key)===selected)reads!.delete(key);};void pending.then(remove,remove);}
+    return pending;
+  };
   const pinned=async(deviceId:string,signal:AbortSignal,prepare=true):Promise<CodexMemoryPeer>=>{
     const original=capture();
     if(prepare)await ensureSession(deviceId,signal,false);
     current(original);throwIfMobileAborted(signal);
     const session=getContext().sessions[deviceId];
-    const pin=await SecureStore.getItemAsync(mobileDeviceIdentityStorageKey(original.ownerId,deviceId));
+    const pin=await readPin(original.ownerId,deviceId,signal);
     current(original);throwIfMobileAborted(signal);
     if(!pin||!/^[a-f0-9]{64}$/.test(pin)||(prepare&&(!session||session.verifiedAccountId!==original.ownerId||
       session.verifiedIdentityFingerprint!==pin))||!members().some(row=>row.id===deviceId))throw denied();
     return {deviceId,identityFingerprint:pin};
   };
   const origins=new WeakMap<CodexMemoryOwnerSnapshot,ReturnType<typeof capture>>();
+  const initialAssertions=new WeakSet<CodexMemoryOwnerSnapshot>();
+  const assertions=new WeakMap<CodexMemoryOwnerSnapshot,WeakMap<AbortSignal,Promise<void>>>();
   const backend=createCodexNativeMemoryBackend({
     async snapshot(signal) {
       const original=capture(),rows=members(),peers:CodexMemoryPeer[]=[];let next=0,unavailablePeers=0;
@@ -149,16 +160,24 @@ export function createMobileCodexMemories(getContext:()=>NativeDeviceAssetContex
       const result:CodexMemoryOwnerSnapshot={ownerId:original.ownerId,
         sessionId:original.context.accountScopeId??original.context.scopeId,peers,
         unavailablePeers:unavailablePeers+rows.length-next};
-      origins.set(result,original);return result;
+      origins.set(result,original);initialAssertions.add(result);return result;
     },
     async assertCurrent(snapshot,signal) {
       const original=origins.get(snapshot);if(!original)throw denied();
       current(original);throwIfMobileAborted(signal);
-      await Promise.all(snapshot.peers.map(async peer=>{
-        const pin=await SecureStore.getItemAsync(mobileDeviceIdentityStorageKey(original.ownerId,peer.deviceId));
-        current(original);throwIfMobileAborted(signal);
+      if(snapshot.peers.some(peer=>!members().some(row=>row.id===peer.deviceId)))throw denied();
+      // Snapshot just physically read these pins. Only this immediate check is synchronous;
+      // every query still checks pins and final revocation always starts fresh reads.
+      if(initialAssertions.delete(snapshot))return;
+      let pendingBySignal=assertions.get(snapshot);if(!pendingBySignal){pendingBySignal=new WeakMap();assertions.set(snapshot,pendingBySignal);}
+      let pending=pendingBySignal.get(signal);
+      if(!pending){pending=Promise.all(snapshot.peers.map(async peer=>{
+        const pin=await readPin(original.ownerId,peer.deviceId,signal);current(original);
         if(pin!==peer.identityFingerprint||!members().some(row=>row.id===peer.deviceId))throw denied();
-      }));
+      })).then(()=>{});pendingBySignal.set(signal,pending);const selected=pending;
+        const remove=()=>{if(pendingBySignal!.get(signal)===selected)pendingBySignal!.delete(signal);};void pending.then(remove,remove);}
+      await pending;current(original);throwIfMobileAborted(signal);
+      if(snapshot.peers.some(peer=>!members().some(row=>row.id===peer.deviceId)))throw denied();
     },
     async search(peer,query,signal) {
       if((await pinned(peer.deviceId,signal)).identityFingerprint!==peer.identityFingerprint)throw denied();
