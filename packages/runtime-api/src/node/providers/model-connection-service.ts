@@ -14,6 +14,7 @@ export type ModelAccessCredential = LiteLLMAccountBinding & { expiresAt?: number
 /** Backend-only original-device capability; never serialized into a catalogue. */
 export type NativeVoiceAccount = {
   provider?: 'codex' | 'grok' | 'gemini' | 'claude';
+  voice?: string;
   openVoice?(options: { voice: string; signal: AbortSignal; handlers: VoiceUpstreamHandlers }): VoiceUpstream;
   connectionId: string;
   namespace: string;
@@ -21,13 +22,14 @@ export type NativeVoiceAccount = {
   headers(): Promise<Record<string, string>>;
 };
 export type NativeConsumerVoiceBinding = {
-  provider: 'claude' | 'gemini'; accountId: string; revision: string;
+  provider: 'claude' | 'gemini'; ownerId: string; accountId: string; revision: string; voice?: string;
   open(options: { voice: string; signal: AbortSignal; handlers: VoiceUpstreamHandlers }): VoiceUpstream;
 };
 export type ModelCredentialInfo = { email: string | null; location: string; kind?: 'oauth' | 'api_key' };
 export type LocalModelConnection = ModelConnection & { credentialInfo?: ModelCredentialInfo; readNativeVoice?(): Promise<NativeConsumerVoiceBinding>; readCredential?(model: string, requestId?: string): Promise<ModelAccessCredential>; accountRevision?: string; expiresAt?: number; dispatch(body: ModelResponseRequest, signal: AbortSignal): Promise<ModelDispatch> };
 export type ModelConnectionDependencies = {
   ownerId: string;
+  nativeVoiceConnection?(): Promise<string | null>;
   employee?: {name: string; email: string};
   scopeId: string;
   assertOwner(): Promise<unknown>;
@@ -43,9 +45,14 @@ export class ModelConnectionService {
   }
   async assertCurrentOwner() { await this.deps.assertOwner(); }
   async acquireNativeVoiceAccount(connectionId?: string): Promise<NativeVoiceAccount> {
+    await this.deps.assertOwner();
+    const voicePreference = await this.deps.nativeVoiceConnection?.() ?? null;
+    if (voicePreference && !connectionId?.startsWith('local:voice:')) connectionId = voicePreference;
+    const assertVoicePreference = async () => { if ((await this.deps.nativeVoiceConnection?.() ?? null) !== voicePreference) throw unavailable(); };
     const state = await this.state();
     const local = await this.local();
-    const selected = selectModelConnection(local, connectionId ?? state.preferred_connection_id);
+    const nativeOnly = connectionId && local.find(value => value.id === connectionId && value.readNativeVoice && nativeVoiceAccountAvailable(value));
+    const selected = nativeOnly ? { status: 'selected', connection_id: nativeOnly.id } : selectModelConnection(local, connectionId ?? state.preferred_connection_id);
     if (selected.status !== 'selected') throw unavailable();
     connectionId = selected.connection_id!;
     const pool = state.pools?.find(value => value.id === connectionId);
@@ -55,31 +62,33 @@ export class ModelConnectionService {
       value.id === id && !id.startsWith('local:pool:') && nativeVoiceAccountAvailable(value))) : connectionId;
     const own = local.find(value => value.id === accountId);
     const model = own?.models.find(value => ['codex', 'grok', 'gemini', 'claude'].includes(value.provider));
-    if (!own || !nativeVoiceAccountAvailable(own) || !model ||
+    if (!own || !nativeVoiceAccountAvailable(own) || !model && !own.readNativeVoice ||
         connectionId.startsWith('local:pool:') && !pool) throw unavailable();
     if (own.readNativeVoice) {
       const first = await own.readNativeVoice();
-      if (!['claude', 'gemini'].includes(first.provider) || first.provider !== model.provider || !first.accountId || !first.revision) throw unavailable();
-      const original = { provider: first.provider, accountId: first.accountId, revision: first.revision };
+      if (!['claude', 'gemini'].includes(first.provider) || first.ownerId !== this.deps.ownerId || model && first.provider !== model.provider || !first.accountId || !first.revision) throw unavailable();
+      const original = { provider: first.provider, accountId: first.accountId, revision: first.revision, voice: first.voice };
       const read = async () => {
         await this.deps.assertOwner();
+        await assertVoicePreference();
         const currentState = await this.state();
         if (currentState.preferred_connection_id !== state.preferred_connection_id || pool &&
             JSON.stringify(currentState.pools?.find(value => value.id === connectionId)) !== JSON.stringify(pool)) throw unavailable();
         const current = (await this.local()).find(value => value.id === accountId);
         if (!current || !nativeVoiceAccountAvailable(current) || !current.readNativeVoice ||
-            !current.models.some(value => value.id === model.id && value.provider === model.provider)) throw unavailable();
+            model && !current.models.some(value => value.id === model.id && value.provider === model.provider)) throw unavailable();
         const binding = await current.readNativeVoice(); await this.deps.assertOwner();
-        if (binding.provider !== original.provider || binding.accountId !== original.accountId || binding.revision !== original.revision) throw unavailable();
+        if (binding.ownerId !== this.deps.ownerId || binding.provider !== original.provider || binding.accountId !== original.accountId || binding.revision !== original.revision || binding.voice !== original.voice) throw unavailable();
         return binding;
       };
       await read();
-      return { connectionId, provider: first.provider,
+      return { connectionId, provider: first.provider, voice: first.voice,
         namespace: createHash('sha256').update(JSON.stringify([this.deps.ownerId, this.deps.scopeId, connectionId, accountId, original])).digest('hex'),
         assertCurrent: async () => { await read(); }, headers: async () => { await read(); return {}; },
         openVoice: options => first.open(options),
       };
     }
+    if (!model) throw unavailable();
     const read = async () => {
       await this.deps.assertOwner();
       const currentState = await this.state();
@@ -141,6 +150,7 @@ export class ModelConnectionService {
   }
   private accountLabel(connection?: LocalModelConnection) {
     if (!this.deps.employee) return connection?.name;
+    if (connection?.readNativeVoice && !connection.models.length) return this.deps.employee.name + "'s " + connection.name;
     const email = connection?.credentialInfo?.email ?? this.deps.employee.email;
     const label = this.deps.employee.name + "'s (" + email + ")";
     return connection?.credentialInfo?.kind === 'api_key' ? label + ' · ' + connection.name + ' API key' : label;

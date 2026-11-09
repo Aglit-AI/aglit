@@ -1599,6 +1599,9 @@ importers:
       "@aglit-ai/types":
         specifier: workspace:*
         version: link:../types
+      "@firebase/webchannel-wrapper":
+        specifier: 1.0.5
+        version: 1.0.5
       "@roamhq/wrtc":
         specifier: 0.10.0
         version: 0.10.0

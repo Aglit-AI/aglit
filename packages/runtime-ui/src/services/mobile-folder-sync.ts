@@ -85,7 +85,11 @@ class PhoneSync {
     return { ownerId: this.ownerId, deviceId: this.deviceId, employeeId: nativeEmployee ?? employeeId };
   }
   private check() { if (this.closed || getMobileComputersBridge() !== this.bridge) throw Error('Phone synchronization is unavailable'); }
-  async list(employeeId: string) { this.check(); return (await this.engine.list(this.scope(employeeId))).filter(folder => scoped(folder)); }
+  async list(employeeId: string) {
+    this.check(); const scope=this.scope(employeeId);
+    return (await this.engine.list(scope)).filter(folder=>scoped(folder)).map(folder=>
+      this.transferJobs.has(JSON.stringify([scope,folder.id])) ? {...folder,status:'syncing' as const} : folder);
+  }
   private sourceFor(employeeId: string, folder: Folder) {
     this.check(); const native = isMobileNativeRuntimeView(), target = native ? null : remote();
     if (!folder.enabled) throw Error('Resume this folder on the computer before syncing it to your phone');
@@ -195,6 +199,7 @@ class PhoneSync {
       });
       this.transferJobs.set(key, job);
     }
+    if (this.transferJobs.size) events.dispatchEvent(new Event('change'));
   }
   async resolve(employeeId: string, folderId: string, paths: string[]) {
     this.check(); await this.engine.run(this.scope(employeeId), folderId, undefined, paths.slice(0, 128)); events.dispatchEvent(new Event('change'));

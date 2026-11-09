@@ -1,8 +1,9 @@
+import { ProjectSyncStatus } from './ProjectSyncStatus';
 import { PhoneFolderSyncSettings } from './PhoneFolderSyncSettings';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { RuntimeApiEndpoint, type RuntimeApi } from '@aglit-ai/types';
 import { getRuntimeAPI } from '../../api/runtime-api';
-import { folderSyncConfiguration as configuration, folderSyncStatusLabels as labels } from './folderSyncSettings';
+import { folderSyncConfiguration as configuration } from './folderSyncSettings';
 
 type Folder = RuntimeApi.FolderSyncFolder;
 type View = RuntimeApi.FolderSyncSettings;
@@ -69,11 +70,10 @@ export function AgentFolderSyncSettings({ employeeId }: { employeeId: string }) 
       {view.folders.map(folder => <li key={folder.id} className="space-y-3 py-4 first:pt-0">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-sm font-semibold">{folder.name}</span>
-          <span className={`text-xs ${folder.status === 'conflict' || folder.status === 'blocked' ? 'text-amber-800' : 'text-neutral-500'}`}>{labels[folder.status]}</span>
+          <ProjectSyncStatus name={folder.name} status={folder.status} message={folder.message} />
         </div>
         <p className="break-all text-xs text-neutral-600">{folder.local_path}</p>
         {folder.last_synced_at && <p className="text-xs text-neutral-500">Last checked {new Date(folder.last_synced_at).toLocaleString()}</p>}
-        {folder.message && <p className="break-words text-xs text-amber-800">{folder.message}</p>}
         {folder.auth_challenge_id && <label className="block space-y-2 text-xs"><span>Security code shown on the source computer</span>
           <input type="password" inputMode="numeric" autoComplete="off" maxLength={12} value={sourceCodes[folder.id] ?? ''} disabled={busy}
             onChange={event => setSourceCodes(value => ({ ...value, [folder.id]: event.target.value }))} className={field} />
