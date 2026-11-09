@@ -2,22 +2,12 @@ import { useTypedTranslation } from '@/i18n';
 
 import { memo, useCallback, useEffect, useRef } from 'react';
 
-import {
-  type LiveStream,
-  ProviderModelSettings,
-  normalizeProviderInput,
-  providerDisplayLabel,
-} from '@aglit-ai/types';
-import { Download, ShieldCheck, Trash2, Users, X } from 'lucide-react';
+import type { LiveStream, ProviderModelSettings } from '@aglit-ai/types';
+import { ArrowLeft, ShieldCheck, Users } from 'lucide-react';
 
 import analyticsService from '../../../analytics';
 import { useChatSettingsIdentity } from '../../../hooks/useChatSettingsIdentity';
-import {
-  selectScopedConversation,
-  useSessionConversationStore,
-} from '../../../stores/sessionConversationStore';
-import { buildSessionExportData, downloadJson } from '../../../utils/downloadUtils';
-import { Dialog } from '../../Dialog';
+import { Dialog, useDialogLayout } from '../../Dialog';
 import { ChatApprovalSettings } from '../ChatApprovalSettings';
 import { SecureImage } from '../../shared/SecureMedia';
 import { ProjectSettingsTasksTab } from '../ProjectSettingsTasksTab';
@@ -25,7 +15,6 @@ import { CollapsedStreamPreview } from '../live-stream/CollapsedStreamPreview';
 import type { ToolSummaryItem } from '../shared/ToolSummaryRow';
 import type { SessionConfigSummary } from './SessionDetailsTab';
 import { SessionDetailsTab } from './SessionDetailsTab';
-import { SessionModelsTab } from './SessionModelsTab';
 import { SessionNameTab } from './SessionNameTab';
 import type { ProfileSecurityData, SessionProfilesSummary } from './SessionSecurityTab';
 
@@ -137,6 +126,24 @@ export type ChatSettingsParticipant = {
   isActive?: boolean;
 };
 
+function ChatSettingsHeader({ title, onBack }: { title: string; onBack: () => void }) {
+  const { isMobilePage } = useDialogLayout();
+  if (isMobilePage) return null;
+  return (
+    <div className="flex items-center gap-3 border-b border-neutral-200 bg-white px-4 py-3">
+      <button
+        type="button"
+        onClick={onBack}
+        aria-label="Back"
+        className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-neutral-800 hover:bg-neutral-100"
+      >
+        <ArrowLeft className="h-5 w-5" />
+      </button>
+      <h2 className="min-w-0 flex-1 truncate text-base font-semibold text-neutral-950">{title}</h2>
+    </div>
+  );
+}
+
 export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog({
   isOpen,
   onClose,
@@ -151,10 +158,6 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
   onDeleteChat,
   deleteDisabled = false,
   onNavigateToBrowserProfile: _onNavigateToBrowserProfile,
-  sessionProviderSettings,
-  onProviderSettingsChange,
-  providerSettingsDisabled = false,
-  providerSettingsDisabledReason,
   analyticsContext,
   participants = [],
   auditStreams = [],
@@ -224,40 +227,11 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
     [closeResourcesOnDialogClose, onCloseResources, onClose, trackSettingsEvent]
   );
 
-  // Get session from store for export functionality
-  const currentSession = useSessionConversationStore(
-    state => sessionId
-      ? selectScopedConversation(state.conversations, sessionId, { employeeId: identity.employeeId, deviceId })
-      : null
-  );
-
-  // Derive provider label for export
-  const providerLabel = (() => {
-    const raw = currentSession?.sessionContext?.providerSettings?.chatProvider ?? null;
-    if (!raw) return null;
-    const normalized = typeof raw === 'string' ? normalizeProviderInput(raw) : raw;
-    return providerDisplayLabel(normalized);
-  })();
-
-  // Check if we have export data available
-  const hasExportData = currentSession !== null;
-
-  // Handle download export
-  const handleDownloadExport = useCallback(() => {
-    if (!currentSession) return;
-    const exportData = buildSessionExportData(currentSession, providerLabel);
-    downloadJson(exportData, `session-${currentSession.id}.json`);
-  }, [currentSession, providerLabel]);
-
-  const handleDownloadExportClick = useCallback(() => {
-    trackSettingsEvent('chat_settings_export_clicked');
-    handleDownloadExport();
-  }, [handleDownloadExport, trackSettingsEvent]);
-
   const handleDeleteChatClick = useCallback(() => {
     trackSettingsEvent('chat_settings_delete_clicked');
+    onClose();
     onDeleteChat?.();
-  }, [onDeleteChat, trackSettingsEvent]);
+  }, [onClose, onDeleteChat, trackSettingsEvent]);
 
   const handleTabChange = useCallback(
     (tab: ChatSessionSettingsTab) => {
@@ -271,12 +245,11 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
   );
 
   const tabs: { id: ChatSessionSettingsTab; label: string }[] = [
-    { id: 'details', label: `${identity.label} name` },
+    { id: 'details', label: 'Name' },
     { id: 'approval', label: 'Approval mode' },
     { id: 'participants', label: 'Participants' },
     { id: 'audit', label: 'Audit' },
     ...(identity.kind === 'project' ? [{ id: 'tasks' as const, label: 'Tasks' }] : []),
-    { id: 'models', label: 'Model' },
   ];
 
   // Legacy callers and persisted selections can still request retired tabs.
@@ -285,50 +258,17 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
   const displaySessionId = sessionId ?? t('common.sessionSettings.unavailable');
 
   const customHeader = (
-    <div className="flex items-center justify-between px-3 sm:px-4 py-2 sm:py-2.5 bg-white border-b border-neutral-200 flex-shrink-0">
-      <h2 className="text-[11px] sm:text-xs font-semibold text-neutral-950">
-        {identity.settingsLabel}
-      </h2>
-      <div className="flex items-center gap-1">
-        {hasExportData && (
-          <button
-            type="button"
-            onClick={handleDownloadExportClick}
-            className="p-1 rounded hover:bg-neutral-100 text-neutral-500 hover:text-neutral-950 transition-colors"
-            aria-label={t('common.sessionSettings.download')}
-            title={t('common.sessionSettings.download')}
-          >
-            <Download size={14} />
-          </button>
-        )}
-        {onDeleteChat && (
-          <button
-            type="button"
-            onClick={handleDeleteChatClick}
-            disabled={deleteDisabled}
-            className="p-1 rounded hover:bg-neutral-100 text-neutral-500 hover:text-red-600 transition-colors disabled:opacity-50"
-            aria-label={t('common.sessionSettings.delete')}
-            title={t('common.sessionSettings.delete')}
-          >
-            <Trash2 size={14} />
-          </button>
-        )}
-        <button
-          type="button"
-          onClick={() => handleDialogClose('header_close')}
-          className="p-1 rounded hover:bg-neutral-100 text-neutral-500 hover:text-neutral-950 transition-colors"
-          aria-label={t('dialogs.closeDialog')}
-        >
-          <X size={14} />
-        </button>
-      </div>
-    </div>
+    <ChatSettingsHeader
+      title={identity.settingsLabel}
+      onBack={() => handleDialogClose('header_close')}
+    />
   );
 
   return (
     <Dialog
       isOpen={isOpen}
       onClose={() => handleDialogClose('dialog_dismiss')}
+      title={identity.settingsLabel}
       headerContent={customHeader}
       maxWidth="3xl"
       zIndex={100015}
@@ -469,21 +409,24 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
                 onSaveChatTitle={onSaveChatTitle}
                 renameSaving={renameSaving}
               />
+              {onDeleteChat ? (
+                <div className="border-t border-neutral-200 pt-4">
+                  <button
+                    type="button"
+                    onClick={handleDeleteChatClick}
+                    disabled={deleteDisabled}
+                    className="rounded-lg bg-neutral-950 px-4 py-2 text-xs font-semibold text-white transition hover:bg-neutral-800 disabled:opacity-50"
+                  >
+                    Delete
+                  </button>
+                </div>
+              ) : null}
               <SessionDetailsTab
                 displaySessionId={displaySessionId}
                 employeeId={identity.employeeId}
                 deviceId={deviceId}
               />
             </div>
-          ) : null}
-          {selectedTab === 'models' ? (
-            <SessionModelsTab
-              employeeId={identity.employeeId || 'root-agent'}
-              settings={sessionProviderSettings}
-              onChange={onProviderSettingsChange}
-              disabled={providerSettingsDisabled}
-              disabledReason={providerSettingsDisabledReason}
-            />
           ) : null}
         </section>
       </div>

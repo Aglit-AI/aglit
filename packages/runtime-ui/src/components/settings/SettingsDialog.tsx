@@ -1216,7 +1216,7 @@ export const SettingsDialog = memo(function SettingsDialog({
           {
             id: 'account-management-profile',
             label: 'Account',
-            description: 'Signed-in identity, account security, sign-out, and account deletion safeguards.',
+            description: '',
             Icon: User,
             status: hasEffectiveAccount ? 'Signed in' : 'Signed out',
           },
