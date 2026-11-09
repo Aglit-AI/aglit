@@ -49,8 +49,16 @@ export function folderSyncStorage(ref: LocalComputerRef, current: () => void = (
     if (value === '/') return { directory: true, size: 0, modified: 0 };
     const target = path(value), kind = Paths.info(target); admit();
     if (!kind.exists) return { error: { code: 'ENOENT', message: 'Sync file does not exist' } };
-    const info = kind.isDirectory ? new Directory(target).info() : new File(target).info(); admit();
-    return { directory: kind.isDirectory, size: info.size ?? 0, modified: info.modificationTime ?? 0 };
+    // Directory.info() recursively totals its descendants; keep the original
+    // bounded directory stat instead of enumerating a large block cache.
+    if (kind.isDirectory) {
+      const info = await FS.getInfoAsync(target); admit();
+      if (!info.exists) return { error: { code: 'ENOENT', message: 'Sync file does not exist' } };
+      return { directory: info.isDirectory, size: info.size, modified: info.modificationTime * 1000 };
+    }
+    const info = new File(target).info(); admit();
+    if (!info.exists) return { error: { code: 'ENOENT', message: 'Sync file does not exist' } };
+    return { directory: false, size: info.size ?? 0, modified: info.modificationTime ?? 0 };
   }
   async function ioImpl(input: unknown): Promise<unknown> {
     admit();
