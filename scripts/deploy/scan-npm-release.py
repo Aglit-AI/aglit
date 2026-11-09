@@ -140,7 +140,9 @@ def main():
                          'npm-staging-only-runtime-binding')
             versions = [re.fullmatch(r'(\d+\.\d+\.\d+)-runtime\.' + re.escape(key) + r'\.environment-staging', pins['staging'][key])
                         if type(pins['staging'][key]) is str else None for key in sorted(keys)]
-            scanner.need(all(versions) and len({value[1] for value in versions}) == 1, 'npm-staging-only-runtime-coordinates')
+            # The publisher qualifies each coordinate. Platform advances may
+            # retain the other platform's exact current staging release.
+            scanner.need(all(versions), 'npm-staging-only-runtime-coordinates')
         if re.search(r'-staging\.[a-f0-9]{12}\.\d+$', manifest['version']):
             keys = {'darwin-arm64', 'win32-x64'}
             scanner.need(manifest.get('os') == ['darwin', 'win32'] and manifest.get('cpu') == ['arm64', 'x64']
