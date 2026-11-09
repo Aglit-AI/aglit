@@ -13,7 +13,7 @@ type SyncStorageDiagnostics = {total:SyncStorageCounts;operations:Record<string,
 type SyncCapabilities = {modulePresent:boolean;replaceFunctionPresent:boolean;storageSyncedFilesPresent:boolean;computerRefPresent:boolean};
 type FilesListing = {stage:'started'|'complete'|'failed';pathClass:'home'|'root'|'drive'|'other';storageSyncedFilesPresent:boolean;resultDriveIncluded?:boolean;count:number;phases:Record<string,number>;at:number};
 type FilesConsumer = {stage:'started'|'complete'|'discarded'|'failed'|'rendered';pathClass:'home'|'root'|'drive'|'other';count:number;driveIncluded:boolean;at:number};
-const latest: {filesConsumer?:FilesConsumer;filesListing?:FilesListing;memoryPublication?:Record<string,unknown>;syncCapabilities?:(SyncCapabilities & {count:number;at:number});syncStorage?:SyncStorageDiagnostics;memoryObservation?:{stage:string;available:boolean;count:number;at:number};memoryStatus?:Record<string,unknown>;providerFailure?: {method:string;code:number|null;reason:string;count:number;at:number};projectCatalog?: ProjectCatalog;gates?: Gates; selection?: Selection & {at:number}; operations?: Record<string,{status:number;count:number;error:string;at:number}>; peerInventory?: Record<string,{success:number;failed:number;status:number;code:string;folders?:number;registered?:number;at:number}>; turn?: {run:number;phase:string;elapsedMs:number;phaseMs:number;at:number}; bridge?: Record<string,boolean>; sync?: {phase:string;at:number}} = {};
+const latest: {memoryRetrieval?:Record<string,unknown>;filesConsumer?:FilesConsumer;filesListing?:FilesListing;memoryPublication?:Record<string,unknown>;syncCapabilities?:(SyncCapabilities & {count:number;at:number});syncStorage?:SyncStorageDiagnostics;memoryObservation?:{stage:string;available:boolean;count:number;at:number};memoryStatus?:Record<string,unknown>;providerFailure?: {method:string;code:number|null;reason:string;count:number;at:number};projectCatalog?: ProjectCatalog;gates?: Gates; selection?: Selection & {at:number}; operations?: Record<string,{status:number;count:number;error:string;at:number}>; peerInventory?: Record<string,{success:number;failed:number;status:number;code:string;folders?:number;registered?:number;at:number}>; turn?: {run:number;phase:string;elapsedMs:number;phaseMs:number;at:number}; bridge?: Record<string,boolean>; sync?: {phase:string;at:number}} = {};
 let pending = Promise.resolve();
 function persist() {
   if (Application.applicationId !== 'ai.aglit.mobile.dev' || !FileSystem.cacheDirectory) return;
@@ -231,4 +231,24 @@ export function recordNativeFilesConsumer(stage: FilesConsumer['stage'], value: 
   if (filesConsumerPersistTimer === undefined) filesConsumerPersistTimer = setTimeout(() => {
     filesConsumerPersistTimer = undefined; persist();
   }, 200);
+}
+
+/** Fixed aggregate retrieval diagnostics only; no peer IDs, queries, keys or documents. */
+export function recordNativeMemoryRetrieval(value:unknown):void {
+  if(Application.applicationId!=='ai.aglit.mobile.dev'||!value||typeof value!=='object')return;
+  const v=value as Record<string,any>,phases:Record<string,unknown>={};
+  const failures=['none','owner','session','transport','http','authentication','invalid','aborted','deadline','other'];
+  const count=(n:unknown)=>typeof n==='number'&&Number.isSafeInteger(n)&&n>=0&&n<=1000000;
+  if(!['settings','native','other'].includes(v.origin)||![true,false,null].includes(v.selectedBackend)||
+    !['complete','failed'].includes(v.stage)||!count(v.elapsedMs)||!failures.includes(v.failure)||
+    ![true,false,null].includes(v.partial)||!(v.matches===null||count(v.matches))||!v.phases||typeof v.phases!=='object')return;
+  for(const name of ['snapshot','session','before-pin','network','after-pin','authority','final-authority']){
+    const row=v.phases[name];if(!row)continue;
+    if(!['started','completed','failed','elapsedMs','maxMs'].every(key=>count(row[key]))||!failures.includes(row.lastFailure)||
+      !(row.httpStatus===null||Number.isInteger(row.httpStatus)&&row.httpStatus>=100&&row.httpStatus<=599))return;
+    phases[name]={started:row.started,completed:row.completed,failed:row.failed,pending:Math.max(0,row.started-row.completed-row.failed),
+      elapsedMs:row.elapsedMs,maxMs:row.maxMs,lastFailure:row.lastFailure,httpStatus:row.httpStatus};
+  }
+  latest.memoryRetrieval={origin:v.origin,selectedBackend:v.selectedBackend,stage:v.stage,elapsedMs:v.elapsedMs,
+    failure:v.failure,partial:v.partial,matches:v.matches,phases,at:Date.now()};persist();
 }
