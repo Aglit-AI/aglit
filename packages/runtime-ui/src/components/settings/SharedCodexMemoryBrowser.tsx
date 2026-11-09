@@ -22,14 +22,14 @@ function humanMemoryText(content: string): string {
     const boundary = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
     if (boundary) { fence = fence ? '' : boundary[0]; return line; }
     if (fence) return line;
-    if (/^\s*(?:[-*]\s+)?(?:thread[_ -]?id|session[_ -]?id|rollout[_ -]?id|source[_ -](?:file|path|device|id)|sha(?:256)?|created[_ -]at|updated[_ -]at|timestamp|(?:exact\s+)?(?:file(?:name)?|stored\s+path|note\s+path|verification\s+path|created(?:\s+and\s+verified)?\s+path)|(?:task[- ]owned\s+)?(?:native\s+memory\s+)?(?:validation|search|test)\s+marker|verified\s+completion)\s*[:=]/i.test(line)) return '';
+    if (/^\s*(?:[-*]\s+)?(?:thread[_ -]?id|session[_ -]?id|rollout[_ -]?id|source[_ -](?:file|path|device|id)|sha(?:256)?|created[_ -]at|updated[_ -]at|timestamp|(?:exact\s+)?(?:file(?:name)?|stored\s+path|note\s+path|verification\s+path|created(?:\s+and\s+verified)?\s+path)|(?:task[- ]owned\s+)?(?:native\s+memory\s+)?(?:validation|search|test)\s+marker|(?:verified|final)\s+(?:completion|confirmation)|(?:exact\s+)?marker)\s*[:=]/i.test(line)) return '';
     return line
-      .replace(/\b(?:task[- ]owned\s+)?(?:native\s+memory\s+)?(?:(?:validation|search|test)\s+)?marker\s*[:=]\s*`?(?=AGLIT_|NATIVE_MEMORY_QA_)/gi, '')
-      .replace(/\b(?:AGLIT_(?:NATIVE_MEMORY|MANAGED_NATIVE_MEMORY|PHONE_NATIVE|MANAGED_FINAL)[a-z0-9_]*|NATIVE_MEMORY_QA_[a-z0-9_]+)\b/gi, '')
+      .replace(/\b(?:(?:task[- ]owned|exact)\s+)?(?:native\s+memory\s+)?(?:(?:validation|search|test)\s+)?marker\s*[:=]\s*`?(?=AGLIT_|NATIVE_MEMORY_QA_)/gi, '')
+      .replace(/`?\b(?:AGLIT_(?:NATIVE_MEMORY|MANAGED_NATIVE_MEMORY|PHONE_NATIVE|MANAGED_FINAL)[a-z0-9_]*|NATIVE_MEMORY_QA_[a-z0-9_]+)\b`?/gi, '')
       .replace(/`?(?:[a-z]:[\\/])?(?:[a-z0-9_.-]+[\\/])*\d{4}-\d{2}-\d{2}(?:T[\d:-]+Z?)?[-_a-z0-9.]*\.md`?/gi, filename => readableTitle(filename.replace(/`/g, ''), ''))
       .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '')
       .replace(/\b(?=[0-9a-f]{8,64}\b)(?=[0-9a-f]*[a-f])[0-9a-f]+\b/gi, '')
-      .replace(/`\s*`/g, '').replace(/^\s*[-*]\s*$/, '').trimEnd();
+      .replace(/`\s*`/g, '').replace(/,\s*,/g, ',').replace(/^\s*[-*]\s*$/, '').trimEnd();
   }).join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 function memoryPreview(content: string): string {
