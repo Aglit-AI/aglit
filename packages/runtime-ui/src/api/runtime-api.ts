@@ -2045,7 +2045,11 @@ const makeRequest = async <T>(
   throwIfRequestAborted(options?.signal);
   if (mobileNativeRuntimeBridge()) {
     const response = await privateNativeRuntimeResponse(method, path, body, { signal: options?.signal });
-    if (!response.ok) throw Object.assign(new Error('Native runtime request failed (' + response.status + ')'), { status: response.status });
+    if (!response.ok) {
+      const failure = await response.json().catch(() => null);
+      const detail = typeof failure?.error === 'string' && failure.error.length <= 1000 ? failure.error.trim() : '';
+      throw Object.assign(new Error('Native runtime request failed (' + response.status + ')' + (detail ? ': ' + detail : '')), { status: response.status });
+    }
     return response.status === 204 ? undefined as T : response.json() as Promise<T>;
   }
   if(context==='desktop'&&isCustomerHostGuestView()){
