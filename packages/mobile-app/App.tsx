@@ -2938,6 +2938,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       try {
         const session = await bootstrapVerifiedMobileDeviceSession({
           accountId: remoteEmployeeAccount, deviceId, clientInstanceId, previousSession: old,
+          preferEnrollment: forceRefresh,
           signing: { privateKeyBase64: captured.signing.privateKeyBase64, publicKeyBase64: captured.signing.publicKeyBase64, algorithm: captured.signing.algorithm },
           encryption: { privateKeyBase64: captured.encryption.privateKeyBase64, publicKeyBase64: captured.encryption.publicKeyBase64 },
           headers: captured.headers, signal: controller.signal,

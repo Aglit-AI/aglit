@@ -37,6 +37,8 @@ export type BootstrapVerifiedMobileDeviceSessionInput = {
   };
   headers: Record<string, string>;
   previousSession?: RemoteSessionRecord;
+  /** Prefer an already verified native certificate when repairing its publication receipt. */
+  preferEnrollment?: boolean;
   signal?: AbortSignal;
   isCurrent(): boolean;
   authenticate(
@@ -144,8 +146,8 @@ export async function bootstrapVerifiedMobileDeviceSession(
   };
   const previous = input.previousSession;
   let resume: { sessionToken: string; nonce: string; timestamp: string; signature: string } | undefined;
-  if (previous?.sessionToken && previous.verifiedAccountId === accountId &&
-      previous.verifiedIdentityFingerprint === oldPin) {
+  if (!(input.preferEnrollment && enrollment) && previous?.sessionToken &&
+      previous.verifiedAccountId === accountId && previous.verifiedIdentityFingerprint === oldPin) {
     const nonce = generateNonce(), timestamp = String(Date.now());
     // Bind the destination, client identity and this bootstrap challenge to the
     // signing key enrolled by the completed native/WebView verification.
