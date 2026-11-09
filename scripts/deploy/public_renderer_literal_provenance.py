@@ -25,6 +25,7 @@ OPTIONAL_SOURCE_PATHS = (
     'packages/runtime-ui/src/management/pipelines/remote-browser.mts',
     'packages/runtime-ui/src/management/teams/browser.ts',
     'packages/runtime-ui/src/components/chat/multi-chat/MiniChatSettingsPopover.tsx',
+    'packages/runtime-ui/src/components/chat/dialog/SessionParticipantsTab.tsx',
 )
 _IDENTIFIER = rb'[A-Za-z_$][A-Za-z0-9_$]{0,63}'
 _INTRO_KEYS = ('titleLead', 'titleEnd', 'description', 'platformTitle',
@@ -76,6 +77,11 @@ _RULES = (
      rb'\?`(?P<public1>name@company\.com)`:`(?P<public2>name@example\.com)`'),
     ('chat-invite-example', OPTIONAL_SOURCE_PATHS[7], b'placeholder="allen@aglit.ai"',
      rb'(?<![A-Za-z0-9_$])placeholder:(?P<quote>[`\"\'])(?P<public1>name@company\.com)(?P=quote)'),
+    ('session-participant-invite-example', OPTIONAL_SOURCE_PATHS[8],
+     b'type="email" aria-label="Participant email" placeholder="allen@aglit.ai"',
+     rb'(?<![A-Za-z0-9_$])type:(?P<quote>[\x60"\x27])email(?P=quote),'
+     rb'"aria-label":(?P=quote)Participant email(?P=quote),placeholder:(?P=quote)'
+     rb'(?P<public1>name@company\.com)(?P=quote)'),
     ('team-access-invite-example', SOURCE_PATHS[4], b'placeholder="name@example.com"',
      rb'(?<![A-Za-z0-9_$])placeholder:(?P<quote>[`\"\'])(?P<public1>name@example\.com)(?P=quote)'),
     ('bug-reporter-example', SOURCE_PATHS[1], b"reporterEmail: user?.email || 'you@example.com',",
