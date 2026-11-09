@@ -24,8 +24,17 @@ export function configureSourceDevelopmentSdkOperator(profile: string, configPat
     const receipt = require('../shared/computer-use-development.cjs').readComputerUseDevelopment();
     const appPath = require('electron').app.getAppPath();
     const manifest = JSON.parse(fs.readFileSync(path.join(appPath, 'package.json'), 'utf8'));
-    if (receipt && entry === appPath && fs.realpathSync(process.execPath) === receipt.executable &&
-        manifest.name === 'aglit-computer-use-source' && manifest.main === path.join(__dirname, 'main.js') &&
+    // This module can be externalized into api/*.ts by the source loader.
+    // Its __dirname then describes source, not the executing Electron generation.
+    // Require Node's actual main module and the existing app manifest to agree.
+    const main = require.main?.filename;
+    const nativeMain = typeof main === 'string' && path.isAbsolute(main) &&
+      fs.realpathSync(main) === main && path.basename(main) === 'main.js' &&
+      path.basename(path.dirname(main)) === 'electron' &&
+      path.basename(path.dirname(path.dirname(main))) === 'desktop-app';
+    if (receipt && entry === appPath && appPath === path.join(receipt.root, 'source-app') &&
+        fs.realpathSync(process.execPath) === receipt.executable &&
+        manifest.name === 'aglit-computer-use-source' && nativeMain && manifest.main === main &&
         createHash('sha256').update(fs.readFileSync(receipt.executable)).digest('hex') === receipt.sha256)
       computerUseProfile = receipt.profile;
   }
