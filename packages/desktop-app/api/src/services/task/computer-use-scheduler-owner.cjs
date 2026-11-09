@@ -1,6 +1,7 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {execFileSync}=require('node:child_process');
+const desktopEnvironment=require('../../../../shared/desktop-environment.cjs');
 let mounted;
 function occurrence(pid){
  if(!Number.isSafeInteger(pid)||pid<1)throw Error('Native scheduler process required');
@@ -23,12 +24,18 @@ function directory(file){
 }
 /** Read-only native facts, not an execution capability. */
 function inspect(profile,executable,pid=process.pid){
- const root=path.dirname(profile);if(path.basename(profile)!=='profile'||path.basename(root)!=='Aglit Computer Use')throw Error('Dedicated installed profile required');
+ const root=path.dirname(profile),scope=desktopEnvironment.packagedDescriptor();
+ if(path.basename(profile)!==(scope?.profileName??'profile')||path.basename(root)!==(scope?.productName??'Aglit Computer Use'))
+  throw Error('Dedicated installed profile required');
  if(fs.existsSync(path.join(root,'uninstalling.json')))throw Error('Computer Use is uninstalling');
  const dirs=[directory(root),directory(profile)],file=path.join(root,'installation.json');let bytes,stamp;
  if(process.platform==='win32'){bytes=require('../../../../../../scripts/deploy/pipeline-windows-private.cjs').heldPrivateBytes(file,65536);const s=fs.lstatSync(file);stamp=[s.dev,s.ino,s.size,s.mtimeMs,s.ctimeMs];}
  else {const before=fs.lstatSync(file);if(!before.isFile()||before.isSymbolicLink()||before.uid!==process.getuid()||before.nlink!==1||before.mode&0o077||before.size>65536)throw Error('Private installed selection required');const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);try{const held=fs.fstatSync(fd);if(held.ino!==before.ino||held.dev!==before.dev)throw Error('Installed selection changed');bytes=fs.readFileSync(fd);const after=fs.fstatSync(fd),named=fs.lstatSync(file);if(after.ino!==named.ino||after.dev!==named.dev||after.mtimeMs!==before.mtimeMs||after.ctimeMs!==before.ctimeMs)throw Error('Installed selection changed');stamp=[after.dev,after.ino,after.size,after.mtimeMs,after.ctimeMs];}finally{fs.closeSync(fd);}}
- const selected=JSON.parse(bytes);if(selected.kind!=='aglit-computer-use-installation-v1'||selected.root!==root||selected.profile!==profile||typeof selected.executable!=='string'||fs.realpathSync(selected.executable)!==fs.realpathSync(executable))throw Error('Current installed scheduler executable required');
+ const selected=JSON.parse(bytes);
+ if(selected.kind!=='aglit-computer-use-installation-v1'||selected.root!==root||selected.profile!==profile||
+    (selected.environment??'production')!==(scope?.environment??'production')||
+    typeof selected.executable!=='string'||fs.realpathSync(selected.executable)!==fs.realpathSync(executable))
+  throw Error('Current installed scheduler executable required');
  const native=occurrence(pid);if(native.pid!==pid||fs.realpathSync(native.executable)!==fs.realpathSync(executable))throw Error('Native scheduler executable differs');
  const binary=fs.statSync(executable);if(!binary.isFile())throw Error('Native scheduler binary required');
  return {profile,executable:fs.realpathSync(executable),pid,birth:native.birth,owner:native.owner,stamp:JSON.stringify([dirs,stamp,[binary.dev,binary.ino,binary.size,binary.mtimeMs,binary.ctimeMs],crypto.createHash('sha256').update(bytes).digest('hex')])};
