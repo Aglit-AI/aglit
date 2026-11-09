@@ -49,13 +49,10 @@ export function folderSyncStorage(ref: LocalComputerRef, current: () => void = (
     if (value === '/') return { directory: true, size: 0, modified: 0 };
     const target = path(value), kind = Paths.info(target); admit();
     if (!kind.exists) return { error: { code: 'ENOENT', message: 'Sync file does not exist' } };
-    // Directory.info() recursively totals its descendants; keep the original
-    // bounded directory stat instead of enumerating a large block cache.
-    if (kind.isDirectory) {
-      const info = await FS.getInfoAsync(target); admit();
-      if (!info.exists) return { error: { code: 'ENOENT', message: 'Sync file does not exist' } };
-      return { directory: info.isDirectory, size: info.size, modified: info.modificationTime * 1000 };
-    }
+    // This closed engine uses directory stats only for fresh type/existence
+    // admission. Both Expo directory-info APIs recursively total descendants.
+    // Regular-file metadata below remains exact for all content/hash guards.
+    if (kind.isDirectory) return { directory: true, size: 0, modified: 0 };
     const info = new File(target).info(); admit();
     if (!info.exists) return { error: { code: 'ENOENT', message: 'Sync file does not exist' } };
     return { directory: false, size: info.size ?? 0, modified: info.modificationTime ?? 0 };
