@@ -38,6 +38,7 @@ const help = `Aglit Computer Use
   aglit install                 Install the verified Desktop runtime
     --accept-unsigned-windows   Accept company-published unsigned Windows releases
     --migrate-existing-profile Preserve a stopped standalone Dev/Staging profile
+    --build RECEIPT            Install an original signed local macOS build
   aglit ui
   aglit ssh status|list
   aglit ssh DEVICE_ID --fingerprint VERIFIED_SHA256 [--command COMMAND]
@@ -110,7 +111,7 @@ async function main() {
     'account-server':['server','auth-provider','json'],
     'projects-list': ['team','json'], 'projects-register': ['team','name','json'], 'projects-rename': ['team','name','json'], 'projects-remove': ['team','json'],
     models: ['home','device','fingerprint','name','json','challenge','code','connection','connections','model','harness','attempt','reauth'],
-    install: ['json', 'channel', 'accept-unsigned-windows', 'migrate-existing-profile'], init: ['name', 'provider', 'account', 'json', 'channel', 'accept-unsigned-windows', 'allow-ssh', 'anywhere-access'],
+    install: ['json', 'channel', 'accept-unsigned-windows', 'migrate-existing-profile', 'build'], init: ['name', 'provider', 'account', 'json', 'channel', 'accept-unsigned-windows', 'allow-ssh', 'anywhere-access'],
     ssh: ['fingerprint', 'command', 'json'], ui: ['json', 'channel'], status: ['json'], update: ['check', 'channel', 'json', 'application', 'build'], updates: ['json'], enable: ['two-factor'], disable: [], rename: ['name', 'json'], console: ['json'], teams: ['json'], 'team-enroll': ['team','codes-file','json'], team: ['name', 'team', 'workspace', 'json'], pipelines: ['json'], 'pipelines-list': ['json'], 'pipelines-init': ['repo','branch','held','json'], 'models-accounts': ['json'], browser: ['json'], invite: ['team'], uninstall: [],
   };
   if (!Object.hasOwn(options, command) || Object.keys(values).some(key => key !== 'environment' && !options[command].includes(key)) || require('../src/command-groups.cjs').commandGroups(positionals).length > (command === 'models' ? 3 : ['invite', 'updates', 'browser', 'ssh', 'projects-register', 'projects-rename', 'projects-remove'].includes(command) ? 2 : 1)) throw Error('Invalid command or options. Run aglit --help.');
@@ -148,7 +149,7 @@ async function main() {
     ui.finish('Automatic updates'); return;
   }
   if (command === 'install') {
-    const receipt = await ui.step('Download and verify Desktop', () => installation.install(values.channel, values['accept-unsigned-windows'] === true, interactive ? ui.unsignedWindows : undefined, values['migrate-existing-profile'] === true));
+    const receipt = await ui.step('Download and verify Desktop', () => installation.install(values.channel, values['accept-unsigned-windows'] === true, interactive ? ui.unsignedWindows : undefined, values['migrate-existing-profile'] === true, values.build));
     updates.initialize(values.channel);
     if (interactive) ui.info('Desktop installed. Run aglit init to set up this computer.');
     else ui.result(receipt);

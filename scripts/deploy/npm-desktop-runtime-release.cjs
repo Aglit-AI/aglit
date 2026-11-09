@@ -111,6 +111,10 @@ function capturePublicationSource(directory, source, reviewDirectory = directory
     need(repositoryIdentity(git(directory,['remote','get-url','origin'])) === repositoryIdentity(git(reviewDirectory,['remote','get-url','origin'])), 'NPM_RUNTIME_TOOLING_REPOSITORY');
     reviewed = staging ? git(reviewDirectory,['ls-remote','origin','refs/heads/dev']).split(/\s/)[0] : git(reviewDirectory,['rev-parse','refs/remotes/origin/master']);
     need(/^[a-f0-9]{40}$/.test(reviewed), 'NPM_RUNTIME_TOOLING_SOURCE');
+    // Negotiate the selected review commit before a path read can trigger a
+    // cold partial-clone lazy fetch. Fetch objects only; preserve HEAD and refs.
+    execFileSync('git',['-c','maintenance.auto=false','-c','gc.auto=0','fetch','--no-auto-maintenance','--no-write-fetch-head','--no-tags','--no-recurse-submodules','--filter=blob:none','origin',reviewed],
+      {cwd:directory,timeout:15000,stdio:'ignore'});
     if (!staging) execFileSync('git',['merge-base','--is-ancestor',source,reviewed],{cwd:directory,timeout:15000,stdio:'ignore'});
   }
   for(const name of allowed) {
@@ -178,7 +182,7 @@ function stagingSelection(source) {
     Date.now() - value.createdAtUnix * 1000 <= 86400000, 'NPM_RUNTIME_STAGING_SELECTION_INVALID');
   const tree = execFileSync('git', ['rev-parse', source + '^{tree}'], {cwd:root,encoding:'utf8',timeout:10000}).trim();
   need(/^[a-f0-9]{40}$/.test(tree) && (value.sourceTree === undefined || value.sourceTree === tree), 'NPM_RUNTIME_STAGING_SELECTION_SOURCE');
-  return {value, birthtimeMs: fs.lstatSync(file).birthtimeMs, assertUnchanged: () => files.unchanged(file, held)};
+  return {value, birthtimeMs: fs.lstatSync(file).birthtimeMs, assertUnchanged: token => files.unchanged(file, held, token), collectPrivateEvidence: token => files.collectPrivateAssertion(token, file, held)};
 }
 function stagingBuildSelection(source, built, held) {
   const selected = stagingSelection(source);
@@ -202,7 +206,7 @@ function stagingBuildSelection(source, built, held) {
     found = {file, original};
   }
   need(found, 'NPM_RUNTIME_STAGING_ORIGINAL_BUILD');
-  return {assertUnchanged() { selected.assertUnchanged(); files.unchanged(found.file,found.original); }};
+  return {assertUnchanged(token) { selected.assertUnchanged(token); files.unchanged(found.file,found.original,token); }, collectPrivateEvidence(token) { selected.collectPrivateEvidence(token); files.collectPrivateAssertion(token,found.file,found.original); }};
 }
 async function original({publication = true, channel, acceptance} = {}) {
   need(typeof publication === 'boolean', 'NPM_RUNTIME_PREPARATION_MODE');
@@ -225,8 +229,22 @@ async function original({publication = true, channel, acceptance} = {}) {
   if (staging && !supervised) need(!process.env.AGLIT_PIPELINE_RUN_ID && !process.env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION, 'NPM_RUNTIME_STAGING_CONTEXT');
   const admission = staging && !supervised ? selected : require('./package-source-policy.cjs').publication(root, 'desktop-app', native, built.source, built);
   const sourceAdmission = live ?? admission ?? (!staging && publication ? require('./pipeline-publication-source-admission.cjs').admitPipelinePublication({root,packageName:'desktop-app',platform:native,source:built.source}) : undefined);
-  const assert = () => { files.unchanged(file, held); sourceUnchanged(); admission?.assertUnchanged(); sourceAdmission?.assertUnchanged();
-    if (acceptedPolicy) require('./package-windows-publication-acceptance.cjs').publicationPolicy(acceptance, acceptanceContext);
+  const assert = () => {
+    if (native === 'win' && staging && !supervised) {
+      const proofs = [...new Set([admission, sourceAdmission])].filter(Boolean);
+      files.withPrivateAssertionBatch(token => {
+        files.collectPrivateAssertion(token, file, held);
+        for (const proof of proofs) proof.collectPrivateEvidence(token);
+        if (acceptedPolicy) require('./package-windows-publication-acceptance.cjs').collectPublicationEvidence(acceptance, acceptanceContext, token);
+      }, token => {
+        files.unchanged(file, held, token); sourceUnchanged();
+        for (const proof of proofs) proof.assertUnchanged(token);
+        if (acceptedPolicy) require('./package-windows-publication-acceptance.cjs').publicationPolicy(acceptance, acceptanceContext, token);
+      });
+    } else {
+      files.unchanged(file, held); sourceUnchanged(); admission?.assertUnchanged(); sourceAdmission?.assertUnchanged();
+      if (acceptedPolicy) require('./package-windows-publication-acceptance.cjs').publicationPolicy(acceptance, acceptanceContext);
+    }
   };
   assert();
   // Re-inspection of retained bytes grants no publication authority.

@@ -5,6 +5,7 @@ const { transformSync } = require('esbuild');
 function fixture() {
   const ownerEmail = 'owner@example.invalid', password = Buffer.from('controlled-test-key-not-a-real-password');
   const key = crypto.pbkdf2Sync(password, 'saltysalt', 1003, 16, 'sha1');
+  let auxiliary = 'controlled-auxiliary-fixture';
   let cookie = 'controlled-session-fixture', subject = 'provider-account-original', keyReads = 0;
   const requests = [], writes = [], socketHeaders = [];
   const state = { profile: { info_cache: { 'Profile 11': { user_name: ownerEmail, name: 'Fixture profile' } } } };
@@ -17,7 +18,7 @@ function fixture() {
     prepare(sql) { assert.match(sql, /expires_utc/); assert.match(sql, /path IN/);
       return { all(cutoff) { assert.equal(typeof cutoff, 'number');
         return ['sessionKey','lastActiveOrg','ion-vk'].map((name) => {
-          const value = name === 'lastActiveOrg' ? '10000000-0000-4000-8000-000000000001' : cookie;
+          const value = name === 'lastActiveOrg' ? '10000000-0000-4000-8000-000000000001' : name === 'ion-vk' ? auxiliary : cookie;
           const host_key = '.claude.ai', cipher = crypto.createCipheriv('aes-128-cbc', key, Buffer.alloc(16, 32));
           const plain = Buffer.concat([crypto.createHash('sha256').update(host_key).digest(), Buffer.from(value)]);
           return { host_key, name, encrypted_value: Buffer.concat([Buffer.from('v10'), cipher.update(plain), cipher.final()]) };
@@ -47,7 +48,7 @@ function fixture() {
     require(id) { return id in imports ? imports[id] : require(id); } });
   return { ...module.exports, ownerEmail, requests, writes, socketHeaders,
     get keyReads() { return keyReads; },
-    replaceAccount() { cookie = 'replacement-fixture'; subject = 'replacement-account'; } };
+    rotateAuxiliary() { auxiliary = 'controlled-rotated-auxiliary'; }, replaceAccount() { cookie = 'replacement-fixture'; subject = 'replacement-account'; } };
 }
 test('only an explicitly selected owner browser profile can read a native provider session', async () => {
   const f = fixture();
@@ -72,6 +73,8 @@ test('Claude binds its actual subject independently of the browser email, pins b
     assert.equal(f.socketHeaders[0].headers.Cookie.includes('controlled-session-fixture'), true);
     assert.equal(f.socketHeaders[0].headers.Cookie.includes('ion-vk='), true, 'retain the provider current first-party security cookies');
     assert.equal(JSON.stringify({ accountId: session.accountId, revision: session.revision }).includes('controlled-session-fixture'), false);
+    const revision = session.revision; f.rotateAuxiliary();
+    assert.equal((await reader.read()).revision, revision, 'auxiliary rotation preserves the authenticated account revision');
     f.replaceAccount(); await assert.rejects(reader.read);
     life.abort(); await assert.rejects(reader.read);
   } finally { reader.close(); life.abort(); }

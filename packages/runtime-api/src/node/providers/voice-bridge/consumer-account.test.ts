@@ -4,7 +4,9 @@ import { mountNativeConsumerVoiceAccount } from './consumer-account';
 import { readLocalModelConnections } from '../local-model-connections';
 import { ModelConnectionService } from '../model-connection-service';
 
-test('a probed free consumer voice account mounts without text models, remains owner scoped, and revokes on logout', async () => {
+test('a probed free consumer voice account mounts without text models, remains owner scoped, and revokes on logout', async t => {
+  let now = Date.now(), failInitialization = false;
+  t.mock.method(Date, 'now', () => now);
   const lifetime = new AbortController();
   let owner = true, revision = 'original', sockets = 0;
   const assertOwner = async () => { if (!owner) throw Error('Owner signed out'); };
@@ -18,7 +20,7 @@ test('a probed free consumer voice account mounts without text models, remains o
           const socket = { readyState: 1, bufferedAmount: 0, binaryType: '',
             addEventListener(type: string, callback: any) { listeners.set(type, callback); }, send() {},
             close() { this.readyState = 3; listeners.get('close')?.({}); } };
-          queueMicrotask(() => listeners.get('message')?.({ data: JSON.stringify({ type: 'session_server_initialized' }) }));
+          queueMicrotask(() => failInitialization ? listeners.get('close')?.({}) : listeners.get('message')?.({ data: JSON.stringify({ type: 'session_server_initialized' }) }));
           return socket;
         } } }; },
   });
@@ -40,6 +42,14 @@ test('a probed free consumer voice account mounts without text models, remains o
     selectedVoice = null; await assert.rejects(voice.assertCurrent);
     selectedVoice = account.connectionId;
     revision = 'changed'; await assert.rejects(voice.assertCurrent);
+    revision = 'network-interruption'; failInitialization = true;
+    assert.equal((await readLocalModelConnections('fixture-native-owner'))[0].available, false);
+    const failedSockets = sockets;
+    assert.equal((await readLocalModelConnections('fixture-native-owner'))[0].available, false);
+    assert.equal(sockets, failedSockets, 'failed empty probes respect backoff');
+    now += 30001; failInitialization = false;
+    assert.equal((await readLocalModelConnections('fixture-native-owner'))[0].available, true);
+    assert.equal(sockets, failedSockets + 1, 'only a new empty initialization is attempted after recovery');
     owner = false; await assert.rejects(() => service.acquireNativeVoiceAccount(account.connectionId));
     lifetime.abort(); assert.equal((await readLocalModelConnections('fixture-native-owner')).length, 0);
   } finally { account.close(); lifetime.abort(); }

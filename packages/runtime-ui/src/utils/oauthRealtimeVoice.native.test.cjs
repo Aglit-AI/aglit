@@ -17,6 +17,7 @@ function fixture(native, settings) {
     '@aglit-ai/types': { ...selection.exports, RealtimeVoiceSession: Session },
     '@aglit-ai/public-api-client': { createPublicApiClient: () => ({ invoke: async () => { calls.push('public-gateway'); return { sdp: 'public-answer' }; } }) },
     '../config/api-auth-storage': { getRemotePublicApiAuthHeaders: () => ({}) },
+    './devVoiceDiagnostics': { reportDevVoice: () => {} },
   };
   const browserGlobals = {
     window: { isSecureContext: true, aglitNativeRuntime: native, location: { origin: 'https://console.example' } },
@@ -25,7 +26,7 @@ function fixture(native, settings) {
   };
   const microphone = { exports: {} };
   vm.runInNewContext(transformSync(fs.readFileSync(path.join(__dirname, 'browserVoiceMicrophone.ts'), 'utf8'), { loader: 'ts', format: 'cjs' }).code,
-    { module: microphone, exports: microphone.exports, ...browserGlobals });
+    { module: microphone, exports: microphone.exports, setTimeout, clearTimeout, ...browserGlobals });
   imports['./browserVoiceMicrophone'] = microphone.exports;
   vm.runInNewContext(transformSync(fs.readFileSync(path.join(__dirname, 'oauthRealtimeVoice.ts'), 'utf8'), { loader: 'ts', format: 'cjs' }).code,
     { module, exports: module.exports, require: name => imports[name], ...browserGlobals, crypto: { randomUUID: () => 'owned-call' } });

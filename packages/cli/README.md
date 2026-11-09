@@ -287,6 +287,8 @@ retain their existing form.
 
 For an original local signed macOS Desktop build, `aglit update --build /absolute/path/to/built-package-receipt.json --json` activates the completed build through the same idle handoff, identity continuity acknowledgement and rollback transaction. It verifies the archive checksums, company signature, environment and source/version metadata, preserves the existing CLI and profile, and publishes nothing. Pass the immutable receipt from the build operation under `~/.aglit-ai/pipelines/release-artifacts/.package-operations-desktop-app/`.
 
+For a completed original signed macOS build that has not been paired into a published CLI yet, use `aglit --environment staging install --build /absolute/path/to/built-package-receipt.json --migrate-existing-profile --json` after quitting the original app normally. This explicit local installation publishes nothing and does not waive npm publication gates. It verifies the original operation/receipt binding, archive checksums, exact selected environment, company signature and native CLI bootstrap support before moving the stopped profile. Omit `--migrate-existing-profile` for a new local installation; `--build` cannot be combined with `--channel`. The same local receipt checks apply to `update --build` in production or staging. Automatic npm updates still require a compatible published paired CLI.
+
 ## Migrate a standalone staging installation
 
 Use the same npm CLI and update channel as an ordinary installation. A scoped

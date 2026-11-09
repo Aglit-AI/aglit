@@ -29,27 +29,38 @@ export async function mountNativeConsumerVoiceAccount(options: {
   const open = (session: NativeConsumerSession, args: { voice: string; signal: AbortSignal; handlers: VoiceUpstreamHandlers }) =>
     session.provider === 'claude' ? createClaudeNativeUpstream({ ...session.transport, ...args }) :
       createGeminiNativeUpstream({ ...session.transport, signal: args.signal, handlers: args.handlers });
-  let probedRevision = '', probeResult: Promise<boolean> | undefined;
+  let probedRevision = '', probeResult: Promise<boolean> | undefined, retryProbeAfter = 0;
   const probe = (session: NativeConsumerSession) => {
     if (probedRevision === session.revision && probeResult) return probeResult;
+    if (Date.now() < retryProbeAfter) return Promise.resolve(false);
     probedRevision = session.revision;
-    return probeResult = new Promise<boolean>(resolve => {
+    const result = probeResult = new Promise<boolean>(resolve => {
       let upstream: ReturnType<typeof createClaudeNativeUpstream> | undefined, settled = false;
-      const finish = (ok: boolean) => { if (settled) return; settled = true; clearTimeout(timer); upstream?.close(); resolve(ok); };
+      const finish = (ok: boolean) => { if (settled) return; settled = true; clearTimeout(timer); upstream?.close(); if (!ok) { retryProbeAfter = Date.now() + 30000; } else retryProbeAfter = 0; resolve(ok); };
       const timer = setTimeout(() => finish(false), 12000);
       try { upstream = open(session, { voice: session.provider === 'claude' ? 'buttery' : '', signal: options.signal,
         handlers: { onReady: () => finish(true), onError: () => finish(false), onClose: () => finish(false),
           onAudio() {}, onTranscript() {}, onToolCall() {} } }); if (settled) upstream.close();
       } catch { finish(false); }
     });
+    void result.then(ok => { if (!ok && probeResult === result) probeResult = undefined; });
+    return result;
   };
   const first = await read();
   if (!await probe(first)) throw Error('Original consumer account did not initialize native voice');
+  let lastFailure = '';
   const readConnection = async (): Promise<LocalModelConnection> => {
     const base = { id, name: options.name, kind: 'local' as const, models: [],
       async dispatch(): Promise<never> { throw Error('Consumer voice account has no text inference endpoint'); } };
     let session: NativeConsumerSession;
-    try { session = await read(); if (!await probe(session)) throw Error('Voice unavailable'); } catch { return { ...base, available: false, native_voice: false }; }
+    let stage = 'session';
+    try { session = await read(); stage = 'initialization'; if (!await probe(session)) throw Error('Voice unavailable'); } catch (error) {
+      const http = error instanceof Error ? /account verification rejected \(HTTP ([0-9]{3})/.exec(error.message)?.[1] : undefined;
+      const failure = stage + ':' + (http ?? 'unavailable');
+      if (lastFailure !== failure) { lastFailure = failure; console.error('[native-voice-account] unavailable', { provider: options.provider, stage, http }); }
+      return { ...base, available: false, native_voice: false };
+    }
+    lastFailure = '';
     return { ...base, available: true, native_voice: true, accountRevision: session.revision,
       async readNativeVoice() {
         const current = await read();

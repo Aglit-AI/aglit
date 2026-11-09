@@ -23,7 +23,8 @@ const limit = 2 * 1024 * 1024;
 export function createGeminiNativeVoiceClient(options: GeminiNativeVoiceOptions) {
   if (options.signal?.aborted) throw Error('Gemini native voice cancelled');
   let closed = false, initialized = false, sequence = 1, encoding: GeminiNativeAudio['encoding'] | undefined, sampleRate = 24000;
-  let sentBytes = 0, acknowledgedBytes = 0;
+  const sessionStarted = Date.now();
+  let pendingBytes = 0;
   const inflight = new Map<string, number>();
   let resolveReady!: () => void, rejectReady!: (error: Error) => void;
   const ready = new Promise<void>((resolve, reject) => { resolveReady = resolve; rejectReady = reject; });
@@ -34,12 +35,32 @@ export function createGeminiNativeVoiceClient(options: GeminiNativeVoiceOptions)
     const url = new URL(request.url);
     const expected = new URL(GEMINI_CONSUMER_VOICE_URL);
     if (url.origin !== expected.origin || url.pathname !== expected.pathname) { fail('Gemini native origin changed'); throw Error('Gemini native origin changed'); }
+    // Oxygen has no application inputAck message. Release only the input IDs
+    // carried by a successfully completed WebChannel forward request.
+    const submitted: string[] = [];
+    if (request.method === 'POST' && request.body) {
+      const body = await request.clone().text();
+      if (body.length > 16 * limit) { fail('Gemini native request construction failed'); throw Error('Gemini native request construction failed'); }
+      for (const [key, value] of new URLSearchParams(body)) if (/^req[0-9]+___data__$/.test(key)) {
+        try { const id = JSON.parse(value)?.input?.sessionInputSequenceNumber; if (typeof id === 'string' && inflight.has(id)) submitted.push(id); } catch {}
+      }
+    }
+    const acknowledge = () => { for (const id of submitted) { const size = inflight.get(id); if (size !== undefined) { pendingBytes -= size; inflight.delete(id); } } };
     let result: Response;
     try { result = await options.fetch(new Request(request, { redirect: 'error',
       signal: options.signal ? AbortSignal.any([request.signal, options.signal]) : request.signal })); }
     catch { fail('Gemini native authenticated request failed'); throw Error('Gemini native authenticated request failed'); }
     if (!result.ok) fail('Gemini native voice HTTP ' + result.status);
-    return result;
+    if (!result.ok || !submitted.length) return result;
+    if (!result.body) { acknowledge(); return result; }
+    const reader = result.body.getReader();
+    return new Response(new ReadableStream({
+      async pull(controller) {
+        try { const chunk = await reader.read(); if (chunk.done) { acknowledge(); controller.close(); } else controller.enqueue(chunk.value); }
+        catch { controller.error(Error('Gemini native forward request failed')); fail('Gemini native authenticated request failed'); }
+      },
+      cancel: reason => reader.cancel(reason),
+    }), { status: result.status, statusText: result.statusText, headers: result.headers });
   };
   const channel = (options.createChannel ?? createWebChannelTransport)().createWebChannel(GEMINI_CONSUMER_VOICE_URL, {
     sendRawJson: true, supportsCrossDomainXhr: true, httpSessionIdParam: 'gsessionid', messageContentType: 'application/json',
@@ -49,7 +70,7 @@ export function createGeminiNativeVoiceClient(options: GeminiNativeVoiceOptions)
   });
   const end = () => {
     if (closed) return;
-    closed = true; clearTimeout(deadline); options.signal?.removeEventListener('abort', close);
+    closed = true; inflight.clear(); pendingBytes = 0; clearTimeout(deadline); options.signal?.removeEventListener('abort', close);
     if (!initialized) rejectReady(Error('Gemini native voice closed before initialization'));
     options.onClose?.();
   };
@@ -58,8 +79,8 @@ export function createGeminiNativeVoiceClient(options: GeminiNativeVoiceOptions)
   const send = (input: Record<string, unknown>) => {
     if (closed || !initialized) throw Error('Gemini native voice is not ready');
     const id = String(sequence++), frame = { input: { sessionInputSequenceNumber: id, ...input } }, size = Buffer.byteLength(JSON.stringify(frame));
-    if (size > limit || sentBytes - acknowledgedBytes + size > 4 * limit) { fail('Gemini native voice backpressure limit'); throw Error('Gemini native voice backpressure limit'); }
-    sentBytes += size; inflight.set(id, size); channel.send(frame);
+    if (size > limit || pendingBytes + size > 4 * limit || inflight.size >= 4096) { fail('Gemini native voice backpressure limit'); throw Error('Gemini native voice backpressure limit'); }
+    pendingBytes += size; inflight.set(id, size); channel.send(frame);
   };
   const deadline = setTimeout(() => fail('Gemini native voice initialization timed out'), 12000); deadline.unref?.();
   options.signal?.addEventListener('abort', close, { once: true });
@@ -88,12 +109,6 @@ export function createGeminiNativeVoiceClient(options: GeminiNativeVoiceOptions)
         if (data.initialResponse && !initialized) {
           initialized = true; clearTimeout(deadline);
           resolveReady(); options.onEvent?.('ready');
-        }
-        if (data.inputAck) {
-          // The provider acknowledges a monotonically increasing sequence.
-          const id = String(data.inputAck.sessionInputSequenceNumber ?? '');
-          if (/^[0-9]+$/.test(id)) for (const [key, bytes] of inflight)
-            if (Number(key) <= Number(id)) { inflight.delete(key); acknowledgedBytes += bytes; }
         }
         if (data.ping && ['string', 'number'].includes(typeof data.ping.id)) channel.send({ pong: { id: data.ping.id } });
         if (data.disconnectConfirmed || data.reconnect) { close(); return; } // Never replay interrupted input.
@@ -127,7 +142,7 @@ export function createGeminiNativeVoiceClient(options: GeminiNativeVoiceOptions)
   });
   channel.open();
   return { ready, inputRate: 16000 as const,
-    sendPcm(pcm: Buffer) { if (!pcm.length || pcm.length % 2 || pcm.length > limit) throw Error('Invalid Gemini input PCM'); send({ micAudio: { audioChunk: { audio: pcm.toString('base64') } } }); },
+    sendPcm(pcm: Buffer) { if (!pcm.length || pcm.length % 2 || pcm.length > limit) throw Error('Invalid Gemini input PCM'); send({ micAudio: { audioChunk: { audio: pcm.toString('base64'), clientSessionTimeUsec: String(Math.max(0, Date.now() - sessionStarted) * 1000) } } }); },
     sendText(text: string) { if (!text.trim()) throw Error('Gemini native voice text is empty'); send({ textInput: { text } }); },
     finishInput() { send({ micAudio: { endOfData: {} } }); },
     close,

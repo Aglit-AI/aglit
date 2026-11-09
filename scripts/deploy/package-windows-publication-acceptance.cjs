@@ -13,12 +13,18 @@ const denied = 'Exact private Windows publication acceptance required';
 // A policy-shaped object is never consent. Only this module can mint a live
 // capability after holding the original private decision, receipt and assets.
 const publicationCapabilities = new WeakMap();
-function publicationPolicy(capability, context) {
+function publicationEvidence(capability, context) {
   const held = publicationCapabilities.get(capability);
   need(held && context && Object.keys(context).length === Object.keys(held.context).length &&
     Object.keys(held.context).every(key => context[key] === held.context[key]), denied);
-  held.verify();
+  return held;
+}
+function publicationPolicy(capability, context, token) {
+  publicationEvidence(capability, context).verify(token);
   return schema.properties.windowsSigningPolicy.const;
+}
+function collectPublicationEvidence(capability, context, token) {
+  publicationEvidence(capability, context).collect(token);
 }
 const directoryStamp = stat => [stat.dev, stat.ino, stat.uid, stat.gid, stat.mode].map(String).join(':');
 const sameAssets = (left, right) => left.length === right.length && left.every((row, i) =>
@@ -53,9 +59,9 @@ function privateSnapshot(file, held, optional = false) {
   const record = { file, original, fd }; held.push(record);
   need(files.hash(original.bytes) === original.sha256, denied);
   const stamp = s => [s.dev, s.ino, s.size, s.mode, s.uid, s.gid, s.nlink, s.mtimeNs, s.ctimeNs].map(String).join(':');
-  record.assertUnchanged = () => {
+  record.assertUnchanged = token => {
     need(stamp(fs.fstatSync(fd, { bigint: true })) === original.stamp, denied);
-    files.unchanged(file, original);
+    files.unchanged(file, original, token);
   };
   record.assertUnchanged();
   return record;
@@ -135,16 +141,17 @@ async function admit(options) {
     }
     assets = await files.holdAssets(built.directory, expectedNames, (packageName === 'host-app' ? 32 : 8) * 1024 ** 3);
     need(sameAssets(assets.assets, built.assets), denied);
-    const verify = () => {
+    const verify = token => {
       need(!closed, denied);
       for (const assert of parents) assert();
-      for (const item of held) item.assertUnchanged();
+      for (const item of held) item.assertUnchanged(token);
       assets.assertUnchanged();
     };
+    const collect = token => { need(!closed, denied); for (const item of held) files.collectPrivateAssertion(token, item.file, item.original); };
     verify();
     const capability = Object.freeze({ policy: schema.properties.windowsSigningPolicy.const, verify, close });
-    publicationCapabilities.set(capability, { context: Object.freeze({ ...options }), verify });
+    publicationCapabilities.set(capability, { context: Object.freeze({ ...options }), verify, collect });
     return capability;
   } catch (error) { close(); throw error; }
 }
-module.exports = { admit, publicationPolicy };
+module.exports = { admit, publicationPolicy, collectPublicationEvidence };
