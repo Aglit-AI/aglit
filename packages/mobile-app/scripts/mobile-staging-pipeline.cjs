@@ -82,6 +82,7 @@ async function main(action){
   const build=String(await native.reserveFreshBuildNumber(version));
   const parent=path.join(os.homedir(),'.aglit-ai/pipelines/mobile-staging-ios');fs.mkdirSync(parent,{recursive:true,mode:0o700});
   const out=path.join(parent,'pipeline-'+context.run+'-'+context.attempt);
+  try{
   await require('./prepare-staging-client.cjs').prepare(out,{sourceRef:context.source,build,platform:'ios',registration:config.registration});
   const source=path.join(out,'source'),mobile=path.join(source,'packages/mobile-app');
   const stagingEnv={...process.env};for(const line of fs.readFileSync(path.join(out,'staging.env'),'utf8').trim().split('\n')){const i=line.indexOf('=');stagingEnv[line.slice(0,i)]=JSON.parse(line.slice(i+1));}
@@ -96,6 +97,7 @@ async function main(action){
   run([process.execPath,path.join(mobile,'scripts/build-staging-client.cjs'),'export',out,'--registration',config.registration,'--signing',config.signing],source,env);
   const receipt=validateReceipt(JSON.parse(fs.readFileSync(path.join(out,'staging-build.json'))),context.source);if(hash(fs.readFileSync(receipt.ipa))!==receipt.sha256)throw Error('Signed staging artifact changed');
   writeNew(selection,{version:1,run:context.run,source:context.source,out,sha256:receipt.sha256});console.log('Pipeline selected genuine signed staging iOS candidate');return;
+  }catch(error){try{require('./mobile-preparation-lifecycle.cjs').createLifecycle().failConsumer(out,'staging-ios');}catch{}throw error;}
  }
  const selected=selectedForSubmit;if(selected.version!==1||selected.run!==context.run||selected.source!==context.source||!path.isAbsolute(selected.out||''))throw Error('Same-run staging candidate required');
  const receipt=validateReceipt(JSON.parse(fs.readFileSync(path.join(selected.out,'staging-build.json'))),context.source);if(selected.sha256!==receipt.sha256||hash(fs.readFileSync(receipt.ipa))!==receipt.sha256)throw Error('Original signed staging artifact changed');
