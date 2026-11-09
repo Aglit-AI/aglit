@@ -126,10 +126,25 @@ def main():
                      and not any(key.startswith('_') for key in manifest)
                      and not any(key in manifest for key in ('scripts', 'author', 'contributors', 'maintainers')),
                      'npm-public-manifest')
+        staging_only = '-staging.' in manifest['version'] and 'aglit-staging' in manifest.get('bin', {})
+        if staging_only:
+            pins = manifest.get('aglitDesktopRuntimeEnvironments', {})
+            keys = {'darwin-arm64', 'win32-x64'}
+            scanner.need(manifest.get('bin') == {'aglit-staging': 'bin/aglit.cjs'}
+                         and manifest.get('os') == ['darwin', 'win32'] and manifest.get('cpu') == ['arm64', 'x64']
+                         and 'aglitDesktopRuntimeVersions' not in manifest
+                         and type(manifest.get('aglitDesktopRuntimeEnvironmentsVersion')) is int
+                         and manifest['aglitDesktopRuntimeEnvironmentsVersion'] == 1
+                         and type(pins) is dict and set(pins) == {'staging'}
+                         and type(pins['staging']) is dict and set(pins['staging']) == keys,
+                         'npm-staging-only-runtime-binding')
+            versions = [re.fullmatch(r'(\d+\.\d+\.\d+)-runtime\.' + re.escape(key) + r'\.environment-staging', pins['staging'][key])
+                        if type(pins['staging'][key]) is str else None for key in sorted(keys)]
+            scanner.need(all(versions) and len({value[1] for value in versions}) == 1, 'npm-staging-only-runtime-coordinates')
         if re.search(r'-staging\.[a-f0-9]{12}\.\d+$', manifest['version']):
             keys = {'darwin-arm64', 'win32-x64'}
             scanner.need(manifest.get('os') == ['darwin', 'win32'] and manifest.get('cpu') == ['arm64', 'x64']
-                         and set(manifest.get('aglitDesktopRuntimeVersions', {})) == keys
+                         and (staging_only or set(manifest.get('aglitDesktopRuntimeVersions', {})) == keys)
                          and manifest.get('aglitDesktopRuntimeEnvironmentsVersion') == 1
                          and set(manifest.get('aglitDesktopRuntimeEnvironments', {}).get('staging', {})) == keys,
                          'npm-shared-staging-iteration-binding')
