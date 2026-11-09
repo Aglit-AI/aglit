@@ -1,11 +1,29 @@
 'use strict';
 // Local unsigned compilation; the existing release exporter owns all signing.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
-const {execFileSync}=require('node:child_process');
+const {execFileSync,spawn}=require('node:child_process');
+const {createInterface}=require('node:readline');
 const root=path.resolve(__dirname,'../..'),appRoot=path.join(root,'packages/mobile-app');
 const output=process.argv[2],compileOnly=process.argv[3]==='--compile-only',benchmark=compileOnly&&!process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID;
 if(process.argv.length!==(compileOnly?4:3)||!path.isAbsolute(output||''))throw Error('Invalid local compiler arguments');
 const authorize=()=>benchmark?require('./ios-cli-cloud-scope.cjs').authorizeCliBenchmark(output):require('./pipeline-release-authorize.cjs').authorizePipelineRelease();
+function measureCompiler(args,env){
+ const result={cacheBackend:'ccache',hits:0,misses:0};
+ return new Promise((resolve,reject)=>{
+  const child=spawn(process.execPath,args,{cwd:root,env,stdio:['ignore','pipe','inherit'],timeout:7200000});
+  child.stdout.pipe(process.stdout,{end:false});
+  createInterface({input:child.stdout,crlfDelay:Infinity}).on('line',line=>{
+   if(line==='Using native Xcode compilation cache')result.cacheBackend='xcode-cas';
+   if(line==='Cache hit')result.hits++;
+   if(line==='Cache miss')result.misses++;
+  });
+  child.once('error',reject);
+  child.once('close',(code,signal)=>{
+   if(code===0)resolve(result);
+   else reject(Error('Local unsigned compiler failed ('+(signal||code)+')'));
+  });
+ });
+}
 (async()=>{
  const authorization=await authorize(),source=process.env.AGLIT_DEPLOY_SOURCE_REVISION;
  if(compileOnly&&!benchmark&&authorization?.compileOnly!==true)throw Error('Compilation-only Pipeline authorization required');
@@ -39,18 +57,24 @@ const authorize=()=>benchmark?require('./ios-cli-cloud-scope.cjs').authorizeCliB
  const restore=benchmark?()=>{}:require('./pipeline-ios-generated-source.cjs').preserveGeneratedSource({root,source,runId,native,files});
  let failure;
  try{
- execFileSync(process.execPath,['packages/mobile-app/scripts/build-unsigned-ios.cjs','--local',recipeFile,path.join(native,'unpacked')],{cwd:root,env,stdio:'inherit',timeout:7200000});
+ const compilerArgs=['packages/mobile-app/scripts/build-unsigned-ios.cjs','--local',recipeFile,path.join(native,'unpacked')];
+ const measurement=compileOnly?await measureCompiler(compilerArgs,env):null;
+ if(!compileOnly)execFileSync(process.execPath,compilerArgs,{cwd:root,env,stdio:'inherit',timeout:7200000});
  const proof=JSON.parse(fs.readFileSync(path.join(native,'unpacked/provenance.json')));
  if(proof.source!==source||proof.runId!==runId||proof.compiler!=='local-xcode'||JSON.stringify(proof.files)!==JSON.stringify(files))throw Error('Local native provenance mismatch');
  const completedAt=Date.now();
  fs.writeFileSync(path.join(native,'compile-completed.json'),JSON.stringify({source,runId,version:recipe.version,build:recipe.build,compiler:'local-xcode',startedAt,completedAt,elapsedMs:completedAt-startedAt,proofSha256:hash(fs.readFileSync(path.join(native,'unpacked/provenance.json'))),purpose:compileOnly?'unsigned-cache-measurement':'release'})+'\n',{flag:'wx',mode:0o600});
  await authorize();
  if(compileOnly){
-  const raw=execFileSync('ccache',['--print-stats'],{cwd:root,env,encoding:'utf8'});
-  const stats=Object.fromEntries(raw.trim().split('\n').map(line=>line.trim().split(/\s+/)).filter(parts=>parts.length===2).map(([key,value])=>[key,Number(value)]));
-  const directHits=stats.direct_cache_hit,preprocessedHits=stats.preprocessed_cache_hit,misses=stats.cache_miss;
-  if([directHits,preprocessedHits,misses].some(n=>!Number.isSafeInteger(n)||n<0))throw Error('Invalid native cache counters');
-  fs.writeFileSync(path.join(output,'cache-measurement.json'),JSON.stringify({source,runId,elapsedMs:completedAt-startedAt,directHits,preprocessedHits,misses,cacheableCalls:directHits+preprocessedHits+misses,compiler:'local-xcode',signed:false,uploaded:false})+'\n',{flag:'wx',mode:0o600});
+  let counters=measurement;
+  if(measurement.cacheBackend==='ccache'){
+   const raw=execFileSync('ccache',['--print-stats'],{cwd:root,env,encoding:'utf8'});
+   const stats=Object.fromEntries(raw.trim().split('\n').map(line=>line.trim().split(/\s+/)).filter(parts=>parts.length===2).map(([key,value])=>[key,Number(value)]));
+   const directHits=stats.direct_cache_hit,preprocessedHits=stats.preprocessed_cache_hit,misses=stats.cache_miss;
+   if([directHits,preprocessedHits,misses].some(n=>!Number.isSafeInteger(n)||n<0))throw Error('Invalid native cache counters');
+   counters={cacheBackend:'ccache',directHits,preprocessedHits,misses,cacheableCalls:directHits+preprocessedHits+misses};
+  }
+  fs.writeFileSync(path.join(output,'cache-measurement.json'),JSON.stringify({source,runId,elapsedMs:completedAt-startedAt,...counters,compiler:'local-xcode',signed:false,uploaded:false})+'\n',{flag:'wx',mode:0o600});
   console.log('Local unsigned measurement complete; no signing or Store operation performed');return;
  }
  execFileSync(process.execPath,['packages/mobile-app/scripts/deploy-ios.js','--build-only','--skip-version-bump','--skip-git','--import-unsigned-archive',path.join(native,'unpacked/AglitAI.xcarchive'),'--output-dir',path.join(output,'ios')],{cwd:root,env:{...process.env,AGLIT_IOS_USE_ASC_XCODEBUILD_AUTH:'1'},stdio:'inherit'});

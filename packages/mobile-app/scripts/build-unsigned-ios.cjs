@@ -14,11 +14,7 @@ for(const [file,hash] of Object.entries(recipe.files)){
 }
 const app=JSON.parse(fs.readFileSync(path.join(appRoot,'app.json'))),pkg=JSON.parse(fs.readFileSync(path.join(appRoot,'package.json')));
 if(app.expo.ios.bundleIdentifier!=='ai.aglit.mobile'||pkg.version!==recipe.version||app.expo.version!==recipe.version||String(app.expo.ios.buildNumber)!==recipe.build)throw Error('Unsigned version mismatch');
-// The Xcode launcher bypasses RN's shell wrapper, so retain the same upstream
-// module/dependency cache configuration that wrapper normally supplies.
-const reactNativeCacheConfig=path.join(path.dirname(require.resolve('react-native/package.json')),'scripts/xcode/ccache.conf');
-if(!fs.statSync(reactNativeCacheConfig).isFile())throw Error('React Native compiler cache configuration missing');
-const env={...process.env,CCACHE_CONFIGPATH:reactNativeCacheConfig,LANG:'en_US.UTF-8',LC_ALL:'en_US.UTF-8',EXPO_NO_DOTENV:'1',CCACHE_BASEDIR:root};
+const env={...process.env,LANG:'en_US.UTF-8',LC_ALL:'en_US.UTF-8',EXPO_NO_DOTENV:'1',CCACHE_BASEDIR:root};
 for(const key of Object.keys(env))if(/^(APPLE_|ASC_|APP_STORE_CONNECT_|CSC_|ANDROID_KEY)/.test(key))throw Error('Signing material is forbidden in the unsigned compiler environment');
 const run=(cmd,args,cwd=appRoot,childEnv=env)=>{
  const stage=cmd==='pod'?'pods-install':cmd==='xcodebuild'?(args.includes('Pods/Pods.xcodeproj')?'compile-pods':'compile-app'):null;
@@ -37,20 +33,33 @@ require('../../../scripts/mobile/ios-scene-lifecycle.cjs').validateSource({iosRo
 const compilerCache=require('./ios-native-compiler-cache.cjs').acquireCompilerCache(path.join(appRoot,'ios'),env,recipe.compiledResources||null);
 let nativeIdentity;
 try {
+const nativeCacheArguments=compilerCache.nativeCacheArguments();
+const usesNativeCache=nativeCacheArguments.length>0;
+if(usesNativeCache){
+ env.USE_CCACHE='0';
+ console.log('Using native Xcode compilation cache');
+}else{
+ if(env.USE_CCACHE!=='1')throw Error('Unsigned compiler cache must be enabled');
+ // The launcher bypasses React Native's wrapper and inherits its cache configuration.
+ const reactNativeCacheConfig=path.join(path.dirname(require.resolve('react-native/package.json')),'scripts/xcode/ccache.conf');
+ if(!fs.statSync(reactNativeCacheConfig).isFile())throw Error('React Native compiler cache configuration missing');
+ env.CCACHE_CONFIGPATH=reactNativeCacheConfig;
+}
 require('../../../scripts/mobile/prepare-build-source.cjs').prepareBuildSource(root,{bundleOutput:path.join(path.dirname(output),'bundle-preflight')});
 fs.writeFileSync(path.join(output,'required-components.json'),JSON.stringify(compilerCache.requiredComponents)+'\n',{flag:'wx',mode:0o600});
 run('pod',['install','--deployment'],path.join(appRoot,'ios'));
 const compiledResources=recipe.compiledResources?require('../../../scripts/deploy/ios-compiled-resources.cjs').applyCompiledResources(root,recipe.source,recipe.compiledResources,env):null;
-if(env.USE_CCACHE!=='1')throw Error('Unsigned compiler cache must be enabled');
 nativeIdentity=require('./ios-unsigned-build-identity.cjs').prepareUnsignedBuildIdentity(path.join(appRoot,'ios'),recipe.version,recipe.build);
-run('ccache',['--zero-stats']);
-run('ccache',['--show-stats','--verbose']);
+if(!usesNativeCache){
+ run('ccache',['--zero-stats']);
+ run('ccache',['--show-stats','--verbose']);
+}
 const archive=path.join(output,'AglitAI.xcarchive');
 // Keep scratch job-owned but at a stable relative path under CCACHE_BASEDIR.
 // External per-job receipt paths otherwise become different compiler inputs.
 const derived=compilerCache.directory;
 console.log('Native intermediate cache for selected Xcode/device SDK: '+derived);
-const buildPaths=['SYMROOT='+path.join(derived,'Build/Products'),'OBJROOT='+path.join(derived,'Build/Intermediates.noindex'),'ARCHS=arm64','ONLY_ACTIVE_ARCH=NO','OTHER_CFLAGS=$(inherited) -fdebug-compilation-dir=.','OTHER_CPLUSPLUSFLAGS=$(inherited) -fdebug-compilation-dir=.'];
+const buildPaths=[...nativeCacheArguments,'SYMROOT='+path.join(derived,'Build/Products'),'OBJROOT='+path.join(derived,'Build/Intermediates.noindex'),'ARCHS=arm64','ONLY_ACTIVE_ARCH=NO','OTHER_CFLAGS=$(inherited) -fdebug-compilation-dir=.','OTHER_CPLUSPLUSFLAGS=$(inherited) -fdebug-compilation-dir=.'];
 const signing=['CODE_SIGNING_ALLOWED=NO','CODE_SIGNING_REQUIRED=NO','CODE_SIGN_IDENTITY='];
 run('xcodebuild',['build','-jobs','1','-project','Pods/Pods.xcodeproj','-target','Pods-AglitAI','-configuration','Release','-sdk','iphoneos',...buildPaths,...signing,'COMPILER_INDEX_STORE_ENABLE=NO','CLANG_INDEX_STORE_ENABLE=NO'],path.join(appRoot,'ios'));
 run('xcodebuild',['build','-showBuildTimingSummary','-jobs','1','-project','AglitAI.xcodeproj','-target','AglitAI',...buildPaths,...nativeIdentity.buildArguments,'-configuration','Release','-sdk','iphoneos',...signing,'COMPILER_INDEX_STORE_ENABLE=NO','CLANG_INDEX_STORE_ENABLE=NO','APS_ENVIRONMENT=production','AppIdentifierPrefix='+recipe.prefix+'.','DEVELOPMENT_TEAM=8DVJD3J343','ENTRY_FILE='+path.join(appRoot,'index.js')],path.join(appRoot,'ios'));
@@ -59,7 +68,7 @@ require('./ios-device-product-archive.cjs').assembleDeviceProductArchive(
 );
 console.log('Assembled unsigned device-product archive from fresh Xcode build outputs');
 
-run('ccache',['--show-stats','--verbose']);
+if(!usesNativeCache)run('ccache',['--show-stats','--verbose']);
 const application=path.join(archive,'Products/Applications/AglitAI.app');
 if(fs.existsSync(path.join(application,'_CodeSignature')))throw Error('Unsigned compiler unexpectedly signed the app');
 if(compiledResources){

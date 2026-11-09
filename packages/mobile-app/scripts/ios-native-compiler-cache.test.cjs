@@ -27,3 +27,27 @@ macTest('a symlinked cache ancestor is refused',()=>{const f=fixture();try{fs.mk
 macTest('changed lock bytes stay protected on close',()=>{const f=fixture();try{const cache=f.api.acquireCompilerCache(f.a),owner=path.join(f.root,'.compiler-lock/owner.json');fs.writeFileSync(owner,'changed');assert.throws(()=>cache.close(),/owner changed/);assert.equal(fs.readFileSync(owner,'utf8'),'changed');}finally{f.clean();}});
 
 macTest('an existing legacy compiler reservation cannot be bypassed by the shared pool',()=>{const f=fixture();try{const legacy=path.join(f.a,'build/local-compiler/.compiler-lock');fs.mkdirSync(legacy,{recursive:true,mode:0o700});fs.writeFileSync(path.join(legacy,'owner.json'),'original');assert.throws(()=>f.api.acquireCompilerCache(f.a),/source-local compiler owner must settle/);assert.equal(fs.existsSync(f.root),false);assert.equal(fs.readFileSync(path.join(legacy,'owner.json'),'utf8'),'original');}finally{f.clean();}});
+
+macTest('Xcode CAS reuses a bounded private toolchain path and refuses links',()=>{const f=fixture();try{
+ const first=f.api.acquireCompilerCache(f.a);
+ const args=first.nativeCacheArguments();
+ const dir=path.join(first.directory,'CompilationCache.noindex');
+ assert(args.includes('COMPILATION_CACHE_ENABLE_CACHING=YES'));
+ assert(args.includes('COMPILATION_CACHE_LIMIT_SIZE=5368709120'));
+ assert(args.includes('COMPILATION_CACHE_CAS_PATH='+dir));
+ assert.equal(fs.lstatSync(dir).mode & 0o777,0o700);
+ first.close();
+ const second=f.api.acquireCompilerCache(f.b);
+ assert.deepEqual(second.nativeCacheArguments(),args);
+ fs.rmdirSync(dir);
+ fs.symlinkSync(f.a,dir);
+ assert.throws(()=>second.nativeCacheArguments(),/owned native compiler directory/);
+ second.close();
+}finally{f.clean();}});
+
+macTest('older Xcode keeps the ccache path',()=>{const f=fixture();try{
+ f.version('Xcode 16.4');
+ const cache=f.api.acquireCompilerCache(f.a);
+ assert.deepEqual(cache.nativeCacheArguments(),[]);
+ cache.close();
+}finally{f.clean();}});
