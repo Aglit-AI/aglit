@@ -116,6 +116,54 @@ function developmentRoot(): string {
  }
  throw Error('Executing watched development entry is unavailable.');
 }
+// A reused source slot may contain byte-identical worker payloads under a newer
+// build header. Reopen only the ORIGINAL committed activation, never relabel it.
+async function holdReusedDevelopmentController(candidate:ControllerCandidate,actual:ControllerCandidate['manifest'],root:string,executingRoot:string){
+ if(!['darwin','win32'].includes(process.platform)||candidate.root!==root||actual.files.length!==5||
+    JSON.stringify({...actual,sourceCommit:candidate.manifest.sourceCommit,createdAt:candidate.manifest.createdAt})!==JSON.stringify(candidate.manifest))
+  throw Error('Source controller manifest changed.');
+ const receipt=require('../../../../shared/computer-use-development.cjs').readComputerUseDevelopment();
+ const stateRoot=path.join(receipt.profile,'pipelines'),selectionFile=path.join(stateRoot,'controller-selection.json'),catalogFile=path.join(stateRoot,'state.json');
+ for(const file of [stateRoot,selectionFile,catalogFile]){
+  const stat=fs.lstatSync(file);
+  if(fs.realpathSync(file)!==file||stat.isSymbolicLink()||process.platform!=='win32'&&(stat.uid!==process.getuid?.()||(stat.mode&0o077)))throw Error('Private original source selection required.');
+ }
+ const authority=process.platform==='win32'?await holdPrivateFiles(receipt.profile,[selectionFile,catalogFile],receipt.profile):holdPosixFiles([selectionFile,catalogFile]);let physical:{assertCurrent():void;close():Promise<void>|void}|undefined,transferred=false;
+ try{
+  const selectionBytes=fs.readFileSync(selectionFile),catalogBytes=fs.readFileSync(catalogFile);
+  const selected=boundedJson(selectionFile),catalog=boundedJson(catalogFile);authority.assertCurrent();
+  const binding=selected.activation,pid=selected.occurrence?.pid,selectedRoot=selected.candidate?.root;
+  const sourceGeneration=(value:unknown)=>{
+   if(typeof value!=='string'||!path.isAbsolute(value)||path.normalize(value)!==value)return false;
+   const parts=path.relative(receipt.root,value).split(path.sep);
+   return parts.length===4&&parts[0]==='watched-generations'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(parts[1])&&parts[2]==='desktop-app'&&parts[3]==='electron';
+  };
+  const assertOriginalRoot=()=>{if(selectedRoot!==root){try{fs.lstatSync(selectedRoot);throw Error('Original source controller root is still present.');}catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}}};
+  if(selected.version!==1||selected.phase!=='ready'||!sourceGeneration(root)||!sourceGeneration(selectedRoot)||
+     selectedRoot!==root&&root!==executingRoot||
+     JSON.stringify(validateManifest(selected.candidate.manifest))!==JSON.stringify(candidate.manifest)||
+     !Number.isSafeInteger(pid)||pid<2||typeof selected.occurrence?.birth!=='string'||!selected.occurrence.birth||
+     !binding||binding.version!==1||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(binding.id||'')||
+     binding.manifestSha256!==crypto.createHash('sha256').update(JSON.stringify(candidate.manifest)).digest('hex')||
+     !/^[a-f0-9]{64}$/.test(binding.previousStateSha256||'')||JSON.stringify(catalog.controllerActivation)!==JSON.stringify(binding)||Object.hasOwn(catalog,'controllerDrain'))
+   throw Error('Exact original ready source controller activation required.');
+  const assertAuthority=()=>{
+   authority.assertCurrent();assertOriginalRoot();
+   if(!fs.readFileSync(selectionFile).equals(selectionBytes)||!fs.readFileSync(catalogFile).equals(catalogBytes))throw Error('Original source controller activation changed.');
+   try{process.kill(pid,0);throw Error('Original source controller still lives.');}catch(error){if((error as NodeJS.ErrnoException).code!=='ESRCH')throw error;}
+  };
+  assertAuthority();
+  const members=[...actual.files.map(file=>path.join(root,file.path)),path.join(root,'pipeline-controller-manifest.json'),...(root===executingRoot?[path.join(root,'main.js')]:[])];
+  physical=process.platform==='win32'?await holdPublicFiles(path.dirname(root),members):holdPosixFiles(members);
+  if(JSON.stringify(validateManifest(boundedJson(path.join(root,'pipeline-controller-manifest.json'))))!==JSON.stringify(actual))throw Error('Source controller manifest changed.');
+  physical.assertCurrent();verifyManifest(root,candidate.manifest,{nativeCustody:physical});
+  const files=physical;let admissionComplete=false,closed=false;
+  const assertCurrent=()=>{if(closed)throw Error('Source controller custody closed.');files.assertCurrent();if(!admissionComplete)assertAuthority();};
+  const result={assertCurrent,async completeAdmission(){assertCurrent();await authority.close();admissionComplete=true;},async close(){if(closed)return;closed=true;try{await files.close();}finally{if(!admissionComplete)await authority.close();}}};
+  assertCurrent();transferred=true;return result;
+ }finally{if(!transferred){try{await physical?.close();}finally{await authority.close();}}}
+}
+
 export async function holdDevelopmentControllerGenerationFiles(candidate:ControllerCandidate) {
  const executingRoot=developmentRoot(),root=fs.realpathSync(candidate.root);
  let selectionCustody: {assertCurrent():void;close():Promise<void>|void}|undefined;
@@ -143,7 +191,7 @@ export async function holdDevelopmentControllerGenerationFiles(candidate:Control
     throw Error('Exact original source controller selection required.');
   }
   const actual=validateManifest(boundedJson(path.join(root,'pipeline-controller-manifest.json')));
-  if(JSON.stringify(actual)!==JSON.stringify(candidate.manifest))throw Error('Source controller manifest changed.');
+  if(JSON.stringify(actual)!==JSON.stringify(candidate.manifest))return await holdReusedDevelopmentController(candidate,actual,root,executingRoot);
   const files=[...actual.files.map(file=>path.join(root,file.path)),path.join(root,'pipeline-controller-manifest.json'),...(root===executingRoot?[path.join(root,'main.js')]:[])];
   const custody=process.platform==='win32'
    ? await holdPublicFiles(path.dirname(root),files) as {assertCurrent():void;close():Promise<void>}

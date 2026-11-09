@@ -1,5 +1,5 @@
-import { useAgentSettingsDeviceId } from './agent-settings-action';
-import { modelProxyAction as executeModelProxyAction } from '../setup/model-proxy-action';
+import { useAgentSettingsAction, useAgentSettingsDeviceId } from './agent-settings-action';
+import { saveModelSelection } from '../setup/model-selection-persistence';
 import { ExistingModelsLoginLink } from './ExistingModelsLoginLink';
 import { AccountApiKeySettings } from '../setup/AdvancedApiKeySettings';
 import { ProviderSetupDialog } from '../setup/ProviderSetupDialog';
@@ -18,7 +18,7 @@ function DesktopAgentModelsSettings({ employeeId, providerSettings }: {
   providerSettings?: ApiAgent['providerSettings'];
 }) {
   const deviceId = useAgentSettingsDeviceId();
-  const modelProxyAction = (args: Parameters<typeof executeModelProxyAction>[0]) => executeModelProxyAction(args,deviceId);
+  const agentSettingsAction = useAgentSettingsAction();
   const [accountRevision, setAccountRevision] = useState(0);
   const [accountsOpen, setAccountsOpen] = useState(false);
   const localDesktop = !deviceId && !getRemoteRuntime().enabled && typeof window !== 'undefined' && typeof (window as unknown as { electronAPI?: { invoke?: unknown } }).electronAPI?.invoke === 'function';
@@ -43,20 +43,20 @@ function DesktopAgentModelsSettings({ employeeId, providerSettings }: {
     setReady(false);
     setValid(false);
     setError(null);
-    void modelProxyAction({model_action:'catalog',employee_id:employeeId}).then(({catalog_result:result}) => {
+    void agentSettingsAction('overview',employeeId).then(({agent}) => {
       if (!current) return;
-      const savedModelProviders = [...new Set(result.catalog?.models.filter(value => value.id === result.settings.model).map(value => value.provider) ?? [])];
-      setProvider((result.settings.provider ?? (savedModelProviders.length === 1 ? savedModelProviders[0] : null)) as Provider | null);
-      setProxySettingsSupported(typeof result.proxyingEnabled==='boolean');
-      setUseModelProxy(result.settings.useModelProxy===true);
-      setModel(result.settings.model ?? '');
-      setConnectionId(result.settings.connectionId ?? null);
-      setAccountSelectionSupported(Array.isArray(result.accounts));
+      const settings = agent.providerSettings;
+      setProvider(settings?.chatProvider ?? null);
+      setProxySettingsSupported(true);
+      setUseModelProxy(settings?.useModelProxy === true);
+      setModel(settings?.chatModel ?? '');
+      setConnectionId(settings?.chatEndpointId || null);
+      setAccountSelectionSupported(true);
       setReady(true);
     }).catch(() => { if (current) setError('Couldn’t load model settings. Try again.'); })
       .finally(() => clearTimeout(timeout));
     return () => { current = false; clearTimeout(timeout); controller.abort(); };
-  }, [employeeId, attempt]);
+  }, [employeeId, attempt, agentSettingsAction]);
 
   const save = async () => {
     if (!ready || !valid || !provider || !model || saving) return;
@@ -64,15 +64,9 @@ function DesktopAgentModelsSettings({ employeeId, providerSettings }: {
     setError(null);
     setMessage(null);
     try {
-      const result = await modelProxyAction({model_action:'select',employee_id:employeeId,provider,model_id:model,
-        ...(proxySettingsSupported?{use_model_proxy:useModelProxy}:{}),...(accountSelectionSupported?{connection_id:connectionId}:{})});
-      if (!result.success) throw new Error('Couldn’t save model settings.');
-      const { catalog_result: confirmed } = await modelProxyAction({model_action:'catalog',employee_id:employeeId});
-      if (!confirmed?.success || confirmed.settings.provider !== provider || confirmed.settings.model !== model ||
-          proxySettingsSupported && (confirmed.settings.useModelProxy === true) !== useModelProxy ||
-          accountSelectionSupported && (confirmed.settings.connectionId ?? null) !== (connectionId ?? null)) {
-        throw new Error('Model settings could not be confirmed. Reopen settings to check the saved selection.');
-      }
+      await saveModelSelection(employeeId,{provider,model,
+        ...(proxySettingsSupported ? {useModelProxy} : {}),
+        ...(accountSelectionSupported ? {connectionId} : {})},deviceId);
       setMessage('Model saved for chats.');
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Couldn’t save model settings.');
