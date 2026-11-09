@@ -68,17 +68,24 @@ export function folderSyncStorage(ref: LocalComputerRef, current: () => void = (
       if (!kind.exists) return { error: { code: 'ENOENT', message: 'Sync file does not exist' } };
       if (kind.isDirectory) throw Error('Bounded sync read required');
       const file = new File(target), before = file.info(); admit();
-      const handle = file.open();
-      try {
-        admit();
-        if (handle.size !== before.size) throw Error('Sync file changed during read');
-        handle.offset = Number(value.offset);
-        const data = handle.readBytes(Number(value.length));
-        const after = file.info(); admit();
-        if (handle.size !== before.size || before.size !== after.size || before.modificationTime !== after.modificationTime ||
-            data.length !== Math.min(Number(value.length), Math.max(0, (before.size ?? 0) - Number(value.offset)))) throw Error('Sync file changed during read');
-        return { data: remoteSessionBytesToBase64(data) };
-      } finally { handle.close(); }
+      // Expo open() requires write permission. Its readonly whole-file API is
+      // bounded here by the existing request limit or the canonical block size.
+      const whole = (before.size ?? Infinity) <= CHUNK ||
+        /\/blocks\/[a-f0-9]{64}$/.test(value.path as string) && (before.size ?? Infinity) <= 64 * 1024;
+      let data: Uint8Array;
+      if (whole) {
+        const snapshot = file.bytesSync(); admit();
+        if (snapshot.length !== before.size) throw Error('Sync file changed during read');
+        data = snapshot.slice(Number(value.offset), Number(value.offset) + Number(value.length));
+      } else {
+        // Large metadata/user files retain the original bounded readonly path.
+        const encoded = await FS.readAsStringAsync(target, { encoding: FS.EncodingType.Base64, position: Number(value.offset), length: Number(value.length) }); admit();
+        data = bytes(encoded);
+      }
+      const after = file.info(); admit();
+      if (before.size !== after.size || before.modificationTime !== after.modificationTime ||
+          data.length !== Math.min(Number(value.length), Math.max(0, (before.size ?? 0) - Number(value.offset)))) throw Error('Sync file changed during read');
+      return { data: remoteSessionBytesToBase64(data) };
     }
     const info = await FS.getInfoAsync(target); admit();
     if (value.method === 'create') {
