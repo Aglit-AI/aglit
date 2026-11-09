@@ -28,6 +28,12 @@ function remote() {
 }
 const foreground = () => document.visibilityState !== 'hidden' && (window as Window & { __AGLIT_MOBILE_APP_STATE__?: string }).__AGLIT_MOBILE_APP_STATE__ === 'active';
 function scoped(folder: PhoneFolder) { return isMobileNativeRuntimeView() ? !!folder.source : folder.source?.device_id === getRemoteDeviceId(); }
+function knownProject(folders: PhoneFolder[], folder: Folder) {
+  const connection = folder.connection;
+  return Boolean(connection && folders.some(item => folder.account_group_id && item.account_group_id === folder.account_group_id ||
+    item.source?.device_id === connection.device_id && item.source.folder_id === folder.id &&
+    item.source.employee_id === connection.employee_id && item.source.identity_fingerprint === connection.identity_fingerprint && item.team_id === folder.team_id));
+}
 class PhoneSync {
   private timer?: ReturnType<typeof setTimeout>;
   private pending?: Promise<void>;
@@ -80,16 +86,28 @@ class PhoneSync {
   }
   private check() { if (this.closed || getMobileComputersBridge() !== this.bridge) throw Error('Phone synchronization is unavailable'); }
   async list(employeeId: string) { this.check(); return (await this.engine.list(this.scope(employeeId))).filter(folder => scoped(folder)); }
-  async add(employeeId: string, folder: Folder, run = true) {
+  private sourceFor(employeeId: string, folder: Folder) {
     this.check(); const native = isMobileNativeRuntimeView(), target = native ? null : remote();
     if (!folder.enabled) throw Error('Resume this folder on the computer before syncing it to your phone');
     const connection = folder.connection;
     if (!connection || connection.employee_id !== employeeId || connection.folder_id !== folder.id || target && (connection.device_id !== target.deviceId || connection.identity_fingerprint !== target.fingerprint)) throw Error('Update the connected computer and refresh its verified folder settings');
-    const scope = this.scope(native ? mobileNativeRuntimeEmployeeId()! : employeeId);
+    return connection;
+  }
+  private async configurationFolders(scope: MobileFolderSyncScope) {
+    this.check();
+    if (scope.ownerId !== this.ownerId || scope.deviceId !== this.deviceId) throw Error('Foreign phone configuration denied');
+    const records = await this.engine.records(); this.check();
+    const selected = records.filter(record => record.employeeId === scope.employeeId &&
+      record.scope.ownerId === scope.ownerId && record.scope.employeeId === scope.employeeId);
+    if (selected.some(record => record.scope.deviceId !== scope.deviceId)) throw Error('Phone configuration belongs to another device');
+    return selected.map(record => record.folder);
+  }
+  async add(employeeId: string, folder: Folder, run = true) {
+    const connection = this.sourceFor(employeeId, folder), scope = this.scope(employeeId);
     let added = false;
     await this.mutateConfiguration(async () => {
-      const before = await this.engine.list(scope);
-      if (before.some(item => folder.account_group_id && item.account_group_id === folder.account_group_id || item.source?.device_id === connection.device_id && item.source.folder_id === folder.id && item.source.employee_id === connection.employee_id && item.source.identity_fingerprint === connection.identity_fingerprint && item.team_id === folder.team_id)) return;
+      const before = await this.configurationFolders(scope);
+      if (knownProject(before,folder)) return;
       await this.engine.configure(scope, [...before.map(configuration), { id: crypto.randomUUID(), name: folder.name, enabled: true, role: 'follow', excludes: folder.excludes, ...(folder.account_group_id ? { account_group_id: folder.account_group_id } : {}), ...(folder.team_id ? { team_id: folder.team_id } : {}),
         source: { device_id: connection.device_id, employee_id: connection.employee_id, folder_id: connection.folder_id, identity_fingerprint: connection.identity_fingerprint },
       }]);
@@ -105,14 +123,9 @@ class PhoneSync {
   async configure(employeeId: string, folderId: string, enabled: boolean | null) {
     this.check(); const scope = this.scope(employeeId);
     const folders = (await this.mutateConfiguration(async () => {
-      // Configuration needs fresh admitted records, not every project's potentially
-      // large receipt. Core still authorizes and validates the complete mutation.
-      const records = await this.engine.records(); this.check();
-      const before = records.filter(record => record.employeeId === scope.employeeId &&
-        record.scope.ownerId === scope.ownerId && record.scope.employeeId === scope.employeeId);
-      if (before.some(record => record.scope.deviceId !== scope.deviceId)) throw Error('Phone configuration belongs to another device');
-      return this.engine.configure(scope, before.filter(record => enabled !== null || record.folder.id !== folderId)
-        .map(({ folder }) => ({ ...configuration(folder), enabled: folder.id === folderId ? enabled! : folder.enabled })));
+      const before = await this.configurationFolders(scope);
+      return this.engine.configure(scope, before.filter(folder => enabled !== null || folder.id !== folderId)
+        .map(folder => ({ ...configuration(folder), enabled: folder.id === folderId ? enabled! : folder.enabled })));
     })).filter(scoped);
     this.check();
     events.dispatchEvent(new CustomEvent<PhoneSyncChange>('change', { detail: { employeeId, folders } }));
@@ -131,7 +144,7 @@ class PhoneSync {
         value.updates.set(record.folder.id, shared);
       }
       for (const { scope, updates } of scopes.values()) {
-        const folders = await this.engine.list(scope);
+        const folders = await this.configurationFolders(scope);
         await this.engine.configure(scope, folders.map(folder => {
           const shared = updates.get(folder.id);
           return { ...configuration(folder), ...(shared ? { name: shared.name, excludes: shared.excludes } : {}) };
@@ -153,15 +166,19 @@ class PhoneSync {
       const job = Promise.resolve().then(async () => {
         this.check();
         if (foreground()) await this.engine.run(record.scope, record.folder.id);
-      }).catch(() => { /* Preserve saved bytes and retry through the normal wake. */ }).finally(async () => {
-        let more = false;
-        try { more = (await this.engine.list(record.scope)).some(folder => folder.id === record.folder.id && folder.enabled && folder.status === 'pending'); } catch { /* An account change revokes the old service. */ }
+      }).catch(() => { /* Preserve saved bytes and retry through the normal wake. */ }).finally(() => {
+        // Core.run is finished: release this slot before any UI status reads.
         this.transferJobs.delete(key);
-        if (!this.closed) {
-          events.dispatchEvent(new Event('change'));
-          if (this.pending) this.rerunRequested = true;
-          else this.schedule(more ? 1000 : 30000);
-        }
+        if (this.closed) return;
+        events.dispatchEvent(new Event('change'));
+        if (this.pending) this.rerunRequested = true;
+        else this.schedule(30000);
+        // Status is only a read-only hint for an earlier partial-transfer wake.
+        // It must not keep another project's transfer slot occupied.
+        void this.engine.list(record.scope).then(folders => {
+          this.check();
+          if (folders.some(folder => folder.id === record.folder.id && folder.enabled && folder.status === 'pending')) this.schedule(1000);
+        }).catch(() => {});
       });
       this.transferJobs.set(key, job);
     }
@@ -188,8 +205,10 @@ class PhoneSync {
           input:{employeeId},signal:AbortSignal.timeout(20000),
         });
         this.check();
+        const configured = await this.configurationFolders(this.scope(employeeId));
         for (const folder of source.folders) if (folder.enabled && folder.account_group_id && folder.connection) {
-          await this.add(folder.connection.employee_id,folder,false);
+          this.sourceFor(folder.connection.employee_id,folder);
+          if (!knownProject(configured,folder)) await this.add(folder.connection.employee_id,folder,false);
         }
         const ready: { record: MobileFolderSyncRecord; shared: Folder }[] = [];
         for (const record of await this.engine.records()) {
@@ -218,9 +237,11 @@ class PhoneSync {
         });
         const after = remote();
         if (after.deviceId !== target.deviceId || after.email !== target.email || after.fingerprint !== target.fingerprint) throw Error('Synchronization connection changed');
+        const configured = await this.configurationFolders(this.scope(installed));
         for (const folder of preferences.folders) {
           if (!folder.account_group_id || !folder.enabled) continue;
-          await this.add(installed,folder,false);
+          this.sourceFor(installed,folder);
+          if (!knownProject(configured,folder)) await this.add(installed,folder,false);
         }
       }
       const settings = new Map<string, RuntimeApi.FolderSyncSettings>();
