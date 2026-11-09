@@ -13,7 +13,9 @@ type SyncStorageDiagnostics = {total:SyncStorageCounts;operations:Record<string,
 type SyncCapabilities = {modulePresent:boolean;replaceFunctionPresent:boolean;storageSyncedFilesPresent:boolean;computerRefPresent:boolean};
 type FilesListing = {stage:'started'|'complete'|'failed';pathClass:'home'|'root'|'drive'|'other';storageSyncedFilesPresent:boolean;resultDriveIncluded?:boolean;count:number;phases:Record<string,number>;at:number};
 type FilesConsumer = {stage:'started'|'complete'|'discarded'|'failed'|'rendered';pathClass:'home'|'root'|'drive'|'other';count:number;driveIncluded:boolean;at:number};
-const latest: {memoryRetrieval?:Record<string,unknown>;filesConsumer?:FilesConsumer;filesListing?:FilesListing;memoryPublication?:Record<string,unknown>;syncCapabilities?:(SyncCapabilities & {count:number;at:number});syncStorage?:SyncStorageDiagnostics;memoryObservation?:{stage:string;available:boolean;count:number;at:number};memoryStatus?:Record<string,unknown>;providerFailure?: {method:string;code:number|null;reason:string;count:number;at:number};projectCatalog?: ProjectCatalog;gates?: Gates; selection?: Selection & {at:number}; operations?: Record<string,{status:number;count:number;error:string;at:number}>; peerInventory?: Record<string,{success:number;failed:number;status:number;code:string;folders?:number;registered?:number;at:number}>; turn?: {run:number;phase:string;elapsedMs:number;phaseMs:number;at:number}; bridge?: Record<string,boolean>; sync?: {phase:string;at:number}} = {};
+type SyncReadKind='block'|'state'|'source'|'other';
+type SyncReadRoute='snapshot'|'legacy';
+const latest: {syncReads?:{implementation:string;calls:number;failed:number;elapsedMs:number;maxMs:number;kinds:Record<string,number>;routes:Record<string,number>;at:number};memoryRetrieval?:Record<string,unknown>;filesConsumer?:FilesConsumer;filesListing?:FilesListing;memoryPublication?:Record<string,unknown>;syncCapabilities?:(SyncCapabilities & {count:number;at:number});syncStorage?:SyncStorageDiagnostics;memoryObservation?:{stage:string;available:boolean;count:number;at:number};memoryStatus?:Record<string,unknown>;providerFailure?: {method:string;code:number|null;reason:string;count:number;at:number};projectCatalog?: ProjectCatalog;gates?: Gates; selection?: Selection & {at:number}; operations?: Record<string,{status:number;count:number;error:string;at:number}>; peerInventory?: Record<string,{success:number;failed:number;status:number;code:string;folders?:number;registered?:number;at:number}>; turn?: {run:number;phase:string;elapsedMs:number;phaseMs:number;at:number}; bridge?: Record<string,boolean>; sync?: {phase:string;at:number}} = {};
 let pending = Promise.resolve();
 function persist() {
   if (Application.applicationId !== 'ai.aglit.mobile.dev' || !FileSystem.cacheDirectory) return;
@@ -177,6 +179,17 @@ export function recordNativeSyncStorage(operation:'stat'|'list'|'mkdir'|'read'|'
   counts[phase]=Math.min(10000,counts[phase]+1);
   value.lastOperation=operation;value.lastPhase=phase;value.at=Date.now();
   // File scans can produce many events; retain counters without queuing one disk write per event.
+  if(!syncStoragePersistTimer)syncStoragePersistTimer=setTimeout(()=>{syncStoragePersistTimer=undefined;persist();},250);
+}
+
+/** Fixed bounded-read timings only; no paths, names, identities or bytes. */
+export function recordNativeSyncRead(kind:SyncReadKind,route:SyncReadRoute,elapsedMs:number,failed:boolean) {
+  if(Application.applicationId!=='ai.aglit.mobile.dev'||!['block','state','source','other'].includes(kind)||
+    !['snapshot','legacy'].includes(route)||!Number.isSafeInteger(elapsedMs)||elapsedMs<0||elapsedMs>120000)return;
+  const value=latest.syncReads??={implementation:'bounded-readonly-v1',calls:0,failed:0,elapsedMs:0,maxMs:0,kinds:{},routes:{},at:Date.now()};
+  value.calls=Math.min(1000000,value.calls+1);value.failed=Math.min(1000000,value.failed+(failed?1:0));
+  value.elapsedMs=Math.min(Number.MAX_SAFE_INTEGER,value.elapsedMs+elapsedMs);value.maxMs=Math.max(value.maxMs,elapsedMs);
+  value.kinds[kind]=Math.min(1000000,(value.kinds[kind]??0)+1);value.routes[route]=Math.min(1000000,(value.routes[route]??0)+1);value.at=Date.now();
   if(!syncStoragePersistTimer)syncStoragePersistTimer=setTimeout(()=>{syncStoragePersistTimer=undefined;persist();},250);
 }
 
