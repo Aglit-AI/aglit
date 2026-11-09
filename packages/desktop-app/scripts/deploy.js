@@ -2093,6 +2093,9 @@ async function packageInstallers({ noSign = false, version = '', standardArchive
   fs.mkdirSync(releaseDir, { recursive: true, mode: 0o700 });
 
   const env = { ...process.env };
+  // The pinned builder maps normal to ZIP level 7 and NSIS payload level 9.
+  // Use fast lossless compression without changing either archive format.
+  if (githubRelease && platform === 'win32') env.ELECTRON_BUILDER_COMPRESSION_LEVEL = '1';
   if (managedVmShell) env.APPLE_SKIP_NOTARIZE = '1';
   else if (githubRelease && !noSign) delete env.APPLE_SKIP_NOTARIZE;
   if (noSign) {
