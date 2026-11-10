@@ -32,9 +32,17 @@ function descriptor(value) {
   for (const [index, item] of value.chunks.entries()) need(item.version === base + '.part-' + String(index).padStart(2, '0') && item.installName === name + '-part-' + String(index).padStart(2, '0'), 'NPM_RUNTIME_PART_SEQUENCE');
   return value;
 }
+const windowsStagingCustodyKind = 'aglit-windows-staging-build-custody-v1';
+function runtimeEvidence(value) {
+  if (value?.kind !== windowsStagingCustodyKind) return release.parseReceipt(value);
+  need(value.package === 'desktop-app' && value.platform === 'win' &&
+    environmentName(value.aglitDesktopEnvironment) === 'staging', 'NPM_RUNTIME_STAGING_BUILD_CUSTODY');
+  release.parseReceipt({...value, kind: 'aglit-github-release-v1'});
+  return Object.freeze(value);
+}
 function qualification(value) {
   need(release.fields(value, qualificationRule), 'NPM_RUNTIME_QUALIFICATION');
-  const receipt = release.parseReceipt(value.inspection);
+  const receipt = runtimeEvidence(value.inspection);
   need(receipt.package === 'desktop-app' && receipt.platform === value.platform && receipt.sourceCommit === value.sourceCommit && [runtimeVersion(receipt.version, receipt.platform, undefined, receipt.aglitDesktopEnvironment), runtimeVersion(receipt.version, receipt.platform, value.sourceCommit, receipt.aglitDesktopEnvironment)].includes(value.runtimeVersion) && (!receipt.windowsSigningPolicy || receipt.platform === 'win' && receipt.windowsSigningPolicy === 'unsigned-user-accepted'), 'NPM_RUNTIME_NATIVE_INSPECTION');
   environmentName(value.aglitDesktopEnvironment);
   need(JSON.stringify(value.aglitDesktopEnvironment) === JSON.stringify(receipt.aglitDesktopEnvironment), 'NPM_RUNTIME_INSPECTION_ENVIRONMENT');
@@ -44,4 +52,4 @@ function qualification(value) {
   for (const [index, item] of value.packages.slice(0, -1).entries()) need(item.version === value.runtimeVersion + '.part-' + String(index).padStart(2, '0'), 'NPM_RUNTIME_QUALIFIED_PARTS');
   return value;
 }
-module.exports = {descriptor, qualification, platformKey, runtimeVersion, runtimeTag, descriptorVersion, environmentName};
+module.exports = {descriptor, qualification, runtimeEvidence, windowsStagingCustodyKind, platformKey, runtimeVersion, runtimeTag, descriptorVersion, environmentName};

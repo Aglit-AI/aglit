@@ -6,7 +6,7 @@
   "required": ["kind", "package", "platform", "version", "sourceCommit", "assets"],
   "properties": {
     "aglitDesktopEnvironment": {"$ref": "desktop-release-environment.schema.json"},
-    "kind": {"const": "aglit-github-release-v1"},
+    "kind": {"enum": ["aglit-github-release-v1", "aglit-windows-staging-build-custody-v1"]},
     "package": {"enum": ["host-app", "desktop-app"]},
     "platform": {"enum": ["mac", "win"]},
     "version": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"},

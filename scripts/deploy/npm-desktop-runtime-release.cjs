@@ -1,5 +1,5 @@
 'use strict';
-// Native build authority and inspection precede every byte admitted to npm.
+// Native build authority and channel-specific qualification precede npm writes.
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os'), crypto = require('node:crypto');
 const {execFile, execFileSync, spawnSync} = require('node:child_process');
 const files = require('./package-receipt-files.cjs');
@@ -336,7 +336,36 @@ function runtimeBase(context) {
 function selectedRuntimeVersion(context) {
   return contract.runtimeVersion(context.built.version,context.built.platform,undefined,context.built.aglitDesktopEnvironment);
 }
-async function prepare(context, retainedOnly = false) {
+async function stagingBuildEvidence(context) {
+  const built = context.built;
+  need(context.staging && process.platform === 'win32' && built.platform === 'win' &&
+    built.aglitDesktopEnvironment?.environment === 'staging', 'NPM_RUNTIME_STAGING_BUILD_CUSTODY');
+  const assets = [];
+  for (const asset of built.assets) {
+    const file = path.join(built.directory, asset.name);
+    const before = fs.lstatSync(file, {bigint: true});
+    need(before.isFile() && !before.isSymbolicLink() && before.nlink === 1n &&
+      before.size === BigInt(asset.size), 'NPM_RUNTIME_SELECTED_ASSETS_CHANGED');
+    const fd = fs.openSync(file, 'r');
+    const sha256 = crypto.createHash('sha256'), sha512 = crypto.createHash('sha512');
+    try {
+      need(stamp(fs.fstatSync(fd, {bigint: true})) === stamp(before), 'NPM_RUNTIME_SELECTED_ASSETS_CHANGED');
+      for await (const bytes of fs.createReadStream(file, {fd, autoClose: false})) {
+        sha256.update(bytes); sha512.update(bytes);
+      }
+      need(stamp(fs.fstatSync(fd, {bigint: true})) === stamp(before) &&
+        stamp(fs.lstatSync(file, {bigint: true})) === stamp(before) &&
+        sha256.digest('hex') === asset.sha256, 'NPM_RUNTIME_SELECTED_ASSETS_CHANGED');
+      assets.push({...asset, sha512: sha512.digest('base64')});
+    } finally { fs.closeSync(fd); }
+  }
+  context.assert();
+  return contract.runtimeEvidence({kind: contract.windowsStagingCustodyKind, package: 'desktop-app',
+    platform: 'win', version: built.version, sourceCommit: built.source, assets,
+    aglitDesktopEnvironment: built.aglitDesktopEnvironment,
+    ...(built.windowsSigningPolicy === 'unsigned-user-accepted' ? {windowsSigningPolicy: built.windowsSigningPolicy} : {})});
+}
+async function prepare(context, retainedOnly = false, useBuildEvidence = false) {
   need(typeof retainedOnly === 'boolean', 'NPM_RUNTIME_PREPARATION_MODE');
   const base = runtimeBase(context);
   if (retainedOnly) files.directory(base, true); else await files.privateDirectory(base, true);
@@ -346,7 +375,8 @@ async function prepare(context, retainedOnly = false) {
     need(same(Object.keys(plan).sort(), Object.keys(require('./npm-runtime-plan.schema.json').properties).sort()), 'NPM_RUNTIME_RETAINED_FIELDS');
     need(plan.kind === 'aglit-npm-runtime-plan-v1' && plan.sourceCommit === context.built.source && plan.buildReceiptSha256 === context.held.sha256, 'NPM_RUNTIME_RETAINED_PLAN_DIFFERS');
     contract.descriptor(plan.runtime);
-    const inspection = require('./github-package-contract.cjs').parseReceipt(plan.inspection);
+    const inspection = contract.runtimeEvidence(plan.inspection);
+    need(context.staging || inspection.kind !== contract.windowsStagingCustodyKind, 'NPM_RUNTIME_STAGING_BUILD_CUSTODY');
     need(same(inspection.aglitDesktopEnvironment, context.built.aglitDesktopEnvironment) && same(plan.runtime.aglitDesktopEnvironment, context.built.aglitDesktopEnvironment), 'NPM_RUNTIME_RETAINED_ENVIRONMENT');
     need(inspection.package === 'desktop-app' && inspection.sourceCommit === plan.sourceCommit && inspection.version === context.built.version && inspection.platform === context.built.platform && (inspection.windowsSigningPolicy || 'signed') === context.built.windowsSigningPolicy && (plan.runtime.windowsSigningPolicy || 'signed') === context.built.windowsSigningPolicy && plan.runtime.sourceCommit === plan.sourceCommit && plan.runtime.platform === inspection.platform && plan.runtime.version === inspection.version, 'NPM_RUNTIME_RETAINED_INSPECTION');
     const zip = inspection.assets.find(item => item.name.endsWith('.zip'));
@@ -365,7 +395,9 @@ async function prepare(context, retainedOnly = false) {
     context.assert(); return {plan, file: selected, original: previous};
   }
   need(!retainedOnly, 'NPM_RUNTIME_CLEANUP_RETAINED_PLAN_REQUIRED');
-  need(same(await builds.assets(context.built.directory, context.built.version, 'desktop-app', context.built.platform, context.built.aglitDesktopEnvironment), context.built.assets), 'NPM_RUNTIME_SELECTED_ASSETS_CHANGED');
+  if (!useBuildEvidence) {
+    need(same(await builds.assets(context.built.directory, context.built.version, 'desktop-app', context.built.platform, context.built.aglitDesktopEnvironment), context.built.assets), 'NPM_RUNTIME_SELECTED_ASSETS_CHANGED');
+  }
   const directory = path.join(base, context.built.version);
   const zip = context.built.assets.find(asset => asset.name.endsWith('.zip'));
   require('./heavy-deploy-lease-disk-admission.cjs').inspect({mode: 'allocating', allowanceBytes: Math.max(2000000000, zip.size * 3), roots: [base, context.built.directory]});
@@ -373,14 +405,17 @@ async function prepare(context, retainedOnly = false) {
   // reader remains held. No new reader or retirement authority is introduced.
   let created;
   try {
-  const plan = release.inspect(context.built.directory, 'desktop-app', context.built.platform, context.built.version, context.built.source, context.built.windowsSigningPolicy, inspection => {
+  const stage = inspection => {
     context.assert();
     const zip = inspection.assets.find(asset => asset.name.endsWith('.zip')); need(zip, 'NPM_RUNTIME_INSPECTED_ZIP_REQUIRED');
     files.exclusiveDirectory(directory); created = fs.lstatSync(directory, {bigint: true});
     need(same(inspection.aglitDesktopEnvironment, context.built.aglitDesktopEnvironment), 'NPM_RUNTIME_INSPECTED_ENVIRONMENT');
     const runtime = {...(inspection.aglitDesktopEnvironment ? {aglitDesktopEnvironment: inspection.aglitDesktopEnvironment} : {}), ...(inspection.windowsSigningPolicy ? {windowsSigningPolicy: inspection.windowsSigningPolicy} : {}), platform: inspection.platform, version: inspection.version, sourceCommit: inspection.sourceCommit, archive: {name: 'desktop.zip', size: zip.size, sha256: zip.sha256, sha512: zip.sha512}};
     return {kind: 'aglit-npm-runtime-plan-v1', directory, sourceCommit: context.built.source, buildReceiptSha256: context.held.sha256, inspection, ...splitArchive(path.join(context.built.directory, zip.name), runtime, directory, false)};
-  }, context.built.aglitDesktopEnvironment);
+  };
+  const plan = useBuildEvidence ? stage(await stagingBuildEvidence(context)) :
+    release.inspect(context.built.directory, 'desktop-app', context.built.platform, context.built.version,
+      context.built.source, context.built.windowsSigningPolicy, stage, context.built.aglitDesktopEnvironment);
   context.assert(); need(Buffer.byteLength(json(plan)) <= 65536, 'NPM_RUNTIME_PLAN_BUDGET');
   files.exclusive(selected, json(plan)); return {plan, file: selected, original: files.read(selected)};
   } catch (error) {
@@ -560,6 +595,7 @@ async function publishOriginal(context, channel) {
   try { existing = await registry.qualifiedVersion(context.built.platform, version); }
   catch (error) { need(['NPM_RUNTIME_CHANNEL_UNAVAILABLE', 'NPM_RUNTIME_QUALIFICATION_UNAVAILABLE'].includes(error.message), error.message); }
   if (existing) {
+    need(channel === 'staging' || !existing.stagingBuildCustody, 'NPM_RUNTIME_STAGING_BUILD_CUSTODY');
     need(existing.sourceCommit === context.built.source && existing.archiveSha256 === context.built.assets.find(asset => asset.name.endsWith('.zip'))?.sha256, 'NPM_RUNTIME_EXISTING_QUALIFICATION_DIFFERS');
     const result = channel === 'staging' ? {...existing, channel} : await promote(context, channel, version);
     recordPublished(context, channel, result, false);
@@ -567,7 +603,8 @@ async function publishOriginal(context, channel) {
     if (closed) recordPublished(context, channel, result);
     return result;
   }
-  const prepared = await prepare(context), plan = prepared.plan;
+  const prepared = await prepare(context, false, channel === 'staging' &&
+    context.built.platform === 'win' && context.built.aglitDesktopEnvironment?.environment === 'staging'), plan = prepared.plan;
   const token = await publisherToken();
   const published = [];
   // The registry writes must stay serial, including across native hosts.
@@ -607,7 +644,9 @@ async function publishOriginal(context, channel) {
   } else {
     files.exclusiveDirectory(qdir);
     const content = payload(qdir, 'runtime/release-inspection.json', Buffer.from(json(qualification)));
-    qpackage = savePackage(qdir, 'qualification', packageManifest(qualification.runtimeVersion + '.qualification', plan.runtime.platform, 'Native-inspected Aglit Desktop npm release', content.path, {aglitRuntimeQualification: qualification}), content);
+    const description = plan.inspection.kind === contract.windowsStagingCustodyKind ?
+      'Build-custody verified Aglit Desktop staging release' : 'Native-inspected Aglit Desktop npm release';
+    qpackage = savePackage(qdir, 'qualification', packageManifest(qualification.runtimeVersion + '.qualification', plan.runtime.platform, description, content.path, {aglitRuntimeQualification: qualification}), content);
   }
   await publishPackage(qpackage, context, token, context.built.platform);
   context.assert(); files.unchanged(prepared.file, prepared.original);
@@ -712,6 +751,7 @@ function runPromotion(args, options, diagnosticFile) {
 }
 async function promote(context, channel, version) {
   const qualified = await registry.qualifiedVersion(context.built.platform, version);
+  need(!qualified.stagingBuildCustody, 'NPM_RUNTIME_STAGING_BUILD_CUSTODY');
   need(qualified.sourceCommit === context.built.source && qualified.archiveSha256 === context.built.assets.find(asset => asset.name.endsWith('.zip'))?.sha256, 'NPM_RUNTIME_PROMOTION_SOURCE_DIFFERS');
   const tag = contract.runtimeTag(context.built.platform, channel, context.built.aglitDesktopEnvironment), current = await registry.manifest(tag);
   if (current && current.version !== version) {
@@ -779,12 +819,20 @@ if (require.main === module) {
   (async () => {
     if (args.length === 3 && args[0] === '--select-staging-source' && args[1] === '--owner') console.log(JSON.stringify(selectStagingSource(args[2])));
     else if (args.length === 1 && args[0] === '--publisher-ready') console.log(JSON.stringify(await publisherReady()));
-    else if (['--preflight','--prepare'].includes(args[0]) && (args.length === 1 || args.length === 3 && args[1] === '--channel' && ['canary','stable','staging'].includes(args[2]))) {
+    else if (['--preflight','--prepare','--audit'].includes(args[0]) && (args.length === 1 || args.length === 3 && args[1] === '--channel' && ['canary','stable','staging'].includes(args[2]))) {
       const channel = args[2] ?? 'stable';
       if (args[0] === '--preflight') console.log(JSON.stringify(await preflight(channel)));
+      else if (args[0] === '--audit') console.log(JSON.stringify(await withOriginal(channel, {publication: false}, context => {
+        context.assert();
+        return release.inspect(context.built.directory, 'desktop-app', context.built.platform, context.built.version,
+          context.built.source, context.built.windowsSigningPolicy, receipt => {
+            context.assert();
+            return receipt;
+          }, context.built.aglitDesktopEnvironment);
+      })));
       else { const prepared = await withOriginal(channel, {publication: false}, prepare); console.log(JSON.stringify({prepared: true, file: prepared.file, published: false})); }
     }
     else if (args.length === 3 && ['--publish', '--verify'].includes(args[0]) && args[1] === '--channel' && ['canary', 'stable', 'staging'].includes(args[2])) console.log(JSON.stringify(await (args[0] === '--publish' ? publish(args[2]) : verify(args[2]))));
-    else throw Error('Use --publisher-ready, --preflight|--prepare [--channel canary|stable|staging], or --publish|--verify --channel canary|stable|staging');
+    else throw Error('Use --publisher-ready, --preflight|--prepare|--audit [--channel canary|stable|staging], or --publish|--verify --channel canary|stable|staging');
   })().catch(error => { console.error(error.message); process.exitCode = 1; });
 }
