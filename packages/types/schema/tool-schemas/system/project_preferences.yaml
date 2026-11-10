@@ -4,11 +4,12 @@ $defs:
     additionalProperties: false
     required: [action, employee_id]
     properties:
-      action: {type: string, enum: [get_project_preferences, select_project, get_team_projects, initialize_project, rename_project, remove_project]}
+      action: {type: string, enum: [get_project_preferences, select_project, get_team_projects, initialize_project, rename_project, remove_project, review_dev_swarm]}
       employee_id: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$'}
       team_id: {type: string, maxLength: 200}
       project_id: {type: string, format: uuid, description: 'Stable registered project ID for explicit removal. Files and recovery copies are retained.'}
       path: {type: string, minLength: 1, maxLength: 4096, description: 'Absolute project directory on this employee computer. Initialization creates missing directories and enables account sync.'}
+      commit_sha: {type: string, pattern: '^[a-f0-9]{40}$', description: 'Optional commit from the current open dev swarm PR. Omit for all changes.'}
       name: {type: string, minLength: 1, maxLength: 100, description: 'Shared project display name. Initialization with only name creates the folder in this computer''s aglit-ai drive. Renaming preserves the project ID and local directory on every device.'}
     allOf:
       - if:
@@ -18,7 +19,7 @@ $defs:
             - required: [project_id]
             - required: [path]
       - if:
-          properties: {action: {enum: [select_project, rename_project]}}
+          properties: {action: {enum: [select_project, rename_project, review_dev_swarm]}}
         then: {required: [path]}
       - if:
           properties: {action: {const: initialize_project}}
@@ -34,7 +35,7 @@ $defs:
     additionalProperties: false
     required: [action, success, projects]
     properties:
-      action: {type: string, enum: [get_project_preferences, select_project, get_team_projects, initialize_project, rename_project, remove_project]}
+      action: {type: string, enum: [get_project_preferences, select_project, get_team_projects, initialize_project, rename_project, remove_project, review_dev_swarm]}
       success: {type: boolean}
       project_id: {type: string}
       project_name: {type: string}
@@ -56,3 +57,41 @@ $defs:
             path: {type: string}
             enabled: {type: boolean}
       sync_unavailable: {type: boolean}
+      swarm_review:
+        type: object
+        required: [number, url, head, commits, files]
+        properties:
+          number: {type: integer}
+          url: {type: string}
+          head: {type: string}
+          commits:
+            type: array
+            items:
+              type: object
+              required: [sha, title, date, proofs]
+              properties:
+                sha: {type: string}
+                title: {type: string}
+                date: {type: string}
+                chat_url: {type: string}
+                comment_url: {type: string}
+                proofs:
+                  type: array
+                  items:
+                    type: object
+                    required: [title, url, kind]
+                    properties:
+                      title: {type: string}
+                      url: {type: string}
+                      kind: {type: string, enum: [image, video]}
+          files:
+            type: array
+            items:
+              type: object
+              required: [path, additions, deletions]
+              properties:
+                path: {type: string}
+                additions: {type: integer}
+                deletions: {type: integer}
+                patch: {type: string}
+          files_limited: {type: boolean}

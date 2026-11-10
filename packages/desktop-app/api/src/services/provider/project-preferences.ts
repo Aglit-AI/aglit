@@ -1,3 +1,4 @@
+import { readDevSwarmReview } from './dev-swarm-review';
 import {resolveProjectChoices, projectPreferencePrincipal, type Choice} from './project-preference-resolution';
 import type {ToolExecutionContext} from '../tool/tool-provider-types';
 import { stat, lstat, realpath, mkdir } from 'node:fs/promises';
@@ -15,11 +16,12 @@ import { createDesktopPublicApiClient, createBearerAuthHeaders } from '../../uti
 
 export async function projectPreferences(storage: FileStorageManager, args: Record<string,any>, context?: ToolExecutionContext) {
   const {action,employee_id:employeeId,team_id:teamId = ''} = args;
-  if (!['get_project_preferences','select_project','get_team_projects','initialize_project','rename_project','remove_project'].includes(action) || typeof employeeId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/.test(employeeId) || typeof teamId !== 'string' || teamId.length > 200 || /[\u0000\r\n]/.test(teamId) ||
-    Object.keys(args).some(k => !['action','employee_id','team_id','path','name','project_id','x_aglit_ai_tool_reason','x_aglit_ai_risk_score','x_aglit_ai_approval_request','x_aglit_ai_tool_approval_image'].includes(k)) ||
-    !['select_project','initialize_project','rename_project','remove_project'].includes(action) && args.path !== undefined ||
+  if (!['get_project_preferences','select_project','get_team_projects','initialize_project','rename_project','remove_project','review_dev_swarm'].includes(action) || typeof employeeId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/.test(employeeId) || typeof teamId !== 'string' || teamId.length > 200 || /[\u0000\r\n]/.test(teamId) ||
+    Object.keys(args).some(k => !['action','employee_id','team_id','path','name','project_id','commit_sha','x_aglit_ai_tool_reason','x_aglit_ai_risk_score','x_aglit_ai_approval_request','x_aglit_ai_tool_approval_image'].includes(k)) ||
+    !['select_project','initialize_project','rename_project','remove_project','review_dev_swarm'].includes(action) && args.path !== undefined ||
     !['initialize_project','rename_project'].includes(action) && args.name !== undefined ||
     args.name !== undefined && (typeof args.name !== 'string' || !args.name.trim() || args.name.length > 100 || /[\u0000-\u001f\u007f]/.test(args.name)) ||
+    args.commit_sha !== undefined && (action !== 'review_dev_swarm' || typeof args.commit_sha !== 'string' || !/^[a-f0-9]{40}$/.test(args.commit_sha)) ||
     args.project_id !== undefined && action !== 'remove_project' ||
     action === 'rename_project' && args.name === undefined) throw Error('Invalid project preference input');
   const owner = await currentModelOwner(storage);
@@ -38,6 +40,18 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
     syncUnavailable = !!settings.account_error || !!personal.account_error;
   }
   const teamProjects = folders.filter(folder => folder.account_group_id).map(folder => ({id:folder.account_group_id!,name:folder.name,path:folder.local_path,enabled:folder.enabled}));
+  if (action === 'review_dev_swarm') {
+    if (principal.ownerId !== owner.ownerId) throw Error('Only the computer owner can review this project.');
+    const folder = folders.find(candidate => candidate.enabled && candidate.account_group_id &&
+      candidate.local_path === args.path && candidate.team_id === (teamId || undefined));
+    if (!folder) throw Error('Choose a registered project in this team.');
+    await assertOwner();
+    const swarm_review = await readDevSwarmReview(folder.local_path, args.commit_sha).catch(() => {
+      throw Error('Could not load the dev swarm PR. Check GitHub access on the project computer and try again.');
+    });
+    await assertOwner();
+    return { action, success: true, projects: [], swarm_review };
+  }
   if (action === 'get_team_projects') {
     await assertOwner();
     return {action,success:true,projects:[],team_projects:teamProjects,sync_unavailable:syncUnavailable};
