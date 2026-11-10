@@ -14,6 +14,7 @@ import { spawn } from 'child_process';
 import { EventEmitter } from 'events';
 import { randomUUID } from 'crypto';
 import fs from 'fs';
+import { scopedCodexHistoryRequest } from '@aglit-ai/runtime-api/provider/codex-scoped-history';
 import path from 'path';
 
 import { withWindowsHideSpawn } from '../../utils/subprocess';
@@ -82,6 +83,7 @@ export interface CodexNativeInput {
   resumeSessionId?: string | null;
   resumeRolloutPath?: string;
   nativeModelProvider?: string;
+  deviceNativeExecution?: boolean;
   developerInstructions?: string;
   imagePath?: string;
 }
@@ -124,12 +126,13 @@ export async function acquireOwnedCodexHistoryLease(options: {
     owner.assertHistoryOwner(scope.employeeId, scope.originalCodexHome);
   };
   await assertCurrent();
+  const readScoped = scopedCodexHistoryRequest((method, params) => owner.readHistory(method, params), scope.originalCodexHome);
   return Object.freeze({ ...scope, assertCurrent,
     request: async (method: string, params: Record<string, unknown>) => {
       if (!['thread/list', 'thread/read', 'thread/turns/list', 'thread/items/list', 'thread/timeline/list'].includes(method))
         throw new Error('Native history lease is readonly');
       await assertCurrent();
-      const result = await owner.readHistory(method, params);
+      const result = await readScoped(method, params);
       await assertCurrent();
       return result;
     },
@@ -408,7 +411,7 @@ export class CodexNativeConversation {
         }
       // Original device threads retain their persisted dynamic catalogue. Their
       // current schema/control path is the private Aglit MCP, never a fork or replay.
-      if (this.options.input.nativeModelProvider) {
+      if (this.options.input.deviceNativeExecution) {
         const status = await this.request('mcpServerStatus/list', { threadId: this.threadId, serverName: 'aglit' }, 120_000);
         const server = status?.data?.find((entry: any) => entry?.name === 'aglit');
         const tools = server?.tools && typeof server.tools === 'object' && !Array.isArray(server.tools)
@@ -1558,7 +1561,7 @@ export const spawnCodexNativeInvocation = (initialOptions: CodexNativeInvocation
     sessionId: options.sessionId,
     employeeId: options.employeeId,
     codexHome: typeof nativeCommand.env.CODEX_HOME === 'string' ? nativeCommand.env.CODEX_HOME : undefined,
-    historyHome: nativeCommand.env.CODEX_SQLITE_HOME ?? nativeCommand.env.CODEX_HOME,
+    historyHome: nativeCommand.env.AGLIT_CODEX_HISTORY_HOME ?? nativeCommand.env.CODEX_SQLITE_HOME ?? nativeCommand.env.CODEX_HOME,
     cwd: options.cwd,
     guard: options.guard,
     nativeControlEnabled: options.env.AGLIT_CODEX_COMPUTER_USE_ENABLED === '1',
