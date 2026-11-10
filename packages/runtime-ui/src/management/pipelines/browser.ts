@@ -292,6 +292,12 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     }
     append(controls, settings); return controls;
   }
+  function renderRunner(step: Step, attempt?: Attempt) {
+    const runner = attempt?.runner;
+    if (runner) return element('small', 'Assigned device: ' + (runner.name ? runner.name + ' (' + runner.deviceId + ')' : runner.deviceId), 'muted');
+    const configured = [step.employeeId, step.platform].filter(Boolean).join(' · ');
+    return element('small', configured ? 'Configured runner: ' + configured : 'Device assignment unavailable', 'muted');
+  }
   const openSteps = new Set<string>();
   function renderStep(view: Queue, step: Step, compact = false, name = stepName(step)) {
     const attempt = latestAttempt(view, step.id), current = fresh(view);
@@ -303,7 +309,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     const text = compact ? outcome : (step.agent ? 'Agent: ' + step.agent : 'Script: ' + step.script) + (attempt ? ' · Attempt ' + attempt.attempt + (step.agent ? '' : ' · ' + (attempt.exitCode === null ? 'Exit not recorded' : 'Exit ' + attempt.exitCode)) : ' · Step attempts have not been reported.');
     const card = stageCard(name, status, text, current && attempt?.status === 'running');
     if (attempt?.resultPreview) { const detail=element('p',attempt.resultPreview,'stage-message');detail.setAttribute('role','status');append(card,detail); }
-    append(card, renderTargetMetadata(view, step.id));
+    append(card, renderRunner(step, attempt), renderTargetMetadata(view, step.id));
     if (awaitingApproval && view.management?.canManage) {
       append(card, element('p', 'Candidate ' + short(view.run?.sourceCommit) + ' requires your approval.'));
       const approve = actionButton('Approve ' + stepName(step), () => changeDevicePipeline(view, 'deviceGate',
@@ -340,7 +346,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     const earlier = view.attempts.filter(value => value.runId === view.run?.id && value.stepId === step.id && value.id !== attempt?.id).sort((a, b) => b.attempt - a.attempt);
     if (earlier.length) {
       const key = view.run!.id + ':' + step.id, saved = element('details', undefined, 'workflow-detail'); saved.open = openSteps.has(key); saved.ontoggle = () => { if (saved.open) openSteps.add(key); else openSteps.delete(key); }; append(saved, element('summary', 'Earlier attempts (' + earlier.length + ')'));
-      for (const previous of earlier) { const row = stageCard('Attempt ' + previous.attempt, attemptStatus(previous), step.agent ? 'Agent workflow' : previous.exitCode === null ? 'Exit not recorded' : 'Exit ' + previous.exitCode); append(row, renderLogs(previous, view.runnerId)); append(saved, row); }
+      for (const previous of earlier) { const row = stageCard('Attempt ' + previous.attempt, attemptStatus(previous), step.agent ? 'Agent workflow' : previous.exitCode === null ? 'Exit not recorded' : 'Exit ' + previous.exitCode); append(row, renderRunner(step, previous), renderLogs(previous, view.runnerId)); append(saved, row); }
       append(card, saved);
     }
     return card;
@@ -439,10 +445,13 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
           for (const step of value.steps) {
             const attempts = value.attempts.filter(attempt => attempt.stepId === step.id).sort((a, b) => a.attempt - b.attempt);
             const execution = step.agent ? 'Agent: ' + step.agent : 'Script: ' + step.script;
-            if (!attempts.length) append(content, stageCard(stepName(step), 'Not recorded', execution + ' · No attempt was recorded.'));
+            if (!attempts.length) {
+              const card = stageCard(stepName(step), 'Not recorded', execution + ' · No attempt was recorded.');
+              append(card, renderRunner(step)); append(content, card);
+            }
             for (const attempt of attempts) {
               const card = stageCard(stepName(step), attemptStatus(attempt), execution + ' · Attempt ' + attempt.attempt + (step.agent ? '' : ' · ' + (attempt.exitCode === null ? 'Exit not recorded' : 'Exit ' + attempt.exitCode)));
-              append(card, renderLogs(attempt, view.runnerId)); append(content, card);
+              append(card, renderRunner(step, attempt), renderLogs(attempt, view.runnerId)); append(content, card);
             }
           }
           read.hidden = true;

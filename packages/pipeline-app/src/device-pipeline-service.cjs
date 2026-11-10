@@ -1006,5 +1006,26 @@ function validateLogSnapshot(value){
   let previous=-1;for(const chunk of value.chunks){if(!chunk||!Number.isSafeInteger(chunk.sequence)||chunk.sequence<=previous||!['stdout','stderr'].includes(chunk.stream)||typeof chunk.text!=='string'||chunk.text.length>4096)throw Error('Invalid native command log chunk');previous=chunk.sequence;}
   if(!value.available&&(value.chunks.length||value.complete))throw Error('Unavailable native logs cannot claim completion');return clone({available:value.available,chunks:value.chunks,complete:value.complete,truncated:value.truncated});
 }
-function projectRun(run,repositoryUrl){const {buildDirectory,cacheDirectory,scriptDefinitions,sourcePaths,...value}=run;const output=clone(value);output.targetMetadata=pipelineTargetMetadata({config:run.config,repositoryUrl,packagePath:run.packagePath,sourceCommit:run.sourceCommit});for(const command of output.commands){delete command.resourceRepair;for(const attempt of command.attempts){delete attempt.token;delete attempt.supervisorPid;delete attempt.execution;delete attempt.notificationScope;}}return output;}
-module.exports={createDevicePipelineService,validateRepositoryUrl:repositoryUrl,repositoryIdentity};
+function projectRun(run,repositoryUrl){
+  const {buildDirectory,cacheDirectory,scriptDefinitions,sourcePaths,...value}=run;
+  const output=clone(value);
+  output.targetMetadata=pipelineTargetMetadata({config:run.config,repositoryUrl,packagePath:run.packagePath,sourceCommit:run.sourceCommit});
+  for(const command of output.commands){
+    delete command.resourceRepair;
+    for(const attempt of command.attempts){
+      const reference=attempt.execution;
+      const remote=attempt.kind==='remote'&&reference?.sourceAttemptId===attempt.id&&reference?.runId===run.id&&
+        reference?.nodeKey===command.key&&reference?.receiptId;
+      const localCommand=attempt.kind==='command'&&(Number.isSafeInteger(attempt.supervisorPid)||Number.isInteger(attempt.exitCode));
+      const deviceId=remote?reference.binding?.targetDeviceId:
+        attempt.kind==='agent'?attempt.task?.deviceId:localCommand?attempt.notificationScope?.deviceId:undefined;
+      if(typeof deviceId==='string'&&/^(?:[a-f0-9]{16}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.test(deviceId))attempt.runner={deviceId};
+      else delete attempt.runner;
+      delete attempt.token;
+      delete attempt.supervisorPid;
+      delete attempt.execution;
+      delete attempt.notificationScope;
+    }
+  }
+  return output;
+}
