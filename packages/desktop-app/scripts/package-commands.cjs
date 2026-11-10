@@ -4,6 +4,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 // Scoped staging uses the same native build operation, source and custody.
+const scopedStagingBuild = process.argv[2] === 'build-staging';
 if(['build-staging','prepare-build-staging'].includes(process.argv[2])){
   if(process.env.AGLIT_DESKTOP_ENVIRONMENT&&process.env.AGLIT_DESKTOP_ENVIRONMENT!=='staging')throw Error('Scoped native build environment conflicts');
   process.env.AGLIT_DESKTOP_ENVIRONMENT='staging';
@@ -51,7 +52,9 @@ async function runStaging(verifyOnly) {
   }
   const env = {...process.env, AGLIT_DESKTOP_ENVIRONMENT: 'staging'};
   delete env.AGLIT_CLI_ENVIRONMENT;
-  for (const command of verifyOnly ? [['verify-staging']] : [['build'], ['deploy', '--channel', 'staging']]) {
+  const commands = verifyOnly ? [['verify-staging']] : [['deploy', '--channel', 'staging']];
+  if (!verifyOnly && platform === 'mac') commands.unshift(['build']);
+  for (const command of commands) {
     if (git('rev-parse', 'HEAD') !== source) throw Error('Native staging source changed');
     execFileSync(process.execPath, [__filename, ...command], {cwd: path.join(root, 'packages/desktop-app'), env, stdio: 'inherit', windowsHide: true});
   }
@@ -100,6 +103,8 @@ async function main() {
       for(const key of Object.keys(process.env))if(!Object.hasOwn(environment,key))delete process.env[key];
       Object.assign(process.env,environment);
     }
+    if (platform === 'win' && scopedStagingBuild && nativeAdmission?.policy !== 'unsigned-build-only')
+      throw Error('Unsigned Windows staging build inputs required');
     if (platform === 'win') {
       require('../../../scripts/deploy/package-build-dependencies.cjs').ensurePackageDependencies(path.join(root, 'packages/desktop-app'));
       process.env.AGLIT_WINDOWS_DESKTOP_DEPENDENCIES_ROOT = root;

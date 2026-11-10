@@ -39,9 +39,15 @@ stages:
               name: Verify the Mac staging runtime
               command: deploy:staging-verify
       windows:
+        - id: build
+          name: Build the Windows staging candidate
+          command: build:staging
+          runner:
+            platform: win32
         - id: staging
-          name: Build and publish the Windows staging runtime
+          name: Publish the approved Windows staging candidate
           command: deploy:staging
+          manualApproval: true
           runner:
             platform: win32
           workflows:
