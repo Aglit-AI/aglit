@@ -65,4 +65,12 @@ function runtimePin(manifest, platform) {
  runtimeCoordinate(pins[platform],platform);
  return pins[platform];
 }
-module.exports={current,configure,assertDescriptor,packageMetadata,runtimeCoordinate,runtimePin,runtimeEnvironmentVersion:1};
+function stagingPrivateOrigin(environment,value){
+ if(environment!=='staging'||!value)return undefined;
+ const origin=new URL(value);
+ if(origin.protocol!=='https:'||!/^[a-z0-9-]+\.[a-z0-9-]+\.ts\.net$/.test(origin.hostname)||
+    origin.username||origin.password||origin.pathname!=='/'||origin.search||origin.hash)
+  throw Error('Staging private transport requires an exact HTTPS Tailscale origin');
+ return origin.origin;
+}
+module.exports={current,configure,assertDescriptor,packageMetadata,runtimeCoordinate,runtimePin,stagingPrivateOrigin,runtimeEnvironmentVersion:1};

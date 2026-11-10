@@ -2040,7 +2040,7 @@ async function assertNoPersonalIdentifiers({ releaseDir }) {
 // every target, including guests that missed an earlier dependency rollout.
 
 
-async function packageInstallers({ noSign = false, version = '', standardArchiveOnly = false, managedVmShell = false } = {}) {
+async function packageInstallers({ noSign = false, version = '', standardArchiveOnly = false, managedVmShell = false, runSmokeTests = true } = {}) {
   const githubRelease = process.env.AGLIT_GITHUB_RELEASE === '1' && process.env.AGLIT_GITHUB_RELEASE_PACKAGE === 'desktop-app';
   // Determine target based on platform
   const platform = process.platform;
@@ -2096,6 +2096,12 @@ async function packageInstallers({ noSign = false, version = '', standardArchive
   // The pinned builder maps normal to ZIP level 7 and NSIS payload level 9.
   // Use fast lossless compression without changing either archive format.
   if (githubRelease && platform === 'win32') env.ELECTRON_BUILDER_COMPRESSION_LEVEL = '1';
+  // The public Windows payload contains standalone Python, but no venv archives.
+  // Keep preparing the archives when local packaged smoke tests need them.
+  delete env.AGLIT_WINDOWS_PUBLIC_STANDALONE_PYTHON_ONLY;
+  if (githubRelease && platform === 'win32' && !runSmokeTests) {
+    env.AGLIT_WINDOWS_PUBLIC_STANDALONE_PYTHON_ONLY = '1';
+  }
   if (managedVmShell) env.APPLE_SKIP_NOTARIZE = '1';
   else if (githubRelease && !noSign) delete env.APPLE_SKIP_NOTARIZE;
   if (noSign) {
@@ -3012,8 +3018,9 @@ async function main() {
     if (!args.includes('--no-pull')) syncWithOrigin(getCurrentBranch());
     if (!args.includes('--skip-checks')) await runChecks();
     const version = args.includes('--no-bump') ? getCurrentVersion() : bumpVersion('patch');
-    await packageInstallers({noSign,version});
-    if (!args.includes('--skip-checks')) await runPackagedSmokeTests({version});
+    const runSmokeTests = !args.includes('--skip-checks');
+    await packageInstallers({noSign,version,runSmokeTests});
+    if (runSmokeTests) await runPackagedSmokeTests({version});
     success(`Build-only complete! Packaged version ${version}.`);
     success(`Local artifacts: ${getReleaseDir()}`);
   } finally {
