@@ -11,7 +11,7 @@
     "directory": {"type": "string", "minLength": 1, "maxLength": 4096},
     "continuous": {"type": "boolean"},
     "windowsSigningPolicy": {"enum": ["signed", "unsigned-user-accepted", "unsigned-build-only"]},
-    "assets": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "object", "additionalProperties": false, "required": ["name", "size", "sha256"], "properties": {
+    "assets": {"type": "array", "minItems": 2, "maxItems": 3, "items": {"type": "object", "additionalProperties": false, "required": ["name", "size", "sha256"], "properties": {
       "name": {"type": "string", "minLength": 1, "maxLength": 256},
       "size": {"type": "integer", "minimum": 1},
       "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
