@@ -148,7 +148,8 @@ function project(device: Device, pipeline: Json, run?: Json, expectedEpoch = epo
       .map((child: Json) => steps.find((step: Json) => step.id === child.key)),
   }));
   const frozen = run ? { id: run.id, pipelineId: id(device, pipeline), sourceCommit: run.sourceCommit,
-    status: run.historicalOnly && run.legacyHistoryComplete !== true ? 'unknown' : runnerUnavailable(run) ? 'blocked' : state(run.status),
+    status: run.cancelRequestedAt && run.status !== 'cancelled' ? 'paused'
+      : run.historicalOnly && run.legacyHistoryComplete !== true ? 'unknown' : runnerUnavailable(run) ? 'blocked' : state(run.status),
     ...(run.historicalOnly ? {historicalOnly: true, legacyHistoryComplete: run.legacyHistoryComplete === true,
       ...(typeof run.nativeRecordedStatus === 'string' ? {nativeRecordedStatus: run.nativeRecordedStatus.slice(0,128)} : {})} : {}),
     ...(run.cancelRequestedAt ? {cancelRequestedAt: run.cancelRequestedAt} : {}),
