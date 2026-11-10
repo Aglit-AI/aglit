@@ -107,9 +107,10 @@ export function CompactChatHeader({
   const isMini = density === 'mini';
   const isMinimizedBar = Boolean(onRestore) && !onExpand && !onMinimize;
   const showAttention = isMinimizedBar && attention !== null;
+  const showDarkAttention = showAttention && attention !== 'input';
   const showActivity = isMinimizedBar && active && !showAttention;
   const buttonClassName = `inline-flex ${isMini ? 'h-6 w-6' : 'h-8 w-8'} items-center justify-center rounded-full transition focus-visible:outline-none focus-visible:ring-2 ${
-    showAttention
+    showDarkAttention
       ? 'text-neutral-300 hover:bg-white/10 hover:text-white focus-visible:ring-white/40'
       : 'text-neutral-600 hover:bg-neutral-100 hover:text-neutral-950 focus-visible:ring-neutral-900/20'
   }`;
@@ -120,9 +121,11 @@ export function CompactChatHeader({
       className={`flex shrink-0 items-center border-b transition-colors ${
         isMini ? 'h-11 gap-2 px-2' : 'h-14 gap-3 px-3'
       } ${isMinimizedBar ? 'cursor-pointer' : ''} ${
-        showAttention
+        showDarkAttention
           ? 'border-neutral-950 bg-neutral-950 text-white'
-          : 'border-neutral-200 bg-white'
+          : showAttention
+            ? 'border-neutral-200 bg-neutral-100 text-neutral-950'
+            : 'border-neutral-200 bg-white'
       }`}
       aria-live={showAttention ? 'polite' : undefined}
       aria-atomic={showAttention ? true : undefined}
@@ -144,7 +147,7 @@ export function CompactChatHeader({
       <ParticipantStack
         participants={chat.participants}
         density={density}
-        inverted={showAttention}
+        inverted={showDarkAttention}
       />
       <div className="min-w-0 flex-1 text-left">
         <div className="flex min-w-0 items-center gap-1.5">
@@ -158,10 +161,10 @@ export function CompactChatHeader({
           <div className="min-w-0 flex-1">
             {showAttention ? (
               <>
-                <span className="block truncate text-xs font-semibold leading-tight text-white">
+                <span className="block truncate text-xs font-semibold leading-tight">
                   {ATTENTION_LABELS[attention]}
                 </span>
-                <span className="flex min-w-0 items-center gap-1.5 text-[10px] font-medium leading-tight text-neutral-300">
+                <span className={`flex min-w-0 items-center gap-1.5 text-[10px] font-medium leading-tight ${showDarkAttention ? 'text-neutral-300' : 'text-neutral-600'}`}>
                   {project?.isSelf ? (
                     <ProjectHeaderIcon project={project} />
                   ) : taskIcon ? (
