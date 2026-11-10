@@ -6,6 +6,7 @@ import type { ToolInput, TypedToolExecutionArguments, TypedToolId } from '@aglit
 
 import type { FetchLike } from './http';
 import { callLocalSdk } from './local-client';
+import { randomUUID } from 'node:crypto';
 
 export type ToolRunWaitOptions = {
   /**
@@ -20,10 +21,10 @@ export type ToolRunWaitOptions = {
 };
 
 /**
- * Tool execution request input - jsonrpc and id are optional (auto-generated if not provided)
+ * Tool execution request input - JSON-RPC envelope fields default when omitted.
  */
-export type ToolExecutionRequestInput = Partial<Pick<ToolExecutionRequest, 'jsonrpc' | 'id'>> &
-  Omit<ToolExecutionRequest, 'params' | 'jsonrpc' | 'id' | '_meta'> & {
+export type ToolExecutionRequestInput = Partial<Pick<ToolExecutionRequest, 'jsonrpc' | 'id' | 'method'>> &
+  Omit<ToolExecutionRequest, 'params' | 'jsonrpc' | 'id' | 'method' | '_meta'> & {
     params: {
       name: string;
       arguments: { x_aglit_ai_tool_reason: string } & Record<string, unknown>;
@@ -102,17 +103,23 @@ export async function executeTool(params: ExecuteToolInput): Promise<{
     throw new Error('x_aglit_ai_tool_reason is required to execute tools');
   }
 
-  const sessionId = params.request._meta?.sessionId?.trim() || process.env.AGLIT_SESSION_ID?.trim();
+  const envelope = {
+    ...params.request,
+    jsonrpc: params.request.jsonrpc ?? '2.0',
+    id: params.request.id ?? randomUUID(),
+    method: params.request.method ?? 'tools/call',
+  };
+  const sessionId = envelope._meta?.sessionId?.trim() || process.env.AGLIT_SESSION_ID?.trim();
   const request = sessionId
     ? {
-        ...params.request,
+        ...envelope,
         _meta: {
           sessionId,
           conversationSessionId: sessionId,
-          ...params.request._meta,
+          ...envelope._meta,
         },
       }
-    : params.request;
+    : envelope;
 
   const result = await callLocalSdk(
     {
