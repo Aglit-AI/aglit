@@ -506,8 +506,9 @@ async function waitPublishedPackages(packages, context, manifests) {
   need(Array.isArray(manifests) && manifests.length === packages.length && manifests.every((item,index) => item.version === packages[index].version), 'NPM_RUNTIME_PACK_BINDING');
   const started = Date.now();
   let pending = packages.map((item, index) => ({item, manifest: manifests[index]}));
+  if (context.staging) context.assert();
   for (let attempt = 0; attempt < 60; attempt++) {
-    context.assert();
+    if (!context.staging) context.assert();
     const waiting = [];
     for (let offset = 0; offset < pending.length; offset += 4) {
       const batch = pending.slice(offset, offset + 4);
@@ -522,11 +523,12 @@ async function waitPublishedPackages(packages, context, manifests) {
         }
       }
     }
-    context.assert();
     if (!waiting.length) {
+      context.assert();
       console.log(JSON.stringify({phase:'npm-runtime-public-readback', packages:packages.length, attempts:attempt+1, elapsedMs:Date.now()-started}));
       return;
     }
+    if (!context.staging) context.assert();
     // Already verified immutable coordinates are checked again by final
     // qualification verification. Poll only versions still propagating here.
     pending = waiting;
@@ -567,7 +569,8 @@ async function publishPackage(item, context, token, native, deferReadback = fals
   need(typeof deferReadback === 'boolean', 'NPM_RUNTIME_READBACK_MODE');
   const {existing, config, options, receipt} = prepared ?? await preparePackage(item, context);
   const custodyStarted = Date.now();
-  context.assert(); unchangedPackage(item);
+  if (!context.staging || existing) context.assert();
+  unchangedPackage(item);
   if (existing) return existing;
   try {
     const intentFile = path.join(item.directory, 'publication.json'), held = files.read(intentFile);
@@ -621,7 +624,8 @@ async function publishPackage(item, context, token, native, deferReadback = fals
     // Native acceptance is durable, but it is not public visibility. Runtime
     // parts and their descriptor retain one common availability wait.
     if (!deferReadback) await waitPublishedPackages([published], context, [item.manifest]);
-    context.assert(); return published;
+    if (!context.staging || !deferReadback) context.assert();
+    return published;
   } finally { fs.writeFileSync(config, 'registry=https://registry.npmjs.org/\n', {mode: 0o600}); }
 }
 async function publish(channel) {
