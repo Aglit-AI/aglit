@@ -27,7 +27,7 @@ type AnalyticsPlatform = 'web' | 'ios' | 'android';
 declare global {
   interface Window {
     dataLayer?: unknown[];
-    gtag?: (...args: any[]) => void;
+    gtag?: (...args: unknown[]) => void;
     __AGLIT_MOBILE_CLIENT__?: boolean;
     __AGLIT_MOBILE_PLATFORM__?: string;
     __AGLIT_ANALYTICS_PLATFORM__?: string;
