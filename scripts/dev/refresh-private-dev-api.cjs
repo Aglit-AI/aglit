@@ -9,7 +9,9 @@ async function refresh(){
  if(config.name!=='aglit-private-development-api'||config.main!==path.join(root,'packages/public-api/src/worker/public-api-worker.ts')||config.no_bundle!==false)
   throw Error('Reload the original private Dev API launcher once to enable source watching');
  if(!['https://console.aglit.app','https://dev.aglit.ai'].includes(config.vars?.AGLIT_APP_ORIGIN))throw Error('Private Dev API origin required');
- const response=await fetch('http://127.0.0.1:58887/health',{headers:{Host:new URL(config.vars.AGLIT_APP_ORIGIN).hostname},signal:AbortSignal.timeout(5000)});
+ const account=require('./private-dev-account-config.cjs').loadPrivateDevAccountConfig({optional:true});
+ const {privateDevHealthHeaders}=require('./private-dev-origins.cjs');
+ const response=await fetch('http://127.0.0.1:58887/health',{headers:privateDevHealthHeaders(new URL(config.vars.AGLIT_APP_ORIGIN).hostname,Boolean(account)),signal:AbortSignal.timeout(5000)});
  const health=await response.json();
  if(response.status!==200||health.status!=='healthy'||health.environment!=='development')throw Error('Local source API is not ready');
  console.log('Private Dev API is healthy and watching source; no refresh or deployment required.');

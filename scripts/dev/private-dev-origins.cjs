@@ -10,4 +10,10 @@ function privateDevOrigins(env = process.env) {
     allowedOrigins: ['https://aglit.app', 'https://console.aglit.app', 'https://metro.aglit.app',
       'https://dev.aglit.ai']};
 }
-module.exports = {privateDevOrigins};
+function privateDevHealthHeaders(appHost, hasAliasAccount) {
+  // The alias is fail-closed until its own account is registered. Check the
+  // existing Console origin in that case, as the private TLS gateway does.
+  const host = appHost === 'dev.aglit.ai' && !hasAliasAccount ? 'console.aglit.app' : appHost;
+  return {Host: host, 'X-Forwarded-Host': host};
+}
+module.exports = {privateDevOrigins, privateDevHealthHeaders};
