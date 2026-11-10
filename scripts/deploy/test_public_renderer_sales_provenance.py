@@ -58,5 +58,28 @@ class SalesAnchorProvenanceTest(unittest.TestCase):
                 self.inspect(COMPILED)
 
 
+class ParticipantPlaceholderProvenanceTest(unittest.TestCase):
+    def test_exact_source_field_and_compiler_context(self):
+        snippet = b'type="email" aria-label="Participant email" placeholder="allen@aglit.ai"'
+        body = b'type:`email`,"aria-label":`Participant email`,placeholder:`allen@aglit.ai`,value:d'
+        blobs = {name: b'fixture' for name in renderer.SOURCE_PATHS}
+        name = renderer.OPTIONAL_SOURCE_PATHS[8]
+        scanner.TARGET_PLATFORM = 'mac'
+        scanner.configure_privacy({'version': 1, 'privateLiterals': ['never-publish-fixture']})
+        member = 'dist/assets/fixture.js'
+        for source in (snippet, b'fixture', snippet.replace(b'Participant email', b'Other email')):
+            scanner.RENDERER_LITERAL_PROVENANCE = renderer.Provenance('a' * 40, {**blobs, name: source})
+            for candidate in (body, body.replace(b'Participant email', b'Other email'),
+                              body + b' private@example.invalid'):
+                with self.subTest(source=source, candidate=candidate):
+                    if source == snippet and candidate == body:
+                        self.assertIsNotNone(scanner.inspect_owned_entry(member, io.BytesIO(candidate), len(candidate)))
+                    else:
+                        with self.assertRaises(scanner.Rejected):
+                            result = scanner.inspect_owned_entry(member, io.BytesIO(candidate), len(candidate))
+                            if result is None:
+                                scanner.scan_stream(io.BytesIO(candidate), len(candidate))
+
+
 if __name__ == '__main__':
     unittest.main()

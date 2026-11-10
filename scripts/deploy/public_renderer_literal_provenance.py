@@ -25,6 +25,7 @@ OPTIONAL_SOURCE_PATHS = (
     'packages/runtime-ui/src/management/pipelines/remote-browser.mts',
     'packages/runtime-ui/src/management/teams/browser.ts',
     'packages/runtime-ui/src/components/chat/multi-chat/MiniChatSettingsPopover.tsx',
+    'packages/runtime-ui/src/components/chat/dialog/SessionParticipantsTab.tsx',
 )
 _IDENTIFIER = rb'[A-Za-z_$][A-Za-z0-9_$]{0,63}'
 _INTRO_KEYS = ('titleLead', 'titleEnd', 'description', 'platformTitle',
@@ -62,6 +63,11 @@ _HOISTED_INTRO_CONTACT = re.compile(
     rb',){0,15}' + _IDENTIFIER + rb':' + _IDENTIFIER + rb')\}')
 # Patterns are fixed reviewed compiler forms, never constructed from artifacts.
 _RULES = (
+    ('chat-participant-invite-example', OPTIONAL_SOURCE_PATHS[8],
+     b'type="email" aria-label="Participant email" placeholder="allen@aglit.ai"',
+     rb'(?<![A-Za-z0-9_$])type:(?P<quote>[`\"\'])email(?P=quote),"aria-label":'
+     rb'(?P<label_quote>[`\"\'])Participant email(?P=label_quote),placeholder:'
+     rb'(?P<placeholder_quote>[`\"\'])(?P<public1>name@company\.com)(?P=placeholder_quote)'),
     ('pipeline-repository-example', OPTIONAL_SOURCE_PATHS[5],
      b"repository.placeholder = 'git@github.com:organization/repository.git';",
      rb'(?<![A-Za-z0-9_$])' + _IDENTIFIER + rb'\.placeholder=(?P<quote>[`\"\'])(?P<public1>git@github\.com):organization/repository\.git(?P=quote)'),
