@@ -441,7 +441,7 @@ publicSubdomainManagementApp.post('/device-health', async c => {
     if (!identity) return c.json({ error: 'device_not_enabled' }, 403);
     const nonce = randomBytes(32).toString('base64url');
     const response = await fetch(origin + '/remote-access/api/device-route-proof', {
-      headers: { 'x-aglit-route-challenge': nonce, 'x-aglit-route-origin': origin }, redirect: 'error', signal: AbortSignal.timeout(8000),
+      headers: { 'x-aglit-route-challenge': nonce, 'x-aglit-route-origin': origin }, redirect: 'manual', signal: AbortSignal.timeout(8000),
     });
     await response.body?.cancel();
     const signature = response.headers.get('x-aglit-route-proof');
