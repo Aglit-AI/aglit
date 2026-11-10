@@ -6,7 +6,7 @@ import { container } from 'tsyringe';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { RemoteDesktopWebRtcService } from '../core/desktop/remote-desktop-webrtc-service';
 import type { WebRtcInputMessage } from '../core/desktop/remote-desktop-webrtc-input-dispatch';
-import { IphoneTool } from '../tool/first-party-providers/iphone/tools/iphone-tool';
+import { RegisteredIphoneAdapter } from '../tool/first-party-providers/iphone/tools/registered-iphone-adapter';
 import { AndroidTool } from '../tool/first-party-providers/android/tools/android-tool';
 import { getRegisteredDeviceFrameSize } from './registered-device-capture';
 import { resolveAssignedDeviceConnection } from './registered-device-service';
@@ -143,7 +143,7 @@ export async function dispatchRegisteredDeviceInput(
     }
     const context = { id: randomUUID(), employeeId, sessionId: chatSessionId };
     if (connection.transport === 'ios_bridge') {
-      await new IphoneTool().executeRegisteredAction(
+      await new RegisteredIphoneAdapter().executeRegisteredAction(
         action,
         {
           ...args,

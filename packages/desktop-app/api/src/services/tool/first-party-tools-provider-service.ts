@@ -80,11 +80,6 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
           : async () => null as any,
     },
     {
-      key: 'iphone',
-      matchPaths: ['iphone'],
-      loader: async () => require('./first-party-providers/iphone/iphone-provider').IphoneProvider,
-    },
-    {
       key: 'android',
       matchPaths: ['android'],
       loader: async () =>

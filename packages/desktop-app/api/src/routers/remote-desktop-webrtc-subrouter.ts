@@ -2,7 +2,7 @@ import { registeredAppWindow } from '../services/devices/app-device-surfaces';
 import type { BaseRouter } from '../utils/base-router';
 import { Response, Router, RequestHandler } from 'express';
 import { once } from 'node:events';
-import { IphoneTool } from '../services/tool/first-party-providers/iphone/tools/iphone-tool';
+import { RegisteredIphoneAdapter } from '../services/tool/first-party-providers/iphone/tools/registered-iphone-adapter';
 import { AndroidTool } from '../services/tool/first-party-providers/android/tools/android-tool';
 import { RegisteredDeviceVideoMetadata } from '../services/devices/registered-device-video-metadata';
 import { captureRegisteredDeviceScreen } from '../services/devices/registered-device-capture';
@@ -671,7 +671,7 @@ export function addRemoteDesktopWebRtcRoutes(
       }, 250);
       try {
         const source = target.connection.transport === 'ios_bridge'
-          ? await new IphoneTool().openRegisteredVideo(target.connection, controller.signal)
+          ? await new RegisteredIphoneAdapter().openRegisteredVideo(target.connection, controller.signal)
           : await new AndroidTool().openRegisteredVideo(target.connection, controller.signal);
         reader = source.getReader();
         const metadata = new RegisteredDeviceVideoMetadata(target.deviceId, target.connection);
