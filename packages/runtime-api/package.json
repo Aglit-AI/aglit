@@ -4,6 +4,10 @@
   "private": true,
   "description": "Platform-neutral provider runtime; native transport and authorization stay with the host",
   "exports": {
+    "./provider/codex-scoped-history": {
+      "types": "./provider/codex-scoped-history.d.cts",
+      "default": "./provider/codex-scoped-history.cjs"
+    },
     "./provider/teams": {
       "types": "./provider/teams.d.cts",
       "default": "./provider/teams.cjs"
@@ -206,6 +210,9 @@
       ],
       "provider/codex-history": [
         "provider/codex-history.d.cts"
+      ],
+      "provider/codex-scoped-history": [
+        "provider/codex-scoped-history.d.cts"
       ],
       "provider/history-import": [
         "provider/history-import/import-provider-codex.d.cts"

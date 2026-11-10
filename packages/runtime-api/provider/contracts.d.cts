@@ -48,12 +48,14 @@ export interface CommandSpec {
     resumeSessionId?: string | null;
     resumeRolloutPath?: string;
     nativeModelProvider?: string;
+    deviceNativeExecution?: boolean;
     developerInstructions?: string;
     imagePath?: string;
   };
 }
 
 export interface ConfigParams {
+  shareCodexHistoryIndex?: boolean;
   /** Backend-admitted original native provider identity; endpoint/auth still belong to the broker. */
   nativeHistoryModelProvider?: string;
   nativeHistoryModelBaseUrl?: string;
@@ -68,6 +70,7 @@ export interface ConfigParams {
 }
 
 export interface HostConfigParams {
+  shareCodexHistoryIndex?: boolean;
   nativeHistoryModelProvider?: string;
   nativeHistoryModelBaseUrl?: string;
   /** Current runtime instructions delivered through the provider's developer channel. */

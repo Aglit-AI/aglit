@@ -104,7 +104,16 @@ export async function prepareUserModelConnectionBroker(storage: FileStorageManag
     }catch(error){console.error('[ModelConnectionBroker] Native response failed', error instanceof Error ? error.message : 'Unknown error');if(!res.headersSent){res.writeHead(503,{'content-type':'application/json'});res.end(JSON.stringify({error:'Model connection unavailable'}))}else res.destroy()}
     finally{clearInterval(timer);caller.abort();res.off('close',stop);lifetime.signal.removeEventListener('abort',stop);await result?.release()}
   });
-  server.on('upgrade', realtime.upgrade);
+  server.on('upgrade', (req, socket, head) => {
+    // Codex's OpenAI provider probes Responses WebSocket before using HTTP.
+    // Return its explicit fallback status; native voice upgrades keep their own path.
+    if (req.method === 'GET' && /^\/(?:connections\/[A-Za-z0-9._:%-]+\/)?v1\/responses$/.test(req.url ?? '') && authenticated(req)) {
+      socket.on('error', () => {});
+      socket.end('HTTP/1.1 426 Upgrade Required\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+      return;
+    }
+    realtime.upgrade(req, socket, head);
+  });
   try { await new Promise<void>((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve)}); }
   catch (error) { realtime.close(); server.close(); throw error; }
   const address=server.address();if(!address||typeof address==='string')throw Error('Model broker unavailable');

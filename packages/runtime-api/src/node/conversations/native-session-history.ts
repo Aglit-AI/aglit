@@ -202,19 +202,31 @@ async function admitDeviceNativeExecution(storage: FileStorageManager, employeeI
 /** Coordinate with the original native writer. Each execution retains private MCP
  * configuration and auth. The original native SQLite store remains authoritative;
  * paginated history cannot resume from a separate index. Native locking arbitrates the race. */
-async function prepareNativeHistoryExecutionHome(scope: NativeSessionHistoryScope, executionHome: string): Promise<void> {
-  if (!scope.nativeExecution) return;
+async function prepareNativeHistoryExecutionHome(scope: NativeSessionHistoryScope, executionHome: string): Promise<string | undefined> {
+  // The reviewed Mac writer protocol lets independent app servers share the
+  // device index. Keep private config, credentials and original rollout files.
+  if (!scope.nativeExecution && !deviceNativeResumeSupported) return;
   await scope.assertCurrent();
-  if (execFileSync(nativeHistoryExecutable(), ['--version'], { encoding: 'utf8', timeout: 5000 }).trim() !== 'codex-cli 0.166.0')
+  if (execFileSync(nativeHistoryExecutable(), ['--version'], { encoding: 'utf8', timeout: 5000 }).trim() !== 'codex-cli 0.166.0') {
+    if (!scope.nativeExecution) return;
     throw scopeDenied('Qualified native writer-lock protocol required');
+  }
   const expected = path.join(scope.sessionPath, '.codex-home', '.codex');
   if (process.platform === 'win32' || executionHome !== expected || canonicalDirectory(executionHome) !== expected)
     throw scopeDenied('Qualified private native execution home required');
-  const db = path.join(scope.originalCodexHome, 'state_5.sqlite');
-  const dbStat = fs.lstatSync(db);
-  if (!dbStat.isFile() || dbStat.isSymbolicLink() || dbStat.nlink !== 1 || fs.realpathSync(db) !== db ||
-      process.getuid && dbStat.uid !== process.getuid()) throw scopeDenied('Original native SQLite owner required');
-  const locks = path.join(scope.originalCodexHome, 'thread-writer-locks');
+  const indexHome = scope.nativeExecution ? scope.originalCodexHome : path.join(canonicalDirectory(os.homedir()), '.codex');
+  fs.mkdirSync(indexHome, { recursive: true, mode: 0o700 });
+  canonicalDirectory(indexHome);
+  if (process.getuid && fs.lstatSync(indexHome).uid !== process.getuid()) throw scopeDenied('Original OS user index required');
+  const db = path.join(indexHome, 'state_5.sqlite');
+  let dbStat: fs.Stats | undefined;
+  try { dbStat = fs.lstatSync(db); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+  if (dbStat) {
+    if (!dbStat.isFile() || dbStat.isSymbolicLink() || dbStat.nlink !== 1 || fs.realpathSync(db) !== db ||
+        process.getuid && dbStat.uid !== process.getuid()) throw scopeDenied('Original native SQLite owner required');
+  } else if (scope.nativeExecution) throw scopeDenied('Original native SQLite owner required');
+  const locks = path.join(indexHome, 'thread-writer-locks');
   fs.mkdirSync(locks, { recursive: true }); canonicalDirectory(locks);
   if (process.getuid && fs.lstatSync(locks).uid !== process.getuid()) throw scopeDenied('Original native writer lock owner required');
   const link = path.join(executionHome, 'thread-writer-locks');
@@ -223,11 +235,18 @@ async function prepareNativeHistoryExecutionHome(scope: NativeSessionHistoryScop
     if (stat.isSymbolicLink()) {
       if (fs.readlinkSync(link) !== locks) throw scopeDenied('Native writer coordination changed');
     } else {
-      if (!stat.isDirectory() || fs.readdirSync(link).length) throw scopeDenied('Private native writer already exists');
+      // Existing private chats retain their original coordination directory.
+      // They can be migrated separately after their original writers retire.
+      if (!stat.isDirectory()) throw scopeDenied('Private native writer directory required');
+      if (fs.readdirSync(link).length) {
+        if (!scope.nativeExecution) return;
+        throw scopeDenied('Private native writer already exists');
+      }
       fs.rmdirSync(link); fs.symlinkSync(locks, link, 'dir');
     }
   } else fs.symlinkSync(locks, link, 'dir');
   await scope.assertCurrent();
+  return indexHome;
 }
 
 /** Original native installation or the configured private source operator owns this scope.

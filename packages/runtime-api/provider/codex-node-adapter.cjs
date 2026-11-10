@@ -600,7 +600,9 @@ function createCodexSystemAdapter(bindings) {
             // the same env map.
             const env = { ...(params.env || {}) };
             const directDevelopmentAccount = usesCustomerDevelopmentCodexAccount();
-            const modelProviderId = params.nativeHistoryModelProvider ?? 'model_connection';
+            // Codex's default catalogue selects the OpenAI provider identity.
+            // The connection URL below still belongs to the selected Aglit broker.
+            const modelProviderId = params.nativeHistoryModelProvider ?? (params.shareCodexHistoryIndex ? 'openai' : 'model_connection');
             if (typeof modelProviderId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(modelProviderId)) throw Error('Original native model provider required');
             const processLocalProxyDummyToken = process.env.AGLIT_PROXY_DUMMY_TOKEN?.trim();
             const processLocalModelProxyBaseUrl = process.env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL?.trim();
@@ -619,7 +621,8 @@ function createCodexSystemAdapter(bindings) {
                 originalOpenAiBaseUrl = new URL(params.nativeHistoryModelBaseUrl || '');
                 if (originalOpenAiBaseUrl.protocol !== 'http:' || originalOpenAiBaseUrl.hostname !== '127.0.0.1' ||
                     originalOpenAiBaseUrl.username || originalOpenAiBaseUrl.password || originalOpenAiBaseUrl.search || originalOpenAiBaseUrl.hash ||
-                    !/^\/connections\/[^/]+\/v1$/.test(originalOpenAiBaseUrl.pathname)) throw Error('Original native model broker required');
+                    (!/^\/connections\/[^/]+\/v1$/.test(originalOpenAiBaseUrl.pathname) &&
+                     !(params.shareCodexHistoryIndex && originalOpenAiBaseUrl.pathname === '/v1'))) throw Error('Original native model broker required');
             }
             const modelConnectionEnvKey = 'AGLIT_PROXY_DUMMY_TOKEN';
             const modelConnectionBaseUrl = selectedConnection?.baseUrl ?? '';
@@ -781,6 +784,7 @@ ${modelConnectionConfig}${nativeHistoryMcpConfig}`;
                 ? params.env.CODEX_XDG_CONFIG_DIR
                 : PathManager.getCodexXdgConfigDir();
             const configContent = this.buildConfig({
+                shareCodexHistoryIndex: params.shareCodexHistoryIndex,
                 nativeHistoryModelProvider: params.nativeHistoryModelProvider,
                 nativeHistoryModelBaseUrl: params.nativeHistoryModelBaseUrl,
                 developerInstructions: params.developerInstructions,
