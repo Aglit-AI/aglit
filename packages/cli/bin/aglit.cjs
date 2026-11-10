@@ -153,6 +153,7 @@ async function main() {
   }
   if (command === 'install') {
     const receipt = await ui.step('Download and verify Desktop', () => installation.install(values.channel, values['accept-unsigned-windows'] === true, interactive ? ui.unsignedWindows : undefined, values['migrate-existing-profile'] === true, values.build));
+    if (installation.environment.name === 'staging') await require('../src/staging-host-recovery.cjs').recoverStagingHost();
     updates.initialize(values.channel);
     if (interactive) ui.info('Desktop installed. Run aglit init to set up this computer.');
     else ui.result(receipt);
