@@ -171,9 +171,6 @@
               "type": "string",
               "maxLength": 120
             },
-            "held": {
-              "type": "boolean"
-            },
             "configPath": {
               "type": "string",
               "minLength": 1,
