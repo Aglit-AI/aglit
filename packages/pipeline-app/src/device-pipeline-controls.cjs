@@ -2,6 +2,18 @@
 const requestId = value => typeof value === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value);
 const conflict = message => Object.assign(Error(message), {code:'PIPELINE_CONFLICT'});
 
+function isClosedWindowsStagingReadiness(run, node, command) {
+  if (run.packagePath !== 'packages/cli' || node.key !== 'staging-windows/ready' ||
+      node.command !== 'deploy:staging-check' || command.attempts.at(-1)?.status !== 'pending') return false;
+  let barrier;
+  try { barrier = JSON.parse(command.waitReason); } catch { return false; }
+  const failures = barrier?.runtimeFailures;
+  return barrier?.kind === 'aglit-staging-runtime-barrier-v1' && barrier.sourceCommit === run.sourceCommit &&
+    Array.isArray(failures) && failures.length === 1 && failures[0]?.platform === 'win' &&
+    failures[0].environment === 'staging' &&
+    ['NPM_RUNTIME_CHANNEL_UNAVAILABLE', 'NPM_RUNTIME_QUALIFICATION_UNAVAILABLE'].includes(failures[0].reason);
+}
+
 // Unavailable, never-admitted branches must not hold completed branches forever.
 // Approved production, active repairs, retries and uncertain owners stay held.
 function isIdleUnavailableRun(run, gates = {}, currentNodes = []) {
@@ -11,8 +23,13 @@ function isIdleUnavailableRun(run, gates = {}, currentNodes = []) {
     require('./pipeline-automatic-repair.cjs').isRepairActive(command.repair) ||
     command.attempts.some(attempt => attempt.closureConfirmed !== true))) return false;
   const pending = run.commands.filter(command => command.status === 'pending');
-  if (!pending.length || pending.some(command => command.attempts.length)) return false;
+  if (!pending.length) return false;
   const commands = new Map(run.commands.map(command => [command.id,command]));
+  const closedReadiness = new Set(run.nodes.filter(node => {
+    const command = commands.get(node.key);
+    return command?.status === 'pending' && isClosedWindowsStagingReadiness(run, node, command);
+  }).map(node => node.key));
+  if (pending.some(command => command.attempts.length && !closedReadiness.has(command.id))) return false;
   const approvalNodes = new Map([...run.nodes,...currentNodes].filter(node => node.manualApproval === true).map(node => [node.key,node]));
   if ([...approvalNodes.values()].some(node => {
     const command = commands.get(node.key);
@@ -22,7 +39,7 @@ function isIdleUnavailableRun(run, gates = {}, currentNodes = []) {
 
     const command = commands.get(node.key);
     return command?.status === 'pending' && ((gates[node.key] ?? node.enabledByDefault) === false ||
-      (command.admissionNotStarted === true || command.waitReason === 'Required native runner unavailable') &&
+      (closedReadiness.has(node.key) || command.admissionNotStarted === true || command.waitReason === 'Required native runner unavailable') &&
       node.needs.every(key => commands.get(key)?.status === 'succeeded'));
   }).map(node => node.key));
   let changed = true;
