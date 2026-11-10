@@ -33,7 +33,7 @@ const CLOSED_V1=Object.freeze({
  'pipeline-controller-app-input':['ad4e06e08d68a5ecb32f4772602710186c9600d28d9c8e932641a28ef9e7ea50'],
 });
 // Future reviewed helper versions may add exact compatible v2 helper digests.
-const CLOSED_V2_HELPERS=Object.freeze(['43b89c08461f2c7823ee88d333bd997bc2fc42232b9fdde8be9fd6e725a30c0b','5b302f9715249d67c68303f8772f9e0ab7fa8f0bf12634f055192cf0add08e49','90a67a075c44f6e8d149a644e989976fcd9f7c1e1805ba729cfaa1edb0c8418b']);
+const CLOSED_V2_HELPERS=Object.freeze(['43b89c08461f2c7823ee88d333bd997bc2fc42232b9fdde8be9fd6e725a30c0b','5b302f9715249d67c68303f8772f9e0ab7fa8f0bf12634f055192cf0add08e49','90a67a075c44f6e8d149a644e989976fcd9f7c1e1805ba729cfaa1edb0c8418b','0f6eb0a488fc4acd9f7bac7aa35755c79e1a2578f0f09d8b0f40dfc59a61b75b','b655c8b03576ad58da2990dedb2cedee8488cda096e7829468da8c4dec2614ee']);
 const gitCache=new Map();let gitCacheBytes=0;
 const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 function nativeOwner(v){return v&&Object.keys(v).sort().join(',')==='pgid,pid,ppid,startMicroseconds,startSeconds,uid'&&['pid','ppid','pgid','uid'].every(k=>Number.isSafeInteger(v[k]))&&v.pid>1&&v.ppid>=0&&v.pgid>0&&v.uid===process.getuid()&&/^[1-9]\d{0,19}$/.test(v.startSeconds)&&/^\d{1,6}$/.test(v.startMicroseconds)&&Number(v.startMicroseconds)<1000000;}
