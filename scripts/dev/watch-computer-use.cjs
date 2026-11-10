@@ -234,10 +234,10 @@ async function retire(beforePrepare){
   }else throw Error('Original process has no unique native control socket; preserving it');
   for(;;){if(closing)throw Error('Watcher closing');const state=await nativeControl(endpoint,'update-status');
    if(state.supported!==true||state.pid!==pid||typeof state.busy!=='boolean')throw Error('Original source process changed');
-   if(state.busy&&!(state.activeFolderSyncTransfers>0&&state.activeProviderInvocations===0)){log('Waiting for executing work before reload');await wait(2000);continue;}
+   // Preparation retires idle resident providers before checking for executing work.
    await beforePrepare(pid);
    const result=await nativeControl(endpoint,'update-prepare');if(result.pid!==pid)throw Error('Source process changed');
-   if(!result.quitting){await wait(1000);continue;}
+   if(!result.quitting){log('Waiting for executing work before reload');await wait(2000);continue;}
    const deadline=Date.now()+60000;for(;;){if(closing)throw Error('Watcher closing');try{process.kill(pid,0);}catch(e){if(e.code==='ESRCH')break;throw e;}if(Date.now()>deadline)throw Error('Normal shutdown pending; preserving original process');await wait(250);}break;
   }
  }
