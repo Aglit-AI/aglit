@@ -84,6 +84,7 @@ class NativeTransport {
     this.port = null;
     this.messageCallback = null;
     this.reconnectAttempt = 0;
+    this.reconnectTimer = null;
     this.status = {
       hostName: this.hostName,
       lastChecked: Date.now(),
@@ -107,7 +108,17 @@ class NativeTransport {
       this.scheduleReconnect("native host disconnected");
       throw new Error("Native host is disconnected");
     }
-    this.port.postMessage(message);
+    const port = this.port;
+    try {
+      port.postMessage(message);
+    } catch (error) {
+      // A failed write may precede onDisconnect. Release the dead port so the
+      // next retry can reconnect, but never replay an uncertain request.
+      if (this.port === port) this.port = null;
+      try { port.disconnect(); } catch {}
+      this.scheduleReconnect(error instanceof Error ? error.message : String(error));
+      throw error;
+    }
   }
 
   connect() {
@@ -117,12 +128,16 @@ class NativeTransport {
     try {
       const port = chrome.runtime.connectNative(this.hostName);
       this.port = port;
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+      chrome.alarms.clear(RECONNECT_ALARM_NAME).catch(() => {});
       this.reconnectAttempt = 0;
       this.setStatus({ state: "connected" });
       port.onMessage.addListener((message) => {
         this.messageCallback?.(message);
       });
       port.onDisconnect.addListener(() => {
+        if (this.port !== port) return;
         this.port = null;
         this.scheduleReconnect(chrome.runtime.lastError?.message ?? "native host disconnected");
       });
@@ -133,6 +148,7 @@ class NativeTransport {
   }
 
   scheduleReconnect(error) {
+    if (this.port || this.reconnectTimer !== null) return;
     this.reconnectAttempt += 1;
     this.setStatus({
       state: "reconnecting",
@@ -140,7 +156,13 @@ class NativeTransport {
       nextRetryMs: 5000,
       reconnectAttempt: this.reconnectAttempt
     });
-    chrome.alarms.create(RECONNECT_ALARM_NAME, { periodInMinutes: 0.1 }).catch(() => {});
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      this.connect();
+    }, 5000);
+    // MV3 can suspend timers. A supported 30-second alarm wakes the worker;
+    // the timer supplies the advertised quick retry while it remains alive.
+    chrome.alarms.create(RECONNECT_ALARM_NAME, { periodInMinutes: 0.5 }).catch(() => {});
   }
 
   setStatus(status) {
