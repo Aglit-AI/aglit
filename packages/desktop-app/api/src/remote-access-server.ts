@@ -31,6 +31,7 @@ import { createSubdomainResolver } from './middleware/subdomain-resolver-middlew
 import { runtimeApiAuthorization } from './middleware/local-sdk-http-authorization';
 import { remoteAccessSecurity, verifyGoogleAccessToken, type RemoteAccessRequest } from './middleware/remote-api-access-security-middleware';
 import { mountRemoteChannelBoundary } from './middleware/remote-channel-boundary';
+import { getAuthenticatedNativePipelineRequest } from './middleware/native-pipeline-channel-auth';
 import {
   isRemoteAccessAuthPath,
   resolvePublicRouteAuthState,
@@ -954,7 +955,9 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     // resolver as well: that resolver is for unsigned public-agent requests and
     // can block internal control calls (notably publisher orchestration) for tens
     // of seconds before they ever reach the local supervisor.
-    if (getVerifiedRemoteWorkerEmail(req)) {
+    // Native Pipeline requests have already passed sealed device admission. Their
+    // owner grant is checked by the Pipeline router.
+    if (getVerifiedRemoteWorkerEmail(req) || getAuthenticatedNativePipelineRequest(req)) {
       return next();
     }
 

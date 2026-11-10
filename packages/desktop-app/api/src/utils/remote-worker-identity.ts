@@ -228,9 +228,23 @@ function claimsEqual(left: RemoteWorkerIdentityClaims, right: RemoteWorkerIdenti
   );
 }
 
+let defaultPrivateWorkerIdentityPublicKey: string | undefined;
+
+// The built-in private account server advertises its key over the same HTTPS
+// discovery request used to configure its route. Explicit account selection wins.
+export function setDefaultPrivateWorkerIdentityPublicKey(value: unknown): void {
+  if (typeof value !== 'string' || value.length > 8192) throw Error('Private account server signing key unavailable');
+  const key = createPublicKey({key: Buffer.from(value, 'base64'), format: 'der', type: 'spki'});
+  if (key.asymmetricKeyType !== 'rsa' || (key.asymmetricKeyDetails?.modulusLength ?? 0) < 2048 ||
+      key.export({type: 'spki', format: 'der'}).toString('base64') !== value)
+    throw Error('Private account server signing key invalid');
+  defaultPrivateWorkerIdentityPublicKey = value;
+}
+
 export function remoteWorkerIdentityPublicKeys(): string[] {
   const selected=readAccountServerSelection();
   if(selected.origin)return selected.workerIdentityPublicKey?[selected.workerIdentityPublicKey]:[];
+  if (defaultPrivateWorkerIdentityPublicKey) return [defaultPrivateWorkerIdentityPublicKey];
   const keys = [REMOTE_WORKER_IDENTITY_PUBLIC_KEY];
   const configured = process.env[WORKER_IDENTITY_PUBLIC_KEY_ENV]?.trim();
   if (configured && configured !== REMOTE_WORKER_IDENTITY_PUBLIC_KEY) {

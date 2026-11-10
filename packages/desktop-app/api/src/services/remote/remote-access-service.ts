@@ -28,6 +28,7 @@ import {
 } from '../../remote-chat-server';
 import { UserOAuthRouter } from '../../routers/user-oauth-router';
 import { getFetch } from '../../utils/fetch';
+import { setDefaultPrivateWorkerIdentityPublicKey } from '../../utils/remote-worker-identity';
 import { FileStorageManager } from '../core/file-storage-manager';
 import {
   OAuthStorageHelper,
@@ -1847,7 +1848,15 @@ export class RemoteAccessService extends EventEmitter {
       redirect: 'error', signal: AbortSignal.timeout(5000),
     });
     if (!response.ok) { await response.body?.cancel(); return null; }
-    const { deviceTransport } = await response.json() as {deviceTransport?: {provider: string; tailnet: string; port: number}};
+    const { deploymentMode, workerIdentityPublicKey, deviceTransport } = await response.json() as {
+      deploymentMode?: string;
+      workerIdentityPublicKey?: string;
+      deviceTransport?: {provider: string; tailnet: string; port: number};
+    };
+    if (!selectedAccountServerOrigin() && this.canDiscoverPrivateEnvironmentTransport() &&
+        deploymentMode === 'self-hosted' && origin === new URL(this.managementServiceUrl).origin) {
+      setDefaultPrivateWorkerIdentityPublicKey(workerIdentityPublicKey);
+    }
     if (deviceTransport?.provider === 'cloudflare' || deviceTransport?.provider === 'custom')
       return {origin, provider: deviceTransport.provider};
     if (deviceTransport?.provider !== 'tailscale') return null;
