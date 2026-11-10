@@ -7,8 +7,12 @@ const files = require('./package-receipt-files.cjs');
  * package execution whose unknown outcome may prohibit another build/publish. */
 async function refreshGitRepository({args, cwd, stateRoot, environment}) {
   const ref = Array.isArray(args) && typeof args[8] === 'string' && /^\+refs\/heads\/([A-Za-z0-9._/-]+):refs\/(?:remotes\/origin|heads)\/\1$/.exec(args[8]);
+  const flags = Array.isArray(args) && args.slice(4,8).join(',');
+  const external = flags === 'fetch,--no-tags,--no-recurse-submodules,origin' && args[2] === '--git-dir' &&
+    /^external-repository-[a-f0-9]{32}\.git$/.test(path.relative(path.join(stateRoot,'repositories'),cwd)) &&
+    ref && args[8] === '+refs/heads/'+ref[1]+':refs/heads/'+ref[1];
   if (!ref || ref[1].includes('..') || args.length !== 9 || args[0] !== '-c' || args[1] !== 'core.hooksPath=/dev/null' ||
-      !['-C','--git-dir'].includes(args[2]) || args[3] !== cwd || args.slice(4,8).join(',') !== 'fetch,--no-tags,--prune,origin')
+      !['-C','--git-dir'].includes(args[2]) || args[3] !== cwd || flags !== 'fetch,--no-tags,--prune,origin' && !external)
     throw Error('Exact registered Pipeline Git refresh required');
   files.directory(cwd); files.directory(stateRoot, true);
   const id = crypto.createHash('sha256').update(JSON.stringify({command:'git',args,cwd})).digest('hex');
