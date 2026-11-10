@@ -287,7 +287,7 @@ export function initializeComputerUse(setup: NativeSetup): void {
         await account();
         const { getDevicePipelineRuntime } = await import('../api/src/services/core/device-pipeline-runtime');
         const service = getDevicePipelineRuntime();
-        return input.action === 'pipelines-list' ? service.listPipelines() : service.registerRepository({repositoryUrl:input.repository_url,branch:input.branch,...(input.held === 'true' ? {held:true} : {})});
+        return input.action === 'pipelines-list' ? service.listPipelines() : service.registerRepository({repositoryUrl:input.repository_url,branch:input.branch});
       }
       case 'account-server': {
         const {accountServerController}=await import('../api/src/services/user/account-server-service');

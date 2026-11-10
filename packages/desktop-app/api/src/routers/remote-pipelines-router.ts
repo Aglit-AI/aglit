@@ -64,16 +64,14 @@ export function createRemotePipelinesRouter(): Router {
   router.get('/repositories', handle(async (_req, res) => res.json(await pipelines().listRepositories())));
   router.post('/repositories', handle(async (req, res) => {
     const body = (req as RemoteAccessRequest & { decryptedBody?: unknown }).decryptedBody ?? req.body;
-    if (!exactBody(body, ['repositoryUrl', 'branch', 'name', 'held']) ||
+    if (!exactBody(body, ['repositoryUrl', 'branch', 'name']) ||
         typeof body.repositoryUrl !== 'string' || body.repositoryUrl.length > 2048 ||
         (body.branch !== undefined && (typeof body.branch !== 'string' || body.branch.length > 256)) ||
-        (body.name !== undefined && (typeof body.name !== 'string' || body.name.length > 120)) ||
-        (body.held !== undefined && typeof body.held !== 'boolean'))
-      return res.status(400).json({ error: 'Expected repositoryUrl and optional branch/name/held' });
+        (body.name !== undefined && (typeof body.name !== 'string' || body.name.length > 120)))
+      return res.status(400).json({ error: 'Expected repositoryUrl and optional branch/name' });
     const result = await pipelines().registerRepository({
       repositoryUrl: body.repositoryUrl, branch: body.branch as string | undefined,
       name: body.name as string | undefined,
-      held: body.held as boolean | undefined,
     });
     return res.status(201).json(result);
   }));
