@@ -10,7 +10,7 @@ function load(file,imports={}){
 }
 const {ModelConnectionService}=load('model-connection-service.ts',{'./local-model-pools':{localModelPools:()=>[]}});
 function fixture(){
- let authorized=true;const dispatched=[];
+ let authorized=true,remoteCalls=0;const dispatched=[];
  const accounts=['a','b'].map(id=>({id:'local:'+id,name:id,kind:'local',available:true,
   credentialInfo:{email:id+'@example.com',location:'/private/'+id+'/auth.json'},
   models:[{id:'model-'+id,name:id,provider:'codex'}],
@@ -21,9 +21,30 @@ function fixture(){
   async assertOwner(){if(!authorized)throw Error('Owner denied')},
   async state(){return structuredClone(state)},async local(){return accounts},
   async dispatchCredential(){throw Error('No credential export expected')},
-  async remote(){throw Error('No remote call expected')}});
- return{service,accounts,dispatched,revoke(){authorized=false}};
+  async remote(){remoteCalls++;throw Error('Remote catalog unavailable')}});
+ return{service,accounts,dispatched,state,remoteCalls:()=>remoteCalls,revoke(){authorized=false}};
 }
+test('local reply selection, catalog and dispatch skip unrelated remote catalogs',async()=>{
+ const f=fixture();
+ f.state.endpoints.push({id:'remote:offline',device_id:'offline',name:'Offline',identity_fingerprint:'a'.repeat(64)});
+ const signal=new AbortController().signal;
+ assert.equal((await f.service.snapshot(undefined,{provider:'codex'})).selection.connection_id,'local:a');
+ assert.equal((await f.service.snapshot(undefined,{connectionId:'local:b'})).connections[1].id,'local:b');
+ await f.service.dispatch({model:'model-a'},signal);
+ f.state.preferred_connection_id='local:b';
+ assert.equal((await f.service.snapshot(undefined,{provider:'codex'})).selection.connection_id,'local:b');
+ await f.service.dispatch({model:'model-b'},signal);
+ await f.service.dispatch({model:'model-a',connection_id:'local:a'},signal);
+ f.accounts[0].expiresAt=Date.now()-1;
+ await assert.rejects(f.service.dispatch({model:'model-a',connection_id:'local:a'},signal),/preferred-unavailable/);
+ assert.deepEqual(f.dispatched,[['a','model-a'],['b','model-b'],['a','model-a']]);
+ assert.equal(f.remoteCalls(),0);
+ await f.service.snapshot();
+ assert.equal(f.remoteCalls(),1);
+ f.state.preferred_connection_id='remote:offline';
+ await assert.rejects(f.service.dispatch({model:'model-b'},signal),/preferred-unavailable/);
+ assert.equal(f.remoteCalls(),2);
+});
 test('all current accounts are proxyable without setup, including newly detected accounts',async()=>{
  const f=fixture(),view=await f.service.snapshot();
  assert.equal(view.proxying_enabled,true);assert.equal(view.serving_enabled,true);

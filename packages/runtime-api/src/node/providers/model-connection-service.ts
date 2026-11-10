@@ -163,9 +163,14 @@ export class ModelConnectionService {
       ...(connection.native_voice!==undefined?{native_voice:connection.native_voice}:{}),
       models:connection.models.map(model=>({id:model.id,name:model.name,provider:model.provider,transport:'private-endpoint' as const}))};
   }
-  async snapshot(model?: string): Promise<ModelConnectionSnapshot> {
+  async snapshot(model?: string, routing?: { connectionId?: string; provider?: string }): Promise<ModelConnectionSnapshot> {
     const state = await this.state(), local = await this.local();
-    const remote = await Promise.all((await this.endpoints(state)).map(async endpoint => {
+    const localViews = local.map(connection => this.accountView(connection));
+    const chosen = routing?.connectionId ?? state.preferred_connection_id;
+    const localOnly = routing && (chosen ? chosen.startsWith('local:') : localViews.some(connection =>
+      connection.available && connection.models.some(entry =>
+        (!model || entry.id === model) && (!routing.provider || entry.provider === routing.provider))));
+    const remote = await Promise.all((localOnly ? [] : await this.endpoints(state)).map(async endpoint => {
       let models: ModelEndpointCatalog['data'] = [];let name=endpoint.name;let accounts: ModelConnection[]|undefined;
       try {
         const response = await this.deps.remote(endpoint, 'catalog', {}, AbortSignal.timeout(10000));
@@ -182,7 +187,7 @@ export class ModelConnectionService {
       return state.preferred_connection_id===host.id?[host,...views]:views;
     }));
     await this.deps.assertOwner();
-    const connections = [...local.map(connection => this.accountView(connection)), ...remote.flat()];
+    const connections = [...localViews, ...remote.flat()];
     return { revision: state.revision, proxying_enabled: true, serving_enabled: this.publications(local).length > 0,
       preferred_connection_id: state.preferred_connection_id, published_models: this.publications(local), pools: state.pools ?? [], connections,
       selection: selectModelConnection(connections, state.preferred_connection_id, model) };
@@ -296,7 +301,10 @@ export class ModelConnectionService {
     const local = await this.local();
     const chosen = body.connection_id ?? (serving && !state.preferred_connection_id?.startsWith('local:') ? null : state.preferred_connection_id);
     if (serving && body.connection_id) await this.assertPublished(body.model, body.connection_id);
-    const candidates = serving ? local.filter(value => (value.expiresAt ?? Infinity) > Date.now()) : (await this.snapshot(body.model)).connections;
+    const localCandidates = local.filter(value => (value.expiresAt ?? Infinity) > Date.now());
+    const localSelection = selectModelConnection(localCandidates, chosen, body.model);
+    const candidates = serving || chosen?.startsWith('local:') || localSelection.status === 'selected'
+      ? localCandidates : (await this.snapshot(body.model)).connections;
     const selection = selectModelConnection(candidates, chosen, body.model);
     if (selection.status !== 'selected') throw Object.assign(Error(selection.status), { code: selection.status === 'choice-required' ? 'MODEL_CONNECTION_CHOICE' : 'MODEL_CONNECTION_UNAVAILABLE' });
     const { connection_id: _, ...request } = body;

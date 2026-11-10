@@ -120,7 +120,10 @@ function start(filename) {
       forwardedHeaders.origin='https://'+upstreamHost;
     const destination = target(request);
     if (!destination) {response.writeHead(421).end(); return;}
-    if (serveEnvironment(request, response) || serveProductionWebsiteMirror(request, response)) return;
+    // Staging serves every route from its activated, source-bound artifact.
+    // The shared Dev mirror and environment file are independent of that release.
+    if (!isStagingHost(String(upstreamHost).replace(/:443$/, '')) &&
+        (serveEnvironment(request, response) || serveProductionWebsiteMirror(request, response))) return;
     if (!isStagingHost(String(forwardedHost).replace(/:443$/, '')) && new URL(request.url, 'https://aglit.app').pathname === '/__aglit_dev_startup_error') {
       if (request.method !== 'POST' || request.headers.origin !== `https://${forwardedHost}`) {response.writeHead(403).end(); return;}
       let body = '';

@@ -23,7 +23,8 @@ export async function prepareSelectedUserModelConnection(storage: FileStorageMan
   }
 }
 export async function resolveUserModelConnectionId(storage: FileStorageManager, provider: string, useModelProxy: boolean, endpointId?: string) {
-  const snapshot = await (await userModelConnections(storage)).snapshot();
+  const connectionId = endpointId && !/^(?:local|remote):/.test(endpointId) ? 'local:custom:' + endpointId : endpointId;
+  const snapshot = await (await userModelConnections(storage)).snapshot(undefined, { connectionId, provider });
   // The legacy toggle remains in persisted contracts; all admitted accounts now
   // use this broker. An explicit account selection never falls back to another.
   void useModelProxy;
@@ -83,7 +84,7 @@ export async function prepareUserModelConnectionBroker(storage: FileStorageManag
       const pathname = routed ? '/v1/' + routed[2] : url.pathname;
       if (connectionId !== undefined && (typeof connectionId !== 'string' || !/^[A-Za-z0-9._:-]{1,200}$/.test(connectionId))) throw Error('Invalid model connection');
       if (req.method === 'GET' && pathname === '/v1/models') {
-        const snapshot = await service.snapshot();
+        const snapshot = await service.snapshot(undefined, { connectionId });
         if (!connectionId && snapshot.selection.status !== 'selected') { res.writeHead(409);res.end(JSON.stringify({error:snapshot.selection.status}));return; }
         const selected = snapshot.connections.find(value=>value.id===(connectionId ?? snapshot.selection.connection_id));
         if (!selected?.available) throw Error('Selected model connection unavailable');
