@@ -4,10 +4,10 @@
 const fs = require('node:fs');
 const path = require('node:path');
 // The paired staging producer uses the same native build operation, source and custody.
-if(process.argv[2]==='build-staging'){
+if(['build-staging','prepare-build-staging'].includes(process.argv[2])){
   if(process.env.AGLIT_DESKTOP_ENVIRONMENT&&process.env.AGLIT_DESKTOP_ENVIRONMENT!=='staging')throw Error('Scoped native build environment conflicts');
   process.env.AGLIT_DESKTOP_ENVIRONMENT='staging';
-  process.argv[2]='build';
+  process.argv[2]=process.argv[2].slice(0,-'-staging'.length);
 }
 const receiptCustody = require('../../../scripts/deploy/package-build-receipt.cjs');
 const receiptFiles = require('../../../scripts/deploy/package-receipt-files.cjs');
@@ -18,6 +18,10 @@ const state = receiptCustody.stateFile(root,'desktop-app');
 const environment = receiptCustody.selectedEnvironment('desktop-app');
 const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
 const platform = process.platform === 'darwin' ? 'mac' : process.platform === 'win32' ? 'win' : null;
+const stagingIntent = environment?.environment === 'staging' || process.env.AGLIT_STAGING_QUALIFICATION_COMMIT !== undefined;
+function verifyWindowsStagingRevision(staging) {
+  if (platform === 'win' && staging) require('../../../scripts/deploy/managed-chrome-extension-version.cjs').verifyPackagingRevision(root);
+}
 function policy(value = platform === 'win' ? 'unsigned-user-accepted' : 'signed') {
   if (!['signed', 'unsigned-user-accepted', 'unsigned-build-only'].includes(value) || value !== 'signed' && platform !== 'win') throw Error('Unsigned policy is supported only for native Windows builds.');
   return value;
@@ -36,6 +40,7 @@ function writeStagingResult(value) {
 async function runStagingPair(verifyOnly) {
   if (!platform) throw Error('Native Windows or Mac staging runner required');
   const source = git('rev-parse', 'HEAD');
+  if (!verifyOnly) verifyWindowsStagingRevision(true);
   // The native input decision is separate from Pipeline source authority. Never
   // fall back to the unsigned-user-accepted default when its selector is absent.
   if (platform === 'win') {
@@ -74,6 +79,11 @@ async function runStagingPair(verifyOnly) {
 }
 async function main() {
   const [action, ...args] = process.argv.slice(2).filter(arg => arg !== '--');
+  if (action === 'prepare-build') {
+    if (args.length) throw Error('Native build dependency preparation takes no arguments');
+    verifyWindowsStagingRevision(stagingIntent);
+    return require('../../../scripts/deploy/package-build-dependencies.cjs').ensurePackageDependencies(path.join(root, 'packages/desktop-app'));
+  }
   if (['staging', 'staging-verify'].includes(action)) {
     if (args.length) throw Error('Paired native staging takes no arguments');
     return runStagingPair(action === 'staging-verify');
@@ -88,7 +98,7 @@ async function main() {
   if (!['canary','stable','staging'].includes(channel) || verificationChannel && channel!==verificationChannel) throw Error('Use the required verification channel.');
   const source = git('rev-parse', 'HEAD');
   if (action === 'build') {
-
+    verifyWindowsStagingRevision(stagingIntent || channel === 'staging');
     let nativeAdmission;
     if (platform === 'win' && (process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT !== undefined || process.env.AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT !== undefined)) {
       const native = require('../../../scripts/deploy/package-cd-windows-native-input.cjs');

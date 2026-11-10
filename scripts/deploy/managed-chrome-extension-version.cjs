@@ -262,13 +262,18 @@ function stagedResource(context) {
       !/^stage-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(path.basename(rows[0].from))) throw denied();
   return { directory: rows[0].from, parent };
 }
+function packagingRevisionOptions(repoRoot) {
+  return { repoRoot, revisionReceiptPath: process.env.AGLIT_MANAGED_EXTENSION_REVISION_RECEIPT,
+    revisionReceiptSha256: process.env.AGLIT_MANAGED_EXTENSION_REVISION_RECEIPT_SHA256 };
+}
+function verifyPackagingRevision(repoRoot) {
+  return resolveRevision(packagingRevisionOptions(repoRoot));
+}
 function prepareSharedChromeResources(context) {
   const selected = stagedResource(context);
   // Validate all unknown inputs, provenance and mandatory source leaves before effects.
-  const prepared = snapshot({ repoRoot: path.resolve(__dirname, '..', '..'), destination: selected.directory,
-    environment: context.packager.config.extraMetadata?.aglitDesktopEnvironment?.environment,
-    revisionReceiptPath: process.env.AGLIT_MANAGED_EXTENSION_REVISION_RECEIPT,
-    revisionReceiptSha256: process.env.AGLIT_MANAGED_EXTENSION_REVISION_RECEIPT_SHA256 });
+  const prepared = snapshot({ ...packagingRevisionOptions(path.resolve(__dirname, '..', '..')), destination: selected.directory,
+    environment: context.packager.config.extraMetadata?.aglitDesktopEnvironment?.environment });
   let parent = path.resolve(__dirname, '..', '..', 'packages', 'desktop-app'); canonicalDirectory(parent);
   for (const part of ['.cache', 'shared-chrome-extension']) {
     parent = path.join(parent, part);
@@ -301,7 +306,7 @@ function writeRevisionReceipt(value) {
   return sha256(readRegular(value.destination, 4096));
 }
 module.exports = { extensionRevisionCount, managedExtensionVersion, parsePackagedExtensionReceipt: packagedContract, stageManagedExtension, inspectPackagedExtension,
-  prepareSharedChromeResources, verifySharedChromeResources, writeRevisionReceipt };
+  prepareSharedChromeResources, verifySharedChromeResources, verifyPackagingRevision, writeRevisionReceipt };
 if (require.main === module) {
   const [repoRoot, destination, ...rest] = process.argv.slice(2);
   if (!repoRoot || !destination || rest.length) throw denied();
