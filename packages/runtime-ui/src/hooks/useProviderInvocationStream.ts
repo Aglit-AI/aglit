@@ -203,7 +203,15 @@ export async function streamProviderInvocation(
     }
 
     if (!response.ok || !response.body) {
-      throw new ProviderInvocationHttpError(response.status, response.statusText);
+      let detail = response.statusText;
+      if (isNativeRuntime && !response.ok && response.headers.get('content-type') === 'application/json') {
+        try {
+          const rejection: unknown = await response.json();
+          const error = rejection && typeof rejection === 'object' && 'error' in rejection ? rejection.error : undefined;
+          if (typeof error === 'string' && error.trim() && error.length <= 2048) detail = error;
+        } catch { /* Preserve the explicit status even if its error body is unavailable. */ }
+      }
+      throw new ProviderInvocationHttpError(response.status, detail);
     }
 
     const reader = response.body.getReader();
