@@ -51,7 +51,7 @@ async function qualifiedVersion(platform, selector) {
     need(selected.dependencies[name + '-part-' + String(index).padStart(2, '0')] === 'npm:@aglit-ai/cli@' + result.value.version, 'NPM_RUNTIME_PART_ALIAS');
   }
   return {platform, ...(proof.aglitDesktopEnvironment ? {aglitDesktopEnvironment:proof.aglitDesktopEnvironment} : {}), version: proof.inspection.version, sourceCommit: proof.sourceCommit, runtimeVersion: selected.version, archiveSha256: proof.archive.sha256, qualificationIntegrity: attestation.dist.integrity,
-    ...(proof.inspection.kind === contract.windowsStagingCustodyKind ? {stagingBuildCustody: true} : {})};
+    ...(contract.isStagingBuildCustody(proof.inspection.kind) ? {stagingBuildCustody: true} : {})};
 }
 async function ready(platform, channel, identity) {
   const value = await qualifiedVersion(platform, contract.runtimeTag(platform, channel, identity));
