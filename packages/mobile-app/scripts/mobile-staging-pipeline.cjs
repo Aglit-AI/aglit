@@ -20,6 +20,11 @@ async function assertStagingAppIdentity(client){
 function writeNew(file,value){fs.writeFileSync(file,JSON.stringify(value,null,2),{flag:'wx',mode:0o600});}
 function readPrivate(file){const s=fs.lstatSync(file);if(!s.isFile()||s.isSymbolicLink()||s.uid!==process.getuid()||s.mode&0o077||s.size>65536)throw Error('Original private staging operator configuration required');return JSON.parse(fs.readFileSync(file,'utf8'));}
 function run(args,cwd=root,env=process.env){execFileSync(args[0],args.slice(1),{cwd,env,stdio:'inherit',timeout:3*60*60*1000});}
+async function timed(phase,action){
+ const started=performance.now();let succeeded=false;
+ try{const result=await action();succeeded=true;return result;}
+ finally{console.log(JSON.stringify({kind:'aglit-staging-ios-timing-v1',phase,elapsedMs:Math.round(performance.now()-started),succeeded}));}
+}
 async function prepareStagingDependencies(){
  const inputs=['package.json','pnpm-lock.yaml','pnpm-workspace.yaml'].map(name=>{
   const file=path.join(root,name),s=fs.lstatSync(file,{bigint:true});
@@ -77,24 +82,24 @@ async function main(action){
  const client=native.createReadOnlyAppStoreClient();await assertStagingAppIdentity(client);
  if(action==='build'){
   if(fs.existsSync(selection))throw Error('Preserve selected completed staging candidate');
-  console.log(JSON.stringify({...await prepareStagingDependencies(),sourceCommit:context.source}));
+  console.log(JSON.stringify({...await timed('prepare-dependencies',prepareStagingDependencies),sourceCommit:context.source}));
   const version=JSON.parse(fs.readFileSync(path.join(root,'packages/mobile-app/app.json'))).expo.version;
   const build=String(await native.reserveFreshBuildNumber(version));
   const parent=path.join(os.homedir(),'.aglit-ai/pipelines/mobile-staging-ios');fs.mkdirSync(parent,{recursive:true,mode:0o700});
   const out=path.join(parent,'pipeline-'+context.run+'-'+context.attempt);
   try{
-  await require('./prepare-staging-client.cjs').prepare(out,{sourceRef:context.source,build,platform:'ios',registration:config.registration});
+  await timed('prepare-source',()=>require('./prepare-staging-client.cjs').prepare(out,{sourceRef:context.source,build,platform:'ios',registration:config.registration}));
   const source=path.join(out,'source'),mobile=path.join(source,'packages/mobile-app');
   const stagingEnv={...process.env};for(const line of fs.readFileSync(path.join(out,'staging.env'),'utf8').trim().split('\n')){const i=line.indexOf('=');stagingEnv[line.slice(0,i)]=JSON.parse(line.slice(i+1));}
   const env=stagingIosToolchainEnvironment(stagingEnv);
   const manager=require('../../../scripts/deploy/native-package-manager.cjs').nativePackageManager('pnpm',{env});
-  run([manager.executable,...manager.args,'--filter','@aglit-ai/mobile-app...','install','--frozen-lockfile','--ignore-scripts'],source,env);
+  await timed('install-dependencies',()=>run([manager.executable,...manager.args,'--filter','@aglit-ai/mobile-app...','install','--frozen-lockfile','--ignore-scripts'],source,env));
   run([process.execPath,'-e',"require('./scripts/mobile/prepare-build-source.cjs').prepareBuildSource(process.cwd())"],source,env);
   const pod=require('./ios-pod-command.cjs').iosPodCommand();if(execFileSync(pod,['--version'],{env,encoding:'utf8',timeout:60000}).trim()!=='1.16.2')throw Error('Pinned CocoaPods 1.16.2 required');
-  run([pod,'install','--deployment'],path.join(mobile,'ios'),env);
-  run([process.execPath,path.join(mobile,'scripts/build-staging-client.cjs'),'archive',out,'--registration',config.registration],source,env);
+  await timed('install-pods',()=>run([pod,'install','--deployment'],path.join(mobile,'ios'),env));
+  await timed('archive',()=>run([process.execPath,path.join(mobile,'scripts/build-staging-client.cjs'),'archive',out,'--registration',config.registration],source,env));
   run([process.execPath,path.join(source,'scripts/deploy/ios-signing-keychain.cjs'),'--prepare','--output-dir',out],source,env);
-  run([process.execPath,path.join(mobile,'scripts/build-staging-client.cjs'),'export',out,'--registration',config.registration,'--signing',config.signing],source,env);
+  await timed('export',()=>run([process.execPath,path.join(mobile,'scripts/build-staging-client.cjs'),'export',out,'--registration',config.registration,'--signing',config.signing],source,env));
   const receipt=validateReceipt(JSON.parse(fs.readFileSync(path.join(out,'staging-build.json'))),context.source);if(hash(fs.readFileSync(receipt.ipa))!==receipt.sha256)throw Error('Signed staging artifact changed');
   writeNew(selection,{version:1,run:context.run,source:context.source,out,sha256:receipt.sha256});console.log('Pipeline selected genuine signed staging iOS candidate');return;
   }catch(error){try{require('./mobile-preparation-lifecycle.cjs').createLifecycle().failConsumer(out,'staging-ios');}catch{}throw error;}
@@ -105,8 +110,8 @@ async function main(action){
  const journal=path.join(selected.out,'pipeline-upload.json');if(fs.existsSync(journal))throw Error('Preserve original upload outcome; inspect Apple before retry');
  const existing=await client.get('/builds?filter[app]='+appId+'&filter[version]='+receipt.build+'&limit=200');if(!Array.isArray(existing.data)||existing.data.length)throw Error('Staging build collision or unconfirmed inventory');
  const state={phase:'upload-starting',source:context.source,run:context.run,sha256:receipt.sha256};writeNew(journal,state);
- try{await native.uploadToAppStore(receipt.ipa);state.phase='upload-command-succeeded';}catch(e){state.phase='upload-failed-or-uncertain';throw e;}finally{fs.writeFileSync(journal,JSON.stringify(state,null,2),{mode:0o600});}
- process.argv=[process.execPath,path.join(__dirname,'deploy-ios.js'),...flags,'--output-dir',path.join(selected.out,'export')];await native.main();
+ try{await timed('upload',()=>native.uploadToAppStore(receipt.ipa));state.phase='upload-command-succeeded';}catch(e){state.phase='upload-failed-or-uncertain';throw e;}finally{fs.writeFileSync(journal,JSON.stringify(state,null,2),{mode:0o600});}
+ process.argv=[process.execPath,path.join(__dirname,'deploy-ios.js'),...flags,'--output-dir',path.join(selected.out,'export')];await timed('testflight-availability',()=>native.main());
  state.phase='internal-testflight-completed';fs.writeFileSync(journal,JSON.stringify(state,null,2),{mode:0o600});console.log('Pipeline completed staging internal TestFlight distribution');
 }
 module.exports={validateContext,validateReceipt,assertStagingAppIdentity,prepareStagingDependencies,stagingIosToolchainEnvironment,main};
