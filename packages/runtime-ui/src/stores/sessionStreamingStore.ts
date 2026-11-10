@@ -106,7 +106,7 @@ interface SessionStreamingState {
   markSessionStoppedLocally: (sessionId: string, options?: { suppressEnded?: boolean }) => void;
 
   // Approval state
-  clearPausedAction: (sessionId: string) => void;
+  clearPausedAction: (sessionId: string, expectedActionId?: string) => void;
   // Local stop override
   clearLocalStoppedSession: (sessionId: string) => void;
 
@@ -597,7 +597,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
       sseSubscriptionManager.markSessionStoppedLocally(sessionId, options);
     },
 
-    clearPausedAction: (sessionId: string) => {
+    clearPausedAction: (sessionId: string, expectedActionId?: string) => {
       if (!sessionId) {
         return;
       }
@@ -605,6 +605,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
         const existing = state.activeSessions[sessionId];
         if (
           !existing ||
+          (expectedActionId !== undefined && existing.pausedAction?.id !== expectedActionId) ||
           (!existing.pausedAction && !existing.hasPendingApproval && !existing.awaitingUserMessage)
         ) {
           return state;

@@ -6340,7 +6340,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           await replyToNativeInput(pendingNativeInput, trimmedMessage, replyDeviceId);
           setMessage(current => current.trim() === trimmedMessage ? '' : current);
           // The runtime records the answer. Refresh the chat without creating a queued copy.
-          if (replySessionId) void hydrateSession(replySessionId, { force: true });
+          if (replySessionId) {
+            useSessionStreamingStore.getState().clearPausedAction(replySessionId, id);
+            void hydrateSession(replySessionId, { force: true });
+          }
         } catch {
           showError('Unable to answer the question. Please try again.');
         } finally {
