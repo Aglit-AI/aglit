@@ -50,14 +50,26 @@ export function readDeviceViewLaunchIntent(scope: {
 }
 
 
-/** Keep an explicit device-view link aligned with a user-selected registered target. */
-export function updateDeviceViewSelection(deviceId: string): void {
+/** Keep device-view links aligned with a user-selected registered target. */
+export function updateDeviceViewSelection(deviceId: string, scope?: {
+  deviceId?: string | null;
+  employeeId?: string | null;
+}): void {
   if (typeof window === 'undefined' || !/^[A-Za-z0-9._:-]{1,128}$/.test(deviceId)) return;
   const url = new URL(window.location.href);
+  const nativePath = /^\/devices\/([^/]+)(?:\/|$)/.exec(url.pathname);
+  if (!nativePath) return;
+  try {
+    if (scope && (!scope.deviceId || decodeURIComponent(nativePath[1]) !== scope.deviceId)) return;
+  } catch { return; }
+  const requestedEmployee = url.searchParams.get('employeeId')?.trim();
+  if (scope && requestedEmployee && requestedEmployee !== scope.employeeId) return;
   if (capturedLaunchIntent && /^\/devices\/([^/]+)(?:\/|$)/.exec(url.pathname)?.[1] ===
       encodeURIComponent(capturedLaunchIntent.nativeDeviceId))
     capturedLaunchIntent = { ...capturedLaunchIntent, registeredDeviceId: deviceId };
-  if (!url.searchParams.has('registeredDeviceId')) return;
+  // A normal device view may not have a selection parameter yet. Add it when
+  // the user chooses a device so reloading or sharing restores that target.
   url.searchParams.set('registeredDeviceId', deviceId);
+  if (scope?.employeeId) url.searchParams.set('employeeId', scope.employeeId);
   window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
 }

@@ -824,7 +824,7 @@ const MiniChat = memo(function MiniChat({
               deviceId: chat.deviceId,
               sessionId: chat.sessionId,
               displayName: storedAgentName || 'Desktop',
-              desktopLabel: storedAgentName ? `${storedAgentName}’s computer` : 'Desktop',
+              desktopLabel: 'Desktop',
               thumbnailUri: `/remote-access/api/session-assets/sessions/device-latest-frame/desktop/latest.png?${new URLSearchParams(
                 {
                   deviceId: chat.deviceId,
