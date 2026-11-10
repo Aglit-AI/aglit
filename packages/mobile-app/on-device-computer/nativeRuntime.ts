@@ -139,8 +139,10 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
       if ((body.employeeId !== undefined && body.employeeId !== sessions.employeeId) || (input.operationId !== 'updateAgentModelSelection' && body.model !== undefined && body.model !== options.state().model) ||
           (input.operationId !== 'updateAgentModelSelection' && body.provider !== undefined && body.provider !== (options.state().provider ?? 'codex'))) throw new Error('Foreign mobile provider scope denied');
       if (typeof body.sessionId === 'string') sessions.conversation(body.sessionId);
-      if (body.forkSessionId !== undefined || body.context !== undefined || body.autoApproveTools === true ||
-          (Array.isArray(body.attachments) && body.attachments.length)) throw new Error('This mobile operation is not supported yet');
+      if (Array.isArray(body.attachments) && body.attachments.length)
+        throw new Error('Attachments are not supported by this phone computer yet. Your message and attachments have not been sent.');
+      if (body.forkSessionId !== undefined || body.context !== undefined || body.autoApproveTools === true)
+        throw new Error('This mobile operation is not supported yet');
     }
   }
   function prepareMessage(input: PrivateNativeRuntimeRequest) {
@@ -589,11 +591,24 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
       }
     },
     async openStream(input, listener) {
-      admit(input);
-      if (!streams.has(input.operationId)) throw new Error('Unavailable mobile stream');
+      let turn: ReturnType<typeof prepareMessage> | undefined;
+      try {
+        // Admission happens before any subscription or durable session mutation.
+        // Expose an explicit rejection just like request(), so the composer can
+        // restore the unsent draft rather than retry an uncertain delivery.
+        admit(input);
+        if (!streams.has(input.operationId)) throw new Error('Unavailable mobile stream');
+        turn = input.operationId === 'providerStreamPublic' ? prepareMessage(input) : undefined;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Mobile request failed';
+        options.report?.({ operationId: input.operationId, status: 400, error: message });
+        listener({ type: 'open', status: 400, headers: jsonHeaders });
+        listener({ type: 'data', bytesBase64: nativeRuntimeBase64(JSON.stringify({ error: message })) });
+        listener({ type: 'end' });
+        return () => {};
+      }
       const body = input.body as Record<string, unknown> | undefined;
       const sessionId = input.operationId === 'providerStreamPublic' ? body?.sessionId : input.pathParams.sessionId;
-      const turn = input.operationId === 'providerStreamPublic' ? prepareMessage(input) : undefined;
       let unsubscribe = () => {}, releaseTasks: (() => void) | undefined;
       const lifecycle = createSessionEventsSseLifecycle<unknown>({
         isConnectionClosed: () => invalidated,

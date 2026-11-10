@@ -157,7 +157,9 @@ export async function privateNativeRuntimeResponse(method: string, path: string,
       if (event.type === 'open') {
         if (opened || !Number.isInteger(event.status) || event.status < 200 || event.status > 599) throw Error('Invalid stream opening');
         const responseHeaders = headers(event.headers);
-        if (!responseHeaders.get('content-type')?.startsWith('text/event-stream')) throw Error('Native event stream required');
+        const contentType = responseHeaders.get('content-type');
+        const rejectedJson = event.status >= 400 && contentType === 'application/json';
+        if (!rejectedJson && !contentType?.startsWith('text/event-stream')) throw Error('Native event stream required');
         opened = true; clearTimeout(timer); resolve(new Response(stream, { status: event.status, headers: responseHeaders }));
       } else if (event.type === 'data') {
         if (!opened || (controller.desiredSize ?? 0) <= 0) throw Error('Native stream budget exceeded');
