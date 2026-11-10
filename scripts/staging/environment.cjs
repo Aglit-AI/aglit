@@ -17,7 +17,7 @@ async function main(){
  }else if(action==='deploy'){
   packageCommand('public-api','deploy:staging');
  }else{
-  run(process.execPath,[path.join(__dirname,'verify.cjs')]);
+  run(process.execPath,[path.join(__dirname,'verify.cjs'),'--verify-console-alias']);
  }
 }
 main().catch(error=>{console.error(error.message);process.exitCode=error.exitCode||1;});

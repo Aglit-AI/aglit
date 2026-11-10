@@ -166,7 +166,7 @@ export class ModelConnectionService {
   async snapshot(model?: string, routing?: { connectionId?: string; provider?: string }): Promise<ModelConnectionSnapshot> {
     const state = await this.state(), local = await this.local();
     const localViews = local.map(connection => this.accountView(connection));
-    const chosen = routing?.connectionId ?? state.preferred_connection_id;
+    const chosen = routing?.connectionId || state.preferred_connection_id;
     const localOnly = routing && (chosen ? chosen.startsWith('local:') : localViews.some(connection =>
       connection.available && connection.models.some(entry =>
         (!model || entry.id === model) && (!routing.provider || entry.provider === routing.provider))));
