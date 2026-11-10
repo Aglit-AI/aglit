@@ -1,5 +1,7 @@
-import { useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import type { NativeUserInputAnswers, NativeUserInputRequest } from '@aglit-ai/types';
+
+import { getChatReplyQuestion } from './nativeUserInputReply';
 
 type Props = {
   request: NativeUserInputRequest;
@@ -12,21 +14,56 @@ export function NativeUserInputCard({ request, onAnswer }: Props) {
   const [sending, setSending] = useState(false);
   const [answered, setAnswered] = useState(false);
   const [error, setError] = useState('');
+  const submitting = useRef(false);
+  const questionId = useId();
+  const replyQuestion = getChatReplyQuestion(request);
   const complete = request.questions.every(question => answers[question.id]?.trim());
+
+  const submit = (response: NativeUserInputAnswers) => {
+    if (submitting.current) return;
+    submitting.current = true;
+    setSending(true);
+    setError('');
+    void onAnswer(response).then(() => setAnswered(true)).catch(reason => {
+      setError(reason instanceof Error ? reason.message : 'Unable to send the answer.');
+      submitting.current = false;
+      setSending(false);
+    });
+  };
+
   if (answered) return null;
+  if (replyQuestion) {
+    return (
+      <section data-testid="native-user-input-card" aria-labelledby={questionId}
+        className="chat-message-agent-bubble my-3 min-w-0 max-w-[720px] space-y-1.5 rounded-xl border px-3 py-2">
+        <p id={questionId} className="whitespace-pre-wrap break-words text-xs leading-4">{replyQuestion.question}</p>
+        {replyQuestion.options?.length ? (
+          <div className="flex flex-wrap gap-1.5">
+            {replyQuestion.options.map(option => (
+              <button key={option.label} type="button" disabled={sending} title={option.description}
+                className="chat-dialog-action-theme min-h-8 max-w-full rounded-lg border px-2.5 py-1 text-left text-xs font-medium disabled:opacity-50"
+                onClick={() => submit({ [replyQuestion.id]: { answers: [option.label] } })}>
+                {option.label}
+              </button>
+            ))}
+          </div>
+        ) : null}
+        <p className="text-[11px] leading-4 opacity-70">
+          {sending ? 'Sending answer…' : replyQuestion.options?.length ? 'Or reply in chat.' : 'Reply in chat.'}
+        </p>
+        {error ? <p role="alert" className="text-xs text-red-600">{error}</p> : null}
+      </section>
+    );
+  }
+
   return (
     <form data-testid="native-user-input-card" className="my-3 min-w-0 space-y-4 rounded-2xl border border-neutral-200 bg-white p-4 text-neutral-900"
       onSubmit={event => {
         event.preventDefault();
-        if (!complete || sending) return;
-        setSending(true);
-        setError('');
-        void onAnswer(Object.fromEntries(request.questions.map(question =>
+        if (!complete) return;
+        submit(Object.fromEntries(request.questions.map(question =>
           [question.id, { answers: [answers[question.id].trim()] }]
-        ))).then(() => setAnswered(true)).catch(reason => {
-          setError(reason instanceof Error ? reason.message : 'Unable to send the answer.');
-          setSending(false);
-        });
+        )));
       }}>
       {request.questions.map(question => (
         <fieldset key={question.id} disabled={sending} className="space-y-2">

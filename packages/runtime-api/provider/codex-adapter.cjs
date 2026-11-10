@@ -149,10 +149,7 @@ async function resolveCodexUserInput(params, { threadId, turnId, signal, request
 /** Display-only transcript entries. Secret answers never enter durable history. */
 function codexUserInputHistory(request, answers) {
   const content = answers === undefined
-    ? request.questions.map(question => [
-        question.question,
-        ...(question.options ?? []).map(option => `• ${option.label}${option.description ? ': ' + option.description : ''}`),
-      ].join('\n')).join('\n\n')
+    ? request.questions.map(question => question.question).join('\n\n')
     : request.questions.map(question => {
         const values = question.isSecret ? '[Hidden answer]' : (answers[question.id]?.answers ?? []).join(', ');
         return request.questions.length > 1 ? `${question.header}: ${values}` : values;

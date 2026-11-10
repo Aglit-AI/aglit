@@ -148,7 +148,7 @@ export function CompactChatHeader({
       />
       <div className="min-w-0 flex-1 text-left">
         <div className="flex min-w-0 items-center gap-1.5">
-          {attention === 'approval' || attention === 'input' ? (
+          {attention === 'approval' || (attention === 'input' && !isMinimizedBar) ? (
             <CircleAlert
               className={`h-4 w-4 shrink-0 ${showAttention ? 'text-white' : 'text-amber-600'}`}
               role="img"

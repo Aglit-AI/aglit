@@ -45,6 +45,7 @@ import AssistantReasoningDialog from '../AssistantReasoningDialog';
 import { ToolDetailDialog } from '../ToolDetailDialog';
 import { UserActionChatDialogArea } from '../UserActionChatDialogCard';
 import { NativeUserInputCard } from '../NativeUserInputCard';
+import { getPendingNativeInput } from '../nativeUserInputReply';
 import { useChatSettingsStore } from '../dialog/chatSettingsStore';
 import { isApprovalDialogDismissed } from '../dialog/useToolApprovalUI';
 import { ChatParticipantAvatar } from '../shared/ChatParticipantAvatar';
@@ -2756,12 +2757,24 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       hasInProgressToolExecution ||
       shouldShowPendingApprovalBanner ||
       Boolean(effectiveStreamingText.trim().length));
+  const pendingNativeInput = getPendingNativeInput(session.pausedAction, sessionId, employeeId);
+  const pendingNativeRequest = pendingNativeInput?.userInputRequest;
   const displayItems = useMemo(() => {
-    const collapsed = getMemoizedCollapsedTimelineItems(
+    const timeline = getMemoizedCollapsedTimelineItems(
       items,
       stableToolExecutions,
       session?.employeeId
     );
+    const collapsed = pendingNativeRequest
+      ? timeline.filter(item => {
+          if (item.type !== 'message' || item.data.role !== 'assistant') return true;
+          const metadata = item.data.metadata;
+          return metadata?.source !== 'native_user_input' ||
+            metadata.nativeThreadId !== pendingNativeRequest.threadId ||
+            metadata.nativeTurnId !== pendingNativeRequest.turnId ||
+            metadata.nativeUserInputItemId !== pendingNativeRequest.itemId;
+        })
+      : timeline;
     if (!conversationOnly || effectiveShowHiddenMessages) return collapsed;
     // Mini-chats use the same current thinking card as full chat. Only older
     // reasoning is hidden; activity never gets a separate status/footer card.
@@ -2783,6 +2796,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     items,
     stableToolExecutions,
     session?.employeeId,
+    pendingNativeRequest,
     conversationOnly,
     effectiveShowHiddenMessages,
     hidePrewarmGreeting,
@@ -4242,14 +4256,12 @@ export const TextChatTimeline = memo(function TextChatTimeline({
 
   const userActionCardElement = (
     <>
-    {session.pausedAction?.type === 'manual' && session.pausedAction.status === 'pending' &&
-      session.pausedAction.employeeId === employeeId && session.pausedAction.sessionId === sessionId &&
-      session.pausedAction.userInputRequest ? (
+    {pendingNativeInput && pendingNativeRequest ? (
         <div className={timelineMessagePaddingClass}>
-          <NativeUserInputCard key={session.pausedAction.id}
-            request={session.pausedAction.userInputRequest}
+          <NativeUserInputCard key={pendingNativeInput.id}
+            request={pendingNativeRequest}
             onAnswer={async userInputAnswers => {
-              const result = await getRuntimeAPI().approvePendingTool(session.pausedAction!.id, {
+              const result = await getRuntimeAPI().approvePendingTool(pendingNativeInput.id, {
                 employeeId, sessionId, userInputAnswers,
                 ...(deviceId ? { ownerScope: { deviceId, employeeId } } : {}),
               });
