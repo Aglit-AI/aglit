@@ -248,7 +248,7 @@ async function prepareAndroidDevelopment(output, options) {
   if (options?.platform !== 'android') throw Error('Explicit Android development platform required');
   return require('./mobile-preparation-lifecycle.cjs').createLifecycle().withPreparation(output, 'development-android', () => prepareInput(output, options, androidDevelopmentSettings));
 }
-module.exports = {prepare, prepareAndroidDevelopment, settings, readRegistration, assertSourceOnMaster};
+module.exports = {prepare, prepareAndroidDevelopment, settings, readRegistration};
 if (require.main === module) {
   const args=process.argv.slice(2), output=args.shift(), options={};
   while(args.length){const flag=args.shift(),value=args.shift(),key={'--build':'build','--source-ref':'sourceRef','--registration':'registration','--platform':'platform'}[flag];
