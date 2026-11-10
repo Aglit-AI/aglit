@@ -879,7 +879,7 @@ const MiniChat = memo(function MiniChat({
         minimized
           ? 'aglit-web-mini-chat-minimized h-11 w-[280px]'
           : 'h-[min(480px,calc(100dvh-96px))] w-[360px]'
-      } ${attention ? 'border-neutral-950 shadow-[0_12px_40px_rgba(0,0,0,0.3)]' : ''}`}
+      } ${attention && attention !== 'input' ? 'border-neutral-950 shadow-[0_12px_40px_rgba(0,0,0,0.3)]' : ''}`}
       aria-label={renderedChat.title || 'Open chat'}
     >
       <CompactChatHeader

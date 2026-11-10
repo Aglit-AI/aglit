@@ -35,13 +35,13 @@ export function NativeUserInputCard({ request, onAnswer }: Props) {
   if (replyQuestion) {
     return (
       <section data-testid="native-user-input-card" aria-labelledby={questionId}
-        className="chat-message-agent-bubble my-3 min-w-0 max-w-[720px] space-y-1.5 rounded-xl border px-3 py-2">
+        className="my-3 min-w-0 max-w-[720px] space-y-1.5 rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 text-neutral-900">
         <p id={questionId} className="whitespace-pre-wrap break-words text-xs leading-4">{replyQuestion.question}</p>
         {replyQuestion.options?.length ? (
           <div className="flex flex-wrap gap-1.5">
             {replyQuestion.options.map(option => (
               <button key={option.label} type="button" disabled={sending} title={option.description}
-                className="chat-dialog-action-theme min-h-8 max-w-full rounded-lg border px-2.5 py-1 text-left text-xs font-medium disabled:opacity-50"
+                className="min-h-8 max-w-full rounded-lg border border-neutral-300 bg-white px-2.5 py-1 text-left text-xs font-medium text-neutral-800 transition-colors hover:enabled:bg-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-400 disabled:opacity-50"
                 onClick={() => submit({ [replyQuestion.id]: { answers: [option.label] } })}>
                 {option.label}
               </button>
