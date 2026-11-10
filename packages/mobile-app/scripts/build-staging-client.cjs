@@ -98,9 +98,10 @@ async function run(action,output,registration,signingFile) {
   if(action==='build'||action==='archive'){
     if(fs.existsSync(archive)||fs.existsSync(archiveReceipt)||fs.existsSync(exported))throw Error('Preserve the original staging build output; use its verified export action or retire closed generated output');
     // Dependencies/Pods are prepared through the existing frozen install before this action.
-    // Generate only the declared shared interfaces and actual embedded JS preflight.
+    // Xcode's Release archive builds the embedded JS and assets. Validate that
+    // archive below instead of running a separate Metro export and discarding it.
     const previous={...process.env};Object.assign(process.env,env);
-    try {require(path.join(source,'scripts/mobile/prepare-build-source.cjs')).prepareBuildSource(source,{bundleOutput:path.join(output,'bundle-preflight')});}
+    try {require(path.join(source,'scripts/mobile/prepare-build-source.cjs')).prepareBuildSource(source);}
     finally {for(const key of Object.keys(process.env))if(!Object.hasOwn(previous,key))delete process.env[key];Object.assign(process.env,previous);}
     const nativeEnvironment={...process.env};Object.assign(process.env,env);let args;
     try {args=require(path.join(source,'scripts/mobile/device-native-inputs.cjs')).prepareDeviceNativeInputs(source);}
