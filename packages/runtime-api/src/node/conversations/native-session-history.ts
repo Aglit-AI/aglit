@@ -721,6 +721,13 @@ async function hydrateNativeConversation(storage: FileStorageManager, conversati
     const read = await history.read(binding.threadId, { limit: Math.min(50, options.messageLimit), ...(options.messageCursor ? { cursor: options.messageCursor } : {}) });
     await persistNativeSessionHistory(storage, scope, read.binding, false);
     const all = read.conversation.messages as any[];
+    // The original delivery session can already contain a verified final reply
+    // while the native index reports an empty thread. Keep that saved page for
+    // the delivery owner only; a fork must never inherit another chat's messages.
+    if (!readOnly && !options.messageCursor && !read.hasMore && all.length === 0 && conversation.messages?.length) {
+      return { ...conversation, sessionContext: { ...conversation.sessionContext,
+        nativeHistory: true, nativeHistoryReadOnly: false, nativeThreadId: binding.threadId } };
+    }
     const offset = options.messageOffset ?? 0;
     if (read.hasMore && offset && !options.messageCursor) throw Error('Native history requires its original item cursor');
     const end = options.messageCursor ? all.length : Math.max(0, all.length - offset);
