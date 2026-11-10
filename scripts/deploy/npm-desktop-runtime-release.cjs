@@ -382,7 +382,7 @@ async function stagingBuildEvidence(context) {
   const kind = built.platform === 'mac' ? contract.macStagingCustodyKind : contract.windowsStagingCustodyKind;
   return contract.runtimeEvidence({kind, package: 'desktop-app',
     platform: built.platform, version: built.version, sourceCommit: built.source, assets,
-    aglitDesktopEnvironment: built.aglitDesktopEnvironment,
+    ...(built.aglitDesktopEnvironment ? {aglitDesktopEnvironment: built.aglitDesktopEnvironment} : {}),
     ...(built.windowsSigningPolicy === 'unsigned-user-accepted' ? {windowsSigningPolicy: built.windowsSigningPolicy} : {})});
 }
 async function prepare(context, retainedOnly = false) {

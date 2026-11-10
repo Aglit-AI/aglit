@@ -13,7 +13,9 @@ inputs:
   - ../pipeline-app/src
   - ../pipeline-app/scripts
   - ../desktop-app/shared
+  - ../desktop-app/api/src/services/provider/codex-memory-harness.ts
   - ../desktop-app/scripts/package-commands.cjs
+  - ../runtime-api/provider/codex-release.json
   - ../../skills/aglit-remote-qa
   - ../../docs/development/native-voice-chat-acceptance.md
   - ../runtime-ui
@@ -32,6 +34,11 @@ stages:
   - id: check
     name: Validate CLI
     command: check
+    runner:
+      platform: darwin
+  - id: release-dependencies
+    name: Install pinned CLI release tools
+    command: prepare:release
     runner:
       platform: darwin
   - id: staging-ready
