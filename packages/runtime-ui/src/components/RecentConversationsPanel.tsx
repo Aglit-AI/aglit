@@ -1923,11 +1923,17 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         continue;
       }
 
+      const previewSessionId =
+        previewFramePath === summaryPreviewFramePath &&
+        summaryContext?.nativeSelected === true &&
+        typeof summaryContext.nativeSourceSessionId === 'string'
+          ? summaryContext.nativeSourceSessionId
+          : entry.summary.id;
       const resolvedSrc =
         resolveSessionAssetSrc([previewFramePath], {
           hostFileContext: {
             employeeId: activeConversation?.employeeId ?? entry.summary.employeeId,
-            sessionId: entry.summary.id,
+            sessionId: previewSessionId,
             deviceId:
               typeof summaryContext?.deviceId === 'string'
                 ? summaryContext.deviceId

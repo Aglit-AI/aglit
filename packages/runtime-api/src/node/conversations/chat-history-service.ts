@@ -3941,10 +3941,13 @@ ${toolsList}
   private async loadLiveStreamSnapshots(
     sessionPath: string,
     employeeId: string,
-    sessionId: string
+    sessionId: string,
+    includeDisplayName = true
   ): Promise<Record<string, LiveStream>> {
     const result: Record<string, LiveStream> = {};
-    const managedDeviceNameOverride = await this.loadAgentName(sessionPath, employeeId);
+    const managedDeviceNameOverride = includeDisplayName
+      ? await this.loadAgentName(sessionPath, employeeId)
+      : undefined;
     const addEntries = (entries: Record<string, unknown> | null | undefined): void => {
       if (!entries || typeof entries !== 'object') {
         return;
@@ -4059,10 +4062,71 @@ ${toolsList}
     }
   }
 
+  async readNativeRecentSavedPreview(
+    employeeId: string,
+    threadId: string,
+    sessionId: string
+  ): Promise<string | undefined> {
+    try {
+      assertCanonicalChatScope({
+        userDataPath: this.storageManager.userDataPath,
+        sessionId,
+        authorizedEmployeeId: employeeId,
+        authorizedDeviceId: getLocalSessionDeviceId(),
+        requirePersistedScope: true,
+      });
+      const sessionPath = resolveSessionPath(this.storageManager, { employeeId, sessionId });
+      const config = await readSessionConfigAsync(sessionPath);
+      // An Aglit session can share its Codex home with other threads. Its saved
+      // frames belong only to the thread bound to that session.
+      const boundThreadId = config?.nativeCodexHistory?.threadId;
+      if ((boundThreadId ?? sessionId) !== threadId) {
+        return undefined;
+      }
+
+      const root = await fsPromises.realpath(sessionPath);
+      if (root !== sessionPath) return undefined;
+      const validateFrame = async (candidate: string | undefined): Promise<string | undefined> => {
+        if (!candidate || !isRenderablePreviewFramePath(candidate)) return undefined;
+        const assetPath = resolvePreviewCandidateToLocalPath(candidate, sessionPath);
+        if (!assetPath) return undefined;
+        const relative = path.relative(sessionPath, assetPath);
+        if (!relative || path.isAbsolute(relative) || relative.split(path.sep)[0] === '..') {
+          return undefined;
+        }
+        try {
+          const realAssetPath = await fsPromises.realpath(assetPath);
+          if (!realAssetPath.startsWith(root + path.sep) ||
+              !(await fsPromises.stat(realAssetPath)).isFile()) {
+            return undefined;
+          }
+          return '/session-assets/' + [employeeId, sessionId, ...relative.split(path.sep)]
+            .map(encodeURIComponent)
+            .join('/');
+        } catch {
+          return undefined;
+        }
+      };
+
+      const cover = await validateFrame(config?.coverImageAssetUri ?? undefined);
+      if (cover) return cover;
+      const snapshots = await this.loadLiveStreamSnapshots(sessionPath, employeeId, sessionId, false);
+      return await this.resolveRecentPreviewFramePath(snapshots, sessionPath, {
+        allowToolUseFallback: false,
+        validateFrame,
+      });
+    } catch {
+      return undefined;
+    }
+  }
+
   private async resolveRecentPreviewFramePath(
     liveStreamSnapshots: Record<string, LiveStream>,
     sessionPath: string,
-    options?: { allowToolUseFallback?: boolean }
+    options?: {
+      allowToolUseFallback?: boolean;
+      validateFrame?: (candidate: string | undefined) => Promise<string | undefined>;
+    }
   ): Promise<string | undefined> {
     // Explicit covers are handled by the caller. Automatic previews follow the latest
     // session-owned visual stream, including browser and desktop captures.
@@ -4072,10 +4136,9 @@ ${toolsList}
     for (let index = streams.length - 1; index >= 0; index -= 1) {
       const stream = streams[index];
       const rawFramePath = getLatestVisualFramePathFromLiveStream(stream) ?? undefined;
-      const validatedFramePath = await this.resolveValidatedRecentPreviewFramePath(
-        rawFramePath,
-        sessionPath
-      );
+      const validatedFramePath = options?.validateFrame
+        ? await options.validateFrame(rawFramePath)
+        : await this.resolveValidatedRecentPreviewFramePath(rawFramePath, sessionPath);
       if (validatedFramePath) {
         return validatedFramePath;
       }

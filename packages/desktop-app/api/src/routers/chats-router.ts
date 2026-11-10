@@ -1271,6 +1271,21 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         ...(localScope ? { canReadSession: (sessionId: string, employeeId: string) => localScope.canReadSession(sessionId, employeeId) } : {}),
       });
 
+      await Promise.all(result.conversations.map(async conversation => {
+        const context = conversation.sessionContext;
+        if (!context) return;
+        const sourceId = context.nativeSelected === true &&
+          typeof context.nativeSourceSessionId === 'string'
+          ? context.nativeSourceSessionId
+          : conversation.id;
+        if (localScope && !localScope.canReadSession(sourceId, nativeEmployeeId)) return;
+        // Router HMR can precede the next shared history-service generation.
+        const preview = await chatHistoryService.readNativeRecentSavedPreview?.(
+          nativeEmployeeId, conversation.id, sourceId
+        );
+        if (preview) context.recentPreviewFramePath = preview;
+      }));
+
       const employee = await employeeManagementService.getAgent(nativeEmployeeId, { skipProviderHydration: true });
       if (employee?.name) for (const conversation of result.conversations) conversation.agentName = employee.name;
       const durableRuns = await container.resolve(DurableTaskRuntimeStore).list(500);
