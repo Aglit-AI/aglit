@@ -10,6 +10,7 @@ inputs:
   - ../../patches
   - ../../scripts
   - ../host-setup-shared
+  - ../runtime-ui
   - ../store-screenshots/images
   - ../store-screenshots/scripts/prepare.cjs
 stages:

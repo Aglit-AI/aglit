@@ -18,7 +18,9 @@ let nativeBridge: NativeChatReadBridge | undefined;
 export function nativeChatReadScope(): NativeChatReadScope | null {
   try {
     if (getRemoteRuntime().enabled || getPublicChatAuthSessionId() || isCustomerHostGuestView()) return null;
-    const bridge = typeof window !== 'undefined' ? window.electronAPI?.nativeChatRead : undefined;
+    const bridge = typeof window !== 'undefined'
+      ? (window as Window & { electronAPI?: { nativeChatRead?: NativeChatReadBridge } }).electronAPI?.nativeChatRead
+      : undefined;
     if (!bridge) return null;
     if (nativeBridge !== bridge) {
       nativeBridge = bridge;

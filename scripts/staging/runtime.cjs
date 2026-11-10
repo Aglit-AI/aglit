@@ -107,6 +107,23 @@ function resolveStaticFile(artifact,pathname,req){
  return null;
 }
 
+function proxyStagingRequest(req,res,headers,port=58988){
+ const fail=()=>{
+  if(res.destroyed||res.writableEnded)return;
+  if(res.headersSent){res.destroy();return;}
+  res.writeHead(502,{'cache-control':'no-store'});res.end('Staging service unavailable');
+ };
+ const upstream=http.request({host:'127.0.0.1',port,path:req.url,method:req.method,headers},response=>{
+  response.on('error',fail);
+  res.writeHead(response.statusCode||502,response.headers);response.pipe(res);
+ });
+ upstream.on('error',fail);
+ req.on('error',()=>upstream.destroy());
+ req.once('aborted',()=>upstream.destroy());
+ res.once('close',()=>upstream.destroy());
+ req.pipe(upstream);
+}
+
 async function start(directory,state=path.join(os.homedir(),'.aglit-ai/staging')){
  if(process.platform!=='darwin')throw Error('Initial staging host requires its original macOS launchd session');
  directory=fs.realpathSync(directory);state=path.resolve(state);
@@ -179,25 +196,25 @@ async function start(directory,state=path.join(os.homedir(),'.aglit-ai/staging')
    const nativeCallback=pathname==='/oauth/callback'&&(new URL(req.url,ORIGIN).searchParams.get('state')?.startsWith('aglit-native.')||String(req.headers.cookie||'').includes('aglit_native_google='));
    const file=nativeCallback?null:resolveStaticFile(artifact,pathname,req);
    if(file){await sendAsset(req,res,file);return;}
-   const upstream=http.request({host:'127.0.0.1',port:58988,path:req.url,method:req.method,headers:proxyHeaders(req)},response=>{
-    res.writeHead(response.statusCode||502,response.headers);response.pipe(res);
-   });
-   upstream.once('error',()=>{if(!res.headersSent)res.writeHead(502,{'cache-control':'no-store'});res.end('Staging service unavailable');});
-   req.once('aborted',()=>upstream.destroy());req.pipe(upstream);
+   proxyStagingRequest(req,res,proxyHeaders(req));
   }catch{res.writeHead(400,{'cache-control':'no-store'});res.end('Invalid staging request');}
  });
  server.on('connection',socket=>{connections.add(socket);socket.once('close',()=>connections.delete(socket));});
  server.on('upgrade',(req,socket,head)=>{
+  socket.on('error',()=>socket.destroy());
   try{
    requestPath(req);
    const upstream=http.request({host:'127.0.0.1',port:58988,path:req.url,method:'GET',headers:proxyHeaders(req)});
    upstream.once('upgrade',(response,remote,remoteHead)=>{
+    remote.on('error',()=>socket.destroy());
+    socket.once('close',()=>remote.destroy());
+    if(socket.destroyed){remote.destroy();return;}
     const lines=[`HTTP/1.1 ${response.statusCode} ${response.statusMessage}`];
     for(let i=0;i<response.rawHeaders.length;i+=2)lines.push(response.rawHeaders[i]+': '+response.rawHeaders[i+1]);
     socket.write(lines.join('\r\n')+'\r\n\r\n');if(remoteHead.length)socket.write(remoteHead);if(head.length)remote.write(head);
-    remote.on('error',()=>socket.destroy());socket.on('error',()=>remote.destroy());socket.on('close',()=>remote.destroy());remote.pipe(socket);socket.pipe(remote);
+    remote.pipe(socket);socket.pipe(remote);
    });
-   upstream.once('response',response=>{response.resume();socket.end(`HTTP/1.1 ${response.statusCode||502} Rejected\r\nConnection: close\r\n\r\n`);});
+   upstream.once('response',response=>{response.on('error',()=>socket.destroy());response.resume();socket.end(`HTTP/1.1 ${response.statusCode||502} Rejected\r\nConnection: close\r\n\r\n`);});
    upstream.once('error',()=>socket.destroy());socket.once('close',()=>upstream.destroy());upstream.end();
   }catch{socket.destroy();}
  });
@@ -206,5 +223,5 @@ async function start(directory,state=path.join(os.homedir(),'.aglit-ai/staging')
  console.log('Staging qualification renderer and installed enterprise server ready: '+artifact.sourceSha);
  return {server,child,stop};
 }
-module.exports={start,manifestAt,privateJson,digest,createAssetResponder,resolveStaticFile,ORIGIN};
+module.exports={start,manifestAt,privateJson,digest,createAssetResponder,resolveStaticFile,proxyStagingRequest,ORIGIN};
 if(require.main===module)start(process.argv[2]||path.join(os.homedir(),'.aglit-ai/staging/current')).catch(error=>{console.error(error.message);process.exitCode=1;});
