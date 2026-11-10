@@ -30,9 +30,10 @@ it('reviews the full PR, opens a commit’s inline proof, and switches to its ow
       },
     },
   }));
-  render(<DevSwarmReview employeeId="employee" path="/repo" name="repo" onClose={jest.fn()} onUnavailable={jest.fn()} />);
+  render(<DevSwarmReview employeeId="employee" path="/repo" onClose={jest.fn()} onUnavailable={jest.fn()} />);
 
   expect(await screen.findByText('all.ts')).toBeTruthy();
+  expect(screen.getByRole('heading', { name: 'Status' })).toBeTruthy();
   expect(screen.getByRole('link', { name: /GitHub PR #42/ }).getAttribute('href')).toContain('/pull/42');
   const select = screen.getByRole('combobox', { name: 'Review scope' });
   expect(screen.getAllByRole('option').map(option => (option as HTMLOptionElement).value))
