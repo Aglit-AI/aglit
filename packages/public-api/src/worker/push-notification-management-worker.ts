@@ -12,6 +12,7 @@ import type { KVNamespace } from '@cloudflare/workers-types';
 import type { Context, MiddlewareHandler } from 'hono';
 import { Hono } from 'hono';
 import type { EnrolledTeamEnv } from './enrolled-team';
+import { enrolledComputerIdentity } from './computer-identity';
 
 import {
   NOTIFICATION_AUDIT_FALLBACK_PREFIX,
@@ -185,10 +186,15 @@ const getAuthenticatedUser = (c: Context): AuthenticatedUserLike | undefined =>
   c.get('authenticatedUser') as AuthenticatedUserLike | undefined;
 
 const verifiedManagedPushSource = async (c: Context) => {
-  const device = c.get('managedDeviceAuth') as { ok?: boolean; deviceId?: string } | undefined;
+  const device = c.get('managedDeviceAuth') as
+    | { ok?: boolean; deviceId?: string; ownerUserId?: string }
+    | undefined;
   if (device?.ok !== true || !device.deviceId) return null;
   try {
-    return (await resolveVerifiedNotificationSource(c.env as EnrolledTeamEnv, device.deviceId)) ?? null;
+    const identity = await enrolledComputerIdentity(c.env, device.deviceId, { requireEnabled: true });
+    if (!identity || identity.ownerUserId !== device.ownerUserId ||
+        identity.ownerUserId !== getAuthenticatedUser(c)?.id) return null;
+    return identity;
   } catch {
     return null;
   }
@@ -239,7 +245,7 @@ const hasSignedPushCiphertext = (
 const isPrivatePushEnvelope = (
   payload: PushNotificationPayload,
   sourceDeviceId: string,
-  sourceEmployeeId: string,
+  sourceEmployeeId: string | undefined,
   allowedImageOrigins: ReadonlySet<string>
 ): boolean => {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload) ||
@@ -252,8 +258,11 @@ const isPrivatePushEnvelope = (
         !['type', 'title', 'body', 'actionable', 'autoDismiss', 'imageUrl', 'data'].includes(key))) return false;
   const data = payload.data as Record<string, unknown> | undefined;
   if (!data || typeof data !== 'object' || Array.isArray(data) ||
-      (data.employeeId !== sourceEmployeeId &&
+      (data.deviceId !== undefined && data.deviceId !== sourceDeviceId) ||
+      (sourceEmployeeId !== undefined && data.employeeId !== sourceEmployeeId &&
         !(['session_error', 'sign_in_requested'].includes(payload.type) && data.employeeId === undefined)) ||
+      (data.employeeId === undefined &&
+        !['session_error', 'sign_in_requested'].includes(payload.type)) ||
       Object.keys(data).some(key => !PRIVATE_PUSH_DATA_KEYS.has(key))) return false;
   for (const key of ['employeeId', 'sessionId', 'deviceId', 'id', 'taskId', 'eventId']) {
     const value = data[key];
@@ -908,7 +917,10 @@ export const createPushNotificationManagementWorker = (
         email => email !== authenticatedUser?.email?.trim().toLowerCase()
       );
       const source = crossRecipient ? await verifiedManagedPushSource(c as Context) : null;
-      if (crossRecipient && !source) {
+      const assignedSource = source
+        ? await resolveVerifiedNotificationSource(c.env, source.deviceId)
+        : undefined;
+      if (crossRecipient && !assignedSource) {
         return c.json({ success: false, error: 'Assigned managed device required for recipient discovery' }, 403);
       }
       const verifiedDevice = (c as Context).get('managedDeviceAuth') as
@@ -919,7 +931,7 @@ export const createPushNotificationManagementWorker = (
         c.env,
         authenticatedUser ?? { id: userId },
         recipientEmails,
-        verifiedDeviceId ? { deviceId: verifiedDeviceId, employeeId: source?.employeeId } : undefined
+        verifiedDeviceId ? { deviceId: verifiedDeviceId, employeeId: assignedSource?.employeeId } : undefined
       );
       if (recipientEmails.length > 0 && recipients.length === 0) {
         return c.json({ success: false, error: 'No authorized recipients resolved' }, 403);
@@ -1153,6 +1165,14 @@ export const createPushNotificationManagementWorker = (
           (body.encryptedAssets !== undefined && !Array.isArray(body.encryptedAssets))) {
         return c.json({ success: false, error: 'Invalid push delivery request' }, 400);
       }
+      const crossRecipient = normalizeNotificationRecipientEmails(body.recipientEmails)
+        .some(email => email !== authenticatedUser?.email?.trim().toLowerCase());
+      const assignedSource = crossRecipient
+        ? await resolveVerifiedNotificationSource(c.env, source.deviceId)
+        : undefined;
+      if (crossRecipient && !assignedSource) {
+        return c.json({ success: false, error: 'Assigned managed device required for cross-account delivery' }, 403);
+      }
       const payloadDeviceIds = new Set<string>();
       const domain = c.env.DOMAIN_NAME?.trim().toLowerCase() || 'aglit.ai';
       const allowedImageOrigins = new Set([
@@ -1163,12 +1183,12 @@ export const createPushNotificationManagementWorker = (
         if (!entry || typeof entry.deviceId !== 'string' || !entry.deviceId.trim() ||
             Object.keys(entry).some(key => key !== 'deviceId' && key !== 'payload') ||
             payloadDeviceIds.has(entry.deviceId) ||
-            !isPrivatePushEnvelope(entry.payload, source.deviceId, source.employeeId, allowedImageOrigins)) {
+            !isPrivatePushEnvelope(entry.payload, source.deviceId, assignedSource?.employeeId, allowedImageOrigins)) {
           return c.json({ success: false, error: 'Encrypted recipient payload required' }, 400);
         }
-        if (['session_error', 'sign_in_requested'].includes(entry.payload.type) && entry.payload.data &&
-            entry.payload.data.employeeId === undefined) {
-          entry.payload.data.employeeId = source.employeeId;
+        if (assignedSource && ['session_error', 'sign_in_requested'].includes(entry.payload.type) &&
+            entry.payload.data && entry.payload.data.employeeId === undefined) {
+          entry.payload.data.employeeId = assignedSource.employeeId;
         }
         payloadDeviceIds.add(entry.deviceId);
       }
@@ -1446,10 +1466,11 @@ export const createPushNotificationManagementWorker = (
         }
         const preferences = await getPreferences(recipientUserId);
         const preferenceCategory = resolvePushPreferenceCategory(payloadForDevice);
-        const source = await resolveVerifiedNotificationSource(
-          c.env, verifiedDeviceId,
-          payloadForDevice.data?.employeeId
-        );
+        // Team roles enrich preferences; personal computers can host multiple
+        // local agents without a team assignment. Recipient authorization above
+        // still validates any cross-account agent assignment.
+        const source = await resolveVerifiedNotificationSource(c.env, verifiedDeviceId)
+          .catch(() => undefined);
         const disabled =
           disabledNotificationPreference(preferences, source, payloadForDevice.type) ??
           (!preferences[preferenceCategory] ? preferenceCategory : undefined);
