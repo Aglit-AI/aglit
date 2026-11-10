@@ -3126,6 +3126,24 @@ export const NewChatPage = React.memo(function NewChatPage() {
       existingSessionId.length > 0 &&
       hasMobileRemoteAuthMaterial(deviceId)
     ) {
+      // The mobile vault can confirm its current scoped key without an extra
+      // auth/session round trip. Chat initialization still uses the signed,
+      // encrypted runtime request and its normal credential repair.
+      if (deviceId && isRemoteAccessAuthReady()) {
+        const hasEncryptionKey = await runtimeAPI.hasSecurityEncryptionKey().catch(() => false);
+        if (getRemoteDeviceId() !== deviceId) {
+          throw new Error('The selected computer changed. Please send your message again.');
+        }
+        if (
+          hasEncryptionKey &&
+          isRemoteAccessAuthReady() &&
+          getRemoteSessionToken()?.trim() === existingSessionToken &&
+          getRemoteSessionId()?.trim() === existingSessionId &&
+          hasMobileRemoteAuthMaterial(deviceId)
+        ) {
+          return;
+        }
+      }
       await ensureRemoteScopedEncryptionReady('reuse-mobile-bootstrap');
       console.log('[NewChatPage] ensureRemoteScopedSession:reuse-mobile-bootstrap', {
         hasSessionToken: true,
