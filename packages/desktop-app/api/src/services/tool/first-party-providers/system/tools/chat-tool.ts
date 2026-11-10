@@ -278,7 +278,8 @@ import {
   openChatSessionDeepLink,
   parseSessionFocusFlag,
 } from '../../../../../utils/chat-session-focus';
-import { loadConversationHistory, formatConversationHistory } from './chat-history-service';
+import { loadConversationHistory, formatConversationHistory, type ChatHistoryEntry } from './chat-history-service';
+import { hydrateNativeConversation, resolveNativeSessionHistory } from '../../../../provider/codex-session-history';
 import {
   resolveVoiceAndLanguage,
   synthesizeCartesiaToFile,
@@ -336,7 +337,7 @@ export class ChatTool extends ChatInvocationTool {
   }
 
   get description(): string {
-    return 'Unified chat management. To summarize Codex tasks, use action="list" with history_source="codex" and follow nextOffset until hasMore is false. Use action="search" to find a specific chat. Use action="send_message" to create or continue chat sessions (no create/send shorthand). Other actions: queue_message, view, set_agent_mode, set_voice_mode, set_provider_settings, and get/rename/delete/delete_all/refresh/errors.';
+    return 'Unified chat management. To summarize Codex tasks, discover chats with action="list" and history_source="codex". Follow nextOffset until hasMore is false. Read each relevant transcript with action="get" and its session_id and employee_id. If hasOlderMessages is true, use nextMessageCursor as message_cursor for more messages. Catalogue titles and statuses do not establish task outcomes. Use action="search" to find a specific chat and action="send_message" to create or continue chats. Other actions: queue_message, view, set_agent_mode, set_voice_mode, set_provider_settings, and rename/delete/delete_all/refresh/errors.';
   }
 
   get shortDescription(): string {
@@ -3012,24 +3013,41 @@ export class ChatTool extends ChatInvocationTool {
     }
 
     const resolvedSession = this.resolveExistingSession(employeeId, sessionId);
-    if (!resolvedSession) {
-      return this.createErrorResult(
-        `Session '${sessionId}' does not exist for agent '${employeeId}'.`
-      );
-    }
-    const { employeeId: resolvedEmployeeId, sessionPath } = resolvedSession;
-
     const limit =
       typeof args.limit === 'number' && Number.isFinite(args.limit)
         ? Math.min(Math.max(Math.trunc(args.limit), 1), 200)
         : 20;
-    const history = loadConversationHistory({ employeeId: resolvedEmployeeId, sessionId, limit });
+    const resolvedEmployeeId = resolvedSession?.employeeId ?? employeeId;
+    let history = resolvedSession ? loadConversationHistory({ employeeId: resolvedEmployeeId, sessionId, limit }) : [];
+    let nativeHistoryContext: { hasOlderMessages?: boolean; nextMessageCursor?: string } | undefined;
+    if (!history.length && context?.employeeId === resolvedEmployeeId) {
+      const storage = container.resolve(FileStorageManager);
+      const native = await resolveNativeSessionHistory(storage, sessionId, resolvedEmployeeId);
+      if (native) {
+        const conversation = await hydrateNativeConversation(storage, {
+          id: sessionId, employeeId: resolvedEmployeeId, messages: [], toolExecutions: [],
+        }, native, { includeMessages: true, messageLimit: limit });
+        history = (conversation.messages as ChatHistoryEntry[]).filter(entry => entry.content.trim());
+        nativeHistoryContext = {
+          hasOlderMessages: conversation.sessionContext?.hasOlderMessages,
+          nextMessageCursor: conversation.sessionContext?.nextMessageCursor,
+        };
+      }
+    }
+    if (!resolvedSession && !nativeHistoryContext) {
+      return this.createErrorResult(
+        `Session '${sessionId}' does not exist for agent '${employeeId}'.`
+      );
+    }
 
     if (history.length === 0) {
+      const message = nativeHistoryContext?.hasOlderMessages
+        ? 'This native history page contains no messages. Use Chat get with nextMessageCursor to read older messages.'
+        : `No chat history recorded yet for session ${sessionId}.`;
       return {
-        content: [{ type: 'text', text: `No chat history recorded yet for session ${sessionId}.` }],
+        content: [{ type: 'text', text: message }],
         isError: false,
-        _meta: { employeeId: resolvedEmployeeId, sessionId, entries: [] },
+        _meta: { employeeId: resolvedEmployeeId, sessionId, entries: [], ...nativeHistoryContext },
       };
     }
 
@@ -3048,6 +3066,7 @@ export class ChatTool extends ChatInvocationTool {
         employeeId: resolvedEmployeeId,
         sessionId,
         entries: formattedList,
+        ...nativeHistoryContext,
       },
     };
   }
