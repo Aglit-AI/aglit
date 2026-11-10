@@ -1,3 +1,4 @@
+import type { PublicApiSchema } from '@aglit-ai/types';
 import { Dialog } from '../components/Dialog';
 import { UpgradePlanButton } from '../components/settings/ProPlanOverview';
 import { SubscriptionIntroduction } from '../components/settings/SubscriptionIntroduction';
@@ -6,6 +7,22 @@ import { useSettingsStore } from '../stores/settingsStore';
 import '../i18n';
 
 const client = createDesktopPublicApiClient();
+const readPreviewStatus = async (): Promise<PublicApiSchema.components['schemas']['SubscriptionAccessStatus']> => ({
+  userId: 'preview',
+  hasSubscription: false,
+  teamExempt: false,
+  trialStartedAt: null,
+  trialExpiresAt: null,
+  trialActive: false,
+  entitled: true,
+  store: null,
+  expiresAt: null,
+  productId: '',
+  appleAccountToken: '',
+  googleAccountId: '',
+});
+const previewCheckout = async () => ({});
+
 export default function ProPlanPreview() {
   const open = useSettingsStore(state => state.isOpen);
   const openSettings = useSettingsStore(state => state.openSettings);
@@ -17,7 +34,7 @@ export default function ProPlanPreview() {
       <UpgradePlanButton onClick={() => openSettings('billing', 'billing-overview')} />
     </header>
     <Dialog isOpen={open} onClose={closeSettings} title="Plans" maxWidth="2xl" showHeaderIcon={false}>
-      <SubscriptionIntroduction client={client} />
+      <SubscriptionIntroduction client={client} userId="preview" nativeStatus={readPreviewStatus} nativeCheckout={previewCheckout} />
     </Dialog>
   </main>;
 }
