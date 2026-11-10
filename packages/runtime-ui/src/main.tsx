@@ -30,7 +30,6 @@ import {
 } from './config/app-startup-paths';
 import { isLocalDesktopRoute, isRemoteBrowserRoutePath, isRemoteDevHostLocation } from './config/remote-route-paths';
 import { clearRemoteRuntimeWindowState, isRemoteRuntimeScoped } from './config/remote-runtime';
-import { installStaleChunkRecovery } from './config/stale-chunk-recovery';
 // Initialize i18n before rendering - must be imported early
 import i18n from './i18n';
 import './index.css';
@@ -67,7 +66,6 @@ if (typeof window !== 'undefined') {
   captureDeviceViewLaunchIntent();
   startStartupTiming();
   reportStartupTiming('Main module evaluated');
-  installStaleChunkRecovery(window);
   installMobileDevRefresh();
   (window as { __AGLIT_WINDOW_ROLE__?: string }).__AGLIT_WINDOW_ROLE__ = 'main';
   (window as { __AGLIT_MAIN_STAGE__?: string }).__AGLIT_MAIN_STAGE__ = 'module-start';
