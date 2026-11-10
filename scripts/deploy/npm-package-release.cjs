@@ -43,6 +43,10 @@ function run(program, args, options = {}) {
     program = process.execPath;
   }
   const result = spawnSync(program, args, {encoding: 'utf8', timeout: 60000, maxBuffer: 4 * 1024**2, stdio: 'pipe', ...options});
+  if (result.status !== 0 && ['python', 'python3'].includes(program) && args[0] === path.join(__dirname, 'scan-npm-release.py')) {
+    const reason = /^npm release privacy rejected: ([a-z-]{1,80})\s*$/.exec(result.stderr || '')?.[1];
+    need(false, reason ? 'RELEASE_PRIVACY_' + reason.toUpperCase().replaceAll('-', '_') : 'RELEASE_PRIVACY_INSPECTION_FAILED');
+  }
   need(!result.error && !result.signal && result.status === 0, 'RELEASE_COMMAND_FAILED');
   return result.stdout;
 }
