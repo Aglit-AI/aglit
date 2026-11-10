@@ -46,6 +46,8 @@ The server can explicitly enable the canonical Google and Apple native providers
 
 Optional `billing` accepts `provider: "stripe"`, `mode: "test"`, `secretKeyEnv`, `webhookSecretEnv` and `proPriceId`. The explicit private bindings must contain a test-mode Stripe key and webhook signing secret; the runtime rejects live keys for this sandbox option. It binds the existing canonical billing implementation, including its Web field names. Billing remains disabled when this option is absent. Email and other native providers are not enabled by these options.
 
+For iOS push delivery, optionally configure `push: {"apns":{"keyId":"YOURKEY123","teamId":"YOURTEAM12","bundleId":"your.app.bundle","keyEnv":"AUTH_APNS_KEY","sandbox":false}}`. Put the Apple APNs P-256 private signing key in that referenced binding in the private secrets file, using a quoted multiline value. The key never belongs in server JSON or the package. Use `sandbox: false` for TestFlight/App Store builds and `true` for development-signed apps. The bundle ID must match the installed app and any configured Apple login bundle ID. Missing or invalid signing keys fail configuration; omitting `push` leaves APNs unconfigured. Registration, signed owner authorization and encrypted notification payloads still use the canonical notification handlers. Configuration checks do not prove delivery; verify a real notification on the intended device.
+
 Set `AGLIT_DEVICE_TRANSPORT_PROVIDER` on the server to select the mode advertised in `GET /auth/providers`.
 
 | Mode | Server setup |
