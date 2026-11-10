@@ -3,7 +3,7 @@
 // Compile/package once, then publish those exact bytes through independent inspection.
 const fs = require('node:fs');
 const path = require('node:path');
-// The paired staging producer uses the same native build operation, source and custody.
+// Scoped staging uses the same native build operation, source and custody.
 if(['build-staging','prepare-build-staging'].includes(process.argv[2])){
   if(process.env.AGLIT_DESKTOP_ENVIRONMENT&&process.env.AGLIT_DESKTOP_ENVIRONMENT!=='staging')throw Error('Scoped native build environment conflicts');
   process.env.AGLIT_DESKTOP_ENVIRONMENT='staging';
@@ -37,7 +37,7 @@ function writeStagingResult(value) {
   const previous = receiptFiles.read(file), bytes = JSON.stringify({version: 1, message: JSON.stringify(value)}) + '\n';
   if (previous) receiptFiles.replace(file, bytes, previous); else receiptFiles.exclusive(file, bytes);
 }
-async function runStagingPair(verifyOnly) {
+async function runStaging(verifyOnly) {
   if (!platform) throw Error('Native Windows or Mac staging runner required');
   const source = git('rev-parse', 'HEAD');
   if (!verifyOnly) verifyWindowsStagingRevision(true);
@@ -49,32 +49,25 @@ async function runStagingPair(verifyOnly) {
     if (admission.policy !== 'unsigned-build-only') throw Error('Unsigned Windows staging build inputs required');
     await admission.verify();
   }
-  if (!verifyOnly) await require('../../../scripts/deploy/package-build-dependencies.cjs').ensurePackageDependencies(path.join(root, 'packages/desktop-app'));
-  const runtimes = [];
-  for (const scope of [undefined, 'staging']) {
-    const env = {...process.env};
-    delete env.AGLIT_CLI_ENVIRONMENT;
-    if (scope) env.AGLIT_DESKTOP_ENVIRONMENT = scope; else delete env.AGLIT_DESKTOP_ENVIRONMENT;
-    // Fresh existing command processes select their own receipt and identity.
-    // Both builds share the original supervised stage and run serially.
-    for (const command of verifyOnly ? [['verify-staging']] : [['build'], ['deploy', '--channel', 'staging'], ['verify-staging']]) {
-      if (git('rev-parse', 'HEAD') !== source) throw Error('Native staging source changed');
-      execFileSync(process.execPath, [__filename, ...command], {cwd: path.join(root, 'packages/desktop-app'), env, stdio: 'inherit', windowsHide: true});
-    }
-    const file = path.join(root, '.deploy-state', 'desktop-app' + (scope ? '-' + scope : '') + '-package.json');
-    const held = receiptFiles.read(file);
-    if (!held) throw Error('Original native staging receipt required');
-    const built = JSON.parse(held.bytes); receiptCustody.validateBuild(built, 'desktop-app', platform);
-    if (built.source !== source || built.aglitDesktopEnvironment?.environment !== scope) throw Error('Native staging receipt identity changed');
-    const runtimeVersion = require('../../../scripts/deploy/npm-runtime-contract.cjs').stagingRuntimeVersion(built.version, platform, source, built.aglitDesktopEnvironment);
-    const verified = await require('../../../scripts/deploy/npm-runtime-readiness.cjs').qualifiedVersion(platform, runtimeVersion);
-    if (verified.sourceCommit !== source || verified.runtimeVersion !== runtimeVersion ||
-        verified.aglitDesktopEnvironment?.environment !== scope || verified.archiveSha256 !== built.assets.find(asset => asset.name.endsWith('.zip'))?.sha256)
-      throw Error('Native staging qualification changed');
-    receiptFiles.unchanged(file, held);
-    runtimes.push({environment: scope || 'production', runtimeVersion, archiveSha256: verified.archiveSha256});
+  const env = {...process.env, AGLIT_DESKTOP_ENVIRONMENT: 'staging'};
+  delete env.AGLIT_CLI_ENVIRONMENT;
+  for (const command of verifyOnly ? [['verify-staging']] : [['build'], ['deploy', '--channel', 'staging']]) {
+    if (git('rev-parse', 'HEAD') !== source) throw Error('Native staging source changed');
+    execFileSync(process.execPath, [__filename, ...command], {cwd: path.join(root, 'packages/desktop-app'), env, stdio: 'inherit', windowsHide: true});
   }
-  const result = {kind: 'aglit-npm-staging-runtime-pair-v1', sourceCommit: source, platform, runtimes};
+  const file = path.join(root, '.deploy-state', 'desktop-app-staging-package.json');
+  const held = receiptFiles.read(file);
+  if (!held) throw Error('Original native staging receipt required');
+  const built = JSON.parse(held.bytes);
+  receiptCustody.validateBuild(built, 'desktop-app', platform);
+  if (built.source !== source || built.aglitDesktopEnvironment?.environment !== 'staging') throw Error('Native staging receipt identity changed');
+  const runtimeVersion = require('../../../scripts/deploy/npm-runtime-contract.cjs').stagingRuntimeVersion(built.version, platform, source, built.aglitDesktopEnvironment);
+  const verified = await require('../../../scripts/deploy/npm-runtime-readiness.cjs').qualifiedVersion(platform, runtimeVersion);
+  if (verified.sourceCommit !== source || verified.runtimeVersion !== runtimeVersion ||
+      verified.aglitDesktopEnvironment?.environment !== 'staging' || verified.archiveSha256 !== built.assets.find(asset => asset.name.endsWith('.zip'))?.sha256)
+    throw Error('Native staging qualification changed');
+  receiptFiles.unchanged(file, held);
+  const result = {kind: 'aglit-npm-staging-runtime-v1', sourceCommit: source, platform, runtimeVersion, archiveSha256: verified.archiveSha256};
   writeStagingResult(result); console.log(JSON.stringify(result));
 }
 async function main() {
@@ -85,8 +78,8 @@ async function main() {
     return require('../../../scripts/deploy/package-build-dependencies.cjs').ensurePackageDependencies(path.join(root, 'packages/desktop-app'));
   }
   if (['staging', 'staging-verify'].includes(action)) {
-    if (args.length) throw Error('Paired native staging takes no arguments');
-    return runStagingPair(action === 'staging-verify');
+    if (args.length) throw Error('Native staging takes no arguments');
+    return runStaging(action === 'staging-verify');
   }
   if (args.includes('--help') || action === '--help') {
     console.log('build: create signed native installers once; deploy: publish the inspected runtime to npm; verify-canary and verify-production: verify npm publication and actual cohort tools. No GitHub release uploads. Builds and publication reuse the original native source, signing and custody guards.');

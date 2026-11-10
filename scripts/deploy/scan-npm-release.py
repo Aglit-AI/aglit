@@ -25,9 +25,10 @@ MEMBERS = {'package/' + name for name in (
 # members or an incomplete native helper pair are never admitted.
 _STARTUP = {'package/src/startup.cjs'}
 _NATIVE = {'package/src/native-codex.cjs', 'package/src/native-codex-harness.cjs'}
+_STAGING_RECOVERY = {'package/src/staging-host-recovery.cjs'}
 _LEGACY = MEMBERS - {'package/src/software-retention.cjs'}
 _BASE = _LEGACY - _STARTUP - _NATIVE
-MEMBER_COHORTS = (_BASE, _BASE | _STARTUP, _LEGACY, MEMBERS)
+MEMBER_COHORTS = (_BASE, _BASE | _STARTUP, _LEGACY, MEMBERS, MEMBERS | _STAGING_RECOVERY)
 
 
 # Permit only the public company email inside its exact publisher check.
@@ -61,7 +62,7 @@ def main():
         scanner.need(set(request) == {'kind', 'privacyPolicy', 'cliMembers'} and
                      request['kind'] == 'aglit-cli-scan-input-v1' and
                      type(request['privacyPolicy']) is dict and type(request['cliMembers']) is list and
-                     len(request['cliMembers']) <= len(MEMBERS) and
+                     len(request['cliMembers']) <= len(MEMBERS | _STAGING_RECOVERY) and
                      all(type(name) is str for name in request['cliMembers']), 'npm-source-inventory')
         names = request['cliMembers']
         scanner.need(any(names == sorted(cohort) for cohort in MEMBER_COHORTS), 'npm-source-inventory')
@@ -126,12 +127,19 @@ def main():
                      and not any(key.startswith('_') for key in manifest)
                      and not any(key in manifest for key in ('scripts', 'author', 'contributors', 'maintainers')),
                      'npm-public-manifest')
+        target = re.search(r'-staging\.[a-f0-9]{12}\.(darwin-arm64|win32-x64)$', manifest['version'])
         staging_only = '-staging.' in manifest['version'] and 'aglit-staging' in manifest.get('bin', {})
         if staging_only:
             pins = manifest.get('aglitDesktopRuntimeEnvironments', {})
-            keys = {'darwin-arm64', 'win32-x64'}
+            if target:
+                keys = {target[1]}
+                os_name, architecture = target[1].split('-')
+                systems, architectures = [os_name], [architecture]
+            else:
+                keys = {'darwin-arm64', 'win32-x64'}
+                systems, architectures = ['darwin', 'win32'], ['arm64', 'x64']
             scanner.need(manifest.get('bin') == {'aglit-staging': 'bin/aglit.cjs'}
-                         and manifest.get('os') == ['darwin', 'win32'] and manifest.get('cpu') == ['arm64', 'x64']
+                         and manifest.get('os') == systems and manifest.get('cpu') == architectures
                          and 'aglitDesktopRuntimeVersions' not in manifest
                          and type(manifest.get('aglitDesktopRuntimeEnvironmentsVersion')) is int
                          and manifest['aglitDesktopRuntimeEnvironmentsVersion'] == 1
@@ -150,8 +158,7 @@ def main():
                          and manifest.get('aglitDesktopRuntimeEnvironmentsVersion') == 1
                          and set(manifest.get('aglitDesktopRuntimeEnvironments', {}).get('staging', {})) == keys,
                          'npm-shared-staging-iteration-binding')
-        target = re.search(r'-staging\.[a-f0-9]{12}\.(darwin-arm64|win32-x64)$', manifest['version'])
-        if target:
+        if target and not staging_only:
             os_name, architecture = target[1].split('-')
             scanner.need(manifest.get('os') == [os_name] and manifest.get('cpu') == [architecture]
                          and type(manifest.get('aglitDesktopRuntimeVersions')) is dict

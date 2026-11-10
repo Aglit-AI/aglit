@@ -46,6 +46,8 @@ async function qualifiedVersion(platform, selector) {
   need(selected.os?.length === 1 && selected.os[0] === (platform === 'mac' ? 'darwin' : 'win32') && selected.cpu?.length === 1 && selected.cpu[0] === (platform === 'mac' ? 'arm64' : 'x64') && selected.dependencies && Object.keys(selected.dependencies).length === proof.packages.length - 1, 'NPM_RUNTIME_PLATFORM_GRAPH');
   const parts = await Promise.allSettled(proof.packages.slice(0, -1).map(item => manifest(item.version)));
   for (const [index, result] of parts.entries()) {
+    if (contract.isStagingBuildCustody(proof.inspection.kind) && result.status === 'fulfilled' && result.value === null)
+      need(false, 'NPM_RUNTIME_QUALIFICATION_UNAVAILABLE');
     need(result.status === 'fulfilled' && result.value && result.value.version === proof.packages[index].version && result.value.dist.integrity === proof.packages[index].integrity && !Object.keys(result.value.dependencies || {}).length, 'NPM_RUNTIME_PART_UNAVAILABLE');
     need(result.value.os?.length === 1 && result.value.os[0] === selected.os[0] && result.value.cpu?.length === 1 && result.value.cpu[0] === selected.cpu[0], 'NPM_RUNTIME_PART_PLATFORM');
     need(selected.dependencies[name + '-part-' + String(index).padStart(2, '0')] === 'npm:@aglit-ai/cli@' + result.value.version, 'NPM_RUNTIME_PART_ALIAS');

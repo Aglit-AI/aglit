@@ -36,13 +36,46 @@ stages:
     command: check
     runner:
       platform: darwin
+  - parallel:
+      staging-mac:
+        - id: dependencies
+          name: Prepare the Mac staging publisher
+          command: prepare:release
+          runner:
+            platform: darwin
+        - id: ready
+          name: Wait for the Mac staging runtime
+          command: deploy:staging-check
+          runner:
+            platform: darwin
+        - id: publish
+          name: Publish the Mac staging update
+          command: deploy:staging
+          runner:
+            platform: darwin
+      staging-windows:
+        - id: dependencies
+          name: Prepare the Windows staging publisher
+          command: prepare:release
+          runner:
+            platform: darwin
+        - id: ready
+          name: Wait for the Windows staging runtime
+          command: deploy:staging-check
+          runner:
+            platform: darwin
+        - id: publish
+          name: Publish the Windows staging update
+          command: deploy:staging
+          runner:
+            platform: darwin
   - id: release-dependencies
     name: Install pinned CLI release tools
     command: prepare:release
     runner:
       platform: darwin
   - id: staging-ready
-    name: Wait for four same-source native runtime qualifications
+    name: Wait for both same-source staging runtimes
     command: deploy:staging-check
     runner:
       platform: darwin
@@ -56,7 +89,7 @@ stages:
         url: https://www.npmjs.com/package/@aglit-ai/cli?activeTab=versions
     workflows:
       - id: verify-staging
-        name: Verify the exact four runtime pins
+        name: Verify both staging runtime pins
         command: deploy:staging-verify
       - id: qa-mac
         name: Mac npm installation, reconnect and self-update
@@ -69,8 +102,7 @@ stages:
           and skills/aglit-remote-qa/references/pipeline-canary-acceptance.md CLI lifecycle section.
           Use only this run's exact successful staging verification predecessor candidate.
           Test on this node's enrolled original Mac through its authenticated native Pipeline execution.
-          Install the exact published npm staging CLI and verify all four immutable runtime pins,
-          including the default production identity and scoped Staging identity through the same CLI.
+          Install the exact published npm staging CLI and verify both immutable scoped staging runtime pins.
           Preserve existing apps, accounts, enrollment, profiles, other tasks and reserved local Dev machines.
           In a task-owned CLI test profile, observe native launch, retained-session reconnect, a harmless
           real tool action, uninstall/reinstall, and an actual automatic update from a prior qualified
@@ -103,8 +135,8 @@ stages:
           Use only this run's exact successful staging verification predecessor candidate.
           Test on this node's enrolled original Windows machine through authenticated native Pipeline execution.
           Read back Smart App Control enabled before and after the check; never disable it, signing policy
-          or endpoint protection. Test the unsigned exact published npm staging CLI and all four immutable
-          runtime pins, including default production and scoped Staging identities through the same CLI.
+          or endpoint protection. Test the unsigned exact published npm staging CLI and both immutable
+          scoped staging runtime pins.
           Preserve existing apps, accounts, enrollment, profiles, other tasks and reserved local Dev machines.
           In a task-owned CLI test profile, observe native launch, retained-session reconnect, a harmless
           real tool action, uninstall/reinstall, and an actual automatic update from a prior qualified

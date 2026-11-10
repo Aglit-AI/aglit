@@ -30,21 +30,21 @@ stages:
   - parallel:
       mac:
         - id: staging
-          name: Build and publish both npm staging runtimes
+          name: Build and publish the Mac staging runtime
           command: deploy:staging
           runner:
             platform: darwin
           workflows:
             - id: verify-staging
-              name: Verify production and Staging runtime qualifications
+              name: Verify the Mac staging runtime
               command: deploy:staging-verify
       windows:
         - id: staging
-          name: Build and publish both unsigned npm staging runtimes
+          name: Build and publish the Windows staging runtime
           command: deploy:staging
           runner:
             platform: win32
           workflows:
             - id: verify-staging
-              name: Verify production and Staging runtime qualifications
+              name: Verify the Windows staging runtime
               command: deploy:staging-verify
