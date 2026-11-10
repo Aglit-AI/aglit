@@ -11,7 +11,7 @@ import type { EmployeeManagementService } from '../api/src/services/agent/employ
 import { sshTunnels } from '../api/src/services/remote/ssh-tunnel-service';
 import { PROVIDER_DEFAULT_MODEL_SELECTION } from '@aglit-ai/types';
 import { loginComputerUseCopilot, computerUseCopilotLoginState, restoreComputerUseCopilot, restoreComputerUseCopilotAccounts } from './computer-use-copilot';
-import { app, shell } from 'electron';
+import { app, shell, systemPreferences } from 'electron';
 import { readRemoteDeviceIdentity } from '../api/src/services/remote/remote-device-identity';
 import { prepareComputerUseModelConnections, importComputerUseCodexAccount } from './computer-use-model-connection';
 import { currentModelOwner, userModelConnections } from '../api/src/services/provider/user-model-connections';
@@ -318,6 +318,17 @@ export function initializeComputerUse(setup: NativeSetup): void {
         if (url.protocol !== 'https:' || url.hostname !== 'accounts.google.com') throw new Error('Unexpected sign-in URL');
         await shell.openExternal(url.href);
         return { opened: true };
+      }
+      case 'capture-display': {
+        if (process.platform !== 'darwin') throw Error('Native display capture requires macOS');
+        await account();
+        if (systemPreferences.getMediaAccessStatus('screen') !== 'granted')
+          throw Error('Grant Screen Recording to the running desktop app in System Settings');
+        const { WindowRecordingService } = await import('../api/src/services/core/window/window-recording-service');
+        const frame = await container.resolve(WindowRecordingService)
+          .captureDisplayScreenshotBuffer(1, { format: 'jpeg', quality: 85, width: 1280, height: 720 });
+        if (!frame.length || frame.length > 1024 * 1024) throw Error('Invalid desktop capture size');
+        return { jpeg: frame.toString('base64') };
       }
       case 'permissions': return setup.requestPermissions();
       case 'browser-setup': {
