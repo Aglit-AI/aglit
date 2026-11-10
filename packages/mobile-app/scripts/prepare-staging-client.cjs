@@ -51,24 +51,19 @@ function readRegistration(file, platform, bundleId = settings.bundleId) {
   const identity = Object.fromEntries(Object.entries(value).filter(([key]) => !key.endsWith('File')).sort(([left],[right])=>left.localeCompare(right)));
   return {value, firebase: bytes, registrationSha256: hash(Buffer.from(JSON.stringify(identity)))};
 }
-function pipelinePathspecs(commit) {
+function pipelineFiles(commit) {
   if (process.env.AGLIT_PIPELINE_SOURCE_COMMIT !== commit || git('rev-parse', 'HEAD') !== commit ||
       git('status', '--porcelain', '--untracked-files=no')) throw Error('Exact admitted mobile source required');
   const paths = runGit(['ls-files', '-t', '-z'], true).split('\0').filter(row => row.startsWith('H '))
     .map(row => row.slice(2));
   if (!paths.includes('packages/mobile-app/app.json') || !paths.includes('pnpm-lock.yaml'))
     throw Error('Admitted mobile source inputs missing');
-  const groups = [];
-  // Bounded argument vectors preserve literal path names and avoid platform argv limits.
-  for (let start = 0; start < paths.length; start += 256)
-    groups.push(paths.slice(start, start + 256).map(name => ':(literal)' + name));
-  return groups;
+  return paths;
 }
-async function archive(commit, destination, paths, offline) {
+async function archive(commit, destination) {
   // Stream the frozen tree; never link staging JavaScript to the live checkout.
   await new Promise((resolve, reject) => {
-    const producer = spawn('git', ['archive', '--format=tar', commit, '--', ...paths], {
-      cwd: sourceRoot, env: {...process.env, ...(offline ? {GIT_NO_LAZY_FETCH: '1'} : {})}, stdio:['ignore','pipe','pipe']});
+    const producer = spawn('git', ['archive', '--format=tar', commit], {cwd: sourceRoot, stdio:['ignore','pipe','pipe']});
     const consumer = spawn('/usr/bin/tar', ['-xf', '-', '-C', destination], {stdio:['pipe','ignore','pipe']});
     producer.stdout.pipe(consumer.stdin);
     producer.stderr.resume(); consumer.stderr.resume();
@@ -110,7 +105,11 @@ async function prepareInput(output, options, channelSettings = settings, pipelin
   if (!path.isAbsolute(output) || path.resolve(output) !== output || !output.startsWith(pipeline + path.sep) || fs.existsSync(output))
     throw Error('New task-owned staging output under ~/.aglit-ai/pipelines required');
   // The controller already hydrated the frozen workspace dependency closure.
-  const groups = pipelineSource ? pipelinePathspecs(commit) : [[]];
+  const selected = pipelineSource ? pipelineFiles(commit) : null;
+  const groups = selected ? [] : [[]];
+  // Bounded argument vectors preserve literal path names and avoid platform argv limits.
+  for (let start = 0; selected && start < selected.length; start += 256)
+    groups.push(selected.slice(start, start + 256).map(name => ':(literal)' + name));
   let total = 0;
   for (const paths of groups) {
     const tree = runGit(['ls-tree', '-rlz', commit, '--', ...paths], pipelineSource);
@@ -125,7 +124,14 @@ async function prepareInput(output, options, channelSettings = settings, pipelin
   if (Number(space.bavail) * Number(space.bsize) < total + 2 * 1024 ** 3) throw Error('Staging source snapshot needs disk headroom before preparation');
   fs.mkdirSync(output, {mode: 0o700});
   const generatedRoot = path.join(output, 'source'); fs.mkdirSync(generatedRoot);
-  for (const paths of groups) await archive(commit, generatedRoot, paths, pipelineSource);
+  if (selected) {
+    execFileSync('git', ['-c', 'core.autocrlf=false', '-c', 'core.eol=lf', 'checkout-index', '-z', '--stdin', '--prefix=' + generatedRoot + path.sep], {
+      cwd: sourceRoot, input: selected.join('\0') + '\0', env: {...process.env, GIT_OPTIONAL_LOCKS:'0', GIT_NO_LAZY_FETCH:'1'}, timeout: 60000});
+    if (git('rev-parse', 'HEAD') !== commit || git('status', '--porcelain', '--untracked-files=no'))
+      throw Error('Admitted mobile source changed during snapshot');
+  } else {
+    await archive(commit, generatedRoot);
+  }
   const appRoot = path.join(generatedRoot, 'packages/mobile-app');
   if (!fs.existsSync(path.join(appRoot, 'config/mobileAppIdentity.ts')))
     throw Error('Staging source must include native app identity callback routing');
