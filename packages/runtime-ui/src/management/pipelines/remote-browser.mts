@@ -5,8 +5,9 @@ import { proofImageReference, readPipelineProof } from './proof';
 import { parseSessionAssetReference } from '@aglit-ai/types';
 import { isPipelineDeviceId } from '@aglit-ai/types/pipeline-native-execution';
 import { extractRemoteDeviceRouteParams } from '../../config/remote-route-paths';
+import { isMobileNativeRuntimeView } from '../../api/private-native-runtime';
 
-type Device = { deviceId: string; employeeId: string; name: string; platform?: string };
+type Device = { deviceId: string; employeeId?: string; name: string; platform?: string };
 type Catalog = { devices: Device[] };
 type Json = Record<string, any>;
 export function mountPipelineRemote(root: Document | ShadowRoot, client: { executeTool: typeof executeTool; requestScopedRemoteRaw: typeof requestScopedRemoteRaw; scopeIdentity: () => string }) {
@@ -48,9 +49,14 @@ async function loadCatalog(): Promise<Catalog> {
     throw Error(result.error || 'Employee directory unavailable.');
   if (epoch !== expectedEpoch || identity !== client.scopeIdentity()) throw Error('Employee access changed. Refresh to retry.');
   const directory = result.data, devices = new Map<string, Device>();
-  for (const entry of [directory.self, directory.manager, ...directory.employees, ...(directory.teammates || [])])
-    if (entry?.device_id && entry.employee_id && !devices.has(entry.device_id))
+  for (const entry of [directory.self, directory.manager, ...directory.employees, ...(directory.teammates || [])]) {
+    if (entry?.device_id && entry.employee_id && !devices.has(entry.device_id)) {
       devices.set(entry.device_id, { deviceId: entry.device_id, employeeId: entry.employee_id, name: entry.name });
+    } else if (isMobileNativeRuntimeView() && entry && 'id' in entry && isPipelineDeviceId(entry.id)) {
+      // The native roster knows the registered computer; its installed employee is resolved by that computer.
+      devices.set(entry.id, { deviceId: entry.id, name: entry.name });
+    }
+  }
   const next: Catalog = { devices: [...devices.values()].sort((a, b) => a.deviceId.localeCompare(b.deviceId)) };
   const changed = account !== identity || JSON.stringify(catalog?.devices) !== JSON.stringify(next.devices);
   if (changed) { epoch++; owners.clear(); runs.clear(); attempts.clear(); views.clear(); }
@@ -384,7 +390,7 @@ function setupRegistration() {
   const inspect = document.createElement('button'); inspect.type = 'button'; inspect.textContent = 'Discover Pipeline files';
   const file = document.createElement('select'); file.required = true; file.disabled = true;
   const selected = document.createElement('p'); selected.setAttribute('role', 'status');
-  let discovery: {deviceId: string; employeeId: string; identity: string; epoch: number; repositoryUrl: string; branch: string; sourceCommit: string; input: string; paths: string[]} | null = null;
+  let discovery: {deviceId: string; employeeId?: string; identity: string; epoch: number; repositoryUrl: string; branch: string; sourceCommit: string; input: string; paths: string[]} | null = null;
   const inputKey = () => JSON.stringify([employee.value, repository.value.trim(), branch.value.trim()]);
   const invalidate = () => { discovery = null; file.replaceChildren(); file.disabled = true; selected.textContent = ''; submit.disabled = true; };
   const paintSelection = () => {
