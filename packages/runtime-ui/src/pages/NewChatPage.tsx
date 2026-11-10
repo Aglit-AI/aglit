@@ -1,4 +1,5 @@
 import { useAvatarMonitorPlacement } from '@/components/chat/avatar/AvatarRoom';
+import { isHostDesktopStream } from '../components/chat/live-stream/hostDesktopStream';
 import { EmployeeStreamThumbnail } from '../components/aglit/EmployeeStreamThumbnail';
 import { useCodexVoiceAvailability } from '../hooks/useCodexVoiceAvailability';
 import { isMobileNativeRuntimeView, isPrivateNativeRuntimeView, mobileNativeRuntimeBridge, mobileNativeRuntimeDeviceId, mobileNativeRuntimeVoiceAvailable } from '../api/private-native-runtime';
@@ -2302,7 +2303,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   );
   const desktopLiveStream = React.useMemo(() => {
     const scopedDesktopStreams = liveStreams.filter(stream => {
-      if (!isDesktopLiveStream(stream)) {
+      if (!isHostDesktopStream(stream)) {
         return false;
       }
       if (isElectronDefaultStreamOnlySession(stream.sessionId)) {

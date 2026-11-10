@@ -1,4 +1,5 @@
 import { appControlInterface, phoneControlInterface } from '@aglit-ai/types/device-control';
+import { isHostDesktopStream } from './hostDesktopStream';
 import { readDeviceViewLaunchIntent, updateDeviceViewSelection } from '../../../utils/deviceViewLaunchIntent';
 import { isElectronDesktopContext } from '../../../config/app-execution-context';
 import { recordNativeInputStage } from './nativeInputDiagnostics';
@@ -1065,10 +1066,8 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
   );
   const keepDesktopStreamPrimary = useCallback(() => {
     const desktopStream =
-      (streamType === 'desktop' ? event : null) ??
-      props.availableVisualStreams?.find(
-        stream => getVisualStreamType(stream.appId, stream.type) === 'desktop'
-      );
+      (isHostDesktopStream(event) ? event : null) ??
+      props.availableVisualStreams?.find(isHostDesktopStream);
     if (sessionId && desktopStream?.streamId) {
       onOpenStream?.(sessionId, desktopStream.streamId, 'app_control_picker_focus_desktop');
     }
