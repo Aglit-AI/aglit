@@ -109,7 +109,7 @@ async function run(action,output,registration,signingFile) {
     const nativeInputs=nativeInputProof(args);
     const cache=acquireStagingCompilerCache(ios,env);
     try{
-      execFileSync('xcodebuild',['archive','-workspace','AglitAI.xcworkspace','-scheme','AglitAI','-configuration','Release','-sdk','iphoneos','-destination','generic/platform=iOS','-derivedDataPath',cache.directory,'-archivePath',archive,'-jobs','1','CODE_SIGNING_ALLOWED=NO','CODE_SIGNING_REQUIRED=NO','CODE_SIGN_IDENTITY=','CURRENT_PROJECT_VERSION='+receipt.build,'MARKETING_VERSION='+application.expo.version,'DEVELOPMENT_TEAM='+teamId,'AppIdentifierPrefix='+teamId+'.','APS_ENVIRONMENT=production','COMPILER_INDEX_STORE_ENABLE=NO','CLANG_INDEX_STORE_ENABLE=NO',...cache.nativeCacheArguments(),...args],{cwd:ios,env,stdio:'inherit',timeout:2*60*60*1000});
+      execFileSync('xcodebuild',['archive','-showBuildTimingSummary','-workspace','AglitAI.xcworkspace','-scheme','AglitAI','-configuration','Release','-sdk','iphoneos','-destination','generic/platform=iOS','-derivedDataPath',cache.directory,'-archivePath',archive,'-jobs','1','CODE_SIGNING_ALLOWED=NO','CODE_SIGNING_REQUIRED=NO','CODE_SIGN_IDENTITY=','CURRENT_PROJECT_VERSION='+receipt.build,'MARKETING_VERSION='+application.expo.version,'DEVELOPMENT_TEAM='+teamId,'AppIdentifierPrefix='+teamId+'.','APS_ENVIRONMENT=production','COMPILER_INDEX_STORE_ENABLE=NO','CLANG_INDEX_STORE_ENABLE=NO',...cache.nativeCacheArguments(),...args],{cwd:ios,env,stdio:'inherit',timeout:2*60*60*1000});
       cache.close();
     }catch(error){
       try{cache.closeAfterFailure();}catch(cleanupError){console.error(cleanupError.message);}
