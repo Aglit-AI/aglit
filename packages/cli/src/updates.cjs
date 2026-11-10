@@ -594,7 +594,9 @@ async function activatePreparedUpdate({prepared, installed, cli, cancelled, sele
       if (!runtimeStopped(installed)) {
         let ready; try { ready = await control(config, 'update-status'); }
         catch { return {updated: false, deferred: true, reason: 'legacy-runtime-needs-normal-exit', availableVersion: cli.version}; }
-        if (!ready?.supported || ready.busy) return {updated: false, deferred: true, reason: 'active-work', availableVersion: cli.version};
+        if (!ready?.supported) return {updated: false, deferred: true, reason: 'active-work', availableVersion: cli.version};
+        // The native prepare action can retire idle providers and rechecks for
+        // active work before it permits the running app to close.
         cancelled(); writeJson(transaction, {...before, retirementRequested: true}); retiring = await control(config, 'update-prepare');
         if (!retiring?.quitting || retiring.busy) return {updated: false, deferred: true, reason: 'active-work', availableVersion: cli.version};
         need(Number.isSafeInteger(retiring.pid) && retiring.pid > 0 && retiring.pid === original.pid, 'Runtime retirement acknowledgement required');
