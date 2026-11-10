@@ -107,10 +107,10 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
   // even if the session has stopped. The backend will return an error if the resource is gone.
   const hasInteractionContext = Boolean(sessionId && employeeId && windowId);
 
-  // Internal mode state - only used in full variant
-  const defaultMode: LiveStreamInteractionMode =
+  // Stream ownership can arrive after the first frame. Derive interaction from
+  // the current context so a mounted replay surface can become interactive.
+  const mode: LiveStreamInteractionMode =
     !isPreview && hasInteractionContext ? 'interact' : 'replay';
-  const [mode] = useState<LiveStreamInteractionMode>(defaultMode);
 
   // Interaction is only enabled in 'interact' mode and full variant
   const isInteractive = mode === 'interact' && !isPreview;

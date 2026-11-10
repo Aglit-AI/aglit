@@ -492,38 +492,6 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
     />
   );
 
-  const terminalRail =
-    terminalSessions.length > 0 ? (
-      <aside className="flex w-44 shrink-0 flex-col overflow-y-auto border-r border-slate-800 bg-slate-950/95 p-2">
-        <div className="px-2 pb-2 pt-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500">
-          Terminal sessions
-        </div>
-        <div className="space-y-1">
-          {terminalSessions.map(({ label, descriptor, status }) => {
-            const key = getTerminalSessionKey(descriptor);
-            const selected = key === selectedTerminalSelectionKey;
-            return (
-              <button
-                key={key}
-                type="button"
-                onClick={() => handleTerminalSessionKeyChange(key)}
-                className={`w-full rounded-md px-2.5 py-2 text-left text-xs transition ${
-                  selected
-                    ? 'bg-sky-500/15 text-sky-100 ring-1 ring-sky-400/30'
-                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                }`}
-              >
-                <span className="block truncate font-medium">{label}</span>
-                <span className="mt-0.5 block text-[10px] text-slate-500">
-                  {status === 'running' ? 'Running' : 'Previous session'}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </aside>
-    ) : null;
-
   if (embedded) {
     return (
       <div className="h-full min-h-0 w-full overflow-hidden bg-slate-950">
@@ -551,9 +519,9 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
 
   return (
     <ChatSurfaceDialog isOpen={true} onClose={handleClose} title={dialogTitle}>
-      <div className="flex h-full min-h-0 bg-[#1c1e23]">
-        {terminalRail}
-        <div className="min-w-0 flex-1">
+      <div className="flex h-full min-h-0 flex-1 flex-col bg-[#1c1e23]">
+        <div className="shrink-0 border-b border-neutral-200 bg-white px-3">{terminalHeader}</div>
+        <div className="min-h-0 min-w-0 flex-1">
           <TerminalPtySurface
             key={`remote-terminal-${terminalLaunchKey}`}
             launchTerminal={launchTerminal}

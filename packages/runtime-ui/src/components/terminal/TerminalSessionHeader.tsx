@@ -33,9 +33,7 @@ export const TerminalSessionHeader = memo(function TerminalSessionHeader({
 }: TerminalSessionHeaderProps) {
   const hasSessions = sessions.length > 0;
   const isLight = tone === 'light';
-  const selectWidthClass = compact
-    ? 'w-[min(14rem,calc(100vw-6.5rem))] min-w-[7rem] max-w-[16rem]'
-    : 'w-[min(18rem,64vw)] min-w-[11rem] max-w-[22rem]';
+
 
   return (
     <div
@@ -75,42 +73,40 @@ export const TerminalSessionHeader = memo(function TerminalSessionHeader({
             ‹
           </button>
         ) : null}
-        <span
-          className={`shrink-0 whitespace-nowrap rounded px-2 py-1 font-semibold uppercase tracking-[0.12em] ${
-            isLight
-              ? 'border border-neutral-200 bg-neutral-100 text-neutral-600'
-              : 'border border-slate-800/90 bg-slate-900/70 text-slate-400'
-          }`}
-        >
-          PTY
-        </span>
-        <label className="sr-only" htmlFor="remote-terminal-session-select">
-          Terminal session
-        </label>
-        <select
-          id="remote-terminal-session-select"
-          value={hasSessions ? selectedKey : ''}
-          onChange={event => onSelectSession(event.target.value)}
-          disabled={!hasSessions}
-          className={`h-8 ${selectWidthClass} flex-none truncate whitespace-nowrap rounded-md px-2 text-xs font-medium outline-none transition disabled:cursor-default sm:px-2.5 ${
-            isLight
-              ? 'border border-neutral-300 bg-white text-neutral-950 focus:border-neutral-500 focus:ring-2 focus:ring-neutral-400/20 disabled:text-neutral-400'
-              : 'border border-slate-700/80 bg-slate-900/95 text-slate-100 focus:border-sky-400/80 focus:ring-2 focus:ring-sky-400/20 disabled:text-slate-500'
-          }`}
-        >
-          {hasSessions ? (
-            sessions.map(({ label, descriptor, status }) => {
-              const key = getSessionKey(descriptor);
-              return (
-                <option key={key} value={key}>
-                  {status === 'running' ? `${label} - Running` : label}
-                </option>
-              );
-            })
-          ) : (
-            <option value="">Starting terminal...</option>
-          )}
-        </select>
+        <div role="tablist" aria-label="Terminal sessions" className="flex min-w-max items-center gap-1">
+          {hasSessions ? sessions.map(({ label, descriptor, status }) => {
+            const key = getSessionKey(descriptor);
+            const selected = key === selectedKey;
+            return (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                tabIndex={selected || (!selectedKey && key === getSessionKey(sessions[0].descriptor)) ? 0 : -1}
+                onKeyDown={event => {
+                  const direction = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
+                  if (!direction && event.key !== 'Home' && event.key !== 'End') return;
+                  event.preventDefault();
+                  const index = sessions.findIndex(session => getSessionKey(session.descriptor) === key);
+                  const nextIndex = event.key === 'Home' ? 0 : event.key === 'End' ? sessions.length - 1 : (index + direction + sessions.length) % sessions.length;
+                  onSelectSession(getSessionKey(sessions[nextIndex].descriptor));
+                  const tabs = event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+                  tabs?.[nextIndex]?.focus();
+                }}
+                onClick={() => onSelectSession(key)}
+                className={`max-w-64 shrink-0 truncate border-b-2 px-3 py-2 text-sm font-medium outline-none transition focus-visible:ring-2 focus-visible:ring-sky-500 ${
+                  selected
+                    ? isLight ? 'border-neutral-950 text-neutral-950' : 'border-sky-400 text-sky-100'
+                    : isLight ? 'border-transparent text-neutral-500 hover:text-neutral-900' : 'border-transparent text-slate-400 hover:text-white'
+                }`}
+                title={status === 'running' ? `${label} - Running` : label}
+              >
+                {label}
+              </button>
+            );
+          }) : <span className="px-3 py-2 text-sm">Starting terminal...</span>}
+        </div>
       </div>
     </div>
   );
