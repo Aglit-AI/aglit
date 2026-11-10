@@ -50,10 +50,12 @@ async function qualifiedVersion(platform, selector) {
     need(result.value.os?.length === 1 && result.value.os[0] === selected.os[0] && result.value.cpu?.length === 1 && result.value.cpu[0] === selected.cpu[0], 'NPM_RUNTIME_PART_PLATFORM');
     need(selected.dependencies[name + '-part-' + String(index).padStart(2, '0')] === 'npm:@aglit-ai/cli@' + result.value.version, 'NPM_RUNTIME_PART_ALIAS');
   }
-  return {platform, ...(proof.aglitDesktopEnvironment ? {aglitDesktopEnvironment:proof.aglitDesktopEnvironment} : {}), version: proof.inspection.version, sourceCommit: proof.sourceCommit, runtimeVersion: selected.version, archiveSha256: proof.archive.sha256, qualificationIntegrity: attestation.dist.integrity};
+  return {platform, ...(proof.aglitDesktopEnvironment ? {aglitDesktopEnvironment:proof.aglitDesktopEnvironment} : {}), version: proof.inspection.version, sourceCommit: proof.sourceCommit, runtimeVersion: selected.version, archiveSha256: proof.archive.sha256, qualificationIntegrity: attestation.dist.integrity,
+    ...(proof.inspection.kind === contract.windowsStagingCustodyKind ? {stagingBuildCustody: true} : {})};
 }
 async function ready(platform, channel, identity) {
   const value = await qualifiedVersion(platform, contract.runtimeTag(platform, channel, identity));
+  need(!value.stagingBuildCustody, 'NPM_RUNTIME_STAGING_BUILD_CUSTODY');
   need(contract.environmentName(value.aglitDesktopEnvironment) === contract.environmentName(identity), 'NPM_RUNTIME_CHANNEL_ENVIRONMENT');
   need(!/\.staging\.[a-f0-9]{12}$/.test(value.runtimeVersion), 'NPM_RUNTIME_PRODUCTION_DISTRIBUTION_REQUIRED');
   return {...value,channel};
