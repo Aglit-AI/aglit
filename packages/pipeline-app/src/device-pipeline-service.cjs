@@ -496,6 +496,12 @@ function createDevicePipelineService(options = {}) {
     value.runIds=[id,...value.runIds].slice(0,MAX_HISTORY);value.activeRunId=id;delete value.pendingSourceCommit;delete value.waitReason;value.status='running';save();
   }
   const attemptDirectory=(run,attempt)=>path.join(stateRoot,'commands',run.pipelineId,run.id,attempt.id);
+  function pendingCommandDelay(run, command) {
+    // These read-only staging checks wait on npm visibility. Rechecking them
+    // promptly lets a published platform advance without another five-minute wait.
+    const stagingReadiness=run.packagePath==='packages/cli'&&['staging-mac/ready','staging-windows/ready','staging-ready'].includes(command.id);
+    return stagingReadiness&&Date.now()-Date.parse(run.startedAt)<30*60000?60000:300000;
+  }
   function retainResult(run,attempt,receipt){
     if(!['running','waiting','succeeded','failed'].includes(receipt?.status)||(receipt.status!=='running'&&receipt.closureConfirmed!==true)||!receipt.result)return;
     const admitted=read(path.join(attemptDirectory(run,attempt),'launch.json'),null);
@@ -554,7 +560,7 @@ function createDevicePipelineService(options = {}) {
           const receipt=admitWorkflowAcceptance(run,command,attempt,await options.executionAdapter.poll(clone(attempt.execution)));
           retainResult(run,attempt,receipt);
           if(receipt?.task)attempt.task=receipt.task;
-          if(receipt?.status==='waiting'&&receipt.closureConfirmed===true&&receipt.executionStarted===true&&receipt.exitCode===0&&receipt.result){command.status=attempt.status='pending';attempt.closureConfirmed=true;attempt.exitCode=0;attempt.completedAt=receipt.completedAt;command.waitReason=attempt.resultPreview||'Waiting for external progress';command.capacityRetryAt=Date.now()+300000;}
+          if(receipt?.status==='waiting'&&receipt.closureConfirmed===true&&receipt.executionStarted===true&&receipt.exitCode===0&&receipt.result){command.status=attempt.status='pending';attempt.closureConfirmed=true;attempt.exitCode=0;attempt.completedAt=receipt.completedAt;command.waitReason=attempt.resultPreview||'Waiting for external progress';command.capacityRetryAt=Date.now()+pendingCommandDelay(run,command);}
           if(typeof receipt?.error==='string')attempt.error=receipt.error.slice(0,1000);
           if(receipt?.logSnapshot){const snapshot=validateLogSnapshot(receipt.logSnapshot);if(snapshot.available)atomic(path.join(attemptDirectory(run,attempt),'log.json'),snapshot);}
           if (receipt?.status && terminal.has(receipt.status)) {attempt.closureConfirmed=receipt.closureConfirmed===true;command.status=attempt.status=attempt.closureConfirmed?receipt.status:'interrupted';attempt.completedAt=receipt.completedAt||now();if(Number.isInteger(receipt.exitCode))attempt.exitCode=receipt.exitCode; if(receipt.task)attempt.task=receipt.task;}
@@ -566,7 +572,7 @@ function createDevicePipelineService(options = {}) {
           external().observeLocalExecutionNotification(attempt.id,attempt.notificationScope,command.key,attempt.kind,receipt);
         if(receipt?.status==='running')retainResult(run,attempt,receipt);
         if(receipt?.status==='waiting'&&receipt.closureConfirmed!==true){command.status=attempt.status='interrupted';attempt.error='Native admission closure is unconfirmed';}
-        else if(receipt?.status==='waiting'&&receipt.executionStarted===true&&receipt.exitCode===0&&receipt.result){retainResult(run,attempt,receipt);command.status=attempt.status='pending';attempt.closureConfirmed=true;attempt.exitCode=0;attempt.completedAt=receipt.completedAt;command.waitReason=attempt.resultPreview||'Waiting for external progress';command.capacityRetryAt=Date.now()+300000;}
+        else if(receipt?.status==='waiting'&&receipt.executionStarted===true&&receipt.exitCode===0&&receipt.result){retainResult(run,attempt,receipt);command.status=attempt.status='pending';attempt.closureConfirmed=true;attempt.exitCode=0;attempt.completedAt=receipt.completedAt;command.waitReason=attempt.resultPreview||'Waiting for external progress';command.capacityRetryAt=Date.now()+pendingCommandDelay(run,command);}
         else if(receipt?.status==='waiting'){command.status='pending';command.attempts.pop();command.waitReason=receipt.error;command.capacityRetryAt=Date.now()+30000;
           command.capacityWait={observations:(command.capacityWait?.observations||0)+1,lastObservedAt:receipt.completedAt,reason:receipt.capacityReason,attemptId:attempt.id};}
         else if (receipt && terminal.has(receipt.status)) {retainResult(run,attempt,receipt);attempt.closureConfirmed=receipt.closureConfirmed===true;command.status=attempt.status=attempt.closureConfirmed?receipt.status:'interrupted';attempt.completedAt=receipt.completedAt;
