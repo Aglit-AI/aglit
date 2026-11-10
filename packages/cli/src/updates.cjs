@@ -594,11 +594,11 @@ async function activatePreparedUpdate({prepared, installed, cli, cancelled, sele
       if (!runtimeStopped(installed)) {
         let ready; try { ready = await control(config, 'update-status'); }
         catch { return {updated: false, deferred: true, reason: 'legacy-runtime-needs-normal-exit', availableVersion: cli.version}; }
-        if (!ready?.supported) return {updated: false, deferred: true, reason: 'active-work', availableVersion: cli.version};
-        // The native prepare action can retire idle providers and rechecks for
-        // active work before it permits the running app to close.
+        if (!ready?.supported) return {updated: false, deferred: true, reason: 'unsupported-update-handoff', availableVersion: cli.version};
+        // Native prepare acknowledges normal shutdown even while work is active.
+        // Preserve the exact-owner retirement receipt before switching generations.
         cancelled(); writeJson(transaction, {...before, retirementRequested: true}); retiring = await control(config, 'update-prepare');
-        if (!retiring?.quitting || retiring.busy) return {updated: false, deferred: true, reason: 'active-work', availableVersion: cli.version};
+        if (!retiring?.quitting) return {updated: false, deferred: true, reason: 'runtime-retirement-not-acknowledged', availableVersion: cli.version};
         need(Number.isSafeInteger(retiring.pid) && retiring.pid > 0 && retiring.pid === original.pid, 'Runtime retirement acknowledgement required');
         const deadline = Date.now() + 30000;
         while (live(retiring.pid) && Date.now() < deadline) await delay(250);
@@ -677,7 +677,7 @@ async function updateFromBuild(buildReceipt) {
     const installed = installation.readInstallation(), current = state(), policy = settings(), selected = current.channel;
     need(current.current && compareVersions(built.version, installed.version) > 0, 'Local build must advance the installed runtime'); validatePointer(current.current);
     const readiness = await control(path.join(installation.profile, 'ipc/sdk-ipc.json'), 'update-status');
-    if (!readiness?.supported || readiness.busy) return {updated:false, deferred:true, reason:'active-work', availableRuntimeVersion:built.version};
+    if (!readiness?.supported) return {updated:false, deferred:true, reason:'unsupported-update-handoff', availableRuntimeVersion:built.version};
     const cancelled = () => { const fresh = settings(); need(fresh.channel === selected && !fs.existsSync(path.join(installation.root, 'updater-stop.json')) && !(fresh.revision !== policy.revision && !fresh.automatic), 'Update cancelled before activation'); };
     const generations = path.join(installation.root, 'runtimes'); fs.mkdirSync(generations, {recursive:true, mode:0o700});
     let prepared;

@@ -32,9 +32,9 @@ export function createComputerUseUpdateControl(deps: {
     const drain = await deps.drain();
     const syncing = process.env.NODE_ENV === 'development' && Boolean(deps.installation.sourceRoot)
       ? activeFolderSyncTransfers(deps.profile) : 0;
-    const busy = syncing > 0 || !Number.isSafeInteger(drain.activeProviderInvocations) || drain.activeProviderInvocations < 0 ||
-      drain.activeProviderInvocations > 0;
-    // Viewers reconnect after an update; only executing work retains the runtime.
+    // Available updates take precedence over executing turns. Keep the counts
+    // for diagnostics, but never wait for an idle window to adopt a release.
+    const busy = false;
     const source = (process as any)[Symbol.for('aglit.native-source-router-handoff.v1')];
     return { supported: true, busy, pid: deps.pid, activeProviderInvocations: drain.activeProviderInvocations, activeFolderSyncTransfers: syncing,
       ...(process.env.NODE_ENV === 'development' && source?.version === 1 && Object.isFrozen(source)
@@ -48,18 +48,13 @@ export function createComputerUseUpdateControl(deps: {
   return async (action: string) => {
     if (action === 'update-status') return readiness();
     if (action === 'update-prepare') {
-      // Retire only already-idle admitted owners through their normal lifecycle.
-      // Status remains read-only; active work and pending approvals retain the runtime.
       await deps.prepareIdle?.();
-      let ready = await readiness();
-      if (ready.activeProviderInvocations === 0 && process.env.NODE_ENV === 'development' && deps.installation.sourceRoot) {
+      if (process.env.NODE_ENV === 'development' && deps.installation.sourceRoot)
         pauseFolderSyncForUpdate(deps.profile);
-        ready = await readiness();
-      }
-      if (ready.busy) return { ...ready, quitting: false };
-      // Recheck after the native socket has delivered its acknowledgement.
-      // Work that arrived meanwhile retains the runtime and its recovery record.
-      setTimeout(() => { void readiness().then(value => { if (!value.busy) deps.quit(); }).catch(() => {}); }, 500);
+      const ready = await readiness();
+      // Deliver the native acknowledgement before normal shutdown. New work
+      // cannot indefinitely postpone an already admitted update.
+      setTimeout(() => deps.quit(), 500);
       return { ...ready, quitting: true };
     }
     if (action !== 'update-accept') throw Error('Unsupported updater command');
