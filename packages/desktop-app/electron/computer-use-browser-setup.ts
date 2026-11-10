@@ -10,13 +10,24 @@ export const aglitBrowserExtensionStoreUrl = 'https://chromewebstore.google.com/
 const storeExtensionId = 'bbobmchijgohbkajmidhccpdgmdfinno';
 
 /** One inspector for setup, native readiness and the actual bundled identity. */
-export function getComputerUseBrowserStatus() {
+export async function getComputerUseBrowserStatus() {
   try {
-    const extension = browserExtensionRuntime().host.inspect(PathManager.getUserDataPath());
-    return { installed: extension.installed, enabled: extension.enabled,
+    const { host } = browserExtensionRuntime();
+    const userData = PathManager.getUserDataPath();
+    const extension = host.inspect(userData);
+    let connected = false;
+    if (extension.enabled) {
+      try {
+        await host.resolveConnection(userData);
+        connected = true;
+      } catch {
+        // Chrome may have loaded the extension without starting its native host.
+      }
+    }
+    return { installed: extension.installed, enabled: extension.enabled, connected,
       extensionId: extension.id, version: extension.version, storeUrl: process.env.AGLIT_DESKTOP_ENVIRONMENT ? undefined : aglitBrowserExtensionStoreUrl };
   } catch {
-    return { installed: false, enabled: false, extensionId: process.env.AGLIT_DESKTOP_ENVIRONMENT ? '' : storeExtensionId,
+    return { installed: false, enabled: false, connected: false, extensionId: process.env.AGLIT_DESKTOP_ENVIRONMENT ? '' : storeExtensionId,
       storeUrl: process.env.AGLIT_DESKTOP_ENVIRONMENT ? undefined : aglitBrowserExtensionStoreUrl };
   }
 }
