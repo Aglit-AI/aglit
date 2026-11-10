@@ -3099,8 +3099,9 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                             {resultDisplayTitle}
                           </div>
                           {attentionLabel ? (
-                            <span className="inline-flex shrink-0 items-center gap-1 text-xs text-amber-600" role="status">
-                              <AlertTriangle size={13} aria-hidden="true" />{attentionLabel}
+                            <span className="inline-flex shrink-0 items-center gap-1 text-xs text-amber-600" role="status" aria-label={attentionLabel} title={attentionLabel}>
+                              <AlertTriangle size={13} aria-hidden="true" />
+                              {attentionLabel !== 'Needs input' ? attentionLabel : null}
                             </span>
                           ) : null}
                         </div>
@@ -3321,9 +3322,9 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                               ) : null}
                               {isActive ? <ActiveChatIndicator compact /> : null}
                               {attentionLabel ? (
-                                <span className="inline-flex shrink-0 items-center gap-1 text-xs text-amber-600" role="status">
+                                <span className="inline-flex shrink-0 items-center gap-1 text-xs text-amber-600" role="status" aria-label={attentionLabel} title={attentionLabel}>
                                   <AlertTriangle size={14} aria-hidden="true" />
-                                  {attentionLabel}
+                                  {attentionLabel !== 'Needs input' ? attentionLabel : null}
                                 </span>
                               ) : null}
                               {metadata?.badge ? (
