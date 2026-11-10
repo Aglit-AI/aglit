@@ -47,7 +47,7 @@ async function main({ quiet = false } = {}) {
   const conflictImport = "const {AglitDriveReplicaSourceConflict}=require('./aglit-project-drive.cjs');";
   let conflictSource = '';
   if (source.includes(conflictImport)) {
-    const ts = require('typescript');
+    const ts = requireUI('typescript');
     const driveFile = path.join(path.dirname(core), 'aglit-project-drive.cjs');
     const tree = ts.createSourceFile(driveFile, fs.readFileSync(driveFile, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
     const declaration = tree.statements.find(node => ts.isClassDeclaration(node) && node.name?.text === 'AglitDriveReplicaSourceConflict');
