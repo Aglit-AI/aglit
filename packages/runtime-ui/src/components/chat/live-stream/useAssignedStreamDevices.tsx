@@ -57,14 +57,18 @@ export function useAssignedStreamDevices(scope: {
   const devices = useMemo(() => {
     if (!enabled || inventory.scopeKey !== scopeKey) return [];
     return inventory.devices.map(device => {
-      // Older native generations still emit the generic name. Reuse the same
-      // authenticated, exact-device hardware metadata as the employee menu.
-      if (device.kind !== 'laptop' || device.displayName !== 'Computer') return device;
+      // Name the captured computer, independently of the conversation's agent.
+      if (device.kind !== 'laptop') return device;
       const computer = registeredComputers.find(row => row.deviceId === device.deviceId);
-      return computer ? { ...device, displayName: formatDeviceTypeLine(computer) } : device;
+      return computer ? { ...device, displayName: computer.deviceName?.trim() ||
+        (device.displayName === 'Computer' ? formatDeviceTypeLine(computer) : device.displayName) } : device;
     });
   }, [enabled, inventory, scopeKey, registeredComputers]);
-  const participants = enabled && inventory.scopeKey === scopeKey ? inventory.participants : [];
+  const participants = useMemo(() => enabled && inventory.scopeKey === scopeKey
+    ? inventory.participants.map(participant => {
+      const computer = registeredComputers.find(row => row.deviceId === participant.deviceId);
+      return { ...participant, desktopLabel: computer?.deviceName?.trim() || 'Desktop' };
+    }) : [], [enabled, inventory, scopeKey, registeredComputers]);
   const participantSelection = useParticipantDesktopSelectionStore(
     state => state.selections[scopeKey]
   );
@@ -90,7 +94,8 @@ export function useAssignedStreamDevices(scope: {
       current.scopeKey === scopeKey ? current : { scopeKey, devices: [], participants: [] }
     );
     setSelection(current =>
-      current.scopeKey === scopeKey ? current : { scopeKey, deviceId: initialDeviceId ?? null }
+      current.scopeKey === scopeKey && (!initialDeviceId || current.deviceId === initialDeviceId)
+        ? current : { scopeKey, deviceId: initialDeviceId ?? null }
     );
     setError(null);
     if (!isVisible || !enabled || !sessionId || !employeeId ||
@@ -178,7 +183,8 @@ export function useAssignedStreamDevices(scope: {
   const currentComputer = !selectedId || selectedId === deviceId
     ? registeredComputers.find(computer => computer.deviceId === deviceId) : undefined;
   const currentDevice: CurrentDeviceSummary = {
-    displayName: selected?.displayName ?? (currentComputer ? formatDeviceTypeLine(currentComputer) : 'Current device'),
+    displayName: selected?.displayName ?? (currentComputer
+      ? currentComputer.deviceName?.trim() || formatDeviceTypeLine(currentComputer) : 'Current device'),
     platform: selected?.platform ?? currentComputer?.platform,
     icon: selected?.icon,
   };

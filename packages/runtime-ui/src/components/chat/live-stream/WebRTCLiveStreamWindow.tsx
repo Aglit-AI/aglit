@@ -281,10 +281,10 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     // media/input below continue to use that admitted owner, never this hint.
     employeeId: deviceDesktop ? (deviceOwnerEmployeeId ?? suppliedEmployeeId) : suppliedEmployeeId,
     deviceId: suppliedDeviceId,
-    initialDeviceId: event.registeredDeviceId ?? readDeviceViewLaunchIntent({
+    initialDeviceId: (!lockStreamTarget ? readDeviceViewLaunchIntent({
       employeeId: suppliedEmployeeId,
       deviceId: suppliedDeviceId,
-    }).registeredDeviceId,
+    }).registeredDeviceId : null) ?? event.registeredDeviceId,
   });
   const employeeId = deviceDesktop
     ? (assignedDevices.ownerEmployeeId ?? deviceOwnerEmployeeId ?? undefined)
@@ -1387,7 +1387,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
       onSelect={nextDeviceId => {
         if (nextDeviceId !== (registeredDeviceId ?? deviceId)) {
           assignedDevices.setSelectedId(nextDeviceId);
-          updateDeviceViewSelection(nextDeviceId);
+          updateDeviceViewSelection(nextDeviceId, { deviceId, employeeId });
         }
       }}
     />

@@ -380,9 +380,10 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
 
   const displayEntry = liveEntry ?? previewEntry;
   const desktopDeviceId = displayEntry?.registeredDeviceId ?? deviceId;
-  const devicePlatform = useRemoteBootstrapStore(state =>
-    state.remoteHeaderDevices.find(device => device.deviceId === desktopDeviceId)?.platform
+  const desktopComputer = useRemoteBootstrapStore(state =>
+    state.remoteHeaderDevices.find(device => device.deviceId === desktopDeviceId)
   );
+  const devicePlatform = desktopComputer?.platform;
   const toolExecutions = useSessionConversationStore(
     useCallback(state => state.conversations[sessionId]?.toolExecutions, [sessionId])
   );
@@ -410,9 +411,11 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   }, [closedPreviewKey, rawClosedPreview, stableCacheKey]);
   const isClosedPreview = rawClosedPreview || closedPreviewKey === stableCacheKey;
   const showAuditAction = Boolean(displayEntry && !isTerminalStream(displayEntry));
-  const previewDisplayName = previewImageSrc
+  const desktopDeviceName = isDesktopLiveStream(displayEntry) || streamId.startsWith('participant-desktop:')
+    ? desktopComputer?.deviceName?.trim() : null;
+  const previewDisplayName = desktopDeviceName || (previewImageSrc
     ? normalizeCollapsedPreviewDisplayName(displayName)
-    : getCollapsedPreviewDisplayName(displayEntry, displayName);
+    : getCollapsedPreviewDisplayName(displayEntry, displayName));
   if (isSessionFileActivityStreamId(streamId) && sessionFileActivityItems.length > 0) {
     const aggregateScale = emphasized ? EMPHASIZED_SCALE : DEFAULT_SCALE;
     const aggregateFrameStyle = {
