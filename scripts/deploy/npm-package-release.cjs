@@ -111,10 +111,14 @@ async function pairRuntime(manifest, revision, manifestFile, channel = 'stable',
   need(platforms.length > 0, 'RELEASE_SUPPORTED_PLATFORMS');
   const readiness = require('./npm-runtime-readiness.cjs');
   const scoped = manifest.aglitDesktopRuntimeEnvironmentsVersion === 1;
-  need(!scoped || platforms.length === 2, 'RELEASE_ENVIRONMENT_PLATFORM_PAIR_REQUIRED');
-  if (Object.hasOwn(manifest.bin || {}, 'aglit-staging')) {
+  const stagingOnly = Object.hasOwn(manifest.bin || {}, 'aglit-staging');
+  need(!scoped || platforms.length === 2 || stagingOnly && channel === 'staging' && platforms.length === 1, 'RELEASE_ENVIRONMENT_PLATFORM_PAIR_REQUIRED');
+  if (stagingOnly) {
     need(channel === 'staging' && scoped && Object.keys(manifest.bin).length === 1 && manifest.bin['aglit-staging'] === 'bin/aglit.cjs' &&
-      JSON.stringify(manifest.os) === '["darwin","win32"]' && JSON.stringify(manifest.cpu) === '["arm64","x64"]', 'RELEASE_STAGING_ONLY_MANIFEST');
+      (platforms.length === 2
+        ? JSON.stringify(manifest.os) === '["darwin","win32"]' && JSON.stringify(manifest.cpu) === '["arm64","x64"]'
+        : advancePlatform === undefined && manifest.os?.length === 1 && manifest.cpu?.length === 1 &&
+          manifest.cpu[0] === (platforms[0] === 'mac' ? 'arm64' : 'x64')), 'RELEASE_STAGING_ONLY_MANIFEST');
     need(!Object.hasOwn(manifest, 'aglitDesktopRuntimeVersions') && process.env.AGLIT_CLI_STAGING_RUNTIME_VERSIONS === undefined, 'RELEASE_STAGING_ONLY_PRODUCTION_PINS');
     const identity = require(path.join(path.dirname(manifestFile), 'src/environment.cjs')).current('staging').identity;
     const version = require('./package-release-version.cjs').packageVersion(root, 'desktop-app', revision, true);
@@ -274,7 +278,7 @@ async function main() {
   const args = process.argv.slice(2).filter(value => value !== '--');
   need(args.length === 0 || args.length === 1 && ['--check', '--verify', '--candidate', '--staging', '--staging-check', '--staging-verify'].includes(args[0]), 'RELEASE_ARGUMENTS');
   const staging = args[0]?.startsWith('--staging') === true;
-  const stagingPlatform = process.env.AGLIT_CLI_STAGING_PLATFORM;
+  let stagingPlatform = process.env.AGLIT_CLI_STAGING_PLATFORM;
   need(stagingPlatform === undefined || staging && ['mac', 'win'].includes(stagingPlatform), 'RELEASE_STAGING_PLATFORM');
   const advancePlatform = process.env.AGLIT_CLI_STAGING_ADVANCE_PLATFORM;
   need(advancePlatform === undefined || staging && stagingPlatform === undefined &&
@@ -283,7 +287,7 @@ async function main() {
   need(stagingIteration === undefined || staging && stagingPlatform === undefined && /^(0|[1-9]\d{0,2})$/.test(stagingIteration), 'RELEASE_STAGING_ITERATION');
   const check = args[0] === '--check' || args[0] === '--staging-check';
   const verify = args[0] === '--verify' || args[0] === '--staging-verify';
-  const candidate = args[0] === '--candidate', tag = staging ? (stagingPlatform ? 'staging-' + require('./npm-runtime-contract.cjs').platformKey(stagingPlatform) : 'staging') : candidate ? 'cli-candidate' : 'latest';
+  const candidate = args[0] === '--candidate';
   const head = run('git', ['rev-parse', 'HEAD'], {cwd: root}).trim();
   const revision = staging ? process.env.AGLIT_CLI_STAGING_SOURCE_COMMIT || head : head;
   need(/^[a-f0-9]{40}$/.test(revision), 'RELEASE_SOURCE_REVISION');
@@ -292,9 +296,14 @@ async function main() {
   const supervised=staging&&authority.hasPipelineContext();
   if(supervised){
     const live=authority.supervisedStaging({root,packageName:'cli',platform:'mac',source:revision});
+    if (live.branch === 'staging-mac' || live.branch === 'staging-windows') {
+      need(advancePlatform === undefined && stagingIteration === undefined, 'RELEASE_STAGING_PLATFORM');
+      stagingPlatform = live.branch === 'staging-mac' ? 'mac' : 'win';
+    }
     const tooling=require('./npm-desktop-runtime-release.cjs').capturePublicationSource(root,revision,process.env.AGLIT_DEPLOY_CONFIG_ROOT||root,false,true);
     stagingSourceSelection={assertUnchanged(){live.assertUnchanged();tooling();}};
   }
+  const tag = staging ? (stagingPlatform ? 'staging-' + require('./npm-runtime-contract.cjs').platformKey(stagingPlatform) : 'staging') : candidate ? 'cli-candidate' : 'latest';
   if (staging && !supervised) {
     // Every package byte is read from this pushed revision, so unrelated shared
     // checkout edits are preserved and cannot enter the publication.

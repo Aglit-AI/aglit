@@ -668,9 +668,9 @@ async function publishOriginal(context, channel) {
     // Never leave preparation children behind when a write or custody check fails.
     await Promise.all(pending);
   }
-  // Every immutable package must pass public company/integrity readback before
-  // qualification exists. Qualification and promotion retain their strict gates.
-  await waitPublishedPackages(published, context, plan.packages.map(item => item.manifest));
+  // Staging can upload its qualification after the immutable uploads close.
+  // Public readiness still requires the qualification and every original part.
+  if (!context.staging) await waitPublishedPackages(published, context, plan.packages.map(item => item.manifest));
   const qualification = contract.qualification({kind: 'aglit-npm-runtime-qualification-v1', runtimeVersion: contract.descriptorVersion(plan.runtime), platform: plan.runtime.platform, ...(plan.runtime.aglitDesktopEnvironment ? {aglitDesktopEnvironment:plan.runtime.aglitDesktopEnvironment} : {}), sourceCommit: plan.sourceCommit, archive: plan.runtime.archive, packages: published, inspection: plan.inspection});
   const qdir = path.join(plan.directory, 'qualification');
   let qpackage;
@@ -686,7 +686,8 @@ async function publishOriginal(context, channel) {
       'Build-custody verified Aglit Desktop staging release' : 'Native-inspected Aglit Desktop npm release';
     qpackage = savePackage(qdir, 'qualification', packageManifest(qualification.runtimeVersion + '.qualification', plan.runtime.platform, description, content.path, {aglitRuntimeQualification: qualification}), content);
   }
-  await publishPackage(qpackage, context, token, context.built.platform);
+  const qualificationPackage = await publishPackage(qpackage, context, token, context.built.platform, context.staging);
+  if (context.staging) await waitPublishedPackages([...published, qualificationPackage], context, [...plan.packages, qpackage].map(item => item.manifest));
   context.assert(); files.unchanged(prepared.file, prepared.original);
   const result = channel === 'staging' ? {...await registry.qualifiedVersion(context.built.platform, qualification.runtimeVersion), channel} : await promote(context, channel, qualification.runtimeVersion);
   recordPublished(context, channel, result);

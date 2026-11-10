@@ -202,13 +202,15 @@ function delegate(entry) {
 }
 async function manifest(name, selector) {
   need(/^@aglit-ai\/(?:cli|desktop-runtime-(?:darwin-arm64|win32-x64)(?:-part-\d{2})?)$/.test(name), 'Unexpected npm package');
-  if (!channels.includes(selector) && !/^runtime-(?:darwin-arm64|win32-x64)-(?:latest|embedded|staging)$/.test(selector)) compareVersions(selector, selector);
+  const platformStaging = name === '@aglit-ai/cli' && selector === 'staging-' + process.platform + '-' + process.arch && installation.environment.name === 'staging';
+  if (!platformStaging && !channels.includes(selector) && !/^runtime-(?:darwin-arm64|win32-x64)-(?:latest|embedded|staging)$/.test(selector)) compareVersions(selector, selector);
   const url = new URL(encodeURIComponent(name) + '/' + encodeURIComponent(selector), registry);
   const response = await fetch(url, {redirect: 'error', signal: AbortSignal.timeout(30000)});
   if (!response.ok) {
     try { await response.body?.cancel(); } catch {}
   }
   if (response.status === 404) {
+    if (platformStaging) return null;
     if (/^runtime-(?:darwin-arm64|win32-x64)-/.test(selector)) throw Error('No published verified Desktop runtime is available for ' + process.platform + ' ' + process.arch + ' in npm channel ' + selector);
     if (name === '@aglit-ai/cli') throw Error('The Aglit CLI npm release ' + selector + ' has not been published yet');
     if (name === runtimePackage()) throw Error('No published verified Desktop runtime is available for ' + process.platform + ' ' + process.arch + ' in npm channel/version ' + selector);
@@ -328,12 +330,24 @@ function lock(file) {
   return () => { if (fs.existsSync(file) && privateJson(file).nonce === nonce) fs.unlinkSync(file); };
 }
 async function offers(selected) {
-  let cli = await manifest('@aglit-ai/cli', selected);
+  const platformKey = process.platform + '-' + process.arch;
+  const [shared, scoped] = await Promise.all([
+    manifest('@aglit-ai/cli', selected),
+    selected === 'staging' && installation.environment.name === 'staging' ? manifest('@aglit-ai/cli', 'staging-' + platformKey) : null,
+  ]);
+  let cli = shared;
+  if (scoped && compareVersions(scoped.version, shared.version) > 0) {
+    need(scoped.version.endsWith('.' + platformKey) && scoped.os?.length === 1 && scoped.os[0] === process.platform &&
+      scoped.cpu?.length === 1 && scoped.cpu[0] === process.arch && scoped.bin?.['aglit-staging'] === 'bin/aglit.cjs' &&
+      Object.keys(scoped.bin).length === 1 && !Object.hasOwn(scoped, 'aglitDesktopRuntimeVersions') &&
+      Object.keys(scoped.aglitDesktopRuntimeEnvironments?.staging || {}).join(',') === platformKey, 'Staging platform CLI metadata differs');
+    cli = scoped;
+  }
   // An explicitly installed qualified candidate must bootstrap its own pair.
   // Stable installations never consult the candidate tag.
   if (identity.aglitDesktopRuntimeVersions && compareVersions(identity.version, cli.version) > 0) cli = await manifest('@aglit-ai/cli', identity.version);
   need((cli.bin?.aglit === 'bin/aglit.cjs' || cli.bin?.['aglit-staging'] === 'bin/aglit.cjs') && !/-runtime\.(?:darwin-arm64|win32-x64)/.test(cli.version), 'Selected channel does not identify the CLI launcher');
-  const pin = require('./environment.cjs').runtimePin(cli, process.platform + '-' + process.arch);
+  const pin = require('./environment.cjs').runtimePin(cli, platformKey);
   const runtime = await manifest('@aglit-ai/cli', pin);
   runtimeVersion(runtime);
   require('./environment.cjs').assertDescriptor(runtime.aglitDesktopEnvironment);

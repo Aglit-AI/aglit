@@ -65,9 +65,14 @@ function observe(binding){
     if(command.status!=='running'||attempt?.status!=='running'||attempt.kind!=='command'||
       attempt.closureConfirmed===true||!uuid(attempt.id)||!node||node.platform!==undefined&&node.platform!==process.platform||!(binding.supervisedStaging?stagingStages:stages).has(node.command))continue;
     if(!node.needs.every(key=>{const previous=run.commands.find(value=>value.id===key);return previous?.status==='succeeded'&&previous.attempts.length>0&&previous.attempts.every(value=>value.closureConfirmed===true);}))continue;
-    const directory=path.join(stateRoot,'commands',pipelineId,runId,attempt.id);files.directory(directory,true);
-    const launchPath=path.join(directory,'launch.json'),launchHeld=files.read(launchPath);need(launchHeld);
-    const plan=JSON.parse(launchHeld.bytes),receipt=record(path.join(directory,'receipt.json'),65536);
+    const directory=path.join(stateRoot,'commands',pipelineId,runId,attempt.id);
+    const launchPath=path.join(directory,'launch.json');
+    if(binding.supervisedStaging&&!fs.existsSync(launchPath))continue;
+    files.directory(directory,true);
+    const launchHeld=files.read(launchPath);need(launchHeld);
+    const plan=JSON.parse(launchHeld.bytes);
+    if(binding.supervisedStaging&&plan.buildDirectory!==root)continue;
+    const receipt=record(path.join(directory,'receipt.json'),65536);
     const identity=receipt.supervisorIdentity;
     if(!identity?.birth||identity.pid!==receipt.supervisorPid)continue;
     if(binding.supervisedStaging){
@@ -93,7 +98,7 @@ function observe(binding){
     need(fs.realpathSync(process.execPath)===resolved.executable&&
       plan.nativeEnvironment.AGLIT_PACKAGE_CD_STATE_DIRECTORY===(binding.supervisedStaging?binding.configuredStateDirectory:path.dirname(stateRoot)));
     files.unchanged(launchPath,launchHeld);
-    return {pipelineId,attemptId:attempt.id,supervisorPid:identity.pid,birth:identity.birth,launchSha256:launchHeld.sha256,launchStamp:launchHeld.stamp};
+    return {pipelineId,attemptId:attempt.id,supervisorPid:identity.pid,birth:identity.birth,launchSha256:launchHeld.sha256,launchStamp:launchHeld.stamp,branch:node.branch||''};
   }
   throw Error('NPM_RUNTIME_PIPELINE_SOURCE_ADMISSION_UNAVAILABLE');
 }
@@ -112,7 +117,7 @@ function admitPipelinePublication(input){
   const binding={...input,supervisedStaging,registeredContext:configured.commandContext,registeredPipelineId:registered?.pipelineId,configuredStateDirectory:configured.nativeEnvironment.AGLIT_PACKAGE_CD_STATE_DIRECTORY,runId:process.env.AGLIT_PIPELINE_RUN_ID,revision:process.env.AGLIT_PIPELINE_CONFIG_REVISION,
     configurationSha256:configured.commandContext.reference.sha256,stateRoot:registered?.stateRoot??path.join(configured.nativeEnvironment.AGLIT_PACKAGE_CD_STATE_DIRECTORY,'device')};
   const original=observe(binding);
-  const capability=Object.freeze({assertUnchanged(){binding.assertSource?.();const current=observe(binding);need(JSON.stringify(current)===JSON.stringify(original));}});
+  const capability=Object.freeze({branch:original.branch,assertUnchanged(){binding.assertSource?.();const current=observe(binding);need(JSON.stringify(current)===JSON.stringify(original));}});
   capabilities.set(capability,binding);return capability;
 }
 function closedPublisherAttempts(binding,pipelineId,script,attempts){
@@ -165,7 +170,7 @@ function remoteStaging(input,assertSource){
   if(original){need(value.launchPath===launchPath&&JSON.stringify(value.projection)===JSON.stringify(original));files.unchanged(launchPath,heldLaunch);}else{original=value.projection;launchPath=value.launchPath;heldLaunch=held;}
   files.unchanged(config,heldConfig);files.unchanged(value.launchPath,held);return value.projection;
  };
- read();const capability=Object.freeze({assertUnchanged(){read();}});capabilities.set(capability,{...input,remote:true,read});return capability;
+ read();const capability=Object.freeze({branch:original.graphBranch,assertUnchanged(){read();}});capabilities.set(capability,{...input,remote:true,read});return capability;
 }
 async function readNativePublication(){
  let body='';for await(const chunk of process.stdin){body+=chunk;need(body.length<=16384);}const input=JSON.parse(body);
