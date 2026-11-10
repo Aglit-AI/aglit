@@ -244,143 +244,6 @@ try {
   return Buffer.from(base64, 'base64');
 }
 
-async function captureMacDirectScreenCaptureHelperDisplayFrameBuffer({
-  displayId,
-  width,
-  height,
-  viaSsh = false,
-}: {
-  displayId: number;
-  width?: number;
-  height?: number;
-  viaSsh?: boolean;
-}): Promise<Buffer> {
-  if (process.platform !== 'darwin') {
-    throw new Error('Direct ScreenCaptureKit helper fallback is only available on macOS');
-  }
-  const helperPath = PathManager.getScreenCaptureHelperPath();
-  if (!helperPath || !fs.existsSync(helperPath)) {
-    throw new Error(`Screen capture helper not found at ${helperPath || '(empty path)'}`);
-  }
-
-  const requestId = `webrtc-direct-${randomUUID()}`;
-  const payload = JSON.stringify({
-    type: 'capture',
-    requestId,
-    target: 'display',
-    displayId: Math.max(1, Math.round(displayId || 1)),
-    width: width && Number.isFinite(width) && width > 0 ? Math.round(width) : undefined,
-    height: height && Number.isFinite(height) && height > 0 ? Math.round(height) : undefined,
-    timeoutMs: 15000,
-  });
-
-  const helperLogPath = path.join(PathManager.getHelperLogDirectory(), 'screen-capture-helper.log');
-  const shellQuote = (value: string): string => `'${value.replace(/'/g, `'\\''`)}'`;
-
-  return await new Promise<Buffer>((resolve, reject) => {
-    const child = viaSsh
-      ? spawn(
-          'ssh',
-          [
-            '-o',
-            'BatchMode=yes',
-            '-o',
-            'ConnectTimeout=4',
-            'localhost',
-            `AGLIT_SUPPRESS_STDIO_LOGS=1 AGLIT_SCK_LOG_PATH=${shellQuote(
-              helperLogPath
-            )} ${shellQuote(helperPath)}`,
-          ],
-          {
-            stdio: ['pipe', 'pipe', 'pipe'],
-            env: process.env,
-          }
-        )
-      : spawn(helperPath, [], {
-          stdio: ['pipe', 'pipe', 'pipe'],
-          env: {
-            ...process.env,
-            AGLIT_SUPPRESS_STDIO_LOGS: '1',
-            AGLIT_SCK_LOG_PATH: helperLogPath,
-          },
-        });
-
-    let settled = false;
-    let stdout = '';
-    let stderr = '';
-    const timer = setTimeout(() => {
-      if (settled) {
-        return;
-      }
-      settled = true;
-      child.kill('SIGTERM');
-      reject(
-        new Error(
-          `${viaSsh ? 'SSH-launched' : 'Direct'} ScreenCaptureKit helper fallback timed out`
-        )
-      );
-    }, 18000);
-    timer.unref?.();
-
-    const finish = (error?: Error, buffer?: Buffer) => {
-      if (settled) {
-        return;
-      }
-      settled = true;
-      clearTimeout(timer);
-      if (error) {
-        reject(error);
-      } else if (buffer) {
-        resolve(buffer);
-      } else {
-        reject(new Error('Direct ScreenCaptureKit helper fallback did not return a frame'));
-      }
-    };
-
-    child.stdout.setEncoding('utf8');
-    child.stdout.on('data', chunk => {
-      stdout += chunk;
-      const lines = stdout.split(/\r?\n/).filter(Boolean);
-      for (const line of lines) {
-        try {
-          const parsed = JSON.parse(line);
-          if (parsed?.type === 'error') {
-            finish(new Error(parsed.error?.message || 'Screen capture helper reported an error'));
-            return;
-          }
-          if (
-            (parsed?.type === 'result' || (!parsed?.type && parsed?.requestId)) &&
-            parsed.requestId === requestId
-          ) {
-            const data = typeof parsed.data === 'string' ? parsed.data : '';
-            if (!data) {
-              finish(new Error('Screen capture helper returned no image data'));
-              return;
-            }
-            finish(undefined, Buffer.from(data, 'base64'));
-            return;
-          }
-        } catch {
-          // Ignore partial/non-JSON stdout until a complete protocol line arrives.
-        }
-      }
-    });
-
-    child.stderr.setEncoding('utf8');
-    child.stderr.on('data', chunk => {
-      stderr += chunk;
-    });
-    child.once('error', error => finish(error instanceof Error ? error : new Error(String(error))));
-    child.once('exit', (code, signal) => {
-      finish(
-        new Error(
-          `${viaSsh ? 'SSH-launched' : 'Direct'} ScreenCaptureKit helper exited before returning a frame (code=${code}, signal=${signal})${stderr ? `: ${stderr.trim()}` : ''}`
-        )
-      );
-    });
-    child.stdin.end(`${payload}\n`);
-  });
-}
 let systemSuspendListenerRegistered = false;
 
 const resolveEvaluationPublisher = (): { start: () => void; stop: () => void } | null => {
@@ -2838,38 +2701,6 @@ const withTimeout = async <T>(
       setTimeout(() => reject(new Error(message)), timeoutMs).unref?.();
     }),
   ]);
-
-const isWebRtcFrameCaptureTimeout = (error: unknown): boolean => {
-  const message = error instanceof Error ? error.message : String(error);
-  return /Timed out capturing .* frame for WebRTC/i.test(message);
-};
-
-const recoverMacWebRtcFrameCaptureTimeout = async (
-  windowRecordingService: WindowRecordingService,
-  error: unknown,
-  details: Record<string, unknown>
-): Promise<void> => {
-  if (process.platform !== 'darwin' || !isWebRtcFrameCaptureTimeout(error)) {
-    return;
-  }
-
-  console.warn(
-    '[RemoteDesktopWebRtc] Restarting ScreenCaptureKit helper after WebRTC capture timeout',
-    {
-      ...details,
-      error: error instanceof Error ? error.message : String(error),
-    }
-  );
-
-  try {
-    await windowRecordingService.restartScreenCaptureHelper();
-  } catch (restartError) {
-    console.warn('[RemoteDesktopWebRtc] Failed to restart ScreenCaptureKit helper', {
-      ...details,
-      error: restartError instanceof Error ? restartError.message : String(restartError),
-    });
-  }
-};
 
 const parseBoolEnv = (value: string | undefined, defaultValue = false): boolean => {
   if (typeof value !== 'string') {
@@ -7050,42 +6881,7 @@ const registerAppLevelIpcHandlers = () => {
                 'Timed out capturing Windows GDI desktop frame for WebRTC'
               );
             } else {
-              console.warn(
-                '[RemoteDesktopWebRtc] desktop frame capture failed; trying direct macOS ScreenCaptureKit helper fallback',
-                {
-                  sessionId,
-                  streamType,
-                  displayId,
-                  width,
-                  height,
-                  error: error instanceof Error ? error.message : String(error),
-                }
-              );
-              try {
-                buffer = await withTimeout(
-                  captureMacDirectScreenCaptureHelperDisplayFrameBuffer({
-                    displayId,
-                    width,
-                    height,
-                  }),
-                  20000,
-                  'Timed out capturing direct macOS ScreenCaptureKit helper desktop frame for WebRTC'
-                );
-              } catch (fallbackError) {
-                await recoverMacWebRtcFrameCaptureTimeout(windowRecordingService, error, {
-                  sessionId,
-                  streamType,
-                  displayId,
-                  width,
-                  height,
-                });
-                const primaryMessage = error instanceof Error ? error.message : String(error);
-                const fallbackMessage =
-                  fallbackError instanceof Error ? fallbackError.message : String(fallbackError);
-                throw new Error(
-                  `${primaryMessage}; direct ScreenCaptureKit helper fallback failed: ${fallbackMessage}`
-                );
-              }
+              throw error;
             }
           }
         } else {
@@ -7096,36 +6892,25 @@ const registerAppLevelIpcHandlers = () => {
           if (!windowId) {
             return { success: false, error: 'windowId is required for app/browser capture' };
           }
-          try {
-            buffer = await withTimeout(
-              windowRecordingService.captureWindowScreenshotBuffer(
-                {
-                  id: windowId,
-                  title: typeof payload?.windowTitle === 'string' ? payload.windowTitle : undefined,
-                  appId: typeof payload?.appId === 'string' ? payload.appId : undefined,
-                  appName: typeof payload?.appName === 'string' ? payload.appName : undefined,
-                },
-                {
-                  format: 'jpeg',
-                  quality: 90,
-                  width,
-                  height,
-                  sessionId,
-                }
-              ),
-              12000,
-              'Timed out capturing window frame for WebRTC'
-            );
-          } catch (error) {
-            await recoverMacWebRtcFrameCaptureTimeout(windowRecordingService, error, {
-              sessionId,
-              streamType,
-              windowId,
-              width,
-              height,
-            });
-            throw error;
-          }
+          buffer = await withTimeout(
+            windowRecordingService.captureWindowScreenshotBuffer(
+              {
+                id: windowId,
+                title: typeof payload?.windowTitle === 'string' ? payload.windowTitle : undefined,
+                appId: typeof payload?.appId === 'string' ? payload.appId : undefined,
+                appName: typeof payload?.appName === 'string' ? payload.appName : undefined,
+              },
+              {
+                format: 'jpeg',
+                quality: 90,
+                width,
+                height,
+                sessionId,
+              }
+            ),
+            12000,
+            'Timed out capturing window frame for WebRTC'
+          );
         }
 
         const response = {

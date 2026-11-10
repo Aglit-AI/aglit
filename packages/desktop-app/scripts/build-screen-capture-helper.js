@@ -248,7 +248,7 @@ function writeHelperAppBundle(appPath, appBinaryPath) {
   <string>1.0</string>
   <key>CFBundleVersion</key>
   <string>1</string>
-  <key>LSBackgroundOnly</key>
+  <key>LSUIElement</key>
   <true/>
   <key>NSScreenCaptureUsageDescription</key>
   <string>Aglit AI uses this helper to share the desktop with authenticated remote viewers.</string>

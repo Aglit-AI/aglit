@@ -52,6 +52,7 @@ export function AnywhereAccessSettings({ onChange, securityOnly = false }: { onC
     } catch (failure) {
       const message = failure instanceof Error ? failure.message : '';
       setError(/cancel/i.test(message) ? 'Authentication was cancelled. Anywhere Access was not changed.' :
+        /OS authentication timed out/i.test(message) ? 'System authentication timed out. If you couldn’t see the prompt, retry from the computer’s local desktop.' :
         /OS authentication did not complete/i.test(message) ? 'System authentication did not complete. Please retry from this computer.' :
         /Touch ID|Hello|OS authentication/i.test(message) ? 'Confirm with Touch ID or Windows Hello to change Anywhere Access.' :
         'Unable to update Anywhere Access. Please try again.');
@@ -70,7 +71,7 @@ export function AnywhereAccessSettings({ onChange, securityOnly = false }: { onC
       </div>
       {!securityOnly && (user && enabled !== null ? (
         <div className="flex shrink-0 items-center gap-3">
-          <span role="status" className="text-xs text-neutral-500">{pending ? 'Saving…' : enabled ? 'On' : 'Off'}</span>
+          <span role="status" className="text-xs text-neutral-500">{pending ? 'Waiting for system authentication…' : enabled ? 'On' : 'Off'}</span>
           <button type="button" role="switch" aria-checked={enabled} aria-labelledby={titleId} aria-describedby={descriptionId}
             disabled={pending} onClick={() => void toggle()}
             className={`inline-flex h-7 w-12 shrink-0 items-center rounded-full p-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900 focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-50 ${enabled ? 'bg-neutral-950' : 'bg-neutral-200'}`}>

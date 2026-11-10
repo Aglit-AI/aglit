@@ -52,8 +52,12 @@ async function requestAuthentication(window: BrowserWindow, body: unknown, macAu
                 .find(value => value?.kind === 'owner-authentication-error');
               if (diagnostic && typeof diagnostic.code === 'number')
                 console.warn('[AnywhereAccess] OS authentication failed', { stage: diagnostic.stage, code: diagnostic.code });
-              reject(Error(diagnostic?.code === -2 ? 'OS authentication was cancelled.' :
-                'OS authentication did not complete. Retry from this computer.'));
+              if (diagnostic?.stage === 'timeout' || error?.killed) {
+                reject(Error('OS authentication timed out.'));
+              } else {
+                reject(Error(diagnostic?.code === -2 ? 'OS authentication was cancelled.' :
+                  'OS authentication did not complete. Retry from this computer.'));
+              }
             } else resolve();
           });
       });
