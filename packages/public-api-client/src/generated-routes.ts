@@ -293,7 +293,9 @@ export interface GeneratedPublicApiRoutes {
     output: unknown;
   };
   '/subdomains/device-health': {
-    input: {};
+    input: {} | {
+  "origin": string;
+};
     output: {
   "success": true;
 };
@@ -707,6 +709,11 @@ export interface GeneratedPublicApiRoutes {
   "billing": {
   "provider": "stripe" | "disabled";
   "enabled": boolean;
+};
+  "deviceTransport"?: {
+  "provider": "relay" | "cloudflare" | "tailscale" | "custom";
+  "tailnet"?: string;
+  "port"?: number;
 };
   "workerIdentityPublicKey"?: string;
   "providers": {
@@ -1399,7 +1406,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
   '/subdomains/device-health': {
     pathTemplate: '/subdomains/device-health',
     method: 'GET',
-    methods: ["GET"],
+    methods: ["GET","POST"],
     target: 'api',
     responseKind: 'json',
     requestBodyKeys: null,

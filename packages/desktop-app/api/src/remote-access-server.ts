@@ -1185,6 +1185,17 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   app.use('/', mountLoopbackOnly(createCustomerGuestConsoleRouter()));
   app.use('/chats', mountLoopbackOnly(loopbackChatsRouter));
   app.use('/chats', mountLoopbackOnly(proxyLoopbackChatsRoute));
+  // This challenge signs a fixed, domain-separated nonce and returns no device metadata.
+  app.get(`${REMOTE_ACCESS_API_PREFIX}/device-route-proof`, async (req, res) => {
+    const nonce = req.get('x-aglit-route-challenge');
+    if (!nonce || !/^[A-Za-z0-9_-]{43}$/.test(nonce)) { res.sendStatus(400); return; }
+    try {
+      const origin = req.get('x-aglit-route-origin');
+      const signature = origin && await getRemoteAccessService().signPrivateRouteChallenge(origin, nonce);
+      if (!signature) { res.sendStatus(404); return; }
+      res.set('Cache-Control', 'no-store').set('x-aglit-route-proof', signature).status(204).end();
+    } catch { res.sendStatus(503); }
+  });
   mountRemoteChannelBoundary(app, REMOTE_ACCESS_API_PREFIX, {
     transport: requireRemoteWorkerIdentity, bootstrap: bootstrapRouter,
     encryptedAsset: encryptedNotificationAssetHandler,

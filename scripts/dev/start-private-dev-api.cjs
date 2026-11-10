@@ -77,6 +77,19 @@ async function start() {
       if (Object.hasOwn(previous.vars, key)) config.vars[key] = previous.vars[key];
     }
   }
+  const oldRoutes = config.vars.AGLIT_DEV_TAILSCALE_ORIGINS || {};
+  const domains = new Set(Object.values(oldRoutes).map(route => new URL(route).hostname.split('.').slice(1).join('.')));
+  let tailnet = process.env.AGLIT_TAILSCALE_DOMAIN ?? (domains.size === 1 ? [...domains][0] : undefined);
+  if (tailnet === undefined) {
+    const {readTailscaleHost} = require('../../packages/desktop-app/shared/tailscale-private-transport.cjs');
+    const host = await readTailscaleHost().catch(() => null);
+    if (host) tailnet = host.slice(host.indexOf('.') + 1);
+  }
+  if (tailnet !== undefined) {
+    if (!/^[a-z0-9-]+\.ts\.net$/.test(tailnet)) throw Error('Invalid AGLIT_TAILSCALE_DOMAIN');
+    config.vars.AGLIT_DEVICE_TRANSPORT_PROVIDER = 'tailscale';
+    config.vars.AGLIT_TAILSCALE_DOMAIN = tailnet;
+  }
   fs.writeFileSync(configFile, JSON.stringify(config, null, 2), {mode: 0o600});
   const cli = path.join(path.dirname(require.resolve('wrangler/package.json', {paths: [packageRoot]})), 'bin/wrangler.js');
   const originalEnv = fs.readFileSync(envFile, 'utf8');

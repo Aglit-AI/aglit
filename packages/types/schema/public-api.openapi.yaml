@@ -143,6 +143,14 @@ paths:
                     properties:
                       provider: {type: string, enum: [stripe, disabled]}
                       enabled: {type: boolean}
+                  deviceTransport:
+                    type: object
+                    additionalProperties: false
+                    required: [provider]
+                    properties:
+                      provider: {type: string, enum: [relay, cloudflare, tailscale, custom]}
+                      tailnet: {type: string}
+                      port: {type: integer}
                   workerIdentityPublicKey:
                     type: string
                     maxLength: 8192
@@ -2286,6 +2294,31 @@ paths:
           description: An enrolled computer signature is required.
         '503':
           description: Device transport unavailable.
+    post:
+      operationId: post_api_subdomains_device_health
+      summary: Verify and register this enrolled computer's private Tailscale route
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [origin]
+              properties:
+                origin: {type: string, format: uri}
+      responses:
+        '200':
+          description: The listener proved possession of the enrolled device key.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success]
+                properties:
+                  success: {type: boolean, enum: [true]}
+        '401': {description: An enrolled computer signature is required.}
+        '503': {description: Device transport verification failed.}
   /api/users/auth/passkeys/page:
     get:
       operationId: get_api_users_auth_passkeys_page
