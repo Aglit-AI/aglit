@@ -4,6 +4,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
+const {once} = require('node:events');
+const {createServer} = require('node:http');
+const {connect} = require('node:net');
+const {setTimeout: delay} = require('node:timers/promises');
 const {listenLazyVite} = require('./lazy-vite-listener.cjs');
 
 test('real Vite stays cold, serves concurrent requests, sends HMR and survives restart', async () => {
@@ -80,4 +84,62 @@ test('a failed cold start closes its graph and the next request retries', async 
     assert.equal(await (await request()).text(), 'recovered module');
     assert.equal(starts, 2);
   } finally { await listener.close(); }
+});
+
+test('an idle graph closes and the stable port rebuilds it on demand', {timeout: 5000}, async () => {
+  let starts = 0;
+  let httpServer;
+  const listener = await listenLazyVite({port: 0, idleMs: 30, create: async () => {
+    const generation = ++starts;
+    httpServer = createServer((_request, response) => response.end(String(generation)));
+    const server = httpServer;
+    return {
+      httpServer: server,
+      async listen() { await new Promise(resolve => server.listen(0, '127.0.0.1', resolve)); },
+      async close() { await new Promise(resolve => server.close(resolve)); },
+    };
+  }});
+  const client = connect(listener.port, '127.0.0.1');
+  const request = () => fetch(`http://127.0.0.1:${listener.port}`, {headers: {connection: 'close'}});
+  try {
+    await once(client, 'connect');
+    assert.equal(await (await request()).text(), '1');
+    const first = httpServer;
+    await delay(90);
+    assert.equal(first.listening, true, 'an open connection keeps the graph warm');
+    const retired = once(first, 'close');
+    client.destroy();
+    await retired;
+    assert.equal(await (await request()).text(), '2');
+  } finally {
+    client.destroy();
+    await listener.close();
+  }
+});
+
+test('a failed HMR notification closes the previous graph and keeps the replacement', {timeout: 5000}, async () => {
+  let starts = 0;
+  let retired = 0;
+  const listener = await listenLazyVite({port: 0, create: async () => {
+    const generation = ++starts;
+    const httpServer = createServer((_request, response) => response.end(String(generation)));
+    return {
+      httpServer,
+      ws: {send() { throw Error('synthetic HMR notification failure'); }},
+      async listen() { await new Promise(resolve => httpServer.listen(0, '127.0.0.1', resolve)); },
+      async close() {
+        await new Promise(resolve => httpServer.close(resolve));
+        retired = generation;
+      },
+    };
+  }});
+  const request = () => fetch(`http://127.0.0.1:${listener.port}`, {headers: {connection: 'close'}});
+  try {
+    assert.equal(await (await request()).text(), '1');
+    await assert.rejects(listener.reload(), /synthetic HMR notification failure/);
+    assert.equal(retired, 1);
+    assert.equal(await (await request()).text(), '2');
+  } finally {
+    await listener.close();
+  }
 });

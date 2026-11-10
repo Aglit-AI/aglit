@@ -92,7 +92,6 @@ async function start() {
       ['website', 'vite.config.ts', 58889, origins.webHost],
       ['desktop', '../desktop-app/vite.config.ts', 58884, origins.appHost],
     ]) {
-      let configReloadTimer;
       const listener = await listenLazyVite({port, create: async () => {
         const loaded = await loadConfigFromFile({command: 'serve', mode: 'development'}, path.join(root, 'packages/web-app', filename), undefined, 'warn', undefined, 'bundle');
         if (!loaded) throw Error('Existing web development configuration required');
@@ -108,6 +107,7 @@ async function start() {
         const packageRoot = path.dirname(path.join(root, 'packages/web-app', filename));
         const configDependencies = new Set([path.resolve(packageRoot, filename), ...loaded.dependencies].map(file => path.resolve(file)));
         loaded.config.plugins.push({name: 'private-development-config-reload', configureServer(server) {
+          let configReloadTimer;
           server.watcher.add([...configDependencies]);
           const changed = (event, file) => {
             if (!['add', 'change', 'unlink'].includes(event) || !configDependencies.has(path.resolve(file))) return;
@@ -118,7 +118,10 @@ async function start() {
             }, 150);
           };
           server.watcher.on('all', changed);
-          server.httpServer?.once('close', () => server.watcher.off('all', changed));
+          server.httpServer?.once('close', () => {
+            clearTimeout(configReloadTimer);
+            server.watcher.off('all', changed);
+          });
         }});
         loaded.config.plugins.push({name: 'private-development-module-errors', configureServer(server) {
           let remaining = 20;
