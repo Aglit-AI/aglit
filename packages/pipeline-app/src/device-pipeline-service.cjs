@@ -20,7 +20,7 @@ const resourceRepair=require('./device-pipeline-resource-repair.cjs');
 const {validatePipelineResult,redactPipelineResult}=require('./device-pipeline-result.cjs');
 const {pipelineTargetMetadata}=require('./device-pipeline-metadata.cjs');
 const {createPipelineHistoryIndex}=require('./device-pipeline-history-index.cjs');
-const {createPipelineControls,isIdleUnavailableRun,isIdleApprovalRun,retireIdleRun}=require('./device-pipeline-controls.cjs');
+const {createPipelineControls,isIdleUnavailableRun,isIdleApprovalRun,retireIdleRun,skipCancelledCommands}=require('./device-pipeline-controls.cjs');
 const nativeStorage = require('../scripts/package-cd-storage.cjs');
 const {createExternalNodeService}=require('./device-pipeline-external.cjs');
 const {runnerWaitReason}=require('./pipeline-controller-protocol.cjs');
@@ -701,6 +701,29 @@ function createDevicePipelineService(options = {}) {
     const uncertain = command => command.attempts.some(attempt=>
       attempt.closureConfirmed!==true&&['running','interrupted'].includes(attempt.status));
     delete run.waitReason;delete value.waitReason;delete value.lastError;
+    if (run.cancelRequestedAt) {
+      // Reconciliation can return a previously admitted command to pending.
+      skipCancelledCommands(run);
+      const stillOwned = run.commands.some(command => command.status === 'running' ||
+        command.attempts.some(attempt => attempt.closureConfirmed !== true) ||
+        isRepairActive(command.repair) || resourceRepair.active(state.resourceBlockages, command.resourceRepair));
+      if (stillOwned) {
+        run.status = 'waiting';
+        run.waitReason = 'Cancellation requested; waiting for admitted work to close';
+      } else {
+        run.status = 'cancelled';
+        run.completedAt = now();
+        delete value.activeRunId;
+        value.lastRunId = run.id;
+      }
+      if (value.status !== 'configuration-error') {
+        value.status = run.status;
+        if (run.waitReason) value.waitReason = run.waitReason;
+      }
+      saveRun(run);
+      save();
+      return;
+    }
     run.status='running';if(value.status!=='configuration-error')value.status='running';
     for(const node of run.nodes){const command=run.commands.find(item=>item.id===node.key);
       if(!command.repair&&command.status==='failed' && command.attempts.at(-1)?.closureConfirmed===true && node.retry==='automatic' && command.attempts.filter(item=>item.status==='failed').length<4){
@@ -996,6 +1019,7 @@ function createDevicePipelineService(options = {}) {
       saveRun(run);save();return publicRun(result);
     }),
     requestRun:(id,input={})=>exclusive(()=>controls.requestRun(id,input)),
+    cancelRun:(id,runId)=>exclusive(()=>controls.cancelRun(id,runId)),
     setGate:(id,stageId,enabled,expectedRevision)=>exclusive(()=>controls.setGate(id,stageId,enabled,expectedRevision)),
     retryCommand:(id,runId,commandId,attemptId,expectedCurrentRunId)=>exclusive(()=>controls.retryCommand(id,runId,commandId,attemptId,expectedCurrentRunId)),
     close:async()=>{closed=true;clearInterval(timer);await ticking?.catch(()=>{});await serial;externalService?.close();if(lease){lease.exec('ROLLBACK');lease.close();lease=undefined;}},
@@ -1029,3 +1053,4 @@ function projectRun(run,repositoryUrl){
   }
   return output;
 }
+module.exports={createDevicePipelineService,validateRepositoryUrl:repositoryUrl,repositoryIdentity};

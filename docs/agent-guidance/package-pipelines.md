@@ -59,6 +59,11 @@ tasks are observed until they finish, without new repair admissions or automatic
 repair retries. Explicit retries and per-candidate production approval use the
 existing controls.
 
+Use **Cancel run** to skip the selected run’s queued steps and retries. The
+controller keeps observing any admitted or uncertain work until it has confirmed
+closure. The run then becomes **Cancelled**, and a separately queued build can
+start. Use **Cancel task** to request interruption of a specific agent workflow.
+
 ## Staging and explicit production approval
 
 Package definitions disable automatic blocked-command repair with

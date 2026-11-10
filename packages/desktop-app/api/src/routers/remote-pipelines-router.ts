@@ -107,6 +107,11 @@ export function createRemotePipelinesRouter(): Router {
       return res.status(400).json({ error: 'Expected the current attempt identifier' });
     return res.json(await pipelines().retryCommand(req.params.pipelineId, req.params.runId, req.params.commandId, body.attemptId));
   }));
+  router.post('/:pipelineId/runs/:runId/cancel', handle(async (req, res) => {
+    const body = (req as RemoteAccessRequest & { decryptedBody?: unknown }).decryptedBody ?? req.body;
+    if (!exactBody(body, [])) return res.status(400).json({ error: 'Expected an empty cancellation request' });
+    return res.status(202).json(await pipelines().cancelRun(req.params.pipelineId, req.params.runId));
+  }));
   router.post('/:pipelineId/runs', handle(async (req, res) => {
     const body = (req as RemoteAccessRequest & { decryptedBody?: unknown }).decryptedBody ?? req.body;
     if (!exactBody(body, ['requestId', 'sourceCommit', 'expectedRunId']) ||

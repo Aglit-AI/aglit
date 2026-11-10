@@ -84,6 +84,16 @@ function canReplaceWindowsRunner(run, gates, currentNodes) {
   }
   return unboundBuild;
 }
+function skipCancelledCommands(run) {
+  for (const command of run.commands) {
+    if (command.status === 'pending') {
+      command.status = 'skipped';
+      command.reason = 'Run cancellation requested';
+    }
+    for (const key of ['retryAt', 'capacityRetryAt', 'waitReason']) delete command[key];
+  }
+}
+
 function retireIdleRun(run, now, reason) {
   for (const command of run.commands) if (command.status === 'pending') {
     command.status = 'skipped'; command.reason = reason;
@@ -119,7 +129,7 @@ function createPipelineControls({pipeline,getRunRecord,reconcile,saveRun,save,sa
         const closed=previous.commands.every(command=>['pending','skipped','failed','interrupted','succeeded'].includes(command.status)&&
           command.attempts.every(attempt=>attempt.closureConfirmed===true));
         const retainWindows=sourceCommit!==previous.sourceCommit&&canReplaceWindowsRunner(previous,value.gates,value.nodes);
-        if((failed&&closed||isIdleUnavailableRun(previous,value.gates,value.nodes)||retainWindows)&&!previous.imported&&!previous.historicalOnly){
+        if(!previous.cancelRequestedAt&&(failed&&closed||isIdleUnavailableRun(previous,value.gates,value.nodes)||retainWindows)&&!previous.imported&&!previous.historicalOnly){
           if(retainWindows){
             value.retainedRunIds=[...new Set([...(value.retainedRunIds||[]),previous.id])];
             value.sourceCacheEpoch=require('node:crypto').randomUUID();
@@ -136,6 +146,22 @@ function createPipelineControls({pipeline,getRunRecord,reconcile,saveRun,save,sa
       }
       save();return safePublicPipeline(value);
     },
+    cancelRun(id, runId) {
+      const value = pipeline(id);
+      const run = getRunRecord(id, runId);
+      if (run.cancelRequestedAt) return publicRun(run);
+      if (value.activeRunId !== runId || run.imported || run.historicalOnly || run.completedAt)
+        throw conflict('The selected run is no longer active. Refresh before cancelling.');
+      run.cancelRequestedAt = now();
+      run.status = 'waiting';
+      run.waitReason = 'Cancellation requested; waiting for admitted work to close';
+      skipCancelledCommands(run);
+      saveRun(run);
+      value.status = 'waiting';
+      value.waitReason = run.waitReason;
+      save();
+      return publicRun(run);
+    },
     setGate(id,stageId,enabled,expectedRevision) {
       const value=pipeline(id),revision=value.gateRevision??0;
       if(typeof enabled!=='boolean'||!value.nodes.some(node=>node.key===stageId))throw Error('Invalid pipeline stage gate');
@@ -147,7 +173,7 @@ function createPipelineControls({pipeline,getRunRecord,reconcile,saveRun,save,sa
     },
     async retryCommand(id,runId,commandId,attemptId,expectedCurrentRunId) {
       const value=pipeline(id),run=getRunRecord(id,runId);
-      if(run.imported||run.historicalOnly)throw conflict('Historical runs are preserved; start a new build instead');
+      if(run.imported||run.historicalOnly||run.cancelRequestedAt)throw conflict('Historical and cancelled runs are preserved; start a new build instead');
       const currentRunId=value.activeRunId||value.lastRunId;
       const retained=currentRunId!==runId;
       let replaced;
@@ -183,4 +209,4 @@ function createPipelineControls({pipeline,getRunRecord,reconcile,saveRun,save,sa
     },
   };
 }
-module.exports={canReplaceWindowsRunner,createPipelineControls,isIdleUnavailableRun,isIdleApprovalRun,retireIdleRun};
+module.exports={canReplaceWindowsRunner,createPipelineControls,isIdleUnavailableRun,isIdleApprovalRun,retireIdleRun,skipCancelledCommands};
