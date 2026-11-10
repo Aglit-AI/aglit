@@ -51,6 +51,9 @@ async function verify(){
  const discovery=await providers.json();
  if(discovery.deploymentMode!=='self-hosted'||discovery.billing?.provider!=='stripe'||!discovery.billing.enabled||JSON.stringify(discovery.providers.map(p=>p.id).sort())!==JSON.stringify(['apple','google'])||discovery.loginReporting?.enabled!==true||discovery.loginReporting.localRetentionDays!==90||discovery.loginReporting.remoteCollector!==false)throw Error('Staging enterprise/provider/reporting configuration differs');
  await verifyRenderer(ORIGIN,expected.files);
+ if(process.argv.includes('--verify-console-alias')){
+  await verifyRenderer('https://console.staging.aglit.ai',expected.files);
+ }
  if(process.argv.includes('--release')){
   const receipt=JSON.parse(fs.readFileSync(path.join(path.dirname(artifact),'acceptance.json'),'utf8'));
   const cases=['google-login','apple-login','inventory','stream-input','chat','reopen','notification'];

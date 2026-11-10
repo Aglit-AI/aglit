@@ -42,8 +42,10 @@ test('local reply selection, catalog and dispatch skip unrelated remote catalogs
  await f.service.snapshot();
  assert.equal(f.remoteCalls(),1);
  f.state.preferred_connection_id='remote:offline';
- await assert.rejects(f.service.dispatch({model:'model-b'},signal),/preferred-unavailable/);
+ await f.service.snapshot(undefined,{connectionId:'',provider:'codex'});
  assert.equal(f.remoteCalls(),2);
+ await assert.rejects(f.service.dispatch({model:'model-b'},signal),/preferred-unavailable/);
+ assert.equal(f.remoteCalls(),3);
 });
 test('all current accounts are proxyable without setup, including newly detected accounts',async()=>{
  const f=fixture(),view=await f.service.snapshot();
