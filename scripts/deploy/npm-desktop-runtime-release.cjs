@@ -347,11 +347,14 @@ function runtimeBase(context) {
   return context.staging ? path.join(base,'staging-native-'+context.built.source.slice(0,12)) : base;
 }
 function selectedRuntimeVersion(context) {
-  return contract.runtimeVersion(context.built.version,context.built.platform,undefined,context.built.aglitDesktopEnvironment);
+  const {version, platform, source, aglitDesktopEnvironment} = context.built;
+  return context.staging ? contract.stagingRuntimeVersion(version, platform, source, aglitDesktopEnvironment)
+    : contract.runtimeVersion(version, platform, undefined, aglitDesktopEnvironment);
 }
 function usesStagingBuildCustody(context) {
   return context.staging && context.built.platform === platform() &&
-    context.built.aglitDesktopEnvironment?.environment === 'staging';
+    (context.built.aglitDesktopEnvironment?.environment === 'staging' ||
+      context.built.platform === 'mac' && context.built.aglitDesktopEnvironment === undefined);
 }
 async function stagingBuildEvidence(context) {
   const built = context.built;
@@ -428,7 +431,8 @@ async function prepare(context, retainedOnly = false) {
     files.exclusiveDirectory(directory); created = fs.lstatSync(directory, {bigint: true});
     need(same(inspection.aglitDesktopEnvironment, context.built.aglitDesktopEnvironment), 'NPM_RUNTIME_INSPECTED_ENVIRONMENT');
     const runtime = {...(inspection.aglitDesktopEnvironment ? {aglitDesktopEnvironment: inspection.aglitDesktopEnvironment} : {}), ...(inspection.windowsSigningPolicy ? {windowsSigningPolicy: inspection.windowsSigningPolicy} : {}), platform: inspection.platform, version: inspection.version, sourceCommit: inspection.sourceCommit, archive: {name: 'desktop.zip', size: zip.size, sha256: zip.sha256, sha512: zip.sha512}};
-    return {kind: 'aglit-npm-runtime-plan-v1', directory, sourceCommit: context.built.source, buildReceiptSha256: context.held.sha256, inspection, ...splitArchive(path.join(context.built.directory, zip.name), runtime, directory, false)};
+    const unscopedMacStaging = inspection.kind === contract.macStagingCustodyKind && inspection.aglitDesktopEnvironment === undefined;
+    return {kind: 'aglit-npm-runtime-plan-v1', directory, sourceCommit: context.built.source, buildReceiptSha256: context.held.sha256, inspection, ...splitArchive(path.join(context.built.directory, zip.name), runtime, directory, unscopedMacStaging)};
   };
   const stageBuild = async () => stage(await stagingBuildEvidence(context));
   const plan = useBuildEvidence
