@@ -18,7 +18,7 @@ module.exports = function createTaskListIndex(database) {
     CREATE INDEX task_list_actionable_updated ON task_list_index(snapshot, priority, updated DESC, id DESC);
   `);
   const snapshots = new Map();
-  const catalogueDescription = database.prepare('SELECT description FROM task_board_catalogue_v1 WHERE key = ?');
+  const catalogueDescription = database.prepare('SELECT description FROM task_board_catalogue_v2 WHERE key = ?');
   const insert = database.prepare('INSERT INTO task_list_index VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
   const remove = database.prepare('DELETE FROM task_list_index WHERE snapshot = ?');
   const timestamp = value => {
@@ -189,40 +189,49 @@ module.exports.installCatalogue = function installCatalogue(database) {
     field === 'isSystemTask'
       ? `'${field}', json(CASE json_type(${ref}.value, '$.${field}') WHEN 'true' THEN 'true' WHEN 'false' THEN 'false' ELSE 'null' END)`
       : `'${field}', json_extract(${ref}.value, '$.${field}')`).join(',')},
-    'sequence', json_object('tool', json_object('config', json_object('metadata', json_object(
-      'taskLifecycle', json_extract(${ref}.value, '$.sequence.tool.config.metadata.taskLifecycle')))))))`;
+    'sequence', json_object('tool', json_object('config', json_object(
+      'employeeId', json_extract(${ref}.value, '$.sequence.tool.config.employeeId'),
+      'metadata', json_object(
+        'taskLifecycle', json_extract(${ref}.value, '$.sequence.tool.config.metadata.taskLifecycle')))))))`;
   const valid = ref => `${ref}.namespace='tasks' AND ${ref}.key LIKE 'task:%'
     AND ${ref}.deleted=0 AND json_valid(${ref}.value)
     AND json_extract(${ref}.value, '$.id')=substr(${ref}.key,6)`;
-  database.exec('SAVEPOINT task_board_catalogue_install_v1');
+  database.exec('SAVEPOINT task_board_catalogue_install_v2');
   try {
-    const installed = database.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='task_board_catalogue_v1'").get();
-    database.exec(`CREATE TABLE IF NOT EXISTS task_board_catalogue_v1 (
+    const installed = database.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='task_board_catalogue_v2'").get();
+    database.exec(`CREATE TABLE IF NOT EXISTS task_board_catalogue_v2 (
       key TEXT PRIMARY KEY, value TEXT NOT NULL, description TEXT NOT NULL
     );
-    CREATE TRIGGER IF NOT EXISTS task_board_catalogue_insert_v1 AFTER INSERT ON storage_entries
+    CREATE TRIGGER IF NOT EXISTS task_board_catalogue_insert_v2 AFTER INSERT ON storage_entries
       WHEN NEW.namespace='tasks' AND NEW.key LIKE 'task:%'
     BEGIN
-      DELETE FROM task_board_catalogue_v1 WHERE key=NEW.key;
-      INSERT INTO task_board_catalogue_v1 SELECT NEW.key, ${projection('NEW')}, COALESCE(json_extract(NEW.value, '$.description'), '') WHERE ${valid('NEW')};
+      DELETE FROM task_board_catalogue_v2 WHERE key=NEW.key;
+      INSERT INTO task_board_catalogue_v2 SELECT NEW.key, ${projection('NEW')}, COALESCE(json_extract(NEW.value, '$.description'), '') WHERE ${valid('NEW')};
     END;
-    CREATE TRIGGER IF NOT EXISTS task_board_catalogue_update_v1 AFTER UPDATE ON storage_entries
+    CREATE TRIGGER IF NOT EXISTS task_board_catalogue_update_v2 AFTER UPDATE ON storage_entries
       WHEN (OLD.namespace='tasks' OR NEW.namespace='tasks')
         AND (OLD.value IS NOT NEW.value OR OLD.deleted IS NOT NEW.deleted
           OR OLD.key IS NOT NEW.key OR OLD.namespace IS NOT NEW.namespace)
     BEGIN
-      DELETE FROM task_board_catalogue_v1 WHERE key=OLD.key AND OLD.namespace='tasks';
-      INSERT OR REPLACE INTO task_board_catalogue_v1 SELECT NEW.key, ${projection('NEW')}, COALESCE(json_extract(NEW.value, '$.description'), '') WHERE ${valid('NEW')};
+      DELETE FROM task_board_catalogue_v2 WHERE key=OLD.key AND OLD.namespace='tasks';
+      INSERT OR REPLACE INTO task_board_catalogue_v2 SELECT NEW.key, ${projection('NEW')}, COALESCE(json_extract(NEW.value, '$.description'), '') WHERE ${valid('NEW')};
     END;
-    CREATE TRIGGER IF NOT EXISTS task_board_catalogue_delete_v1 AFTER DELETE ON storage_entries
+    CREATE TRIGGER IF NOT EXISTS task_board_catalogue_delete_v2 AFTER DELETE ON storage_entries
       WHEN OLD.namespace='tasks'
-    BEGIN DELETE FROM task_board_catalogue_v1 WHERE key=OLD.key; END;`);
-    if (!installed) database.exec(`INSERT INTO task_board_catalogue_v1
-      SELECT entry.key, ${projection('entry')}, COALESCE(json_extract(entry.value, '$.description'), '') FROM storage_entries entry WHERE ${valid('entry')}`);
-    database.exec('RELEASE task_board_catalogue_install_v1');
+    BEGIN DELETE FROM task_board_catalogue_v2 WHERE key=OLD.key; END;`);
+    if (!installed) {
+      // Rebuild the derived catalogue from persisted definitions to recover owner IDs.
+      database.exec(`INSERT INTO task_board_catalogue_v2
+        SELECT entry.key, ${projection('entry')}, COALESCE(json_extract(entry.value, '$.description'), '') FROM storage_entries entry WHERE ${valid('entry')};
+        DROP TRIGGER IF EXISTS task_board_catalogue_insert_v1;
+        DROP TRIGGER IF EXISTS task_board_catalogue_update_v1;
+        DROP TRIGGER IF EXISTS task_board_catalogue_delete_v1;
+        DROP TABLE IF EXISTS task_board_catalogue_v1;`);
+    }
+    database.exec('RELEASE task_board_catalogue_install_v2');
   } catch (error) {
-    database.exec('ROLLBACK TO task_board_catalogue_install_v1');
-    database.exec('RELEASE task_board_catalogue_install_v1');
+    database.exec('ROLLBACK TO task_board_catalogue_install_v2');
+    database.exec('RELEASE task_board_catalogue_install_v2');
     throw error;
   }
 };
@@ -232,7 +241,7 @@ module.exports.queryCatalogue = function queryCatalogue(database, message) {
   if (message.action === 'catalogue') {
     if (Object.keys(message).some(key => !['id','operation','namespace','legacyPath','action'].includes(key)))
       throw new Error('Invalid task catalogue inputs');
-    return database.prepare('SELECT value FROM task_board_catalogue_v1 ORDER BY key').all().map(row => row.value);
+    return database.prepare('SELECT value FROM task_board_catalogue_v2 ORDER BY key').all().map(row => row.value);
   }
   if (message.action !== 'hydrate' || !Array.isArray(message.taskIds) || message.taskIds.length > 100 ||
       message.taskIds.some(id => typeof id !== 'string' || !id || id.length > 1024) ||
