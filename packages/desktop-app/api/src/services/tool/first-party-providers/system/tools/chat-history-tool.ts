@@ -952,7 +952,7 @@ export class ChatHistoryTool extends BaseTool {
     });
     if (context?.employeeId === employeeId) {
       const storage = container.resolve(FileStorageManager);
-      const native = await resolveNativeSessionHistory(storage, sessionId, employeeId);
+      const native = await resolveNativeSessionHistory(storage, sessionId, employeeId, { readOnly: !includeToolExecutions });
       if (native) conversation = await hydrateNativeConversation(storage, conversation ?? {
         id: sessionId, employeeId, messages: [], toolExecutions: [],
       }, native, { includeMessages, messageLimit, messageOffset, messageCursor: args.message_cursor });

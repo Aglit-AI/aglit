@@ -67,8 +67,8 @@ function harness() {
 function source(session) { return { uri: origin + '/auth/session/sync', baseUrl: origin + '/', html: '<form>synthetic-session-' + session + '</form>' }; }
 test('a repaired rejected bootstrap uses the fresh handoff and remounts once', () => { const h = harness(), old = source('expired'), fresh = source('renewed'); h.render({ source: old }); const original = h.webview(); assert.ok(original); original.props.onHttpError({ nativeEvent: { url: old.uri, statusCode: 401 } }); h.render({ source: old }); assert.match(h.text(), /Unable to open Aglit/); h.render({ source: fresh, reloadKey: 1 }); assert.equal(h.webview().props.source, fresh); assert.notEqual(h.webview().key, original.key); assert.doesNotMatch(h.text(), /Unable to open Aglit/); const recovered = h.webview(); h.render({ source: fresh, reloadKey: 1 }); assert.equal(h.webview().key, recovered.key); });
 test('ordinary bridge and employee refreshes retain the healthy document', () => { const h = harness(), old = source('current'); h.render({ source: old, ready: true }); const original = h.webview(); h.render({ source: source('refreshed'), ready: true, bridgeScript: 'updated;' }); assert.equal(h.webview().props.source, old); assert.equal(h.webview().key, original.key); });
-test('iOS remounts a terminated ready WebView with the same trusted source', () => {
-    const h = harness(), current = source('paired');
+test('iOS remounts a terminated WebView once the native owner supplies a fresh source', () => {
+    const h = harness(), current = source('paired'), fresh = source('recovered');
     let retries = 0;
     const props = { source: current, ready: true, onRetry: () => { retries++; } };
     h.render(props);
@@ -77,6 +77,9 @@ test('iOS remounts a terminated ready WebView with the same trusted source', () 
     h.render(props);
     assert.equal(retries, 1);
     assert.equal(h.webview().props.source, current);
+    assert.equal(h.webview().key, original.key);
+    h.render({ ...props, source: fresh, reloadKey: 1 });
+    assert.equal(h.webview().props.source, fresh);
     assert.notEqual(h.webview().key, original.key);
 });
 function authHarness(status = 200) {

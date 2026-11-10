@@ -3332,8 +3332,9 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         reloadKey={webViewReloadKey}
         loadingError={!mobileWebChatSource ? remoteDevicesError : null}
         onRetry={() => {
+          if (__DEV__) console.info('[mobile-web-shell] Rebuilding the native chat bootstrap');
           handleMobileWebViewRenderReady(false);
-          injectMobileWebViewBridgeRepair(chatWebViewRef, 'retry-remote-session');
+          setWebViewReloadKey(key => key + 1);
           void loadRemoteDevices();
         }}
         onReturnToSignIn={handleReturnToSignIn}

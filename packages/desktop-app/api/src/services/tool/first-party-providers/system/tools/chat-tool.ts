@@ -337,7 +337,7 @@ export class ChatTool extends ChatInvocationTool {
   }
 
   get description(): string {
-    return 'Unified chat management. To summarize Codex tasks, discover chats with action="list" and history_source="codex". Follow nextOffset until hasMore is false. Read each relevant transcript with action="get" and its session_id and employee_id. If hasOlderMessages is true, use nextMessageCursor as message_cursor for more messages. Catalogue titles and statuses do not establish task outcomes. Use action="search" to find a specific chat and action="send_message" to create or continue chats. Other actions: queue_message, view, set_agent_mode, set_voice_mode, set_provider_settings, and rename/delete/delete_all/refresh/errors.';
+    return 'Unified chat management. To summarize Codex tasks, discover chats with action="list" and history_source="codex". Follow nextOffset until hasMore is false. Read transcripts with action="get", session_id, employee_id, and include_tool_executions=false. Read one chat at a time so requests do not queue behind the same native history reader. If hasOlderMessages is true, use nextMessageCursor as message_cursor for more messages. Report any unread histories. Catalogue titles and statuses do not establish task outcomes. Use action="search" to find a specific chat and action="send_message" to create or continue chats. Other actions: queue_message, view, set_agent_mode, set_voice_mode, set_provider_settings, and rename/delete/delete_all/refresh/errors.';
   }
 
   get shortDescription(): string {
@@ -3022,7 +3022,7 @@ export class ChatTool extends ChatInvocationTool {
     let nativeHistoryContext: { hasOlderMessages?: boolean; nextMessageCursor?: string } | undefined;
     if (!history.length && context?.employeeId === resolvedEmployeeId) {
       const storage = container.resolve(FileStorageManager);
-      const native = await resolveNativeSessionHistory(storage, sessionId, resolvedEmployeeId);
+      const native = await resolveNativeSessionHistory(storage, sessionId, resolvedEmployeeId, { readOnly: true });
       if (native) {
         const conversation = await hydrateNativeConversation(storage, {
           id: sessionId, employeeId: resolvedEmployeeId, messages: [], toolExecutions: [],

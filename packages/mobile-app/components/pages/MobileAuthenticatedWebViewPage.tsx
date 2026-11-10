@@ -156,10 +156,9 @@ export function MobileAuthenticatedWebViewPage({
         setShellVisible(false);
         setWebViewFailed(false);
         setLoadTimedOut(false);
-        // A dead renderer cannot be trusted to reload its current document.
-        // Remount with the native-owned source and restore the current route.
+        // Ask the native owner for a fresh bootstrap at the current chat route.
+        // The reloadKey effect remounts only after that source is available.
         recoveryInputs.current.onRetry();
-        setProcessGeneration(value => value + 1);
       },
       exhausted: () => {
         setWebViewFailed(true);
@@ -207,7 +206,7 @@ export function MobileAuthenticatedWebViewPage({
   }, [reloadKey, source]);
   useEffect(() => {
     setLoadTimedOut(false);
-    if (__DEV__ || ready || shellVisible) {
+    if ((__DEV__ && processGeneration === 0) || ready || shellVisible) {
       if (ready) {
         setWebViewFailed(false);
       }
@@ -218,22 +217,18 @@ export function MobileAuthenticatedWebViewPage({
       setLoadTimedOut(true);
     }, 60_000);
     return () => clearTimeout(timer);
-  }, [ready, reloadKey, source, shellVisible]);
+  }, [ready, reloadKey, source, shellVisible, processGeneration]);
   const failureMessage =
     loadingError ||
     (webViewFailed || loadTimedOut
       ? 'Unable to open Aglit. Please retry, or return to sign in.'
       : null);
   const retryDocument = () => {
-    const next = recoveryInputs.current.source;
-    if (next && 'uri' in next && isTrustedMobileWebUrl(next.uri, TRUSTED_MOBILE_WEB_ORIGIN)) retainedSource.current = next;
     retainedDocumentReady.current = false;
     documentRetryBlocked.current = false;
     documentBridgeInjectionPendingRef.current = true;
     setWebViewFailed(false); setLoadTimedOut(false); setShellVisible(false);
     onRetry();
-    // Replay the native-owned bootstrap form, rather than GET-reloading its POST URL.
-    setProcessGeneration(value => value + 1);
   };
   const recoveryContent = failureMessage ? (
     <>

@@ -448,17 +448,22 @@ function isNativeHistoryDeliveryTarget(scope: NativeSessionHistoryScope, binding
   return !scope.deviceNative && readConfig(path.join(scope.sessionPath, 'session-config.json'))?.nativeCodexHistory?.threadId === binding.threadId;
 }
 
-async function resolveNativeSessionHistory(storage: FileStorageManager, sessionId: string, employeeId?: string): Promise<{ scope: NativeSessionHistoryScope; binding: CodexHistoryBinding } | null> {
+async function resolveNativeSessionHistory(storage: FileStorageManager, sessionId: string, employeeId?: string,
+  options: { readOnly?: boolean } = {}): Promise<{ scope: NativeSessionHistoryScope; binding: CodexHistoryBinding } | null> {
   if (!safeId(sessionId)) return null;
   const pointer = readConfig(storage.getFullFilePath(['sessions', sessionId, 'session-config.json'], { ensureParent: false }));
   if (!pointer?.nativeHistorySourceSessionId) return null;
   if (typeof pointer.employeeId !== 'string' || employeeId && pointer.employeeId !== employeeId ||
       typeof pointer.nativeHistorySourceSessionId !== 'string') throw Error('Native thread employee scope denied');
-  const scope = pointer.nativeHistorySourceSessionId === DEVICE_NATIVE_SOURCE && deviceNativeResumeSupported
+  // A transcript read uses the original catalogue authority. Preparing a
+  // delivery owner opens the thread twice and can conflict with an existing
+  // Aglit session or queue behind unrelated reads on the same Codex home.
+  const scope = pointer.nativeHistorySourceSessionId === DEVICE_NATIVE_SOURCE && deviceNativeResumeSupported && !options.readOnly
     ? await admitDeviceNativeExecution(storage, pointer.employeeId, sessionId)
     : await admitNativeSessionHistory(storage, pointer.employeeId, pointer.nativeHistorySourceSessionId);
   const binding = validateCodexHistoryBinding(pointer.nativeCodexHistory, scope);
-  if (binding.threadId !== sessionId) throw Error('Native thread identity changed');
+  if (binding.threadId !== sessionId || (scope.deviceNative && pointer.deviceId !== scope.originalDeviceId))
+    throw Error('Native thread identity changed');
   return { scope, binding };
 }
 
