@@ -51,8 +51,11 @@ async function main(){
   assert.equal((await request('/repositories',{repositoryUrl:url,branch:'master',held:true,unknown:true})).status,400);
   assert.equal((await request('/repositories',{repositoryUrl:url,branch:'master',held:'true'})).status,400);
   assert.equal((await service.listRepositories()).repositories.length,0);
-  const registered=await request('/repositories',{repositoryUrl:url,branch:'master',held:true});assert.equal(registered.status,201);
-  const record=registered.body;assert.equal(record.admissionHold,'Repository setup pending');assert.equal(record.admissionHoldRevision,1);
+  assert.equal((await request('/repositories',{repositoryUrl:url,branch:'master',held:true})).status,400);
+  const registered=await request('/repositories',{repositoryUrl:url,branch:'master'});assert.equal(registered.status,201);
+  assert.equal(registered.body.admissionHold,undefined);assert.equal(registered.body.admissionHoldRevision,0);
+  const record=await service.setAdmissionHold(registered.body.id,'Repository setup pending');
+  assert.equal(record.admissionHoldRevision,1);
   assert.deepEqual(record.configurationErrors,[]);
   const before=fs.readdirSync(path.join(stateRoot,'preparations')).sort();
   await service.tick();let pipeline=(await service.listPipelines()).pipelines[0];
@@ -62,7 +65,7 @@ async function main(){
   assert.equal((await request(releaseRoute,{expectedRevision:1,expectedHold:record.admissionHold},'viewer')).status,403);
   assert.equal((await request(releaseRoute,{expectedRevision:1,expectedHold:record.admissionHold,force:true})).status,400);
   const unrelated=await service.setAdmissionHold(record.id,'Unrelated operator hold');
-  const duplicate=await request('/repositories',{repositoryUrl:url,branch:'master',held:false});assert.equal(duplicate.body.admissionHold,unrelated.admissionHold);
+  const duplicate=await request('/repositories',{repositoryUrl:url,branch:'master'});assert.equal(duplicate.body.admissionHold,unrelated.admissionHold);
   assert.equal((await request(releaseRoute,{expectedRevision:1,expectedHold:record.admissionHold})).status,409);
   assert.equal((await request(releaseRoute,{expectedRevision:unrelated.admissionHoldRevision,expectedHold:record.admissionHold})).status,409);
   assert.equal((await service.listRepositories()).repositories[0].admissionHold,unrelated.admissionHold);
@@ -71,11 +74,11 @@ async function main(){
   const released=await request(releaseRoute,{expectedRevision:held.admissionHoldRevision,expectedHold:held.admissionHold});assert.equal(released.status,200);assert.equal(released.body.admissionHold,undefined);
   await service.tick();pipeline=(await service.listPipelines()).pipelines[0];
   assert.equal(pipeline.activeRunId,undefined);assert.equal(fs.existsSync(path.join(root,'cache')),false);assert.equal(remoteStarts+localStarts,0);assert.deepEqual(fs.readdirSync(path.join(stateRoot,'preparations')).sort(),before);
-  assert.equal((await request('/repositories',{repositoryUrl:url,branch:'master',held:true})).status,409);
+  assert.equal((await request('/repositories',{repositoryUrl:url,branch:'master',held:true})).status,400);
   await service.setGate(pipeline.id,'build',true,pipeline.gateRevision??0);await service.tick();await service.tick();
   const final=(await service.listPipelines()).pipelines[0];assert.equal(final.currentRun.status,'succeeded');assert.equal(remoteStarts,1);assert.equal(localStarts,0);assert(resolutions>0);
   assert.equal(final.currentRun.commands[0].attempts[0].kind,'remote');assert(fs.existsSync(path.join(root,'cache')));
-  console.log(JSON.stringify({atomicHeldRegistration:true,ownerOnlyCASRelease:true,staleAndUnknownReleaseRejected:true,unrelatedHoldPreserved:true,heldBuildPreparations:0,fullyDisabledBuildPreparations:0,commandsBeforeReleaseAndGate:0,explicitBindingWithoutEmployeeRouted:true,remoteFixtureStarts:remoteStarts,localFallbacks:localStarts,liveDeviceOrGrantChanges:0}));
+  console.log(JSON.stringify({unheldRegistration:true,ownerOnlyCASRelease:true,staleAndUnknownReleaseRejected:true,unrelatedHoldPreserved:true,heldBuildPreparations:0,fullyDisabledBuildPreparations:0,commandsBeforeReleaseAndGate:0,explicitBindingWithoutEmployeeRouted:true,remoteFixtureStarts:remoteStarts,localFallbacks:localStarts,liveDeviceOrGrantChanges:0}));
  }finally{if(server){server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}await service?.close();process.env.PATH=priorPath;fs.rmSync(root,{recursive:true,force:true});}
 }
 if(require.main===module)main().catch(error=>{console.error(error.stack);process.exitCode=1;});

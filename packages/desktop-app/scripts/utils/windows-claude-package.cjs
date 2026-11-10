@@ -103,4 +103,14 @@ function assertWindowsClaudePair(nodeModulesRoot) {
   const root = fs.realpathSync(nodeModulesRoot), p = policy(), row = packages(root, root, p, false);
   binary(row.native, p); binary(row.entry, p);
 }
-module.exports = { prepareWindowsClaude, assertWindowsClaudePair };
+function assertPackagedWindowsClaude(resources) {
+  need(process.platform === 'win32' && process.arch === 'x64');
+  const p = policy(), unpacked = fs.realpathSync(path.join(resources, 'app.asar.unpacked'));
+  const wrapper = path.join(unpacked, 'node_modules', WRAPPER, 'bin', 'claude.exe');
+  binary(inside(unpacked, wrapper), p);
+  const duplicate = 'node_modules/' + NATIVE + '/claude.exe';
+  need(!fs.lstatSync(path.join(unpacked, duplicate), { throwIfNoEntry: false }));
+  const entries = require('@electron/asar').listPackage(path.join(resources, 'app.asar'));
+  need(!entries.some(entry => ('/' + entry.replace(/\\/g, '/').toLowerCase()).endsWith('/' + duplicate)));
+}
+module.exports = { prepareWindowsClaude, assertWindowsClaudePair, assertPackagedWindowsClaude };

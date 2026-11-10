@@ -334,8 +334,7 @@ function createDevicePipelineService(options = {}) {
     save();
   }
   function validateRepositorySelection(input) {
-    if (!input || Object.keys(input).some(key=>!['repositoryUrl','branch','name','displayName','held','configPath','sourceCommit'].includes(key)) ||
-        input.held!==undefined&&typeof input.held!=='boolean' ||
+    if (!input || Object.keys(input).some(key=>!['repositoryUrl','branch','name','displayName','configPath','sourceCommit'].includes(key)) ||
         input.configPath!==undefined&&(typeof input.configPath!=='string'||input.configPath.length>1024||
           !/^(?:[A-Za-z0-9_@.-]+\/)*\.aglit\/pipelines\.yaml$/.test(input.configPath)||input.configPath.split('/').some(part=>part==='..'||part==='.')) ||
         input.sourceCommit!==undefined&&!commitId(input.sourceCommit))
@@ -352,16 +351,13 @@ function createDevicePipelineService(options = {}) {
       }
       const identity=repositoryIdentity(url);
       const existing=Object.values(state.repositories).find(record=>record.branch===requestedBranch&&repositoryIdentity(record.repositoryUrl)===identity);
-      if(existing){
-        if(input.held===true&&!existing.admissionHold)throw Object.assign(Error('Repository is already registered without an admission hold'),{code:'PIPELINE_CONFLICT'});
-        return clone(existing);
-      }
+      if(existing)return clone(existing);
       const id='repository-'+digest(identity+'\0'+requestedBranch).slice(0,32);
       if (Object.keys(state.repositories).length>=MAX_REPOSITORIES) throw Error('Device repository limit reached');
       const name=input.name || input.displayName || url.split(/[/:]/).at(-1).replace(/\.git$/,'');
       if (typeof name!=='string' || !name.trim() || name.length>160 || /[\x00-\x1f]/.test(name)) throw Error('Invalid repository name');
       const record={id,repositoryUrl:url,branch:requestedBranch||'',name,createdAt:now(),updatedAt:now(),pipelineIds:[],configurationErrors:[],
-        admissionHoldRevision:input.held?1:0,...(input.held?{admissionHold:'Repository setup pending'}:{})};
+        admissionHoldRevision:0};
       const destination=repositoryPath(record);
       const cloneArgs=['-c','core.hooksPath=/dev/null','clone','--bare','--filter=blob:none','--no-tags',...(requestedBranch?['--single-branch','--branch',requestedBranch]:[]),'--',url,destination];
       const cloneReceipt=assertPreparationClosed('git',cloneArgs,path.dirname(destination));

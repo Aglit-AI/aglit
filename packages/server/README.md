@@ -46,7 +46,16 @@ The server can explicitly enable the canonical Google and Apple native providers
 
 Optional `billing` accepts `provider: "stripe"`, `mode: "test"`, `secretKeyEnv`, `webhookSecretEnv` and `proPriceId`. The explicit private bindings must contain a test-mode Stripe key and webhook signing secret; the runtime rejects live keys for this sandbox option. It binds the existing canonical billing implementation, including its Web field names. Billing remains disabled when this option is absent. Email and other native providers are not enabled by these options.
 
-For a private staging/development fleet, explicitly select `environment: "staging"` (or `"development"`), `deviceTransport: "tailscale"` and `tailscaleOrigins: {"ENROLLED-DEVICE-ID":"COMPUTER_TAILSCALE_HTTPS_ORIGIN"}`. Only exact validated HTTPS Tailscale Serve origins are admitted; the API does not fall back to public device ingress. Enrollment, application encryption and OS approval remain mandatory. Production installations retain the normal outbound relay default. The package includes the real notification-capability worker through its canonical internal service binding; it does not create an external notification endpoint.
+Set `AGLIT_DEVICE_TRANSPORT_PROVIDER` on the server to select the mode advertised in `GET /auth/providers`.
+
+| Mode | Server setup |
+| --- | --- |
+| `relay` (default) | Give Desktop and Mobile access to the same HTTPS server. Desktop opens an outbound authenticated relay when Anywhere Access is enabled. |
+| `tailscale` | Set `AGLIT_TAILSCALE_DOMAIN` to your MagicDNS suffix, for example `tail12345.ts.net`. Enable MagicDNS, HTTPS certificates, and tailnet access from the server to the desktop Serve port. The app manages per-device listeners and registers verified routes. Dev uses port 8446. Staging and other deployments use 9443. |
+| `cloudflare` | Set `deviceApiOrigin` to the HTTPS device hostname template with `{deviceId}` and configure the Cloudflare routes that serve it. |
+| `custom` | Set `deviceApiOrigin` to a private HTTPS template such as `https://{deviceId}.devices.company.com`. Configure the VPN or VPC routing, DNS records and TLS certificate through your infrastructure. |
+
+For existing Dev and Staging installations, legacy `tailscaleOrigins` can remain while desktops update. A single tailnet suffix in the legacy map can supply the automatic policy during migration. New deployments can set `AGLIT_TAILSCALE_DOMAIN` and omit per-device entries. The server verifies that the listener can sign for the enrolled device before accepting its route. The account server's custom hostname uses your private DNS and reverse proxy certificate. The per-device Tailscale listeners use their MagicDNS certificates.
 
 Successful built-in and OIDC account logins use the same disclosed unlicensed local email ledger. An absent remote collector stays absent. Valid enterprise licensing disables both paths.
 

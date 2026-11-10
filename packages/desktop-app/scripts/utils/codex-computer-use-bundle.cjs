@@ -7,6 +7,7 @@ const {execFileSync} = require('node:child_process');
 const pin = require('./codex-computer-use-release.json');
 const requirement = '=identifier "com.openai.sky.CUAService" and anchor apple generic and certificate leaf[subject.OU] = "2DC432GLL2"';
 const relative = 'codex-computer-use/Codex Computer Use.app';
+const pinnedCache = path.join(os.homedir(), '.aglit-ai', 'pipeline', 'codex-helper-releases', pin.bundleSha256);
 
 function digest(bundle) {
   const root = fs.realpathSync(bundle), hash = crypto.createHash('sha256');
@@ -50,7 +51,9 @@ function stage(bundle, resources) {
 }
 function configure(config, packageDirectory) {
   if (process.platform !== 'darwin') return;
-  const source = process.env.AGLIT_CODEX_COMPUTER_USE_BUNDLE || path.join(os.homedir(), '.codex/computer-use/Codex Computer Use.app');
+  const cached = path.join(pinnedCache, relative);
+  const source = process.env.AGLIT_CODEX_COMPUTER_USE_BUNDLE || (fs.existsSync(cached)
+    ? cached : path.join(os.homedir(), '.codex/computer-use/Codex Computer Use.app'));
   const hook = value => {
     if (value === undefined) return async () => {};
     const loaded = typeof value === 'function' ? value : require(path.resolve(packageDirectory, value));
@@ -67,4 +70,4 @@ function configure(config, packageDirectory) {
   const previousIgnore = config.mac?.signIgnore;
   config.mac = {...config.mac, signIgnore: [...(previousIgnore == null ? [] : Array.isArray(previousIgnore) ? previousIgnore : [previousIgnore]), '/Contents/Resources/codex-computer-use/']};
 }
-module.exports = {relative, digest, inspect, stage, configure};
+module.exports = {relative, pinnedCache, digest, inspect, stage, configure};

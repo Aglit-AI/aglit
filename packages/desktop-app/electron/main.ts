@@ -12,7 +12,7 @@ import { registerNativeChatReads } from './native-chat-read';
 import { initializeComputerUse, isComputerUse, isComputerUseHeaded } from './computer-use';
 import { setComputerUseWindowMode } from './computer-use-window';
 import { getComputerUsePermissionStatus, requestComputerUsePermissions } from './computer-use-permissions';
-import { configureComputerUseTray } from './computer-use-tray';
+import { configureComputerUseTray, setDesktopTrayIdentity } from './computer-use-tray';
 import { executeComputerUseControl, COMPUTER_USE_CONTROL_PATH } from '../api/src/services/sdk/computer-use-control';
 import { configureSourceDevelopmentSdkOperator, isSourceDevelopmentSdkRuntime } from '../api/source-development-sdk-operator';
 import { mountSourceDevelopmentModelCatalog } from '../api/source-development-model-catalog';
@@ -86,6 +86,7 @@ import {
   stopLocalSdkServer,
   type LocalSdkServerHandle,
 } from '../api/src/services/sdk/local-sdk-server';
+import { resolveLocalSdkUnixEndpoint } from '../api/src/services/sdk/local-sdk-endpoint';
 import { callLocalSdkIpc } from '@aglit-ai/sdk';
 import { applyBundledRuntimeOverrides, setRuntimeMode } from '../shared/runtime/runtime-env';
 import { assertIsolatedDevUserDataPath } from '../shared/user-data-isolation';
@@ -3875,7 +3876,7 @@ const resolveSdkConsentSocketPath = (): string => {
   }
   const ipcDir =
     process.env.AGLIT_SDK_IPC_DIR?.trim() || path.join(PathManager.getUserDataPath(), 'ipc');
-  return path.join(ipcDir, 'sdk-consent.sock');
+  return resolveLocalSdkUnixEndpoint(ipcDir, 'sdk-consent');
 };
 
 const resolveTrustedAppsPath = (): string => {
@@ -5300,6 +5301,8 @@ const scheduleTrayMenuRefresh = () => {
   }, TRAY_REFRESH_INTERVAL_MS);
 };
 
+const getTrayEnvironment = () => desktopEnvironment?.environment ?? (isDevModeEarly() ? 'dev' : null);
+
 const refreshStatusTrayMenu = async () => {
   if (!statusTray || !Menu) {
     return;
@@ -5308,7 +5311,7 @@ const refreshStatusTrayMenu = async () => {
   if (isComputerUse()) {
     configureComputerUseTray(statusTray, () => executeComputerUseControl({
       method: 'POST', path: COMPUTER_USE_CONTROL_PATH, body: { action: 'window', mode: 'headed' },
-    }), isDevModeEarly());
+    }), getTrayEnvironment());
     return;
   }
 
@@ -5475,8 +5478,7 @@ const initializeStatusTray = async (): Promise<void> => {
   }
 
   statusTray = new Tray(trayIcon);
-  statusTray.setToolTip(`Aglit Computer Use${isDevModeEarly() ? ' (Dev)' : ''} — Manage running sessions`);
-  if (process.platform === 'darwin') statusTray.setTitle(isDevModeEarly() ? 'DEV' : '');
+  setDesktopTrayIdentity(statusTray, getTrayEnvironment(), ' — Manage running sessions');
   if (typeof statusTray.setIgnoreDoubleClickEvents === 'function') {
     statusTray.setIgnoreDoubleClickEvents(true);
   }

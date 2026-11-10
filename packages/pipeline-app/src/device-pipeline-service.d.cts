@@ -84,7 +84,7 @@ export interface DevicePipelineService {
   readNativeCliAcceptanceProjection(input:{runId:string;sourceCommit:string}):Promise<unknown>;
   getExternalNodeLog(id:string,verified:NativePipelinePeer & {authorizationId:string}):Promise<PipelineLogSnapshot>;
   inspectRepository(input:{repositoryUrl:string;branch?:string}):Promise<{repositoryUrl:string;branch:string;sourceCommit:string;files:{configPath:string;packagePath:string;packageName:string;name:string}[];configurationErrors:{configPath:string;message:string}[]}>;
-  registerRepository(input:{repositoryUrl:string;branch?:string;name?:string;displayName?:string;held?:boolean;configPath?:string;sourceCommit?:string}):Promise<DevicePipelineRepository>;
+  registerRepository(input:{repositoryUrl:string;branch?:string;name?:string;displayName?:string;configPath?:string;sourceCommit?:string}):Promise<DevicePipelineRepository>;
   listRepositories():Promise<{repositories:DevicePipelineRepository[]}>;
   listPipelines(scope?:{deviceId:string;ownerId:string}):Promise<{pipelines:DevicePipeline[];runnerActivity?:PipelineRunnerActivity[]}>;
   getPipeline(id:string):Promise<DevicePipeline>;

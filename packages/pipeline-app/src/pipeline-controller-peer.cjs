@@ -1,6 +1,7 @@
 'use strict';
 const contract=require('./pipeline-controller-protocol.cjs');
 const returnedErrors=new WeakSet();
+const missingRunnerBinding='No native device authorization is installed for this pipeline. The destination owner must authorize this repository pipeline before it can run there.';
 const isControllerReturnedError=error=>!!error&&typeof error==='object'&&returnedErrors.has(error);
 /** Private inherited IPC only. Function references are capabilities of this one
  * parent/child connection, never names resolved from caller-controlled globals. */
@@ -49,7 +50,12 @@ function createControllerPeer({endpoint,channel,dispatch,timeoutMs=180000}){
    const value=await(callback?callback.value(...args):dispatch(frame.method,args));
    if(callback?.isClose)for(const id of callback.group||[])functions.delete(id);
    send({version:1,channel,id:frame.id,type:'return',value:encode(value)});
-  }catch(error){try{send({version:1,channel,id:frame.id,type:'return',error:contract.runnerWaitReason(error)??'Controller operation could not be confirmed; inspect saved execution evidence',...(error?.pipelineAdmissionNotStarted===true?{admissionNotStarted:true}:{})});}catch{}}
+  }catch(error){
+   const notStarted=error?.pipelineAdmissionNotStarted===true;
+   const message=contract.runnerWaitReason(error)??(notStarted&&error.message===missingRunnerBinding ? missingRunnerBinding
+     : 'Controller operation could not be confirmed; inspect saved execution evidence');
+   try{send({version:1,channel,id:frame.id,type:'return',error:message,...(notStarted?{admissionNotStarted:true}:{})});}catch{}
+  }
   finally{active--;activeBytes-=frameBytes;}
  }
  function stop(){if(stopped)return;stopped=true;endpoint.off('message',receive);endpoint.off('disconnect',stop);for(const item of pending.values()){clearTimeout(item.timer);item.reject(Error('Controller IPC disconnected; outcome unknown'));}pending.clear();functions.clear();bytesPending=0;}

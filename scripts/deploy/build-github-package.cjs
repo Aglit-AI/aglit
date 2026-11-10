@@ -147,7 +147,11 @@ async function ownedWindowsBuild(packageName,platform,policy,reservation){
  let operation;
  const source=receiptCustody.sourceHead(root),continuous=require('./package-release-version.cjs').continuousSource(source);
  const version=require('./package-release-version.cjs').packageVersion(root,packageName,source,continuous);
- if(!reservation){operation=await receiptCustody.begin({packageName,platform,sourceRoot:root,source,version,stateFile:receiptCustody.stateFile(root,packageName),selectReceipt:false});reservation=operation.reservation;}
+ if(!reservation){
+  if(packageName==='desktop-app'&&(process.env.AGLIT_DESKTOP_ENVIRONMENT==='staging'||process.env.AGLIT_STAGING_QUALIFICATION_COMMIT!==undefined))
+   require('./managed-chrome-extension-version.cjs').verifyPackagingRevision(root);
+  operation=await receiptCustody.begin({packageName,platform,sourceRoot:root,source,version,stateFile:receiptCustody.stateFile(root,packageName),selectReceipt:false});reservation=operation.reservation;
+ }
  try{
   const original=receiptCustody.assertBuildReservation(reservation,packageName,platform,root,source,process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID);
   const result=require('./windows-build-output-custody.cjs').runBuild(reservation,policy);

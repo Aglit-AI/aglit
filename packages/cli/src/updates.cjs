@@ -706,9 +706,11 @@ function ensureWorker(runtimePid) {
   const file = path.join(installation.root, 'updater-worker.json');
   if (fs.existsSync(file)) { const previous = privateJson(file); if (Number.isSafeInteger(previous.pid) && live(previous.pid)) return; fs.unlinkSync(file); }
   const script = path.join(packageDirectory(value.current.directory), 'src/update-worker.cjs'); installation.canonical(script);
-  const log = fs.openSync(path.join(installation.root, 'updater.log'), 'a', 0o600);
   const env = {...process.env}; for (const key of Object.keys(env)) if (/^AGLIT_|^VITE_|^NODE_OPTIONS$|^NODE_PATH$|^ELECTRON_RUN_AS_NODE$/.test(key)) delete env[key];
   env.AGLIT_CLI_ENVIRONMENT = installation.environment.name;
+  const privateOrigin = require('./environment.cjs').stagingPrivateOrigin(installation.environment.name, process.env.AGLIT_PRIVATE_TAILSCALE_ORIGIN);
+  if (privateOrigin) env.AGLIT_PRIVATE_TAILSCALE_ORIGIN = privateOrigin;
+  const log = fs.openSync(path.join(installation.root, 'updater.log'), 'a', 0o600);
   if (installation.miniComputer) env.AGLIT_CLI_MINI_COMPUTER = '1';
   const child = spawn(process.execPath, [script, String(runtimePid)], {detached: true, windowsHide: true, env, stdio: ['ignore', log, log]}); child.on('error', () => {}); child.unref(); fs.closeSync(log);
 }

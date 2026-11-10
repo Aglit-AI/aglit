@@ -1330,7 +1330,7 @@ function prepareNativeComputerLibraries() {
     .prepareDeviceNativeInputs(repoRoot).map(quoteShellArg).join(' ');
 }
 
-function buildArchiveCommand(archivePath, signingConfig, mode, derived) {
+function buildArchiveCommand(archivePath, signingConfig, mode, derived, cacheSettings) {
   const xcodeAuthArgs = buildXcodeAuthenticationArgs();
   const quotedArchivePath = quoteShellArg(archivePath);
   // Metro indexes canonical paths; Xcode can resolve /private/tmp through /tmp.
@@ -1347,7 +1347,7 @@ function buildArchiveCommand(archivePath, signingConfig, mode, derived) {
       CLANG_INDEX_STORE_ENABLE=NO \
       APS_ENVIRONMENT=production \
       ENTRY_FILE=${quoteShellArg(entryFile)} \
-      DEVELOPMENT_TEAM=${signingConfig.teamId} ${nativeComputerBuildArgs}`);
+      DEVELOPMENT_TEAM=${signingConfig.teamId} ${nativeComputerBuildArgs} ${cacheSettings}`);
 
   if (mode === 'unsigned') {
     return `${commonArgs} \
@@ -1440,7 +1440,7 @@ function buildArchive(exportPath, signingConfig, { clean = false, nativeInputs }
     resources = prepareCompiledIosResources();
     if (resources) process.env.AGLIT_IOS_PROJECT_ARCHIVE = '1';
     if (clean) cleanBuild(cache.directory);
-    const archive = buildArchiveWithCache(exportPath, signingConfig, cache.directory, cache.requiredComponents);
+    const archive = buildArchiveWithCache(exportPath, signingConfig, cache);
     require('../../../scripts/mobile/ios-scene-lifecycle.cjs').validateArchive({ appPath: path.join(archive, 'Products/Applications/AglitAI.app'), expectedBundleId: 'ai.aglit.mobile', expectedVersion: getCurrentVersion(), expectedBuild: getCurrentBuildNumber(), kind: 'production' });
     if (resources) {
       const receipt = resources.verify(archive);
@@ -1463,7 +1463,9 @@ function buildArchive(exportPath, signingConfig, { clean = false, nativeInputs }
   }
 }
 
-function buildArchiveWithCache(exportPath, signingConfig, derived, requiredComponents) {
+function buildArchiveWithCache(exportPath, signingConfig, cache) {
+  const { directory: derived, requiredComponents } = cache;
+  const cacheSettings = cache.nativeCacheArguments().map(quoteShellArg).join(' ');
   log('Building iOS archive...');
   log('This may take several minutes...');
 
@@ -1481,10 +1483,10 @@ function buildArchiveWithCache(exportPath, signingConfig, derived, requiredCompo
     // discovery. Build the workspace's CocoaPods aggregate into the exact same
     // product directory first. Validated compiled resources avoid asset compilation;
     // otherwise component admission requires an available asset compiler runtime.
-    run(withLowResourceXcode(xcodebuildCommand(`build -project Pods/Pods.xcodeproj -target Pods-AglitAI -configuration Release -sdk iphoneos ${projectArchiveBuildPaths(derived)} COMPILER_INDEX_STORE_ENABLE=NO CLANG_INDEX_STORE_ENABLE=NO`)), { cwd: IOS_PROJECT_PATH });
+    run(withLowResourceXcode(xcodebuildCommand(`build -project Pods/Pods.xcodeproj -target Pods-AglitAI -configuration Release -sdk iphoneos ${projectArchiveBuildPaths(derived)} ${cacheSettings} COMPILER_INDEX_STORE_ENABLE=NO CLANG_INDEX_STORE_ENABLE=NO`)), { cwd: IOS_PROJECT_PATH });
     if (!signingConfig.hasDistributionProfiles) throw new Error('Device-product archive requires exact local App Store profiles');
     const entryFile = fs.realpathSync(process.env.ENTRY_FILE || path.join(__dirname, '..', 'index.js'));
-    const result = runWithLog(withLowResourceXcode(xcodebuildCommand(`build -project AglitAI.xcodeproj -target AglitAI -configuration Release -sdk iphoneos ${projectArchiveBuildPaths(derived)} CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= COMPILER_INDEX_STORE_ENABLE=NO CLANG_INDEX_STORE_ENABLE=NO APS_ENVIRONMENT=production AppIdentifierPrefix=${quoteShellArg(resolveUnsignedArchiveIdentifierPrefix(signingConfig))} DEVELOPMENT_TEAM=${signingConfig.teamId} ENTRY_FILE=${quoteShellArg(entryFile)} ${nativeComputerBuildArgs}`)), {
+    const result = runWithLog(withLowResourceXcode(xcodebuildCommand(`build -project AglitAI.xcodeproj -target AglitAI -configuration Release -sdk iphoneos ${projectArchiveBuildPaths(derived)} ${cacheSettings} CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= COMPILER_INDEX_STORE_ENABLE=NO CLANG_INDEX_STORE_ENABLE=NO APS_ENVIRONMENT=production AppIdentifierPrefix=${quoteShellArg(resolveUnsignedArchiveIdentifierPrefix(signingConfig))} DEVELOPMENT_TEAM=${signingConfig.teamId} ENTRY_FILE=${quoteShellArg(entryFile)} ${nativeComputerBuildArgs}`)), {
       cwd: IOS_PROJECT_PATH, logPath: path.join(logsDir, 'archive-device-build.log'),
     });
     if (!result.ok) { reportXcodeFailure(result, 'Device product build'); throw new Error('iOS device product build failed'); }
@@ -1500,7 +1502,7 @@ function buildArchiveWithCache(exportPath, signingConfig, derived, requiredCompo
   // Try the normal signed archive first. If Xcode hits a keychain CodeSign failure,
   // retry with an unsigned archive and let exportArchive perform App Store signing.
   const signedResult = runWithLog(
-    withLowResourceXcode(buildArchiveCommand(archivePath, signingConfig, 'signed', derived)),
+    withLowResourceXcode(buildArchiveCommand(archivePath, signingConfig, 'signed', derived, cacheSettings)),
     {
       cwd: IOS_PROJECT_PATH,
       logPath: path.join(logsDir, 'archive-signed.log'),
@@ -1526,7 +1528,7 @@ function buildArchiveWithCache(exportPath, signingConfig, derived, requiredCompo
   }
 
   const unsignedResult = runWithLog(
-    withLowResourceXcode(buildArchiveCommand(archivePath, signingConfig, 'unsigned', derived)),
+    withLowResourceXcode(buildArchiveCommand(archivePath, signingConfig, 'unsigned', derived, cacheSettings)),
     {
       cwd: IOS_PROJECT_PATH,
       logPath: path.join(logsDir, 'archive-unsigned.log'),

@@ -22,7 +22,6 @@ function ownedDirectory(directory) {
     throw Error('Original owned native compiler directory required');
   }
 }
-
 function compilerCacheIdle(directory, deadline) {
   const unknown = () => Error('Native compiler outcome remains unknown; original cache lock preserved');
   const run = (command, args) => {
@@ -177,7 +176,26 @@ function acquireCompilerCache(iosRoot, env = process.env, compiledResources = nu
     requireOriginalOwner();
     fs.unlinkSync(owner); fs.rmdirSync(lock); closed = true;
   };
-  return { directory, requiredComponents, close, closeAfterFailure() {
+  const nativeCacheArguments = () => {
+    const xcodeMajor = Number(/^Xcode (\d+)\b/.exec(requiredComponents.xcodeVersion)?.[1]);
+    if (!(xcodeMajor >= 26)) return [];
+    requireOriginalOwner();
+    const cas = path.join(directory, 'CompilationCache.noindex');
+    try { fs.mkdirSync(cas, { mode: 0o700 }); }
+    catch (error) { if (error.code !== 'EEXIST') throw error; }
+    ownedDirectory(cas);
+    return [
+      'C_COMPILER_LAUNCHER=',
+      'COMPILATION_CACHE_ENABLE_CACHING=YES',
+      'COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES',
+      'COMPILATION_CACHE_ENABLE_PLUGIN=NO',
+      'COMPILATION_CACHE_KEEP_CAS_DIRECTORY=YES',
+      'COMPILATION_CACHE_LIMIT_SIZE=5368709120',
+      'COMPILATION_CACHE_REMOTE_SERVICE_PATH=',
+      'COMPILATION_CACHE_CAS_PATH=' + cas,
+    ];
+  };
+  return { directory, requiredComponents, nativeCacheArguments, close, closeAfterFailure() {
     if (closed) return;
     const deadline = Date.now() + 30000;
     do {

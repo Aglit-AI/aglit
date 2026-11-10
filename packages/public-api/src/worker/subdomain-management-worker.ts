@@ -16,7 +16,8 @@ import { CloudflareKVStorage } from '../core/cloudflare-kv-storage';
 import { SubdomainManagementService } from '../core/services/subdomain-management-service';
 import { enrolledComputerIdentity } from './computer-identity';
 import { buildDeterministicDeviceApiOrigin } from './remote-access/device-registry';
-import { fetchDeviceRequest, privateDevicePort, usesPrivateDeviceTransport, type PrivateDeviceTransportEnv } from './remote-access/private-device-transport';
+import { randomBytes, verify } from 'node:crypto';
+import { allowedTailscaleRoute, fetchDeviceRequest, privateDevicePort, tailscaleRouteKey, usesPrivateDeviceTransport, type PrivateDeviceTransportEnv } from './remote-access/private-device-transport';
 
 // Import Cloudflare Workers types
 import type { KVNamespace } from '@cloudflare/workers-types';
@@ -424,6 +425,37 @@ app.post('/register-chat', handleSubdomainRegistration);
 // POST /register-device - Register a signed device and return its scoped named tunnel token
 app.post('/register-device', handleSubdomainRegistration);
 publicSubdomainManagementApp.post('/register-device', handleSubdomainRegistration);
+
+// The signed registration selects a device, and a separate challenge proves that
+// the proposed listener is backed by that same device key.
+publicSubdomainManagementApp.post('/device-health', async c => {
+  const auth = c.get('managedDeviceAuth');
+  if (!auth?.ok || !auth.deviceId) return c.json({ error: 'authentication_required' }, 401);
+  if (new URL(c.req.url).search) return c.json({ error: 'invalid_device_route' }, 400);
+  try {
+    const body = await c.req.json();
+    const origin = body && Object.keys(body).join(',') === 'origin' && typeof body.origin === 'string'
+      ? allowedTailscaleRoute(c.env, body.origin) : null;
+    if (!origin) return c.json({ error: 'invalid_device_route' }, 400);
+    const identity = await enrolledComputerIdentity(c.env, auth.deviceId, { requireEnabled: true });
+    if (!identity) return c.json({ error: 'device_not_enabled' }, 403);
+    const nonce = randomBytes(32).toString('base64url');
+    const response = await fetch(origin + '/remote-access/api/device-route-proof', {
+      headers: { 'x-aglit-route-challenge': nonce, 'x-aglit-route-origin': origin }, redirect: 'manual', signal: AbortSignal.timeout(8000),
+    });
+    await response.body?.cancel();
+    const signature = response.headers.get('x-aglit-route-proof');
+    if (response.status !== 204 || !signature || signature.length > 2048 ||
+        !verify('RSA-SHA256', Buffer.from(JSON.stringify(['aglit-device-route-v1', origin, nonce])), identity.publicKey, Buffer.from(signature, 'base64')))
+      return c.json({ error: 'device_route_verification_failed' }, 503);
+    await c.env.SUBDOMAIN_REGISTRY.put(tailscaleRouteKey(auth.deviceId), JSON.stringify({
+      origin, fingerprint: identity.publicKeyFingerprint,
+    }), {expirationTtl: 300});
+    return c.json({ success: true });
+  } catch {
+    return c.json({ error: 'device_route_verification_failed' }, 503);
+  }
+});
 
 // The parent default-deny middleware verifies the current enrolled signing key.
 // The signature selects the only target; arbitrary hosts and query inputs deny.

@@ -431,12 +431,14 @@ function start() {
   const installed = readInstallation();
   verifyRuntime(installed.executable, installed);
   runtimePorts();
-  const log = fs.openSync(path.join(root, 'runtime.log'), 'a', 0o600);
   const env = { ...process.env };
   // Do not let an operator's guest/development environment adopt another identity.
   for (const key of Object.keys(env)) if (key.startsWith('AGLIT_') || key.startsWith('VITE_') || ['NODE_ENV', 'ELECTRON_RUN_AS_NODE', 'SERVER_PORT', 'ELECTRON_BRIDGE_PORT'].includes(key)) delete env[key];
   if (environment.identity) for (const key of ['REMOTE_ACCESS_SERVER_PORT', 'REMOTE_CHAT_PORT', 'REMOTE_WEBHOOK_PORT', 'PUBLIC_API_URL']) delete env[key];
   Object.assign(env, { AGLIT_USER_DATA_PATH: profile, AGLIT_ELECTRON_USER_DATA_PATH: profile, ...(environment.identity ? {AGLIT_DESKTOP_ENVIRONMENT: environment.name} : {}) });
+  const privateOrigin = environments.stagingPrivateOrigin(environment.name, process.env.AGLIT_PRIVATE_TAILSCALE_ORIGIN);
+  if (privateOrigin) env.AGLIT_PRIVATE_TAILSCALE_ORIGIN = privateOrigin;
+  const log = fs.openSync(path.join(root, 'runtime.log'), 'a', 0o600);
   const launchArguments = miniComputer ? ['--aglit-mini-computer-cli'] : ['--computer-use'];
   if (miniComputer) Object.assign(env, {
     AGLIT_LOCAL_GUEST: '1', AGLIT_LOCAL_GUEST_REMOTE_PUBLISHING_ENABLED: '1',

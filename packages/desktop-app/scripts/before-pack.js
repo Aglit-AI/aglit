@@ -394,36 +394,48 @@ module.exports = async function beforePack(context) {
   const platform = context.electronPlatformName; // darwin, win32, linux
   const shouldBundleRuntimePython = (process.env.AGLIT_BUNDLE_RUNTIME_PYTHON || '').trim() !== '0';
   if (shouldBundleRuntimePython) {
-    // Bundle Python virtual environments for the target platform
-    startTimer('bundle python venvs');
-    log('📦 Bundling Python virtual environments...');
-    try {
-      const { spawnSync } = require('child_process');
-      const bundleScript = path.join(__dirname, 'bundle-python-venvs.js');
-      const result = spawnSync('node', [bundleScript, '--platform', platform], {
-        stdio: 'inherit',
-        cwd: path.join(__dirname, '..'),
-      });
-      if (result.status !== 0) {
-        throw new Error('Required Python model runtime bundling failed');
+    const publicWindowsDesktop = platform === 'win32' && process.env.AGLIT_GITHUB_RELEASE === '1' &&
+      process.env.AGLIT_GITHUB_RELEASE_PACKAGE === 'desktop-app';
+    if (publicWindowsDesktop && process.env.AGLIT_WINDOWS_PUBLIC_STANDALONE_PYTHON_ONLY === '1') {
+      await require('./bundle-python').bundlePython();
+    } else {
+      // Bundle Python virtual environments for the target platform
+      startTimer('bundle python venvs');
+      log('📦 Bundling Python virtual environments...');
+      const finishPython = publicWindowsDesktop
+        ? require('../../../scripts/deploy/build-stage.cjs').startStage('desktop-windows', 'python-venv') : null;
+      let pythonStatus = 'failed';
+      try {
+        const { spawnSync } = require('child_process');
+        const bundleScript = path.join(__dirname, 'bundle-python-venvs.js');
+        const result = spawnSync('node', [bundleScript, '--platform', platform], {
+          stdio: 'inherit',
+          cwd: path.join(__dirname, '..'),
+        });
+        if (result.status !== 0) {
+          throw new Error('Required Python model runtime bundling failed');
+        }
+        pythonStatus = 'succeeded';
+      } catch (error) {
+        throw new Error(`Python venv bundling error: ${error.message}`);
+      } finally {
+        try { finishPython?.(pythonStatus); } catch { /* Preserve the Python bundling result. */ }
       }
-    } catch (error) {
-      throw new Error(`Python venv bundling error: ${error.message}`);
-    }
-    endTimer('bundle python venvs');
+      endTimer('bundle python venvs');
 
-    // Validate bundled venvs to avoid shipping broken Python helper bundles.
-    startTimer('validate python venv bundles');
-    try {
-      validateBundledVenvs({ platform });
-      endTimer('validate python venv bundles');
-    } catch (error) {
-      err('\n❌ PACKAGING ABORTED: Python venv validation failed');
-      err(error.message || error);
-      process.exit(1);
-    }
+      // Validate bundled venvs to avoid shipping broken Python helper bundles.
+      startTimer('validate python venv bundles');
+      try {
+        validateBundledVenvs({ platform });
+        endTimer('validate python venv bundles');
+      } catch (error) {
+        err('\n❌ PACKAGING ABORTED: Python venv validation failed');
+        err(error.message || error);
+        process.exit(1);
+      }
 
-    prunePythonVenvTemps(path.join(__dirname, '..', 'resources'));
+      prunePythonVenvTemps(path.join(__dirname, '..', 'resources'));
+    }
 
     // Explicitly copy python-standalone to resources (electron-builder struggles with symlinks)
     startTimer('copy python standalone');
@@ -440,6 +452,8 @@ module.exports = async function beforePack(context) {
       copyRecursiveWithSymlinks(pythonStandaloneSrc, pythonStandaloneDest);
       pruneWindowsPythonStandalone(pythonStandaloneDest);
       log('  ✅ Copied python-standalone for packaging');
+    } else if (publicWindowsDesktop) {
+      throw new Error('Required standalone Python runtime is missing from public Windows package');
     } else {
       warn('  ⚠️  python-standalone not found, venvs may not work in packaged app');
     }

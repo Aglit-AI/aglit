@@ -1,6 +1,7 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),{execFileSync}=require('node:child_process');
 const {nativeProcessIdentity}=require('../scripts/package-cd-dispatcher.cjs');
+const windows=require('../../../scripts/deploy/pipeline-windows-private.cjs');
 const hash=value=>crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 function clone(value){return JSON.parse(JSON.stringify(value));}
 function readPrivate(file){
@@ -12,10 +13,16 @@ function readPrivate(file){
 function createControllerParentBridge(options){
  const handles=new Map(),contexts=new Map(),references=new Map(),proofs=new Map(),supervisors=new Map();
  const proofRoot=path.join(path.resolve(options.stateRoot),'controller-parent-transfers');
- fs.mkdirSync(proofRoot,{recursive:true,mode:0o700});
- function retainProof(proof){
+ // The worker owns creation of its state directory. A parent mkdir here
+ // would give a new Windows directory inherited ACLs before worker admission.
+ async function retainProof(proof){
+  if(process.platform==='win32')await windows.ensurePrivateDirectory(proofRoot);
+  else fs.mkdirSync(proofRoot,{recursive:true,mode:0o700});
   const file=path.join(proofRoot,proof.ownersSha256+'.json'),temporary=file+'.'+crypto.randomUUID()+'.tmp';
-  fs.writeFileSync(temporary,JSON.stringify(proof),{flag:'wx',mode:0o600});fs.renameSync(temporary,file);
+  const bytes=Buffer.from(JSON.stringify(proof));
+  if(process.platform==='win32')windows.writePrivateBytes(temporary,bytes);
+  else fs.writeFileSync(temporary,bytes,{flag:'wx',mode:0o600});
+  fs.renameSync(temporary,file);
   const records=fs.readdirSync(proofRoot).filter(name=>/^[a-f0-9]{64}\.json$/.test(name));
   for(const name of records.slice(0,Math.max(0,records.length-32)))if(name!==path.basename(file))fs.unlinkSync(path.join(proofRoot,name));
  }
@@ -91,10 +98,14 @@ function createControllerParentBridge(options){
   if(input.phase==='prepare'){
    const proof={ownersSha256:input.ownersSha256,proofSha256:hash({ownersSha256:input.ownersSha256,observations,nonce:crypto.randomUUID()})};
    if(proofs.size>=32)proofs.delete(proofs.keys().next().value);
-   proofs.set(input.ownersSha256,proof);retainProof(proof);return proof;
+   await retainProof(proof);proofs.set(input.ownersSha256,proof);return proof;
   }
   let proof=proofs.get(input.ownersSha256);
-  if(!proof){try{proof=readPrivate(path.join(proofRoot,input.ownersSha256+'.json'));}catch{}}
+  if(!proof){try{
+   const file=path.join(proofRoot,input.ownersSha256+'.json');
+   if(process.platform==='win32'){windows.admitPrivateDirectory(proofRoot);proof=JSON.parse(windows.heldPrivateBytes(file,32768));}
+   else proof=readPrivate(file);
+  }catch{}}
   if(!proof||proof.ownersSha256!==input.ownersSha256||!/^[a-f0-9]{64}$/.test(proof.proofSha256))throw Error('Same canonical parent ownership transfer proof unavailable');
   const custodyHandles=[];
   for(const owner of input.owners){

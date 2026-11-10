@@ -1,3 +1,4 @@
+import type { PrivateDeviceTransportEnv } from '../worker/remote-access/private-device-transport';
 import type { NativeBuiltinContext } from './native-builtin-context';
 import { createHash, randomBytes } from 'node:crypto';
 import { EncryptJWT, jwtDecrypt, type JWTPayload } from 'jose';
@@ -29,7 +30,7 @@ function returnTarget(value: string | undefined, origin: URL): string {
 }
 const random = () => randomBytes(32).toString('base64url');
 export function createAccountAuthRoutes() {
-  const app = new Hono<{Bindings: FederatedLoginEnv}>({ strict: false });
+  const app = new Hono<{Bindings: FederatedLoginEnv & PrivateDeviceTransportEnv}>({ strict: false });
   app.use('*', async (c,next) => {
     c.header('Cache-Control','private, no-store');
     c.header('Referrer-Policy','no-referrer');
@@ -46,6 +47,11 @@ export function createAccountAuthRoutes() {
   app.get('/', c => {
     const policy = deploymentPolicy(c.env);
     return c.json({ version: 1, deploymentMode: policy.mode, billing: { provider: policy.billing, enabled: policy.billing !== 'disabled' },
+      ...(c.env.AGLIT_DEVICE_TRANSPORT_PROVIDER ? { deviceTransport: {
+        provider: c.env.AGLIT_DEVICE_TRANSPORT_PROVIDER,
+        ...(c.env.AGLIT_TAILSCALE_DOMAIN ? { tailnet: c.env.AGLIT_TAILSCALE_DOMAIN,
+          port: c.env.ENVIRONMENT === 'development' ? 8446 : 9443 } : {}),
+      } } : {}),
       ...(policy.selfHosted?{workerIdentityPublicKey:c.env.AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY}:{}),
       ...(c.env.__aglitLoginReporting ? { loginReporting: c.env.__aglitLoginReporting } : {}),
       providers: accountAuthProviders(c.env).describe() });

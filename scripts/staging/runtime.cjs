@@ -145,7 +145,9 @@ async function start(directory,state=path.join(os.homedir(),'.aglit-ai/staging')
  if(!authStat.isFile()||authStat.isSymbolicLink()||authStat.nlink!==1||authStat.uid!==process.getuid()||authStat.mode&0o077||fs.realpathSync(authFile)!==authFile)throw Error('Private installed server secrets required');
  await freePort(58988); // Refuse adoption of an unrelated existing listener.
  const child=spawn(process.execPath,[cli,'start','--config',configFile,'--state-dir',path.join(state,'server'),'--secrets-file',authFile],{
-  cwd:install,env:{PATH:'/opt/homebrew/bin:/usr/bin:/bin',LANG:'en_US.UTF-8',TZ:'UTC',NO_COLOR:'1'},stdio:['ignore','inherit','inherit'],windowsHide:true,
+  cwd:install,env:{PATH:'/opt/homebrew/bin:/usr/bin:/bin',LANG:'en_US.UTF-8',TZ:'UTC',NO_COLOR:'1',
+    AGLIT_DEVICE_TRANSPORT_PROVIDER:process.env.AGLIT_DEVICE_TRANSPORT_PROVIDER??'tailscale',
+    ...(process.env.AGLIT_TAILSCALE_DOMAIN ? {AGLIT_TAILSCALE_DOMAIN:process.env.AGLIT_TAILSCALE_DOMAIN} : {})},stdio:['ignore','inherit','inherit'],windowsHide:true,
  });
  let stopping=false,server;
  const connections=new Set();

@@ -494,18 +494,33 @@ async function download(metadata, file) {
 }
 async function waitPublishedPackages(packages, context, manifests) {
   need(Array.isArray(manifests) && manifests.length === packages.length && manifests.every((item,index) => item.version === packages[index].version), 'NPM_RUNTIME_PACK_BINDING');
+  const started = Date.now();
+  let pending = packages.map((item, index) => ({item, manifest: manifests[index]}));
   for (let attempt = 0; attempt < 60; attempt++) {
-    context.assert(); const waiting = [];
-    for (const [index,item] of packages.entries()) {
-      const value = await registry.manifest(item.version);
-      if (!value) waiting.push(item);
-      else {
-        need(value.dist.integrity === item.integrity, 'NPM_RUNTIME_PUBLIC_INTEGRITY');
-        if (context.staging) require('./npm-package-release.cjs').registryMetadata({versions: {[value.version]: value}}, manifests[index], {integrity: item.integrity}, null);
+    context.assert();
+    const waiting = [];
+    for (let offset = 0; offset < pending.length; offset += 4) {
+      const batch = pending.slice(offset, offset + 4);
+      const results = await Promise.allSettled(batch.map(({item}) => registry.manifest(item.version)));
+      for (const [index, result] of results.entries()) {
+        if (result.status === 'rejected') throw result.reason;
+        const {item, manifest} = batch[index], value = result.value;
+        if (!value) waiting.push(batch[index]);
+        else {
+          need(value.dist.integrity === item.integrity, 'NPM_RUNTIME_PUBLIC_INTEGRITY');
+          if (context.staging) require('./npm-package-release.cjs').registryMetadata({versions: {[value.version]: value}}, manifest, {integrity: item.integrity}, null);
+        }
       }
     }
-    if (!waiting.length) { context.assert(); return; }
-    await new Promise(resolve => setTimeout(resolve, 15000)); context.assert();
+    context.assert();
+    if (!waiting.length) {
+      console.log(JSON.stringify({phase:'npm-runtime-public-readback', packages:packages.length, attempts:attempt+1, elapsedMs:Date.now()-started}));
+      return;
+    }
+    // Already verified immutable coordinates are checked again by final
+    // qualification verification. Poll only versions still propagating here.
+    pending = waiting;
+    if (attempt < 59) await new Promise(resolve => setTimeout(resolve, 15000));
   }
   throw Error('NPM_RUNTIME_ACCEPTED_AVAILABILITY_PENDING');
 }
@@ -513,9 +528,11 @@ async function preparePackage(item, context) {
   const started = Date.now();
   unchangedPackage(item); const config = path.join(item.directory, 'npmrc');
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^npm_config_|^node_auth_token$|^npm_token$/i.test(key)));
+  const configStarted = Date.now();
   const previousConfig = files.read(config);
   if (previousConfig) files.replace(config, 'registry=https://registry.npmjs.org/\n', previousConfig);
   else files.exclusive(config, 'registry=https://registry.npmjs.org/\n');
+  const configMs = Date.now() - configStarted;
   const options = {cwd: item.directory, env: {...env, NPM_CONFIG_USERCONFIG: config, NPM_CONFIG_FETCH_TIMEOUT: '1800000'}, timeout: 1800000};
   const metadata = await registry.manifest(item.manifest.version);
   if (metadata) {
@@ -525,17 +542,21 @@ async function preparePackage(item, context) {
     const receipt = await scan(saved, item); unchangedPackage(item); need(receipt.integrity === metadata.dist.integrity, 'NPM_RUNTIME_EXISTING_CONTENT_DIFFERS');
     return {existing: {version: metadata.version, integrity: metadata.dist.integrity}};
   }
+  const packStarted = Date.now();
   const packed = JSON.parse(await npm.runAsync(packageRoot, ['pack', '.', '--ignore-scripts', '--json', '--logs-max=0', '--pack-destination', item.directory], {...options, timeout: 120000}));
   need(packed.length === 1 && /^[a-z0-9.-]+\.tgz$/.test(packed[0].filename), 'NPM_RUNTIME_PACK_INVENTORY');
+  const packMs = Date.now() - packStarted;
+  const scanStarted = Date.now();
   const receipt = await scan(path.join(item.directory, packed[0].filename), item);
   unchangedPackage(item);
   need(receipt.integrity === packed[0].integrity, 'NPM_RUNTIME_PACK_INTEGRITY');
-  console.log(JSON.stringify({phase:'npm-runtime-package-prepared', version:item.manifest.version, elapsedMs:Date.now()-started}));
+  console.log(JSON.stringify({phase:'npm-runtime-package-prepared', version:item.manifest.version, elapsedMs:Date.now()-started, configMs, packMs, scanMs:Date.now()-scanStarted}));
   return {config, options, receipt};
 }
 async function publishPackage(item, context, token, native, deferReadback = false, prepared) {
   need(typeof deferReadback === 'boolean', 'NPM_RUNTIME_READBACK_MODE');
   const {existing, config, options, receipt} = prepared ?? await preparePackage(item, context);
+  const custodyStarted = Date.now();
   context.assert(); unchangedPackage(item);
   if (existing) return existing;
   try {
@@ -553,12 +574,13 @@ async function publishPackage(item, context, token, native, deferReadback = fals
     if (!previous?.accepted) {
       context.assert(); unchangedPackage(item);
       fs.appendFileSync(config, '//registry.npmjs.org/:_authToken=' + token + '\n');
-      console.log(JSON.stringify({phase: 'npm-runtime-upload', version: item.manifest.version, role: item.role}));
+      console.log(JSON.stringify({phase: 'npm-runtime-upload', version: item.manifest.version, role: item.role, custodyMs: Date.now()-custodyStarted}));
       // Pinned npm publishes directory bytes with the inspected pack integrity.
       // Publishing its tarball instead injects private _from/_resolved paths.
       // npm versions cannot be overwritten; retain the strict acknowledgement;
       // an ambiguous response still requires authoritative registry integrity.
       try {
+        const npmStarted = Date.now();
         const output = await npm.runAsync(packageRoot, ['publish', '.', '--dry-run=false', '--ignore-scripts', '--access', 'public', '--registry=https://registry.npmjs.org/', '--tag', 'runtime-' + contract.platformKey(native) + '-staged', '--logs-max=0', '--json'], options);
         // Pinned npm 11.21.1 emits one package-keyed JSON record after its
         // publish promise closes. Bind that acknowledgement to the inspected
@@ -567,12 +589,14 @@ async function publishPackage(item, context, token, native, deferReadback = fals
         need(result && typeof result === 'object' && !Array.isArray(result) && Object.keys(result).length === 1 && Object.hasOwn(result, item.manifest.name), 'NPM_RUNTIME_PUBLISH_ACKNOWLEDGEMENT');
         const acknowledged = result[item.manifest.name];
         need(acknowledged && acknowledged.id === item.manifest.name + '@' + item.manifest.version && acknowledged.name === item.manifest.name && acknowledged.version === item.manifest.version && acknowledged.integrity === receipt.integrity, 'NPM_RUNTIME_PUBLISH_ACKNOWLEDGEMENT');
+        console.log(JSON.stringify({phase:'npm-runtime-npm-publish', version:item.manifest.version, elapsedMs:Date.now()-npmStarted}));
       } catch (error) {
         const observed = await registry.manifest(item.manifest.version);
         if (!observed) throw error;
         need(observed.dist.integrity === receipt.integrity, 'NPM_RUNTIME_PUBLIC_INTEGRITY');
         if (context.staging) require('./npm-package-release.cjs').registryMetadata({versions: {[observed.version]: observed}}, item.manifest, {integrity: receipt.integrity}, null);
       }
+      const receiptStarted = Date.now();
       const accepted = Buffer.from(json({version: item.manifest.version, integrity: receipt.integrity, accepted: true}));
       if (process.platform === 'win32') {
         require('./customer-controller-windows-custody.cjs').replacePrivateWindowsReceipt(intentFile, held?.sha256 ?? sha(intentBytes), accepted);
@@ -581,7 +605,7 @@ async function publishPackage(item, context, token, native, deferReadback = fals
         need(current?.sha256 === (held?.sha256 ?? sha(intentBytes)), 'NPM_RUNTIME_UPLOAD_UNCERTAIN');
         files.replace(intentFile, accepted, current);
       }
-      console.log(JSON.stringify({phase: 'npm-runtime-acknowledged', version: item.manifest.version, integrity: receipt.integrity}));
+      console.log(JSON.stringify({phase: 'npm-runtime-acknowledged', version: item.manifest.version, integrity: receipt.integrity, receiptMs:Date.now()-receiptStarted}));
     }
     const published = {version: item.manifest.version, integrity: receipt.integrity};
     // Native acceptance is durable, but it is not public visibility. Runtime
