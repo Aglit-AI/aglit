@@ -6,6 +6,7 @@ import { getRuntimeAPI } from '../../../api/runtime-api';
 import { Dialog } from '../../Dialog';
 import { PhoneFolderSyncSettings } from '../../settings/PhoneFolderSyncSettings';
 import { ProjectSyncStatus } from '../../settings/ProjectSyncStatus';
+import { DevSwarmReview } from './DevSwarmReview';
 import { projectName } from './projectDirectory';
 
 const button = 'rounded-lg border border-neutral-200 px-3 py-2 text-xs text-neutral-900 disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-neutral-500';
@@ -24,6 +25,8 @@ export function ProjectSyncDialog(props: Props) {
 function ConnectedProjectSyncDialog({ employeeId, teamId, teamName, path, onClose, onSaved }: Props) {
   const [settings, setSettings] = useState<RuntimeApi.FolderSyncSettings>();
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
+  const [showReview, setShowReview] = useState(true);
+  const showSyncStatus = useCallback(() => setShowReview(false), []);
   const [confirmRemoval,setConfirmRemoval]=useState(false);
   const lifetime = useRef(new AbortController());
   const load = useCallback(async (signal: AbortSignal) => {
@@ -70,6 +73,15 @@ function ConnectedProjectSyncDialog({ employeeId, teamId, teamName, path, onClos
     } catch (failure) { if (!signal.aborted) setError(failure instanceof Error ? failure.message : 'Couldn’t synchronize this project.'); }
     finally { if (!signal.aborted) setBusy(false); }
   };
+  if (!settings && !error) {
+    return <Dialog isOpen onClose={onClose} title={projectName(path)} showHeaderIcon={false} maxWidth="3xl">
+      <p role="status" className="text-xs text-neutral-600">Loading project…</p>
+    </Dialog>;
+  }
+  if (showReview && folder?.enabled && folder.account_group_id) {
+    return <DevSwarmReview employeeId={employeeId} teamId={teamId} path={path}
+      name={folder.name} onClose={onClose} onUnavailable={showSyncStatus} />;
+  }
   return <Dialog isOpen onClose={() => { if (!busy) onClose(); }} title={`Sync ${projectName(path)} for ${teamName || 'this team'}`} maxWidth="lg"
     description="Registered projects sync automatically across this team’s devices. Remove a project to stop syncing it. File additions, edits and deletions sync both ways while your devices are connected and Aglit is running.">
     <div className="space-y-4 text-neutral-900" aria-busy={busy}>

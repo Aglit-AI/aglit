@@ -1,0 +1,131 @@
+import { useEffect, useState } from 'react';
+import { ArrowUpRight, GitPullRequest, Play } from 'lucide-react';
+import { p1_systemTools } from '../../../generated/tool-client';
+import { Dialog } from '../../Dialog';
+import { openExpandableMediaDialog } from '../../shared/ExpandableSecureMedia';
+import { SplitDiffPreview } from '../live-stream/SplitDiffPreview';
+
+type Props = {
+  employeeId: string;
+  teamId?: string;
+  path: string;
+  name: string;
+  onClose(): void;
+  onUnavailable(): void;
+};
+
+async function loadReview({ employeeId, teamId, path }: Pick<Props, 'employeeId' | 'teamId' | 'path'>, commit?: string) {
+  const result = await p1_systemTools.system({
+    action: 'review_dev_swarm',
+    employee_id: employeeId,
+    path,
+    ...(teamId ? { team_id: teamId } : {}),
+    ...(commit ? { commit_sha: commit } : {}),
+  }, 'UI: Read dev swarm changes', {
+    employeeId, userInitiated: true, source: 'user', userHidden: true, persistExecution: false,
+  });
+  if (!result.success) throw Error('Could not load the dev swarm PR.');
+  return result.data && 'swarm_review' in result.data ? result.data.swarm_review : undefined;
+}
+
+type Review = NonNullable<Awaited<ReturnType<typeof loadReview>>>;
+
+export function DevSwarmReview(props: Props) {
+  const { employeeId, teamId, path, name, onClose, onUnavailable } = props;
+  const [revision, setRevision] = useState('');
+  const [retry, setRetry] = useState(0);
+  const [loaded, setLoaded] = useState<{ revision: string; review: Review }>();
+  const [error, setError] = useState(false);
+
+  useEffect(() => {
+    let current = true;
+    setError(false);
+    void loadReview({ employeeId, teamId, path }, revision || undefined)
+      .then(review => {
+        if (!current) return;
+        if (!review) onUnavailable();
+        else setLoaded({ revision, review });
+      })
+      .catch(() => { if (current) setError(true); });
+    return () => { current = false; };
+  }, [employeeId, teamId, path, onUnavailable, revision, retry]);
+
+  const review = loaded?.review;
+  const pending = loaded?.revision !== revision && !error;
+  const commits = review?.commits.filter(commit => !revision || commit.sha === revision) ?? [];
+  return (
+    <Dialog isOpen onClose={onClose} title={name} showHeaderIcon={false} maxWidth="3xl"
+      headerContent={<div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-200 px-4 py-3 pr-12">
+        <h2 className="break-words text-base font-semibold text-neutral-950">{name}</h2>
+        {review && <a href={review.url} target="_blank" rel="noreferrer"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 px-3 py-2 text-xs font-semibold">
+            <GitPullRequest size={14} /> GitHub PR #{review.number} <ArrowUpRight size={12} />
+          </a>}
+      </div>}>
+      <div className="space-y-4 text-neutral-900">
+        {review && <div className="max-w-md">
+          <label className="grid min-w-0 flex-1 basis-60 gap-1 text-xs font-semibold">
+            Review scope
+            <select value={revision} onChange={event => setRevision(event.target.value)}
+              className="w-full truncate rounded-lg border border-neutral-200 bg-white px-3 py-2 text-sm font-normal">
+              <option value="">All changes</option>
+              <optgroup label="Commits · newest first">
+                {review.commits.map(commit => <option key={commit.sha} value={commit.sha}>
+                  {commit.sha.slice(0, 7)} · {commit.title}
+                </option>)}
+              </optgroup>
+            </select>
+          </label>
+        </div>}
+        {pending && <p role="status" className="text-xs text-neutral-600">Loading changes…</p>}
+        {error && <div role="alert" className="flex flex-wrap items-center gap-3 text-xs">
+          <p>Couldn’t load the dev swarm PR.</p>
+          <button className="underline" onClick={() => setRetry(value => value + 1)}>Retry</button>
+          <button className="underline" onClick={onUnavailable}>Sync status</button>
+        </div>}
+        {review && !pending && !error && <>
+          <section aria-label="Commits" className="space-y-2">
+            <h3 className="text-sm font-semibold">Commits <span className="font-normal text-neutral-500">{commits.length}</span></h3>
+            {commits.map(commit => <article key={commit.sha} className="space-y-2 rounded-lg border border-neutral-200 p-3 text-xs">
+              <p className="break-words font-semibold">{commit.title}</p>
+              <p className="flex flex-wrap gap-x-2 text-neutral-600">
+                <code>{commit.sha.slice(0, 7)}</code>
+                {commit.chat_url && <a href={commit.chat_url} target="_blank" rel="noreferrer" className="underline">Open chat</a>}
+                {commit.comment_url && <a href={commit.comment_url} target="_blank" rel="noreferrer" className="underline">PR comment</a>}
+              </p>
+              {commit.proofs.length > 0 && <ul aria-label="Todo proof" className="flex flex-wrap gap-2">
+                {commit.proofs.map(proof => <li key={proof.url}>
+                  <button type="button" title={proof.title}
+                    onClick={() => openExpandableMediaDialog({ src: proof.url, kind: proof.kind, title: proof.title })}
+                    className="flex max-w-56 items-center gap-2 rounded-md border border-neutral-200 bg-neutral-50 p-1.5 text-left hover:bg-neutral-100">
+                    {proof.kind === 'image'
+                      ? <img src={proof.url} alt="" referrerPolicy="no-referrer" loading="lazy"
+                          className="h-9 w-14 shrink-0 rounded object-cover" />
+                      : <span className="flex h-9 w-14 shrink-0 items-center justify-center rounded bg-neutral-200"><Play size={14} /></span>}
+                    <span className="truncate pr-1">{proof.title}</span>
+                  </button>
+                </li>)}
+              </ul>}
+            </article>)}
+          </section>
+          <section aria-label="Files changed" className="space-y-2">
+            <h3 className="text-sm font-semibold">Files changed <span className="font-normal text-neutral-500">{review.files.length}</span></h3>
+            {review.files_limited && <p className="text-xs text-neutral-600">Showing the first {review.files.length} files. Open the PR to review the rest.</p>}
+            <div key={revision} className="divide-y divide-neutral-200 rounded-lg border border-neutral-200">
+              {review.files.map(file => <details key={file.path}>
+                <summary className="cursor-pointer break-all px-3 py-2 text-xs">
+                  {file.path}{' '}
+                  <span className="font-mono text-emerald-700">+{file.additions}</span>{' '}
+                  <span className="font-mono text-rose-700">−{file.deletions}</span>
+                </summary>
+                <div className="px-3 pb-3">
+                  {file.patch ? <SplitDiffPreview diffText={file.patch} /> : <p className="text-xs text-neutral-600">Open the PR to see this file.</p>}
+                </div>
+              </details>)}
+            </div>
+          </section>
+        </>}
+      </div>
+    </Dialog>
+  );
+}

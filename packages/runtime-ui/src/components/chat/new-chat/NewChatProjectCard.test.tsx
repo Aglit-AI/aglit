@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { NewChatProjectCard } from './NewChatProjectCard';
 jest.mock('../../../generated/tool-client', () => ({ p1_systemTools: { system: async () => ({ success: false }) } }));
+jest.mock('./useProjectEmployeeIdentity', () => ({ useProjectEmployeeIdentity: (id: string) => id }));
 jest.mock('./ProjectDirectoryPicker', () => ({ ProjectDirectoryPicker: ({ onClose }: { onClose(): void }) =>
   <div role="dialog"><button onClick={onClose}>Close project</button><input aria-label="Directory" /></div> }));
 jest.mock('./ProjectSyncDialog', () => ({ ProjectSyncDialog: ({ onClose }: { onClose(): void }) =>
@@ -10,7 +11,7 @@ it('Project and Sync controls and dialog buttons preserve existing typing focus'
     disabled={false} onSelect={() => {}} onOpenChange={() => {}} /></>);
   await act(async () => {});
   const input = screen.getByLabelText('Composer'); input.focus();
-  for (const [name, close] of [['Select project folder', 'Close project'], ['Manage team project sync', 'Close sync']]) {
+  for (const [name, close] of [['Select project folder', 'Close project'], ['Project status', 'Close sync']]) {
     const button = screen.getByRole('button', { name });
     expect(fireEvent.mouseDown(button)).toBe(false);
     fireEvent.click(button);
