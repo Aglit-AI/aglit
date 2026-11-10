@@ -11,7 +11,7 @@ it('Project and Sync controls and dialog buttons preserve existing typing focus'
     disabled={false} onSelect={() => {}} onOpenChange={() => {}} /></>);
   await act(async () => {});
   const input = screen.getByLabelText('Composer'); input.focus();
-  for (const [name, close] of [['Select project folder', 'Close project'], ['Project status', 'Close sync']]) {
+  for (const [name, close] of [['Select project folder', 'Close project'], ['Dev Swarm Review', 'Close sync']]) {
     const button = screen.getByRole('button', { name });
     expect(fireEvent.mouseDown(button)).toBe(false);
     fireEvent.click(button);
