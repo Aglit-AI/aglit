@@ -297,10 +297,23 @@ function splitArchive(archive, runtime, directory, staging = false) {
   const digest = crypto.createHash('sha256'), digest512 = crypto.createHash('sha512'), buffer = Buffer.alloc(1024 ** 2); let position = 0;
   try {
     need(stamp(fs.fstatSync(fd, {bigint: true})) === stamp(before), 'NPM_RUNTIME_ARCHIVE_CHANGED');
+    const partCount = Math.ceil(Number(before.size) / (64 * 1024 ** 2));
+    const batchWindows = process.platform === 'win32';
+    if (batchWindows) {
+      const directories = [];
+      for (let index = 0; index < partCount; index++) {
+        const output = path.join(directory, 'part-' + String(index).padStart(2, '0'));
+        directories.push(output, path.join(output, 'runtime'));
+      }
+      const output = path.join(directory, 'descriptor');
+      directories.push(output, path.join(output, 'runtime'));
+      require('./customer-controller-windows-custody.cjs').createPrivateWindowsDirectories(directories);
+    }
     for (let index = 0; position < Number(before.size); index++) {
       need(index < 32, 'NPM_RUNTIME_PART_BUDGET');
       const suffix = String(index).padStart(2, '0'), version = contract.runtimeVersion(runtime.version, runtime.platform, staging ? runtime.sourceCommit : undefined, runtime.aglitDesktopEnvironment) + '.part-' + suffix;
-      const output = path.join(directory, 'part-' + suffix); files.exclusiveDirectory(output); files.exclusiveDirectory(path.join(output, 'runtime'));
+      const output = path.join(directory, 'part-' + suffix);
+      if (!batchWindows) { files.exclusiveDirectory(output); files.exclusiveDirectory(path.join(output, 'runtime')); }
       const file = path.join(output, 'runtime/part.bin'), target = fs.openSync(file, 'wx', 0o644);
       const part256 = crypto.createHash('sha256'), part512 = crypto.createHash('sha512'); let size = 0;
       try {
@@ -320,7 +333,7 @@ function splitArchive(archive, runtime, directory, staging = false) {
     need(stamp(before) === stamp(fs.fstatSync(fd, {bigint: true})) && stamp(before) === stamp(fs.lstatSync(archive, {bigint: true})), 'NPM_RUNTIME_ARCHIVE_CHANGED');
   } finally { fs.closeSync(fd); }
   contract.descriptor(descriptor);
-  const output = path.join(directory, 'descriptor'); files.exclusiveDirectory(output);
+  const output = path.join(directory, 'descriptor'); if (process.platform !== 'win32') files.exclusiveDirectory(output);
   const dependencies = Object.fromEntries(descriptor.chunks.map(part => [part.installName, 'npm:@aglit-ai/cli@' + part.version]));
   const version = contract.runtimeVersion(runtime.version, runtime.platform, staging ? runtime.sourceCommit : undefined, runtime.aglitDesktopEnvironment);
   const content = payload(output, 'runtime/desktop-runtime.json', Buffer.from(json(descriptor)));
