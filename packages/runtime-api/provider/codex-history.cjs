@@ -111,6 +111,22 @@ class CodexHistory {
   async read(threadId, options = {}) {
     string(threadId, 'thread ID');
     const input = page(options);
+    const seen = new Set(input.cursor ? [input.cursor] : []);
+    // Native cursors page over all events. Give a message read a bounded chance
+    // to get past consecutive pages of tool calls and reasoning.
+    let result;
+    for (let scanned = 0; scanned < 8; scanned++) {
+      result = await this.#readPage(threadId, input);
+      const next = result.nextCursor;
+      if (next && seen.has(next)) throw new Error('Native message history cursor did not advance');
+      if (result.conversation.messages.length || !next) return result;
+      seen.add(next);
+      input.cursor = next;
+    }
+    return result;
+  }
+
+  async #readPage(threadId, input) {
     let { thread } = await this.adapter.readThread(threadId);
     let items;
     let nativeTimeline = false;
