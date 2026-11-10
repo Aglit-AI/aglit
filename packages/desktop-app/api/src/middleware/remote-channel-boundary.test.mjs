@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createPublicKey, generateKeyPairSync } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createRequire, stripTypeScriptTypes } from 'node:module';
 import { Duplex } from 'node:stream';
@@ -11,7 +12,7 @@ const {requireAuthenticatedRemoteChannel}=load('./remote-channel-admission.ts',{
  getAuthenticatedRemoteChannel:req=>channels.has(req)?{kind:'viewer'}:undefined,
  authenticateTeamEnrollmentBroadcast:async()=>false,
  authenticateNativePipelineChannel:async()=>false,
- authenticateEmployeeTaskDelegation:async()=>false,
+ authenticateAccountFolderExchange:async()=>false,
  requireTwoFactorSession:async(req,res,next)=>{if(req.headers['x-test-proof']==='valid'){channels.add(req);next();}else res.status(401).json({error:'channel_required'});},
 },'requireAuthenticatedRemoteChannel');
 const {mountRemoteChannelBoundary}=load('./remote-channel-boundary.ts',{Router:express.Router,requireAuthenticatedRemoteChannel},'mountRemoteChannelBoundary');
@@ -79,4 +80,48 @@ test('actual loopback alias gate rejects forged host/forwarding claims without l
  for(const [peer,host,secret,expected] of [['127.0.0.1','localhost',undefined,false],['127.0.0.1','localhost','valid',true],['10.0.0.5','localhost','valid',false],['127.0.0.1','tunnel.invalid','valid',false]]){
   let entered=false;mount(()=>{entered=true;})({socket:{remoteAddress:peer},headers:{host,'x-forwarded-host':'localhost','x-local-sdk':secret}}, {},()=>{});assert.equal(entered,expected);
  }
+});
+
+
+test('the legacy resource resolver skips an admitted sealed Pipeline request only',async()=>{
+ const native=new WeakSet();
+ const server=readFileSync(new URL('../remote-access-server.ts',import.meta.url),'utf8');
+ const start=server.indexOf('  const requireApiKey ='),end=server.indexOf('  const { staticRouter:',start);
+ const handler=new Function('getVerifiedRemoteWorkerEmail','getAuthenticatedNativePipelineRequest','isRemoteAccessAuthPath','REMOTE_ACCESS_API_PREFIX','hasRemoteOwnerContext','container','RemoteAccessAssetsServer',
+   `${stripTypeScriptTypes(server.slice(start,end))};return requireApiKey;`)(
+   ()=>null,req=>native.has(req)?{}:undefined,()=>false,'/remote-access/api',()=>false,
+   {resolve:()=>({getInstalledEmployee:async()=>({id:'employee'})})},
+   {loadChatResources:async()=>{throw Error('legacy resolver reached');}});
+ const admitted={method:'POST',baseUrl:'/remote-access/api',path:'/pipelines/native/receipts',headers:{},resolvedAgent:{employeeId:'employee'}};
+ const unverified={...admitted};
+ native.add(admitted);
+ let continued=0;
+ const next=()=>{continued++;};
+ const response={statusCode:200,status(code){this.statusCode=code;return this;},json(){}};
+ await handler(admitted,response,next);
+ assert.equal(continued,1);
+ const warn=console.error;
+ try {console.error=()=>{};await handler(unverified,response,next);} finally {console.error=warn;}
+ assert.equal(response.statusCode,500);
+ assert.equal(continued,1);
+});
+
+
+test('the discovered private worker key is scoped behind an explicit account selection',()=>{
+ const source=readFileSync(new URL('../utils/remote-worker-identity.ts',import.meta.url),'utf8');
+ const start=source.indexOf('let defaultPrivateWorkerIdentityPublicKey:');
+ const end=source.indexOf('function verifyPayloadWithWorkerKeys',start);
+ let selected={origin:null};
+ const {setDefaultPrivateWorkerIdentityPublicKey,remoteWorkerIdentityPublicKeys}=new Function(
+   'readAccountServerSelection','createPublicKey','REMOTE_WORKER_IDENTITY_PUBLIC_KEY','WORKER_IDENTITY_PUBLIC_KEY_ENV',
+   `${stripTypeScriptTypes(source.slice(start,end)).replace(/\bexport /g,'')};return {setDefaultPrivateWorkerIdentityPublicKey,remoteWorkerIdentityPublicKeys};`
+ )(()=>selected,createPublicKey,'hosted-key','AGLIT_TEST_PRIVATE_WORKER_KEY_UNSET');
+ assert.deepEqual(remoteWorkerIdentityPublicKeys(),['hosted-key']);
+ assert.throws(()=>setDefaultPrivateWorkerIdentityPublicKey('malformed'));
+ const {publicKey}=generateKeyPairSync('rsa',{modulusLength:2048});
+ const key=publicKey.export({format:'der',type:'spki'}).toString('base64');
+ setDefaultPrivateWorkerIdentityPublicKey(key);
+ assert.deepEqual(remoteWorkerIdentityPublicKeys(),[key]);
+ selected={origin:'https://other.example',workerIdentityPublicKey:'explicit-key'};
+ assert.deepEqual(remoteWorkerIdentityPublicKeys(),['explicit-key']);
 });
