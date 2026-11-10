@@ -138,6 +138,7 @@ function project(device: Device, pipeline: Json, run?: Json, expectedEpoch = epo
     }
   }
   const steps = nodes.map((node: Json) => ({ id: node.key, name: node.name,
+    ...(node.employeeId ? { employeeId: node.employeeId } : {}), ...(node.platform ? { platform: node.platform } : {}),
     ...(node.manualApproval === true ? { manualApproval: true } : {}),
     ...(node.agent ? { agent: node.agent } : { script: node.command }) }));
   const stages = nodes.filter((node: Json) => !node.workflow).map((node: Json) => ({
@@ -155,6 +156,8 @@ function project(device: Device, pipeline: Json, run?: Json, expectedEpoch = epo
   const savedAttempts = (run?.commands || []).flatMap((command: Json) =>
     command.attempts.map((attempt: Json, index: number) => {
       attempts.set(attempt.id, { device, pipeline, run: run!, command });
+      const runner = isPipelineDeviceId(attempt.runner?.deviceId) ? attempt.runner.deviceId : undefined;
+      const runnerName = catalog?.devices.find(entry => entry.deviceId === runner)?.name;
       return { id: attempt.id, runId: run!.id, stepId: command.key, attempt: index + 1,
         status: attempt.historicalOnly && attempt.closureConfirmed !== true ? 'unknown' : state(attempt.status),
         closureConfirmed: attempt.closureConfirmed === true,
@@ -163,6 +166,7 @@ function project(device: Device, pipeline: Json, run?: Json, expectedEpoch = epo
         exitCode: attempt.exitCode ?? null, signal: attempt.signal ?? null,
         startedAt: attempt.startedAt || null, completedAt: attempt.completedAt || null,
         logRef: attempt.id,
+        ...(runner ? { runner: { deviceId: runner, ...(runnerName ? { name: runnerName.slice(0, 160) } : {}) } } : {}),
         ...(typeof attempt.resultPreview === 'string' && attempt.resultPreview.length <= 500
           ? { resultPreview: attempt.resultPreview, resultTruncated: attempt.resultTruncated === true } : {}),
         ...(attemptError(attempt) ? { error: attemptError(attempt) } : {}), ...(attempt.task ? { task: taskReference(attempt.task) } : {}) };
