@@ -101,7 +101,7 @@ export function SessionParticipantsTab({ sessionId, employeeId, deviceId, taskId
         <p className="mt-1 text-xs text-neutral-500">Invite people by email so they can open and reply in this same chat.</p>
       </header>
       <form noValidate onSubmit={event => { event.preventDefault(); addParticipant(); }} className="flex gap-2">
-        <input type="email" aria-label="Participant email" placeholder="allen@aglit.ai" value={email}
+        <input type="email" aria-label="Participant email" placeholder="Email address" value={email}
           onChange={event => { setEmail(event.target.value); setError(''); }} disabled={busy || !conversation}
           className="h-10 min-w-0 flex-1 rounded-lg border border-neutral-300 bg-neutral-50 px-3 text-xs text-neutral-950 focus:border-neutral-950 focus:outline-none focus:ring-2 focus:ring-neutral-950/20 disabled:opacity-50" />
         <button type="submit" disabled={busy || !conversation} aria-label="Add participant"
