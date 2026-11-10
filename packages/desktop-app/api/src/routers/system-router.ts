@@ -1,5 +1,5 @@
 import { broadcastClientKeyRevocation, pendingClientKeyRevocations } from '../services/remote/device-trust-revocation';
-import { UserOAuthRouter } from './user-oauth-router';
+import { requireApplicationAuthorization } from '../services/user/account-server-service';
 import { consumeLocalSettingsApproval } from '../services/sdk/local-settings-approval';
 import { registerComputerUseAccessControl } from '../services/sdk/computer-use-control';
 import { readRemoteDeviceIdentity } from '../services/remote/remote-device-identity';
@@ -316,47 +316,15 @@ export function createSystemRouter(
   const resolveAnywhereAccessSession = async (): Promise<{
     userId: string;
     email: string;
-    accessToken: string | null;
   }> => {
     const storageManager =
       deps?.storageManager || container.resolve<FileStorageManager>('FileStorageManager');
-    const accessToken = await UserOAuthRouter.getAccessTokenAndRefreshIfExpired(storageManager);
-    const unifiedStorage = await storageManager.get<UnifiedOAuthStorage>(
-      OAuthStorageHelper.STORAGE_KEY,
-      'sessions'
-    );
-
-    if (
-      !unifiedStorage ||
-      !unifiedStorage.userSessions ||
-      Object.keys(unifiedStorage.userSessions).length === 0
-    ) {
-      throw new Error('AUTHENTICATION_REQUIRED');
-    }
-
-    const mostRecentSession = OAuthStorageHelper.getExplicitCurrentSession(unifiedStorage);
-    if (!accessToken || !mostRecentSession?.user?.id || !mostRecentSession.user.email ||
-        mostRecentSession.tokens?.accessToken !== accessToken ||
-        !Number.isFinite(Date.parse(mostRecentSession.tokens.expiresAt)) ||
-        Date.parse(mostRecentSession.tokens.expiresAt) <= Date.now() ||
-        !Number.isFinite(Date.parse(mostRecentSession.session.expiresAt)) ||
-        Date.parse(mostRecentSession.session.expiresAt) <= Date.now()) {
-      throw new Error('AUTHENTICATION_REQUIRED');
-    }
-
-    return {
-      userId: mostRecentSession.user.id,
-      email: mostRecentSession.user.email ?? '',
-      accessToken:
-        typeof mostRecentSession.tokens?.accessToken === 'string'
-          ? mostRecentSession.tokens.accessToken
-          : null,
-    };
+    const {session} = await requireApplicationAuthorization(storageManager);
+    return {userId: session.user.id, email: session.user.email};
   };
 
   const resolveAnywhereAccessEntitlement = async (
-    userId: string,
-    _accessToken: string | null
+    userId: string
   ): Promise<{
     eligible: boolean;
     hasPaidPlan: boolean;
@@ -1885,7 +1853,7 @@ export function createSystemRouter(
         } catch (sessionError) {
           return res.status(401).json({
             success: false,
-            error: 'Not authenticated. Please sign in first.',
+            error: 'Aglit account session expired. Sign in again.',
           });
         }
 
@@ -1943,10 +1911,7 @@ export function createSystemRouter(
         });
       }
 
-      const entitlement = await resolveAnywhereAccessEntitlement(
-        session.userId,
-        session.accessToken
-      );
+      const entitlement = await resolveAnywhereAccessEntitlement(session.userId);
       res.json({
         success: true,
         ...entitlement,
@@ -1991,10 +1956,7 @@ export function createSystemRouter(
       }
 
       const userService = container.resolve(UserInformationService);
-      const entitlementBefore = await resolveAnywhereAccessEntitlement(
-        session.userId,
-        session.accessToken
-      );
+      const entitlementBefore = await resolveAnywhereAccessEntitlement(session.userId);
       let claimed = false;
 
       if (!entitlementBefore.hasPaidPlan && !entitlementBefore.hasActiveShareUnlock) {
@@ -2046,10 +2008,7 @@ export function createSystemRouter(
         claimed = claimResult.created;
       }
 
-      const entitlement = await resolveAnywhereAccessEntitlement(
-        session.userId,
-        session.accessToken
-      );
+      const entitlement = await resolveAnywhereAccessEntitlement(session.userId);
       if (!entitlement.eligible) {
         return res.status(403).json({
           success: false,

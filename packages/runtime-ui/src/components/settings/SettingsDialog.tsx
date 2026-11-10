@@ -2231,7 +2231,10 @@ export const SettingsDialog = memo(function SettingsDialog({
         return (
           <div className="space-y-6">
 
-            <AnywhereAccessSettings onChange={setBuilderAccessEnabled} />
+            <AnywhereAccessSettings onChange={setBuilderAccessEnabled} onSignInRequired={async () => {
+              await checkAuth();
+              setIsLoginDialogOpen(true);
+            }} />
             <RemoteAccessDevices />
           </div>
         );

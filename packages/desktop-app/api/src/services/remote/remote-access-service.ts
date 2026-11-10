@@ -4603,9 +4603,15 @@ export class RemoteAccessService extends EventEmitter {
     let publicApiCsrfToken: string | null = null;
     let desktopOAuthSessionId: string | null = null;
     let bearerAccessToken: string | undefined;
-    let oauthProvider: UserOAuthSession['user']['provider'] | null = null;
 
-    try {
+    const computerUse = process.argv.includes('--computer-use');
+    if (computerUse) {
+      const {requireApplicationAuthorization} = await import('../user/account-server-service');
+      const {origin, credentials} = await requireApplicationAuthorization(this.storageManager);
+      if (new URL(url).origin !== origin) throw Error('Aglit account server does not match the remote access server');
+      publicApiSessionId = credentials.sessionId;
+      publicApiCsrfToken = credentials.csrfToken;
+    } else try {
       try {
         unifiedStorage =
           (await this.storageManager.get<UnifiedOAuthStorage>(
@@ -4623,7 +4629,6 @@ export class RemoteAccessService extends EventEmitter {
       desktopOAuthSessionId = activeSession?.sessionId ?? null;
       publicApiSessionId = publicApiSession?.sessionId?.trim() || null;
       publicApiCsrfToken = publicApiSession?.csrfToken?.trim() || null;
-      oauthProvider = activeSession?.user?.provider ?? null;
 
       // Use instance access token if provided, otherwise try to get persisted token
       bearerAccessToken = this.accessToken;
@@ -4713,7 +4718,7 @@ export class RemoteAccessService extends EventEmitter {
 
     verboseLog(`🔗 [Worker] Response status: ${response.status} ${response.statusText}`);
 
-    if (response.status === 401 && initialAuthMode === 'cookie' && publicApiSessionId) {
+    if (!computerUse && response.status === 401 && initialAuthMode === 'cookie' && publicApiSessionId) {
       await clearStoredPublicApiSession();
       if (bearerAccessToken) {
         verboseLog(
