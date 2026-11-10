@@ -6,7 +6,7 @@ const {Miniflare,Log,LogLevel,Response:RelayResponse,WebSocketPair,fetch:relayFe
 const {createRelay}=require('./relay-server.cjs');
 const {connectDevice}=require('./relay-connector.cjs');
 const {parse}=require('dotenv');
-const {deploymentPolicy,validateDeploymentEnvironment}=require('../../public-api/src/auth/deployment.ts');
+const {deploymentPolicy,secureAuthUrl,validateDeploymentEnvironment}=require('../../public-api/src/auth/deployment.ts');
 const {accountAuthProviders}=require('../../public-api/src/auth/provider-spi.ts');
 const {readPrivate,privateDirectory,createPrivate}=require('./private-files.cjs');
 const {verifyLicense}=require('./license.cjs');
@@ -20,10 +20,16 @@ async function main(){
  if(command==='connect'){if(positionals.length!==1||!values.config||Object.keys(values).some(k=>k!=='config'))throw Error('server_arguments_required');await connectDevice(values.config);return;}
  if(positionals.length!==1||!['start','check'].includes(command)||!values.config||!values['state-dir'])throw Error('server_arguments_required');
  const source=JSON.parse(fs.readFileSync(path.resolve(values.config),'utf8'));
- if(!source||Object.keys(source).some(k=>!['publicOrigin','port','deviceTransport','deviceApiOrigin','allowLoopbackHttp','allowedLoginDomains','authProviders','clientOrigins','loginReporting','builtinAuth','billing','environment','tailscaleOrigins'].includes(k))||typeof source.publicOrigin!=='string'||!Number.isSafeInteger(source.port)||source.port<1024||source.port>65535||source.allowLoopbackHttp!==undefined&&typeof source.allowLoopbackHttp!=='boolean'||!Array.isArray(source.authProviders)||!Array.isArray(source.allowedLoginDomains)||source.allowedLoginDomains.some(d=>typeof d!=='string'))throw Error('invalid_server_config');
- const relayEnabled=source.deviceTransport===undefined||source.deviceTransport==='relay';
- if(!relayEnabled&&!['public','tailscale'].includes(source.deviceTransport)||source.deviceTransport==='public'&&typeof source.deviceApiOrigin!=='string')throw Error('invalid_device_ingress');
- const origin=new URL(source.publicOrigin);
+ if(!source||Object.keys(source).some(k=>!['publicOrigin','port','deviceTransport','deviceApiOrigin','allowLoopbackHttp','allowedLoginDomains','authProviders','clientOrigins','loginReporting','builtinAuth','billing','environment','tailscaleOrigins'].includes(k))||!Number.isSafeInteger(source.port)||source.port<1024||source.port>65535||source.allowLoopbackHttp!==undefined&&typeof source.allowLoopbackHttp!=='boolean'||!Array.isArray(source.authProviders)||!Array.isArray(source.allowedLoginDomains)||source.allowedLoginDomains.some(d=>typeof d!=='string'))throw Error('invalid_server_config');
+ source.publicOrigin=process.env.AGLIT_APP_ORIGIN??source.publicOrigin;
+ if(source.deviceTransport!==undefined&&!['relay','public','tailscale'].includes(source.deviceTransport))throw Error('invalid_device_ingress');
+ const provider=process.env.AGLIT_DEVICE_TRANSPORT_PROVIDER??
+  (source.deviceTransport==='public'?'custom':source.deviceTransport??'relay');
+ if(!['relay','tailscale','cloudflare','custom'].includes(provider))throw Error('invalid_device_ingress');
+ const relayEnabled=provider==='relay';
+ if(['cloudflare','custom'].includes(provider)&&typeof source.deviceApiOrigin!=='string')throw Error('invalid_device_ingress');
+ let origin;
+ try{origin=secureAuthUrl(source.publicOrigin,source.allowLoopbackHttp===true);}catch{throw Error('invalid_server_origin');}
  if(origin.origin!==source.publicOrigin||origin.username||origin.password)throw Error('invalid_server_origin');
  const packageRoot=path.resolve(__dirname,'..');
  function sensitivePath(file){const full=path.resolve(file);if(full===packageRoot||full.startsWith(packageRoot+path.sep))throw Error('sensitive_path_in_package_or_checkout');let current=path.dirname(full);for(;;){if(fs.existsSync(path.join(current,'.git')))throw Error('sensitive_path_in_package_or_checkout');const next=path.dirname(current);if(next===current)break;current=next;}return full;}
@@ -32,13 +38,23 @@ async function main(){
  const vars={AGLIT_DEPLOYMENT_MODE:'self-hosted',AGLIT_BILLING_PROVIDER:'disabled',AGLIT_APP_ORIGIN:source.publicOrigin,AGLIT_AUTH_ALLOW_LOOPBACK_HTTP:source.allowLoopbackHttp?'1':'0',AGLIT_SELF_HOSTED_LOGIN_DOMAINS:source.allowedLoginDomains.join(','),AGLIT_AUTH_PROVIDERS:JSON.stringify(source.authProviders),DOMAIN_NAME:origin.hostname,ENVIRONMENT:origin.protocol==='https:'?'production':'development',AGLIT_DEVICE_TRANSPORT:'public',AGLIT_DATADOG_LOGS_ENABLED:'0',AGLIT_DATADOG_METRICS_ENABLED:'0'};
  const configured=providerSettings(source);Object.assign(vars,configured.vars);
  if(source.environment!==undefined){if(!['production','staging','development'].includes(source.environment))throw Error('invalid_server_config');vars.ENVIRONMENT=source.environment;}
+ vars.AGLIT_DEVICE_TRANSPORT_PROVIDER=provider;
  const classification=JSON.parse(fs.readFileSync(path.join(__dirname,'build-classification.json'),'utf8'));
  if(classification.version!==1||typeof classification.qualificationOnly!=='boolean'||classification.qualificationOnly&&!['development','staging'].includes(vars.ENVIRONMENT))throw Error('invalid_server_config');
- if(source.deviceTransport==='tailscale'){
-  if(!['staging','development'].includes(vars.ENVIRONMENT)||!source.tailscaleOrigins||typeof source.tailscaleOrigins!=='object'||Array.isArray(source.tailscaleOrigins)||Object.keys(source.tailscaleOrigins).length>128)throw Error('invalid_device_ingress');
-  vars.AGLIT_DEVICE_TRANSPORT='private';vars.AGLIT_DEV_TAILSCALE_ORIGINS=source.tailscaleOrigins;
-  for(const id of Object.keys(source.tailscaleOrigins)){if(!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(id)||!developmentTailscaleOrigin(vars,id))throw Error('invalid_device_ingress');}
- }else if(source.tailscaleOrigins!==undefined)throw Error('invalid_device_ingress');
+ if(provider==='tailscale'){
+  vars.AGLIT_DEVICE_TRANSPORT='private';
+  const routes=source.tailscaleOrigins;
+  if(routes!==undefined){
+   if(!['staging','development'].includes(vars.ENVIRONMENT)||!routes||typeof routes!=='object'||Array.isArray(routes)||Object.keys(routes).length>128)throw Error('invalid_device_ingress');
+   vars.AGLIT_DEV_TAILSCALE_ORIGINS=routes;
+   for(const id of Object.keys(routes)){if(!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(id)||!developmentTailscaleOrigin(vars,id))throw Error('invalid_device_ingress');}
+  }
+  const domains=new Set(Object.values(routes??{}).map(route=>new URL(route).hostname.split('.').slice(1).join('.')));
+  const tailnet=process.env.AGLIT_TAILSCALE_DOMAIN??(domains.size===1?[...domains][0]:undefined);
+  if(tailnet!==undefined&&!/^[a-z0-9-]+\.ts\.net$/.test(tailnet)||tailnet===undefined&&!routes)throw Error('invalid_device_ingress');
+  if(tailnet)vars.AGLIT_TAILSCALE_DOMAIN=tailnet;
+  else delete vars.AGLIT_DEVICE_TRANSPORT_PROVIDER; // Legacy explicit routes without an automatic tailnet policy.
+ }else if(source.tailscaleOrigins!==undefined&&process.env.AGLIT_DEVICE_TRANSPORT_PROVIDER===undefined)throw Error('invalid_device_ingress');
  if(source.deviceApiOrigin!==undefined){if(typeof source.deviceApiOrigin!=='string'||!source.deviceApiOrigin.includes('{deviceId}'))throw Error('invalid_device_ingress');const u=new URL(source.deviceApiOrigin.replaceAll('{deviceId}','device'));if(u.username||u.password||u.search||u.hash||u.pathname!=='/'||(u.protocol!=='https:'&&!(source.allowLoopbackHttp&&u.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(u.hostname))))throw Error('invalid_device_ingress');vars.AGLIT_DEVICE_API_ORIGIN=source.deviceApiOrigin;}
  const reporting=source.loginReporting;
  if(reporting!==undefined){
@@ -86,12 +102,12 @@ async function main(){
   }});
   const bindings={...vars,...secrets,...builtinSecrets,...keys,...(license?{AGLIT_ENTERPRISE_LICENSE:license.envelope}:{})};
   const workerOptions={modules:true,modulesRoot:__dirname,compatibilityDate:manifest.compatibilityDate,compatibilityFlags:manifest.compatibilityFlags};
-  const notifications=Object.fromEntries(['AGLIT_APP_ORIGIN','DOMAIN_NAME','ENVIRONMENT','AGLIT_DEVICE_TRANSPORT','AGLIT_DEVICE_API_ORIGIN','AGLIT_DEV_TAILSCALE_ORIGINS','AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY'].filter(k=>bindings[k]!==undefined).map(k=>[k,bindings[k]]));
+  const notifications=Object.fromEntries(['AGLIT_APP_ORIGIN','DOMAIN_NAME','ENVIRONMENT','AGLIT_DEVICE_TRANSPORT','AGLIT_DEVICE_TRANSPORT_PROVIDER','AGLIT_TAILSCALE_DOMAIN','AGLIT_DEVICE_API_ORIGIN','AGLIT_DEV_TAILSCALE_ORIGINS','AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY'].filter(k=>bindings[k]!==undefined).map(k=>[k,bindings[k]]));
   mf=new Miniflare({host:'127.0.0.1',port:source.port,upstream:source.publicOrigin,cf:false,log:new Log(LogLevel.NONE),verbose:false,
    kvPersist:path.join(state,'kv'),r2Persist:path.join(state,'r2'),durableObjectsPersist:path.join(state,'do'),cachePersist:path.join(state,'cache'),
    workers:[{...workerOptions,name:'aglit-enterprise-server',scriptPath:path.join(__dirname,'worker.js'),bindings,kvNamespaces:manifest.kv,r2Buckets:manifest.r2,durableObjects:manifest.durableObjects,
     serviceBindings:{...(relayEnabled?{AGLIT_REVERSE_RELAY:request=>relay.fetch(request)}:{}),NOTIFICATION_CAPABILITIES:'aglit-enterprise-notification'}},
-    {...workerOptions,name:'aglit-enterprise-notification',scriptPath:path.join(__dirname,'notification-worker.js'),bindings:notifications}]});
+    {...workerOptions,name:'aglit-enterprise-notification',scriptPath:path.join(__dirname,'notification-worker.js'),bindings:notifications,kvNamespaces:manifest.kv.filter(name=>['SUBDOMAIN_REGISTRY','SCOPED_REMOTE_DEVICES'].includes(name))}]});
   await mf.ready;
   const notification=await mf.getWorker('aglit-enterprise-notification');
   if((await notification.fetch(source.publicOrigin+'/__server_service_probe')).status!==404)throw Error('server_configuration_incomplete');

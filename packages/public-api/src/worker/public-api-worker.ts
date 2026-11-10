@@ -306,7 +306,7 @@ const authenticateManagedDeviceApiRequest = async (
     method === 'POST' && pathname === '/api/subdomains/register-device';
   const isDeviceRelay = method === 'GET' && pathname === '/api/devices/relay' && c.env.AGLIT_DEPLOYMENT_MODE === 'self-hosted';
   const isDeviceHeartbeat = method === 'POST' && pathname === '/api/devices/heartbeat';
-  const isDeviceTransportHealth = method === 'GET' && pathname === '/api/subdomains/device-health';
+  const isDeviceTransportHealth = (method === 'GET' || method === 'POST') && pathname === '/api/subdomains/device-health';
   const isManagedEmployeeEmailAccess =
     method === 'POST' && pathname === '/api/companies/email-access';
   const isManagedModelRequest =

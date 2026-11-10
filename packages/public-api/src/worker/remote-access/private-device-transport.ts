@@ -1,9 +1,16 @@
+import type { KVNamespace } from '@cloudflare/workers-types';
+import { enrolledComputerIdentity } from '../computer-identity';
+
 /** Private routing is transport only; callers must authorize the device first. */
 export type PrivateDeviceTransportEnv = {
   ENVIRONMENT?: string;
   AGLIT_DEPLOYMENT_MODE?: string;
   AGLIT_REVERSE_RELAY?: { fetch(request: Request): Promise<Response> };
   AGLIT_DEVICE_TRANSPORT?: string;
+  AGLIT_DEVICE_TRANSPORT_PROVIDER?: 'relay' | 'cloudflare' | 'tailscale' | 'custom';
+  AGLIT_TAILSCALE_DOMAIN?: string;
+  SUBDOMAIN_REGISTRY?: KVNamespace;
+  SCOPED_REMOTE_DEVICES?: KVNamespace;
   DEV_REMOTE_ACCESS_DEVICE_ID?: string;
   DEV_REMOTE_ACCESS_ORIGIN?: string;
   /** Deployment-owned ports, never caller-provided destinations. */
@@ -27,7 +34,33 @@ export function developmentTailscaleOrigin(env: PrivateDeviceTransportEnv, devic
   return url.origin;
 }
 
+export function allowedTailscaleRoute(env: PrivateDeviceTransportEnv, value: string): string | null {
+  if (env.AGLIT_DEVICE_TRANSPORT_PROVIDER !== 'tailscale' || !env.AGLIT_TAILSCALE_DOMAIN) return null;
+  try {
+    const url = new URL(value);
+    const domain = url.hostname.slice(url.hostname.indexOf('.') + 1);
+    const port = env.ENVIRONMENT === 'development' ? '8446' : '9443';
+    if (url.origin !== value || url.protocol !== 'https:' || url.username || url.password ||
+        !/^[a-z0-9-]+\.[a-z0-9-]+\.ts\.net$/.test(url.hostname) ||
+        domain !== env.AGLIT_TAILSCALE_DOMAIN || url.port !== port) return null;
+    return url.origin;
+  } catch { return null; }
+}
+
+export const tailscaleRouteKey = (deviceId: string) => 'private-tailscale-route:' + deviceId;
+
+export async function registeredTailscaleOrigin(env: PrivateDeviceTransportEnv, deviceId: string): Promise<string | null> {
+  if (env.AGLIT_DEVICE_TRANSPORT_PROVIDER !== 'tailscale') return null;
+  const route = await env.SUBDOMAIN_REGISTRY?.get<{origin: string; fingerprint: string}>(tailscaleRouteKey(deviceId), 'json');
+  if (!route) return null;
+  const origin = allowedTailscaleRoute(env, route.origin);
+  if (!origin) return null;
+  const identity = await enrolledComputerIdentity(env, deviceId, {requireEnabled: true});
+  return identity && identity.publicKeyFingerprint === route.fingerprint ? origin : null;
+}
+
 export function permitsPrivateSshTransport(env: PrivateDeviceTransportEnv, deviceId: string): boolean {
+  if (env.AGLIT_DEVICE_TRANSPORT_PROVIDER === 'tailscale' && env.AGLIT_TAILSCALE_DOMAIN) return true;
   if (env.ENVIRONMENT === 'development' || env.ENVIRONMENT === 'staging') return developmentTailscaleOrigin(env, deviceId) !== null;
   return env.ENVIRONMENT === 'production' && usesPrivateDeviceTransport(env);
 }
@@ -93,14 +126,17 @@ export const fetchDeviceRequest = async (
     return env.AGLIT_REVERSE_RELAY.fetch(new Request(url,new Request(upstream,{headers,redirect:'manual'})));
   }
   if (isConfiguredLocalDevelopmentRequest(env, deviceId, request)) return fetch(request, options);
-  const developmentOrigin = developmentTailscaleOrigin(env, deviceId);
+  const developmentOrigin = await registeredTailscaleOrigin(env, deviceId) ?? developmentTailscaleOrigin(env, deviceId);
   if (developmentOrigin) {
     const original = new URL(request.url);
-    const destination = new URL(original.pathname + original.search, developmentOrigin);
+    const destination = new URL(developmentOrigin);
+    destination.pathname = original.pathname;
+    destination.search = original.search;
     const upstream = new Request(destination, new Request(request, options));
     const headers = new Headers(upstream.headers); headers.delete('host');
     return fetch(new Request(upstream, { headers, redirect: 'manual' }));
   }
+  if (env.AGLIT_DEVICE_TRANSPORT_PROVIDER === 'tailscale') throw Error('Private Tailscale device transport is not registered');
   if (!usesPrivateDeviceTransport(env)) return fetch(request, options);
   const bindingName = privateDeviceBindingName(deviceId);
   const bindings = env as PrivateDeviceTransportEnv & Record<string, unknown>;

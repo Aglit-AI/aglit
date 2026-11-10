@@ -594,6 +594,13 @@ export class RemoteAccessService extends EventEmitter {
   } | null = null;
   private userRemoteAccessUserId: string | null = null;
   private privateDevelopmentReachable = false;
+  private privateRoutePolicy:
+    | { origin: string; provider: 'tailscale'; tailnet: string; port: number }
+    | { origin: string; provider: 'cloudflare' | 'custom' }
+    | null = null;
+  private privateRouteStartup: Promise<string> | null = null;
+  private localTailscaleOrigin: string | null = null;
+  private privateRouteVerifiedAt = 0;
   private userRemoteAccessHeartbeat: NodeJS.Timeout | null = null;
   private userRemoteAccessRegistrationAt: number | null = null;
   private userRemoteAccessRegistrationSignature: string | null = null;
@@ -1403,6 +1410,8 @@ export class RemoteAccessService extends EventEmitter {
     const userId = await this.resolveUserRemoteAccessOwnerId();
     const systemEnabled = await this.isSystemAnywhereAccessEnabled();
     const companyOrigin=selectedAccountServerOrigin();
+    if (this.privateRoutePolicy) return {enabled: systemEnabled, tunnelUrl: systemEnabled && this.privateDevelopmentReachable
+      ? this.privateRoutePolicy.origin + '/remote-access?deviceId=' + encodeURIComponent(await this.getRegisteredDeviceId()) : null};
     if(companyOrigin && !this.privateEnvironmentOrigin())return {enabled:systemEnabled,tunnelUrl:systemEnabled&&this.companyRelay?.origin===companyOrigin&&this.companyRelay.transport.connected?companyOrigin+'/remote-access?deviceId='+encodeURIComponent(await this.getRegisteredDeviceId()):null};
     if (!systemEnabled && !this.isManagedRemoteAccessRuntime()) {
       return { enabled: false, tunnelUrl: null };
@@ -1822,6 +1831,57 @@ export class RemoteAccessService extends EventEmitter {
         url.username || url.password || url.pathname !== '/' || url.search || url.hash)
       throw new Error('Verified HTTPS Tailscale Serve origin required');
     return url.origin;
+  }
+
+  public async signPrivateRouteChallenge(origin: string, nonce: string): Promise<string | null> {
+    if (this.privateRoutePolicy?.provider !== 'tailscale' || this.localTailscaleOrigin !== origin) return null;
+    const { privateKey } = await this.getOrGenerateAppRSAKeypair();
+    return crypto.sign('RSA-SHA256', Buffer.from(JSON.stringify(['aglit-device-route-v1', origin, nonce])), privateKey).toString('base64');
+  }
+
+  private async discoverPrivateRoutePolicy(): Promise<RemoteAccessService['privateRoutePolicy']> {
+    const origin = new URL(this.managementServiceUrl).origin;
+    if (new URL(origin).protocol !== 'https:') return null;
+    const fetchImpl = await getFetch();
+    const response = await fetchImpl(origin + '/auth/providers', {
+      redirect: 'error', signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) { await response.body?.cancel(); return null; }
+    const { deviceTransport } = await response.json() as {deviceTransport?: {provider: string; tailnet: string; port: number}};
+    if (deviceTransport?.provider === 'cloudflare' || deviceTransport?.provider === 'custom')
+      return {origin, provider: deviceTransport.provider};
+    if (deviceTransport?.provider !== 'tailscale') return null;
+    if (!/^[a-z0-9-]+\.ts\.net$/.test(deviceTransport.tailnet) ||
+        ![8446, 9443].includes(deviceTransport.port)) throw Error('Invalid Tailscale policy from the selected Aglit server');
+    return { origin, provider: 'tailscale', tailnet: deviceTransport.tailnet, port: deviceTransport.port };
+  }
+
+  private async enablePrivateRouteAccess(userId: string, policy: NonNullable<RemoteAccessService['privateRoutePolicy']>): Promise<string> {
+    if (!await this.getUserRemoteAccessSetting(userId)) throw Error('Anywhere Access is disabled for this user');
+    await this.assertAnywhereAccessSubscription(userId);
+    await this.ensureRemoteChatServer();
+    await this.refreshUserRemoteAccessDevice(userId);
+    this.userRemoteAccessUserId = userId;
+    this.privateDevelopmentReachable = false;
+    const deviceId = await this.getRegisteredDeviceId();
+    if (policy.provider === 'tailscale') {
+      const {ensureTailscaleTransport} = require('../../../../shared/tailscale-private-transport.cjs');
+      const {origin} = await ensureTailscaleTransport({tailnet: policy.tailnet, port: policy.port, remotePort: this.getUserRemoteAccessTunnelPort()});
+      if (this.privateRoutePolicy?.origin !== policy.origin) throw Error('The Aglit account server changed during Tailscale setup');
+      this.localTailscaleOrigin = origin;
+      const {privateKey} = await this.getOrGenerateAppRSAKeypair();
+      const result = await signedManagedDeviceRequest({
+        baseUrl: policy.origin, path: '/api/subdomains/device-health', method: 'POST',
+        deviceId, privateKey, body: {origin}, fetchImpl: (await getFetch()) as typeof fetch, timeoutMs: 12000,
+      }) as {success?: boolean};
+      if (result.success !== true) throw Error('The Aglit server could not verify this Tailscale route');
+    }
+    if (!await this.checkRegisteredDeviceHealth() || this.privateRoutePolicy?.origin !== policy.origin)
+      throw Error('The configured device route could not be reached from the Aglit server');
+    this.privateDevelopmentReachable = true;
+    this.privateRouteVerifiedAt = Date.now();
+    if (!this.userRemoteAccessHeartbeat) this.startUserRemoteAccessHeartbeat();
+    return policy.origin + '/remote-access?deviceId=' + encodeURIComponent(deviceId);
   }
 
   private async checkRegisteredDeviceHealth(): Promise<boolean> {
@@ -6993,6 +7053,17 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   private async monitorUserRemoteAccessTunnel(): Promise<void> {
+    if (this.privateRoutePolicy) {
+      if (this.userRemoteAccessMonitorRunning || !this.userRemoteAccessUserId ||
+          Date.now() - this.privateRouteVerifiedAt < 60_000) return;
+      this.userRemoteAccessMonitorRunning = true;
+      try { await this.enableUserRemoteAccess(this.userRemoteAccessUserId); }
+      catch (error) {
+        this.privateDevelopmentReachable = false;
+        this.log(error instanceof Error ? error.message : 'Private Tailscale transport unavailable');
+      } finally { this.userRemoteAccessMonitorRunning = false; }
+      return;
+    }
     if(selectedAccountServerOrigin() && !this.privateEnvironmentOrigin()){
       if(this.userRemoteAccessMonitorRunning)return;
       const userId=this.userRemoteAccessUserId;
@@ -7412,7 +7483,8 @@ export class RemoteAccessService extends EventEmitter {
         await this.storageManager.put('remote-access/removed-employees',userId,{deviceId:null});
         // Account enrollment is independent of the optional network connector.
         if (!this.isManagedRemoteAccessRuntime()) await this.refreshUserRemoteAccessDevice(userId);
-        if (!selectedAccountServerOrigin() && !this.remoteInfraConfig.features.tunnelsEnabled && !this.privateEnvironmentOrigin()) return { success: true, user };
+        if (!selectedAccountServerOrigin() && !this.remoteInfraConfig.features.tunnelsEnabled &&
+            !this.privateEnvironmentOrigin() && !this.canDiscoverPrivateEnvironmentTransport()) return { success: true, user };
         if (!this.ensureWorkerModeEnabled('update user remote access setting')) {
           this.log('⚠️ Worker mode disabled; skipping tunnel enablement');
           return {
@@ -7476,7 +7548,23 @@ export class RemoteAccessService extends EventEmitter {
    * Sets up cloudflare tunnel for the remote access server (port 49118 by default)
    * This makes remote-user-access routes accessible remotely (OAuth-authenticated full access)
    */
+  private canDiscoverPrivateEnvironmentTransport(): boolean {
+    return ['staging.aglit.ai', 'dev.aglit.ai', 'console.aglit.app'].includes(this.remoteInfraConfig.appHostname);
+  }
+
   private async enableUserRemoteAccess(userId: string): Promise<string> {
+    if (!this.ensureWorkerModeEnabled('user remote access enable')) throw Error('Worker mode disabled');
+    if (selectedAccountServerOrigin() || this.canDiscoverPrivateEnvironmentTransport()) {
+      const policy = await this.discoverPrivateRoutePolicy();
+      this.privateRoutePolicy = policy;
+      if (policy) {
+        if (this.privateRouteStartup) return this.privateRouteStartup;
+        const startup = this.enablePrivateRouteAccess(userId, policy);
+        this.privateRouteStartup = startup;
+        try { return await startup; }
+        finally { if (this.privateRouteStartup === startup) this.privateRouteStartup = null; }
+      }
+    }
     // A verified private Dev/Staging route retains the selected account server
     // for enrollment and approval, without starting its optional reverse relay.
     if(selectedAccountServerOrigin() && !this.privateEnvironmentOrigin()){
@@ -7562,6 +7650,9 @@ export class RemoteAccessService extends EventEmitter {
    * Only an explicit disable/uninstall removes the public registration. */
   private async stopUserRemoteAccessRuntime(): Promise<void> {
     this.privateDevelopmentReachable = false;
+    this.privateRoutePolicy = null;
+    this.localTailscaleOrigin = null;
+    this.privateRouteVerifiedAt = 0;
     this.stopUserRemoteAccessHeartbeat();
     this.agentTunnelProvisioningAllowed = false;
     await this.cleanupUserRemoteAccessTunnel();
@@ -7574,6 +7665,9 @@ export class RemoteAccessService extends EventEmitter {
   /** Disable user-level remote access, including its public registration. */
   private async disableUserRemoteAccess(userId: string): Promise<void> {
     this.stopCompanyRelay();
+    this.privateRoutePolicy = null;
+    this.localTailscaleOrigin = null;
+    this.privateRouteVerifiedAt = 0;
     this.log(`🔒 Disabling user remote access for user ${userId}`);
 
     // Stop the user remote access tunnel if it exists
