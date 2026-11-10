@@ -268,7 +268,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       await api(name, body, '', { pipelineId:key, ...parameters });
       message.textContent = name === 'deviceCancelTask'
         ? 'Cancellation requested. Waiting for the task to close.'
-        : 'Pipeline change saved.';
+        : name === 'deviceCancelRun' ? 'Run cancellation requested.' : 'Pipeline change saved.';
     } catch (error) { message.textContent = error instanceof Error ? error.message : 'Pipeline change could not be confirmed. Refresh before retrying.'; }
     finally { nativeRequests.delete(key); markReadModelStale(); render(); }
   }
@@ -281,6 +281,21 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     }));
     build.disabled = disabled || Boolean(management.pendingSourceCommit) || Boolean(view.configurationError) || view.run?.status === 'running';
     append(controls, build);
+    const activeRunId = management.activeRunId;
+    if (activeRunId && view.run?.id === activeRunId && !view.run.historicalOnly) {
+      if (view.run.cancelRequestedAt) {
+        append(controls, element('p', 'Cancellation requested. Waiting for started work to close.', 'muted'));
+      } else if (management.canCancelRun) {
+        const cancel = actionButton('Cancel run', async () => {
+          if (await confirmDialog('Cancel this run?',
+            element('p', 'Queued steps will be skipped. Work that may have started will be tracked until it closes.'), 'Cancel run')) {
+            await changeDevicePipeline(view, 'deviceCancelRun', {}, {runId: activeRunId});
+          }
+        });
+        cancel.disabled = disabled;
+        append(controls, cancel);
+      }
+    }
     const settings = element('details'); append(settings, element('summary', 'Progression settings'));
     for (const step of view.definition.steps) {
       const enabled = management.gates[step.id] !== false, row = element('div', undefined, 'workflow-row');
@@ -303,7 +318,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     const attempt = latestAttempt(view, step.id), current = fresh(view);
     const waiting = !attempt && !view.attemptsTruncated && view.run && ['queued', 'running'].includes(view.run.status);
     const awaitingApproval = step.manualApproval === true && view.management?.gates[step.id] === false &&
-      view.run?.id === view.management?.activeRunId && Boolean(view.run) && !view.run?.historicalOnly && !attempt;
+      view.run?.id === view.management?.activeRunId && Boolean(view.run) && !view.run?.historicalOnly && !view.run?.cancelRequestedAt && !attempt;
     const status = !current ? 'Unknown' : awaitingApproval ? 'Awaiting approval' : waiting ? 'Waiting' : compact && !attempt && view.run?.status === 'superseded' ? 'Superseded' : attemptStatus(attempt);
     const outcome = attempt ? 'Attempt ' + attempt.attempt + (attempt.exitCode === null ? '' : ' · Exit ' + attempt.exitCode) : '';
     const text = compact ? outcome : (step.agent ? 'Agent: ' + step.agent : 'Script: ' + step.script) + (attempt ? ' · Attempt ' + attempt.attempt + (step.agent ? '' : ' · ' + (attempt.exitCode === null ? 'Exit not recorded' : 'Exit ' + attempt.exitCode)) : ' · Step attempts have not been reported.');
@@ -317,7 +332,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       approve.disabled = !current || needsSignIn || nativeRequests.has(view.definition.id);
       append(card, approve);
     }
-    if (view.management?.canManage && view.run && !view.run.historicalOnly && attempt && !attempt.historicalOnly &&
+    if (view.management?.canManage && view.run && !view.run.historicalOnly && !view.run.cancelRequestedAt && attempt && !attempt.historicalOnly &&
         attempt.closureConfirmed === true && ['blocked','unknown'].includes(attempt.status)) {
       const retry = actionButton('Retry ' + ('agent' in step ? 'workflow' : 'step'), () => changeDevicePipeline(view, 'deviceRetry',
         { attemptId:attempt.id }, { runId:view.run!.id, commandId:step.id }));

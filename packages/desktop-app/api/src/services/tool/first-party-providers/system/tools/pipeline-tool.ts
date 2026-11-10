@@ -49,7 +49,7 @@ export class PipelineTool extends BaseTool {
       switch (action) {
         case 'list': result = { ...await service.listPipelines(canManage ? { deviceId, ownerId: owner.ownerId } : undefined),
           ...await service.listRepositories(),
-          deviceId, permissions: { manage: canManage } }; break;
+          deviceId, permissions: { manage: canManage, cancelRun: canManage } }; break;
         case 'get': result = await service.getPipeline(args.pipelineId); break;
         case 'list_runs': result = await service.listRuns(args.pipelineId,
           { limit: 20, ...(args.before !== undefined ? { before: args.before } : {}) }); break;
@@ -62,6 +62,7 @@ export class PipelineTool extends BaseTool {
           { expectedRevision: args.expectedRevision, expectedHold: args.expectedHold }); break;
         case 'set_gate': result = await service.setGate(args.pipelineId, args.commandId, args.enabled, args.expectedRevision); break;
         case 'retry_command': result = await service.retryCommand(args.pipelineId, args.runId, args.commandId, args.attemptId); break;
+        case 'cancel_run': result = await service.cancelRun(args.pipelineId, args.runId); break;
         case 'request_run':
           if (!owner.email) throw Error('Pipeline management requires the authenticated account owner.');
           result = await service.requestRun(args.pipelineId, { requestedBy: owner.email, requestId: args.requestId,

@@ -151,6 +151,7 @@ function project(device: Device, pipeline: Json, run?: Json, expectedEpoch = epo
     status: run.historicalOnly && run.legacyHistoryComplete !== true ? 'unknown' : runnerUnavailable(run) ? 'blocked' : state(run.status),
     ...(run.historicalOnly ? {historicalOnly: true, legacyHistoryComplete: run.legacyHistoryComplete === true,
       ...(typeof run.nativeRecordedStatus === 'string' ? {nativeRecordedStatus: run.nativeRecordedStatus.slice(0,128)} : {})} : {}),
+    ...(run.cancelRequestedAt ? {cancelRequestedAt: run.cancelRequestedAt} : {}),
     createdAt: run.createdAt, startedAt: run.startedAt || null,
     completedAt: run.completedAt || null } : null;
   const savedAttempts = (run?.commands || []).flatMap((command: Json) =>
@@ -251,7 +252,7 @@ async function aggregate(options?: RefreshOptions) {
               ...((pipeline.configurationError || projected.configurationError) ? {configurationError:String(pipeline.configurationError || projected.configurationError).slice(0,2000)} : {}),
               available: !pipeline.currentRunUnavailable && !pipeline.configurationError && !projected.configurationError, reportedAt: pipeline.currentRunUnavailable ? null : new Date().toISOString(), intervalSeconds: 15,
               run: projected.run, attempts: projected.attempts, attemptsTruncated: false,
-              controlMode: 'configuration', management: { canManage: result.permissions?.manage === true, sourceCommit: pipeline.sourceCommit,
+              controlMode: 'configuration', management: { canManage: result.permissions?.manage === true, canCancelRun: result.permissions?.cancelRun === true, sourceCommit: pipeline.sourceCommit,
                 gates: pipeline.gates || {}, revision: pipeline.gateRevision || 0,
                 ...(pipeline.activeRunId ? {activeRunId:pipeline.activeRunId} : {}), ...(pipeline.lastRunId ? {lastRunId:pipeline.lastRunId} : {}),
                 ...(pipeline.pendingSourceCommit ? {pendingSourceCommit:pipeline.pendingSourceCommit} : {}), ...(pipeline.lastRequestId ? {lastRequestId:pipeline.lastRequestId} : {}) },
@@ -377,14 +378,15 @@ async function api(name: string, body?: unknown, query = '', parameters: Record<
       throw Error(result.error || 'Task cancellation has not been confirmed. Check the original task before retrying.');
     return { handled: true, value: result.data };
   }
-  if (['deviceRun', 'deviceGate', 'deviceRetry'].includes(name)) {
+  if (['deviceRun', 'deviceGate', 'deviceRetry', 'deviceCancelRun'].includes(name)) {
     const owner = owners.get(parameters.pipelineId);
     if (!owner) throw Error('Pipeline owner is unavailable. Refresh before changing it.');
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw Error('Invalid pipeline operation.');
-    const action = name === 'deviceRun' ? 'request_run' : name === 'deviceGate' ? 'set_gate' : 'retry_command';
+    const action = name === 'deviceRun' ? 'request_run' : name === 'deviceGate' ? 'set_gate'
+      : name === 'deviceCancelRun' ? 'cancel_run' : 'retry_command';
     const value = await pipeline<Json>(owner.device, action, { ...body, pipelineId: owner.pipeline.id,
-      ...(name !== 'deviceRun' ? { commandId: parameters.commandId } : {}),
-      ...(name === 'deviceRetry' ? { runId: parameters.runId } : {}) });
+      ...(name === 'deviceGate' || name === 'deviceRetry' ? { commandId: parameters.commandId } : {}),
+      ...(name === 'deviceRetry' || name === 'deviceCancelRun' ? { runId: parameters.runId } : {}) });
     assertScope(owner.device.deviceId, requestEpoch);
     return { handled: true, value };
   }
