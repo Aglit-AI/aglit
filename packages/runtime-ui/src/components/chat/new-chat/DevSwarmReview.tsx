@@ -9,7 +9,6 @@ type Props = {
   employeeId: string;
   teamId?: string;
   path: string;
-  name: string;
   onClose(): void;
   onUnavailable(): void;
 };
@@ -31,7 +30,7 @@ async function loadReview({ employeeId, teamId, path }: Pick<Props, 'employeeId'
 type Review = NonNullable<Awaited<ReturnType<typeof loadReview>>>;
 
 export function DevSwarmReview(props: Props) {
-  const { employeeId, teamId, path, name, onClose, onUnavailable } = props;
+  const { employeeId, teamId, path, onClose, onUnavailable } = props;
   const [revision, setRevision] = useState('');
   const [retry, setRetry] = useState(0);
   const [loaded, setLoaded] = useState<{ revision: string; review: Review }>();
@@ -54,9 +53,9 @@ export function DevSwarmReview(props: Props) {
   const pending = loaded?.revision !== revision && !error;
   const commits = review?.commits.filter(commit => !revision || commit.sha === revision) ?? [];
   return (
-    <Dialog isOpen onClose={onClose} title={name} showHeaderIcon={false} maxWidth="3xl"
+    <Dialog isOpen onClose={onClose} title="Status" showHeaderIcon={false} maxWidth="3xl"
       headerContent={<div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-200 px-4 py-3 pr-12">
-        <h2 className="break-words text-base font-semibold text-neutral-950">{name}</h2>
+        <h2 className="break-words text-base font-semibold text-neutral-950">Status</h2>
         {review && <a href={review.url} target="_blank" rel="noreferrer"
             className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 px-3 py-2 text-xs font-semibold">
             <GitPullRequest size={14} /> GitHub PR #{review.number} <ArrowUpRight size={12} />

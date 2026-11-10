@@ -62,9 +62,9 @@ export function NewChatProjectCard({ deviceSelectorHostRef, employeeId: requeste
         </span>
         <ChevronDown className="h-3 w-3 shrink-0 text-neutral-500" aria-hidden="true" />
       </button>
-      {value && <button type="button" className={chip} disabled={disabled || !employeeId} onClick={() => open('sync')} aria-label="Dev Swarm Review" aria-haspopup="dialog" aria-expanded={mode === 'sync'}>
+      {value && <button type="button" className={chip} disabled={disabled || !employeeId} onClick={() => open('sync')} aria-label="Project status" aria-haspopup="dialog" aria-expanded={mode === 'sync'}>
         {synced.path === value && synced.enabled ? <Check className="h-3.5 w-3.5" aria-hidden="true" /> : <Cloud className="h-3.5 w-3.5" aria-hidden="true" />}
-        <span className="text-xs font-medium">Dev Swarm Review</span>
+        <span className="text-xs font-medium">Status</span>
       </button>}
       </div>
     </div>

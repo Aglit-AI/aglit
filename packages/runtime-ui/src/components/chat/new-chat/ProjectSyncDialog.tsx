@@ -7,7 +7,6 @@ import { Dialog } from '../../Dialog';
 import { PhoneFolderSyncSettings } from '../../settings/PhoneFolderSyncSettings';
 import { ProjectSyncStatus } from '../../settings/ProjectSyncStatus';
 import { DevSwarmReview } from './DevSwarmReview';
-import { projectName } from './projectDirectory';
 
 const button = 'rounded-lg border border-neutral-200 px-3 py-2 text-xs text-neutral-900 disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-neutral-500';
 type Props = { employeeId: string; teamId?: string; teamName?: string; path: string; onClose(): void; onSaved(enabled: boolean): void };
@@ -16,13 +15,13 @@ export function ProjectSyncDialog(props: Props) {
     // The composer must release the keyboard before this full-page dialog opens.
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
   }, []);
-  if (isMobileNativeRuntimeView()) return <Dialog isOpen onClose={props.onClose} title={`Sync ${projectName(props.path)}`} maxWidth="lg"
+  if (isMobileNativeRuntimeView()) return <Dialog isOpen onClose={props.onClose} title="Status" maxWidth="lg"
     description="Projects sync automatically across your devices. Remove a project to stop syncing it.">
     <PhoneFolderSyncSettings employeeId={props.employeeId} folders={[]} sourceInventoryKnown={false} />
   </Dialog>;
   return <ConnectedProjectSyncDialog {...props} />;
 }
-function ConnectedProjectSyncDialog({ employeeId, teamId, teamName, path, onClose, onSaved }: Props) {
+function ConnectedProjectSyncDialog({ employeeId, teamId, path, onClose, onSaved }: Props) {
   const [settings, setSettings] = useState<RuntimeApi.FolderSyncSettings>();
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
   const [showReview, setShowReview] = useState(true);
@@ -74,15 +73,15 @@ function ConnectedProjectSyncDialog({ employeeId, teamId, teamName, path, onClos
     finally { if (!signal.aborted) setBusy(false); }
   };
   if (!settings && !error) {
-    return <Dialog isOpen onClose={onClose} title={projectName(path)} showHeaderIcon={false} maxWidth="3xl">
+    return <Dialog isOpen onClose={onClose} title="Status" showHeaderIcon={false} maxWidth="3xl">
       <p role="status" className="text-xs text-neutral-600">Loading project…</p>
     </Dialog>;
   }
   if (showReview && folder?.enabled && folder.account_group_id) {
     return <DevSwarmReview employeeId={employeeId} teamId={teamId} path={path}
-      name={folder.name} onClose={onClose} onUnavailable={showSyncStatus} />;
+      onClose={onClose} onUnavailable={showSyncStatus} />;
   }
-  return <Dialog isOpen onClose={() => { if (!busy) onClose(); }} title={`Sync ${projectName(path)} for ${teamName || 'this team'}`} maxWidth="lg"
+  return <Dialog isOpen onClose={() => { if (!busy) onClose(); }} title="Status" maxWidth="lg"
     description="Registered projects sync automatically across this team’s devices. Remove a project to stop syncing it. File additions, edits and deletions sync both ways while your devices are connected and Aglit is running.">
     <div className="space-y-4 text-neutral-900" aria-busy={busy}>
       <p className="break-all text-xs text-neutral-600">{path}</p>
