@@ -220,6 +220,16 @@ export function initializeComputerUse(setup: NativeSetup): void {
       case 'update-prepare':
       case 'update-accept': return updateControl(input.action);
       case 'ssh-discover': return sshTunnels(storage).discovery();
+      case 'devices-list': {
+        await account();
+        const installed = await container.resolve<EmployeeManagementService>('EmployeeManagementService').getInstalledEmployee();
+        const { privateEmployeeRoster } = await import('../api/src/services/devices/private-employee-tools');
+        const { employees, unavailable } = await privateEmployeeRoster(storage, { id: 'cli-devices-list', employeeId: installed.id });
+        return {
+          devices: employees.map(({ deviceId, employeeId, name }) => ({ device_id: deviceId, employee_id: employeeId, employee_name: name })),
+          unavailable_devices: unavailable,
+        };
+      }
       case 'ssh-status': return sshTunnels(storage).status();
       case 'ssh-configure': throw Error('SSH follows Anywhere Access. Change Anywhere Access in local user settings with OS authentication.');
       case 'ssh-connect': return sshTunnels(storage).connect(input as { device_id: string; identity_fingerprint: string });

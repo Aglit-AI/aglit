@@ -1,6 +1,10 @@
 'use strict';
 function commandGroups(positionals) {
   const [group, action, argument] = positionals;
+  if (group === 'devices') {
+    if (action === 'list' && positionals.length === 2) return ['devices-list'];
+    throw Error('Use aglit devices list.');
+  }
   if (['start','providers','team','invite'].includes(group)) throw Error('Use aglit ui, aglit models, or aglit teams. Run aglit --help.');
   if (group === 'teams') {
     if (action === 'list' && positionals.length === 2) return ['teams'];
