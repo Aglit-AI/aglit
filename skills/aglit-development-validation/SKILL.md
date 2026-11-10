@@ -5,7 +5,7 @@ description: Build and validate changes in aglit-ai using focused checks, lean V
 
 Default to one self-contained proof comment per coherent change, with actual media and results. Keep it concise, link the real owning task/chat ID, and use a small Before/After image table with recordings and results outside the cells. The overview may stay short and link to those comments; no shared table or duplicate media is required. Re-read current guidance on resumption. A push is only a checkpoint: upload useful partial captures during validation, then inspect the published attachments and link the exact proof comment before claiming delivery. Missing required media or actual acceptance stays unfinished; local paths and text claims are not proof.
 
-For local/multi-device setup, HMR and visual review, first use [Agentic Dev Swarm Setup](../agentic-dev-swarm/SKILL.md) and its bundled PR template. Evidence belongs in the current open dev-to-master PR (discover it on GitHub before posting), not report documents.
+For local/multi-device setup, HMR and visual review, first use [Agentic Dev Swarm Setup](../agentic-dev-swarm/SKILL.md) and its bundled PR template. Evidence belongs in the current open dev-swarm-to-master PR (discover it on GitHub before posting), not report documents.
 
 Use this skill when building or validating Aglit changes. Read [the task guidance](references/guidance.md) when its development mode applies. Repository paths in that reference resolve from the aglit-ai repository root, not the skill directory. Keep universal shared-workspace rules in AGENTS.md in force.
 

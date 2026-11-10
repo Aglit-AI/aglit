@@ -2,7 +2,7 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto'),vm=require('node:vm'),{createRequire}=require('node:module');
 const file=path.join(__dirname,'npm-desktop-runtime-release.cjs'),ownRequire=createRequire(file),realNpm=require('./npm-publishing-client.cjs');
 const hash=bytes=>crypto.createHash('sha256').update(bytes).digest('hex'),integrity=bytes=>'sha512-'+crypto.createHash('sha512').update(bytes).digest('base64');
-function fixture({baseline=false,pending=false,wrongIntegrity=false,wrongCompany=false,unknownUpload=false,closedAttempt=false,revokeAtWait=false,interruptAfterPromotion=false,pipelineScope=true,supportedNativeContext=false,revokePublisherBeforeDelete=false}={}){
+function fixture({baseline=false,pending=false,wrongIntegrity=false,wrongCompany=false,unknownUpload=false,closedAttempt=false,revokeAtWait=false,interruptAfterPromotion=false,pipelineScope=true,supportedNativeContext=false,revokePublisherBeforeDelete=false,overlap=false,windowsFixture=false}={}){
  const home=fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()),'runtime-publication-'));fs.chmodSync(home,0o700);
  const nativeVersion='5.0.999',source='a'.repeat(40),version=nativeVersion+'-runtime.darwin-arm64',directory=path.join(home,'.aglit-ai/pipelines/staging/npm-runtime-mac',nativeVersion);
  fs.mkdirSync(directory,{recursive:true,mode:0o700});
@@ -28,21 +28,43 @@ function fixture({baseline=false,pending=false,wrongIntegrity=false,wrongCompany
   queueMicrotask(resolve);
  }
  vm.runInNewContext(registrySource,{module:registryModule,exports:registryModule.exports,require:createRequire(path.join(__dirname,'npm-runtime-readiness.cjs')),Buffer,URL,AbortSignal,Response,TypeError,console:{log(){}},setTimeout:delay,fetch:fakeFetch});
- const npm={...realNpm,run(packageRoot,args,options){
-  if(args[0]==='publish'){
-   const manifest=JSON.parse(fs.readFileSync(path.join(options.cwd,'package.json'))),bytes=fs.readFileSync(args[1]);assert(!records.has(manifest.version),'An accepted immutable version must never be reuploaded');
+ let uploading=false;
+ const firstUpload=Promise.withResolvers(), nextPrepared=Promise.withResolvers();
+ const publisherConsole={warn(){},log(line){
+  const event=JSON.parse(line);
+  if(overlap&&event.phase==='npm-runtime-package-prepared'&&event.version.endsWith('.part-01')){
+   assert(uploading,'The following part must pass privacy and integrity inspection during the first registry write');
+   nextPrepared.resolve();
+  }
+ }};
+ const npm={...realNpm,async runAsync(_packageRoot,args,options){
+  if(args[0]==='pack'){
+   assert.equal(fs.readFileSync(options.env.NPM_CONFIG_USERCONFIG,'utf8'),'registry=https://registry.npmjs.org/\n');
+   const overlapPart=overlap&&path.basename(options.cwd)==='part-01';
+   if(overlapPart)await firstUpload.promise;
+   return realNpm.runAsync(_packageRoot,args,options);
+  }
+  assert.equal(args[0],'publish');assert.equal(args[1],'.');assert(!uploading,'Registry writes must stay serial');uploading=true;
+  try {
+   await Promise.resolve();
+   const manifest=JSON.parse(fs.readFileSync(path.join(options.cwd,'package.json')));
+   const tarballs=fs.readdirSync(options.cwd).filter(name=>name.endsWith('.tgz')&&name!=='registry-source.tgz');
+   assert.equal(tarballs.length,1);const bytes=fs.readFileSync(path.join(options.cwd,tarballs[0]));assert(!records.has(manifest.version),'An accepted immutable version must never be reuploaded');
    if(manifest.version.endsWith('.qualification')){assert(visible,'Qualification upload requires all parts public');assert(qvisible===false);}
    assert(fs.readFileSync(options.env.NPM_CONFIG_USERCONFIG,'utf8').includes('npm_'+ 'x'.repeat(30)));events.push(['upload',manifest.version]);uploads.push(manifest.version);
+   if(overlap&&uploads.length===1){firstUpload.resolve();await nextPrepared.promise;}
    if(unknown){unknown=false;throw Error('RELEASE_NPM_COMMAND_FAILED');}
-   records.set(manifest.version,{manifest,bytes,integrity:integrity(bytes)});return '{}';
-  }
+   const digest=integrity(bytes);records.set(manifest.version,{manifest,bytes,integrity:digest});
+   return JSON.stringify({[manifest.name]:{id:manifest.name+'@'+manifest.version,name:manifest.name,version:manifest.version,integrity:digest}});
+  } finally {uploading=false;}
+ },run(packageRoot,args,options){
   if(args.includes('dist-tag')){assert(qvisible);assert(visible);promotions.push(args);tags.set(args[args.indexOf('add')+2],args[args.indexOf('add')+1].slice('@aglit-ai/cli@'.length));return '';}
   assert.equal(args[0],'pack');return realNpm.run(packageRoot,args,options);
  }};
  let code=fs.readFileSync(file,'utf8');
- if(baseline){const before=code;code=code.replace('publishPackage(item, context, token, context.built.platform, true)','publishPackage(item, context, token, context.built.platform)');assert.notEqual(code,before);}
+ if(baseline){const before=code;code=code.replace('context.built.platform, true, result.value','context.built.platform, false, result.value');assert.notEqual(code,before);}
  const module={exports:{}};
- vm.runInNewContext(code+`\nwithOriginal=async(channel,options,action)=>action(__fixtureContext);module.exports.fixture={publishOriginal,publishPackage,waitPublishedPackages,prepare,savePackage,payload,packageManifest};`,{module,exports:module.exports,__dirname,process,Buffer,URL,AbortSignal,console:{log(){},warn(){}},setTimeout:delay,fetch:fakeFetch,__fixtureContext:context,require:id=>id==='./package-receipt-files.cjs'?selectedFiles:id==='node:os'?{...os,homedir:()=>home}:id==='./npm-runtime-readiness.cjs'?registryModule.exports:id==='./npm-publishing-client.cjs'?npm:id==='./release-privacy-policy.cjs'?{readPolicy:()=>({version:1,privateLiterals:['never-public-fixture-owner']})}:id==='../dev/deployer-secrets.cjs'?{describeSecret:()=>({revision:'fixture-native-credential'}),readSecretText:()=> 'npm_'+ 'x'.repeat(30)}:id==='./pipeline-publication-source-admission.cjs'?{isAdmittedPipelinePublication:cap=>pipelineScope&&cap===context.admission,admitPipelinePublication:()=>supportedNativeContext?context.admission:undefined,assertClosedPublisherAttempts(){closedChecks++;assert(closedAttempt,'Original native publication attempt closure is unknown');return 1;}}:ownRequire(id)});
+ vm.runInNewContext(code+`\nwithOriginal=async(channel,options,action)=>action(__fixtureContext);module.exports.fixture={publishOriginal,publishPackage,waitPublishedPackages,prepare,savePackage,payload,packageManifest};`,{module,exports:module.exports,__dirname,process:windowsFixture?{...process,platform:'win32',arch:'x64'}:process,Buffer,URL,AbortSignal,console:overlap?publisherConsole:{log(){},warn(){}},setTimeout:delay,fetch:fakeFetch,__fixtureContext:context,require:id=>id==='./customer-controller-windows-custody.cjs'&&windowsFixture?{createPrivateWindowsDirectories(paths){for(const directory of paths)fs.mkdirSync(directory,{mode:0o700});}}:id==='./package-receipt-files.cjs'?selectedFiles:id==='node:os'?{...os,homedir:()=>home}:id==='./npm-runtime-readiness.cjs'?registryModule.exports:id==='./npm-publishing-client.cjs'?npm:id==='./release-privacy-policy.cjs'?{readPolicy:()=>({version:1,privateLiterals:['never-public-fixture-owner']})}:id==='../dev/deployer-secrets.cjs'?{describeSecret:()=>({revision:'fixture-native-credential'}),readSecretText:()=> 'npm_'+ 'x'.repeat(30)}:id==='./pipeline-publication-source-admission.cjs'?{isAdmittedPipelinePublication:cap=>pipelineScope&&cap===context.admission,admitPipelinePublication:()=>supportedNativeContext?context.admission:undefined,assertClosedPublisherAttempts(){closedChecks++;assert(closedAttempt,'Original native publication attempt closure is unknown');return 1;}}:ownRequire(id)});
  const api=module.exports.fixture,bytes=[Buffer.from('first inspected native archive part'),Buffer.from('second inspected native archive part')],archiveBytes=Buffer.concat(bytes),archive={name:'desktop.zip',size:archiveBytes.length,sha256:hash(archiveBytes),sha512:crypto.createHash('sha512').update(archiveBytes).digest('base64')};
  const runtime={kind:'aglit-cli-desktop-runtime-v3',platform:'mac',version:nativeVersion,sourceCommit:source,archive,chunks:[]},packages=[];
  bytes.forEach((bytes,index)=>{const suffix=String(index).padStart(2,'0'),selected=version+'.part-'+suffix,partDirectory=path.join(directory,'part-'+suffix);fs.mkdirSync(partDirectory,{mode:0o700});const content=api.payload(partDirectory,'runtime/part.bin',bytes);packages.push(api.savePackage(partDirectory,'part',api.packageManifest(selected,'mac','Aglit Desktop runtime archive part',content.path),content));runtime.chunks.push({package:'@aglit-ai/cli',version:selected,installName:'@aglit-ai/desktop-runtime-darwin-arm64-part-'+suffix,file:content.path,size:bytes.length,sha256:hash(bytes),sha512:crypto.createHash('sha512').update(bytes).digest('base64')});});
@@ -53,7 +75,33 @@ function fixture({baseline=false,pending=false,wrongIntegrity=false,wrongCompany
  return {home,directory,packages,uploads,promotions,events,timers,records,api,context,get closedChecks(){return closedChecks;},publish:()=>api.publishOriginal(context,'canary'),setVisible(){visible=true;},setPending(value){pending=value;},setClosed(value){closedAttempt=value;},revoke(){revoked=true;},close(){fs.rmSync(home,{recursive:true,force:true});}};
 }
 test('reproduces old first-part propagation wait before second immutable upload',async()=>{const f=fixture({baseline:true});try{await assert.rejects(f.publish(),/REPRODUCED_HEAD_OF_LINE_WAIT/);assert.equal(f.uploads.length,1);assert.equal(f.promotions.length,0);}finally{f.close();}});
+test('Windows staging can prepare from sealed build bytes without native inspection', async () => {
+  const f = fixture({windowsFixture: true});
+  try {
+    const release = require('./github-package-contract.cjs');
+    const contract = require('./npm-runtime-contract.cjs');
+    const context = f.context;
+    context.staging = true;
+    const built = context.built;
+    built.platform = 'win';
+    built.aglitDesktopEnvironment = require('../../packages/desktop-app/shared/desktop-environment.cjs').descriptor('staging');
+    built.windowsSigningPolicy = 'unsigned-user-accepted';
+    built.directory = f.home;
+    const bytes = Buffer.from('sealed staging artifact bytes');
+    built.assets = release.assetNames(built.version, 'win', 'desktop-app', built.aglitDesktopEnvironment)
+      .map(name => {
+        fs.writeFileSync(path.join(f.home, name), bytes);
+        return {name, size: bytes.length, sha256: hash(bytes)};
+      });
+    const {plan} = await f.api.prepare(context, false, true);
+    assert.equal(plan.inspection.kind, contract.windowsStagingCustodyKind);
+    assert.equal(plan.runtime.archive.sha256, hash(bytes));
+    assert.throws(() => release.parseReceipt(plan.inspection), /closed-inspection-receipt/);
+    assert.throws(() => contract.runtimeEvidence({...plan.inspection, aglitDesktopEnvironment: undefined}), /STAGING_BUILD_CUSTODY/);
+  } finally { f.close(); }
+});
 test('actual sequential uploads precede shared visibility wait; qualification and promotion wait for complete public graph',async()=>{const f=fixture();try{await f.publish();assert.equal(f.uploads.length,4);assert.equal(f.promotions.length,1);const firstWait=f.events.findIndex(event=>event[0]==='wait'),uploadsBefore=f.events.slice(0,firstWait).filter(event=>event[0]==='upload');assert.equal(uploadsBefore.length,3);assert.equal(f.timers.length,2);assert.equal(fs.existsSync(f.directory),false,'Only normal successful cleanup retires generated staging');}finally{f.close();}});
+test('packs and verifies a second part during the first upload while registry writes stay serial',{timeout:15000},async()=>{const f=fixture({overlap:true});try{await f.publish();assert.equal(f.uploads.length,4);assert.equal(f.promotions.length,1);}finally{f.close();}});
 test('retained accepted but unavailable packages never reupload, including repeated pending resume',async()=>{const f=fixture({pending:true});try{await assert.rejects(f.publish(),/ACCEPTED_AVAILABILITY_PENDING/);assert.equal(f.uploads.length,3);for(const item of f.packages)assert.equal(JSON.parse(fs.readFileSync(path.join(item.directory,'publication.json'))).accepted,true);await assert.rejects(f.publish(),/ACCEPTED_AVAILABILITY_PENDING/);assert.equal(f.uploads.length,3);assert.equal(f.closedChecks,0);assert.equal(f.promotions.length,0);f.setPending(false);f.setVisible();await f.publish();assert.equal(f.uploads.length,4,'Only qualification is newly uploaded');assert.equal(f.promotions.length,1);}finally{f.close();}});
 for(const [name,options,pattern]of [['integrity',{wrongIntegrity:true},/PUBLIC_INTEGRITY/],['company',{wrongCompany:true},/COMPANY_PUBLISHER/]])test('public '+name+' mismatch blocks qualification and tag',async()=>{const f=fixture(options);try{await assert.rejects(f.publish(),pattern);assert.equal(f.uploads.length,3);assert.equal(fs.existsSync(path.join(f.directory,'qualification')),false);assert.equal(f.promotions.length,0);}finally{f.close();}});
 test('unknown failed native publication stays unaccepted and retry requires original closed attempt proof',async()=>{const f=fixture({unknownUpload:true});try{await assert.rejects(f.publish(),/RELEASE_NPM_COMMAND_FAILED/);assert.equal(f.uploads.length,1);assert.equal(JSON.parse(fs.readFileSync(path.join(f.packages[0].directory,'publication.json'))).accepted,false);await assert.rejects(f.publish(),/closure is unknown/);assert.equal(f.uploads.length,1);assert.equal(f.closedChecks,1);assert.equal(f.promotions.length,0);}finally{f.close();}});

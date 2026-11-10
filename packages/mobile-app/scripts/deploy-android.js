@@ -1002,6 +1002,11 @@ async function submitToGooglePlay(artifactPath, track, options = {}) {
   const bundleData = fs.readFileSync(resolvedArtifact);
   const bundleSha256 = crypto.createHash('sha256').update(bundleData).digest('hex');
   const uploadBaseUrl = `https://androidpublisher.googleapis.com/upload/androidpublisher/v3/applications/${packageName}`;
+  const finishUpload = startStage('mobile-android', 'play-upload');
+  const recordUploadTiming = status => {
+    try { finishUpload(status); }
+    catch { log('Could not retain the Play upload timing'); }
+  };
   try {
     const uploadResult = await googlePlayRequest(
       `${uploadBaseUrl}/edits/${editId}/bundles?uploadType=media`,
@@ -1013,7 +1018,9 @@ async function submitToGooglePlay(artifactPath, track, options = {}) {
       }
     );
     versionCode = verifiedBundleCode(uploadResult, bundleSha256);
+    recordUploadTiming('succeeded');
   } catch (uploadError) {
+    recordUploadTiming('failed');
     const errorMessage = uploadError instanceof Error ? uploadError.message : String(uploadError);
     const duplicateVersionMatch = errorMessage.match(/Version code\s+(\d+)\s+has already been used/i);
     if (!duplicateVersionMatch) {
@@ -1264,7 +1271,15 @@ function securityScanReleaseArtifact(artifactPath) {
     process.exit(1);
   }
   log(`Running release security scan (${path.basename(artifactPath)})...`);
-  const findings = scanReleaseZip(artifactPath);
+  const finishScan = startStage('mobile-android', 'artifact-inspection');
+  let findings;
+  try {
+    findings = scanReleaseZip(artifactPath);
+    finishScan(findings.length === 0 ? 'succeeded' : 'failed');
+  } catch (scanError) {
+    finishScan('failed');
+    throw scanError;
+  }
   if (findings.length > 0) {
     error('Release security scan failed: potential credential leak detected');
     for (const f of findings) {
@@ -1497,10 +1512,9 @@ async function main() {
       }
     }
 
-    // 2.5 Security scan the local artifact before submission.
-    // If this is submit-only, artifactPath may come from --artifact or be null; scanReleaseZip will
-    // be invoked on the resolved AAB in submitToGooglePlay as well.
-    securityScanReleaseArtifact(artifactPath);
+    // Build-only scans the local artifact. Submission scans its resolved AAB
+    // before authentication or any edit, so a combined release scans once.
+    if (buildOnly) securityScanReleaseArtifact(artifactPath);
 
     // 3. Submit to Google Play (unless build-only)
     if (!buildOnly) {

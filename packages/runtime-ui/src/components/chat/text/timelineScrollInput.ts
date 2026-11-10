@@ -1,5 +1,3 @@
-import { isTimelineNearBottom } from './timelineScrollPosition';
-
 type TimelineViewport = Pick<HTMLElement, 'scrollHeight' | 'scrollTop' | 'clientHeight'>;
 
 // Shared by wheel and touch input; deltaY is the intended movement in pixels.
@@ -13,15 +11,11 @@ export function handleTimelineScrollInput(
   if (
     viewport &&
     deltaY < 0 &&
-    !isTimelineNearBottom(
-      viewport.scrollHeight,
-      Math.max(0, viewport.scrollTop + deltaY),
-      viewport.clientHeight
-    )
+    viewport.scrollTop > 0 &&
+    viewport.scrollHeight > viewport.clientHeight
   ) {
-    // Pause before the browser applies a large gesture so queued follows cannot
-    // fight the reader. A tiny gesture (or overscroll on a short chat) keeps the
-    // same following margin as the subsequent scroll-position listener.
+    // Pause on the first upward movement so streaming updates cannot repeatedly
+    // pull small touch gestures back to the end of the conversation.
     pauseFollowing();
   }
 }

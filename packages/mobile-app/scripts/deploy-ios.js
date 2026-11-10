@@ -4102,8 +4102,6 @@ module.exports = {
   assertNotificationKeychainAccess,
   resolveUnsignedArchiveIdentifierPrefix,
   uploadToAppStore,
-  parseTestFlightGroupSelectors,
-  submitBuildToTestFlight,
   submitAppStoreVersionForReview,
   buildHeavyDeployLeaseInvocation,
   loadEnvFile,

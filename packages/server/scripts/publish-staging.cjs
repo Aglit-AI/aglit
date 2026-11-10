@@ -40,7 +40,7 @@ async function main(){
    receipt.published=true;receipt.registryDownloadVerified=true;receipt.reconciled=true;fs.writeFileSync(file,JSON.stringify(receipt,null,2),{mode:0o600});console.log(JSON.stringify(receipt));return;
   }finally{fs.rmdirSync(lease);}
  }
- const admitted=await require(path.join(sourceRoot,'scripts/staging/source.cjs')).verifyStagingSource(sourceRoot,{AGLIT_STAGING_QUALIFICATION_REF:'refs/heads/dev',AGLIT_STAGING_QUALIFICATION_COMMIT:values.source});
+ const admitted=await require(path.join(sourceRoot,'scripts/staging/source.cjs')).verifyStagingSource(sourceRoot,{AGLIT_STAGING_QUALIFICATION_REF:'refs/heads/dev-swarm',AGLIT_STAGING_QUALIFICATION_COMMIT:values.source});
  need(admitted.sourceSha===values.source,'SERVER_SOURCE_CHANGED');
  const manifest=require(path.join(sourceRoot,'scripts/staging/runtime.cjs')).manifestAt(artifact);
  need(manifest.sourceSha===values.source&&manifest.qualificationOnly===true,'SERVER_QUALIFICATION_SOURCE_REQUIRED');

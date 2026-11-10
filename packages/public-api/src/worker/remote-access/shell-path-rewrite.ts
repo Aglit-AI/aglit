@@ -40,6 +40,7 @@ export const normalizeScopedPrefix = (value: string): string => {
 export const canonicalizeRemoteAccessPath = (pathname: string): string => {
   const normalizedPath = normalizeScopedPrefix(pathname || '/');
   if (
+    normalizedPath === '/remote-access/' ||
     normalizedPath === '/remote-access/workspaces' ||
     normalizedPath === '/remote-access/workspaces/'
   ) {

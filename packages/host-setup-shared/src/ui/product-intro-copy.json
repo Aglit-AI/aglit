@@ -1,7 +1,7 @@
 {
-  "description": "Your AI has its own computer with Mac or Windows. Watch work happen live from your mobile app and take control from anywhere.",
-  "platformTitle": "A mini computer for Mac and Windows.",
-  "platformDescription": "Set up a separate mini computer on an Apple Silicon Mac or a Windows 11 Pro PC with an Intel or AMD processor. Your AI can use its browser, files, and apps while you keep working on your own computer.",
+  "description": "Connect your devices so agents can build, test, and run work where it belongs. Watch live and take control of an enrolled device from your phone or browser.",
+  "platformTitle": "Connect the computers you already use.",
+  "platformDescription": "Enroll a supported Mac or Windows PC to give agents access to its browser, files, and apps. Choose which devices agents can use and control them remotely with Anywhere Access.",
   "personalPlanNotice": "Local use is free. Pro enables Anywhere Access, with a 30-day free trial for new accounts.",
   "freeReleaseNotice": "Pro enables Anywhere Access. New accounts include a 30-day free trial.",
   "supportLabel": "Individuals and teams use the same Pro plan. Questions? Contact",

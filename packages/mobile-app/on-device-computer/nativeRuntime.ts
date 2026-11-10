@@ -6,6 +6,7 @@ import {mobileAccountServerController} from './accountServer';
 import { describeMobileSshAccess } from './mobileSsh';
 import { createSessionEventsSseLifecycle } from '@aglit-ai/runtime-api/provider/session-store';
 import { DEFAULT_AGENT_EXAMPLE_PHRASES, getToolSchema } from '@aglit-ai/types';
+import { isPipelineDeviceId } from '@aglit-ai/types/pipeline-native-execution';
 import { RUNTIME_API_ROUTE_DEFS } from '@aglit-ai/types/generated/runtime-api-types';
 import type { PrivateNativeRuntimeBridge, PrivateNativeRuntimeRequest, PrivateNativeRuntimeResponse } from '../../host-setup-shared/src/contracts/private-native-runtime';
 import type { NativeTaskStore } from './taskStore';
@@ -110,7 +111,9 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
     const projectTransport = input.operationId === 'getAgentFolderSync' || input.operationId === 'exchangeFolderSync';
     // These private selectors route through the native account's verified peer
     // adapter; they are not public endpoint query declarations or caller identity.
-    const queryParams: readonly string[] = projectTransport ? ['deviceId', 'teamId'] : route.queryParams;
+    const pipelineTransport = input.operationId === 'executeAgentTool' && object(input.body) &&
+      object(input.body.params) && input.body.params.name === 'p1_pipeline';
+    const queryParams: readonly string[] = projectTransport ? ['deviceId', 'teamId'] : pipelineTransport ? ['deviceId'] : route.queryParams;
     if (Object.keys(input.pathParams).some(key => !(route.params as readonly string[]).includes(key)) ||
         route.params.some(key => typeof input.pathParams[key] !== 'string' || !input.pathParams[key]) ||
         Object.keys(input.query).some(key => !queryParams.includes(key)) ||
@@ -118,7 +121,8 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
         projectTransport && Object.values(input.query).some(value => !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(value as string))) throw new Error('Invalid native runtime selectors');
     if (!projectTransport && ((input.pathParams.employeeId && input.pathParams.employeeId !== sessions.employeeId) ||
         (input.query.employeeId && input.query.employeeId !== sessions.employeeId) ||
-        (input.query.deviceId && input.query.deviceId !== sessions.deviceId) || input.query.remoteAuthUserEmail !== undefined)) throw new Error('Foreign mobile runtime scope denied');
+        (!pipelineTransport && input.query.deviceId && input.query.deviceId !== sessions.deviceId) ||
+        input.query.remoteAuthUserEmail !== undefined)) throw new Error('Foreign mobile runtime scope denied');
     if (projectTransport && input.query.remoteAuthUserEmail !== undefined) throw Error('Project caller identity is native-owned');
     // Canonical device chat reads resolve the employee from the native-owned store.
     // An omitted employee still requires this exact device and an owned session.
@@ -363,7 +367,7 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
             if (!closed(body, ['jsonrpc', 'id', 'method', 'params', 'context', '_meta']) || body.jsonrpc !== '2.0' || body.method !== 'tools/call' || typeof body.id !== 'string' || body.id.length > 256)
               throw new Error('Invalid native tool envelope');
             if (!closed(params, ['name', 'arguments'])) throw new Error('Invalid native tool parameter fields');
-            if (!['p1_task', 'p1_todo', 'p1_system', 'p1_employee', 'p1_file'].includes(String((params as Record<string, unknown>).name))) {
+            if (!['p1_task', 'p1_todo', 'p1_system', 'p1_employee', 'p1_file', 'p1_pipeline'].includes(String((params as Record<string, unknown>).name))) {
               const knownNames = ['p1_terminal', 'p1_file', 'p1_desktop', 'p1_browser', 'p1_browser_use', 'p1_computer_use', 'p1_livestream'];
               const name = (params as Record<string, unknown>).name;
               throw new Error('Unsupported native tool name: ' + (typeof name === 'string' && (knownNames.includes(name) || /^(?:aglit[._])?p1_[a-z_]{1,48}$/.test(name)) ? name : typeof name));
@@ -386,7 +390,35 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
             const projectPreferences = name === 'p1_system' && ['get_project_preferences','get_team_projects','select_project','initialize_project','rename_project','remove_project'].includes(String(values.action));
             const projectRead = name === 'p1_file' && values.action === 'browse';
             const projectSchemaRead = name === 'p1_system' && values.action === 'view_action_input_schema';
-            if (!projectPreferences && !settingsControl && !projectRead && !projectSchemaRead && name !== 'p1_task' && (selectors.length === 0 || typeof selectors[0] !== 'string')) throw new Error('Todo chat session required');
+            const employeeDirectory = name === 'p1_employee' && values.action === 'list';
+            if (name === 'p1_pipeline') {
+              const deviceId = input.query.deviceId;
+              const schema = getToolSchema('p1_pipeline')?.inputSchema;
+              if (!options.employeeTool || !isPipelineDeviceId(deviceId) || deviceId === sessions.deviceId || !schema || selectors.length)
+                throw Error('Select a verified computer to manage pipelines.');
+              const pipelineMeta = meta as Record<string, unknown>;
+              if (pipelineMeta.source !== 'user' || pipelineMeta.persistExecution !== false || pipelineMeta.stream !== false || args.__userInitiated !== true)
+                throw Error('Pipeline control requires an explicit user request.');
+              options.validate(schema as Schema, values);
+              const controller = new AbortController(), cancel = () => controller.abort();
+              invalidationListeners.add(cancel);
+              try {
+                const reply = await options.employeeTool.executePipeline(deviceId, {
+                  jsonrpc: '2.0', id: body.id, method: 'tools/call',
+                  params: { name, arguments: { ...values, x_aglit_ai_tool_reason: 'Operate employee pipeline',
+                    x_aglit_ai_risk_score: args.x_aglit_ai_risk_score, __userInitiated: true } },
+                  context: { userHidden: true },
+                  _meta: { stream: false, source: 'user', persistExecution: false },
+                }, controller.signal);
+                admit(input);
+                if (reply.jsonrpc !== '2.0' || reply.id !== body.id) throw Error('Pipeline tool response could not be confirmed.');
+                return response(200, reply);
+              } finally {
+                invalidationListeners.delete(cancel);
+              }
+            }
+            if (!employeeDirectory && !projectPreferences && !settingsControl && !projectRead && !projectSchemaRead &&
+                name !== 'p1_task' && (selectors.length === 0 || typeof selectors[0] !== 'string')) throw new Error('Todo chat session required');
             if (name === 'p1_task' && !options.tasks) throw new Error('Native task tools unavailable');
             let data;
             if (name === 'p1_file') {

@@ -18,7 +18,7 @@ export function createCodexNativeVoiceHandler(storage: FileStorageManager, stop:
     try {
       validateModelOperation(operation, req.body);
       if (!/^[A-Za-z0-9._-]{1,128}$/.test(req.params.sessionId) ||
-          Object.keys(req.query).some(key => !['deviceId', 'workspaceId'].includes(key)))
+          Object.keys(req.query).some(key => !['deviceId'].includes(key)))
         throw new Error('Invalid voice scope');
     } catch { return res.status(400).json({ error: 'Invalid native voice request' }); }
     const { employeeId, callId } = req.body;

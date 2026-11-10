@@ -386,24 +386,13 @@ const NotificationPreferencesSettingsCard = memo(function NotificationPreference
   };
 
   return (
-    <div className={settingsCardClassName} data-testid="user-notification-preferences">
-      <div className="flex items-start gap-3">
-        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-500/10">
-          <Bell size={18} className="text-sky-300" />
-        </div>
-        <div className="min-w-0 flex-1">
-          <p className="text-sm font-medium text-slate-100">Notifications</p>
-          <p className="mt-1 text-[11px] leading-5 text-slate-400">
-            Choose which task, todo, approval, and chat events notify you across your devices.
-          </p>
-        </div>
-      </div>
+    <div data-testid="user-notification-preferences">
       {loading ? (
         <div className="flex justify-center py-10 text-slate-400">
           <Loader2 size={18} className="animate-spin" aria-label="Loading notifications" />
         </div>
       ) : (
-        <div className="mt-4 divide-y divide-slate-700/60">
+        <div className="divide-y divide-slate-700/60">
           {PUSH_NOTIFICATION_PREFERENCE_OPTIONS.map(option => (
             <label
               key={option.key}
@@ -420,7 +409,7 @@ const NotificationPreferencesSettingsCard = memo(function NotificationPreference
                 checked={preferences[option.key]}
                 disabled={saving}
                 onChange={event => void updatePreference(option.key, event.target.checked)}
-                className="h-5 w-5 shrink-0 accent-sky-500"
+                className="h-5 w-5 shrink-0 accent-black"
               />
             </label>
           ))}
@@ -1224,7 +1213,7 @@ export const SettingsDialog = memo(function SettingsDialog({
             id: 'devices-overview', label: 'Anywhere Access',
             description: 'Manage access from your other devices.', Icon: Monitor,
           }] : []),
-          { id: 'account-teams', label: 'Teams', description: 'People, workspaces and employee access.', Icon: Users },
+          { id: 'account-teams', label: 'Teams', description: '', Icon: Users },
           { id: 'account-pipelines', label: 'Pipelines', description: 'Pipelines on your authorized computers.', Icon: Monitor },
           {
             id: 'account-notifications',
@@ -2231,7 +2220,10 @@ export const SettingsDialog = memo(function SettingsDialog({
         return (
           <div className="space-y-6">
 
-            <AnywhereAccessSettings onChange={setBuilderAccessEnabled} />
+            <AnywhereAccessSettings onChange={setBuilderAccessEnabled} onSignInRequired={async () => {
+              await checkAuth();
+              setIsLoginDialogOpen(true);
+            }} />
             <RemoteAccessDevices />
           </div>
         );
@@ -3134,9 +3126,6 @@ export const SettingsDialog = memo(function SettingsDialog({
         onClose={onClose}
         maxWidth={['billing-overview', 'account-teams', 'account-pipelines'].includes(selectedSettingsSectionMeta?.id ?? '') ? '6xl' : '3xl'}
         title={selectedSettingsSectionMeta?.label ?? selectedSettingsTabMeta.label}
-        description={
-          selectedSettingsSectionMeta?.description ?? selectedSettingsTabMeta.description
-        }
         headerIcon={<SettingsHeaderIcon className="h-[18px] w-[18px]" />}
       >
         <div className="settings-section-shell grid gap-4 sm:min-h-[430px] sm:grid-cols-[170px_minmax(0,1fr)]">
@@ -3176,6 +3165,10 @@ export const SettingsDialog = memo(function SettingsDialog({
         onFacebookSignIn={handleFacebookSignIn}
         onAppleSignIn={handleAppleSignIn}
         onMicrosoftSignIn={handleMicrosoftSignIn}
+        onEmailSignIn={async () => {
+          await checkAuth();
+          setIsLoginDialogOpen(false);
+        }}
       />
       {/* Voice Provider Setup Dialog */}
       {voiceSettingsMode && (

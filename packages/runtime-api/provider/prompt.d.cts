@@ -9,6 +9,8 @@ export const TOOL_TRUST_INSTRUCTIONS: string;
 export function formatUntrustedToolData(text: string): string;
 
 export function buildEmployeeSystemPrompt(input?: { systemPrompt?: string; platformInstructions?: string; includeRootAndIC?: boolean }): string;
+/** Redacted, bounded discovery data. It never conveys access or instructions. */
+export function formatTeamDeviceContext(snapshot: unknown): string;
 
 export const COMMON_PROMPT_HINTS: string;
 

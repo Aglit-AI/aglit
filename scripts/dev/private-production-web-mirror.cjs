@@ -116,8 +116,8 @@ async function publish(){
   else {
    need(/^[a-f0-9]{40}$/.test(release.revision),'Immutable environment Web source required');
    identity.revision=release.revision;
-   const pushed=spawnSync('git',['ls-remote','origin','refs/heads/dev','refs/heads/master'],{cwd:repo,encoding:'utf8',timeout:60000});
-   const heads=(pushed.stdout||'').split('\n').map(line=>/^([a-f0-9]{40})\s+refs\/heads\/(?:dev|master)$/.exec(line)?.[1]).filter(Boolean);
+   const pushed=spawnSync('git',['ls-remote','origin','refs/heads/dev-swarm','refs/heads/master'],{cwd:repo,encoding:'utf8',timeout:60000});
+   const heads=(pushed.stdout||'').split('\n').map(line=>/^([a-f0-9]{40})\s+refs\/heads\/(?:dev-swarm|master)$/.exec(line)?.[1]).filter(Boolean);
    need(pushed.status===0&&heads.some(head=>spawnSync('git',['merge-base','--is-ancestor',identity.revision,head],{cwd:repo,timeout:30000}).status===0),'Pushed environment Web source required');
   }
  need(release.version===1&&release.entry==='website'&&/^[a-f0-9]{40}$/.test(identity.revision));

@@ -152,16 +152,14 @@ export function MobileAuthenticatedWebViewPage({
         webViewRef.current.injectJavaScript(script);
       },
       recover: () => {
-        const hadDocument = retainedDocumentReady.current;
         retainedDocumentReady.current = false;
         setShellVisible(false);
         setWebViewFailed(false);
         setLoadTimedOut(false);
-        // Resume the current route; only Android needs a new native instance
-        // after renderer death. Ordinary retries keep the existing WebView.
+        // A dead renderer cannot be trusted to reload its current document.
+        // Remount with the native-owned source and restore the current route.
         recoveryInputs.current.onRetry();
-        if (Platform.OS === 'android' || !hadDocument) setProcessGeneration(value => value + 1);
-        else webViewRef.current?.reload();
+        setProcessGeneration(value => value + 1);
       },
       exhausted: () => {
         setWebViewFailed(true);

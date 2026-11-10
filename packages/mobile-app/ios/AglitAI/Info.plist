@@ -108,10 +108,10 @@
 			<key>UIWindowSceneSessionRoleApplication</key>
 			<array>
 				<dict>
-					<key>UISceneConfigurationName</key>
-					<string>Aglit</string>
 					<key>UISceneClassName</key>
 					<string>UIWindowScene</string>
+					<key>UISceneConfigurationName</key>
+					<string>Aglit</string>
 					<key>UISceneDelegateClassName</key>
 					<string>$(PRODUCT_MODULE_NAME).AglitSceneDelegate</string>
 				</dict>

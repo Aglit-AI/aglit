@@ -1,3 +1,14 @@
+/** A completed turn can reject a queued steer before accepting any input.
+ * Only that exact native rejection is safe to hand back to the queue owner;
+ * transport failures remain uncertain and must never trigger replay. */
+async function submitCodexFollowUp(harness, input) {
+  try { return await harness.submit(input); }
+  catch (error) {
+    if (input.turnId && error?.code === -32600 && error.message === 'no active turn to steer') return null;
+    throw error;
+  }
+}
+
 /** Portable app-server adapter. The caller owns transport, policy and durable delivery. */
 class CodexAdapter {
   constructor(request) {
@@ -135,5 +146,23 @@ async function resolveCodexUserInput(params, { threadId, turnId, signal, request
   return validateCodexUserInputResponse(params, response);
 }
 
-module.exports = { CodexAdapter, codexTextInput, resolveCodexUserInput,
-  validateCodexUserInputRequest, validateCodexUserInputResponse };
+/** Display-only transcript entries. Secret answers never enter durable history. */
+function codexUserInputHistory(request, answers) {
+  const content = answers === undefined
+    ? request.questions.map(question => [
+        question.question,
+        ...(question.options ?? []).map(option => `• ${option.label}${option.description ? ': ' + option.description : ''}`),
+      ].join('\n')).join('\n\n')
+    : request.questions.map(question => {
+        const values = question.isSecret ? '[Hidden answer]' : (answers[question.id]?.answers ?? []).join(', ');
+        return request.questions.length > 1 ? `${question.header}: ${values}` : values;
+      }).join('\n\n');
+  return { role: answers === undefined ? 'assistant' : 'user', content,
+    metadata: { source: 'native_user_input', excludeFromLLM: true,
+      nativeUserInputItemId: request.itemId, nativeThreadId: request.threadId,
+      nativeTurnId: request.turnId,
+      messageId: `native-input:${request.threadId}:${request.turnId}:${request.itemId}:${answers === undefined ? 'question' : 'answer'}` } };
+}
+
+module.exports = { CodexAdapter, codexTextInput, resolveCodexUserInput, submitCodexFollowUp,
+  validateCodexUserInputRequest, validateCodexUserInputResponse, codexUserInputHistory };

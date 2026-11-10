@@ -2005,6 +2005,24 @@ export class PushNotificationService {
     );
   }
 
+  async sendPipelineExecutionNotification(
+    deliveryKey: string,
+    recipientEmail: string,
+    payload: PushNotificationPayload,
+    shouldDeliver: () => boolean
+  ): Promise<boolean> {
+    if (!shouldDeliver()) return false;
+    const storageKey = this.notificationDedupeStorageKey('pipeline-execution', deliveryKey);
+    const confirmed = await this.storageManager.get<StoredNotificationDedupe>(NOTIFICATION_DEDUPE_NAMESPACE, storageKey);
+    if (confirmed?.sentAtMs) return true;
+    const results = await this.sendToUser(null, {
+      ...payload, data: { ...payload.data, eventId: storageKey },
+    }, undefined, { recipientEmails: [recipientEmail], shouldDeliver });
+    if (!results.some(result => result.success) && !this.persistedAttentionDeliveries.has(results)) return false;
+    await this.storageManager.put(NOTIFICATION_DEDUPE_NAMESPACE, storageKey, { sentAtMs: Date.now() });
+    return true;
+  }
+
   async sendTaskCreatedNotification(
     accessToken: string | null,
     employeeId: string,

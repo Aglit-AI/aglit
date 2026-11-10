@@ -7,8 +7,9 @@ export function teamManagementShell(nonce: string): string {
   return managementDocument(nonce, {
     title: 'Aglit Teams', favicon: 'teams', breadcrumbs: true,
     headingHtml: '<a id="team-back" href="#" hidden>All Teams</a><span id="team-breadcrumb-separator" class="breadcrumb-separator" aria-hidden="true" hidden>/</span><span id="team-title" aria-current="page">All Teams</span>',
-    descriptionHtml: 'Manage access to your human teammate and AI employees.',
-    refreshHtml: '<button id="refresh" type="button">Refresh</button>',
+    descriptionHtml: '',
+    refreshHtml: '',
+    initialStatus: 'Loading teams…',
     bodyClass: 'access-page', bodyHtml: '<div id="teams"></div>', style: appStyle + navigationStyle + teamLayoutStyle,
     script: '',
   });

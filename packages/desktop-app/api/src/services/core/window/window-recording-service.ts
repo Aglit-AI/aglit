@@ -372,6 +372,21 @@ export class WindowRecordingService {
     if (process.platform !== 'darwin') {
       return;
     }
+    if (this.isElectronContext) {
+      let timer: NodeJS.Timeout | undefined;
+      try {
+        await Promise.race([
+          this.captureDisplayScreenshotViaDesktopCapturerToBuffer(1, 'png', 100, 320, 200),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error('macOS display readiness probe timed out')), Math.max(1, timeoutMs));
+            timer.unref?.();
+          }),
+        ]);
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+      return;
+    }
     const worker = this.getScreenCaptureKitWorker();
     const sessionKey = `readiness:${process.pid}`;
     const deadline = Date.now() + Math.max(1, timeoutMs);
@@ -1752,7 +1767,7 @@ export class WindowRecordingService {
       );
     }
 
-    if (process.platform === 'darwin') {
+    if (process.platform === 'darwin' && !this.isElectronContext) {
       return await this.captureWindowScreenshotViaScreenCaptureKitToBuffer(
         windowInfo,
         format,
@@ -1762,10 +1777,7 @@ export class WindowRecordingService {
       );
     }
 
-    // ScreenCaptureKit enforces capture permission in the helper. As with display
-    // screenshots, avoid an additional synchronous Electron/TCC preflight for
-    // every macOS window frame.
-    this.assertScreenRecordingPermission('window screenshot');
+    if (process.platform !== 'darwin') this.assertScreenRecordingPermission('window screenshot');
 
     try {
       return await this.captureWindowScreenshotViaDesktopCapturerToBuffer(
@@ -1849,7 +1861,7 @@ export class WindowRecordingService {
 
     verboseLog(`📸 [WindowRecordingService] Capturing screenshot of display ${logDisplayLabel}`);
 
-    if (process.platform === 'darwin') {
+    if (process.platform === 'darwin' && !this.isElectronContext) {
       return await this.captureDisplayScreenshotViaScreenCaptureKitToBuffer(
         displayId,
         format,
@@ -1859,7 +1871,7 @@ export class WindowRecordingService {
       );
     }
 
-    this.assertScreenRecordingPermission('display screenshot');
+    if (process.platform !== 'darwin') this.assertScreenRecordingPermission('display screenshot');
 
     try {
       return await this.captureDisplayScreenshotViaDesktopCapturerToBuffer(
@@ -1993,7 +2005,11 @@ export class WindowRecordingService {
     const appIdSuffix = targetAppId.split('.').filter(Boolean).pop() ?? '';
 
     const match = (() => {
-      // Keep existing behavior on macOS/Linux (title/appName fallback is OK there).
+      if (process.platform === 'darwin') {
+        if (!targetNumericId) throw new Error('macOS window capture requires a numeric window id');
+        return sources.find(source => parseWindowIdentifier(source.id) === targetNumericId);
+      }
+
       if (process.platform !== 'win32') {
         return sources.find(source => {
           const sourceId = source.id ?? '';
@@ -2432,6 +2448,18 @@ export class WindowRecordingService {
     });
   }
 
+  private resolveMacDisplayByIndex(
+    sources: Electron.DesktopCapturerSource[],
+    displayId: string
+  ): Electron.DesktopCapturerSource | undefined {
+    const parsed = Number.parseInt(displayId, 10);
+    const index = Number.isFinite(parsed) && parsed > 0 ? parsed - 1 : 0;
+    const primaryId = String(this.screen?.getPrimaryDisplay().id ?? '');
+    const primary = sources.find(source => source.display_id === primaryId);
+    const ordered = primary ? [primary, ...sources.filter(source => source !== primary)] : sources;
+    return ordered[index];
+  }
+
   private async captureDisplayScreenshotViaDesktopCapturerToBuffer(
     displayId: number | string,
     format: 'webp' | 'jpeg' | 'png',
@@ -2465,10 +2493,12 @@ export class WindowRecordingService {
           return true;
         }
         return source.id === normalizedDisplayId || source.name === normalizedDisplayId;
-      }) ?? sources[0];
+      }) ?? (process.platform === 'darwin'
+        ? this.resolveMacDisplayByIndex(sources, normalizedDisplayId)
+        : sources[0]);
 
     if (!match) {
-      throw new Error('No display sources available for capture');
+      throw new Error(`Display ${normalizedDisplayId} not found in desktop capture sources`);
     }
 
     const thumbnail = match.thumbnail;

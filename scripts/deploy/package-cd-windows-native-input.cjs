@@ -20,7 +20,7 @@ function admitInputSource(sourceRoot,source,packageName,identity,policy){
  try{if(receipts.sourceHead(sourceRoot)!==source)fail();return null;}
  catch(error){if(error?.message!=='Package source changed; tracked files must remain clean')throw error;}
  if(packageName!=='desktop-app'||sourceRoot!==path.resolve(__dirname,'../..')||
-    process.env.AGLIT_STAGING_QUALIFICATION_COMMIT!==source||!['refs/heads/dev','refs/heads/master'].includes(process.env.AGLIT_STAGING_QUALIFICATION_REF))fail();
+    process.env.AGLIT_STAGING_QUALIFICATION_COMMIT!==source||!['refs/heads/dev-swarm','refs/heads/master','refs/heads/dev'].includes(process.env.AGLIT_STAGING_QUALIFICATION_REF))fail();
  const selected=receipts.stateFile(sourceRoot,packageName),held=files.read(selected);if(!held)fail();
  const built=JSON.parse(held.bytes);receipts.validateBuild(built,packageName,'win');
  if(built.source!==source||built.windowsSigningPolicy!==policy||

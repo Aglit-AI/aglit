@@ -634,6 +634,16 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
 
   const [isNativePlayerFullscreen, setIsNativePlayerFullscreen] = useState(false);
   const isDeviceExpanded = Boolean(isFullscreenOverride) || isNativePlayerFullscreen;
+  const [largeInputViewport, setLargeInputViewport] = useState(false);
+  useEffect(() => {
+    const query = window.matchMedia('(min-width: 721px) and (min-height: 561px)');
+    const update = () => setLargeInputViewport(query.matches);
+    update();
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
+  const canUseEmbeddedDesktopInput = streamType === 'desktop' && !isPreview && largeInputViewport;
+  const isInputSurfaceExpanded = isDeviceExpanded || canUseEmbeddedDesktopInput;
   const [desktopInputControl, setDesktopInputControl] = useState<RemoteDesktopInputControlUiState>({
     connectedEmails: [],
     hasControl: false,
@@ -718,7 +728,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     shouldAttachOwnedDedicatedWebRtc &&
     (!deviceDesktop || Boolean(employeeId)) &&
     !interactionBlocked &&
-    isDeviceExpanded &&
+    isInputSurfaceExpanded &&
     hasInteractionContext &&
     webRtcConnected &&
     (!registeredDeviceId || assignedDevices.selected?.capabilities.some(capability =>

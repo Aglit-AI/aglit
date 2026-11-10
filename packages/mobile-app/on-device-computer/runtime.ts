@@ -292,7 +292,6 @@ export class OnDeviceComputer {
   }
   codexMemories() { return this.adapter.memories(); }
   sharedCodexMemories(input:{memory_query?:string;memory_path?:string}) {return this.adapter.sharedMemories(input);}
-  sharedCodexMemories(input:{memory_query?:string;memory_path?:string}) {return this.adapter.sharedMemories(input);}
   /** Original native settings only; never selected by a model namespace. */
   nativeMemorySharingState() { return this.adapter.nativeMemorySharingState(); }
   async prepareNativeMemorySharing(enabled=true) {
@@ -413,10 +412,19 @@ export class OnDeviceComputer {
     if (this.activeTurn || this.providerBusy) throw new Error('Wait for the current provider operation');
     if ((!model.trim() && this.selectedProvider === 'codex') || model.length > 128) throw new Error('Choose a model');
     this.providerBusy = true;
+    const sharedDraft = forceLogin && !this.configuration && this.modelSelection?.useModelProxy ? this.modelSelection : null;
+    const sharedModels = this.sharedModels;
+    const wasConnected = this.providerConnected;
+    if (sharedDraft) { this.modelSelection = null; this.providerConnected = false; }
     try {
       await this.adapter.authorize(model.trim(), signal, onChallenge, forceLogin);
       if (signal.aborted) throw new Error('Connection cancelled');
       this.providerConnected = true; this.adapter.clear();
+    } catch (error) {
+      if (sharedDraft && this.sharedModels === sharedModels) {
+        this.modelSelection = sharedDraft; this.providerConnected = wasConnected; this.adapter.clear();
+      }
+      throw error;
     } finally { this.providerBusy = false; }
   }
   async disconnect() {

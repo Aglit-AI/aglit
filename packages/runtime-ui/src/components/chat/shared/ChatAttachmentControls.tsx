@@ -4,7 +4,7 @@ import type { ChangeEvent, ReactNode, RefObject } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
-import { Camera, Mic, Monitor, Paperclip, PencilLine, Upload, Video, X } from 'lucide-react';
+import { Camera, File, Images, Mic, Monitor, Paperclip, PencilLine, Video, X } from 'lucide-react';
 
 import analyticsService from '../../../analytics';
 import { useToast } from '../../../hooks/useToast';
@@ -115,6 +115,7 @@ export function ChatAttachmentControls({
   const [sketchCaptureOpen, setSketchCaptureOpen] = useState(false);
   const attachmentMenuRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const photosInputRef = useRef<HTMLInputElement | null>(null);
   const lastHandledAttachmentIntentRef = useRef<string | null>(null);
 
   const defaultAttachmentStorageKey = useAttachmentStorageKey(sessionId);
@@ -450,6 +451,12 @@ export function ChatAttachmentControls({
     }
   };
 
+  const handlePhotosClick = () => {
+    setAttachmentMenuOpen(false);
+    trackAttachmentEvent('chat_attachment_picker_selected', { picker: 'photos' });
+    photosInputRef.current?.click();
+  };
+
   const handleSelectAppClick = () => {
     setAttachmentMenuOpen(false);
     trackAttachmentEvent('chat_attachment_picker_selected', { picker: 'app_capture' });
@@ -583,8 +590,13 @@ export function ChatAttachmentControls({
           >
             <div className="space-y-1">
               <LauncherMenuItem
+                onClick={handlePhotosClick}
+                icon={<Images size={17} />}
+                label={t('chat.photos')}
+              />
+              <LauncherMenuItem
                 onClick={handleUploadFileClick}
-                icon={<Upload size={17} />}
+                icon={<File size={17} />}
                 label={t('chat.uploadFile')}
               />
               {hasAppCaptureOption ? (
@@ -628,6 +640,17 @@ export function ChatAttachmentControls({
 
         {renderTrailing}
       </div>
+
+      <input
+        key={`photos:${storageKey}`}
+        ref={photosInputRef}
+        type="file"
+        aria-label={t('chat.photos')}
+        onChange={resolvedAttachment.onFileSelect}
+        className="hidden"
+        accept="image/*,video/*"
+        multiple
+      />
 
       <input
         key={storageKey}

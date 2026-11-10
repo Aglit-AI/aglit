@@ -40,12 +40,19 @@ export function isLocalWebDevHost(hostname: string): boolean {
     matchesConfiguredLocalAppHostname(hostname, LOCAL_DEV_APP_HOSTNAME);
 }
 
-export const isLocalWebAppHost = (hostname: string): boolean =>
-  // A configured website root remains marketing even with an existing session.
-  (hostname !== DOMAIN_NAME || hostname === new URL(APP_ORIGIN).hostname) && (
-  hostname === `app.${DOMAIN_NAME}` || hostname === new URL(APP_ORIGIN).hostname ||
-  isLocalAppHostname(hostname) || isLegacyLocalDevHostname(hostname) ||
-  matchesConfiguredLocalAppHostname(hostname, LOCAL_DEV_APP_HOSTNAME));
+export const isLocalWebAppHost = (hostname: string): boolean => {
+  const app = new URL(APP_ORIGIN);
+  // A same-origin Console may live under a path while / remains the website.
+  const appPath = app.pathname.replace(/\/+$/, '');
+  if (hostname === app.hostname && appPath && typeof window !== 'undefined' &&
+      window.location.pathname !== appPath && !window.location.pathname.startsWith(appPath + '/')) {
+    return false;
+  }
+  return (hostname !== DOMAIN_NAME || hostname === app.hostname) && (
+    hostname === `app.${DOMAIN_NAME}` || hostname === app.hostname ||
+    isLocalAppHostname(hostname) || isLegacyLocalDevHostname(hostname) ||
+    matchesConfiguredLocalAppHostname(hostname, LOCAL_DEV_APP_HOSTNAME));
+};
 
 const isVanityWorkspaceHost = (hostname: string): boolean => {
   const normalized = hostname.trim().toLowerCase();

@@ -1,5 +1,4 @@
 import { app, BrowserWindow, clipboard, ipcMain } from 'electron';
-import path from 'node:path';
 import type { RemoteSessionService } from '../api/src/services/remote/remote-session-service';
 import type { RemoteSessionSummary } from '@aglit-ai/types';
 
@@ -8,7 +7,7 @@ type ApprovalWindow = { window: BrowserWindow; challenge: Challenge; documentUrl
 
 /** Each requesting identity owns its window. Codes remain on the original native IPC boundary. */
 let initialized = false;
-export function initializeRemoteSecurityWindow(sessions: RemoteSessionService) {
+export function initializeRemoteSecurityWindow(sessions: RemoteSessionService, preload: string) {
   if (initialized) return;
   initialized = true;
   const windows = new Map<string, ApprovalWindow>();
@@ -90,7 +89,7 @@ export function initializeRemoteSecurityWindow(sessions: RemoteSessionService) {
       try {
         created = new BrowserWindow({ width: 480, height: 520, frame: false, resizable: false, minimizable: false, maximizable: false,
           title: `${app.getName()} — Approve remote device`, show: false, autoHideMenuBar: true, backgroundColor: '#ffffff',
-          webPreferences: { preload: path.join(path.dirname(path.resolve(app.getAppPath(), require(path.join(app.getAppPath(), 'package.json')).main)), 'remote-security-preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
+          webPreferences: { preload, contextIsolation: true, nodeIntegration: false, sandbox: true } });
       } finally {
         opening.delete(identity);
       }

@@ -145,18 +145,20 @@ export const useSessionHistory = ({
         loadedToolExecutions: current
           ? Math.max(current.loadedToolExecutions, loadedToolExecutions)
           : loadedToolExecutions,
-        nextMessageCursor: typeof context.nextMessageCursor === 'string' ? context.nextMessageCursor : null,
+        // A latest-window refresh is shallower than pages already read. Keep
+        // that deeper page's cursor and availability, including exhaustion.
+        nextMessageCursor: current && current.loadedMessages > loadedMessages
+          ? current.nextMessageCursor
+          : typeof context.nextMessageCursor === 'string' ? context.nextMessageCursor : null,
         totalMessages,
         totalToolExecutions,
         hasOlderMessages:
-          current && current.loadedMessages > loadedMessages && current.hasOlderMessages
-            ? true
+          current && current.loadedMessages > loadedMessages
+            ? current.hasOlderMessages
             : hasOlderMessages,
         hasOlderToolExecutions:
-          current &&
-          current.loadedToolExecutions > loadedToolExecutions &&
-          current.hasOlderToolExecutions
-            ? true
+          current && current.loadedToolExecutions > loadedToolExecutions
+            ? current.hasOlderToolExecutions
             : hasOlderToolExecutions,
         loadingOlder: current?.loadingOlder === true,
       };

@@ -1,5 +1,5 @@
 import type { P1ChatConversationSummary } from '@aglit-ai/types';
-import { AlertTriangle, Bot, CheckCircle2, CircleDot, Clock3, Loader2, PauseCircle, Play } from 'lucide-react';
+import { AlertTriangle, Bot, CheckCircle2, CircleDot, Clock3, Loader2, PauseCircle, Play, Settings2 } from 'lucide-react';
 
 import {
   type RecentConversationContext,
@@ -170,6 +170,7 @@ const getRequesterEmail = (summary: P1ChatConversationSummary): string | null =>
 
 export function TaskListPanel({
   onTaskClick,
+  onTaskSettings,
   onRunTask,
   runningTaskId,
   focusedTaskId,
@@ -239,6 +240,20 @@ export function TaskListPanel({
             const isRunningTask =
               isTaskRunActive(summary) || Boolean(taskActionId && runningTaskId === taskActionId);
             const issueKey = issueKeyBySummaryId.get(summary.id) ?? summary.id;
+            const settingsButton = onTaskSettings && taskActionId ? (
+              <button
+                type="button"
+                aria-label={`Task settings for ${summary.title || issueKey}`}
+                title="Task settings"
+                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-neutral-200 bg-white text-neutral-600 hover:bg-neutral-50"
+                onClick={event => {
+                  event.stopPropagation();
+                  onTaskSettings(summary);
+                }}
+              >
+                <Settings2 className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            ) : null;
             const context = summary.sessionContext as Record<string, unknown> | undefined;
             const task = context?.task as Record<string, unknown> | undefined;
             const reference = task?.projectReference as
@@ -267,7 +282,7 @@ export function TaskListPanel({
                   tabIndex={0}
                   onClick={openChat}
                   onKeyDown={event => {
-                    if (event.key === 'Enter' || event.key === ' ') {
+                    if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
                       event.preventDefault();
                       openChat();
                     }
@@ -307,6 +322,7 @@ export function TaskListPanel({
                     />
                   </div>
                   <TaskAssigneeAvatar name={getTaskAssigneeName(summary, assigneeNames)} />
+                  {settingsButton}
                   {canRunTask ? (
                     <button
                       type="button"
@@ -343,7 +359,7 @@ export function TaskListPanel({
                   })
                 }
                 onKeyDown={event => {
-                  if (event.key === 'Enter' || event.key === ' ') {
+                  if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
                     event.preventDefault();
                     onTaskClick?.(summary, {
                       isActive: false,
@@ -372,6 +388,7 @@ export function TaskListPanel({
                     {compactRows ? (
                       <TaskAssigneeAvatar name={getTaskAssigneeName(summary, assigneeNames)} />
                     ) : null}
+                    {settingsButton}
                     {canRunTask ? (
                       <button
                         type="button"

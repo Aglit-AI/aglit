@@ -20,13 +20,14 @@ This is a count admission bound, not a filesystem byte quota. Existing Pipeline
 lane custody, cache capacity policy and guest/original-host disk guards still
 apply. It does not authorize building or signing from an active foreign source.
 
-Successful completion closes only the original lock and owner inode/bytes. A
-compiler failure requires fresh, complete native process and privileged open-file
-checks before releasing that same reservation. A signal, unavailable native
-inventory or remaining child preserves the lock and original cache. There is no
-PID-age inference, lock stealing, fallback directory or cache deletion. Inspect
-that exact original occurrence before recovery; never create a replacement pool
-to evade a retained lock.
+Successful completion closes only the original lock and owner inode/bytes. After
+a compiler failure, the lock owner waits up to 30 seconds for processes and open
+files to clear. The compiler and its build services run as the build account, so
+the check runs as that account and requires an owner-only cache without ACLs.
+It verifies that the open-file inventory can see a directory descriptor opened
+by the lock owner. Missing inventory, a changed owner, or a remaining process or
+open file preserves the lock and cache. A new invocation does not clear a lock
+left by an earlier invocation. Inspect that original occurrence before recovery.
 
 Existing source-local `ios/build/local-compiler` pools are not automatically moved or deleted. Frozen build snapshots keep their original helper until their normal source update; updating the operator alone does not rewrite those inputs. A retained legacy source-local compiler lock blocks new shared-cache admission; the migration never evades or clears that owner. Retire old pools only after native closure and current release-input checks.
 

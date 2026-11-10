@@ -2821,10 +2821,6 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
 }
 
 @media (max-width: 720px), (max-height: 560px) {
-  .aglit-new-chat-shortcut-hint {
-    display: none !important;
-  }
-
   .aglit-new-chat-composer-dock {
     position: absolute;
     inset-inline: 0;

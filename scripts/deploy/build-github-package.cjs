@@ -55,6 +55,11 @@ function buildInside(packageName,platform,policy,reservation){
  process.env.AGLIT_GITHUB_RELEASE_TIMINGS=timingFile;
  try{
   if(packageName==='desktop-app'){
+   if(platform==='mac'){
+    // Prepare the full frozen graph before the SDK prebuild can replace it.
+    run(['-e',"require('./scripts/deploy/package-build-dependencies.cjs').ensurePackageDependencies('packages/desktop-app')"],env,'dependencies');
+    env.AGLIT_MAC_DESKTOP_DEPENDENCIES_ROOT=root;
+   }
    if(['mac','win'].includes(platform)){
     env.AGLIT_CUSTOMER_OAUTH_PROXY_DIRECTORY=path.join(workspace,'oauth-proxy');
     run(['scripts/dev/stage-oauth-proxy.mjs',env.AGLIT_CUSTOMER_OAUTH_PROXY_DIRECTORY],env);

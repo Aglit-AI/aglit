@@ -149,6 +149,7 @@ export const ExpandableSecureImage = memo(function ExpandableSecureImage({
     <button
       type="button"
       data-prevent-assistant-dialog
+      data-expandable-image
       className={`group relative block max-w-full ${onActivate ? 'cursor-pointer' : 'cursor-zoom-in'} overflow-hidden rounded-lg text-left ${containerClassName ?? ''}`}
       onClick={event => {
         event.preventDefault();

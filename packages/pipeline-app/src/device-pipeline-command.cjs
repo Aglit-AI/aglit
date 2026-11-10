@@ -69,7 +69,10 @@ async function supervise(file) {
       commandAdmissionStarted=true;
       const outcome=await storage.run(manager.executable,[...manager.args,'--dir',plan.cwd,'run',plan.script],
         {cwd:plan.cwd,env:environment,stdio:'inherit',shell:false,windowsHide:true},config,undefined,
-        (name,data)=>logger.feed(name,data));
+        (name,data)=>logger.feed(name,data),true,()=>{
+          receipt.executionStarted=true;
+          atomic(plan.receiptPath,receipt);
+        });
       finish('succeeded',{exitCode:outcome.exitCode});
     } catch(error) {
       const status=error.capacityReason&&error.packageCommandStarted===false?'waiting':!commandAdmissionStarted||error.packageCommandStarted===false||error.packageCommandClosed===true?'failed':'interrupted';

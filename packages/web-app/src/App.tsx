@@ -51,7 +51,7 @@ const DownloadPage = lazy(() =>
 const SubscriptionSuccessPage = lazy(() => import('./pages/SubscriptionSuccessPage'));
 
 const HOME_DESCRIPTION =
-  `${productCopy.headline} with Aglit AI, explicit approvals, scoped permissions, and local-first control.`;
+  `${productCopy.headline} with Aglit AI. Run agents across enrolled devices and take control with scoped permissions.`;
 const HOME_CANONICAL_URL = `${HOME_ORIGIN}/`;
 const HOME_OG_IMAGE = `${HOME_ORIGIN}/logo.png`;
 const APP_CANONICAL_BASE_URL = APP_ORIGIN;
@@ -258,8 +258,8 @@ function SeoListener() {
   if (isAppHost()) {
     return (
       <LocalizedSeoHead
-        title={t('webApp.seo.app.title')}
-        description={t('webApp.seo.app.description')}
+        title={`Aglit AI App | ${productCopy.headline}`}
+        description={HOME_DESCRIPTION}
         canonicalUrl={resolveAppCanonicalUrl(path)}
         robots={APP_NOINDEX_ROBOTS}
         ogImage={HOME_OG_IMAGE}
@@ -463,8 +463,8 @@ function SeoListener() {
   if (path.startsWith('/oauth/callback') || path === '/auth/apple/callback') {
     return (
       <LocalizedSeoHead
-        title={t('webApp.seo.home.title')}
-        description={t('webApp.seo.home.description')}
+        title={`Aglit AI | ${productCopy.headline}`}
+        description={HOME_DESCRIPTION}
         canonicalUrl={HOME_CANONICAL_URL}
         robots="noindex, nofollow"
         ogImage={HOME_OG_IMAGE}
@@ -474,8 +474,8 @@ function SeoListener() {
 
   return (
     <LocalizedSeoHead
-      title={t('webApp.seo.home.title')}
-      description={t('webApp.seo.home.description')}
+      title={`Aglit AI | ${productCopy.headline}`}
+      description={HOME_DESCRIPTION}
       canonicalUrl={HOME_CANONICAL_URL}
       keywords={t('webApp.seo.home.keywords')}
       robots={INDEX_ROBOTS}

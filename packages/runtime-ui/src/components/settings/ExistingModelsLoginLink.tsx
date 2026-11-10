@@ -12,7 +12,7 @@ function DesktopExistingModelsLoginLink() {
   return <>
     <a href="#account-login" className="underline underline-offset-2" onClick={event => {
       event.preventDefault(); setOpen(true);
-    }}>Log in to use your existing models</a>
+    }}>or log in to Aglit to view your existing models and employees</a>
     <SettingsLoginDialog isOpen={open} onClose={() => setOpen(false)} zIndex={100016}
       isSigningIn={auth.isSigningIn} onGoogleSignIn={auth.signIn} onAppleSignIn={auth.signInWithApple}
       onXSignIn={auth.signInWithX} onFacebookSignIn={auth.signInWithFacebook} onMicrosoftSignIn={auth.signInWithMicrosoft} />
@@ -42,7 +42,7 @@ export function ExistingModelsLoginLink() {
     <a href="aglit-mobile://close-chat?action=sign-in" className="underline underline-offset-2" onClick={event => {
       event.preventDefault(); setError(false);
       void Promise.resolve().then(signIn).catch(() => setError(true));
-    }}>Log in to use your existing models</a>
+    }}>or log in to Aglit to view your existing models and employees</a>
     {error && <span role="alert" className="block text-xs text-red-600">Couldn’t open login. Try again.</span>}
   </>;
 }

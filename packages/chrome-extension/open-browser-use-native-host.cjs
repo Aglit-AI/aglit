@@ -8,6 +8,18 @@ const {execFileSync} = require('node:child_process');
 const HOST = 'ai.aglit.browser_use';
 const {windowsCall}=require('./open-browser-use-windows.cjs');
 const MAX_FRAME = 16 * 1024 * 1024;
+function socketRoot(userData) {
+  const root=path.join(fs.realpathSync(userData),'open-browser-use');
+  if(process.platform==='win32' || Buffer.byteLength(path.join(root,'123456789abc.sock'))<=100)return root;
+  // macOS's per-user temp path can itself exceed the Unix socket limit. Keep
+  // the connection record in its original profile and use a private, verified
+  // short directory for only the socket. The canonical profile binds its name.
+  const temporary=fs.realpathSync(process.platform==='darwin'?'/tmp':os.tmpdir());
+  const digest=crypto.createHash('sha256').update(fs.realpathSync(userData)+'\0'+HOST).digest('hex').slice(0,24);
+  const short=path.join(temporary,'aglit-bu-'+process.getuid()+'-'+digest);
+  if(Buffer.byteLength(path.join(short,'123456789abc.sock'))>100)throw Error('Private browser socket path exceeds native platform limit');
+  return short;
+}
 function privateDirectory(root) {
   fs.lstatSync(root);
   if(process.platform==='win32')return windowsCall('verify-directory',root);
@@ -100,7 +112,9 @@ async function resolveConnection(userData) {
       executable!=='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome') ||
     process.platform==='linux' && (value.browser.appId!=='google-chrome' || !/\/(?:google-chrome|chrome)$/.test(executable)))
     throw Error('Original native browser identity changed');
-  if(path.dirname(value.socketPath)!==root) throw Error('Original private browser socket required');
+  const transportRoot=socketRoot(userData);
+  privateDirectory(transportRoot);
+  if(path.dirname(value.socketPath)!==transportRoot) throw Error('Original private browser socket required');
   const stat=fs.lstatSync(value.socketPath);
   if(!stat.isSocket() || stat.isSymbolicLink() || stat.uid!==process.getuid() || (stat.mode&0o077))
     throw Error('Original private browser socket is unavailable');
@@ -117,8 +131,10 @@ async function main() {
     throw Error('Original enabled Aglit extension profile required');
   const root=path.join(fs.realpathSync(userData),'open-browser-use');
   fs.mkdirSync(root,{recursive:true,mode:0o700});privateDirectory(root);
+  const transportRoot=socketRoot(userData);
+  fs.mkdirSync(transportRoot,{recursive:true,mode:0o700});privateDirectory(transportRoot);
   const socketPath=process.platform==='win32' ? '\\\\.\\pipe\\aglit-browser-'+crypto.randomBytes(16).toString('hex') :
-    path.join(root,crypto.randomBytes(6).toString('hex')+'.sock');
+    path.join(transportRoot,crypto.randomBytes(6).toString('hex')+'.sock');
   if(process.platform!=='win32' && Buffer.byteLength(socketPath)>100) throw Error('Private browser socket path exceeds native platform limit');
   const token=crypto.randomBytes(32).toString('hex'), connectionPath=path.join(root,'connection.json');
   let current, sequence=0;
@@ -197,5 +213,5 @@ async function main() {
   fs.writeFileSync(temp,JSON.stringify(current),{flag:'wx',mode:0o600});
   fs.renameSync(temp,connectionPath);
 }
-module.exports={resolveConnection,HOST};
+module.exports={resolveConnection,HOST,socketRoot};
 if(require.main===module)main().catch(()=>{process.stderr.write('Aglit native browser transport unavailable.\n');process.exitCode=1;});

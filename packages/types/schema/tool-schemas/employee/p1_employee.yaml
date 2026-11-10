@@ -29,6 +29,7 @@ p1_employee:
       - $ref: ./device_settings.yaml#/$defs/P1EmployeeDiscoverDevicesInput
       - $ref: ./device_settings.yaml#/$defs/P1EmployeeAttachDeviceInput
       - $ref: ./device_settings.yaml#/$defs/P1EmployeeDetachDeviceInput
+      - $ref: ./device_settings.yaml#/$defs/P1EmployeeSetDeviceDescriptionInput
       - $ref: ./restart_vm.yaml#/$defs/P1EmployeeRestartVmInput
       - $ref: ./list.yaml#/$defs/P1EmployeeListInput
       - $ref: ./list_devices.yaml#/$defs/P1EmployeeListDevicesInput
@@ -59,6 +60,7 @@ p1_employee:
         discover_devices: ./device_settings.yaml#/$defs/P1EmployeeDiscoverDevicesInput
         attach_device: ./device_settings.yaml#/$defs/P1EmployeeAttachDeviceInput
         detach_device: ./device_settings.yaml#/$defs/P1EmployeeDetachDeviceInput
+        set_device_description: ./device_settings.yaml#/$defs/P1EmployeeSetDeviceDescriptionInput
         restart_vm: ./restart_vm.yaml#/$defs/P1EmployeeRestartVmInput
         list: ./list.yaml#/$defs/P1EmployeeListInput
         list_devices: ./list_devices.yaml#/$defs/P1EmployeeListDevicesInput
@@ -84,6 +86,7 @@ p1_employee:
       - $ref: ./registration.yaml#/$defs/P1EmployeeRemoveRegistrationOutput
       - $ref: ./device_settings.yaml#/$defs/P1EmployeeListDeviceInterfacesOutput
       - $ref: ./device_settings.yaml#/$defs/P1EmployeeDeviceSettingsOutput
+      - $ref: ./device_settings.yaml#/$defs/P1EmployeeSetDeviceDescriptionOutput
       - $ref: ./restart_vm.yaml#/$defs/P1EmployeeRestartVmOutput
       - $ref: ./list.yaml#/$defs/P1EmployeeListOutput
       - $ref: ./list_devices.yaml#/$defs/P1EmployeeListDevicesOutput

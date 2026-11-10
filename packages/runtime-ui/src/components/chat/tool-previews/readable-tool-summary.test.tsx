@@ -1,0 +1,18 @@
+import { resolveToolResponseFallbackSummary } from './readable-tool-summary';
+
+describe('generic response preview', () => {
+  it.each([
+    ['plain output', 'Found 3 matching files', undefined, 'Found 3 matching files'],
+    ['MCP output', { content: [{ type: 'text', text: 'Saved project preferences' }] }, undefined, 'Saved project preferences'],
+    ['persisted output', JSON.stringify({ summary: 'Updated 2 settings' }), undefined, 'Updated 2 settings'],
+    ['audited presentation result', { success: true }, { summary: 'Connected to the device' }, 'Connected to the device'],
+    ['metadata-only result', { success: true }, undefined, 'Completed'],
+    ['missing result', null, undefined, 'Waiting for result'],
+  ])('renders %s', (_name, result, presentationResult, expected) => {
+    expect(resolveToolResponseFallbackSummary(result, presentationResult)).toBe(expected);
+  });
+
+  it('keeps an in-flight execution running even when partial output exists', () => {
+    expect(resolveToolResponseFallbackSummary({ text: 'Partial output' }, undefined, true)).toBe('Running');
+  });
+});

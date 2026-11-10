@@ -142,7 +142,8 @@ export const serializeRecentConversationSummary = (
           ? lastMessageActivityRaw
           : undefined;
 
-  let status: 'active' | 'paused' | 'completed' = 'completed';
+  const nativeActive = sessionContext?.nativeHistory === true && fullConversation.status === 'active';
+  let status: 'active' | 'paused' | 'completed' = !activeEntry && nativeActive ? 'active' : 'completed';
   if (activeEntry?.status === 'active' || activeEntry?.status === 'starting') {
     // Approval is an active provider state. The separate hasPendingApproval/pausedAction fields
     // render the approval card without making the chat look stopped.
@@ -153,7 +154,7 @@ export const serializeRecentConversationSummary = (
   if (activeEntry?.status === 'stopped' && activeEntry.awaitingUserMessage === true) {
     status = 'paused';
   }
-  const executionStatus = activeEntry?.executionStatus ?? 'completed';
+  const executionStatus = activeEntry?.executionStatus ?? (nativeActive && !activeEntry ? 'running' : 'completed');
   const awaitingUserMessage = activeEntry?.awaitingUserMessage === true;
   const serializedSessionContext = sessionContext
     ? { ...Object.fromEntries(Object.entries(sessionContext).filter(([key]) => key !== 'workspaceId')), executionStatus, awaitingUserMessage }

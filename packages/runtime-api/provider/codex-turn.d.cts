@@ -8,6 +8,7 @@ export function runCodexTurn<Event extends { type: string } = CodexTurnEvent>(op
   harness: CodexAdapter;
   threadId: string;
   clientUserMessageId?: string;
+  additionalContext?: Record<string, unknown>;
   signal: AbortSignal;
   subscribe(listener: (message: ProviderRpcMessage) => void): () => void;
   reply(id: string | number, result?: unknown): Promise<void>;

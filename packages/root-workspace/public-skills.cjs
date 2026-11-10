@@ -4,10 +4,10 @@ const path = require('node:path');
 const body = file => fs.readFileSync(path.join(__dirname, 'skills', file), 'utf8')
   .replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '').trim();
 const definitions = [
-  { directory: 'agentic-dev-swarm', id: 'agentic_dev_swarm', name: 'Agentic Dev Swarm Setup', description: 'Set up private-network development, verify hot reload and publish task-linked visual E2E proof in a rolling dev PR.', tags: ['development', 'HMR', 'Tailscale', 'GitHub', 'proof'], references: [
+  { directory: 'agentic-dev-swarm', id: 'agentic_dev_swarm', name: 'Agentic Dev Swarm Setup', description: 'Set up private-network development, verify hot reload and publish task-linked visual E2E proof in a rolling dev-swarm PR.', tags: ['development', 'HMR', 'Tailscale', 'GitHub', 'proof'], references: [
     ['assets/pull-request-template.md', 'proof-template', 'Write a concise task-linked proof comment'],
     ['references/private-network-hmr.md', 'private-network-hmr', 'Set up private-network hot reload'],
-    ['references/safe-replay.md', 'safe-replay', 'Reconcile shared dev history safely'],
+    ['references/safe-replay.md', 'safe-replay', 'Reconcile shared dev-swarm history safely'],
   ] },
   { directory: 'aglit-connect-devices', id: 'aglit_connect_devices', name: 'Connect devices with Aglit', description: 'Connect original computers, discover phone/simulator input and verify device access through existing authenticated adapters.', tags: ['device', 'enrollment', 'connection', 'simulator'], references: [
     ['references/connection-guide.md', 'connection-guide', 'Connect an original computer'],

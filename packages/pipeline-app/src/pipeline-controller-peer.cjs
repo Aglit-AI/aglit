@@ -49,7 +49,7 @@ function createControllerPeer({endpoint,channel,dispatch,timeoutMs=180000}){
    const value=await(callback?callback.value(...args):dispatch(frame.method,args));
    if(callback?.isClose)for(const id of callback.group||[])functions.delete(id);
    send({version:1,channel,id:frame.id,type:'return',value:encode(value)});
-  }catch(error){try{send({version:1,channel,id:frame.id,type:'return',error:'Controller operation could not be confirmed; inspect saved execution evidence',...(error?.pipelineAdmissionNotStarted===true?{admissionNotStarted:true}:{})});}catch{}}
+  }catch(error){try{send({version:1,channel,id:frame.id,type:'return',error:contract.runnerWaitReason(error)??'Controller operation could not be confirmed; inspect saved execution evidence',...(error?.pipelineAdmissionNotStarted===true?{admissionNotStarted:true}:{})});}catch{}}
   finally{active--;activeBytes-=frameBytes;}
  }
  function stop(){if(stopped)return;stopped=true;endpoint.off('message',receive);endpoint.off('disconnect',stop);for(const item of pending.values()){clearTimeout(item.timer);item.reject(Error('Controller IPC disconnected; outcome unknown'));}pending.clear();functions.clear();bytesPending=0;}

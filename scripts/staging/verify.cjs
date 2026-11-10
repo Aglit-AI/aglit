@@ -1,9 +1,36 @@
 #!/usr/bin/env node
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
+const {createHash}=require('node:crypto');
 const {spawnSync,execFileSync}=require('node:child_process');
 const {ORIGIN,digest}=require('./runtime.cjs');
 const {target,quote,onTarget}=require('./deploy.cjs');
+async function verifyRenderer(origin,files){
+ async function read(route,file,type){
+  const expected=files?.[file];
+  if(!/^[a-f0-9]{64}$/.test(expected||''))throw Error('Staging renderer is missing from the manifest: '+file);
+  const response=await fetch(origin+route,{redirect:'error',headers:{'Accept-Encoding':'identity'},signal:AbortSignal.timeout(15000)});
+  if(response.status!==200||!(response.headers.get('content-type')||'').startsWith(type))throw Error('Staging renderer unavailable: '+route+' (HTTP '+response.status+')');
+  const bytes=Buffer.from(await response.arrayBuffer());
+  if(createHash('sha256').update(bytes).digest('hex')!==expected)throw Error('Staging renderer differs from the manifest: '+route);
+  return bytes;
+ }
+ const website=Boolean(files?.['website/index.html']);
+ const home=await read('/',website?'website/index.html':'assets/index.html','text/html');
+ await read('/login','assets/index.html','text/html');
+ const consoleIndex=await read('/remote-access/','assets/index.html','text/html');
+ await read('/?client=mobile','assets/index.html','text/html');
+ for(const [index,prefix,base] of [[home,website?'website':'assets',origin+'/'],[consoleIndex,'assets',origin+'/remote-access/']]){
+  const startupAssets=new Set(Array.from(index.toString('utf8').matchAll(/\b(?:src|href)=["']((?:\.\/|\/(?:remote-access\/)?)?assets\/[A-Za-z0-9_.-]+\.(?:js|css))["']/g),match=>match[1]));
+  if(!Array.from(startupAssets).some(file=>file.endsWith('.js')))throw Error('Staging renderer has no startup script');
+  for(const reference of startupAssets){
+   const route=new URL(reference,base).pathname;
+   const file=route.replace(/^\/(?:remote-access\/)?/,'');
+   await read(route,prefix+'/'+file,file.endsWith('.css')?'text/css':'text/javascript');
+  }
+ }
+ if(website)await read('/web-environment.js','website/web-environment.js','text/javascript');
+}
 async function verify(){
  const artifact=path.join(os.homedir(),'.aglit-ai/pipelines/public-api-staging/artifact');
  const expected=JSON.parse(fs.readFileSync(path.join(artifact,'manifest.json'),'utf8'));
@@ -23,6 +50,7 @@ async function verify(){
  if(!providers.ok)throw Error('Staging account bootstrap unavailable');
  const discovery=await providers.json();
  if(discovery.deploymentMode!=='self-hosted'||discovery.billing?.provider!=='stripe'||!discovery.billing.enabled||JSON.stringify(discovery.providers.map(p=>p.id).sort())!==JSON.stringify(['apple','google'])||discovery.loginReporting?.enabled!==true||discovery.loginReporting.localRetentionDays!==90||discovery.loginReporting.remoteCollector!==false)throw Error('Staging enterprise/provider/reporting configuration differs');
+ await verifyRenderer(ORIGIN,expected.files);
  if(process.argv.includes('--release')){
   const receipt=JSON.parse(fs.readFileSync(path.join(path.dirname(artifact),'acceptance.json'),'utf8'));
   const cases=['google-login','apple-login','inventory','stream-input','chat','reopen','notification'];
@@ -42,4 +70,5 @@ async function verify(){
  }
  console.log('Verified staging candidate '+expected.sourceSha+(process.argv.includes('--release')?'; acceptance lease closed':''));
 }
+module.exports={verifyRenderer};
 if(require.main===module)verify().catch(e=>{console.error(e.message);process.exitCode=1;});

@@ -14,7 +14,15 @@ function controls(root){
   const r=read(file),raw=r.raw.toString('utf8');
   if(!file.endsWith('.json'))return {file,projection:raw};
   const selected=[];const visit=v=>{if(typeof v==='string'&&v.includes(root+path.sep))selected.push(v);else if(Array.isArray(v))v.forEach(visit);else if(v&&typeof v==='object')Object.values(v).forEach(visit);};
-  visit(JSON.parse(raw));return {file,projection:JSON.stringify([...new Set(selected)].sort())};
+  const record=JSON.parse(raw);
+  if(path.basename(file)==='update-recovery.json' &&
+     record?.kind==='aglit-cli-activation-recovery-v1' && record.rolledBack===true){
+   // A completed rollback keeps its receipt for diagnosis. Its rejected
+   // candidate is no longer a recovery input. Other selectors still apply.
+   const {candidate,runtime,...remaining}=record;
+   visit(remaining);
+  }else visit(record);
+  return {file,projection:JSON.stringify([...new Set(selected)].sort())};
  });
  // Volatile health timestamps/PIDs do not change the input-path projection.
  // All controls are reread; newly added/removed paths still defer retirement.

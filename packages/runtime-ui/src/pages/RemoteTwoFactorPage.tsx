@@ -3,6 +3,7 @@ import { Loader2, CheckCircle2 } from 'lucide-react';
 import { authenticateRemoteDevicePairing } from '@aglit-ai/public-api-client/browser-device-identity';
 import { getNativeRemoteBootstrapKeys, isNativeRemoteSessionContext } from '@aglit-ai/public-api-client/browser-native-bootstrap';
 import { runtimeAPI } from '../api/runtime-api';
+import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { OneTimeCodeField } from '../components/shared/OneTimeCodeField';
 import { TwoFactorHeader } from '../components/shared/TwoFactorHeader';
 import { getRemoteDeviceId, getRemoteSessionClientId, getRemoteUserEmail } from '../config/api';
@@ -46,10 +47,18 @@ export function RemoteTwoFactorPage({ onComplete, onCancel, externalPublicKey }:
     // An explicit settings overlay owns its dismissal. Standalone and normal
     // bootstrap pages retain their existing route/native-back behavior below.
     if (cancelled.current) { cancelled.current(); return; }
-    // Employee selection pushes an in-document route on both web and mobile.
-    // Closing the native chat leaves that route on the cancelled challenge.
-    if (window.history.length > 1) window.history.back();
-    else postToMobile({ type: 'mobileBackTapped' });
+    // History may be empty or point to another challenged device. Clear the
+    // scoped route first so reopening the native surface cannot restore it.
+    useRemoteRouteStore.getState().replaceRoute({
+      deviceId: null, view: 'home', sessionId: null, employeeId: null,
+      sessionInitEmployeeId: null, mode: 'text',
+    });
+    if (typeof (window as any).ReactNativeWebView?.postMessage === 'function') {
+      postToMobile({ type: 'mobileBackTapped' });
+      return;
+    }
+    // Standalone verification documents have no app-shell route subscriber.
+    window.location.replace('/');
   }, []);
 
   const finish = useCallback(async (approval: AcceptedDeviceApproval, current: () => boolean) => {

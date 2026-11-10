@@ -582,7 +582,7 @@ async function prepareNativeSessionHistory(storage: FileStorageManager, employee
  * homes and enriches labels; absence from Aglit's transcript cache never filters
  * a native thread. Each employee endpoint is already independently authorized. */
 async function listNativeEmployeeConversations(storage: FileStorageManager, employeeId: string,
-  options: { limit: number; offset: number; signal?: AbortSignal; searchTerm?: string; canReadSession?: (sessionId: string, employeeId: string) => boolean }): Promise<{ conversations: any[]; totalCount: number; totalCountExact: boolean; hasMore: boolean; lastScanTime: Date }> {
+  options: { limit: number; offset: number; signal?: AbortSignal; searchTerm?: string; allowPartial?: boolean; canReadSession?: (sessionId: string, employeeId: string) => boolean }): Promise<{ conversations: any[]; totalCount: number; totalCountExact: boolean; hasMore: boolean; partial: boolean; lastScanTime: Date }> {
   if (!safeId(employeeId) || !Number.isInteger(options.offset) || options.offset < 0 ||
       !Number.isInteger(options.limit) || options.limit < 1 || options.limit > 100)
     throw Error('Invalid native recent chat page');
@@ -605,63 +605,72 @@ async function listNativeEmployeeConversations(storage: FileStorageManager, empl
       (fs.existsSync(path.join(deviceHome, 'sessions')) || fs.existsSync(path.join(deviceHome, 'state_5.sqlite'))))
     sourceNames.push(DEVICE_NATIVE_SOURCE);
   const output: any[][] = new Array(sourceNames.length);
+  const failures: unknown[] = [];
   let next = 0, consumed = 0, nativeHasMore = false;
   const desired = options.offset + options.limit;
   const workers = await Promise.allSettled(Array.from({ length: Math.min(2, sourceNames.length) }, async () => {
     while (next < sourceNames.length) {
       options.signal?.throwIfAborted();
       const index = next++;
-      const admitted = await admitNativeSessionHistory(storage, employeeId, sourceNames[index]);
-      const scope: NativeSessionHistoryScope = { ...admitted, assertCurrent: async () => {
-        options.signal?.throwIfAborted(); await admitted.assertCurrent(); options.signal?.throwIfAborted();
-      } };
-      const metadata = readConfig(path.join(scope.sessionPath, 'session-config.json')) ?? {};
-      output[index] = await withNativeSessionHistory(scope, async (history, owner) => {
-        const { summaries, exhausted } = await history.listAdmitted({
-          count: desired, searchTerm: options.searchTerm,
-          onPage: count => {
-            consumed += count;
-            if (consumed > 2000) throw Error('Native recent history exceeds its read budget');
-          },
-          admit: summary => {
-            if (typeof summary.id !== 'string' || !safeId(summary.id)) throw Error('Native chat identity is unavailable');
-            const pointer = readConfig(storage.getFullFilePath(['sessions', summary.id, 'session-config.json'], { ensureParent: false }));
-            // A global native thread can already belong to a retained employee.
-            // Exclude that foreign binding; never overwrite it or fail every chat.
-            if (pointer && (pointer.employeeId !== scope.employeeId || pointer.deviceId !== scope.originalDeviceId ||
-                pointer.nativeHistorySourceSessionId !== scope.sourceSessionId || pointer.nativeCodexHistory?.threadId !== summary.id)) return false;
-            return !options.canReadSession || options.canReadSession(summary.id, employeeId);
-          },
+      try {
+        const admitted = await admitNativeSessionHistory(storage, employeeId, sourceNames[index]);
+        const scope: NativeSessionHistoryScope = { ...admitted, assertCurrent: async () => {
+          options.signal?.throwIfAborted(); await admitted.assertCurrent(); options.signal?.throwIfAborted();
+        } };
+        const metadata = readConfig(path.join(scope.sessionPath, 'session-config.json')) ?? {};
+        output[index] = await withNativeSessionHistory(scope, async (history, owner) => {
+          const { summaries, exhausted } = await history.listAdmitted({
+            count: desired, searchTerm: options.searchTerm,
+            onPage: count => {
+              consumed += count;
+              if (consumed > 2000) throw Error('Native recent history exceeds its read budget');
+            },
+            admit: summary => {
+              if (typeof summary.id !== 'string' || !safeId(summary.id)) throw Error('Native chat identity is unavailable');
+              const pointer = readConfig(storage.getFullFilePath(['sessions', summary.id, 'session-config.json'], { ensureParent: false }));
+              // A global native thread can already belong to a retained employee.
+              // Exclude that foreign binding; never overwrite it or fail every chat.
+              if (pointer && (pointer.employeeId !== scope.employeeId || pointer.deviceId !== scope.originalDeviceId ||
+                  pointer.nativeHistorySourceSessionId !== scope.sourceSessionId || pointer.nativeCodexHistory?.threadId !== summary.id)) return false;
+              return !options.canReadSession || options.canReadSession(summary.id, employeeId);
+            },
+          });
+          if (!exhausted) nativeHasMore = true;
+          // A sole native thread is unambiguous; never choose the latest of forks.
+          if (!options.searchTerm && !scope.deviceNative && !metadata.nativeCodexHistory && exhausted && summaries.length === 1) {
+            const result = await owner.request('thread/read', { threadId: summaries[0].id, includeTurns: false });
+            if (result?.thread?.id !== summaries[0].id) throw Error('Native chat identity changed');
+            const binding = nativeThreadBinding(scope, summaries[0].id, result.thread.path);
+            await persistNativeSessionHistory(storage, scope, binding);
+            metadata.nativeCodexHistory = binding;
+          }
+          for (const summary of summaries) {
+            await persistNativeSessionHistory(storage, scope, nativeThreadBinding(scope, summary.id), false);
+            summary.sessionContext = { ...summary.sessionContext, nativeHistory: true,
+              nativeSourceSessionId: scope.sourceSessionId,
+              nativeSelected: metadata.nativeCodexHistory?.threadId === summary.id,
+              nativeHistoryReadOnly: scope.deviceNative ? !deviceNativeResumeSupported : metadata.nativeCodexHistory?.threadId !== summary.id,
+              ...(metadata.participantEmails ? { participantEmails: metadata.participantEmails } : {}),
+              ...(metadata.taskId ? { taskId: metadata.taskId } : {}) };
+          }
+          return summaries;
         });
-        if (!exhausted) nativeHasMore = true;
-        // A sole native thread is unambiguous; never choose the latest of forks.
-        if (!options.searchTerm && !scope.deviceNative && !metadata.nativeCodexHistory && exhausted && summaries.length === 1) {
-          const result = await owner.request('thread/read', { threadId: summaries[0].id, includeTurns: false });
-          if (result?.thread?.id !== summaries[0].id) throw Error('Native chat identity changed');
-          const binding = nativeThreadBinding(scope, summaries[0].id, result.thread.path);
-          await persistNativeSessionHistory(storage, scope, binding);
-          metadata.nativeCodexHistory = binding;
-        }
-        for (const summary of summaries) {
-          await persistNativeSessionHistory(storage, scope, nativeThreadBinding(scope, summary.id), false);
-          summary.sessionContext = { ...summary.sessionContext, nativeHistory: true,
-            nativeSourceSessionId: scope.sourceSessionId,
-            nativeSelected: metadata.nativeCodexHistory?.threadId === summary.id,
-            nativeHistoryReadOnly: scope.deviceNative ? !deviceNativeResumeSupported : metadata.nativeCodexHistory?.threadId !== summary.id,
-            ...(metadata.participantEmails ? { participantEmails: metadata.participantEmails } : {}),
-            ...(metadata.taskId ? { taskId: metadata.taskId } : {}) };
-        }
-        return summaries;
-      });
+      } catch (error) {
+        options.signal?.throwIfAborted();
+        if (!options.allowPartial) throw error;
+        failures.push(error);
+      }
     }
   }));
   const failed = workers.find(result => result.status === 'rejected');
   if (failed?.status === 'rejected') throw failed.reason;
+  options.signal?.throwIfAborted();
+  if (failures.length && !output.some(Boolean)) throw failures[0];
   const unique = new Map<string, any>();
   for (const summary of output.flat()) unique.set(summary.id, summary);
   const sorted = [...unique.values()].sort((a, b) => new Date(b.lastActivity).getTime() - new Date(a.lastActivity).getTime() || a.id.localeCompare(b.id));
   return { conversations: sorted.slice(options.offset, desired), totalCount: sorted.length,
-    totalCountExact: !nativeHasMore,
+    totalCountExact: !nativeHasMore && failures.length === 0, partial: failures.length > 0,
     hasMore: nativeHasMore || sorted.length > desired, lastScanTime: new Date() };
 }
 

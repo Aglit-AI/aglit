@@ -1,47 +1,54 @@
 ---
 name: agentic-dev-swarm
-description: Set up development on one device or multiple authorized devices over a company private network or Tailscale, verify hot reload, and publish one dev branch with code-linked before/after image or video proof in a rolling PR. Use for Agentic Dev Swarm setup and ongoing development in that setup.
+description: Set up development on one device or multiple authorized devices over a company private network or Tailscale, verify hot reload, and publish one dev-swarm branch with code-linked before/after image or video proof in a rolling PR. Use for Agentic Dev Swarm setup and ongoing development in that setup.
 ---
 
 # Agentic Dev Swarm Setup
 
-Deliver an inspectable edit-to-screen loop: one shared `dev` branch, one rolling PR to the actual default branch, and real visual/E2E proof in that PR. This skill supplies instructions, not a network, credentials or runtime.
+Deliver an inspectable edit-to-screen loop: one shared `dev-swarm` branch, one rolling PR to the actual default branch, and real visual/E2E proof in that PR. This skill supplies instructions, not a network, credentials or runtime.
 
 ## Refresh instructions on resumption
 
 At task start/resumption, and when explicitly told instructions changed, re-read the authoritative repository's current development rules, this skill and its proof template. Discover the current open rolling PR. Do not assume an already-running chat automatically received a file update, or that an old prompt/PR still defines delivery. This refresh does not authorize cross-chat messages.
 
+## Choose how to run Aglit
+
+- **Aglit Hosted (easiest).** Use the default [Aglit Console](https://console.aglit.ai/) endpoint and enroll your devices.
+- **Enterprise self-hosted.** An enterprise license is required. Run the [`@aglit-ai/server` package](https://www.npmjs.com/package/@aglit-ai/server?activeTab=readme). If you can easily create a CNAME in AWS, GCP, Cloudflare, or Azure, point it at your server or load balancer's hostname. Your devices need DNS resolution and HTTPS access through your VPN or VPC. If DNS or private networking is hard to arrange, **Tailscale is the next-easiest option after Hosted**. Follow the [private network and HMR guide](references/private-network-hmr.md). For enterprise self-hosted sales, email [sales@aglit.ai](mailto:sales@aglit.ai).
+
 ## Explain the setup before startup
 
 Inspect repository instructions, existing dev commands, devices, live services and authorized access. Tell the user which checkout/device owns source; which devices run the UI/API/mobile clients; what services, private URLs/listeners or projections will start or be reused; and what remains running for review. Explain which edits HMR, which need a controlled restart, and which native/dependency changes need an authorized build/sign/install. Do not promise every edit can hot reload.
 
-Explain that coherent commits will be pushed to `dev` and visual proof published in one rolling PR. Default-branch merging and production deployment are separate actions. This explanation is not a new confirmation gate for already-authorized reversible work. Obtain missing authorization before enrolling a device, altering network access policy, exposing a public service or performing a protected account/OS action.
+Explain that coherent commits will be pushed to `dev-swarm` and visual proof published in one rolling PR. Default-branch merging and production deployment are separate actions. This explanation is not a new confirmation gate for already-authorized reversible work. Obtain missing authorization before enrolling a device, altering network access policy, exposing a public service or performing a protected account/OS action.
 
-For an already signed-in enrolled controller, use `aglit web` (`aglit-dev web` for source Dev or `aglit-staging web` for staging) to open Console with account and device verification completed. The CLI environment selects the endpoint. Use Console WebRTC for authorized visual control, or `aglit ssh list` then `aglit ssh DEVICE_ID --command COMMAND` on supported Macs. SSH resolves enrolled device trust automatically; DEVICE_ID is not an employee ID or hostname. Over an existing authorized SSH connection, use the installed SDK and actual employee identity for the same canonical actions as MCP. Preserve passkeys, native approvals and E2E. See [Connect devices](../aglit-connect-devices/SKILL.md) for requirements.
+For an already signed-in enrolled controller, use `aglit web` (`aglit-dev web` for source Dev or `aglit-staging web` for staging) to open Console with account and device verification completed. The CLI environment selects the profile. A company account server saved in that profile takes precedence over its built-in endpoint. Use Console WebRTC for authorized visual control, or `aglit ssh list` then `aglit ssh DEVICE_ID --command COMMAND` on supported Macs. SSH resolves enrolled device trust automatically; DEVICE_ID is not an employee ID or hostname. Over an existing authorized SSH connection, use the installed SDK and actual employee identity for the same canonical actions as MCP. Preserve passkeys, native approvals and E2E. See [Connect devices](../aglit-connect-devices/SKILL.md) for requirements.
 
 ## Establish private hot reload
 
 Verify each original host, account, repository and selected device. Honor the repository's canonical source location. For Aglit enrollment/access only, use [Connect devices](../aglit-connect-devices/SKILL.md) when needed; inspect installed tools rather than invent CLI operations. Network reachability does not grant application authorization.
 
-For multiple devices read [private network and HMR](references/private-network-hmr.md). Prefer existing company networking/VPN or a tailnet. Reuse listeners, profiles, ports, identities and accounts. Keep one authoritative source location; runners consume a selected revision or an explicitly scoped, verified live projection. Avoid competing authoring clones and bidirectional sync loops. Do not synchronize secrets, private state, Git metadata, dependencies or build outputs.
+For a project served across devices, verify reachability over the approved network. Reuse listeners, profiles, ports, identities and accounts. Keep one authoritative source location; runners consume a selected revision or an explicitly scoped, verified live projection. Avoid competing authoring clones and bidirectional sync loops. Do not synchronize secrets, private state, Git metadata, dependencies or build outputs.
 
 Start the narrow existing dev entrypoint. Verify client URL, API/auth origin and live-update transport from every claimed device: remote localhost is the client device, not the source host. Preserve host/origin allowlists, certificates, authentication and WebSocket routing. Use the installed framework/version, without disabling security checks to make HMR connect.
 
 Observe an owned reversible edit or the requested change through watcher rebuild, actual client update and visible behavior. Preserve login, mounted state, selections, saved work and approvals. Processes, HTTP health and source sync alone do not prove HMR. Verify each claimed platform separately; native changes use the repository's authorized update path.
 
+Builds and deploys should finish in under 10 minutes. At 10 minutes, identify the slow phase, check worker progress and cache reuse, and diagnose or safely retry the operation. Preserve existing release checks and receipts.
+
 ## One branch and one review surface
 
-Detect the actual default branch. Reuse the existing checkout/dev state without switching, resetting or stashing under another writer. Preserve staged, dirty, untracked and unpublished work. All authors work on `dev`, with coherent owned commits and meaningful pushes at least every 15 minutes during active editing and before long validation phases; no empty commits.
+Detect the actual default branch. Reuse the existing checkout and dev-swarm state without switching, resetting or stashing under another writer. Preserve staged, dirty, untracked and unpublished work. All authors work on `dev-swarm`, with coherent owned commits and meaningful pushes at least every 15 minutes during active editing and before long validation phases; no empty commits.
 
 Use one shared atomic repository/device-scoped Git mutex for complete short commit/push windows. Preserve other owners' staged work with scoped or isolated-index commits. Separate devices need the same authoritative mutex, not independent locks. Do not hold it across builds, E2E or approval waits.
 
-Maintain one rolling `dev` to default-branch PR. Keep its description short: the batch purpose, current acceptance limits, and optional bullet links to proof comments. Do not require a shared overview table or repeatedly rewrite the description as authors push changes.
+Maintain one rolling `dev-swarm` to default-branch PR. Keep its description short: the batch purpose, current acceptance limits, and optional bullet links to proof comments. Do not require a shared overview table or repeatedly rewrite the description as authors push changes.
 
 Default to one self-contained proof comment per coherent change or screen. Each owner updates their own comment with actual before/after captures, playable recordings, code/source/device labels and concise E2E results. A reviewable proof comment fully satisfies evidence placement; duplicating its media into the overview is optional. Keep each proof comment concise (normally 100-200 words of explanation, excluding media and essential source/device labels). Put the owning canonical task ID and its real task/chat link in the header; if no ticket exists, use the native chat ID. Use only a URL supplied by the actual workflow/tool/UI; never invent a ticket or share URL. If no accessible link exists, state that beside the exact ID. Use a small two-column Before/After table for images, with one Markdown line per row. Put recordings and brief results outside the table; avoid paragraphs, nested lists, raw pipes or multiline HTML inside cells. This is a per-comment table, not a shared overview table. Preserve other owners' comments and evidence.
 
 Before posting proof and after each push, discover the current OPEN PR for that exact head/base; never reuse a stored PR number without checking its state. If the prior PR merged/closed and pending changes exist, open the next rolling PR automatically within the authorized dev workflow. No per-feature review branches/PRs or cherry-pick queues. Keep UI and supporting backend changes together. If updating the description, read its latest body and preserve other sections; use the shared short mutation window when available.
 
-Split large work into independent bounded chats only when the user authorizes creating chats. Initial prompts carry scope, nonoverlapping file ownership, device/resource allocation and this convention. All use the same dev branch and PR. No cross-chat status/request/acknowledgement loops: subsequent parent/child/peer/coordinator messaging needs fresh specific user approval. Use existing PR/resource records and the mutex; do not wait for another chat to authorize routine progress. Preserve reservations and serialize physical-device input. Dispatch alone is not integrated acceptance.
+Split large work into independent bounded chats only when the user authorizes creating chats. Initial prompts carry scope, nonoverlapping file ownership, device/resource allocation and this convention. All use the same dev-swarm branch and PR. No cross-chat status/request/acknowledgement loops: subsequent parent/child/peer/coordinator messaging needs fresh specific user approval. Use existing PR/resource records and the mutex; do not wait for another chat to authorize routine progress. Preserve reservations and serialize physical-device input. Dispatch alone is not integrated acceptance.
 
 ## Actual visual proof, directly in the PR
 
@@ -70,10 +77,10 @@ In a workflow experiment or supervisory role, report which owner omitted proof. 
 
 ## Rebase merges and consolidation
 
-Fetch/compare the default branch at resumption, after a rolling PR merges, and before opening/updating the next review. If already an ancestor of dev, leave history alone. Otherwise the default reconciliation is the [safe isolated-index replay](references/safe-replay.md), inside one authoritative short Git mutation window: replay only pending non-equivalent commits onto the current default branch, preserve individual authors/messages, and require the rebuilt final tracked tree to equal the current dev tree exactly. This history-only path never switches the checkout or changes the real index, dirty/staged/untracked files, runtime or another writer's source.
+Fetch/compare the default branch at resumption, after a rolling PR merges, and before opening/updating the next review. If already an ancestor of dev-swarm, leave history alone. Otherwise the default reconciliation is the [safe isolated-index replay](references/safe-replay.md), inside one authoritative short Git mutation window: replay only pending non-equivalent commits onto the current default branch, preserve individual authors/messages, and require the rebuilt final tracked tree to equal the current dev tree exactly. This history-only path never switches the checkout or changes the real index, dirty/staged/untracked files, runtime or another writer's source.
 
 Archive the exact old tip and publish only with an exact remote lease and compare-and-swap local ref update. Recheck local/index/remote/default snapshots before publication. If patches conflict, merge commits need interpretation, the final tree differs, the index changes or a ref moves, stop without publishing the rewrite. Real content reconciliation requires a quiescent-writer maintenance window, explicit conflict review and appropriate product validation; do not reset/stash/force through it or start a messaging loop. A clean history-only replay proves preservation, not feature E2E.
 
-Merge only the user-approved batch using rebase-and-merge, preserving individual commits; no squash or auto-merge. Never rewrite the default branch. Reconcile dev after changed merge commit IDs, preserve remaining work and open the next rolling PR when needed. Remove unwanted code through explicit corrective commits. Dev/proof publication is not production deployment.
+Merge only the user-approved batch using rebase-and-merge, preserving individual commits; no squash or auto-merge. Never rewrite the default branch. Reconcile dev-swarm after changed merge commit IDs, preserve remaining work and open the next rolling PR when needed. Remove unwanted code through explicit corrective commits. Dev/proof publication is not production deployment.
 
 Return private dev entrypoints, the rolling PR, observed edit-to-screen behavior per device and remaining limits. Keep intended review services running; release task-owned input/locks and stop only unneeded task-owned helpers. Skill publication, HMR setup, feature acceptance, merge and deployment are distinct results.

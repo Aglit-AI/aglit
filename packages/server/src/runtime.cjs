@@ -20,10 +20,12 @@ async function main(){
  if(command==='connect'){if(positionals.length!==1||!values.config||Object.keys(values).some(k=>k!=='config'))throw Error('server_arguments_required');await connectDevice(values.config);return;}
  if(positionals.length!==1||!['start','check'].includes(command)||!values.config||!values['state-dir'])throw Error('server_arguments_required');
  const source=JSON.parse(fs.readFileSync(path.resolve(values.config),'utf8'));
- if(!source||Object.keys(source).some(k=>!['publicOrigin','port','deviceTransport','deviceApiOrigin','allowLoopbackHttp','allowedLoginDomains','authProviders','clientOrigins','loginReporting','builtinAuth','billing','environment','tailscaleOrigins'].includes(k))||typeof source.publicOrigin!=='string'||!Number.isSafeInteger(source.port)||source.port<1024||source.port>65535||source.allowLoopbackHttp!==undefined&&typeof source.allowLoopbackHttp!=='boolean'||!Array.isArray(source.authProviders)||!Array.isArray(source.allowedLoginDomains)||source.allowedLoginDomains.some(d=>typeof d!=='string'))throw Error('invalid_server_config');
+ if(!source||Object.keys(source).some(k=>!['publicOrigin','port','deviceTransport','deviceApiOrigin','allowLoopbackHttp','allowedLoginDomains','authProviders','clientOrigins','loginReporting','builtinAuth','billing','environment','tailscaleOrigins'].includes(k))||!Number.isSafeInteger(source.port)||source.port<1024||source.port>65535||source.allowLoopbackHttp!==undefined&&typeof source.allowLoopbackHttp!=='boolean'||!Array.isArray(source.authProviders)||!Array.isArray(source.allowedLoginDomains)||source.allowedLoginDomains.some(d=>typeof d!=='string'))throw Error('invalid_server_config');
+ source.publicOrigin=process.env.AGLIT_APP_ORIGIN??source.publicOrigin;
  const relayEnabled=source.deviceTransport===undefined||source.deviceTransport==='relay';
  if(!relayEnabled&&!['public','tailscale'].includes(source.deviceTransport)||source.deviceTransport==='public'&&typeof source.deviceApiOrigin!=='string')throw Error('invalid_device_ingress');
- const origin=new URL(source.publicOrigin);
+ let origin;
+ try{origin=new URL(source.publicOrigin);}catch{throw Error('invalid_server_origin');}
  if(origin.origin!==source.publicOrigin||origin.username||origin.password)throw Error('invalid_server_origin');
  const packageRoot=path.resolve(__dirname,'..');
  function sensitivePath(file){const full=path.resolve(file);if(full===packageRoot||full.startsWith(packageRoot+path.sep))throw Error('sensitive_path_in_package_or_checkout');let current=path.dirname(full);for(;;){if(fs.existsSync(path.join(current,'.git')))throw Error('sensitive_path_in_package_or_checkout');const next=path.dirname(current);if(next===current)break;current=next;}return full;}

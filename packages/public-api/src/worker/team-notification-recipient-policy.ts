@@ -1,5 +1,5 @@
 import type { KVNamespace } from '@cloudflare/workers-types';
-import type { ComputerIdentityEnv } from './computer-identity';
+import { enrolledComputerIdentity, type ComputerIdentityEnv } from './computer-identity';
 
 import { resolveVerifiedNotificationSource } from './notification-preference-policy';
 import { teamsForDevice, type TeamDefinition } from './team-access-catalog';
@@ -64,6 +64,11 @@ export async function acceptedTeamNotificationRecipient(
   source: { deviceId: string; employeeId?: string },
   email: string
 ): Promise<boolean> {
+  // A signed computer may notify its enrolled owner without joining a team or
+  // assigning every locally hosted agent to a team. Sharing with anyone else
+  // continues through the accepted-membership and agent-assignment checks.
+  const identity = await enrolledComputerIdentity(env, source.deviceId, { requireEnabled: true });
+  if (identity?.ownerEmail?.trim().toLowerCase() === email.trim().toLowerCase()) return true;
   const actor = source.employeeId
     ? await resolveVerifiedNotificationSource(env, source.deviceId, source.employeeId)
     : undefined;

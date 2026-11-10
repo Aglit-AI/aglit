@@ -1,4 +1,4 @@
-const { codexTextInput, resolveCodexUserInput } = require('./codex-adapter.cjs');
+const { codexTextInput, resolveCodexUserInput, submitCodexFollowUp } = require('./codex-adapter.cjs');
 const { projectCodexResponse } = require('./codex-response-stream.cjs');
 
 /** One native turn. Transport, tool policy/execution and UI persistence are supplied by the host. */
@@ -101,13 +101,11 @@ async function runCodexTurn(options) {
     void receipt.catch(() => {});
     followUps.set(clientUserMessageId, { resolve, reject });
     try {
-      await harness.submit({ threadId, turnId, clientUserMessageId, input: [codexTextInput(text)] });
+      const submitted = await submitCodexFollowUp(harness, { threadId, turnId, clientUserMessageId, input: [codexTextInput(text)] });
+      if (submitted === null) { followUps.delete(clientUserMessageId); return false; }
       return await receipt;
     } catch (error) {
       followUps.delete(clientUserMessageId);
-      // This native rejection proves nothing was enqueued. The session owner
-      // can deliver it after the completed turn, retaining its original order.
-      if (error.code === -32600 && error.message === 'no active turn to steer') return false;
       throw error;
     }
   });
@@ -121,7 +119,7 @@ async function runCodexTurn(options) {
   signal.addEventListener('abort', abort, { once: true });
   try {
     if (signal.aborted) throw new Error('Stopped. Your files are saved.');
-    const result = options.observeTurnId ? { turn: { id: options.observeTurnId } } : await harness.submit({ threadId, clientUserMessageId: options.clientUserMessageId, input: options.input ?? [codexTextInput(options.text)] }, late => {
+    const result = options.observeTurnId ? { turn: { id: options.observeTurnId } } : await harness.submit({ threadId, clientUserMessageId: options.clientUserMessageId, ...(options.additionalContext ? { additionalContext: options.additionalContext } : {}), input: options.input ?? [codexTextInput(options.text)] }, late => {
       if (typeof late?.turn?.id === 'string') void harness.interrupt(threadId, late.turn.id).catch(() => {});
     });
     turnId = result.turn.id;

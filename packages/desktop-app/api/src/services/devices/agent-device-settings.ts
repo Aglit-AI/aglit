@@ -13,6 +13,9 @@ import { discoverAgentPhones } from './agent-phone-discovery';
 import { resolveEmployeeDeviceInventory, type RegisteredDeviceScope } from './registered-device-service';
 
 const namespace = 'employee-phone-attachments';
+const descriptionsNamespace = 'employee-device-descriptions';
+const descriptionKey = (scope: DeviceSettingsScope, deviceId: string) =>
+  JSON.stringify([scope.attachmentOwnerKey, scope.employeeId, deviceId]);
 export type Attachment = {
    employeeId: string; primaryLaptopDeviceId: string;
   device: RegisteredDeviceDescriptor;
@@ -119,12 +122,40 @@ export async function getAgentDeviceSettings(storage: FileStorageManager, scope:
     available.set(app.device.deviceId, { ...app.device, availability: 'offline' });
   }
   const online = new Set(connected.filter(entry => entry.device.availability !== 'offline').map(entry => entry.device.deviceId));
+  const devices = await Promise.all(inventory.devices.map(async device => {
+    const description = await storage.get<string>(descriptionsNamespace, descriptionKey(scope, device.deviceId));
+    const peripheral = ['ios', 'android'].includes(device.platform ?? '') || ['printer', 'peripheral'].includes(device.kind);
+    return {
+      ...device,
+      ...(description ? { description } : {}),
+      ...(peripheral ? { availability: online.has(device.deviceId) ? 'online' as const : 'offline' as const } : {}),
+    };
+  }));
+  await scope.assertCurrent();
   return {
     connections: discovery.connections,
-    devices: inventory.devices.map(device => ['ios', 'android'].includes(device.platform ?? '') || ['printer', 'peripheral'].includes(device.kind)
-      ? { ...device, availability: online.has(device.deviceId) ? 'online' as const : 'offline' as const } : device),
+    devices,
     available: [...available.values()],
   };
+}
+
+export function setAgentDeviceDescription(storage: FileStorageManager, scope: DeviceSettingsScope,
+  loadAssignments: () => Promise<EmployeeDeviceAssignment[]>, registry: RegisteredDeviceCatalog,
+  deviceId: string, description: string) {
+  const operation = mutation.catch(() => {}).then(async () => {
+    await scope.assertCurrent();
+    const assigned = getAgentAssignedDevices(scope, await loadAssignments(), registry);
+    if (!assigned.some(device => device.deviceId === deviceId))
+      throw new DeviceSettingsError('This device is not assigned to this agent.', 409);
+    const value = description.trim();
+    const key = descriptionKey(scope, deviceId);
+    await scope.assertCurrent();
+    if (value) await storage.put(descriptionsNamespace, key, value);
+    else await storage.delete(descriptionsNamespace, key);
+    return value;
+  });
+  mutation = operation;
+  return operation;
 }
 
 export function attachAgentDevice(storage: FileStorageManager, scope: DeviceSettingsScope,

@@ -152,8 +152,8 @@ function inputHashes(inputs){
  }};
  // Compiler scripts and schemas are control inputs, although esbuild does not
  // list its own configuration in the application import graph.
- for(const relative of ['packages/desktop-app/scripts','packages/desktop-app/shared','packages/types/schema'])scan(path.join(source,relative));
- files.add(__filename);files.add(path.join(source,'scripts/dev/computer-use-generation-slots.cjs'));files.add(path.join(source,'scripts/dev/run-computer-use.cjs'));files.add(path.join(source,'scripts/dev/native-source-module-loader.cjs'));
+ for(const relative of ['packages/desktop-app/scripts','packages/desktop-app/shared','packages/desktop-app/api/src','packages/pipeline-app/src','packages/pipeline-app/scripts','packages/types/schema'])scan(path.join(source,relative));
+ files.add(__filename);files.add(path.join(source,'scripts/dev/computer-use-generation-slots.cjs'));files.add(path.join(source,'scripts/dev/run-computer-use.cjs'));files.add(path.join(source,'scripts/dev/native-source-module-loader.cjs'));files.add(path.join(source,'scripts/dev/shared-stack-prerequisites.cjs'));
  return Object.fromEntries([...files].sort().map(file=>[file,fileHash(file)]));
 }
 function currentSourceMatches(state){
@@ -161,14 +161,21 @@ function currentSourceMatches(state){
  try{const entry=JSON.parse(fs.readFileSync(path.join(root,'source-app/package.json'),'utf8')).main;
   if(state?.sourceEntry!==entry)return false;
   const saved=JSON.parse(fs.readFileSync(path.resolve(path.dirname(entry),'../../source-input-hashes.json'),'utf8'));
-  return JSON.stringify(saved)===JSON.stringify(inputHashes(servingInputs));
+  const actual=inputHashes(servingInputs),keys=Object.keys(actual);
+  // A confirmed route HMR is just as current as the native build's initial
+  // bytes. Global/unregistered changes have no such proof and need restart.
+  return keys.length===Object.keys(saved).length&&keys.every(file=>
+   saved[file]===actual[file]||state.sourceApi?.version===1&&state.sourceApi.applied?.[file]===actual[file]);
  }catch{return false;}
 }
 const changedDuringBuild=new Set();
 function isBuildControl(file){
  const relative=path.relative(source,file).split(path.sep).join('/');
- return ['scripts/dev/watch-computer-use.cjs','scripts/dev/run-computer-use.cjs','scripts/dev/native-source-module-loader.cjs'].includes(relative) || relative.startsWith('packages/desktop-app/scripts/') || relative.startsWith('packages/desktop-app/shared/') ||
-  relative.startsWith('packages/types/schema/');
+ // Registered API handlers get the first chance to confirm hot adoption in
+ // rebuild(). Global API/shared controller changes must never remain stale just
+ // because source-mode bundling deliberately externalizes their modules.
+ return ['scripts/dev/watch-computer-use.cjs','scripts/dev/run-computer-use.cjs','scripts/dev/native-source-module-loader.cjs','scripts/dev/shared-stack-prerequisites.cjs'].includes(relative) || relative.startsWith('packages/desktop-app/scripts/') || relative.startsWith('packages/desktop-app/shared/') ||
+  relative.startsWith('packages/desktop-app/api/src/') || relative.startsWith('packages/pipeline-app/src/') || relative.startsWith('packages/pipeline-app/scripts/') || relative.startsWith('packages/types/schema/');
 }
 function affectsGeneration(file){
  if(!servingInputs&&!buildingInputs)return true;
@@ -254,7 +261,26 @@ async function rebuild(){if(running||closing)return;running=true;pending=false;
     log('Native API handlers adopted source; preserving chats, approvals and connections');return;
    }
   }
-  const servingGeneration=await replacementAdmission();directory=process.platform==='darwin'
+  const servingGeneration=await replacementAdmission();
+  // A failed preparation can leave an unused candidate selected while the
+  // original app still serves. Restore selection through this watcher's normal
+  // launcher before reclaiming that candidate; never retire a native reference.
+  if(process.platform==='darwin' && servingGeneration?.sourceEntry){
+   const selectedEntry=JSON.parse(fs.readFileSync(path.join(root,'source-app/package.json'),'utf8')).main;
+   const generations=require('./computer-use-generation-slots.cjs');
+   const abandoned=generations.slots(root).find(slot=>selectedEntry===path.join(slot,'desktop-app/electron/main.js'));
+   if(abandoned && selectedEntry!==servingGeneration.sourceEntry){
+    generations.nativeClosed(abandoned);
+    const currentServing=await replacementAdmission();
+    if(currentServing?.pid!==servingGeneration.pid || currentServing.sourceEntry!==servingGeneration.sourceEntry)
+     throw Error('Serving generation changed before selection recovery');
+    await command([path.join(source,'scripts/dev/run-computer-use.cjs'),'--root',root,
+     '--entry',servingGeneration.sourceEntry,'--executable',receipt.executable,
+     '--port',String(receipt.ports[0]),'--prepare-only'],env);
+    log('Restored selection to original serving generation; unused candidate can be reclaimed');
+   }
+  }
+  directory=process.platform==='darwin'
    ? require('./computer-use-generation-slots.cjs').allocate(root,source,{pid:servingGeneration?.pid??null,sourceEntry:servingGeneration?.sourceEntry??null})
    : path.join(root,'watched-generations',randomUUID());
   if(!ownedGenerations.includes(directory))ownedGenerations.push(directory);

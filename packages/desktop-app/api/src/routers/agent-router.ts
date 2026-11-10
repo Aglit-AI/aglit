@@ -41,7 +41,6 @@ export interface AgentRouterDependencies {
 }
 
 export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRouterConfig) {
-  process.stderr.write("[aglit-owned-reload-proof-20261108] handler-v2" + String.fromCharCode(10));
   const ipcRouter = new BaseRouter({ ...config, mode: 'ipc' });
   const restRouter = new BaseRouter({ ...config, mode: 'rest' });
 
@@ -378,7 +377,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   // Consolidated remote authentication validates these routing selectors. They
   // locate the authorized device; they never supply settings or grant access.
   const hasUnknownSettingsQuery = (req: Request, extra: string[] = []) =>
-    Object.keys(req.query).some(key => !['deviceId', 'workspaceId', 'employeeId',...extra].includes(key));
+    Object.keys(req.query).some(key => !['deviceId', 'employeeId',...extra].includes(key));
 
   const settingsWriteScope = (req: Request) => {
     const scope = customerGuestConsoleReceipt(req) ?? (req as RemoteAccessRequest).authorizedAgentSettingsScope ??

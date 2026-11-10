@@ -27,7 +27,8 @@ function harness() {
     const securityFile = path.resolve(__dirname, '../../utils/mobileWebViewSecurity.ts');
     function compile(file, load) { const source = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText; const module = { exports: {} }; vm.runInNewContext(source, { module, exports: module.exports, require: load, __DEV__: false, URL, console, setTimeout: () => 1, clearTimeout: noop, Date, Math }); return module.exports; }
     const security = compile(securityFile, () => ({}));
-    const mocks = { react, 'react/jsx-runtime': { jsx: (type, props, key) => ({ type, props, key }), jsxs: (type, props, key) => ({ type, props, key }) }, 'react-native': native, 'react-native-webview': { default: 'WebView' }, '@aglit-ai/types': { ACCOUNT_SESSION_SYNC_PATH: '/auth/session/sync' }, '../../voice/privateMetroRefresh': { holdPrivateMetroRefresh: noop }, '../../config/mobileBrowserPolicy': { mobileAppBoundDomains: true }, '../MobileLegalDocuments': { useMobileLegalDocuments: () => () => false }, '../MobileSubscriptionGate': { useMobileSubscriptionPlans: () => null }, '../MobileStartupStatus': { MobileStartupStatus: 'MobileStartupStatus' }, '../../utils/mobileWebSurface': { MOBILE_WEB_SURFACE_CSS: '' }, '../../config/mobileWebViewSecurity': { TRUSTED_MOBILE_WEB_ORIGIN: origin }, '../../utils/mobileWebViewSecurity': security, '../../utils/mobileWebViewDocumentBridge': { buildMobileWebViewDocumentBridge: x => x }, '../../utils/mobileWebViewLivenessRecovery': { createMobileWebViewLivenessRecovery: () => ({ cancelProbe: noop, dispose: noop, documentChanged: noop, documentAlive: noop, foreground: noop, acknowledge: noop, processTerminated: noop }) }, '../../utils/mobileWebViewRuntimeRecovery': { isMobileWebViewDocumentHttpError: (a, b) => Boolean(a && b && a === b) } };
+    const liveness = compile(path.resolve(__dirname, '../../utils/mobileWebViewLivenessRecovery.ts'), () => ({}));
+    const mocks = { react, 'react/jsx-runtime': { jsx: (type, props, key) => ({ type, props, key }), jsxs: (type, props, key) => ({ type, props, key }) }, 'react-native': native, 'react-native-webview': { default: 'WebView' }, '@aglit-ai/types': { ACCOUNT_SESSION_SYNC_PATH: '/auth/session/sync' }, '../../voice/privateMetroRefresh': { holdPrivateMetroRefresh: noop }, '../../config/mobileBrowserPolicy': { mobileAppBoundDomains: true }, '../MobileLegalDocuments': { useMobileLegalDocuments: () => () => false }, '../MobileSubscriptionGate': { useMobileSubscriptionPlans: () => null }, '../MobileStartupStatus': { MobileStartupStatus: 'MobileStartupStatus' }, '../../utils/mobileWebSurface': { MOBILE_WEB_SURFACE_CSS: '' }, '../../config/mobileWebViewSecurity': { TRUSTED_MOBILE_WEB_ORIGIN: origin }, '../../utils/mobileWebViewSecurity': security, '../../utils/mobileWebViewDocumentBridge': { buildMobileWebViewDocumentBridge: x => x }, '../../utils/mobileWebViewLivenessRecovery': liveness, '../../utils/mobileWebViewRuntimeRecovery': { isMobileWebViewDocumentHttpError: (a, b) => Boolean(a && b && a === b) } };
     const page = compile(path.join(__dirname, 'MobileAuthenticatedWebViewPage.tsx'), name => {
         if (!(name in mocks))
             throw Error('Unmocked module ' + name);
@@ -66,6 +67,18 @@ function harness() {
 function source(session) { return { uri: origin + '/auth/session/sync', baseUrl: origin + '/', html: '<form>synthetic-session-' + session + '</form>' }; }
 test('a repaired rejected bootstrap uses the fresh handoff and remounts once', () => { const h = harness(), old = source('expired'), fresh = source('renewed'); h.render({ source: old }); const original = h.webview(); assert.ok(original); original.props.onHttpError({ nativeEvent: { url: old.uri, statusCode: 401 } }); h.render({ source: old }); assert.match(h.text(), /Unable to open Aglit/); h.render({ source: fresh, reloadKey: 1 }); assert.equal(h.webview().props.source, fresh); assert.notEqual(h.webview().key, original.key); assert.doesNotMatch(h.text(), /Unable to open Aglit/); const recovered = h.webview(); h.render({ source: fresh, reloadKey: 1 }); assert.equal(h.webview().key, recovered.key); });
 test('ordinary bridge and employee refreshes retain the healthy document', () => { const h = harness(), old = source('current'); h.render({ source: old, ready: true }); const original = h.webview(); h.render({ source: source('refreshed'), ready: true, bridgeScript: 'updated;' }); assert.equal(h.webview().props.source, old); assert.equal(h.webview().key, original.key); });
+test('iOS remounts a terminated ready WebView with the same trusted source', () => {
+    const h = harness(), current = source('paired');
+    let retries = 0;
+    const props = { source: current, ready: true, onRetry: () => { retries++; } };
+    h.render(props);
+    const original = h.webview();
+    original.props.onContentProcessDidTerminate();
+    h.render(props);
+    assert.equal(retries, 1);
+    assert.equal(h.webview().props.source, current);
+    assert.notEqual(h.webview().key, original.key);
+});
 function authHarness(status = 200) {
     let completeSignIn;
     let now = 100000;

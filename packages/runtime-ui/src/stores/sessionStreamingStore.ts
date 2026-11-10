@@ -25,7 +25,7 @@ import { sessionEventsManager } from '../hooks/internal/sessionEventsManager';
 import { sseSubscriptionManager, ActiveSession } from '../hooks/internal/sseSubscriptionManager';
 import { crossWindowSync } from './crossWindowSync';
 import { useRemoteScopeStore } from './remoteScopeStore';
-import { deriveSessionActivityState, type SessionActivityState } from './sessionActivityState';
+import { deriveSessionActivityState, hasPendingNativeUserInput, type SessionActivityState } from './sessionActivityState';
 
 export { deriveSessionActivityState } from './sessionActivityState';
 export type { SessionActivityState } from './sessionActivityState';
@@ -461,7 +461,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
         isStreaming: false,
         hasPendingApproval: snapshot.hasPendingApproval === true,
         pausedAction: snapshot.pausedAction ?? null,
-        awaitingUserMessage: snapshot.awaitingUserMessage === true,
+        awaitingUserMessage: snapshot.awaitingUserMessage === true || hasPendingNativeUserInput(snapshot.pausedAction),
         prewarm: snapshot.prewarm === true,
       });
       if (!active) {

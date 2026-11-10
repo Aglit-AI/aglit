@@ -1,5 +1,5 @@
 import {selectedAccountServerOrigin} from '../services/user/account-server-state';
-import {accountServerController} from '../services/user/account-server-service';
+import {accountServerController, currentApplicationAuthorization} from '../services/user/account-server-service';
 import {requireLocalSdkHttpAuthorization} from '../middleware/local-sdk-http-authorization';
 /**
  * User OAuth Router - OAuth authentication for user management.
@@ -2106,6 +2106,9 @@ export class UserOAuthRouter {
    */
   private async getCurrentUser(req: Request, res: Response) {
     try {
+      const computerUse = process.argv.includes('--computer-use');
+      const application = computerUse ? await currentApplicationAuthorization(this.storageManager) : null;
+      if (computerUse && !application) return res.status(401).json({ error: 'Aglit account session expired. Sign in again.' });
       if(selectedAccountServerOrigin())await this.loadUnifiedStorage();
       if (!this.unifiedStorage) {
         await this.loadUnifiedStorage();
@@ -2123,6 +2126,11 @@ export class UserOAuthRouter {
         // IPC call without cookie - use the single explicit active desktop session.
         userSession = OAuthStorageHelper.getExplicitCurrentSession(this.unifiedStorage);
       }
+      if (application) {
+        if (sessionId && sessionId !== application.session.sessionId)
+          return res.status(401).json({ error: 'Aglit account session changed. Sign in again.' });
+        userSession = application.session;
+      }
 
       if (!userSession) {
         return res.status(204).json({});
@@ -2136,7 +2144,7 @@ export class UserOAuthRouter {
 
       // Check if session needs refresh and attempt it
       try {
-        userSession = await this.refreshSessionIfNeeded(userSession);
+        if (!application) userSession = await this.refreshSessionIfNeeded(userSession);
       } catch (error) {
         console.error('❌ [UserOAuth] Session refresh failed:', error);
         // Continue with existing session if refresh fails
@@ -2155,6 +2163,8 @@ export class UserOAuthRouter {
               }
             )
           : null;
+        if (application && response?.status === 401)
+          return res.status(401).json({ error: 'Aglit account session expired. Sign in again.' });
         payload = response?.ok
           ? ((await response.json()) as { user?: Record<string, unknown> })
           : null;
@@ -2202,7 +2212,7 @@ export class UserOAuthRouter {
             ? { organizationId: (payload.user.company as any).organizationId }
             : {}),
         };
-      } else {
+      } else if (!application) {
         try {
           companyAssociation = await this.getCompanyAssociationFromPublicApi(
             userSession.tokens.accessToken,

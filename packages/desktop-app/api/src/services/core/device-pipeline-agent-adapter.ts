@@ -17,6 +17,8 @@ import { readTaskRunActivity } from '../task/task-run-activity';
 import { SystemSettingsService } from '../system-settings-service';
 import { normalizeProviderInput, normalizeProviderReasoningEffort, PROVIDER_DEFAULT_MODEL_SELECTION } from '@aglit-ai/types';
 import { verifyPipelineQaEvidence } from './device-pipeline-qa-evidence';
+import { currentModelOwner } from '../provider/user-model-connections';
+import type { PipelineExecutionNotification } from '@aglit-ai/pipeline-app/device-service';
 
 type PipelineAgentTask = { taskId: string; runId: string; sessionId?: string; status?: string; nativeStatus?: string; employeeId?: string; deviceId?: string; ownerEmail?: string };
 type PipelineAgentAdmission = {
@@ -112,6 +114,31 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
         ...(result.run.sessionId ? { sessionId: result.run.sessionId } : {}), status: result.run.state,nativeStatus:result.run.state,
         employeeId:owner.employeeId,deviceId,ownerEmail:owner.ownerEmail };
       } catch(error) {if(!admissionStarted&&error instanceof Error)Object.assign(error,{pipelineAgentAdmissionNotStarted:true});throw error;}
+    },
+    async getExecutionNotificationScope() {
+      const owner = await localOwner(), account = await currentModelOwner(storage);
+      if (account.email !== owner.ownerEmail || getLocalSessionDeviceId() !== owner.deviceId)
+        throw Error('Original Pipeline notification owner differs');
+      return { deviceId: owner.deviceId, ownerId: account.ownerId, ownerEmail: owner.ownerEmail };
+    },
+    async notifyExecution(input: PipelineExecutionNotification) {
+      const owner = await localOwner(), account = await currentModelOwner(storage);
+      if (owner.deviceId !== input.deviceId || account.ownerId !== input.ownerId || owner.ownerEmail !== input.ownerEmail ||
+          account.email?.trim().toLowerCase() !== input.ownerEmail)
+        throw Error('Original Pipeline notification owner differs');
+      const {PushNotificationService}=await import('../remote/push-notification-service');
+      const current = await currentModelOwner(storage);
+      if (current.sessionId !== account.sessionId || current.ownerId !== account.ownerId || current.email !== account.email)
+        throw Error('Original Pipeline notification session changed');
+      const push = dependencies.resolve(PushNotificationService);
+      const kind = input.kind === 'agent' ? 'workflow' : 'command';
+      const title = 'Pipeline ' + kind + ' ' + input.event;
+      const body = input.nodeKey;
+      const query = new URLSearchParams({ deviceId: owner.deviceId });
+      return { delivered: await push.sendPipelineExecutionNotification(input.ownerId + ':' + input.deviceId + ':' + input.eventId,
+        owner.ownerEmail, {type:'task_updated',title,body,actionable:false,data:{
+          employeeId:owner.employeeId,deviceId:owner.deviceId,createdAt:input.createdAt,preferenceCategory:'taskUpdates',deepLink:`${APP_SCHEME}://dashboard?${query}`,
+        }}, () => getLocalSessionDeviceId() === owner.deviceId) };
     },
     async notifyRepair(input: {task?: PipelineAgentTask;event: string;pipelineId: string;runId: string;commandId: string;summary?: string}) {
       const owner=await localOwner(),reference=input.task;

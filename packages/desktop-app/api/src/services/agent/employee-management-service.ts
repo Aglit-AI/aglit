@@ -270,9 +270,14 @@ export class EmployeeManagementService {
     // local assignment as source Dev. This creates no account session, enrollment or remote authorization.
     if (!identity && (process.argv.includes('--computer-use') || isSourceDevelopmentSdkRuntime() ||
         require('../../../../shared/desktop-environment.cjs').packagedDescriptor())) {
-      if (!this.remoteAccessService) throw new Error('Original device identity unavailable');
-      const deviceId = await this.remoteAccessService.getRegisteredDeviceId();
-      const fingerprint = (await readRemoteDeviceIdentity(this.storageManager.userDataPath)).fingerprint;
+      const remoteAccess = this.remoteAccessService;
+      if (!remoteAccess) throw new Error('Original device identity unavailable');
+      const deviceId = await remoteAccess.getRegisteredDeviceId();
+      const { fingerprint } = await readRemoteDeviceIdentity(this.storageManager.userDataPath).catch(async error => {
+        if (error.code !== 'ENOENT') throw error;
+        await remoteAccess.getAppPublicKey();
+        return readRemoteDeviceIdentity(this.storageManager.userDataPath);
+      });
       const defaults = DefaultAgentService.getAgentById(ROOT_EMPLOYEE_ID);
       if (!defaults) throw new Error('Installed employee defaults unavailable');
       const employeeId = crypto.randomUUID();
@@ -280,12 +285,21 @@ export class EmployeeManagementService {
       const existingProfiles = await this.storageManager.get<AgentConfig[]>('agents', 'list');
       if (existingProfiles != null && !Array.isArray(existingProfiles))
         throw new Error('Existing local employee profiles are invalid');
-      await this.storageManager.put('agents', 'list', [...(existingProfiles ?? []), {...defaults,id:employeeId}]);
+      const name = remoteAccess.getDevelopmentEmployeeName() ?? defaults.name;
+      await this.storageManager.put('agents', 'list', [...(existingProfiles ?? []), {...defaults,id:employeeId,name}]);
       identity = writeInstalledEmployeeIdentity(this.storageManager.userDataPath,deviceId,fingerprint,employeeId);
     }
     await this.loadAgentsFromDisk();
     if (identity && !(await this.getInstalledEmployeeScope(identity.deviceId)))
       throw new Error('Persisted installed employee profile unavailable');
+    const developmentName = identity && this.remoteAccessService?.getDevelopmentEmployeeName();
+    if (identity && developmentName) {
+      const employee = await this.getRawAgentById(identity.employeeId);
+      if (employee && employee.name !== developmentName) {
+        await this.profiles.save({ ...employee, name: developmentName, updatedAt: new Date().toISOString() });
+        resolvedAgentCache.delete(identity.employeeId);
+      }
+    }
     verboseLog(
       `📂 [EmployeeManagement] After loadAgentsFromDisk: ${this.userCreatedAgents.size} user-created agents loaded`
     );

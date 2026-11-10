@@ -58,7 +58,8 @@ export async function requestAccountDeviceApprovals(account: string, currentDevi
   account = account.trim().toLowerCase();
   const identity = await approvalIdentity(account);
   if (!current()) return [];
-  const inventory = await loadRemoteDeviceInventory().catch(() => null);
+  // An approval retry must see devices that have just connected.
+  const inventory = await loadRemoteDeviceInventory(undefined, { force: true }).catch(() => null);
   if (!current()) return [];
   const devices = Array.isArray(inventory?.devices) ? inventory.devices : [];
   const ids = [...new Set([currentDeviceId, ...devices.map(device => device.deviceId)]
@@ -117,7 +118,10 @@ export async function requestAccountDeviceApprovals(account: string, currentDevi
     if (!scopeCurrent()) return [];
     // Several aliases can still resolve to one runtime. Never reset that issuer twice.
     const grouped = [...new Map(challenges.map(challenge => [challenge.challengeId, challenge])).values()];
-    if (!grouped.length) throw Error('No devices could receive the approval request. Try again.');
+    if (!grouped.length) {
+      if (!inventory) throw Error('Could not load your Aglit devices. Try again.');
+      throw Error('No devices could receive the approval request. Try again.');
+    }
     if (!reset) return grouped;
     const refreshed: DeviceApprovalChallenge[] = [];
     await eachBounded(grouped, async challenge => {

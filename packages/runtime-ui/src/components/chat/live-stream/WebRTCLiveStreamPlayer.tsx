@@ -1749,13 +1749,15 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         : hideWindowChrome || isFullscreen || isFullscreenOverride
           ? 'rounded-none'
           : 'rounded-[24px]';
+  const showEmbeddedDesktopControl = streamType === 'desktop' && !isPreview &&
+    (viewportSize?.width ?? 0) > 720 && (viewportSize?.height ?? 0) > 560;
   const showDesktopControlWarning = Boolean(
-    desktopControlBanner.warning && isFullscreenLike
+    desktopControlBanner.warning && (isFullscreenLike || showEmbeddedDesktopControl)
   );
   const showDesktopControlStatusRow = Boolean(
     showDesktopControlWarning ||
     (desktopControlBanner.showTakeControl &&
-      onTakeDesktopControl && isFullscreenLike)
+      onTakeDesktopControl && (isFullscreenLike || showEmbeddedDesktopControl))
   );
   const showDemoDeviceBanner = !mobileClient && (viewportSize?.width ?? 640) >= 640;
   const showDesktopControlBanner =

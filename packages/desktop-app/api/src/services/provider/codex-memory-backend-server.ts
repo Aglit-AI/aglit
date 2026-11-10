@@ -211,11 +211,9 @@ async function start(storage: FileStorageManager, owner: Owner): Promise<Running
     throw error;
   }
   server.unref();
-  void import('./codex-idle-memory').then(({ recoverIdleCodexMemories }) => recoverIdleCodexMemories(storage)).catch(() => {});
   return { profile: storage.userDataPath, owner, backend,
     close: async () => {
       revokeCodexMemoryHarnessValidation(storage.userDataPath);
-      await import('./codex-idle-memory').then(({ stopIdleCodexMemories }) => stopIdleCodexMemories());
       for (const socket of connections) socket.destroy();
       await new Promise<void>(resolve => server.close(() => resolve()));
       for (const file of descriptors) try {

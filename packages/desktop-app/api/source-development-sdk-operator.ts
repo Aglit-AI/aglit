@@ -26,8 +26,9 @@ export function configureSourceDevelopmentSdkOperator(profile: string, configPat
     const manifest = JSON.parse(fs.readFileSync(path.join(appPath, 'package.json'), 'utf8'));
     // This module can be externalized into api/*.ts by the source loader.
     // Its __dirname then describes source, not the executing Electron generation.
-    // Require Node's actual main module and the existing app manifest to agree.
-    const main = require.main?.filename;
+    // Require the manifest's native main to be loaded in Node's module cache.
+    // Electron's require.main can remain its bootstrap; importer order can vary.
+    const main = typeof manifest.main === 'string' ? require.cache[manifest.main]?.filename : undefined;
     const nativeMain = typeof main === 'string' && path.isAbsolute(main) &&
       fs.realpathSync(main) === main && path.basename(main) === 'main.js' &&
       path.basename(path.dirname(main)) === 'electron' &&

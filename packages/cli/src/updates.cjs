@@ -498,8 +498,19 @@ async function recoverActivation(ownedLock = false) {
     return {recovered: true, rolledBack: true};
   } finally { unlock(); }
 }
+function collectSoftwareRetention() {
+  try {
+    const result = require('./software-retention.cjs').prune(installation.root);
+    if (!result.rows) return {status: 'deferred', reason: result.reason};
+    return {status: 'checked', removed: result.rows.filter(row => row.disposition === 'removed').length};
+  } catch {
+    console.warn('Aglit software cleanup did not complete.');
+    return {status: 'failed'};
+  }
+}
+
 async function update({check = false, channel} = {}) {
-  need(channel === undefined || channels.includes(channel), 'Update channel must be latest, canary or embedded');
+  need(channel === undefined || channels.includes(channel), 'Update channel must be latest, embedded or staging');
   if (check) {
     const current = state(), latest = await offers(channel || current.channel);
     const installed = fs.existsSync(path.join(installation.root, 'installation.json')) ? installation.readInstallation() : null;
@@ -527,8 +538,7 @@ async function update({check = false, channel} = {}) {
     if (!runtimeAvailable) {
       const pending = await stage(cli, path.join(installation.root, 'cli'), null, true); cancelled();
       savePointer({...state(), current: pointer(pending.directory, cli, cli.dist.integrity), previous: state().current}); writeStartup();
-      try { require('./software-retention.cjs').prune(installation.root); } catch { /* Retain unknown software; the verified CLI stays selected. */ }
-      return {updated: true, version: cli.version, runtimeUpdated: false};
+      return {updated: true, version: cli.version, runtimeUpdated: false, softwareRetention: collectSoftwareRetention()};
     }
     const pendingFile = path.join(installation.root, 'pending-update.json');
     let prepared = fs.existsSync(pendingFile) ? privateJson(pendingFile) : null;
@@ -601,8 +611,7 @@ async function activatePreparedUpdate({prepared, installed, cli, cancelled, sele
       let windowRestored = true;
       if ((retiring?.mode || original.mode) === 'headed') { try { await control(config, 'window', {mode: 'headed'}); } catch { windowRestored = false; } }
       try { fs.unlinkSync(pendingFile); fs.unlinkSync(transaction); } catch { /* Accepted runtime stays active; next start settles only metadata. */ }
-      try { require('./software-retention.cjs').prune(installation.root); } catch { /* Accepted runtime and unknown software generations remain intact. */ }
-      return {updated: true, version: cli.version, runtimeUpdated: true, runtimeVersion: runtime.version, runtimePid: replacement.pid, windowRestored};
+      return {updated: true, version: cli.version, runtimeUpdated: true, runtimeVersion: runtime.version, runtimePid: replacement.pid, windowRestored, softwareRetention: collectSoftwareRetention()};
     } catch (error) {
       if (accepted) return {updated: true, version: cli.version, runtimeUpdated: true, runtimeVersion: runtime.version, runtimePid: launched.pid, recoveryMetadataPending: true};
       // A candidate can be retired only through its own authenticated idle

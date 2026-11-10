@@ -22,6 +22,50 @@ function ownedDirectory(directory) {
     throw Error('Original owned native compiler directory required');
   }
 }
+
+function compilerCacheIdle(directory, deadline) {
+  const unknown = () => Error('Native compiler outcome remains unknown; original cache lock preserved');
+  const run = (command, args) => {
+    const timeout = deadline - Date.now();
+    if (timeout <= 0) throw unknown();
+    const result = spawnSync(command, args, { encoding: 'utf8', timeout, maxBuffer: 32 * 1024 ** 2 });
+    if (result.error || result.stderr?.trim() || ![0, 1].includes(result.status)) throw unknown();
+    return result;
+  };
+  const pattern = directory.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const processesIdle = () => {
+    const result = run('/usr/bin/pgrep', ['-f', pattern]);
+    if (result.status === 0 && /^\d+(?:\n\d+)*$/.test(result.stdout.trim())) return false;
+    if (result.status !== 1 || result.stdout.trim()) throw unknown();
+    return true;
+  };
+  if (!processesIdle()) return false;
+
+  // The deploy compiler and its services run as this user. Require an
+  // owner-only cache with no ACLs before relying on a same-user inventory.
+  for (const cache of [path.dirname(directory), directory]) {
+    ownedDirectory(cache);
+    const listing = run('/bin/ls', ['-lde', cache]);
+    if (fs.lstatSync(cache).mode & 0o077 || listing.status !== 0 || listing.stdout.trimEnd().includes('\n')) throw unknown();
+  }
+  const fd = fs.openSync(directory, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+  try {
+    const inventory = run('/usr/sbin/lsof', ['-nP', '+D', directory, '-Fpfn']);
+    let pid, descriptor, sawProbe = false, busy = false;
+    for (const line of inventory.stdout.split('\n').filter(Boolean)) {
+      if (/^p\d+$/.test(line)) { pid = Number(line.slice(1)); descriptor = undefined; if (pid !== process.pid) busy = true; }
+      else if (line.startsWith('f') && pid !== undefined) descriptor = line.slice(1);
+      else if (line.startsWith('n') && descriptor !== undefined) {
+        if (pid === process.pid && descriptor === String(fd) && line.slice(1) === directory) sawProbe = true;
+        else busy = true;
+      } else throw unknown();
+    }
+    // Some macOS lsof versions exit 1 for unmatched files during +D, even
+    // with a match. Require our own open directory to prove visibility.
+    if (!sawProbe) throw unknown();
+    return !busy && processesIdle();
+  } finally { fs.closeSync(fd); }
+}
 function requiredNativeComponents(env, compiledResources) {
   const read = args => execFileSync('/usr/bin/xcrun', args, { env, encoding: 'utf8', timeout: 20000, maxBuffer: 4 * 1024 * 1024 });
   let xcodebuild, xcodeVersion, sdkVersion, sdkBuild, runtimes, images = {};
@@ -134,17 +178,16 @@ function acquireCompilerCache(iosRoot, env = process.env, compiledResources = nu
     fs.unlinkSync(owner); fs.rmdirSync(lock); closed = true;
   };
   return { directory, requiredComponents, close, closeAfterFailure() {
-    // A reported compiler failure is not proof that all native children stopped.
-    // Release only our unchanged lock after complete process/open-file checks.
-    const pattern = directory.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    for (const [command, args, timeout] of [
-      ['/usr/bin/pgrep', ['-f', pattern], 5000],
-      ['/usr/bin/sudo', ['-n', '/usr/sbin/lsof', '-nP', '+D', directory, '-Fn'], 60000],
-    ]) {
-      const r = spawnSync(command, args, { encoding: 'utf8', timeout, maxBuffer: 262144 });
-      if (r.error || r.status !== 1 || r.stdout.trim() || r.stderr.trim()) throw Error('Native compiler outcome remains active or unknown; original cache lock preserved');
-    }
-    close();
+    if (closed) return;
+    const deadline = Date.now() + 30000;
+    do {
+      requireOriginalOwner();
+      if (compilerCacheIdle(directory, deadline)) { close(); return; }
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) break;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.min(1000, remaining));
+    } while (Date.now() < deadline);
+    throw Error('Native compiler still active; original cache lock preserved');
   } };
 }
 module.exports = { compilerDirectory, acquireCompilerCache };

@@ -1,4 +1,5 @@
 import { createToolPresentation } from '@aglit-ai/types';
+import { ExpandableSecureImage } from '../../../../shared/ExpandableSecureMedia';
 import { SecureImage, resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
 
@@ -697,7 +698,7 @@ export const CustomToolResponse = memo(({ args, result, isError, _meta }: ToolRe
 
         {previewImageSrc && !structuredPreviewHasImage && (
           <div className={previewImageFrameClassName}>
-            <SecureImage
+            <ExpandableSecureImage
               src={previewImageSrc}
               alt={`${toolName ?? 'Custom tool'} screenshot`}
               className={previewImageClassName}
@@ -830,7 +831,7 @@ export const CustomToolResponse = memo(({ args, result, isError, _meta }: ToolRe
 
       {genericPreviewImageSrc && !genericStructuredPreviewHasImage && (
         <div className={previewImageFrameClassName}>
-          <SecureImage
+          <ExpandableSecureImage
             src={genericPreviewImageSrc}
             alt={`${action ?? 'Custom tool'} screenshot`}
             className={previewImageClassName}

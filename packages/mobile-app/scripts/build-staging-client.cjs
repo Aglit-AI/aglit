@@ -110,7 +110,10 @@ async function run(action,output,registration,signingFile) {
     try{
       execFileSync('xcodebuild',['archive','-workspace','AglitAI.xcworkspace','-scheme','AglitAI','-configuration','Release','-sdk','iphoneos','-destination','generic/platform=iOS','-derivedDataPath',cache.directory,'-archivePath',archive,'-jobs','1','CODE_SIGNING_ALLOWED=NO','CODE_SIGNING_REQUIRED=NO','CODE_SIGN_IDENTITY=','CURRENT_PROJECT_VERSION='+receipt.build,'MARKETING_VERSION='+application.expo.version,'DEVELOPMENT_TEAM='+teamId,'AppIdentifierPrefix='+teamId+'.','APS_ENVIRONMENT=production','COMPILER_INDEX_STORE_ENABLE=NO','CLANG_INDEX_STORE_ENABLE=NO',...args],{cwd:ios,env,stdio:'inherit',timeout:2*60*60*1000});
       cache.close();
-    }catch(error){cache.closeAfterFailure();throw error;}
+    }catch(error){
+      try{cache.closeAfterFailure();}catch(cleanupError){console.error(cleanupError.message);}
+      throw error;
+    }
     const app=path.join(archive,'Products/Applications/AglitAI.app');
     const identity=scene.validateArchive({appPath:app,expectedBundleId:bundleId,expectedVersion:application.expo.version,expectedBuild:receipt.build,kind:'staging'});
     const info=readPlist(path.join(app,'Info.plist'));

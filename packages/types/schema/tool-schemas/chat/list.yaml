@@ -15,6 +15,14 @@ $defs:
       limit:
         type: number
         description: Max results.
+      history_source:
+        type: string
+        enum: [codex]
+        description: Read the authorized employee's native Codex chat catalog, including chats without an Aglit task.
+      offset:
+        type: integer
+        minimum: 0
+        description: Zero-based offset for the native Codex catalog.
       include_hidden:
         type: boolean
         description: Include hidden/ephemeral sessions.
@@ -43,6 +51,18 @@ $defs:
       totalCount:
         type: number
         description: Total count.
+      totalCountExact:
+        type: boolean
+        description: Whether totalCount is complete.
+      hasMore:
+        type: boolean
+        description: Whether a subsequent page is available.
+      nextOffset:
+        type: integer
+        description: Offset to use for the next page.
+      partial:
+        type: boolean
+        description: Whether some authorized native chat sources were unavailable.
       defaultSummaries:
         type: array
         items:

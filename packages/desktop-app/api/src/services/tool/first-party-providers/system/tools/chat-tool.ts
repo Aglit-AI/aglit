@@ -336,7 +336,7 @@ export class ChatTool extends ChatInvocationTool {
   }
 
   get description(): string {
-    return 'Unified chat management. Use action="send_message" to create or continue chat sessions (no create/send shorthand). Other actions: queue_message, view, set_agent_mode, set_voice_mode, set_provider_settings, and list/get/search/rename/delete/delete_all/refresh/errors.';
+    return 'Unified chat management. To summarize Codex tasks, use action="list" with history_source="codex" and follow nextOffset until hasMore is false. Use action="search" to find a specific chat. Use action="send_message" to create or continue chat sessions (no create/send shorthand). Other actions: queue_message, view, set_agent_mode, set_voice_mode, set_provider_settings, and get/rename/delete/delete_all/refresh/errors.';
   }
 
   get shortDescription(): string {

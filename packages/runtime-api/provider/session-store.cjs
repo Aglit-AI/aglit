@@ -1,6 +1,6 @@
 const { createTodoItem, countTodoStatuses } = require('./session-todos.cjs');
 Object.assign(exports, require('./delegation-notices.cjs'));
-const { resolveCodexUserInput } = require('./codex-adapter.cjs');
+const { resolveCodexUserInput, codexUserInputHistory } = require('./codex-adapter.cjs');
 /** Bounded transport replay. Cursors select data only; the host authorizes the session. */
 class SessionEventStream {
   constructor(options = {}) {
@@ -368,6 +368,10 @@ class NativeSessionStore {
                 signal.addEventListener('abort', abort, { once: true });
                 try {
                     await this.mutate(() => {
+                        const history = codexUserInputHistory(question);
+                        if (!conversation.messages.some(message => message.metadata?.messageId === history.metadata.messageId))
+                            conversation.messages.push({ ...history, id: history.metadata.messageId,
+                                timestamp: new Date(), sessionId, messageType: 'message', finalized: true });
                         conversation.pausedAction = { id, type: 'manual', status: 'pending', createdAt: new Date(),
                             employeeId: this.employeeId, sessionId, userInputRequest: clone(question),
                             message: question.questions.map(item => item.question).join('\n') };
@@ -378,6 +382,12 @@ class NativeSessionStore {
                     if (signal.aborted) abort();
                     const response = await decision;
                     if (!response || signal.aborted) throw new Error('User input cancelled');
+                    await this.mutate(() => {
+                        const history = codexUserInputHistory(question, response.answers);
+                        if (!conversation.messages.some(message => message.metadata?.messageId === history.metadata.messageId))
+                            conversation.messages.push({ ...history, id: history.metadata.messageId,
+                                timestamp: new Date(), sessionId, messageType: 'message', finalized: true });
+                    });
                     return response;
                 } finally {
                     signal.removeEventListener('abort', abort);
@@ -773,6 +783,16 @@ class NativeSessionStore {
         return operation;
     }
     async run(sessionId, text, clientMessageId, accepted) {
+        const finishing = this.textTurns.get(sessionId);
+        // Final-message persistence can yield after the lane closes. A human
+        // follow-up in that window must wait for release, not fail or fork a runner.
+        if (finishing?.closed) {
+            const stoppedBeforeWait = finishing.controller.signal.aborted;
+            await finishing.released;
+            if (!stoppedBeforeWait && finishing.controller.signal.aborted)
+                throw new Error('Stopped. Your files are saved.');
+            return this.run(sessionId, text, clientMessageId, accepted);
+        }
         if (clientMessageId) {
             const reserved = this.textTurns.get(sessionId)?.receipts.get(clientMessageId);
             if (reserved) {
@@ -787,7 +807,9 @@ class NativeSessionStore {
         timing.mark('accepted');
         const controller = new AbortController();
         this.active.set(sessionId, controller);
-        const lane = { controller, pending: this.entry(sessionId).conversation.messages.filter(message => message.metadata?.nativeDelivery === 'pending'), tail: Promise.resolve(), saves: Promise.resolve(), runner: null, closed: false, receipts: new Map() };
+        let release;
+        const released = new Promise(resolve => { release = resolve; });
+        const lane = { controller, pending: this.entry(sessionId).conversation.messages.filter(message => message.metadata?.nativeDelivery === 'pending'), tail: Promise.resolve(), saves: Promise.resolve(), runner: null, closed: false, receipts: new Map(), released };
         const recovered = [...lane.pending];
         let saved, saveFailed;
         const receipt = new Promise((resolve, reject) => { saved = resolve; saveFailed = reject; });
@@ -888,6 +910,7 @@ class NativeSessionStore {
             this.textTurns.delete(sessionId);
             this.active.delete(sessionId);
             this.emit(sessionId, 'active_chats_changed');
+            release();
         }
     }
     async close() {

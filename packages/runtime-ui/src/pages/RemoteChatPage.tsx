@@ -1236,6 +1236,7 @@ export function RemoteChatPage(props: RemoteChatPageProps = {}) {
     snapshot: AuthorizedChatHistorySnapshot;
   } | null>(null);
   const historyGeneration = useRef(0);
+  const hasLocalSubmission = Boolean(props.localSubmissionPreview);
   const resolveTarget = useCallback(async () => {
     if (!identifier || !deviceId) return null;
     const generation = ++historyGeneration.current;
@@ -1247,6 +1248,7 @@ export function RemoteChatPage(props: RemoteChatPageProps = {}) {
         readSession: (sessionId, targetScope) =>
           readChatRouteSession(getRuntimeAPI(), sessionId, targetScope, {
             account: accountScopeKey,
+            skipPersistedSnapshot: hasLocalSubmission,
             cachedConversation: useSessionConversationStore
               .getState()
               .getConversation(sessionId, targetScope),
@@ -1276,7 +1278,7 @@ export function RemoteChatPage(props: RemoteChatPageProps = {}) {
     // The selected employee and saved owner are hints, never the conversation owner.
     // Commit only the owner returned by the fresh authenticated history read.
     return resolvedEmployeeId ? { ...target, employeeId: resolvedEmployeeId } : null;
-  }, [identifier, deviceId, employeeId, key, accountScopeKey]);
+  }, [identifier, deviceId, employeeId, key, accountScopeKey, hasLocalSubmission]);
   const applyTarget = useCallback(
     (target: import('../utils/chatRouteTarget').ChatRouteTarget) => {
       if (

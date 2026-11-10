@@ -2,7 +2,9 @@ import { randomUUID } from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { container } from 'tsyringe';
-import { validateCodexUserInputRequest, type CodexUserInputRequest, type CodexUserInputResponse } from '@aglit-ai/runtime-api/provider/codex-adapter';
+import { codexUserInputHistory, validateCodexUserInputRequest, type CodexUserInputRequest, type CodexUserInputResponse } from '@aglit-ai/runtime-api/provider/codex-adapter';
+import { appendSessionTimelineEntry, readRecentSessionTimelineEntries } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
+import { emitEventToSession } from '../chat/chat-orchestrator-service';
 import { writeSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import type { PendingApprovalEntry } from '../../runtime/desktop-approvals';
 import type { FileStorageManager } from '../core/file-storage-manager';
@@ -19,6 +21,15 @@ export async function requestCodexUserInput(options: {
   await approvals.ensureStorageLoaded();
   const storage = container.resolve<FileStorageManager>('StorageManager');
   const sessionPath = resolveSessionPath(storage, { employeeId: options.employeeId, sessionId: options.sessionId });
+  const recordHistory = (answers?: CodexUserInputResponse['answers']) => {
+    const history = codexUserInputHistory(options.request, answers);
+    const previous = readRecentSessionTimelineEntries(sessionPath, { limit: 100 });
+    if (previous.some(message => message.metadata?.messageId === history.metadata.messageId)) return;
+    appendSessionTimelineEntry(sessionPath, { ...history, timestamp: new Date().toISOString() });
+    emitEventToSession(options.sessionId, {
+      type: 'history_refresh', sessionId: options.sessionId, employeeId: options.employeeId,
+    });
+  };
   const entry: PendingApprovalEntry = {
     id: randomUUID(), employeeId: options.employeeId, sessionId: options.sessionId, sessionPath,
     toolName: 'request_user_input', presentation: {
@@ -41,12 +52,14 @@ export async function requestCodexUserInput(options: {
     // The original pausedAction is the waiting authority; task catalogue reads
     // must not delay presenting or answering the native RPC.
     if (options.signal.aborted) throw new Error('Native question cancelled');
+    recordHistory();
     approvals.registerUserInputRequest(entry);
     registered = Boolean(approvals.getPendingApproval(entry.id));
     if (!registered) throw new Error('Native question could not be registered');
     const resolution = await approvals.waitForApprovalResolution(entry.id, { abortSignal: options.signal });
     if (resolution.status !== 'approved' || !resolution.entry?.userInputAnswers)
       throw new Error('Native question cancelled');
+    recordHistory(resolution.entry.userInputAnswers);
     return { answers: resolution.entry.userInputAnswers };
   } finally {
     if (!registered) {

@@ -536,6 +536,12 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     else requestVoiceStart(sessionId);
   }, [isVoiceActive, requestVoiceStart, requestVoiceStop, sessionId, voiceAvailable, showError]);
   const handlePrimaryActionClick = useCallback(() => {
+    const latestMessage = composerRef.current?.textContent ?? followUpMessage;
+    // iOS can deliver the tap before React has acknowledged the latest input event.
+    // Match keyboard submission so draft clearing compares against the text being sent.
+    flushSync(() => {
+      onMessageChange(latestMessage);
+    });
     analyticsService.trackEvent('chat_send_button_clicked', {
       session_id: sessionId,
       message_length: followUpMessage.trim().length,
@@ -543,10 +549,11 @@ export const ChatInputPanel = memo(function ChatInputPanel({
       attachment_count: attachmentCount,
     });
     setSubmissionVersion(version => version + 1);
-    onSendClick(composerRef.current?.textContent ?? followUpMessage);
+    onSendClick(latestMessage);
   }, [
     attachmentCount,
     followUpMessage,
+    onMessageChange,
     onSendClick,
     pendingAttachment,
     sessionId,

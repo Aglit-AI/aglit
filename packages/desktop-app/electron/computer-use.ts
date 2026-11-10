@@ -1,5 +1,6 @@
 import { retireIdleCodexNativeOwnersForUpdate } from '../api/src/services/provider/provider-process-manager-service';
 import {selectedAccountServerOrigin} from '../api/src/services/user/account-server-state';
+import {requireApplicationAuthorization} from '../api/src/services/user/account-server-service';
 import { createTeamEnrollmentClient } from '@aglit-ai/runtime-api/provider/teams';
 import { nodeTeamEnrollmentAdapter } from '../../runtime-api/src/node/teams-enrollment-client';
 import { getPublicApiBaseUrl } from '../api/src/config/remote-config';
@@ -11,7 +12,7 @@ import type { EmployeeManagementService } from '../api/src/services/agent/employ
 import { sshTunnels } from '../api/src/services/remote/ssh-tunnel-service';
 import { PROVIDER_DEFAULT_MODEL_SELECTION } from '@aglit-ai/types';
 import { loginComputerUseCopilot, computerUseCopilotLoginState, restoreComputerUseCopilot, restoreComputerUseCopilotAccounts } from './computer-use-copilot';
-import { app, shell } from 'electron';
+import { app, shell, systemPreferences } from 'electron';
 import { readRemoteDeviceIdentity } from '../api/src/services/remote/remote-device-identity';
 import { prepareComputerUseModelConnections, importComputerUseCodexAccount } from './computer-use-model-connection';
 import { currentModelOwner, userModelConnections } from '../api/src/services/provider/user-model-connections';
@@ -102,20 +103,12 @@ export function initializeComputerUse(setup: NativeSetup): void {
   app.once('before-quit', releaseHistoryOwner);
 
 
-  // Read the explicit current session again after refresh. Never select an account
-  // by caller ID/email or use impersonation to register devices or invite people.
+  // Aglit account operations use the original, origin-bound application session.
   async function account() {
-    const owner = await currentModelOwner(storage);
-    const token = owner.token;
-    const data = await storage.get<UnifiedOAuthStorage>(OAuthStorageHelper.STORAGE_KEY, 'sessions');
-    const current = data && OAuthStorageHelper.getExplicitCurrentSession(data);
-    if (!current || current.sessionId !== owner.sessionId || current.user.id !== owner.ownerId ||
-        current.tokens.accessToken !== owner.oauthAccessToken)
-      throw new Error('Computer Use account changed during authorization');
-    const headers: Record<string, string> = current.user.provider==='oidc' ? createBearerAuthHeaders(token) as Record<string,string> : current.publicApiSession?.sessionId
-      ? { Cookie: `aglit_session_id=${encodeURIComponent(current.publicApiSession.sessionId)}`,
-          ...(current.publicApiSession.csrfToken ? { 'X-AGLIT-CSRF': current.publicApiSession.csrfToken } : {}) }
-      : createBearerAuthHeaders(token) as Record<string, string>;
+    const {session: current, credentials, token} = await requireApplicationAuthorization(storage);
+    const headers: Record<string, string> = current.user.provider === 'oidc'
+      ? createBearerAuthHeaders(token) as Record<string, string>
+      : { Cookie: `aglit_session_id=${encodeURIComponent(credentials.sessionId)}`, 'X-AGLIT-CSRF': credentials.csrfToken };
     return { userId: current.user.id, email: current.user.email, headers };
   }
 
@@ -315,6 +308,17 @@ export function initializeComputerUse(setup: NativeSetup): void {
         if (url.protocol !== 'https:' || url.hostname !== 'accounts.google.com') throw new Error('Unexpected sign-in URL');
         await shell.openExternal(url.href);
         return { opened: true };
+      }
+      case 'capture-display': {
+        if (process.platform !== 'darwin') throw Error('Native display capture requires macOS');
+        await account();
+        if (systemPreferences.getMediaAccessStatus('screen') !== 'granted')
+          throw Error('Grant Screen Recording to the running desktop app in System Settings');
+        const { WindowRecordingService } = await import('../api/src/services/core/window/window-recording-service');
+        const frame = await container.resolve(WindowRecordingService)
+          .captureDisplayScreenshotBuffer(1, { format: 'jpeg', quality: 85, width: 1280, height: 720 });
+        if (!frame.length || frame.length > 1024 * 1024) throw Error('Invalid desktop capture size');
+        return { jpeg: frame.toString('base64') };
       }
       case 'permissions': return setup.requestPermissions();
       case 'browser-setup': {

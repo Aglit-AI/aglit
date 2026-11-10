@@ -42,6 +42,7 @@ const help = `Aglit Computer Use
   aglit ui
   aglit ssh status|list
   aglit ssh DEVICE_ID [--command COMMAND]
+  aglit capture-display         Write a JPEG from the running macOS desktop app to stdout
   aglit status [--json]
   aglit account-server [--server HTTPS_ORIGIN] [--auth-provider PROVIDER_ID] [--json]
   aglit rename --name "Computer name"
@@ -109,6 +110,7 @@ async function main() {
     throw Error('Use the native mini computer entry; its enrollment and setup remain owned by the Host');
   const options = {
     codex: [],
+    'capture-display': [],
     'account-server':['server','auth-provider','json'],
     'projects-list': ['team','json'], 'projects-register': ['team','name','json'], 'projects-rename': ['team','name','json'], 'projects-remove': ['team','json'],
     models: ['home','device','fingerprint','name','json','challenge','code','connection','connections','model','harness','attempt','reauth'],
@@ -121,7 +123,7 @@ async function main() {
   if (command === 'ssh' && (!email || (['on','off','status','list'].includes(email) ? values.fingerprint || values.command : !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(email) || values.json))) throw Error('Use aglit ssh status|list or aglit ssh DEVICE_ID [--command COMMAND].');
   if (values['two-factor'] !== undefined && values['two-factor'] !== 'on')
     throw Error('Security codes are required and cannot be disabled.');
-  if (installation.development && !['codex','projects-list','projects-register','projects-rename','projects-remove','account-server','ssh','models','status','init','models-accounts','enable','disable','ui','browser','teams','team','team-enroll','invite','console','web','pipelines','pipelines-list','pipelines-init'].includes(command)) throw Error('Source profile supports model/setup, teams, access and window commands; installed runtime management is separate');
+  if (installation.development && !['capture-display','codex','projects-list','projects-register','projects-rename','projects-remove','account-server','ssh','models','status','init','models-accounts','enable','disable','ui','browser','teams','team','team-enroll','invite','console','web','pipelines','pipelines-list','pipelines-init'].includes(command)) throw Error('Source profile supports model/setup, teams, access and window commands; installed runtime management is separate');
   if (command === 'projects-rename' && !values.name) throw Error('Provide --name for the project');
   if (command === 'browser' && !['setup','status'].includes(email)) throw Error('Use aglit browser setup|status');
   if (command === 'updates' && !['on', 'off', 'status'].includes(email)) throw Error('Use aglit updates on|off|status');
@@ -151,6 +153,7 @@ async function main() {
   }
   if (command === 'install') {
     const receipt = await ui.step('Download and verify Desktop', () => installation.install(values.channel, values['accept-unsigned-windows'] === true, interactive ? ui.unsignedWindows : undefined, values['migrate-existing-profile'] === true, values.build));
+    if (installation.environment.name === 'staging') await require('../src/staging-host-recovery.cjs').recoverStagingHost();
     updates.initialize(values.channel);
     if (interactive) ui.info('Desktop installed. Run aglit init to set up this computer.');
     else ui.result(receipt);
@@ -189,6 +192,16 @@ async function main() {
   if (!installation.development && ['ui', 'init'].includes(command)) updates.initialize(values.channel);
   const configPath = path.join(installation.profile, 'ipc/sdk-ipc.json');
   const control = (action, fields = {}) => require('../src/control.cjs').control(configPath, action, fields);
+  if (command === 'capture-display') {
+    const result = await control('capture-display');
+    if (typeof result?.jpeg !== 'string') throw Error('Desktop capture returned no image');
+    const frame = Buffer.from(result.jpeg, 'base64');
+    if (frame.length < 4 || frame[0] !== 0xff || frame[1] !== 0xd8 ||
+        frame[frame.length - 2] !== 0xff || frame[frame.length - 1] !== 0xd9)
+      throw Error('Desktop capture returned an invalid JPEG');
+    process.stdout.write(frame);
+    return;
+  }
   let state;
   try { state = await control('status'); } catch (error) {
     if (command === 'status') { ui.result({ product: 'Aglit Computer Use', installed: true, running: false, enabled: null, error: error.message }); ui.finish('Runtime stopped'); process.exitCode = 1; return; }
@@ -240,11 +253,6 @@ async function main() {
     ui.finish('Browser extension'); return;
   }
   if (command === 'web') { ui.result(await control('open-web', { environment: installation.development ? 'dev' : installation.environment.name })); ui.finish('Opened authenticated Aglit web'); return; }
-  if (command === 'console') { ui.result({ url: state.consoleUrl }); ui.finish('Console'); return; }
-  if (command === 'rename') {
-    if (!values.name) throw Error('Provide --name to rename this computer');
-    ui.result(await control('configure', { name: values.name })); ui.finish('Computer renamed'); return;
-  }
   if (command === 'console') { ui.result({ url: state.consoleUrl }); ui.finish('Console'); return; }
   if (command === 'rename') {
     if (!values.name) throw Error('Provide --name to rename this computer');

@@ -1,6 +1,6 @@
 import { isSameHostedEnvironmentOrigin } from '../../auth/deployment';
 import { proxyAccountFolderExchange } from './account-folder-sync-proxy';
-import { isPrivateFolderSyncOperation } from './private-folder-sync-policy';
+import { isPrivateFolderSyncOperation, folderSyncExchangeTimeoutMs } from './private-folder-sync-policy';
 import { isPrivateSshStream, isPrivateSshOperation, mayOpenPrivateSsh } from './private-ssh-policy';
 import { permitsPrivateSshTransport } from './private-device-transport';
 import { enrolledComputerIdentity } from '../computer-identity';
@@ -2909,12 +2909,14 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       responseShapeCategory = parsed.bootstrapVersion === 2 || parsed._aglitEncrypted === true ? 'encrypted'
         : parsed.pairing !== undefined || parsed.challenge !== undefined ? 'pairing'
         : parsed.authenticated === false || typeof parsed.error === 'string' ? 'error' : 'other';
-      const code = parsed.reason ?? parsed.code ?? parsed.error;
+      const code = parsed.reason ?? parsed.error ?? parsed.code;
       // Only fixed generic identifiers; never upstream text, fields or account material.
       if (typeof code === 'string' && [
         'server_not_ready', 'authentication_required', 'unauthorized', 'device_not_found',
         'remote_access_disabled', 'not_authenticated', 'sign_in_required', 'invalid_request',
         'device_unavailable', 'encrypted_bootstrap_required',
+        'remote_worker_identity_invalid', 'remote_worker_identity_required',
+        'remote_worker_identity_unavailable', 'device_pairing_scope_denied', 'email_not_allowed',
       ].includes(code)) errorCodeCategory = code;
     }
 
@@ -3341,7 +3343,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         const requestBuildMs = elapsedMs(requestBuildStartedAt);
         const acceptHeader = request.headers.get('accept') ?? '';
         const isEventStream = acceptHeader.toLowerCase().includes('text/event-stream');
-        const upstreamTimeoutMs = isEventStream
+        const upstreamTimeoutMs = folderSyncExchangeTimeoutMs(method, forwardedPath, isEventStream
           ? REMOTE_CHAT_PROXY_EVENT_STREAM_CONNECT_TIMEOUT_MS
           : isNativeVoiceOfferProxyRequest(method, forwardedPath)
             ? 75_000
@@ -3351,7 +3353,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
               ? 2_500
               : hasScopedAccessContext
                 ? 15_000
-                : 30_000;
+                : 30_000);
         const abortController = new AbortController();
         const timeoutId = setTimeout(() => abortController.abort(), upstreamTimeoutMs);
         const fetchOptions = isEventStream

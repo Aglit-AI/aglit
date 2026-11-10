@@ -36,6 +36,12 @@ The installed server reads owner-only `serverconfig.json` and `auth.env`, outsid
 
 The actual server selects explicit self-hosted deployment policy, `ENVIRONMENT=staging`, the canonical origin, private device transport and disabled Datadog diagnostics. It generates separate persistent RSA/session keys on the original host. Only explicitly referenced `AUTH_*` secrets enter the server; no ambient Cloudflare credentials are loaded. KV/R2/Durable Object persistence stays on that host under the private `server/` state directory.
 
+### Reinstall on the original host
+
+Keep an owner-only recovery directory at `~/Library/Application Support/Aglit Staging Host Recovery` on the original host, outside the Desktop installation and the live staging tree. Its `snapshot/` holds a consistent stopped-service copy of staging, including the private host and provider configuration, server state, selected artifact slot, and corresponding installed server and receipt. Omit the `current` symlink from the snapshot. Store an owner-only `recovery.json` alongside it with `version: 1`, the original `hardwareUuid`, the selected `slot` (`a` or `b`), and `artifactSha256` (the selected manifest's SHA-256). Protect this copy like the live credentials and state.
+
+`aglit-staging install` recognizes the recovery receipt on that Mac. If the live staging tree is absent, it validates and restores the snapshot, recreates the current link, restarts the existing staging LaunchAgent, and checks the served artifact and login document. The same CLI installed on ordinary staging devices has no host recovery receipt. Provision the snapshot and the original LaunchAgent before relying on reinstall recovery. A lost snapshot or revoked provider credential still requires authorized host and provider provisioning.
+
 `AGLIT_DEV_TAILSCALE_ORIGINS` maps only explicitly enrolled staging device IDs to their verified tailnet-only `https://<host>.<tailnet>.ts.net` Serve origins. The same HTTPS hostname restrictions used by Dev apply; numeric CGNAT addresses are not accepted as TLS identity. Staging rejects public device transport, and an unmapped device cannot fall back to a public route. Enrollment and application authorization/encryption remain required.
 
 On each admitted Public API Pipeline execution device, owner-only `~/.aglit-ai/staging/target.json` contains the existing SSH target and original host Node executable:

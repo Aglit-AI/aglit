@@ -3196,7 +3196,11 @@ struct ScreenCaptureHelperMain {
                 // This helper is exec'd by Electron, not launched by Launch Services.
                 // Finish AppKit launch and activate before asking the OS to present UI.
                 NSApp.finishLaunching()
-                NSApp.activate(ignoringOtherApps: true)
+                if #available(macOS 14.0, *) {
+                    NSApp.activate()
+                } else {
+                    NSApp.activate(ignoringOtherApps: true)
+                }
                 let reportFailure = { (stage: String, failure: NSError?) in
                     let record: [String: Any] = ["kind": "owner-authentication-error",
                         "stage": stage, "domain": failure?.domain ?? "unknown", "code": failure?.code ?? 0]
@@ -3213,7 +3217,11 @@ struct ScreenCaptureHelperMain {
                 }
                 let deadline = DispatchSource.makeTimerSource(queue: .main)
                 deadline.schedule(deadline: .now() + 55)
-                deadline.setEventHandler { context.invalidate(); exit(1) }
+                deadline.setEventHandler {
+                    context.invalidate()
+                    reportFailure("timeout", nil)
+                    exit(1)
+                }
                 deadline.resume()
                 DispatchQueue.main.async {
                     context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: arguments[2]) { verified, failure in

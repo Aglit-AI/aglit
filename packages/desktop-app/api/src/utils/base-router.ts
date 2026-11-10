@@ -359,12 +359,18 @@ export class BaseRouter {
                 throw new Error('Change Anywhere Access in local user settings.');
               if (matched.operationId === 'updateAnywhereAccess') {
                 const snapshot = anywhereAccessChange(request.body);
+                const { requireApplicationAuthorization } = await import('../services/user/account-server-service');
+                const storage = container.resolve<FileStorageManager>('StorageManager');
+                const {session: account} = await requireApplicationAuthorization(storage);
                 const window = require('electron').BrowserWindow.fromWebContents(event.sender);
                 if (!window) throw Error('Original desktop window required');
                 const { authenticateAnywhereAccessChange } = await import('../../../../host-setup-shared/src/native/anywhere-access-authentication');
                 const macAuthenticationHelper = process.platform === 'darwin'
                   ? (await import('./path-manager')).PathManager.getScreenCaptureHelperPath() : undefined;
                 await authenticateAnywhereAccessChange(window, request.body, macAuthenticationHelper);
+                const {session: currentAccount} = await requireApplicationAuthorization(storage);
+                if (currentAccount.sessionId !== account.sessionId || currentAccount.user.id !== account.user.id)
+                  throw Error('Aglit account session changed. Sign in again.');
                 if (!ownsSettingsFrame?.(event.sender, event.senderFrame) || anywhereAccessChange(request.body) !== snapshot)
                   throw Error('Desktop settings changed during OS authentication');
                 osApprovedSettingsRequests.add(request);

@@ -125,7 +125,7 @@ uses the base avatar/talkingUrl and its output amplitude mouth, even with a live
 No new controls, voice transport or animation dependencies are added.
 
 Source/asset inspection and bounded compilation do not establish product acceptance.
-Record actual dev.aglit.ai evidence and remaining gaps in the current rolling dev PR.
+Record actual dev.aglit.ai evidence and remaining gaps in the current rolling dev-swarm PR.
 
 Expression GIFs stay mounted and preload through SecureImage; the previous decoded portrait remains visible until its replacement loads. Listening holds for 450ms across syllable gaps to avoid rapid pose changes. The waist-up Lucas cutout is bottom-aligned to the scene edge and illustrated foreground ledge, rather than positioned as a full-body figure on the floor. Explicit custom voices still take precedence over the youthful Breeze/Maple defaults.
 

@@ -20,6 +20,12 @@ export type NativePipelineBinding={sourcePipelineId:string;platform:'darwin'|'wi
 export type NativePipelinePeer={sourceDeviceId:string;targetDeviceId:string;scopeKind:'owner-account';ownerId:string;targetKeyFingerprint:string;sourceKeyFingerprint:string};
 export type NativePipelineRequest={authorizationId:string;pipelineId:string;runId:string;sourceAttemptId:string;nodeKey:string;sourceCommit:string;configRevision:string;kind:'command'|'agent';command?:string;scriptSha256?:string;instructionSha256?:string};
 export type NativePipelineReceipt=NativePipelineRequest & {result?:PipelineResult;id:string;sourceDeviceId:string;targetDeviceId:string;status:'preparing'|'running'|'waiting'|'succeeded'|'failed'|'interrupted';createdAt:string;startedAt?:string;completedAt?:string;exitCode?:number;closureConfirmed?:boolean;executionStarted?:boolean;reason?:string;task?:PipelineTaskReference};
+export type PipelineRunnerActivity = Pick<NativePipelineReceipt, 'id' | 'sourceDeviceId' | 'pipelineId' | 'runId' | 'nodeKey' | 'sourceCommit' | 'kind' | 'status' | 'createdAt' | 'startedAt' | 'completedAt' | 'closureConfirmed' | 'executionStarted'> & {deviceId:string};
+export type PipelineExecutionNotificationScope = {deviceId:string;ownerId:string;ownerEmail:string};
+export type PipelineExecutionNotification = PipelineExecutionNotificationScope & {
+  eventId:string;nodeKey:string;kind:'agent'|'command';
+  event:'started'|'succeeded'|'failed'|'cancelled'|'interrupted';createdAt:string;
+};
 export type NativePipelineAdmissionContext={authorization:NativePipelineAuthorization;request:NativePipelineRequest;verified:NativePipelinePeer;packagePath:string;node:PipelineNode};
 export type LegacyHistoryArchiveRequest={version:1;repositoryId:string;runnerId:'agle'|'eglit';adoptionPlanSha256:string;targetId:string;startCursor:string|null;progressSha256:string;requestSha256:string;configuration:unknown};
 export type LegacyAdoptionReceipt={version:1;repositoryId:string;planSha256:string;snapshotSha256:string;remoteEvidenceSha256:string;configurationSha256:string;gateEvidenceSha256:string;pipelineIds:string[];committedAt:string};
@@ -47,7 +53,7 @@ export type DevicePipelineServiceOptions = {
   nodeEnvironment?:(input:{pipeline:DevicePipeline;run:DevicePipelineRun;node:PipelineNode})=>Promise<Partial<Record<'AGLIT_PACKAGE_CD_SOURCE_COMMIT'|'AGLIT_PACKAGE_CD_STATE_DIRECTORY'|'AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT'|'AGLIT_DEPLOY_CONFIG_ROOT'|'AGLIT_PIPELINE_RUNNER_CONFIG',string>>>|Partial<Record<'AGLIT_PACKAGE_CD_SOURCE_COMMIT'|'AGLIT_PACKAGE_CD_STATE_DIRECTORY'|'AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT'|'AGLIT_DEPLOY_CONFIG_ROOT'|'AGLIT_PIPELINE_RUNNER_CONFIG',string>>;
   decodeYaml?:(text:string)=>unknown;
   admissionPolicy?:(pipeline:DevicePipeline,sourceCommit:string)=>Promise<{allowed:boolean;reason?:string}>|{allowed:boolean;reason?:string};
-  agentAdapter?:{getRepairScope?():Promise<{deviceId:string;employeeId:string;ownerEmail:string;workspaceId?:string}>;start(input:PipelineNodeContext & {instruction:string;admissionKey:string;repair?:boolean}):Promise<PipelineTaskReference>;notifyRepair?(input:{task?:PipelineTaskReference;event:string;pipelineId:string;runId:string;commandId:string;summary?:string}):Promise<{delivered:boolean}>;poll(reference:PipelineTaskReference):Promise<{status:string;closureConfirmed?:boolean;task?:PipelineTaskReference;completedAt?:string;log?:string;error?:string;result?:PipelineResult}>};
+  agentAdapter?:{getRepairScope?():Promise<{deviceId:string;employeeId:string;ownerEmail:string;workspaceId?:string}>;start(input:PipelineNodeContext & {instruction:string;admissionKey:string;repair?:boolean}):Promise<PipelineTaskReference>;getExecutionNotificationScope?():Promise<PipelineExecutionNotificationScope>;notifyExecution?(input:PipelineExecutionNotification):Promise<{delivered:boolean}>;notifyRepair?(input:{task?:PipelineTaskReference;event:string;pipelineId:string;runId:string;commandId:string;summary?:string}):Promise<{delivered:boolean}>;poll(reference:PipelineTaskReference):Promise<{status:string;closureConfirmed?:boolean;task?:PipelineTaskReference;completedAt?:string;log?:string;error?:string;result?:PipelineResult}>};
   executionAdapter?:{readOriginCliAcceptance?(input:{authorization:NativePipelineAuthorization;selector:unknown}):Promise<unknown>;requiresRemote?(input:{pipelineId:string;node:PipelineNode;destinationOnly?:boolean}):Promise<boolean>;start(input:PipelineNodeContext & {repository:DevicePipelineRepository;admissionKey:string}):Promise<unknown>;poll(reference:unknown):Promise<{status:string;closureConfirmed?:boolean;completedAt?:string;exitCode?:number;task?:PipelineTaskReference;error?:string;logSnapshot?:PipelineLogSnapshot;result?:PipelineResult}>};
 };
 export type ControllerActivationBinding={version:1;id:string;manifestSha256:string;previousStateSha256:string};
@@ -80,7 +86,7 @@ export interface DevicePipelineService {
   inspectRepository(input:{repositoryUrl:string;branch?:string}):Promise<{repositoryUrl:string;branch:string;sourceCommit:string;files:{configPath:string;packagePath:string;packageName:string;name:string}[];configurationErrors:{configPath:string;message:string}[]}>;
   registerRepository(input:{repositoryUrl:string;branch?:string;name?:string;displayName?:string;held?:boolean;configPath?:string;sourceCommit?:string}):Promise<DevicePipelineRepository>;
   listRepositories():Promise<{repositories:DevicePipelineRepository[]}>;
-  listPipelines():Promise<{pipelines:DevicePipeline[]}>;
+  listPipelines(scope?:{deviceId:string;ownerId:string}):Promise<{pipelines:DevicePipeline[];runnerActivity?:PipelineRunnerActivity[]}>;
   getPipeline(id:string):Promise<DevicePipeline>;
   listRuns(id:string,options?:{limit?:number;before?:string}):Promise<{runs:DevicePipelineRun[];hasMore:boolean;nextCursor?:string}>;
   getRun(id:string,runId:string):Promise<DevicePipelineRun>;

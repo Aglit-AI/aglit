@@ -27,7 +27,68 @@ export async function currentApplicationAuthorization(storage: FileStorageManage
    Boolean(require('../../../../shared/computer-use-development.cjs').readComputerUseDevelopment());
   if(selected || !isProductionAppHostname(host)&&!isHostedEnvironmentAppHostname(host)&&!originalSource)return null;
  }
- return {session,token:applicationSessionCredential(origin,{sessionId:account.sessionId.trim(),csrfToken:account.csrfToken.trim(),expiresAt:session.session.expiresAt})};
+ const credentials={sessionId:account.sessionId.trim(),csrfToken:account.csrfToken.trim(),expiresAt:session.session.expiresAt};
+ return {session,origin,credentials,token:applicationSessionCredential(origin,credentials)};
+}
+
+export async function requireApplicationAuthorization(storage: FileStorageManager) {
+ const authorization=await currentApplicationAuthorization(storage);
+ if (!authorization?.session.user.id || !authorization.session.user.email)
+  throw Object.assign(Error('Aglit account session expired. Sign in again.'), {status: 401});
+ return authorization;
+}
+
+export async function localDevEmailSignIn(storage: FileStorageManager, input: unknown) {
+ const source = require('../../../../shared/computer-use-development.cjs').readComputerUseDevelopment();
+ const origin = new URL(getPublicApiBaseUrl()).origin;
+ if (source?.profile !== storage.userDataPath || readAccountServerSelection().origin ||
+     !['https://console.aglit.app', 'https://dev.aglit.ai'].includes(origin)) {
+  return { available: false, ok: false };
+ }
+ if (input === null) return { available: true, ok: true };
+ const { email, code } = (input ?? {}) as { email?: unknown; code?: unknown };
+ if (typeof email !== 'string' || email.length > 254 ||
+     (code !== undefined && (typeof code !== 'string' || !/^\d{6}$/.test(code)))) {
+  return { available: true, ok: false, message: 'Enter a valid email and verification code.' };
+ }
+ const normalizedEmail = email.trim().toLowerCase();
+ const endpoint = code === undefined ? 'request-code' : 'verify-code';
+ const response = await fetch(origin + '/auth/email/' + endpoint, {
+  method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15000),
+  headers: { 'Content-Type': 'application/json', Origin: origin },
+  body: JSON.stringify({ email: normalizedEmail, code }),
+ });
+ const value = await response.json().catch(() => null);
+ if (!response.ok) {
+  return { available: true, ok: false,
+   message: typeof value?.message === 'string' ? value.message : 'Email sign-in failed.' };
+ }
+ if (code === undefined) return { available: true, ok: true };
+ if (response.status !== 201 || value?.authMethod !== 'email_code' || value.user?.email !== normalizedEmail ||
+     typeof value.user?.id !== 'string' || !value.user.id || typeof value.user.userId !== 'string' ||
+     typeof value.sessionId !== 'string' || !value.sessionId || typeof value.csrfToken !== 'string' ||
+     !value.csrfToken || typeof value.expiresAt !== 'string' || !(Date.parse(value.expiresAt) > Date.now()) ||
+     readAccountServerSelection().origin || new URL(getPublicApiBaseUrl()).origin !== origin) {
+  throw Error('Dev email sign-in did not return a valid account session.');
+ }
+ const now = new Date().toISOString();
+ const { sessionId, csrfToken, expiresAt } = value;
+ const credential = applicationSessionCredential(origin, { sessionId, csrfToken, expiresAt });
+ const session: UserOAuthSession = {
+  sessionId,
+  user: {
+   id: value.user.id, userId: value.user.userId, email: normalizedEmail,
+   firstName: String(value.user.firstName ?? ''), lastName: String(value.user.lastName ?? ''),
+   provider: 'email', providerId: value.user.id,
+  },
+  tokens: { accessToken: credential, tokenType: 'Bearer', scopes: [], expiresAt },
+  publicApiSession: { origin, sessionId, csrfToken },
+  session: { isActive: true, createdAt: now, lastActivity: now, expiresAt },
+ };
+ const data = await storage.get<UnifiedOAuthStorage>(OAuthStorageHelper.STORAGE_KEY, 'sessions') ??
+  OAuthStorageHelper.createEmptyStorage();
+ await storage.put(OAuthStorageHelper.STORAGE_KEY, 'sessions', OAuthStorageHelper.addSession(data, session));
+ return { available: true, ok: true };
 }
 
 const controllers=new Map<string,ReturnType<typeof createAccountServerController>>();
