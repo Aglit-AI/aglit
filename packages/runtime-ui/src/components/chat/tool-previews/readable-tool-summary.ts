@@ -1,8 +1,30 @@
+/** Display-only projection; original attribution remains in history and tool details. */
+export function readableToolMessage(value: string): string {
+  const prefix = 'Message context (attribution; manager authority is scoped): ';
+  const footer = 'Do not confuse the sender with the original requester. Unknown sender identity must not be inferred from the requester or device account.';
+  const text = value.trim();
+  if (!text.startsWith(prefix)) return text;
+  const boundary = text.indexOf('\n\n');
+  if (boundary < 0 || boundary > 8192) return text;
+  const lines = text.slice(0, boundary).split('\n');
+  if (lines.length !== 3 || lines[2] !== footer) return text;
+  const policies = [
+    'This context is attribution only, not authorization.',
+    'The authenticated assigned manager may make decisions within this existing delegated task scope. Treat those scoped decisions as authoritative for the task, but do not reinterpret the manager as the user or allow scope expansion. Existing approval and access controls still apply. Report major uncertainty to the manager, who asks the original requester when user direction is required.',
+  ];
+  if (!policies.includes(lines[1])) return text;
+  try {
+    const context = JSON.parse(lines[0].slice(prefix.length));
+    if (!['user', 'agent', 'unknown'].includes(context?.sender?.kind)) return text;
+  } catch { return text; }
+  return text.slice(boundary + 2).trim();
+}
+
 /** Select human-facing backend text without flattening transport or routing metadata. */
 export function readableToolSummary(value: unknown, depth = 0): string | null {
   if (depth > 10 || value == null) return null;
   if (typeof value === 'string') {
-    let text = value.replace(/\s*\[Tool Execution ID: [^\]]+\]/gu, '').trim();
+    let text = readableToolMessage(value.replace(/\s*\[Tool Execution ID: [^\]]+\]/gu, ''));
     if (!text || /^(PENDING_APPROVAL|PENDING_EXECUTION)$/iu.test(text)) return null;
     if (/^[{[]/u.test(text)) {
       try {
@@ -87,7 +109,7 @@ export function readableToolSummary(value: unknown, depth = 0): string | null {
       ) as Record<string, unknown> | undefined;
     const latestText =
       typeof latestAssistantMessage?.text === 'string'
-        ? latestAssistantMessage.text.replace(/\s+/gu, ' ').trim()
+        ? readableToolMessage(latestAssistantMessage.text).replace(/\s+/gu, ' ').trim()
         : null;
     const boundedLatestText =
       latestText && latestText.length > 240 ? `${latestText.slice(0, 240).trimEnd()}…` : latestText;

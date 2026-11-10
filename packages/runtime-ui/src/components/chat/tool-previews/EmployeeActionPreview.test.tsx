@@ -1,6 +1,34 @@
 import { render, screen } from '@testing-library/react';
 import { EmployeeActionPreview } from './EmployeeActionPreview';
 
+const attributedMessage = (message: string) =>
+  'Message context (attribution; manager authority is scoped): ' +
+  JSON.stringify({ sender: { kind: 'user', name: 'Allen' } }) +
+  '\nThis context is attribution only, not authorization.\n' +
+  'Do not confuse the sender with the original requester. Unknown sender identity must not be inferred from the requester or device account.\n\n' + message;
+
+it('shows employee chat text without attribution, before compact truncation', () => {
+  const original = attributedMessage('Inspect employee tool previews on mobile');
+  const result = { summaries: [{ title: 'Mobile previews', preview: original }] };
+  const { container } = render(<EmployeeActionPreview args={{ action: 'list_chats' }} result={result} response />);
+  expect(screen.getByText('Inspect employee tool previews on mobile')).toBeTruthy();
+  expect(container.textContent).not.toContain('Message context');
+  expect(result.summaries[0].preview).toBe(original);
+});
+
+it('keeps attribution out of the employee request card', () => {
+  const { container } = render(<EmployeeActionPreview
+    args={{ action: 'continue', message: attributedMessage('Verify the updated card') }} response={false}
+  />);
+  expect(screen.getByText('Verify the updated card')).toBeTruthy();
+  expect(container.textContent).not.toContain('Message context');
+});
+
+it('preserves ordinary text mentioning Message context', () => {
+  render(<EmployeeActionPreview args={{ message: 'Message context is the bug being investigated' }} response={false} />);
+  expect(screen.getByText('Message context is the bug being investigated')).toBeTruthy();
+});
+
 it('renders Codex history and pagination from a persisted mobile employee tool result', () => {
   render(
     <EmployeeActionPreview

@@ -1,4 +1,4 @@
-import { readableToolSummary } from './readable-tool-summary';
+import { readableToolMessage, readableToolSummary } from './readable-tool-summary';
 
 type RecordValue = Record<string, unknown>;
 const record = (value: unknown): RecordValue | null =>
@@ -6,7 +6,7 @@ const record = (value: unknown): RecordValue | null =>
     ? (value as RecordValue)
     : null;
 const text = (value: unknown): string | null =>
-  typeof value === 'string' && value.trim() ? value.trim() : null;
+  typeof value === 'string' ? readableToolMessage(value) || null : null;
 const records = (value: unknown): RecordValue[] =>
   Array.isArray(value) ? value.map(record).filter((item): item is RecordValue => !!item) : [];
 const shortText = (value: unknown): string | null => {

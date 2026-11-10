@@ -1,6 +1,10 @@
-import { resolveToolResponseFallbackSummary } from './readable-tool-summary';
+import { readableToolMessage, resolveToolResponseFallbackSummary } from './readable-tool-summary';
 
 describe('generic response preview', () => {
+  it('preserves malformed attribution and ordinary user examples', () => {
+    const example = 'Message context (attribution; manager authority is scoped): example\n\nKeep this';
+    expect(readableToolMessage(example)).toBe(example);
+  });
   it.each([
     ['plain output', 'Found 3 matching files', undefined, 'Found 3 matching files'],
     ['MCP output', { content: [{ type: 'text', text: 'Saved project preferences' }] }, undefined, 'Saved project preferences'],
