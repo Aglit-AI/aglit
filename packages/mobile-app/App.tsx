@@ -51,7 +51,7 @@ import {
 import { ACCOUNT_SESSION_SYNC_PATH, RuntimeApiEndpoint, createRuntimeApiClient } from '@aglit-ai/types';
 import * as ExpoCrypto from 'expo-crypto';
 import { useFonts } from 'expo-font';
-import { useKeepAwake } from 'expo-keep-awake';
+import { deactivateKeepAwake } from 'expo-keep-awake';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Linking from 'expo-linking';
 import * as Notifications from 'expo-notifications';
@@ -176,7 +176,6 @@ import type { NativeRuntimeDiagnostic } from './on-device-computer/localHost';
 import { DEVICE_LOCAL_COMPUTER_SCOPE } from './on-device-computer/computerRegistry';
 import releasePolicy from '../host-setup-shared/src/billing/release-policy.json';
 
-const MOBILE_KEEP_AWAKE_TAG = 'aglit-mobile-app-keep-awake';
 const SHOW_WEBVIEW_DEBUG_OVERLAY = false;
 let nativeComputerDiagnosticRemaining = 40;
 const reportNativeComputerDiagnostic = __DEV__ ? (event: NativeRuntimeDiagnostic) => {
@@ -195,11 +194,6 @@ const mobilePublicApiClient = createMobilePublicApiClient(API_BASE_URL);
 
 const noop = () => {};
 const noopAsync = async () => {};
-
-function MobileKeepAwake(): null {
-  useKeepAwake(MOBILE_KEEP_AWAKE_TAG);
-  return null;
-}
 
 function pickStoredDeviceId(
   selectedDeviceId: string | null | undefined,
@@ -3498,14 +3492,18 @@ export default function App(): React.JSX.Element {
     }
   }, [fontLoadError]);
 
+  useEffect(() => {
+    if (Platform.OS === 'ios' || Platform.OS === 'android') {
+      // A bundle reload can leave the previous app-wide wake request active.
+      void deactivateKeepAwake('aglit-mobile-app-keep-awake').catch(() => {});
+    }
+  }, []);
+
   return (
-    <>
-      {Platform.OS === 'ios' || Platform.OS === 'android' ? <MobileKeepAwake /> : null}
-      <View ref={orientationViewRef} collapsable={false} onLayout={handleRootLayout} style={{ flex: 1 }}>
-        <MobileAdaptiveViewport>
-          <MobileStartupBoundary><MobileRuntimeBootstrap /><MobileLegalDocuments><AppContent orientationViewTag={orientationViewTag} /></MobileLegalDocuments></MobileStartupBoundary>
-        </MobileAdaptiveViewport>
-      </View>
-    </>
+    <View ref={orientationViewRef} collapsable={false} onLayout={handleRootLayout} style={{ flex: 1 }}>
+      <MobileAdaptiveViewport>
+        <MobileStartupBoundary><MobileRuntimeBootstrap /><MobileLegalDocuments><AppContent orientationViewTag={orientationViewTag} /></MobileLegalDocuments></MobileStartupBoundary>
+      </MobileAdaptiveViewport>
+    </View>
   );
 }
