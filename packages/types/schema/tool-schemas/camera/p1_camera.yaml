@@ -1,6 +1,6 @@
 p1_camera:
   displayName: Camera
-  description: Access a Mac/PC webcam to see the user's physical environment (objects they are holding or the room). This is not iPhone or Android screen capture and does not use USB debugging. Camera TCC approval does not connect a phone. For a phone screen or input, use p1_iphone or p1_android status first. Use capture to start a webcam feed and view for the latest frame.
+  description: Access a Mac/PC webcam to see the user's physical environment (objects they are holding or the room). This is not iPhone or Android screen capture and does not use USB debugging. Camera TCC approval does not connect a phone. For a phone screen or input, use the assigned device in the authenticated Console browser viewer; inspect its declared capabilities first. Use capture to start a webcam feed and view for the latest frame.
   x_aglit_ai_autoexecute:
     - list
     - view

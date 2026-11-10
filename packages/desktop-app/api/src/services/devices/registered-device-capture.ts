@@ -1,5 +1,5 @@
 import type { RegisteredDeviceConnection } from '@aglit-ai/types/device-registration';
-import { IphoneTool } from '../tool/first-party-providers/iphone/tools/iphone-tool';
+import { RegisteredIphoneAdapter } from '../tool/first-party-providers/iphone/tools/registered-iphone-adapter';
 import { AndroidTool } from '../tool/first-party-providers/android/tools/android-tool';
 import { recordRegisteredDeviceActivity } from './registered-device-availability';
 import { nativeDeviceIdentity, withNativeDeviceCaptureCustody } from './registered-device-custody';
@@ -25,7 +25,7 @@ export async function captureRegisteredDeviceScreen(
   }
   const capture = async (): Promise<Buffer> => {
     if (connection.transport === 'ios_bridge') {
-      return new IphoneTool().captureRegisteredScreen(connection);
+      return new RegisteredIphoneAdapter().captureRegisteredScreen(connection);
     }
     if (connection.transport === 'adb') {
       return new AndroidTool().captureRegisteredScreen(connection);
