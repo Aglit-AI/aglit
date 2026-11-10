@@ -12,8 +12,9 @@ const settings = Object.freeze({name: 'Aglit (Staging)', bundleId: 'ai.aglit.mob
   scheme: 'aglit-ai-staging', appOrigin: 'https://staging.aglit.ai'});
 const androidDevelopmentSettings = Object.freeze({name: 'Aglit (Dev)', bundleId: 'ai.aglit.mobile.dev', scheme: 'aglit-ai-dev', appOrigin: 'https://dev.aglit.ai'});
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
-const git = (...args) => execFileSync('git', args, {cwd: sourceRoot, encoding: 'utf8',
-  env: {...process.env, GIT_OPTIONAL_LOCKS: '0'}, timeout: 60000, maxBuffer: 8 * 1024 ** 2}).trim();
+const runGit = (args, offline = false) => execFileSync('git', args, {cwd: sourceRoot, encoding: 'utf8',
+  env: {...process.env, GIT_OPTIONAL_LOCKS: '0', ...(offline ? {GIT_NO_LAZY_FETCH: '1'} : {})}, timeout: 60000, maxBuffer: 8 * 1024 ** 2});
+const git = (...args) => runGit(args).trim();
 function readRegistration(file, platform, bundleId = settings.bundleId) {
   if (!path.isAbsolute(file)) throw Error('Absolute staging registration JSON required');
   const stat = fs.lstatSync(file);
@@ -50,10 +51,24 @@ function readRegistration(file, platform, bundleId = settings.bundleId) {
   const identity = Object.fromEntries(Object.entries(value).filter(([key]) => !key.endsWith('File')).sort(([left],[right])=>left.localeCompare(right)));
   return {value, firebase: bytes, registrationSha256: hash(Buffer.from(JSON.stringify(identity)))};
 }
-async function archive(commit, destination) {
+function pipelinePathspecs(commit) {
+  if (process.env.AGLIT_PIPELINE_SOURCE_COMMIT !== commit || git('rev-parse', 'HEAD') !== commit ||
+      git('status', '--porcelain', '--untracked-files=no')) throw Error('Exact admitted mobile source required');
+  const paths = runGit(['ls-files', '-t', '-z'], true).split('\0').filter(row => row.startsWith('H '))
+    .map(row => row.slice(2));
+  if (!paths.includes('packages/mobile-app/app.json') || !paths.includes('pnpm-lock.yaml'))
+    throw Error('Admitted mobile source inputs missing');
+  const groups = [];
+  // Bounded argument vectors preserve literal path names and avoid platform argv limits.
+  for (let start = 0; start < paths.length; start += 256)
+    groups.push(paths.slice(start, start + 256).map(name => ':(literal)' + name));
+  return groups;
+}
+async function archive(commit, destination, paths, offline) {
   // Stream the frozen tree; never link staging JavaScript to the live checkout.
   await new Promise((resolve, reject) => {
-    const producer = spawn('git', ['archive', '--format=tar', commit], {cwd: sourceRoot, stdio:['ignore','pipe','pipe']});
+    const producer = spawn('git', ['archive', '--format=tar', commit, '--', ...paths], {
+      cwd: sourceRoot, env: {...process.env, ...(offline ? {GIT_NO_LAZY_FETCH: '1'} : {})}, stdio:['ignore','pipe','pipe']});
     const consumer = spawn('/usr/bin/tar', ['-xf', '-', '-C', destination], {stdio:['pipe','ignore','pipe']});
     producer.stdout.pipe(consumer.stdin);
     producer.stderr.resume(); consumer.stderr.resume();
@@ -78,7 +93,7 @@ function assertSourceOnBranch(commit, branch) {
   git('merge-base', '--is-ancestor', commit, trackingRef);
   if (git('rev-parse', 'HEAD') !== head) throw Error('Staging source HEAD changed during branch admission');
 }
-async function prepareInput(output, options, channelSettings = settings) {
+async function prepareInput(output, options, channelSettings = settings, pipelineSource = false) {
   const selectedSettings = channelSettings;
   if (selectedSettings !== settings && selectedSettings !== androidDevelopmentSettings) throw Error('Closed native channel configuration required');
   const channel = selectedSettings === settings ? 'staging' : 'development';
@@ -94,16 +109,23 @@ async function prepareInput(output, options, channelSettings = settings) {
   const pipeline = fs.realpathSync(path.join(os.homedir(), '.aglit-ai/pipelines'));
   if (!path.isAbsolute(output) || path.resolve(output) !== output || !output.startsWith(pipeline + path.sep) || fs.existsSync(output))
     throw Error('New task-owned staging output under ~/.aglit-ai/pipelines required');
-  // Include the full committed dependency closure, not only the native project.
-  const tree = git('ls-tree', '-rl', commit);
-  const total = tree.split('\n').reduce((sum, line) => sum + (/^[0-9]+$/.test(line.split('\t')[0].trim().split(/\s+/)[3]) ? Number(line.split('\t')[0].trim().split(/\s+/)[3]) : 0), 0);
+  // The controller already hydrated the frozen workspace dependency closure.
+  const groups = pipelineSource ? pipelinePathspecs(commit) : [[]];
+  let total = 0;
+  for (const paths of groups) {
+    const tree = runGit(['ls-tree', '-rlz', commit, '--', ...paths], pipelineSource);
+    for (const row of tree.split('\0')) {
+      const size = /^[0-7]{6} blob [a-f0-9]{40}\s+(\d+)\t/.exec(row);
+      if (size) total += Number(size[1]);
+    }
+  }
   const parent = path.dirname(output);
   if (fs.realpathSync(parent) !== parent) throw Error('Existing canonical Pipeline parent required');
   const space = fs.statfsSync(parent);
   if (Number(space.bavail) * Number(space.bsize) < total + 2 * 1024 ** 3) throw Error('Staging source snapshot needs disk headroom before preparation');
   fs.mkdirSync(output, {mode: 0o700});
   const generatedRoot = path.join(output, 'source'); fs.mkdirSync(generatedRoot);
-  await archive(commit, generatedRoot);
+  for (const paths of groups) await archive(commit, generatedRoot, paths, pipelineSource);
   const appRoot = path.join(generatedRoot, 'packages/mobile-app');
   if (!fs.existsSync(path.join(appRoot, 'config/mobileAppIdentity.ts')))
     throw Error('Staging source must include native app identity callback routing');
@@ -241,8 +263,8 @@ with open(p,'wb') as f: plistlib.dump(info,f)
   fs.writeFileSync(path.join(output,channel + '-client.json'), JSON.stringify(receipt,null,2)+'\n',{mode:0o600});
   return {output,appRoot,...receipt};
 }
-async function prepare(output, options) {
-  return require('./mobile-preparation-lifecycle.cjs').createLifecycle().withPreparation(output, 'staging-'+options.platform, () => prepareInput(output,options));
+async function prepare(output, options, {pipelineSource = false} = {}) {
+  return require('./mobile-preparation-lifecycle.cjs').createLifecycle().withPreparation(output, 'staging-'+options.platform, () => prepareInput(output,options,settings,pipelineSource));
 }
 async function prepareAndroidDevelopment(output, options) {
   if (options?.platform !== 'android') throw Error('Explicit Android development platform required');

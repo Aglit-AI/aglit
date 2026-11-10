@@ -88,7 +88,7 @@ async function main(action){
   const parent=path.join(os.homedir(),'.aglit-ai/pipelines/mobile-staging-ios');fs.mkdirSync(parent,{recursive:true,mode:0o700});
   const out=path.join(parent,'pipeline-'+context.run+'-'+context.attempt);
   try{
-  await timed('prepare-source',()=>require('./prepare-staging-client.cjs').prepare(out,{sourceRef:context.source,build,platform:'ios',registration:config.registration}));
+  await timed('prepare-source',()=>require('./prepare-staging-client.cjs').prepare(out,{sourceRef:context.source,build,platform:'ios',registration:config.registration},{pipelineSource:true}));
   const source=path.join(out,'source'),mobile=path.join(source,'packages/mobile-app');
   const stagingEnv={...process.env};for(const line of fs.readFileSync(path.join(out,'staging.env'),'utf8').trim().split('\n')){const i=line.indexOf('=');stagingEnv[line.slice(0,i)]=JSON.parse(line.slice(i+1));}
   const env=stagingIosToolchainEnvironment(stagingEnv);
