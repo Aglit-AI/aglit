@@ -2049,7 +2049,8 @@ async function packageInstallers({ noSign = false, version = '', standardArchive
   }
   const targets =
     platform === 'darwin' ? ['--mac'] : platform === 'win32' ? ['--win'] : ['--linux'];
-  if (standardArchiveOnly) {
+  const stagingMacArchive = githubRelease && platform === 'darwin' && desktopEnvironment?.environment === 'staging';
+  if (standardArchiveOnly || stagingMacArchive) {
     if (!['darwin', 'win32'].includes(platform)) {
       throw new Error('Standard archive packaging requires a native Mac or Windows builder');
     }

@@ -44,7 +44,15 @@ function runtimeEvidence(value) {
   const environment = environmentName(value.aglitDesktopEnvironment);
   need(value.package === 'desktop-app' && value.platform === platform &&
     (environment === 'staging' || platform === 'mac' && environment === undefined), 'NPM_RUNTIME_STAGING_BUILD_CUSTODY');
-  release.parseReceipt({...value, kind: 'aglit-github-release-v1'});
+  if (platform === 'mac' && environment === 'staging' && value.assets?.length === 2) {
+    const expected = release.assetNames(value.version, platform, value.package, value.aglitDesktopEnvironment).slice(1);
+    need(release.fields(value, require('./github-package-release.schema.json')) &&
+      !Object.hasOwn(value, 'publisher') && !Object.hasOwn(value, 'hostUpdateProtocol') &&
+      !Object.hasOwn(value, 'windowsSigningPolicy') && value.assets.every((asset, index) => asset.name === expected[index]),
+    'NPM_RUNTIME_STAGING_BUILD_CUSTODY');
+  } else {
+    release.parseReceipt({...value, kind: 'aglit-github-release-v1'});
+  }
   return Object.freeze(value);
 }
 function qualification(value) {

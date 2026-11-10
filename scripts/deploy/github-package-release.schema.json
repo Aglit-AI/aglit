@@ -12,7 +12,7 @@
     "version": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"},
     "sourceCommit": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
     "assets": {
-      "type": "array", "minItems": 3, "maxItems": 3,
+      "type": "array", "minItems": 2, "maxItems": 3,
       "items": {
         "type": "object", "additionalProperties": false,
         "required": ["name", "size", "sha256", "sha512"],
