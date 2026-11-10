@@ -57,7 +57,7 @@ function buildInside(packageName,platform,policy,reservation){
   if(packageName==='desktop-app'){
    if(platform==='mac'){
     // Prepare the full frozen graph before the SDK prebuild can replace it.
-    timing.measureSync('prepare-desktop-dependencies',()=>require('./package-build-dependencies.cjs').ensurePackageDependencies(path.join(root,'packages/desktop-app')));
+    run(['-e',"require('./scripts/deploy/package-build-dependencies.cjs').ensurePackageDependencies('packages/desktop-app')"],env,'dependencies');
     env.AGLIT_MAC_DESKTOP_DEPENDENCIES_ROOT=root;
    }
    if(['mac','win'].includes(platform)){
