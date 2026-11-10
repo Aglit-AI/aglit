@@ -70,13 +70,14 @@ export function TimelinePreviewViewport({
         data-prevent-assistant-dialog
         data-timeline-tool-preview-card
         className={`group relative w-full min-w-0 overflow-hidden rounded text-neutral-900 ${className}`}
-        style={{ height: TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_PX }}
+        style={{ maxHeight: TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_PX }}
       >
         <div
           ref={contentRef}
           inert
           aria-hidden="true"
-          className="pointer-events-none h-full overflow-hidden"
+          className="pointer-events-none overflow-hidden"
+          style={{ maxHeight: TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_PX }}
         >
           {children}
         </div>
