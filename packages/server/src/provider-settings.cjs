@@ -21,6 +21,14 @@ function providerSettings(source){
   }
  }
  if(providers.length)vars.AGLIT_AUTH_BUILTIN_PROVIDERS=providers.join(',');
+ if(source.push!==undefined){
+  const p=source.push;
+  if(!exact(p,['apns'])||!exact(p.apns,['keyId','teamId','bundleId','keyEnv','sandbox']))throw Error('invalid_server_config');
+  const a=p.apns;
+  if(![a.keyId,a.teamId].every(v=>typeof v==='string'&&/^[A-Z0-9]{10}$/.test(v))||typeof a.bundleId!=='string'||!/^[A-Za-z0-9][A-Za-z0-9.-]{2,199}$/.test(a.bundleId)||!secretName(a.keyEnv)||typeof a.sandbox!=='boolean'||vars.APPLE_BUNDLE_ID&&vars.APPLE_BUNDLE_ID!==a.bundleId)throw Error('invalid_server_config');
+  Object.assign(vars,{APNS_KEY_ID:a.keyId,APNS_TEAM_ID:a.teamId,APPLE_BUNDLE_ID:a.bundleId,APNS_USE_SANDBOX:String(a.sandbox)});
+  aliases.APNS_KEY=a.keyEnv;
+ }
  if(source.billing!==undefined){
   const b=source.billing;
   if(!exact(b,['provider','mode','secretKeyEnv','webhookSecretEnv','proPriceId'])||b.provider!=='stripe'||b.mode!=='test'||!secretName(b.secretKeyEnv)||!secretName(b.webhookSecretEnv)||b.secretKeyEnv===b.webhookSecretEnv||typeof b.proPriceId!=='string'||!/^price_[A-Za-z0-9]+$/.test(b.proPriceId))throw Error('invalid_server_config');
@@ -32,6 +40,9 @@ function providerSettings(source){
 function bindProviderSecrets(settings,secrets){
  const bindings={};for(const [name,reference]of Object.entries(settings.aliases)){if(typeof secrets[reference]!=='string'||!secrets[reference].trim())throw Error('provider_secret_required');bindings[name]=secrets[reference];}
  if(bindings.STRIPE_SECRET_KEY&&(!/^(sk|rk)_test_/.test(bindings.STRIPE_SECRET_KEY)||!/^whsec_/.test(bindings.STRIPE_WEBHOOK_SECRET)))throw Error('invalid_server_config');
+ if(bindings.APNS_KEY){
+  try{const key=require('node:crypto').createPrivateKey(bindings.APNS_KEY);if(key.asymmetricKeyType!=='ec'||key.asymmetricKeyDetails.namedCurve!=='prime256v1')throw Error();}catch{throw Error('invalid_apns_key');}
+ }
  return bindings;
 }
 module.exports={providerSettings,bindProviderSecrets};
