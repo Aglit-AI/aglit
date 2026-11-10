@@ -53,7 +53,7 @@ function scopedConversation(result: Record<string, unknown>, row: ChatSummary) {
 
 export type MobileEmployeeExecutionMetadata = Readonly<{ riskScore?: number; toolReason?: string }>;
 
-export type MobileEmployeeTool = { projectSync: ReturnType<typeof createMobileProjectSync>; inspectEmployee(deviceId:string):Promise<{deviceId:string;employeeId:string}>; removeRegistration(deviceId:string):Promise<void>; reserveTicket?(taskId:string):Promise<string|null>; sharedModels?: MobileSharedCodexModels; ssh: ReturnType<typeof createMobileSsh>; description: string; ensureSession(deviceId: string, signal?: AbortSignal, interactive?: boolean, forceRefresh?: boolean): Promise<void>; execute(input: unknown, signal?: AbortSignal, metadata?: MobileEmployeeExecutionMetadata): Promise<Record<string, unknown>> };
+export type MobileEmployeeTool = { executePipeline(deviceId: string, body: Record<string, unknown>, signal: AbortSignal): Promise<Record<string, unknown>>; projectSync: ReturnType<typeof createMobileProjectSync>; inspectEmployee(deviceId:string):Promise<{deviceId:string;employeeId:string}>; removeRegistration(deviceId:string):Promise<void>; reserveTicket?(taskId:string):Promise<string|null>; sharedModels?: MobileSharedCodexModels; ssh: ReturnType<typeof createMobileSsh>; description: string; ensureSession(deviceId: string, signal?: AbortSignal, interactive?: boolean, forceRefresh?: boolean): Promise<void>; execute(input: unknown, signal?: AbortSignal, metadata?: MobileEmployeeExecutionMetadata): Promise<Record<string, unknown>> };
 
 /** Uses the signed-in account's existing employee grants and pinned device sessions. */
 export function createMobileEmployeeTool(
@@ -64,16 +64,24 @@ export function createMobileEmployeeTool(
   const managerTasks = createMobileRemoteManagerTasks(getContext, ensureSession, roster);
   const managerTerminal = createMobileRemoteManagerTerminal(getContext, ensureSession);
   const ssh = createMobileSsh(getContext, ensureSession);
-  async function employeeToolCall(deviceId:string,toolName:string,args:Record<string,unknown>,employeeId?:string,execution?:MobileEmployeeExecutionMetadata,signal?:AbortSignal,interactive=true) {
+  async function requestEmployeeTool(deviceId: string, body: Record<string, unknown>, signal?: AbortSignal,
+    interactive = true, timeoutMs?: number) {
     const original=getContext();
     const current=()=>{if(signal?.aborted)throw Error('Employee identity request cancelled');const now=getContext();if(!original.accountId||now.accountId!==original.accountId||now.scopeId!==original.scopeId||!now.deviceIds.includes(deviceId)||!roster().some(employee=>employee.id===deviceId))throw Error('Selected employee account changed');};
     current(); await ensureSession(deviceId,signal,interactive); current();
     const client=createRuntimeApiClient({baseUrl:original.runtimeBaseUrl,context:'remote'});
-    const reply=await performVerifiedMobileDeviceRequest(original.scopeId,deviceId,{method:'POST',
-      path:client.url(RuntimeApiEndpoint.EXECUTE_TOOL_PUBLIC,{}, {query:{deviceId}}),body:{jsonrpc:'2.0',id:'employee-settings-'+Date.now(),method:'tools/call',
-        params:{name:toolName,arguments:{...args,x_aglit_ai_tool_reason:execution?'Manage synced projects':toolName==='p1_employee'?'Remove selected employee registration':'Read selected employee identity',...(execution?{x_aglit_ai_risk_score:execution.riskScore}:{__userInitiated:true})}},
-        context:{...(employeeId?{employeeId}:{}),userHidden:true},_meta:{source:execution?'agent':'user',persistExecution:execution!==undefined||toolName==='p1_employee'}}},()=>({...getContext(),...(signal?{signal}:{})}));
+    const reply = await performVerifiedMobileDeviceRequest(original.scopeId, deviceId, {
+      method: 'POST',
+      path: client.url(RuntimeApiEndpoint.EXECUTE_TOOL_PUBLIC, {}, { query: { deviceId } }),
+      body, timeoutMs,
+    }, () => ({ ...getContext(), ...(signal ? { signal } : {}) }));
     current();
+    return reply;
+  }
+  async function employeeToolCall(deviceId:string,toolName:string,args:Record<string,unknown>,employeeId?:string,execution?:MobileEmployeeExecutionMetadata,signal?:AbortSignal,interactive=true) {
+    const reply = await requestEmployeeTool(deviceId, {jsonrpc:'2.0',id:'employee-settings-'+Date.now(),method:'tools/call',
+      params:{name:toolName,arguments:{...args,x_aglit_ai_tool_reason:execution?'Manage synced projects':toolName==='p1_employee'?'Remove selected employee registration':'Read selected employee identity',...(execution?{x_aglit_ai_risk_score:execution.riskScore}:{__userInitiated:true})}},
+      context:{...(employeeId?{employeeId}:{}),userHidden:true},_meta:{source:execution?'agent':'user',persistExecution:execution!==undefined||toolName==='p1_employee'}},signal,interactive);
     const result=reply.result as {isError?:boolean;_meta?:{result?:Record<string,unknown>};content?:{type:string;text?:string}[]}|undefined;
     if(reply.error||!result||result.isError)throw Error('Selected employee tool is unavailable or denied');
     const text=result.content?.find(item=>item.type==='text')?.text;
@@ -87,6 +95,7 @@ export function createMobileEmployeeTool(
     return {deviceId,employeeId:data.employeeId};
   }
   return {
+    executePipeline: (deviceId, body, signal) => requestEmployeeTool(deviceId, body, signal, false, 40000),
     projectSync:createMobileProjectSync(getContext,roster,ensureSession,(deviceId,signal)=>inspectEmployee(deviceId,signal,false)),
     inspectEmployee,
     async removeRegistration(deviceId) {

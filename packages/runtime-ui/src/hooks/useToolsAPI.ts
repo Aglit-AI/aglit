@@ -256,8 +256,11 @@ export async function executeTool<
       isHostedBrowserApp:
         !window.electronAPI?.invoke && isBrowserHostedAppHostname(window.location.hostname),
     });
+  const mobileRuntime = isMobileNativeRuntimeView();
+  const mobilePipelineRequest = toolName === 'p1_pipeline' ||
+    (toolName === 'p1_employee' && !explicitDeviceId && (args as Record<string, unknown> | undefined)?.action === 'list');
   let employeeId: string | undefined = normalizedProvidedEmployeeId ?? resolvedRemoteEmployeeId ?? undefined;
-  if (!employeeId && isMobileNativeRuntimeView()) employeeId = await privateNativeRuntimeConfiguredAgent();
+  if (mobileRuntime && (mobilePipelineRequest || !employeeId)) employeeId = await privateNativeRuntimeConfiguredAgent();
   else if (!employeeId && isCustomerHostGuestView()) employeeId = await customerHostConfiguredAgent();
   else if (!employeeId && !shouldUseRemoteRuntimeApi) {
     const metadata = await getRuntimeAPI().listAgents();

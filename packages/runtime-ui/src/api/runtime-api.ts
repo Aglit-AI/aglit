@@ -4625,7 +4625,10 @@ export class RuntimeAPI {
       employeeId: resolvedEmployeeId!,
     });
 
-    return this.fetchJson<T>('POST', path, requestWithAgentContext, options);
+    const scopedPath = mobileNativeRuntimeBridge() && request.params.name === 'p1_pipeline' && deviceId?.trim()
+      ? withRemoteDeviceContext(path, { deviceId })
+      : path;
+    return this.fetchJson<T>('POST', scopedPath, requestWithAgentContext, options);
   }
 
   async listApprovalOversight(
