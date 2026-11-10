@@ -182,6 +182,7 @@ import {
   resolveChatDialogDeviceId,
   resolveSessionActionDeviceId,
 } from './resolveSessionActionDeviceId';
+import { getChatReplyQuestion, getPendingNativeInput, replyToNativeInput } from '../nativeUserInputReply';
 import type {
   AttachmentPayload,
   ChatAgentSummary,
@@ -6311,11 +6312,42 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     [readAttachmentAsBase64]
   );
 
+  const pendingNativeInput = getPendingNativeInput(
+    sessionForTimeline.pausedAction, sessionForTimeline.id, employeeId
+  );
+  const canReplyToNativeInput = Boolean(getChatReplyQuestion(pendingNativeInput?.userInputRequest));
+  const nativeReplyInFlightRef = useRef<string | null>(null);
+
   const handleSend = useCallback(
     async (messageOverride?: string) => {
       const trimmedMessage = (messageOverride ?? message).trim();
       const pendingAttachments = getPendingAttachments(attachmentKey);
       const hasPendingAttachments = pendingAttachments.length > 0;
+      if (!nativeHistoryReadOnly && canReplyToNativeInput && pendingNativeInput &&
+          trimmedMessage && !hasPendingAttachments) {
+        const { id, sessionId: replySessionId } = pendingNativeInput;
+        if (nativeReplyInFlightRef.current === id) return;
+        const replyDeviceId = resolveSessionActionDeviceId(
+          sessionForTimeline, null, effectiveRemoteDeviceId
+        );
+        if ((runtimeAPI.hasScopedRemoteContext() || runtimeAPI.isSharedRemoteContext()) && !replyDeviceId) {
+          showError('Unable to answer because the session device could not be resolved.');
+          return;
+        }
+
+        nativeReplyInFlightRef.current = id;
+        try {
+          await replyToNativeInput(pendingNativeInput, trimmedMessage, replyDeviceId);
+          setMessage(current => current.trim() === trimmedMessage ? '' : current);
+          // The runtime records the answer. Refresh the chat without creating a queued copy.
+          if (replySessionId) void hydrateSession(replySessionId, { force: true });
+        } catch {
+          showError('Unable to answer the question. Please try again.');
+        } finally {
+          if (nativeReplyInFlightRef.current === id) nativeReplyInFlightRef.current = null;
+        }
+        return;
+      }
       const pendingApproval = visiblePendingApproval ?? effectivePendingApproval ?? null;
       const canSubmitPendingApprovalMessage = Boolean(
         pendingApproval && trimmedMessage && !isPublicLayout
@@ -6543,6 +6575,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       }
     },
     [
+      canReplyToNativeInput,
+      pendingNativeInput,
+      nativeHistoryReadOnly,
+      hydrateSession,
+      sessionForTimeline,
       canSend,
       localSendPending,
       message,
@@ -6553,7 +6590,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       currentSession?.id,
       currentSession,
       effectiveRemoteDeviceId,
-      sessionForTimeline.id,
       sessionId,
       sessionIdForStreams,
       employeeId,
@@ -7111,10 +7147,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           followUpMessage={message}
           placeholder={messagePlaceholder}
           onMessageChange={setMessage}
-          onAbort={!nativeHistoryReadOnly && stopAvailable ? abortStreaming : undefined}
+          onAbort={!nativeHistoryReadOnly && stopAvailable && !(canReplyToNativeInput && message.trim()) ? abortStreaming : undefined}
           onSendClick={messageOverride => void handleSend(messageOverride)}
-          followUpDisabled={nativeHistoryReadOnly || sendDisabled}
-          showEnqueueButtonOverride={showQueuePendingButton}
+          followUpDisabled={nativeHistoryReadOnly || (sendDisabled && !canReplyToNativeInput)}
+          showEnqueueButtonOverride={showQueuePendingButton && !canReplyToNativeInput}
           layout={inlineMode ? 'inline' : 'default'}
           voiceInputMode={resolvedVoiceInputMode}
           voiceAvailable={voiceAvailable && !nativeHistoryReadOnly}
@@ -7133,8 +7169,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           quotaNotice={providerQuotaNotice ?? undefined}
           todo={{
             onQueueClick: handleQueue,
-            onEnqueueClick: handleQueue,
-            onQueuePendingMessage: handleQueuePendingMessage,
+            onEnqueueClick: canReplyToNativeInput ? handleSend : handleQueue,
+            onQueuePendingMessage: canReplyToNativeInput ? handleSend : handleQueuePendingMessage,
             onOpenDialogRequest: () => {
               trackChatInteraction('chat_queue_dialog_opened', {
                 source: 'chat_input',
