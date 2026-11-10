@@ -11,7 +11,8 @@ const {parse} = require('smol-toml');
 
 async function start() {
   const root = path.resolve(__dirname, '../..');
-  const origins = require('./private-dev-origins.cjs').privateDevOrigins();
+  const {privateDevOrigins, privateDevHealthHeaders} = require('./private-dev-origins.cjs');
+  const origins = privateDevOrigins();
   const account = require('./private-dev-account-config.cjs').loadPrivateDevAccountConfig({optional: true});
   const state = path.join(os.homedir(), '.aglit-ai/development/private-dev-api');
   fs.mkdirSync(state, {recursive: true, mode: 0o700});
@@ -140,7 +141,7 @@ async function start() {
     checkingHealth = true;
     try {
       const response = await fetch('http://127.0.0.1:58887/health', {
-        headers: {Host: origins.appHost}, signal: AbortSignal.timeout(5000),
+        headers: privateDevHealthHeaders(origins.appHost, Boolean(account)), signal: AbortSignal.timeout(5000),
       });
       const health = await response.json();
       if (response.status !== 200 || health.status !== 'healthy' || health.environment !== 'development')
