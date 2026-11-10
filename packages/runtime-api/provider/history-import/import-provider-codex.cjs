@@ -6,10 +6,11 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawn, execFile } = require('node:child_process');
 const { promisify } = require('node:util');
-const { createInterface } = require('node:readline');
+const { StringDecoder } = require('node:string_decoder');
 const execute = promisify(execFile);
 const sha = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const MAX_BYTES = 256 * 1024 * 1024;
+const MAX_FRAME_FRAGMENTS = 65_536;
 
 function canonical(target, root) {
   const relative = path.relative(root, target);
@@ -72,12 +73,13 @@ function nativeReader(executable, home) {
   child.stdin.on('error', fail);
   // Never surface provider output or source content in diagnostics.
   child.stderr.resume();
-  const lines = createInterface({ input: child.stdout });
-  lines.on('line', line => {
-    bytes += Buffer.byteLength(line);
-    if (bytes > MAX_BYTES) { fail(Error('Native import response exceeded its budget')); child.kill(); return; }
+  const decoder = new StringDecoder('utf8');
+  let fragments = [], quoted = false, escaped = false;
+  const receive = line => {
+    if (!line.trim()) return;
     let value;
     try { value = JSON.parse(line); } catch { fail(Error('Invalid native import response')); return; }
+    if (!value || typeof value !== 'object' || Array.isArray(value)) { fail(Error('Invalid native import response')); return; }
     const item = pending.get(value.id);
     if (!item) {
       // Import verification cannot grant native tools, approvals or input requests.
@@ -88,7 +90,37 @@ function nativeReader(executable, home) {
     value.error ? item.reject(Object.assign(Error('Native import verification rejected'), {
       code: typeof value.error.code === 'number' ? value.error.code : undefined,
     })) : item.resolve(value.result);
-  });
+  };
+  const readOutput = chunk => {
+    bytes += chunk.length;
+    if (bytes > MAX_BYTES) { fail(Error('Native import response exceeded its budget')); child.kill(); return; }
+    const text = decoder.write(chunk);
+    let start = 0;
+    for (let index = 0; index < text.length; index++) {
+      const character = text[index];
+      if (escaped) { escaped = false; continue; }
+      if (quoted && character === '\\') { escaped = true; continue; }
+      if (character === '"') { quoted = !quoted; continue; }
+      if (quoted && (character === '\n' || character === '\r')) {
+        // Some native timeline responses contain literal line breaks in a
+        // quoted payload. Preserve those characters and the outer JSON frame.
+        fragments.push(text.slice(start, index), character === '\n' ? '\\n' : '\\r');
+        if (fragments.length > MAX_FRAME_FRAGMENTS) {
+          fail(Error('Native import response exceeded its framing budget'));
+          child.kill();
+          return;
+        }
+        start = index + 1;
+      } else if (character === '\n') {
+        fragments.push(text.slice(start, index));
+        receive(fragments.join(''));
+        fragments = [];
+        start = index + 1;
+      }
+    }
+    if (start < text.length) fragments.push(text.slice(start));
+  };
+  child.stdout.on('data', readOutput);
   const reader = {
     async request(method, params) {
       if (closed || !['initialize', 'thread/list', 'thread/read', 'thread/resume', 'thread/items/list', 'thread/turns/list', 'thread/timeline/list'].includes(method)) throw Error('Unsupported native import operation');
@@ -104,7 +136,7 @@ function nativeReader(executable, home) {
       child.stdin.write(JSON.stringify({ method: 'initialized' }) + '\n');
     },
     async close() {
-      lines.close(); fail(Error('Import reader closed'));
+      child.stdout.off('data', readOutput); fail(Error('Import reader closed'));
       if (closed) return;
       await new Promise(resolve => {
         const timer = setTimeout(() => child.kill('SIGKILL'), 1000);

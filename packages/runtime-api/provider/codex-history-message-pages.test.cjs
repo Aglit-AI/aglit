@@ -1,6 +1,10 @@
 const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
 const { test } = require('node:test');
 const { CodexHistory } = require('./codex-history.cjs');
+const { createNativeImportReader } = require('./history-import/import-provider-codex.cjs');
 
 function reader(pages, cursors) {
   return new CodexHistory({
@@ -37,4 +41,29 @@ test('message history skips event-only pages and returns the next original curso
 test('message history rejects a cursor cycle', async () => {
   const history = reader({ initial: { data: [], nextCursor: 'older' }, older: { data: [], nextCursor: 'older' } }, []);
   await assert.rejects(history.read('thread'), /cursor did not advance/);
+});
+
+test('native history reads a response with literal line breaks inside its JSON string', { skip: process.platform === 'win32' }, async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'aglit-native-frame-'));
+  const executable = path.join(directory, 'reader');
+  await fs.writeFile(executable, `#!/usr/bin/env node
+const { createInterface } = require('node:readline');
+createInterface({ input: process.stdin }).on('line', line => {
+  const { id } = JSON.parse(line);
+  if (id === undefined) return;
+  const frame = JSON.stringify({ id, result: { text: '"quoted" RAW_CRLF middle RAW_LF café' } })
+    .replace('RAW_CRLF', '\\r\\n').replace('RAW_LF', '\\n');
+  const boundary = frame.indexOf('\\r') + 1;
+  process.stdout.write(frame.slice(0, boundary));
+  setTimeout(() => process.stdout.write(frame.slice(boundary) + '\\n'), 10);
+});
+`, { mode: 0o700 });
+  const reader = createNativeImportReader(executable, directory);
+  try {
+    const result = await reader.request('thread/timeline/list', { threadId: 'thread' });
+    assert.equal(result.text, '"quoted" \r\n middle \n café');
+  } finally {
+    await reader.close();
+    await fs.rm(directory, { recursive: true, force: true });
+  }
 });
