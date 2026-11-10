@@ -4,6 +4,7 @@ const updates = require('./updates.cjs'), installation = require('./installation
 const {control} = require('./control.cjs');
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const config = path.join(installation.profile, 'ipc/sdk-ipc.json');
+const checkInterval = (installation.environment.name === 'staging' ? 1 : 15) * 60000;
 async function main() {
   const expectedPid = Number(process.argv[2]);
   if (process.argv.length !== 3 || !Number.isSafeInteger(expectedPid) || expectedPid <= 0) throw Error('Invalid updater runtime');
@@ -24,7 +25,7 @@ async function main() {
       if (!runtime?.running || runtime.pid !== expectedPid) return;
       updates.rememberStatus(runtime);
       if (Date.now() >= nextCheck) {
-        nextCheck = Date.now() + 15 * 60000;
+        nextCheck = Date.now() + checkInterval;
         try {
           const result = await updates.update();
           if (result.runtimePid && result.runtimePid !== expectedPid) { replacement = result.runtimePid; return; }
