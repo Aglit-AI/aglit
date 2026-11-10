@@ -93,6 +93,25 @@ _RULES = (
 )
 
 
+# These two complete anchor fields are authored in the subscription component.
+# Bind each compiler form to its exact source expression; a bare sales address
+# or a matching href in another context remains an ordinary privacy finding.
+_RULES += tuple(
+    (role, consumer, snippet, pattern)
+    for consumer in OPTIONAL_SOURCE_PATHS[3:5]
+    for role, snippet, pattern in (
+        ('subscription-sales-action',
+         b'href="mailto:sales@aglit.ai" onClick={followEnterpriseLink}>Contact sales</a>',
+         rb'(?<![A-Za-z0-9_$])href:(?P<quote>[`\"\'])(?:mailto:)(?P<public1>sales@aglit\.ai)(?P=quote),onClick:'
+         + _IDENTIFIER + rb',children:(?P<label_quote>[`\"\'])Contact sales(?P=label_quote)\}'),
+        ('subscription-sales-contact',
+         b'href="mailto:sales@aglit.ai" onClick={followEnterpriseLink}>sales@aglit.ai</a>',
+         rb'(?<![A-Za-z0-9_$])href:(?P<quote>[`\"\'])(?:mailto:)(?P<public1>sales@aglit\.ai)(?P=quote),onClick:'
+         + _IDENTIFIER + rb',children:(?P<label_quote>[`\"\'])(?P<public2>sales@aglit\.ai)(?P=label_quote)\}'),
+    )
+)
+
+
 def _sha(value):
     return hashlib.sha256(value).hexdigest()
 
