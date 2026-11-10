@@ -88,3 +88,75 @@ test('source question answers resolve once, never require a task catalogue or ec
   assert.equal(h.response.statusCode, 403);
   assert.equal(h.state.delivered, 1);
 });
+
+function continuationApproval(overrides = {}) {
+  const file = path.join(__dirname, 'customer-guest-console-router.ts');
+  const ast = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
+  const fn = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'createCustomerGuestConsoleRouter');
+  const code = ts.transpileModule(fn.getText(), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  }).outputText;
+  const { createSessionLifecycleService } = require('../../../../runtime-api/provider/session-lifecycle.cjs');
+  const state = { terminalReason: 'completed', terminalAt: 100, live: true, stopped: false,
+    biometric: true, decisionCount: 0, taskStatus: 'active', ...overrides };
+  const entry = { id: 'approval', employeeId: 'employee', sessionId: 'chat', status: 'pending',
+    toolName: 'p1_chat', requestedAt: new Date(200).toISOString(),
+    arguments: { action: 'send_message', employee_id: 'employee', session_id: 'chat' }, ...state.entry };
+  const lifecycle = createSessionLifecycleService({ configPaths: () => ['chat-config'], read: () => state });
+  const routes = new Map();
+  const req = { params: { toolExecutionId: 'approval' }, body: { employeeId: 'employee', targetSessionId: 'chat' } };
+  const res = { statusCode: 200, status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; } };
+  class PausedToolService {}
+  class FileStorageManager {}
+  class SystemSettingsService {}
+  class TaskService {}
+  class EmployeeManagementService {}
+  const services = new Map([
+    [PausedToolService, { ensureStorageLoaded: async () => {}, rehydratePendingApprovalsForSession: async () => {},
+      getPendingApproval: () => entry, hasExecutionOwner: () => state.live }],
+    [FileStorageManager, {}], [SystemSettingsService, {}],
+    [TaskService, { getTask: async () => ({ status: state.taskStatus }) }],
+    [EmployeeManagementService, { async approvePendingTool(_employee, _id, _manual, options, guard) {
+      await options.beforeDecision(entry);
+      await guard();
+      state.decisionCount++;
+      return { isError: false };
+    } }],
+  ]);
+  const principal = { employeeId: 'employee', deviceId: 'device', assertCurrent: async () => {},
+    canReadSession: () => !state.foreign, canReadTask: () => true };
+  const context = { exports: {}, console: { warn() {} },
+    Router: () => ({ post: (route, handler) => routes.set(route, handler), get() {} }),
+    customerGuestConsoleReceipt: () => principal, container: { resolve: token => services.get(token) },
+    PausedToolService, FileStorageManager, SystemSettingsService, TaskService, EmployeeManagementService,
+    wasSessionUserCancelled: () => state.stopped, readSessionTerminalReason: lifecycle.readSessionTerminalReason,
+    resolveSessionPath: () => 'chat', readSessionConfig: () => state.taskId ? { taskId: state.taskId } : {},
+    requireBiometricToolApproval: async () => ({ success: state.biometric }),
+  };
+  vm.runInNewContext(code, context);
+  context.exports.createCustomerGuestConsoleRouter();
+  return { res, state, run: () => routes.get('/tools/approval/:toolExecutionId/approve')(req, res, () => {}) };
+}
+
+test('local owner can approve a live follow-up created after the previous turn completed', async () => {
+  const h = continuationApproval();
+  await h.run();
+  assert.equal(h.res.statusCode, 200);
+  assert.equal(h.res.body.success, true);
+  assert.equal(h.state.decisionCount, 1);
+});
+
+test('completed chat exception cannot resume stopped, old, disconnected or unrelated actions', async () => {
+  for (const overrides of [
+    { terminalReason: 'stopped' }, { terminalReason: 'cancelled' }, { stopped: true },
+    { terminalAt: 250 }, { live: false }, { foreign: true }, { biometric: false },
+    { taskId: 'held-task', taskStatus: 'paused' }, { entry: { toolName: 'p1_terminal' } },
+    { entry: { arguments: { action: 'send_message', employee_id: 'employee', session_id: 'another-chat' } } },
+    { entry: { arguments: { action: 'get', employee_id: 'employee', session_id: 'chat' } } },
+  ]) {
+    const h = continuationApproval(overrides);
+    await h.run();
+    assert.equal(h.res.statusCode, 403, JSON.stringify(overrides));
+    assert.equal(h.state.decisionCount, 0, JSON.stringify(overrides));
+  }
+});

@@ -85,7 +85,13 @@ export function createCustomerGuestConsoleRouter(){
    const storage=container.resolve<FileStorageManager>('StorageManager');
    const validate=(entry:PendingApprovalEntry)=>{
     if(entry.id!==original.id||entry.employeeId!==principal.employeeId||entry.sessionId!==body.targetSessionId||entry.requestedAt!==original.requestedAt||entry.pausedType!==original.pausedType||entry.status!=='pending')throw Error('Pending request changed');
-    if(!principal.canReadSession(body.targetSessionId,principal.employeeId)||wasSessionUserCancelled(body.targetSessionId)||readSessionTerminalReason(body.targetSessionId,principal.employeeId)!==null)throw Error('Stopped chat cannot be resumed by approval');
+    // A live, same-chat send can follow a completed turn. Its request time may
+    // supersede only the previous completion; stops and cancellations still win.
+    const continuationStartedAt = action === 'approve' && !entry.userInputRequest &&
+      entry.toolName === 'p1_chat' && entry.arguments.action === 'send_message' &&
+      entry.arguments.session_id === body.targetSessionId && entry.arguments.employee_id === principal.employeeId &&
+      paused.hasExecutionOwner(entry.id) ? Date.parse(entry.requestedAt) : undefined;
+    if(!principal.canReadSession(body.targetSessionId,principal.employeeId)||wasSessionUserCancelled(body.targetSessionId)||readSessionTerminalReason(body.targetSessionId,principal.employeeId,undefined,continuationStartedAt)!==null)throw Error('Stopped chat cannot be resumed by approval');
    };
    const assertScope=async(entry:PendingApprovalEntry)=>{
     await principal.assertCurrent();validate(entry);
