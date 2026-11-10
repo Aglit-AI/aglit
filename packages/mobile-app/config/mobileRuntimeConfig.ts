@@ -1,6 +1,6 @@
 import { mobileComputerTerms } from '../../host-setup-shared/src/contracts/mobile-computer-terms';
 import {MOBILE_OAUTH_DEEP_LINK_PREFIX, MOBILE_PINNED_APP_ORIGIN} from './mobileAppIdentity';
-import {readMobileAccountServer} from './accountServerSelection';
+import {mobileAccountServerAllowsLoopback, readMobileAccountServer} from './accountServerSelection';
 import { NativeModules, Platform } from 'react-native';
 import { resolvePublicRuntimeEnvironment, type PublicRuntimeEnvironmentKey } from './publicRuntimeEnvironment';
 import { resolveTrustedMobileWebOrigin } from '../utils/mobileWebViewSecurity';
@@ -27,9 +27,9 @@ const pinnedDevEnvironment: Partial<Record<PublicRuntimeEnvironmentKey, string>>
 export const resolvePlatformEnv = (key: PublicRuntimeEnvironmentKey, fallback?: string): string =>
   pinnedDevEnvironment[key] ?? resolvePublicRuntimeEnvironment(key, Platform.OS, fallback);
 const development = typeof __DEV__ !== 'undefined' && __DEV__;
-function endpoint(value: string): string {
+function endpoint(value: string, allowDevelopmentHttp = development): string {
   const url = new URL(value);
-  resolveTrustedMobileWebOrigin(value, development);
+  resolveTrustedMobileWebOrigin(value, allowDevelopmentHttp);
   if (url.search || url.hash) throw new Error('Mobile endpoint URLs cannot contain a query or fragment');
   return url.href.replace(/\/+$/, '');
 }
@@ -42,13 +42,13 @@ const configuredApi = endpoint(resolvePlatformEnv('API_BASE_URL', DEFAULT_PUBLIC
 export const DEFAULT_ACCOUNT_SERVER_ORIGIN = new URL(configuredApi).origin;
 const selectedAccountServer = readMobileAccountServer().origin;
 export const API_BASE_URL = selectedAccountServer
-  ? endpoint(`${selectedAccountServer}/api`) : configuredApi;
+  ? endpoint(`${selectedAccountServer}/api`, mobileAccountServerAllowsLoopback) : configuredApi;
 // Account selection controls authenticated APIs, never native renderer trust.
 export const APP_HOST_URL = DEFAULT_ACCOUNT_SERVER_ORIGIN;
 export const APP_DOMAIN = resolvePlatformEnv('DOMAIN', new URL(APP_HOST_URL).hostname);
-export const REMOTE_ACCESS_API_URL = endpoint(selectedAccountServer
-  ? `${selectedAccountServer}/remote-access/api`
-  : resolvePlatformEnv('REMOTE_ACCESS_API_URL', `${APP_HOST_URL}/remote-access/api`));
+export const REMOTE_ACCESS_API_URL = selectedAccountServer
+  ? endpoint(`${selectedAccountServer}/remote-access/api`, mobileAccountServerAllowsLoopback)
+  : endpoint(resolvePlatformEnv('REMOTE_ACCESS_API_URL', `${APP_HOST_URL}/remote-access/api`));
 export const REMOTE_SURFACE_HOST_URL = origin(resolvePlatformEnv('REMOTE_SURFACE_HOST_URL', APP_HOST_URL));
 export const getRemoteSurfaceHostUrl = (): string => REMOTE_SURFACE_HOST_URL;
 export const MOBILE_TERMS_URL = mobileComputerTerms.documents.find(document => document.id === 'terms')!.url;
