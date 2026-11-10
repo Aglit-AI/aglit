@@ -30,7 +30,7 @@ async function prepareBuildSource({repository,directory,sourceCommit,sourcePaths
   sourcePaths.some(p=>typeof p!=='string'||!p||p.includes('\\')||/[\r\n\0*?!\[\]]/.test(p)||path.posix.isAbsolute(p)||p.split('/').some(s=>s==='..'||s==='.git'||s==='node_modules'))||
   typeof run!=='function'||typeof mkdir!=='function'||typeof assertReusable!=='function')throw Error('Bound reusable Pipeline source admission required');
  const selected=[...new Set(sourcePaths)].sort(),inputsSha256=digest(JSON.stringify(selected)),parent=path.dirname(directory),receiptPath=path.join(parent,'source-owner.json');
- const git=async(args,cwd=repository)=>{const result=await run('git',args,{cwd,maxBuffer:8*1024*1024});return (typeof result==='string'?result:result.stdout||'').trim();};
+ const git=async(args,cwd=repository,options={})=>{const result=await run('git',args,{cwd,maxBuffer:8*1024*1024,...options});return (typeof result==='string'?result:result.stdout||'').trim();};
  const commonDirectory=await git(['rev-parse','--path-format=absolute','--git-common-dir']);
  if(!path.isAbsolute(commonDirectory)||/[\r\n]/.test(commonDirectory))throw Error('Original repository object path required');
  const origin=await git(['remote','get-url','origin']);
@@ -119,6 +119,25 @@ async function prepareBuildSource({repository,directory,sourceCommit,sourcePaths
  // untracked collisions were checked before mutation; other untracked bytes stay.
  await assertReusable(previous||null);
  await git(['rev-parse','--verify',sourceCommit+'^{commit}']);
+ // Alternates do not bulk-hydrate a partial clone. An older Git can fetch one
+ // missing blob at a time during checkout, holding the controller's mutation
+ // queue for minutes. Hydrate this selected tree through supervised fetches first.
+ const hydrationStarted=Date.now();
+ const manifestPatterns=manifests.map(p=>new RegExp('^'+p.slice(1).replaceAll('.','\\.').replaceAll('*','[^/]+')+'$'));
+ const blobs=new Set();
+ for(const row of (await git(['ls-tree','-r','-z',sourceCommit])).split('\0')){
+  const m=/^[0-7]{6} blob ([a-f0-9]{40})\t([\s\S]+)$/.exec(row);if(!m)continue;
+  const name=m[2];
+  if(!name.includes('/')||selected.some(p=>p==='.'||name===p||name.startsWith(p+'/'))||manifestPatterns.some(p=>p.test(name)))blobs.add(m[1]);
+ }
+ // This enumerates local objects without triggering a lazy fetch on older Git.
+ const available=new Set((await git(['cat-file','--batch-all-objects','--unordered','--batch-check=%(objectname)'],repository,{maxBuffer:32*1024*1024})).split('\n'));
+ const missing=[...blobs].filter(oid=>!available.has(oid));
+ // Keep argv bounded on Windows; each fetch requests the exact selected blobs
+ // without moving a ref, writing FETCH_HEAD or starting Git maintenance.
+ for(let offset=0;offset<missing.length;offset+=128)
+  await git(['-c','maintenance.auto=false','-c','gc.auto=0','fetch','--no-auto-maintenance','--no-write-fetch-head','--no-tags','--no-recurse-submodules','origin',...missing.slice(offset,offset+128)]);
+ console.log(JSON.stringify({phase:'pipeline-source-hydration',sourceCommit,selectedBlobs:blobs.size,missingBlobs:missing.length,elapsedMs:Date.now()-hydrationStarted}));
  if(integrated.length){
   // These exact bytes already live in the selected reviewed commit. Preserve
   // staged/unknown edits; only reconcile matching generated output before Git's
