@@ -57,9 +57,9 @@ import {
   useIsTimelineToolPreview,
   useTimelineToolPreview,
 } from './tool-previews/TimelineToolPreviewContext';
-import { ToolExecutionPreviewFocusProvider } from './tool-previews/preview-focus';
 import {
   readableToolSummary,
+  resolveToolResponseFallbackSummary,
   resolveToolResponsePreviewSummary,
 } from './tool-previews/readable-tool-summary';
 import { normalizeToolIdentifier } from './toolIdentifiers';
@@ -188,7 +188,6 @@ interface FormattedToolRequestAndResponseProps {
   showApprovalFallback?: boolean;
   /** Chat timeline already presents tool identity and reason outside the artifact. */
   showHeader?: boolean;
-  onPreviewFocused?: () => void;
 }
 
 const EMPTY_STREAMS: LiveStream[] = [];
@@ -763,7 +762,11 @@ function FormattedToolRequestAndResponseComponent({
     execution.isError,
     execution.isError
       ? resolveToolResponsePreviewSummary(result, previewMeta?.result)
-      : execution.metadata?.isExecuting === true ? 'Running' : result == null ? 'Waiting for result' : 'Completed'
+      : resolveToolResponseFallbackSummary(
+          result,
+          previewMeta?.result,
+          execution.metadata?.isExecuting === true
+        )
   );
 
   const legacyFileActionByToolId: Record<string, string> = {
@@ -2051,13 +2054,9 @@ export const FormattedToolRequestAndResponse = memo(
       () => resolvePresentation({ execution: props.execution }),
       [props.execution, resolvePresentation]
     );
-    const previewMeta = resolveToolPreviewMetadata(props.execution);
     const showRequest = props.showRequest === true;
     const showResponse = props.showResponse !== false;
     const hasResponseData = props.execution.result != null || props.execution.isError === true;
-    const hasBackendProof = Boolean(
-      showResponse && extractScreenshotUrl(props.execution.result, previewMeta)
-    );
     const previewContent =
       // A timeline card advances from request to response; it never stacks both.
       showRequest && showResponse ? (
@@ -2074,34 +2073,27 @@ export const FormattedToolRequestAndResponse = memo(
       );
 
     return (
-      <ToolExecutionPreviewFocusProvider
-        execution={props.execution}
-        sessionId={props.sessionId}
-        enabled={hasBackendProof}
-        onFocused={props.onPreviewFocused}
-      >
-        <ToolPreviewPresentationProvider presentation={presentation}>
-          <div
-            ref={previewRef}
-            className={isTimelinePreview ? 'flex h-full min-h-0 w-full flex-col' : 'min-h-0 w-full'}
-            data-tool-execution-preview
-          >
-            {props.showHeader !== false && (
-              <div className="shrink-0 pb-1">
-                <ToolPreviewHeader title={presentation.displayName} hideReason />
-              </div>
-            )}
-            <ToolPreviewBodyProvider value={true}>
-              <div
-                className={isTimelinePreview ? 'min-h-0 flex-1 overflow-hidden' : 'min-h-0'}
-                data-tool-preview-body
-              >
-                {previewContent}
-              </div>
-            </ToolPreviewBodyProvider>
-          </div>
-        </ToolPreviewPresentationProvider>
-      </ToolExecutionPreviewFocusProvider>
+      <ToolPreviewPresentationProvider presentation={presentation}>
+        <div
+          ref={previewRef}
+          className={isTimelinePreview ? 'flex h-full min-h-0 w-full flex-col' : 'min-h-0 w-full'}
+          data-tool-execution-preview
+        >
+          {props.showHeader !== false && (
+            <div className="shrink-0 pb-1">
+              <ToolPreviewHeader title={presentation.displayName} hideReason />
+            </div>
+          )}
+          <ToolPreviewBodyProvider value={true}>
+            <div
+              className={isTimelinePreview ? 'min-h-0 flex-1 overflow-hidden' : 'min-h-0'}
+              data-tool-preview-body
+            >
+              {previewContent}
+            </div>
+          </ToolPreviewBodyProvider>
+        </div>
+      </ToolPreviewPresentationProvider>
     );
   }
 );

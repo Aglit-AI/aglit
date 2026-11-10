@@ -9,3 +9,10 @@ export function isPrivateFolderSyncOperation(path: string): boolean {
   }
   return false;
 }
+
+/** Keep the gateway alive for the sync client's existing 60-second exchange.
+ * Initial inventory and queued filesystem work can exceed the ordinary deadline.
+ */
+export function folderSyncExchangeTimeoutMs(method: string, path: string, fallback: number): number {
+  return method.toUpperCase() === 'POST' && isPrivateFolderSyncOperation(path) ? 75_000 : fallback;
+}

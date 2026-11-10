@@ -7,7 +7,9 @@ export const MOBILE_DEEP_LINK_SCHEME =
     ? 'aglit-ai-staging'
     : Application.applicationId === 'ai.aglit.mobile.dev'
       ? 'aglit-ai-dev'
-      : 'aglit-ai';
+      : Application.applicationId === 'ai.aglit.mobile.enterpriseqa'
+        ? 'aglit-enterprise-qa'
+        : 'aglit-ai';
 
 export const MOBILE_OAUTH_DEEP_LINK_PREFIX = `${MOBILE_DEEP_LINK_SCHEME}://`;
 

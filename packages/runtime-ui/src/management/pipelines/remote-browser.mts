@@ -2,6 +2,7 @@ import type { executeTool } from '../../hooks/useToolsAPI';
 import type { requestScopedRemoteRaw } from '../../api/scoped-remote-request';
 import { compilePipelineConfig } from '../../../dist/management/pipeline-config.js';
 import { proofImageReference, readPipelineProof } from './proof';
+import type { PipelineRunnerActivityView } from './contracts';
 import { parseSessionAssetReference } from '@aglit-ai/types';
 import { isPipelineDeviceId } from '@aglit-ai/types/pipeline-native-execution';
 import { extractRemoteDeviceRouteParams } from '../../config/remote-route-paths';
@@ -189,7 +190,9 @@ async function aggregate(options?: RefreshOptions) {
   const initialAccount = account;
   let aggregateEpoch = epoch, accepting = true, catalogReady = false, received = false;
   const failures: string[] = [];
-  const snapshot = () => ({ readAt: new Date().toISOString(), pipelines: [...(catalogReady ? views.values() : [])] });
+  const activity: PipelineRunnerActivityView[] = [];
+  const snapshot = () => ({ readAt: new Date().toISOString(), pipelines: [...(catalogReady ? views.values() : [])],
+    runnerActivity: [...activity].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 100) });
   const check = () => {
     signal.throwIfAborted();
     if (!accepting || epoch !== aggregateEpoch) throw Error('Employee access changed. Refresh to read current pipelines.');
@@ -221,6 +224,17 @@ async function aggregate(options?: RefreshOptions) {
           const result = await pipeline<Json>(device, 'list', {}, signal);
           check();
           if (result.deviceId !== device.deviceId || !Array.isArray(result.pipelines)) throw Error('Pipeline device identity mismatch.');
+          if (result.permissions?.manage === true && Array.isArray(result.runnerActivity)) {
+            for (const row of result.runnerActivity.slice(0, 84)) {
+              if (row?.deviceId !== device.deviceId || typeof row.id !== 'string' || typeof row.nodeKey !== 'string' ||
+                  typeof row.sourceCommit !== 'string' || typeof row.createdAt !== 'string' || !Number.isFinite(Date.parse(row.createdAt)) ||
+                  !['agent', 'command'].includes(row.kind) ||
+                  !['preparing', 'running', 'waiting', 'succeeded', 'failed', 'interrupted'].includes(row.status)) continue;
+              activity.push({ id: row.id, runnerName: device.name, nodeKey: row.nodeKey, sourceCommit: row.sourceCommit,
+                createdAt: row.createdAt, kind: row.kind, status: row.status, executionStarted: row.executionStarted === true,
+                closureConfirmed: row.closureConfirmed === true });
+            }
+          }
           const present = new Set<string>();
           for (const pipeline of result.pipelines) {
             const key = id(device, pipeline); present.add(key); owners.set(key, { device, pipeline });
@@ -328,6 +342,36 @@ async function api(name: string, body?: unknown, query = '', parameters: Record<
     finally { reader.releaseLock(); }
     assertScope(assetDeviceId, requestEpoch);
     return { handled: true, value: new Blob(chunks, { type: response.headers.get('content-type')! }) };
+  }
+  if (name === 'deviceCancelTask') {
+    const owner = owners.get(parameters.pipelineId);
+    const attemptId = (body as { attemptId?: string } | undefined)?.attemptId;
+    if (!owner || typeof attemptId !== 'string') throw Error('Original Pipeline task reference required.');
+    const access = await pipeline<Json>(owner.device, 'list');
+    assertScope(owner.device.deviceId, requestEpoch);
+    const current = access.pipelines?.find((item: Json) => item.id === owner.pipeline.id);
+    if (access.permissions?.manage !== true || current?.activeRunId !== parameters.runId)
+      throw Error('Pipeline ownership or active run changed. Refresh before cancelling.');
+    const run = await pipeline<Json>(owner.device, 'get_run', { pipelineId: owner.pipeline.id, runId: parameters.runId });
+    assertScope(owner.device.deviceId, requestEpoch);
+    const attempt = run.commands?.find((command: Json) => command.key === parameters.commandId)?.attempts?.at(-1);
+    const task = attempt?.task;
+    const device = catalog?.devices.find(device => device.deviceId === task?.deviceId && device.employeeId === task?.employeeId);
+    if (run.historicalOnly || attempt?.id !== attemptId || attempt.closureConfirmed === true ||
+        typeof task?.taskId !== 'string' || !device)
+      throw Error('Original active Pipeline task is unavailable. Refresh before cancelling.');
+    const result = await client.executeTool({
+      toolName: 'p1_task',
+      args: { action: 'cancel', taskId: task.taskId },
+      deviceId: device.deviceId,
+      employeeId: device.employeeId,
+      x_aglit_ai_tool_reason: 'UI: Cancel the selected Pipeline task',
+      x_aglit_ai_risk_score: 45,
+    });
+    assertScope(device.deviceId, requestEpoch);
+    if (!result.success || result.isError || result.deferred || result.data?.cancelled !== true)
+      throw Error(result.error || 'Task cancellation has not been confirmed. Check the original task before retrying.');
+    return { handled: true, value: result.data };
   }
   if (['deviceRun', 'deviceGate', 'deviceRetry'].includes(name)) {
     const owner = owners.get(parameters.pipelineId);

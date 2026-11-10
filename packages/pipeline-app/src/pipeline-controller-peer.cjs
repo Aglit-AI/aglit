@@ -52,8 +52,8 @@ function createControllerPeer({endpoint,channel,dispatch,timeoutMs=180000}){
    send({version:1,channel,id:frame.id,type:'return',value:encode(value)});
   }catch(error){
    const notStarted=error?.pipelineAdmissionNotStarted===true;
-   const message=notStarted&&error.message===missingRunnerBinding ? missingRunnerBinding
-     : 'Controller operation could not be confirmed; inspect saved execution evidence';
+   const message=contract.runnerWaitReason(error)??(notStarted&&error.message===missingRunnerBinding ? missingRunnerBinding
+     : 'Controller operation could not be confirmed; inspect saved execution evidence');
    try{send({version:1,channel,id:frame.id,type:'return',error:message,...(notStarted?{admissionNotStarted:true}:{})});}catch{}
   }
   finally{active--;activeBytes-=frameBytes;}

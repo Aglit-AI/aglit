@@ -1484,7 +1484,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       return null;
     }
     const rendererEntry = (QA_NATIVE_RUNTIME_UI_ORIGIN || __DEV__) && haveSameOrigin(NATIVE_RUNTIME_UI_HOST_URL, REMOTE_SURFACE_HOST_URL)
-      ? new URL('/remote-access/?client=mobile', NATIVE_RUNTIME_UI_HOST_URL).toString()
+      ? new URL('/remote-access?client=mobile', NATIVE_RUNTIME_UI_HOST_URL).toString()
       : null;
     const cachedSource = webViewSourceCacheRef.current;
     // Keep the document stable during native state updates, but let an explicit

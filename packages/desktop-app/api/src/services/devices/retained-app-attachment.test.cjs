@@ -4,9 +4,18 @@ const app={employeeId:'retired',primaryLaptopDeviceId:'host',connection:{
  transport:'app',hostDeviceId:'host',appId:'com.bambulab.bambu-studio',windowId:'5520',
 },device:{deviceId:'printer',displayName:'Bambu printer',kind:'printer',platform:'other',capabilities:['screen_view']}};
 let stored,writes,assignments;
+const descriptions = new Map();
 const current={employeeId:'current',primaryLaptopDeviceId:'host',additionalDeviceIds:[]};
 const scope={...current,attachmentOwnerKey:'private-owner',assertCurrent:async()=>{}};
-const storage={get:async()=>stored,put:async(_ns,_key,value)=>{writes++;stored=value}};
+const attachmentNamespace = 'employee-phone-attachments';
+const storage = {
+  get: async (namespace, key) => namespace === attachmentNamespace ? stored : descriptions.get(key),
+  put: async (namespace, key, value) => {
+    if (namespace === attachmentNamespace) { writes++; stored = value; }
+    else descriptions.set(key, value);
+  },
+  delete: async (_namespace, key) => descriptions.delete(key),
+};
 const sourcePath=require.resolve('./agent-device-settings.ts');
 const loaded=new Module(sourcePath,module);loaded.filename=sourcePath;loaded.paths=module.paths;
 loaded.require=name=>{
@@ -23,7 +32,7 @@ loaded.require=name=>{
 loaded._compile(ts.transpileModule(fs.readFileSync(sourcePath,'utf8'),{compilerOptions:{
  module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,
 }}).outputText,sourcePath);
-const {attachAgentDevice,getAgentDeviceSettings}=loaded.exports;
+const {attachAgentDevice,getAgentDeviceSettings,setAgentDeviceDescription}=loaded.exports;
 function reset(value=app){stored={version:1,phones:[structuredClone(value)]};writes=0;assignments=[current]}
 const attach=()=>attachAgentDevice(storage,scope,async()=>assignments,{device_id:'printer'},{});
 test('explicitly restores a saved offline app surface without launching or changing its native route',async()=>{
@@ -64,4 +73,23 @@ test('discovery hides an app retained by a current owner, another host or malfor
   const result=await getAgentDeviceSettings(storage,scope,assignments,{});
   assert.deepEqual(result.available,[]);assert.equal(writes,0);
  }
+});
+
+test('device descriptions persist for an assigned device and can be cleared', async () => {
+  reset({ ...app, employeeId: 'current' });
+  const update = value => setAgentDeviceDescription(storage, scope, async () => assignments, {}, 'printer', value);
+  assert.equal(await update('  Label printer  '), 'Label printer');
+  assert.equal((await getAgentDeviceSettings(storage, scope, assignments, {})).devices[0].description, 'Label printer');
+  assert.equal(await update(' '), '');
+  assert.equal((await getAgentDeviceSettings(storage, scope, assignments, {})).devices[0].description, undefined);
+});
+
+test('unassigned devices and changed ownership cannot write a description', async () => {
+  reset({ ...app, employeeId: 'current' });
+  await assert.rejects(setAgentDeviceDescription(storage, scope, async () => assignments, {}, 'unknown', 'Wrong device'),
+    /not assigned/);
+  const changedScope = { ...scope, assertCurrent: async () => { throw Error('Original enrollment changed'); } };
+  await assert.rejects(setAgentDeviceDescription(storage, changedScope, async () => assignments, {}, 'printer', 'Wrong owner'),
+    /enrollment changed/);
+  assert.equal(descriptions.size, 0);
 });

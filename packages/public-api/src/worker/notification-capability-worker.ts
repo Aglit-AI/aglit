@@ -152,7 +152,6 @@ export const createNotificationCapabilityHandlers = (deps: NotificationCapabilit
     const assetId = c.req.param('assetId')?.trim() ?? '';
     const token = c.req.query('token')?.trim() ?? '';
     const deviceId = c.req.query('deviceId')?.trim() ?? '';
-    const workspaceId = c.req.query('workspaceId')?.trim() ?? '';
     if (!assetId || !token || !deviceId) {
       return c.json(
         { error: 'bad_request', message: 'assetId, token, and deviceId are required' },
@@ -172,7 +171,6 @@ export const createNotificationCapabilityHandlers = (deps: NotificationCapabilit
     );
     target.searchParams.set('token', token);
     target.searchParams.set('deviceId', deviceId);
-    if (workspaceId) target.searchParams.set('workspaceId', workspaceId);
     try {
       const request = await deps.createSignedRequest({
         env,

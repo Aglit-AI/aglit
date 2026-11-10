@@ -463,7 +463,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
     { id: 'models', label: 'Models', icon: <Bot className="h-3.5 w-3.5" /> },
     { id: 'passwords', label: 'Passwords', icon: <KeyRound className="h-3.5 w-3.5" /> },
     { id: 'approvals', label: 'Approval Settings', icon: <ShieldCheck className="h-3.5 w-3.5" /> },
-    { id: 'equipment', label: 'Equipment', icon: <Laptop className="h-3.5 w-3.5" /> },
+    { id: 'equipment', label: 'Devices', icon: <Laptop className="h-3.5 w-3.5" /> },
     ...(localVmSettingsAvailable ? [{ id: 'virtual-machine' as const, label: 'Virtual machine', icon: <Laptop className="h-3.5 w-3.5" /> }] : []),
     { id: 'memory', label: 'Memory', icon: <Lightbulb className="h-3.5 w-3.5" /> },
     { id: 'skills', label: 'Skills', icon: <Wrench className="h-3.5 w-3.5" /> },
@@ -955,7 +955,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
         })
       ) : (
         <div className="rounded-2xl border border-dashed border-neutral-200 bg-neutral-50 px-5 py-8 text-center text-xs leading-5 text-neutral-500">
-          Open Agent Settings from the device dropdown to see this agent&apos;s assigned equipment.
+          Open Agent Settings from the device dropdown to see this agent&apos;s assigned devices.
         </div>
       )}
       <AgentDevicesSettings key={employeeId} employeeId={employeeId} />

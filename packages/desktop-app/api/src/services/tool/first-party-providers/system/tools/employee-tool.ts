@@ -107,7 +107,7 @@ export class EmployeeTool extends BaseTool {
       return this.createSuccessResult({action:args.action,success:true,employee_id:context.employeeId,
         device_id:args.device_id,removed:true,data_deleted:false});
     }
-    if (['discover_devices', 'attach_device', 'detach_device', 'list_device_interfaces', 'register_device'].includes(String(args.action))) {
+    if (['discover_devices', 'attach_device', 'detach_device', 'list_device_interfaces', 'register_device', 'set_device_description'].includes(String(args.action))) {
       if (!validateGeneratedToolInput('p1_employee', args).ok)
         return this.createErrorResult('Invalid employee device input.');
       return this.createSuccessResult(await employeeDeviceSettings(args, context));

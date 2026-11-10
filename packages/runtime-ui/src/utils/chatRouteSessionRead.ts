@@ -22,6 +22,7 @@ export async function readChatRouteSession(
   history?: {
     account: string | null;
     retryTransient?: boolean;
+    skipPersistedSnapshot?: boolean;
     cachedConversation?: SessionConversation | null;
     onAuthorized: (snapshot: AuthorizedChatHistorySnapshot) => void;
   }
@@ -32,7 +33,7 @@ export async function readChatRouteSession(
       : null;
   try {
     let cached = history?.cachedConversation ?? null;
-    if (!cached && identity) {
+    if (!cached && identity && !history?.skipPersistedSnapshot) {
       // Storage is an accelerator; blocked/private WebViews must never delay navigation.
       let timeout: ReturnType<typeof setTimeout> | undefined;
       try {

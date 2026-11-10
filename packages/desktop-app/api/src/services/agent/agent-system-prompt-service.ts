@@ -470,6 +470,8 @@ export interface BuildSystemPromptOptions {
   delegationAgents?: DelegationAgent[] | null;
   /** Currently open streams in this saved employee session. */
   openStreams?: OpenSessionStreamPromptInfo[] | null;
+  /** Closed, account-scoped inventory projection from the canonical discovery service. */
+  teamDeviceContext?: string;
 }
 
 /**
@@ -569,11 +571,12 @@ function buildSystemPromptWithAssetsInternal(
   const {
     memories, currentTodos, openApps, terminalSessionActive, voiceMode,
     voicePersonality, userInfo, autoApproveTools, delegationAgents,
-    openStreams,
+    openStreams, teamDeviceContext,
   } = options ?? {};
 
   let basePrompt = buildEmployeeSystemPrompt({systemPrompt:agent.systemPrompt ?? '', platformInstructions: `Aglit service endpoints for this runtime: console ${getAppBaseUrl()}; public API origin ${new URL(getPublicApiBaseUrl()).origin}. Use these configured endpoints for Aglit links and requests; do not substitute another environment.`});
   basePrompt = [basePrompt, buildDeviceViewerGuidance(agent.id)].filter(Boolean).join('\n\n');
+  if (teamDeviceContext) basePrompt += '\n\n' + teamDeviceContext;
   const delegationAgentsContent = formatDelegationAgentsForSystemPrompt(delegationAgents) || null;
   const openStreamsContent = formatOpenStreamsForSystemPrompt(openStreams);
   const hasSpeechTool = Array.isArray(agent.toolIds) && agent.toolIds.includes('p1_system');

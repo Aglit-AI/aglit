@@ -2229,7 +2229,6 @@ const makeRequest = async <T>(
         context,
         requestSessionId,
         tokenSnapshotPresent: Boolean(remoteSessionTokenForEncryptedPayload),
-        crypto: await collectRemoteCryptoLogContext(),
       });
     } catch (encryptError) {
       console.warn('[RuntimeAPI] Failed to encrypt request payload:', encryptError);

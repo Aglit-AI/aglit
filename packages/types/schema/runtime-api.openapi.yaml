@@ -1425,6 +1425,10 @@ components:
         displayName:
           type: string
           minLength: 1
+        description:
+          type: string
+          maxLength: 500
+          description: Notes about the assigned use of this device.
         kind:
           type: string
           enum: [laptop, phone, tablet, printer, peripheral]

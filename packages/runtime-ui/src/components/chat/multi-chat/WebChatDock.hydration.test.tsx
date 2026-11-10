@@ -1,0 +1,196 @@
+import { act, render, screen, waitFor } from '@testing-library/react';
+import { WebChatDock } from './WebChatDock';
+import type { MiniChatDescriptor } from '../../../stores/webChatDockStore';
+
+let mockTaskMetadata: unknown;
+let mockDocumentVisible = true;
+const mockRead = jest.fn();
+const mockRemove = jest.fn();
+const mockUpdate = jest.fn();
+const mockDockState = {
+  accountScopeKey: 'email:allen@aglit.ai',
+  updateChat: jest.fn(), removeAutomaticChat: mockRemove,
+  viewChatUpdate: jest.fn(), acknowledgeChatReveal: jest.fn(),
+};
+jest.mock('../../../stores/webChatDockStore', () => ({
+  useWebChatDockStore: Object.assign((select: any) => select(mockDockState), { getState: () => mockDockState }),
+  miniChatIdentityKey: (chat: any) => chat.sessionId,
+  resolveMiniChatTitle: () => ({ title: 'Task chat', hasExplicitTitle: true }),
+}));
+jest.mock('../../../hooks/usePersistedTaskTitle', () => ({
+  usePersistedTaskMetadata: () => ({ data: mockTaskMetadata }),
+}));
+jest.mock('@tanstack/react-query', () => ({ useQuery: () => ({}) }));
+jest.mock('../../../generated/tool-client', () => ({ p1_systemTools: {} }));
+jest.mock('../../../api/runtime-api', () => ({ getRuntimeAPI: () => ({}) }));
+jest.mock('../../../api/customer-host-transport', () => ({ customerHostChatDeviceMatches: () => true }));
+jest.mock('../../../utils/chatRouteSessionRead', () => ({
+  readChatRouteSession: (...args: any[]) => mockRead(...args),
+  warmChatHistorySnapshot: () => null,
+}));
+jest.mock('../../../utils/warmChatRead', () => ({
+  subscribeWarmChatReads: () => () => {}, warmChatReadRevision: () => 0,
+  warmChatReadInvalidation: () => 0, revokeWarmChatRead: jest.fn(),
+}));
+jest.mock('../../../stores/remoteScopeStore', () => ({
+  useRemoteScopeStore: (select: any) => select({ cacheEpoch: 0 }),
+}));
+jest.mock('../../../stores/voiceSessionStore', () => ({
+  useVoiceSessionStore: (select: any) => select({ sessions: {} }),
+}));
+jest.mock('../../../stores/agentStore', () => ({
+  useAgentStore: (select: any) => select({ agents: [] }),
+}));
+jest.mock('../../../stores/sessionStreamingStore', () => ({
+  useSessionStreamingStore: (select: any) => select({ activeSessions: {} }),
+  deriveSessionActivityState: () => ({ isRunActive: false }),
+}));
+jest.mock('../../../stores/sessionConversationStore', () => ({
+  useSessionConversationStore: Object.assign((select: any) => select({ conversations: {} }), {
+    getState: () => ({
+      getConversation: () => null, updateConversation: mockUpdate,
+      markConversationHydrated: jest.fn(),
+    }),
+  }),
+  selectScopedConversation: () => null,
+  scopedConversationKey: (id: string) => id,
+}));
+jest.mock('../../../stores/remoteNewChatLaunchStore', () => ({
+  useRemoteNewChatLaunchStore: Object.assign(
+    (select: any) => select({ pendingBySessionId: {}, peekLaunch: () => null }),
+    { getState: () => ({ peekLaunch: () => null }) }
+  ),
+  matchesRemoteNewChatLaunchScope: () => false, getRetryableLaunchDraft: () => '',
+}));
+jest.mock('../../../hooks/useChatViewedUpdate', () => ({ useChatViewedUpdate: () => null }));
+
+jest.mock('../../../constants/responsiveLayout', () => ({ isFloatingChatViewport: () => true }));
+jest.mock('../live-stream/useAssignedStreamDevices', () => ({
+  useAssignedStreamDevices: () => ({ participants: [] }),
+}));
+jest.mock('../dialog/ChatDialog', () => ({ ChatDialog: () => <div>Loaded conversation</div> }));
+jest.mock('../live-stream/CollapsedStreamPreview', () => ({ CollapsedStreamPreview: () => null }));
+jest.mock('./CompactChatHeader', () => ({ CompactChatHeader: () => <header>Task chat</header> }));
+jest.mock('./miniChatNavigation', () => ({ selectMiniChatDesktop: jest.fn() }));
+
+const chat: MiniChatDescriptor = {
+  sessionId: 'session', employeeId: 'employee', deviceId: 'device', taskId: 'task',
+  title: 'Task chat', participants: [], openReason: 'attention',
+};
+const observers: Array<{ callback: IntersectionObserverCallback; targets: Element[]; disconnected: boolean }> = [];
+const originalObserver = window.IntersectionObserver;
+const originalVisibility = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockTaskMetadata = undefined;
+  mockDocumentVisible = true;
+  observers.length = 0;
+  window.IntersectionObserver = class {
+    record: typeof observers[number];
+    constructor(callback: IntersectionObserverCallback) {
+      this.record = { callback, targets: [], disconnected: false };
+      observers.push(this.record);
+    }
+    observe(target: Element) { this.record.targets.push(target); }
+    disconnect() { this.record.disconnected = true; }
+    unobserve() {}
+    takeRecords() { return []; }
+  } as unknown as typeof IntersectionObserver;
+  mockRead.mockImplementation(async (_api, _session, _scope, options) => {
+    options.onAuthorized({
+      conversation: { id: 'session', employeeId: 'employee', messages: [], sessionContext: { deviceId: 'device' } },
+      freshHistory: true,
+    });
+    return true;
+  });
+});
+afterEach(() => {
+  window.IntersectionObserver = originalObserver;
+  if (originalVisibility) Object.defineProperty(document, 'visibilityState', originalVisibility);
+  else delete (document as unknown as Record<string, unknown>).visibilityState;
+});
+
+it('starts loading an automatic task chat after delayed participant metadata reveals its card', async () => {
+  const props = { chats: [chat], onClose: jest.fn(), onExpand: jest.fn() };
+  const view = render(<WebChatDock {...props} />);
+  expect(screen.queryByText('Task chat')).toBeNull();
+  expect(mockRead).not.toHaveBeenCalled();
+  mockTaskMetadata = { participantEmails: ['allen@aglit.ai'], title: 'Task chat' };
+  view.rerender(<WebChatDock {...props} chats={[{ ...chat }]} />);
+  expect(screen.getByText('Loading chat…')).toBeTruthy();
+  const active = observers.filter(observer => !observer.disconnected && observer.targets.length);
+  expect(active).toHaveLength(2);
+  act(() => active.forEach(observer => observer.callback(
+    [{ isIntersecting: true, target: observer.targets[0] } as IntersectionObserverEntry],
+    {} as IntersectionObserver
+  )));
+  await waitFor(() => expect(screen.getByText('Loaded conversation')).toBeTruthy());
+  expect(mockRead).toHaveBeenCalledTimes(1);
+  expect(mockUpdate).toHaveBeenCalled();
+  view.unmount();
+  expect(active.every(observer => observer.disconnected)).toBe(true);
+});
+
+it('reattaches visibility observers when a background-loaded page becomes visible', async () => {
+  mockDocumentVisible = false;
+  const props = { chats: [{ ...chat, openReason: 'explicit' as const }], onClose: jest.fn(), onExpand: jest.fn() };
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => mockDocumentVisible ? 'visible' : 'hidden' });
+  const view = render(<WebChatDock {...props} />);
+  const initial = observers.filter(observer => !observer.disconnected && observer.targets.length);
+  expect(initial).toHaveLength(2);
+  act(() => initial.forEach(observer => observer.callback(
+    [{ isIntersecting: true, target: observer.targets[0] } as IntersectionObserverEntry],
+    {} as IntersectionObserver
+  )));
+  expect(mockRead).not.toHaveBeenCalled();
+  act(() => {
+    mockDocumentVisible = true;
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  const active = observers.filter(observer => !observer.disconnected && observer.targets.length);
+  expect(active).toHaveLength(2);
+  // Browsers send an initial entry to newly attached observers; existing ones
+  // need not report an unchanged intersection after visibilitychange.
+  act(() => active.filter(observer => !initial.includes(observer)).forEach(observer => observer.callback(
+    [{ isIntersecting: true, target: observer.targets[0] } as IntersectionObserverEntry],
+    {} as IntersectionObserver
+  )));
+  await waitFor(() => expect(screen.getByText('Loaded conversation')).toBeTruthy());
+  expect(mockRead).toHaveBeenCalledTimes(1);
+  view.unmount();
+});
+
+it('keeps another requester’s automatic task hidden without loading its history', () => {
+  mockTaskMetadata = { participantEmails: ['someone@aglit.ai'] };
+  const view = render(<WebChatDock chats={[chat]} onClose={jest.fn()} onExpand={jest.fn()} />);
+  expect(screen.queryByText('Task chat')).toBeNull();
+  expect(mockRead).not.toHaveBeenCalled();
+  expect(mockRemove).toHaveBeenCalledWith(chat);
+  view.unmount();
+});
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

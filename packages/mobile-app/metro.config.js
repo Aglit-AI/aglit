@@ -128,6 +128,7 @@ const explicitWorkspaceModuleMap = new Map([
   ['@aglit-ai/crypto/remote-client-enrollment', path.resolve(cryptoPackageRoot, 'src/remote-client-enrollment.ts')],
   ['@aglit-ai/crypto/remote-channel-binding', path.resolve(cryptoPackageRoot, 'src/remote-channel-binding.ts')],
   ['@aglit-ai/types', path.resolve(typesPackageRoot, 'src/index.ts')],
+  ['@aglit-ai/types/pipeline-native-execution', path.resolve(typesPackageRoot, 'src/pipeline-native-execution.ts')],
   ['@aglit-ai/types/generated/runtime-api-types', path.resolve(typesPackageRoot, 'src/generated/runtime-api-types.ts')],
   ['@aglit-ai/types/generated/tool-schemas', path.resolve(typesPackageRoot, 'src/generated/tool-schemas.ts')],
   [

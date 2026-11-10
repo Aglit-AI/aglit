@@ -55,10 +55,16 @@ class CodexHistory {
 
   summary(thread, archived) {
     const id = string(thread.id, 'thread ID');
+    const rawPreview = typeof thread.preview === 'string' ? thread.preview : '';
+    const visiblePreview = visibleUserMessage(rawPreview);
+    // Native previews can be truncated inside a transport envelope. There is
+    // no user text to recover from that fragment; don't expose it as a title.
+    const preview = /^(ATTACHMENT CONTEXT:|Message context \(attribution; manager authority is scoped\):)/.test(visiblePreview)
+      ? '' : visiblePreview;
     return {
       id, employeeId: this.owner.employeeId, agentName: this.owner.agentName,
-      title: typeof thread.name === 'string' && thread.name.trim() ? thread.name : thread.preview || '',
-      preview: typeof thread.preview === 'string' ? thread.preview : '',
+      title: typeof thread.name === 'string' && thread.name.trim() ? thread.name : preview,
+      preview,
       startTime: date(thread.createdAt), lastActivity: date(thread.updatedAt),
       messageCount: 0, toolExecutionCount: 0, hasErrors: false,
       status: thread.status?.type === 'active' ? 'active' : 'completed',

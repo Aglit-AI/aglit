@@ -1,6 +1,6 @@
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 import type { managementComponents } from '../../../../shared-ui/src/management/index';
-import type { PipelinePageRoute } from './contracts';
+import type { PipelinePageRoute, PipelineRunnerActivityView } from './contracts';
 import { proofDeviceId, proofImageReference, readPipelineProof } from './proof';
 
 /** Pipelines display native runs and command attempts; controls retain their existing CAS boundary. */
@@ -19,14 +19,14 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     listeners.push(() => window.removeEventListener(name, listener));
   };
   const remote = () => (window as unknown as {aglitPipelineRemote?:Remote}).aglitPipelineRemote;
-  type ReadModel = components['schemas']['PipelineReadModel'];
+  type ReadModel = components['schemas']['PipelineReadModel'] & { runnerActivity?: PipelineRunnerActivityView[] };
   type Run = components['schemas']['PipelineRun'];
   type Attempt = components['schemas']['PipelineStepAttempt'];
   type RunList = components['schemas']['PipelineRunList'];
   type RunDetail = components['schemas']['PipelineRunDetail'];
   type LogRead = components['schemas']['PipelineLogRead'];
   type Queue = View & { key: View['reportKey'] };
-  const { element, append, actionButton } = management();
+  const { element, append, actionButton, confirmDialog } = management(scope instanceof Document ? scope.body : scope);
   const list = scope.querySelector<HTMLElement>('#pipeline-list')!;
   const detail = scope.querySelector<HTMLElement>('#pipeline-detail')!;
   const title = scope.querySelector<HTMLElement>('#pipeline-title')!;
@@ -38,6 +38,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   const sync = scope.querySelector<HTMLElement>('#sync-state')!;
   const refreshButton = scope.querySelector<HTMLButtonElement>('#refresh')!;
   let pipelines: Queue[] = [], readAvailable = false, active = true, pending = false, needsSignIn = false;
+  let runnerActivity: PipelineRunnerActivityView[] = [];
   let accessRevision = 0, refreshAfterConnection = false;
   const reads = new Set<AbortController>();
   const proofUrls = new Set<string>();
@@ -265,7 +266,9 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     nativeRequests.add(key); render();
     try {
       await api(name, body, '', { pipelineId:key, ...parameters });
-      message.textContent = 'Pipeline change saved.';
+      message.textContent = name === 'deviceCancelTask'
+        ? 'Cancellation requested. Waiting for the task to close.'
+        : 'Pipeline change saved.';
     } catch (error) { message.textContent = error instanceof Error ? error.message : 'Pipeline change could not be confirmed. Refresh before retrying.'; }
     finally { nativeRequests.delete(key); markReadModelStale(); render(); }
   }
@@ -314,6 +317,24 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
         { attemptId:attempt.id }, { runId:view.run!.id, commandId:step.id }));
       retry.disabled = !fresh(view) || needsSignIn || nativeRequests.has(view.definition.id);
       append(card, retry);
+    }
+    if (view.management?.canManage && view.run && !view.run.historicalOnly &&
+        view.run.id === view.management.activeRunId &&
+        attempt && !attempt.historicalOnly && attempt.closureConfirmed !== true) {
+      if (attempt.task?.taskId && attempt.task.deviceId && attempt.task.employeeId) {
+        const cancel = actionButton('Cancel task', async () => {
+          if (await confirmDialog('Cancel task?', element('p', 'Request cancellation for ' + name + '.'),
+            'Cancel task')) {
+            await changeDevicePipeline(view, 'deviceCancelTask', { attemptId: attempt.id },
+              { runId: attempt.runId, commandId: step.id });
+          }
+        });
+        cancel.disabled = !current || needsSignIn || nativeRequests.has(view.definition.id);
+        cancel.setAttribute('aria-label', 'Cancel task for ' + name);
+        append(card, cancel);
+      } else if (attempt.status === 'unknown') {
+        append(card, element('small', 'Cancellation unavailable. No cancellable task is linked to this attempt.', 'muted'));
+      }
     }
     if (attempt) append(card, renderLogs(attempt, view.runnerId)); else if (!compact) append(card, element('small', 'Logs are unavailable until a command attempt is recorded.', 'muted'));
     const earlier = view.attempts.filter(value => value.runId === view.run?.id && value.stepId === step.id && value.id !== attempt?.id).sort((a, b) => b.attempt - a.attempt);
@@ -480,7 +501,25 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     if (!selected) {
       const nav = element('nav', undefined, 'pipeline-list'); nav.setAttribute('aria-label', 'Pipelines');
       for (const route of pageRoutes) { const link = element('a', undefined, 'list-row'); link.href = '#'; link.onclick = event => { event.preventDefault(); selectedPage = pageKey(route); render(); }; const copy = element('span', undefined, 'pipeline-copy'); append(copy, element('strong', route.name), element('small', route.description, 'pipeline-description')); const arrow = element('span', '→', 'list-arrow'); arrow.setAttribute('aria-hidden', 'true'); append(link, copy, cdBadge(route), arrow); append(nav, link); }
-      append(list, nav); return;
+      append(list, nav);
+      if (runnerActivity.length) {
+        const activity = element('section', undefined, 'release-workflow');
+        activity.setAttribute('aria-label', 'Runner activity');
+        append(activity, element('h2', 'Runner activity'));
+        for (const row of runnerActivity) {
+          const status = {
+            preparing: 'Preparing', running: row.executionStarted ? 'Running' : 'Starting', waiting: 'Waiting',
+            succeeded: row.closureConfirmed ? 'Succeeded' : 'Closure unconfirmed',
+            failed: row.closureConfirmed ? 'Failed' : 'Closure unconfirmed',
+            interrupted: row.closureConfirmed ? 'Interrupted' : 'Closure unconfirmed',
+          }[row.status];
+          append(activity, stageCard(row.nodeKey, status,
+            [row.runnerName, row.kind === 'agent' ? 'Workflow' : 'Command', short(row.sourceCommit), date(row.createdAt)].join(' · '),
+            readAvailable && status === 'Running'));
+        }
+        append(list, activity);
+      }
+      return;
     }
     const { views, blockers, label, style } = pipelineState(selected); badge.textContent = label; badge.title = blockers.join(' '); badge.className = 'status cd-badge ' + style;
     if (blockers.length) { const reasons = element('ul', undefined, 'muted'); reasons.setAttribute('aria-label', 'Continuous deployment blockers'); for (const reason of blockers) append(reasons, element('li', reason)); append(detail, reasons); }
@@ -511,6 +550,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       pageRoutes.splice(0, pageRoutes.length, ...devices);
     }
     pipelines = value.pipelines.map(view => ({ ...view, key: view.reportKey }));
+    runnerActivity = value.runnerActivity ?? [];
     readAvailable = true;
     message.textContent = ''; render();
   }
@@ -528,7 +568,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       if (!active || controller.signal.aborted) return;
       applyReadModel(value);
       sync.textContent = 'Updated ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    } catch (error) { if (active && !controller.signal.aborted) { readAvailable = false; message.textContent = error instanceof Error ? error.message : 'Pipelines unavailable.'; sync.textContent = 'Current status unavailable'; render(); } }
+    } catch (error) { if (active && !controller.signal.aborted) { readAvailable = false; runnerActivity = []; message.textContent = error instanceof Error ? error.message : 'Pipelines unavailable.'; sync.textContent = 'Current status unavailable'; render(); } }
     finally { reads.delete(controller); pending = false; refreshButton.disabled = false;
       if (refreshAfterConnection) { refreshAfterConnection = false; void refresh(); }
     }
@@ -539,7 +579,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     accessRevision++; stopReads();
     histories.clear(); runDetails.clear(); logs.clear();
     openLogs.clear(); openResults.clear(); openProofs.clear(); openSteps.clear(); openHistory.clear(); openRuns.clear();
-    pipelines = []; pageRoutes.splice(0, pageRoutes.length);
+    pipelines = []; runnerActivity = []; pageRoutes.splice(0, pageRoutes.length);
     readAvailable = false;
     message.textContent = 'Employee access changed. Refresh to read current pipelines.';
     sync.textContent = 'Current status unavailable'; render();

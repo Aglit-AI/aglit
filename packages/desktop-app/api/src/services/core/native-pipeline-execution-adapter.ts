@@ -40,7 +40,16 @@ export function createNativePipelineExecutionAdapter(options: {
     if(!owner)throw Error('Original installed pipeline employee unavailable');
     const roster=await privateEmployeeRoster(store,{id:'native-pipeline-discovery',employeeId:owner.employeeId});
     const matches=roster.employees.filter(entry=>entry.employeeId===node.employeeId);
-    if(matches.length!==1)throw Error('Unique private pipeline employee unavailable');
+    if (matches.length > 1) throw Error('Multiple enrolled devices report the selected Pipeline employee');
+    if (!matches.length) {
+      const inventoryFailure = roster.unavailable.find(entry => !entry.device_id);
+      if (inventoryFailure?.advisory === 'Model account owner sign-in required') {
+        throw Error('Sign in to the Pipeline controller as the original account owner');
+      }
+      if (inventoryFailure) throw Error('The Pipeline controller cannot read the enrolled device inventory');
+      if (roster.unavailable.length) throw Error('The Pipeline controller cannot reach every enrolled device');
+      throw Error('The selected Pipeline employee is absent from the enrolled device roster');
+    }
     return {employeeId:matches[0].employeeId,primaryLaptopDeviceId:matches[0].deviceId};
   }
 

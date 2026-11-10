@@ -387,6 +387,10 @@ const MiniChat = memo(function MiniChat({
       setHasEnteredHydrationRange(true);
       return;
     }
+    // Automatic task cards mount after participant metadata authorizes presentation.
+    // Reattach when that transition creates the article, or hydration never starts.
+    // Reobserve when visibility changes too: ignored hidden-page entries may not
+    // fire again for an unchanged intersection when the page returns.
     const target = articleRef.current;
     if (!target) {
       return;
@@ -429,7 +433,7 @@ const MiniChat = memo(function MiniChat({
       runtimeObserver.disconnect();
       hydrationObserver.disconnect();
     };
-  }, [viewportRootRef, chat.sessionId, minimized, virtualizeRuntime]);
+  }, [viewportRootRef, chat.sessionId, minimized, virtualizeRuntime, hideAutomaticTask, isDocumentVisible]);
 
   const attention = useMemo<MiniChatAttention>(() => {
     if (activeSession?.hasPendingApproval === true) {

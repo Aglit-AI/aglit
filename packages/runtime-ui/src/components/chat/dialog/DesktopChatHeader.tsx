@@ -541,7 +541,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
                 <LauncherMenuItem
                   icon={<Bot className="h-[11px] w-[11px]" />}
                   label={settingsLabel}
-                  subtitle="System prompt, memory, equipment, access"
+                  subtitle="System prompt, memory, devices, access"
                   onClick={() => {
                     setMenuOpen(false);
                     onOpenAgentSettingsDialog();

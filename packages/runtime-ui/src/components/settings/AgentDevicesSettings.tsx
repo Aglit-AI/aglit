@@ -16,6 +16,7 @@ export function AgentDevicesSettings({ employeeId }: { employeeId: string }) {
   const deviceId = useAgentSettingsDeviceId();
   const currentAgent = useRef(employeeId); currentAgent.current = employeeId;
   const [inventory, setInventory] = useState<Inventory>();
+  const [descriptionEdit, setDescriptionEdit] = useState<{ id: string; value: string }>();
   const [selected, setSelected] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -60,7 +61,7 @@ export function AgentDevicesSettings({ employeeId }: { employeeId: string }) {
     } finally { if (!signal?.aborted && currentAgent.current === employeeId) setBusy(false); }
   }, [deviceAction, employeeId]);
   useEffect(() => {
-    setInventory(undefined); setSelected(''); setSetupTaskId(undefined); setSetupStarted(false); setNotice(undefined);
+    setDescriptionEdit(undefined); setInventory(undefined); setSelected(''); setSetupTaskId(undefined); setSetupStarted(false); setNotice(undefined);
     setInterfaces(undefined); setInterfacesLoading(false); setRegistrationError(undefined);
     setSelectedInterface(''); setDeviceName(''); setDeviceKind('peripheral'); setDeviceKey(''); setControlDeclaration('');
     const controller = new AbortController(); void load(controller.signal);
@@ -124,6 +125,26 @@ export function AgentDevicesSettings({ employeeId }: { employeeId: string }) {
     } catch (failure) {
       if (currentAgent.current === employeeId)
         setRegistrationError(failure instanceof Error ? failure.message : 'Unable to register this device.');
+    } finally { if (currentAgent.current === employeeId) setBusy(false); }
+  };
+  const saveDescription = async () => {
+    if (!descriptionEdit || busy) return;
+    setBusy(true); setError(undefined); setNotice(undefined);
+    try {
+      const result = await executeTool({ toolName: 'p1_employee', employeeId, deviceId, persistExecution: true,
+        args: { action: 'set_device_description', device_id: descriptionEdit.id, description: descriptionEdit.value },
+        x_aglit_ai_tool_reason: 'Save assigned device description' });
+      const response = result.data as { device_id?: string; description?: string } | undefined;
+      if (!result.success || result.isError || response?.device_id !== descriptionEdit.id || typeof response.description !== 'string')
+        throw Error(result.error || 'Unable to save the device description.');
+      if (currentAgent.current !== employeeId) return;
+      setInventory(current => current && { ...current, devices: current.devices.map(device =>
+        device.deviceId === response.device_id ? { ...device, description: response.description } : device) });
+      setDescriptionEdit(undefined);
+      setNotice('Device description saved.');
+    } catch (failure) {
+      if (currentAgent.current === employeeId)
+        setError(failure instanceof Error ? failure.message : 'Unable to save the device description.');
     } finally { if (currentAgent.current === employeeId) setBusy(false); }
   };
   const attach = async () => {
@@ -192,12 +213,41 @@ export function AgentDevicesSettings({ employeeId }: { employeeId: string }) {
     </div>
     {error && <p role="alert" className="text-amber-800">{error}</p>}
     {notice && <p role="status" className="text-neutral-600">{notice}</p>}
-    {inventory?.devices.some(device => ['phone', 'tablet', 'printer', 'peripheral'].includes(device.kind)) && <ul className="divide-y divide-neutral-100 rounded-xl border border-neutral-200 px-3">
-      {inventory.devices.filter(device => ['phone', 'tablet', 'printer', 'peripheral'].includes(device.kind)).map(device => <li key={device.deviceId} className="flex items-center justify-between gap-3 py-3">
-        <span>{device.displayName}{device.capabilities.includes('screen_view') && !device.capabilities.includes('text_input') && <span className="ml-2 text-neutral-500">View only</span>}</span><span className="text-neutral-500">{device.availability === 'online' ? 'Connected' : device.availability === 'offline' ? 'Disconnected' : 'Attached'}</span>
-        <button type="button" className={buttonClass} disabled={busy}
-          aria-label={'Remove ' + device.displayName} onClick={() => void detach(device.deviceId)}>Remove</button>
-      </li>)}
+    {!!inventory?.devices.length && <ul aria-label="Assigned devices" className="divide-y divide-neutral-100 rounded-xl border border-neutral-200 px-3">
+      {inventory.devices.map(device => {
+        const attached = device.kind !== 'laptop';
+        const editing = descriptionEdit?.id === device.deviceId;
+        return <li key={device.deviceId} className="space-y-2 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span className="font-medium">{device.displayName}</span>
+              {attached && <span className="ml-2 text-neutral-500">
+                {device.availability === 'online' ? 'Connected' : device.availability === 'offline' ? 'Disconnected' : 'Attached'}
+                {device.capabilities.includes('screen_view') && !device.capabilities.includes('text_input') ? ' · View only' : ''}
+              </span>}
+            </div>
+            <div className="flex gap-2">
+              {!editing && <button type="button" className={buttonClass} disabled={busy || !!descriptionEdit}
+                aria-label={'Edit description for ' + device.displayName}
+                onClick={() => setDescriptionEdit({ id: device.deviceId, value: device.description ?? '' })}>Edit description</button>}
+              {attached && <button type="button" className={buttonClass} disabled={busy || editing}
+                aria-label={'Remove ' + device.displayName} onClick={() => void detach(device.deviceId)}>Remove</button>}
+            </div>
+          </div>
+          {editing ? <div className="space-y-2">
+            <label className="block text-neutral-600">Description
+              <textarea value={descriptionEdit.value} rows={3} maxLength={500} disabled={busy}
+                placeholder="What is this device used for?"
+                onChange={event => setDescriptionEdit({ id: device.deviceId, value: event.target.value })}
+                className="mt-1 block w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-base text-neutral-900 sm:text-sm" />
+            </label>
+            <div className="flex gap-2">
+              <button type="button" className={buttonClass} disabled={busy} onClick={() => void saveDescription()}>Save</button>
+              <button type="button" className={buttonClass} disabled={busy} onClick={() => setDescriptionEdit(undefined)}>Cancel</button>
+            </div>
+          </div> : <p className="whitespace-pre-wrap break-words text-neutral-600">{device.description || 'No description'}</p>}
+        </li>;
+      })}
     </ul>}
     <div className="space-y-3">
       <label className="block text-neutral-600">Phone or existing simulator

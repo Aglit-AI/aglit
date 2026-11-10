@@ -41,8 +41,11 @@ export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
     let active = true;
     const controller = new AbortController();
     let selected: string | null = null;
+    const status = root.querySelector('#sync-state')!;
     const refresh = () => {
       if (!active) return;
+      status.textContent = 'Loading teams…';
+      root.querySelector('#message')!.textContent = '';
       void teamManagementBrowser(components, root, getRemotePublicApiAuthHeaders, '/api' + GENERATED_PUBLIC_API_ROUTE_SPECS['/team/access'].pathTemplate, () => active, controller.signal, { selected, select: id => { selected = id; refresh(); }, connect: setEnrollingTeam,
         securityStatus: team => readTeamSecurity(team.teamId,team.agents.map(agent=>agent.deviceId)),
         changeSecurity: (snapshot,required) => new Promise((resolve,reject)=>setSecurityChange({snapshot,required,resolve,reject})),
@@ -54,9 +57,10 @@ export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
           return (result.data as { team_id: string }).team_id;
         } }, createTeamAccessClient).catch(error => {
         if (active) root.querySelector('#message')!.textContent = error instanceof Error ? error.message : 'Unable to load teams.';
+      }).finally(() => {
+        if (active) status.textContent = '';
       });
     };
-    root.querySelector('#refresh')!.addEventListener('click', refresh);
     (root.querySelector('#team-back') as HTMLAnchorElement).onclick = event => { event.preventDefault(); selected = null; refresh(); };
     refresh();
     return () => {

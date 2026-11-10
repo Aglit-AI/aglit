@@ -1,15 +1,11 @@
-import type { SessionConversation } from "@aglit-ai/types";
-
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { ActiveChatIndicator } from "../multi-chat/ActiveChatIndicator";
+import { detectMobileEmbed } from "../../../utils/mobileEmbed";
 import { useMobileChatViewport } from "../shared/useMobileChatViewport";
 import { UserCard, getChatCardBubbleClass } from "../text/ChatCard";
 import { isPrivateNativeRuntimeView, privateNativeRuntimeBridge, subscribePrivateNativeRuntimeInvalidation } from '../../../api/private-native-runtime';
-
-const loadTimeline = () => import("../text/TextChatTimeline");
-const TextChatTimeline = lazy(() => loadTimeline().then(module => ({ default: module.TextChatTimeline })));
 
 export type SubmissionPreview = {
   message: string;
@@ -63,14 +59,6 @@ export function useNewChatSubmissionHandoff() {
 
 /** Keep the submitted turn visible while its canonical session is being created. */
 export function useNewChatSubmissionPreview() {
-  // Warm the full conversation renderer after the usable new-chat shell paints.
-  // Its Markdown/tool-detail graph must not gate opening an empty composer.
-  useEffect(() => {
-    let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => { void loadTimeline().catch(() => {}); });
-    });
-    return () => cancelAnimationFrame(frame);
-  }, []);
   const [pendingSubmission, setPendingSubmission] =
     useState<SubmissionPreview | null>(null);
   const inFlight = useRef(false);
@@ -94,46 +82,29 @@ export function NewChatSubmissionPreview({
   submission: SubmissionPreview;
 }) {
   useMobileChatViewport();
-  // There is no canonical session yet. Keep this turn local to the shared timeline;
-  // an empty session ID prevents subscriptions or history requests for a made-up chat.
-  const session = useMemo((): SessionConversation => {
-    const now = new Date();
-    const content = [submission.message, ...submission.attachmentNames]
-      .filter(Boolean)
-      .join("\n");
-    return {
-      id: "",
-      employeeId: "",
-      agentName: submission.agentName ?? "",
-      sessionPath: "",
-      startTime: now,
-      lastActivity: now,
-      title: "",
-      messages: content
-        ? [{ role: "user", content, timestamp: now, status: "queued" }]
-        : [],
-      toolExecutions: [],
-      sessionContext: {},
-    };
-  }, [submission]);
+  const content = [submission.message, ...submission.attachmentNames].filter(Boolean).join("\n");
   return (
-    <div
-      className="aglit-remote-chat-light-theme chat-dialog-text-content flex h-full min-h-0 flex-col overflow-hidden"
-      role="log"
-      aria-label="Chat messages"
-    >
-      <Suspense fallback={<div className="flex justify-end px-1 sm:px-3">
-        <UserCard className={getChatCardBubbleClass('user')}><div className="whitespace-pre-wrap">{session.messages[0]?.content}</div></UserCard>
-      </div>}><TextChatTimeline
-        sessionId=""
-        employeeId=""
-        sessionProp={session}
-        isChatActiveOverride={true}
-        isRequestInFlight={true}
-        localUserMessagePending={session.messages.length > 0}
-        showExampleChipsInEmptyState={false}
-        compactSizing={submission.windowed === true}
-      /></Suspense>
+    <div className="aglit-remote-chat-light-theme chat-dialog-text-content flex h-full min-h-0 flex-col overflow-hidden">
+      <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3" role="log" aria-label="Chat messages">
+        {content ? (
+          <div className="flex justify-end">
+            <UserCard className={getChatCardBubbleClass("user")}>
+              <div className="whitespace-pre-wrap break-words">{content}</div>
+            </UserCard>
+          </div>
+        ) : null}
+        <ActiveChatIndicator className="mt-3" label="Starting chat" />
+      </div>
+      {detectMobileEmbed() && !submission.windowed ? (
+        <footer className="flex-none border-t border-neutral-200 bg-white px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3">
+          <input
+            aria-label="Message composer"
+            className="h-12 w-full rounded-xl border border-neutral-200 bg-white px-3 text-sm"
+            placeholder={submission.agentName ? `Message ${submission.agentName}` : "Message"}
+            disabled
+          />
+        </footer>
+      ) : null}
     </div>
   );
 }

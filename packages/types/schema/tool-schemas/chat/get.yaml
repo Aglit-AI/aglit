@@ -37,6 +37,9 @@ $defs:
       message_offset:
         type: number
         description: Newest-offset for message pagination (0 = latest).
+      message_cursor:
+        type: string
+        description: Cursor returned as nextMessageCursor for an older native Codex message page.
       tool_execution_limit:
         type: number
         description: Number of newest tool executions to include.

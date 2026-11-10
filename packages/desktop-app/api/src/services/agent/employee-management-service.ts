@@ -285,12 +285,21 @@ export class EmployeeManagementService {
       const existingProfiles = await this.storageManager.get<AgentConfig[]>('agents', 'list');
       if (existingProfiles != null && !Array.isArray(existingProfiles))
         throw new Error('Existing local employee profiles are invalid');
-      await this.storageManager.put('agents', 'list', [...(existingProfiles ?? []), {...defaults,id:employeeId}]);
+      const name = remoteAccess.getDevelopmentEmployeeName() ?? defaults.name;
+      await this.storageManager.put('agents', 'list', [...(existingProfiles ?? []), {...defaults,id:employeeId,name}]);
       identity = writeInstalledEmployeeIdentity(this.storageManager.userDataPath,deviceId,fingerprint,employeeId);
     }
     await this.loadAgentsFromDisk();
     if (identity && !(await this.getInstalledEmployeeScope(identity.deviceId)))
       throw new Error('Persisted installed employee profile unavailable');
+    const developmentName = identity && this.remoteAccessService?.getDevelopmentEmployeeName();
+    if (identity && developmentName) {
+      const employee = await this.getRawAgentById(identity.employeeId);
+      if (employee && employee.name !== developmentName) {
+        await this.profiles.save({ ...employee, name: developmentName, updatedAt: new Date().toISOString() });
+        resolvedAgentCache.delete(identity.employeeId);
+      }
+    }
     verboseLog(
       `📂 [EmployeeManagement] After loadAgentsFromDisk: ${this.userCreatedAgents.size} user-created agents loaded`
     );

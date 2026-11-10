@@ -204,7 +204,8 @@ class SSESubscriptionManager {
   private lastVisibilityChange: number = 0;
   private lastEventTime: number = 0;
   private inactivityWatchdogTimer: number | null = null;
-  private readonly INACTIVITY_TIMEOUT_MS = 30000; // 30 seconds
+  // HTTP keepalives arrive every 30s. Allow two missed keepalives before recovery.
+  private readonly INACTIVITY_TIMEOUT_MS = 90000;
   private toolExecutionIds: Map<string, Set<string>> = new Map();
   private toolExecutionAnonCounts: Map<string, number> = new Map();
   private clientActive = true;
@@ -497,8 +498,7 @@ class SSESubscriptionManager {
     this.stopInactivityWatchdog();
     this.lastEventTime = Date.now();
 
-    // Electron IPC is more reliable so use a longer timeout
-    const timeoutMs = this.isElectron ? this.INACTIVITY_TIMEOUT_MS * 2 : this.INACTIVITY_TIMEOUT_MS;
+    const timeoutMs = this.isElectron ? 60000 : this.INACTIVITY_TIMEOUT_MS;
 
     this.inactivityWatchdogTimer = window.setInterval(() => {
       const timeSinceLastEvent = Date.now() - this.lastEventTime;
@@ -1020,10 +1020,12 @@ class SSESubscriptionManager {
           if (!isCurrentConnection()) return;
           if (done) {
             debugLog('✅ [SSEManager] Stream ended');
-            this.scheduleReconnect();
+            this.scheduleReconnect({ transientTunnel: true });
             break;
           }
 
+          // SSE comments are keepalives too: an idle chat is still connected.
+          if (value?.byteLength) this.lastEventTime = Date.now();
           buffer += decoder.decode(value, { stream: true });
           const segments = buffer.split(/\r?\n\r?\n/);
           buffer = segments.pop() || '';
@@ -1083,7 +1085,9 @@ class SSESubscriptionManager {
         }
         this.isConnecting = false;
         if (this.isClientActive()) {
-          this.scheduleReconnect({ transientTunnel: transientTunnelFailure });
+          this.scheduleReconnect({
+            transientTunnel: transientTunnelFailure || this.isTransientStreamLoadFailure(error),
+          });
         } else {
           this.updateConnectionState('disconnected');
         }

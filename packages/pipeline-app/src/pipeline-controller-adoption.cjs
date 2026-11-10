@@ -4,7 +4,7 @@
 function createAutomaticControllerAdoption({supervisor,initialCandidate,installedRuntime,onError=()=>{},intervalMs=60000}){
  if(!supervisor||typeof initialCandidate!=='function'||!Number.isSafeInteger(intervalMs)||intervalMs<30000||intervalMs>3600000)throw Error('Bounded controller adoption configuration required');
  let stopped=false,timer,current,lastInstalledCheck=0,lastError='',status={phase:'idle'};
- function report(message,cause){status={...status,error:message};if(lastError!==message){lastError=message;onError(cause===undefined?Error(message):Object.assign(Error(message),{cause}));}}
+ function report(message,cause){status={...status,error:message};if(lastError!==message){lastError=message;const failure=Error(message);if(cause instanceof Error)failure.stack+='\nCaused by: '+cause.stack;onError(failure);}}
  async function reconcile(){
   if(stopped)return;
   if(installedRuntime){

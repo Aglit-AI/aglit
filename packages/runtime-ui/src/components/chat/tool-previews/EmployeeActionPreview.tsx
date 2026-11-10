@@ -33,25 +33,22 @@ export function readEmployeeActionResult(value: unknown, depth = 0): RecordValue
   const meta = record(data._meta);
   const reference = record(data.employeeTask) ?? record(meta?.employeeTask);
   const employee = record(reference?.employee);
-  for (const candidate of [employee?.result, data.structuredContent, meta?.result, data.result]) {
+  for (const candidate of [employee?.result, data.structuredContent, meta?.result, data.result, data.text]) {
     const decoded = readEmployeeActionResult(candidate, depth + 1);
     if (decoded) return decoded;
   }
-  if (
-    typeof data.action === 'string' ||
-    'task' in data ||
-    'run' in data ||
-    'tasks' in data ||
-    'runs' in data ||
-    'approvals' in data ||
-    'capacity' in data
-  )
-    return data;
   for (const block of records(data.content)) {
     if (block.type !== 'text') continue;
     const decoded = readEmployeeActionResult(block.text, depth + 1);
     if (decoded) return decoded;
   }
+  if (
+    typeof data.action === 'string' ||
+    typeof data.success === 'boolean' ||
+    ['task', 'run', 'tasks', 'runs', 'approvals', 'pending_approvals', 'capacity',
+      'employees', 'teammates', 'agents', 'summaries', 'matches', 'conversation'].some(key => key in data)
+  )
+    return data;
   return null;
 }
 
@@ -136,6 +133,18 @@ export function EmployeeActionPreview({
       detail: taskSummary(task),
     });
   }
+  const chats = [...records(data?.summaries), ...records(data?.matches), ...records([data?.conversation])];
+  for (const chat of chats.slice(0, 8)) {
+    rows.push({
+      title: text(chat.title) ?? 'Codex chat',
+      detail: [text(chat.executionStatus), shortText(chat.preview ?? chat.excerpt)].filter(Boolean).join(' · '),
+    });
+  }
+  const people = [...records([data?.self]), ...records(data?.employees), ...records(data?.teammates), ...records(data?.agents)];
+  for (const person of people.filter(person => !record(person.capacity)).slice(0, 8)) {
+    const name = text(person.name) ?? text(person.employee_name) ?? text(person.displayName);
+    if (name) rows.push({ title: name });
+  }
   const task = record(data?.task);
   if (task) rows.push({ title: taskTitle(task), detail: taskSummary(task) });
   const runs = [...records(data?.runs), ...records([data?.run])].slice(0, 8);
@@ -178,9 +187,12 @@ export function EmployeeActionPreview({
   const summary = readableToolSummary(data) ?? readableToolSummary(result);
   const paged = data?.has_more === true || data?.hasMore === true;
   const partial = data?.partial === true;
+  const chatResultsIncomplete = data?.paginationConsistent === false || records(data?.incomplete).length > 0;
   const empty = Array.isArray(data?.tasks)
     ? 'No matching employee tasks.'
-    : Array.isArray(data?.runs)
+    : Array.isArray(data?.summaries) || Array.isArray(data?.matches)
+      ? 'No matching employee chats.'
+      : Array.isArray(data?.runs)
       ? 'No employee runs reported.'
       : Array.isArray(data?.approvals ?? data?.pending_approvals)
         ? 'No pending approvals.'
@@ -202,10 +214,14 @@ export function EmployeeActionPreview({
               : 'Employee result details unavailable.')}
         </p>
       ) : null}
-      {partial ? (
+      {partial && !chatResultsIncomplete ? (
         <p className="text-muted-foreground">Partial results; some employees are unavailable.</p>
       ) : null}
-      {paged ||
+      {chatResultsIncomplete ? (
+        <p className="text-muted-foreground">Some employee chat results could not be verified.</p>
+      ) : null}
+      {paged ? <p className="text-muted-foreground">More results are available on the next page.</p> : null}
+      {chats.length > 8 || people.length > 8 ||
       records(data?.tasks).length > 8 ||
       records(data?.runs).length > 8 ||
       records(data?.approvals ?? data?.pending_approvals).length > 8 ? (

@@ -5,7 +5,7 @@ import type { MobileSharedCodexModels, SharedCodexTokens } from './mobileSharedC
 import { getRemoteSurfaceHostUrl, REMOTE_ACCESS_API_URL } from '../config/mobileRuntimeConfig';
 import { describeMobileSshAccess } from './mobileSsh';
 import { dispatchToolCall, type ToolCatalogue } from '@aglit-ai/runtime-api/provider/tools';
-import { buildEmployeeSystemPrompt, visibleUserMessage } from '@aglit-ai/runtime-api/provider/prompt';
+import { buildEmployeeSystemPrompt, visibleUserMessage, formatTeamDeviceContext } from '@aglit-ai/runtime-api/provider/prompt';
 import { runCodexTurn, createCodexTurnEventBroker } from '@aglit-ai/runtime-api/provider/codex-turn';
 import { CodexAdapter, type CodexUserInputRequest, type CodexUserInputResponse } from '@aglit-ai/runtime-api/provider/codex-adapter';
 import { readCodexModelCatalog } from '@aglit-ai/runtime-api/provider/codex-model-catalog';
@@ -306,6 +306,7 @@ export class MobileCodexAdapter {
   private releaseVoiceEvents?: () => void;
   releaseVoice() { this.releaseVoiceEvents?.(); this.releaseVoiceEvents = undefined; }
   private readonly harness = new CodexAdapter((method, params, onLateResult) => connection.request(method, params, onLateResult));
+  private teamDeviceContext = '';
   private thread: { id: string; model: string; assistant: string; tools: boolean; generation: number; catalogue: ToolCatalogue } | null = null;
   constructor(
     private readonly execute: (input: ExecuteOnDeviceComputerToolInput, signal: AbortSignal, execution?: MobileComputerExecution, toolExecutionId?: string, riskScore?: number) => Promise<{ text: string }>,
@@ -748,6 +749,9 @@ export class MobileCodexAdapter {
   private async prepareThread(model: string, assistant: string, signal: AbortSignal, visible: boolean, systemPrompt = '', timing?: MobileTurnTiming) {
     await connection.open();
     const generation = connection.generation, provider = connection.provider;
+    this.teamDeviceContext = visible && this.session?.employeeTool
+      ? formatTeamDeviceContext(await this.session.employeeTool.promptContext(signal)) : '';
+    throwIfMobileAborted(signal);
     const models = await this.models();
     if (generation !== connection.generation || provider !== connection.provider) throw new Error('Provider account changed');
     // Both platforms use the same exact account catalog selection. Provider
@@ -776,7 +780,7 @@ export class MobileCodexAdapter {
       const todoTools = this.session?.todoTool ? [{ type: 'function', name: 'p1_todo', description: 'Manage this chat’s saved todos. request_json: {action:"add",items:["Outcome"]}, {action:"view",statusFilter?:"pending"|"in_progress"|"completed"|"not_possible"|"unresolved"|"resolved"}, or {action:"mark_done",todoId,completionSummary,proof:{toolExecutionId,caption?}}. Completion requires an earlier successful source tool in this chat. Cancel with cancelledType (not_possible/no_longer_needed/error/other) and cancelledReason instead of summary/proof. Keep blocked work open.', inputSchema: toolInputSchema }] : [];
       const currentManagerContract = visible && this.session?.employeeTool
         ? '\nCurrent native manager tool contract (older persisted tool descriptions may omit these actions):\n' +
-          this.session.employeeTool.description +
+          this.session.employeeTool.description + '\n' + this.teamDeviceContext +
           '\nUse the current actions above even when an older aglit.p1_employee description only lists chat operations. ' +
           'If its saved catalogue is incomplete, call mini_computer.local_tool with request_json encoding ' +
           '{action:"session_tool",tool:"p1_employee",arguments:{...}}. Include the assessed x_aglit_ai_risk_score ' +
@@ -848,6 +852,7 @@ export class MobileCodexAdapter {
     const memoryBackend=this.session?.employeeTool?.sharedModels?.memories??this.selection?.().sharedModels?.memories;
     return runCodexTurn<MobileProviderEvent>({
       harness: this.harness, threadId, clientUserMessageId: this.session?.clientMessageId, ...mode, signal,
+      ...(this.teamDeviceContext ? { additionalContext: { aglit_team_devices: { kind: 'application', value: this.teamDeviceContext } } } : {}),
       timeoutMs: MOBILE_TOOL_APPROVAL_TIMEOUT_MS + 120000,
       subscribe: receive => mode.observeTurnId
         ? connection.subscribeVoiceTurn(threadId, mode.observeTurnId, receive) : connection.subscribe(receive),

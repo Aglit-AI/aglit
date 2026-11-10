@@ -15,7 +15,7 @@ export function NativeUserInputCard({ request, onAnswer }: Props) {
   const complete = request.questions.every(question => answers[question.id]?.trim());
   if (answered) return null;
   return (
-    <form data-testid="native-user-input-card" className="chat-message-agent-bubble my-2 space-y-4 rounded-xl border p-3"
+    <form data-testid="native-user-input-card" className="my-3 min-w-0 space-y-4 rounded-2xl border border-neutral-200 bg-white p-4 text-neutral-900"
       onSubmit={event => {
         event.preventDefault();
         if (!complete || sending) return;
@@ -33,19 +33,19 @@ export function NativeUserInputCard({ request, onAnswer }: Props) {
           <legend className="text-xs font-semibold">{question.header}</legend>
           <p className="whitespace-pre-wrap text-sm">{question.question}</p>
           {question.options?.map(option => (
-            <label key={option.label} className="flex cursor-pointer items-start gap-2 rounded-lg border px-3 py-2 text-sm">
-              <input type="radio" name={question.id} value={option.label}
+            <label key={option.label} className={`flex min-h-11 cursor-pointer items-start gap-3 rounded-xl border px-3 py-3 text-sm transition-colors focus-within:ring-2 focus-within:ring-neutral-400 ${answers[question.id] === option.label ? 'border-neutral-900 bg-neutral-50' : 'border-neutral-200 bg-white hover:bg-neutral-50'}`}>
+              <input type="radio" className="mt-0.5 h-4 w-4 shrink-0 accent-neutral-950" name={question.id} value={option.label}
                 checked={answers[question.id] === option.label}
                 onChange={() => setAnswers(previous => ({ ...previous, [question.id]: option.label }))} />
               <span><span className="font-medium">{option.label}</span>
-                {option.description ? <span className="block text-xs opacity-70">{option.description}</span> : null}</span>
+                {option.description ? <span className="block text-xs text-neutral-600">{option.description}</span> : null}</span>
             </label>
           ))}
           {!question.options?.length || question.isOther ? (
             <label className="block space-y-1 text-xs">
               <span>{question.options?.length ? 'Other answer' : 'Your answer'}</span>
               <input type={question.isSecret ? 'password' : 'text'} autoComplete="off"
-                className="w-full rounded-lg border bg-transparent px-3 py-2 text-sm"
+                className="min-h-11 w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-base text-neutral-950 outline-none focus:border-neutral-950 focus:ring-2 focus:ring-neutral-950/20"
                 value={question.options?.some(option => option.label === answers[question.id]) ? '' : answers[question.id] ?? ''}
                 onChange={event => setAnswers(previous => ({ ...previous, [question.id]: event.target.value }))} />
             </label>
@@ -54,7 +54,7 @@ export function NativeUserInputCard({ request, onAnswer }: Props) {
       ))}
       {error ? <p role="alert" className="text-xs text-red-600">{error}</p> : null}
       <button type="submit" disabled={!complete || sending}
-        className="rounded-lg bg-neutral-950 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">
+        className="min-h-11 rounded-full bg-neutral-950 px-5 py-2.5 text-sm font-semibold text-white outline-none focus-visible:ring-2 focus-visible:ring-neutral-400 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-40">
         {sending ? 'Sending answer…' : 'Send answer'}
       </button>
     </form>

@@ -13,9 +13,12 @@ import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '@aglit-ai/runt
 
 import { ConversationSearchService } from '../../../../chat/conversation-search-service';
 import { ChatHistoryService } from '../../../../chat/chat-history-service';
+import { FileStorageManager } from '../../../../core/file-storage-manager';
+import { hydrateNativeConversation, listNativeEmployeeConversations, resolveNativeSessionHistory } from '../../../../provider/codex-session-history';
 import { getActiveProviderInvocations } from '../../../../chat/chat-orchestrator-service';
 import {
   buildActiveSessionStateMap,
+  serializeRecentConversationSummaries,
   type ConversationExecutionStatus,
 } from '@aglit-ai/runtime-api/node/conversations/recent-conversation-summary';
 import { DurableTaskRuntimeStore } from '../../../../../runtime/desktop-task-runtime';
@@ -625,9 +628,10 @@ export class ChatHistoryTool extends BaseTool {
     // Exhaustive switch ensures all actions are handled
     switch (action) {
       case 'list':
+        if (args.history_source === 'codex') return this.listCodexSessions(args, _context);
         return this.listSessions(args);
       case 'get':
-        return this.getSession(args);
+        return this.getSession(args, _context);
       case 'search':
         return this.searchSessions(args, _context);
       case 'rename':
@@ -648,6 +652,36 @@ export class ChatHistoryTool extends BaseTool {
         // TypeScript will error here if any ChatHistoryAction is not handled
         return assertNever(action);
     }
+  }
+
+  private async listCodexSessions(args: ChatListInput, context?: ToolExecutionContext): Promise<CallToolResult> {
+    const employeeId = context?.employeeId?.trim();
+    if (!employeeId || (args.employee_id && args.employee_id !== employeeId))
+      return this.createErrorResult('The authorized employee is required for native Codex history.');
+    const limit = Math.min(Math.max(Math.trunc(args.limit ?? 20), 1), 100);
+    const offset = args.offset ?? 0;
+    const page = await listNativeEmployeeConversations(container.resolve(FileStorageManager), employeeId, {
+      limit, offset, allowPartial: true, signal: context?.abortSignal,
+    });
+    const runs = await container.resolve(DurableTaskRuntimeStore).list(500);
+    const active = buildActiveSessionStateMap(getActiveProviderInvocations(), runs);
+    for (const conversation of page.conversations) {
+      const source = conversation.sessionContext?.nativeSourceSessionId;
+      const sourceState = typeof source === 'string' ? active.get(source) : undefined;
+      if (conversation.sessionContext?.nativeSelected && sourceState) active.set(conversation.id, sourceState);
+    }
+    const summaries = serializeRecentConversationSummaries(page.conversations, active);
+    return this.createSuccessResult({
+      action: 'list',
+      success: true,
+      summaries,
+      totalCount: page.totalCount,
+      totalCountExact: page.totalCountExact,
+      hasMore: page.hasMore,
+      ...(page.hasMore ? { nextOffset: offset + page.conversations.length } : {}),
+      ...(page.partial ? { partial: true } : {}),
+      lastScanTime: page.lastScanTime.toISOString(),
+    }, 'system', `Loaded ${summaries.length} Codex chat summaries.`);
   }
 
   private async listSessions(args: ChatListInput): Promise<CallToolResult> {
@@ -880,7 +914,7 @@ export class ChatHistoryTool extends BaseTool {
     );
   }
 
-  private async getSession(args: ChatGetInput): Promise<CallToolResult> {
+  private async getSession(args: ChatGetInput, context?: ToolExecutionContext): Promise<CallToolResult> {
     const sessionId = args.session_id;
     const employeeId = args.employee_id;
     const includeMessages =
@@ -907,7 +941,7 @@ export class ChatHistoryTool extends BaseTool {
       return this.createErrorResult('session_id and employee_id are required for get.');
     }
 
-    const conversation = await this.chatHistoryService.getConversationById(sessionId, employeeId, {
+    let conversation = await this.chatHistoryService.getConversationById(sessionId, employeeId, {
       includeMessages,
       includeToolExecutions,
       includeFullToolData,
@@ -916,6 +950,13 @@ export class ChatHistoryTool extends BaseTool {
       toolExecutionLimit,
       toolExecutionOffset,
     });
+    if (!conversation && context?.employeeId === employeeId) {
+      const storage = container.resolve(FileStorageManager);
+      const native = await resolveNativeSessionHistory(storage, sessionId, employeeId);
+      if (native) conversation = await hydrateNativeConversation(storage, {
+        id: sessionId, employeeId, messages: [], toolExecutions: [],
+      }, native, { includeMessages, messageLimit, messageOffset, messageCursor: args.message_cursor });
+    }
     if (!conversation) {
       return this.createErrorResult(`Session not found: ${sessionId}`);
     }

@@ -58,6 +58,16 @@ async function prepare(){
    'import.meta.env.VITE_PUBLIC_CHAT_BASE_URL':JSON.stringify(ORIGIN),'import.meta.env.VITE_APP_HOST':JSON.stringify(ORIGIN),'import.meta.env.VITE_DOMAIN_NAME':JSON.stringify('staging.aglit.ai'),'import.meta.env.VITE_APP_SCHEME':JSON.stringify('aglit-ai-staging'),'import.meta.env.VITE_GOOGLE_WEB_CLIENT_ID':JSON.stringify(registration.googleLoginWebClientId),'import.meta.env.VITE_APPLE_CLIENT_ID':JSON.stringify(registration.appleClientId)}}));
   const copy=spawnSync(process.execPath,[path.join(root,'packages/public-api/scripts/copy-chat-dist.cjs')],{cwd:root,stdio:'inherit',env:{...process.env,AGLIT_SKIP_DESKTOP_CHAT_BUILD:'1',AGLIT_REMOTE_ACCESS_SOURCE_DIST_DIR:renderer,AGLIT_REMOTE_ACCESS_DIST_DIR:path.join(artifact,'assets')}});
   if(copy.status!==0)throw Error('Staging renderer asset preparation failed');
+  // Serve the shared website at / and retain the trusted Console at /remote-access/.
+  const website=path.join(root,'packages/web-app');
+  const websiteEnv={...process.env,VITE_APP_HOST:ORIGIN+'/remote-access',VITE_PUBLIC_CHAT_BASE_URL:ORIGIN+'/remote-access',VITE_OAUTH_CALLBACK_ORIGIN:ORIGIN,VITE_CLI_INSTALL_COMMAND:'npm install -g @aglit-ai/cli@staging'};
+  const previousEnv=process.env;
+  try{
+   process.env=websiteEnv;
+   const websiteConfig=await loadConfigFromFile({command:'build',mode:'production'},path.join(website,'vite.config.ts'),undefined,'warn');
+   if(!websiteConfig)throw Error('Canonical website build configuration required');
+   await build(mergeConfig(websiteConfig.config,{root:website,configFile:false,envDir:false,build:{outDir:path.join(artifact,'website'),emptyOutDir:true,watch:null}}));
+  }finally{process.env=previousEnv;}
   for(const name of ['runtime.cjs','install.cjs'])fs.copyFileSync(path.join(__dirname,name),path.join(artifact,name));
   const files={};
   function inventory(dir){for(const e of fs.readdirSync(dir,{withFileTypes:true})){

@@ -1004,7 +1004,7 @@ export class RemoteAccessService extends EventEmitter {
   private async getRegisteredDeviceInfo(): Promise<RegisteredRemoteAccessDeviceInfo> {
     const deviceId = await this.getRegisteredDeviceId();
     const employee = await container.resolve<{ getInstalledEmployee(): Promise<{ name: string }> }>('EmployeeManagementService').getInstalledEmployee();
-    const info = await getDetailedDeviceInfo(employee.name);
+    const info = await getDetailedDeviceInfo(this.getDevelopmentEmployeeName() ?? employee.name);
     return {
       ...info,
       deviceId,
@@ -1801,6 +1801,17 @@ export class RemoteAccessService extends EventEmitter {
 
   private isTemporaryTunnelUrl(_url: string | null | undefined): boolean {
     return false;
+  }
+
+  getDevelopmentEmployeeName(): string | undefined {
+    const hostname = this.remoteInfraConfig.appHostname;
+    const environment = hostname === 'staging.aglit.ai' ? 'Staging' :
+      ['console.aglit.app', 'dev.aglit.ai'].includes(hostname) ? 'Dev' : undefined;
+    if (!environment) return;
+    const origin = this.privateEnvironmentOrigin();
+    if (!origin) return;
+    const machine = new URL(origin).hostname.split('.')[0];
+    return `${machine[0].toUpperCase()}${machine.slice(1)} (${environment})`;
   }
 
   private privateEnvironmentOrigin(): string | null {

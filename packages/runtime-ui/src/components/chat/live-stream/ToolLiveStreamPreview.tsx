@@ -16,7 +16,6 @@ import { fetchTextWithSignedHeaders } from '../../shared/SecureMedia';
 import { StreamFooter } from '../../shared/StreamFooter';
 import { ToolPillIcon } from '../shared/ToolPillIcon';
 import { useIsTimelineToolPreview } from '../tool-previews/TimelineToolPreviewContext';
-import { useToolPreviewFocus } from '../tool-previews/preview-focus';
 import { ToolPreviewHeader, useIsToolPreviewBody } from '../tools/components/ToolPreviewHeader';
 import { TerminalStreamView } from './LazyTerminalStreamView';
 import { isTerminalTranscriptPath } from './terminalAssetPath';
@@ -101,7 +100,6 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
   preferLiveStreamFrames = false,
   proofImagePath,
 }: ToolLiveStreamPreviewProps) {
-  const focusSavedTarget = useToolPreviewFocus();
   const { t } = useTypedTranslation();
   const isTimelinePreview = useIsTimelineToolPreview();
   const isArtifactBody = useIsToolPreviewBody();
@@ -721,7 +719,6 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
               assetId={displayFrameAssetId ?? undefined}
               alt={t('liveStream.preview.imageAlt')}
               dialogTitle={title}
-              onActivate={focusSavedTarget}
               className="h-full w-full select-none object-contain"
               style={maxHeight ? { maxHeight } : undefined}
               draggable={false}
@@ -769,7 +766,6 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
             src={proofImageSrc}
             alt={t('liveStream.preview.imageAlt')}
             dialogTitle={title}
-            onActivate={focusSavedTarget}
             className="h-full w-full select-none object-contain"
             style={maxHeight ? { maxHeight } : undefined}
             draggable={false}

@@ -78,8 +78,9 @@ export function useMobileComputers(accountId: string | null, automatic: boolean,
     if (accountId !== DEVICE_LOCAL_COMPUTER_SCOPE || !registry || !activeComputer.current) return;
     const original = activeComputer.current;
     const current = () => { if (scope.current !== accountScope || activeComputer.current !== original) throw new Error('Original phone employee changed'); };
+    const configured = await registry.isConfigured(original);
     current();
-    await registry.prepareDeviceLocalAdmission(original, nativeComputerIssuer(), current);
+    if (configured) await registry.prepareDeviceLocalAdmission(original, nativeComputerIssuer(), current);
   }, [registry, accountId, accountScope]);
   const automaticAccount = useRef<string | null>(null);
   const explicitSelection = useRef<object | null>(null);

@@ -34,13 +34,14 @@ function fixture(options = {}) {
       nlink: 1, isDirectory: () => file !== configPath, isFile: () => file === configPath,
       isSymbolicLink: () => false }; },
   };
-  const module = { exports: {} };
+  const module = { exports: {}, ...(options.parentMain ? { parent: { filename: options.parentMain } } : {}) };
   const mockRequire = Object.assign(id => {
     if (id === 'node:fs') return mockFs;
     if (id === 'electron') return { app: { isPackaged: options.packaged ?? false, getAppPath: () => appPath } };
     if (id === '../shared/computer-use-development.cjs') return { readComputerUseDevelopment: () => receipt };
     return require(id);
-  }, { main: options.missingMain ? undefined : { filename: options.main ?? nativeMain } });
+  }, { main: options.missingMain ? undefined : { filename: options.bootstrapMain ?? options.main ?? nativeMain },
+    cache: options.missingMain ? {} : { [options.main ?? nativeMain]: { filename: options.main ?? nativeMain } } });
   vm.runInNewContext(compiled, { module, exports: module.exports, require: mockRequire,
     __dirname: sourceDirectory, process: { env, argv: ['electron', options.argv ?? appPath],
       type: 'browser', platform: 'darwin', execPath: options.execPath ?? executable, getuid: () => 501 } });
@@ -74,3 +75,14 @@ for (const [label, options] of Object.entries({
     assert.equal(f.api.isSourceDevelopmentSdkRuntime(), false);
   });
 }
+
+test('loaded native main binds the manifest when require.main is its bootstrap', () => {
+  const f = fixture({ bootstrapMain: '/electron/default_app.asar/main.js' });
+  f.configure();
+  assert.equal(f.api.isSourceDevelopmentSdkRuntime(), true);
+});
+test('an unrelated loaded module cannot claim the manifest main', () => {
+  const f = fixture({ main: '/unrelated/main.js' });
+  f.configure();
+  assert.equal(f.api.isSourceDevelopmentSdkRuntime(), false);
+});

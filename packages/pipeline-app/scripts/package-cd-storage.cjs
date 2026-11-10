@@ -78,7 +78,7 @@ function assertCapacity(config) {
   try { return budget.assertBuildCapacity(config); }
   catch (error) { throw Object.assign(error, { capacityReason: error.capacityReason || 'inventory', packageCommandStarted: false }); }
 }
-async function run(command, args, options, config, beforeStart, onOutput, forwardOutput = true) {
+async function run(command, args, options, config, beforeStart, onOutput, forwardOutput = true, onSpawn) {
   if(typeof forwardOutput!=='boolean'||!forwardOutput&&typeof onOutput!=='function')throw Error('Private output capture requires its bounded consumer');
   if(onOutput!==undefined&&(typeof onOutput!=='function'||options.stdio!=='inherit'))throw Error('Command output capture requires an inherited terminal');
   let admission;
@@ -147,6 +147,7 @@ async function run(command, args, options, config, beforeStart, onOutput, forwar
       rejectCommand = reject;
       const terminal = options.stdio === 'inherit' ? terminalCapacityObserver() : null;
       child = spawn(command, args, { ...options, ...(terminal ? { stdio: ['inherit', 'pipe', 'pipe'] } : {}), detached: process.platform !== 'win32' });
+      if(onSpawn)child.once('spawn',()=>{try{onSpawn();}catch{console.error('Package command start receipt unavailable.');}});
       if (terminal) for (const name of ['stdout', 'stderr']) {
         child[name].on('data', bytes => {
           terminal.feed(name, bytes);

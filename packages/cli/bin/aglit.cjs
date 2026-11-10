@@ -258,11 +258,6 @@ async function main() {
     if (!values.name) throw Error('Provide --name to rename this computer');
     ui.result(await control('configure', { name: values.name })); ui.finish('Computer renamed'); return;
   }
-  if (command === 'console') { ui.result({ url: state.consoleUrl }); ui.finish('Console'); return; }
-  if (command === 'rename') {
-    if (!values.name) throw Error('Provide --name to rename this computer');
-    ui.result(await control('configure', { name: values.name })); ui.finish('Computer renamed'); return;
-  }
   if (command === 'team-enroll') {
     if (!values.team) throw Error('Provide --team TEAM_ID. Run once to request one code, then provide --codes-file with one computer ID and its code.');
     let codes = '{}';

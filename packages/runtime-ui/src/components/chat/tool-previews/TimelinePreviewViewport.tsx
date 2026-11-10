@@ -4,10 +4,9 @@ import type { ToolExecutionRecord } from '@aglit-ai/types';
 
 import { ToolDetailDialog } from '../ToolDetailDialog';
 import { TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_PX } from './TimelineToolPreviewContext';
-import { ToolExecutionPreviewFocusProvider, useToolPreviewFocus } from './preview-focus';
 
 /** One stable, non-interactive thumbnail with a keyboard-accessible detail action. */
-function TimelinePreviewViewportContent({
+export function TimelinePreviewViewport({
   children,
   execution,
   sessionId,
@@ -21,7 +20,6 @@ function TimelinePreviewViewportContent({
   className?: string;
 }) {
   const [isOpen, setIsOpen] = useState(false);
-  const focusSavedTarget = useToolPreviewFocus();
   const contentRef = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
@@ -84,12 +82,20 @@ function TimelinePreviewViewportContent({
         </div>
         <button
           type="button"
-          aria-label={focusSavedTarget ? "Focus saved target" : "Open larger tool preview"}
+          aria-label="Open larger tool preview"
           aria-haspopup="dialog"
           className="absolute inset-0 cursor-zoom-in rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-500"
           onClick={event => {
             event.stopPropagation();
-            if (focusSavedTarget) focusSavedTarget();
+            const images = contentRef.current?.querySelectorAll<HTMLButtonElement>(
+              'button[data-expandable-image]'
+            );
+            const image = event.detail === 0 ? images?.[0] : Array.from(images ?? []).find(button => {
+              const rect = button.getBoundingClientRect();
+              return event.clientX >= rect.left && event.clientX < rect.right &&
+                event.clientY >= rect.top && event.clientY < rect.bottom;
+            });
+            if (image) image.click();
             else if (onOpen) onOpen(execution);
             else setIsOpen(true);
           }}
@@ -103,15 +109,5 @@ function TimelinePreviewViewportContent({
         />
       )}
     </>
-  );
-}
-
-/** Activate the saved tool target directly from its thumbnail. */
-export function TimelinePreviewViewport(props: Parameters<typeof TimelinePreviewViewportContent>[0]) {
-  return (
-    <ToolExecutionPreviewFocusProvider execution={props.execution} sessionId={props.sessionId}
-      enabled={props.execution.result != null && props.execution.metadata?.isExecuting !== true}>
-      <TimelinePreviewViewportContent {...props} />
-    </ToolExecutionPreviewFocusProvider>
   );
 }

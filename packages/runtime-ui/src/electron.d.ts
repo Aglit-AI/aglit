@@ -4,6 +4,8 @@ import type { Message as _Message } from '@aglit-ai/types';
 import type { ScreenOverlayState } from '../../desktop-app/shared/native/screen-overlay';
 
 interface ElectronAPI {
+  devEmailSignIn?: (input: { email: string; code?: string } | null) =>
+    Promise<{ available: boolean; ok: boolean; message?: string }>;
   readonly runtimeApiBaseUrl?: string;
   nativeChatRead?: NativeChatReadBridge;
   platform?: string;

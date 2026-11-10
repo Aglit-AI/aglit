@@ -22,7 +22,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
     const data = await response.json() as { error?: string };
     if (current() && (response.status === 401 || response.status === 403)) root.replaceChildren();
     if (response.status === 401) throw Error('Sign in to manage your teams.');
-    if (!response.ok) throw Error(data.error || 'Unable to read team access. Refresh to retry.');
+    if (!response.ok) throw Error(data.error || 'Unable to load teams.');
     return data;
   };
   if (!createAccessClient) throw Error('Teams runtime API unavailable');

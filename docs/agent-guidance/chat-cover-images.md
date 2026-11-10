@@ -9,8 +9,11 @@ The existing `p1_system` `set_chat_title` action accepts optional `cover_image`:
 - Pass `null` to restore automatic previews.
 
 Keep the existing title when changing only the image. Cover selection does not
-create a task unless `createTask` is explicitly true. Image generation is a
-separate image-tool operation; selecting a cover does not start generation.
+create a task unless `createTask` is explicitly true. For substantial work, agents
+choose an inspected artifact or useful screenshot. When no suitable visual exists,
+they use an exposed image-generation capability to create a relevant cover, then
+save its returned current-chat asset URI. Generation still follows that capability's
+skill and approvals; selecting a cover alone does not start generation.
 
 The backend validates the same agent/session asset boundary used by proof media,
 rejects symlinks escaping that session, decodes the image and saves an immutable
@@ -19,7 +22,11 @@ URI; it never stores a remote URL or a host filesystem path. The queued config
 patch preserves concurrent title and settings updates.
 
 History projects `coverImageAssetUri` and uses it as `recentPreviewFramePath` for
-existing clients. Web and native mobile prefer the saved cover to tool frames.
+existing clients. Web and native mobile prefer the saved cover to tool frames. Without a saved cover,
+automatic previews use the latest updated session-owned visual stream, including
+browser and desktop captures. Sessions without usable stream snapshots fall back
+to validated tool evidence; native turns do not need the retired `respond_to_user`
+action to supply a thumbnail.
 Cached history re-reads the selected cover, including clears, while the existing
 session-title event triggers the usual history refresh. Images retain existing
 authenticated session-asset delivery; identifiers do not grant access.

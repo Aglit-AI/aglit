@@ -31,6 +31,9 @@ export interface SessionActivityState {
   canShowRunControls: boolean;
 }
 
+export const hasPendingNativeUserInput = (action: SessionPausedAction | null | undefined): boolean =>
+  action?.status === 'pending' && action.type === 'manual' && action.userInputRequest != null;
+
 export const deriveSessionActivityState = (
   entry: SessionActivityEntry | undefined,
   options?: { optimisticRunActive?: boolean }
@@ -47,6 +50,7 @@ export const deriveSessionActivityState = (
   const hasDurableStatus = hasDurableUnfinishedStatus || durableExecutionStatus === 'completed';
   const hasDurableCompletedStatus = durableExecutionStatus === 'completed';
   const hasLiveProviderProcess = entry?.providerProcessAlive === true && entry?.turnEnded !== true;
+  const awaitingUserMessage = entry?.awaitingUserMessage === true || hasPendingNativeUserInput(entry?.pausedAction);
   const isEnded =
     !hasLiveProviderProcess &&
     (hasDurableCompletedStatus || (!hasDurableUnfinishedStatus && entry?.status === 'ended'));
@@ -54,11 +58,12 @@ export const deriveSessionActivityState = (
     !hasLiveProviderProcess &&
     !isEnded &&
     (!hasDurableUnfinishedStatus || entry?.turnEnded === true) &&
-    entry?.awaitingUserMessage !== true &&
+    !awaitingUserMessage &&
     (entry?.status === 'stopped' || entry?.turnEnded === true);
   const isUnfinished = !isEnded && (hasDurableUnfinishedStatus || (!isStopped && Boolean(entry)));
   const hasActivePausedAction = isNativeApprovalPausedAction(entry?.pausedAction);
-  const isAwaitingUserMessage = !isStopped && !isEnded && entry?.awaitingUserMessage === true;
+  const isAwaitingUserMessage = !isStopped && !isEnded &&
+    awaitingUserMessage;
   const isNeedsAttention =
     durableExecutionStatus === 'blocked' ||
     isAwaitingUserMessage ||

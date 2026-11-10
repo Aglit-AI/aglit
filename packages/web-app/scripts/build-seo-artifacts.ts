@@ -36,7 +36,7 @@ const indexHtmlPath = path.resolve(distDir, 'index.html');
 
 const HOME_TITLE = `Aglit AI | ${productCopy.headline}`;
 const HOME_DESCRIPTION =
-  `${productCopy.headline} with Aglit AI, explicit approvals, scoped permissions, and local-first control.`;
+  `${productCopy.headline} with Aglit AI. Run agents across enrolled devices and take control with scoped permissions.`;
 const HOME_KEYWORDS =
   'secure computer agent, OpenClaw alternative, AI computer use, browser automation AI, terminal automation AI, desktop AI agent, AI agent security, agent approvals, scoped permissions, MCP agent';
 const HOME_CANONICAL_URL = 'https://aglit.ai/';

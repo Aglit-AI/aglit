@@ -48,7 +48,7 @@ export interface UserOAuthSession {
     email: string;
     firstName: string;
     lastName: string;
-    provider: 'google' | 'apple' | 'facebook' | 'x' | 'microsoft' | 'github' | 'oidc'; // First-factor SPI identities
+    provider: 'google' | 'apple' | 'facebook' | 'x' | 'microsoft' | 'github' | 'oidc' | 'email'; // First-factor SPI identities
     providerId: string;
   };
   tokens: {

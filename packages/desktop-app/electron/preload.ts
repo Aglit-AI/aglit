@@ -334,6 +334,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   accountServer: (input: import('../../host-setup-shared/src/account-server/controller').AccountServerAction) =>
     ipcRenderer.invoke('account-server:manage', input),
+  devEmailSignIn: (input: { email: string; code?: string } | null) =>
+    ipcRenderer.invoke('account-server:dev-email', input),
 
   // Generic IPC invoke method for UnifiedAPIService
   invoke: invokeElectronApi,

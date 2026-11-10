@@ -94,6 +94,19 @@ function createAssetResponder(directory,artifact,mime){
  };
 }
 
+function resolveStaticFile(artifact,pathname,req){
+ if(!['GET','HEAD'].includes(req.method))return null;
+ const relative=pathname.startsWith('/remote-access/')?pathname.slice('/remote-access/'.length):pathname.slice(1);
+ const file='assets/'+relative;
+ const nativeClient=new URL(req.url,ORIGIN).searchParams.get('client')==='mobile'||/Aglit-Mobile/i.test(String(req.headers['user-agent']||''));
+ if((pathname==='/'||pathname==='/index.html')&&!nativeClient&&artifact.files['website/index.html'])return 'website/index.html';
+ const websiteFile='website/'+pathname.slice(1);
+ if(!pathname.startsWith('/remote-access/')&&artifact.files[websiteFile]&&websiteFile!=='website/index.html')return websiteFile;
+ if(artifact.files[file]&&file!=='assets/index.html')return file;
+ if(pathname==='/'||pathname==='/index.html'||pathname==='/oauth/callback'||pathname==='/login'||pathname==='/account/server'||/^\/devices\/[0-9a-f-]{36}\/?$/.test(pathname)||pathname==='/remote-access'||pathname==='/remote-access/'||/^\/(?:devices\/[0-9a-f-]{36}\/)?(?:chats|tasks|pipelines|settings|agents|employees|setup)(?:\/[^.]*)?\/?$/.test(pathname))return 'assets/index.html';
+ return null;
+}
+
 async function start(directory,state=path.join(os.homedir(),'.aglit-ai/staging')){
  if(process.platform!=='darwin')throw Error('Initial staging host requires its original macOS launchd session');
  directory=fs.realpathSync(directory);state=path.resolve(state);
@@ -154,14 +167,6 @@ async function start(directory,state=path.join(os.homedir(),'.aglit-ai/staging')
   const headers={...req.headers,host:'staging.aglit.ai','x-forwarded-host':'staging.aglit.ai','x-forwarded-proto':'https'};
   delete headers.forwarded;delete headers['x-forwarded-port'];return headers;
  }
- function staticFile(pathname,req){
-  if(!['GET','HEAD'].includes(req.method))return null;
-  const relative=pathname.startsWith('/remote-access/')?pathname.slice('/remote-access/'.length):pathname.slice(1);
-  const file='assets/'+relative;
-  if(artifact.files[file]&&file!=='assets/index.html')return file;
-  if(pathname==='/'||pathname==='/index.html'||pathname==='/oauth/callback'||pathname==='/login'||pathname==='/account/server'||/^\/devices\/[0-9a-f-]{36}\/?$/.test(pathname)||pathname==='/remote-access'||pathname==='/remote-access/'||/^\/(?:devices\/[0-9a-f-]{36}\/)?(?:chats|tasks|pipelines|settings|agents|employees|setup)(?:\/[^.]*)?\/?$/.test(pathname))return 'assets/index.html';
-  return null;
- }
  const sendAsset=createAssetResponder(directory,artifact,mime);
  server=http.createServer(async(req,res)=>{
   try{
@@ -172,7 +177,7 @@ async function start(directory,state=path.join(os.homedir(),'.aglit-ai/staging')
    // Native transaction callbacks belong to the canonical API handler; ordinary
    // browser OAuth callbacks still load the trusted renderer. No auth is done here.
    const nativeCallback=pathname==='/oauth/callback'&&(new URL(req.url,ORIGIN).searchParams.get('state')?.startsWith('aglit-native.')||String(req.headers.cookie||'').includes('aglit_native_google='));
-   const file=nativeCallback?null:staticFile(pathname,req);
+   const file=nativeCallback?null:resolveStaticFile(artifact,pathname,req);
    if(file){await sendAsset(req,res,file);return;}
    const upstream=http.request({host:'127.0.0.1',port:58988,path:req.url,method:req.method,headers:proxyHeaders(req)},response=>{
     res.writeHead(response.statusCode||502,response.headers);response.pipe(res);
@@ -201,5 +206,5 @@ async function start(directory,state=path.join(os.homedir(),'.aglit-ai/staging')
  console.log('Staging qualification renderer and installed enterprise server ready: '+artifact.sourceSha);
  return {server,child,stop};
 }
-module.exports={start,manifestAt,privateJson,digest,createAssetResponder,ORIGIN};
+module.exports={start,manifestAt,privateJson,digest,createAssetResponder,resolveStaticFile,ORIGIN};
 if(require.main===module)start(process.argv[2]||path.join(os.homedir(),'.aglit-ai/staging/current')).catch(error=>{console.error(error.message);process.exitCode=1;});

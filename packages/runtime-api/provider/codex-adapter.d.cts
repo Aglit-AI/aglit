@@ -5,6 +5,9 @@ export type CodexRequest = (
 ) => Promise<any>;
 export type CodexTextInput = { type: 'text'; text: string; text_elements: [] };
 export function codexTextInput(text: string): CodexTextInput;
+/** null means the native turn completed before accepting this steer. Other failures are uncertain. */
+export function submitCodexFollowUp(harness: Pick<CodexAdapter, 'submit'>,
+  input: Parameters<CodexAdapter['submit']>[0]): Promise<any | null>;
 export class CodexAdapter {
   constructor(request: CodexRequest);
   openThread(options: {
@@ -42,3 +45,8 @@ export function resolveCodexUserInput(params: unknown, options: {
 }): Promise<CodexUserInputResponse>;
 export function validateCodexUserInputRequest(params: unknown, scope: { threadId: string; turnId: string }): CodexUserInputRequest;
 export function validateCodexUserInputResponse(request: CodexUserInputRequest, response: unknown): CodexUserInputResponse;
+export function codexUserInputHistory(request: CodexUserInputRequest, answers?: CodexUserInputResponse['answers']): {
+  role: 'assistant' | 'user'; content: string;
+  metadata: { source: string; excludeFromLLM: boolean; nativeUserInputItemId: string;
+    nativeThreadId: string; nativeTurnId: string; messageId: string };
+};

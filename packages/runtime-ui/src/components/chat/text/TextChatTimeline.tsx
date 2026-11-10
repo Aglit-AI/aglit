@@ -1,4 +1,3 @@
-import { ToolPreviewScopeContext } from '../tool-previews/ToolPreviewScopeContext';
 import {
   Fragment,
   type ReactNode,
@@ -899,10 +898,10 @@ export function buildTimelineItems(
           displayMessage = { ...displayMessage, content: nextContent };
         }
       }
-      if (displayMessage.role === 'assistant' && !includeHiddenMessages) {
-        if (!hasSeenDisplayUserMessage) {
-          return;
-        }
+      // A reopened page may start mid-turn with the user message on an older page.
+      if (displayMessage.role === 'assistant' && !includeHiddenMessages &&
+          !hasSeenDisplayUserMessage && !hasOlderMessages) {
+        return;
       }
       let messageText = resolveContentText(displayMessage.content).trim();
       if (displayMessage.role === 'user') {
@@ -1359,7 +1358,7 @@ export function buildTimelineItems(
   );
   const firstUserMs = sortedUserItems[0]?.timestamp.getTime();
   const toolsBeforeFirstUser = firstUserMs === undefined
-    ? []
+    ? (hasOlderMessages ? detachedTools : [])
     : detachedTools.filter(tool => resolveToolTimestamp(tool) < firstUserMs);
   if (toolsBeforeFirstUser.length > 0) {
     const fallbackThought = resolveFallbackToolThought(toolsBeforeFirstUser);
@@ -2469,11 +2468,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     filteredExamplePhrases ?? voiceSessionState?.textTimelineExamplePhrases ?? [];
   const analyticsSessionId = effectiveAnalyticsContext?.sessionId ?? session.id ?? sessionId;
   const analyticsEmployeeId = effectiveAnalyticsContext?.employeeId ?? session.employeeId ?? employeeId;
-  const toolPreviewScope = useMemo(() => {
-    const scopedSessionId = session.id ?? sessionId;
-    return scopedSessionId ? { employeeId: session.employeeId ?? employeeId, sessionId: scopedSessionId, deviceId } : null;
-  }, [session.id, session.employeeId, sessionId, employeeId, deviceId]);
-
   const trackTimelineEvent = useCallback(
     (eventName: string, params?: Record<string, unknown>) => {
       analyticsService.trackEvent(eventName, {
@@ -3897,6 +3891,9 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     if (!onLoadOlderHistory && !sessionId) {
       return;
     }
+    // Loading history expresses reading intent even when the current page fits.
+    // Pause before layout effects can follow the newly loaded page's tail.
+    pauseTimelineFollowing();
     trackTimelineEvent('chat_history_load_older_clicked');
 
     const container = scrollContainerRef.current;
@@ -3928,6 +3925,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     requestTextTimelineLoadOlderHistory,
     sessionId,
     trackTimelineEvent,
+    pauseTimelineFollowing,
   ]);
   const handleStreamPreviewOpen = useCallback(
     (streamId: string, frameTimestamp?: number | null) => {
@@ -4455,7 +4453,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   ) : null;
 
   return (
-    <ToolPreviewScopeContext.Provider value={toolPreviewScope}>
     <Fragment>
       <div
         ref={attachScrollContainer}
@@ -4576,6 +4573,5 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         />
       )}
     </Fragment>
-    </ToolPreviewScopeContext.Provider>
   );
 });

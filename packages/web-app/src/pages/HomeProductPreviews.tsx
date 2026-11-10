@@ -49,9 +49,9 @@ export const PRODUCT_SCENES: ProductScene[] = [
   {
     id: 'new-chat',
     preview: {src: desktopControls, alt: 'An expanded Aglit desktop stream with its typing, collapse, lock and audio controls.', width: 1920, height: 1200},
-    title: 'An agent with its own mini computer',
+    title: 'Control your enrolled devices',
     shortTitle: 'Computer work',
-    caption: 'Open the desktop stream, follow the work, and take over when you need to.',
+    caption: 'Open a live desktop stream and take over when you need to. Control enrolled iPhones and Android phones through the device viewer. Other hardware requires a compatible control interface that you can access and authorize.',
     mode: 'new-chat',
     visual: 'browser',
   },

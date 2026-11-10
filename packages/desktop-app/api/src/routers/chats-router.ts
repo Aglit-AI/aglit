@@ -1267,7 +1267,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       if (!nativeEmployeeId) throw new NativeHistoryAccessError('The installed employee is unavailable for native history');
       await assertNativeHistoryRequestAccess(req, storageManager, { employeeId: nativeEmployeeId });
       const result = await listNativeEmployeeConversations(storageManager, nativeEmployeeId, {
-        limit, offset, signal: cancellation.signal,
+        limit, offset, signal: cancellation.signal, allowPartial: true,
         ...(localScope ? { canReadSession: (sessionId: string, employeeId: string) => localScope.canReadSession(sessionId, employeeId) } : {}),
       });
 
@@ -1296,6 +1296,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         summaries,
         totalCount: result.totalCount,
         totalCountExact: result.totalCountExact,
+        ...(result.partial ? { partial: true } : {}),
         defaultSummaries: serializeRecentConversationSummaries([], activeSessionMap).filter(entry=>!localScope||localScope.canReadSession(entry.id,entry.employeeId)),
         lastScanTime: result.lastScanTime?.toISOString(),
         hasMore: result.hasMore,

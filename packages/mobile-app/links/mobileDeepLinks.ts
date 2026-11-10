@@ -1,8 +1,8 @@
 import {MOBILE_DEEP_LINK_SCHEME} from '../config/mobileAppIdentity';
 import { type ChatModeParam, isValidChatModeParam, parseTeamInvitationUrl } from '@aglit-ai/types';
 
-const AGLIT_DEEP_LINK_PREFIXES = ['aglit-ai://', 'aglit-ai-dev://', 'aglit-ai-staging://'];
 const PRIMARY_DEEP_LINK_SCHEME = MOBILE_DEEP_LINK_SCHEME;
+const AGLIT_DEEP_LINK_SCHEMES = new Set(['aglit-ai:', 'aglit-ai-dev:', 'aglit-ai-staging:', `${PRIMARY_DEEP_LINK_SCHEME}:`]);
 
 export const DEFAULT_VOICE_CHAT_MODE: ChatModeParam = 'voice';
 export const DEFAULT_TEXT_CHAT_MODE: ChatModeParam = 'chat';
@@ -22,7 +22,7 @@ const parseNativeAglitUrl = (
 ): { host: string; pathParts: string[]; queryParams: Record<string, string> } | null => {
   try {
     const parsed = new URL(url);
-    if (!['aglit-ai:', 'aglit-ai-dev:', 'aglit-ai-staging:'].includes(parsed.protocol) || parsed.username || parsed.password || parsed.port) {
+    if (!AGLIT_DEEP_LINK_SCHEMES.has(parsed.protocol) || parsed.username || parsed.password || parsed.port) {
       return null;
     }
     const queryParams: Record<string, string> = {};
@@ -86,10 +86,6 @@ export function parseDeepLink(url: string): DeepLinkTarget {
   const teamId = parseTeamInvitationUrl(url);
   if (teamId) return { type: 'invitation', teamId };
   try {
-    if (!AGLIT_DEEP_LINK_PREFIXES.some(prefix => url.startsWith(prefix))) {
-      return null;
-    }
-
     const parsed = parseNativeAglitUrl(url);
     if (!parsed) {
       return null;

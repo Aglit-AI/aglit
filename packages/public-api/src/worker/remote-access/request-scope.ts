@@ -162,7 +162,8 @@ export const resolveRemoteRouteInputs = (
     return first;
   };
   const queryDevice = query(["deviceId", "device_id"], devices);
-  const queryWorkspace = query(["workspaceId", "workspace_id"], workspaces);
+  if (url.searchParams.has('workspaceId') || url.searchParams.has('workspace_id'))
+    throw new InvalidRemoteRequestScope();
   let pathDevice: string | null = null,
     pathWorkspace: string | null = null,
     pathAgent: string | null = null;
@@ -285,7 +286,6 @@ export const resolveRemoteRouteInputs = (
     target: Object.freeze({
       deviceId: explicitDevice || cookieDevice,
       workspaceId:
-        queryWorkspace ||
         params?.workspaceId ||
         pathWorkspace ||
         headerWorkspace?.trim() ||

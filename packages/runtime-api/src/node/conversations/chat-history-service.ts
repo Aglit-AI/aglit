@@ -4064,28 +4064,13 @@ ${toolsList}
     sessionPath: string,
     options?: { allowToolUseFallback?: boolean }
   ): Promise<string | undefined> {
-    if (options?.allowToolUseFallback !== false) {
-      const toolProofFramePath = await this.resolveRecentPreviewFramePathFromToolUse(sessionPath);
-      if (toolProofFramePath) {
-        return toolProofFramePath;
-      }
-    }
-    const streams = Object.values(liveStreamSnapshots);
+    // Explicit covers are handled by the caller. Automatic previews follow the latest
+    // session-owned visual stream, including browser and desktop captures.
+    const streams = Object.values(liveStreamSnapshots).sort(
+      (a, b) => (a.updatedAt ?? a.timestamp ?? 0) - (b.updatedAt ?? b.timestamp ?? 0)
+    );
     for (let index = streams.length - 1; index >= 0; index -= 1) {
       const stream = streams[index];
-      const normalizedAppId =
-        typeof stream.appId === 'string' ? stream.appId.trim().toLowerCase() : '';
-      const isBrowserStream =
-        normalizedAppId === 'browser' ||
-        (typeof stream.tabId === 'string' && stream.tabId.trim().length > 0) ||
-        (typeof stream.tabUrl === 'string' && stream.tabUrl.trim().length > 0) ||
-        (typeof stream.url === 'string' && stream.url.trim().length > 0);
-      // Browser and full-desktop frames are transient navigation context. They commonly show a
-      // readiness page, blank tab, or whichever app happened to own OS focus at the end of a turn.
-      // Keep those frames in their live/tool surfaces instead of making them durable chat art.
-      if (isBrowserStream || normalizedAppId === 'desktop') {
-        continue;
-      }
       const rawFramePath = getLatestVisualFramePathFromLiveStream(stream) ?? undefined;
       const validatedFramePath = await this.resolveValidatedRecentPreviewFramePath(
         rawFramePath,
@@ -4095,7 +4080,9 @@ ${toolsList}
         return validatedFramePath;
       }
     }
-    return undefined;
+    return options?.allowToolUseFallback !== false
+      ? this.resolveRecentPreviewFramePathFromToolUse(sessionPath)
+      : undefined;
   }
 
   private async resolveRecentPreviewFramePathFromToolUse(
@@ -4138,6 +4125,8 @@ ${toolsList}
 
       return (
         extractToolProofFramePath(responseMeta) ??
+        extractToolProofFramePath(asRecord(response?.structuredContent)) ??
+        extractToolProofFramePath(asRecord(result?.structuredContent)) ??
         extractToolProofFramePath(responseMetaResult) ??
         extractToolProofFramePath(responseMetadata) ??
         extractToolProofFramePath(responseResult) ??
@@ -4217,11 +4206,15 @@ ${toolsList}
       }
     }
 
-    // Do not promote an arbitrary tool frame into the conversation thumbnail. Browser and
-    // desktop tools routinely capture incidental pages (for example a readiness tab) that are
-    // useful in the tool timeline but are not a user-selected completion proof. When no explicit
-    // proof or respond_to_user proof reference exists, let the caller consider its session-scoped
-    // live-stream fallback instead.
+    // Native turns do not emit respond_to_user. Sessions without a stream snapshot
+    // can still use their latest validated capture from the bounded audit scan.
+    for (const { parsed } of parsedEntries) {
+      const framePath = await this.resolveValidatedRecentPreviewFramePath(
+        getCandidatePath(parsed),
+        sessionPath
+      );
+      if (framePath) return framePath;
+    }
     return undefined;
   }
 

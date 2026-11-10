@@ -3,7 +3,8 @@ import { EmployeeStreamThumbnail } from '../components/aglit/EmployeeStreamThumb
 import { useCodexVoiceAvailability } from '../hooks/useCodexVoiceAvailability';
 import { isMobileNativeRuntimeView, isPrivateNativeRuntimeView, mobileNativeRuntimeBridge, mobileNativeRuntimeDeviceId, mobileNativeRuntimeVoiceAvailable } from '../api/private-native-runtime';
 import { resolvedRemoteAssistantId } from '../utils/remoteAssistantReadiness';
-import { focusLiveStreamPreviewTarget } from '../components/chat/tool-previews/preview-focus';
+import { ActivityStreamDialog } from '@/components/chat/dialog/ActivityStreamDialog';
+import { openStreamAuditTarget } from '@/components/chat/multi-chat/streamAuditNavigation';
 import type { RemoteHeaderDeviceOption } from '@/components/aglit/RemoteDeviceSelector';
 import { RemoteEmployeeSelector } from '@/components/aglit/RemoteEmployeeSelector';
 import { EmployeePageHeader } from '@/components/aglit/EmployeePageHeader';
@@ -2479,50 +2480,70 @@ export const NewChatPage = React.memo(function NewChatPage() {
       streamSessionId,
     ]
   );
+  const [streamAudit, setStreamAudit] = React.useState<{
+    stream: LiveStream;
+    sessionId: string | null;
+    deviceId: typeof selectedLiveStreamDeviceId;
+  } | null>(null);
+  const streamTileOpenRequest = React.useRef(0);
+  React.useEffect(() => {
+    setStreamAudit(null);
+    return () => { streamTileOpenRequest.current += 1; };
+  }, [selectedLiveStreamDeviceId, stableSessionLaunchEmployeeId, streamSessionId]);
   const handleSelectLiveStreamTile = React.useCallback(
     (streamId: string, requestedSessionId?: string | null) => {
+      const request = ++streamTileOpenRequest.current;
       setParticipantDesktopOpenScope(null);
-      const selectedStream = liveStreams.find(stream => stream.streamId === streamId) ?? null;
+      setStreamAudit(null);
+      const selectedStream = liveStreams.find(
+        stream => stream.streamId === streamId &&
+          (!requestedSessionId || !stream.sessionId || stream.sessionId === requestedSessionId)
+      ) ?? null;
       const targetSessionId =
         requestedSessionId?.trim() || selectedStream?.sessionId?.trim() || streamSessionId;
-      if (selectedStream &&
-          (isAppLikeLiveStream(selectedStream) || isBrowserLikeLiveStream(selectedStream))) {
-        // Picker tiles retain exact native stream bindings, including secondary
-        // approval windows. Reuse the same checked, device-scoped activation as
-        // saved previews instead of rebinding the app's arbitrary main window.
-        void focusLiveStreamPreviewTarget({
-          stream: selectedStream,
-          employeeId: stableSessionLaunchEmployeeId,
-          sessionId: targetSessionId,
-          deviceId: selectedLiveStreamDeviceId,
-        }).then(focused => {
-          if (!focused) throw new Error('Selected stream has no exact focus target.');
-        }).catch(error => {
-          console.warn('[NewChatPage] Failed to focus selected stream target:', error);
-          showError('Unable to focus that window. Select it again to retry.');
-        });
-        if (isAppLikeLiveStream(selectedStream)) {
-          if (desktopLiveStream) {
-            handleFocusLiveStream(
-              desktopLiveStream.sessionId?.trim() || targetSessionId,
-              desktopLiveStream.streamId,
-              { requestRetry: false }
-            );
-          }
+      if (selectedStream) {
+        const openAudit = () => {
+          if (streamTileOpenRequest.current !== request) return;
+          setStreamAudit({
+            stream: selectedStream,
+            sessionId: targetSessionId,
+            deviceId: selectedLiveStreamDeviceId,
+          });
+        };
+        if (isAppLikeLiveStream(selectedStream) || isBrowserLikeLiveStream(selectedStream)) {
+          void openStreamAuditTarget({
+            stream: selectedStream,
+            employeeId: stableSessionLaunchEmployeeId,
+            sessionId: targetSessionId,
+            deviceId: selectedLiveStreamDeviceId,
+            onFocused: () => {
+              if (streamTileOpenRequest.current !== request) return;
+              if (desktopLiveStream?.status === 'running') {
+                handleFocusLiveStream(
+                  desktopLiveStream.sessionId?.trim() || targetSessionId,
+                  desktopLiveStream.streamId,
+                  { requestRetry: false }
+                );
+              } else {
+                openAudit();
+              }
+            },
+            onOpenAudit: openAudit,
+          });
+          return;
+        }
+        if (isDesktopLiveStream(selectedStream) && selectedStream.status !== 'running') {
+          openAudit();
           return;
         }
       }
-      handleFocusLiveStream(targetSessionId, streamId, {
-        requestRetry:
-          isBrowserLikeLiveStream(selectedStream) || isAppLikeLiveStream(selectedStream),
-      });
+      handleFocusLiveStream(targetSessionId, streamId, { requestRetry: false });
     },
     [
       desktopLiveStream,
-      selectedLiveStreamDeviceId,
-      showError,
       handleFocusLiveStream,
       liveStreams,
+      selectedLiveStreamDeviceId,
       stableSessionLaunchEmployeeId,
       streamSessionId,
     ]
@@ -4094,10 +4115,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
         return;
       }
 
-      // Clear the controlled composer before any session or overlay work so the
-      // submitted text disappears as soon as the user sends it. If launching
-      // fails, restore only when the user has not started a new draft.
-      setDraft('');
       const restoreSubmittedDraft = () => {
         if (!effectiveDraft) {
           return;
@@ -4124,6 +4141,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         ) {
           return;
         }
+        setDraft('');
         setLaunchingText(true);
         let launchHandedOff = false;
         try {
@@ -4652,12 +4670,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
     activeChatSessionId || (pendingSubmission && !pendingSubmission.windowed)
   );
   React.useEffect(() => {
-    if (!activeChatSessionId || routeView !== 'chat') return;
+    if (!activeChatSessionId || routeView !== 'chat' || isMobileEmbeddedNewChat) return;
     const frame = window.requestAnimationFrame(() => {
       chatDrawerElementRef.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [activeChatSessionId, routeView]);
+  }, [activeChatSessionId, routeView, isMobileEmbeddedNewChat]);
   const handleChatPanelResizePointerDown = React.useCallback(
     (event: React.PointerEvent<HTMLButtonElement>) => {
       if (typeof window === 'undefined' || !rightChatPanelOpen) return;
@@ -5086,6 +5104,16 @@ export const NewChatPage = React.memo(function NewChatPage() {
       }`}
       style={usesWindowsDragRegions ? undefined : { WebkitAppRegion: 'no-drag' } as React.CSSProperties}
     >
+      {streamAudit && streamAudit.deviceId === selectedLiveStreamDeviceId ? (
+        <ActivityStreamDialog
+          isOpen
+          stream={streamAudit.stream}
+          sessionId={streamAudit.sessionId}
+          employeeId={stableSessionLaunchEmployeeId}
+          deviceId={streamAudit.deviceId}
+          onClose={() => setStreamAudit(null)}
+        />
+      ) : null}
       <div className="aglit-new-chat-grain pointer-events-none fixed inset-0" />
       <div
         className={`aglit-new-chat-main-shell relative z-20 flex h-full min-h-0 w-full flex-col ${
@@ -5149,18 +5177,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 } as React.CSSProperties
               }
             >
-              {activeChatSessionId && shouldShowConcreteChatRuntimeLoading ? (
+              {activeChatSessionId && shouldShowConcreteChatRuntimeLoading && !localSubmittedTurn ? (
                 <div
                   className="pointer-events-none absolute inset-0 z-40 flex h-full min-h-0 bg-transparent"
                   role="status"
                   aria-live="polite"
                 >
-                  {localSubmittedTurn ? (
-                    <NewChatSubmissionPreview submission={localSubmittedTurn} />
-                  ) : (
-                    <EmployeeLoadingState
-                    />
-                  )}
+                  <EmployeeLoadingState />
                 </div>
               ) : null}
               {showVmStreamStage && <div
@@ -5351,7 +5374,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
               <aside
                 ref={chatDrawerElementRef}
                 className={`aglit-new-chat-drawer absolute inset-0 z-30 h-full w-full rounded-[12px] border-0 bg-white shadow-none sm:rounded-[20px] ${
-                  rightChatPanelOpen ? 'transition-all duration-300 ease-out' : ''
+                  rightChatPanelOpen && !isMobileEmbeddedNewChat ? 'transition-all duration-300 ease-out' : ''
                 } ${
                   rightChatPanelOpen
                     ? 'translate-x-0 opacity-100'
@@ -5376,7 +5399,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
                       <NewChatSubmissionPreview submission={localSubmittedTurn} />
                     ) : undefined}
                     onLocalSubmissionResolved={localSubmittedTurn
-                      ? () => releaseSubmissionHandoff(localSubmittedTurn)
+                      ? () => {
+                          mountedConcreteChatRuntimeSessionRef.current = activeChatSessionId;
+                          releaseSubmissionHandoff(localSubmittedTurn);
+                        }
                       : undefined}
                     initialSurface={isCompactStreamViewport ? undefined : 'desktop'}
                     publicStreamSessionIdOverride={

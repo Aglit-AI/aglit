@@ -60,7 +60,7 @@ export async function requestPrivateDevice(deps: {
   identity(): Promise<{ ownerId: string; email: string; token: string; sessionId?: string }>;
   assertDevice(deviceId: string): Promise<void>;
   enrollment?(client: { clientInstanceId: string; signingPublicKey: string; encryptionPublicKey: string }): Promise<RemoteClientEnrollment | null>;
-  routeParameters?: { employeeId: string; workspaceId?: string };
+  routeParameters?: { employeeId: string };
 }, operation: 'getModelEndpointCatalog' | 'getModelEndpointCredential' | 'proxyModelResponses' | 'openSshTunnel' | 'closeSshTunnel' | 'exchangeFolderSync' | 'listAgents' | 'executeAgentTool' | 'codexMemoryBackend' | 'publishCodexMemorySnapshot', body: unknown, signal?: AbortSignal, authentication?: { challenge_id?: string; code?: string }): Promise<Response> {
   let route: string;
   if (operation === 'exchangeFolderSync' || operation === 'executeAgentTool') {
@@ -201,11 +201,9 @@ export async function requestPrivateDevice(deps: {
   completePhase('reauthorize'); waitingPhase = 'send';
   const target = url(route);
   // These are routing context only; the destination's consolidated middleware
-  // independently authenticates the original employee and workspace owner.
-  for (const key of ['employeeId', 'workspaceId'] as const) {
-    const value = deps.routeParameters?.[key];
-    if (value) target.searchParams.set(key, value);
-  }
+  // independently authenticates the original employee and device owner.
+  if (deps.routeParameters?.employeeId)
+    target.searchParams.set('employeeId', deps.routeParameters.employeeId);
   const encryption = { privateKeyBase64: Buffer.from(ecdh.getPrivateKey().toString('hex').padStart(64, '0'), 'hex').toString('base64'), serverPublicKeyBase64: auth.serverEncryptionPublicKey };
   const method = operation === 'listAgents' ? 'GET' : 'POST';
   const prepared = (method === 'GET' ? prepareSignedRemoteSessionRequest : prepareEncryptedRemoteSessionRequest)(body, {

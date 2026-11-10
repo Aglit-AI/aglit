@@ -26,7 +26,7 @@ export function useCodexVoiceAvailability(provider: string | null | undefined, n
         if (alive) { failures = 0; setCapability({scope,available}); }
       } catch {
         if (alive) {
-          setCapability({scope,available:false});
+          // A failed read says nothing about the last confirmed capability in this scope.
           // Retry read-only discovery after a transient update/auth transport error.
           // This is bounded, cancelled on scope change, and never replays a mutation.
           if (failures < 3) retry = setTimeout(refresh,[1000,3000,10000][failures++]);

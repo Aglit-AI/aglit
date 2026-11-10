@@ -23,6 +23,7 @@ const {createPipelineHistoryIndex}=require('./device-pipeline-history-index.cjs'
 const {createPipelineControls,isIdleUnavailableRun,isIdleApprovalRun,retireIdleRun}=require('./device-pipeline-controls.cjs');
 const nativeStorage = require('../scripts/package-cd-storage.cjs');
 const {createExternalNodeService}=require('./device-pipeline-external.cjs');
+const {runnerWaitReason}=require('./pipeline-controller-protocol.cjs');
 const {releaseInputs,affectsRelease}=require('../../../scripts/deploy/package-release-inputs.cjs');
 const MAX_REPOSITORIES = 64, MAX_PIPELINES = 512, MAX_HISTORY = 1000;
 const terminal = new Set(['succeeded','failed','interrupted','superseded']);
@@ -536,6 +537,9 @@ function createDevicePipelineService(options = {}) {
         try {
           const receipt=admitWorkflowAcceptance(run,command,attempt,await options.agentAdapter.poll(clone(attempt.task)));
           if (!receipt) continue;
+          const scope=attempt.notificationScope;
+          if(scope&&attempt.task.deviceId===scope.deviceId&&attempt.task.ownerEmail===scope.ownerEmail)
+            external().observeLocalExecutionNotification(attempt.id,scope,command.key,attempt.kind,receipt);
           retainResult(run,attempt,receipt);
           if(receipt.task)attempt.task=receipt.task;
           if(receipt.log){const file=path.join(attemptDirectory(run,attempt),'log.json'),snapshot=read(file,{chunks:[],complete:false,truncated:false}),text=String(receipt.log).slice(0,4095);
@@ -558,6 +562,8 @@ function createDevicePipelineService(options = {}) {
       } else {
         const receipt=read(path.join(attemptDirectory(run,attempt),'receipt.json'),null);
         if (receipt && receipt.token!==attempt.token) {command.status=attempt.status='interrupted';attempt.error='Command receipt ownership mismatch';continue;}
+        if(receipt&&attempt.notificationScope)
+          external().observeLocalExecutionNotification(attempt.id,attempt.notificationScope,command.key,attempt.kind,receipt);
         if(receipt?.status==='running')retainResult(run,attempt,receipt);
         if(receipt?.status==='waiting'&&receipt.closureConfirmed!==true){command.status=attempt.status='interrupted';attempt.error='Native admission closure is unconfirmed';}
         else if(receipt?.status==='waiting'&&receipt.executionStarted===true&&receipt.exitCode===0&&receipt.result){retainResult(run,attempt,receipt);command.status=attempt.status='pending';attempt.closureConfirmed=true;attempt.exitCode=0;attempt.completedAt=receipt.completedAt;command.waitReason=attempt.resultPreview||'Waiting for external progress';command.capacityRetryAt=Date.now()+300000;}
@@ -582,7 +588,7 @@ function createDevicePipelineService(options = {}) {
     if(node.employeeId||options.executionAdapter?.requiresRemote){
       if(!options.executionAdapter?.requiresRemote){command.waitReason='Registered employee runner resolution unavailable';return;}
       try { remote=await options.executionAdapter.requiresRemote({pipelineId:run.pipelineId,node:clone(node)})||remote; }
-      catch { command.waitReason='Original registered employee runner unavailable';command.admissionNotStarted=true;return; }
+      catch (error) { command.waitReason=runnerWaitReason(error)??'Original registered employee runner unavailable';command.admissionNotStarted=true;return; }
     }
     if(remote && !options.executionAdapter){command.waitReason='Required native runner unavailable';return;}
     if(!remote && node.agent && !options.agentAdapter){command.waitReason='Agent task runtime unavailable';return;}
@@ -633,6 +639,10 @@ function createDevicePipelineService(options = {}) {
           if(manifest.scripts?.[node.command]!==run.scriptDefinitions[node.command])throw Error('Admitted package script changed; select the new repository commit in a new run');}
       }
       if(!remote&&options.executionAdapter?.requiresRemote&&await options.executionAdapter.requiresRemote({pipelineId:run.pipelineId,node:clone(node)}))throw Error('Original registered runner changed before execution');
+      if(!remote&&options.agentAdapter?.getExecutionNotificationScope){
+        try{attempt.notificationScope=await options.agentAdapter.getExecutionNotificationScope();}catch{/* Notifications never gate local execution. */}
+        if(attempt.notificationScope)saveRun(run);
+      }
       if(state.controllerDrain){command.attempts.pop();command.status='pending';command.waitReason='Pipeline controller is updating';saveRun(run);return;}
       if (attempt.kind==='agent') {
         admissionStarted=true;
@@ -959,7 +969,8 @@ function createDevicePipelineService(options = {}) {
       save();return safePublicPipeline(value);
     }),
     listRepositories:()=>readOnly(()=>({repositories:Object.values(state.repositories).map(({directory,...record})=>clone(record))})),
-    listPipelines:()=>readOnly(()=>({pipelines:Object.values(state.pipelines).map(safePublicPipeline)})),
+    listPipelines:scope=>readOnly(()=>({pipelines:Object.values(state.pipelines).map(safePublicPipeline),
+      ...(scope?{runnerActivity:external().listRunnerActivity(scope)}:{})})),
     getPipeline:id=>readOnly(()=>safePublicPipeline(pipeline(id))),
     listRuns:(id,{limit=50,before}={})=>readOnly(()=>{pipeline(id);if(!Number.isInteger(limit)||limit<1||limit>100)throw Error('Invalid run limit');const {ids,hasMore}=historyIndex.list(id,{limit,before});return {runs:ids.map(runId=>publicRun(getRunRecord(id,runId))),hasMore,...(ids.length?{nextCursor:ids.at(-1)}:{})};}),
     getRun:(id,runId)=>readOnly(()=>{pipeline(id);return publicRun(getRunRecord(id,runId));}),
@@ -995,5 +1006,5 @@ function validateLogSnapshot(value){
   let previous=-1;for(const chunk of value.chunks){if(!chunk||!Number.isSafeInteger(chunk.sequence)||chunk.sequence<=previous||!['stdout','stderr'].includes(chunk.stream)||typeof chunk.text!=='string'||chunk.text.length>4096)throw Error('Invalid native command log chunk');previous=chunk.sequence;}
   if(!value.available&&(value.chunks.length||value.complete))throw Error('Unavailable native logs cannot claim completion');return clone({available:value.available,chunks:value.chunks,complete:value.complete,truncated:value.truncated});
 }
-function projectRun(run,repositoryUrl){const {buildDirectory,cacheDirectory,scriptDefinitions,sourcePaths,...value}=run;const output=clone(value);output.targetMetadata=pipelineTargetMetadata({config:run.config,repositoryUrl,packagePath:run.packagePath,sourceCommit:run.sourceCommit});for(const command of output.commands){delete command.resourceRepair;for(const attempt of command.attempts){delete attempt.token;delete attempt.supervisorPid;delete attempt.execution;}}return output;}
+function projectRun(run,repositoryUrl){const {buildDirectory,cacheDirectory,scriptDefinitions,sourcePaths,...value}=run;const output=clone(value);output.targetMetadata=pipelineTargetMetadata({config:run.config,repositoryUrl,packagePath:run.packagePath,sourceCommit:run.sourceCommit});for(const command of output.commands){delete command.resourceRepair;for(const attempt of command.attempts){delete attempt.token;delete attempt.supervisorPid;delete attempt.execution;delete attempt.notificationScope;}}return output;}
 module.exports={createDevicePipelineService,validateRepositoryUrl:repositoryUrl,repositoryIdentity};

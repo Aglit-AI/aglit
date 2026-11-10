@@ -1,8 +1,8 @@
 import { useTypedTranslation } from '@/i18n';
 
-import { memo, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 
-import { AuthenticationDialogHeader } from '@aglit-ai/shared-ui';
+import { AuthenticationDialogHeader, CompanyEmailLoginDialog } from '@aglit-ai/shared-ui';
 import { Dialog } from '../Dialog';
 
 interface SettingsLoginDialogProps {
@@ -16,6 +16,7 @@ interface SettingsLoginDialogProps {
   onFacebookSignIn: () => void | Promise<void>;
   onAppleSignIn: () => void | Promise<void>;
   onMicrosoftSignIn: () => void | Promise<void>;
+  onEmailSignIn?: () => void | Promise<void>;
 }
 
 export const SettingsLoginDialog = memo(function SettingsLoginDialog({
@@ -29,11 +30,45 @@ export const SettingsLoginDialog = memo(function SettingsLoginDialog({
   onFacebookSignIn,
   onAppleSignIn,
   onMicrosoftSignIn,
+  onEmailSignIn,
 }: SettingsLoginDialogProps) {
   const { t } = useTypedTranslation();
   const enabled = (provider: 'google' | 'apple' | 'facebook' | 'x' | 'microsoft') => !enabledProviders || enabledProviders.includes(provider);
   const showMicrosoftSignIn = false;
   const [signInError, setSignInError] = useState<string | null>(null);
+  const [emailAvailable, setEmailAvailable] = useState(false);
+  const [emailOpen, setEmailOpen] = useState(false);
+  useEffect(() => {
+    if (!isOpen || !onEmailSignIn) return;
+    let active = true;
+    void window.electronAPI?.devEmailSignIn?.(null).then(result => {
+      if (active) setEmailAvailable(result.available);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [isOpen, onEmailSignIn]);
+
+  if (isOpen && emailOpen && window.electronAPI?.devEmailSignIn) {
+    const signIn = window.electronAPI.devEmailSignIn;
+    return (
+      <Dialog isOpen zIndex={zIndex} variant="chromeless" maxWidth="sm"
+        showCloseButton={false} onClose={() => setEmailOpen(false)}>
+        <CompanyEmailLoginDialog
+          isOpen
+          title="Sign in with email"
+          emailPromptText="Enter your email to receive a one-time verification code."
+          emailPlaceholder="name@example.com"
+          showCloseButton
+          onRequestCode={email => signIn({ email })}
+          onVerifyCode={(email, code) => signIn({ email, code })}
+          onClose={() => setEmailOpen(false)}
+          onSuccess={() => {
+            setEmailOpen(false);
+            void onEmailSignIn?.();
+          }}
+        />
+      </Dialog>
+    );
+  }
   const startSignIn = async (action: () => void | Promise<void>) => {
     setSignInError(null);
     try { await action(); }
@@ -56,6 +91,12 @@ export const SettingsLoginDialog = memo(function SettingsLoginDialog({
         <AuthenticationDialogHeader title="Sign in or sign up" description="Continue with one of your accounts." onClose={onClose} />
         <div className="space-y-3 px-8 pb-8">
         {signInError ? <p role="alert" className="text-sm text-red-700">{signInError}</p> : null}
+        {emailAvailable && onEmailSignIn ? (
+          <button type="button" onClick={() => setEmailOpen(true)}
+            className="w-full rounded-lg border border-neutral-200 px-4 py-2.5 text-sm font-semibold">
+            Continue with email
+          </button>
+        ) : null}
         {enabled('google') ? (
         <button
           type="button"

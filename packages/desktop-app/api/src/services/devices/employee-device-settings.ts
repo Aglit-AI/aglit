@@ -3,7 +3,7 @@ import { FileStorageManager } from '../core/file-storage-manager';
 import type { ToolExecutionContext } from '../tool/tool-provider-types';
 import { customerPhoneScope } from './customer-phone-scope';
 import { SystemSettingsService } from '../system-settings-service';
-import { attachAgentDevice, detachAgentDevice, getAgentDeviceSettings, getAgentAssignedDevices, registerAgentDevice } from './agent-device-settings';
+import { attachAgentDevice, detachAgentDevice, getAgentDeviceSettings, getAgentAssignedDevices, registerAgentDevice, setAgentDeviceDescription } from './agent-device-settings';
 
 import { listDeviceInterfaces } from './app-device-surfaces';
 
@@ -24,6 +24,12 @@ export async function employeeDeviceSettings(args: Record<string, unknown>, cont
     }]};
   if (args.action === 'list_device_interfaces')
     return {success:true, action:args.action, interfaces:await listDeviceInterfaces(local.scope)};
+  if (args.action === 'set_device_description') {
+    const deviceId = args.device_id as string;
+    const description = await setAgentDeviceDescription(storage, local.scope, local.loadAssignments,
+      local.registry, deviceId, args.description as string);
+    return { success: true, action: args.action, device_id: deviceId, description };
+  }
   const inventory = args.action === 'register_device'
     ? await registerAgentDevice(storage, local.scope, local.loadAssignments, args, local.registry)
     : args.action === 'discover_devices'

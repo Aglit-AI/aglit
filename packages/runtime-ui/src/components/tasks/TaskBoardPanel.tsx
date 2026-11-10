@@ -748,6 +748,7 @@ export function TaskBoardPanel({
   agentName = 'Aglit AI',
   focusedTaskId,
   onTaskClick,
+  onTaskSettings,
   summaries: summariesOverride,
   dependencySummaries: dependencySummariesOverride,
   issueKeyBySummaryId: providedIssueKeyBySummaryId,
@@ -1378,7 +1379,7 @@ export function TaskBoardPanel({
                         tabIndex={0}
                         onClick={() => onTaskClick?.(summary)}
                         onKeyDown={event => {
-                          if (event.key === 'Enter' || event.key === ' ') {
+                          if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
                             event.preventDefault();
                             onTaskClick?.(summary);
                           }
@@ -1426,6 +1427,20 @@ export function TaskBoardPanel({
                               ) : (
                                 <Play className="h-3.5 w-3.5" />
                               )}
+                            </button>
+                          ) : null}
+                          {onTaskSettings && taskActionId ? (
+                            <button
+                              type="button"
+                              aria-label={`Task settings for ${displayTitle}`}
+                              title="Task settings"
+                              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-neutral-200 bg-white text-neutral-600 hover:bg-neutral-50"
+                              onClick={event => {
+                                event.stopPropagation();
+                                onTaskSettings(summary);
+                              }}
+                            >
+                              <Settings2 className="h-3.5 w-3.5" aria-hidden="true" />
                             </button>
                           ) : null}
                         </div>

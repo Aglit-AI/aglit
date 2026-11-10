@@ -7,7 +7,7 @@ import type { CodexHistoryOwner } from '@aglit-ai/runtime-api/provider/codex-his
 import { SUPPORTED_REALTIME_VOICES } from '@aglit-ai/types';
 import type { CodexRuntimeTools } from './codex-runtime-tools';
 import { codexAmbientTurnContext, type CodexAmbientContext } from './codex-native-ambient-context';
-import { CodexAdapter, codexTextInput, resolveCodexUserInput } from '@aglit-ai/runtime-api/provider/codex-adapter';
+import { CodexAdapter, codexTextInput, resolveCodexUserInput, submitCodexFollowUp } from '@aglit-ai/runtime-api/provider/codex-adapter';
 import { ProviderRpc, type ProviderRpcMessage as RpcMessage } from '@aglit-ai/runtime-api/provider/rpc';
 import { CODEX_LIFECYCLE_HOOK_FILENAME, drainCodexLifecycleHooks, writeCodexLifecycleHook } from './codex-native-lifecycle-hooks';
 import { spawn } from 'child_process';
@@ -801,13 +801,23 @@ export class CodexNativeConversation {
         }
         this.submitted.set(key, entry.message);
         try {
-          const response = await this.harness.submit({
+          const submission = {
             threadId: this.threadId!,
             turnId: activeTurnId,
             clientUserMessageId: key,
             ...codexAmbientTurnContext(this.options.input.ambientContext),
             input: [codexTextInput(entry.message)],
-          });
+          };
+          let response = await submitCodexFollowUp(this.harness, submission);
+          if (response === null) {
+            if (this.stopped) return;
+            // The shared runtime proved the completed turn rejected this input.
+            // Retain its identity and before-send boundary when starting the next
+            // turn on the same original thread. Never retry uncertain failures.
+            response = await this.harness.submit({ ...submission, turnId: null });
+            this.turnId = response.turn.id;
+            this.pendingTurnCompletion = false;
+          }
           // This response acknowledges enqueueing only. Do not remove the outbox record
           // until item/completed confirms the exact native user message.
           if (!activeTurnId) this.turnId = response.turn.id;

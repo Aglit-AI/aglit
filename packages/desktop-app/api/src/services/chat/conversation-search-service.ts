@@ -9,7 +9,11 @@ export type { SearchResult } from '@aglit-ai/runtime-api/node/conversations/conv
 const resolveSearchWorkerPath = (): string => {
   const workerName = 'conversation-search-worker.js';
   const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
+  const developmentDist = process.env.NODE_ENV !== 'production' && process.env.AGLIT_ELECTRON_DIST_DIR?.trim();
   const candidates = [
+    ...(developmentDist && path.isAbsolute(developmentDist)
+      ? [path.join(developmentDist, 'desktop-app', 'electron', workerName)]
+      : []),
     path.join(__dirname, workerName),
     path.resolve(__dirname, '../../../../dist-electron/desktop-app/electron', workerName),
     path.resolve(__dirname, '..', 'api', 'src', 'services', 'chat', workerName),

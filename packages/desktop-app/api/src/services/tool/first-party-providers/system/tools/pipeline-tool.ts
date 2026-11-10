@@ -47,7 +47,8 @@ export class PipelineTool extends BaseTool {
       const service = getDevicePipelineRuntime();
       let result: unknown;
       switch (action) {
-        case 'list': result = { ...await service.listPipelines(), ...await service.listRepositories(),
+        case 'list': result = { ...await service.listPipelines(canManage ? { deviceId, ownerId: owner.ownerId } : undefined),
+          ...await service.listRepositories(),
           deviceId, permissions: { manage: canManage } }; break;
         case 'get': result = await service.getPipeline(args.pipelineId); break;
         case 'list_runs': result = await service.listRuns(args.pipelineId,

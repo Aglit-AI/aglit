@@ -6,6 +6,7 @@ import { pathToFileURL } from 'url';
 import { Worker } from 'worker_threads';
 import type { OpenAutomationCapture, OpenAutomationNativeCall } from './open-automation-evidence';
 import { OPEN_COMPUTER_WORKER_SOURCE } from './open-computer-use-worker';
+import { createOpenComputerPeer } from './open-computer-use-peer';
 import openComputerRelease from '../../../../scripts/utils/open-computer-use-release.json';
 import {openComputerAgentSocket,closeOpenComputerAgent} from './open-computer-use-native-lifecycle';
 
@@ -17,7 +18,7 @@ type Invocation = {id:string;employeeId:string;sessionId:string;signal?:AbortSig
 type Session = {agentSocket?:string;executable:string;worker:Worker;child:ChildProcessWithoutNullStreams;peer:Peer;initialized:Promise<unknown>;
   queue:Promise<unknown>;nativeQueue:Promise<unknown>;queued:number;closed:boolean;closing?:Promise<void>;active?:Invocation;idle?:NodeJS.Timeout};
 const record=(value:unknown):Value=>value&&typeof value==='object'&&!Array.isArray(value)?value as Value:{};
-const importModule=new Function('specifier','return import(specifier)') as (specifier:string)=>Promise<any>;
+
 
 /** Resolve the exact published dependency or explicit packaged resource. No
  * proprietary plugin cache, PATH search, helper installation or automatic repair. */
@@ -58,12 +59,11 @@ export class OpenComputerUseService {
   private async create(key:string):Promise<Session>{
     if(this.sessions.size+this.opening.size>=8)throw Error('Computer runtime capacity reached; close an idle session.');
     const assets=resolveOpenComputerUseAssets();
-    const {JsonLinePeer}=await importModule(pathToFileURL(assets.repl).href);
     const namespace=randomUUID();
     const child=spawn(assets.executable,['mcp'],{cwd:assets.root,windowsHide:true,stdio:['pipe','pipe','pipe'],env:{...process.env,
       OPEN_COMPUTER_USE_IMAGE_FORMAT:'png',OPEN_COMPUTER_USE_ACTION_READ_BACK:'0',
       OPEN_COMPUTER_USE_AGENT_SOCKET_NAMESPACE:namespace,OPEN_COMPUTER_USE_ALLOW_GLOBAL_POINTER_FALLBACKS:'0',OPEN_COMPUTER_USE_VIRTUAL_DISPLAY_ENABLED:'false'}});
-    const peer:Peer=new JsonLinePeer({child}); // Injected child disables automatic reopen/replay.
+    const peer:Peer=createOpenComputerPeer(pathToFileURL(assets.repl).href,child);
     const worker=new Worker(OPEN_COMPUTER_WORKER_SOURCE,{eval:true,workerData:{replUrl:pathToFileURL(assets.repl).href}});
     const session:Session={agentSocket:openComputerAgentSocket(namespace),executable:assets.executable,worker,child,peer,initialized:peer.initialize(),queue:Promise.resolve(),nativeQueue:Promise.resolve(),queued:0,closed:false};
     session.initialized.catch(()=>{});this.sessions.set(key,session);

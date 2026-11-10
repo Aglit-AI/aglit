@@ -63,8 +63,9 @@ export const dedupeSessionMessages = (
   const indexByIdentity = new Map<string, number>();
   messages.forEach((message, index) => {
     getMessageIdentityKeys(message).forEach(identity => {
-      const existingIndex = indexByIdentity.get(identity);
-      if (existingIndex === undefined) indexByIdentity.set(identity, index);
+      const scopedIdentity = `${message.role}:${identity}`;
+      const existingIndex = indexByIdentity.get(scopedIdentity);
+      if (existingIndex === undefined) indexByIdentity.set(scopedIdentity, index);
       else union(existingIndex, index);
     });
   });
@@ -80,5 +81,27 @@ export const dedupeSessionMessages = (
       orderedRoots.push(root);
     }
   });
-  return orderedRoots.map(root => mergedByRoot.get(root)!);
+  // Apply the same exact-occurrence fallback as live delivery after resolving
+  // explicit aliases. Never union through a legacy row: it must not bridge two
+  // distinct provider items that happen to share their text and timestamp.
+  const result: SessionMessage[] = [];
+  const indicesByOccurrence = new Map<string, number[]>();
+  for (const root of orderedRoots) {
+    const message = mergedByRoot.get(root)!;
+    const occurrence = JSON.stringify([
+      message.role,
+      new Date(message.timestamp).getTime(),
+      message.content,
+    ]);
+    const candidates = indicesByOccurrence.get(occurrence) ?? [];
+    const duplicateIndex = candidates.find(index => isSameSessionMessage(result[index]!, message));
+    if (duplicateIndex !== undefined) {
+      result[duplicateIndex] = mergeDuplicate(result[duplicateIndex]!, message);
+    } else {
+      candidates.push(result.length);
+      indicesByOccurrence.set(occurrence, candidates);
+      result.push(message);
+    }
+  }
+  return result;
 };

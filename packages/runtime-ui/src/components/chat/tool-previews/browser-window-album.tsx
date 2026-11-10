@@ -1,6 +1,6 @@
 import { type ReactNode, memo, useState } from 'react';
 
-import { SecureImage } from '../../shared/SecureMedia';
+import { ExpandableSecureImage } from '../../shared/ExpandableSecureMedia';
 import { ToolPreviewHeader } from '../tools/components/ToolPreviewHeader';
 
 export type BrowserAlbumItem = {
@@ -35,14 +35,11 @@ const AlbumTile = memo(({ item }: { item: BrowserAlbumItem }) => {
                 : 'aspect-[16/10] overflow-hidden bg-neutral-200'
             }
           >
-            <SecureImage
+            <ExpandableSecureImage
               src={src}
               alt={item.title || 'Browser window'}
-              className={
-                isTabStrip
-                  ? 'h-full w-full object-cover object-top'
-                  : 'h-full w-full object-cover object-top'
-              }
+              containerClassName="h-full w-full"
+              className="h-full w-full object-cover object-top"
               onError={() => setFailedSrc(src)}
             />
           </div>

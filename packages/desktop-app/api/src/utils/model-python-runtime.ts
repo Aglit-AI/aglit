@@ -110,7 +110,8 @@ async function provision(venv: string): Promise<string> {
   }
   await run(python, ['-I', '-c', 'import ssl, venv'], signal);
   privateDirectory(venvRoot);
-  await run(python, ['-I', '-m', 'venv', venvRoot], signal);
+  // Profile moves can leave absolute interpreter links in an invalid venv.
+  await run(python, ['-I', '-m', 'venv', '--clear', venvRoot], signal);
   await run(venv, ['-I', '-m', 'pip', '--isolated', 'install', '--quiet', '--disable-pip-version-check',
     '--no-cache-dir', '--only-binary=:all:', '--require-hashes', '-r', requirementsPath], signal);
   await run(venv, ['-I', '-c', 'import litellm'], signal);

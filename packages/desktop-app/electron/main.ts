@@ -9012,6 +9012,13 @@ async function initializeServices() {
       // Account bootstrap is available before a chat/session exists, only to the
       // same owned product frame admitted for native local presentation.
       ipcMain.removeHandler('account-server:manage');
+      ipcMain.removeHandler('account-server:dev-email');
+      ipcMain.handle('account-server:dev-email', async (event: IpcMainInvokeEvent, input: unknown) => {
+        if (!event.senderFrame || !isOwnedLocalProductFrame(event.sender, event.senderFrame))
+          throw Error('Email sign-in requires the local Aglit window.');
+        const { localDevEmailSignIn } = await import('../api/src/services/user/account-server-service');
+        return localDevEmailSignIn(container.resolve(FileStorageManager), input);
+      });
       ipcMain.handle('account-server:manage', async (event: IpcMainInvokeEvent, input: unknown) => {
         if (!event.senderFrame || !isOwnedLocalProductFrame(event.sender, event.senderFrame))
           throw new Error('Account server setup requires the local Aglit window.');
@@ -11172,7 +11179,7 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
   mainWindow.on('close', (event: any) => {
     observeSourceQuitLifecycle('main-window-close', event);
     if (
-      (isComputerUse() || process.platform === 'darwin' || (process.platform === 'win32' && statusTray !== null)) &&
+      process.platform === 'darwin' &&
       !app.isQuitting
     ) {
       logMacDockState('mainWindow:close:before-hide');
@@ -11685,7 +11692,7 @@ if (shouldRunRuntimeSupervisor) {
       }
       servicesInitialized = true;
       initializeMiniComputerCli();
-      initializeRemoteSecurityWindow(container.resolve(RemoteSessionService));
+      initializeRemoteSecurityWindow(container.resolve(RemoteSessionService), path.join(__dirname, 'remote-security-preload.js'));
       initializeComputerUse({
         permissions: getComputerUsePermissionStatus,
         windowVisible: () => Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()),
@@ -12675,7 +12682,7 @@ if (shouldStartElectronApp) {
       }
       if (response.status === 409 && result.requestId === ordinaryQuitAttempt?.requestId) {
         ordinaryQuitAttempt = null;
-        await inform('Aglit is finishing work before quitting.', 'Try Quit again after tasks and device connections have finished.');
+        stopLocalUserQuit();
         return;
       }
       throw new Error('Original Quit outcome is unconfirmed');

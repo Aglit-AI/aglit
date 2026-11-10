@@ -163,6 +163,7 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv, DeploymentEnv {
   SUBSCRIPTION_REGISTRY: KVNamespace;
   PUSH_DEVICES: KVNamespace;
   ENVIRONMENT: string;
+  AGLIT_DEV_WITH_PUBLIC_API?: string;
   GOOGLE_LOGIN_CLIENT_ID?: string;
   GOOGLE_LOGIN_CLIENT_SECRET?: string;
   GOOGLE_LOGIN_IOS_CLIENT_ID?: string;
@@ -3460,7 +3461,10 @@ app.post('/auth/email/verify-code', async c => {
     let user = await userService.getUserByEmail(normalizedEmail);
     if (user?.provider === 'oidc') return c.json({error:'explicit_account_link_required'},409);
     if (!user) {
-      if (!await accountLoginAllowed(c.env, normalizedEmail))
+      // The local Dev API has an isolated account store. A verified email can
+      // create its first account there without a team invitation.
+      const localDev = c.env.ENVIRONMENT === 'development' && c.env.AGLIT_DEV_WITH_PUBLIC_API === '1';
+      if (!localDev && !await accountLoginAllowed(c.env, normalizedEmail))
         return c.json({ error: 'Invitation required', message: 'Your email was verified. You need an invitation to create an Aglit account.' }, 403);
       const names = deriveEmailLoginNames(normalizedEmail);
       const createResult = await userService.createUser(
@@ -3502,6 +3506,7 @@ app.post('/auth/email/verify-code', async c => {
         sessionId: authService.toSessionCookieValue(session),
         csrfToken: session.csrfToken,
         refreshToken: emailRefresh.refreshToken,
+        expiresAt: session.expiresAt,
         message: 'User authenticated successfully',
         authMethod: 'email_code',
       },

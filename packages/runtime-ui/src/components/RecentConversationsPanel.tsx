@@ -1,4 +1,5 @@
 import { isCustomerHostGuestView } from '../api/customer-host-transport';
+import { hasPendingNativeUserInput } from '../stores/sessionActivityState';
 import { isMobileNativeRuntimeView } from '../api/private-native-runtime';
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { useTypedTranslation } from '@/i18n';
@@ -76,6 +77,7 @@ import { PendingApprovalsButton } from './chat/PendingApprovalsButton';
 import { ActiveChatIndicator } from './chat/multi-chat/ActiveChatIndicator';
 import { ChatStarButton } from './chat/shared/ChatStarButton';
 import { resolveToolReason } from './chat/utils/toolReason';
+import { resolveToolPreviewMetadata } from './chat/utils/toolPreview';
 import {
   DEFAULT_RECENT_CHAT_FILTERS,
   type RecentChatFilters,
@@ -140,7 +142,9 @@ const conversationAttentionLabel = (
   summary: P1ChatConversationSummary,
   activeEntry?: ActiveSessionEntry
 ): string | null => {
-  if (activeEntry?.awaitingUserMessage ?? summary.awaitingUserMessage ?? summary.sessionContext?.awaitingUserMessage === true) {
+  const pausedAction = activeEntry?.pausedAction !== undefined ? activeEntry.pausedAction : summary.pausedAction;
+  if (hasPendingNativeUserInput(pausedAction) ||
+      (activeEntry?.awaitingUserMessage ?? summary.awaitingUserMessage ?? summary.sessionContext?.awaitingUserMessage === true)) {
     return 'Needs input';
   }
   return (activeEntry?.hasPendingApproval ?? summary.hasPendingApproval) ? 'Approval needed' : null;
@@ -614,10 +618,17 @@ const extractPreviewFramePathFromMeta = (
   const frame = asRecord(metadata.frame);
   const visualFrame = asRecord(metadata.visualFrame);
   return pickNonEmptyString(
+    afterFrame?.sessionAssetUri,
     afterFrame?.path,
+    latestFrame?.sessionAssetUri,
     latestFrame?.path,
+    frame?.sessionAssetUri,
     frame?.path,
+    visualFrame?.sessionAssetUri,
     visualFrame?.path,
+    metadata.latestFrameSessionAssetUri,
+    metadata.imageAssetUri,
+    metadata.previewImageUrl,
     metadata.latestFramePath,
     metadata.framePath,
     metadata.screenshotPath,
@@ -716,10 +727,22 @@ const resolvePreviewFramePathFromToolExecutions = (
     }
   }
 
-  // Incidental browser/desktop captures remain available in the tool timeline, but only a frame
-  // deliberately attached to respond_to_user (or referenced by it) may replace the persisted
-  // conversation thumbnail.
-  return latestRespondFramePath;
+  // Preserve legacy explicitly attached proof, then fall back to current native captures.
+  if (latestRespondFramePath) return latestRespondFramePath;
+  // Native final messages no longer call respond_to_user. Keep automatic previews
+  // current using the same normalized evidence as the tool timeline.
+  for (
+    let i = toolExecutions.length - 1, scanned = 0;
+    i >= 0 && scanned < TOOL_EXECUTION_PREVIEW_SCAN_LIMIT;
+    i -= 1, scanned += 1
+  ) {
+    const execution = toolExecutions[i];
+    if (!isVisibleToolExecutionRecord(execution)) continue;
+    const metadata = resolveToolPreviewMetadata(execution);
+    const framePath = extractPreviewFramePathFromMeta(metadata);
+    if (isRenderablePreviewFramePath(framePath)) return framePath;
+  }
+  return undefined;
 };
 
 const resolveLatestVisibleToolReason = (

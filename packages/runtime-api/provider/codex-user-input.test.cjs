@@ -77,6 +77,43 @@ test('shared session projection waits for an exact answer and removes the questi
   unsubscribe();
 });
 
+test('answered native questions and replies survive reopening in existing message history', async () => {
+  const { NativeSessionStore } = require('./session-store.cjs');
+  let sequence = 0, snapshot;
+  const options = { employeeId: 'agent', deviceId: 'phone', uuid: () => `history-${++sequence}`,
+    state: () => ({ assistant_name: 'Agle', model: 'model', provider_connected: true }),
+    persistence: { load: async () => snapshot ?? null, save: async value => { snapshot = structuredClone(value); } },
+    runner: () => ({ run: async () => {} }), approvalTimeoutMs: 1000 };
+  const store = await NativeSessionStore.open(options);
+  const chat = await store.create();
+  await store.publish(chat.id, { type: 'thread', threadId: 'thread' });
+  const pending = store.requestUserInput(chat.id, request, new AbortController().signal);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(store.conversation(chat.id).messages[0].role, 'assistant');
+  assert.match(store.conversation(chat.id).messages[0].content, /Which one/);
+  await store.decideUserInput(chat.id, 'question', { pick: { answers: ['One'] } });
+  await pending;
+  const reopened = await NativeSessionStore.open(options);
+  const messages = reopened.conversation(chat.id).messages;
+  assert.deepEqual(messages.map(message => message.role), ['assistant', 'user']);
+  assert.equal(messages[1].content, 'One');
+  assert.equal(messages[1].metadata.excludeFromLLM, true);
+  assert.equal(reopened.conversation(chat.id).pausedAction, null);
+  assert.equal(reopened.approvals.size, 0);
+  await assert.rejects(reopened.decideUserInput(chat.id, 'question', { pick: { answers: ['Two'] } }));
+});
+
+test('history redacts only secret answers and retains normal answers in mixed requests', () => {
+  const { codexUserInputHistory } = require('./codex-adapter.cjs');
+  const mixed = { ...request, questions: [
+    ...request.questions, { id: 'password', header: 'Password', question: 'Enter password', isSecret: true },
+  ] };
+  const history = codexUserInputHistory(mixed, { pick: { answers: ['One'] }, password: { answers: ['private-value'] } });
+  assert.match(history.content, /One/);
+  assert.match(history.content, /Hidden answer/);
+  assert.equal(JSON.stringify(history).includes('private-value'), false);
+});
+
 test('native final effects run after the durable projection and finish before finalization', async () => {
   const { CodexInvocationRuntime } = require('./codex-invocation.cjs');
   const events = [], durable = [];

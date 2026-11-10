@@ -1,0 +1,108 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const { transformSync } = require('esbuild');
+
+function fixture() {
+  let now = 1000;
+  let controller;
+  let ended = false;
+  const retryDelays = [];
+  const intervals = new Set();
+  const body = new ReadableStream({ start(value) { controller = value; } });
+  const scope = { getState: () => ({ enabled: true, deviceId: 'original-device' }) };
+  const runtimeAPI = {
+    getContext: () => 'remote',
+    getActiveSessionsStreamUrl: () => '/chats/active',
+    fetchRaw: async () => new Response(body),
+    isTransientRemoteTunnelError: () => false,
+  };
+  const dependencies = {
+    runtimeAPI,
+    getRemoteSessionToken: () => 'original-session',
+    useRemoteScopeStore: scope,
+    sessionEventsManager: { subscribe() {} },
+  };
+  const context = vm.createContext({
+    module: { exports: {} },
+    require: () => dependencies,
+    console,
+    URL,
+    AbortController,
+    TextDecoder,
+    Date: class extends Date { static now() { return now; } },
+    window: {
+      location: { origin: 'https://dev.aglit.ai' },
+      setInterval(fn) { intervals.add(fn); return fn; },
+      setTimeout(fn, delay) { retryDelays.push(delay); return fn; },
+      localStorage: { getItem: () => null },
+    },
+    clearInterval(fn) { intervals.delete(fn); },
+    clearTimeout() {},
+  });
+  const source = fs.readFileSync(path.join(__dirname, 'sseSubscriptionManager.ts'), 'utf8');
+  vm.runInContext(transformSync(source, { loader: 'ts', format: 'cjs' }).code, context);
+  const manager = context.module.exports.sseSubscriptionManager;
+  manager.listeners.add(() => {});
+  let reconnects = 0;
+  manager.forceReconnect = () => { reconnects++; };
+  return {
+    manager,
+    at(value) { now = value; },
+    heartbeat(value = ': keepalive\n\n') { controller.enqueue(new TextEncoder().encode(value)); },
+    watchdog() { for (const fn of intervals) fn(); },
+    reconnects: () => reconnects,
+    retryDelays,
+    end() { ended = true; controller.close(); },
+    fail() { ended = true; controller.error(new TypeError('Load failed')); },
+    cleanup() { manager.disconnect(); if (!ended) controller.close(); },
+  };
+}
+const flush = () => new Promise(resolve => setImmediate(resolve));
+
+test('heartbeat-only HTTP streams stay connected across idle watchdog checks', async () => {
+  const f = fixture();
+  try {
+    f.manager.connectHTTP();
+    await flush();
+    assert.equal(f.manager.connectionState, 'connected');
+    for (const at of [26000, 51000, 76000, 101000, 126000]) {
+      f.at(at);
+      f.heartbeat();
+      await flush();
+      f.at(at + 10000);
+      f.watchdog();
+      assert.equal(f.reconnects(), 0, 'received keepalive must prevent an idle disconnect');
+    }
+  } finally { f.cleanup(); }
+});
+
+for (const method of ['end', 'fail']) {
+  test(`a transient stream ${method} retries promptly instead of waiting 10 seconds`, async () => {
+    const f = fixture();
+    try {
+      f.manager.connectHTTP();
+      await flush();
+      f[method]();
+      await flush();
+      assert.equal(f.manager.connectionState, 'reconnecting');
+      assert.deepEqual(f.retryDelays, [1500]);
+    } finally { f.cleanup(); }
+  });
+}
+
+test('a stream with no bytes still triggers recovery', async () => {
+  const f = fixture();
+  try {
+    f.manager.connectHTTP();
+    await flush();
+    f.at(32000);
+    f.watchdog();
+    assert.equal(f.reconnects(), 0, 'one delayed 30-second heartbeat is not a lost connection');
+    f.at(92000);
+    f.watchdog();
+    assert.equal(f.reconnects(), 1);
+  } finally { f.cleanup(); }
+});

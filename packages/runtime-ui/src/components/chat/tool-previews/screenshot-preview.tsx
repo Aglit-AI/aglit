@@ -3,7 +3,6 @@ import { type ReactNode, memo, useState } from 'react';
 import { ExpandableSecureImage } from '../../shared/ExpandableSecureMedia';
 import { ToolPreviewHeader } from '../tools/components/ToolPreviewHeader';
 import { useIsTimelineToolPreview } from './TimelineToolPreviewContext';
-import { useToolPreviewFocus } from './preview-focus';
 
 interface ScreenshotPreviewProps {
   screenshotUrl?: string;
@@ -28,7 +27,6 @@ export const ScreenshotPreview = memo(
     const [failedScreenshotUrl, setFailedScreenshotUrl] = useState<string | null>(null);
     const imageError = Boolean(screenshotUrl && failedScreenshotUrl === screenshotUrl);
     const isTimelinePreview = useIsTimelineToolPreview();
-    const focusSavedTarget = useToolPreviewFocus();
 
     return (
       <div className="space-y-2 text-foreground">
@@ -48,7 +46,6 @@ export const ScreenshotPreview = memo(
               src={screenshotUrl}
               alt={title}
               dialogTitle={title}
-              onActivate={focusSavedTarget}
               className="h-full w-full object-contain"
               onError={() => setFailedScreenshotUrl(screenshotUrl ?? null)}
             />

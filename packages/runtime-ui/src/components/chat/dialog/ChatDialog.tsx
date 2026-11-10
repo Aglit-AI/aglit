@@ -4,7 +4,6 @@ import { defaultStorybookForEmployee } from '@aglit-ai/types';
 import { AvatarScene } from '../avatar/AvatarScene';
 import { useStorybook } from '../avatar/useStorybook';
 import { useCodexVoiceAvailability } from '../../../hooks/useCodexVoiceAvailability';
-import { ToolPreviewScopeContext } from '../tool-previews/ToolPreviewScopeContext';
 import { isMobileNativeRuntimeView, isPrivateNativeRuntimeView, mobileNativeRuntimeBridge, mobileNativeRuntimeVoiceAvailable } from '../../../api/private-native-runtime';
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { SessionAudioPlayer } from './SessionAudioPlayer';
@@ -6753,7 +6752,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         hidePrewarmGreeting={hidePrewarmGreeting}
         filteredExamplePhrases={isMiniChatDialog ? examplePhrases : undefined}
         onExamplePhraseSelect={isMiniChatDialog ? handleExamplePhraseClick : undefined}
-        showExampleChipsInEmptyState={false}
+        showExampleChipsInEmptyState={isMiniChatDialog}
         compactSizing={useUniversalWindowedSizing}
         hasOlderHistory={hasOlderHistory}
         loadingOlderHistory={loadingOlderHistory}
@@ -6779,14 +6778,18 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     </div>
   );
 
+  const thumbnailOpenRequest = useRef(0);
+  useEffect(() => {
+    return () => { thumbnailOpenRequest.current += 1; };
+  }, [effectiveRemoteDeviceId, employeeId, sessionIdForStreams]);
   const handleCollapsedPreviewExpand = useCallback(
     (previewSessionId: string, stream: LiveStream) => {
+      const request = ++thumbnailOpenRequest.current;
       if (shouldOpenCollapsedPreviewHistory(stream)) {
         setActivityDialogStream(stream);
         return;
       }
       const clickAction = resolveCollapsedPreviewClickAction(stream);
-      if ((clickAction === 'open-desktop-fullscreen' || clickAction === 'focus-target') && openNativeMobileDesktop(stream)) return;
       if (clickAction === 'open-terminal-dialog') {
         const descriptor: TerminalSessionDescriptor = {
           sessionId: stream.sessionId || previewSessionId,
@@ -6803,67 +6806,53 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         setFilePreviewStream(stream);
         return;
       }
-      if (clickAction === 'open-desktop-fullscreen' || clickAction === 'focus-target') {
-        // Prepare the live stage without waiting for remote activation. Only
-        // show historical frames if the exact target cannot be activated.
-        const openCanonicalStage = () => {
-          setActivityDialogStream(null);
-          setHasExplicitPublicStreamExpansion(true);
-          const expansionTarget = resolveCollapsedPreviewExpansionTarget({
-            stream,
-            desktopStream,
-            isCompactViewport: isCompactPublicViewport || isMobileEmbeddedPublicChat,
-          });
-          if (expansionTarget) {
-            openLiveStreamWithTracking(
-              expansionTarget.sessionId || previewSessionId,
-              expansionTarget.streamId,
-              'collapsed_preview'
-            );
-          } else {
-            // A browser/app thumbnail focuses its target but opens the computer on iPhone.
-            onRequestStreamSelect?.();
-            void handleOpenComputer({ targetSessionId: previewSessionId }).catch(error =>
-              console.warn('[ChatDialog] Failed to open thumbnail desktop:', error)
-            );
-          }
-          if (isDesktopSplitLayout) {
-            setIsSplitStreamPaneCollapsed(false);
-          }
-        };
-        if (clickAction === 'open-desktop-fullscreen') {
-          openCanonicalStage();
-          return;
-        }
+      const targetSessionId = stream.sessionId || previewSessionId;
+      const openAudit = () => {
+        if (thumbnailOpenRequest.current === request) setActivityDialogStream(stream);
+      };
+      const openDesktop = (target: LiveStream) => {
+        setActivityDialogStream(null);
+        openLiveStreamWithTracking(
+          target.sessionId || targetSessionId, target.streamId, 'collapsed_preview'
+        );
+        if (isDesktopSplitLayout) setIsSplitStreamPaneCollapsed(false);
+      };
+      if (clickAction === 'open-desktop-fullscreen') {
+        if (isStreamRunning(stream)) openDesktop(stream);
+        else openAudit();
+        return;
+      }
+      if (clickAction === 'focus-target') {
         void openStreamAuditTarget({
           stream,
           employeeId: stream.employeeId || employeeId,
-          sessionId: stream.sessionId || previewSessionId,
+          sessionId: targetSessionId,
           deviceId: effectiveRemoteDeviceId,
-          onOpening: openCanonicalStage,
-          onOpenFrames: () => setActivityDialogStream(stream),
-          onFocused: () =>
-            setActivityDialogStream(current =>
-              current?.streamId === stream.streamId ? null : current
-            ),
-          onOpenHistory: () => setActivityDialogStream(stream),
-          onError: showInfo,
+          onFocused: () => {
+            if (thumbnailOpenRequest.current !== request) return;
+            const desktop = resolveCollapsedPreviewExpansionTarget({
+              stream: { ...stream, sessionId: targetSessionId },
+              desktopStream,
+              isCompactViewport: true,
+            });
+            if (desktop && (!isPublicLayout || isFreshPublicVisualStream(desktop))) {
+              openDesktop(desktop);
+            } else {
+              openAudit();
+            }
+          },
+          onOpenAudit: openAudit,
         });
-        return;
       }
     },
     [
-      employeeId,
       desktopStream,
       effectiveRemoteDeviceId,
-      handleOpenComputer,
+      employeeId,
       handleOpenTerminal,
-      isCompactPublicViewport,
       isDesktopSplitLayout,
-      isMobileEmbeddedPublicChat,
-      onRequestStreamSelect,
+      isPublicLayout,
       openLiveStreamWithTracking,
-      showInfo,
     ]
   );
 
@@ -7031,7 +7020,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                           : undefined
                       }
                       onExpand={() => handleCollapsedPreviewExpand(previewSessionId, stream)}
-                      onOpenAudit={() => setActivityDialogStream(stream)}
+                      onOpenAudit={() => {
+                        thumbnailOpenRequest.current += 1;
+                        setActivityDialogStream(stream);
+                      }}
                     />
                   );
                 })}
@@ -7650,13 +7642,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [clearStickyApproval, dismissApproval, setShowAvatarApprovalDialog]);
 
   const shouldRenderTerminalDialog = Boolean(terminalDialogOpen && !isTerminalVisibleInPublicPane);
-  const expandedDialogStream =
-    activityDialogStream &&
-    (activityDialogStream.status === 'ended' ||
-      activityDialogStream.status === 'error' ||
-      canRenderInLiveStreamSurface(activityDialogStream))
-      ? activityDialogStream
-      : null;
+  const expandedDialogStream = activityDialogStream;
   const shouldRenderExpandedStreamDialog = expandedDialogStream !== null;
   const expandedStreamParticipant = sharedParticipants.find(
     participant => participant.sessionId === expandedDialogStream?.sessionId
@@ -7815,11 +7801,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     dialogContent
   );
 
-  const toolPreviewScope = useMemo(() => sessionIdForStreams ? {
-    employeeId, sessionId: sessionIdForStreams, deviceId: effectiveRemoteDeviceId,
-  } : null, [employeeId, sessionIdForStreams, effectiveRemoteDeviceId]);
   return (
-    <ToolPreviewScopeContext.Provider value={toolPreviewScope}>
     <RemoteCameraProvider {...remoteCameraProviderProps}>
       <>
         {mainContent}
@@ -7898,6 +7880,5 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         />
       </>
     </RemoteCameraProvider>
-    </ToolPreviewScopeContext.Provider>
   );
 });

@@ -112,3 +112,14 @@ export const resolveToolResponsePreviewSummary = (
   result: unknown,
   presentationResult: unknown
 ): string | null => readableToolSummary(result) ?? readableToolSummary(presentationResult);
+
+/** Generic response cards preserve readable output before falling back to lifecycle status. */
+export const resolveToolResponseFallbackSummary = (
+  result: unknown,
+  presentationResult: unknown,
+  isExecuting = false
+): string => {
+  if (isExecuting) return 'Running';
+  return resolveToolResponsePreviewSummary(result, presentationResult) ??
+    (result == null ? 'Waiting for result' : 'Completed');
+};

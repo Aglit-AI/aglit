@@ -92,7 +92,8 @@ const normalizeConfiguredPostLoginRedirect = (value: string | null | undefined):
   normalizePostLoginRedirect(value, ALLOWED_LOCAL_POST_LOGIN_HOSTNAMES);
 const isLocalWebHost = (hostname: string): boolean => isLocalWebDevHost(hostname);
 const isAuthenticatedWebAppHost = (hostname: string): boolean =>
-  hostname === new URL(APP_ORIGIN).hostname || isLocalWebAppHost(hostname);
+  new URL(APP_ORIGIN).pathname === '/' &&
+  (hostname === new URL(APP_ORIGIN).hostname || isLocalWebAppHost(hostname));
 
 type DemoModalMode = 'login' | 'ineligible' | 'request';
 type SessionTransferPayload = {
@@ -694,6 +695,7 @@ function MarketingHomePage() {
       typeof window === 'undefined' ||
       isLocalWebDevHost(window.location.hostname) ||
       window.location.hostname !== new URL(APP_ORIGIN).hostname ||
+      window.location.origin === HOME_ORIGIN ||
       window.location.pathname !== '/'
     ) {
       return;
@@ -1591,6 +1593,10 @@ function MarketingHomePage() {
   }, [isDemoRequestSubmitting]);
 
   const handleConsoleClick = useCallback(async () => {
+    if (new URL(APP_ORIGIN).pathname !== '/') {
+      window.location.assign(getAppEntryUrl());
+      return;
+    }
     const authenticated = Boolean(user || isAuthenticated);
     trackEvent('remote_access_click', {
       surface: 'marketing_nav',
@@ -1971,8 +1977,8 @@ function MarketingHomePage() {
                 Many machines.
               </h2>
               <p>
-                Assign specialized agents to research, operations, support, and recurring
-                work—each with its own machine, permissions, tasks, and audit trail.
+                Assign agents to build, test, and run work across your enrolled devices. Choose
+                where each task runs and follow its progress from one place.
               </p>
               <h3 className="mt-7 text-xl font-semibold tracking-tight">Cross-agent device control</h3>
               <p>
@@ -1995,9 +2001,9 @@ function MarketingHomePage() {
         <section className="home-platforms w-full max-w-[1600px]">
           <div className="home-platforms-copy">
             <div className="home-section-index">
-              MINI COMPUTER SUPPORT <span>006</span>
+              DEVICE SUPPORT <span>006</span>
             </div>
-            <small>AN AI COMPUTER OF ITS OWN</small>
+            <small>CONNECT YOUR DEVICES</small>
             <h2>{productIntro.platformTitle}</h2>
             <p>
               {productIntro.platformDescription}

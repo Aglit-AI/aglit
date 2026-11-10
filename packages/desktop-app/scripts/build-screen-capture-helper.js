@@ -210,25 +210,12 @@ function ensureSwiftBinary() {
 }
 
 function writeHelperAppBundle(appPath, appBinaryPath) {
-  const identity = resolveSigningIdentity();
-  if (
-    identity &&
-    cachedAppInputsAreFresh(appPath) &&
-    filesMatch(binaryPath, appBinaryPath) &&
-    hasExpectedSignature(appPath, identity)
-  ) {
-    log('Cached screen-capture-helper.app is unchanged and valid; reusing it.');
-    return;
-  }
-  const contentsDir = path.join(appPath, 'Contents');
-  const macosDir = path.join(contentsDir, 'MacOS');
-  fs.rmSync(appPath, { recursive: true, force: true });
-  fs.mkdirSync(macosDir, { recursive: true });
-  fs.copyFileSync(binaryPath, appBinaryPath);
-  fs.chmodSync(appBinaryPath, 0o755);
-  fs.writeFileSync(
-    path.join(contentsDir, 'Info.plist'),
-    `<?xml version="1.0" encoding="UTF-8"?>
+  const environment = process.env.AGLIT_DESKTOP_ENVIRONMENT;
+  const displayName = environment
+    ? require('../shared/desktop-environment.cjs').descriptor(environment).productName
+    : 'Aglit Screen Capture Helper';
+  const infoPath = path.join(appPath, 'Contents', 'Info.plist');
+  const infoPlist = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
@@ -241,7 +228,9 @@ function writeHelperAppBundle(appPath, appBinaryPath) {
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
-  <string>Aglit Screen Capture Helper</string>
+  <string>${displayName}</string>
+  <key>CFBundleDisplayName</key>
+  <string>${displayName}</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
@@ -258,8 +247,26 @@ function writeHelperAppBundle(appPath, appBinaryPath) {
   <string>Aglit AI uses audio input only when a user starts a recording or voice workflow.</string>
 </dict>
 </plist>
-`
-  );
+`;
+  const identity = resolveSigningIdentity();
+  if (
+    identity &&
+    cachedAppInputsAreFresh(appPath) &&
+    fs.existsSync(infoPath) &&
+    fs.readFileSync(infoPath, 'utf8') === infoPlist &&
+    filesMatch(binaryPath, appBinaryPath) &&
+    hasExpectedSignature(appPath, identity)
+  ) {
+    log('Cached screen-capture-helper.app is unchanged and valid; reusing it.');
+    return;
+  }
+  const contentsDir = path.join(appPath, 'Contents');
+  const macosDir = path.join(contentsDir, 'MacOS');
+  fs.rmSync(appPath, { recursive: true, force: true });
+  fs.mkdirSync(macosDir, { recursive: true });
+  fs.copyFileSync(binaryPath, appBinaryPath);
+  fs.chmodSync(appBinaryPath, 0o755);
+  fs.writeFileSync(infoPath, infoPlist);
   signIfConfigured(appPath, 'screen-capture-helper.app');
 }
 
