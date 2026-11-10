@@ -4266,6 +4266,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
                 ...(deviceId ? { ownerScope: { deviceId, employeeId } } : {}),
               });
               if (!result.success) throw new Error('The question is no longer waiting for an answer.');
+              useSessionStreamingStore.getState().clearPausedAction(sessionId, pendingNativeInput.id);
             }} />
         </div>
       ) : null}
