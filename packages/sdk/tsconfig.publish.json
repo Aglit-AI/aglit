@@ -6,6 +6,9 @@
     "noUnusedLocals": false,
     "noUnusedParameters": false,
     "paths": {
+      "@aglit-ai/types": [
+        "packages/types/src/index.ts"
+      ],
       "@aglit-ai/types/generated/*": ["packages/types/src/generated/*"],
       "@aglit-ai/crypto/*": ["packages/crypto/src/*"],
       "@aglit-ai/public-api-client/*": ["packages/public-api-client/src/*"]
