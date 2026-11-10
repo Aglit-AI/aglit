@@ -28,6 +28,7 @@ export function CustomerMobileAgentSetup({ adapter, onComplete, onCancel, existi
   const callbacks = useRef({ onComplete, onCancel }); callbacks.current = { onComplete, onCancel };
   const selectedProvider = state?.account.provider ?? 'codex';
   const connected = state?.account.status === 'connected';
+  const accounts = state?.accounts ?? [];
   const availableModels = connected ? state.account.models : [];
   const modelAvailable = availableModels.some(item => item.id === model);
   const apply = (value: unknown, initialize = false) => {
@@ -39,7 +40,7 @@ export function CustomerMobileAgentSetup({ adapter, onComplete, onCancel, existi
     providerModels.current[next.account.provider] = selectedModel; setModel(selectedModel);
     if (next.phase === 'ready') {
       if (!completed.current) { completed.current = true; callbacks.current.onComplete?.(); }
-    } else if (initialize) setStep(next.phase === 'name' && next.account.status === 'connected' ? 'name' : 'provider');
+    } else if (initialize) setStep('provider');
   };
   useEffect(() => {
     const current = ++generation.current; busy.current = true; completed.current = false;
@@ -92,9 +93,9 @@ export function CustomerMobileAgentSetup({ adapter, onComplete, onCancel, existi
               const value = await adapter.getState({ provider: provider as MobileOAuthProvider });
               if (generation.current === currentGeneration) apply(value);
             })}>
-          {adapter.selectAccount && Boolean(state?.accounts?.length) && <label className="mx-auto block max-w-sm text-left text-sm text-neutral-700">
+          {adapter.selectAccount && accounts.length > 0 && <label className="mx-auto block max-w-sm text-left text-sm text-neutral-700">
             AI account
-            <select className="mt-2 block min-h-11 w-full rounded-lg border border-neutral-200 bg-white px-3 py-2 text-base" value={state?.accounts?.find(account => account.selected)?.id ?? ''} disabled={busyNow} onChange={event => {
+            <select className="mt-2 block min-h-11 w-full rounded-lg border border-neutral-200 bg-white px-3 py-2 text-base" value={accounts.find(account => account.selected)?.id ?? ''} disabled={busyNow} onChange={event => {
               const accountId = event.target.value;
               if (!accountId) return;
               void run('Switching account…', async () => {
@@ -104,13 +105,13 @@ export function CustomerMobileAgentSetup({ adapter, onComplete, onCancel, existi
               });
             }}>
               <option value="" disabled>Choose an account</option>
-              {state?.accounts?.map(account => <option key={account.id} value={account.id}>{account.label}</option>)}
+              {accounts.map(account => <option key={account.id} value={account.id}>{account.label}</option>)}
             </select>
           </label>}
-          {!connected && <button type="button" className={customerSetupButton} disabled={busyNow || !state} onClick={() => void run(`Connecting ${customerProviderLabels[selectedProvider]}…`, async () => {
+          <button type="button" className={customerSetupButton} disabled={busyNow || !state || state.account.status === 'unavailable'} onClick={() => void run(`Connecting ${customerProviderLabels[selectedProvider]}…`, async () => {
             await adapter.connectProvider({ provider: selectedProvider, source: 'new-login' });
             const value = await adapter.getState({ provider: selectedProvider }); if (generation.current === currentGeneration) apply(value);
-          })}>Connect {selectedProvider === 'codex' ? 'OpenAI' : customerProviderLabels[selectedProvider]}</button>}
+          })}>{connected || accounts.length > 0 ? 'Log in to a different account' : `Connect ${selectedProvider === 'codex' ? 'OpenAI' : customerProviderLabels[selectedProvider]}`}</button>
           {!connected && existingModelsLogin && <p className="text-sm text-neutral-500">{existingModelsLogin}</p>}
           </CustomerProviderModelSelection>
           {connected && !availableModels.length && <p role="status" className="text-sm text-neutral-500">No models are available for this account. Check its connection and try again.</p>}
