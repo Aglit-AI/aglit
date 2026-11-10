@@ -157,7 +157,7 @@ export class FilePatchTool {
         _meta: { sessionId, windowId, filePath, action: 'file_patch', assetEvent: assetEvents[0]?.assetEvent, assetEvents,
           patchPreview: args.patch, patchSizeBytes: Buffer.byteLength(args.patch, 'utf8'), patchLineCount: args.patch.split('\n').length,
           operationCount: prepared.operations, changedFileCount: prepared.paths.size, backupPaths: Object.fromEntries(backups), executionBackend: 'codex-native' } };
-      if (args.open_in_ide && filePath && fs.existsSync(filePath)) {
+      if (args.open_in_ide === true && filePath && fs.existsSync(filePath)) {
         const opened = await FileEditorUIService.openInEditor({ filePath, line: 1 });
         if (opened.success && opened.ide) (result._meta as any).openedInIDE = opened.ide;
       }

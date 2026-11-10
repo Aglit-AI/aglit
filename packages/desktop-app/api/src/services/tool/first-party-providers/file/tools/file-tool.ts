@@ -344,10 +344,6 @@ export class FileTool implements FileToolInterface {
 
     if (this.shouldDisableIdeOpening(context)) {
       normalized.open_in_ide = false;
-    } else if (normalized.open_in_ide === undefined) {
-      if (this.shouldOpenInIdeByDefaultForLocalMutation(action)) {
-        normalized.open_in_ide = true;
-      }
     }
 
     return normalized;
@@ -360,16 +356,6 @@ export class FileTool implements FileToolInterface {
       process.env.AGLIT_MANAGED_DEVICE === '1' ||
       process.env.AGLIT_MANAGED_RUNTIME === '1' ||
       process.env.AGLIT_SUPERVISED_GENERATION === '1'
-    );
-  }
-
-  private shouldOpenInIdeByDefaultForLocalMutation(action: CanonicalFileAction): boolean {
-    return (
-      action === 'write' ||
-      action === 'update' ||
-      action === 'patch' ||
-      action === 'revert' ||
-      action === 'open'
     );
   }
 }
