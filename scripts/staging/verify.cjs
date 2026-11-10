@@ -3,13 +3,33 @@
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {createHash}=require('node:crypto');
 const {spawnSync,execFileSync}=require('node:child_process');
-const {ORIGIN,digest}=require('./runtime.cjs');
+const {ORIGIN,digest,privateJson}=require('./runtime.cjs');
 const {target,quote,onTarget}=require('./deploy.cjs');
-async function verifyRenderer(origin,files){
+function verificationFetch(){
+ const selected=target(),home=os.homedir();
+ const gatewayFile=path.join(home,'.aglit-ai/development/private-dev-access/gateway.json');
+ if(selected.mode!=='local'||!fs.existsSync(gatewayFile))return fetch;
+ const gateway=privateJson(gatewayFile),host=privateJson(path.join(home,'.aglit-ai/staging/host.json'));
+ if(host.hardwareUuid!==selected.hardwareUuid||gateway.stagingPort!==host.port||!Number.isInteger(gateway.tlsPort)||gateway.tlsPort<1||gateway.tlsPort>65535)throw Error('Local staging TLS gateway differs from the verified host');
+ // The serving Mac may not be able to connect to its own Tailscale IP. Use
+ // the existing TLS listener while preserving certificate and Host checks.
+ return (value,options={})=>new Promise((resolve,reject)=>{
+  const url=new URL(value);
+  if(![ORIGIN,'https://console.staging.aglit.ai'].includes(url.origin)||url.username||url.password)throw Error('Unexpected staging verification origin');
+  const request=require('node:https').get({hostname:'127.0.0.1',port:gateway.tlsPort,servername:url.hostname,path:url.pathname+url.search,
+   headers:{...options.headers,Host:url.hostname},signal:options.signal,rejectUnauthorized:true},res=>{
+   const body=[204,205,304].includes(res.statusCode)?null:require('node:stream').Readable.toWeb(res);
+   if(!body)res.resume();
+   resolve(new Response(body,{status:res.statusCode,headers:res.headers}));
+  });
+  request.on('error',reject);
+ });
+}
+async function verifyRenderer(origin,files,readOrigin=fetch){
  async function read(route,file,type){
   const expected=files?.[file];
   if(!/^[a-f0-9]{64}$/.test(expected||''))throw Error('Staging renderer is missing from the manifest: '+file);
-  const response=await fetch(origin+route,{redirect:'error',headers:{'Accept-Encoding':'identity'},signal:AbortSignal.timeout(15000)});
+  const response=await readOrigin(origin+route,{redirect:'error',headers:{'Accept-Encoding':'identity'},signal:AbortSignal.timeout(15000)});
   if(response.status!==200||!(response.headers.get('content-type')||'').startsWith(type))throw Error('Staging renderer unavailable: '+route+' (HTTP '+response.status+')');
   const bytes=Buffer.from(await response.arrayBuffer());
   if(createHash('sha256').update(bytes).digest('hex')!==expected)throw Error('Staging renderer differs from the manifest: '+route);
@@ -39,20 +59,21 @@ async function verify(){
  if(expected.sourceSha!==head||expected.sourceSha!==admitted)throw Error('Staging artifact differs from the current admitted source');
  if(expected.sourceMode==='qualification-ref'&&process.argv.includes('--release'))throw Error('Qualification candidates cannot release a stable staging acceptance lease');
  const artifactSha256=digest(path.join(artifact,'manifest.json'));
- const response=await fetch(ORIGIN+'/__aglit_staging_revision',{redirect:'error',signal:AbortSignal.timeout(15000)});
+ const readOrigin=verificationFetch();
+ const response=await readOrigin(ORIGIN+'/__aglit_staging_revision',{redirect:'error',signal:AbortSignal.timeout(15000)});
  const revision=await response.json();
  if(!response.ok||revision.version!==2||revision.engine!=='@aglit-ai/server'||revision.qualificationOnly!==true||revision.licenseMode!=='unlicensed-local-login-ledger'||revision.origin!==ORIGIN||revision.sourceSha!==expected.sourceSha||revision.artifactSha256!==artifactSha256||JSON.stringify(revision.services)!==JSON.stringify(['public-api','notification-capabilities']))throw Error('Reachable staging candidate differs from this source-bound run');
  if((revision.sourceMode||'integrated-master')!==(expected.sourceMode||'integrated-master')||(revision.sourceRef||'refs/heads/master')!==(expected.sourceRef||'refs/heads/master'))throw Error('Staging source admission provenance differs');
- const health=await fetch(ORIGIN+'/health',{redirect:'error',signal:AbortSignal.timeout(15000)});
+ const health=await readOrigin(ORIGIN+'/health',{redirect:'error',signal:AbortSignal.timeout(15000)});
  const status=await health.json();
  if(!health.ok||status.status!=='healthy'||status.environment!=='staging')throw Error('Staging health is unavailable or points at another environment');
- const providers=await fetch(ORIGIN+'/auth/providers',{redirect:'error',signal:AbortSignal.timeout(15000)});
+ const providers=await readOrigin(ORIGIN+'/auth/providers',{redirect:'error',signal:AbortSignal.timeout(15000)});
  if(!providers.ok)throw Error('Staging account bootstrap unavailable');
  const discovery=await providers.json();
  if(discovery.deploymentMode!=='self-hosted'||discovery.billing?.provider!=='stripe'||!discovery.billing.enabled||JSON.stringify(discovery.providers.map(p=>p.id).sort())!==JSON.stringify(['apple','google'])||discovery.loginReporting?.enabled!==true||discovery.loginReporting.localRetentionDays!==90||discovery.loginReporting.remoteCollector!==false)throw Error('Staging enterprise/provider/reporting configuration differs');
- await verifyRenderer(ORIGIN,expected.files);
+ await verifyRenderer(ORIGIN,expected.files,readOrigin);
  if(process.argv.includes('--verify-console-alias')){
-  await verifyRenderer('https://console.staging.aglit.ai',expected.files);
+  await verifyRenderer('https://console.staging.aglit.ai',expected.files,readOrigin);
  }
  if(process.argv.includes('--release')){
   const receipt=JSON.parse(fs.readFileSync(path.join(path.dirname(artifact),'acceptance.json'),'utf8'));
