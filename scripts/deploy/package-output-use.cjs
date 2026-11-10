@@ -11,6 +11,7 @@ const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const CONSUMERS=Object.freeze({
  'github-publication-input':'package-publication-stage.cjs',
  'github-existing-publication-input':'github-package-release.cjs',
+ 'npm-staging-publication-input':'npm-desktop-runtime-release.cjs',
  'r2-customer-input':'desktop-release-storage.cjs',
  'public-cohort-zip-input':'verify-package-release-cohort.cjs',
  'pipeline-controller-archive-input':'pipeline-release-archive-copy.cjs',

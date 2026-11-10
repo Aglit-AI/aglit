@@ -33,9 +33,12 @@ function descriptor(value) {
   return value;
 }
 const windowsStagingCustodyKind = 'aglit-windows-staging-build-custody-v1';
+const macStagingCustodyKind = 'aglit-mac-staging-build-custody-v1';
+const isStagingBuildCustody = kind => kind === windowsStagingCustodyKind || kind === macStagingCustodyKind;
 function runtimeEvidence(value) {
-  if (value?.kind !== windowsStagingCustodyKind) return release.parseReceipt(value);
-  need(value.package === 'desktop-app' && value.platform === 'win' &&
+  if (!isStagingBuildCustody(value?.kind)) return release.parseReceipt(value);
+  const platform = value.kind === macStagingCustodyKind ? 'mac' : 'win';
+  need(value.package === 'desktop-app' && value.platform === platform &&
     environmentName(value.aglitDesktopEnvironment) === 'staging', 'NPM_RUNTIME_STAGING_BUILD_CUSTODY');
   release.parseReceipt({...value, kind: 'aglit-github-release-v1'});
   return Object.freeze(value);
@@ -52,4 +55,4 @@ function qualification(value) {
   for (const [index, item] of value.packages.slice(0, -1).entries()) need(item.version === value.runtimeVersion + '.part-' + String(index).padStart(2, '0'), 'NPM_RUNTIME_QUALIFIED_PARTS');
   return value;
 }
-module.exports = {descriptor, qualification, runtimeEvidence, windowsStagingCustodyKind, platformKey, runtimeVersion, runtimeTag, descriptorVersion, environmentName};
+module.exports = {descriptor, qualification, runtimeEvidence, isStagingBuildCustody, macStagingCustodyKind, windowsStagingCustodyKind, platformKey, runtimeVersion, runtimeTag, descriptorVersion, environmentName};

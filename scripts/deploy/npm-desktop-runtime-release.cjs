@@ -349,10 +349,13 @@ function runtimeBase(context) {
 function selectedRuntimeVersion(context) {
   return contract.runtimeVersion(context.built.version,context.built.platform,undefined,context.built.aglitDesktopEnvironment);
 }
+function usesStagingBuildCustody(context) {
+  return context.staging && context.built.platform === platform() &&
+    context.built.aglitDesktopEnvironment?.environment === 'staging';
+}
 async function stagingBuildEvidence(context) {
   const built = context.built;
-  need(context.staging && process.platform === 'win32' && built.platform === 'win' &&
-    built.aglitDesktopEnvironment?.environment === 'staging', 'NPM_RUNTIME_STAGING_BUILD_CUSTODY');
+  need(usesStagingBuildCustody(context), 'NPM_RUNTIME_STAGING_BUILD_CUSTODY');
   const assets = [];
   for (const asset of built.assets) {
     const file = path.join(built.directory, asset.name);
@@ -373,13 +376,15 @@ async function stagingBuildEvidence(context) {
     } finally { fs.closeSync(fd); }
   }
   context.assert();
-  return contract.runtimeEvidence({kind: contract.windowsStagingCustodyKind, package: 'desktop-app',
-    platform: 'win', version: built.version, sourceCommit: built.source, assets,
+  const kind = built.platform === 'mac' ? contract.macStagingCustodyKind : contract.windowsStagingCustodyKind;
+  return contract.runtimeEvidence({kind, package: 'desktop-app',
+    platform: built.platform, version: built.version, sourceCommit: built.source, assets,
     aglitDesktopEnvironment: built.aglitDesktopEnvironment,
     ...(built.windowsSigningPolicy === 'unsigned-user-accepted' ? {windowsSigningPolicy: built.windowsSigningPolicy} : {})});
 }
-async function prepare(context, retainedOnly = false, useBuildEvidence = false) {
+async function prepare(context, retainedOnly = false) {
   need(typeof retainedOnly === 'boolean', 'NPM_RUNTIME_PREPARATION_MODE');
+  const useBuildEvidence = usesStagingBuildCustody(context);
   const base = runtimeBase(context);
   if (retainedOnly) files.directory(base, true); else await files.privateDirectory(base, true);
   const selected = path.join(base, context.built.version + '.json'), previous = files.read(selected);
@@ -389,7 +394,7 @@ async function prepare(context, retainedOnly = false, useBuildEvidence = false) 
     need(plan.kind === 'aglit-npm-runtime-plan-v1' && plan.sourceCommit === context.built.source && plan.buildReceiptSha256 === context.held.sha256, 'NPM_RUNTIME_RETAINED_PLAN_DIFFERS');
     contract.descriptor(plan.runtime);
     const inspection = contract.runtimeEvidence(plan.inspection);
-    need(context.staging || inspection.kind !== contract.windowsStagingCustodyKind, 'NPM_RUNTIME_STAGING_BUILD_CUSTODY');
+    need(context.staging || !contract.isStagingBuildCustody(inspection.kind), 'NPM_RUNTIME_STAGING_BUILD_CUSTODY');
     need(same(inspection.aglitDesktopEnvironment, context.built.aglitDesktopEnvironment) && same(plan.runtime.aglitDesktopEnvironment, context.built.aglitDesktopEnvironment), 'NPM_RUNTIME_RETAINED_ENVIRONMENT');
     need(inspection.package === 'desktop-app' && inspection.sourceCommit === plan.sourceCommit && inspection.version === context.built.version && inspection.platform === context.built.platform && (inspection.windowsSigningPolicy || 'signed') === context.built.windowsSigningPolicy && (plan.runtime.windowsSigningPolicy || 'signed') === context.built.windowsSigningPolicy && plan.runtime.sourceCommit === plan.sourceCommit && plan.runtime.platform === inspection.platform && plan.runtime.version === inspection.version, 'NPM_RUNTIME_RETAINED_INSPECTION');
     const zip = inspection.assets.find(item => item.name.endsWith('.zip'));
@@ -414,8 +419,7 @@ async function prepare(context, retainedOnly = false, useBuildEvidence = false) 
   const directory = path.join(base, context.built.version);
   const zip = context.built.assets.find(asset => asset.name.endsWith('.zip'));
   require('./heavy-deploy-lease-disk-admission.cjs').inspect({mode: 'allocating', allowanceBytes: Math.max(2000000000, zip.size * 3), roots: [base, context.built.directory]});
-  // Copy synchronously while the existing native inspector's original allocation
-  // reader remains held. No new reader or retirement authority is introduced.
+  // Keep the original allocation readable until the archive has been staged.
   let created;
   try {
   const stage = inspection => {
@@ -426,8 +430,10 @@ async function prepare(context, retainedOnly = false, useBuildEvidence = false) 
     const runtime = {...(inspection.aglitDesktopEnvironment ? {aglitDesktopEnvironment: inspection.aglitDesktopEnvironment} : {}), ...(inspection.windowsSigningPolicy ? {windowsSigningPolicy: inspection.windowsSigningPolicy} : {}), platform: inspection.platform, version: inspection.version, sourceCommit: inspection.sourceCommit, archive: {name: 'desktop.zip', size: zip.size, sha256: zip.sha256, sha512: zip.sha512}};
     return {kind: 'aglit-npm-runtime-plan-v1', directory, sourceCommit: context.built.source, buildReceiptSha256: context.held.sha256, inspection, ...splitArchive(path.join(context.built.directory, zip.name), runtime, directory, false)};
   };
-  const plan = useBuildEvidence ? stage(await stagingBuildEvidence(context)) :
-    release.inspect(context.built.directory, 'desktop-app', context.built.platform, context.built.version,
+  const stageBuild = async () => stage(await stagingBuildEvidence(context));
+  const plan = useBuildEvidence
+    ? await require('./package-output-use.cjs').withRead(context.built.directory, 'npm-staging-publication-input', stageBuild)
+    : release.inspect(context.built.directory, 'desktop-app', context.built.platform, context.built.version,
       context.built.source, context.built.windowsSigningPolicy, stage, context.built.aglitDesktopEnvironment);
   context.assert(); need(Buffer.byteLength(json(plan)) <= 65536, 'NPM_RUNTIME_PLAN_BUDGET');
   files.exclusive(selected, json(plan)); return {plan, file: selected, original: files.read(selected)};
@@ -632,8 +638,7 @@ async function publishOriginal(context, channel) {
     if (closed) recordPublished(context, channel, result);
     return result;
   }
-  const prepared = await prepare(context, false, channel === 'staging' &&
-    context.built.platform === 'win' && context.built.aglitDesktopEnvironment?.environment === 'staging'), plan = prepared.plan;
+  const prepared = await prepare(context), plan = prepared.plan;
   const token = await publisherToken();
   const published = [];
   // The registry writes must stay serial, including across native hosts.
@@ -673,7 +678,7 @@ async function publishOriginal(context, channel) {
   } else {
     files.exclusiveDirectory(qdir);
     const content = payload(qdir, 'runtime/release-inspection.json', Buffer.from(json(qualification)));
-    const description = plan.inspection.kind === contract.windowsStagingCustodyKind ?
+    const description = contract.isStagingBuildCustody(plan.inspection.kind) ?
       'Build-custody verified Aglit Desktop staging release' : 'Native-inspected Aglit Desktop npm release';
     qpackage = savePackage(qdir, 'qualification', packageManifest(qualification.runtimeVersion + '.qualification', plan.runtime.platform, description, content.path, {aglitRuntimeQualification: qualification}), content);
   }
@@ -839,7 +844,7 @@ async function preflight(channel = 'stable') {
     const zip = context.built.assets.find(asset => asset.name.endsWith('.zip'));
     npm.entry(packageRoot); context.assert();
     require('./heavy-deploy-lease-disk-admission.cjs').inspect({mode: 'allocating', allowanceBytes: Math.max(2000000000, zip.size * 3), roots: [context.built.directory, path.join(os.homedir(), '.aglit-ai/pipelines/staging')]});
-    return {platform: context.built.platform, version: context.built.version, sourceCommit: context.built.source, buildReceiptSha256: context.held.sha256, archiveSha256: zip.sha256, nativeInspection: 'required-during-prepare', published: false};
+    return {platform: context.built.platform, version: context.built.version, sourceCommit: context.built.source, buildReceiptSha256: context.held.sha256, archiveSha256: zip.sha256, nativeInspection: usesStagingBuildCustody(context) ? 'one-off-audit' : 'required-during-prepare', published: false};
   });
 }
 module.exports = {splitArchive, prepare, publish, verify, preflight, publisherReady, capturePublicationSource, stagingSelection, selectStagingSource};
