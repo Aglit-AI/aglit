@@ -2,11 +2,11 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto'),vm=require('node:vm'),{createRequire}=require('node:module');
 const file=path.join(__dirname,'npm-desktop-runtime-release.cjs'),ownRequire=createRequire(file),realNpm=require('./npm-publishing-client.cjs');
 const hash=bytes=>crypto.createHash('sha256').update(bytes).digest('hex'),integrity=bytes=>'sha512-'+crypto.createHash('sha512').update(bytes).digest('base64');
-function fixture({baseline=false,pending=false,wrongIntegrity=false,wrongCompany=false,unknownUpload=false,closedAttempt=false,revokeAtWait=false,interruptAfterPromotion=false,pipelineScope=true,supportedNativeContext=false,revokePublisherBeforeDelete=false,overlap=false,windowsFixture=false}={}){
+function fixture({baseline=false,pending=false,wrongIntegrity=false,wrongCompany=false,unknownUpload=false,closedAttempt=false,revokeAtWait=false,interruptAfterPromotion=false,pipelineScope=true,supportedNativeContext=false,revokePublisherBeforeDelete=false,overlap=false,windowsFixture=false,lagLastPart=false}={}){
  const home=fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()),'runtime-publication-'));fs.chmodSync(home,0o700);
  const nativeVersion='5.0.999',source='a'.repeat(40),version=nativeVersion+'-runtime.darwin-arm64',directory=path.join(home,'.aglit-ai/pipelines/staging/npm-runtime-mac',nativeVersion);
  fs.mkdirSync(directory,{recursive:true,mode:0o700});
- const uploads=[],promotions=[],events=[],records=new Map(),tags=new Map(),timers=[];let visible=false,qvisible=false,closedChecks=0,revoked=false,unknown=unknownUpload;
+ const uploads=[],promotions=[],events=[],records=new Map(),tags=new Map(),timers=[];let visible=lagLastPart,qvisible=false,partVisible=!lagLastPart,closedChecks=0,revoked=false,unknown=unknownUpload;
  let interrupted=false;const realFiles=ownRequire('./package-receipt-files.cjs'),selectedFiles={...realFiles,exclusive(file,...args){if(interruptAfterPromotion&&!interrupted&&file.endsWith('-published-canary.json')){interrupted=true;throw Error('FIXTURE_INTERRUPTED_AFTER_VERIFIED_PROMOTION');}return realFiles.exclusive(file,...args);}};
  const context={built:{version:nativeVersion,source,platform:'mac',windowsSigningPolicy:'signed'},held:{sha256:'b'.repeat(64)},admission:{fixture:true},assert(){assert(!revoked,'Original native/source custody revoked');}};
  let publisherChecks=0;context.admission.assertUnchanged=()=>{publisherChecks++;assert(!(revokePublisherBeforeDelete&&publisherChecks>=2),'Original publisher command was cancelled or replaced');};
@@ -17,14 +17,14 @@ function fixture({baseline=false,pending=false,wrongIntegrity=false,wrongCompany
   if(target.pathname.startsWith('/fixture-tarballs/')){const selected=decodeURIComponent(target.pathname.split('/').at(-1).slice(0,-4));assert(records.has(selected));return new Response(records.get(selected).bytes);}
   const selector=decodeURIComponent(target.pathname.split('/').at(-1)),selected=tags.get(selector)||selector,row=records.get(selected);
   events.push(['read',selector]);
-  if(!row||!(selected.endsWith('.qualification')?qvisible:visible))return new Response('',{status:404});
+  if(!row||!partVisible&&selected.endsWith('.part-01')||!(selected.endsWith('.qualification')?qvisible:visible))return new Response('',{status:404});
   return new Response(JSON.stringify({...row.manifest,_npmUser:{name:wrongCompany?'other-publisher':'aglit-ai-dev',email:'developers@aglit.ai'},dist:{integrity:wrongIntegrity&&selected.endsWith('.part-00')?'sha512-'+Buffer.alloc(64,9).toString('base64'):row.integrity,tarball:'https://registry.npmjs.org/fixture-tarballs/'+encodeURIComponent(selected)+'.tgz'}}));
  };
  function delay(resolve,ms){
   timers.push(ms);events.push(['wait',ms]);if(revokeAtWait)revoked=true;
   if(baseline){assert.equal(uploads.length,1,'Legacy loop waits before second upload');throw Error('REPRODUCED_HEAD_OF_LINE_WAIT');}
   if(!qvisible&&uploads.some(item=>item.endsWith('.qualification'))){assert.equal(promotions.length,0);assert(visible);qvisible=true;}
-  else {assert.equal([...records.keys()].filter(item=>!item.endsWith('.qualification')).length,3,'All parts and descriptor upload before propagation wait');assert.equal(fs.existsSync(path.join(directory,'qualification')),false,'No qualification exists before every package is public');if(!pending)visible=true;}
+  else {assert.equal([...records.keys()].filter(item=>!item.endsWith('.qualification')).length,3,'All parts and descriptor upload before propagation wait');assert.equal(fs.existsSync(path.join(directory,'qualification')),false,'No qualification exists before every package is public');if(!pending){visible=true;partVisible=true;}}
   queueMicrotask(resolve);
  }
  vm.runInNewContext(registrySource,{module:registryModule,exports:registryModule.exports,require:createRequire(path.join(__dirname,'npm-runtime-readiness.cjs')),Buffer,URL,AbortSignal,Response,TypeError,console:{log(){}},setTimeout:delay,fetch:fakeFetch});
@@ -150,3 +150,18 @@ test('retained-only preparation never allocates or reinspects a missing selected
 test('conflicting published evidence is checked read-only before any staging deletion',async()=>{const f=await interruptedFixture();try{const evidence=path.join(path.dirname(f.directory),'5.0.999-published-canary.json');fs.writeFileSync(evidence,JSON.stringify({sourceCommit:'c'.repeat(40)}),{mode:0o600});const before=treeSnapshot(f.directory);await assert.rejects(f.publish(),/PUBLISHED_EVIDENCE_CHANGED/);assert.deepEqual(treeSnapshot(f.directory),before);assert.equal(f.uploads.length,4);assert.equal(f.promotions.length,1);}finally{f.close();}});
 
 test('current publisher cancellation or replacement before deletion retains the complete tree and writes no audit',async()=>{const f=await interruptedFixture({revokePublisherBeforeDelete:true});try{const before=treeSnapshot(f.directory);await f.publish();assert.deepEqual(treeSnapshot(f.directory),before);assert.equal(f.closedChecks,2);assert.equal(fs.existsSync(path.join(path.dirname(f.directory),'5.0.999-published-canary.json')),false);assert.equal(f.uploads.length,4);assert.equal(f.promotions.length,1);}finally{f.close();}});
+
+test('shared visibility polling retries only the lagging immutable package', async () => {
+  const f = fixture({lagLastPart: true});
+  try {
+    await f.publish();
+    const descriptor = f.uploads[2], qualification = f.uploads[3];
+    const afterDescriptor = f.events.findIndex(([kind, version]) => kind === 'upload' && version === descriptor);
+    const beforeQualification = f.events.findIndex(([kind, version]) => kind === 'upload' && version === qualification);
+    const poll = f.events.slice(afterDescriptor + 1, beforeQualification);
+    const reads = version => poll.filter(([kind, selected]) => kind === 'read' && selected === version).length;
+    assert.equal(reads(f.uploads[0]), 1);
+    assert.equal(reads(f.uploads[1]), 2);
+    assert.equal(reads(descriptor), 1);
+  } finally { f.close(); }
+});
