@@ -1352,7 +1352,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     if (!localComputers.computers) return localComputers.computers;
     if (!remoteEmployeeAccount) return shouldShowNativeLogin ? {
       ...localComputers.computers,
-      async signIn() { await localComputers.prepareSignIn(); setNativeAccountRequested(true); localComputers.close(); },
+      async signIn() { await localComputers.prepareSignIn(); setNativeAccountRequested(true); },
     } : localComputers.computers;
     const roster = () => {
       const value = mobileRosterRef.current;
@@ -1416,7 +1416,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         if (!devices || mobileRosterRef.current.account !== remoteEmployeeAccount || devices.some(device => device.deviceId === id)) throw new Error('Employee removal could not be verified');
       },
     };
-  }, [localComputers.computers, remoteEmployeeAccount, shouldShowNativeLogin, applyRemoteSessionForDevice, loadRemoteDevices, setActiveRemoteDeviceId]);
+  }, [localComputers.computers, localComputers.prepareSignIn, remoteEmployeeAccount, shouldShowNativeLogin, applyRemoteSessionForDevice, loadRemoteDevices, setActiveRemoteDeviceId]);
   useEffect(() => {
     const target = pendingRemoteSettings.current;
     if (target && target.account !== remoteEmployeeAccount) { pendingRemoteSettings.current = null; return; }
@@ -3285,7 +3285,10 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
                 <Text accessibilityRole="alert">Unable to open your mobile computer: {localComputers.error}</Text>
                 <Pressable accessibilityRole="button" onPress={localComputers.retry}><Text>Retry</Text></Pressable>
               </>}
-              {(nativeAccountRequested || localComputers.reopen) && <Pressable accessibilityRole="button" accessibilityLabel="Back to mobile computer" onPress={() => { setNativeAccountRequested(false); localComputers.reopen?.(); }} style={{ alignSelf: 'flex-start', paddingHorizontal: 0, paddingVertical: 12 }}>
+              {(nativeAccountRequested || localComputers.reopen) && <Pressable accessibilityRole="button" accessibilityLabel="Back to mobile computer" onPress={() => {
+                setNativeAccountRequested(false);
+                if (!localComputers.visible) localComputers.reopen?.();
+              }} style={{ alignSelf: 'flex-start', paddingHorizontal: 0, paddingVertical: 12 }}>
                 <Text style={{ fontSize: 16, fontWeight: '600' }}>‹ Back</Text>
               </Pressable>}
               <MobileLoginPage onViewPlans={() => setShowSignedOutPlans(true)} />
@@ -3467,7 +3470,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         onDiagnostic={reportNativeComputerDiagnostic} editRequest={localComputers.editRequest}
         browserLink={localComputers.browserLink} onBrowserLinkHandled={localComputers.consumeBrowserLink}
         computerRef={mountedComputer} computers={mobileEmployeeComputers}
-        onNamed={localComputers.renamed} onSignIn={shouldShowNativeLogin ? () => { void localComputers.prepareSignIn().then(() => { setNativeAccountRequested(true); localComputers.close(); }).catch(() => {}); } : undefined}
+        onNamed={localComputers.renamed} onSignIn={shouldShowNativeLogin ? () => { void localComputers.prepareSignIn().then(() => setNativeAccountRequested(true)).catch(() => {}); } : undefined}
         sourceUrl={`${NATIVE_RUNTIME_UI_HOST_URL.replace(/\/+$/, '')}/setup/local-employee?client=mobile`}
         onClose={localComputers.close} onCancelSetup={localComputers.cancelCreation} /></BrowserAccount.Provider>
     </View>}
