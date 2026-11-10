@@ -1,5 +1,6 @@
 import { retireIdleCodexNativeOwnersForUpdate } from '../api/src/services/provider/provider-process-manager-service';
 import {selectedAccountServerOrigin} from '../api/src/services/user/account-server-state';
+import {requireApplicationAuthorization} from '../api/src/services/user/account-server-service';
 import { createTeamEnrollmentClient } from '@aglit-ai/runtime-api/provider/teams';
 import { nodeTeamEnrollmentAdapter } from '../../runtime-api/src/node/teams-enrollment-client';
 import { getPublicApiBaseUrl } from '../api/src/config/remote-config';
@@ -105,20 +106,12 @@ export function initializeComputerUse(setup: NativeSetup): void {
   app.once('before-quit', releaseHistoryOwner);
 
 
-  // Read the explicit current session again after refresh. Never select an account
-  // by caller ID/email or use impersonation to register devices or invite people.
+  // Aglit account operations use the original, origin-bound application session.
   async function account() {
-    const owner = await currentModelOwner(storage);
-    const token = owner.token;
-    const data = await storage.get<UnifiedOAuthStorage>(OAuthStorageHelper.STORAGE_KEY, 'sessions');
-    const current = data && OAuthStorageHelper.getExplicitCurrentSession(data);
-    if (!current || current.sessionId !== owner.sessionId || current.user.id !== owner.ownerId ||
-        current.tokens.accessToken !== owner.oauthAccessToken)
-      throw new Error('Computer Use account changed during authorization');
-    const headers: Record<string, string> = current.user.provider==='oidc' ? createBearerAuthHeaders(token) as Record<string,string> : current.publicApiSession?.sessionId
-      ? { Cookie: `aglit_session_id=${encodeURIComponent(current.publicApiSession.sessionId)}`,
-          ...(current.publicApiSession.csrfToken ? { 'X-AGLIT-CSRF': current.publicApiSession.csrfToken } : {}) }
-      : createBearerAuthHeaders(token) as Record<string, string>;
+    const {session: current, credentials, token} = await requireApplicationAuthorization(storage);
+    const headers: Record<string, string> = current.user.provider === 'oidc'
+      ? createBearerAuthHeaders(token) as Record<string, string>
+      : { Cookie: `aglit_session_id=${encodeURIComponent(credentials.sessionId)}`, 'X-AGLIT-CSRF': credentials.csrfToken };
     return { userId: current.user.id, email: current.user.email, headers };
   }
 

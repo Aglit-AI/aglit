@@ -27,7 +27,15 @@ export async function currentApplicationAuthorization(storage: FileStorageManage
    Boolean(require('../../../../shared/computer-use-development.cjs').readComputerUseDevelopment());
   if(selected || !isProductionAppHostname(host)&&!isHostedEnvironmentAppHostname(host)&&!originalSource)return null;
  }
- return {session,token:applicationSessionCredential(origin,{sessionId:account.sessionId.trim(),csrfToken:account.csrfToken.trim(),expiresAt:session.session.expiresAt})};
+ const credentials={sessionId:account.sessionId.trim(),csrfToken:account.csrfToken.trim(),expiresAt:session.session.expiresAt};
+ return {session,origin,credentials,token:applicationSessionCredential(origin,credentials)};
+}
+
+export async function requireApplicationAuthorization(storage: FileStorageManager) {
+ const authorization=await currentApplicationAuthorization(storage);
+ if (!authorization?.session.user.id || !authorization.session.user.email)
+  throw Object.assign(Error('Aglit account session expired. Sign in again.'), {status: 401});
+ return authorization;
 }
 
 const controllers=new Map<string,ReturnType<typeof createAccountServerController>>();

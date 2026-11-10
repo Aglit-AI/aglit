@@ -5,7 +5,11 @@ import { getRemoteRuntime } from '../../config/remote-runtime';
 import { useAuth } from '../../hooks/useAuth';
 
 /** Uses the existing device setting and OAuth boundary; agent IDs grant no access. */
-export function AnywhereAccessSettings({ onChange, securityOnly = false }: { onChange?: (enabled: boolean) => void; securityOnly?: boolean }) {
+export function AnywhereAccessSettings({ onChange, onSignInRequired, securityOnly = false }: {
+  onChange?: (enabled: boolean) => void;
+  onSignInRequired?: () => Promise<void>;
+  securityOnly?: boolean;
+}) {
   const localDesktop = isCustomerHostGuestView() ||
     (!getRemoteRuntime().enabled && typeof window.electronAPI?.invoke === 'function');
   const { user, signIn, isSigningIn } = useAuth();
@@ -34,7 +38,7 @@ export function AnywhereAccessSettings({ onChange, securityOnly = false }: { onC
     setBusy(true);
     setError(null);
     try {
-      if (!user) { await signIn(); return; }
+      if (!user) { await (onSignInRequired ?? signIn)(); return; }
       if (enabled === null) { setReload(value => value + 1); return; }
       const result = await typedApi.put('/system/settings/anywhere-access', {
         enableAnywhereAccess: !enabled,
@@ -51,6 +55,11 @@ export function AnywhereAccessSettings({ onChange, securityOnly = false }: { onC
       onChange?.(readback.settings.enableAnywhereAccess);
     } catch (failure) {
       const message = failure instanceof Error ? failure.message : '';
+      if (/Aglit account session (?:expired|changed)|Not authenticated/i.test(message)) {
+        setError('Sign in to Aglit again, then retry Anywhere Access.');
+        if (onSignInRequired) await onSignInRequired();
+        return;
+      }
       setError(/cancel/i.test(message) ? 'Authentication was cancelled. Anywhere Access was not changed.' :
         /OS authentication timed out/i.test(message) ? 'System authentication timed out. If you couldn’t see the prompt, retry from the computer’s local desktop.' :
         /OS authentication did not complete/i.test(message) ? 'System authentication did not complete. Please retry from this computer.' :
