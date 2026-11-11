@@ -11,20 +11,23 @@ async function listenLazyVite({port, create, idleMs = 5 * 60 * 1000}) {
   let retiring = Promise.resolve();
   let reloading = Promise.resolve();
   const sockets = new Set();
+  let active = 0;
   const cancelIdleClose = () => {
     clearTimeout(idleTimer);
     idleTimer = undefined;
   };
   const scheduleIdleClose = () => {
-    if (closed || sockets.size || !vite) return;
+    if (closed || active || !vite) return;
     cancelIdleClose();
     const timer = setTimeout(() => {
       reloading = reloading.catch(() => {}).then(async () => {
-        if (closed || idleTimer !== timer || sockets.size || !vite) return;
+        if (closed || idleTimer !== timer || active || !vite) return;
         idleTimer = undefined;
         const previous = vite;
         vite = undefined;
         starting = undefined;
+        // Close the old generation's keep-alive transports before Vite closes.
+        for (const socket of sockets) socket.destroy();
         retiring = Promise.resolve().then(() => previous.close());
         await retiring;
       }).catch(error => console.error('Idle development surface cleanup failed:', error.message));
@@ -32,13 +35,33 @@ async function listenLazyVite({port, create, idleMs = 5 * 60 * 1000}) {
     idleTimer = timer;
     timer.unref();
   };
-  const track = socket => {
+  const beginActivity = () => {
+    active++;
     cancelIdleClose();
-    sockets.add(socket);
-    socket.once('close', () => {
-      sockets.delete(socket);
+    let finished = false;
+    return () => {
+      if (finished) return;
+      finished = true;
+      active--;
       scheduleIdleClose();
+    };
+  };
+  const listen = async server => {
+    const http = server.httpServer;
+    http.prependListener('request', (_request, response) => {
+      const finish = beginActivity();
+      response.once('finish', finish);
+      response.once('close', finish);
     });
+    // A live HMR or application WebSocket still needs its Vite graph.
+    http.prependListener('upgrade', (_request, socket) => {
+      socket.once('close', beginActivity());
+    });
+    await server.listen();
+  };
+  const track = socket => {
+    sockets.add(socket);
+    socket.once('close', () => sockets.delete(socket));
     socket.on('error', () => socket.destroy());
     return socket;
   };
@@ -52,7 +75,7 @@ async function listenLazyVite({port, create, idleMs = 5 * 60 * 1000}) {
           if (closed) throw Error('Development listener closed during initialization');
           candidate = await create();
           if (closed) throw Error('Development listener closed during initialization');
-          await candidate.listen();
+          await listen(candidate);
           vite = candidate;
           scheduleIdleClose();
           return candidate;
@@ -107,7 +130,7 @@ async function listenLazyVite({port, create, idleMs = 5 * 60 * 1000}) {
         let candidate;
         try {
           candidate = await create();
-          await candidate.listen();
+          await listen(candidate);
           if (closed) { await candidate.close(); return; }
         } catch (error) {
           await candidate?.close().catch(() => {});
@@ -115,6 +138,7 @@ async function listenLazyVite({port, create, idleMs = 5 * 60 * 1000}) {
         }
         vite = candidate;
         starting = Promise.resolve(candidate);
+        scheduleIdleClose();
         try {
           previous.ws.send({type: 'full-reload', path: '*'});
         } finally {
