@@ -1,5 +1,6 @@
 import json
 import pathlib
+import shutil
 import tempfile
 import unittest
 from unittest import mock
@@ -71,6 +72,30 @@ class NativeCacheTests(unittest.TestCase):
             source.write_text("changed unrelated tool")
         self.assertEqual(signature, self.key())
         self.assertTrue(cache.load_cache(self.build, "arm64-v8a", self.key()))
+
+    def test_identical_frozen_source_roots_reuse_native_outputs(self):
+        self.commands[0][1] = str(self.root / "scripts/mobile/build-codex-embed.py")
+        self.commands[1][1] = str(self.root / "scripts/mobile/cli-proxy-embed/build.py")
+        signature = self.seed()
+        previous_legacy = cache.input_signature(
+            self.root, self.build, self.ndk, self.environment, self.commands, legacy=True
+        )
+        next_root = self.root.with_name("next-frozen-source")
+        shutil.copytree(self.root, next_root)
+        commands = [
+            [argv[0], str(next_root / pathlib.Path(argv[1]).relative_to(self.root)), *argv[2:]]
+            for argv in self.commands
+        ]
+        next_key = cache.input_signature(next_root, self.build, self.ndk, self.environment, commands)
+        self.assertEqual(signature, next_key)
+        self.assertTrue(cache.load_cache(self.build, "arm64-v8a", next_key))
+        self.assertNotEqual(previous_legacy, cache.input_signature(
+            next_root, self.build, self.ndk, self.environment, commands, legacy=True
+        ))
+        commands[0][1] = str(self.root / "scripts/mobile/build-codex-embed.py")
+        self.assertNotEqual(signature, cache.input_signature(
+            next_root, self.build, self.ndk, self.environment, commands
+        ))
 
     def test_codex_memory_patch_input_invalidates_native_outputs(self):
         signature = self.seed()

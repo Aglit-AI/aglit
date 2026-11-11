@@ -82,7 +82,21 @@ def input_signature(root, build, ndk, environment, commands, *, legacy=False):
     compiler_environment = {key: value for key, value in environment.items()
                             if key.startswith(("RUST", "CARGO_", "CC_", "CXX_", "AR_")) or
                             key in go_names or key in {"CC", "CXX", "AR", "CFLAGS", "CXXFLAGS", "LDFLAGS", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"}}
-    value = {"version": 1 if legacy else 2, "inputs": inputs, "commands": commands,
+    # The two entrypoints are already bound by their tracked file digests.
+    # A different frozen source directory must not invalidate native outputs
+    # when the commands, compiler environment and input bytes are identical.
+    command_inputs = commands
+    if not legacy:
+        entrypoints = {
+            str(root / name): name
+            for name in ("scripts/mobile/build-codex-embed.py", "scripts/mobile/cli-proxy-embed/build.py")
+        }
+        command_inputs = [
+            [argv[0], {"trackedEntrypoint": entrypoints[argv[1]]}, *argv[2:]]
+            if argv[1] in entrypoints else argv
+            for argv in commands
+        ]
+    value = {"version": 1 if legacy else 3, "inputs": inputs, "commands": command_inputs,
              "toolchain": toolchain_identity(ndk, environment),
              "cargoLock": digest(lock) if lock.exists() else None,
              "proxySourceArchive": digest(archive), "environment": compiler_environment}
