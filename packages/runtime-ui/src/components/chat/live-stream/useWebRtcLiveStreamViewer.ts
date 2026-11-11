@@ -1623,8 +1623,7 @@ export const useWebRtcLiveStreamViewer = ({
       if (registeredDeviceId &&
           (admittedTarget?.registeredDeviceId !== registeredDeviceId ||
            admittedTarget.primaryLaptopDeviceId !== deviceId ||
-           (admittedTarget.registeredDeviceAdmitted !== true &&
-             (typeof admittedTarget.workspaceId !== 'string' || !admittedTarget.workspaceId.trim())))) {
+           admittedTarget.registeredDeviceAdmitted !== true)) {
         throw new Error('The host did not admit the selected device media. Update the host and reconnect.');
       }
       const registeredAppTarget = registeredDeviceId && admittedTarget?.streamType === 'app'
