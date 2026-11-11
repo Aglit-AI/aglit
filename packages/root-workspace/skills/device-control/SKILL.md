@@ -45,18 +45,26 @@ node packages/desktop-app/scripts/android/install-video-server.cjs
 This installs a pinned official scrcpy server with a verified size and SHA-256 under the original user's private ~/.aglit-ai/tools/scrcpy/<version>/scrcpy-server. The shared adapter validates that artifact before use. Existing explicit AGLIT_ANDROID_SCRCPY_SERVER_PATH and AGLIT_ANDROID_SCRCPY_SERVER_VERSION configuration still takes priority; partial explicit configuration fails. This setup does not launch a scrcpy window, change phone trust, expose ADB, or restart shared services. Verify actual Assigned device playback and controls; discovery alone is not acceptance.
 
 
-To open a selected employee and device full screen, use the configured console base injected in this runtime's system instructions, then append:
+## Open an employee’s device full screen
+
+Use the configured Console origin and the authenticated route for the employee. Build the URL with URL-encoded identifiers.
 
 ```text
-/devices/<nativeRuntimeId>/chats?employeeId=<employeeId>&registeredDeviceId=<deviceId>&desktopFullscreen=1
+/devices/<nativeRuntimeId>/chats?employeeId=<employeeId>&registeredDeviceId=<registeredDeviceId>&desktopFullscreen=1
 ```
 
-Use the authenticated native runtime view URL injected in this agent's system instructions for its current employee, then add the exact registered-device ID from p1_employee list_devices. URL-encode IDs. The /devices/ path parameter is a native runtime ID, not list_devices employee_id. For another laptop-backed employee, list_devices device_id supplies that native route ID. With no primary laptop, retain the already authenticated employee/runtime URL or a backend-provided control link; never derive a native route from a peripheral serial, agent ID or missing laptop. Do not hard-code an Aglit production domain, use a local API port as the console domain, or place credentials, tokens, access codes or device transport addresses in the link. The same relative convention works on the already-authorized local Dev app. For the local root landing page, use /?employeeId=<employeeId>&registeredDeviceId=<deviceId>&desktopFullscreen=1.
+| URL component | Value |
+| --- | --- |
+| `nativeRuntimeId` | The ID in the employee’s authenticated `/devices/…/chats` route. For a laptop-backed employee, use the employee row’s `device_id` from `p1_employee list_devices`. |
+| `employeeId` | The employee row’s `employee_id`. |
+| `registeredDeviceId` | The exact ID of the assigned device entry from that employee’s `list_devices` result. Use this query parameter to select a laptop, phone, simulator, or app-backed device. |
+| `desktopFullscreen=1` | Expands the selected device view when the Console opens. |
 
-These links use the normal Aglit UI, sign-in, workspace membership, existing private tunnel, device trust and revocation. They grant no authority and do not create a chat turn, boot a simulator, or enroll a device. Unknown, unavailable or unassigned devices must fail visibly; never open another device as a fallback. An employee can have no primary laptop and still have explicitly assigned devices. Private control-host routing remains required behind each adapter.
+For the authenticated local root view, use `/?employeeId=<employeeId>&registeredDeviceId=<registeredDeviceId>&desktopFullscreen=1`. For an employee without a primary laptop, start from the employee’s authenticated runtime URL or an existing control link and use the assigned device ID as the query parameter. The link uses the current account’s normal sign-in, workspace access, tunnel, and device trust.
 
-Collapsed device views show only device selection and expansion. Expand before clicking, typing, scrolling or invoking declared actions. Phone buttons come from their shared capability contract; app-backed peripherals use the same exact-window desktop events. Bambu Studio (printer control) is the vendor app control surface on its original host, not a claim that installing the app discovers a physical printer. Verify its selected paired printer and live status before sending any device-specific command.
+On desktop, `aglit web` opens the signed-in Console for the selected environment. Navigate that browser to the fullscreen URL. On a mobile mini computer, use its Browser tool to navigate directly to the same URL on the configured Console origin. A request to open an employee or see their screen should use this device view.
 
+Confirm the page title, employee, and selected device, then wait for the expanded viewer to show a live image. Focus the live surface and send clicks, typing, and scrolling through its remote controls. Use the displayed device actions for supported phone or peripheral controls. If the target or image cannot be verified, report the observed state before sending input. Capture the page title and actual viewer image when reporting what is on screen.
 
 ## Register another device's control interface
 
