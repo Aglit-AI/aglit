@@ -1,10 +1,35 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
+import {performance} from 'node:perf_hooks';
+import {setTimeout as delay} from 'node:timers/promises';
 import {codexAccessTokenExpiresSoon, refreshCustomerCodexSession} from '../../model-proxy-service/src/server';
 
 const registryKey=Symbol.for('aglit.customer-native-codex-session-v1');
+const openingKey=Symbol.for('aglit.customer-native-codex-session-opening-v1');
 const unavailable=()=>Error('Original guest ChatGPT session unavailable');
+const lockWaitMs = 2_000;
+const lockRetryMs = 50;
+
+async function openRefreshLock(file: string, assertOwner: Dependencies['assertOwner']): Promise<number> {
+  const deadline = performance.now() + lockWaitMs;
+  const flags = fs.constants.O_RDWR | fs.constants.O_CREAT | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK | 0x20;
+  for (;;) {
+    await assertOwner();
+    try {
+      return fs.openSync(file, flags, 0o600);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EAGAIN') throw error;
+      const remaining = deadline - performance.now();
+      if (remaining <= 0) {
+        throw Object.assign(Error('Codex account is busy in another broker process. Retry the request.'), {
+          code: 'AGLIT_CODEX_REFRESH_BUSY',
+        });
+      }
+      await delay(Math.min(lockRetryMs, remaining));
+    }
+  }
+}
 export function parseCustomerCodexSessionCredential(bytes:Buffer,accountId?:string):{account_id:string;access_token:string;refresh_token:string;id_token:string} {
   if(!Buffer.isBuffer(bytes)||bytes.length<1||bytes.length>1048576)throw unavailable();let value:any;
   try{value=JSON.parse(bytes.toString('utf8'))}catch{throw unavailable()}
@@ -31,8 +56,20 @@ export async function acquireCustomerCodexSession(deps:Dependencies):Promise<Cus
   if(process.platform!=='darwin'||!path.isAbsolute(deps.home)||fs.realpathSync(deps.home)!==deps.home||!deps.binding||deps.binding.length>4096)throw unavailable();
   const directory=fs.lstatSync(deps.home);
   if(!directory.isDirectory()||directory.isSymbolicLink()||directory.uid!==process.getuid?.()||(directory.mode&0o077))throw unavailable();
-  const shared=globalThis as typeof globalThis&{[registryKey]?:Map<string,Session>};
+  const shared=globalThis as typeof globalThis&{[registryKey]?:Map<string,Session>;[openingKey]?:Map<string,Promise<void>>};
   const registry=shared[registryKey]??=new Map<string,Session>();
+  const openings=shared[openingKey]??=new Map<string,Promise<void>>();
+  // Publish the in-process reservation before credential loading yields.
+  // Otherwise a second request can contend with this process's own Darwin lock.
+  let opening:Promise<void>|undefined;
+  while((opening=openings.get(deps.home)))await opening;
+  let finishOpening!:()=>void;
+  openings.set(deps.home,new Promise<void>(resolve=>{finishOpening=resolve}));
+  try{return await openCustomerCodexSession(deps,directory,registry)}
+  finally{openings.delete(deps.home);finishOpening()}
+}
+
+async function openCustomerCodexSession(deps:Dependencies,directory:fs.Stats,registry:Map<string,Session>):Promise<CustomerCodexSession> {
   let state=registry.get(deps.home);
   if(state?.closing){await state.closing;state=registry.get(deps.home)}
   if(state&&state.binding!==deps.binding)throw unavailable();
@@ -54,11 +91,15 @@ export async function acquireCustomerCodexSession(deps:Dependencies):Promise<Cus
     // this descriptor close-on-exec. Keep the empty 0600 lock inode in place;
     // unlinking it would permit another process to lock a different inode.
     const file=path.join(deps.home,'.aglit-refresh.lock');
-    const fd=fs.openSync(file,fs.constants.O_RDWR|fs.constants.O_CREAT|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK|0x20,0o600);
+    const fd=await openRefreshLock(file,deps.assertOwner);
     let pending:Promise<boolean>|undefined,closed=false;
     try{
       const lock=fs.fstatSync(fd),named=fs.lstatSync(file);
       if(!lock.isFile()||lock.uid!==process.getuid?.()||lock.nlink!==1||(lock.mode&0o777)!==0o600||lock.size!==0||lock.dev!==named.dev||lock.ino!==named.ino||fs.realpathSync(file)!==file)throw unavailable();
+      const currentDirectory = fs.lstatSync(deps.home);
+      if (currentDirectory.dev !== directory.dev || currentDirectory.ino !== directory.ino ||
+          currentDirectory.uid !== directory.uid || currentDirectory.mode !== directory.mode ||
+          fs.realpathSync(deps.home) !== deps.home) throw unavailable();
       const initial=await deps.credential();let accountId:string|undefined;
       const validate=(bytes:Buffer)=>parseCustomerCodexSessionCredential(bytes,accountId);
       try{accountId=validate(initial).account_id}finally{initial.fill(0)}
@@ -79,11 +120,14 @@ export async function acquireCustomerCodexSession(deps:Dependencies):Promise<Cus
       registry.set(deps.home,state);
     }catch(error){fs.closeSync(fd);throw error}
   }
-  await state.assertCurrent();state.references++;
   const original=state;let released=false;
+  const close=async()=>{if(released)return;released=true;if(--original.references===0){original.closing=original.close();try{await original.closing}finally{if(registry.get(deps.home)===original)registry.delete(deps.home)}}};
   const live=async()=>{if(released)throw unavailable();await deps.assertOwner();await original.assertCurrent()};
+  // Reserve this reference before validation yields to an existing holder's close.
+  original.references++;
+  try{await live()}catch(error){await close();throw error}
   return Object.freeze({home:original.home,assertCurrent:live,
     async credential(){await live();return original.credential()},async refresh(){await live();return original.refresh()},
-    async close(){if(released)return;released=true;if(--original.references===0){original.closing=original.close();try{await original.closing}finally{if(registry.get(deps.home)===original)registry.delete(deps.home)}}},
+    close,
   });
 }
