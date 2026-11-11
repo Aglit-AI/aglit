@@ -345,7 +345,10 @@ function ReadyComputerBrowser({ browserLink, onBrowserLinkHandled, computer, act
   };
   useEffect(() => {
     mounted.current = true;
-    const detach = computer.attachBrowser(execute);
+    const detach = computer.attachBrowser(execute, () => {
+      const tab = current.current.tabs.find(item => item.id === current.current.activeId);
+      return tab?.url || undefined;
+    });
     const approvals = native?.exchangeForTab && native.mcpAvailable !== false ? new NativeEventEmitter(nativeModule).addListener('MobileVitreApproval', raw => {
       const request = JSON.parse(raw);
       if (typeof request.tabId !== 'string' || !current.current.tabs.some(tab => tab.id === request.tabId)) return;

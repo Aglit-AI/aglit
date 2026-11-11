@@ -4,6 +4,7 @@ function harness({offline=false,changeAccount=false}={}) {
   let context={accountId:'owner',scopeId:'scope',deviceIds:['device'],runtimeBaseUrl:'https://example.test',sessions:{}};
   const calls=[],sessions=[];
   const imports={
+    '../config/mobileRuntimeConfig':{getRemoteSurfaceHostUrl:()=>'https://console.example.test'},
     './projectSync':{createMobileProjectSync:()=>({})},'./mobileSsh':{createMobileSsh:()=>()=>{},mobileSshDescription:''},
     './mobileSharedCodexModels':{createMobileSharedCodexModels:()=>({})},
     './remoteManagerTasks':{createMobileRemoteManagerTasks:()=>({description:''})},
@@ -24,7 +25,7 @@ function harness({offline=false,changeAccount=false}={}) {
   const module={exports:{}};
   const filename=path.join(__dirname,'employeeTool.ts');
   vm.runInNewContext(esbuild.transformSync(fs.readFileSync(filename,'utf8'),{loader:'ts',format:'cjs',target:'es2022'}).code,
-    {module,exports:module.exports,require:name=>{if(Object.hasOwn(imports,name))return imports[name];throw Error(name);},AbortController,setTimeout,clearTimeout,console}, {filename});
+    {module,exports:module.exports,require:name=>{if(Object.hasOwn(imports,name))return imports[name];throw Error(name);},AbortController,URL,setTimeout,clearTimeout,console}, {filename});
   const tool=module.exports.createMobileEmployeeTool(()=>context,()=>[{id:'device',name:'Eglit'},{id:'ungranted',name:'Other'}],async(...args)=>{sessions.push(args);});
   return {tool,calls,sessions};
 }
@@ -48,4 +49,14 @@ test('account changes discard all prior owner names and device data',async()=>{
   const result=await harness({changeAccount:true}).tool.promptContext();
   assert.equal(result.partial,true);
   assert.equal(result.employees.length,0);
+});
+
+test('a peripheral fullscreen link keeps the owning computer in the path',async()=>{
+  const result=await harness().tool.execute({action:'list_devices',employee_id:'device'});
+  const url=new URL(result.devices[0].fullscreen_url);
+  assert.equal(url.origin,'https://console.example.test');
+  assert.equal(url.pathname,'/devices/device/chats');
+  assert.equal(url.searchParams.get('employeeId'),'actual-employee');
+  assert.equal(url.searchParams.get('registeredDeviceId'),'phone');
+  assert.equal(url.searchParams.get('desktopFullscreen'),'1');
 });

@@ -238,7 +238,16 @@ export class OnDeviceComputer {
     this.events = [...this.events, event].slice(-150);
     this.listeners.forEach(listener => listener(event));
   }
-  attachBrowser(handler: NonNullable<OnDeviceComputer['browser']>) { this.browser = handler; return () => { if (this.browser === handler) this.browser = null; }; }
+  browserPageUrl?: () => string | undefined;
+  attachBrowser(handler: NonNullable<OnDeviceComputer['browser']>, pageUrl: NonNullable<OnDeviceComputer['browserPageUrl']>) {
+    this.browser = handler;
+    this.browserPageUrl = pageUrl;
+    return () => {
+      if (this.browser !== handler) return;
+      this.browser = null;
+      this.browserPageUrl = undefined;
+    };
+  }
   desktopState(): OnDeviceComputerDesktopState {
     return { ...this.desktop, windows: this.desktop.windows.map(window => ({ ...window })), terminal_text: this.transcript,
       terminal_cwd: this.terminal.cwd, terminal_running: Boolean(this.activeTerminal) };

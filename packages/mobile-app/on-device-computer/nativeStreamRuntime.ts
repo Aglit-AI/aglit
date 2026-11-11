@@ -22,7 +22,8 @@ export type NativeStreamRuntimeOptions = {
   publish(event: { type: 'live_stream_event'; sessionId: string; employeeId: string; event: LiveStream }): void;
 };
 
-type SavedPreview = { sessionId: string; kind: 'desktop' | 'browser'; filename: string; image: NativeDesktopSnapshot; bounds: { width: number; height: number }; timestamp: number };
+type BrowserPresentation = { name: string; icon?: string };
+type SavedPreview = { presentation?: BrowserPresentation; sessionId: string; kind: 'desktop' | 'browser'; filename: string; image: NativeDesktopSnapshot; bounds: { width: number; height: number }; timestamp: number };
 
 type SignalEvent = { timestamp: number; type: 'answer' | 'ice' | 'error'; payload: Record<string, unknown> };
 type Peer = {
@@ -159,10 +160,10 @@ export function createMobileNativeStreamRuntime(options: NativeStreamRuntimeOpti
       displayBounds: { x: 0, y: 0, ...bounds }, devicePixelRatio: Math.min(image.width / bounds.width, image.height / bounds.height),
     };
   }
-  function rememberPreview(sessionId: string, kind: SavedPreview['kind'], image: NativeDesktopSnapshot, bounds: SavedPreview['bounds'], frame: VisualFrame) {
+  function rememberPreview(sessionId: string, kind: SavedPreview['kind'], image: NativeDesktopSnapshot, bounds: SavedPreview['bounds'], frame: VisualFrame, presentation?: BrowserPresentation) {
     const key = `${sessionId}:${kind}`, filename = parseSessionAssetReference(frame.path).assetPath[2];
     savedPreviews.delete(key);
-    savedPreviews.set(key, { sessionId, kind, filename, image, bounds, timestamp: frame.timestamp });
+    savedPreviews.set(key, { sessionId, kind, filename, image, bounds, timestamp: frame.timestamp, ...(presentation ? { presentation } : {}) });
     let size = [...savedPreviews.values()].reduce((sum, item) => sum + item.image.base64.length, 0);
     while (savedPreviews.size > 16 || size > MAX_ASSET_BASE64_CHARS) {
       const first = savedPreviews.entries().next().value!;
@@ -184,7 +185,12 @@ export function createMobileNativeStreamRuntime(options: NativeStreamRuntimeOpti
     let size = 0;
     const seen = new Set<string>();
     for (const value of saved.frames) {
-      if (!object(value) || Object.keys(value).some(key => !['sessionId', 'kind', 'filename', 'image', 'bounds', 'timestamp'].includes(key)) || !identifier(value.sessionId) || !['desktop', 'browser'].includes(String(value.kind)) || typeof value.filename !== 'string' || !FRAME_ID.test(value.filename) || !object(value.bounds) || Object.keys(value.bounds).some(key => !['width', 'height'].includes(key)) || ![value.bounds.width, value.bounds.height].every(n => typeof n === 'number' && Number.isFinite(n) && n >= 2 && n <= 8192) || typeof value.timestamp !== 'number' || !Number.isFinite(value.timestamp) || value.timestamp <= 0) failure(400, 'Invalid saved native frame');
+      if (!object(value) || Object.keys(value).some(key => !['sessionId', 'kind', 'filename', 'image', 'bounds', 'timestamp', 'presentation'].includes(key)) || !identifier(value.sessionId) || !['desktop', 'browser'].includes(String(value.kind)) || typeof value.filename !== 'string' || !FRAME_ID.test(value.filename) || !object(value.bounds) || Object.keys(value.bounds).some(key => !['width', 'height'].includes(key)) || ![value.bounds.width, value.bounds.height].every(n => typeof n === 'number' && Number.isFinite(n) && n >= 2 && n <= 8192) || typeof value.timestamp !== 'number' || !Number.isFinite(value.timestamp) || value.timestamp <= 0) failure(400, 'Invalid saved native frame');
+      if (value.presentation !== undefined && (value.kind !== 'browser' || !object(value.presentation) ||
+          Object.keys(value.presentation).some(key => !['name', 'icon'].includes(key)) ||
+          typeof value.presentation.name !== 'string' || !value.presentation.name.trim() || value.presentation.name.length > 256 ||
+          (value.presentation.icon !== undefined && (typeof value.presentation.icon !== 'string' || value.presentation.icon.length > 8192))))
+        failure(400, 'Invalid saved browser preview presentation');
       const record = value as unknown as SavedPreview;
       if (seen.has(record.filename) || seen.has(`${record.sessionId}:${record.kind}`)) failure(400, 'Duplicate saved native frame');
       seen.add(record.filename); seen.add(`${record.sessionId}:${record.kind}`);
@@ -199,7 +205,8 @@ export function createMobileNativeStreamRuntime(options: NativeStreamRuntimeOpti
       assets.set(record.filename, { sessionId: record.sessionId, base64: record.image.base64 }); assetCharacters += record.image.base64.length;
       const isBrowser = record.kind === 'browser';
       const stream: LiveStream = { streamId: isBrowser ? 'mobile-browser' : 'display-1', appId: isBrowser ? 'app.aglit.mobile-browser' : 'desktop', appName: isBrowser ? 'Browser' : 'Desktop',
-        windowId: isBrowser ? 'mobile-browser' : 'display:1', windowName: isBrowser ? 'Browser' : 'Desktop', displayName: isBrowser ? 'Browser' : 'Desktop', type: record.kind,
+        windowId: isBrowser ? 'mobile-browser' : 'display:1', windowName: isBrowser ? 'Browser' : 'Desktop', displayName: record.presentation?.name ?? (isBrowser ? 'Browser' : 'Desktop'), type: record.kind,
+        ...(record.presentation?.icon ? { appIcon: record.presentation.icon } : {}),
         ...(isBrowser ? {} : { desktopPlatform: options.state().platform, displayId: 1, displayBounds: frame.displayBounds }),
         captureTransport: 'native-screenshot-frames', status: 'ended', frames: [frame], sessionId: record.sessionId, employeeId: options.employeeId,
         timestamp: record.timestamp, createdAt: record.timestamp, updatedAt: record.timestamp };
@@ -402,19 +409,20 @@ export function createMobileNativeStreamRuntime(options: NativeStreamRuntimeOpti
       options.publish({ type: 'live_stream_event', sessionId, employeeId: options.employeeId, event: updated });
     },
     /** The real Browser window is a frame-backed stream, not another RTC publisher. */
-    publishBrowserFrame(sessionId: string, image: NativeDesktopSnapshot, bounds: { width: number; height: number }) {
+    publishBrowserFrame(sessionId: string, image: NativeDesktopSnapshot, bounds: { width: number; height: number }, presentation?: BrowserPresentation) {
       if (invalidated) failure(410, 'Mobile stream runtime was invalidated');
       if (!identifier(sessionId)) failure(400, 'Explicit owned chat binding required');
       options.assertSession(sessionId);
       if (desktop.get(sessionId)?.status !== 'running') failure(410, 'Native desktop preview is no longer active');
       const frame = saveFrame(sessionId, image, bounds), previous = browser.get(sessionId);
       const stream: LiveStream = { streamId: 'mobile-browser', appId: 'app.aglit.mobile-browser', appName: 'Browser',
-        windowId: 'mobile-browser', windowName: 'Browser', displayName: 'Browser', type: 'browser',
+        windowId: 'mobile-browser', windowName: presentation?.name ?? 'Browser', displayName: presentation?.name ?? 'Browser', type: 'browser',
+        ...(presentation?.icon ? { appIcon: presentation.icon } : {}),
         captureTransport: 'native-screenshot-frames', frames: [frame], status: 'running',
         timestamp: frame.timestamp, createdAt: previous?.createdAt ?? frame.timestamp, updatedAt: frame.timestamp,
         sessionId, employeeId: options.employeeId };
       browser.set(sessionId, stream);
-      rememberPreview(sessionId, 'browser', image, bounds, frame);
+      rememberPreview(sessionId, 'browser', image, bounds, frame, presentation);
       options.publish({ type: 'live_stream_event', sessionId, employeeId: options.employeeId, event: stream });
     },
     handles(operationId: string) { return operations.has(operationId); },

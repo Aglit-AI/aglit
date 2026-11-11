@@ -18,8 +18,9 @@ function fixture(nativeId, native = true) {
   const devicePath = id => '/devices/' + id + '/chats';
   const imports = {
     '@aglit-ai/types': { REMOTE_ROUTE_CHANGED_EVENT: eventName,
-      buildRemoteBrowserRoutePath: (_, input) => devicePath(input.employeeId) + (input.sessionId ? '/' + input.sessionId : '') },
+      buildRemoteBrowserRoutePath: (_, input) => devicePath(input.deviceId ?? input.employeeId) + (input.sessionId ? '/' + input.sessionId : '') },
     '@aglit-ai/public-api-client/browser-native-bootstrap': { getNativeRemoteDeviceId: () => native ? window.__AGLIT_REMOTE_DEVICE_ID__ : null },
+    '../api/private-native-runtime': { mobileNativeRuntimeBridge: () => null },
     '../config/api': { buildCanonicalRemoteDevicePath: devicePath,
       buildCanonicalRemoteDeviceViewPath: (id, view) => '/devices/' + id + '/' + view },
     '../config/remote-route-paths': { matchRemoteRoute: pathname => {
@@ -72,4 +73,17 @@ test('matching, absent and non-native bindings do not replay an unchanged route'
     f.store.getState().hydrateFromLocation();
     assert.equal(events, 0);
   }
+});
+
+test('normalization preserves a fullscreen target during owner resolution and clears it on a confirmed owner change', () => {
+  const f = fixture('current-device');
+  f.window.location = new URL('https://console.aglit.ai/devices/current-device/chats?employeeId=owner&registeredDeviceId=phone&desktopFullscreen=1');
+  f.store.getState().hydrateFromLocation();
+  f.store.getState().replaceRoute({ employeeId: null });
+  assert.equal(f.window.location.searchParams.get('employeeId'), 'owner');
+  assert.equal(f.window.location.searchParams.get('registeredDeviceId'), 'phone');
+  assert.equal(f.window.location.searchParams.get('desktopFullscreen'), '1');
+  f.store.getState().replaceRoute({ employeeId: 'other-owner' });
+  assert.equal(f.window.location.searchParams.get('registeredDeviceId'), null);
+  assert.equal(f.window.location.searchParams.get('desktopFullscreen'), null);
 });

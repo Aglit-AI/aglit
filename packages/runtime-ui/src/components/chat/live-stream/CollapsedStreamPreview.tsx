@@ -1,3 +1,4 @@
+import { AssignedDeviceIcon } from './CurrentDevicePill';
 import { deviceDesktopPreviewSource } from './deviceDesktopPreview';
 import {
   type KeyboardEvent,
@@ -413,7 +414,9 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   const showAuditAction = Boolean(displayEntry && !isTerminalStream(displayEntry));
   const desktopDeviceName = isDesktopLiveStream(displayEntry) || streamId.startsWith('participant-desktop:')
     ? desktopComputer?.deviceName?.trim() : null;
-  const previewDisplayName = desktopDeviceName || (previewImageSrc
+  const nativeBrowserDevice = displayEntry?.appId === 'app.aglit.mobile-browser' && displayEntry.captureTransport === 'native-screenshot-frames'
+    ? displayEntry : null;
+  const previewDisplayName = desktopDeviceName || normalizeCollapsedPreviewDisplayName(nativeBrowserDevice?.displayName) || (previewImageSrc
     ? normalizeCollapsedPreviewDisplayName(displayName)
     : getCollapsedPreviewDisplayName(displayEntry, displayName));
   if (isSessionFileActivityStreamId(streamId) && sessionFileActivityItems.length > 0) {
@@ -471,6 +474,8 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
     <CollapsedPreviewIconBox>
       {isDesktopPreviewStream ? (
         desktopOsIcon
+      ) : nativeBrowserDevice?.appIcon ? (
+        <AssignedDeviceIcon src={nativeBrowserDevice.appIcon} className="h-full w-full" />
       ) : previewPresentation ? (
         <ToolIcon
           presentation={previewPresentation}

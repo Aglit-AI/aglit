@@ -1,3 +1,4 @@
+import { readDeviceViewLaunchIntent } from '@/utils/deviceViewLaunchIntent';
 import { useAvatarMonitorPlacement } from '@/components/chat/avatar/AvatarRoom';
 import { isHostDesktopStream } from '../components/chat/live-stream/hostDesktopStream';
 import { EmployeeStreamThumbnail } from '../components/aglit/EmployeeStreamThumbnail';
@@ -4634,7 +4635,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   // Apply the URL launch intent once per route; closing fullscreen stays closed.
   const desktopFullscreenLaunchRef = React.useRef<{ scope: string; streamId: string } | null>(null);
   React.useEffect(() => {
-    if (new URLSearchParams(window.location.search).get('desktopFullscreen') !== '1') return;
+    if (!readDeviceViewLaunchIntent({ employeeId: activeChatEmployeeId, deviceId: runtimeDeviceId }).fullscreen) return;
     const launchScope = `${window.location.pathname}:${participantDesktopScope}`;
     if (!compactDesktopStream) return;
     const previous = desktopFullscreenLaunchRef.current;
@@ -4655,7 +4656,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     setParticipantDesktopOpenScope(participantDesktopScope);
     setFocusedLiveStreamId(compactDesktopStream.streamId);
     setFullscreenLiveStreamId(compactDesktopStream.streamId);
-  }, [participantDesktopScope, compactDesktopStream, fullscreenLiveStreamId]);
+  }, [participantDesktopScope, compactDesktopStream, fullscreenLiveStreamId, activeChatEmployeeId, runtimeDeviceId]);
   const compactDesktopPreview =
     chatDesktopParticipants.participants.length > 0 ? (
       <>

@@ -347,7 +347,7 @@ const writeRemoteRouteToHistory = (nextState: RemoteRouteSnapshot, replace: bool
     trimString(sourceUrl.searchParams.get('deviceId'));
   const sourceEmployeeId = trimString(sourceUrl.searchParams.get('employeeId'));
   if (nextState.deviceId === sourceDeviceId &&
-      (!sourceEmployeeId || sourceEmployeeId === nextState.employeeId) &&
+      (!sourceEmployeeId || !nextState.employeeId || sourceEmployeeId === nextState.employeeId) &&
       ['chat', 'new-chat', 'computer'].includes(nextState.view)) {
     const peripheral = sourceUrl.searchParams.get('registeredDeviceId')?.trim();
     if (peripheral && /^[A-Za-z0-9._:-]{1,128}$/.test(peripheral))
