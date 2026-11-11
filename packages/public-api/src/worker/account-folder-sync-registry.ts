@@ -8,10 +8,11 @@ export type AccountFolderGroup = AccountFolderRegistry['groups'][number];
 export const accountFolderKey = (owner: string, group: string) => 'folder-sync:v1:'+encodeURIComponent(owner)+':'+group;
 const uuid = (v: unknown): v is string => typeof v==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(v);
 const id = (v: unknown): v is string => typeof v==='string'&&/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(v);
+const projectTeamId = (v: unknown): v is string => id(v) || typeof v === 'string' && /^personal:[a-f0-9]{64}$/.test(v);
 const exact = (v: unknown, keys: string[]): v is Record<string, any> => !!v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).every(k=>keys.includes(k));
 export function validAccountFolderGroup(v: unknown): v is AccountFolderGroupInput {
   if(!exact(v,['name','employee_id','enabled','deleted','source','excludes','team_id'])||typeof v.name!=='string'||!v.name.trim()||v.name.length>100||
-    !id(v.employee_id)||(v.team_id!==undefined&&!id(v.team_id))||typeof v.enabled!=='boolean'||typeof v.deleted!=='boolean'||!Array.isArray(v.excludes)||v.excludes.length>64||
+    !id(v.employee_id)||(v.team_id!==undefined&&!projectTeamId(v.team_id))||typeof v.enabled!=='boolean'||typeof v.deleted!=='boolean'||!Array.isArray(v.excludes)||v.excludes.length>64||
     v.excludes.some((p:unknown)=>typeof p!=='string'||!p||p.length>200||p.includes('\\')||p.split('/').includes('..')))return false;
   const s=v.source;
   return exact(s,['device_id','employee_id','folder_id','identity_fingerprint'])&&
