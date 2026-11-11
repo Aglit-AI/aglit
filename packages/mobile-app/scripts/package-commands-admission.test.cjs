@@ -37,3 +37,26 @@ test('real admission failures and interrupted starts remain failures',async()=>{
     assert.deepEqual(f.calls.map(call=>call.kind),['welcome','admission']);
   }
 });
+
+test('native iOS uses the Podfile.lock layout and Android keeps isolated dependencies', () => {
+  const root = path.resolve(__dirname, '../../..');
+  const file = path.join(root, 'scripts/deploy/package-build-dependencies.cjs');
+  const pkg = path.join(root, 'packages/mobile-app');
+  const module = { exports: {} };
+  const installs = [];
+  vm.runInNewContext(fs.readFileSync(file, 'utf8'), {
+    module, __dirname: path.dirname(file),
+    process: { platform: 'darwin', execPath: process.execPath, env: { AGLIT_PACKAGE_CD_SOURCE_COMMIT: 'a'.repeat(40) } },
+    require(name) {
+      if (name === 'node:child_process') return { spawnSync: (_file, args) => { installs.push(args); return { status: 0 }; } };
+      if (name === './native-package-manager.cjs') return { nativePackageManager: () => ({ executable: 'pnpm', args: [] }) };
+      return require(name);
+    },
+  });
+  module.exports.ensurePackageDependencies(pkg, { nativeIos: true });
+  module.exports.ensurePackageDependencies(pkg);
+  assert.deepEqual(installs.map(args => Array.from(args).filter(arg => arg.startsWith('--node-linker='))), [
+    ['--node-linker=hoisted'], ['--node-linker=isolated'],
+  ]);
+  assert.ok(installs.every(args => args.includes('--frozen-lockfile')));
+});

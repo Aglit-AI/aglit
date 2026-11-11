@@ -3,7 +3,7 @@
 const fs=require('node:fs'),path=require('node:path');
 const {spawnSync}=require('node:child_process');
 const {nativePackageManager}=require('./native-package-manager.cjs');
-function ensurePackageDependencies(directory){
+function ensurePackageDependencies(directory,{nativeIos=false}={}){
  const root=path.resolve(__dirname,'../..'),pkg=path.resolve(directory),relative=path.relative(root,pkg);
  if(!relative||relative==='..'||relative.startsWith('..'+path.sep)||path.isAbsolute(relative)||fs.realpathSync(pkg)!==pkg||fs.realpathSync(root)!==root)throw Error('Original workspace package directory required');
  const manifest=JSON.parse(fs.readFileSync(path.join(pkg,'package.json'),'utf8'));
@@ -32,7 +32,7 @@ function ensurePackageDependencies(directory){
   const installArgs=[
    // Desktop bundles model-proxy source through relative imports. Prepare that
    // build-only workspace closure without adding it to packaged production deps.
-    'install',...(cli?['--workspace-packages','packages/cli','--filter',manifest.name+'...','--node-linker=isolated']:['--filter',manifest.name+'...',...(desktop?['--filter','@aglit-ai/model-proxy-service...','--filter','@aglit-ai/server...']:[])]),...(mobile?['--node-linker=isolated']:[]),'--frozen-lockfile','--ignore-scripts',...(windowsDesktop?['--node-linker=isolated','--public-hoist-pattern=smol-toml']:[]),...(windowsDesktop||windowsHost?['--package-import-method=copy']:[]),...(process.platform==='darwin'?['--package-import-method=clone',...(desktop?['--prod=false']:[])]:[])];
+    'install',...(cli?['--workspace-packages','packages/cli','--filter',manifest.name+'...','--node-linker=isolated']:['--filter',manifest.name+'...',...(desktop?['--filter','@aglit-ai/model-proxy-service...','--filter','@aglit-ai/server...']:[])]),...(mobile?[nativeIos?'--node-linker=hoisted':'--node-linker=isolated']:[]),'--frozen-lockfile','--ignore-scripts',...(windowsDesktop?['--node-linker=isolated','--public-hoist-pattern=smol-toml']:[]),...(windowsDesktop||windowsHost?['--package-import-method=copy']:[]),...(process.platform==='darwin'?['--package-import-method=clone',...(desktop?['--prod=false']:[])]:[])];
   // The mobile predicate above already requires Darwin and admitted normal CD.
   // Other platforms and direct/manual installs retain their original command.
   const command=[pnpm.executable,...pnpm.args,...installArgs];
