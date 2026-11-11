@@ -26,6 +26,18 @@
         {
           "type": "object",
           "additionalProperties": false,
+          "required": ["type", "id", "base64", "width", "height"],
+          "properties": {
+            "type": { "const": "browserVideoPreview" },
+            "id": { "type": "string", "pattern": "^[a-f0-9-]{36}$" },
+            "base64": { "type": "string", "minLength": 16, "maxLength": 600000, "pattern": "^[A-Za-z0-9+/]+={0,2}$" },
+            "width": { "type": "integer", "minimum": 2, "maximum": 640 },
+            "height": { "type": "integer", "minimum": 2, "maximum": 640 }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
           "required": [
             "type"
           ],
