@@ -521,6 +521,14 @@ export class RemoteSessionService {
     return summary;
   }
 
+  /** The original desktop approval window can be notified by a different API process. */
+  async readApprovalChallenges(): Promise<RemoteSessionSummary['challenges']> {
+    await this.ensureInitialized();
+    const persisted = await this.storageManager.get<PersistedState>(STORAGE_DB, STORAGE_KEY);
+    const snapshot = this.coercePersistedState(persisted);
+    return this.buildSummarySnapshot(true, null, snapshot).challenges;
+  }
+
   subscribe(listener: (summary: RemoteSessionSummary) => void): () => void {
     this.summaryListeners.add(listener);
     console.log(

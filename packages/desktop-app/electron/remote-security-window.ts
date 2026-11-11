@@ -55,21 +55,23 @@ export function initializeRemoteSecurityWindow(sessions: RemoteSessionService, p
     if (action === 'hide') { hidden.add(challenge.challengeId); close(identity, entry); return; }
     throw Error('Invalid security window action');
   });
-  const unsubscribe = sessions.subscribe(summary => {
+  const updateWindows = (challenges: Challenge[], createOnly = false) => {
     const pending = new Map<string, Challenge>();
-    for (const challenge of summary.challenges) {
+    for (const challenge of challenges) {
       if (!valid(challenge)) continue;
       const identity = key(challenge);
       const previous = pending.get(identity);
       if (!previous || Date.parse(challenge.createdAt) > Date.parse(previous.createdAt)) pending.set(identity, challenge);
     }
-    for (const [identity, entry] of windows) {
-      const challenge = pending.get(identity);
-      if (!challenge || hidden.has(challenge.challengeId)) { close(identity, entry); continue; }
-      const replaced = entry.challenge.challengeId !== challenge.challengeId;
-      if (replaced) entry.approvedChallengeId = undefined;
-      entry.challenge = challenge;
-      if (replaced) showApproval(entry);
+    if (!createOnly) {
+      for (const [identity, entry] of windows) {
+        const challenge = pending.get(identity);
+        if (!challenge || hidden.has(challenge.challengeId)) { close(identity, entry); continue; }
+        const replaced = entry.challenge.challengeId !== challenge.challengeId;
+        if (replaced) entry.approvedChallengeId = undefined;
+        entry.challenge = challenge;
+        if (replaced) showApproval(entry);
+      }
     }
     for (const [identity, challenge] of pending) {
       if (windows.has(identity) || opening.has(identity) || hidden.has(challenge.challengeId)) continue;
@@ -117,23 +119,23 @@ export function initializeRemoteSecurityWindow(sessions: RemoteSessionService, p
         close(identity, entry);
       });
     }
-  });
+  };
+  const unsubscribe = sessions.subscribe(summary => updateWindows(summary.challenges));
   sessions.publishSummaryUpdate();
   let refreshing = false;
   let disposed = false;
   const expiry = setInterval(() => {
     for (const [identity, entry] of windows) if (!valid(entry.challenge)) close(identity, entry);
-    if (refreshing || windows.size === 0) return;
-    // Pairing may finish in an API child/generation, whose in-memory summary
-    // listeners are separate from Electron's. Reconcile only existing dialogs
-    // against committed state, without exposing codes or cancelling requests.
+    if (refreshing || disposed) return;
+    // A separate API process can start or finish pairing without notifying
+    // Electron's in-memory listeners. Reconcile against the committed state.
     const candidates = [...windows.entries()].map(([identity, entry]) => ({
       identity, entry, challengeId: entry.challenge.challengeId,
     }));
     refreshing = true;
-    void sessions.getSummary({ refreshFromStorage: true }).then(summary => {
+    void sessions.readApprovalChallenges().then(challenges => {
       if (disposed) return;
-      const pendingIds = new Set(summary.challenges.map(challenge => challenge.challengeId));
+      const pendingIds = new Set(challenges.filter(valid).map(challenge => challenge.challengeId));
       for (const { identity, entry, challengeId } of candidates) {
         // A successful committed-state read is authoritative for pending UI.
         // Cancelled/revoked requests need closing too, even without a replacement
@@ -141,6 +143,7 @@ export function initializeRemoteSecurityWindow(sessions: RemoteSessionService, p
         // does not cancel another request or grant authentication.
         if (entry.challenge.challengeId === challengeId && !pendingIds.has(challengeId)) close(identity, entry);
       }
+      updateWindows(challenges, true);
     }).catch(() => {
       // A failed read is not evidence that a pending approval was completed.
     }).finally(() => { refreshing = false; });
