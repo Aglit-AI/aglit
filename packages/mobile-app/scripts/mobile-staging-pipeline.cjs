@@ -36,6 +36,11 @@ async function prepareStagingDependencies(){
  const manifest=JSON.parse(inputs[0].bytes),sharpRange=manifest.dependencies?.sharp||manifest.devDependencies?.sharp;
  if(typeof sharpRange!=='string'||typeof manifest.packageManager!=='string')throw Error('Declared pinned staging preparation dependencies required');
  const env={};for(const key of ['PATH','Path','HOME','USERPROFILE','APPDATA','LOCALAPPDATA','TEMP','TMP','SystemRoot','SYSTEMROOT','COMSPEC','PATHEXT','PNPM_HOME','COREPACK_HOME'])if(typeof process.env[key]==='string')env[key]=process.env[key];env.CI='true';
+ const pipelineCache=process.env.AGLIT_PIPELINE_CACHE_DIRECTORY;
+ if(path.isAbsolute(pipelineCache||'')){
+  const store=path.join(pipelineCache,'pnpm-store');
+  if(process.env.npm_config_store_dir===store)env.npm_config_store_dir=store;
+ }
  const manager=require('../../../scripts/deploy/native-package-manager.cjs').nativePackageManager('pnpm',{env});
  const version=execFileSync(manager.executable,[...manager.args,'--version'],{cwd:root,env,encoding:'utf8',timeout:60000}).trim();
  if(manifest.packageManager.split('+')[0]!=='pnpm@'+version)throw Error('Pinned staging preparation package manager required');
