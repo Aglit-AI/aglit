@@ -34,7 +34,8 @@ function closed(value,names){if(!value||typeof value!=='object'||Array.isArray(v
 function parse(raw){
  const value=JSON.parse(raw),selected=value?.kind===macStoreSchema.properties.kind.const?macStoreSchema:value?.kind===vendorSchema.properties.kind.const?vendorSchema:schema;
  const required=selected.properties.inputs.required,allowed=Object.keys(selected.properties.inputs.properties);closed(value,Object.keys(selected.properties));
- if(selected.required.some(key=>!Object.hasOwn(value,key))||value.kind!==selected.properties.kind.const||[vendorSchema,macStoreSchema].includes(selected)&&value.setupSource!==selected.properties.setupSource.const||typeof value.notaryProfile!=='string'||!new RegExp(selected.properties.notaryProfile.pattern).test(value.notaryProfile))fail();
+ if(selected.required.some(key=>!Object.hasOwn(value,key))||value.kind!==selected.properties.kind.const||[vendorSchema,macStoreSchema].includes(selected)&&value.setupSource!==selected.properties.setupSource.const)fail();
+ if(Object.hasOwn(value,'notaryProfile')&&(typeof value.notaryProfile!=='string'||!new RegExp(selected.properties.notaryProfile.pattern).test(value.notaryProfile)))fail();
  closed(value.inputs,allowed);if(required.some(name=>!Object.hasOwn(value.inputs,name)))fail();
  for(const pin of [...Object.values(value.inputs),...(Object.hasOwn(value,'macAppStore')?[value.macAppStore]:[])]){closed(pin,['path','sha256']);if(Object.keys(pin).length!==2||typeof pin.path!=='string'||pin.path.length>4096||!path.isAbsolute(pin.path)||path.resolve(pin.path)!==pin.path||/[\x00-\x1f\x7f]/.test(pin.path)||typeof pin.sha256!=='string'||!/^[a-f0-9]{64}$/.test(pin.sha256))fail();}
  return value;
@@ -59,7 +60,11 @@ async function admit(target,borrowedScope){
  if(archive&&(baseline.bytes>2*1024**3||archive.sha256!==baseline.sha256||fs.lstatSync(archive.path).size!==baseline.bytes))fail();
  if(!bytes(target.nativeBuildInput,65536,1,true).equals(raw))fail();
  complete=true;
- return{identity,macAppStore:value.macAppStore,environment:Object.fromEntries([...Object.entries(value.inputs).map(([key,pin])=>[key,pin.path]),...(value.setupSource?[['AGLIT_CUSTOMER_SETUP_SOURCE',value.setupSource]]:[]),['APPLE_NOTARY_PROFILE',value.notaryProfile],['CSC_NAME','Aglit AI, Inc. (8DVJD3J343)']]),async verify(){const current=await admit(target,scope);if(current.identity!==identity)fail();},close(){return scope.close();}};
+ const environment=Object.fromEntries(Object.entries(value.inputs).map(([key,pin])=>[key,pin.path]));
+ if(value.setupSource)environment.AGLIT_CUSTOMER_SETUP_SOURCE=value.setupSource;
+ if(value.notaryProfile)environment.APPLE_NOTARY_PROFILE=value.notaryProfile;
+ environment.CSC_NAME='Aglit AI, Inc. (8DVJD3J343)';
+ return{identity,macAppStore:value.macAppStore,environment,async verify(){const current=await admit(target,scope);if(current.identity!==identity)fail();},close(){return scope.close();}};
  }finally{if(!complete&&!borrowedScope)await scope.close();}
 }
 function buildEnvironment(base,admission){

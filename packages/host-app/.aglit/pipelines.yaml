@@ -41,9 +41,13 @@ stages:
           command: build:mac-app-store
           runner:
             platform: darwin
+            employeeId: 904b8eea-ec3b-4dc8-aa45-73bbb6be4610
         - id: upload
           name: Mac App Store Upload
           command: deploy:mac-app-store
+          runner:
+            platform: darwin
+            employeeId: 904b8eea-ec3b-4dc8-aa45-73bbb6be4610
           metadata:
             - label: App Store Connect upload
               url: https://appstoreconnect.apple.com/apps/6754395814/distribution
@@ -321,12 +325,18 @@ stages:
           manualApproval: true
           name: Submit Mac app for review
           command: review:mac-app-store
+          runner:
+            platform: darwin
+            employeeId: 904b8eea-ec3b-4dc8-aa45-73bbb6be4610
           metadata:
             - label: App Store Connect review and automatic publication
               url: https://appstoreconnect.apple.com/apps/6754395814/distribution/reviewsubmissions
         - id: verify-publication
           name: Wait for Mac App Store publication
           command: deploy:verify-mac-app-store
+          runner:
+            platform: darwin
+            employeeId: 904b8eea-ec3b-4dc8-aa45-73bbb6be4610
           retry: automatic
           metadata:
             - label: Mac App Store
