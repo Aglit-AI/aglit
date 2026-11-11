@@ -523,8 +523,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.removeAllListeners(streamId);
     },
 
-    streamSessionEvents: (sessionId: string) =>
-      ipcRenderer.invoke('provider-invocations:session-events-stream', { sessionId }),
+    streamSessionEvents: (sessionId: string, employeeId: string, eventCursor?: string) =>
+      ipcRenderer.invoke('provider-invocations:session-events-stream', { sessionId, employeeId, eventCursor }),
+
+    cancelSessionEvents: (sessionId: string) =>
+      ipcRenderer.invoke('provider-invocations:session-events-cancel', sessionId),
 
     onSessionEventsStream: (sessionId: string, callback: (data: any) => void) => {
       const listener = (_event: any, payload: any) => callback(payload);

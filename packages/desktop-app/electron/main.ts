@@ -10194,14 +10194,28 @@ async function initializeServices() {
               }
             );
 
-            // Add session events stream handler
+            // Session event subscriptions belong to the exact renderer that opened them.
+            const nativeSessionEventStreams = new Map<string, {
+              frame: unknown;
+              close: () => void;
+            }>();
+            ipcMain.removeHandler('provider-invocations:session-events-cancel');
+            ipcMain.handle('provider-invocations:session-events-cancel', (event, sessionId: unknown) => {
+              if (!isOwnedLocalProductFrame(event.sender, event.senderFrame) || typeof sessionId !== 'string') return;
+              const stream = nativeSessionEventStreams.get(`${event.sender.id}:${sessionId}`);
+              if (stream && stream.frame === event.senderFrame) stream.close();
+            });
             ipcMain.removeHandler('provider-invocations:session-events-stream');
             ipcMain.handle(
               'provider-invocations:session-events-stream',
-              async (ipcEvent: any, args: { sessionId: string }) => {
-                const { sessionId } = args || {};
-                if (!sessionId) {
-                  throw new Error('sessionId is required');
+              async (ipcEvent: any, args: { sessionId: string; employeeId: string; eventCursor?: string }) => {
+                if (!isOwnedLocalProductFrame(ipcEvent.sender, ipcEvent.senderFrame)) {
+                  throw new Error('Native session events require the original owned product frame');
+                }
+                const { sessionId, employeeId, eventCursor } = args || {};
+                if (typeof sessionId !== 'string' || !sessionId.trim() ||
+                    typeof employeeId !== 'string' || !employeeId.trim()) {
+                  throw new Error('sessionId and employeeId are required');
                 }
 
                 const routePath = `/chats/${encodeURIComponent(sessionId)}/events/stream`;
@@ -10215,6 +10229,8 @@ async function initializeServices() {
                 const { route, params } = routeMatch;
                 const webContents = ipcEvent.sender;
                 const rendererFrame = ipcEvent.senderFrame;
+                const streamKey = `${webContents.id}:${sessionId}`;
+                nativeSessionEventStreams.get(streamKey)?.close();
 
                 const requestEmitter = new EventEmitter();
                 const responseEmitter = new EventEmitter();
@@ -10224,7 +10240,13 @@ async function initializeServices() {
                 let parsedCount = 0;
                 let streamTerminated = false;
                 let sendFailureLogged = false;
-                let handleRendererDestroyed: (() => void) | null = null;
+                const cleanup = () => {
+                  if (nativeSessionEventStreams.get(streamKey) === registration) {
+                    nativeSessionEventStreams.delete(streamKey);
+                  }
+                  webContents.removeListener('destroyed', terminateStream);
+                  webContents.removeListener('did-navigate', terminateStream);
+                };
 
                 const terminateStream = () => {
                   if (streamTerminated) {
@@ -10232,10 +10254,7 @@ async function initializeServices() {
                   }
                   streamTerminated = true;
                   writableEnded = true;
-                  if (handleRendererDestroyed) {
-                    webContents?.removeListener?.('destroyed', handleRendererDestroyed);
-                    handleRendererDestroyed = null;
-                  }
+                  cleanup();
                   requestEmitter.emit('aborted');
                   responseEmitter.emit('close');
                 };
@@ -10245,7 +10264,7 @@ async function initializeServices() {
                     return false;
                   }
 
-                  if (webContents?.isDestroyed?.()) {
+                  if (!isOwnedLocalProductFrame(webContents, rendererFrame)) {
                     terminateStream();
                     return false;
                   }
@@ -10342,26 +10361,25 @@ async function initializeServices() {
                   }
                 };
 
-                const mockRequest: any = {
-                  ...requestEmitter,
+                const authorization = getLocalSdkAuthorizationHeaders();
+                if (!hasValidLocalSdkHttpAuthorization(authorization)) {
+                  throw new Error('Native session events SDK authorization unavailable');
+                }
+                const headers = { ...authorization, accept: 'text/event-stream' };
+                const mockRequest: any = Object.assign(requestEmitter, {
                   method: 'GET',
                   url: routePath,
                   params,
-                  query: {},
+                  query: { employeeId: employeeId.trim(), eventCursor },
                   body: {},
-                  headers: {},
-                  get: (headerName: string) => '',
-                  on: (event: string, handler: (...args: any[]) => void) => {
-                    requestEmitter.on(event, handler);
-                    return mockRequest;
-                  },
-                };
+                  headers,
+                  get: (name: string) => (headers as Record<string, string>)[name.toLowerCase()],
+                });
+                markAuthenticatedLocalSdkRequest(mockRequest);
 
-                const mockResponse: any = {
-                  ...responseEmitter,
+                const mockResponse: any = Object.assign(responseEmitter, {
                   statusCode: 200,
                   headersSent: false,
-                  writableEnded: false,
                   setHeader: (name: string, value: string | number | readonly string[]) => {
                     return mockResponse;
                   },
@@ -10383,23 +10401,20 @@ async function initializeServices() {
                       flushStreamBuffer();
                     }
                     writableEnded = true;
-                    mockResponse.emit('finish');
+                    responseEmitter.emit('finish');
                     streamTerminated = true;
+                    cleanup();
                   },
-                  on: (event: string, handler: (...args: any[]) => void) => {
-                    responseEmitter.on(event, handler);
-                    return mockResponse;
-                  },
-                  emit: (event: string, ...args: any[]) => {
-                    responseEmitter.emit(event, ...args);
-                  },
-                };
+                });
+                Object.defineProperty(mockResponse, 'writableEnded', { get: () => writableEnded });
 
                 responseEmitter.on('finish', () => sendDisconnect('stream_end'));
                 responseEmitter.on('close', () => sendDisconnect('stream_end'));
                 requestEmitter.on('aborted', () => sendDisconnect('stream_aborted'));
-                handleRendererDestroyed = () => terminateStream();
-                webContents?.once?.('destroyed', handleRendererDestroyed);
+                const registration = { frame: rendererFrame, close: terminateStream };
+                nativeSessionEventStreams.set(streamKey, registration);
+                webContents.once('destroyed', terminateStream);
+                webContents.once('did-navigate', terminateStream);
 
                 try {
                   await route.handler(mockRequest, mockResponse);
@@ -10409,11 +10424,7 @@ async function initializeServices() {
                     type: 'error',
                     error: error instanceof Error ? error.message : 'Unknown error',
                   });
-                } finally {
-                  if (streamTerminated && handleRendererDestroyed) {
-                    webContents?.removeListener?.('destroyed', handleRendererDestroyed);
-                    handleRendererDestroyed = null;
-                  }
+                  terminateStream();
                 }
               }
             );
