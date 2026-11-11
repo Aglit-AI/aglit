@@ -101,7 +101,20 @@ export async function prepareUserModelConnectionBroker(storage: FileStorageManag
       for await(const bytes of result.response.body as any){if(!res.write(bytes))await new Promise<void>((resolve,reject)=>{
         const done=()=>{res.off('drain',drain);res.off('close',close)},drain=()=>{done();resolve()},close=()=>{done();reject(Error('Closed'))};res.once('drain',drain);res.once('close',close);
       })}res.end();
-    }catch(error){console.error('[ModelConnectionBroker] Native response failed', error instanceof Error ? error.message : 'Unknown error');if(!res.headersSent){res.writeHead(503,{'content-type':'application/json'});res.end(JSON.stringify({error:'Model connection unavailable'}))}else res.destroy()}
+    } catch (error) {
+      const accountBusy = (error as NodeJS.ErrnoException | null)?.code === 'AGLIT_CODEX_REFRESH_BUSY';
+      console.error('[ModelConnectionBroker] Native response failed', error instanceof Error ? error.message : 'Unknown error');
+      if (res.headersSent) {
+        res.destroy();
+      } else {
+        const headers: Record<string, string> = { 'content-type': 'application/json' };
+        if (accountBusy) headers['retry-after'] = '1';
+        res.writeHead(503, headers);
+        res.end(JSON.stringify({
+          error: accountBusy ? 'The Codex account is busy. Please retry.' : 'Model connection unavailable',
+        }));
+      }
+    }
     finally{clearInterval(timer);caller.abort();res.off('close',stop);lifetime.signal.removeEventListener('abort',stop);await result?.release()}
   });
   server.on('upgrade', (req, socket, head) => {
