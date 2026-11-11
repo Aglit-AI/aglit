@@ -1,5 +1,6 @@
 import { randomUUID, createHash } from 'crypto';
 import { Worker } from 'worker_threads';
+import { OpenBrowserUseClient } from 'open-browser-use-sdk';
 import { PathManager } from '../../utils/path-manager';
 import type { OpenAutomationCapture, OpenAutomationNativeCall } from './open-automation-evidence';
 import { OPEN_BROWSER_WORKER_SOURCE } from './open-browser-use-worker';
@@ -109,9 +110,9 @@ export class OpenBrowserUseService {
     await this.admitted(session, invocation);
     const connection: Connection = await browserExtensionRuntime().host.resolveConnection(PathManager.getUserDataPath());
     await this.admitted(session, invocation);
-    // Preserve ESM loading in the CommonJS Desktop bundle.
-    const sdk = await (new Function('specifier', 'return import(specifier)'))('open-browser-use-sdk');
-    const client: Client = new sdk.OpenBrowserUseClient({ socketPath: connection.socketPath,
+    // Bundle the ESM SDK with Desktop; dynamic imports from app.asar.unpacked
+    // cannot resolve dependencies stored in the sibling app.asar archive.
+    const client: Client = new OpenBrowserUseClient({ socketPath: connection.socketPath,
       sessionId: session.id, turnId: session.id, timeoutMs: 20_000 });
     try {
       await this.admitted(session, invocation);
