@@ -86,8 +86,13 @@ export class ProviderProcessManagerService {
     // work and a freshly admitted adopter retain their existing capacity rules.
     for (const [key, owner] of this.residentCodex) {
       if (key === keep || owner.adopting) continue;
-      if (owner.retiring) await owner.retiring;
-      else if (owner.handle.isResidentIdle?.()) await this.retireResident(key, owner);
+      try {
+        if (owner.retiring) await owner.retiring;
+        else if (owner.handle.isResidentIdle?.()) await this.retireResident(key, owner);
+      } catch {
+        // This is housekeeping for a different chat. If its final ownership
+        // check denies closure, it keeps the original process and registry entry.
+      }
     }
   }
 
@@ -150,7 +155,7 @@ export class ProviderProcessManagerService {
       if (previous?.retiring) { await previous.retiring; previous = this.residentCodex.get(key); }
       if (previous) previous.adopting = true;
       try {
-        await this.evictOtherIdle(key);
+        void this.evictOtherIdle(key);
         nativeOptions.onResidentIdle = async () => {
           const owner = this.residentCodex.get(key);
           if (owner?.handle.canRetainNative() && !owner.adopting) await this.evictOtherIdle(key);

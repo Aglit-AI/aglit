@@ -10,9 +10,12 @@ export type MobileVoiceScope = {
   deviceId: string;
   employeeId: string;
   sessionId: string;
+  title?: string;
 };
 
 type Dependencies = {
+  /** The authenticated native peer owns chat validation, turns and replies. */
+  nativeConversation?: boolean;
   /** Native authenticated identity captured when the microphone is acquired. */
   getAccountId?: () => string | null;
   createCall: (emit: (event: RealtimeVoiceEvent) => void) => RealtimeVoiceSession;
@@ -21,7 +24,7 @@ type Dependencies = {
   /** Persist the request before canonical dispatch; use clientMessageId for retry identity. */
   dispatchTurn: (scope: MobileVoiceScope, text: string, clientMessageId: string) => Promise<void>;
   createRequestId: () => string;
-  startAudioSession: (scope: MobileVoiceScope, conversation: SessionConversation) => Promise<void>;
+  startAudioSession: (scope: MobileVoiceScope, conversation?: SessionConversation) => Promise<void>;
   stopAudioSession: () => Promise<void>;
   onEvent: (event: RealtimeVoiceEvent) => void;
   onTurnDispatched?: (scope: MobileVoiceScope, clientMessageId: string) => void;
@@ -93,14 +96,17 @@ export class MobileRealtimeVoiceController {
       };
       this.active = active;
       try {
-        const conversation = await this.dependencies.readConversation(scope, abort.signal);
-        if (this.active !== active) return;
-        this.validateConversation(scope, conversation);
-        this.consumeSpeech(active, conversation, true);
+        let conversation: SessionConversation | undefined;
+        if (!this.dependencies.nativeConversation) {
+          conversation = await this.dependencies.readConversation(scope, abort.signal);
+          if (this.active !== active) return;
+          this.validateConversation(scope, conversation);
+          this.consumeSpeech(active, conversation, true);
+        }
         await this.dependencies.startAudioSession(scope, conversation);
         if (this.active !== active) return;
         await call.start();
-        if (this.active === active) void this.poll(active);
+        if (this.active === active && !this.dependencies.nativeConversation) void this.poll(active);
       } catch (error) {
         if (this.active === active) {
           this.release();

@@ -34,6 +34,8 @@ import { Loader2, UserRound, X } from 'lucide-react';
 import analyticsService from '../../../analytics';
 import { runtimeAPI } from '../../../api/runtime-api';
 import { buildRemoteAccessViewPath, getRemoteRouteState } from '../../../config/api';
+import { consumeMobileVoiceLaunch, getMobileVoiceLaunchScope, readMobileVoiceLaunch } from '../../../utils/mobileVoiceLaunch';
+import { reportDevVoice } from '../../../utils/devVoiceDiagnostics';
 import { isElectronDesktopContext } from '../../../config/app-execution-context';
 import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManager';
 import { useConversationPipeline } from '../../../hooks/useConversationPipeline';
@@ -3064,16 +3066,24 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       void useProviderSettingsStore.getState().refresh().catch(() => {});
   }, [configuredVoiceProvider, employeeId]);
   // The execution harness is always Codex; the saved account provider owns voice.
-  const sessionVoiceProvider = currentSession?.sessionContext?.providerSettings?.chatProvider;
+  const sessionVoiceProvider: string | undefined = currentSession?.sessionContext?.providerSettings?.chatProvider;
   const effectiveVoiceProvider = sessionVoiceProvider && sessionVoiceProvider !== 'system'
     ? sessionVoiceProvider : configuredVoiceProvider;
-  const voiceAvailable = useCodexVoiceAvailability(
+  const catalogVoiceAvailable = useCodexVoiceAvailability(
     !effectiveVoiceProvider || effectiveVoiceProvider === 'system' ? systemChatProvider : effectiveVoiceProvider,
     mobileNativeRuntimeVoiceAvailable(),
     employeeId,
     currentSession?.sessionContext?.providerSettings?.chatEndpointId ??
       resolvedApiAgent?.providerSettings?.chatEndpointId ?? agent?.providerSettings?.chatEndpointId
   );
+  const launchScope = getMobileVoiceLaunchScope(employeeId);
+  const launchDeviceId = launchScope?.deviceId;
+  const launchAccount = launchScope?.account;
+  const mobileVoiceLaunch = useMemo(() => {
+    if (!isVoiceMode || !launchDeviceId || !launchAccount || launchDeviceId !== effectiveRemoteDeviceId) return;
+    return readMobileVoiceLaunch({ employeeId, deviceId: launchDeviceId, account: launchAccount }, sessionId);
+  }, [isVoiceMode, launchDeviceId, launchAccount, effectiveRemoteDeviceId, employeeId, sessionId]);
+  const voiceAvailable = catalogVoiceAvailable || Boolean(mobileVoiceLaunch);
   // Capability discovery starts unavailable and can fail transiently. Keep the
   // selected scene mounted; the existing voice hook remains disabled until the
   // account advertises voice capability. A loading check must not erase mode.
@@ -3813,13 +3823,18 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // Avatar state and team cosmetics must not block microphone negotiation.
   const resolveVoiceProviderSettings = useCallback(
     async () => {
-      const { agent: latest } = await agentSettingsAction('overview', employeeId, undefined, effectiveRemoteDeviceId ?? undefined);
+      // The signed-in mobile renderer already has the selected employee's
+      // settings. Native Voice negotiates with the chat's original model owner.
+      const nativeVoice = typeof window === 'undefined' ? undefined : window.__AGLIT_NATIVE_REALTIME_VOICE__;
+      const latest = typeof nativeVoice?.start === 'function' && resolvedApiAgent?.id === employeeId
+        ? resolvedApiAgent
+        : (await agentSettingsAction('overview', employeeId, undefined, effectiveRemoteDeviceId ?? undefined)).agent;
       const settings = { ...agent?.providerSettings, ...resolvedApiAgent?.providerSettings,
-        ...latest.providerSettings, ...currentSession?.sessionContext?.providerSettings };
+        ...latest?.providerSettings, ...currentSession?.sessionContext?.providerSettings };
       // Name settings own gender. A mounted chat must not retain an older copy.
-      return { ...settings, voiceGender: latest.providerSettings?.voiceGender ?? settings.voiceGender };
+      return { ...settings, voiceGender: latest?.providerSettings?.voiceGender ?? settings.voiceGender };
     },
-    [employeeId, effectiveRemoteDeviceId, agent?.providerSettings, resolvedApiAgent?.providerSettings, currentSession?.sessionContext?.providerSettings]
+    [employeeId, effectiveRemoteDeviceId, agent?.providerSettings, resolvedApiAgent?.id, resolvedApiAgent?.providerSettings, currentSession?.sessionContext?.providerSettings]
   );
 
   const [voiceInputDetected, setVoiceInputDetected] = useState(false);
@@ -3844,8 +3859,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     sessionId: sessionIdForStreams ?? '',
     employeeId, // Required prop - validation is done before starting voice mode
     agentName: resolvedAgentName, // For intent classification context
-    providerSettings: agent?.providerSettings,
-    resolveProviderSettings: resolveVoiceProviderSettings,
+    providerSettings: mobileVoiceLaunch ? {
+      ...mobileVoiceLaunch.settings,
+      ...currentSession?.sessionContext?.providerSettings,
+      voiceGender: mobileVoiceLaunch.settings?.voiceGender ?? currentSession?.sessionContext?.providerSettings?.voiceGender,
+    } : agent?.providerSettings,
+    resolveProviderSettings: mobileVoiceLaunch ? undefined : resolveVoiceProviderSettings,
     ttsVoiceOverride: agent?.providerSettings?.ttsVoice ?? null,
     ttsSpeedOverride: agent?.providerSettings?.ttsSpeed ?? null,
     deviceId: selectedAudioDeviceId, // User-selected microphone
@@ -5343,6 +5362,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     const isLeavingVoiceMode = wasAvatarMode && !isVoiceMode;
 
     if (isEnteringVoiceMode) {
+      if (mobileVoiceLaunch) {
+        consumeMobileVoiceLaunch(mobileVoiceLaunch);
+        reportDevVoice('new-chat-launch-reused');
+      }
       // Codex owns capture and playback on every surface. The retained
       // connectWebSocket compatibility method does not start a voice call.
       void startRecording().catch(error => {
@@ -5363,6 +5386,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [
     isVoiceMode,
     voiceAvailable,
+    mobileVoiceLaunch,
     recordingState,
     startRecording,
     windowed,

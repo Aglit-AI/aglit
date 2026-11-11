@@ -44,7 +44,7 @@ type NativeMessage = {
   id?: string;
   ownerId?: string;
   jpeg?: string;
-  scope?: { employeeId?: string; sessionId?: string; deviceId?: string | null; voice?: string };
+  scope?: { employeeId?: string; sessionId?: string; deviceId?: string | null; voice?: string; title?: string };
 };
 
 /** The native shell owns scope/auth, microphone, completed turns, and audited replies even with a suspended WebView. */
@@ -128,6 +128,7 @@ export function useMobileOAuthRealtimeVoice(options: Options) {
       },
     });
     const controller = new MobileRealtimeVoiceController({
+      nativeConversation: true,
       getAccountId: () => current.current.accountId,
       createCall: event => {
         const scope = activeScope.current;
@@ -138,10 +139,10 @@ export function useMobileOAuthRealtimeVoice(options: Options) {
       readConversation: transport.readConversation,
       dispatchTurn: (scope, text, id) => outbox.accept(scope, text, id),
       createRequestId: () => ExpoCrypto.randomUUID(),
-      startAudioSession: (scope, conversation) =>
+      startAudioSession: (scope) =>
         audio.current.startNativeVoiceSession({
           ...scope,
-          title: conversation.agentName?.trim() || 'Aglit Voice',
+          title: scope.title || 'Aglit Voice',
           source: 'native-openai-realtime',
           requireActive: true,
         }),
@@ -265,6 +266,7 @@ export function useMobileOAuthRealtimeVoice(options: Options) {
           deviceId: selected.deviceId,
           employeeId: input.employeeId.trim(),
           sessionId: input.sessionId.trim(),
+          title: typeof input.title === 'string' ? input.title.trim().slice(0, 120) : undefined,
         };
         // A catalog voice is cosmetic only; supplied identity never grants chat access.
         const voice = selectEmployeeRealtimeVoice({ realtimeVoice: input.voice }, OPENAI_CODEX_REALTIME_VOICE_CATALOG)

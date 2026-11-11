@@ -226,7 +226,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
                 delete realtimePending[id];
                 window.ReactNativeWebView.postMessage(JSON.stringify({type:'nativeRealtimeVoiceStop',ownerId:ownerId}));
                 reject(new Error('Native Voice connection timed out.'));
-              }, 45000);
+              }, 25000);
               realtimePending[id] = {resolve:resolve,reject:reject,timeout:timeout};
               window.ReactNativeWebView.postMessage(JSON.stringify({type:'nativeRealtimeVoiceStart',id:id,ownerId:ownerId,scope:scope}));
             });
