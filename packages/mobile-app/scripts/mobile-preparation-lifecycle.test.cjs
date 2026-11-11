@@ -97,3 +97,36 @@ test('concurrent registered preparations count before their directories appear',
 test('a replaced nested installer payload protects the old preparation',async t=>{const f=fixture(t),old=await prepare(f,'old');fs.mkdirSync(path.join(old,'export'));fs.writeFileSync(path.join(old,'export/app.ipa'),'original');f.life.complete(old);fs.writeFileSync(path.join(old,'export/app.ipa'),'replacement payload');for(const name of ['current','next']){const p=await prepare(f,name);f.life.complete(p);}assert.ok(fs.existsSync(old));});
 test('authored build directories remain part of source custody',async t=>{const f=fixture(t),old=await prepare(f,'old');fs.mkdirSync(path.join(old,'source/scripts/build'),{recursive:true});fs.writeFileSync(path.join(old,'source/scripts/build/task.js'),'authored');f.life.complete(old);fs.writeFileSync(path.join(old,'source/scripts/build/task.js'),'changed authored work');for(const name of ['current','next']){const p=await prepare(f,name);f.life.complete(p);}assert.ok(fs.existsSync(old));});
 test('real native open-file inventory blocks retirement until the original handle closes',{skip:process.platform!=='darwin'},async t=>{const f=fixture(t,{nativeInventory:undefined}),old=await prepare(f,'native-old');f.life.complete(old);const fd=fs.openSync(path.join(old,'source/app.js'),'r');try{for(const name of ['native-current','native-next']){const p=await prepare(f,name);f.life.complete(p);}assert.ok(fs.existsSync(old));}finally{fs.closeSync(fd);}assert.deepEqual(f.life.retire('staging-ios'),[old]);assert.equal(fs.existsSync(old),false);});
+
+test('a closed completed staging export remains available without consuming a preparation slot', async t => {
+  const f = fixture(t);
+  const parent = path.join(f.pipeline, 'mobile-staging-ios');
+  fs.mkdirSync(parent);
+  const output = path.join(parent, 'completed');
+  const { execFileSync } = require('node:child_process');
+  execFileSync(process.execPath, ['-e', `
+    const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto');
+    const [pipelineRoot, output] = process.argv.slice(1);
+    const { createLifecycle } = require(${JSON.stringify(require.resolve('./mobile-preparation-lifecycle.cjs'))});
+    const life = createLifecycle({ pipelineRoot });
+    life.withPreparation(output, 'staging-ios', async () => (${writeStagingSource})(output)).then(() => {
+      const ipa = path.join(output, 'export/AglitAI.ipa');
+      fs.mkdirSync(path.dirname(ipa));
+      fs.writeFileSync(ipa, 'sealed staging IPA');
+      const sha256 = crypto.createHash('sha256').update('sealed staging IPA').digest('hex');
+      fs.writeFileSync(path.join(output, 'staging-build.json'), JSON.stringify({
+        kind: 'aglit-staging-ios-build-v1', bundleId: 'ai.aglit.mobile.staging', build: '435',
+        sourceCommit: 'a'.repeat(40), internalOnly: true, ipa, sha256,
+      }), { mode: 0o600 });
+      life.complete(output);
+    });
+  `, f.pipeline, output]);
+  const journal = path.join(output, 'pipeline-upload.json');
+  fs.writeFileSync(journal, 'completed TestFlight upload', { mode: 0o600 });
+  await prepare(f, 'pending-one');
+  await prepare(f, 'pending-two');
+  await prepare(f, 'pending-three');
+  assert.equal(fs.readFileSync(journal, 'utf8'), 'completed TestFlight upload');
+  assert.equal(fs.readFileSync(path.join(output, 'export/AglitAI.ipa'), 'utf8'), 'sealed staging IPA');
+  await assert.rejects(prepare(f, 'pending-four'), /pool is full/);
+});
