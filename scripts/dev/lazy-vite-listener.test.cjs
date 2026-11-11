@@ -6,8 +6,6 @@ const os = require('node:os');
 const path = require('node:path');
 const {once} = require('node:events');
 const {createServer} = require('node:http');
-const {connect} = require('node:net');
-const {setTimeout: delay} = require('node:timers/promises');
 const {listenLazyVite} = require('./lazy-vite-listener.cjs');
 
 test('real Vite stays cold, serves concurrent requests, sends HMR and survives restart', async () => {
@@ -67,6 +65,7 @@ test('a failed cold start closes its graph and the next request retries', async 
   const listener = await listenLazyVite({port: 0, create: async () => {
     starts++;
     if (starts === 1) return {
+      httpServer: server,
       async listen() { throw Error('synthetic cold-start failure'); },
       async close() { failedClosed = true; },
     };
@@ -86,10 +85,10 @@ test('a failed cold start closes its graph and the next request retries', async 
   } finally { await listener.close(); }
 });
 
-test('an idle graph closes and the stable port rebuilds it on demand', {timeout: 5000}, async () => {
+test('an idle graph closes despite HTTP keep-alive and rebuilds on demand', {timeout: 5000}, async () => {
   let starts = 0;
   let httpServer;
-  const listener = await listenLazyVite({port: 0, idleMs: 30, create: async () => {
+  const listener = await listenLazyVite({port: 0, idleMs: 250, create: async () => {
     const generation = ++starts;
     httpServer = createServer((_request, response) => response.end(String(generation)));
     const server = httpServer;
@@ -99,20 +98,25 @@ test('an idle graph closes and the stable port rebuilds it on demand', {timeout:
       async close() { await new Promise(resolve => server.close(resolve)); },
     };
   }});
-  const client = connect(listener.port, '127.0.0.1');
-  const request = () => fetch(`http://127.0.0.1:${listener.port}`, {headers: {connection: 'close'}});
+  const {Agent, get} = require('node:http');
+  const agent = new Agent({keepAlive: true});
+  const request = () => new Promise((resolve, reject) => {
+    get(`http://127.0.0.1:${listener.port}`, {agent}, response => {
+      let body = '';
+      response.setEncoding('utf8');
+      response.on('data', chunk => {body += chunk;});
+      response.once('end', () => resolve(body));
+      response.once('error', reject);
+    }).once('error', reject);
+  });
   try {
-    await once(client, 'connect');
-    assert.equal(await (await request()).text(), '1');
-    const first = httpServer;
-    await delay(90);
-    assert.equal(first.listening, true, 'an open connection keeps the graph warm');
-    const retired = once(first, 'close');
-    client.destroy();
-    await retired;
-    assert.equal(await (await request()).text(), '2');
+    assert.equal(await request(), '1');
+    const [idleSocket] = Object.values(agent.freeSockets).flat();
+    assert.ok(idleSocket);
+    await Promise.all([once(httpServer, 'close'), once(idleSocket, 'close')]);
+    assert.equal(await request(), '2');
   } finally {
-    client.destroy();
+    agent.destroy();
     await listener.close();
   }
 });
