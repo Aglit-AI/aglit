@@ -34,6 +34,7 @@ type WebViewErrorEvent = Parameters<NonNullable<WebViewProps['onError']>>[0];
 type WebViewHttpErrorEvent = Parameters<NonNullable<WebViewProps['onHttpError']>>[0];
 type WebViewMessageEvent = Parameters<NonNullable<WebViewProps['onMessage']>>[0];
 type WebViewNavigationEvent = Parameters<NonNullable<WebViewProps['onLoadStart']>>[0];
+const REPLACEMENT_NAVIGATION_TIMEOUT_MS = 10_000;
 
 type MobileAuthenticatedWebViewStyles = {
   mobileWebShellLoading: StyleProp<ViewStyle>;
@@ -53,6 +54,7 @@ type MobileAuthenticatedWebViewPageProps = {
   reloadKey: number;
   loadingError?: string | null;
   onRetry: () => void;
+  onRendererTerminated?: () => void;
   onReturnToSignIn: () => void;
   debugLabel?: string | null;
   safeAreaInsets?: { top: number; right: number; bottom: number; left: number };
@@ -72,6 +74,7 @@ export function MobileAuthenticatedWebViewPage({
   reloadKey,
   loadingError,
   onRetry,
+  onRendererTerminated,
   onReturnToSignIn,
   debugLabel,
   safeAreaInsets,
@@ -99,6 +102,21 @@ export function MobileAuthenticatedWebViewPage({
     source && 'uri' in source ? source.uri : undefined
   );
   const documentBridgeInjectionPendingRef = useRef(true);
+  const renderer = useRef({ generation: 0, terminated: false, phase: 'created', startedAt: Date.now() });
+  const [reopening, setReopening] = useState(false);
+  const [processGeneration, setProcessGeneration] = useState(0);
+  const isCurrentRenderer = () =>
+    renderer.current.generation === processGeneration && !renderer.current.terminated;
+  const reportRenderer = (stage: string, details: Record<string, string | number | boolean> = {}) => {
+    if (!__DEV__) return;
+    const { generation, phase, startedAt } = renderer.current;
+    console.info('[mobile-webview]', stage, {
+      generation,
+      phase,
+      elapsedMs: Date.now() - startedAt,
+      ...details,
+    });
+  };
   const bridgeRevisionRef = useRef({
     script: bridgeScript,
     revision: 0,
@@ -131,10 +149,9 @@ export function MobileAuthenticatedWebViewPage({
   useEffect(() => {
     // Commit new employee/auth state without reloading the WebView or waiting
     // for another navigation callback. Duplicate document installs are inert.
-    webViewRef.current?.injectJavaScript(documentBridgeScript);
+    if (!renderer.current.terminated) webViewRef.current?.injectJavaScript(documentBridgeScript);
   }, [documentBridgeScript, webViewRef]);
   const [loadTimedOut, setLoadTimedOut] = useState(false);
-  const [processGeneration, setProcessGeneration] = useState(0);
   const appliedReloadKey = useRef(reloadKey);
   // Shell presentation is independent of selected-employee authentication.
   // An offline employee must not hide the shared employee selector.
@@ -148,10 +165,11 @@ export function MobileAuthenticatedWebViewPage({
   useEffect(() => {
     const recovery = createMobileWebViewLivenessRecovery({
       inject: script => {
-        if (!webViewRef.current) throw new Error('WebView unavailable');
+        if (!webViewRef.current || renderer.current.terminated) throw new Error('WebView unavailable');
         webViewRef.current.injectJavaScript(script);
       },
       recover: () => {
+        reportRenderer('recovery-requested');
         retainedDocumentReady.current = false;
         setShellVisible(false);
         setWebViewFailed(false);
@@ -161,6 +179,7 @@ export function MobileAuthenticatedWebViewPage({
         recoveryInputs.current.onRetry();
       },
       exhausted: () => {
+        reportRenderer('recovery-exhausted');
         setWebViewFailed(true);
       },
     });
@@ -196,17 +215,29 @@ export function MobileAuthenticatedWebViewPage({
     // Retaining a rejected POST here replays expired credentials indefinitely.
     appliedReloadKey.current = reloadKey;
     retainedSource.current = source;
+    const generation = renderer.current.generation + 1;
+    renderer.current = { generation, terminated: false, phase: 'created', startedAt: Date.now() };
+    reportRenderer('replacement-source-ready');
     retainedDocumentReady.current = false;
     documentBridgeInjectionPendingRef.current = true;
     documentRetryBlocked.current = false;
     setShellVisible(false);
     setWebViewFailed(false);
     setLoadTimedOut(false);
-    setProcessGeneration(value => value + 1);
+    setProcessGeneration(generation);
   }, [reloadKey, source]);
   useEffect(() => {
+    if (!reopening) return;
+    const timer = setTimeout(() => {
+      if (!renderer.current.terminated && renderer.current.phase !== 'created') return;
+      reportRenderer('replacement-navigation-timeout');
+      setWebViewFailed(true);
+    }, REPLACEMENT_NAVIGATION_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [reopening, processGeneration]);
+  useEffect(() => {
     setLoadTimedOut(false);
-    if ((__DEV__ && processGeneration === 0) || ready || shellVisible) {
+    if ((!reopening && __DEV__ && processGeneration === 0) || ready || shellVisible) {
       if (ready) {
         setWebViewFailed(false);
       }
@@ -214,16 +245,20 @@ export function MobileAuthenticatedWebViewPage({
     }
     const timer = setTimeout(() => {
       if (documentRetryBlocked.current) return;
+      reportRenderer('document-timeout');
       setLoadTimedOut(true);
     }, 60_000);
     return () => clearTimeout(timer);
-  }, [ready, reloadKey, source, shellVisible, processGeneration]);
+  }, [ready, reloadKey, source, shellVisible, processGeneration, reopening]);
   const failureMessage =
     loadingError ||
     (webViewFailed || loadTimedOut
-      ? 'Unable to open Aglit. Please retry, or return to sign in.'
+      ? reopening
+        ? 'Web content stopped. Try again or close and reopen Aglit.'
+        : 'Unable to open Aglit. Please retry, or return to sign in.'
       : null);
   const retryDocument = () => {
+    reportRenderer('manual-retry');
     retainedDocumentReady.current = false;
     documentRetryBlocked.current = false;
     documentBridgeInjectionPendingRef.current = true;
@@ -245,10 +280,26 @@ export function MobileAuthenticatedWebViewPage({
         <Text style={{ color: '#0369a1' }}>Return to sign in</Text>
       </Pressable>
     </>
+  ) : reopening ? (
+    <Text accessibilityLiveRegion="polite" style={styles.mobileWebShellLoadingText}>Reopening chat…</Text>
   ) : null;
+  const handleRendererTerminated = (platformEvent: 'ios-content-process' | 'android-renderer') => {
+    if (!isCurrentRenderer()) return;
+    const active = AppState.currentState === 'active';
+    reportRenderer('renderer-terminated', { platformEvent, active, shellVisible });
+    renderer.current.terminated = true;
+    retainedDocumentReady.current = false;
+    documentBridgeInjectionPendingRef.current = false;
+    authRefreshRelease.current?.();
+    authRefreshRelease.current = null;
+    setShellVisible(false);
+    setReopening(true);
+    onRendererTerminated?.();
+    recoveryRef.current?.processTerminated(active);
+  };
   const [nativeKeyboardVisible, setNativeKeyboardVisible] = useState(Keyboard.isVisible());
   const handleMessage = (event: WebViewMessageEvent) => {
-    if (!isTrustedMobileWebUrl(event.nativeEvent.url, TRUSTED_MOBILE_WEB_ORIGIN)) return;
+    if (!isCurrentRenderer() || !isTrustedMobileWebUrl(event.nativeEvent.url, TRUSTED_MOBILE_WEB_ORIGIN)) return;
     if (Platform.OS === 'android' || Platform.OS === 'ios') {
       try {
         const message = JSON.parse(event.nativeEvent.data) as {
@@ -257,6 +308,7 @@ export function MobileAuthenticatedWebViewPage({
           token?: unknown;
           hasEmployeeSelector?: unknown;
           hasAuthChallenge?: unknown;
+          hasMainDebug?: unknown;
           active?: unknown;
         };
         if (__DEV__ && message.type === 'mobileAuthRefreshHold') {
@@ -282,12 +334,20 @@ export function MobileAuthenticatedWebViewPage({
         }
         if (message.type === 'webViewDocumentState' &&
             (message.hasEmployeeSelector === true || message.hasAuthChallenge === true)) {
+          if (renderer.current.phase !== 'shell-visible') {
+            renderer.current.phase = 'shell-visible';
+            reportRenderer('shell-visible', { hasAuthChallenge: message.hasAuthChallenge === true });
+          }
           // Only reveal the shell; the shared handler still gates chat/voice readiness.
           if (message.hasEmployeeSelector === true) retainedDocumentReady.current = true;
           setShellVisible(true);
+          setReopening(false);
           setWebViewFailed(false);
           setLoadTimedOut(false);
           recoveryRef.current?.documentAlive();
+        } else if (message.type === 'webViewDocumentState' && message.hasMainDebug === true && reopening) {
+          setReopening(false);
+          setWebViewFailed(false);
         }
         if (message.type === 'mobileWebViewLiveness') {
           recoveryRef.current?.acknowledge(message.token);
@@ -481,24 +541,26 @@ export function MobileAuthenticatedWebViewPage({
         allowsBackForwardNavigationGestures
         allowsLinkPreview={false}
         onMessage={handleMessage}
-        onContentProcessDidTerminate={() =>
-          recoveryRef.current?.processTerminated(AppState.currentState === 'active')
-        }
-        onRenderProcessGone={() =>
-          recoveryRef.current?.processTerminated(AppState.currentState === 'active')
-        }
+        onContentProcessDidTerminate={() => handleRendererTerminated('ios-content-process')}
+        onRenderProcessGone={() => handleRendererTerminated('android-renderer')}
         onLoadStart={event => {
+          if (!isCurrentRenderer()) return;
           if (!isTrustedMobileWebUrl(event.nativeEvent.url, TRUSTED_MOBILE_WEB_ORIGIN)) {
             documentBridgeInjectionPendingRef.current = false;
             webViewRef.current?.stopLoading();
             return;
           }
           documentUrlRef.current = event.nativeEvent.url;
+          renderer.current.phase = 'loading';
+          reportRenderer('load-start', {
+            accountHandoff: new URL(event.nativeEvent.url).pathname === ACCOUNT_SESSION_SYNC_PATH,
+          });
           documentBridgeInjectionPendingRef.current = true;
           setDocumentLoading(true);
           onLoadStart?.(event);
         }}
         onLoadEnd={event => {
+          if (!isCurrentRenderer()) return;
           if (!isTrustedMobileWebUrl(event.nativeEvent.url, TRUSTED_MOBILE_WEB_ORIGIN)) {
             documentBridgeInjectionPendingRef.current = false;
             return;
@@ -511,22 +573,27 @@ export function MobileAuthenticatedWebViewPage({
           const installDocumentBridge = documentBridgeInjectionPendingRef.current;
           documentBridgeInjectionPendingRef.current = false;
           if (installDocumentBridge && (Platform.OS === 'android' || Platform.OS === 'ios')) {
+            if (renderer.current.phase !== 'shell-visible') renderer.current.phase = 'loaded';
+            reportRenderer('load-end');
             webViewRef.current?.injectJavaScript(`${documentBridgeScript}\n${safeAreaScript}`);
           }
           onLoadEnd?.(event);
         }}
         onError={event => {
+          if (!isCurrentRenderer()) return;
           // WebKit cancellation follows redirects/navigation and is not document failure.
           if (Platform.OS === 'ios' && event.nativeEvent.code === -999) return;
+          reportRenderer('document-error', { code: event.nativeEvent.code });
           recoveryRef.current?.cancelProbe();
           setWebViewFailed(true);
           onError?.(event);
         }}
         onHttpError={event => {
-          if (!isMobileWebViewDocumentHttpError(event.nativeEvent.url, documentUrlRef.current)) {
+          if (!isCurrentRenderer() || !isMobileWebViewDocumentHttpError(event.nativeEvent.url, documentUrlRef.current)) {
             return;
           }
           const status = event.nativeEvent.statusCode;
+          reportRenderer('document-http-error', { status });
           recoveryRef.current?.cancelProbe();
           documentRetryBlocked.current = !(status >= 500 || [408, 425, 429].includes(status));
           setWebViewFailed(true);
@@ -535,7 +602,7 @@ export function MobileAuthenticatedWebViewPage({
       />
       {/* The loaded document owns loading presentation. Native controls are only
           a fallback when the document fails or never presents its shared shell. */}
-      {failureMessage ? (
+      {recoveryContent ? (
         <View pointerEvents="auto" style={styles.mobileWebShellLoadingOverlay}>
           {recoveryContent}
         </View>

@@ -203,7 +203,21 @@ export function useMobileOAuthRealtimeVoice(options: Options) {
       void service.current?.controller.stop();
     };
   }, []);
+  const stopOwnedVoice = async () => {
+    owner.current = null;
+    activeScope.current = null;
+    lastEvent.current = null;
+    await service.current?.controller.stop();
+  };
   return {
+    stopVoiceForTerminatedRenderer() {
+      if (!owner.current) return;
+      if (__DEV__) console.info('[mobile-webview]', 'voice-owner-released');
+      void stopOwnedVoice().then(
+        () => { if (__DEV__) console.info('[mobile-webview]', 'voice-teardown-complete'); },
+        () => { if (__DEV__) console.warn('[mobile-webview]', 'voice-teardown-failed'); }
+      );
+    },
     handleNativeRealtimeVoiceMessage: async (message: NativeMessage): Promise<void> => {
       if (message.type === 'nativeRealtimeVoicePreview') {
         const scope = activeScope.current;
@@ -239,10 +253,7 @@ export function useMobileOAuthRealtimeVoice(options: Options) {
       };
       if (message.type === 'nativeRealtimeVoiceStop') {
         if (message.ownerId && message.ownerId === owner.current) {
-          owner.current = null;
-          activeScope.current = null;
-          lastEvent.current = null;
-          await service.current!.controller.stop();
+          await stopOwnedVoice();
         }
         respond();
         return;
