@@ -1,4 +1,4 @@
-import type { MobileEmployeeExecutionMetadata } from './employeeTool';
+import type { MobileEmployeeExecutionMetadata, MobileEmployeeOrigin } from './employeeTool';
 import { createRuntimeApiClient, RuntimeApiEndpoint, type ToolInput } from '@aglit-ai/types';
 import { buildMobileMcpToolCall } from '../lib/mobileMcpToolCall';
 import { performVerifiedMobileDeviceRequest, type NativeDeviceAssetContext } from '../utils/verifiedMobileDeviceRequest';
@@ -20,10 +20,11 @@ export async function executePersonalTeamTask(input: Record<string, unknown>, de
   ensureSession(deviceId: string, signal?: AbortSignal): Promise<void>;
   roster(): MobileEmployee[];
   source: { deviceId: string; employeeId: string; sessionId: string };
+  localOrigin?: MobileEmployeeOrigin;
   signal?: AbortSignal;
   callMetadata?: MobileEmployeeExecutionMetadata;
 }): Promise<Record<string, unknown>> {
-  const { getContext, ensureSession, roster, source, signal } = dependencies;
+  const { getContext, ensureSession, roster, source, localOrigin, signal } = dependencies;
   const initial = dependencies.initialContext;
   const sourceSession = initial.sessions[source.deviceId] ? { ...initial.sessions[source.deviceId] } : undefined;
   const sameSession = (left: NativeDeviceAssetContext['sessions'][string] | undefined,
@@ -34,22 +35,24 @@ export async function executePersonalTeamTask(input: Record<string, unknown>, de
       left.verifiedIdentityFingerprint === right.verifiedIdentityFingerprint);
   const members = () => roster().filter(isOwnedPersonalEmployee).filter(entry => getContext().deviceIds.includes(entry.id));
   const assertCurrent = () => {
+    localOrigin?.assertCurrent();
     const current = getContext();
     if (signal?.aborted || !initial.accountId || current.accountId !== initial.accountId ||
         current.scopeId !== initial.scopeId || current.signing !== initial.signing || current.encryption !== initial.encryption ||
-        !sameSession(current.sessions[source.deviceId], sourceSession) ||
-        !members().some(entry => entry.id === source.deviceId)) throw new Error('Personal Team account scope changed');
+        (!localOrigin && (!sameSession(current.sessions[source.deviceId], sourceSession) ||
+          !members().some(entry => entry.id === source.deviceId)))) throw new Error('Personal Team account scope changed');
   };
   assertCurrent();
   if (input.action === 'list_roster') {
-    const self = members().find(entry => entry.id === source.deviceId)!;
+    const self = localOrigin ? { id: localOrigin.deviceId, name: localOrigin.name } : members().find(entry => entry.id === source.deviceId)!;
     const teammates = members().filter(entry => entry.id !== source.deviceId).map(entry => ({
       employee_id: entry.id, device_id: entry.id, name: entry.name, team: 'Personal Team',
     }));
     return { success: true, source_device_id: source.deviceId, source_employee_id: source.employeeId,
       self: {  device_id: self.id, employee_id: source.employeeId, name: self.name }, teammates,
       delegation_capability: { kind: 'aglit-personal-team-delegation-v1',
-        state: teammates.length ? 'available' : 'no-peer', source, roster_count: teammates.length + 1 } };
+        state: teammates.length ? 'available' : 'no-peer',
+        source: { deviceId: source.deviceId, employeeId: source.employeeId, sessionId: source.sessionId }, roster_count: teammates.length + 1 } };
   }
   if (!present(input.employee_id)) throw new Error('Select a Personal Team employee_id from list_roster');
   const targetId = input.employee_id;

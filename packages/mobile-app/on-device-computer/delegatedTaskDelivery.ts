@@ -13,7 +13,7 @@ export function projectMobileDelegation(tool: ToolExecutionRecord, originName: s
   let reply = record(tool.result);
   if (typeof reply.text === 'string') { try { reply = record(JSON.parse(reply.text)); } catch { return tool; } }
   if (!['create_task','continue_task','run_task'].includes(args.action) || reply.success !== true || reply.approval_pending ||
-      reply.source_device_id !== args.source_device_id || reply.employee_id !== args.employee_id ||
+      reply.source_device_id !== args.source_device_id || (reply.target_device_id ?? reply.employee_id) !== args.employee_id ||
       ![reply.task_id,reply.session_id,args.employee_id].every(present) ||
       args.task_id && args.task_id !== reply.task_id || args.session_id && args.session_id !== reply.session_id ||
       args.run_id && reply.run_id && args.run_id !== reply.run_id) return tool;
@@ -37,15 +37,26 @@ export function sessionEmployeeTool(store: NativeSessionStore, sessionId: string
   current: () => MobileEmployeeTool | undefined): MobileEmployeeTool | undefined {
   const tool = current();
   if (!tool) return undefined;
-  return { ...tool, get description() { return current()?.description ?? ''; },
+  return { ...tool, get description() {
+    const active = current();
+    if (!active) return '';
+    return active.description + ' For task actions from this phone chat, omit source_device_id, source_employee_id, and source_session_id. The native runtime supplies the saved origin. Use list_roster and its exact teammate employee_id for Personal Team delegation.';
+  },
     async execute(input, signal, callMetadata) {
       store.conversation(sessionId);
       const active = current();
       if (!active) throw new Error('Employee account is unavailable');
-      const result = await active.execute(input, signal, callMetadata);
+      const origin = { deviceId: store.deviceId, employeeId: store.employeeId, sessionId, name: name(),
+        assertCurrent() {
+          if (active !== current()) throw new Error('Employee account changed');
+          store.conversation(sessionId);
+        } };
+      const args = { ...record(input), source_device_id: origin.deviceId,
+        source_employee_id: origin.employeeId, source_session_id: origin.sessionId };
+      const result = await active.execute(input, signal, callMetadata, origin);
       if (active !== current()) throw new Error('Employee account changed');
       store.conversation(sessionId);
-      const projected = projectMobileDelegation({id:'receipt',toolName:'p1_employee',arguments:record(input),result,
+      const projected = projectMobileDelegation({id:'receipt',toolName:'p1_employee',arguments:args,result,
         isError:false,timestamp:new Date(),filePath:'',presentation:{resolvedToolId:'p1_employee',displayName:'Employees'}}, name());
       return {...result,_meta:{...record(result._meta),...projected.metadata}};
     } };
@@ -82,7 +93,13 @@ export function watchDelegatedTasks(store: NativeSessionStore, current: () => Mo
         if (!employee) return;
         try {
           const reply = await employee.execute({action:'get_run',...binding.source,employee_id:binding.employeeId,
-            task_id:binding.taskId,run_id:binding.runId}, lifetime.signal);
+            task_id:binding.taskId,run_id:binding.runId}, lifetime.signal, undefined, {
+              deviceId: store.deviceId, employeeId: store.employeeId, sessionId: originSessionId, name: binding.originName,
+              assertCurrent() {
+                if (closed || employee !== current() || !active()) throw new Error('Employee account changed');
+                store.conversation(originSessionId);
+              },
+            });
           if (closed || employee !== current() || !active()) return;
           const resolved = {...binding,
             employeeName:typeof reply.employee_name === 'string' ? reply.employee_name : binding.employeeName,
