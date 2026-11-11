@@ -24,8 +24,8 @@ class MobileVoiceForegroundService : Service() {
   override fun onBind(intent: Intent?): IBinder? = null
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-    if (intent?.action == ACTION_STOP || intent?.action == ACTION_REMOVE) {
-      if (intent.action == ACTION_STOP) MobileVoiceSessionModule.stopActiveSessionFromNotification()
+    if (intent == null || intent.action == ACTION_STOP) {
+      if (intent?.action == ACTION_STOP) MobileVoiceSessionModule.stopActiveSessionFromNotification()
       preview = null
       previewSessionId = null
       previewAt = 0
@@ -34,16 +34,16 @@ class MobileVoiceForegroundService : Service() {
       return START_NOT_STICKY
     }
 
-    val title = intent?.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() } ?: "Aglit voice"
-    val sessionId = intent?.getStringExtra(EXTRA_SESSION_ID)
+    val title = intent.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() } ?: "Aglit voice"
+    val sessionId = intent.getStringExtra(EXTRA_SESSION_ID)
     if (previewSessionId != sessionId) {
       preview = null
       previewAt = 0
       previewSessionId = sessionId
     }
-    val microphoneActive = intent?.getBooleanExtra(EXTRA_MICROPHONE_ACTIVE, false) ?: false
-    val speaking = intent?.getBooleanExtra(EXTRA_SPEAKING, false) ?: false
-    intent?.getStringExtra(EXTRA_PREVIEW_JPEG)?.takeIf { it.length <= 150000 }?.let { jpeg ->
+    val microphoneActive = intent.getBooleanExtra(EXTRA_MICROPHONE_ACTIVE, false)
+    val speaking = intent.getBooleanExtra(EXTRA_SPEAKING, false)
+    intent.getStringExtra(EXTRA_PREVIEW_JPEG)?.takeIf { it.length <= 150000 }?.let { jpeg ->
       try {
         val bytes = Base64.decode(jpeg, Base64.DEFAULT)
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -71,7 +71,7 @@ class MobileVoiceForegroundService : Service() {
       startForeground(NOTIFICATION_ID, notification)
     }
 
-    return START_STICKY
+    return START_NOT_STICKY
   }
 
   private fun buildNotification(title: String, sessionId: String?, microphoneActive: Boolean, speaking: Boolean): Notification {
@@ -143,7 +143,6 @@ class MobileVoiceForegroundService : Service() {
 
   companion object {
     const val ACTION_STOP = "ai.aglit.mobile.voice.STOP"
-    const val ACTION_REMOVE = "ai.aglit.mobile.voice.REMOVE"
     const val EXTRA_EMPLOYEE_ID = "employeeId"
     const val EXTRA_SESSION_ID = "sessionId"
     const val EXTRA_TITLE = "title"
