@@ -12,6 +12,9 @@ test('actual Mobile config compiles with independent automatic staging build and
  const root=path.resolve(__dirname,'../../..');const YAML=require(path.join(root,'node_modules/yaml'));const {compilePipelineConfig}=require(path.join(root,'packages/pipeline-app/src/pipeline-config.cjs'));
  const config=YAML.parse(fs.readFileSync(path.join(root,'packages/mobile-app/.aglit/pipelines.yaml'),'utf8'));const plan=compilePipelineConfig(config),build=plan.nodes.find(x=>x.key==='staging-ios/build'),upload=plan.nodes.find(x=>x.key==='staging-ios/testflight');
  assert.equal(build.command,'build:staging:ios');assert.equal(build.retry,'automatic');assert.equal(build.platform,'darwin');assert.equal(upload.command,'deploy:staging:testflight');assert.deepEqual(upload.needs,['staging-ios/build']);assert.equal(plan.nodes.find(x=>x.key==='ios/build').command,'build:ios');
+ assert.notEqual(build.enabledByDefault,false);assert.notEqual(upload.enabledByDefault,false);
+ assert.equal(plan.nodes.find(x=>x.key==='ios/build').enabledByDefault,false);
+ for(const branch of ['ios','android'])assert.equal(plan.nodes.find(x=>x.key===branch+'/production').enabledByDefault,false);
  const scripts=JSON.parse(fs.readFileSync(path.join(root,'packages/mobile-app/package.json'))).scripts;assert.equal(scripts[build.command],'node scripts/mobile-staging-pipeline.cjs build');assert.equal(scripts[upload.command],'node scripts/mobile-staging-pipeline.cjs testflight');
 });
 

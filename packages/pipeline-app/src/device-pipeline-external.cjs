@@ -12,6 +12,7 @@ const hex=/^[a-f0-9]{64}$/,device=/^(?:[a-f0-9]{16}|[a-f0-9]{8}(?:-[a-f0-9]{4}){
 const sha=value=>crypto.createHash('sha256').update(value).digest('hex');
 const copy=value=>JSON.parse(JSON.stringify(value));
 const instant=()=>new Date().toISOString();
+const sourceCustodyChanged='Original external target source custody changed';
 function closed(value,keys){if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(key=>!keys.includes(key)))throw Error('Invalid native pipeline input');}
 function validScope(value){return value.scopeKind==='owner-account'&&value.workspaceId===undefined&&hex.test(value.targetKeyFingerprint||'')&&typeof value.ownerId==='string'&&value.ownerId.length>0&&value.ownerId.length<=256&&!/[\x00-\x1f\x7f]/.test(value.ownerId);}
 function createExternalNodeService(deps,options){
@@ -116,6 +117,15 @@ function createExternalNodeService(deps,options){
     row.result={message:JSON.stringify(outcome),truncated:false};row.reason=outcome.summary;saveRow(row);return false;
   }
   async function observe(row){
+    // Older runners recorded this joined source-preparation check as uncertain.
+    // It precedes creation of the command attempt and any native execution.
+    if(row.status==='interrupted'&&row.reason===sourceCustodyChanged&&row.executionStarted===false&&
+      row.preparationStartedAt&&row.completedAt&&!row.attemptDirectory&&!row.token&&!row.task&&!row.hostExecution&&
+      (!row.parentCustodyReference||held.has(row.id))){
+      row.status='failed';row.closureConfirmed=true;saveRow(row);
+      if(await releaseParentCustody(row)){index.active=index.active.filter(id=>id!==row.id);save();}
+      return;
+    }
     if(row.repairNativeReceipt){if(!row.repairFinished&&await observeRetainedRepair(row))return;if(row.repairFinished){if(row.closureConfirmed===true&&await releaseParentCustody(row)){index.active=index.active.filter(id=>id!==row.id);save();}return;}}
     if(row.custodyReleasePending){if(await releaseParentCustody(row)){if(row.closureConfirmed===true&&(row.status!=='waiting'||row.executionStarted===true&&row.exitCode===0&&row.result))index.active=index.active.filter(id=>id!==row.id);saveRow(row);save();}else return;}
     if(row.hostExecution)return;
@@ -246,7 +256,8 @@ function createExternalNodeService(deps,options){
       row.status='preparing';saveRow(row);save();admissionStarted=true;
       await deps.prepareBuildSource(repository,buildDirectory,input.sourceCommit,definition.sourcePaths,'external-'+row.id,async()=>{
         verify(authorization(row.authorizationId),verified);
-        if(retainedTarget()||handle.revalidate&&await handle.revalidate()!==true)throw Error('Original external target source custody changed');
+        if(retainedTarget()||handle.revalidate&&await handle.revalidate()!==true)
+          throw Object.assign(Error(sourceCustodyChanged),{pipelineNativeExecutionNotStarted:true});
       });
       const cwd=path.resolve(buildDirectory,definition.packagePath),actual=(await deps.readWorktreeHead(buildDirectory)).trim();
       if(actual!==input.sourceCommit||input.kind==='command'&&sha(JSON.parse(fs.readFileSync(path.join(cwd,'package.json'),'utf8')).scripts?.[node.command]||'')!==input.scriptSha256)throw Error('Prepared native source/script changed');
