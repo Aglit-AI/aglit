@@ -20,7 +20,7 @@ const resourceRepair=require('./device-pipeline-resource-repair.cjs');
 const {validatePipelineResult,redactPipelineResult}=require('./device-pipeline-result.cjs');
 const {pipelineTargetMetadata}=require('./device-pipeline-metadata.cjs');
 const {createPipelineHistoryIndex}=require('./device-pipeline-history-index.cjs');
-const {canReplaceStagingAdmission,createPipelineControls,isIdleUnavailableRun,isIdleApprovalRun,retireIdleRun,skipCancelledCommands}=require('./device-pipeline-controls.cjs');
+const {canReplaceStagingAdmission,createPipelineControls,isIdleUnavailableRun,isIdleApprovalRun,retireIdleRun,settleCancelledSteps,skipCancelledCommands}=require('./device-pipeline-controls.cjs');
 const nativeStorage = require('../scripts/package-cd-storage.cjs');
 const {createExternalNodeService}=require('./device-pipeline-external.cjs');
 const {runnerWaitReason}=require('./pipeline-controller-protocol.cjs');
@@ -726,11 +726,12 @@ function createDevicePipelineService(options = {}) {
     const run=getRunRecord(value.id,value.activeRunId),beforeReconcile=JSON.stringify(run);
     await reconcile(run);
     await observeRetainedRepairs(run);
+    settleCancelledSteps(run);
     // A later command's preparation failure must not hide an already completed
     // native result from this workflow's durable history.
     if(JSON.stringify(run)!==beforeReconcile)saveRun(run);
     const uncertain = command => command.attempts.some(attempt=>
-      attempt.closureConfirmed!==true&&['running','interrupted'].includes(attempt.status));
+      attempt.closureConfirmed!==true&&(command.cancelRequestedAt||['running','interrupted'].includes(attempt.status)));
     delete run.waitReason;delete value.waitReason;delete value.lastError;
     if(!state.controllerDrain&&!repo(value.repositoryId).admissionHold&&value.status!=='configuration-error'&&
       value.pendingSourceCommit&&value.pendingSourceCommit!==run.sourceCommit&&canReplaceStagingAdmission(run,value.gates,value.nodes)){
@@ -765,7 +766,7 @@ function createDevicePipelineService(options = {}) {
     }
     run.status='running';if(value.status!=='configuration-error')value.status='running';
     for(const node of run.nodes){const command=run.commands.find(item=>item.id===node.key);
-      if(!command.repair&&command.status==='failed' && command.attempts.at(-1)?.closureConfirmed===true && node.retry==='automatic' && command.attempts.filter(item=>item.status==='failed').length<4){
+      if(!command.cancelRequestedAt&&!command.repair&&command.status==='failed' && command.attempts.at(-1)?.closureConfirmed===true && node.retry==='automatic' && command.attempts.filter(item=>item.status==='failed').length<4){
         const last=command.attempts.at(-1), retryAt=Date.parse(last.completedAt)+Math.min(900000,30000*2**(command.attempts.filter(item=>item.status==='failed').length-1));
         command.retryAt=new Date(retryAt).toISOString();
         if(Date.now()>=retryAt){command.status='pending';delete command.retryAt;}
@@ -783,7 +784,7 @@ function createDevicePipelineService(options = {}) {
     }
     // Save all admission decisions before starting children. Distinct ready
     // branches may run together; joins wait for every predecessor's outcome.
-    for(const node of run.nodes){const command=run.commands.find(item=>item.id===node.key);if(command.status!=='pending'||isRepairActive(command.repair)||resourceRepair.active(state.resourceBlockages,command.resourceRepair))continue;
+    for(const node of run.nodes){const command=run.commands.find(item=>item.id===node.key);if(command.status!=='pending'||command.cancelRequestedAt||isRepairActive(command.repair)||resourceRepair.active(state.resourceBlockages,command.resourceRepair))continue;
       if(!node.needs.every(key=>run.commands.find(item=>item.id===key).status==='succeeded'))continue;
       if(command.capacityRetryAt && Date.now()<command.capacityRetryAt)continue;
       delete command.capacityRetryAt;
@@ -791,7 +792,11 @@ function createDevicePipelineService(options = {}) {
       await launch(run,node,command);
     }
     if(run.commands.every(item=>['succeeded','failed','interrupted','skipped'].includes(item.status)&&!uncertain(item)&&!item.retryAt&&!isRepairActive(item.repair))){
-      run.status=run.commands.every(item=>item.status==='succeeded')?'succeeded':run.commands.some(item=>item.status==='interrupted')?'interrupted':'failed';run.completedAt=now();
+      run.status=run.commands.every(item=>item.status==='succeeded')?'succeeded'
+        :run.commands.some(item=>item.status==='interrupted')?'interrupted'
+        :run.commands.some(item=>item.status==='failed')?'failed'
+        :run.commands.some(item=>item.cancelRequestedAt)?'cancelled':'failed';
+      run.completedAt=now();
       delete value.activeRunId;value.status=value.status==='configuration-error'?'configuration-error':run.status;value.lastRunId=run.id;
     }
     if(run.commands.some(uncertain)&&!run.commands.some(item=>item.status==='running')){
@@ -1059,6 +1064,7 @@ function createDevicePipelineService(options = {}) {
     }),
     requestRun:(id,input={})=>exclusive(()=>controls.requestRun(id,input)),
     cancelRun:(id,runId)=>exclusive(()=>controls.cancelRun(id,runId)),
+    cancelCommand:(id,runId,commandId,expectedAttemptId)=>exclusive(()=>controls.cancelCommand(id,runId,commandId,expectedAttemptId)),
     setGate:(id,stageId,enabled,expectedRevision)=>exclusive(()=>controls.setGate(id,stageId,enabled,expectedRevision)),
     retryCommand:(id,runId,commandId,attemptId,expectedCurrentRunId)=>exclusive(()=>controls.retryCommand(id,runId,commandId,attemptId,expectedCurrentRunId)),
     close:async()=>{closed=true;clearInterval(timer);await ticking?.catch(()=>{});await serial;externalService?.close();if(lease){lease.exec('ROLLBACK');lease.close();lease=undefined;}},

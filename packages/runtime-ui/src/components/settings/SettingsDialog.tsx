@@ -37,6 +37,7 @@ import {
   CheckCircle,
   ChevronDown,
   CreditCard,
+  createLucideIcon,
   User,
   Download,
   Earth,
@@ -554,6 +555,10 @@ const getUserCompanyAssociation = (user: unknown): UserCompanyAssociation | null
     ...(organizationId ? { organizationId } : {}),
   };
 };
+
+const PipelinePipe = createLucideIcon('PipelinePipe', [
+  ['path', { d: 'M3 4h3v8H3zM6 5h7a6 6 0 0 1 6 6v5M6 11h6a1 1 0 0 1 1 1v4M12 16h8v3h-8z', key: 'pipe' }],
+]);
 
 export const SettingsDialog = memo(function SettingsDialog({
   isOpen,
@@ -1214,7 +1219,7 @@ export const SettingsDialog = memo(function SettingsDialog({
             description: 'Manage access from your other devices.', Icon: Monitor,
           }] : []),
           { id: 'account-teams', label: 'Teams', description: '', Icon: Users },
-          { id: 'account-pipelines', label: 'Pipelines', description: 'Pipelines on your authorized computers.', Icon: Monitor },
+          { id: 'account-pipelines', label: 'Pipelines', description: 'Pipelines on your authorized computers.', Icon: PipelinePipe },
           {
             id: 'account-notifications',
             label: 'Notifications',

@@ -11,7 +11,9 @@ export const appStyle = `
 `;
 
 export const stageActivityStyle = `
-.release-stage .stage-message{grid-column:1/-1;margin:4px 0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;line-height:1.5}
+.step-connector{display:grid;align-self:center;place-items:center;width:26px;height:24px;font-size:19px;font-weight:700;line-height:1;color:#737373}
+.step-connector.completed{color:#166534;background:#dcfce7;border-radius:6px}
+.step-connector.stopped{color:#991b1b;background:#fee2e2;border-radius:6px}
 .pipeline-history{margin-top:24px;font-size:12px}.pipeline-history>summary{font-weight:550;cursor:pointer}.pipeline-history>.saved-workflows{margin-top:12px}
 .target-metadata{grid-column:1/-1;display:grid;grid-template-columns:max-content minmax(0,1fr);gap:5px 12px;margin:0;font-size:11px;line-height:1.5}.target-metadata:empty{display:none}.target-metadata dt{color:var(--muted)}.target-metadata dd{margin:0;overflow-wrap:anywhere}.target-metadata a{color:var(--ink);text-decoration:underline;text-underline-offset:2px}.platform-lane>.target-metadata{margin:8px 0}.release-stage .target-metadata a{color:var(--ink)}
 .step-logs{grid-column:1/-1;min-width:0}.step-logs>small{display:block}.step-logs pre{max-height:320px;overflow:auto;white-space:pre-wrap;background:#f5f5f5;border:1px solid var(--line);padding:10px;border-radius:6px}.step-logs [role=status]{display:block;margin:6px 0}
