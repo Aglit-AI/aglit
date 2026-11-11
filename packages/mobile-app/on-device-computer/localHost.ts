@@ -216,13 +216,13 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
   });
   const initialPreviews = new Set<string>();
   let previewRetry: ReturnType<typeof setTimeout> | null = null;
-  let pendingPreview: { sessionId: string; revision: number; expiresAt: number; attempts: number; browser: boolean } | null = null;
+  let pendingPreview: { sessionId: string; revision: number; expiresAt: number; attempts: number; browser: boolean; waitingForVideo?: boolean; desktopCaptured?: boolean } | null = null;
   let queuedPreview: { sessionId: string; surface: DesktopSurface; revision: number } | null = null;
   function clearPreviewRetry() { if (previewRetry) clearTimeout(previewRetry); previewRetry = null; }
   function requestPreview(sessionId: string, browser = false) {
     clearPreviewRetry();
     const revision = ++previewRevision; queuedPreview = null;
-    pendingPreview = { sessionId, revision, expiresAt: Date.now() + 10000, attempts: 0, browser };
+    pendingPreview = { sessionId, revision, expiresAt: Date.now() + (browser ? 60_000 : 10_000), attempts: 0, browser };
     queuePreview();
   }
   function initialPreview(sessionId: string) {
@@ -244,7 +244,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
   }
   function queuePreview() {
     if (!alive || !pendingPreview || pendingPreview.expiresAt < Date.now()) { pendingPreview = null; return; }
-    if (!surface || previewRetry || pendingPreview.attempts >= 4) return;
+    if (!surface || previewRetry || (!pendingPreview.waitingForVideo && pendingPreview.attempts >= 4)) return;
     queuedPreview = { sessionId: pendingPreview.sessionId, surface, revision: pendingPreview.revision };
     void capturePreview();
   }
@@ -266,20 +266,27 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
     pending.attempts++;
     try {
       streams.ensureDesktop(request.sessionId);
-      const image = await snapshotMobileDesktopView(request.surface.tag);
-      if (!alive || previewRevision !== request.revision || surface !== request.surface) return;
-      streams.publishDesktopFrame(request.sessionId, image);
+      if (!pending.desktopCaptured) {
+        const image = await snapshotMobileDesktopView(request.surface.tag);
+        if (!alive || previewRevision !== request.revision || surface !== request.surface) return;
+        streams.publishDesktopFrame(request.sessionId, image);
+        pending.desktopCaptured = true;
+      }
       // Browser activation registers its surface in a React effect. Resolve it
       // after desktop capture, and retain one short-lived receipt if not ready.
       const browserWindow = windowSurface;
       if (pending.browser && browserWindow?.app === 'browser') {
         const page = runtime.browserPageUrl?.();
-        const browserImage = await snapshotMobileDesktopView(browserWindow.tag);
         const presentation = browserPresentation(page);
+        const videoCapture = page && presentation && runtime.browserVideoPreview?.(page);
+        pending.waitingForVideo = Boolean(videoCapture);
+        const browserImage = videoCapture ? await videoCapture : await snapshotMobileDesktopView(browserWindow.tag);
+        if (!browserImage) return;
         if (!alive || previewRevision !== request.revision || surface !== request.surface ||
           windowSurface !== browserWindow || page !== runtime.browserPageUrl?.()) return;
         streams.publishBrowserFrame(request.sessionId, browserImage,
-          { width: browserWindow.width, height: browserWindow.height }, presentation);
+          videoCapture ? { width: browserImage.width, height: browserImage.height } :
+            { width: browserWindow.width, height: browserWindow.height }, presentation);
         finishPreview(request.revision);
       } else if (!pending.browser) finishPreview(request.revision);
     } catch {
@@ -288,11 +295,11 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
     } finally {
       previewInFlight = false;
       if (alive && pendingPreview?.revision === request.revision && surface === request.surface) {
-        if (pendingPreview.attempts < 4 && pendingPreview.expiresAt > Date.now()) {
-          previewRetry = setTimeout(() => { previewRetry = null; queuePreview(); }, 250 * pendingPreview.attempts);
+        if ((pendingPreview.waitingForVideo || pendingPreview.attempts < 4) && pendingPreview.expiresAt > Date.now()) {
+          previewRetry = setTimeout(() => { previewRetry = null; queuePreview(); }, pendingPreview.waitingForVideo ? 1000 : 250 * pendingPreview.attempts);
         } else {
           finishPreview(request.revision);
-          report?.({ operationId: 'desktopPreviewFrame', status: 503, error: 'Unable to capture the mini desktop after layout' });
+          report?.({ operationId: 'desktopPreviewFrame', status: 503, error: pending.waitingForVideo ? 'Console video did not provide a preview frame' : 'Unable to capture the mini desktop after layout' });
         }
       }
       if (alive && queuedPreview) void capturePreview();
@@ -601,7 +608,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
       if (surface?.tag === value.tag && surface.width === value.width && surface.height === value.height) { surface.input = value.input; return; }
       clearPreviewRetry();
       surface = value; previewRevision++; queuedPreview = null;
-      if (pendingPreview) { pendingPreview = { ...pendingPreview, revision: previewRevision }; queuePreview(); }
+      if (pendingPreview) { pendingPreview = { ...pendingPreview, revision: previewRevision, desktopCaptured: false }; queuePreview(); }
     },
   };
 }

@@ -120,6 +120,8 @@ function ReadyComputerBrowser({ browserLink, onBrowserLinkHandled, computer, act
   const lastSaved = useRef(saved ? JSON.stringify(saved) : '');
   const editingAddress = useRef(false);
   const current = useRef(state);
+  const accountRef = useRef(account);
+  accountRef.current = account;
   const snapshot = (): BrowserSnapshot => ({ version: 1, activeId: current.current.activeId,
     tabs: current.current.tabs.map(tab => ({ id: tab.id, url: savedBrowserURL(tab.url || tab.restoreURL || '') ?? '', title: tab.title.slice(0, 256) })),
     bookmarks: bookmarksRef.current, history: historyRef.current });
@@ -348,6 +350,13 @@ function ReadyComputerBrowser({ browserLink, onBrowserLinkHandled, computer, act
     const detach = computer.attachBrowser(execute, () => {
       const tab = current.current.tabs.find(item => item.id === current.current.activeId);
       return tab?.url || undefined;
+    }, url => {
+      const tab = current.current.tabs.find(item => item.id === current.current.activeId);
+      if (!tab || tab.url !== url || !native?.accountSessionBridgeAvailable || !native.replyAccountForTab) return;
+      const bridge = accountRef.current?.sessionBridge;
+      if (!bridge) return;
+      return Promise.resolve(bridge.forTab(tab.id).captureVideo(url,
+        (scope, view, generation, document, script) => native.replyAccountForTab!(tab.id, scope, view, generation, document, script)));
     });
     const approvals = native?.exchangeForTab && native.mcpAvailable !== false ? new NativeEventEmitter(nativeModule).addListener('MobileVitreApproval', raw => {
       const request = JSON.parse(raw);
