@@ -8,6 +8,40 @@ const a=pair(),b=pair();
 const pub=key=>key.export({type:'spki',format:'pem'}),fp=key=>crypto.createHash('sha256').update(key.export({type:'spki',format:'der'})).digest('hex');
 const fixtures=()=>({membership:{devices:[source,target].map(deviceId=>({deviceId,registrationType:'personal',enabled:true}))},catalog:{authenticatedEmail:email,devices:[[source,a],[target,b]].map(([deviceId,key])=>({deviceId,enabled:true,identityPublicKey:pub(key.publicKey),identityFingerprint:fp(key.publicKey)}))}});
 const helperMocks={'../provider/user-model-connections':{},'../../utils/public-api-client':{},'../../config/remote-config':{}};
+test('a later queued request does not interrupt the original source preparation', async () => {
+ const {createExternalNodeService}=require('../../../pipeline-app/src/device-pipeline-external.cjs');
+ const files=new Map(), pipelineId='pipeline-fixture', configPath='packages/mobile-app/.aglit/pipelines.yaml';
+ const command='build:ios', script='fixture-build', configRevision='b'.repeat(64);
+ const nodes=['staging-ios/build','ios/build'].map(key=>({key,command}));
+ let second, prepared=false, service;
+ const owner={sourceDeviceId:source,targetDeviceId:target,scopeKind:'owner-account',ownerId:'owner',
+  sourceKeyFingerprint:fp(a.publicKey),targetKeyFingerprint:fp(b.publicKey)};
+ service=createExternalNodeService({stateRoot:'/fixture',read:(f,v)=>files.get(f)??v,
+  atomic:(f,v)=>files.set(f,structuredClone(v)),getPipeline:()=>({nodes}),validateRepositoryUrl(){},validateBranch:()=>true,
+  repositoryIdentity:v=>v,isDraining:()=>false,externalRepository:async()=>({}),git:async()=>'',
+  discover:async()=>[{configPath,configRevision,nodes,packagePath:'packages/mobile-app',sourcePaths:[],config:{}}],
+  source:async()=>JSON.stringify({scripts:{[command]:script}}),cacheRoot:()=>'/fixture/cache',
+  prepareBuildSource:async (_repo,_directory,_source,_paths,_owner,revalidate)=>{
+   second=await service.admitExternalNode({...admission,nodeKey:'ios/build',sourceAttemptId:crypto.randomUUID()},owner);
+   assert.equal(second.status,'preparing');
+   await revalidate();
+   prepared=true;
+  },
+  readWorktreeHead:async()=>{throw Object.assign(Error('Fixture stops before execution'),{pipelineNativeExecutionNotStarted:true});},
+ },{externalAdmissionPolicy:async()=>({allowed:true,revalidate:async()=>true,close:async()=>{}})});
+ const grant=await service.createNativeAuthorization({...owner,sourcePipelineId:pipelineId,actorEmail:email,
+  repositoryUrl:'https://example.invalid/repo.git',branch:'master',configPath});
+ const admission={authorizationId:grant.id,pipelineId,runId:crypto.randomUUID(),sourceAttemptId:crypto.randomUUID(),
+  nodeKey:'staging-ios/build',sourceCommit:'a'.repeat(40),configRevision,kind:'command',command,
+  scriptSha256:crypto.createHash('sha256').update(script).digest('hex')};
+ const first=await service.admitExternalNode(admission,owner);
+ await service.tick();
+ const receipt=await service.getExternalNodeReceipt(first.id,{...owner,authorizationId:grant.id});
+ assert.equal(prepared,true);
+ assert.equal(receipt.closureConfirmed,true);
+ assert.equal(receipt.executionStarted,false);
+ assert.equal((await service.getExternalNodeReceipt(second.id,{...owner,authorizationId:grant.id})).status,'preparing');
+});
 test('receipt polling survives re-saving the same binding and rejects a changed authorization', async () => {
  const binding = { authorizationId: '33333333-3333-4333-8333-333333333333', sourceDeviceId: source, targetDeviceId: target,
   sourcePipelineId: 'pipeline-fixture', nodeKey: 'ios/build', scopeKind: 'owner-account', ownerId: 'owner', actorEmail: email,

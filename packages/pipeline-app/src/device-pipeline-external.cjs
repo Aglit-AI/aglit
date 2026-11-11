@@ -205,7 +205,10 @@ function createExternalNodeService(deps,options){
       const retainedTarget=()=>index.active.some(id=>{
         if(id===row.id)return false;
         const active=readRow(id);
-        return (active.custodyReleasePending||active.status!=='waiting'||index.active.indexOf(id)<index.active.indexOf(row.id))&&
+        // A newly queued request has not started source preparation. Preserve
+        // FIFO order without letting it invalidate the owner already preparing.
+        const queued=active.status==='waiting'||active.status==='preparing'&&!active.preparationStartedAt;
+        return (active.custodyReleasePending||!queued||index.active.indexOf(id)<index.active.indexOf(row.id))&&
           active.packagePath===row.packagePath&&deps.repositoryIdentity(authorization(active.authorizationId,true).repositoryUrl)===deps.repositoryIdentity(grant.repositoryUrl);
       });
       if(retainedTarget()){
