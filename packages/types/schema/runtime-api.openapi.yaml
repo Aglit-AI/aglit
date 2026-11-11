@@ -1632,6 +1632,10 @@ components:
           properties:
             registeredDeviceId: { type: string }
             primaryLaptopDeviceId: { type: string }
+            registeredDeviceAdmitted:
+              type: boolean
+              enum: [true]
+              description: The original host verified the registered device assignment for this viewer.
             streamType: { type: string, enum: [desktop, app, browser] }
             appId: { type: string }
             appName: { type: string }

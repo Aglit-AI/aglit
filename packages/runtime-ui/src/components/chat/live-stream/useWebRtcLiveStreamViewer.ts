@@ -1619,10 +1619,12 @@ export const useWebRtcLiveStreamViewer = ({
       // an app target. Keep this separate from viewer request props so the
       // authoritative binding cannot trigger a reconnect loop.
       const admittedTarget = (createBody as { target?: Record<string, unknown> }).target;
+      webRtcSessionIdRef.current = webrtcSessionId;
       if (registeredDeviceId &&
           (admittedTarget?.registeredDeviceId !== registeredDeviceId ||
            admittedTarget.primaryLaptopDeviceId !== deviceId ||
-           typeof admittedTarget.workspaceId !== 'string' || !admittedTarget.workspaceId.trim())) {
+           (admittedTarget.registeredDeviceAdmitted !== true &&
+             (typeof admittedTarget.workspaceId !== 'string' || !admittedTarget.workspaceId.trim())))) {
         throw new Error('The host did not admit the selected device media. Update the host and reconnect.');
       }
       const registeredAppTarget = registeredDeviceId && admittedTarget?.streamType === 'app'
@@ -1634,7 +1636,6 @@ export const useWebRtcLiveStreamViewer = ({
             return { registeredDeviceId, streamType: 'app' as const,
               appId: admittedTarget.appId, windowId: admittedTarget.windowId };
           })() : undefined;
-      webRtcSessionIdRef.current = webrtcSessionId;
       onInputSessionBinding?.({
         viewerStateKey: webRtcStateKey,
         webrtcSessionId,
