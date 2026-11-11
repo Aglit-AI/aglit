@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { resolveViteWorktreeConfig } from '../../scripts/dev/vite-worktree-config.cjs';
 import { createOperatorViteEnvironmentPlugin, loadOperatorViteEnvironment } from '../../scripts/dev/vite-operator-env.cjs';
 import { LOCAL_WEB_VITE_PORT } from '../types/src/local-dev-origins';
+import { firstPartyObfuscation } from '../../scripts/deploy/vite-first-party-obfuscation.cjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -80,11 +81,13 @@ export default defineConfig(({ mode, command }) => {
   const domainEnv = loadOperatorViteEnvironment({packageRoot:__dirname,mode,loadEnv,prefixes:['DOMAIN_NAME','VITE_DOMAIN_NAME']})
     ?? loadEnv(mode, __dirname, ['DOMAIN_NAME','VITE_DOMAIN_NAME']);
   const operatorEnvPlugin = createOperatorViteEnvironmentPlugin({packageRoot:__dirname,mode,loadEnv});
+  const obfuscate = command === 'build' && mode === 'production' && process.env.AGLIT_BUILD_OBFUSCATE_FIRST_PARTY === '1';
   return {
   ...worktreeViteConfig,
   cacheDir: viteCacheDirectory('website'),
   logLevel: 'warn', // Only show warnings and errors, hide transformation logs
-  plugins: [{ name: 'shared-product-headline', transformIndexHtml: { order: 'pre', handler: (html: string) => html.replaceAll('%AGLIT_PRODUCT_HEADLINE%', productCopy.headline) } }, ...(operatorEnvPlugin ? [operatorEnvPlugin] : []),publicWebEnvironmentPlugin(),buildProvenancePlugin('website', __dirname), micromarkUtilSymbolAlias(), react()],
+  plugins: [{ name: 'shared-product-headline', transformIndexHtml: { order: 'pre', handler: (html: string) => html.replaceAll('%AGLIT_PRODUCT_HEADLINE%', productCopy.headline) } }, ...(operatorEnvPlugin ? [operatorEnvPlugin] : []),publicWebEnvironmentPlugin(),buildProvenancePlugin('website', __dirname), micromarkUtilSymbolAlias(), react(),
+    ...(obfuscate ? [firstPartyObfuscation(__dirname, [resolve(__dirname, 'src')])] : [])],
   base: '/',
   server: {
     host: process.env.VITE_WEB_HOST || '127.0.0.1',

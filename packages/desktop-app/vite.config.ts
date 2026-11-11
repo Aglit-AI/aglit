@@ -4,6 +4,7 @@ import { devChatDocumentRequest } from '../runtime-ui/src/utils/devChatDocumentR
 import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
 import react from '@vitejs/plugin-react-swc';
+import { firstPartyObfuscation } from '../../scripts/deploy/vite-first-party-obfuscation.cjs';
 import * as dotenv from 'dotenv';
 import * as fs from 'fs';
 import type { Plugin, ProxyOptions, UserConfig } from 'vite';
@@ -473,6 +474,8 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
   // do not pay that CPU cost.
   const reportCompressedSize = isEnabledFlag(env.AGLIT_VITE_REPORT_COMPRESSED_SIZE);
   const minifyBuild = mode === 'production' && !isDisabledFlag(env.AGLIT_VITE_MINIFY);
+  const obfuscate = command === 'build' && mode === 'production' && process.env.AGLIT_BUILD_OBFUSCATE_FIRST_PARTY === '1';
+  if (obfuscate && !minifyBuild) throw new Error('First-party obfuscation requires the minified renderer build');
   const mainEntryOnly = isEnabledFlag(env.AGLIT_VITE_MAIN_ENTRY_ONLY);
   // Reuse Vite's dependency cache by default. Forcing optimization on every
   // launch is especially expensive in the managed VM and should be an
@@ -531,6 +534,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
     // stays in development mode; JSX self metadata must not reference CJS exports.
     ...(command === 'build' ? { oxc: { jsx: { development: false } } } : {}),
     plugins: [mobileFolderSyncPlugin(), ...(operatorEnvPlugin ? [operatorEnvPlugin] : []),
+      ...(obfuscate ? [firstPartyObfuscation(__dirname, [path.resolve(__dirname, 'src'), path.resolve(__dirname, '../runtime-ui/src')])] : []),
       ...(command === 'serve'
         ? [runtimeTypesDependencyRefresh(), rewriteViteClientHmrForPublicHttpsOrigin(), ...(sourceHostUi || env.AGLIT_DEV_COMPUTER_USE_ROOT ? [] : [localSdkToolExecutionBridge()])]
         : []),
