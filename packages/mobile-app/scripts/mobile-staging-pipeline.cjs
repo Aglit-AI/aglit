@@ -124,7 +124,7 @@ async function main(action){
  const state={phase:'upload-starting',source:context.source,run:context.run,sha256:receipt.sha256};writeNew(journal,state);
  try{await timed('upload',()=>native.uploadToAppStore(receipt.ipa));state.phase='upload-command-succeeded';}catch(e){state.phase='upload-failed-or-uncertain';throw e;}finally{fs.writeFileSync(journal,JSON.stringify(state,null,2),{mode:0o600});}
  await timed('testflight-availability',()=>native.submitBuildToTestFlight({
-  version:identity.version,build:identity.build,groupSelectors:[],submitBetaReview:false,internalOnly:true,
+  version:identity.version,build:identity.build,groupSelectors:['Aglit Staging Internal'],submitBetaReview:false,internalOnly:true,
  }));
  state.phase='internal-testflight-completed';fs.writeFileSync(journal,JSON.stringify(state,null,2),{mode:0o600});console.log('Pipeline completed staging internal TestFlight distribution');
 }
