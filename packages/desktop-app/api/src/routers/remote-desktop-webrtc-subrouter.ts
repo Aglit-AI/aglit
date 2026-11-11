@@ -45,9 +45,13 @@ export interface RemoteDesktopWebRtcSubrouterOptions {
 // Owner partition keys remain native-only; the viewer receives display/routing metadata.
 const publicSessionTarget = (target: RemoteDesktopWebRtcSessionTarget | undefined) => {
   if (!target) return undefined;
-  const result = { ...target };
-  delete result.attachmentOwnerKey;
-  return result;
+  const { attachmentOwnerKey, ...publicTarget } = target;
+  // Only the registered-device authorization middleware supplies this key.
+  return {
+    ...publicTarget,
+    ...(attachmentOwnerKey && target.registeredDeviceId && target.primaryLaptopDeviceId
+      ? { registeredDeviceAdmitted: true as const } : {}),
+  };
 };
 
 const getRemoteDesktopWebRtcService = () => container.resolve(RemoteDesktopWebRtcService);
