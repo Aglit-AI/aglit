@@ -1187,7 +1187,7 @@ const createSurfaceApiRouter = (): Router => {
             });
           },
         },
-        { prefix: 'assets', requireEncryptedRead: true }
+        { prefix: 'assets', mode: 'rest', requireEncryptedRead: true }
       );
     });
   router.use('/assets', assetReadRouter);

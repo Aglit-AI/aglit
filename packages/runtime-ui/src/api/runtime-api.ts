@@ -2825,6 +2825,19 @@ const makeRawRequest = async (
   if (path.split('?')[0].endsWith('/assets/read') && options?.skipRemoteEncryption) {
     throw new Error('Asset requests require encryption');
   }
+  const isLocalAssetRenderer = context === 'desktop' ||
+    (isElectronDesktopContext() && window.location.pathname === '/remote-access/' && !getRemoteRuntime().enabled);
+  if (isLocalAssetRenderer && method === 'POST' && path.split('?')[0] === '/assets/read' &&
+      typeof window.electronAPI?.invoke === 'function') {
+    const asset = await window.electronAPI.invoke('api', { method, path, body });
+    throwIfRequestAborted(options?.signal);
+    if (asset?._file !== true || typeof asset.content !== 'string') {
+      return Response.json(asset ?? null);
+    }
+    return new Response(Uint8Array.from(atob(asset.content), byte => byte.charCodeAt(0)), {
+      headers: asset.headers,
+    });
+  }
   if (context === 'remote' && !isPublicAuthPath(path)) {
     path = bindSessionRequestDevice(
       path,

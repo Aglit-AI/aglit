@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-const pendingKey = 'aglit.desktopWeb.pending.v1';
 type Handoff = { version: 1; origin: string; expiresAt: number; deviceId: string; account: string;
   clientInstanceId: string; challengeId: string; code: string; identityFingerprint: string;
   sessionId?: string; csrfToken?: string };
@@ -21,48 +20,51 @@ export function DesktopWebPage() {
   useEffect(() => {
     if (started.current) return;
     started.current = true;
+    let step = 'read the desktop sign-in';
     void (async () => {
       const fragment = new URLSearchParams(location.hash.slice(1));
       const ticket = fragment.get('ticket'), wrappingKey = fragment.get('key');
       history.replaceState(history.state, '', location.pathname + '?desktopWeb=1');
-      if (ticket || wrappingKey) {
-        sessionStorage.removeItem(pendingKey);
-        if (!ticket || !wrappingKey || !/^[A-Za-z0-9_-]{43}$/.test(ticket) ||
-            !/^[A-Za-z0-9_-]{43}$/.test(wrappingKey)) throw Error('Invalid browser authorization.');
-        const response = await fetch('/auth/web-handoff/redeem', { method: 'POST',
-          headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ticket }),
-          credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(15000) });
-        if (!response.ok) throw Error('Browser authorization expired or was already used.');
-        const envelope = await response.json();
-        if (!envelope || !/^[A-Za-z0-9_-]{32,32768}$/.test(envelope.ciphertext) ||
-            !/^[A-Za-z0-9_-]{16}$/.test(envelope.iv)) throw Error('Invalid browser authorization.');
-        const rawKey = bytes(wrappingKey);
-        const key = await crypto.subtle.importKey('raw', rawKey, 'AES-GCM', false, ['decrypt']);
-        rawKey.fill(0);
-        const plaintext = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes(envelope.iv),
-          additionalData: new TextEncoder().encode(location.origin) }, key, bytes(envelope.ciphertext));
-        const handoff = JSON.parse(new TextDecoder().decode(plaintext)) as Handoff;
-        new Uint8Array(plaintext).fill(0);
-        if (!valid(handoff) || handoff.deviceId !== envelope.deviceId || handoff.expiresAt !== envelope.expiresAt ||
-            typeof handoff.sessionId !== 'string' || !handoff.sessionId || handoff.sessionId.length > 16384 ||
-            typeof handoff.csrfToken !== 'string' || !handoff.csrfToken || handoff.csrfToken.length > 8192)
-          throw Error('Browser authorization does not match this environment.');
-        const sync = await fetch('/auth/session/sync', { method: 'POST', credentials: 'include',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ sessionId: handoff.sessionId, csrfToken: handoff.csrfToken }),
-          redirect: 'error', signal: AbortSignal.timeout(15000) });
-        if (!sync.ok) throw Error('Your desktop account session could not be restored.');
-        delete handoff.sessionId; delete handoff.csrfToken;
-        // Only this tab retains the short-lived pairing approval through navigation.
-        sessionStorage.setItem(pendingKey, JSON.stringify(handoff));
-        location.replace('/devices/' + encodeURIComponent(handoff.deviceId) + '?desktopWeb=1');
-        return;
+      if (!ticket || !wrappingKey || !/^[A-Za-z0-9_-]{43}$/.test(ticket) ||
+          !/^[A-Za-z0-9_-]{43}$/.test(wrappingKey)) throw Error('Invalid browser authorization.');
+      step = 'redeem the desktop sign-in';
+      const response = await fetch('/auth/web-handoff/redeem', { method: 'POST',
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ticket }),
+        credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(15000) });
+      if (!response.ok) {
+        step = `redeem the desktop sign-in (HTTP ${response.status})`;
+        throw Error('Browser authorization was rejected.');
       }
-      const stored = sessionStorage.getItem(pendingKey);
-      sessionStorage.removeItem(pendingKey);
-      const handoff = stored && JSON.parse(stored) as Handoff;
-      if (!handoff || !valid(handoff) || location.pathname !== '/devices/' + handoff.deviceId)
-        throw Error('Run aglit web again.');
+      step = 'validate the desktop sign-in';
+      const envelope = await response.json();
+      if (!envelope || !/^[A-Za-z0-9_-]{32,32768}$/.test(envelope.ciphertext) ||
+          !/^[A-Za-z0-9_-]{16}$/.test(envelope.iv)) throw Error('Invalid browser authorization.');
+      const rawKey = bytes(wrappingKey);
+      const key = await crypto.subtle.importKey('raw', rawKey, 'AES-GCM', false, ['decrypt']);
+      rawKey.fill(0);
+      const plaintext = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes(envelope.iv),
+        additionalData: new TextEncoder().encode(location.origin) }, key, bytes(envelope.ciphertext));
+      const handoff = JSON.parse(new TextDecoder().decode(plaintext)) as Handoff;
+      new Uint8Array(plaintext).fill(0);
+      if (!valid(handoff) || handoff.deviceId !== envelope.deviceId || handoff.expiresAt !== envelope.expiresAt ||
+          typeof handoff.sessionId !== 'string' || !handoff.sessionId || handoff.sessionId.length > 16384 ||
+          typeof handoff.csrfToken !== 'string' || !handoff.csrfToken || handoff.csrfToken.length > 8192)
+        throw Error('Browser authorization does not match this environment.');
+      step = 'restore the account session';
+      // This endpoint sets cookies for the same session on each call. Retry a
+      // transient transport failure without redeeming the one-use ticket again.
+      const syncSession = () => fetch('/auth/session/sync', { method: 'POST', credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId: handoff.sessionId, csrfToken: handoff.csrfToken }),
+        redirect: 'error', signal: AbortSignal.timeout(15000) });
+      let sync = await syncSession().catch(() => null);
+      if ((!sync || sync.status >= 500) && handoff.expiresAt - Date.now() > 15000)
+        sync = await syncSession();
+      if (!sync?.ok) throw Error('Your desktop account session could not be restored.');
+      delete handoff.sessionId; delete handoff.csrfToken;
+      // Set the device route for the runtime client without reloading the app
+      // while the short-lived browser approval is still being redeemed.
+      history.replaceState(history.state, '', '/devices/' + encodeURIComponent(handoff.deviceId) + '?desktopWeb=1');
       const [{ runtimeAPI }, auth, { authenticateRemoteSurface }, identity] = await Promise.all([
         import('../api/runtime-api'), import('../config/api-auth-storage'),
         import('../utils/remoteSurfaceAuthApi'), import('@aglit-ai/public-api-client/browser-device-identity'),
@@ -74,6 +76,7 @@ export function DesktopWebPage() {
       const who = await fetch('/api/users/me/session-transfer', { credentials: 'include', redirect: 'error',
         signal: AbortSignal.timeout(15000) });
       if (!who.ok) throw Error('The account session is no longer authorized.');
+      step = 'verify this browser';
       setMessage('Verifying this browser and establishing encryption…');
       const result = await runtimeAPI.authenticateAndCommitSecurityBootstrap({
         clientInstanceId: handoff.clientInstanceId, authenticatedEmail: handoff.account,
@@ -83,11 +86,16 @@ export function DesktopWebPage() {
             challengeId: handoff.challengeId, clientInstanceId: handoff.clientInstanceId,
             clientSigningPublicKey: body.signingPublicKey, clientEncryptionPublicKey: body.encryptionPublicKey },
           request: async pairing => {
+            step = pairing.stage === 'start' ? 'start browser verification' : 'finish browser verification';
             if (handoff.expiresAt <= Date.now()) throw Error('Browser authorization expired.');
             const response = await authenticateRemoteSurface({ deviceId: handoff.deviceId,
               includeRemoteSessionToken: false, bootstrapNonce: requestNonce,
               body: { ...body, deviceId: handoff.deviceId, challengeId: handoff.challengeId, pairing } });
-            if (!response.ok) throw Error('The computer could not finish browser verification.');
+            if (!response.ok) {
+              step += ` (HTTP ${response.status})`;
+              throw Error('The computer could not finish browser verification.');
+            }
+            step = pairing.stage === 'start' ? 'validate the browser challenge' : 'validate the verified browser session';
             return response.payload;
           },
         }),
@@ -95,12 +103,17 @@ export function DesktopWebPage() {
       handoff.code = '';
       if (!result?.bootstrap?.sessionId || !result.bootstrap.sessionToken)
         throw Error('Encrypted browser verification did not complete.');
+      step = 'establish the encrypted connection';
       const ready = await runtimeAPI.ensureRemoteSessionEncryptionReady({ source: 'desktop-web' });
       if (!ready.ready) throw Error('Encrypted browser connection is unavailable.');
       location.replace('/devices/' + encodeURIComponent(handoff.deviceId));
-    })().catch(() => {
-      sessionStorage.removeItem(pendingKey);
-      setFailed(true); setMessage('Could not finish browser sign-in. Run aglit web again; if it persists, check desktop sign-in and Anywhere Access.');
+    })().catch(error => {
+      const identityChanged = error instanceof Error &&
+        error.message === 'Computer identity changed. Connection refused; verify the replacement on the original computer.';
+      setFailed(true);
+      setMessage(identityChanged
+        ? 'This browser has a different saved identity for this computer. Verify the replacement on the original computer.'
+        : `Could not ${step}. Run aglit web again.`);
     });
   }, []);
   return <main className="flex min-h-screen items-center justify-center p-8">

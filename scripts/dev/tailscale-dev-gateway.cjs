@@ -195,9 +195,16 @@ function start(filename) {
     // envelope hides its cache validator and prevents native cache reuse.
     if (metroBundle) forwardedHeaders.accept = 'application/javascript';
     let upstream;
-    const moduleRequest = /^\/remote-access\/(?:@|src\/|node_modules\/|assets\/)/.test(request.url.split('?')[0]);
+    const requestPath = request.url.split('?')[0];
+    const moduleRequest = /^\/remote-access\/(?:@|src\/|node_modules\/|assets\/)/.test(requestPath);
+    // The Dev Worker can close idle sockets before the gateway reuses them.
+    // Start handoff requests on fresh sockets instead of replaying a POST
+    // whose ticket may already have been issued or redeemed.
+    const browserHandoff = ['/api/users/me/web-handoff', '/auth/web-handoff/redeem',
+      '/auth/session/sync', '/api/users/me/session-transfer', '/remote-access/api/auth',
+      '/remote-access/api/auth/session'].includes(requestPath);
     const forward = (retry = false) => {
-    const current = http.request({...destination, agent: retry ? false : undefined, method: request.method, path: destination.path || request.url,
+    const current = http.request({...destination, agent: retry || browserHandoff ? false : undefined, method: request.method, path: destination.path || request.url,
       headers: {...forwardedHeaders, host: upstreamHost, 'x-forwarded-proto': 'https', 'x-forwarded-host': upstreamHost}}, result => {
       upstreamMs = Math.round(performance.now() - started);
       for (const name of ['connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'proxy-connection']) delete result.headers[name];
