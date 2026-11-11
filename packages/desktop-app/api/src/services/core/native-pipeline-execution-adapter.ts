@@ -15,6 +15,7 @@ import { resolveOwnerPipelineEndpoints, ownerPipelineEmployeeId } from './native
 type Context = {
   pipelineId: string; runId: string; sourceCommit: string; configRevision: string;
   admissionKey: string; buildDirectory: string; cwd: string; node: { key: string; command?: string; agent?: string; platform?: string; employeeId?:string };
+  beforeSubmit?(): void;
 };
 export type NativePipelineBinding = {
   authorizationId: string; sourceDeviceId: string; sourcePipelineId: string;
@@ -53,7 +54,8 @@ export function createNativePipelineExecutionAdapter(options: {
     return {employeeId:matches[0].employeeId,primaryLaptopDeviceId:matches[0].deviceId};
   }
 
-  async function request(binding: NativePipelineBinding, operation: 'admissions' | 'receipts' | 'logs' | 'cli-acceptance', body: unknown): Promise<Record<string, unknown>> {
+  async function request(binding: NativePipelineBinding, operation: 'admissions' | 'receipts' | 'logs' | 'cli-acceptance', body: unknown,
+    onSubmit?: () => void): Promise<Record<string, unknown>> {
     const store = storage(), sourceDeviceId = getLocalSessionDeviceId();
     if (binding.scopeKind === 'owner-account') {
       const owner = await resolveOwnerPipelineEndpoints(store, [sourceDeviceId, binding.targetDeviceId]);
@@ -63,7 +65,9 @@ export function createNativePipelineExecutionAdapter(options: {
           identity.keyFingerprint !== binding.sourceKeyFingerprint ||
           createHash('sha256').update(createPublicKey(owner.keys.get(sourceDeviceId)!).export({ type: 'spki', format: 'der' })).digest('hex') !== identity.keyFingerprint)
         throw Error('Native pipeline personal source registration changed');
-      return signedManagedDeviceRequest({ baseUrl: getPublicApiBaseUrl(), method: 'POST',
+      const baseUrl = getPublicApiBaseUrl();
+      onSubmit?.();
+      return signedManagedDeviceRequest({ baseUrl, method: 'POST',
         path: '/remote-access/api/pipelines/native/' + operation, body: body as Record<string, unknown>,
         deviceId: sourceDeviceId, privateKey: identity.privateKey, targetDeviceId: binding.targetDeviceId,
         targetPublicKey: owner.keys.get(binding.targetDeviceId)!, targetEmployeeId: ownerPipelineEmployeeId(binding.targetDeviceId),
@@ -82,6 +86,7 @@ export function createNativePipelineExecutionAdapter(options: {
     return value as unknown as PipelineNativeReceipt;
   }
   return {
+    tracksSubmission: true,
     async readOriginCliAcceptance(input:{authorization:import('@aglit-ai/pipeline-app/device-service').NativePipelineAuthorization;selector:unknown}) {
       const grant=input.authorization,selector=parsePipelineNativeCliAcceptanceRead(input.selector);
       if(grant.scopeKind!=='owner-account')throw Error('Account-owned native pipeline grant required');
@@ -140,9 +145,11 @@ export function createNativePipelineExecutionAdapter(options: {
         ...execution,
         sourceAttemptId: input.admissionKey,
       });
-      // From this boundary onward a transport failure may conceal accepted native work.
-      submitted = true;
-      const receipt = validateReceipt(await request(binding, 'admissions', admission), admission, binding);
+      // Source roster or identity validation can fail before the destination sees any work.
+      const receipt = validateReceipt(await request(binding, 'admissions', admission, () => {
+        input.beforeSubmit?.();
+        submitted = true;
+      }), admission, binding);
       return { ...admission, receiptId: receipt.id, platform, binding };
       } catch (error) {
         if (!submitted && error instanceof Error) Object.assign(error, { pipelineAdmissionNotStarted: true });

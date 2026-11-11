@@ -163,8 +163,10 @@ export function getDevicePipelineRuntime(): Service {
     },
     nodeEnvironment: localNodeEnvironment,
     agentAdapter: {
+      tracksSubmission: true,
       getRepairScope: () => agentRuntime().getRepairScope(),
       start: input => agentRuntime().start(input),
+      recoverAdmission: input => agentRuntime().recoverAdmission(input),
       poll: reference => agentRuntime().poll(reference),
       notifyRepair: input => agentRuntime().notifyRepair(input),
       getExecutionNotificationScope: () => agentRuntime().getExecutionNotificationScope(),
