@@ -16,8 +16,7 @@ inputs:
   - ../runtime-api
   - ../mobile-app/package.json
   - ../model-proxy-service/package.json
-  - ../web-app/package.json
-  - ../web-app/public
+  - ../web-app
 stages:
   - id: dependencies
     name: Dependencies
