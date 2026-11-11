@@ -170,7 +170,11 @@ export function createNativePipelineExecutionAdapter(options: {
         chunks: rawLog.chunks as {sequence:number;stream:'stdout'|'stderr';text:string}[] };
       const terminal = receipt.status === 'succeeded' || receipt.status === 'failed';
       const unstartedFailure = receipt.status === 'failed' && receipt.executionStarted === false;
-      const closed = receipt.closureConfirmed === true && (unstartedFailure || (receipt.kind === 'agent' ? Boolean(receipt.task?.taskId && receipt.task?.runId) : Number.isInteger(receipt.exitCode))) &&
+      // Native supervision can confirm a failed command closed after a signal
+      // without a numeric exit code. Successful commands still require exit 0.
+      const closedExecution = receipt.kind === 'agent' ? Boolean(receipt.task?.taskId && receipt.task?.runId) :
+        Number.isInteger(receipt.exitCode) || receipt.status === 'failed' && receipt.exitCode === undefined;
+      const closed = receipt.closureConfirmed === true && (unstartedFailure || closedExecution) &&
         typeof receipt.completedAt === 'string' && Number.isFinite(Date.parse(receipt.completedAt));
       if (closed && receipt.kind === 'command' && (receipt.status === 'succeeded' && receipt.exitCode !== 0 || receipt.status === 'failed' && receipt.exitCode === 0))
         throw Error('Native pipeline terminal receipt contradicts its actual exit outcome.');
