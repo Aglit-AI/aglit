@@ -65,6 +65,14 @@ stages:
           runner:
             platform: darwin
             employeeId: 39469cef-b153-4de8-8975-ef881ec5c4ee
+          workflows:
+            - id: staging-cross-employee-control
+              name: Verify cross-employee device control from Mobile Computer
+              agent: |
+                Use this run's exact published Staging TestFlight build on the authorized QA source device. Verify installed build and source provenance before testing. Open its on-device Mobile Computer agent with the signed-in Staging account.
+                Resolve three distinct targets in the existing Staging employee and assigned-device inventory: a desktop, a mobile simulator, and a physical QA mobile device. Record the employee, native runtime and registered device IDs for each. Use the shared root agent instructions; send plain requests such as "Open example.com on <employee>" or "Open Notes on <employee>'s QA iPhone." Use a harmless action supported by the selected device. Preserve other sessions, accounts and device state.
+                For each case, inspect the Mobile Computer agent's original tool activity, browser page title, exact fullscreen Console route, live image, and visible input effect on the target. Attach an original screenshot from the source Mobile Computer showing the resulting fullscreen preview and retain the device input receipt. An opened link, local desktop thumbnail, connecting screen, or task delegated to the target does not pass direct control. Check all available cases and report pass, fail, or blocked for each target.
+                Separately ask the same on-device agent to assign a small browser task to the authorized desktop employee. Verify the target task ID and run result in its original chat and retain the mobile screenshot. Report missing build, provider, paired target or evidence as blocked. Complete the workflow task only when all cases pass. Do not change device grants or release gates.
       ios:
         - id: build
           name: Build
