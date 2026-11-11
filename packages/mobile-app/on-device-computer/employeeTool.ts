@@ -112,13 +112,22 @@ export function createMobileEmployeeTool(
     if(data.deviceId!==deviceId||typeof data.employeeId!=='string'||!data.employeeId.trim())throw Error('The selected computer could not identify its configured employee');
     return {deviceId,employeeId:data.employeeId};
   }
+  async function readDeviceInventory(deviceId: string, signal?: AbortSignal) {
+    const metadata = { riskScore: 0, toolReason: 'Read assigned employee devices' };
+    const identity = await employeeToolCall(deviceId, 'p1_system', { action: 'get_device_metadata' }, undefined, metadata, signal, false);
+    if (identity.deviceId !== deviceId || typeof identity.employeeId !== 'string') throw Error('Employee identity unavailable');
+    const inventory = await employeeToolCall(deviceId, 'p1_employee', { action: 'list_devices', employee_id: identity.employeeId }, identity.employeeId, metadata, signal, false);
+    const entries = Array.isArray(inventory.employees) ? inventory.employees : [];
+    const entry = entries.find(value => value?.employee_id === identity.employeeId && value?.device_id === deviceId);
+    if (inventory.success !== true || !entry || !Array.isArray(entry.devices)) throw Error('Device inventory unavailable');
+    return { employeeId: identity.employeeId, devices: entry.devices, partial: inventory.partial === true };
+  }
   return {
     async promptContext(signal) {
       const initial = getContext();
       if (!initial.accountId) return { success: false, partial: true, employees: [] };
       const owners = roster().filter(entry => initial.deviceIds.includes(entry.id));
       const employees: Record<string, unknown>[] = [], unavailable: Record<string, unknown>[] = [];
-      const metadata = { riskScore: 0, toolReason: 'Read team device context' };
       for (let offset = 0; offset < owners.length; offset += 4) {
         await Promise.all(owners.slice(offset, offset + 4).map(async owner => {
           const controller = new AbortController();
@@ -130,14 +139,9 @@ export function createMobileEmployeeTool(
           try {
             // Noninteractive discovery uses the existing verified pairing. It
             // must never open login/approval UI during provider initialization.
-            const identity = await employeeToolCall(owner.id, 'p1_system', { action: 'get_device_metadata' }, undefined, metadata, ownedSignal, false);
-            if (identity.deviceId !== owner.id || typeof identity.employeeId !== 'string') throw Error('Employee identity unavailable');
-            const inventory = await employeeToolCall(owner.id, 'p1_employee', { action: 'list_devices', employee_id: identity.employeeId }, identity.employeeId, metadata, ownedSignal, false);
-            const entries = Array.isArray(inventory.employees) ? inventory.employees : [];
-            const entry = entries.find(value => value?.employee_id === identity.employeeId && value?.device_id === owner.id);
-            if (inventory.success !== true || !entry || !Array.isArray(entry.devices)) throw Error('Device inventory unavailable');
-            employees.push({ employee_id: identity.employeeId, device_id: owner.id, name: owner.name, devices: entry.devices });
-            if (inventory.partial === true) unavailable.push({ device_id: owner.id, employee_id: identity.employeeId, employee_name: owner.name });
+            const inventory = await readDeviceInventory(owner.id, ownedSignal);
+            employees.push({ employee_id: inventory.employeeId, device_id: owner.id, name: owner.name, devices: inventory.devices });
+            if (inventory.partial) unavailable.push({ device_id: owner.id, employee_id: inventory.employeeId, employee_name: owner.name });
           } catch {
             if (signal?.aborted) throw new Error('Employee identity request cancelled');
             employees.push({ device_id: owner.id, name: owner.name, devices: [] });
@@ -187,7 +191,7 @@ export function createMobileEmployeeTool(
     ssh,
     sharedModels: createMobileSharedCodexModels(getContext, roster, ensureSession),
     ensureSession,
-    description: 'Coordinate ICs authorized by the signed-in account. list returns all available employee computers; list_agents discovers the explicit employee_id for a target. For summaries of Codex tasks, including active chats without a saved Aglit task, use list then list_chats on each authorized computer. list_tasks only discovers saved Aglit tasks. list_chats pages Codex history with offset/limit; use next_offset until exhausted and use get_chat only where more evidence is needed; If one computer or page fails, continue with the other authorized computers and report what you could not verify. paginationConsistent=false means the page cannot establish exhaustion. search_chats searches one employee page, including message content by default; iterate every listed employee and every next_offset to cover all accessible history, and report failed/truncated pages. search_chat searches a chat message window; follow next_message_cursor with next_message_offset for older messages, reducing message_limit if text is truncated. get_chat reads original evidence with message_offset/message_cursor/message_limit. create_chat initializes an empty chat on an explicit device employee_id and agent employee_id from list_agents; continue sends an ordinary chat follow-up. Use create_task/continue_task below for durable delegated implementation tasks. Initialization/send timeouts have unknown outcomes: inspect chats before retrying. An acknowledgement is not completion. Roles grant no access; no account, employee or permission changes. ' + mobileSshDescription + ' ' + managerTasks.description + ' ' + managerTerminal.description + ' initialize_project, rename_project and remove_project manage synced projects on an explicit authorized employee computer: use its native absolute path, with name required for rename; initialization enables sync, rename preserves project identity, and explicit removal stops account sync while retaining files. Other request_json actions must match: ' + JSON.stringify(schema),
+    description: 'Coordinate ICs authorized by the signed-in account. list returns all available employee computers; list_agents discovers the configured agent ID. list_devices takes the computer ID from list as employee_id and returns the native runtime device_id, configured employee_id, and exact assigned device IDs for fullscreen Console links. For summaries of Codex tasks, including active chats without a saved Aglit task, use list then list_chats on each authorized computer. list_tasks only discovers saved Aglit tasks. list_chats pages Codex history with offset/limit; use next_offset until exhausted and use get_chat only where more evidence is needed; If one computer or page fails, continue with the other authorized computers and report what you could not verify. paginationConsistent=false means the page cannot establish exhaustion. search_chats searches one employee page, including message content by default; iterate every listed employee and every next_offset to cover all accessible history, and report failed/truncated pages. search_chat searches a chat message window; follow next_message_cursor with next_message_offset for older messages, reducing message_limit if text is truncated. get_chat reads original evidence with message_offset/message_cursor/message_limit. create_chat initializes an empty chat on an explicit device employee_id and agent employee_id from list_agents; continue sends an ordinary chat follow-up. Use create_task/continue_task below for durable delegated implementation tasks. Initialization/send timeouts have unknown outcomes: inspect chats before retrying. An acknowledgement is not completion. Roles grant no access; no account, employee or permission changes. ' + mobileSshDescription + ' ' + managerTasks.description + ' ' + managerTerminal.description + ' initialize_project, rename_project and remove_project manage synced projects on an explicit authorized employee computer: use its native absolute path, with name required for rename; initialization enables sync, rename preserves project identity, and explicit removal stops account sync while retaining files. Other request_json actions must match: ' + JSON.stringify(schema),
     async execute(input, signal, metadata, origin) {
       if (metadata?.riskScore !== undefined && (!Number.isInteger(metadata.riskScore) || metadata.riskScore < 0 || metadata.riskScore > 100)) throw new Error('Invalid employee risk classification');
       if (signal?.aborted) throw new Error('Employee action stopped');
@@ -214,6 +218,11 @@ export function createMobileEmployeeTool(
       if (value.action === 'list') return { success: true, action: 'list', coordination_role: 'manager', employees: employees.map(entry => ({ ...entry, coordination_role: 'ic' })) };
       const employee = employees.find(entry => entry.id === value.employee_id);
       if (!employee || !context.deviceIds.includes(employee.id)) throw new Error('Employee unavailable');
+      if (value.action === 'list_devices') {
+        const inventory = await readDeviceInventory(employee.id, signal);
+        return { success: true, action: 'list_devices', device_id: employee.id, employee_id: inventory.employeeId,
+          devices: inventory.devices, partial: inventory.partial };
+      }
       const client = createRuntimeApiClient({ baseUrl: context.runtimeBaseUrl, context: 'remote' });
       const assertOriginalScope = () => {
         const current = getContext();
