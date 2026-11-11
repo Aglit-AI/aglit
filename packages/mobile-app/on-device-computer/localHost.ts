@@ -222,7 +222,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
   function requestPreview(sessionId: string, browser = false) {
     clearPreviewRetry();
     const revision = ++previewRevision; queuedPreview = null;
-    pendingPreview = { sessionId, revision, expiresAt: Date.now() + (browser ? 60_000 : 10_000), attempts: 0, browser };
+    pendingPreview = { sessionId, revision, expiresAt: Date.now() + (browser ? 90_000 : 10_000), attempts: 0, browser };
     queuePreview();
   }
   function initialPreview(sessionId: string) {
