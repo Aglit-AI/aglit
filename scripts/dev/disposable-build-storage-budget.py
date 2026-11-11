@@ -115,9 +115,14 @@ def candidates(deadline):
     found, retained = [], []
     remaining = [MAX_ENTRIES]
     groups = {}
+    # The iOS producer owns and bounds these shared compiler toolchain slots.
+    # Removing the root here discards warm builds and bypasses its lock.
+    compiler_cache = home / '.aglit-ai/pipelines/cache/ios-native-compiler'
     for pattern, keep in PATTERNS:
         for text in glob.glob(str(home / pattern))[:1000]:
             p = pathlib.Path(text)
+            if p == compiler_cache:
+                continue
             if not p.is_dir() or p.is_symlink() or p.resolve() != p or p.name.lower() in PROTECTED:
                 continue
             parent = home / "Library/Developer/Xcode/Archives" if pattern.endswith("*.xcarchive") else p.parent
