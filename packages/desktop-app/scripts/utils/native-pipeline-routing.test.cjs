@@ -8,6 +8,42 @@ const a=pair(),b=pair();
 const pub=key=>key.export({type:'spki',format:'pem'}),fp=key=>crypto.createHash('sha256').update(key.export({type:'spki',format:'der'})).digest('hex');
 const fixtures=()=>({membership:{devices:[source,target].map(deviceId=>({deviceId,registrationType:'personal',enabled:true}))},catalog:{authenticatedEmail:email,devices:[[source,a],[target,b]].map(([deviceId,key])=>({deviceId,enabled:true,identityPublicKey:pub(key.publicKey),identityFingerprint:fp(key.publicKey)}))}});
 const helperMocks={'../provider/user-model-connections':{},'../../utils/public-api-client':{},'../../config/remote-config':{}};
+test('receipt polling survives re-saving the same binding and rejects a changed authorization', async () => {
+ const binding = { authorizationId: '33333333-3333-4333-8333-333333333333', sourceDeviceId: source, targetDeviceId: target,
+  sourcePipelineId: 'pipeline-fixture', nodeKey: 'ios/build', scopeKind: 'owner-account', ownerId: 'owner', actorEmail: email,
+  sourceKeyFingerprint: fp(a.publicKey), targetKeyFingerprint: fp(b.publicKey), createdAt: '2026-11-11T16:00:00Z' };
+ const admission = { authorizationId: binding.authorizationId, pipelineId: binding.sourcePipelineId,
+  nodeKey: binding.nodeKey, kind: 'command', command: 'build:ios' };
+ const id = '44444444-4444-4444-8444-444444444444';
+ let current = { ...binding, createdAt: '2026-11-11T17:00:00Z' };
+ let receiptReads = 0;
+ const mocks = { '../devices/installed-device-employee': {}, '../devices/private-employee-tools': {},
+  '../../config/remote-config': { getPublicApiBaseUrl: () => 'https://example.invalid' },
+  'tsyringe': { container: { resolve: () => ({}) } }, '@aglit-ai/types/employee-task-delegation': {},
+  '@aglit-ai/types/pipeline-native-execution': { parsePipelineNativeAdmission() {} }, './file-storage-manager': {},
+  '@aglit-ai/runtime-api/node/conversations/session-config-utils': { getLocalSessionDeviceId: () => source },
+  '../remote/notification-session-scope': {},
+  './native-pipeline-owner-scope': { ownerPipelineEmployeeId: () => 'fixture', resolveOwnerPipelineEndpoints: async () =>
+   ({ ownerId: 'owner', email, keys: new Map([[source, pub(a.publicKey)], [target, pub(b.publicKey)]]) }) },
+  '@aglit-ai/crypto/managed-device-request': { readManagedDeviceIdentity: () => ({ keyFingerprint: fp(a.publicKey) }),
+   signedManagedDeviceRequest: async ({ path }) => {
+   if (path.endsWith('/logs')) return { available: false, complete: true, truncated: false, chunks: [] };
+   receiptReads++;
+   return { ...admission, id, sourceDeviceId: source, targetDeviceId: target, status: 'succeeded',
+    closureConfirmed: true, exitCode: 0, completedAt: '2026-11-11T16:30:00Z' };
+  } },
+ };
+ const { createNativePipelineExecutionAdapter } = load('packages/desktop-app/api/src/services/core/native-pipeline-execution-adapter.ts', mocks);
+ const adapter = createNativePipelineExecutionAdapter({ resolveBinding: async () => current });
+ const attempt = { ...admission, binding, receiptId: id, platform: 'darwin' };
+ assert.equal((await adapter.poll(attempt)).status, 'succeeded');
+ for (const change of [{ authorizationId: id }, { targetDeviceId: source }, { targetKeyFingerprint: fp(a.publicKey) }]) {
+  current = { ...current, ...change };
+  await assert.rejects(adapter.poll(attempt), /authorization changed/);
+  current = { ...binding };
+ }
+ assert.equal(receiptReads, 1);
+});
 test('owner endpoints require personal membership and matching current enrolled RSA fingerprints',()=>{const {ownerPipelineKeys}=load('packages/desktop-app/api/src/services/core/native-pipeline-owner-scope.ts',helperMocks);const value=fixtures();assert.equal(ownerPipelineKeys(value.membership,value.catalog,email,[source,target]).size,2);for(const mutate of [v=>v.membership.devices.pop(),v=>v.membership.devices[0].shared=true,v=>v.membership.devices[0].enabled=false,v=>delete v.membership.devices[0].enabled,v=>v.membership.devices[0].registrationType='shared',v=>v.membership.devices[0].localOnly=true,v=>v.catalog.devices[0].identityFingerprint='a'.repeat(64),v=>v.catalog.devices[0].enabled=false,v=>delete v.catalog.devices[0].enabled,v=>v.catalog.authenticatedEmail='other@example.invalid',v=>v.catalog.devices.push(v.catalog.devices[0])]){const v=fixtures();mutate(v);assert.throws(()=>ownerPipelineKeys(v.membership,v.catalog,email,[source,target]));}});
 test('public native request parser rejects mixed scope and unknown fields before effects',()=>{const parser=load('packages/types/src/pipeline-native-execution.ts');const binding={sourcePipelineId:'pipeline-fixture',targetDeviceId:target,platform:'darwin',authorizationId:crypto.randomUUID(),scopeKind:'owner-account',nodeKey:'ios/build'};assert.equal(parser.parsePipelineNativeBindingRequest(binding),binding);for(const extra of [{workspaceId:'fake'},{ownerId:'claimed'},{role:'owner'},{nodeKey:'../build'},{scopeKind:'unknown'}])assert.throws(()=>parser.parsePipelineNativeBindingRequest({...binding,...extra}));assert.throws(()=>parser.parsePipelineNativeAuthorizationRequest({sourceDeviceId:source,sourcePipelineId:'pipeline-fixture',repositoryUrl:'https://example.invalid/repo.git',branch:'master',configPath:'.aglit/pipelines.yaml',ownerId:'claim'}));});
 test('real external service routes two darwin nodes separately and denies scope substitution',async()=>{const {createExternalNodeService}=require('../../../pipeline-app/src/device-pipeline-external.cjs');const files=new Map();const pipeline={nodes:[{key:'ios/build',platform:'darwin'},{key:'android/build',platform:'darwin'}]};const service=createExternalNodeService({stateRoot:'/fixture',read:(f,fallback)=>files.get(f)??fallback,atomic:(f,v)=>files.set(f,structuredClone(v)),getPipeline:()=>pipeline,validateRepositoryUrl(){},validateBranch:()=>true,repositoryIdentity:v=>v},{});const base={sourcePipelineId:'pipeline-fixture',sourceDeviceId:source,targetDeviceId:target,platform:'darwin',authorizationId:crypto.randomUUID(),scopeKind:'owner-account',ownerId:'real-owner',sourceKeyFingerprint:fp(a.publicKey),targetKeyFingerprint:fp(b.publicKey),actorEmail:email};service.setNativeBinding({...base,nodeKey:'ios/build'});const second={...base,targetDeviceId:'33333333-3333-4333-8333-333333333333',nodeKey:'android/build'};service.setNativeBinding(second);assert.equal(service.getNativeBinding(base.sourcePipelineId,'darwin','ios/build').targetDeviceId,target);assert.equal(service.getNativeBinding(base.sourcePipelineId,'darwin','android/build').targetDeviceId,second.targetDeviceId);assert.equal(service.getNativeBinding(base.sourcePipelineId,'darwin','missing'),null);assert.throws(()=>service.setNativeBinding({...base,nodeKey:'unknown'}));assert.throws(()=>service.setNativeBinding({...base,nodeKey:'ios/build',workspaceId:'fake'}));const grant=await service.createNativeAuthorization({sourceDeviceId:source,targetDeviceId:target,sourcePipelineId:base.sourcePipelineId,repositoryUrl:'https://example.invalid/repo.git',branch:'master',configPath:'.aglit/pipelines.yaml',scopeKind:'owner-account',ownerId:'real-owner',sourceKeyFingerprint:base.sourceKeyFingerprint,targetKeyFingerprint:base.targetKeyFingerprint,actorEmail:email});const admission={authorizationId:grant.id,pipelineId:base.sourcePipelineId,runId:crypto.randomUUID(),sourceAttemptId:crypto.randomUUID(),nodeKey:'ios/build',sourceCommit:'a'.repeat(40),configRevision:'b'.repeat(64),kind:'command',command:'build',scriptSha256:'c'.repeat(64)};const verified={sourceDeviceId:source,targetDeviceId:target,scopeKind:'owner-account',ownerId:'real-owner',sourceKeyFingerprint:base.sourceKeyFingerprint,targetKeyFingerprint:base.targetKeyFingerprint};assert.equal((await service.admitExternalNode(admission,verified)).status,'preparing');await assert.rejects(service.admitExternalNode({...admission,sourceAttemptId:crypto.randomUUID()},{...verified,ownerId:'other'}));await assert.rejects(service.admitExternalNode({...admission,sourceAttemptId:crypto.randomUUID()},{...verified,targetKeyFingerprint:'0'.repeat(64)}));});

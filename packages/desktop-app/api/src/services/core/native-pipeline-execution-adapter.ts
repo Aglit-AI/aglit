@@ -162,7 +162,9 @@ export function createNativePipelineExecutionAdapter(options: {
         throw Error('Native pipeline observation reference unavailable.');
       parsePipelineNativeAdmission(Object.fromEntries(['authorizationId', 'pipelineId', 'runId', 'nodeKey', 'sourceCommit', 'configRevision', 'kind', 'command', 'scriptSha256', 'instructionSha256', 'sourceAttemptId'].filter(key => Object.hasOwn(reference, key)).map(key => [key, (reference as unknown as Record<string, unknown>)[key]])));
       const current = await resolveBinding({ pipelineId: reference.pipelineId, platform: reference.platform, nodeKey: reference.nodeKey });
-      if (!current || Object.keys(reference.binding).some(key => current[key as keyof NativePipelineBinding] !== reference.binding[key as keyof NativePipelineBinding]))
+      // Re-saving the same authorization changes its record timestamp only.
+      if (!current || Object.keys(reference.binding).some(key => key !== 'createdAt' &&
+        current[key as keyof NativePipelineBinding] !== reference.binding[key as keyof NativePipelineBinding]))
         throw Error('Native pipeline authorization changed; inspect the original native occurrence.');
       const selector = { authorizationId: reference.authorizationId, receiptId: reference.receiptId };
       const receipt = validateReceipt(await request(current, 'receipts', selector), reference, current);
