@@ -1692,6 +1692,9 @@ components:
     InitSessionRequest:
       type: object
       properties:
+        prepareVoice:
+          type: boolean
+          description: Prepare the new authorized chat for an explicit Voice launch without creating a turn.
         workingDirectory:
           type: string
           minLength: 1

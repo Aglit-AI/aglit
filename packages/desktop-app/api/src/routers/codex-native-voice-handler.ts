@@ -8,8 +8,55 @@ import type { FileStorageManager } from '../services/core/file-storage-manager';
 import { isAuthenticatedLocalSdkRequest } from '../services/sdk/local-sdk-authorization';
 import { invokeSession, wasSessionUserCancelled } from '../services/chat/chat-orchestrator-service';
 import { nativeHistoryRequestBinding } from '../middleware/native-history-routing';
-import { answerOwnedCodexVoice, stopOwnedCodexVoice } from '../services/provider/codex-native-invocation';
+import { answerOwnedCodexVoice, prepareNewNativeVoiceOwner, stopOwnedCodexVoice } from '../services/provider/codex-native-invocation';
 import { validateModelOperation } from './model-connections-router';
+import { usesResidentCodexOwner } from '../services/provider/codex-resident-policy';
+
+function prepareVoiceOwner(
+  req: Request, storage: FileStorageManager, sessionId: string, employeeId: string,
+  assertAuthorized: () => Promise<void>
+) {
+  return async (signal: AbortSignal) => {
+    const history = nativeHistoryRequestBinding(req, sessionId);
+    if (history) {
+      if (history.scope.employeeId !== employeeId) return false;
+      await history.scope.assertCurrent();
+    } else {
+      const deviceId = getLocalSessionDeviceId();
+      if (!deviceId) throw new Error('Original device authority required');
+      assertCanonicalChatScope({ userDataPath: storage.userDataPath, sessionId,
+        authorizedEmployeeId: employeeId, authorizedDeviceId: deviceId, requirePersistedScope: true });
+    }
+    await assertAuthorized();
+    signal.throwIfAborted();
+    return invokeSession({ employeeId, sessionId, query: '',
+      voiceMode: true, recordUserMessage: false, suppressUserMessageLog: true,
+      ...(history ? { codexResumeSessionId: history.binding.threadId } : {}),
+      returnAfterStart: true, signal });
+  };
+}
+
+/** The init hint applies only to the newly created, persisted chat under this grant. */
+export function prepareInitializedNativeVoice(
+  req: Request, storage: FileStorageManager, sessionId: string, employeeId: string
+) {
+  if (!usesResidentCodexOwner()) return;
+  const native = customerGuestConsoleReceipt(req);
+  const remote = (req as RemoteAccessRequest).authorizedSessionEventScope;
+  if (!native && !remote) return;
+  const assertAuthorized = async () => {
+    if (native) {
+      await native.assertCurrent();
+      if (!native.canReadSession(sessionId, employeeId)) throw new Error('Original chat authority required');
+    } else if (!remote || remote.deviceId !== getLocalSessionDeviceId() ||
+               !remote.canAccessAttention?.({ sessionId, employeeId, recipientEmails: [] })) {
+      throw new Error('Original chat authority required');
+    }
+    if (wasSessionUserCancelled(sessionId)) throw new Error('Stopped native chat');
+  };
+  prepareNewNativeVoiceOwner(sessionId, employeeId,
+    prepareVoiceOwner(req, storage, sessionId, employeeId, assertAuthorized));
+}
 
 /** Negotiation only; the existing admitted native chat retains account and turn ownership. */
 export function createCodexNativeVoiceHandler(storage: FileStorageManager, stop: boolean) {
@@ -57,26 +104,7 @@ export function createCodexNativeVoiceHandler(storage: FileStorageManager, stop:
       return res.json(await answerOwnedCodexVoice({ sessionId, employeeId, input: {
         callId, sdp: req.body.sdp, voice: req.body.voice,
       }, assertAuthorized, signal: cancelled.signal,
-        prepareOwner: async signal => {
-          const history = nativeHistoryRequestBinding(req, sessionId);
-          if (history) {
-            if (history.scope.employeeId !== employeeId) return false;
-            await history.scope.assertCurrent();
-          } else {
-            // Saved Aglit chats also need their normal native owner after the
-            // previous process exits. Routing IDs cannot create that authority.
-            const deviceId = getLocalSessionDeviceId();
-            if (!deviceId) throw new Error('Original device authority required');
-            assertCanonicalChatScope({ userDataPath: storage.userDataPath, sessionId,
-              authorizedEmployeeId: employeeId, authorizedDeviceId: deviceId,
-              requirePersistedScope: true });
-          }
-          await assertAuthorized();
-          return invokeSession({ employeeId, sessionId, query: '',
-            voiceMode: true, recordUserMessage: false, suppressUserMessageLog: true,
-            ...(history ? { codexResumeSessionId: history.binding.threadId } : {}),
-            returnAfterStart: true, signal });
-        },
+        prepareOwner: prepareVoiceOwner(req, storage, sessionId, employeeId, assertAuthorized),
       }));
     } catch (error) {
       if (res.destroyed || res.writableEnded) return;

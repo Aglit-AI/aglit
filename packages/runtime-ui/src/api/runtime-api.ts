@@ -456,6 +456,7 @@ export interface RuntimeAPIConfig {
 }
 
 interface InitSessionParamsBase {
+  prepareVoice?: boolean;
   workingDirectory?: string;
   provider?: string;
   model?: string;
@@ -3398,6 +3399,7 @@ export class RuntimeAPI {
       focus,
       autoApproveTools,
       workingDirectory,
+      prepareVoice,
     } = params;
 
     const isScopedRemoteAccessRoute = hasRemoteAccessContext();
@@ -3437,6 +3439,7 @@ export class RuntimeAPI {
     if (typeof remotelyInitiated === 'boolean') body.remotelyInitiated = remotelyInitiated;
     if (typeof focus === 'boolean') body.focus = focus;
     if (typeof autoApproveTools === 'boolean') body.autoApproveTools = autoApproveTools;
+    if (prepareVoice === true) body.prepareVoice = true;
 
     console.log('[RuntimeAPI] initSession:request', {
       context: this.context,

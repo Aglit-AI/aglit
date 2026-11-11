@@ -158,6 +158,35 @@ export async function inspectActiveCustomerCodexNativeRuntime(
   return result;
 }
 
+type NativeVoicePreparation = {
+  employeeId: string;
+  abort: AbortController;
+  ready: Promise<boolean>;
+};
+const nativeVoicePreparations = new Map<string, NativeVoicePreparation>();
+
+/** Begin only after the caller verifies a newly created chat's persisted scope. */
+export function prepareNewNativeVoiceOwner(
+  sessionId: string,
+  employeeId: string,
+  prepare: (signal: AbortSignal) => Promise<boolean>
+): void {
+  if (activeNativeConversations.has(sessionId) || nativeVoicePreparations.has(sessionId) ||
+      nativeVoicePreparations.size >= 8) return;
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), 15_000);
+  timer.unref();
+  const preparation: NativeVoicePreparation = {
+    employeeId,
+    abort,
+    ready: Promise.resolve().then(() => prepare(abort.signal)).catch(() => false).finally(() => {
+      clearTimeout(timer);
+      if (nativeVoicePreparations.get(sessionId) === preparation) nativeVoicePreparations.delete(sessionId);
+    }),
+  };
+  nativeVoicePreparations.set(sessionId, preparation);
+}
+
 /** The existing native owner handles voice; HTTP callers must supply their admitted chat scope. */
 export async function answerOwnedCodexVoice(options: {
   sessionId: string; employeeId: string; input: { callId: string; sdp: string; voice: string };
@@ -173,9 +202,14 @@ export async function answerOwnedCodexVoice(options: {
   const pending = { employeeId: options.employeeId, callId: options.input.callId, abort: new AbortController() };
   pendingNativeVoiceOffers.set(options.sessionId, pending);
   let owner: CodexNativeConversation | undefined;
+  const preparation = nativeVoicePreparations.get(options.sessionId);
+  const admittedPreparation = preparation?.employeeId === options.employeeId ? preparation : undefined;
   let starting = false;
   const cancel = () => {
     pending.abort.abort();
+    if (admittedPreparation && nativeVoicePreparations.get(options.sessionId) === admittedPreparation) {
+      admittedPreparation.abort.abort();
+    }
     if (starting) void owner?.stopVoice(options.employeeId, options.input.callId).catch(() => {});
   };
   options.signal?.addEventListener('abort', cancel, { once: true });
@@ -184,7 +218,12 @@ export async function answerOwnedCodexVoice(options: {
     if (!activeNativeConversations.has(options.sessionId) && options.prepareOwner) {
       await options.assertAuthorized();
       if (pending.abort.signal.aborted) throw new Error('Voice start was cancelled');
-      if (!await options.prepareOwner(pending.abort.signal))
+      const prepared = await admittedPreparation?.ready;
+      if (pending.abort.signal.aborted) throw new Error('Voice start was cancelled');
+      if (admittedPreparation?.abort.signal.aborted && !activeNativeConversations.has(options.sessionId))
+        throw new Error('Native Voice preparation timed out');
+      if (!prepared && !activeNativeConversations.has(options.sessionId) &&
+          !await options.prepareOwner(pending.abort.signal))
         throw new Error('The native chat owner is not ready for Voice');
     }
     const deadline = Date.now() + 15000;
@@ -218,7 +257,11 @@ export async function stopOwnedCodexVoice(options: {
 }): Promise<void> {
   await options.assertAuthorized();
   const pending = pendingNativeVoiceOffers.get(options.sessionId);
-  if (pending?.employeeId === options.employeeId && pending.callId === options.callId) pending.abort.abort();
+  if (pending?.employeeId === options.employeeId && pending.callId === options.callId) {
+    pending.abort.abort();
+    const preparation = nativeVoicePreparations.get(options.sessionId);
+    if (preparation?.employeeId === options.employeeId) preparation.abort.abort();
+  }
   await activeNativeConversations.get(options.sessionId)?.stopVoice(options.employeeId, options.callId);
 }
 
