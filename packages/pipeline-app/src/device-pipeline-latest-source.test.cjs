@@ -1,0 +1,68 @@
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const test = require('node:test');
+const { createDevicePipelineService } = require('./device-pipeline-service.cjs');
+
+test('a failed run drains its admitted work and leaves only the newest source queued', async t => {
+  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'pipeline-latest-source-'));
+  const oldSource = 'a'.repeat(40);
+  const latestSource = 'c'.repeat(40);
+  const nodes = [
+    { key: 'ios/build', command: 'build-ios', needs: [], retry: 'automatic' },
+    { key: 'android/build', command: 'build-android', needs: [] },
+    { key: 'android/publish', command: 'publish-android', needs: ['android/build'] },
+  ];
+  const run = {
+    id: 'old-run', pipelineId: 'mobile', repositoryId: 'repo', sourceCommit: oldSource,
+    createdAt: '2026-11-10T00:00:00.000Z', status: 'running', nodes, commands: [
+      { id: 'ios/build', status: 'failed', retryAt: '2000-01-01T00:00:00.000Z', attempts: [
+        { id: 'failed', kind: 'remote', status: 'failed', closureConfirmed: true, completedAt: '2000-01-01T00:00:00.000Z' },
+      ] },
+      { id: 'android/build', status: 'running', attempts: [
+        { id: 'running', kind: 'remote', status: 'running', execution: { id: 'existing' } },
+      ] },
+      { id: 'android/publish', status: 'pending', attempts: [] },
+    ],
+  };
+  const statePath = path.join(root, 'state.json');
+  const runPath = path.join(root, 'runs', 'mobile', 'old-run.json');
+  fs.mkdirSync(path.dirname(runPath), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(runPath, JSON.stringify(run), { mode: 0o600 });
+  fs.writeFileSync(statePath, JSON.stringify({
+    version: 1,
+    repositories: { repo: { id: 'repo', pipelineIds: ['mobile'], lastCheckedAt: '2099-01-01T00:00:00.000Z' } },
+    pipelines: { mobile: {
+      id: 'mobile', repositoryId: 'repo', status: 'running', activeRunId: run.id, runIds: [run.id],
+      sourceCommit: latestSource, pendingSourceCommit: latestSource, nodes, gates: {},
+    } },
+  }), { mode: 0o600 });
+  let siblingClosed = false;
+  let dispatches = 0;
+  const service = createDevicePipelineService({ stateRoot: root, executionAdapter: {
+    poll: async () => siblingClosed ? { status: 'succeeded', closureConfirmed: true, exitCode: 0 } : { status: 'running' },
+    start: async () => { dispatches++; throw Error('The old run should not dispatch any new work'); },
+  } });
+  t.after(async () => {
+    await service.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  const readRun = () => JSON.parse(fs.readFileSync(runPath));
+  const readPipeline = () => JSON.parse(fs.readFileSync(statePath)).pipelines.mobile;
+
+  await service.tick();
+  assert.equal(readPipeline().activeRunId, run.id);
+  assert.equal(readRun().status, 'waiting');
+  assert.equal(readRun().commands[1].status, 'running');
+  siblingClosed = true;
+  await service.tick();
+  assert.equal(readPipeline().activeRunId, undefined);
+  assert.equal(readPipeline().pendingSourceCommit, latestSource);
+  assert.equal(readRun().status, 'failed');
+  assert.equal(readRun().commands[0].retryAt, undefined);
+  assert.equal(readRun().commands[1].status, 'succeeded');
+  assert.equal(readRun().commands[2].status, 'skipped');
+  assert.equal(dispatches, 0);
+});

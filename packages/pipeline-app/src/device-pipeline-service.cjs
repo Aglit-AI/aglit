@@ -20,7 +20,7 @@ const resourceRepair=require('./device-pipeline-resource-repair.cjs');
 const {validatePipelineResult,redactPipelineResult}=require('./device-pipeline-result.cjs');
 const {pipelineTargetMetadata}=require('./device-pipeline-metadata.cjs');
 const {createPipelineHistoryIndex}=require('./device-pipeline-history-index.cjs');
-const {canReplaceStagingAdmission,createPipelineControls,isIdleUnavailableRun,isIdleApprovalRun,retireIdleRun,settleCancelledSteps,skipCancelledCommands}=require('./device-pipeline-controls.cjs');
+const {canReplaceStagingAdmission,createPipelineControls,isIdleUnavailableRun,isIdleApprovalRun,retireIdleRun,settleCancelledSteps,shouldReplaceFailedRun,skipCancelledCommands}=require('./device-pipeline-controls.cjs');
 const nativeStorage = require('../scripts/package-cd-storage.cjs');
 const {createExternalNodeService}=require('./device-pipeline-external.cjs');
 const {runnerWaitReason}=require('./pipeline-controller-protocol.cjs');
@@ -759,6 +759,26 @@ function createDevicePipelineService(options = {}) {
       if (value.status !== 'configuration-error') {
         value.status = run.status;
         if (run.waitReason) value.waitReason = run.waitReason;
+      }
+      saveRun(run);
+      save();
+      return;
+    }
+    if (!state.controllerDrain && !repo(value.repositoryId).admissionHold && value.status !== 'configuration-error' &&
+        value.pendingSourceCommit && value.pendingSourceCommit !== run.sourceCommit &&
+        shouldReplaceFailedRun(run, value.gates, value.nodes)) {
+      const admittedWorkRemains = run.commands.some(command => command.status === 'running' ||
+        command.attempts.some(attempt => attempt.closureConfirmed !== true) ||
+        isRepairActive(command.repair) || resourceRepair.active(state.resourceBlockages, command.resourceRepair));
+      if (admittedWorkRemains) {
+        run.status = value.status = 'waiting';
+        run.waitReason = value.waitReason = 'Waiting for admitted work to close before running the latest source';
+      } else {
+        for (const command of run.commands) delete command.retryAt;
+        retireIdleRun(run, now, 'Superseded by the latest source after a failed step');
+        value.lastRunId = run.id;
+        delete value.activeRunId;
+        value.status = run.status;
       }
       saveRun(run);
       save();
