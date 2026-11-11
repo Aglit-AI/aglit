@@ -72,7 +72,8 @@ export type MobileEmployeeOrigin = {
 
 export type MobileEmployeeExecutionMetadata = Readonly<{ riskScore?: number; toolReason?: string }>;
 
-export type MobileEmployeeTool = { promptContext(signal?: AbortSignal): Promise<Record<string, unknown>>; executePipeline(deviceId: string, body: Record<string, unknown>, signal: AbortSignal): Promise<Record<string, unknown>>; projectSync: ReturnType<typeof createMobileProjectSync>; inspectEmployee(deviceId:string):Promise<{deviceId:string;employeeId:string}>; removeRegistration(deviceId:string):Promise<void>; reserveTicket?(taskId:string):Promise<string|null>; sharedModels?: MobileSharedCodexModels; ssh: ReturnType<typeof createMobileSsh>; description: string; ensureSession(deviceId: string, signal?: AbortSignal, interactive?: boolean, forceRefresh?: boolean): Promise<void>; execute(input: unknown, signal?: AbortSignal, metadata?: MobileEmployeeExecutionMetadata, origin?: MobileEmployeeOrigin): Promise<Record<string, unknown>> };
+export type MobileEmployeeDevicePresentation = { name: string; icon?: string };
+export type MobileEmployeeTool = { devicePresentation?(deviceId: string, employeeId: string, registeredId: string): MobileEmployeeDevicePresentation | undefined; promptContext(signal?: AbortSignal): Promise<Record<string, unknown>>; executePipeline(deviceId: string, body: Record<string, unknown>, signal: AbortSignal): Promise<Record<string, unknown>>; projectSync: ReturnType<typeof createMobileProjectSync>; inspectEmployee(deviceId:string):Promise<{deviceId:string;employeeId:string}>; removeRegistration(deviceId:string):Promise<void>; reserveTicket?(taskId:string):Promise<string|null>; sharedModels?: MobileSharedCodexModels; ssh: ReturnType<typeof createMobileSsh>; description: string; ensureSession(deviceId: string, signal?: AbortSignal, interactive?: boolean, forceRefresh?: boolean): Promise<void>; execute(input: unknown, signal?: AbortSignal, metadata?: MobileEmployeeExecutionMetadata, origin?: MobileEmployeeOrigin): Promise<Record<string, unknown>> };
 
 /** Uses the signed-in account's existing employee grants and pinned device sessions. */
 export function createMobileEmployeeTool(
@@ -113,7 +114,9 @@ export function createMobileEmployeeTool(
     if(data.deviceId!==deviceId||typeof data.employeeId!=='string'||!data.employeeId.trim())throw Error('The selected computer could not identify its configured employee');
     return {deviceId,employeeId:data.employeeId};
   }
+  const inventories = new Map<string, { scopeId: string; accountId: string; employeeId: string; devices: Record<string, unknown>[] }>();
   async function readDeviceInventory(deviceId: string, signal?: AbortSignal) {
+    const original = getContext();
     const metadata = { riskScore: 0, toolReason: 'Read assigned employee devices' };
     const identity = await employeeToolCall(deviceId, 'p1_system', { action: 'get_device_metadata' }, undefined, metadata, signal, false);
     if (identity.deviceId !== deviceId || typeof identity.employeeId !== 'string') throw Error('Employee identity unavailable');
@@ -121,9 +124,26 @@ export function createMobileEmployeeTool(
     const entries = Array.isArray(inventory.employees) ? inventory.employees : [];
     const entry = entries.find(value => value?.employee_id === identity.employeeId && value?.device_id === deviceId);
     if (inventory.success !== true || !entry || !Array.isArray(entry.devices)) throw Error('Device inventory unavailable');
+    const current = getContext();
+    if (original.accountId && current.accountId === original.accountId && current.scopeId === original.scopeId) {
+      if (inventories.size >= 32) inventories.delete(inventories.keys().next().value!);
+      inventories.set(deviceId, { accountId: original.accountId, scopeId: original.scopeId,
+        employeeId: identity.employeeId, devices: entry.devices });
+    }
     return { employeeId: identity.employeeId, devices: entry.devices, partial: inventory.partial === true };
   }
   return {
+    devicePresentation(deviceId, employeeId, registeredId) {
+      const current = getContext();
+      const inventory = inventories.get(deviceId);
+      if (!inventory || inventory.accountId !== current.accountId || inventory.scopeId !== current.scopeId ||
+          employeeId !== inventory.employeeId || !current.deviceIds.includes(deviceId)) return;
+      const device = inventory.devices.find(item => item?.deviceId === registeredId);
+      if (typeof device?.displayName !== 'string' || !device.displayName.trim()) return;
+      return { name: device.displayName.trim().slice(0, 256),
+        ...(typeof device.icon === 'string' && device.icon.startsWith('data:image/') && device.icon.length <= 8192
+          ? { icon: device.icon } : {}) };
+    },
     async promptContext(signal) {
       const initial = getContext();
       if (!initial.accountId) return { success: false, partial: true, employees: [] };

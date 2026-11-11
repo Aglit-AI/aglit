@@ -17,7 +17,7 @@ function harness({offline=false,changeAccount=false}={}) {
       if(offline)throw Error('offline');
       const action=request.body.params.arguments.action;
       const data=action==='get_device_metadata'?{deviceId:device,employeeId:'actual-employee'}:
-        {success:true,employees:[{employee_id:'actual-employee',device_id:device,devices:[{deviceId:'phone',capabilities:['screen_view']}]}]};
+        {success:true,employees:[{employee_id:'actual-employee',device_id:device,devices:[{deviceId:'phone',displayName:'iPhone',icon:'data:image/svg+xml,%3Csvg%2F%3E',capabilities:['screen_view']}]}]};
       if(changeAccount)context={...context,accountId:'another-owner'};
       return {result:{_meta:{result:data}}};
     }},
@@ -52,11 +52,14 @@ test('account changes discard all prior owner names and device data',async()=>{
 });
 
 test('a peripheral fullscreen link keeps the owning computer in the path',async()=>{
-  const result=await harness().tool.execute({action:'list_devices',employee_id:'device'});
+  const {tool}=harness();
+  const result=await tool.execute({action:'list_devices',employee_id:'device'});
   const url=new URL(result.devices[0].fullscreen_url);
   assert.equal(url.origin,'https://console.example.test');
   assert.equal(url.pathname,'/devices/device/chats');
   assert.equal(url.searchParams.get('employeeId'),'actual-employee');
   assert.equal(url.searchParams.get('registeredDeviceId'),'phone');
   assert.equal(url.searchParams.get('desktopFullscreen'),'1');
+  assert.equal(tool.devicePresentation('device','actual-employee','phone').name,'iPhone');
+  assert.equal(tool.devicePresentation('device','wrong-employee','phone'),undefined);
 });

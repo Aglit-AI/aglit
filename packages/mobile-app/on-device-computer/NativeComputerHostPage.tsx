@@ -35,6 +35,9 @@ function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, author
   employeeToolRef.current = employeeTool;
   const employeeToolProxy = useRef<Props['employeeTool']>(undefined);
   if (employeeTool && !employeeToolProxy.current) employeeToolProxy.current = {
+    devicePresentation(deviceId, employeeId, registeredId) {
+      return employeeToolRef.current?.devicePresentation?.(deviceId, employeeId, registeredId);
+    },
     promptContext(signal) {
       const current = employeeToolRef.current;
       if (!current) throw new Error('Employee account unavailable');
