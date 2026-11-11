@@ -120,7 +120,8 @@ async function main() {
     }
     // Metro consumes shared source exports, including generated runtime contracts.
     // Allocation preflight above can fail without preparing any dependencies.
-    ensurePackageDependencies(pkg);
+    // Podfile.lock records external sources under the hoisted node_modules tree.
+    ensurePackageDependencies(pkg, { nativeIos: targets.includes('ios') });
     require('../../../scripts/mobile/prepare-build-source.cjs').prepareBuildSource(root);
     if(!releaseBuild){
       for(const platform of targets){

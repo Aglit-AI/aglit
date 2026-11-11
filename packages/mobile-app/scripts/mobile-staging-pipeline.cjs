@@ -127,6 +127,9 @@ async function main(action){
   version:identity.version,build:identity.build,groupSelectors:['Aglit Staging Internal'],submitBetaReview:false,internalOnly:true,
  }));
  state.phase='internal-testflight-completed';fs.writeFileSync(journal,JSON.stringify(state,null,2),{mode:0o600});console.log('Pipeline completed staging internal TestFlight distribution');
+ // The archive writer is closed by the time the independent upload finishes.
+ try{require('./mobile-preparation-lifecycle.cjs').createLifecycle().retire('staging-ios');}
+ catch(error){console.error('Prepared-input retirement deferred: '+error.message);}
 }
 module.exports={validateContext,validateReceipt,assertStagingAppIdentity,prepareStagingDependencies,stagingIosToolchainEnvironment,main};
 if(require.main===module)main(process.argv[2]).catch(e=>{console.error(e.message);process.exitCode=e.exitCode||1;});
