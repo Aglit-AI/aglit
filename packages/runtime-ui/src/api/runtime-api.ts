@@ -2829,7 +2829,11 @@ const makeRawRequest = async (
     (isElectronDesktopContext() && window.location.pathname === '/remote-access/' && !getRemoteRuntime().enabled);
   if (isLocalAssetRenderer && method === 'POST' && path.split('?')[0] === '/assets/read' &&
       typeof window.electronAPI?.invoke === 'function') {
-    const asset = await window.electronAPI.invoke('api', { method, path, body });
+    const asset = await window.electronAPI.invoke('api', { method, path, body }) as {
+      _file?: boolean;
+      content?: string;
+      headers?: Record<string, string>;
+    } | null;
     throwIfRequestAborted(options?.signal);
     if (asset?._file !== true || typeof asset.content !== 'string') {
       return Response.json(asset ?? null);
