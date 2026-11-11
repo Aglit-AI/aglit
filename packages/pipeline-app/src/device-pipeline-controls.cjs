@@ -143,6 +143,17 @@ function skipCancelledCommands(run) {
   }
 }
 
+function settleCancelledSteps(run) {
+  for (const command of run.commands) {
+    if (!command.cancelRequestedAt) continue;
+    for (const key of ['retryAt', 'capacityRetryAt', 'waitReason']) delete command[key];
+    if (command.attempts.every(attempt => attempt.closureConfirmed === true) &&
+        !require('./pipeline-automatic-repair.cjs').isRepairActive(command.repair)) {
+      command.status = 'skipped';
+    }
+  }
+}
+
 function retireIdleRun(run, now, reason) {
   for (const command of run.commands) if (command.status === 'pending') {
     command.status = 'skipped'; command.reason = reason;
@@ -211,6 +222,34 @@ function createPipelineControls({pipeline,getRunRecord,reconcile,saveRun,save,sa
       save();
       return publicRun(run);
     },
+    cancelCommand(id, runId, commandId, expectedAttemptId) {
+      const value = pipeline(id), run = getRunRecord(id, runId);
+      if (value.activeRunId !== runId || run.imported || run.historicalOnly || run.completedAt || run.cancelRequestedAt)
+        throw conflict('The selected run is no longer active. Refresh before cancelling.');
+      const command = run.commands.find(item => item.id === commandId);
+      if (!command) throw Error('Pipeline command not found');
+      if (command.cancelRequestedAt) return publicRun(run);
+      if ((command.attempts.at(-1)?.id ?? null) !== expectedAttemptId ||
+          !['pending', 'running', 'failed', 'interrupted'].includes(command.status))
+        throw conflict('The selected step changed. Refresh before cancelling.');
+      const affected = new Set([commandId]);
+      let size;
+      do {
+        size = affected.size;
+        for (const node of run.nodes) {
+          if (node.needs.some(key => affected.has(key))) affected.add(node.key);
+        }
+      } while (affected.size !== size);
+      const requestedAt = now();
+      for (const item of run.commands) {
+        if (!affected.has(item.id) || ['succeeded', 'skipped'].includes(item.status) || item.cancelRequestedAt) continue;
+        item.cancelRequestedAt = requestedAt;
+        item.reason = item.id === commandId ? 'Step cancellation requested' : 'Dependency cancelled';
+      }
+      settleCancelledSteps(run);
+      saveRun(run);
+      return publicRun(run);
+    },
     setGate(id,stageId,enabled,expectedRevision) {
       const value=pipeline(id),revision=value.gateRevision??0;
       if(typeof enabled!=='boolean'||!value.nodes.some(node=>node.key===stageId))throw Error('Invalid pipeline stage gate');
@@ -242,6 +281,7 @@ function createPipelineControls({pipeline,getRunRecord,reconcile,saveRun,save,sa
       await reconcile(run);
       const command=run.commands.find(item=>item.id===commandId),node=run.nodes.find(item=>item.key===commandId),attempt=command?.attempts.at(-1);
       if(!node||!attempt||attempt.id!==attemptId)throw conflict('Pipeline attempt changed; refresh before retrying');
+      if(command.cancelRequestedAt)throw conflict('Cancelled steps are preserved; start a new build instead');
       if(command.status==='pending'&&value.activeRunId===runId)return publicRun(run);
       if(!['failed','interrupted'].includes(command.status)||attempt.closureConfirmed!==true||attempt.historicalOnly)throw conflict('Original attempt must have confirmed closure before retrying');
       if(replaced){
@@ -258,4 +298,4 @@ function createPipelineControls({pipeline,getRunRecord,reconcile,saveRun,save,sa
     },
   };
 }
-module.exports={canReplaceWindowsRunner,canReplaceStagingAdmission,createPipelineControls,isIdleUnavailableRun,isIdleApprovalRun,retireIdleRun,skipCancelledCommands};
+module.exports={canReplaceWindowsRunner,canReplaceStagingAdmission,createPipelineControls,isIdleUnavailableRun,isIdleApprovalRun,retireIdleRun,settleCancelledSteps,skipCancelledCommands};

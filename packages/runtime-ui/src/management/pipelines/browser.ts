@@ -7,7 +7,8 @@ import { proofDeviceId, proofImageReference, readPipelineProof } from './proof';
 export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typeof managementComponents, scope: Document | ShadowRoot = document,
   proof = { readPipelineProof, proofImageReference, proofDeviceId }) {
   const { readPipelineProof: readProof, proofImageReference: imageReference, proofDeviceId: validDeviceId } = proof;
-  type View = components['schemas']['PipelineView'];
+  type PipelineView = components['schemas']['PipelineView'];
+  type View = PipelineView & { management?: PipelineView['management'] & { canCancelStep?: boolean } };
   type RefreshOptions = { signal?: AbortSignal; onProgress?: (value: unknown) => void };
   type Remote = {
     api(name:string,body?:unknown,query?:string,parameters?:Record<string,string>,options?:RefreshOptions):Promise<{handled:boolean;value?:unknown}>;
@@ -74,12 +75,13 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   }
   function stageCard(name: string, status: string, text: string, running = false) {
     const card = element('section', undefined, 'workflow-row release-stage' + (running ? ' is-running' : ''));
+    card.dataset.stepStatus = status;
     card.setAttribute('aria-label', name + ': ' + status);
     append(card, element('h3', name), statusBadge(status, running));
     if (text) append(card, element('small', text, 'workflow-detail'));
     return card;
   }
-  type Step = View['definition']['steps'][number];
+  type Step = View['definition']['steps'][number] & { commandState?: string; cancellationRequested?: boolean };
   function renderTargetMetadata(view: Queue, stageId: string) {
     const rows = element('dl', undefined, 'target-metadata');
     for (const item of view.definition.targetMetadata ?? []) {
@@ -103,9 +105,9 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     if (attempt.status === 'queued' && attempt.closureConfirmed && typeof attempt.resultPreview === 'string') return 'Pending';
     // The task runtime can report terminal state while its provider owner still
     // runs. Only the pipeline attempt's confirmed observation closes this step.
-    if (attempt.task) return ({queued:'Waiting',running:'Running',succeeded:'Succeeded',blocked:'Blocked',cancelled:'Cancelled',unknown:'Unknown'} as const)[attempt.status];
-    if (attempt.status === 'blocked' || attempt.exitCode !== null && attempt.exitCode !== 0 || attempt.signal !== null) return 'Blocked';
-    if (attempt.status === 'succeeded') return attempt.exitCode === 0 ? 'Succeeded' : 'Completed · exit not recorded';
+    if (attempt.task) return ({queued:'Waiting',running:'Running',succeeded:'Succeeded',blocked:'Failed',cancelled:'Cancelled',unknown:'Unknown'} as const)[attempt.status];
+    if (attempt.status === 'blocked' || attempt.exitCode !== null && attempt.exitCode !== 0 || attempt.signal !== null) return 'Failed';
+    if (attempt.status === 'succeeded') return 'Succeeded';
     return { queued: 'Waiting', running: 'Running', cancelled: 'Cancelled', unknown: 'Unknown' }[attempt.status];
   }
   type LogState = { chunks: LogRead['chunks']; after: number; next: number | null; available: boolean | null; complete: boolean; truncated: boolean; pending: boolean; attempted: boolean; error: string; result?: LogRead['result']; resultRead?: boolean };
@@ -128,8 +130,14 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
         link.target = '_blank'; link.rel = 'noopener noreferrer'; append(panel, link);
       }
     }
-    if (attempt.logRef === null && typeof attempt.resultPreview === 'string') append(panel, element('pre', attempt.resultPreview, 'mono'));
-    if (attempt.logRef === null) { const button = element('button', 'View logs'); button.disabled = true; append(panel, button, element('small', 'Logs were not recorded for this attempt.', 'muted')); return panel; }
+    if (attempt.logRef === null) {
+      if (typeof attempt.resultPreview === 'string') {
+        const saved = element('details');
+        append(saved, element('summary', 'View logs'), element('pre', attempt.resultPreview, 'mono'));
+        append(panel, saved);
+      }
+      return panel;
+    }
     let state = logs.get(key);
     if (!state) {
       if (logs.size >= 16) { const oldest = logs.keys().next().value!; logs.delete(oldest); openLogs.delete(oldest); openResults.delete(oldest); }
@@ -198,8 +206,9 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     };
     const paint = () => {
       paintProof();
+      const open = openLogs.has(key);
       const hasPreview = typeof attempt.resultPreview === 'string', expanded = openResults.has(key);
-      resultBox.hidden = !hasPreview && !selected.result;
+      resultBox.hidden = !open || (!hasPreview && !selected.result);
       resultPreview.textContent = attempt.resultPreview ?? selected.result?.message.slice(0, 500) ?? '';
       resultPreview.hidden = expanded && Boolean(selected.result);
       resultFull.hidden = !expanded || !selected.result; resultFull.textContent = selected.result?.message ?? '';
@@ -209,7 +218,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       resultStatus.hidden = !expanded;
       resultStatus.textContent = selected.pending ? 'Reading saved message…' : selected.error ||
         (selected.result?.truncated ? 'Showing a bounded saved message.' : selected.resultRead && !selected.result ? 'The full saved message is unavailable.' : '');
-      const open = openLogs.has(key); content.hidden = !open; toggle.textContent = open ? 'Hide logs' : 'View logs'; toggle.setAttribute('aria-expanded', String(open));
+      content.hidden = !open; toggle.textContent = open ? 'Hide logs' : 'View logs'; toggle.setAttribute('aria-expanded', String(open));
       status.textContent = selected.error || (selected.pending ? 'Reading logs…' : selected.available === false ? 'Logs are unavailable for this attempt.' : attempt.historicalOnly && selected.available && !selected.complete ? 'Saved logs are incomplete; execution closure is unknown.' : selected.truncated ? 'Showing a bounded log excerpt.' : selected.complete ? 'End of logs.' : selected.available ? 'More output may be available.' : '');
       output.textContent = selected.chunks.map(chunk => chunk.text).join('');
       more.textContent = selected.next !== null ? 'Load more logs' : 'Refresh logs'; more.disabled = selected.pending || selected.complete;
@@ -268,7 +277,8 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       await api(name, body, '', { pipelineId:key, ...parameters });
       message.textContent = name === 'deviceCancelTask'
         ? 'Cancellation requested. Waiting for the task to close.'
-        : name === 'deviceCancelRun' ? 'Run cancellation requested.' : 'Pipeline change saved.';
+        : name === 'deviceCancelRun' ? 'Run cancellation requested.'
+        : name === 'deviceCancelStep' ? 'Step cancellation requested.' : 'Pipeline change saved.';
     } catch (error) { message.textContent = error instanceof Error ? error.message : 'Pipeline change could not be confirmed. Refresh before retrying.'; }
     finally { nativeRequests.delete(key); markReadModelStale(); render(); }
   }
@@ -313,17 +323,18 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     const configured = [step.employeeId, step.platform].filter(Boolean).join(' · ');
     return element('small', configured ? 'Configured runner: ' + configured : 'Device assignment unavailable', 'muted');
   }
-  const openSteps = new Set<string>();
-  function renderStep(view: Queue, step: Step, compact = false, name = stepName(step)) {
+  function renderStep(view: Queue, step: Step, name = stepName(step)) {
     const attempt = latestAttempt(view, step.id), current = fresh(view);
     const waiting = !attempt && !view.attemptsTruncated && view.run && ['queued', 'running'].includes(view.run.status);
     const awaitingApproval = step.manualApproval === true && view.management?.gates[step.id] === false &&
-      view.run?.id === view.management?.activeRunId && Boolean(view.run) && !view.run?.historicalOnly && !view.run?.cancelRequestedAt && !attempt;
-    const status = !current ? 'Unknown' : awaitingApproval ? 'Awaiting approval' : waiting ? 'Waiting' : compact && !attempt && view.run?.status === 'superseded' ? 'Superseded' : attemptStatus(attempt);
-    const outcome = attempt ? 'Attempt ' + attempt.attempt + (attempt.exitCode === null ? '' : ' · Exit ' + attempt.exitCode) : '';
-    const text = compact ? outcome : (step.agent ? 'Agent: ' + step.agent : 'Script: ' + step.script) + (attempt ? ' · Attempt ' + attempt.attempt + (step.agent ? '' : ' · ' + (attempt.exitCode === null ? 'Exit not recorded' : 'Exit ' + attempt.exitCode)) : ' · Step attempts have not been reported.');
+      view.run?.id === view.management?.activeRunId && Boolean(view.run) && !view.run?.historicalOnly && !view.run?.cancelRequestedAt && !step.cancellationRequested && step.commandState !== 'skipped' && !attempt;
+    const status = !current ? 'Unknown' : step.cancellationRequested
+      ? step.commandState === 'skipped' ? 'Cancelled' : 'Cancelling'
+      : step.commandState === 'skipped' ? 'Skipped'
+      : awaitingApproval ? 'Awaiting approval' : waiting || step.commandState === 'pending' ? 'Waiting'
+      : attemptStatus(attempt);
+    const text = attempt ? 'Attempt ' + attempt.attempt : '';
     const card = stageCard(name, status, text, current && attempt?.status === 'running');
-    if (attempt?.resultPreview) { const detail=element('p',attempt.resultPreview,'stage-message');detail.setAttribute('role','status');append(card,detail); }
     append(card, renderRunner(step, attempt), renderTargetMetadata(view, step.id));
     if (awaitingApproval && view.management?.canManage) {
       append(card, element('p', 'Candidate ' + short(view.run?.sourceCommit) + ' requires your approval.'));
@@ -332,12 +343,26 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       approve.disabled = !current || needsSignIn || nativeRequests.has(view.definition.id);
       append(card, approve);
     }
-    if (view.management?.canManage && view.run && !view.run.historicalOnly && !view.run.cancelRequestedAt && attempt && !attempt.historicalOnly &&
+    if (view.management?.canManage && view.run && !view.run.historicalOnly && !view.run.cancelRequestedAt && !step.cancellationRequested && attempt && !attempt.historicalOnly &&
         attempt.closureConfirmed === true && ['blocked','unknown'].includes(attempt.status)) {
       const retry = actionButton('Retry ' + ('agent' in step ? 'workflow' : 'step'), () => changeDevicePipeline(view, 'deviceRetry',
         { attemptId:attempt.id }, { runId:view.run!.id, commandId:step.id }));
       retry.disabled = !fresh(view) || needsSignIn || nativeRequests.has(view.definition.id);
       append(card, retry);
+    }
+    if (view.management?.canManage && view.management.canCancelStep && view.run?.id === view.management.activeRunId && view.run &&
+        !view.run.historicalOnly && !view.run.cancelRequestedAt && !step.cancellationRequested &&
+        ['pending', 'running', 'failed', 'interrupted'].includes(step.commandState ?? '')) {
+      const cancel = actionButton('Cancel step', async () => {
+        if (await confirmDialog('Cancel this step?',
+          element('p', 'Dependent steps will be skipped. Running work is tracked until the runner confirms closure.'), 'Cancel step')) {
+          await changeDevicePipeline(view, 'deviceCancelStep', { expectedAttemptId: attempt?.id ?? null },
+            { runId: view.run!.id, commandId: step.id });
+        }
+      });
+      cancel.disabled = !current || needsSignIn || nativeRequests.has(view.definition.id);
+      cancel.setAttribute('aria-label', 'Cancel step ' + name);
+      append(card, cancel);
     }
     if (view.management?.canManage && view.run && !view.run.historicalOnly &&
         view.run.id === view.management.activeRunId &&
@@ -353,17 +378,9 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
         cancel.disabled = !current || needsSignIn || nativeRequests.has(view.definition.id);
         cancel.setAttribute('aria-label', 'Cancel task for ' + name);
         append(card, cancel);
-      } else if (attempt.status === 'unknown') {
-        append(card, element('small', 'Cancellation unavailable. No cancellable task is linked to this attempt.', 'muted'));
       }
     }
-    if (attempt) append(card, renderLogs(attempt, view.runnerId)); else if (!compact) append(card, element('small', 'Logs are unavailable until a command attempt is recorded.', 'muted'));
-    const earlier = view.attempts.filter(value => value.runId === view.run?.id && value.stepId === step.id && value.id !== attempt?.id).sort((a, b) => b.attempt - a.attempt);
-    if (earlier.length) {
-      const key = view.run!.id + ':' + step.id, saved = element('details', undefined, 'workflow-detail'); saved.open = openSteps.has(key); saved.ontoggle = () => { if (saved.open) openSteps.add(key); else openSteps.delete(key); }; append(saved, element('summary', 'Earlier attempts (' + earlier.length + ')'));
-      for (const previous of earlier) { const row = stageCard('Attempt ' + previous.attempt, attemptStatus(previous), step.agent ? 'Agent workflow' : previous.exitCode === null ? 'Exit not recorded' : 'Exit ' + previous.exitCode); append(row, renderRunner(step, previous), renderLogs(previous, view.runnerId)); append(saved, row); }
-      append(card, saved);
-    }
+    if (attempt) append(card, renderLogs(attempt, view.runnerId));
     return card;
   }
   type Stage = { name: string; command: Step; workflows: Step[] };
@@ -381,6 +398,20 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     const queued = view.target?.queuedSourceCommit;
     if (queued && queued !== commit) append(container, element('small', 'Queued ' + short(queued), 'muted'));
   }
+  function appendProgression(flow: HTMLElement, next: HTMLElement) {
+    const previous = flow.lastElementChild;
+    if (previous) {
+      const states = previous instanceof HTMLElement && previous.dataset.stepStatus
+        ? [previous.dataset.stepStatus]
+        : Array.from(previous.querySelectorAll<HTMLElement>('[data-step-status]'), card => card.dataset.stepStatus);
+      const tone = states.length && states.every(status => status === 'Succeeded') ? ' completed'
+        : states.some(status => ['Failed', 'Cancelled', 'Skipped'].includes(status ?? '')) ? ' stopped' : '';
+      const arrow = element('span', '↓', 'step-connector' + tone);
+      arrow.setAttribute('aria-hidden', 'true');
+      append(flow, arrow);
+    }
+    append(flow, next);
+  }
   function renderLayout(view: Queue, entries: NonNullable<View['definition']['layout']>, scope = ''): HTMLElement {
     const flow = element('section', undefined, 'release-workflow');
     for (const entry of entries) {
@@ -392,19 +423,19 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
           append(lane, element('h2', name, 'platform-name'), renderLayout(view, children, scope ? scope + '/' + name : name));
           append(branches, lane);
         }
-        append(flow, branches);
+        appendProgression(flow, branches);
       } else {
         const key = (scope ? scope + '/' : '') + entry.id;
         const command = view.definition.steps.find(step => step.id === key);
         if (!command) { append(flow, element('p', 'Stage configuration is unavailable.', 'muted')); continue; }
-        append(flow, renderStep(view, command, false, entry.name ?? entry.id));
+        appendProgression(flow, renderStep(view, command, entry.name ?? entry.id));
         if (entry.workflows?.length) {
           const box = element('section', undefined, 'workflows production'), rows = element('div', undefined, 'release-workflow');
           box.setAttribute('aria-label', (entry.name ?? entry.id) + ' workflows');
           append(box, element('h3', 'Workflows'), rows);
           for (const item of entry.workflows) {
             const workflow = view.definition.steps.find(step => step.id === (scope ? scope + '/' : '') + item.id);
-            if (workflow) append(rows, renderStep(view, workflow, true, item.name ?? item.id));
+            if (workflow) append(rows, renderStep(view, workflow, item.name ?? item.id));
           }
           append(flow, box);
         }
@@ -426,16 +457,18 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       append(lane, element('p', 'The runner has not reported command step metadata.', 'muted'));
 
     }
+    const flow = element('div', undefined, 'release-workflow');
     for (const stage of stageCommands(view.definition.steps, view.definition.stages)) {
-      append(lane, renderStep(view, stage.command, false, stage.name));
+      appendProgression(flow, renderStep(view, stage.command, stage.name));
       if (stage.workflows.length) {
         const box = element('section', undefined, 'workflows production'), rows = element('div', undefined, 'release-workflow');
         box.setAttribute('aria-label', stage.name + ' workflows');
         append(box, element('h3', 'Workflows'), rows);
-        for (const workflow of stage.workflows) append(rows, renderStep(view, workflow, true));
-        append(lane, box);
+        for (const workflow of stage.workflows) append(rows, renderStep(view, workflow));
+        append(flow, box);
       }
     }
+    append(lane, flow);
     return lane;
   }
   type HistoryState = { runs: Run[]; next: string | null; pending: boolean; loaded: boolean; error: string };
@@ -458,16 +491,11 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
           content.replaceChildren();
           if (value.attemptsTruncated) append(content, element('p', 'Older command attempts are unavailable in this bounded run record.', 'muted'));
           for (const step of value.steps) {
-            const attempts = value.attempts.filter(attempt => attempt.stepId === step.id).sort((a, b) => a.attempt - b.attempt);
-            const execution = step.agent ? 'Agent: ' + step.agent : 'Script: ' + step.script;
-            if (!attempts.length) {
-              const card = stageCard(stepName(step), 'Not recorded', execution + ' · No attempt was recorded.');
-              append(card, renderRunner(step)); append(content, card);
-            }
-            for (const attempt of attempts) {
-              const card = stageCard(stepName(step), attemptStatus(attempt), execution + ' · Attempt ' + attempt.attempt + (step.agent ? '' : ' · ' + (attempt.exitCode === null ? 'Exit not recorded' : 'Exit ' + attempt.exitCode)));
-              append(card, renderRunner(step, attempt), renderLogs(attempt, view.runnerId)); append(content, card);
-            }
+            const attempt = value.attempts.filter(item => item.stepId === step.id).sort((a, b) => b.attempt - a.attempt)[0];
+            const card = stageCard(stepName(step), attemptStatus(attempt), attempt ? 'Attempt ' + attempt.attempt : '');
+            append(card, renderRunner(step, attempt));
+            if (attempt) append(card, renderLogs(attempt, view.runnerId));
+            append(content, card);
           }
           read.hidden = true;
         };

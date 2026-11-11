@@ -344,6 +344,46 @@
               "pattern": "^[a-zA-Z0-9._:-]{1,200}$"
             }
           }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "pipelineId",
+            "runId",
+            "commandId",
+            "expectedAttemptId"
+          ],
+          "properties": {
+            "action": {
+              "type": "string",
+              "const": "cancel_command"
+            },
+            "pipelineId": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9._:-]{1,200}$"
+            },
+            "runId": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9._:-]{1,200}$"
+            },
+            "commandId": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9._:/-]{1,200}$"
+            },
+            "expectedAttemptId": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[a-zA-Z0-9._:-]{1,200}$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
         }
       ],
       "type": "object",

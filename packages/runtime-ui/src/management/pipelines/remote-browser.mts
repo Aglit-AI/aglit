@@ -137,7 +137,10 @@ function project(device: Device, pipeline: Json, run?: Json, expectedEpoch = epo
       configurationError = 'Saved pipeline definition is unavailable: ' + (error instanceof Error ? error.message.slice(0, 160) : 'Unsupported configuration');
     }
   }
+  const commands = new Map<string, Json>((run?.commands || []).map((command: Json) => [command.key, command]));
   const steps = nodes.map((node: Json) => ({ id: node.key, name: node.name,
+    ...(commands.has(node.key) ? { commandState: commands.get(node.key)!.status,
+      cancellationRequested: Boolean(commands.get(node.key)!.cancelRequestedAt) } : {}),
     ...(node.employeeId ? { employeeId: node.employeeId } : {}), ...(node.platform ? { platform: node.platform } : {}),
     ...(node.manualApproval === true ? { manualApproval: true } : {}),
     ...(node.agent ? { agent: node.agent } : { script: node.command }) }));
@@ -253,7 +256,8 @@ async function aggregate(options?: RefreshOptions) {
               ...((pipeline.configurationError || projected.configurationError) ? {configurationError:String(pipeline.configurationError || projected.configurationError).slice(0,2000)} : {}),
               available: !pipeline.currentRunUnavailable && !pipeline.configurationError && !projected.configurationError, reportedAt: pipeline.currentRunUnavailable ? null : new Date().toISOString(), intervalSeconds: 15,
               run: projected.run, attempts: projected.attempts, attemptsTruncated: false,
-              controlMode: 'configuration', management: { canManage: result.permissions?.manage === true, canCancelRun: result.permissions?.cancelRun === true, sourceCommit: pipeline.sourceCommit,
+              controlMode: 'configuration', management: { canManage: result.permissions?.manage === true, canCancelRun: result.permissions?.cancelRun === true,
+                canCancelStep: result.permissions?.cancelStep === true, sourceCommit: pipeline.sourceCommit,
                 gates: pipeline.gates || {}, revision: pipeline.gateRevision || 0,
                 ...(pipeline.activeRunId ? {activeRunId:pipeline.activeRunId} : {}), ...(pipeline.lastRunId ? {lastRunId:pipeline.lastRunId} : {}),
                 ...(pipeline.pendingSourceCommit ? {pendingSourceCommit:pipeline.pendingSourceCommit} : {}), ...(pipeline.lastRequestId ? {lastRequestId:pipeline.lastRequestId} : {}) },
@@ -379,15 +383,15 @@ async function api(name: string, body?: unknown, query = '', parameters: Record<
       throw Error(result.error || 'Task cancellation has not been confirmed. Check the original task before retrying.');
     return { handled: true, value: result.data };
   }
-  if (['deviceRun', 'deviceGate', 'deviceRetry', 'deviceCancelRun'].includes(name)) {
+  if (['deviceRun', 'deviceGate', 'deviceRetry', 'deviceCancelRun', 'deviceCancelStep'].includes(name)) {
     const owner = owners.get(parameters.pipelineId);
     if (!owner) throw Error('Pipeline owner is unavailable. Refresh before changing it.');
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw Error('Invalid pipeline operation.');
     const action = name === 'deviceRun' ? 'request_run' : name === 'deviceGate' ? 'set_gate'
-      : name === 'deviceCancelRun' ? 'cancel_run' : 'retry_command';
+      : name === 'deviceCancelRun' ? 'cancel_run' : name === 'deviceCancelStep' ? 'cancel_command' : 'retry_command';
     const value = await pipeline<Json>(owner.device, action, { ...body, pipelineId: owner.pipeline.id,
-      ...(name === 'deviceGate' || name === 'deviceRetry' ? { commandId: parameters.commandId } : {}),
-      ...(name === 'deviceRetry' || name === 'deviceCancelRun' ? { runId: parameters.runId } : {}) });
+      ...(name === 'deviceGate' || name === 'deviceRetry' || name === 'deviceCancelStep' ? { commandId: parameters.commandId } : {}),
+      ...(name === 'deviceRetry' || name === 'deviceCancelRun' || name === 'deviceCancelStep' ? { runId: parameters.runId } : {}) });
     assertScope(owner.device.deviceId, requestEpoch);
     return { handled: true, value };
   }
