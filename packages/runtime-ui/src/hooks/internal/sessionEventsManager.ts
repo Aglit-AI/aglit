@@ -585,6 +585,7 @@ class SessionEventsManager {
             store.retryAttempt = 0;
           }
           this.updateConnectionState(sessionId, 'connected');
+          this.handleEvent(sessionId, event);
           return;
         }
         if (eventType === 'error' || eventType === 'disconnect') {
@@ -605,10 +606,21 @@ class SessionEventsManager {
       }
     };
 
-    const unsubscribe = electronAPI.agentSessions.onSessionEventsStream(sessionId, handleEvent);
+    const removeListener = electronAPI.agentSessions.onSessionEventsStream(sessionId, handleEvent);
+    const unsubscribe = () => {
+      removeListener();
+      void electronAPI.agentSessions.cancelSessionEvents?.(sessionId)?.catch(() => {});
+    };
     this.electronUnsubscribes.set(sessionId, unsubscribe);
 
-    void electronAPI.agentSessions.streamSessionEvents(sessionId);
+    const eventCursor = this.sessions.get(sessionId)?.transportCursor;
+    void electronAPI.agentSessions.streamSessionEvents(sessionId, employeeId, eventCursor)
+      .catch((error: unknown) => {
+        if (this.electronUnsubscribes.get(sessionId) !== unsubscribe) return;
+        sessionEventsDebugWarn('[SessionEventsManager] Native session subscription failed', error);
+        this.unsubscribeFromStream(sessionId);
+        this.scheduleReconnect(sessionId, employeeId);
+      });
 
     sessionEventsDebugLog(`✅ [SessionEventsManager] Subscribed via Electron IPC: ${sessionId}`);
   }

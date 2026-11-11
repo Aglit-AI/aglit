@@ -72,3 +72,63 @@ test('desktop follow-up negotiates SSE and delivers events through the actual na
  assert.equal(cleanup,3);
  assert.equal(listeners.size,0);
 });
+
+test('native new-chat event subscription passes its employee and cursor and releases the exact listener', async () => {
+ const desktop=path.resolve(__dirname,'../../../desktop-app');
+ const main=fs.readFileSync(path.join(desktop,'electron/main.ts'),'utf8');
+ const router=fs.readFileSync(path.join(desktop,'api/src/routers/chats-router.ts'),'utf8');
+ const routeStart=router.indexOf('const sessionEventsStreamHandler =');
+ const routeEnd=router.indexOf('/**\n   * POST /chats/:sessionId/stop',routeStart);
+ const bridgeStart=main.indexOf("ipcMain.removeHandler('provider-invocations:session-events-stream');");
+ const nativeMapStart=main.lastIndexOf('const nativeSessionEventStreams =',bridgeStart);
+ const bridgeEnd=main.indexOf("console.log('[IPC] Session events stream handler registered",bridgeStart);
+ assert.ok(routeStart>=0&&routeEnd>routeStart&&bridgeStart>=0&&bridgeEnd>bridgeStart);
+ const compile=(source,...parameters)=>new Function(...parameters,transformSync(source,{loader:'ts'}).code);
+ const events=[],admitted=[];
+ const lifecyclePath=path.join(desktop,'api/src/routers/session-events-sse-lifecycle.ts');
+ const lifecycleModule=new Module(lifecyclePath,module);
+ lifecycleModule.filename=lifecyclePath;
+ lifecycleModule.paths=module.paths;
+ lifecycleModule._compile(transformSync(fs.readFileSync(lifecyclePath,'utf8'),{loader:'ts',format:'cjs'}).code,lifecyclePath);
+ const route=compile(router.slice(routeStart,routeEnd)+'\nreturn sessionEventsStreamHandler;',
+  'createTypedHandler','isHttpSessionEventRequest','applyRemoteSseHeaders','writeRemoteSseData',
+  'writeRemoteSseComment','createSessionEventsSseLifecycle','sessionEventReplayState',
+  'subscribeSessionEvents','getActiveProviderInvocations','remoteCameraService','liveStreamStateService'
+ )(
+  handler=>handler,()=>false,()=>{},(_req,res,event)=>res.write('data: '+JSON.stringify(event)+'\n\n'),()=>{},
+  lifecycleModule.exports.createSessionEventsSseLifecycle,()=>({resetRequired:false}),
+  (sessionId,emit,cursor,employeeId)=>{
+   const record={sessionId,cursor,employeeId,closed:false};admitted.push(record);
+   emit({type:'text_delta',delta:'first reply'});
+   return {unsubscribe:()=>{record.closed=true;}};
+  },
+  ()=>[],{listStreams:()=>[]},null
+ );
+ const handlers=new Map(),frame={send:(id,event)=>events.push({id,...event})};
+ const sender=new EventEmitter();sender.id=1;
+ compile(main.slice(nativeMapStart>=0?nativeMapStart:bridgeStart,bridgeEnd),
+  'ipcMain','RouteRegistry','EventEmitter','isOwnedLocalProductFrame','getLocalSdkAuthorizationHeaders',
+  'hasValidLocalSdkHttpAuthorization','markAuthenticatedLocalSdkRequest','console'
+ )(
+  {removeHandler:id=>handlers.delete(id),handle:(id,fn)=>handlers.set(id,fn)},
+  {getInstance:()=>({getRouteWithParams:()=>({route:{handler:route},params:{sessionId:'chat'}})})},
+  EventEmitter,(s,f)=>s===sender&&f===frame,()=>({authorization:'test'}),()=>true,()=>{},
+  {log(){},warn(){},error(){}}
+ );
+ const ipcEvent={sender,senderFrame:frame};
+ try {
+  await handlers.get('provider-invocations:session-events-stream')(ipcEvent,{sessionId:'chat',employeeId:'employee',eventCursor:'epoch:5'});
+  assert.equal(events.find(event=>event.type==='error')?.error,undefined);
+  assert.deepEqual(admitted,[{sessionId:'chat',cursor:'epoch:5',employeeId:'employee',closed:false}]);
+  assert.equal(events.find(event=>event.type==='text_delta')?.delta,'first reply');
+  const cancel=handlers.get('provider-invocations:session-events-cancel');
+  cancel({sender,senderFrame:{}},'chat');
+  assert.equal(admitted[0].closed,false);
+  cancel(ipcEvent,'chat');
+  assert.equal(admitted[0].closed,true);
+  assert.equal(sender.listenerCount('destroyed'),0);
+  assert.equal(sender.listenerCount('did-navigate'),0);
+ } finally {
+  sender.emit('destroyed');
+ }
+});
