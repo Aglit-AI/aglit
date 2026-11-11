@@ -105,6 +105,34 @@ function canReplaceWindowsRunner(run, gates, currentNodes) {
   }
   return unboundBuild;
 }
+
+// Keep the unresolved occurrence in history while allowing a newer source to
+// start. Only acceptance and build-only work qualify. Uploads and publication
+// always require their original closure receipts.
+function canReplaceStagingAdmission(run, gates, currentNodes) {
+  if(run.imported||run.historicalOnly)return false;
+  const nodeId=run.packagePath==='packages/public-api'?'staging-acceptance':
+    run.packagePath==='packages/mobile-app'?'staging-ios/build':null;
+  if(!nodeId)return false;
+  const matches=node=>node.key===nodeId&&(nodeId==='staging-acceptance'?Boolean(node.agent)&&!node.command:
+    node.command==='build:staging:ios'&&node.platform==='darwin'&&!node.agent);
+  if(!run.nodes.some(matches)||!currentNodes.some(matches))return false;
+  if(nodeId==='staging-ios/build'&&run.scriptDefinitions['build:staging:ios']!=='node scripts/mobile-staging-pipeline.cjs build')return false;
+  if([...run.nodes,...currentNodes].some(node=>node.manualApproval===true&&
+    ((gates[node.key]??node.enabledByDefault)!==false||run.commands.find(command=>command.id===node.key)?.attempts.length)))return false;
+  let unresolved=false;
+  for(const command of run.commands){
+    if(command.status==='running'||command.retryAt||command.capacityRetryAt||command.resourceRepair||
+      require('./pipeline-automatic-repair.cjs').isRepairActive(command.repair))return false;
+    for(const attempt of command.attempts){
+      if(attempt.closureConfirmed===true)continue;
+      if(command.id!==nodeId||attempt.status!=='interrupted'||
+        (nodeId==='staging-acceptance'?attempt.kind!=='agent'||attempt.task:attempt.kind!=='remote'||attempt.execution))return false;
+      unresolved=true;
+    }
+  }
+  return unresolved;
+}
 function skipCancelledCommands(run) {
   for (const command of run.commands) {
     if (command.status === 'pending') {
@@ -230,4 +258,4 @@ function createPipelineControls({pipeline,getRunRecord,reconcile,saveRun,save,sa
     },
   };
 }
-module.exports={canReplaceWindowsRunner,createPipelineControls,isIdleUnavailableRun,isIdleApprovalRun,retireIdleRun,skipCancelledCommands};
+module.exports={canReplaceWindowsRunner,canReplaceStagingAdmission,createPipelineControls,isIdleUnavailableRun,isIdleApprovalRun,retireIdleRun,skipCancelledCommands};

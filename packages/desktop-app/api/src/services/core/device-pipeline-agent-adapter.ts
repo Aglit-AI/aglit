@@ -24,6 +24,7 @@ type PipelineAgentTask = { taskId: string; runId: string; sessionId?: string; st
 type PipelineAgentAdmission = {
   instruction: string; admissionKey: string; pipelineId: string; runId: string;
   commandId: string; sourceCommit: string; configRevision: string; cwd: string; repair?: boolean;
+  beforeSubmit?(): void;
   node?: Pick<import('../../../../../pipeline-app/src/pipeline-config.cjs').PipelineNode, 'employeeId' | 'acceptance' | 'agentModel'>;
 };
 
@@ -47,6 +48,7 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
     return { deviceId, employeeId: identity.employeeId, ownerEmail };
   }
   return {
+    tracksSubmission: true,
     async getRepairScope() {
       const owner = await localOwner();
       return {deviceId:owner.deviceId,employeeId:owner.employeeId,ownerEmail:owner.ownerEmail};
@@ -79,6 +81,7 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
           'Each passed QA case must cite an original /session-assets/ screenshot returned by a successful device tool in this task session. Prior sessions, arbitrary URLs and prose are not native execution proof.',
         ] : []),
       ].join('\n');
+      input.beforeSubmit?.();
       admissionStarted=true;
       const task = await tasks.createTask({
         name: input.repair ? 'Repair blocked pipeline' : `Pipeline: ${input.commandId}`,
@@ -102,10 +105,11 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
       const sessionId = (await tasks.getTaskForExecution(task.id))?.chatSessionId;
       if (typeof sessionId !== 'string' || !sessionId) throw Error('Pipeline task chat session unavailable');
       const result = await enqueue.enqueue({
-        taskId: task.id, sessionId,
+        taskId: task.id, sessionId, runId: input.admissionKey,
         trigger: { kind: 'manual', key: `pipeline:${input.admissionKey}`, payload: {
           pipelineId: input.pipelineId, pipelineRunId: input.runId, commandId: input.commandId,
           sourceCommit: input.sourceCommit, configRevision: input.configRevision, cwd: input.cwd,
+          pipelineOwner: owner,
           ...(input.node?.acceptance && input.node.acceptance.target !== 'cli' ? { pipelineQa: true } : {}),
         } },
         priority: 'p2', resourceKey: `${input.repair?'pipeline-repair':'pipeline'}:${input.pipelineId}:${input.commandId}`,
@@ -114,6 +118,21 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
         ...(result.run.sessionId ? { sessionId: result.run.sessionId } : {}), status: result.run.state,nativeStatus:result.run.state,
         employeeId:owner.employeeId,deviceId,ownerEmail:owner.ownerEmail };
       } catch(error) {if(!admissionStarted&&error instanceof Error)Object.assign(error,{pipelineAgentAdmissionNotStarted:true});throw error;}
+    },
+    async recoverAdmission(input: Pick<PipelineAgentAdmission, 'admissionKey' | 'pipelineId' | 'runId' | 'commandId' | 'sourceCommit' | 'configRevision'>) {
+      const owner = await localOwner();
+      const run = await runtime.get(input.admissionKey);
+      if (!run) return null;
+      const payload = run.payload;
+      const savedOwner = payload?.pipelineOwner as typeof owner | undefined;
+      if (run.triggerKey !== `${run.taskId}:pipeline:${input.admissionKey}` ||
+          run.resourceKey !== `pipeline:${input.pipelineId}:${input.commandId}` ||
+          payload?.pipelineId !== input.pipelineId || payload.pipelineRunId !== input.runId ||
+          payload.commandId !== input.commandId || payload.sourceCommit !== input.sourceCommit ||
+          payload.configRevision !== input.configRevision || savedOwner?.deviceId !== owner.deviceId ||
+          savedOwner.employeeId !== owner.employeeId || savedOwner.ownerEmail !== owner.ownerEmail)
+        throw Error('Original Pipeline task admission differs');
+      return { taskId: run.taskId, runId: run.id, ...(run.sessionId ? { sessionId: run.sessionId } : {}), ...owner };
     },
     async getExecutionNotificationScope() {
       const owner = await localOwner(), account = await currentModelOwner(storage);
