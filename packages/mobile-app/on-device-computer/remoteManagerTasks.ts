@@ -1,4 +1,4 @@
-import type { MobileEmployeeExecutionMetadata } from './employeeTool';
+import type { MobileEmployeeExecutionMetadata, MobileEmployeeOrigin } from './employeeTool';
 import schema from '@aglit-ai/types/schema/mobile-remote-manager-tasks.schema.json';
 import { executePersonalTeamTask, isOwnedPersonalEmployee, type MobileEmployee } from './personalTeamTasks';
 import { createRuntimeApiClient, RuntimeApiEndpoint, type ToolInput } from '@aglit-ai/types';
@@ -37,7 +37,7 @@ const present = (value: unknown): value is string => typeof value === 'string' &
 
 export type MobileRemoteManagerTasks = {
   description: string;
-  execute(input: unknown, signal?: AbortSignal, metadata?: MobileEmployeeExecutionMetadata): Promise<Record<string, unknown>>;
+  execute(input: unknown, signal?: AbortSignal, metadata?: MobileEmployeeExecutionMetadata, origin?: MobileEmployeeOrigin): Promise<Record<string, unknown>>;
 };
 
 /** Uses paired target task authority for Personal Team and the source signing key for managed teams. */
@@ -48,11 +48,18 @@ export function createMobileRemoteManagerTasks(
 ): MobileRemoteManagerTasks {
   return {
     description: 'Manage tasks through already paired computers. Owned personal registrations form Personal Team; each target uses its own normal task authority. Select employee_id from list_roster for Personal Team task operations. Managed computers retain their signed team delegation. Use list_roster to obtain the exact team employee_id, then list_tasks/get_task/get_run to inspect existing work. create_task starts or queues one durable implementation task; run_task starts an existing Personal Team task after an approval or interrupted creation; continue_task follows up by exact task_id in its original chat. approval_pending means work is not complete: approve the exact action in approval_chat_session_id and inspect its original receipt, never repeat creation. source_device_id, source_employee_id, and source_session_id must identify a saved chat on the selected source computer. A timeout has an unknown outcome: inspect tasks before retrying. A run acknowledgement is not task completion. Actions: list_roster(source_device_id,source_employee_id,source_session_id); list_tasks(the source fields, employee_id?,search?,status?,view?,limit?,cursor?); get_task(the source fields,employee_id,task_id); get_run(the source fields,employee_id,task_id,run_id); run_task(the source fields,employee_id,task_id); create_task(the source fields,employee_id,name,description,delegation_message,complexity?,priority?,project_id?); continue_task(the source fields,employee_id,task_id,objective,employee_instructions,user_summary?,session_id?,run_id?). Unknown fields are rejected.',
-    async execute(rawInput, signal, metadata) {
+    async execute(rawInput, signal, metadata, origin) {
       if (signal?.aborted) throw new Error('Manager action stopped');
-      validateNativeInput(schema, rawInput);
-      const input = rawInput as ManagerInput;
+      const input = (origin ? { ...record(rawInput), source_device_id: origin.deviceId,
+        source_employee_id: origin.employeeId, source_session_id: origin.sessionId } : rawInput) as ManagerInput;
+      validateNativeInput(schema, input);
       const initial = getContext();
+      const currentContext = () => ({ ...getContext(), ...(signal ? { signal } : {}) });
+      if (origin) {
+        origin.assertCurrent();
+        return executePersonalTeamTask(input, { getContext: currentContext, initialContext: initial,
+          ensureSession, roster, source: origin, localOrigin: origin, signal, callMetadata: metadata });
+      }
       if (!initial.accountId || !initial.deviceIds.includes(input.source_device_id))
         throw new Error('Sign in and select an authorized source computer');
       await ensureSession(input.source_device_id, signal);
@@ -60,7 +67,6 @@ export function createMobileRemoteManagerTasks(
       if (context.accountId !== initial.accountId || context.scopeId !== initial.scopeId ||
           !context.deviceIds.includes(input.source_device_id) || signal?.aborted)
         throw new Error('Manager account scope changed');
-      const currentContext = () => ({ ...getContext(), ...(signal ? { signal } : {}) });
       const client = createRuntimeApiClient({ baseUrl: context.runtimeBaseUrl, context: 'remote' });
       const source = {
         deviceId: input.source_device_id,

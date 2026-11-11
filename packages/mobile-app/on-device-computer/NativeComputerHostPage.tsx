@@ -73,10 +73,10 @@ function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, author
       if (!current) throw new Error('Employee account unavailable');
       return current.ensureSession(deviceId, signal, interactive, forceRefresh);
     },
-    execute(input, signal, metadata) {
+    execute(input, signal, metadata, origin) {
       const current = employeeToolRef.current;
       if (!current) throw new Error('Employee account unavailable');
-      return current.execute(input, signal, metadata);
+      return current.execute(input, signal, metadata, origin);
     },
   };
   const currentEmployeeTool = employeeTool ? employeeToolProxy.current : undefined;
