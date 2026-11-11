@@ -5,6 +5,44 @@ const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const { createDevicePipelineService } = require('./device-pipeline-service.cjs');
+const { isIdleUnavailableRun } = require('./device-pipeline-controls.cjs');
+
+test('a closed Windows readiness probe does not hold the CLI run during its retry delay', () => {
+  const sourceCommit = 'a'.repeat(40);
+  const attempt = { status: 'pending', closureConfirmed: true };
+  const readiness = {
+    id: 'staging-windows/ready',
+    status: 'pending',
+    attempts: [attempt],
+    capacityRetryAt: Date.now() + 60_000,
+    waitReason: JSON.stringify({
+      kind: 'aglit-staging-runtime-barrier-v1',
+      sourceCommit,
+      runtimeFailures: [{ platform: 'win', environment: 'staging', reason: 'NPM_RUNTIME_CHANNEL_UNAVAILABLE' }],
+    }),
+  };
+  const run = {
+    packagePath: 'packages/cli',
+    sourceCommit,
+    nodes: [
+      { key: 'staging-mac/publish', needs: [] },
+      { key: readiness.id, command: 'deploy:staging-check', needs: [] },
+      { key: 'staging-windows/publish', needs: [readiness.id] },
+    ],
+    commands: [
+      { id: 'staging-mac/publish', status: 'succeeded', attempts: [{ closureConfirmed: true }] },
+      readiness,
+      { id: 'staging-windows/publish', status: 'pending', attempts: [] },
+    ],
+  };
+
+  assert.equal(isIdleUnavailableRun(run), true);
+  attempt.closureConfirmed = false;
+  assert.equal(isIdleUnavailableRun(run), false);
+  attempt.closureConfirmed = true;
+  readiness.waitReason = 'Waiting for remote runner capacity';
+  assert.equal(isIdleUnavailableRun(run), false);
+});
 
 test('a failed run drains its admitted work and leaves only the newest source queued', async t => {
   const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'pipeline-latest-source-'));

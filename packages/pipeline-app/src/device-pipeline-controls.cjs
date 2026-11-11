@@ -17,11 +17,7 @@ function isClosedWindowsStagingReadiness(run, node, command) {
 // Unavailable, never-admitted branches must not hold completed branches forever.
 // Approved production, active repairs, retries and uncertain owners stay held.
 function isIdleUnavailableRun(run, gates = {}, currentNodes = []) {
-  if (run.imported || run.historicalOnly || run.commands.some(command =>
-    !['pending','skipped','failed','interrupted','succeeded'].includes(command.status) ||
-    command.retryAt || command.capacityRetryAt || command.resourceRepair ||
-    require('./pipeline-automatic-repair.cjs').isRepairActive(command.repair) ||
-    command.attempts.some(attempt => attempt.closureConfirmed !== true))) return false;
+  if (run.imported || run.historicalOnly) return false;
   const pending = run.commands.filter(command => command.status === 'pending');
   if (!pending.length) return false;
   const commands = new Map(run.commands.map(command => [command.id,command]));
@@ -29,6 +25,11 @@ function isIdleUnavailableRun(run, gates = {}, currentNodes = []) {
     const command = commands.get(node.key);
     return command?.status === 'pending' && isClosedWindowsStagingReadiness(run, node, command);
   }).map(node => node.key));
+  if (run.commands.some(command =>
+    !['pending','skipped','failed','interrupted','succeeded'].includes(command.status) ||
+    command.retryAt || (command.capacityRetryAt && !closedReadiness.has(command.id)) ||
+    command.resourceRepair || require('./pipeline-automatic-repair.cjs').isRepairActive(command.repair) ||
+    command.attempts.some(attempt => attempt.closureConfirmed !== true))) return false;
   if (pending.some(command => command.attempts.length && !closedReadiness.has(command.id))) return false;
   const approvalNodes = new Map([...run.nodes,...currentNodes].filter(node => node.manualApproval === true).map(node => [node.key,node]));
   if ([...approvalNodes.values()].some(node => {
