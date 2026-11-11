@@ -13,6 +13,8 @@ const buildKeys = new Set([
   'AGLIT_RUNTIME_RELEASE_PUBLIC_KEY', 'AGLIT_ELECTRON_SOURCEMAP',
   'AGLIT_SKIP_ELECTRON_TYPE_CHECK', 'AGLIT_SKIP_API_DECLARATIONS',
   'AGLIT_BUILD_API_DIRECT_TO_DIST_ELECTRON',
+  'AGLIT_BUILD_OBFUSCATE_FIRST_PARTY', 'AGLIT_DESKTOP_ENVIRONMENT',
+  'AGLIT_GITHUB_RELEASE', 'AGLIT_SOURCE_HOST_UI',
 ]);
 const ordered = object => Object.entries(object).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
 
@@ -50,7 +52,10 @@ function fingerprint(surface, { root = path.resolve(__dirname, '../..'), env = p
   } else {
     try {
       const roots = operatorConfigurationRoots({ sourceRoot: root, packagePath: 'packages/' + surface, env });
-      add('operator-binding', roots.operatorRoot);
+      const publicDesktopRelease = surface === 'desktop-app' && env.AGLIT_GITHUB_RELEASE === '1';
+      // This root is qualified by operatorConfigurationRoots for each job.
+      // Its file contents are inputs below, while the allocation path changes per job.
+      add('operator-binding', publicDesktopRelease ? 'qualified-public-desktop' : roots.operatorRoot);
       // Loader implementation changes also invalidate desktop uiInputs, whose
       // authored input list does not otherwise include these shared helpers.
       for (const relative of ['../deploy/pipeline-operator-config.cjs', '../dev/vite-operator-env.cjs']) {
