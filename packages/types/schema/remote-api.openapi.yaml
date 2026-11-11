@@ -761,6 +761,9 @@ paths:
                 userInitiated:
                   type: boolean
                   description: True when the session was initiated directly by a user in the UI
+                prepareVoice:
+                  type: boolean
+                  description: Prepare the new authorized chat for an explicit Voice launch without creating a turn.
                 focus:
                   type: boolean
                   description: If true, open/focus the created session in the desktop app via deep

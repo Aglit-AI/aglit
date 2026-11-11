@@ -3245,6 +3245,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const createSession = React.useCallback(
     async (options?: {
       autoApproveTools?: boolean;
+      prepareVoice?: boolean;
       provider?: 'codex' | 'claude' | 'gemini';
       focus?: boolean;
     }): Promise<string> => {
@@ -3276,6 +3277,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         employeeId: resolvedInitEmployeeId,
         userInitiated: true as const,
         autoApproveTools: resolvedAutoApproveTools,
+        ...(options?.prepareVoice ? { prepareVoice: true } : {}),
         ...(selectedProjectDirectory ? { workingDirectory: selectedProjectDirectory } : {}),
         // Presentation belongs to the caller; initialization must not open a full-screen chat.
         focus: options?.focus ?? false,
@@ -4333,7 +4335,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         try {
           reportDevVoice('new-chat-tap', { nativeLaunch: Boolean(mobileLaunch) });
           void loadRemoteChatPage().catch(() => {});
-          const voiceSessionId = await createSession();
+          const voiceSessionId = await createSession({ prepareVoice: Boolean(mobileLaunch) });
           if (!voiceSessionId) return;
           reportDevVoice('new-chat-session-ready');
           const voiceEmployeeId =

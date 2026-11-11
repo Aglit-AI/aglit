@@ -5,8 +5,6 @@ import { usesResidentCodexOwner } from './codex-resident-policy';
 import { captureSessionEvent } from '../chat/chat-orchestrator-service';
 import { resolveModelProxyPreference } from '@aglit-ai/runtime-api/provider/account-model';
 import type { CodexAmbientContext } from './codex-native-ambient-context';
-import { listEmployeeDevices } from '../devices/employee-device-inventory';
-import { formatTeamDeviceContext } from '@aglit-ai/runtime-api/provider/prompt';
 import { hasUserModelConnectionBroker, prepareSelectedUserModelConnection, resolveUserModelConnectionId } from './model-connection-broker';
 import { referenceCodexTranscriptEntry } from '@aglit-ai/runtime-api/node/conversations/codex-transcript-reader';
 import { INTERNAL_PROVIDER_DISPATCH_HEADER, consumeInternalProviderDispatch } from '../../utils/internal-provider-dispatch';
@@ -3795,7 +3793,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       let openApps: OpenAppInfo[] = [];
       let userInfo: UserInfo | null = null;
       let delegationAgents: DelegationAgent[] = [];
-      let teamDeviceContext: string | undefined;
       let terminalSessionActive = false;
 
       if (prewarm === true) {
@@ -3810,7 +3807,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         const endParallelContext = timeStart(
           'memories + todos + openApps + userInfo + delegationAgents (parallel)'
         );
-        const [_memoryText, todoItems, _openApps, _userInfo, _allAgents, _teamDevices] =
+        const [_memoryText, todoItems, _openApps, _userInfo, _allAgents] =
           await Promise.all([
             // Agent memories
             !taskBackedInvocation && agentConfig?.memoryEnabled !== false
@@ -3852,15 +3849,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   []
                 )
               : Promise.resolve([]),
-            // The same signed, account-scoped inventory as p1_employee. Never infer
-            // teammates from the local agent store or a previous chat's snapshot.
-            !hiddenInvocation && isSubInvocation !== true
-              ? resolveOptionalProviderContextForTest('team_devices',
-                  listEmployeeDevices({ id: `team-context-${actualSessionId}`, employeeId, sessionId: actualSessionId, abortSignal: AbortSignal.timeout(4000) }),
-                  { success: false, partial: true, employees: [] }, 4500)
-              : Promise.resolve(undefined),
           ]);
-        if (_teamDevices) teamDeviceContext = formatTeamDeviceContext(_teamDevices);
         memoryText = _memoryText;
         // Filter to only include todo-type items (not queued messages)
         currentTodos = todoItems.filter(item => item.type === 'todo');
@@ -3978,7 +3967,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         autoApproveTools: sessionAutoApproveTools === true,
         delegationAgents: delegationAgents.length > 0 ? delegationAgents : null,
         openStreams,
-        teamDeviceContext,
       };
       if (agentConfig && usesResidentCodexOwner() &&
           !hiddenInvocation && isSubInvocation !== true && !isPrewarmInvocation) {

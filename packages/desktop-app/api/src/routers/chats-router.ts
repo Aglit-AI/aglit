@@ -9,7 +9,7 @@ import { customerGuestConsoleReceipt } from '../middleware/customer-guest-consol
 import { resolveInitSessionEmployeeId } from '../services/chat/session-init-agent-resolver';
 import { createChatViewedUpdateHandler } from './chat-viewed-update-handler';
 import { createApprovalOversightHandlers } from './approval-oversight-handler';
-import { createCodexNativeVoiceHandler } from './codex-native-voice-handler';
+import { createCodexNativeVoiceHandler, prepareInitializedNativeVoice } from './codex-native-voice-handler';
 import { requireBiometricToolApproval } from '../services/tool/first-party-providers/system/tools/biometric-approval';
 import { createPendingChatMessageHandler } from './pending-chat-message-handler';
 import { streamTaskChanges } from './task-changes-stream';
@@ -1476,6 +1476,9 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       typeof result.body.sessionId === 'string' &&
       result.body.sessionId.trim().length > 0
     ) {
+      if (req.body?.prepareVoice === true && userInitiated === true) {
+        prepareInitializedNativeVoice(req, storageManager, result.body.sessionId, normalizedEmployeeId);
+      }
       const isRemoteAccessRequest =
         req.headers[REMOTE_ACCESS_REQUEST_HEADER] === '1' ||
         (typeof req.originalUrl === 'string' && req.originalUrl.includes('/remote-access/'));
