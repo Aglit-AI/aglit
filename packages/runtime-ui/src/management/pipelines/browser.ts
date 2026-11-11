@@ -630,7 +630,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   listen('aglit:pipeline-access-revoked', () => {
     accessRevision++; stopReads();
     histories.clear(); runDetails.clear(); logs.clear();
-    openLogs.clear(); openResults.clear(); openProofs.clear(); openSteps.clear(); openHistory.clear(); openRuns.clear();
+    openLogs.clear(); openResults.clear(); openProofs.clear(); openHistory.clear(); openRuns.clear();
     pipelines = []; runnerActivity = []; pageRoutes.splice(0, pageRoutes.length);
     readAvailable = false;
     message.textContent = 'Employee access changed. Refresh to read current pipelines.';
