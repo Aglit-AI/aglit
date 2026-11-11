@@ -34,6 +34,10 @@ function createCodexVoiceGateway(rpc, ready, supportedVoices, thread) {
       let generation;
       let stage = 'native_thread';
       const startedAt = Date.now();
+      const timing = name => {
+        try { thread?.onTiming?.(name, Date.now() - startedAt); }
+        catch { /* Timing observation cannot change negotiation. */ }
+      };
       const current = () => !closed && active === call && ready() && rpc.provider === 'codex' && rpc.generation === generation;
       const unsubscribe = rpc.subscribe(message => {
         if (message.method === 'bridge/failed') { call.cancel(); return; }
@@ -41,7 +45,10 @@ function createCodexVoiceGateway(rpc, ready, supportedVoices, thread) {
         if (message.method === 'thread/realtime/sdp') {
           const sdp = message.params.sdp;
           if (typeof sdp !== 'string' || sdp.length > 65536 || !sdp.startsWith('v=0')) rejectAnswer(new Error('Codex returned an invalid voice answer.'));
-          else resolveAnswer({ sdp });
+          else {
+            timing('voice-sdp-answer');
+            resolveAnswer({ sdp });
+          }
         } else if (message.method === 'thread/realtime/error' || message.method === 'thread/realtime/closed') {
           rejectAnswer(new Error(message.params.message || 'Codex voice disconnected.'));
         }
@@ -55,6 +62,7 @@ function createCodexVoiceGateway(rpc, ready, supportedVoices, thread) {
         if (typeof call.threadId !== 'string' || !call.threadId) throw new Error('Native chat is not ready for Voice.');
         if (!current()) throw new Error('Voice start was cancelled.');
         stage = 'thread/realtime/start';
+        timing('voice-start-submit');
         // AVAS requires the quicksilver=v2 header emitted by native realtime v3.
         // The phone's pinned client supports this protocol; WebRTC's v1 default does not.
         await Promise.all([
@@ -66,7 +74,7 @@ function createCodexVoiceGateway(rpc, ready, supportedVoices, thread) {
             initialItems: [{ role: 'developer', text:
               'You are connected to this same Codex chat and its computer tools. Delegate requests to use the browser, apps, files or terminal to the backing Codex agent in this thread. Report completed actions only from its actual tool results; retain its existing permissions and approvals.' +
               (thread.voiceInstructions ? '\n' + thread.voiceInstructions : '') }],
-          }),
+          }).then(() => timing('voice-start-ack')),
         ]);
         if (!current()) throw new Error('Voice start was cancelled.');
         return await answer;

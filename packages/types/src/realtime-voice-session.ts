@@ -70,6 +70,7 @@ export interface RealtimeVoiceEnvironment {
   incomingStream(event: RealtimeVoiceTrackEvent): RealtimeVoiceStream;
   /** The shell supplies its authenticated gateway client; this core carries no credentials. */
   answerOffer(sdp: string, signal: AbortSignal): Promise<{ sdp: string }>;
+  onTiming?(stage: string, elapsedMs: number): void;
 }
 
 /** Hermes need not provide the browser TextEncoder global. Count Unicode scalar UTF-8 bytes. */
@@ -114,6 +115,12 @@ export class RealtimeVoiceSession {
   ) {}
 
   async start(deviceId?: string): Promise<void> {
+    const now = () => globalThis.performance?.now() ?? Date.now();
+    const startedAt = now();
+    const timing = (stage: string) => {
+      try { this.environment.onTiming?.(stage, Math.round(now() - startedAt)); }
+      catch { /* Diagnostics must not change the call. */ }
+    };
     try {
       // Request permission from the user's Start voice gesture, never on page load.
       const microphone = await this.environment.capture({
@@ -129,6 +136,7 @@ export class RealtimeVoiceSession {
         return;
       }
       this.microphone = microphone;
+      timing('capture-ready');
       // A saved native chat may need its original provider owner resumed first.
       // Keep capture permission separate and allow that bounded cold startup.
       this.readyTimeout = setTimeout(
@@ -152,13 +160,21 @@ export class RealtimeVoiceSession {
           .play()
           .catch(() => this.fail('Audio playback was blocked. Stop voice and tap Speak again.'));
       };
+      let peerConnected = false;
       peer.onconnectionstatechange = () => {
+        if (!peerConnected && peer.connectionState === 'connected') {
+          peerConnected = true;
+          timing('peer-connected');
+        }
         if (peer.connectionState === 'failed')
           this.fail('Voice connection was lost. Tap Speak to reconnect.');
       };
       const channel = peer.createDataChannel('oai-events');
       this.channel = channel;
-      channel.onopen = () => this.flushSpeech();
+      channel.onopen = () => {
+        timing('data-channel-open');
+        this.flushSpeech();
+      };
       channel.onmessage = event => {
         if (this.stopped) return;
         try {
@@ -172,12 +188,16 @@ export class RealtimeVoiceSession {
       };
       const offer = await peer.createOffer();
       if (this.stopped) return;
+      timing('offer-created');
       await peer.setLocalDescription(offer);
       if (this.stopped) return;
+      timing('offer-sent');
       const answer = await this.environment.answerOffer(offer.sdp!, this.controller.signal);
       if (this.stopped) return;
+      timing('answer-received');
       await peer.setRemoteDescription({ type: 'answer', sdp: answer.sdp });
       if (this.stopped) return;
+      timing('answer-applied');
       // A suspended/busy native bridge can take longer than the sample interval.
       // Keep a single request in flight rather than accumulate bridge callbacks.
       let statsPending = false;

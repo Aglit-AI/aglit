@@ -33,7 +33,7 @@ import { Loader2, UserRound, X } from 'lucide-react';
 
 import analyticsService from '../../../analytics';
 import { runtimeAPI } from '../../../api/runtime-api';
-import { buildRemoteAccessViewPath, getRemoteRouteState } from '../../../config/api';
+import { buildRemoteAccessViewPath, getRemoteRouteState, getRemoteSessionId } from '../../../config/api';
 import { consumeMobileVoiceLaunch, getMobileVoiceLaunchScope, readMobileVoiceLaunch } from '../../../utils/mobileVoiceLaunch';
 import { reportDevVoice } from '../../../utils/devVoiceDiagnostics';
 import { isElectronDesktopContext } from '../../../config/app-execution-context';
@@ -3027,6 +3027,16 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     () => CHAT_VOICE_MODE_ENABLED && mode === 'voice'
   );
   const isVoiceMode = CHAT_VOICE_MODE_ENABLED && requestedVoiceMode;
+  const reportedFirstChatText = useRef<string | null>(null);
+  useEffect(() => {
+    if (!rawTimelineStreamingText || !sessionId || isVoiceMode) {
+      reportedFirstChatText.current = null;
+      return;
+    }
+    if (reportedFirstChatText.current === sessionId) return;
+    reportedFirstChatText.current = sessionId;
+    reportDevVoice('chat-first-text-rendered');
+  }, [rawTimelineStreamingText, sessionId, isVoiceMode]);
   const appliedVoiceModePropRef = useRef(mode);
   const voiceModePropChanged = appliedVoiceModePropRef.current !== mode;
   const setIsVoiceMode: Dispatch<SetStateAction<boolean>> = useCallback(next => {
@@ -3083,7 +3093,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     if (!isVoiceMode || !launchDeviceId || !launchAccount || launchDeviceId !== effectiveRemoteDeviceId) return;
     return readMobileVoiceLaunch({ employeeId, deviceId: launchDeviceId, account: launchAccount }, sessionId);
   }, [isVoiceMode, launchDeviceId, launchAccount, effectiveRemoteDeviceId, employeeId, sessionId]);
-  const voiceAvailable = catalogVoiceAvailable || Boolean(mobileVoiceLaunch);
+  const nativeVoiceScope = launchDeviceId && launchAccount && sessionId && launchDeviceId === effectiveRemoteDeviceId
+    ? JSON.stringify([launchDeviceId, launchAccount, getRemoteSessionId(), employeeId, sessionId])
+    : null;
+  const [confirmedNativeVoiceScope, setConfirmedNativeVoiceScope] = useState<string | null>(null);
+  // A successful native negotiation is evidence for this exact chat while
+  // its account catalog refreshes. Each new call still requires server admission.
+  const voiceAvailable = catalogVoiceAvailable || Boolean(mobileVoiceLaunch) ||
+    Boolean(nativeVoiceScope && confirmedNativeVoiceScope === nativeVoiceScope);
   // Capability discovery starts unavailable and can fail transiently. Keep the
   // selected scene mounted; the existing voice hook remains disabled until the
   // account advertises voice capability. A loading check must not erase mode.
@@ -3865,6 +3882,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       voiceGender: mobileVoiceLaunch.settings?.voiceGender ?? currentSession?.sessionContext?.providerSettings?.voiceGender,
     } : agent?.providerSettings,
     resolveProviderSettings: mobileVoiceLaunch ? undefined : resolveVoiceProviderSettings,
+    takePreparedMobileVoice: mobileVoiceLaunch ? targetSessionId => {
+      const launch = readMobileVoiceLaunch(getMobileVoiceLaunchScope(employeeId), targetSessionId);
+      if (launch === mobileVoiceLaunch) return consumeMobileVoiceLaunch(launch);
+    } : undefined,
+    onNativeVoiceReady: () => setConfirmedNativeVoiceScope(nativeVoiceScope),
     ttsVoiceOverride: agent?.providerSettings?.ttsVoice ?? null,
     ttsSpeedOverride: agent?.providerSettings?.ttsSpeed ?? null,
     deviceId: selectedAudioDeviceId, // User-selected microphone
@@ -5363,7 +5385,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
     if (isEnteringVoiceMode) {
       if (mobileVoiceLaunch) {
-        consumeMobileVoiceLaunch(mobileVoiceLaunch);
         reportDevVoice('new-chat-launch-reused');
       }
       // Codex owns capture and playback on every surface. The retained
@@ -6397,6 +6418,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         return;
       }
 
+      if (!isVoiceMode) reportDevVoice('chat-send-tap');
       if (trimmedMessage) { setAvatarInputActivityAt(Date.now()); setVoiceInputDetected(true); }
       const existingSessionId = sessionIdForStreams ?? currentSession?.id ?? sessionId;
       if (
