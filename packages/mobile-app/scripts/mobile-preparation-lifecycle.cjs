@@ -229,9 +229,9 @@ function createLifecycle(options={}) {
   // A closed failed build may still need its files for diagnosis. Count its
   // bytes against the disk budget, rather than reserving a build slot.
   if(r.status==='consumer-failed'&&closedPid(r.ownerPid))return false;
-  // A legacy export may have written its signed build receipt before recording
-  // completion in the preparation catalog. Preserve the archive and upload journal.
-  if(r.status==='prepared'&&sealedStagingPreparation(r))return false;
+  // Closed staging exports are retained artifacts, even when a later upload
+  // changes the journal and the original output is no longer safe to retire.
+  if(sealedStagingPreparation(r))return false;
   return fs.existsSync(r.output)||['preparing','prepared'].includes(r.status);
  });if(materialized.length>=3)throw Error('Mobile preparation pool is full: reconcile its current/rollback/pending inputs before allocating another source');if(fs.existsSync(output))throw Error('Existing preparation must be reused or reconciled, never overwritten');const file=path.join(dir,id(output)+'.json');if(fs.existsSync(file))throw Error('An original preparation record already owns this output');const r={kind:'aglit-mobile-preparation-v1',pool:kind,id:id(output),output,status:'preparing',createdAt:Date.now(),ownerPid:process.pid};write(file,r);return {file,r};});}
  function prepared(handle,status){return locked(handle.r.pool,()=>{
