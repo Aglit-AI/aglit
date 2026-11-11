@@ -239,13 +239,16 @@ export class OnDeviceComputer {
     this.listeners.forEach(listener => listener(event));
   }
   browserPageUrl?: () => string | undefined;
-  attachBrowser(handler: NonNullable<OnDeviceComputer['browser']>, pageUrl: NonNullable<OnDeviceComputer['browserPageUrl']>) {
+  browserVideoPreview?: (url: string) => Promise<import('./mobileCapture').MobileDesktopSnapshot | undefined> | undefined;
+  attachBrowser(handler: NonNullable<OnDeviceComputer['browser']>, pageUrl: NonNullable<OnDeviceComputer['browserPageUrl']>, videoPreview: NonNullable<OnDeviceComputer['browserVideoPreview']>) {
     this.browser = handler;
     this.browserPageUrl = pageUrl;
+    this.browserVideoPreview = videoPreview;
     return () => {
       if (this.browser !== handler) return;
       this.browser = null;
       this.browserPageUrl = undefined;
+      this.browserVideoPreview = undefined;
     };
   }
   desktopState(): OnDeviceComputerDesktopState {
