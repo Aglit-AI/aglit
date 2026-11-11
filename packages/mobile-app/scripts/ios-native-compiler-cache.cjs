@@ -65,6 +65,47 @@ function compilerCacheIdle(directory, deadline) {
     return !busy && processesIdle();
   } finally { fs.closeSync(fd); }
 }
+function readCompilerLock(lock) {
+  ownedDirectory(lock);
+  const directory = fs.lstatSync(lock);
+  const file = path.join(lock, 'owner.json');
+  const owner = fs.lstatSync(file);
+  if (directory.mode & 0o077 || !owner.isFile() || owner.isSymbolicLink() || owner.uid !== process.getuid() ||
+      owner.nlink !== 1 || owner.mode & 0o077 || owner.size < 1 || owner.size > 4096 ||
+      JSON.stringify(fs.readdirSync(lock)) !== '["owner.json"]') throw Error('Unknown native compiler lock');
+  const stamp = stat => [stat.dev, stat.ino, stat.mode, stat.size, stat.mtimeMs, stat.ctimeMs].join(':');
+  const bytes = fs.readFileSync(file);
+  const value = JSON.parse(bytes);
+  return {
+    value,
+    unchanged: () => stamp(directory) === stamp(fs.lstatSync(lock)) &&
+      stamp(owner) === stamp(fs.lstatSync(file)) && fs.readFileSync(file).equals(bytes),
+  };
+}
+function compilerOwnerExited(pid) {
+  if (!Number.isSafeInteger(pid) || pid < 2) return false;
+  try { process.kill(pid, 0); } catch (error) { return error.code === 'ESRCH'; }
+  return false;
+}
+function archiveClosedCompilerLock(root, lock) {
+  const original = readCompilerLock(lock);
+  const owner = original.value;
+  if (owner.version !== 1 || owner.kind !== 'ios-native-compiler-cache' ||
+      typeof owner.directory !== 'string' || path.dirname(owner.directory) !== root ||
+      !/^[a-f0-9]{20}$/.test(path.basename(owner.directory)) ||
+      typeof owner.source !== 'string' || !path.isAbsolute(owner.source) ||
+      !compilerOwnerExited(owner.pid) || !compilerCacheIdle(owner.directory, Date.now() + 30000)) return false;
+
+  // Serialize the final identity check and rename across concurrent retries.
+  const guard = path.join(path.dirname(root), '.ios-native-compiler-recovery');
+  fs.mkdirSync(guard, { mode: 0o700 });
+  try {
+    if (!original.unchanged() || !compilerOwnerExited(owner.pid)) return false;
+    const archive = fs.mkdtempSync(path.join(path.dirname(root), 'closed-compiler-lock-'));
+    fs.renameSync(lock, path.join(archive, 'lock'));
+    return true;
+  } finally { fs.rmdirSync(guard); }
+}
 function requiredNativeComponents(env, compiledResources) {
   const read = args => execFileSync('/usr/bin/xcrun', args, { env, encoding: 'utf8', timeout: 20000, maxBuffer: 4 * 1024 * 1024 });
   let xcodebuild, xcodeVersion, sdkVersion, sdkBuild, runtimes, images = {};
@@ -143,8 +184,11 @@ function acquireCompilerCache(iosRoot, env = process.env, compiledResources = nu
     ownedDirectory(current);
   }
   const lock = path.join(root, '.compiler-lock');
-  // Never infer a crashed owner is disposable or allocate another lane to evade it.
-  fs.mkdirSync(lock, { mode: 0o700 });
+  try { fs.mkdirSync(lock, { mode: 0o700 }); }
+  catch (error) {
+    if (error.code !== 'EEXIST' || !archiveClosedCompilerLock(root, lock)) throw error;
+    fs.mkdirSync(lock, { mode: 0o700 });
+  }
   const owner = path.join(lock, 'owner.json');
   const bytes = JSON.stringify({ version: 1, kind: 'ios-native-compiler-cache', pid: process.pid, source, directory, startedAt: Date.now() }) + '\n';
   fs.writeFileSync(owner, bytes, { flag: 'wx', mode: 0o600 });
