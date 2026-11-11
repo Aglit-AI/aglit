@@ -60,12 +60,26 @@ async function recordSourceApiInputs(esbuild, result, packageDir, external) {
       entry.path.startsWith(sourceRoot + path.sep) && !entry.path.split(path.sep).includes('node_modules'))
       .map(entry => entry.path)))];
   if (!entries.length) throw Error('Native source API input graph unavailable');
-  const graphEntries = entries;
-  const options = {entryPoints: graphEntries, absWorkingDir: sourceRoot, bundle: true,
+  // The watcher only needs the union of inputs. Emit one in-memory bundle
+  // so shared dependencies are not printed separately for every entry.
+  const graphEntry = {
+    name: 'source-graph-roots',
+    setup(build) {
+      build.onResolve({filter: /^source-graph-roots$/}, () => ({
+        path: 'roots', namespace: 'source-graph-roots',
+      }));
+      build.onLoad({filter: /^roots$/, namespace: 'source-graph-roots'}, () => ({
+        contents: entries.map(entry => `import ${JSON.stringify(entry)};`).join('\n'),
+        resolveDir: sourceRoot,
+        loader: 'js',
+      }));
+    },
+  };
+  const options = {entryPoints: ['source-graph-roots'], absWorkingDir: sourceRoot, bundle: true,
     write: false, metafile: true, packages: 'external', platform: 'node', format: 'cjs',
     target: 'node20', outdir: path.join(sourceRoot, '.unused-source-graph'), outbase: sourceRoot,
     loader: {'.py': 'text', '.sh': 'text', '.ps1': 'text'}, external,
- logLevel: 'silent'};
+    plugins: [graphEntry], treeShaking: false, logLevel: 'silent'};
   const graph = await esbuild.build(options);
   require('../../../scripts/dev/development-source-inputs.cjs').recordDevelopmentInputs(graph, options);
 }

@@ -86,14 +86,16 @@ function register(userData, file = process.platform === 'win32' ? path.join(user
   if (!path.isAbsolute(node) || !fs.statSync(node).isFile() || !fs.statSync(helper).isFile())
     throw Error('Packaged native browser runtime required');
   let wrapper;
+  // Chrome launches the wrapper outside Electron's environment. Electron
+  // needs Node mode to run the stdio helper, and standalone Node ignores it.
   if (process.platform === 'win32') {
     if([node,helper,userData].some(value=>/["%\r\n]/.test(value)))throw Error('Unsupported native host path');
     wrapper=path.join(root,'native-host.cmd');
-    fs.writeFileSync(wrapper,'@echo off\r\n"'+node+'" "'+helper+'" "'+userData+'" "'+extension.id+'" %*\r\n');
+    fs.writeFileSync(wrapper,'@echo off\r\nset "ELECTRON_RUN_AS_NODE=1"\r\n"'+node+'" "'+helper+'" "'+userData+'" "'+extension.id+'" %*\r\n');
   } else {
     const quote = value => "'" + value.replace(/'/g, "'\"'\"'") + "'";
     wrapper = path.join(root,'native-host');
-    fs.writeFileSync(wrapper, '#!/bin/sh\nexec '+quote(node)+' '+quote(helper)+' '+quote(userData)+' '+quote(extension.id)+' "$@"\n', {mode:0o700});
+    fs.writeFileSync(wrapper, '#!/bin/sh\nexport ELECTRON_RUN_AS_NODE=1\nexec '+quote(node)+' '+quote(helper)+' '+quote(userData)+' '+quote(extension.id)+' "$@"\n', {mode:0o700});
     fs.chmodSync(wrapper,0o700);
   }
   if (fs.existsSync(file)) {

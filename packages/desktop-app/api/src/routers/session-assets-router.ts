@@ -1197,6 +1197,9 @@ export function createSessionAssetsRouter(
     const sendBytes = (buffer: Buffer, contentType: string, filename = 'asset') => {
       const channel = getAuthenticatedRemoteChannel(req);
       res.setHeader('Cache-Control', 'no-store');
+      if ((req as Request & { isIpc?: boolean }).isIpc && !channel) {
+        return res.json({ _file: true, content: buffer.toString('base64'), headers: { 'Content-Type': contentType } });
+      }
       if (channel) {
         // The channel seals bytes and metadata together once.
         return res.json({
@@ -1550,6 +1553,10 @@ export function createSessionAssetsRouter(
       const sendFileOptions = { headers };
 
       if (req.method === 'POST') {
+        if ((req as Request & { isIpc?: boolean }).isIpc) {
+          const mimeType = headers['Content-Type'] || await detectMimeTypeFromContent(assetPath) || 'application/octet-stream';
+          return sendBytes(await fs.promises.readFile(assetPath), mimeType, path.basename(assetPath));
+        }
         res.type(contentType || (shouldForcePlainTextForHostFile(isHostFile, ext) ? 'text/plain' : ext || 'application/octet-stream'));
         const mimeType = String(res.getHeader('Content-Type') || 'application/octet-stream');
         return sendBytes(await fs.promises.readFile(assetPath), mimeType, path.basename(assetPath));

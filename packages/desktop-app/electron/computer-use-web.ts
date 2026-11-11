@@ -110,11 +110,14 @@ export async function openComputerUseWeb(deps: Dependencies) {
       currentDevice.deviceId !== device.deviceId || !currentDevice.enabled) {
     clearTimeout(timer); await cleanup(); throw Error('Account or device changed during browser authorization');
   }
-  const url = new URL('/', origin);
+  const deviceUrl = new URL('/devices/' + encodeURIComponent(device.deviceId), origin);
+  // The public homepage can be served by the marketing app in Dev. Start
+  // directly on the Console route that owns the browser handoff.
+  const url = new URL(deviceUrl);
   url.searchParams.set('desktopWeb', '1');
   url.hash = new URLSearchParams({ ticket: receipt.ticket, key: key.toString('base64url') }).toString();
   key.fill(0);
   try { await deps.open(url.href); }
   catch { clearTimeout(timer); await cleanup(); throw Error('Unable to open authenticated Aglit web'); }
-  return { opened: true, url: new URL('/devices/' + encodeURIComponent(device.deviceId), origin).href };
+  return { opened: true, url: deviceUrl.href };
 }
