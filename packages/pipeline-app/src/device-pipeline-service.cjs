@@ -560,6 +560,9 @@ function createDevicePipelineService(options = {}) {
           const receipt=admitWorkflowAcceptance(run,command,attempt,await options.executionAdapter.poll(clone(attempt.execution)));
           retainResult(run,attempt,receipt);
           if(receipt?.task)attempt.task=receipt.task;
+          if(receipt?.status==='running'&&command.status==='interrupted'){
+            command.status=attempt.status='running';delete attempt.completedAt;
+          }
           if(receipt?.status==='waiting'&&receipt.closureConfirmed===true&&receipt.executionStarted===true&&receipt.exitCode===0&&receipt.result){command.status=attempt.status='pending';attempt.closureConfirmed=true;attempt.exitCode=0;attempt.completedAt=receipt.completedAt;command.waitReason=attempt.resultPreview||'Waiting for external progress';command.capacityRetryAt=Date.now()+pendingCommandDelay(run,command);}
           if(typeof receipt?.error==='string')attempt.error=receipt.error.slice(0,1000);
           if(receipt?.logSnapshot){const snapshot=validateLogSnapshot(receipt.logSnapshot);if(snapshot.available)atomic(path.join(attemptDirectory(run,attempt),'log.json'),snapshot);}
@@ -632,7 +635,7 @@ function createDevicePipelineService(options = {}) {
     }
     const attempt={id:crypto.randomUUID(),status:'running',startedAt:now(),kind:remote?'remote':node.agent?'agent':'command'};
     const directory=attemptDirectory(run,attempt);privateMkdir(directory);
-    command.attempts.push(attempt);command.status='running';delete command.waitReason;saveRun(run);
+    command.attempts.push(attempt);command.status='running';delete command.waitReason;delete command.admissionNotStarted;saveRun(run);
     const nodeCache=node.branch?path.join(run.cacheDirectory,'branches',node.branch):run.cacheDirectory;
     const context={pipelineId:run.pipelineId,runId:run.id,commandId:node.key,sourceCommit:run.sourceCommit,configRevision:run.configRevision,
       node:clone(node),scriptSha256:node.command?digest(run.scriptDefinitions[node.command]):undefined,instructionSha256:node.agent?digest(node.agent):undefined,cwd:path.resolve(buildDirectory,run.packagePath),cacheDirectory:nodeCache,buildDirectory};
