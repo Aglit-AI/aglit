@@ -36,6 +36,7 @@ if(syncEngineTimingEnabled)console.info('[FolderSyncEngineTiming]',{phase:'engin
 const {deflateRawSync,inflateRawSync}=require('node:zlib');
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const id = value => typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(value) && value !== '.' && value !== '..';
+const projectTeamId = value => id(value) || typeof value === 'string' && /^personal:[a-f0-9]{64}$/.test(value);
 const excludedNames = new Set(['.git','.agents','.aglit-ai','.ssh','.gnupg','.aws','.azure','.kube','.codex','.claude','.npmrc','.pypirc','.DS_Store','.dev','.dev.vars','secrets','certs','id_rsa','id_ed25519','python-standalone','node_modules','.pnpm-store','Pods','DerivedData','.build','.cache','.next','.nx','.wrangler','dist','dist-electron','dist-dev-electron','coverage','artifacts','credentials.json','oauth-tokens.json','windows-system-prompt-native-identity.ts']);
 function relative(value) {
   if (typeof value !== 'string' || value.length > 1024 || value.includes('\\') || value.includes('\0') ||
@@ -153,7 +154,7 @@ class FolderSyncCore {
       await this.authorize(scope);
       if(!Array.isArray(folders) || folders.length>16 || new Set(folders.map(f=>f.id)).size!==folders.length) throw Error('At most 16 uniquely identified folders are supported');
       for(const folder of folders) {
-        if(folder.team_id!==undefined&&(!id(folder.team_id)||!folder.account_group_id))throw Error('Project team requires an account group');
+        if(folder.team_id!==undefined&&(!projectTeamId(folder.team_id)||!folder.account_group_id))throw Error('Project team requires an account group');
         if(Object.hasOwn(folder.source??{},'workspace_id'))throw Error('Workspace is not a synchronized connection identity');
         if(folder.account_group_id!==undefined&&(!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(folder.account_group_id)))throw Error('Invalid account folder identity');
         if(!id(folder.id) || typeof folder.name!=='string' || !folder.name.trim() || folder.name.length>100 || typeof folder.enabled!=='boolean' || !['share','follow'].includes(folder.role) || !Array.isArray(folder.excludes) || folder.excludes.length>64 || folder.excludes.some(v=>typeof v!=='string'||!v||v.length>200||v.includes('\\')||v.split('/').includes('..'))) throw Error('Invalid folder configuration');

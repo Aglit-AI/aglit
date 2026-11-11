@@ -85,7 +85,7 @@ export function createAgentFolderSyncHandlers(storage: FileStorageManager, autho
         const scope = await service.scope(req.params.employeeId, deviceId); phase('scope');
         if (timing && !exchangeTimingObserved) { exchangeTimingObserved = true; reportExchangePhase('observed', started); }
         const teamId = req.query.teamId;
-        if (teamId !== undefined && (typeof teamId !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(teamId))) throw Error('Valid project team required');
+        if (teamId !== undefined && (typeof teamId !== 'string' || !/^(?:[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}|personal:[a-f0-9]{64})$/.test(teamId))) throw Error('Valid project team required');
         const signingKey=getAuthenticatedRemoteChannel(req)?.kind==='viewer'?remote.remoteSession?.signingPublicKey:undefined;
         const sender=typeof signingKey==='string'&&signingKey.length>0&&signingKey.length<=16384?createHash('sha256').update(signingKey).digest('hex'):undefined;
         const result = await action(service, scope, req.body, teamId as string | undefined, sender); phase('action');
