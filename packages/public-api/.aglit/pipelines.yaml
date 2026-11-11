@@ -17,6 +17,8 @@ inputs:
   - ../mobile-app/package.json
   - ../model-proxy-service/package.json
   - ../web-app
+  - ../store-screenshots/images
+  - ../store-screenshots/scripts/prepare.cjs
 stages:
   - id: dependencies
     name: Dependencies
