@@ -9489,6 +9489,7 @@ async function initializeServices() {
                   }>;
                   sessionId?: string;
                   streamId?: string;
+                  queuedMessageId?: string;
                   suppressUserMessageLog?: boolean;
                   reconnect?: boolean;
                   voiceMode?: boolean;
@@ -9505,6 +9506,7 @@ async function initializeServices() {
                   attachments,
                   sessionId,
                   streamId,
+                  queuedMessageId,
                   suppressUserMessageLog,
                   reconnect,
                   voiceMode,
@@ -9536,7 +9538,8 @@ async function initializeServices() {
                 const requestEmitter = new EventEmitter();
                 const responseEmitter = new EventEmitter();
 
-                let responsePayload: any = null;
+                let responseError: unknown;
+                let statusCode = 200;
                 let headersSent = false;
                 let writableEnded = false;
                 let streamBuffer = '';
@@ -9663,6 +9666,10 @@ async function initializeServices() {
                   requestBody.sessionId = sessionId;
                 }
 
+                if (typeof queuedMessageId === 'string' && queuedMessageId.trim()) {
+                  requestBody.queuedMessageId = queuedMessageId;
+                }
+
                 if (suppressUserMessageLog) {
                   requestBody.suppressUserMessageLog = suppressUserMessageLog;
                 }
@@ -9697,13 +9704,16 @@ async function initializeServices() {
                 });
 
                 const res: any = Object.assign(responseEmitter, {
-                  status: (_code: number) => res,
+                  status: (code: number) => {
+                    statusCode = code;
+                    return res;
+                  },
                   json: (data: any) => {
                     if (streamTerminated) {
                       return res;
                     }
                     headersSent = true;
-                    responsePayload = data;
+                    responseError = data?.error;
                     writableEnded = true;
                     streamTerminated = true;
                     responseEmitter.emit('close');
@@ -9714,19 +9724,17 @@ async function initializeServices() {
                     if (writableEnded || streamTerminated) {
                       return false;
                     }
-                    if (route.streaming) {
-                      headersSent = true;
-                      const text = typeof chunk === 'string' ? chunk : chunk?.toString?.() || '';
-                      streamBuffer += text;
-                      flushStreamBuffer();
-                    }
+                    headersSent = true;
+                    const text = typeof chunk === 'string' ? chunk : chunk?.toString?.() || '';
+                    streamBuffer += text;
+                    flushStreamBuffer();
                     return true;
                   },
                   end: () => {
                     if (streamTerminated) {
                       return res;
                     }
-                    if (route.streaming && streamBuffer) {
+                    if (streamBuffer) {
                       streamBuffer += '\n\n';
                       flushStreamBuffer();
                     }
@@ -9761,27 +9769,24 @@ async function initializeServices() {
                   if (!isOwnedLocalProductFrame(webContents, rendererFrame)) {
                     throw new Error('Native chat product frame changed');
                   }
-                  req.headers = getLocalSdkAuthorizationHeaders();
+                  req.headers = { ...getLocalSdkAuthorizationHeaders(), accept: 'text/event-stream' };
                   if (!hasValidLocalSdkHttpAuthorization(req.headers)) {
                     throw new Error('Native chat SDK authorization unavailable');
                   }
                   markAuthenticatedLocalSdkRequest(req);
                   await route.handler(req, res);
 
-                  if (route.streaming) {
-                    return { success: true, streamId: resolvedStreamId };
+                  if (statusCode >= 400) {
+                    return {
+                      success: false,
+                      status: statusCode,
+                      error: typeof responseError === 'string' ? responseError : 'Native chat request failed.',
+                    };
                   }
 
-                  return responsePayload ?? { success: true };
+                  return { success: true, streamId: resolvedStreamId };
                 } catch (handlerError) {
                   console.error('❌ [IPC] provider invocation handler failed:', handlerError);
-
-                  if (route.streaming) {
-                    sendToRenderer({
-                      type: 'error',
-                      error: handlerError instanceof Error ? handlerError.message : 'Unknown error',
-                    });
-                  }
 
                   throw handlerError;
                 } finally {

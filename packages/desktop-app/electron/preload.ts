@@ -492,6 +492,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
       }>;
       sessionId?: string;
       streamId: string;
+      queuedMessageId?: string;
       model?: string;
       autoApproveTools?: boolean;
       voiceMode?: boolean;
