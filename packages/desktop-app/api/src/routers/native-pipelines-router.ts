@@ -17,6 +17,9 @@ export function createNativePipelinesRouter(): Router {
     (req: Request, res: Response) => { void action(req, res).catch(error => {
       if (/^(Invalid |Unsupported |Unknown )/.test(error?.message || '')) return res.status(400).json({ error: 'Invalid native pipeline input' });
       if (/(conflict|binding changed)/i.test(error?.message || '')) return res.status(409).json({ error: 'Native pipeline admission binding changed' });
+      if (error?.code === 'PIPELINE_CONTROLLER_HANDOFF') {
+        return res.set('Retry-After', '5').status(503).json({ error: 'Pipeline controller is recovering its execution state' });
+      }
       console.error('[NativePipelines] Protected operation denied', error);
       return res.status(403).json({ error: 'Native pipeline authorization or custody denied' });
     }); };
@@ -89,14 +92,16 @@ export function createNativePipelinesRouter(): Router {
     const verified = { sourceDeviceId: principal.sourceDeviceId, targetDeviceId: principal.targetDeviceId,
       scopeKind: principal.scopeKind, ownerId: principal.ownerId, targetKeyFingerprint: principal.targetKeyFingerprint, sourceKeyFingerprint: principal.sourceKeyFingerprint };
     const service = getDevicePipelineRuntime();
-    const selected = operation === 'admissions' ? parsePipelineNativeAdmission(payload) : parsePipelineNativeReceiptRead(payload);
-    const grant = await service.getNativeAuthorization(selected.authorizationId);
+    const request = operation === 'admissions'
+      ? { kind: 'admission' as const, input: parsePipelineNativeAdmission(payload) }
+      : { kind: 'receipt' as const, input: parsePipelineNativeReceiptRead(payload) };
+    const grant = await service.getNativeAuthorization(request.input.authorizationId);
     if (grant.sourceDeviceId !== verified.sourceDeviceId || grant.targetDeviceId !== verified.targetDeviceId ||
         grant.ownerId !== verified.ownerId || grant.targetKeyFingerprint !== verified.targetKeyFingerprint || (grant.scopeKind === 'owner-account') !== (verified.scopeKind === 'owner-account') || grant.sourceKeyFingerprint !== verified.sourceKeyFingerprint ||
         grant.actorEmail !== principal.targetOwnerEmail)
       return res.status(403).json({ error: 'Native pipeline authorization denied' });
-    if (operation === 'admissions') return res.json(await service.admitExternalNode(parsePipelineNativeAdmission(payload), verified));
-    const selector = parsePipelineNativeReceiptRead(payload);
+    if (request.kind === 'admission') return res.json(await service.admitExternalNode(request.input, verified));
+    const selector = request.input;
     return res.json(operation === 'receipts'
       ? await service.getExternalNodeReceipt(selector.receiptId, { ...verified, authorizationId: selector.authorizationId })
       : await service.getExternalNodeLog(selector.receiptId, { ...verified, authorizationId: selector.authorizationId }));

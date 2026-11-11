@@ -57,7 +57,8 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
  const retention=nativeMetadata?.retention||createControllerParentRetention();
  const bridge=createControllerParentBridge({...options,stateRoot});
  let active,resident,transition=Promise.resolve(),stopped=false,phase='idle',inFlight=0,pendingClose,parentDrain,pendingRetirement,retainedOwners=false;
- const error=()=>Error('Pipeline controller unavailable during verified handoff; inspect durable execution evidence');
+ const error=()=>Object.assign(Error('Pipeline controller unavailable during verified handoff; inspect durable execution evidence'),
+  {code:'PIPELINE_CONTROLLER_HANDOFF'});
  const selection=nativeMetadata?.selection||createControllerSelection(selectionFile);
  const persist=(value,expected)=>selection.write(value,expected);
 
