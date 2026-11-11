@@ -12,6 +12,34 @@ test('public and incomplete requests cannot prepare an empty native owner',()=>{
  for(const input of [{internalDispatch:false},{voiceMode:false},{sessionId:''},{query:'hello'},{recordUserMessage:true},{suppressUserMessageLog:false}]) assert.equal(admitted(input),false);
 });
 
+test('standalone Voice preparation retains its native owner without retaining ordinary text', () => {
+  const allowed = source.match(/const residentOwnerAllowed = ([^;]+);/)[1];
+  const retain = source.match(/retainCodexProcess: ([^,]+),/)[1];
+  const orchestrator = fs.readFileSync(path.join(__dirname, '../chat/chat-orchestrator-service.ts'), 'utf8');
+  const admittedRetention = orchestrator.match(/const retainCodexProcess = ([\s\S]+?);/)[1];
+  const spawn = orchestrator.match(/resident: ([^,]+),/)[1];
+  const evaluate = (options = {}) => {
+    const context = { usesResidentCodexOwner: () => false, nativeVoicePreparation: admitted(),
+      effectiveProviderForAgent: 'codex', hiddenInvocation: false, isSubInvocation: false,
+      isPrewarmInvocation: false, nativeExecution: false, ...options };
+    const residentOwnerAllowed = vm.runInNewContext(allowed, context);
+    const request = { retainCodexProcess: vm.runInNewContext(retain, { ...context, residentOwnerAllowed }),
+      isSubInvocation: context.isSubInvocation };
+    const retainCodexProcess = vm.runInNewContext(admittedRetention,
+      { request, provider: context.effectiveProviderForAgent });
+    return vm.runInNewContext(spawn, { retainCodexProcess,
+      params: { nativeHistoryScope: { nativeExecution: context.nativeExecution } } });
+  };
+  assert.equal(evaluate(), true);
+  assert.equal(evaluate({ nativeVoicePreparation: admitted({ internalDispatch: false }) }), false);
+  assert.equal(evaluate({ nativeVoicePreparation: admitted({ voiceMode: false }) }), false);
+  assert.equal(evaluate({ nativeExecution: true }), false);
+  for (const options of [{ hiddenInvocation: true }, { isSubInvocation: true }, { isPrewarmInvocation: true }]) {
+    assert.equal(evaluate(options), false);
+  }
+  assert.equal(evaluate({ nativeVoicePreparation: false, usesResidentCodexOwner: () => true }), true);
+});
+
 function voicePreparationHarness() {
   const native = fs.readFileSync(path.join(__dirname, 'codex-native-invocation.ts'), 'utf8');
   const source = native.slice(native.indexOf('type NativeVoicePreparation ='),

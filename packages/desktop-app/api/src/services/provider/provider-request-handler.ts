@@ -3968,7 +3968,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         delegationAgents: delegationAgents.length > 0 ? delegationAgents : null,
         openStreams,
       };
-      if (agentConfig && usesResidentCodexOwner() &&
+      // Standalone Desktop retains an owner only for the authenticated,
+      // empty-input Voice preparation. Ordinary text keeps its existing lifetime.
+      const residentOwnerAllowed = usesResidentCodexOwner() || nativeVoicePreparation;
+      if (agentConfig && residentOwnerAllowed &&
           !hiddenInvocation && isSubInvocation !== true && !isPrewarmInvocation) {
         const composed = buildCodexPromptComposition(agentConfig, promptOptions);
         codexResidentPromptPrepared = true;
@@ -4557,7 +4560,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               ...(!internalDispatch && !hiddenInvocation && !isPrewarmInvocation &&
                   suppressUserMessageLog !== true ? { clientUserMessageId: userTurnId } : {}),
               isSubInvocation: isSubInvocation === true,
-              retainCodexProcess: effectiveProviderForAgent === 'codex' && usesResidentCodexOwner() && !hiddenInvocation && isSubInvocation !== true && !isPrewarmInvocation,
+              retainCodexProcess: effectiveProviderForAgent === 'codex' && residentOwnerAllowed && !hiddenInvocation && isSubInvocation !== true && !isPrewarmInvocation,
               codexAmbientContext: effectiveProviderForAgent === 'codex' ? codexAmbientContext : undefined,
               codexColdDeveloperInstructions: effectiveProviderForAgent === 'codex' ? systemPromptForSession : undefined,
               developerInstructions:
