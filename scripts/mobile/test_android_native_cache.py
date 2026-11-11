@@ -1,3 +1,4 @@
+import importlib.util
 import json
 import pathlib
 import shutil
@@ -6,6 +7,12 @@ import unittest
 from unittest import mock
 
 import android_native_cache as cache
+
+archive_spec = importlib.util.spec_from_file_location(
+    "android_native_archives", pathlib.Path(__file__).with_name("android-native-archives.py")
+)
+archives = importlib.util.module_from_spec(archive_spec)
+archive_spec.loader.exec_module(archives)
 
 
 class NativeCacheTests(unittest.TestCase):
@@ -134,6 +141,24 @@ class NativeCacheTests(unittest.TestCase):
         self.assertFalse(cache.load_cache(self.build, "arm64-v8a", signature))
         path.unlink()
         self.assertFalse(cache.load_cache(self.build, "arm64-v8a", signature))
+
+    def test_retained_archive_restores_verified_output_after_target_cleanup(self):
+        abi = "arm64-v8a"
+        signature = self.seed()
+        archive = self.build / cache.outputs(abi)[0]
+        archives.sync_archive(self.build, abi, restore=False)
+        shutil.rmtree(archive.parents[2])
+        self.assertFalse(cache.load_cache(self.build, abi, signature))
+
+        archives.sync_archive(self.build, abi, restore=True)
+        self.assertTrue(cache.load_cache(self.build, abi, signature))
+        self.assertFalse(cache.load_cache(self.build, abi, "other-signature"))
+
+        retained = cache.cache_file(self.build, abi).parent / "archives" / (abi + ".a")
+        retained.write_bytes(b"tampered")
+        archive.unlink()
+        archives.sync_archive(self.build, abi, restore=True)
+        self.assertFalse(archive.exists())
 
     def test_symlink_cannot_supply_native_output(self):
         signature = self.seed()
