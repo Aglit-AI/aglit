@@ -36,7 +36,13 @@ with (build / "build.lock").open("w") as lock:
         raise SystemExit("Existing unowned Android native cache must be preserved")
     else:
         owner_path.write_text(json.dumps(owner))
-    environment = {**os.environ, "RUSTUP_TOOLCHAIN": "1.95.0"}
+    # The embedded Codex builder patches a pinned dependency in Cargo's cache.
+    # Keep that cache private to this native build and under the same lock.
+    cargo_home = build / "cargo-cache"
+    cargo_home.mkdir(mode=0o700, exist_ok=True)
+    if cargo_home.resolve() != cargo_home or cargo_home.stat().st_uid != os.getuid() or cargo_home.stat().st_mode & 0o077:
+        raise SystemExit("Private Android Cargo cache required")
+    environment = {**os.environ, "RUSTUP_TOOLCHAIN": "1.95.0", "CARGO_HOME": str(cargo_home)}
     if not subprocess.check_output(["rustc", "--version"], text=True, env=environment).startswith("rustc 1.95.0 ("):
         raise SystemExit("Provision the pinned Rust1.95.0 toolchain before building")
     installed = subprocess.check_output(["rustup", "target", "list", "--installed", "--toolchain", "1.95.0"], text=True, env=environment).splitlines()
