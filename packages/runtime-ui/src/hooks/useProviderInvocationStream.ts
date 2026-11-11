@@ -15,6 +15,9 @@ export class ProviderInvocationHttpError extends Error {
   }
 }
 
+const emptyStreamError =
+  'The model request ended without returning a response. Check the provider connection and try again.';
+
 interface ProviderInvocationStreamOptions {
   employeeId: string;
   deviceId?: string | null;
@@ -83,10 +86,11 @@ export async function streamProviderInvocation(
     const streamId = crypto.randomUUID();
     notifyStart(streamId);
 
-
+    let receivedEvents = 0;
     const listener = (payload: any) => {
       try {
         const event = typeof payload === 'string' ? JSON.parse(payload) : payload;
+        receivedEvents += 1;
         onEvent(event);
       } catch (error) {
         console.warn('⚠️ [ProviderInvocationStream] IPC event parse failed:', error);
@@ -113,11 +117,17 @@ export async function streamProviderInvocation(
     }
 
     try {
-      await electronAPI.agentSessions.executeOneShot({
+      const result = await electronAPI.agentSessions.executeOneShot({
         ...body,
         employeeId,
         streamId,
       });
+      if (receivedEvents === 0 && !signal?.aborted) {
+        if (result?.success === false && Number.isInteger(result.status)) {
+          throw new ProviderInvocationHttpError(result.status, result.error || 'Native chat request failed.');
+        }
+        onEvent({ type: 'error', error: emptyStreamError });
+      }
     } finally {
       if (signal) {
         signal.removeEventListener('abort', abortHandler);
@@ -330,7 +340,7 @@ export async function streamProviderInvocation(
       // response without throwing into the caller's automatic resend loop.
       onEvent({
         type: 'error',
-        error: 'The model request ended without returning a response. Check the provider connection and try again.',
+        error: emptyStreamError,
       });
     }
   } finally {
