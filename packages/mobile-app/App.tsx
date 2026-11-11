@@ -2809,7 +2809,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     setWebViewReloadKey,
     logAppEvent,
   };
-  const { handleNativeRealtimeVoiceMessage } = useMobileOAuthRealtimeVoice({
+  const { handleNativeRealtimeVoiceMessage, stopVoiceForTerminatedRenderer } = useMobileOAuthRealtimeVoice({
     // Native authenticated identity only; no account or key supplied by the WebView is trusted.
     accountId: hasSession && userEmail ? userEmail.trim().toLowerCase() : null,
     deviceId: activeRemoteDeviceId,
@@ -3331,6 +3331,11 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         bridgeScript={mobileWebBridgeScript + (computerDocument?.script ?? '')}
         reloadKey={webViewReloadKey}
         loadingError={!mobileWebChatSource ? remoteDevicesError : null}
+        onRendererTerminated={() => {
+          stopVoiceForTerminatedRenderer();
+          handleMobileWebViewRenderReady(false);
+          setIsMobileWebDocumentLoaded(false);
+        }}
         onRetry={() => {
           if (__DEV__) console.info('[mobile-web-shell] Rebuilding the native chat bootstrap');
           handleMobileWebViewRenderReady(false);
