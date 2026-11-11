@@ -3,6 +3,7 @@ const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypt
 const {nativeProcessIdentity}=require('../scripts/package-cd-dispatcher.cjs');
 const windows=require('../../../scripts/deploy/pipeline-windows-private.cjs');
 const hash=value=>crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 function clone(value){return JSON.parse(JSON.stringify(value));}
 function readPrivate(file){
  const s=fs.lstatSync(file);if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1||s.size>2*1024*1024||typeof process.getuid==='function'&&(s.uid!==process.getuid()||(s.mode&0o077)))throw Error('Private owner record required');
@@ -12,7 +13,8 @@ function readPrivate(file){
  * policy leases and TaskService/remote adapters, never grants from child IDs. */
 function createControllerParentBridge(options){
  const handles=new Map(),contexts=new Map(),references=new Map(),proofs=new Map(),supervisors=new Map();
- const proofRoot=path.join(path.resolve(options.stateRoot),'controller-parent-transfers');
+ const stateRoot=path.resolve(options.stateRoot);
+ const proofRoot=path.join(stateRoot,'controller-parent-transfers');
  // The worker owns creation of its state directory. A parent mkdir here
  // would give a new Windows directory inherited ACLs before worker admission.
  async function retainProof(proof){
@@ -48,13 +50,45 @@ function createControllerParentBridge(options){
   if(handles.size>=512){await decision.close?.();throw Error('Parent native custody capacity exceeded');}
   handles.set(key,decision);contexts.set(key,clone(context));references.set(key,crypto.randomUUID());return bind(decision,key);
  };
+ // The old worker still expects a close capability for every original parent
+ // reference. After a parent restart, recover only a positively closed native
+ // command. This capability can confirm closure and cannot authorize work.
+ function closedExternalCommand(owner){
+  const reference=owner.reference;
+  if(process.platform!=='darwin'||owner.kind!=='external'||!uuid.test(owner.attemptId||'')||
+     reference?.receiptId!==owner.attemptId||!uuid.test(reference.parentCustodyReference||'')||
+     !uuid.test(reference.token||'')||reference.hostExecution||reference.task)return false;
+  const external=path.join(stateRoot,'external');
+  try{
+   const rowFile=path.join(external,'receipts',owner.attemptId+'.json');
+   const directory=reference.attemptDirectory;
+   if(typeof directory!=='string'||path.dirname(directory)!==path.join(external,'commands',owner.attemptId)||
+      !uuid.test(path.basename(directory))||fs.realpathSync(directory)!==directory||
+      fs.realpathSync(path.dirname(rowFile))!==path.dirname(rowFile))return false;
+   const row=readPrivate(rowFile);
+   if(row.id!==owner.attemptId||row.kind!=='command'||row.executionStarted!==true||
+      row.custodyReleasePending||row.hostExecution||row.task||row.token!==reference.token||
+      row.parentCustodyReference!==reference.parentCustodyReference||row.attemptDirectory!==directory||
+      row.sourceCommit!==owner.sourceCommit||row.configRevision!==owner.configRevision||
+      row.authorizationId!==reference.authorization?.id||hash(row.request)!==hash(reference.request)||
+      hash(row.verified)!==hash(reference.verified))return false;
+   const receiptPath=path.join(directory,'receipt.json');
+   const launch=readPrivate(path.join(directory,'launch.json')),receipt=readPrivate(receiptPath);
+   if(launch.token!==row.token||launch.runId!==row.runId||launch.sourceCommit!==row.sourceCommit||
+      launch.configRevision!==row.configRevision||launch.script!==row.command||launch.stateDirectory!==stateRoot||
+      launch.receiptPath!==receiptPath||receipt.token!==row.token||receipt.executionStarted!==true||
+      receipt.closureConfirmed!==true||typeof receipt.completedAt!=='string'||!Number.isFinite(Date.parse(receipt.completedAt)))return false;
+   return receipt.status==='succeeded'&&receipt.exitCode===0||receipt.status==='failed'&&
+      (receipt.exitCode===undefined||Number.isInteger(receipt.exitCode)&&receipt.exitCode!==0);
+  }catch{return false;}
+ }
  async function observe(owner){
   const reference=owner.reference;
   if(!reference||typeof reference!=='object')throw Error('Frozen controller owner reference required');
   if(owner.kind==='external'){
    const opaque=reference.parentCustodyReference;
    const match=[...references].find(([,id])=>id===opaque);
-   if(!match) return {mode:'held-unknown',binding:hash(reference)};
+   if(!match)return {mode:closedExternalCommand(owner)?'closed':'held-unknown',binding:hash(reference)};
    const context=contexts.get(match[0]);
    if(!context||hash(context.request)!==hash(reference.request)||hash(context.verified)!==hash(reference.verified)||
       context.request.sourceCommit!==owner.sourceCommit||context.request.configRevision!==owner.configRevision)
@@ -111,7 +145,13 @@ function createControllerParentBridge(options){
   for(const owner of input.owners){
    if(owner.kind!=='external')continue;
    const reference=owner.reference,match=[...references].find(([,id])=>id===reference.parentCustodyReference);
-   if(!match)continue;
+   if(!match){
+    if(closedExternalCommand(owner))custodyHandles.push({
+     attemptId:owner.attemptId,parentCustodyReference:reference.parentCustodyReference,
+     close:()=>{if(!closedExternalCommand(owner))throw Error('Original terminal native receipt changed');},
+    });
+    continue;
+   }
    const selected=bind(handles.get(match[0]),match[0]);
    custodyHandles.push({attemptId:owner.attemptId,parentCustodyReference:reference.parentCustodyReference,close:selected.close,...(selected.revalidate?{revalidate:selected.revalidate}:{})});
   }
