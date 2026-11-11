@@ -329,7 +329,7 @@ function lock(file) {
   catch (error) { if (error.code === 'EEXIST') return null; throw error; }
   return () => { if (fs.existsSync(file) && privateJson(file).nonce === nonce) fs.unlinkSync(file); };
 }
-async function offers(selected) {
+async function offeredCli(selected) {
   const platformKey = process.platform + '-' + process.arch;
   const [shared, scoped] = await Promise.all([
     manifest('@aglit-ai/cli', selected),
@@ -347,11 +347,18 @@ async function offers(selected) {
   // Stable installations never consult the candidate tag.
   if (identity.aglitDesktopRuntimeVersions && compareVersions(identity.version, cli.version) > 0) cli = await manifest('@aglit-ai/cli', identity.version);
   need((cli.bin?.aglit === 'bin/aglit.cjs' || cli.bin?.['aglit-staging'] === 'bin/aglit.cjs') && !/-runtime\.(?:darwin-arm64|win32-x64)/.test(cli.version), 'Selected channel does not identify the CLI launcher');
-  const pin = require('./environment.cjs').runtimePin(cli, platformKey);
+  return cli;
+}
+async function offeredRuntime(cli) {
+  const pin = require('./environment.cjs').runtimePin(cli, process.platform + '-' + process.arch);
   const runtime = await manifest('@aglit-ai/cli', pin);
   runtimeVersion(runtime);
   require('./environment.cjs').assertDescriptor(runtime.aglitDesktopEnvironment);
-  return {cli, runtime};
+  return runtime;
+}
+async function offers(selected) {
+  const cli = await offeredCli(selected);
+  return {cli, runtime: await offeredRuntime(cli)};
 }
 async function status() {
   const value = state(), latest = await offers(value.channel);
@@ -523,7 +530,7 @@ function collectSoftwareRetention() {
   }
 }
 
-async function update({check = false, channel} = {}) {
+async function update({check = false, channel, cliFirst = false} = {}) {
   need(channel === undefined || channels.includes(channel), 'Update channel must be latest, embedded or staging');
   if (check) {
     const current = state(), latest = await offers(channel || current.channel);
@@ -538,27 +545,31 @@ async function update({check = false, channel} = {}) {
     await recoverActivation(true);
     initialize(channel);
     const value = state(), policy = settings(), installed = installation.readInstallation();
-    const selected = value.channel, latest = await offers(selected), currentVersion = value.current?.version || identity.version;
+    const selected = value.channel, latestCli = await offeredCli(selected), currentVersion = value.current?.version || identity.version;
     const cancelled = () => {
       const current = settings();
       need(!fs.existsSync(path.join(installation.root, 'updater-stop.json')) && current.channel === selected &&
         !(current.revision !== policy.revision && !current.automatic), 'Update cancelled before activation; current profile preserved');
     };
     cancelled();
-    const cliAvailable = compareVersions(latest.cli.version, currentVersion) > 0;
-    const runtimeAvailable = compareVersions(runtimeVersion(latest.runtime), installed.version) > 0;
-    if (!cliAvailable && !runtimeAvailable) return {updated: false, version: currentVersion, runtimeVersion: installed.version};
-    const cli = cliAvailable || latest.cli.version === currentVersion ? latest.cli : await manifest('@aglit-ai/cli', currentVersion);
-    if (!runtimeAvailable) {
-      const pending = await stage(cli, path.join(installation.root, 'cli'), null, true); cancelled();
-      savePointer({...state(), current: pointer(pending.directory, cli, cli.dist.integrity), previous: state().current}); writeStartup();
-      return {updated: true, version: cli.version, runtimeUpdated: false, softwareRetention: collectSoftwareRetention()};
+    const cliAvailable = compareVersions(latestCli.version, currentVersion) > 0;
+    if (cliAvailable) {
+      const pending = await stage(latestCli, path.join(installation.root, 'cli'), null, true);
+      cancelled();
+      savePointer({...state(), current: pointer(pending.directory, latestCli, latestCli.dist.integrity), previous: value.current});
+      writeStartup();
+      // The background worker restarts from the new CLI before attempting Desktop.
+      if (cliFirst) return {updated: true, version: latestCli.version, runtimeUpdated: false};
     }
+    const latestRuntime = await offeredRuntime(latestCli);
+    const cli = cliAvailable || latestCli.version === currentVersion ? latestCli : await manifest('@aglit-ai/cli', currentVersion);
+    if (compareVersions(runtimeVersion(latestRuntime), installed.version) <= 0)
+      return {updated: cliAvailable, version: cli.version, runtimeVersion: installed.version, ...(cliAvailable ? {runtimeUpdated: false, softwareRetention: collectSoftwareRetention()} : {})};
     const pendingFile = path.join(installation.root, 'pending-update.json');
     let prepared = fs.existsSync(pendingFile) ? privateJson(pendingFile) : null;
-    if (prepared && (prepared.kind !== 'aglit-cli-pending-update-v1' || prepared.cliVersion !== cli.version || prepared.runtimeVersion !== runtimeVersion(latest.runtime) || prepared.previousArchive !== installed.sha256)) prepared = null;
+    if (prepared && (prepared.kind !== 'aglit-cli-pending-update-v1' || prepared.cliVersion !== cli.version || prepared.runtimeVersion !== runtimeVersion(latestRuntime) || prepared.previousArchive !== installed.sha256)) prepared = null;
     if (!prepared) {
-      const pending = await stage(cli, path.join(installation.root, 'cli'), latest.runtime); cancelled();
+      const pending = await stage(cli, path.join(installation.root, 'cli'), latestRuntime); cancelled();
       const candidate = pointer(pending.directory, cli, cli.dist.integrity);
       const bundle = installation.embeddedRelease(process.platform === 'darwin' ? 'mac' : 'win', pending.packageDirectory, pending.runtimeDirectory);
       need(bundle && compareVersions(bundle.release.version, installed.version) > 0, 'Desktop update would not advance this computer');
@@ -569,10 +580,11 @@ async function update({check = false, channel} = {}) {
         writeJson(pendingFile, prepared);
       });
     }
-    return await activatePreparedUpdate({prepared, installed, cli, cancelled, selected, policy});
+    const result = await activatePreparedUpdate({prepared, installed, cli, cancelled, selected, policy});
+    return cliAvailable && result.deferred ? {...result, updated: true, version: cli.version, runtimeUpdated: false} : result;
   } finally { unlock(); }
 }
-// Registry and owned local builds share the same idle handoff, continuity
+// Registry and owned local builds share the same native handoff, continuity
 // acknowledgement and rollback transaction. Local activation publishes nothing.
 async function activatePreparedUpdate({prepared, installed, cli, cancelled, selected, policy}) {
     const pendingFile = path.join(installation.root, 'pending-update.json');
@@ -630,7 +642,7 @@ async function activatePreparedUpdate({prepared, installed, cli, cancelled, sele
       return {updated: true, version: cli.version, runtimeUpdated: true, runtimeVersion: runtime.version, runtimePid: replacement.pid, windowRestored, softwareRetention: collectSoftwareRetention()};
     } catch (error) {
       if (accepted) return {updated: true, version: cli.version, runtimeUpdated: true, runtimeVersion: runtime.version, runtimePid: launched.pid, recoveryMetadataPending: true};
-      // A candidate can be retired only through its own authenticated idle
+      // A candidate can be retired only through its own authenticated
       // handoff. Never kill an unproven process or start two profile owners.
       let candidateStopped = runtimeStopped(runtime);
       if (launched && !candidateStopped) {
@@ -717,10 +729,11 @@ async function prepareUninstall() {
   return unlock;
 }
 function ensureWorker(runtimePid) {
-  const value = initialize(); if (!value.automatic) return;
+  if (!settings().automatic) return;
   const stop = path.join(installation.root, 'updater-stop.json'); if (fs.existsSync(stop)) { privateJson(stop); fs.unlinkSync(stop); }
   const file = path.join(installation.root, 'updater-worker.json');
   if (fs.existsSync(file)) { const previous = privateJson(file); if (Number.isSafeInteger(previous.pid) && live(previous.pid)) return; fs.unlinkSync(file); }
+  const value = initialize(); if (!value.automatic) return;
   const script = path.join(packageDirectory(value.current.directory), 'src/update-worker.cjs'); installation.canonical(script);
   const env = {...process.env}; for (const key of Object.keys(env)) if (/^AGLIT_|^VITE_|^NODE_OPTIONS$|^NODE_PATH$|^ELECTRON_RUN_AS_NODE$/.test(key)) delete env[key];
   env.AGLIT_CLI_ENVIRONMENT = installation.environment.name;
