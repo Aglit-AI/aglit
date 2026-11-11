@@ -228,7 +228,12 @@ async function main() {
     });
   }
   if (!installation.development && state.running && ['status', 'ui', 'init'].includes(command)) updates.rememberStatus(state);
-  if (!installation.development && ['ui', 'init'].includes(command) && state.running) updates.ensureWorker(state.pid);
+  if (!installation.development && state.running) {
+    if (['ui', 'init'].includes(command)) updates.ensureWorker(state.pid);
+    else {
+      try { updates.ensureWorker(state.pid); } catch { /* An updater restart must not block the command. */ }
+    }
+  }
   const modelQuestion = interactive ? async text => {
     const prompt = createInterface({ input: process.stdin, output: process.stderr });
     try { return await prompt.question(text); } finally { prompt.close(); }

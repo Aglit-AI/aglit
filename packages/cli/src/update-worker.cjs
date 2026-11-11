@@ -27,7 +27,7 @@ async function main() {
       if (Date.now() >= nextCheck) {
         nextCheck = Date.now() + checkInterval;
         try {
-          const result = await updates.update();
+          const result = await updates.update({cliFirst: true});
           if (result.runtimePid && result.runtimePid !== expectedPid) { replacement = result.runtimePid; return; }
           if (result.updated) { replacement = expectedPid; return; }
           if (result.deferred) nextCheck = Date.now() + 60000;
