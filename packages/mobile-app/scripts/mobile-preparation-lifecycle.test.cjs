@@ -12,6 +12,7 @@ function writeStagingSource(output) {
     bundleId: 'ai.aglit.mobile.staging',
     javascriptSource: 'frozen-commit',
     sourceCommit: 'a'.repeat(40),
+    build: '435',
   }), { mode: 0o600 });
 }
 async function prepare(f, name) {
@@ -40,6 +41,35 @@ test('a closed consumer failure can preserve its evidence without blocking the n
   await prepare(f, 'rollback');
   await prepare(f, 'newest');
   assert.equal(fs.readFileSync(path.join(output, 'source/app.js'), 'utf8'), 'frozen source');
+});
+test('a sealed legacy iOS export releases its slot and retains the archive', async t => {
+  const f = fixture(t);
+  const parent = path.join(f.pipeline, 'mobile-staging-ios');
+  fs.mkdirSync(parent);
+  const output = path.join(parent, 'older');
+  const { execFileSync } = require('node:child_process');
+  execFileSync(process.execPath, ['-e', `
+    const fs = require('node:fs'), path = require('node:path');
+    const [pipelineRoot, output] = process.argv.slice(1);
+    const { createLifecycle } = require(${JSON.stringify(require.resolve('./mobile-preparation-lifecycle.cjs'))});
+    const life = createLifecycle({ pipelineRoot });
+    life.withPreparation(output, 'staging-ios', async () => (${writeStagingSource})(output));
+  `, f.pipeline, output]);
+  const ipa = path.join(output, 'export-recovery/AglitAI.ipa');
+  fs.mkdirSync(path.dirname(ipa));
+  fs.writeFileSync(ipa, 'test artifact', { mode: 0o600 });
+  const file = path.join(output, 'staging-build.json');
+  const receipt = {
+    kind: 'aglit-staging-ios-build-v1', bundleId: 'ai.aglit.mobile.staging',
+    build: '435', sourceCommit: 'b'.repeat(40), internalOnly: true, ipa, sha256: 'c'.repeat(64),
+  };
+  fs.writeFileSync(file, JSON.stringify(receipt), { mode: 0o600 });
+  await prepare(f, 'current');
+  await prepare(f, 'rollback');
+  await assert.rejects(prepare(f, 'newest'), /pool is full/);
+  fs.writeFileSync(file, JSON.stringify({ ...receipt, sourceCommit: 'a'.repeat(40) }));
+  await prepare(f, 'newest');
+  assert.equal(fs.readFileSync(ipa, 'utf8'), 'test artifact');
 });
 test('a changed authored source prevents retirement and does not cause an unbounded fourth slot',async t=>{const f=fixture(t),old=await prepare(f,'old');f.life.complete(old);fs.writeFileSync(path.join(old,'source/app.js'),'new authored work');for(const name of ['current','next']){const p=await prepare(f,name);f.life.complete(p);}assert.ok(fs.existsSync(old));await assert.rejects(prepare(f,'fourth'),/pool is full/);assert.equal(fs.readFileSync(path.join(old,'source/app.js'),'utf8'),'new authored work');});
 test('native and selected consumers protect old output instead of silently allocating another pool',async t=>{let protectedRoot;const f=fixture(t,{nativeInventory:p=>p!==protectedRoot}),old=await prepare(f,'old');protectedRoot=old;f.life.complete(old);for(const name of ['current','next']){const p=await prepare(f,name);f.life.complete(p);}assert.ok(fs.existsSync(old));await assert.rejects(prepare(f,'fourth'),/pool is full/);});
