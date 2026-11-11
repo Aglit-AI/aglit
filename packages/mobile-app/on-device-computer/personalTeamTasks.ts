@@ -85,6 +85,18 @@ export async function executePersonalTeamTask(input: Record<string, unknown>, de
     if (reply.success !== true || (conversation.id ?? conversation.sessionId ?? reply.sessionId) !== sessionId ||
         (conversation.employeeId ?? chat.employeeId) !== employeeId) throw new Error('Personal Team chat identity changed');
   };
+  const initializeApprovalChat = async () => {
+    assertTarget();
+    const initialized = await performVerifiedMobileDeviceRequest(initial.scopeId, targetId, {
+      method: 'POST', path: client.url(RuntimeApiEndpoint.INIT_SESSION, {}, { query: { deviceId: targetId } }),
+      body: { employeeId, remotelyInitiated: true, userInitiated: false, focus: false },
+    }, context);
+    assertTarget();
+    if (initialized.success !== true || !present(initialized.sessionId))
+      throw new Error('Task approval chat initialization has an unknown outcome. Inspect target history before retrying.');
+    await verifyChat(initialized.sessionId);
+    return initialized.sessionId;
+  };
   // Match the normal remote Tasks UI: task management has no unrelated caller chat.
   // The run's original persisted target chat is verified before returning its binding.
   let sessionId: string | undefined;
@@ -165,31 +177,9 @@ export async function executePersonalTeamTask(input: Record<string, unknown>, de
     return { ...base, tasks, has_more: result.hasMore, next_cursor: result.hasMore ? result.nextCursor : null, total_count: input.view === 'current_work' ? null : result.total, partial: false };
   }
   if (input.action === 'create_task') {
-    // Give approvals their own known chat, with this request's authenticated
-    // audience, instead of inheriting an arbitrary existing Project/chat.
-    const initialized = await performVerifiedMobileDeviceRequest(initial.scopeId, targetId, {
-      method: 'POST', path: client.url(RuntimeApiEndpoint.INIT_SESSION, {}, { query: { deviceId: targetId } }),
-      body: { employeeId, remotelyInitiated: true, userInitiated: false, focus: false },
-    }, context);
-    assertTarget();
-    if (initialized.success !== true || !present(initialized.sessionId))
-      throw new Error('Task approval chat initialization has an unknown outcome. Inspect target history before retrying.');
-    sessionId = initialized.sessionId;
-    await verifyChat(sessionId);
+    sessionId = await initializeApprovalChat();
     let createdTaskId: string | null = null, createdTaskSessionId: string | null = null;
     try {
-    // Agent-originated mutations need a durable chat for normal tool approval.
-    // A fresh target chat avoids inheriting an unrelated Project or audience.
-    assertTarget();
-    const initialized = await performVerifiedMobileDeviceRequest(initial.scopeId, targetId, {
-      method: 'POST', path: client.url(RuntimeApiEndpoint.INIT_SESSION, {}, { query: { deviceId: targetId } }),
-      body: { employeeId, remotelyInitiated: true, userInitiated: false, focus: false },
-    }, context);
-    assertTarget();
-    if (initialized.success !== true || !present(initialized.sessionId))
-      throw new Error('Target task chat initialization is unconfirmed. Inspect target chats before retrying.');
-    sessionId = initialized.sessionId;
-    await verifyChat(sessionId);
     const created = await call({ action: 'create', name: input.name,
       description: `${input.description}\n\n${input.delegation_message}`,
       ...(input.complexity ? { complexity: input.complexity } : {}), ...(input.priority ? { priority: input.priority } : {}),
@@ -236,18 +226,22 @@ export async function executePersonalTeamTask(input: Record<string, unknown>, de
   const existing = await readTask(String(input.task_id));
   if (input.action === 'run_task') {
     const originalSession = existing.task.chatSessionId;
-    if (!present(originalSession)) throw new Error('The existing task has no persisted chat; inspect it before starting');
-    await verifyChat(originalSession);
-    sessionId = originalSession;
+    if (present(originalSession)) {
+      await verifyChat(originalSession);
+      sessionId = originalSession;
+    } else {
+      // A task approved for creation may not have a chat until its first run.
+      sessionId = await initializeApprovalChat();
+    }
     let run: Record<string, unknown>;
     try { run = await call({ action: 'run', taskId: existing.taskId }, true); }
     catch (error) {
       const pending = error as { approvalPending?: boolean; approvalId?: unknown };
       if (!pending.approvalPending) throw error;
-      return { ...base, task_id: existing.taskId, session_id: originalSession,
-        approval_chat_session_id: originalSession, approval_id: pending.approvalId ?? null,
+      return { ...base, task_id: existing.taskId, session_id: sessionId,
+        approval_chat_session_id: sessionId, approval_id: pending.approvalId ?? null,
         state: 'approval_required', approval_pending: true, completion_pending: true, work_started: false,
-        next_action: 'Approve this exact run in the original task chat, then inspect the run receipt and get_run. Do not repeat run_task.' };
+        next_action: 'Approve this exact run in approval_chat_session_id, then inspect the run receipt and get_run. Do not repeat run_task.' };
     }
     if (run.action !== 'run' || run.taskId !== existing.taskId ||
         run.employeeId !== undefined && run.employeeId !== employeeId)
@@ -259,7 +253,7 @@ export async function executePersonalTeamTask(input: Record<string, unknown>, de
       const saved = await readTask(existing.taskId);
       if (saved.task.chatSessionId !== run.sessionId) throw new Error('Task run chat identity changed');
     }
-    return { ...base, task_id: existing.taskId, ticket_id: existing.task.ticketId, session_id: present(run.sessionId) ? run.sessionId : originalSession,
+    return { ...base, task_id: existing.taskId, ticket_id: existing.task.ticketId, session_id: present(run.sessionId) ? run.sessionId : (present(originalSession) ? originalSession : null),
       run_id: present(run.runId) ? run.runId : null, status: run.status, completion_pending: true };
   }
   if (input.action === 'get_task') {

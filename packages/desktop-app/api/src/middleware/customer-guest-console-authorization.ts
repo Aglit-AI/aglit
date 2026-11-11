@@ -257,13 +257,17 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
   if(params.toolExecutionId)approvals.add(params.toolExecutionId);
   if(operationId==='executeAgentTool'){
     const payload=req.body;
+    const employeeDirectoryRead=Boolean(installed) &&
+      payload?.params?.name==='p1_employee' && payload.params.arguments?.action==='list';
     if(!payload || Object.keys(payload).some(key=>!['jsonrpc','id','method','params','context','_meta','profiles'].includes(key)) ||
         payload.jsonrpc!=='2.0'||typeof payload.id!=='string'||payload.id.length>256||payload.method!=='tools/call'||
         !payload.params||Object.keys(payload.params).some(key=>!['name','arguments'].includes(key))||
         typeof payload.params.name!=='string'||payload.params.name.length>256||
-        (!['p1_task','p1_chat','p1_todo','p1_approvals','p1_system','p1_vm','p1_terminal','p1_file','p1_browser_use','p1_computer_use'].includes(payload.params.name))||
+        (!employeeDirectoryRead && !['p1_task','p1_chat','p1_todo','p1_approvals','p1_system','p1_vm','p1_terminal','p1_file','p1_browser_use','p1_computer_use'].includes(payload.params.name))||
         !payload.params.arguments||typeof payload.params.arguments!=='object'||Array.isArray(payload.params.arguments))throw Error('Closed native product tool input required');
     const toolAction=payload.params.arguments.action;
+    if(employeeDirectoryRead&&!validateGeneratedToolInput('p1_employee',payload.params.arguments).ok)
+      throw new CustomerGuestToolInputError();
     // VM control retains the original Host lease and canonical persisted chat;
     // harness hints below never grant another VM or session authority.
     const originalHostVmControl=(payload.params.name==='p1_vm'||payload.params.name==='p1_system'&&toolAction==='host_vm_control');

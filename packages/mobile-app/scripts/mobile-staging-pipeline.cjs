@@ -59,7 +59,13 @@ async function main(action){
  const git=(...a)=>execFileSync('git',a,{cwd:root,encoding:'utf8',timeout:20000}).trim();
  const context=validateContext(process.env,git('rev-parse','HEAD'));
  if(git('status','--porcelain','--untracked-files=no'))throw Error('Committed Pipeline source required');
- if(action==='build'&&!process.env.AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID){const r=spawnSync(process.execPath,[path.join(root,'scripts/deploy/with-heavy-deploy-lease.js'),'--label','mobile-staging-pipeline','--',process.execPath,__filename,action],{stdio:'inherit',env:process.env});if(r.status!==0)throw Object.assign(Error('Staging build admission failed'),{exitCode:r.status===75?75:1});return;}
+ if(action==='build'&&!process.env.AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID){
+  const retired=require('./mobile-preparation-lifecycle.cjs').createLifecycle().retire('staging-ios');
+  if(retired.length)console.log(`Retired ${retired.length} closed iOS preparations before disk admission`);
+  const r=spawnSync(process.execPath,[path.join(root,'scripts/deploy/with-heavy-deploy-lease.js'),'--label','mobile-staging-pipeline','--',process.execPath,__filename,action],{stdio:'inherit',env:process.env});
+  if(r.status!==0)throw Object.assign(Error('Staging build admission failed'),{exitCode:r.status===75?75:1});
+  return;
+ }
  const config=readPrivate(path.join(os.homedir(),'.aglit-ai/staging/mobile-ios-release.json'));
  if(Object.keys(config).sort().join(',')!=='registration,signing,version'||config.version!==1||![config.registration,config.signing].every(x=>typeof x==='string'&&path.isAbsolute(x)))throw Error('Closed original staging registration/signing configuration required');
  const {operatorConfigurationRoots,readOperatorFile}=require('../../../scripts/deploy/pipeline-operator-config.cjs');

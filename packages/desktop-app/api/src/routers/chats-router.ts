@@ -1,5 +1,5 @@
 import { getTaskDefinitionEmployeeId } from '../services/task/task-definition-contract';
-import { listNativeEmployeeConversations, hydrateNativeConversation, NativeHistoryAccessError } from '../services/provider/codex-session-history';
+import { listNativeEmployeeConversations, hydrateNativeConversation, isNativeHistoryDeliveryTarget, NativeHistoryAccessError } from '../services/provider/codex-session-history';
 import { assertNativeHistoryRequestAccess, isNativeHistoryIpcRequest, nativeHistoryRequestBinding, normalizeNativeHistorySelectors, projectNativeHistoryResponse } from '../middleware/native-history-routing';
 import { subscribeSessionEvents, sessionEventReplayState } from '../services/chat/chat-orchestrator-service';
 import { customerPhoneScope } from '../services/devices/customer-phone-scope';
@@ -1371,6 +1371,8 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
 
       const nativeScope = customerGuestConsoleReceipt(req);
       const selectedNative = nativeHistoryRequestBinding(req, sessionId);
+      const includeMessages = parseBooleanQuery('includeMessages', true);
+      const messageCursor = typeof req.query.messageCursor === 'string' ? req.query.messageCursor : undefined;
       let conversation = await chatHistoryService.getConversationById(
         sessionId,
         explicitEmployeeId,
@@ -1378,7 +1380,8 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           allowOwnedEmptySession: Boolean(selectedNative) || nativeScope?.canReadSession(
             sessionId, explicitEmployeeId ?? nativeScope.employeeId
           ) === true,
-          includeMessages: selectedNative ? false : parseBooleanQuery('includeMessages', true),
+          includeMessages: includeMessages && (!selectedNative ||
+            (!messageCursor && isNativeHistoryDeliveryTarget(selectedNative.scope, selectedNative.binding))),
           includeToolExecutions: parseBooleanQuery('includeToolExecutions', true),
           includeFullToolData: parseBooleanQuery('includeFullToolData', false),
           messageLimit: parsePositiveIntQuery('messageLimit') ?? 100,
@@ -1397,10 +1400,10 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       }
 
       conversation = await hydrateNativeConversation(storageManager, conversation, selectedNative, {
-        includeMessages: parseBooleanQuery('includeMessages', true),
+        includeMessages,
         messageLimit: parsePositiveIntQuery('messageLimit') ?? 100,
         messageOffset: parsePositiveIntQuery('messageOffset'),
-        messageCursor: typeof req.query.messageCursor === 'string' ? req.query.messageCursor : undefined,
+        messageCursor,
       });
       return sendTimedChatDetailResponse(res, sessionId, startedAtMs, conversation);
     } catch (error: any) {

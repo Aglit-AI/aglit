@@ -160,17 +160,13 @@ export function createNativePipelineExecutionAdapter(options: {
       const selector = { authorizationId: reference.authorizationId, receiptId: reference.receiptId };
       const receipt = validateReceipt(await request(current, 'receipts', selector), reference, current);
       if (receipt.id !== reference.receiptId) throw Error('Native pipeline receipt identity changed.');
-      const rawLog = await request(current, 'logs', selector);
-      if (typeof rawLog.available !== 'boolean' || typeof rawLog.complete !== 'boolean' ||
-          typeof rawLog.truncated !== 'boolean' || !Array.isArray(rawLog.chunks) || rawLog.chunks.length > 256 ||
-          rawLog.chunks.some(chunk => !chunk || typeof chunk !== 'object' || !Number.isSafeInteger(chunk.sequence) ||
-            chunk.sequence < 1 || !['stdout','stderr'].includes(chunk.stream) || typeof chunk.text !== 'string' || chunk.text.length > 4096))
-        throw Error('Native pipeline log observation could not be confirmed.');
-      const logSnapshot = { available: rawLog.available, complete: rawLog.complete, truncated: rawLog.truncated,
-        chunks: rawLog.chunks as {sequence:number;stream:'stdout'|'stderr';text:string}[] };
       const terminal = receipt.status === 'succeeded' || receipt.status === 'failed';
       const unstartedFailure = receipt.status === 'failed' && receipt.executionStarted === false;
-      const closed = receipt.closureConfirmed === true && (unstartedFailure || (receipt.kind === 'agent' ? Boolean(receipt.task?.taskId && receipt.task?.runId) : Number.isInteger(receipt.exitCode))) &&
+      // Native supervision can confirm a failed command closed after a signal
+      // without a numeric exit code. Successful commands still require exit 0.
+      const closedExecution = receipt.kind === 'agent' ? Boolean(receipt.task?.taskId && receipt.task?.runId) :
+        Number.isInteger(receipt.exitCode) || receipt.status === 'failed' && receipt.exitCode === undefined;
+      const closed = receipt.closureConfirmed === true && (unstartedFailure || closedExecution) &&
         typeof receipt.completedAt === 'string' && Number.isFinite(Date.parse(receipt.completedAt));
       if (closed && receipt.kind === 'command' && (receipt.status === 'succeeded' && receipt.exitCode !== 0 || receipt.status === 'failed' && receipt.exitCode === 0))
         throw Error('Native pipeline terminal receipt contradicts its actual exit outcome.');
@@ -179,13 +175,27 @@ export function createNativePipelineExecutionAdapter(options: {
         throw Error('Native pipeline return message could not be confirmed.');
       const status = receipt.status === 'interrupted' ? 'interrupted' :
         terminal && closed ? receipt.status : 'running';
+      let logSnapshot;
+      try {
+        const rawLog = await request(current, 'logs', selector);
+        if (typeof rawLog.available !== 'boolean' || typeof rawLog.complete !== 'boolean' ||
+            typeof rawLog.truncated !== 'boolean' || !Array.isArray(rawLog.chunks) || rawLog.chunks.length > 256 ||
+            rawLog.chunks.some(chunk => !chunk || typeof chunk !== 'object' || !Number.isSafeInteger(chunk.sequence) ||
+              chunk.sequence < 1 || !['stdout','stderr'].includes(chunk.stream) || typeof chunk.text !== 'string' || chunk.text.length > 4096))
+          throw Error('Native pipeline log observation could not be confirmed.');
+        logSnapshot = { available: rawLog.available, complete: rawLog.complete, truncated: rawLog.truncated,
+          chunks: rawLog.chunks as {sequence:number;stream:'stdout'|'stderr';text:string}[] };
+      } catch (error) {
+        // An authenticated terminal receipt is sufficient to settle the attempt.
+        if (!terminal || !closed) throw error;
+      }
       return { status, closureConfirmed: closed,
         ...((terminal||receipt.status==='interrupted')&&closed&&receipt.result ? {result:receipt.result} : {}),
         ...(unstartedFailure ? { error: 'Native destination admission failed before execution.' } : {}),
         ...(closed && receipt.kind === 'command' && Number.isInteger(receipt.exitCode) ? { exitCode: receipt.exitCode } : {}),
         ...(receipt.task ? { task: receipt.task } : {}),
         ...(closed && receipt.completedAt ? { completedAt: receipt.completedAt } : {}),
-        logSnapshot,
+        ...(logSnapshot ? {logSnapshot} : {}),
       };
     },
   };
