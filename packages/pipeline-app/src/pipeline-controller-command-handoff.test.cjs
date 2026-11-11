@@ -60,3 +60,49 @@ test('unknown original command remains held; reattachment does not fabricate clo
 test('native binding changes during parent observation deny commit',async()=>{
  const f=fixture();let service;try{const bridge=createControllerParentBridge({stateRoot:f.root});service=createDevicePipelineService({...bridge.options,controllerOwnershipTransfer:async input=>{const proof=await bridge.options.controllerOwnershipTransfer(input);const launch=JSON.parse(fs.readFileSync(f.launchPath));launch.configRevision='e'.repeat(64);write(f.launchPath,launch);return proof;}});await assert.rejects(service.resumeControllerAfterHandoff(f.receipt,f.binding),/Original admitted command handoff binding changed/);assert.equal(JSON.parse(fs.readFileSync(path.join(f.root,'state.json'))).controllerDrain.drainId,f.receipt.drainId);}finally{await service?.close();f.cleanup();}
 });
+
+test('restart recovers an exact closed external command without its previous parent handle', {
+ skip:process.platform!=='darwin',
+}, async () => {
+ const f=fixture();
+ const pipelineId='pipeline-external',runId=crypto.randomUUID(),id=crypto.randomUUID();
+ const authorizationId=crypto.randomUUID(),sourceCommit='a'.repeat(40),configRevision='b'.repeat(64);
+ const token=crypto.randomUUID(),parentCustodyReference=crypto.randomUUID();
+ const external=path.join(f.root,'external');
+ const attemptDirectory=path.join(external,'commands',id,crypto.randomUUID());
+ const receiptPath=path.join(attemptDirectory,'receipt.json'),launchPath=path.join(attemptDirectory,'launch.json');
+ const rowFile=path.join(external,'receipts',id+'.json');
+ const authorization={id:authorizationId,scopeKind:'owner-account',targetKeyFingerprint:'c'.repeat(64),ownerId:'fixture'};
+ const verified={fixture:'verified'},request={pipelineId,runId,sourceCommit,configRevision};
+ const row={id,authorizationId,verified,request,pipelineId,runId,sourceCommit,configRevision,
+  kind:'command',command:'build',executionStarted:true,status:'running',closureConfirmed:false,
+  token,parentCustodyReference,attemptDirectory};
+ const receipt={token,executionStarted:true,status:'failed',exitCode:1,closureConfirmed:true,completedAt:new Date().toISOString()};
+ const launch={token,runId,sourceCommit,configRevision,script:'build',receiptPath,stateDirectory:f.root};
+ const state={version:1,repositories:{},pipelines:{},controllerActivation:f.binding};
+ let service;
+ try{
+  write(path.join(f.root,'state.json'),state);
+  write(path.join(external,'index.json'),{version:1,authorizations:{[authorizationId]:authorization},requests:{},active:[id]});
+  write(rowFile,row);write(launchPath,launch);
+  const bridge=createControllerParentBridge({stateRoot:f.root});
+  service=createDevicePipelineService(bridge.options);
+  write(receiptPath,{...receipt,status:'running',closureConfirmed:false});
+  await assert.rejects(service.prepareControllerActivation(f.binding),/Original parent native lease/);
+  write(receiptPath,{...receipt,token:crypto.randomUUID()});
+  await assert.rejects(service.prepareControllerActivation(f.binding),/Original parent native lease/);
+  write(receiptPath,receipt);write(rowFile,{...row,custodyReleasePending:true});
+  await assert.rejects(service.prepareControllerActivation(f.binding),/Original parent native lease/);
+  write(rowFile,row);write(launchPath,{...launch,configRevision:'d'.repeat(64)});
+  await assert.rejects(service.prepareControllerActivation(f.binding),/Original parent native lease/);
+  write(launchPath,launch);
+  await service.prepareControllerActivation(f.binding);
+  assert.deepEqual((await service.getControllerActivation(f.binding)).binding,f.binding);
+  const result=await service.getExternalNodeReceipt(id,{...verified,authorizationId,
+   scopeKind:authorization.scopeKind,targetKeyFingerprint:authorization.targetKeyFingerprint,ownerId:authorization.ownerId});
+  assert.equal(result.status,'failed');
+  assert.equal(result.exitCode,1);
+  assert.equal(result.closureConfirmed,true);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(external,'index.json'))).active,[]);
+ }finally{await service?.close();f.cleanup();}
+});
