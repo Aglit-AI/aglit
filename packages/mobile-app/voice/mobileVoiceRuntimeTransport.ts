@@ -141,7 +141,9 @@ export function createMobileVoiceRuntimeTransport(dependencies: Dependencies) {
               throw failure('Invalid Voice answer.', 502);
             return { sdp: data.sdp };
           } catch (error) {
-            await stop().catch(() => {});
+            // Report the offer failure promptly. Cleanup remains idempotent
+            // and uses this offer's call ID even if another call starts.
+            void stop().catch(() => {});
             throw error;
           } finally {
             signal.removeEventListener('abort', cancel);

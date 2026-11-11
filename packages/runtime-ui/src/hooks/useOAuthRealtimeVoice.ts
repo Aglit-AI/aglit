@@ -113,12 +113,12 @@ export function useOAuthRealtimeVoice(
       const request = ++preferenceRequest.current;
       setError(null);
       setRecordingState('connecting');
+      // Chat refreshes can replace the settings callback without changing this call's scope.
       const preferenceIsCurrent = () =>
         request === preferenceRequest.current && !callbacks.current.disabled && !call.current &&
         callbacks.current.employeeId === starting.employeeId &&
         callbacks.current.sessionId === starting.sessionId &&
-        callbacks.current.runtimeDeviceId === starting.runtimeDeviceId &&
-        callbacks.current.resolveProviderSettings === starting.resolveProviderSettings;
+        callbacks.current.runtimeDeviceId === starting.runtimeDeviceId;
       let providerSettings = starting.providerSettings;
       if (starting.resolveProviderSettings) {
         resolvingPreference.current = true;
@@ -220,6 +220,7 @@ export function useOAuthRealtimeVoice(
             employeeId: callbacks.current.employeeId,
             sessionId,
             voice,
+            title: starting.agentName,
             // The native shell selects the remote device; deviceId here is a microphone ID.
           });
         } else {

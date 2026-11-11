@@ -4,6 +4,8 @@ import { isHostDesktopStream } from '../components/chat/live-stream/hostDesktopS
 import { EmployeeStreamThumbnail } from '../components/aglit/EmployeeStreamThumbnail';
 import { useCodexVoiceAvailability } from '../hooks/useCodexVoiceAvailability';
 import { isMobileNativeRuntimeView, isPrivateNativeRuntimeView, mobileNativeRuntimeBridge, mobileNativeRuntimeDeviceId, mobileNativeRuntimeVoiceAvailable } from '../api/private-native-runtime';
+import { reportDevVoice } from '../utils/devVoiceDiagnostics';
+import { getMobileVoiceLaunchScope, rememberMobileVoiceLaunch } from '../utils/mobileVoiceLaunch';
 import { resolvedRemoteAssistantId } from '../utils/remoteAssistantReadiness';
 import { ActivityStreamDialog } from '@/components/chat/dialog/ActivityStreamDialog';
 import { openStreamAuditTarget } from '@/components/chat/multi-chat/streamAuditNavigation';
@@ -1573,24 +1575,33 @@ export const NewChatPage = React.memo(function NewChatPage() {
     if (!isPrivateNativeRuntimeView() && (!isRemoteScopedPage || remoteScopeAuthReady))
       void useProviderSettingsStore.getState().refresh().catch(() => {});
   }, [isRemoteScopedPage, remoteScopeAuthReady, effectiveRemoteDeviceId]);
-  const [resolvedVoiceProvider, setResolvedVoiceProvider] = React.useState<string | null | undefined>(undefined);
+  const voiceSettingsScope = JSON.stringify([sessionLaunchEmployeeId, effectiveRemoteDeviceId, remoteScopeAuthReady]);
+  const [voiceSettings, setVoiceSettings] = React.useState<{
+    scope: string;
+    settings: ApiAgent['providerSettings'];
+  }>();
   React.useEffect(() => {
-    setResolvedVoiceProvider(undefined);
-    if (nativeAgent) {
-      setResolvedVoiceProvider(nativeAgent.providerSettings?.chatProvider ?? null);
-      return;
-    }
+    if (nativeAgent) return;
     if (!sessionLaunchEmployeeId || (isRemoteScopedPage && !remoteScopeAuthReady)) return;
     let cancelled = false;
     void runtimeAPI.getAgent(sessionLaunchEmployeeId).then(agent => {
-      if (!cancelled) setResolvedVoiceProvider(agent?.providerSettings?.chatProvider ?? null);
+      if (!cancelled) setVoiceSettings({
+        scope: voiceSettingsScope,
+        settings: agent?.providerSettings,
+      });
     }).catch(() => {});
     return () => { cancelled = true; };
-  }, [nativeAgent, sessionLaunchEmployeeId, effectiveRemoteDeviceId, isRemoteScopedPage, remoteScopeAuthReady]);
+  }, [nativeAgent, sessionLaunchEmployeeId, voiceSettingsScope, isRemoteScopedPage, remoteScopeAuthReady]);
+  const scopedVoiceSettings = voiceSettings?.scope === voiceSettingsScope ? voiceSettings : undefined;
+  const currentVoiceSettings = nativeAgent ? nativeAgent.providerSettings : scopedVoiceSettings?.settings;
+  const resolvedVoiceProvider: string | null | undefined = nativeAgent || scopedVoiceSettings
+    ? currentVoiceSettings?.chatProvider ?? null
+    : undefined;
   const composerVoiceAvailable = useCodexVoiceAvailability(
     resolvedVoiceProvider === null || resolvedVoiceProvider === 'system' ? systemVoiceProvider : resolvedVoiceProvider,
     mobileNativeRuntimeVoiceAvailable(),
-    sessionLaunchEmployeeId
+    sessionLaunchEmployeeId,
+    currentVoiceSettings?.chatEndpointId
   );
   React.useEffect(() => {
     // Load the existing chat and card renderer while the user is on the composer,
@@ -4317,14 +4328,19 @@ export const NewChatPage = React.memo(function NewChatPage() {
 
   const handleStartVoice = React.useCallback(
     async (transcript: string) => {
-
+        const mobileLaunch = composerVoiceAvailable ? getMobileVoiceLaunchScope(sessionLaunchEmployeeId) : undefined;
         setLaunchingVoice(true);
         try {
+          reportDevVoice('new-chat-tap', { nativeLaunch: Boolean(mobileLaunch) });
           void loadRemoteChatPage().catch(() => {});
           const voiceSessionId = await createSession();
           if (!voiceSessionId) return;
+          reportDevVoice('new-chat-session-ready');
           const voiceEmployeeId =
             getCreatedSessionEmployeeId(voiceSessionId, sessionLaunchEmployeeId || employeeId) || employeeId;
+          if (mobileLaunch?.employeeId === voiceEmployeeId) {
+            rememberMobileVoiceLaunch(mobileLaunch, voiceSessionId, currentVoiceSettings ?? undefined);
+          }
           markOptimisticRemoteSessionActive(voiceSessionId, voiceEmployeeId, agentDisplayName);
           openChatViewForSession(voiceSessionId, { mode: 'voice', employeeId: voiceEmployeeId });
           const voiceModeResult = await runtimeAPI.updateVoiceMode(
@@ -4355,6 +4371,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
       agentDisplayName,
 
       createSession,
+      composerVoiceAvailable,
+      currentVoiceSettings,
       getCreatedSessionEmployeeId,
       sessionLaunchEmployeeId,
       showError,
