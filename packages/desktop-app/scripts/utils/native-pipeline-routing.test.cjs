@@ -41,6 +41,16 @@ test('a later queued request does not interrupt the original source preparation'
  assert.equal(receipt.closureConfirmed,true);
  assert.equal(receipt.executionStarted,false);
  assert.equal((await service.getExternalNodeReceipt(second.id,{...owner,authorizationId:grant.id})).status,'preparing');
+ const file='/fixture/external/receipts/'+second.id+'.json';
+ const interrupted={...files.get(file),status:'interrupted',reason:'Original external target source custody changed',
+  preparationStartedAt:'2026-11-11T17:00:00Z',completedAt:'2026-11-11T17:00:01Z',closureConfirmed:false};
+ files.set(file,{...interrupted,parentCustodyReference:'unattached-parent'});
+ assert.equal((await service.getExternalNodeReceipt(second.id,{...owner,authorizationId:grant.id})).closureConfirmed,false);
+ files.set(file,interrupted);
+ const recovered=await service.getExternalNodeReceipt(second.id,{...owner,authorizationId:grant.id});
+ assert.equal(recovered.status,'failed');
+ assert.equal(recovered.closureConfirmed,true);
+ assert.equal(recovered.executionStarted,false);
 });
 test('receipt polling survives re-saving the same binding and rejects a changed authorization', async () => {
  const binding = { authorizationId: '33333333-3333-4333-8333-333333333333', sourceDeviceId: source, targetDeviceId: target,

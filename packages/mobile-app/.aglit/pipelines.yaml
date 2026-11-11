@@ -76,6 +76,7 @@ stages:
       ios:
         - id: build
           name: Build
+          enabledByDefault: false
           command: build:ios
           runner:
             platform: darwin
