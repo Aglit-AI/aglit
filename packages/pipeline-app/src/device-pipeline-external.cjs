@@ -1,5 +1,6 @@
 'use strict';
 const {resolveCommandContext}=require('./device-pipeline-execution-context.cjs');
+const {sourceCustodyChanged,isClosedSourcePreflight}=require('./device-pipeline-source-preflight.cjs');
 // A target-owned authorization admits one frozen source attempt. This module
 // never registers an autonomous repository or interprets a remote shell string.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
@@ -12,7 +13,6 @@ const hex=/^[a-f0-9]{64}$/,device=/^(?:[a-f0-9]{16}|[a-f0-9]{8}(?:-[a-f0-9]{4}){
 const sha=value=>crypto.createHash('sha256').update(value).digest('hex');
 const copy=value=>JSON.parse(JSON.stringify(value));
 const instant=()=>new Date().toISOString();
-const sourceCustodyChanged='Original external target source custody changed';
 function closed(value,keys){if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(key=>!keys.includes(key)))throw Error('Invalid native pipeline input');}
 function validScope(value){return value.scopeKind==='owner-account'&&value.workspaceId===undefined&&hex.test(value.targetKeyFingerprint||'')&&typeof value.ownerId==='string'&&value.ownerId.length>0&&value.ownerId.length<=256&&!/[\x00-\x1f\x7f]/.test(value.ownerId);}
 function createExternalNodeService(deps,options){
@@ -119,8 +119,7 @@ function createExternalNodeService(deps,options){
   async function observe(row){
     // Older runners recorded this joined source-preparation check as uncertain.
     // It precedes creation of the command attempt and any native execution.
-    if(row.status==='interrupted'&&row.reason===sourceCustodyChanged&&row.executionStarted===false&&
-      row.preparationStartedAt&&row.completedAt&&!row.attemptDirectory&&!row.token&&!row.task&&!row.hostExecution&&
+    if(row.status==='interrupted'&&isClosedSourcePreflight(row)&&
       (!row.parentCustodyReference||held.has(row.id))){
       row.status='failed';row.closureConfirmed=true;saveRow(row);
       if(await releaseParentCustody(row)){index.active=index.active.filter(id=>id!==row.id);save();}
