@@ -106,27 +106,36 @@ const BROWSER_ACCOUNT_BOOTSTRAP_SOURCE = String.raw`function(config) {
 
 /** Runs only in the exact admitted top document. Capture the video layer, not the WebView bitmap. */
 const CAPTURE_CONSOLE_VIDEO_SOURCE = String.raw`function(id, expected) {
-  const url = new URL(location.href);
-  url.searchParams.sort();
-  if (url.href !== expected) return;
-  const channel = window.aglitNativeAccount || window.webkit?.messageHandlers?.aglitNativeAccount;
-  const video = document.querySelector(
-    '[data-aglit-stream-fullscreen="true"] video[data-testid^="webrtc-live-stream-video"]'
-  );
-  if (!channel || !video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) return;
-  const scale = Math.min(1, 640 / Math.max(video.videoWidth, video.videoHeight));
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.max(2, Math.round(video.videoWidth * scale));
-  canvas.height = Math.max(2, Math.round(video.videoHeight * scale));
-  const context = canvas.getContext('2d');
-  if (!context) return;
-  context.drawImage(video, 0, 0, canvas.width, canvas.height);
-  const base64 = canvas.toDataURL('image/jpeg', 0.8).split(',')[1];
-  channel.postMessage(JSON.stringify({
-    version: 1, scope_id: window.__AGLIT_BROWSER_NATIVE_SCOPE__,
-    document_id: window.__AGLIT_BROWSER_NATIVE_DOCUMENT__,
-    message: { type: 'browserVideoPreview', id, base64, width: canvas.width, height: canvas.height },
-  }));
+  const deadline = Date.now() + 8000;
+  function capture() {
+    const url = new URL(location.href);
+    if (url.origin !== expected.origin || url.pathname !== expected.path ||
+        url.searchParams.get('employeeId') !== expected.employee ||
+        url.searchParams.get('registeredDeviceId') !== expected.device ||
+        url.searchParams.get('desktopFullscreen') !== '1') return;
+    const channel = window.aglitNativeAccount || window.webkit?.messageHandlers?.aglitNativeAccount;
+    const video = document.querySelector(
+      '[data-aglit-stream-fullscreen="true"] video[data-testid^="webrtc-live-stream-video"]'
+    );
+    if (!channel || !video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) {
+      if (Date.now() < deadline) setTimeout(capture, 200);
+      return;
+    }
+    const scale = Math.min(1, 640 / Math.max(video.videoWidth, video.videoHeight));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(2, Math.round(video.videoWidth * scale));
+    canvas.height = Math.max(2, Math.round(video.videoHeight * scale));
+    const context = canvas.getContext('2d');
+    if (!context) return;
+    context.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const base64 = canvas.toDataURL('image/jpeg', 0.8).split(',')[1];
+    channel.postMessage(JSON.stringify({
+      version: 1, scope_id: window.__AGLIT_BROWSER_NATIVE_SCOPE__,
+      document_id: window.__AGLIT_BROWSER_NATIVE_DOCUMENT__,
+      message: { type: 'browserVideoPreview', id, base64, width: canvas.width, height: canvas.height },
+    }));
+  }
+  capture();
 }`;
 
 /** One native account generation; each tab/document has a separate response lifetime. */
@@ -147,7 +156,7 @@ export function createBrowserNativeSessionBridge(options: Options) {
   function makeTab(tabId: string) {
     const scopeId = 'browser-' + Crypto.randomUUID();
     let documentId = '', viewId = '', generation = -1, target: string | null = null, closed = false, owners = 0;
-    let preview: { id: string; url: string; finish(frame?: MobileDesktopSnapshot): void } | undefined;
+    let preview: { id: string; finish(frame?: MobileDesktopSnapshot): void } | undefined;
     const close = () => { closed = true; preview?.finish(); tabs.delete(tabId); };
     const active = () => { if (closed) throw new Error('Native browser tab closed'); return current(); };
     const crypto = createMobileNativeCrypto(() => {
@@ -192,10 +201,12 @@ export function createBrowserNativeSessionBridge(options: Options) {
       captureVideo(url: string, inject: (scope: string, view: string, generation: number, document: string, script: string) => Promise<void>) {
         const context = active();
         const page = new URL(url);
+        const employee = page.searchParams.get('employeeId');
+        const device = page.searchParams.get('registeredDeviceId');
         if (preview || !documentId || !target || !context.deviceIds.includes(target) ||
-            page.origin !== options.origin || !page.pathname.startsWith('/devices/' + encodeURIComponent(target) + '/chats') ||
-            page.searchParams.get('desktopFullscreen') !== '1' || !page.searchParams.get('registeredDeviceId')) return;
-        page.searchParams.sort();
+            page.origin !== options.origin || page.pathname !== '/devices/' + encodeURIComponent(target) + '/chats' ||
+            page.searchParams.get('desktopFullscreen') !== '1' || !employee || !device) return;
+        const expected = { origin: page.origin, path: page.pathname, employee, device };
         const id = Crypto.randomUUID();
         const document = documentId;
         return new Promise<MobileDesktopSnapshot | undefined>(resolve => {
@@ -204,10 +215,10 @@ export function createBrowserNativeSessionBridge(options: Options) {
             if (preview?.id === id) preview = undefined;
             resolve(frame);
           };
-          const timer = setTimeout(finish, 750);
-          preview = { id, url: page.href, finish };
+          const timer = setTimeout(finish, 9000);
+          preview = { id, finish };
           const script = 'if(window.__AGLIT_BROWSER_NATIVE_DOCUMENT__===' + JSON.stringify(document) +
-            '){(' + CAPTURE_CONSOLE_VIDEO_SOURCE + ')(' + JSON.stringify(id) + ',' + JSON.stringify(page.href) + ')};true;';
+            '){(' + CAPTURE_CONSOLE_VIDEO_SOURCE + ')(' + JSON.stringify(id) + ',' + JSON.stringify(expected) + ')};true;';
           void inject(scopeId, viewId, generation, document, script).catch(() => finish());
         });
       },
@@ -228,9 +239,9 @@ export function createBrowserNativeSessionBridge(options: Options) {
         if (event.view_id !== viewId || event.page_generation !== generation || envelope.document_id !== documentId)
           throw new Error('Stale native browser document');
         if (message.type === 'browserVideoPreview') {
-          const url = new URL(event.url);
-          url.searchParams.sort();
-          if (preview && preview.id === message.id && preview.url === url.href)
+          // Native validated the origin and exact document above. The injected
+          // request binds the route at capture time, including SPA navigation.
+          if (preview && preview.id === message.id)
             preview.finish({ base64: message.base64, width: message.width, height: message.height, mimeType: 'image/jpeg' });
           return;
         }
