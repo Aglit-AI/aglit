@@ -24,7 +24,7 @@ function harness({offline=false,changeAccount=false}={}) {
   const module={exports:{}};
   const filename=path.join(__dirname,'employeeTool.ts');
   vm.runInNewContext(esbuild.transformSync(fs.readFileSync(filename,'utf8'),{loader:'ts',format:'cjs',target:'es2022'}).code,
-    {module,exports:module.exports,require:name=>{if(Object.hasOwn(imports,name))return imports[name];throw Error(name);},AbortSignal,console}, {filename});
+    {module,exports:module.exports,require:name=>{if(Object.hasOwn(imports,name))return imports[name];throw Error(name);},AbortController,setTimeout,clearTimeout,console}, {filename});
   const tool=module.exports.createMobileEmployeeTool(()=>context,()=>[{id:'device',name:'Eglit'},{id:'ungranted',name:'Other'}],async(...args)=>{sessions.push(args);});
   return {tool,calls,sessions};
 }

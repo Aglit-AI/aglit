@@ -113,8 +113,12 @@ export function createMobileEmployeeTool(
       const metadata = { riskScore: 0, toolReason: 'Read team device context' };
       for (let offset = 0; offset < owners.length; offset += 4) {
         await Promise.all(owners.slice(offset, offset + 4).map(async owner => {
-          const timeout = AbortSignal.timeout(5000);
-          const ownedSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+          const controller = new AbortController();
+          const cancel = () => controller.abort();
+          const timer = setTimeout(cancel, 5000);
+          signal?.addEventListener('abort', cancel, { once: true });
+          if (signal?.aborted) cancel();
+          const ownedSignal = controller.signal;
           try {
             // Noninteractive discovery uses the existing verified pairing. It
             // must never open login/approval UI during provider initialization.
@@ -127,9 +131,12 @@ export function createMobileEmployeeTool(
             employees.push({ employee_id: identity.employeeId, device_id: owner.id, name: owner.name, devices: entry.devices });
             if (inventory.partial === true) unavailable.push({ device_id: owner.id, employee_id: identity.employeeId, employee_name: owner.name });
           } catch {
-            signal?.throwIfAborted();
+            if (signal?.aborted) throw new Error('Employee identity request cancelled');
             employees.push({ device_id: owner.id, name: owner.name, devices: [] });
             unavailable.push({ device_id: owner.id, employee_name: owner.name });
+          } finally {
+            clearTimeout(timer);
+            signal?.removeEventListener('abort', cancel);
           }
         }));
       }
@@ -155,7 +162,9 @@ export function createMobileEmployeeTool(
       const managed = roster().filter(entry => entry.teamKind !== 'personal' && entry.teamId && initial.deviceIds.includes(entry.id));
       if (new Set(managed.map(entry=>entry.teamId)).size !== 1 || !managed.length) return null;
       const target = managed[0];
-      const signal = AbortSignal.timeout(5000);
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      const { signal } = controller;
       try {
         await ensureSession(target.id,signal,false);
         const client = createRuntimeApiClient({baseUrl:initial.runtimeBaseUrl,context:'remote'});
@@ -165,6 +174,7 @@ export function createMobileEmployeeTool(
             typeof reply.ticketId !== 'string' || !/^[A-Z][A-Z0-9]*-[1-9][0-9]*$/.test(reply.ticketId)) return null;
         return reply.ticketId;
       } catch { return null; }
+      finally { clearTimeout(timer); }
     },
     ssh,
     sharedModels: createMobileSharedCodexModels(getContext, roster, ensureSession),

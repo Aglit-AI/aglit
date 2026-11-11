@@ -35,6 +35,16 @@ function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, author
   employeeToolRef.current = employeeTool;
   const employeeToolProxy = useRef<Props['employeeTool']>(undefined);
   if (employeeTool && !employeeToolProxy.current) employeeToolProxy.current = {
+    promptContext(signal) {
+      const current = employeeToolRef.current;
+      if (!current) throw new Error('Employee account unavailable');
+      return current.promptContext(signal);
+    },
+    executePipeline(deviceId, body, signal) {
+      const current = employeeToolRef.current;
+      if (!current) throw new Error('Employee account unavailable');
+      return current.executePipeline(deviceId, body, signal);
+    },
     inspectEmployee(deviceId) {
       const current = employeeToolRef.current;
       if (!current) throw new Error('Employee account unavailable');
@@ -58,10 +68,10 @@ function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, author
       if (!current) throw new Error('Employee communication unavailable');
       return current.projectSync;
     },
-    ensureSession(deviceId, signal) {
+    ensureSession(deviceId, signal, interactive, forceRefresh) {
       const current = employeeToolRef.current;
       if (!current) throw new Error('Employee account unavailable');
-      return current.ensureSession(deviceId, signal);
+      return current.ensureSession(deviceId, signal, interactive, forceRefresh);
     },
     execute(input, signal, metadata) {
       const current = employeeToolRef.current;
