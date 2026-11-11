@@ -18,6 +18,7 @@ export function RemoteSecurityCodeContent({challenge,onApprove,onCopy,onCancel,s
  const client=clientLabel && normalize(clientLabel)!==normalize(device)
    ? (clientParts && normalize(clientParts[0])===normalize(device) ? clientParts.slice(1).join(' · ') : clientLabel)
    : null;
+ const requestedAt=new Date(challenge.createdAt);
  return (
           <div className={standalone ? "flex min-h-0 flex-1 flex-col gap-6" : "space-y-6"}>
             <p className="text-sm text-neutral-600 leading-relaxed">
@@ -55,6 +56,14 @@ export function RemoteSecurityCodeContent({challenge,onApprove,onCopy,onCancel,s
                   </span>
                 </p>
               ) : null}
+              {Number.isFinite(requestedAt.getTime()) && (
+                <p>
+                  Requested at{' '}
+                  <time dateTime={challenge.createdAt} className="font-medium text-neutral-900">
+                    {requestedAt.toLocaleTimeString([], {hour:'numeric', minute:'2-digit', second:'2-digit'})}
+                  </time>
+                </p>
+              )}
             </div>
             {error && <p role="alert" className="text-xs text-red-600">{error}</p>}
             <div className={`flex ${standalone ? 'mt-auto shrink-0 justify-end' : 'justify-end'} gap-3 pt-4 border-t border-neutral-200`}>
