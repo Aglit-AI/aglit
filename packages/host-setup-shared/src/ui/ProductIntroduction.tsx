@@ -17,8 +17,8 @@ export function ProductIntroduction({ variant = 'app', actions, preview, details
     <section className="aglit-intro-hero" aria-label="About Aglit device control">
       <div className="aglit-intro-copy">
         {variant === 'marketing' ? <div className="aglit-intro-kicker">AGLIT / AGENTIC DEV SWARMS</div> : null}
-        <h1 className="aglit-intro-title">{productCopy.headline}</h1>
-        <p className="aglit-intro-description">{productIntro.description}</p>
+        <h1 className="aglit-intro-title">{variant === 'marketing' ? productIntro.marketingHeadline : productCopy.headline}</h1>
+        <p className="aglit-intro-description">{variant === 'marketing' ? productIntro.marketingDescription : productIntro.description}</p>
         <div className="aglit-intro-actions">{actions}</div>
         {variant !== 'marketing' ? <div className="aglit-intro-personal"><p>{releasePolicy.paidAccessEnabled ? productIntro.personalPlanNotice : productIntro.freeReleaseNotice}</p><p>{productIntro.supportLabel} <a href={`mailto:${productIntro.supportEmail}`}>{productIntro.supportEmail}</a>.</p></div> : null}
       </div>

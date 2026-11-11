@@ -4,6 +4,7 @@ import { NativeAppLinkHandoff } from '../../runtime-ui/src/components/NativeAppL
 import { nativeAppRouteLink } from '../../runtime-ui/src/utils/nativeAppLinks';
 import { useState } from 'react';
 import productCopy from '../../types/src/product-copy.json';
+import productIntro from '../../host-setup-shared/src/ui/product-intro-copy.json';
 import {getCustomerLocalSetupBridge} from '../../host-setup-shared/src/ui/customerSetupBridge';
 import { type ComponentProps, Suspense, lazy, useEffect, useMemo } from 'react';
 import { Route, BrowserRouter as Router, Routes, useLocation } from 'react-router-dom';
@@ -50,8 +51,7 @@ const DownloadPage = lazy(() =>
 );
 const SubscriptionSuccessPage = lazy(() => import('./pages/SubscriptionSuccessPage'));
 
-const HOME_DESCRIPTION =
-  `${productCopy.headline} with Aglit AI. Run agents across enrolled devices and take control with scoped permissions.`;
+const HOME_DESCRIPTION = productIntro.marketingDescription;
 const HOME_CANONICAL_URL = `${HOME_ORIGIN}/`;
 const HOME_OG_IMAGE = `${HOME_ORIGIN}/logo.png`;
 const APP_CANONICAL_BASE_URL = APP_ORIGIN;
@@ -463,7 +463,7 @@ function SeoListener() {
   if (path.startsWith('/oauth/callback') || path === '/auth/apple/callback') {
     return (
       <LocalizedSeoHead
-        title={`Aglit AI | ${productCopy.headline}`}
+        title={`Aglit AI | ${productIntro.marketingHeadline}`}
         description={HOME_DESCRIPTION}
         canonicalUrl={HOME_CANONICAL_URL}
         robots="noindex, nofollow"
@@ -474,7 +474,7 @@ function SeoListener() {
 
   return (
     <LocalizedSeoHead
-      title={`Aglit AI | ${productCopy.headline}`}
+      title={`Aglit AI | ${productIntro.marketingHeadline}`}
       description={HOME_DESCRIPTION}
       canonicalUrl={HOME_CANONICAL_URL}
       keywords={t('webApp.seo.home.keywords')}

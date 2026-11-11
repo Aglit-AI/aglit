@@ -241,7 +241,7 @@ export const Dialog = memo(function Dialog({
       ? RESPONSIVE_OVERLAY_BACKDROP_CLASS
       : variant === 'floating-window'
         ? 'bg-black/40 backdrop-blur-none'
-        : 'bg-transparent backdrop-blur-none';
+        : 'bg-black/20 backdrop-blur-none';
 
   const overlayPadding =
     overlayPaddingClassName ??
