@@ -189,7 +189,10 @@ function createLifecycle(options={}) {
   }return result;
  }
  function begin(output,kind){destination(output);return locked(kind,dir=>{retire(dir,kind);const rows=records(dir,kind),materialized=rows.filter(({r})=>{
-  if(r.status==='consumer-trimmed'&&!r.generatedSource)return false;
+  if(r.status==='consumer-trimmed')return false;
+  // A closed failed build may still need its files for diagnosis. Count its
+  // bytes against the disk budget, rather than reserving a build slot.
+  if(r.status==='consumer-failed'&&closedPid(r.ownerPid))return false;
   return fs.existsSync(r.output)||['preparing','prepared'].includes(r.status);
  });if(materialized.length>=3)throw Error('Mobile preparation pool is full: reconcile its current/rollback/pending inputs before allocating another source');if(fs.existsSync(output))throw Error('Existing preparation must be reused or reconciled, never overwritten');const file=path.join(dir,id(output)+'.json');if(fs.existsSync(file))throw Error('An original preparation record already owns this output');const r={kind:'aglit-mobile-preparation-v1',pool:kind,id:id(output),output,status:'preparing',createdAt:Date.now(),ownerPid:process.pid};write(file,r);return {file,r};});}
  function prepared(handle,status){return locked(handle.r.pool,()=>{

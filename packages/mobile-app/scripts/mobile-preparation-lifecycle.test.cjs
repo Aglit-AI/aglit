@@ -1,9 +1,46 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {createLifecycle}=require('./mobile-preparation-lifecycle.cjs');
 function fixture(t,more={}){const pipeline=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'mobile-preparation-')));t.after(()=>fs.rmSync(pipeline,{recursive:true,force:true}));return {pipeline,life:createLifecycle({pipelineRoot:pipeline,nativeInventory:()=>true,isPinned:()=>false,...more})};}
-async function prepare(f,name){const output=path.join(f.pipeline,name);await f.life.withPreparation(output,'staging-ios',async()=>{fs.mkdirSync(path.join(output,'source'),{recursive:true});fs.writeFileSync(path.join(output,'source/app.js'),'frozen source');fs.mkdirSync(path.join(output,'source/node_modules'));fs.writeFileSync(path.join(output,'source/node_modules/dependency.js'),'disposable dependency');});return output;}
+function writeStagingSource(output) {
+  fs.mkdirSync(path.join(output, 'source/node_modules'), { recursive: true });
+  fs.writeFileSync(path.join(output, 'source/app.js'), 'frozen source');
+  fs.writeFileSync(path.join(output, 'source/node_modules/dependency.js'), 'disposable dependency');
+  fs.writeFileSync(path.join(output, 'staging.env'), '', { mode: 0o600 });
+  fs.writeFileSync(path.join(output, 'staging-client.json'), JSON.stringify({
+    kind: 'aglit-isolated-staging-client-v1',
+    platform: 'ios',
+    bundleId: 'ai.aglit.mobile.staging',
+    javascriptSource: 'frozen-commit',
+    sourceCommit: 'a'.repeat(40),
+  }), { mode: 0o600 });
+}
+async function prepare(f, name) {
+  const output = path.join(f.pipeline, name);
+  await f.life.withPreparation(output, 'staging-ios', async () => writeStagingSource(output));
+  return output;
+}
 test('successful replacements retain only current and rollback, retiring source and dependencies together',async t=>{const f=fixture(t),outputs=[];for(let i=0;i<5;i++){const output=await prepare(f,'output'+i);fs.writeFileSync(path.join(output,'staging-build.json'),'{}');f.life.complete(output);outputs.push(output);}assert.deepEqual(outputs.map(p=>fs.existsSync(p)),[false,false,false,true,true]);assert.ok(fs.existsSync(path.join(f.pipeline,'cache/mobile-preparations/staging-ios')));});
 test('three unresolved preparations refuse another allocation',async t=>{const f=fixture(t);for(let i=0;i<3;i++)await prepare(f,'pending'+i);await assert.rejects(prepare(f,'fourth'),/pool is full/);assert.equal(fs.existsSync(path.join(f.pipeline,'fourth')),false);});
+test('a closed consumer failure can preserve its evidence without blocking the next build', async t => {
+  const f = fixture(t);
+  const parent = path.join(f.pipeline, 'mobile-staging-ios');
+  fs.mkdirSync(parent);
+  const output = path.join(parent, 'failed');
+  const { execFileSync } = require('node:child_process');
+  const result = execFileSync(process.execPath, ['-e', `
+    const fs = require('node:fs'), path = require('node:path');
+    const [pipelineRoot, output] = process.argv.slice(1);
+    const { createLifecycle } = require(${JSON.stringify(require.resolve('./mobile-preparation-lifecycle.cjs'))});
+    const life = createLifecycle({ pipelineRoot, nativeInventory: () => true, isPinned: () => false });
+    life.withPreparation(output, 'staging-ios', async () => (${writeStagingSource})(output))
+      .then(() => console.log(JSON.stringify(life.failConsumer(output, 'staging-ios'))));
+  `, f.pipeline, output], { encoding: 'utf8' });
+  assert.deepEqual(JSON.parse(result), { consumerFailureRecorded: true });
+  await prepare(f, 'current');
+  await prepare(f, 'rollback');
+  await prepare(f, 'newest');
+  assert.equal(fs.readFileSync(path.join(output, 'source/app.js'), 'utf8'), 'frozen source');
+});
 test('a changed authored source prevents retirement and does not cause an unbounded fourth slot',async t=>{const f=fixture(t),old=await prepare(f,'old');f.life.complete(old);fs.writeFileSync(path.join(old,'source/app.js'),'new authored work');for(const name of ['current','next']){const p=await prepare(f,name);f.life.complete(p);}assert.ok(fs.existsSync(old));await assert.rejects(prepare(f,'fourth'),/pool is full/);assert.equal(fs.readFileSync(path.join(old,'source/app.js'),'utf8'),'new authored work');});
 test('native and selected consumers protect old output instead of silently allocating another pool',async t=>{let protectedRoot;const f=fixture(t,{nativeInventory:p=>p!==protectedRoot}),old=await prepare(f,'old');protectedRoot=old;f.life.complete(old);for(const name of ['current','next']){const p=await prepare(f,name);f.life.complete(p);}assert.ok(fs.existsSync(old));await assert.rejects(prepare(f,'fourth'),/pool is full/);});
 test('failed source preparation is retired after closure on the next normal preparation',async t=>{const f=fixture(t),failed=path.join(f.pipeline,'failed');await assert.rejects(f.life.withPreparation(failed,'staging-ios',async()=>{fs.mkdirSync(path.join(failed,'source'),{recursive:true});fs.writeFileSync(path.join(failed,'source/incomplete.js'),'partial');throw Error('extraction failed');}),/extraction failed/);await prepare(f,'retry');assert.equal(fs.existsSync(failed),false);});

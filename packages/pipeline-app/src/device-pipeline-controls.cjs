@@ -76,6 +76,15 @@ function isIdleApprovalRun(run, gates = {}) {
   const pending=run.commands.filter(command=>command.status==='pending');
   return pending.length>0&&pending.every(command=>held.has(command.id));
 }
+
+function shouldReplaceFailedRun(run, gates = {}, currentNodes = []) {
+  if (run.imported || run.historicalOnly || run.cancelRequestedAt) return false;
+  if (!run.commands.some(command => ['failed', 'interrupted'].includes(command.status) &&
+      command.attempts.at(-1)?.closureConfirmed === true)) return false;
+  const commands = new Map(run.commands.map(command => [command.id, command]));
+  return ![...run.nodes, ...currentNodes].some(node => node.manualApproval === true &&
+    ((gates[node.key] ?? node.enabledByDefault) !== false || commands.get(node.key)?.attempts.length));
+}
 // Explicitly replacing the old, unbound Windows transport must not discard its
 // unknown receipt or a QA task. Retain both and give the new candidate a separate
 // compiler source namespace. No uncertain publication is eligible for this path.
@@ -298,4 +307,4 @@ function createPipelineControls({pipeline,getRunRecord,reconcile,saveRun,save,sa
     },
   };
 }
-module.exports={canReplaceWindowsRunner,canReplaceStagingAdmission,createPipelineControls,isIdleUnavailableRun,isIdleApprovalRun,retireIdleRun,settleCancelledSteps,skipCancelledCommands};
+module.exports={canReplaceWindowsRunner,canReplaceStagingAdmission,createPipelineControls,isIdleUnavailableRun,isIdleApprovalRun,retireIdleRun,settleCancelledSteps,shouldReplaceFailedRun,skipCancelledCommands};
