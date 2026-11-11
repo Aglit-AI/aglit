@@ -57,6 +57,22 @@ function createLifecycle(options={}) {
   if(v.kind!=='aglit-isolated-staging-client-v1'||v.platform!=='ios'||v.bundleId!=='ai.aglit.mobile.staging'||v.javascriptSource!=='frozen-commit'||!/^[a-f0-9]{40}$/.test(v.sourceCommit))throw Error('Original staging preparation identity required');
   return receipt;
  }
+ function sealedStagingPreparation(r){
+  if(r.pool!=='staging-ios'||r.status!=='prepared'||!closedPid(r.ownerPid)||
+     path.dirname(r.output)!==path.join(pipeline,'mobile-staging-ios')||
+     !fs.existsSync(path.join(r.output,'staging-build.json')))return false;
+  try{
+   owned(r.output,true);
+   const registration=stagingRegistration(r.output),build=privateEvidence(path.join(r.output,'staging-build.json'));
+   const value=build.value,ipa=value.ipa;
+   const exports=['export','export-recovery'].map(directory=>path.join(r.output,directory,'AglitAI.ipa'));
+   if(value.kind!=='aglit-staging-ios-build-v1'||value.sourceCommit!==registration.value.sourceCommit||
+      value.bundleId!==registration.value.bundleId||!/^\d+$/.test(String(value.build))||String(value.build)!==String(registration.value.build)||
+      value.internalOnly!==true||!exports.includes(ipa)||!/^[a-f0-9]{64}$/.test(value.sha256)||
+      fs.realpathSync(ipa)!==ipa||!owned(ipa).size)return false;
+   return true;
+  }catch{return false;}
+ }
  function originalGenerated(r){
   const receipt=stagingRegistration(r.output),v=receipt.value;
   if(r.generatedSource){
@@ -193,6 +209,9 @@ function createLifecycle(options={}) {
   // A closed failed build may still need its files for diagnosis. Count its
   // bytes against the disk budget, rather than reserving a build slot.
   if(r.status==='consumer-failed'&&closedPid(r.ownerPid))return false;
+  // A legacy export may have written its signed build receipt before recording
+  // completion in the preparation catalog. Preserve the archive and upload journal.
+  if(sealedStagingPreparation(r))return false;
   return fs.existsSync(r.output)||['preparing','prepared'].includes(r.status);
  });if(materialized.length>=3)throw Error('Mobile preparation pool is full: reconcile its current/rollback/pending inputs before allocating another source');if(fs.existsSync(output))throw Error('Existing preparation must be reused or reconciled, never overwritten');const file=path.join(dir,id(output)+'.json');if(fs.existsSync(file))throw Error('An original preparation record already owns this output');const r={kind:'aglit-mobile-preparation-v1',pool:kind,id:id(output),output,status:'preparing',createdAt:Date.now(),ownerPid:process.pid};write(file,r);return {file,r};});}
  function prepared(handle,status){return locked(handle.r.pool,()=>{

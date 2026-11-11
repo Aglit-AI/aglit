@@ -64,6 +64,7 @@ async function main(action){
  const git=(...a)=>execFileSync('git',a,{cwd:root,encoding:'utf8',timeout:20000}).trim();
  const context=validateContext(process.env,git('rev-parse','HEAD'));
  if(git('status','--porcelain','--untracked-files=no'))throw Error('Committed Pipeline source required');
+ if(action==='testflight')require('./resolve-xcode.cjs').selectXcode();
  if(action==='build'&&!process.env.AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID){
   const retired=require('./mobile-preparation-lifecycle.cjs').createLifecycle().retire('staging-ios');
   if(retired.length)console.log(`Retired ${retired.length} closed iOS preparations before disk admission`);
