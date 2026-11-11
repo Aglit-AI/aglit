@@ -48,9 +48,9 @@ export const fetchDeviceScopedMedia = async (
     return null;
   }
   const { requestScopedRemoteRaw } = await import('../../api/scoped-remote-request');
-  // Passive thumbnails must not create device approval challenges. Explicit
-  // navigation owns authentication; existing verified connections may serve media.
+  // Passive thumbnails may reconnect with existing enrollment. Explicit
+  // navigation owns any new device pairing.
   return requestScopedRemoteRaw({ deviceId }, path, {
-    headers, signal, verifiedConnectionOnly: deviceId !== selectedDeviceId,
+    headers, signal, enrollmentOnly: deviceId !== selectedDeviceId,
   });
 };
