@@ -1,3 +1,4 @@
+import { getRemoteSurfaceHostUrl } from '../config/mobileRuntimeConfig';
 import { recordNativeComputerOperation } from './nativeComputerDiagnostics';
 import { DEVICE_LOCAL_NAMESPACE } from './nativeGuestAdmission';
 import { retainMobileRuntimeState } from '../voice/retainMobileRuntimeState';
@@ -247,6 +248,28 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
     queuedPreview = { sessionId: pendingPreview.sessionId, surface, revision: pendingPreview.revision };
     void capturePreview();
   }
+  async function browserPresentation(page: string | undefined) {
+    if (!page) return;
+    const url = new URL(page);
+    const hostId = /^\/devices\/([A-Za-z0-9._:-]+)\/chats(?:\/|$)/.exec(url.pathname)?.[1];
+    const registeredId = url.searchParams.get('registeredDeviceId');
+    const ownerId = url.searchParams.get('employeeId');
+    const tool = employeeTools.get(key);
+    if (url.origin !== new URL(getRemoteSurfaceHostUrl()).origin || !hostId || !registeredId || !ownerId || !tool)
+      return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const inventory = await tool.execute({ action: 'list_devices', employee_id: hostId }, controller.signal);
+      if (controller.signal.aborted || tool !== employeeTools.get(key) ||
+          inventory.device_id !== hostId || inventory.employee_id !== ownerId || !Array.isArray(inventory.devices)) return;
+      const device = inventory.devices.find(item => item?.deviceId === registeredId);
+      if (typeof device?.displayName !== 'string' || !device.displayName.trim()) return;
+      return { name: device.displayName.trim().slice(0, 256),
+        ...(typeof device.icon === 'string' && device.icon.startsWith('data:image/') && device.icon.length <= 8192 ? { icon: device.icon } : {}) };
+    } catch { return undefined; }
+    finally { clearTimeout(timer); }
+  }
   async function capturePreview() {
     if (!alive || previewInFlight || !queuedPreview) return;
     const request = queuedPreview; queuedPreview = null; previewInFlight = true;
@@ -262,9 +285,13 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
       // after desktop capture, and retain one short-lived receipt if not ready.
       const browserWindow = windowSurface;
       if (pending.browser && browserWindow?.app === 'browser') {
+        const page = runtime.browserPageUrl?.();
         const browserImage = await snapshotMobileDesktopView(browserWindow.tag);
-        if (!alive || previewRevision !== request.revision || surface !== request.surface || windowSurface !== browserWindow) return;
-        streams.publishBrowserFrame(request.sessionId, browserImage, { width: browserWindow.width, height: browserWindow.height });
+        const presentation = await browserPresentation(page);
+        if (!alive || previewRevision !== request.revision || surface !== request.surface ||
+          windowSurface !== browserWindow || page !== runtime.browserPageUrl?.()) return;
+        streams.publishBrowserFrame(request.sessionId, browserImage,
+          { width: browserWindow.width, height: browserWindow.height }, presentation);
         finishPreview(request.revision);
       } else if (!pending.browser) finishPreview(request.revision);
     } catch {
