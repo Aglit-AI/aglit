@@ -332,9 +332,7 @@ class MobileVoiceSessionModule(private val reactContext: ReactApplicationContext
   }
 
   private fun stopForegroundSession() {
-    reactContext.startService(Intent(reactContext, MobileVoiceForegroundService::class.java).apply {
-      action = MobileVoiceForegroundService.ACTION_REMOVE
-    })
+    reactContext.stopService(Intent(reactContext, MobileVoiceForegroundService::class.java))
   }
 
   private fun stopFromForegroundNotification() {
