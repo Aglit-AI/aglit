@@ -14,7 +14,9 @@ export class MobileCodexRealtimeVoice extends RealtimeVoiceSession {
           : event.type === 'speaking' ? { active: event.active } : {});
       emit(event);
     }, { ...createNativeRealtimeVoiceEnvironment(rtc,
-      (sdp, signal) => transport.answerOffer(sdp, signal)), nativeConversation: true });
+      (sdp, signal) => transport.answerOffer(sdp, signal)), nativeConversation: true,
+      onTiming: (stage, elapsedMs) => reportMobileDevVoice('rtc-' + stage, { elapsedMs }),
+    });
   }
 
   override stop(): void {

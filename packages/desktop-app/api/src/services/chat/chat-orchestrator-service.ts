@@ -5349,6 +5349,15 @@ configEnv.OPENAI_MODEL = requestedModel;
       cwd,
       displayCommand,
       codexNative: {
+        onProtocolTiming: (stage, elapsedMs) => {
+          if (process.env.NODE_ENV === 'development' && [
+            'initialize', 'thread/start', 'thread/resume', 'thread-ready',
+            'turn-submit', 'turn/start', 'turn-started', 'turn-first-model-text',
+            'voice-start-submit', 'voice-start-ack', 'voice-sdp-answer',
+          ].includes(stage)) {
+            appendProviderStartupStage(sessionPath, stage, { elapsedMs });
+          }
+        },
         onHistoryBinding: params.onHistoryBinding,
               sessionId,
               employeeId,

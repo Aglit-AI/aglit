@@ -29,14 +29,13 @@ function voicePreparationHarness() {
 
 test('the offer joins the initialized chat’s preparation without starting a second owner', async () => {
   const { prepareNewNativeVoiceOwner, answerOwnedCodexVoice, activeNativeConversations } = voicePreparationHarness();
-  let release;
   let preparations = 0;
   prepareNewNativeVoiceOwner('chat', 'employee', async () => {
     preparations++;
-    await new Promise(resolve => { release = resolve; });
-    activeNativeConversations.set('chat', { startVoice: async () => ({ sdp: 'answer' }) });
     return true;
   });
+  // The dispatch acknowledgement precedes opening the native thread.
+  await new Promise(resolve => setImmediate(resolve));
   const answer = answerOwnedCodexVoice({
     sessionId: 'chat', employeeId: 'employee', input: { callId: 'call' },
     assertAuthorized: async () => {},
@@ -44,7 +43,7 @@ test('the offer joins the initialized chat’s preparation without starting a se
   });
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(preparations, 1);
-  release();
+  activeNativeConversations.set('chat', { startVoice: async () => ({ sdp: 'answer' }) });
   assert.equal((await answer).sdp, 'answer');
 });
 

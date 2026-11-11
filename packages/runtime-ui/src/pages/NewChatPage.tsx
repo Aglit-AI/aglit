@@ -3256,7 +3256,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
         remoteScoped: isRemoteScopedLocation(),
       });
       if (isRemoteScopedLocation() && !isPrivateNativeRuntimeView()) {
+        if (options?.prepareVoice) reportDevVoice('new-chat-auth-check');
         await ensureRemoteScopedSession();
+        if (options?.prepareVoice) reportDevVoice('new-chat-auth-ready');
       }
       const resolvedAutoApproveTools =
         typeof options?.autoApproveTools === 'boolean' ? options.autoApproveTools : false;
@@ -3283,6 +3285,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         focus: options?.focus ?? false,
         ...(options?.provider ? { provider: options.provider } : {}),
       };
+      if (options?.prepareVoice) reportDevVoice('new-chat-init-request');
       const result = await runtimeAPI.initSession(initSessionParams);
       console.log('[NewChatPage] initSession:result', {
         employeeId: resolvedInitEmployeeId,
@@ -4331,6 +4334,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const handleStartVoice = React.useCallback(
     async (transcript: string) => {
         const mobileLaunch = composerVoiceAvailable ? getMobileVoiceLaunchScope(sessionLaunchEmployeeId) : undefined;
+        const launchUrl = mobileLaunch ? window.location.href : undefined;
         setLaunchingVoice(true);
         try {
           reportDevVoice('new-chat-tap', { nativeLaunch: Boolean(mobileLaunch) });
@@ -4340,8 +4344,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
           reportDevVoice('new-chat-session-ready');
           const voiceEmployeeId =
             getCreatedSessionEmployeeId(voiceSessionId, sessionLaunchEmployeeId || employeeId) || employeeId;
-          if (mobileLaunch?.employeeId === voiceEmployeeId) {
-            rememberMobileVoiceLaunch(mobileLaunch, voiceSessionId, currentVoiceSettings ?? undefined);
+          if (mobileLaunch?.employeeId === voiceEmployeeId && window.location.href === launchUrl) {
+            rememberMobileVoiceLaunch(mobileLaunch, voiceSessionId, currentVoiceSettings ?? undefined, agentDisplayName);
           }
           markOptimisticRemoteSessionActive(voiceSessionId, voiceEmployeeId, agentDisplayName);
           openChatViewForSession(voiceSessionId, { mode: 'voice', employeeId: voiceEmployeeId });
@@ -5393,6 +5397,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                       draft={draft}
                       onDraftChange={setDraft}
                       onSubmit={(draftOverride?: string) => {
+                        reportDevVoice('chat-send-tap');
                         void handleSubmit(draftOverride);
                       }}
                       onStartVoice={transcript => {

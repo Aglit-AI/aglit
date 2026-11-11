@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { OAuthRealtimeVoice } from '../utils/oauthRealtimeVoice';
 import { MobileNativeRealtimeVoice } from '../utils/mobileNativeRealtimeVoice';
+import type { PreparedMobileVoice } from '../utils/mobileVoiceLaunch';
 import { reportDevVoice } from '../utils/devVoiceDiagnostics';
 import type {
   UseVoiceServiceOptions,
@@ -20,6 +21,8 @@ export type UseOAuthRealtimeVoiceOptions = UseVoiceServiceOptions & {
   providerSettings?: ProviderModelSettings | null;
   /** Resolve persisted cosmetic preferences before microphone/native ownership. */
   resolveProviderSettings?: () => Promise<ProviderModelSettings | null | undefined>;
+  takePreparedMobileVoice?: (sessionId: string) => PreparedMobileVoice | undefined;
+  onNativeVoiceReady?: () => void;
   /** Completed OpenAI turns bypass all legacy Cartesia transcript processing. */
   onRealtimeTurn?: (text: string) => void;
   /** Recognition preview only; never an invitation to dispatch a partial turn. */
@@ -146,9 +149,10 @@ export function useOAuthRealtimeVoice(
         ttsVoice: starting.ttsVoiceOverride ?? providerSettings?.ttsVoice,
       };
       // Reject unsupported preferences before acquiring microphone ownership.
+      const prepared = starting.takePreparedMobileVoice?.(sessionId);
       let voice: ReturnType<typeof selectProviderRealtimeVoice>['voice'];
       try {
-        voice = selectProviderRealtimeVoice(voiceSettings).voice;
+        voice = prepared?.voice ?? selectProviderRealtimeVoice(voiceSettings).voice;
       } catch (cause) {
         stop();
         setError(cause instanceof Error ? cause.message : 'Unable to read team voice.');
@@ -174,6 +178,7 @@ export function useOAuthRealtimeVoice(
         switch (event.type) {
           case 'ready':
             setRecordingState('recording');
+            if (next instanceof MobileNativeRealtimeVoice) callbacks.current.onNativeVoiceReady?.();
             break;
           case 'level':
             setAudioLevel(event.value);
@@ -209,13 +214,17 @@ export function useOAuthRealtimeVoice(
             break;
         }
       };
-      const next = nativeBridge
+      const next = prepared?.call ?? (nativeBridge
         ? new MobileNativeRealtimeVoice(receive, nativeBridge)
         : new OAuthRealtimeVoice(receive, voiceSettings, { employeeId: starting.employeeId, sessionId,
-            runtimeDeviceId: starting.runtimeDeviceId });
+            runtimeDeviceId: starting.runtimeDeviceId }));
       call.current = next;
       try {
-        if (next instanceof MobileNativeRealtimeVoice) {
+        if (prepared) {
+          prepared.attach(receive);
+          reportDevVoice('new-chat-native-adopted');
+          await prepared.started;
+        } else if (next instanceof MobileNativeRealtimeVoice) {
           await next.start({
             employeeId: callbacks.current.employeeId,
             sessionId,

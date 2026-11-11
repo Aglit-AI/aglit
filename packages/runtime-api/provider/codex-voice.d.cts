@@ -8,7 +8,11 @@ export interface CodexVoiceGateway {
   answerOffer(input: { callId: string; sdp: string; voice: string }): Promise<{ sdp: string }>;
   stop(callId: string): Promise<void>;
 }
-export function createCodexVoiceGateway(rpc: CodexVoiceRpc, ready: () => boolean, supportedVoices: readonly string[], thread: { getThreadId(): Promise<string>; voiceInstructions?: string }): {
+export function createCodexVoiceGateway(rpc: CodexVoiceRpc, ready: () => boolean, supportedVoices: readonly string[], thread: {
+  getThreadId(): Promise<string>;
+  voiceInstructions?: string;
+  onTiming?: (stage: string, elapsedMs: number) => void;
+}): {
   gateway: CodexVoiceGateway;
   close(): void;
 };
