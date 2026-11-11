@@ -83,9 +83,13 @@ function canReplaceWindowsRunner(run, gates, currentNodes) {
   if(run.imported||run.historicalOnly||run.packagePath!=='packages/desktop-app'||
     !currentNodes.some(node=>
       node.key==='windows/build'&&node.command==='windows:build'&&node.platform==='darwin'||
-      node.key==='windows/staging'&&node.command==='deploy:staging'&&node.platform==='win32')||
-    run.scriptDefinitions.build!=='node scripts/package-commands.cjs build')return false;
+      node.key==='windows/staging'&&node.command==='deploy:staging'&&node.platform==='win32'))return false;
   const nodes=new Map(run.nodes.map(node=>[node.key,node]));
+  const build=nodes.get('windows/build');
+  const script=run.scriptDefinitions[build?.command];
+  const buildOnly=build?.command==='build'&&script==='node scripts/package-commands.cjs build'||
+    build?.command==='build:staging'&&build.platform==='win32'&&script==='node scripts/package-commands.cjs build-staging';
+  if(!buildOnly)return false;
   if([...run.nodes,...currentNodes].some(node=>node.manualApproval===true&&
     ((gates[node.key]??node.enabledByDefault)!==false||run.commands.find(command=>command.id===node.key)?.attempts.length)))return false;
   let unboundBuild=false;
@@ -94,7 +98,7 @@ function canReplaceWindowsRunner(run, gates, currentNodes) {
     if(command.repair&&require('./pipeline-automatic-repair.cjs').isRepairActive(command.repair))return false;
     for(const attempt of command.attempts){
       if(attempt.closureConfirmed===true)continue;
-      if(command.id==='windows/build'&&node?.command==='build'&&attempt.kind==='remote'&&!attempt.execution){unboundBuild=true;continue;}
+      if(command.id==='windows/build'&&attempt.kind==='remote'&&!attempt.execution){unboundBuild=true;continue;}
       if(attempt.kind==='agent'&&attempt.task&&node?.acceptance&&node.agent)continue;
       return false;
     }
