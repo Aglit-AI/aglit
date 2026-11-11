@@ -3,6 +3,7 @@
 // updater lock and preserve every selected, recovery, service and native input.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {spawnSync}=require('node:child_process');
+const environments=require('./environment.cjs');
 const need=(v,m)=>{if(!v)throw Error(m);};
 function read(file){const s=fs.lstatSync(file);need(s.isFile()&&!s.isSymbolicLink()&&s.uid===process.getuid()&&s.nlink===1&&s.size<=1048576,'Original software control unavailable');return {raw:fs.readFileSync(file),stamp:[s.ino,s.size,s.mtimeMs,s.ctimeMs]};}
 function directory(p){const s=fs.lstatSync(p);need(s.isDirectory()&&!s.isSymbolicLink()&&s.uid===process.getuid()&&fs.realpathSync(p)===p,'Owned software directory required');return s;}
@@ -29,13 +30,16 @@ function controls(root){
  return {stamp:JSON.stringify(held),references:held.map(v=>v.projection).join('\n')};
 }
 function native(){const options={encoding:'utf8',timeout:45000,maxBuffer:64*1024*1024};const rows=[spawnSync('/bin/ps',['-axo','args='],options),spawnSync('/usr/sbin/lsof',['-nP','-Fpn'],options)];for(const r of rows)need(!r.error&&!r.signal&&r.status===0&&!r.stderr,'Complete software native inventory required');return rows.map(r=>r.stdout).join('\n');}
-function software(p,lane){
+function software(p,lane,environment){
  directory(p);const names=fs.readdirSync(p),allowed=lane==='runtimes'?['runtime','.DS_Store']:['node_modules','package.json','package-lock.json','.DS_Store'];
  need(names.every(n=>allowed.includes(n)),'Unknown software-generation contents preserved');
  if(lane==='runtimes'){
-  const runtime=path.join(p,'runtime');directory(runtime);need(fs.readdirSync(runtime).every(n=>['Aglit AI.app','.DS_Store'].includes(n)),'Original runtime bundle required');
-  need(fs.existsSync(path.join(runtime,'Aglit AI.app/Contents/MacOS/Aglit AI')),'Original runtime executable required');
-  const verified=spawnSync('/usr/bin/codesign',['--verify','--deep','--strict',path.join(runtime,'Aglit AI.app')],{encoding:'utf8',timeout:45000,maxBuffer:1048576});
+  const runtime=path.join(p,'runtime'),bundleName=environment.productName+'.app';
+  directory(runtime);need(fs.readdirSync(runtime).every(n=>[bundleName,'.DS_Store'].includes(n)),'Original runtime bundle required');
+  const bundle=path.join(runtime,bundleName);directory(bundle);
+  need(fs.existsSync(path.join(bundle,'Contents/MacOS',environment.productName)),'Original runtime executable required');
+  const requirement='=anchor apple generic and identifier "'+environment.appId+'" and certificate leaf[subject.OU] = "8DVJD3J343"';
+  const verified=spawnSync('/usr/bin/codesign',['--verify','--deep','--strict','--test-requirement',requirement,bundle],{encoding:'utf8',timeout:45000,maxBuffer:1048576});
   need(!verified.error&&!verified.signal&&verified.status===0,'Original signed runtime bundle required');
  }else{
   const candidates=[path.join(p,'package.json'),path.join(p,'node_modules/@aglit-ai/cli/package.json')];
@@ -54,7 +58,9 @@ function software(p,lane){
 function prune(root,{maxCandidates=4}={}){
  if(process.platform!=='darwin')return {disposition:'preserved',reason:'native-platform-not-qualified'};
  need(Number.isInteger(maxCandidates)&&maxCandidates>=1&&maxCandidates<=4,'Bounded software collection required');directory(root);
- const installed=JSON.parse(read(path.join(root,'installation.json')).raw);need(installed.kind==='aglit-computer-use-installation-v1'&&installed.root===root&&installed.profile===path.join(root,'profile'),'Original installed profile binding required');
+ const installed=JSON.parse(read(path.join(root,'installation.json')).raw);
+ const environment=environments.current(installed.environment||'production');
+ need(installed.kind==='aglit-computer-use-installation-v1'&&installed.root===root&&installed.profile===path.join(root,environment.profileName),'Original installed profile binding required');
  const lock=path.join(root,'updating.lock');let own=false,held,nonce;
  try{
   if(fs.existsSync(lock)){held=read(lock);const v=JSON.parse(held.raw);need(Object.keys(v).sort().join(',')==='nonce,pid'&&Number.isSafeInteger(v.pid)&&typeof v.nonce==='string'&&v.nonce.length>0,'Original updater owner required');if(v.pid!==process.pid)return {disposition:'preserved',reason:'existing-updater-owner'};nonce=v.nonce;}
@@ -65,12 +71,14 @@ function prune(root,{maxCandidates=4}={}){
   for(const lane of ['runtimes','cli']){
    const parent=path.join(root,lane);if(!fs.existsSync(parent))continue;directory(parent);
    const candidates=fs.readdirSync(parent,{withFileTypes:true}).filter(e=>e.isDirectory()&&!e.isSymbolicLink()).map(e=>path.join(parent,e.name));
+   const rollback=lane==='runtimes'&&candidates.filter(p=>!installed.executable?.startsWith(p+path.sep)).sort((a,b)=>fs.lstatSync(b).mtimeMs-fs.lstatSync(a).mtimeMs)[0];
    for(const p of candidates){let disposition='preserved',reason;
     try{
      if(Date.now()-fs.lstatSync(p).mtimeMs<3600000){reason='recent-writer';continue;}
      const baseline=controls(root);if(baseline.references.includes(p)){reason='selected-or-recovery-input';continue;}
+     if(p===rollback){reason='latest-previous-runtime';continue;}
      if(inspected>=maxCandidates){reason='inspection-budget';continue;}inspected++;
-     const original=directory(p);software(p,lane);need(!native().includes(p),'Native software input remains active');
+     const original=directory(p);software(p,lane,environment);need(!native().includes(p),'Native software input remains active');
      assertLock();need(controls(root).stamp===baseline.stamp,'Software selections changed');need(directory(p).ino===original.ino,'Software directory changed');
      need(!native().includes(p),'Software input acquired a native reader');assertLock();need(controls(root).stamp===baseline.stamp,'Software input selection changed');
      fs.rmSync(p,{recursive:true});disposition='removed';
