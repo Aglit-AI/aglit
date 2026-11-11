@@ -20,7 +20,6 @@ def prepareComputer = tasks.register('prepareNativeComputer', Exec) {
             '--build-dir', computerRoot.absolutePath, '--ndk', android.ndkDirectory.absolutePath
     }
 }
-if (computerEnabled) tasks.named('preBuild').configure { dependsOn(prepareComputer) }
 
 def codexRoot = new File(System.getProperty('user.home'), '.aglit-ai/pipelines/mobile-native-android')
 def vitreRoot = new File(System.getProperty('user.home'), '.aglit-ai/pipelines/mobile-vitre-android')
@@ -321,6 +320,7 @@ dependencies {
 apply plugin: "com.google.gms.google-services"
 
 def prepareMobileCodex = tasks.register('prepareMobileCodex', Exec) {
+    if (computerEnabled) dependsOn(prepareComputer)
     workingDir rootDir.parentFile.parentFile.parentFile
     environment 'PATH', "${System.getProperty('user.home')}/.cargo/bin:${System.getenv('PATH')}"
     commandLine 'python3', new File(rootDir.parentFile.parentFile.parentFile, 'scripts/mobile/android-native-inputs.py').absolutePath,
