@@ -106,3 +106,33 @@ test('restart recovers an exact closed external command without its previous par
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(external,'index.json'))).active,[]);
  }finally{await service?.close();f.cleanup();}
 });
+
+test('restart reconciles joined external source preparation without a native launch', {skip:process.platform!=='darwin'}, async()=>{
+ const f=fixture(),id=crypto.randomUUID(),authorizationId=crypto.randomUUID(),sourceCommit='a'.repeat(40),configRevision='b'.repeat(64);
+ const external=path.join(f.root,'external'),rowFile=path.join(external,'receipts',id+'.json');
+ const verified={scopeKind:'owner-account',targetKeyFingerprint:'c'.repeat(64),ownerId:'fixture'};
+ const authorization={id:authorizationId,...verified};
+ const request={pipelineId:'pipeline-external',runId:crypto.randomUUID(),sourceCommit,configRevision};
+ const row={id,authorizationId,verified,request,sourceCommit,configRevision,kind:'command',command:'build',
+  executionStarted:false,status:'interrupted',closureConfirmed:false,parentCustodyReference:crypto.randomUUID(),
+  reason:'Original external target source custody changed',preparationStartedAt:'2026-11-11T22:42:16Z',completedAt:'2026-11-11T22:42:19Z'};
+ let service;
+ try{
+  write(path.join(f.root,'state.json'),{version:1,repositories:{},pipelines:{},controllerActivation:f.binding});
+  write(path.join(external,'index.json'),{version:1,authorizations:{[authorizationId]:authorization},requests:{},active:[id]});
+  const bridge=createControllerParentBridge({stateRoot:f.root});
+  service=createDevicePipelineService(bridge.options);
+  write(rowFile,{...row,reason:'Native preparation generation ended without a positive closure receipt'});
+  await assert.rejects(service.prepareControllerActivation(f.binding),/Original parent native lease/);
+  write(rowFile,row);
+  fs.mkdirSync(path.join(external,'commands',id),{recursive:true,mode:0o700});
+  await assert.rejects(service.prepareControllerActivation(f.binding),/Original parent native lease/);
+  fs.rmdirSync(path.join(external,'commands',id));
+  await service.prepareControllerActivation(f.binding);
+  const result=await service.getExternalNodeReceipt(id,{...verified,authorizationId});
+  assert.equal(result.status,'failed');
+  assert.equal(result.closureConfirmed,true);
+  assert.equal(result.executionStarted,false);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(external,'index.json'))).active,[]);
+ }finally{await service?.close();f.cleanup();}
+});
