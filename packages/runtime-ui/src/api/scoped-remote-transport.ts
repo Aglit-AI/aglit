@@ -3,7 +3,13 @@ import type { SessionConversation } from '@aglit-ai/types';
 import { getRemoteSessionClientId } from '../config/api-auth-storage';
 import { canRepairRemoteChannelRead } from '../utils/remoteChannelReadRecovery';
 import { decodeRemoteHttpResponse } from '@aglit-ai/crypto/remote-http-channel';
-import { authenticateRemoteDevicePairing, requiresRemoteDevicePairing, getOrCreateRemoteEnrollmentKeys, prepareRemoteClientEnrollment } from '@aglit-ai/public-api-client/browser-device-identity';
+import {
+  authenticateRemoteDevicePairing,
+  getOrCreateRemoteEnrollmentKeys,
+  getRemoteClientEnrollmentKeys,
+  prepareRemoteClientEnrollment,
+  requiresRemoteDevicePairing,
+} from '@aglit-ai/public-api-client/browser-device-identity';
 import { createRemoteBootstrapNonce, openPublicApiSecurityBootstrapResponse } from '@aglit-ai/public-api-client/browser-remote-session-manager';
 import { isNativeRemoteSessionContext } from '@aglit-ai/public-api-client/browser-native-bootstrap';
 import { verifyRemoteBootstrapIdentity } from './verified-device-identity';
@@ -127,7 +133,12 @@ async function responsePayload(response: Response, aesKey?: Uint8Array): Promise
   return body;
 }
 
-async function authenticate(scope: Scope, account: string, runtimeSessionId?: string): Promise<Session> {
+async function authenticate(
+  scope: Scope,
+  account: string,
+  runtimeSessionId: string | undefined,
+  enrollmentOnly: boolean
+): Promise<Session> {
   if (isNativeRemoteSessionContext()) throw new Error('Switch to this verified device in the native app before connecting.');
   if (dependencies.canAuthenticateDevice && !dependencies.canAuthenticateDevice(scope.deviceId))
     throw Object.assign(new Error('Connect this computer to view pipelines.'), { status: 401, code: 'device_pairing_required' });
@@ -141,8 +152,13 @@ async function authenticate(scope: Scope, account: string, runtimeSessionId?: st
   // A transport retry is still the same requesting browser. Creating an ephemeral
   // identity here produces unrelated native approval codes that the page cannot use.
   // Local keys do not establish enrollment; the PAKE and verified-device checks below do.
-  const enrollmentKeys = await getOrCreateRemoteEnrollmentKeys(account, sharedClientId);
+  const enrollmentKeys = enrollmentOnly
+    ? await getRemoteClientEnrollmentKeys(scope.deviceId, account, sharedClientId)
+    : await getOrCreateRemoteEnrollmentKeys(account, sharedClientId);
   assertAccount();
+  if (!enrollmentKeys) {
+    throw Object.assign(new Error('Pair this computer before loading its preview.'), { status: 401 });
+  }
   const [encryption, signing] = [enrollmentKeys.encryption, enrollmentKeys.signing] as const;
   const clientInstanceId = sharedClientId;
   const url = new URL(
@@ -157,6 +173,9 @@ async function authenticate(scope: Scope, account: string, runtimeSessionId?: st
   };
   const enrollment = await prepareRemoteClientEnrollment(scope.deviceId, account, authBody, signing.privateKey);
   assertAccount();
+  if (enrollmentOnly && !enrollment) {
+    throw Object.assign(new Error('Pair this computer before loading its preview.'), { status: 401 });
+  }
   const initialAuthBody = enrollment ? { ...authBody, enrollment } : authBody;
   let bootstrapNonce: string | null = null;
   let bootstrapStatus: number | null = null;
@@ -187,7 +206,7 @@ async function authenticate(scope: Scope, account: string, runtimeSessionId?: st
   const needsPairing = !enrollment && !registeredFingerprint && requiresRemoteDevicePairing(scope.deviceId, account);
   let payload = await request(needsPairing ? undefined : initialAuthBody, needsPairing);
   if (payload?.requiresTwoFactor === true && payload.challenge?.challengeId) {
-    if (!dependencies.requestDevicePairingCode)
+    if (enrollmentOnly || !dependencies.requestDevicePairingCode)
       throw Object.assign(new Error('Pair this computer using the code shown on the target computer.'), { status: 401 });
     const code = await dependencies.requestDevicePairingCode(scope.deviceId);
     assertAccount();
@@ -276,7 +295,7 @@ async function requestScopedRemote<T>(
     sessionId?: string;
     cache?: RequestCache;
     rawResponse?: boolean;
-    verifiedConnectionOnly?: boolean;
+    enrollmentOnly?: boolean;
     protectedChatRead?: { sessionId: string; employeeId: string | null };
   },
   authRecoveryAttempted = false
@@ -305,7 +324,11 @@ async function requestScopedRemote<T>(
   // The supervisor can keep a running chat on an older generation during a swap.
   // Authenticate on the same generation as its protected requests, including cold starts.
   const runtimeSessionId = options?.sessionId?.trim() || undefined;
-  const key = JSON.stringify([scope.deviceId, runtimeSessionId ?? null]);
+  const interactiveKey = JSON.stringify([scope.deviceId, runtimeSessionId ?? null]);
+  // A failed passive handshake must not block explicit navigation to the device.
+  const key = options?.enrollmentOnly && !sessions.has(interactiveKey)
+    ? JSON.stringify([scope.deviceId, runtimeSessionId ?? null, 'enrollment'])
+    : interactiveKey;
   const diskId = account ? connectionCacheId(account, scope.deviceId, runtimeSessionId) : null;
   let pending = sessions.get(key);
   if (!pending) {
@@ -313,13 +336,10 @@ async function requestScopedRemote<T>(
       const cached =
         diskId && !authRecoveryAttempted ? await readScopedConnectionCache(diskId) : null;
       if (cached) return cached;
-      if (options?.verifiedConnectionOnly) {
-        throw new Error('A verified connection is required before loading this device media');
-      }
       // The handshake is shared by all readers in this scope. Each reader waits
       // within its own budget below; a short reader must not cancel the connection
       // that another reader or foreground retry is still waiting for.
-      const session = await authenticate(scope, account, runtimeSessionId);
+      const session = await authenticate(scope, account, runtimeSessionId, options?.enrollmentOnly === true);
       if (diskId) void persistScopedConnectionCache(diskId, session);
       return session;
     })();
