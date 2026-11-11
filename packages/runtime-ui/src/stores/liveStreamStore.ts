@@ -390,6 +390,7 @@ function mergeEvents(existing: LiveStream | undefined, incoming: LiveStream): Li
     // Identity from incoming (fallback to existing snapshot)
     streamId: incoming.streamId,
     registeredDeviceId: incoming.registeredDeviceId ?? existing.registeredDeviceId,
+    captureTransport: incoming.captureTransport ?? existing.captureTransport,
     displayId: incoming.displayId ?? existing.displayId,
     displayBounds: incoming.displayBounds ?? existing.displayBounds,
     desktopPlatform: incoming.desktopPlatform ?? existing.desktopPlatform,
@@ -437,6 +438,7 @@ const hasStreamChanged = (
   }
   const primitiveKeys: Array<keyof LiveStream> = [
     'registeredDeviceId',
+    'captureTransport',
     'displayId',
     'desktopPlatform',
     'type',
