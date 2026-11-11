@@ -132,11 +132,12 @@ export async function executePersonalTeamTask(input: Record<string, unknown>, de
       reason: dependencies.callMetadata?.toolReason || 'Manage the requested task on this paired Personal Team computer', idPrefix: 'mobile-personal-task' });
     let reply: Record<string, unknown>;
     const startedAt = Date.now();
+    const approvalSessionId = mutation ? sessionId : undefined;
     try {
       reply = await performVerifiedMobileDeviceRequest(initial.scopeId, targetId, {
         method: 'POST', path: client.url(RuntimeApiEndpoint.EXECUTE_TOOL_PUBLIC, {}, { query: { deviceId: targetId, employeeId } }),
-        body: { ...tool, context: { employeeId, ...(sessionId ? { sessionId } : {}) },
-          _meta: { ...(sessionId ? { sessionId, conversationSessionId: sessionId } : {}), stream: false, source: 'user' } }, timeoutMs: mutation ? 8000 : 15000,
+        body: { ...tool, context: { employeeId, ...(approvalSessionId ? { sessionId: approvalSessionId } : {}) },
+          _meta: { ...(approvalSessionId ? { sessionId: approvalSessionId, conversationSessionId: approvalSessionId } : {}), stream: false, source: 'user' } }, timeoutMs: mutation ? 8000 : 15000,
       }, context);
     } catch (error) {
       if (mutation && sessionId) {
