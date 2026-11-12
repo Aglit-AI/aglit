@@ -103,7 +103,7 @@ export function NewChatSubmissionPreview({
         chat={{
           sessionId: '',
           employeeId: '',
-          title: '',
+          title: submission.message.trim(),
           participants: [{ id: '', name: submission.agentName || 'Assistant' }],
         }}
       />
@@ -142,7 +142,7 @@ export function NewChatSubmissionPreview({
           sessionId={localId}
           showUnsafeWarning={false}
           followUpMessage=""
-          placeholder={submission.agentName ? `Message ${submission.agentName}` : "Message"}
+          placeholder="Aa"
           onMessageChange={() => {}}
           onSendClick={() => {}}
           followUpDisabled
