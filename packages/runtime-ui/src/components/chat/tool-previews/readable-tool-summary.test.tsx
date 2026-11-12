@@ -16,6 +16,17 @@ describe('generic response preview', () => {
     expect(resolveToolResponseFallbackSummary(result, presentationResult)).toBe(expected);
   });
 
+  it.each([' ', '\n\n'])('decodes legacy success JSON with separator %p', separator => {
+    expect(resolveToolResponseFallbackSummary(
+      'Tool execution successful:' + separator + JSON.stringify({ success: true, employees: [{ name: 'Agle' }] }),
+      undefined
+    )).toBe('Completed');
+    expect(resolveToolResponseFallbackSummary(
+      'Tool execution successful:' + separator + JSON.stringify({ success: false, error: 'Device offline' }),
+      undefined
+    )).toBe('Device offline');
+  });
+
   it('keeps an in-flight execution running even when partial output exists', () => {
     expect(resolveToolResponseFallbackSummary({ text: 'Partial output' }, undefined, true)).toBe('Running');
   });

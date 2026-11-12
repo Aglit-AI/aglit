@@ -1,6 +1,27 @@
 import { render, screen } from '@testing-library/react';
 import { EmployeeActionPreview } from './EmployeeActionPreview';
 
+it('renders legacy device results as cards without raw JSON or transport errors', () => {
+  const payload = {
+    success: true, action: 'list_devices', partial: true,
+    employees: [{ name: 'Agle (Staging)', devices: [{ displayName: 'MacBook Pro', availability: 'online' }] }],
+    unavailable_devices: [{ device_name: 'Brian', advisory: 'Private device authentication denied (HTTP 401: enrollment_pairing_required)' }],
+  };
+  const { container } = render(<EmployeeActionPreview args={{ action: 'list_devices' }}
+    result={'Tool execution successful: ' + JSON.stringify(payload)} response />);
+  expect(screen.getByText('Agle (Staging)')).toBeTruthy();
+  expect(screen.getByText('MacBook Pro · online')).toBeTruthy();
+  expect(screen.getByText('Brian')).toBeTruthy();
+  expect(container.textContent).not.toMatch(/Tool execution successful|employee_id|HTTP 401|enrollment_pairing_required/);
+});
+
+it('retains the readable error inside a legacy failure envelope', () => {
+  render(<EmployeeActionPreview args={{ action: 'list_devices' }}
+    result={'Tool execution successful: ' + JSON.stringify({ success: false, error: 'Computer is offline' })} response />);
+  expect(screen.getByRole('alert').textContent).toBe('Computer is offline');
+});
+
+
 const attributedMessage = (message: string) =>
   'Message context (attribution; manager authority is scoped): ' +
   JSON.stringify({ sender: { kind: 'user', name: 'Allen' } }) +

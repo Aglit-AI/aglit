@@ -25,6 +25,8 @@ export function readableToolSummary(value: unknown, depth = 0): string | null {
   if (depth > 10 || value == null) return null;
   if (typeof value === 'string') {
     let text = readableToolMessage(value.replace(/\s*\[Tool Execution ID: [^\]]+\]/gu, ''));
+    // Legacy employee results prefix the JSON on the same line or after a newline.
+    text = text.replace(/^Tool execution successful:\s*(?=[{[])/iu, '');
     if (!text || /^(PENDING_APPROVAL|PENDING_EXECUTION)$/iu.test(text)) return null;
     if (/^[{[]/u.test(text)) {
       try {
