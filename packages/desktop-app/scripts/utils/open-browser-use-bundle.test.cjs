@@ -32,3 +32,26 @@ test('packaged browser service reaches its SDK transport without external packag
   const invocation = { assertAdmitted: async () => {} };
   await assert.rejects(service.connectNew({ active: invocation }, invocation), /SDK transport reached/);
 });
+
+test('unbundled source service loads without requiring the import-only SDK', () => {
+  const fs = require('node:fs');
+  const Module = require('node:module');
+  const source = path.resolve(__dirname, '../../api/src/services/core/open-browser-use-service.ts');
+  const output = esbuild.transformSync(fs.readFileSync(source, 'utf8'), {
+    loader: 'ts', format: 'cjs', platform: 'node', target: 'node20',
+  }).code;
+  const loaded = new Module(source, module);
+  loaded.filename = source;
+  loaded.paths = Module._nodeModulePaths(path.dirname(source));
+  const nativeRequire = loaded.require.bind(loaded);
+  loaded.require = name => {
+    if (name === '../../utils/path-manager') return { PathManager: {} };
+    if (name === '../../utils/browser-extension-runtime') return { browserExtensionRuntime() {} };
+    if (name === './open-browser-use-worker') return { OPEN_BROWSER_WORKER_SOURCE: '' };
+    // The actual SDK rejects require(): its package only exports an ESM import.
+    return nativeRequire(name);
+  };
+  loaded._compile(output, source);
+  assert.equal(typeof loaded.exports.OpenBrowserUseService, 'function');
+  assert.doesNotThrow(() => new loaded.exports.OpenBrowserUseService());
+});
