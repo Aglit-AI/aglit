@@ -7,6 +7,7 @@ cache:
 inputs:
   - ../../patches
   - ../../scripts
+  - ../../docs/development/staging-environment.md
   - ../desktop-app
   - ../server
   - ../staging-environment
