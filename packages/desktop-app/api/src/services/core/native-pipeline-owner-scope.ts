@@ -49,6 +49,13 @@ export async function resolveOwnerPipelineEndpoints(storage: FileStorageManager,
   const current = await currentModelOwner(storage);
   if (current.ownerId !== owner.ownerId || current.email !== owner.email || current.sessionId !== owner.sessionId)
     throw Error('Native pipeline owner account changed');
-  return { ownerId: owner.ownerId, email: owner.email, keys };
+  // Runner selection uses this same authenticated inventory; shared/team-only
+  // devices never become automatic execution targets.
+  const devices: {deviceId:string;platform:string}[] = catalog.devices.filter((row: any) => {
+    const matches = membership.devices.filter((member: any) => member.deviceId === row.deviceId);
+    return matches.length === 1 && matches[0].registrationType === 'personal' && matches[0].enabled === true &&
+      !matches[0].shared && !matches[0].localOnly && row.enabled === true;
+  }).map((row: any) => ({ deviceId: String(row.deviceId), platform: String(row.platform) }));
+  return { ownerId: owner.ownerId, email: owner.email, keys, devices };
 }
 export const ownerPipelineEmployeeId = (deviceId: string) => 'pipeline-device:' + deviceId;

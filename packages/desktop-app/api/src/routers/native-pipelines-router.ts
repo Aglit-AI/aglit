@@ -64,6 +64,17 @@ export function createNativePipelinesRouter(): Router {
     return res.json(await getDevicePipelineRuntime().revokeNativeAuthorization(body.authorizationId));
   }));
   router.post('/authorizations', handle(async (req, res) => {
+    const principal = getAuthenticatedNativePipelineRequest(req);
+    if (principal) {
+      const body = parsePipelineNativeAuthorizationRequest(principal.payload);
+      if (body.sourceDeviceId !== principal.sourceDeviceId || body.scopeKind !== principal.scopeKind)
+        return res.status(403).json({ error: 'Native pipeline repository source mismatch' });
+      return res.json(await getDevicePipelineRuntime().createNativeAuthorization({
+        ...body, ownerId: principal.ownerId, targetKeyFingerprint: principal.targetKeyFingerprint,
+        actorEmail: principal.targetOwnerEmail, sourceKeyFingerprint: principal.sourceKeyFingerprint,
+        targetDeviceId: principal.targetDeviceId,
+      }, { automatic: true }));
+    }
     const owner = (req as RemoteAccessRequest).authorizedPipelineScope;
     if (!owner?.canManage) return res.status(403).json({ error: 'Authenticated target-owner management permission required' });
     const body = parsePipelineNativeAuthorizationRequest((req as Request & { decryptedBody?: unknown }).decryptedBody ?? req.body);

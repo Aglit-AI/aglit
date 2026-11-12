@@ -7,7 +7,7 @@ import { enrolledComputerIdentity } from '../computer-identity';
 import { currentSharedDeviceTeam } from './team-device-access';
 
 const TASK_ROUTE = /^\/remote-access\/api\/agents\/([^/]+)\/tools\/execute$/;
-const PIPELINE_ROUTE = /^\/remote-access\/api\/pipelines\/native\/(?:admissions|receipts|logs|cli-acceptance)$/;
+const PIPELINE_ROUTE = /^\/remote-access\/api\/pipelines\/native\/(?:authorizations|admissions|receipts|logs|cli-acceptance)$/;
 const FILE_ROUTE = /^\/remote-access\/api\/session-assets\/([^/]+)\/([^/]+)\/e2ee\/([0-9a-f-]{36})$/;
 const TEAM_ENROLLMENT_ROUTE = /^\/remote-access\/api\/teams\/([A-Za-z0-9._:-]{1,128})\/enrollment-broadcast$/;
 export type AuthenticatedEmployeeRequest = {
