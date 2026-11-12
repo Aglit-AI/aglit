@@ -14,6 +14,7 @@ export type TeamDirectoryOperation =
   | { action: 'list'; actor: TeamDirectoryActor }
   | { action: 'email'; email: string }
   | { action: 'save'; actor: TeamDirectoryActor; requestId: string; team: TeamDefinition }
+  | { action: 'move_device'; actor: TeamDirectoryActor; sourceTeamId: string; teamId: string; deviceId: string; employeeId?: string }
   | { action: 'index_members'; teamId: string; emails: string[] };
 
 /** A discovery directory. Every device or policy read still authorizes current membership. */
@@ -34,7 +35,8 @@ export class AccountTeamDirectory {
   async run(operation: TeamDirectoryOperation): Promise<TeamDefinition[]> {
     const fields: Record<TeamDirectoryOperation['action'], string[]> = {
       migrate_personal: ['actor', 'devices'], register_personal: ['actor', 'device'], get: ['teamId'], device: ['deviceId'], email: ['email'], list: ['actor'],
-      save: ['actor', 'requestId', 'team'], index_members: ['teamId', 'emails'],
+      save: ['actor', 'requestId', 'team'], move_device: ['actor', 'sourceTeamId', 'teamId', 'deviceId', 'employeeId'],
+      index_members: ['teamId', 'emails'],
     };
     if (!operation || typeof operation !== 'object' || !Object.hasOwn(fields, operation.action) ||
         Object.keys(operation).some(key => key !== 'action' && !fields[operation.action].includes(key)))
@@ -81,6 +83,34 @@ export class AccountTeamDirectory {
       }
       case 'get': return read('SELECT definition FROM account_teams WHERE team_id = ?', operation.teamId);
       case 'device': return read('SELECT t.definition FROM account_teams t JOIN account_team_devices d ON d.team_id = t.team_id WHERE d.device_id = ? ORDER BY t.team_id LIMIT 101', operation.deviceId);
+      case 'move_device': {
+        const { actor, sourceTeamId, teamId, deviceId } = operation;
+        return this.ctx.storage.transactionSync(() => {
+          const source = read('SELECT definition FROM account_teams WHERE team_id = ?', sourceTeamId)[0];
+          const target = read('SELECT definition FROM account_teams WHERE team_id = ?', teamId)[0];
+          const assigned = [...sql.exec<{ team_id: string }>('SELECT team_id FROM account_team_devices WHERE device_id = ?', deviceId)];
+          if (!source || !target || source.teamId === target.teamId ||
+              source.ownerUserId !== actor.userId || target.ownerUserId !== actor.userId ||
+              assigned.length !== 1 || assigned[0].team_id !== sourceTeamId ||
+              !source.deviceIds.includes(deviceId) || target.deviceIds.includes(deviceId) ||
+              target.deviceIds.length >= 50 || source.managerDeviceId === deviceId && source.kind !== 'personal')
+            return [];
+
+          const sourceNames = { ...source.deviceNames }, sourceEmployees = { ...source.deviceEmployeeIds };
+          const name = sourceNames[deviceId] ?? deviceId, employeeId = sourceEmployees[deviceId] ?? operation.employeeId;
+          delete sourceNames[deviceId];
+          delete sourceEmployees[deviceId];
+          const remaining = { ...source, deviceIds: source.deviceIds.filter(id => id !== deviceId),
+            deviceNames: sourceNames, deviceEmployeeIds: sourceEmployees };
+          const destination = { ...target, deviceIds: [...target.deviceIds, deviceId],
+            deviceNames: { ...target.deviceNames, [deviceId]: name },
+            deviceEmployeeIds: { ...target.deviceEmployeeIds, ...(employeeId ? { [deviceId]: employeeId } : {}) } };
+          sql.exec('UPDATE account_teams SET definition = ? WHERE team_id = ?', JSON.stringify(remaining), sourceTeamId);
+          sql.exec('UPDATE account_teams SET definition = ? WHERE team_id = ?', JSON.stringify(destination), teamId);
+          sql.exec('UPDATE account_team_devices SET team_id = ? WHERE team_id = ? AND device_id = ?', teamId, sourceTeamId, deviceId);
+          return [destination];
+        });
+      }
       case 'email': return read('SELECT t.definition FROM account_teams t JOIN account_team_people p ON p.team_id = t.team_id WHERE p.email = ? ORDER BY t.team_id LIMIT 101', operation.email.trim().toLowerCase());
       case 'list': {
         return read('SELECT definition FROM account_teams WHERE owner_user_id = ? OR team_id IN (SELECT team_id FROM account_team_people WHERE email = ?) ORDER BY team_id LIMIT 101', operation.actor.userId, operation.actor.email.trim().toLowerCase());

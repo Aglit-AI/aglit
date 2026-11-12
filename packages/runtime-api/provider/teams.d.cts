@@ -1,7 +1,7 @@
-import type { components } from '@aglit-ai/types/generated/public-api-types';
+import type { components, operations } from '@aglit-ai/types/generated/public-api-types';
 type Snapshot = components['schemas']['TeamManagementSnapshot'];
 type Team = components['schemas']['TeamManagementTeam'];
-type Update = { action: 'invite' | 'resend_invitation' | 'retry_invitation' | 'revoke'; teamId: string; expectedRevision: number; email: string };
+type Update = operations['update_team_management_access']['requestBody']['content']['application/json'];
 export declare function createTeamAccessClient(request: (body?: Update) => Promise<unknown>): {
   list(): Promise<Snapshot>;
   update(body: Update): Promise<Team>;
