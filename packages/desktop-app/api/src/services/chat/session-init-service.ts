@@ -268,7 +268,7 @@ export async function initializeAgentSession(
     if ((!normalizedModel || isProviderDefaultModelSelection(normalizedModel)) && normalizedProvider) {
       normalizedModel = customerCatalog ? customerCatalog.defaultModel : resolveProviderModelSelection(normalizedProvider, null) ?? null;
     }
-    normalizedModel = normalizeCodexCompatibleModel(normalizedProvider, normalizedModel);
+    normalizedModel = normalizeCodexCompatibleModel(normalizedProvider, normalizedModel, customerCatalog);
 
     const toolIdsSnapshot = buildToolIdsSnapshot(resolvedAgentConfig);
     const resolvedAutoApproveTools =

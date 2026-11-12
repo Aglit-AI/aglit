@@ -146,6 +146,7 @@ import type { StreamStateRepository } from '../../runtime/desktop-streams';
 import type { AdapterInvocationContext, ProviderEventPayload } from '@aglit-ai/runtime-api/provider/contracts';
 import { normalizeCodexCompatibleModel } from './codex-model-compat';
 import { resolveCustomerHarnessSelection } from './customer-model-catalog';
+import { acceptControlledChatFollowUp } from '../chat/controlled-chat-follow-up';
 import { isGlmFallbackActive, isGlmFallbackModel } from './glm-fallback';
 import { handleReconnection } from './handlers/reconnect-handler';
 import { stripAnsi } from './support/ansi-service';
@@ -3298,6 +3299,55 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         employeeId,
         sessionId: actualSessionId,
       });
+      // Controlled chat input belongs to the existing task. Save and acknowledge
+      // it before model/catalog or prompt preparation can fail or stall.
+      if (requiresChatAideAdmission) {
+        const admissionService = container.resolve(ChatAideAdmissionService);
+        const acceptedTurn = findAcceptedUserTurn();
+        if (acceptedTurn && acceptedTurn.content !== query)
+          throw new Error('This message ID was already accepted with different content');
+        let earlyAttachments: SessionMessageAttachment[] = [];
+        const admission = await acceptControlledChatFollowUp({
+          employeeId, sessionId: actualSessionId, messageId: userTurnId,
+          message: String(query), sender: authenticatedChatSender,
+          ...(authenticatedSenderEmail ? { requestedByEmail: authenticatedSenderEmail } : {}),
+        }, {
+          persistAttachments: async () => {
+            const persisted = Array.isArray(requestAttachments) && requestAttachments.length > 0
+              ? await persistRequestAttachments({ attachments: requestAttachments,
+                employeeId, sessionId: actualSessionId, sessionPath }) : null;
+            earlyAttachments = persisted?.attachments ?? [];
+            const image = persisted?.imageAttachment ?? normalizeRequestImageAttachment(requestBodyImageAttachment);
+            return [...earlyAttachments, ...(image ? [image] : [])];
+          },
+          accept: input => admissionService.accept(input),
+          logMessage: () => {
+            const existing = findAcceptedUserTurn();
+            if (existing && existing.content !== query)
+              throw new Error('This message ID was already accepted with different content');
+            if (!existing) appendSessionTimelineEntry(sessionPath, {
+              id: userTurnId, role: 'user', content: query,
+              timestamp: new Date().toISOString(),
+              metadata: { messageId: userTurnId, clientMessageId: userTurnId,
+                ...(authenticatedUserAuthor ? { author: authenticatedUserAuthor } : {}),
+                ...(earlyAttachments.length > 0 ? { attachments: earlyAttachments } : {}) },
+            });
+          },
+        });
+        if (admission) {
+          admissionService.attachStream(admission, employeeId, event => {
+            safeWrite(event);
+            if (event.type === 'session_finalized' && !res.writableEnded) res.end();
+          }, registryStreamId);
+          safeWrite({ type: 'message_added', sessionId: actualSessionId, message: {
+            id: `aide-admission:${userTurnId}`, role: 'assistant', content: admission.message,
+            timestamp: new Date().toISOString(), messageType: 'message',
+            metadata: { source: 'aide-admission', chatDelivery: 'progress' },
+          } });
+          if (admission.status !== 'admitted' && !res.writableEnded) res.end();
+          return;
+        }
+      }
       appendSessionProviderDebugLog(sessionPath, 'provider_request_token', {
         employeeId,
         sessionId: actualSessionId,
@@ -3693,7 +3743,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           `ℹ️ [ProviderInvocationRouter] Resolved chat model ${effectiveModelForAgent ?? '<default>'} -> ${preferredResolvedChatModel}`
         );
       }
-      effectiveModelForAgent = normalizeCodexCompatibleModel(
+      // The selected account has already admitted this exact model. Do not
+      // revalidate it against a different request's mutable catalog snapshot.
+      effectiveModelForAgent = catalogSelection ? catalogSelection.model : normalizeCodexCompatibleModel(
         effectiveProviderForAgent,
         preferredResolvedChatModel ?? null
       );

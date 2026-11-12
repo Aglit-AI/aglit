@@ -1,5 +1,5 @@
 import { isProviderDefaultModelSelection } from '@aglit-ai/types';
-import { customerModelCatalogSnapshot, hasCustomerModelCatalog } from './customer-model-catalog';
+import { hasCustomerModelCatalog, type CustomerModelCatalog } from './customer-model-catalog';
 
 // Preserve supported explicit model choices. Role defaults belong to the agent,
 // and model fallback belongs to the model proxy.
@@ -23,7 +23,8 @@ const CODEX_COMPATIBLE_MODELS = new Set([
 
 export const normalizeCodexCompatibleModel = (
   provider: string | undefined | null,
-  model: string | null | undefined
+  model: string | null | undefined,
+  catalog?: CustomerModelCatalog | null
 ): string | null => {
   if (typeof model !== 'string') {
     return model ?? null;
@@ -37,11 +38,12 @@ export const normalizeCodexCompatibleModel = (
     return null;
   }
 
-  // The native account catalog admits model IDs independently of the harness.
-  // Never replace a denied account selection with a different provider's model.
+  // Validate against this request's account catalog. Another connection may be
+  // refreshing concurrently; shared last-read state is not account authority.
   if (hasCustomerModelCatalog()) {
-    if (isProviderDefaultModelSelection(trimmed)) return customerModelCatalogSnapshot()?.defaultModel ?? null;
-    if (!customerModelCatalogSnapshot()?.models.some(value => value.id === trimmed))
+    if (!catalog) throw new Error('Connected account model catalog unavailable');
+    if (isProviderDefaultModelSelection(trimmed)) return catalog.defaultModel;
+    if (!catalog.models.some(value => value.id === trimmed))
       throw new Error('Selected model is unavailable for the connected account');
     return trimmed;
   }
