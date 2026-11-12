@@ -832,7 +832,8 @@ function FormattedToolRequestAndResponseComponent({
         output?.stdout ??
         output?.result ??
         (structured?.action === 'query_dom' ? output : extractTextSummary(response));
-      const errorValue = output?.stderr ?? output?.error;
+      const errorValue = output?.stderr ?? output?.error ??
+        (execution.isError ? outputValue : null);
       const stdout =
         outputValue == null
           ? null
@@ -843,7 +844,7 @@ function FormattedToolRequestAndResponseComponent({
 
       return (
         <BrowserJavaScriptResponsePreview
-          stdout={stdout}
+          stdout={execution.isError ? null : stdout}
           stderr={stderr}
           appIcon={appIcon}
           screenshotUrl={frameSrc}
@@ -983,9 +984,11 @@ function FormattedToolRequestAndResponseComponent({
         : null;
     return (
       <StandardVisualActionPreview
-        fallback={showResponse ? fallbackResponse : showApprovalFallback ? (
+        fallback={showApprovalFallback && !showResponse ? (
           <ApprovalRequestFallback args={argsRecord} reason={fallbackReason} previewUnavailable />
-        ) : fallbackRequest}
+        ) : typedToolId === 'p1_browser_use' && standardVisualAction === 'execute'
+          ? renderBrowserExecuteJavascript('Browser')
+          : showResponse ? fallbackResponse : fallbackRequest}
         toolId={typedToolId}
         action={standardVisualAction}
         args={argsRecord}
