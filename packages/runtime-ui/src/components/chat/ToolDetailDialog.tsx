@@ -22,6 +22,7 @@ import {
 import { AnchoredDialog } from '../AnchoredDialog';
 import { ExpandableSecureImage } from '../shared/ExpandableSecureMedia';
 import { ApprovalRequestFallback, hasApprovalRequestFallback } from './ApprovalRequestFallback';
+import { isStandardVisualAction } from './tool-previews/StandardVisualActionPreview';
 import {
   FormattedToolRequestAndResponse,
   hasFormattedView,
@@ -431,14 +432,21 @@ function ToolDetailDialogComponent({
     isExecuteToolsDialog && !detailHasArguments ? false : detailHasMeaningfulRequestContent;
   const showApprovalRequestFallback =
     isApprovalMode &&
-    !detailHasRenderableRequestContent &&
-    detailHasVisibleArguments;
+    !detailHasRenderableRequestContent;
+  const isVisualRequest = isStandardVisualAction(
+    detailPresentation.rawToolName,
+    detailToolArguments.action,
+    detailExecution?.metadata
+  );
   const isTerminalTool =
     detailPresentation.rawToolName === 'p1_terminal' ||
     detailPresentation.rawToolName.startsWith('p1_terminal_');
   const preferredRequestViewMode = useMemo<'formatted' | 'stream'>(() => {
     if (isTerminalTool) {
       return 'formatted';
+    }
+    if (isApprovalMode && isVisualRequest && hasStreamPreview) {
+      return 'stream';
     }
     if (isApprovalMode && (detailHasRenderableRequestContent || showApprovalRequestFallback)) {
       return 'formatted';
@@ -449,6 +457,7 @@ function ToolDetailDialogComponent({
     hasStreamPreview,
     isApprovalMode,
     isTerminalTool,
+    isVisualRequest,
     showApprovalRequestFallback,
   ]);
   const detailCurlCommand = useMemo(
@@ -818,6 +827,9 @@ function ToolDetailDialogComponent({
                             resolveAssetUrl={resolveAssetUrl}
                             preferLiveStreamFrames
                             emptyLabel={t('common.toolDetail.stream.beforeFrameEmpty')}
+                            emptyFallback={isApprovalMode ? (
+                              <ApprovalRequestFallback args={detailToolArguments} reason={proposalReason ?? fallbackToolReason} previewUnavailable />
+                            ) : undefined}
                             hideHeader
                           />
                         ) : viewMode === 'stream' && beforeFrameSrc ? (
@@ -837,7 +849,7 @@ function ToolDetailDialogComponent({
                         ) : showApprovalRequestFallback || showStructuredRequestFallback ? (
                           <ApprovalRequestFallback
                             args={detailToolArguments}
-                            reason={isApprovalMode ? null : proposalReason ?? fallbackToolReason}
+                            reason={proposalReason ?? fallbackToolReason}
                           />
                         ) : detailHasRenderableRequestContent && detailExecution ? (
                           <FormattedToolRequestAndResponse
