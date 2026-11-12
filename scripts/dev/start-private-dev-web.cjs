@@ -96,8 +96,13 @@ async function start() {
         const loaded = await loadConfigFromFile({command: 'serve', mode: 'development'}, path.join(root, 'packages/web-app', filename), undefined, 'warn', undefined, 'bundle');
         if (!loaded) throw Error('Existing web development configuration required');
         delete loaded.config.server?.proxy?.['/__aglit-prod'];
-        // Both private hostnames share this listener; HMR follows the requesting document.
-        if (loaded.config.server?.hmr && typeof loaded.config.server.hmr === 'object') delete loaded.config.server.hmr.host;
+        // Public HTTPS and native loopback HTTP share this listener. Let Vite
+        // derive the socket origin from its client URL for both entrypoints.
+        if (loaded.config.server?.hmr && typeof loaded.config.server.hmr === 'object') {
+          delete loaded.config.server.hmr.host;
+          delete loaded.config.server.hmr.protocol;
+          delete loaded.config.server.hmr.clientPort;
+        }
         if (surface === 'desktop') delete loaded.config.server?.proxy?.['/remote-access/assets'];
         if (surface === 'desktop') {
           // The standalone config also watches contracts and calls Vite.restart().
@@ -200,7 +205,7 @@ async function start() {
           // CSS/font assets on the requesting origin instead of pinning them to
           // the legacy hostname (which violates font-src 'self' on dev.aglit.ai).
           origin: '',
-          hmr: {protocol: 'wss', clientPort: 443, path: `/__vite_hmr_${surface}`}},
+          hmr: {path: `/__vite_hmr_${surface}`}},
       }));
       return server;
       }});

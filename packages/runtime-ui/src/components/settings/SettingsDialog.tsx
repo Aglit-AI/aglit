@@ -2065,7 +2065,6 @@ export const SettingsDialog = memo(function SettingsDialog({
                 <button
                   type="button"
                   onClick={() => setIsLoginDialogOpen(true)}
-                  disabled={isSigningIn}
                   className="shrink-0 rounded-lg bg-neutral-950 px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-neutral-800 disabled:opacity-60"
                 >
                   Sign in or sign up
