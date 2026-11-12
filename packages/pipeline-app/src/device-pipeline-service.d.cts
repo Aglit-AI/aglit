@@ -24,6 +24,7 @@ export type PipelineRunnerActivity = Pick<NativePipelineReceipt, 'id' | 'sourceD
 export type PipelineExecutionNotificationScope = {deviceId:string;ownerId:string;ownerEmail:string};
 export type PipelineExecutionNotification = PipelineExecutionNotificationScope & {
   eventId:string;nodeKey:string;kind:'agent'|'command';
+  packageName?:string;stepName?:string;detail?:string;
   event:'started'|'succeeded'|'failed'|'cancelled'|'interrupted';createdAt:string;
 };
 export type NativePipelineAdmissionContext={authorization:NativePipelineAuthorization;request:NativePipelineRequest;verified:NativePipelinePeer;packagePath:string;node:PipelineNode};
