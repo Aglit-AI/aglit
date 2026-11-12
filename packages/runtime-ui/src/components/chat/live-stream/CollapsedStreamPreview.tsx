@@ -479,6 +479,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
       ) : previewPresentation ? (
         <ToolIcon
           presentation={previewPresentation}
+          src={appIcon}
           iconClassName="h-full w-full rounded-sm"
           glyphClassName="h-full w-full shrink-0 text-slate-100"
         />

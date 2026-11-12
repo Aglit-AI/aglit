@@ -252,7 +252,7 @@ export class CodexNativeControlService {
       }
     } else throw new Error('Native stream has no exact supported focus target.');
     return { success: true, streamId, appId: target.appId, windowId: target.windowId,
-      appIcon: nativeControlPresentationIcon(target.streamType === 'browser'), focusSupported:true,
+      appIcon: target.appIcon ?? nativeControlPresentationIcon(target.streamType === 'browser'), focusSupported:true,
       ...(target.tabId ? { tabId: Number(target.tabId) } : {}) };
   }
 
@@ -299,7 +299,7 @@ export class CodexNativeControlService {
     return {
       employeeId: context.employeeId, sessionId: context.sessionId,
       streamId: target.streamId, appId: target.appId, appName: target.appName,
-      appIcon: nativeControlPresentationIcon(target.streamType === 'browser'),
+      appIcon: target.appIcon ?? nativeControlPresentationIcon(target.streamType === 'browser'),
       ...(context.nativeCaptureTransport ? { captureTransport: 'native-screenshot-frames' as const } : {}),
       windowId: target.windowId, windowName: target.windowName,
       type: target.streamType, tabId: target.tabId, tabName: target.tabId ? target.windowName : undefined,
@@ -390,7 +390,7 @@ export class CodexNativeControlService {
         ? target.appName : target?.appId ? getDefaultAppName(target.appId) : browser ? 'Browser' : 'Desktop',
       actionLabel: title, toolReason: title,
       streamId: target?.streamId, appId: target?.appId, windowId: target?.windowId,
-      appIcon: nativeControlPresentationIcon(target ? target.streamType === 'browser' : browser),
+      appIcon: target?.appIcon ?? nativeControlPresentationIcon(target ? target.streamType === 'browser' : browser),
       tabId: target?.tabId, url: target?.url, imageAssetUri: proof, screenshotPath: proof,
       nativeDurationMs: meta['codex/nodeReplExecutionDurationMs'],
       projectionDurationMs: Math.round(performance.now() - started),
