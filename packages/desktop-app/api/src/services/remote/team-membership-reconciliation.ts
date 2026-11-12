@@ -15,18 +15,22 @@ export function reconcileTeamMembership(storage: FileStorageManager, deviceId: s
   const pending = (async () => {
     try {
       const identity = await readRemoteDeviceIdentity(storage.userDataPath);
-      if (!team.computers.some(computer => computer.deviceId === deviceId && computer.publicKey === identity.publicKey)) return team;
+      if (!team.computers.some(computer => computer.deviceId === deviceId && computer.publicKey === identity.publicKey)) return;
       const result = await signedManagedDeviceRequest({ baseUrl: getPublicApiBaseUrl(),
         path: `/remote-access/api/teams/${encodeURIComponent(team.teamId)}/membership`, method: 'GET',
         deviceId, privateKey: identity.key.export({ type: 'pkcs8', format: 'pem' }).toString(), timeoutMs: 1500 });
       if (Object.keys(result).join(',') !== 'deviceIds' || !Array.isArray(result.deviceIds) || result.deviceIds.length > 50 ||
-        result.deviceIds.some(id => typeof id !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(id))) return team;
+        result.deviceIds.some(id => typeof id !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(id)) ||
+        new Set(result.deviceIds).size !== result.deviceIds.length || !result.deviceIds.includes(deviceId))
+        return fresh ? undefined : await approvedEnrollmentTeam(storage);
       return await pruneEnrollmentTeam(storage, team, result.deviceIds);
     } catch (error) {
-      if ((error as { status?: number })?.status === 403) return await pruneEnrollmentTeam(storage, team, []);
-      // Outages do not manufacture empty rosters. The relay still checks current
-      // membership, and explicit client enrollment performs a fresh read on retry.
-      return await approvedEnrollmentTeam(storage);
+      if ((error as { status?: number })?.status === 403) {
+        await pruneEnrollmentTeam(storage, team, []);
+        return;
+      }
+      // Keep saved approvals on outages, but require a current roster for authorization.
+      return fresh ? undefined : await approvedEnrollmentTeam(storage);
     }
   })();
   reads.set(storage, { requestId: team.requestId, at: Date.now(), pending });
