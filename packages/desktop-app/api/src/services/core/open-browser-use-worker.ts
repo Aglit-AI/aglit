@@ -70,7 +70,11 @@ const cdp = async (id, method, commandParams = {}) => {
 };
 const evaluate = async (id, expression) => {
   const result = await cdp(id, 'Runtime.evaluate', { expression, returnByValue:true, awaitPromise:true });
-  if (result?.exceptionDetails) throw Error(result.exceptionDetails.text || 'Browser evaluation failed');
+  if (result?.exceptionDetails) {
+    const details=result.exceptionDetails, exception=details.exception;
+    // CDP's text is usually only "Uncaught"; retain the actual page error.
+    throw Error(exception?.description ?? (exception && 'value' in exception ? String(exception.value) : details.text) ?? 'Browser evaluation failed');
+  }
   return result?.result?.value;
 };
 const locator = (id, expression) => ({
