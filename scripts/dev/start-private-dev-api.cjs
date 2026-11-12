@@ -147,8 +147,8 @@ async function start() {
     '--local-upstream', origins.appHost, '--upstream-protocol', 'https', '--log-level', 'log'],
   {cwd: state, env: {...process.env, WRANGLER_SEND_METRICS: 'false'}, stdio: 'inherit'});
   let shuttingDown = false;
-  let checkingHealth = false, healthFailures = 0, healthReady = false;
-  const healthStartedAt = Date.now();
+  let checkingHealth = false, healthReady = false;
+  const healthPolicy = require('./private-dev-api-health.cjs').createPrivateDevApiHealthPolicy();
   const inspectHealth = async () => {
     if (shuttingDown || checkingHealth) return;
     checkingHealth = true;
@@ -159,14 +159,17 @@ async function start() {
       const health = await response.json();
       if (response.status !== 200 || health.status !== 'healthy' || health.environment !== 'development')
         throw Error('Development API health unavailable');
-      if (healthFailures) console.log('[dev-api-health] Public API recovered; original worker retained');
+      const result = healthPolicy.observe(true);
+      if (result.recovered) console.log('[dev-api-health] Public API recovered; original worker retained');
       else if (!healthReady) console.log('[dev-api-health] Public API ready; checking every 30 seconds');
-      healthReady = true; healthFailures = 0;
-    } catch {
-      if (shuttingDown || Date.now() - healthStartedAt < 90000) return;
-      healthFailures++;
-      console.error('[dev-api-health] Public API readiness failed (' + healthFailures + '/3)');
-      if (healthFailures >= 3) {
+      healthReady = true;
+    } catch (error) {
+      if (shuttingDown) return;
+      const result = healthPolicy.observe(false);
+      console.error('[dev-api-health] Public API ' + result.state + ': readiness probe failed (' +
+        Math.round(result.elapsedMs / 1000) + '/' + Math.round(result.graceMs / 1000) +
+        's; ' + (error?.name || 'Error') + ')');
+      if (result.restart) {
         // Stop only this launcher's child. launchd owns recovery; persistent
         // signing keys, accounts and Worker storage stay in their original paths.
         shuttingDown = true;
