@@ -45,6 +45,8 @@ Use the existing authenticated native SDK control for status/update-status and v
 
 If an existing watcher owns the profile, preserve it and inspect its compilation/admission result rather than launching competing builds. With no owner, use the documented original-profile launcher or bounded --reload-native --once path. Native reload still requires its own fresh admission; busy=false alone cannot override a rejected update-prepare, pending approval or active work. Keep the guard intact and diagnose the actual hold.
 
+If an orphaned legacy observer has `followsNative: true` and its exact command includes `--reload-native`, repeated source edits can keep replacing the app while the normal LaunchAgent repeatedly reports “Existing source watcher preserved.” Verify the recorded PID and current command first. During authorized Dev recovery, gracefully stop that observer through its normal SIGTERM handler, which preserves the running app; let any admitted update finish and the original LaunchAgent reclaim observation. Confirm the replacement owner has `followsNative: false`. Do not kill the native app, remove a live ownership file, or launch a competing watcher.
+
 Verify the serving PID and accepted source hashes after adoption, then repeat the failing action through dev.aglit.ai with its original account and device. Keep source adoption, public health, real provider response and UI acceptance distinct. Update the local skill from verified recovery findings rather than adding a generic blocked checklist.
 
 ## Load only the relevant boundary
