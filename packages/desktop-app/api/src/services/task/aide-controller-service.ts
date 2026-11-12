@@ -113,6 +113,18 @@ export class AideControllerService {
       throw new Error('AIDE leaf ownership changed; reconcile instead of starting a nested controller');
     return true;
   }
+  /** Read-only attribution from the scheduler-owned binding, never task arguments. */
+  async creationSource(task: Task): Promise<Occurrence | null> {
+    const binding = await this.storage.get<LeafBinding>(DATABASE, roleKey(task.id));
+    if (!binding) return null;
+    if (binding.taskId !== task.id || binding.sessionId !== task.chatSessionId ||
+        binding.employeeId !== task.sequence?.tool?.config?.employeeId)
+      throw new Error('AIDE leaf ownership changed; historical creator is unavailable');
+    const journal = await this.read(binding.rootRunId);
+    if (!journal || journal.root.runId !== binding.rootRunId ||
+        journal.root.taskId !== journal.rootTaskId) return null;
+    return journal.root;
+  }
   async begin(task: Task, root: Occurrence, startedAt: string, resolvedGoal?: string): Promise<boolean> {
     if (!isAideTaskCandidate(task) || await this.isLeaf(task)) return false;
     return this.serialized(`task:${task.id}`, async () => {

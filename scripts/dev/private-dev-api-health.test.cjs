@@ -31,9 +31,11 @@ test('sustained post-ready failure restarts once after both thresholds', () => {
   assert.equal(policy.observe(false).restart, false);
   time = 30_000;
   assert.equal(policy.observe(false).restart, false);
-  time = 90_000;
+  time = 599_999;
+  assert.equal(policy.observe(false).restart, false);
+  time = 600_000;
   assert.equal(policy.observe(false).restart, true);
-  time = 120_000;
+  time = 630_000;
   assert.equal(policy.observe(false).restart, false);
 });
 

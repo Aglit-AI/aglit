@@ -2,11 +2,38 @@ import { buildRemoteBrowserRoutePath, type Task, type ToolResultMeta } from '@ag
 import {
   getTaskLifecycleActor,
   getVerifiedTaskLifecycleSource,
+  resolveTaskLifecycleActor,
   type TaskLifecycleActor,
 } from './task-lifecycle-context';
 import { appendSessionTimelineEntry } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 
 type Event = NonNullable<ToolResultMeta['taskLifecycle']>;
+
+/** Enrich old automatic creation cards only when canonical controller records agree. */
+export async function resolveHistoricalTaskCreationActor(
+  input: { taskId: string; employeeId: string; sessionId: string },
+  dependencies: {
+    task(id: string): Promise<Task | null>;
+    creator(task: Task): Promise<{ taskId: string; runId: string; sessionId: string; employeeId: string } | null>;
+    employeeName(id: string): Promise<string | undefined>;
+  }
+): Promise<Pick<Event, 'actorLabel' | 'navigation'> | undefined> {
+  const task = await dependencies.task(input.taskId);
+  if (!task || task.id !== input.taskId || task.chatSessionId !== input.sessionId ||
+      task.sequence?.tool?.config?.employeeId !== input.employeeId) return undefined;
+  const source = await dependencies.creator(task);
+  if (!source) return undefined;
+  const root = await dependencies.task(source.taskId);
+  if (!root || root.id !== source.taskId || root.chatSessionId !== source.sessionId ||
+      root.sequence?.tool?.config?.employeeId !== source.employeeId) return undefined;
+  const actor = await resolveTaskLifecycleActor(
+    { id: source.runId, employeeId: source.employeeId, sessionId: source.sessionId },
+    dependencies.employeeName
+  );
+  const event = buildTaskLifecycleEvent(task, undefined, actor);
+  if (!event?.navigation) return undefined;
+  return { actorLabel: event.actorLabel, navigation: event.navigation };
+}
 
 export function buildTaskLifecycleEvent(
   task: Task,
