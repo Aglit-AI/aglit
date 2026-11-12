@@ -422,8 +422,12 @@ export const FileSearchResponse = memo(({ args, isError, result, _meta }: ToolRe
           {previewLines.map((line, index) => (
             <li key={`${line}-${index}`} className="flex min-w-0 items-center gap-1">
               <File size={10} className="shrink-0 text-black/45" />
-              <span className="truncate" title={line}>
-                {line}
+              <span
+                className="min-w-0 truncate text-left"
+                style={{ direction: 'rtl' }}
+                title={line}
+              >
+                <bdi dir="ltr">{line}</bdi>
               </span>
             </li>
           ))}
