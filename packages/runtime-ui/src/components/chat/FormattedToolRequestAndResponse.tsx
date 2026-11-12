@@ -43,6 +43,7 @@ import {
 } from './tool-previews';
 import { BrowserActionPreview } from './tool-previews/BrowserActionPreview';
 import { extractPatchFilePath } from './live-stream/SplitDiffPreview';
+import { ChatResultPreview } from './tool-previews/ChatResultPreview';
 import { EmployeeActionPreview } from './tool-previews/EmployeeActionPreview';
 import { EmployeeRosterPreview } from './tool-previews/EmployeeRosterPreview';
 import { StandardToolPreview } from './tool-previews/StandardToolPreview';
@@ -151,7 +152,6 @@ import {
   UpdateSystemRequest,
   UpdateSystemResponse,
   ViewSessionRequest,
-  ViewSessionResponse,
   ViewTaskRequest,
   ViewTaskResponse,
   ViewTodosRequest,
@@ -1752,19 +1752,17 @@ function FormattedToolRequestAndResponseComponent({
     // System - Chat (unified: send_message, send_messages, view, publish, unpublish)
     case 'p1_chat': {
       const chatAction = (args as { action?: string }).action;
-      // For 'view' action, use the ViewSession components
-      if (chatAction === 'view') {
+      if (['get', 'list', 'search', 'view'].includes(chatAction ?? '')) {
         if (showResponse) {
           return (
-            <ViewSessionResponse
-              args={args}
+            <ChatResultPreview
               result={result}
               isError={execution.isError}
-              _meta={componentPreviewMeta}
+              metadata={componentPreviewMeta}
             />
           );
         }
-        return <ViewSessionRequest args={args} />;
+        return chatAction === 'view' ? <ViewSessionRequest args={args} /> : fallbackRequest;
       }
       // For 'publish' action
       if (chatAction === 'publish') {

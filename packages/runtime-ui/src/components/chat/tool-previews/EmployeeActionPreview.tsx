@@ -1,4 +1,5 @@
-import { Users } from 'lucide-react';
+import { MessageCircle, Users } from 'lucide-react';
+import { readLatestChatMessage } from './ChatResultPreview';
 import { TaskActivityCard } from '../shared/TaskActivityCard';
 import { readableToolMessage, readableToolSummary } from './readable-tool-summary';
 
@@ -90,7 +91,7 @@ export function EmployeeActionPreview({
     readEmployeeActionResult(result) ??
     readEmployeeActionResult(metadata);
   const failed = isError || data?.success === false;
-  const rows: Array<{ title: string; detail?: string | null }> = [];
+  const rows: Array<{ title: string; detail?: string | null; chat?: boolean }> = [];
   const action = text(args.action) ?? text(data?.action);
   if (!response) {
     const scope = [
@@ -139,7 +140,8 @@ export function EmployeeActionPreview({
   for (const chat of chats.slice(0, 8)) {
     rows.push({
       title: text(chat.title) ?? 'Codex chat',
-      detail: [text(chat.executionStatus), shortText(chat.preview ?? chat.excerpt)].filter(Boolean).join(' · '),
+      detail: [text(chat.executionStatus), readLatestChatMessage(chat)].filter(Boolean).join(' · '),
+      chat: true,
     });
   }
   const people = [...records([data?.self]), ...records(data?.employees), ...records(data?.teammates), ...records(data?.agents)];
@@ -194,7 +196,7 @@ export function EmployeeActionPreview({
       detail: `${count(capacity.active_count)} running · ${count(capacity.queued_count)} queued · CPU ${percent(device?.cpu_percent)} · memory ${percent(device?.memory_percent)}`,
     });
   }
-  const summary = readableToolSummary(data) ?? readableToolSummary(result);
+  const summary = chats.length ? null : readableToolSummary(data) ?? readableToolSummary(result);
   const paged = data?.has_more === true || data?.hasMore === true;
   const partial = data?.partial === true;
   const chatResultsIncomplete = data?.paginationConsistent === false || records(data?.incomplete).length > 0;
@@ -210,7 +212,7 @@ export function EmployeeActionPreview({
   return (
     <section aria-label="Employee result" className="min-w-0 space-y-1 text-[10px] leading-[14px]">
       {rows.map((row, index) => (
-        <TaskActivityCard key={index} icon={Users} navigation={null}>
+        <TaskActivityCard key={index} icon={row.chat ? MessageCircle : Users} navigation={null}>
           <p className="break-words text-[11px] font-semibold text-foreground">{row.title}</p>
           {row.detail ? <p className="mt-1 break-words text-muted-foreground">{row.detail}</p> : null}
         </TaskActivityCard>
