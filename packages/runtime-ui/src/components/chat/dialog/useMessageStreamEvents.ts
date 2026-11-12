@@ -172,6 +172,13 @@ export const useMessageStreamEvents = (params: UseMessageStreamEventsParams) => 
             return false;
           }
           clearSlowTextFillers();
+          // Retire the provisional text synchronously. React may defer the state
+          // updater while the queued throttle can still repaint the completed text.
+          streamingBufferRef.current = '';
+          if (streamingThrottleRef.current) {
+            clearTimeout(streamingThrottleRef.current);
+            streamingThrottleRef.current = null;
+          }
           updateStreamingOutput(() => '');
         }
 
