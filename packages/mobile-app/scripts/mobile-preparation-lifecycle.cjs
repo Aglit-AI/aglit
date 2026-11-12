@@ -19,10 +19,13 @@ function createLifecycle(options={}) {
   function visit(p){if(rows.length>50000)throw Error('Source inventory bound exceeded');const rel=path.relative(root,p),s=fs.lstatSync(p);if(uid!==undefined&&s.uid!==uid)throw Error('Foreign preparation member');if(originalGenerated?.has(rel)){if(!s.isFile()||s.isSymbolicLink())throw Error('Generated preparation role changed');const digest=originalGenerated.get(rel);if(digest!==null)rows.push([rel,s.mode,digest]);return;}if(s.isSymbolicLink()){rows.push([rel,'link',fs.readlinkSync(p)]);return;}if(s.isDirectory()){if(path.basename(p)==='.git')throw Error('Authored Git source is never disposable');for(const n of fs.readdirSync(p).sort())if(!generated(p,n))visit(path.join(p,n));return;}if(!s.isFile())throw Error('Unknown preparation source member');bytes+=s.size;if(bytes>8*1024**3)throw Error('Source hash budget exceeded');rows.push([rel,s.mode,hash(fs.readFileSync(p))]);}
   visit(root);return hash(Buffer.from(JSON.stringify(rows)));
  }
- function snapshot(output){owned(output,true);const payload=crypto.createHash('sha256');let count=0;
+ const uploadJournal='pipeline-upload.json';
+ const pipelinePreparationName=/^pipeline-([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})-([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/;
+ function snapshot(output,omitUploadJournal=false){owned(output,true);const payload=crypto.createHash('sha256');let count=0;
   function inspect(p){if(++count>200000)throw Error('Output inventory bound exceeded');const rel=path.relative(output,p),s=fs.lstatSync(p);if(s.isSymbolicLink()){payload.update(JSON.stringify([rel,'link',fs.readlinkSync(p)]));return;}if(s.isDirectory()){for(const n of fs.readdirSync(p).sort())inspect(path.join(p,n));return;}if(!s.isFile()||(uid!==undefined&&s.uid!==uid))throw Error('Unknown output member');if(!/\.log(?:[.-].*)?$/.test(p))payload.update(JSON.stringify([rel,s.dev,s.ino,s.mode,s.size,s.mtimeMs,s.ctimeMs]));}
-  for(const n of fs.readdirSync(output).sort())if(n!=='source')inspect(path.join(output,n));
-  return {sourceSha256:sourceIdentity(output),entries:fs.readdirSync(output).sort(),payloadIdentity:payload.digest('hex')};
+  const entries=fs.readdirSync(output).sort().filter(name=>!omitUploadJournal||name!==uploadJournal);
+  for(const n of entries)if(n!=='source')inspect(path.join(output,n));
+  return {sourceSha256:sourceIdentity(output),entries,payloadIdentity:payload.digest('hex')};
  }
  function native(output){if(options.nativeInventory)return options.nativeInventory(output);
   const ps=cp.spawnSync('/bin/ps',['-ww','-axo','pid=,args='],{encoding:'utf8',timeout:15000,maxBuffer:16*1024**2});if(ps.status!==0||ps.stderr?.trim())throw Error('Native process inventory unavailable');if(ps.stdout.includes(output))return false;
@@ -50,12 +53,33 @@ function createLifecycle(options={}) {
   const s=owned(file),stamp=x=>[x.dev,x.ino,x.size,x.mtimeMs,x.ctimeMs,x.mode,x.nlink].join(':');
   if(s.nlink!==1||s.mode&0o077||s.size<1||s.size>16*1024**2||fs.realpathSync(file)!==file)throw Error('Original private consumer evidence required');
   const bytes=fs.readFileSync(file);if(stamp(fs.lstatSync(file))!==stamp(s))throw Error('Consumer evidence changed');
-  return {value:JSON.parse(bytes),sha256:hash(bytes),assertCurrent(){if(stamp(fs.lstatSync(file))!==stamp(s)||!fs.readFileSync(file).equals(bytes))throw Error('Consumer evidence changed');}};
+  return {value:JSON.parse(bytes),bytes,sha256:hash(bytes),assertCurrent(){if(stamp(fs.lstatSync(file))!==stamp(s)||!fs.readFileSync(file).equals(bytes))throw Error('Consumer evidence changed');}};
  }
  function stagingRegistration(output){
   const receipt=privateEvidence(path.join(output,'staging-client.json')),v=receipt.value;
   if(v.kind!=='aglit-isolated-staging-client-v1'||v.platform!=='ios'||v.bundleId!=='ai.aglit.mobile.staging'||v.javascriptSource!=='frozen-commit'||!/^[a-f0-9]{40}$/.test(v.sourceCommit))throw Error('Original staging preparation identity required');
   return receipt;
+ }
+ function stagingPipelineOutput(r){
+  return r.pool==='staging-ios'&&path.dirname(r.output)===path.join(pipeline,'mobile-staging-ios')&&pipelinePreparationName.test(path.basename(r.output));
+ }
+ function completedPublication(r){
+  const match=pipelinePreparationName.exec(path.basename(r.output));
+  if(!stagingPipelineOutput(r)||r.status!=='complete'||!closedPid(r.ownerPid))throw Error('Original completed staging output required');
+  const registration=stagingRegistration(r.output),build=privateEvidence(path.join(r.output,'staging-build.json'));
+  const journal=privateEvidence(path.join(r.output,uploadJournal)),value=journal.value;
+  const bytes=journal.bytes.toString('utf8'),ipa=build.value.ipa;
+  const exports=['export','export-recovery'].map(directory=>path.join(r.output,directory,'AglitAI.ipa'));
+  if(Object.keys(value).sort().join(',')!=='phase,run,sha256,source'||value.phase!=='internal-testflight-completed'||
+     value.run!==match[1]||value.source!==registration.value.sourceCommit||value.source!==build.value.sourceCommit||
+     build.value.kind!=='aglit-staging-ios-build-v1'||build.value.internalOnly!==true||build.value.bundleId!==registration.value.bundleId||
+     String(build.value.build)!==String(registration.value.build)||!/^\d+$/.test(String(build.value.build))||
+     !/^[a-f0-9]{64}$/.test(value.sha256)||value.sha256!==build.value.sha256||!Buffer.from(bytes).equals(journal.bytes)||
+     !exports.includes(ipa)||fs.realpathSync(ipa)!==ipa||!owned(ipa).size)throw Error('Original completed TestFlight journal required');
+  return {bytes,sha256:journal.sha256,assertCurrent(){
+   registration.assertCurrent();build.assertCurrent();journal.assertCurrent();
+   if(!closedPid(r.ownerPid))throw Error('Original staging producer changed');
+  }};
  }
  function sealedStagingPreparation(r){
   if(r.pool!=='staging-ios'||!['prepared','complete'].includes(r.status)||!closedPid(r.ownerPid)||
@@ -142,7 +166,7 @@ function createLifecycle(options={}) {
   return found;
  }
  function failedPipelineEvidence(r){
-  const match=/^pipeline-([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})-([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/.exec(path.basename(r.output));
+  const match=pipelinePreparationName.exec(path.basename(r.output));
   if(!match||!closedPid(r.ownerPid))throw Error('Original preparation producer closure required');
   const [run,attempt]=match.slice(1);
   const external=failedExternalPipelineEvidence(r,run,attempt);
@@ -202,7 +226,18 @@ function createLifecycle(options={}) {
   write(file,{...r,status:'consumer-failed',preparedSnapshot:r.snapshot,snapshot:admitted.first,consumerFailure:{kind:'original-preparation-owner-failed-consumer-v1',ownerPid:process.pid}});return {consumerFailureRecorded:true};
  });}
 
- function retire(dir,kind){reconcileConsumers(dir,kind);const all=records(dir,kind),complete=all.filter(x=>x.r.status==='complete'&&fs.existsSync(x.r.output)).sort((a,b)=>b.r.completedAt-a.r.completedAt),keep=new Set(complete.slice(0,2).map(x=>x.r.id));const result=[];
+ function retire(dir,kind){reconcileConsumers(dir,kind);const all=records(dir,kind),complete=all.filter(x=>x.r.status==='complete'&&fs.existsSync(x.r.output)).sort((a,b)=>b.r.completedAt-a.r.completedAt);
+  const publications=new Map(),keep=new Set();let otherComplete=0;
+  for(const {r}of complete){
+   if(stagingPipelineOutput(r)){
+    try{
+     const publication=completedPublication(r);
+     if(publications.size<2)keep.add(r.id);
+     publications.set(r.id,publication);
+    }catch{keep.add(r.id);/* An unconfirmed export cannot displace a verified rollback. */}
+   }else if(otherComplete++<2)keep.add(r.id);
+  }
+  const result=[];
   if(kind==='staging-ios'&&process.platform==='darwin')for(const {r}of all){
    // TestFlight reads the sealed IPA. Retained archives and upload journals
    // do not need their private copies of pnpm dependencies or CocoaPods.
@@ -219,9 +254,16 @@ function createLifecycle(options={}) {
      if(r.consumerFailure.kind==='original-failed-closed-pipeline-consumer-v1'&&JSON.stringify(r.consumerFailure)!==JSON.stringify(consumer.summary))continue;
      if(r.consumerFailure.kind==='original-preparation-owner-failed-consumer-v1'&&r.consumerFailure.ownerPid!==r.ownerPid)continue;
     }
-    if(pinned(r.output)||!native(r.output))continue;const first=snapshot(r.output);if(JSON.stringify(first)!==JSON.stringify(r.snapshot))continue;if(!native(r.output)||pinned(r.output)||JSON.stringify(snapshot(r.output))!==JSON.stringify(first))continue;
+    if(pinned(r.output)||!native(r.output))continue;
+    const publication=publications.get(r.id);
+    const omitUploadJournal=!!publication&&!r.snapshot.entries.includes(uploadJournal);
+    const first=snapshot(r.output,omitUploadJournal);
+    if(JSON.stringify(first)!==JSON.stringify(r.snapshot))continue;
+    if(!native(r.output)||pinned(r.output)||JSON.stringify(snapshot(r.output,omitUploadJournal))!==JSON.stringify(first))continue;
     consumer?.assertCurrent();original?.registration.assertCurrent();failureRecord?.assertCurrent();if(r.status==='consumer-failed'&&!closedPid(r.ownerPid))continue;
-    fs.rmSync(r.output,{recursive:true});write(file,{...r,status:'retired',retiredAt:Date.now()});result.push(r.output);}catch{/* Changed, unknown and active preparations retain custody. */}
+    const retained=publication?{...r,publicationJournal:{bytes:publication.bytes,sha256:publication.sha256}}:r;
+    if(publication){publication.assertCurrent();write(file,retained);}
+    fs.rmSync(r.output,{recursive:true});write(file,{...retained,status:'retired',retiredAt:Date.now()});result.push(r.output);}catch{/* Changed, unknown and active preparations retain custody. */}
   }return result;
  }
  function begin(output,kind){destination(output);return locked(kind,dir=>{retire(dir,kind);const rows=records(dir,kind),materialized=rows.filter(({r})=>{

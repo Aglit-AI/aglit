@@ -93,6 +93,56 @@ test('source symlinks are inventoried and unlinked without following their exter
 test('unknown root additions preserve the original output',async t=>{const f=fixture(t),old=await prepare(f,'old');f.life.complete(old);fs.writeFileSync(path.join(old,'unexpected.txt'),'retain');for(const name of ['current','next']){const p=await prepare(f,name);f.life.complete(p);}assert.ok(fs.existsSync(path.join(old,'unexpected.txt')));});
 test('legacy preparations are preserved and never adopted by name or age',t=>{const f=fixture(t),old=path.join(f.pipeline,'legacy');fs.mkdirSync(old);assert.deepEqual(f.life.complete(old),{legacyOutputPreserved:true});assert.ok(fs.existsSync(old));});
 
+test('superseded Pipeline export retires only after TestFlight closes and keeps the original upload journal',t=>{
+ const crypto=require('node:crypto'),{execFileSync}=require('node:child_process');
+ let busy=false;
+ const f=fixture(t,{nativeInventory:()=>!busy});
+ const parent=path.join(f.pipeline,'mobile-staging-ios');fs.mkdirSync(parent);
+ const sha256=crypto.createHash('sha256').update('sealed staging artifact').digest('hex');
+ function exportCandidate(){
+  const run=crypto.randomUUID(),output=path.join(parent,`pipeline-${run}-${crypto.randomUUID()}`);
+  execFileSync(process.execPath,['-e',`
+  const fs=require('node:fs'),path=require('node:path');
+  const [pipelineRoot,output,sha256]=process.argv.slice(1);
+  const {createLifecycle}=require(${JSON.stringify(require.resolve('./mobile-preparation-lifecycle.cjs'))});
+  const life=createLifecycle({pipelineRoot});
+  life.withPreparation(output,'staging-ios',async()=>(${writeStagingSource})(output)).then(()=>{
+   const ipa=path.join(output,'export/AglitAI.ipa');fs.mkdirSync(path.dirname(ipa));fs.writeFileSync(ipa,'sealed staging artifact');
+   fs.writeFileSync(path.join(output,'staging-build.json'),JSON.stringify({kind:'aglit-staging-ios-build-v1',
+    bundleId:'ai.aglit.mobile.staging',build:'435',sourceCommit:'a'.repeat(40),internalOnly:true,ipa,sha256}),{mode:0o600});
+   life.complete(output);
+  });
+  `,f.pipeline,output,sha256]);
+  return {output,journal:path.join(output,'pipeline-upload.json'),outcome:{phase:'internal-testflight-completed',run,source:'a'.repeat(40),sha256}};
+ }
+ const {output,journal,outcome}=exportCandidate();
+ const writeJournal=(candidate,value=candidate.outcome)=>fs.writeFileSync(candidate.journal,JSON.stringify(value),{mode:0o600});
+ const rollback=exportCandidate();writeJournal(rollback);
+ const current=exportCandidate();
+ assert.ok(fs.existsSync(output),'an export awaiting upload must stay available');
+ for(const changed of [{phase:'upload-failed-or-uncertain'},{run:crypto.randomUUID()},{sha256:'f'.repeat(64)}]){
+  fs.writeFileSync(journal,JSON.stringify({...outcome,...changed}),{mode:0o600});
+  assert.deepEqual(f.life.retire('staging-ios'),[]);
+ }
+ const original=JSON.stringify(outcome,null,2)+'\n';
+ fs.writeFileSync(journal,original);
+ assert.deepEqual(f.life.retire('staging-ios'),[],'an export awaiting upload must not replace a verified rollback');
+ writeJournal(current);
+ busy=true;
+ assert.deepEqual(f.life.retire('staging-ios'),[]);
+ busy=false;
+ fs.writeFileSync(path.join(output,'unexpected.txt'),'preserve new content');
+ assert.deepEqual(f.life.retire('staging-ios'),[]);
+ fs.unlinkSync(path.join(output,'unexpected.txt'));
+ assert.deepEqual(f.life.retire('staging-ios'),[output]);
+ const id=crypto.createHash('sha256').update(output).digest('hex');
+ const record=JSON.parse(fs.readFileSync(path.join(f.pipeline,'cache/mobile-preparations/staging-ios',id+'.json')));
+ assert.equal(record.status,'retired');
+ assert.deepEqual(record.publicationJournal,{bytes:original,sha256:crypto.createHash('sha256').update(original).digest('hex')});
+ assert.ok(fs.existsSync(rollback.output));
+ assert.ok(fs.existsSync(current.output));
+});
+
 test('concurrent registered preparations count before their directories appear',t=>{const f=fixture(t);for(let i=0;i<3;i++)f.life.begin(path.join(f.pipeline,'registered'+i),'staging-ios');assert.throws(()=>f.life.begin(path.join(f.pipeline,'fourth'),'staging-ios'),/pool is full/);});
 test('a replaced nested installer payload protects the old preparation',async t=>{const f=fixture(t),old=await prepare(f,'old');fs.mkdirSync(path.join(old,'export'));fs.writeFileSync(path.join(old,'export/app.ipa'),'original');f.life.complete(old);fs.writeFileSync(path.join(old,'export/app.ipa'),'replacement payload');for(const name of ['current','next']){const p=await prepare(f,name);f.life.complete(p);}assert.ok(fs.existsSync(old));});
 test('authored build directories remain part of source custody',async t=>{const f=fixture(t),old=await prepare(f,'old');fs.mkdirSync(path.join(old,'source/scripts/build'),{recursive:true});fs.writeFileSync(path.join(old,'source/scripts/build/task.js'),'authored');f.life.complete(old);fs.writeFileSync(path.join(old,'source/scripts/build/task.js'),'changed authored work');for(const name of ['current','next']){const p=await prepare(f,name);f.life.complete(p);}assert.ok(fs.existsSync(old));});

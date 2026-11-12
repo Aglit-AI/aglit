@@ -2,6 +2,12 @@
 const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto'), os = require('node:os');
 const { execFileSync, spawnSync } = require('node:child_process');
 
+const retainedCompilerBytes = 12 * 1024 ** 3;
+const regenerableCompilerPaths = [
+  'Index.noindex', 'Build/Intermediates.noindex', 'ModuleCache.noindex',
+  'SDKStatCaches.noindex', 'Build/Products', 'CompilationCache.noindex',
+];
+
 // All source snapshots share this original-user compiler pool. A new source
 // or release UUID must not allocate another permanent compiler cache.
 function compilerRoot() {
@@ -105,6 +111,66 @@ function archiveClosedCompilerLock(root, lock) {
     fs.renameSync(lock, path.join(archive, 'lock'));
     return true;
   } finally { fs.rmdirSync(guard); }
+}
+function allocatedBytes(directories, deadline) {
+  const result = spawnSync('/usr/bin/du', ['-skx', ...directories], {
+    encoding: 'utf8', timeout: Math.max(1, deadline - Date.now()), maxBuffer: 65536,
+  });
+  const sizes = result.stdout?.trimEnd().split('\n');
+  if (result.status !== 0 || result.error || result.stderr?.trim() || sizes?.length !== directories.length) {
+    throw Error('Compiler cache size inventory unavailable');
+  }
+  return sizes.reduce((total, line, i) => {
+    const [size, reportedPath] = line.split('\t');
+    const sum = total + Number(size) * 1024;
+    if (!/^\d+$/.test(size) || !Number.isSafeInteger(sum) || reportedPath !== directories[i]) {
+      throw Error('Compiler cache size inventory changed');
+    }
+    return sum;
+  }, 0);
+}
+
+function generatedCompilerTree(directory, device, deadline) {
+  ownedDirectory(directory);
+  const pending = [directory];
+  let count = 0;
+  while (pending.length) {
+    if (++count > 200000 || Date.now() >= deadline) throw Error('Compiler cache cleanup inventory exceeded its bound');
+    const entry = pending.pop(), stat = fs.lstatSync(entry);
+    if (stat.dev !== device || stat.uid !== process.getuid() || path.basename(entry) === '.git') {
+      throw Error('Unowned compiler cache entry preserved');
+    }
+    if (stat.isDirectory()) for (const name of fs.readdirSync(entry)) pending.push(path.join(entry, name));
+    else if (!stat.isFile() && !stat.isSymbolicLink()) throw Error('Unknown compiler cache entry preserved');
+  }
+}
+
+function retainCompilerBudget(root, selected, requireOriginalOwner) {
+  const deadline = Date.now() + 30000;
+  const directories = fs.readdirSync(root).filter(name => name !== '.compiler-lock').map(name => {
+    if (!/^[a-f0-9]{20}$/.test(name)) throw Error('Unknown native compiler cache content preserved');
+    const directory = path.join(root, name);
+    ownedDirectory(directory);
+    return directory;
+  });
+  if (allocatedBytes(directories, deadline) <= retainedCompilerBytes) return;
+
+  // Prefer dropping disposable data from the inactive toolchain. Keep the
+  // selected Xcode CAS warm until every cheaper cache has been considered.
+  directories.sort((a, b) => Number(a === selected) - Number(b === selected));
+  for (const relative of regenerableCompilerPaths) {
+    for (const directory of directories) {
+      const candidate = path.join(directory, relative);
+      if (!fs.existsSync(candidate)) continue;
+      if (!compilerCacheIdle(directory, deadline)) continue;
+      generatedCompilerTree(candidate, fs.lstatSync(directory).dev, deadline);
+      if (!compilerCacheIdle(directory, deadline)) continue;
+      requireOriginalOwner();
+      fs.rmSync(candidate, { recursive: true });
+      if (allocatedBytes(directories, deadline) <= retainedCompilerBytes) return;
+    }
+  }
+  throw Error('Retained compiler cache exceeds 12 GiB; unverified or unclassified files remain');
 }
 function requiredNativeComponents(env, compiledResources) {
   const read = args => execFileSync('/usr/bin/xcrun', args, { env, encoding: 'utf8', timeout: 20000, maxBuffer: 4 * 1024 * 1024 });
@@ -214,9 +280,16 @@ function acquireCompilerCache(iosRoot, env = process.env, compiledResources = nu
     requireOriginalOwner(); fs.unlinkSync(owner); fs.rmdirSync(lock);
     throw error;
   }
+  const maintainRetainedCache = () => {
+    try { retainCompilerBudget(root, directory, requireOriginalOwner); }
+    catch (error) { console.warn('iOS compiler cache retention deferred: ' + error.message); }
+  };
+  maintainRetainedCache();
   let closed = false;
   const close = () => {
     if (closed) return;
+    requireOriginalOwner();
+    maintainRetainedCache();
     requireOriginalOwner();
     fs.unlinkSync(owner); fs.rmdirSync(lock); closed = true;
   };
