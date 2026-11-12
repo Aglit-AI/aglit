@@ -386,6 +386,11 @@ export interface GeneratedPublicApiRoutes {
 } | {
   "action": string;
   "teamId": string;
+  "sourceTeamId": string;
+  "deviceId": string;
+} | {
+  "action": string;
+  "teamId": string;
   "expectedRevision": number;
   "email": string;
 };
