@@ -281,7 +281,12 @@ test('production peer adapter decrypts, verifies and caches only current same-te
   const { authenticateTeamEnrollmentBroadcast } = source('packages/desktop-app/api/src/middleware/team-enrollment-broadcast-auth.ts', {
     tsyringe: { container: { resolve: token => token === 'StorageManager' ? b.storage : { getRegisteredDeviceId: async () => b.binding.deviceId } } },
     '@aglit-ai/crypto/managed-device-request': transport,
-    '../services/remote/team-enrollment-trust': { currentEnrollmentTeam: async () => currentTeam },
+    '../services/remote/team-enrollment-trust': { currentEnrollmentTeam: async (_storage, _deviceId, fresh) => {
+      assert.equal(fresh, true);
+      return currentTeam;
+    } },
+    '../services/remote/remote-session-service': { RemoteSessionService: class {} },
+    '../services/remote/device-trust-revocation': {},
     '../services/remote/team-enrollment-broadcast': { cacheTeamClientEnrollment: async (_storage, value) => {
       assert.equal(value.teamId, team.teamId); cached++;
     } },
@@ -395,4 +400,34 @@ test('membership reconciliation persists removals, never adds provider keys, and
   assert.deepEqual(current.computers.map(peer => peer.deviceId), [a.binding.deviceId]);
   await reconcileTeamMembership(a.storage, a.binding.deviceId, current);
   assert.equal(calls, 2, 'a cached read does not poll the provider');
+});
+
+test('fresh team authorization never falls back to saved peers after a failed membership read', async context => {
+  const a = fixture(context), b = fixture(context);
+  const computers = [a, b].map(f => ({ deviceId: f.binding.deviceId, publicKey: crypto.createPublicKey(publicKey(f.storage.userDataPath))
+    .export({ type: 'spki', format: 'der' }).toString('base64') }));
+  computers[1].deviceId = 'second-computer';
+  const record = { teamId: 'old-team', computers, requestId: crypto.randomUUID(), approvedAt: Date.now(), account: a.binding.authenticatedEmail, approvals: [] };
+  await a.storage.put('security/team-enrollment', 'current', record);
+  let response = 'unavailable';
+  const { reconcileTeamMembership } = source('packages/desktop-app/api/src/services/remote/team-membership-reconciliation.ts', {
+    '@aglit-ai/crypto/managed-device-request': { signedManagedDeviceRequest: async () => {
+      if (response === 'unavailable') throw Error('fixture timeout');
+      if (response === 'removed') throw Object.assign(Error('fixture denial'), { status: 403 });
+      return response === 'invalid' ? { deviceIds: [1] } : { deviceIds: computers.map(peer => peer.deviceId) };
+    } },
+    '../../config/remote-config': { getPublicApiBaseUrl: () => 'https://relay.invalid' },
+  });
+  assert.equal(await reconcileTeamMembership(a.storage, a.binding.deviceId, record, true), undefined);
+  response = 'invalid';
+  assert.equal(await reconcileTeamMembership(a.storage, a.binding.deviceId, record, true), undefined);
+  assert.deepEqual((await a.storage.get('security/team-enrollment', 'current')).computers, computers);
+  response = 'available';
+  assert.deepEqual((await reconcileTeamMembership(a.storage, a.binding.deviceId, record, true)).computers, computers);
+  response = 'removed';
+  assert.equal(await reconcileTeamMembership(a.storage, a.binding.deviceId, record, true), undefined);
+  assert.deepEqual((await a.storage.get('security/team-enrollment', 'current')).computers, []);
+  response = 'available';
+  assert.equal(await reconcileTeamMembership(a.storage, a.binding.deviceId,
+    await a.storage.get('security/team-enrollment', 'current'), true), undefined);
 });

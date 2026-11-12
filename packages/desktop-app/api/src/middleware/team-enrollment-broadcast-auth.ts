@@ -24,7 +24,7 @@ export async function authenticateTeamEnrollmentBroadcast(req: Request, res: Res
   try {
     const storage = container.resolve<FileStorageManager>('StorageManager');
     const deviceId = await container.resolve<RemoteAccessService>('RemoteAccessService').getRegisteredDeviceId();
-    const team = await currentEnrollmentTeam(storage, deviceId);
+    const team = await currentEnrollmentTeam(storage, deviceId, true);
     if (!team || team.teamId !== route[1]) return deny(403);
     const body = JSON.stringify(req.body), envelope = parseManagedDeviceEnvelope(req.body);
     if (body.length > 1500000 || envelope.targetDeviceId !== deviceId || envelope.path !== (req.originalUrl || req.url) ||
@@ -47,7 +47,7 @@ export async function authenticateTeamEnrollmentBroadcast(req: Request, res: Res
     const guard = new RemoteRequestReplayGuard(path.join(storage.userDataPath, 'security', 'team-enrollment-nonces'));
     await guard.cleanup();
     if (!await guard.claim(signed.deviceId, String(req.headers['x-aglit-request-nonce']), Date.now() + 300000)) return deny(409);
-    const current = await currentEnrollmentTeam(storage, deviceId);
+    const current = await currentEnrollmentTeam(storage, deviceId, true);
     if (!current || JSON.stringify(current) !== JSON.stringify(team)) return deny(403);
     if ((opened.payload as { type?: unknown })?.type === 'team_security') {
       const { receiveTeamSecurity } = await import('../services/remote/team-security');
