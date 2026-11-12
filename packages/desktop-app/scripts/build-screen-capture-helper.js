@@ -179,6 +179,11 @@ function ensureSwiftBinary() {
   }
 
   const buildArgs = swiftBuildArguments(isDevBuild ? undefined : 'release');
+  const isPublicRelease = process.env.AGLIT_GITHUB_RELEASE === '1' &&
+    process.env.AGLIT_GITHUB_RELEASE_PACKAGE === 'desktop-app';
+  // Drop linker debug records before it computes the Mach-O UUID. Stripping
+  // afterward leaves a build-path-dependent UUID and changes the signed hash.
+  if (isPublicRelease) buildArgs.push('-Xlinker', '-S');
   log(`Building helper via "swift ${buildArgs.join(' ')}" (${buildConfig} mode)...`);
   const buildResult = spawnSync('swift', buildArgs, {
     cwd: helperSourceDir,
@@ -197,7 +202,7 @@ function ensureSwiftBinary() {
 
   // Public helpers must not retain linker debug-map paths from the build account.
   // Strip before the existing company signing and helper-source/hash admission.
-  if (process.env.AGLIT_GITHUB_RELEASE === '1' && process.env.AGLIT_GITHUB_RELEASE_PACKAGE === 'desktop-app') {
+  if (isPublicRelease) {
     const stripped = spawnSync('/usr/bin/strip', ['-S', binaryPath], { stdio: 'inherit' });
     if (stripped.error || stripped.status !== 0) throw new Error('Failed to strip public helper debug symbols.');
   }
