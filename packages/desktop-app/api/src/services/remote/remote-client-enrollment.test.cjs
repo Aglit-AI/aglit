@@ -226,35 +226,48 @@ test('moving an issuer removes delegated team authority without deleting an esta
 test('team relay rejects cross-team routing and removed recipients before forwarding', async context => {
   const a = fixture(context), b = fixture(context);
   a.binding.deviceId = 'relay-a'; b.binding.deviceId = 'relay-b';
+  const identities = new Map([a, b].map(f => [f.binding.deviceId, publicKey(f.storage.userDataPath)]));
   const transport = source('packages/crypto/src/managed-device-request.ts');
   const signature = source('packages/public-api/src/worker/third-party-api/device-signature-auth.ts', {
     '../computer-identity': {},
   });
-  let currentTeam = { team: { teamId: 'team-a' }, keys: new Map([a, b].map(f =>
-    [f.binding.deviceId, publicKey(f.storage.userDataPath)])), employeeId: () => undefined };
+  const employeeId = deviceId => `employee-${deviceId}`;
+  const personal = { team: { teamId: 'team-a' }, keys: new Map(identities), employeeId };
+  const assignments = new Map([[a.binding.deviceId, personal], [b.binding.deviceId, personal]]);
   const { authenticateEmployeeRequest } = source('packages/public-api/src/worker/remote-access/employee-task-delegation-auth.ts', {
     '@aglit-ai/crypto/sealed-managed-device': transport,
-    '../enrolled-team': { enrolledTeamForDevice: async () => currentTeam },
+    '../enrolled-team': { enrolledTeamForDevice: async (_env, deviceId) => assignments.get(deviceId) },
     '../computer-identity': {},
     '../third-party-api/device-signature-auth': signature,
   });
   const env = { AGLIT_ARTIFACTS: { put: async () => ({ etag: 'claimed' }) } };
-  const request = (teamId = 'team-a') => {
-    const signedPath = `/remote-access/api/teams/${teamId}/enrollment-broadcast`;
-    const sealed = transport.sealManagedDeviceEnvelope({ type: 'client_enrollment' }, publicKey(b.storage.userDataPath), {
-      sourceDeviceId: a.binding.deviceId, targetDeviceId: b.binding.deviceId,
-      employeeId: `team:${teamId}:${b.binding.deviceId}`, method: 'POST', path: signedPath });
+  const request = (teamId = 'team-a', source = a, target = b, kind = 'enrollment') => {
+    const targetEmployee = employeeId(target.binding.deviceId);
+    const signedPath = kind === 'task' ? `/remote-access/api/agents/${targetEmployee}/tools/execute`
+      : `/remote-access/api/teams/${teamId}/enrollment-broadcast`;
+    const sealed = transport.sealManagedDeviceEnvelope({ type: 'client_enrollment' }, identities.get(target.binding.deviceId), {
+      sourceDeviceId: source.binding.deviceId, targetDeviceId: target.binding.deviceId,
+      employeeId: kind === 'task' ? targetEmployee : `team:${teamId}:${target.binding.deviceId}`, method: 'POST', path: signedPath });
     const body = JSON.stringify(sealed.envelope);
     return new Request(`https://relay.invalid${signedPath}`, { method: 'POST', body, headers:
-      transport.createManagedDeviceRequestHeaders({ method: 'POST', signedPath, deviceId: a.binding.deviceId,
-        privateKey: fs.readFileSync(path.join(a.storage.userDataPath, 'app-rsa-key.pem'), 'utf8'),
+      transport.createManagedDeviceRequestHeaders({ method: 'POST', signedPath, deviceId: source.binding.deviceId,
+        privateKey: fs.readFileSync(path.join(source.storage.userDataPath, 'app-rsa-key.pem'), 'utf8'),
         bodySha256: crypto.createHash('sha256').update(body).digest('hex') }) });
   };
   const accepted = await authenticateEmployeeRequest(request(), env);
   assert.equal(accepted.kind, 'enrollment', accepted instanceof Response ? await accepted.text() : JSON.stringify(accepted)); assert.equal(accepted.targetDeviceId, b.binding.deviceId);
+  assert.equal((await authenticateEmployeeRequest(request('team-a', b, a), env)).kind, 'enrollment');
+  assert.equal((await authenticateEmployeeRequest(request('team-a', a, b, 'task'), env)).kind, 'task');
+  assert.equal((await authenticateEmployeeRequest(request('team-a', b, a, 'task'), env)).kind, 'task');
   assert.equal((await authenticateEmployeeRequest(request('team-b'), env)).status, 403);
-  currentTeam.keys.delete(b.binding.deviceId);
+  personal.keys.delete(b.binding.deviceId);
+  assignments.set(b.binding.deviceId, { team: { teamId: 'team-b' },
+    keys: new Map([[b.binding.deviceId, identities.get(b.binding.deviceId)]]), employeeId });
   assert.equal((await authenticateEmployeeRequest(request(), env)).status, 403);
+  assert.equal((await authenticateEmployeeRequest(request('team-b', b, a), env)).status, 403);
+  assert.equal((await authenticateEmployeeRequest(request('team-a', b, a), env)).status, 403);
+  assert.equal((await authenticateEmployeeRequest(request('team-a', a, b, 'task'), env)).status, 403);
+  assert.equal((await authenticateEmployeeRequest(request('team-b', b, a, 'task'), env)).status, 403);
 });
 
 test('production peer adapter decrypts, verifies and caches only current same-team grants', async context => {
