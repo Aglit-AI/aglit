@@ -20,7 +20,7 @@ const resourceRepair=require('./device-pipeline-resource-repair.cjs');
 const {validatePipelineResult,redactPipelineResult}=require('./device-pipeline-result.cjs');
 const {pipelineTargetMetadata}=require('./device-pipeline-metadata.cjs');
 const {createPipelineHistoryIndex}=require('./device-pipeline-history-index.cjs');
-const {canReplaceStagingAdmission,createPipelineControls,isIdleUnavailableRun,isIdleApprovalRun,retireIdleRun,settleCancelledSteps,shouldReplaceFailedRun,skipCancelledCommands}=require('./device-pipeline-controls.cjs');
+const {createPipelineControls,settleCancelledSteps,skipCancelledCommands}=require('./device-pipeline-controls.cjs');
 const nativeStorage = require('../scripts/package-cd-storage.cjs');
 const {createExternalNodeService}=require('./device-pipeline-external.cjs');
 const {runnerWaitReason}=require('./pipeline-controller-protocol.cjs');
@@ -461,6 +461,8 @@ function createDevicePipelineService(options = {}) {
   async function admit(value) {
     if(state.controllerDrain)return;
     if(closed)return;
+    // Source refresh coalesces new commits in one pending slot. Only the
+    // current run can release its active slot through normal settlement.
     if (!value.pendingSourceCommit || value.activeRunId || value.status==='configuration-error') return;
     if(value.legacyNotBefore&&Date.now()<value.legacyNotBefore){value.status='waiting';value.waitReason='Preserved original package queue backoff';return;}
     if(value.preparationHold){value.status='waiting';value.waitReason=value.preparationHold;save();return;}
@@ -733,14 +735,6 @@ function createDevicePipelineService(options = {}) {
     const uncertain = command => command.attempts.some(attempt=>
       attempt.closureConfirmed!==true&&(command.cancelRequestedAt||['running','interrupted'].includes(attempt.status)));
     delete run.waitReason;delete value.waitReason;delete value.lastError;
-    if(!state.controllerDrain&&!repo(value.repositoryId).admissionHold&&value.status!=='configuration-error'&&
-      value.pendingSourceCommit&&value.pendingSourceCommit!==run.sourceCommit&&canReplaceStagingAdmission(run,value.gates,value.nodes)){
-      value.retainedRunIds=[...new Set([...(value.retainedRunIds||[]),run.id])];
-      value.sourceCacheEpoch=crypto.randomUUID();
-      run.retainedOwners=true;
-      retireIdleRun(run,now,'Superseded by newer staging source; original admission retained');
-      value.lastRunId=run.id;delete value.activeRunId;value.status=run.status;saveRun(run);save();return;
-    }
     if (run.cancelRequestedAt) {
       // Reconciliation can return a previously admitted command to pending.
       skipCancelledCommands(run);
@@ -764,26 +758,6 @@ function createDevicePipelineService(options = {}) {
       save();
       return;
     }
-    if (!state.controllerDrain && !repo(value.repositoryId).admissionHold && value.status !== 'configuration-error' &&
-        value.pendingSourceCommit && value.pendingSourceCommit !== run.sourceCommit &&
-        shouldReplaceFailedRun(run, value.gates, value.nodes)) {
-      const admittedWorkRemains = run.commands.some(command => command.status === 'running' ||
-        command.attempts.some(attempt => attempt.closureConfirmed !== true) ||
-        isRepairActive(command.repair) || resourceRepair.active(state.resourceBlockages, command.resourceRepair));
-      if (admittedWorkRemains) {
-        run.status = value.status = 'waiting';
-        run.waitReason = value.waitReason = 'Waiting for admitted work to close before running the latest source';
-      } else {
-        for (const command of run.commands) delete command.retryAt;
-        retireIdleRun(run, now, 'Superseded by the latest source after a failed step');
-        value.lastRunId = run.id;
-        delete value.activeRunId;
-        value.status = run.status;
-      }
-      saveRun(run);
-      save();
-      return;
-    }
     run.status='running';if(value.status!=='configuration-error')value.status='running';
     for(const node of run.nodes){const command=run.commands.find(item=>item.id===node.key);
       if(!command.cancelRequestedAt&&!command.repair&&command.status==='failed' && command.attempts.at(-1)?.closureConfirmed===true && node.retry==='automatic' && command.attempts.filter(item=>item.status==='failed').length<4){
@@ -797,11 +771,6 @@ function createDevicePipelineService(options = {}) {
       const predecessors=node.needs.map(key=>run.commands.find(item=>item.id===key));
       if(predecessors.some(item=>['failed','interrupted','skipped'].includes(item.status)&&!uncertain(item)&&!item.retryAt&&!isRepairActive(item.repair))){command.status='skipped';command.reason='Dependency did not succeed';changed=true;}
     }}
-    if(!state.controllerDrain&&!repo(value.repositoryId).admissionHold&&value.status!=='configuration-error'&&value.pendingSourceCommit&&
-      value.pendingSourceCommit!==run.sourceCommit&&(isIdleUnavailableRun(run,value.gates,value.nodes)||isIdleApprovalRun(run,value.gates))){
-      retireIdleRun(run,now,isIdleApprovalRun(run,value.gates)?'Superseded by newer source before production approval':'Superseded by newer source while required native runner unavailable');
-      value.lastRunId=run.id;delete value.activeRunId;value.status=run.status;saveRun(run);save();return;
-    }
     // Save all admission decisions before starting children. Distinct ready
     // branches may run together; joins wait for every predecessor's outcome.
     for(const node of run.nodes){const command=run.commands.find(item=>item.id===node.key);if(command.status!=='pending'||command.cancelRequestedAt||isRepairActive(command.repair)||resourceRepair.active(state.resourceBlockages,command.resourceRepair))continue;
