@@ -63,20 +63,20 @@ function createLifecycle(options={}) {
  function stagingPipelineOutput(r){
   return r.pool==='staging-ios'&&path.dirname(r.output)===path.join(pipeline,'mobile-staging-ios')&&pipelinePreparationName.test(path.basename(r.output));
  }
- function completedPublication(r){
+ function closedUpload(r){
   const match=pipelinePreparationName.exec(path.basename(r.output));
   if(!stagingPipelineOutput(r)||r.status!=='complete'||!closedPid(r.ownerPid))throw Error('Original completed staging output required');
   const registration=stagingRegistration(r.output),build=privateEvidence(path.join(r.output,'staging-build.json'));
   const journal=privateEvidence(path.join(r.output,uploadJournal)),value=journal.value;
   const bytes=journal.bytes.toString('utf8'),ipa=build.value.ipa;
   const exports=['export','export-recovery'].map(directory=>path.join(r.output,directory,'AglitAI.ipa'));
-  if(Object.keys(value).sort().join(',')!=='phase,run,sha256,source'||value.phase!=='internal-testflight-completed'||
+  if(Object.keys(value).sort().join(',')!=='phase,run,sha256,source'||!['internal-testflight-completed','upload-failed-or-uncertain','upload-command-succeeded'].includes(value.phase)||
      value.run!==match[1]||value.source!==registration.value.sourceCommit||value.source!==build.value.sourceCommit||
      build.value.kind!=='aglit-staging-ios-build-v1'||build.value.internalOnly!==true||build.value.bundleId!==registration.value.bundleId||
      String(build.value.build)!==String(registration.value.build)||!/^\d+$/.test(String(build.value.build))||
      !/^[a-f0-9]{64}$/.test(value.sha256)||value.sha256!==build.value.sha256||!Buffer.from(bytes).equals(journal.bytes)||
-     !exports.includes(ipa)||fs.realpathSync(ipa)!==ipa||!owned(ipa).size)throw Error('Original completed TestFlight journal required');
-  return {bytes,sha256:journal.sha256,assertCurrent(){
+     !exports.includes(ipa)||fs.realpathSync(ipa)!==ipa||!owned(ipa).size)throw Error('Original closed TestFlight upload journal required');
+  return {phase:value.phase,bytes,sha256:journal.sha256,assertCurrent(){
    registration.assertCurrent();build.assertCurrent();journal.assertCurrent();
    if(!closedPid(r.ownerPid))throw Error('Original staging producer changed');
   }};
@@ -227,14 +227,15 @@ function createLifecycle(options={}) {
  });}
 
  function retire(dir,kind){reconcileConsumers(dir,kind);const all=records(dir,kind),complete=all.filter(x=>x.r.status==='complete'&&fs.existsSync(x.r.output)).sort((a,b)=>b.r.completedAt-a.r.completedAt);
-  const publications=new Map(),keep=new Set();let otherComplete=0;
+  const publications=new Map(),keep=new Set();let verified=0,unverified=0,otherComplete=0;
   for(const {r}of complete){
    if(stagingPipelineOutput(r)){
     try{
-     const publication=completedPublication(r);
-     if(publications.size<2)keep.add(r.id);
+     const publication=closedUpload(r);
+     const retain=publication.phase==='internal-testflight-completed'?verified++<2:unverified++<1;
+     if(retain)keep.add(r.id);
      publications.set(r.id,publication);
-    }catch{keep.add(r.id);/* An unconfirmed export cannot displace a verified rollback. */}
+    }catch{keep.add(r.id);/* Pending or changed uploads retain their original custody. */}
    }else if(otherComplete++<2)keep.add(r.id);
   }
   const result=[];
