@@ -7,6 +7,7 @@ import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
 import { useRecentChatFilters } from './useRecentChatFilters';
+import { RECENT_CONVERSATIONS_PAGE_SIZE } from './useRecentConversationsScroll';
 
 /** Warm the same request the header's unopened Recent Chats panel uses. */
 export function useRecentConversationsPreload(enabled: boolean, selectedEmployeeDeviceId?: string) {
@@ -37,7 +38,7 @@ export function useRecentConversationsPreload(enabled: boolean, selectedEmployee
       return;
     // The store owns cache reuse, in-flight dedupe and stale-scope rejection.
     // No force refresh or retry timer; opening the panel reuses this first page.
-    void loadRecentConversations(10, undefined, 0, {
+    void loadRecentConversations(RECENT_CONVERSATIONS_PAGE_SIZE, undefined, 0, {
       ...(remote && selectedOnly && deviceId ? { employeeScope: { deviceId } } : {}),
     });
   }, [

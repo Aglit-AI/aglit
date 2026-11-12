@@ -74,7 +74,7 @@ not send a provider message, run a task, resume a paused chat, or change approva
 settings. The Mac `managed-mac-native-tools-v2` checks then:
 
 1. Read the current native computer action schema and require actual running-app
-   inventory from the documented first `p1_codex_computer` call.
+   inventory from the documented first `p1_computer_use` call.
 2. Open one owned terminal. Use `p1_file write`, an exact single replacement with
    `p1_file update`, and `p1_file view` on a new file under this verification
    session's artifact directory. Require the real bytes after each mutation and

@@ -30,9 +30,9 @@ function createExternalNodeService(deps,options){
     try{
       const retained=readNotifications(), key=id+':closed';
       if(Object.hasOwn(retained,key))return;
-      const next={...retained,[key]:{deviceId:scope.deviceId,ownerId:scope.ownerId,ownerEmail:scope.ownerEmail,
       const detail=typeof receipt.error==='string'
         ? redactPipelineResult({message:receipt.error.slice(0,1000),truncated:false}).message : undefined;
+      const next={...retained,[key]:{deviceId:scope.deviceId,ownerId:scope.ownerId,ownerEmail:scope.ownerEmail,
         nodeKey,kind,packageName,stepName,detail,event:receipt.status,createdAt:instant()}};
       deps.atomic(notificationFile,next);notifications=next;
     }catch(error){options.onError?.(error);}

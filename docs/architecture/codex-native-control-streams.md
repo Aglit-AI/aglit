@@ -20,6 +20,13 @@ migrating saved capability configuration. There is no proprietary automation fal
 Each native action rechecks the admitted employee/session context before execution.
 Aglit projects trusted native results into its existing audit and stream pipeline.
 
+`OpenAutomationProvider` owns the active registration and shutdown lifecycle.
+The shared Aglit Browser Use extension implements task tab groups through
+`browser.nameSession`; grouping does not identify the model provider. Legacy
+`p1_codex_*` IDs remain rejected, with compatibility for saved configuration and
+historical evidence. Codex-named observation adapters also read actual Codex
+provider events; they do not select the current browser driver.
+
 An installed extension, a force-install policy, and a successful browser action
 are separate evidence; do not claim fresh unattended installation on every host
 from one existing installed profile. Driver packaging and platform UI acceptance

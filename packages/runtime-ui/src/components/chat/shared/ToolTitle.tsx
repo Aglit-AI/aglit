@@ -12,7 +12,7 @@ type ToolTitleProps = {
 };
 
 export const formatToolPresentationCaption = (presentation: ToolTitleProps['presentation']): string =>
-  presentation.reason?.trim() || presentation.actionTitle?.trim() ||
+  presentation.actionTitle?.trim() || presentation.reason?.trim() ||
   presentation.operationLabel?.trim() || presentation.displayName?.trim() || 'Tool';
 
 // Pending labels retain the exact audited reason, without rewriting its intent.

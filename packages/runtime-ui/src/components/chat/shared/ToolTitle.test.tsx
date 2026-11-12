@@ -13,17 +13,18 @@ const nativeQuestion = (reason?: string) => resolveToolPresentationModel({ execu
 } as any });
 
 describe('native tool captions', () => {
-  it('uses the audited native name when its schema has no MCP reason field', () => {
+  it('shows what the native input request asked', () => {
     const presentation = nativeQuestion();
     expect(presentation.reason).toBeNull();
-    expect(presentation.actionTitle).toBe('Your input');
+    expect(presentation.actionTitle).toBe('Enter the sign-in code');
     const markup = renderToStaticMarkup(createElement(ToolTitle, { presentation }));
-    expect(markup).toContain('Your input');
+    expect(markup).toContain('Enter the sign-in code');
     expect(markup).not.toContain('unavailable');
-    expect(markup).not.toContain('sign-in code');
   });
   it('preserves the original audited reason when present', () => {
-    expect(formatToolPresentationCaption(nativeQuestion('Finish Dev sign-in'))).toBe('Finish Dev sign-in');
+    const presentation = nativeQuestion('Finish Dev sign-in');
+    expect(presentation.reason).toBe('Finish Dev sign-in');
+    expect(formatToolPresentationCaption(presentation)).toBe('Enter the sign-in code');
   });
   it('keeps sparse presentation records readable', () => {
     expect(formatToolPresentationCaption({ displayName: 'Your input' })).toBe('Your input');

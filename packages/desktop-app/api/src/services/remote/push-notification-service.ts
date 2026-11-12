@@ -5,6 +5,7 @@ import { subscribeMobileSignInNotifications } from './mobile-sign-in-notificatio
 import { RemoteSessionService } from './remote-session-service';
 import { resolveTrustedNotificationRecipient } from './trusted-notification-recipient';
 import type {
+  ChatAttentionData,
   DeviceRegistrationRequest,
   PushNotificationDeliveryResult,
   PushNotificationActionCredential,
@@ -1261,6 +1262,25 @@ export class PushNotificationService {
     }
   }
 
+  /** Retain authenticated in-app attention before broadcasting, without OS push delivery. */
+  async publishInAppAttention(
+    payload: PushNotificationPayload,
+    recipientEmails: readonly string[],
+    sensitivePayload?: Record<string, unknown>
+  ): Promise<ChatAttentionData | null> {
+    return publishChatAttention(
+      payload,
+      sensitivePayload,
+      data => this.appendNotificationAuditRecord({
+        timestamp: data.createdAt,
+        mode: 'in_app',
+        chatAttention: data,
+        attentionAudience: { recipientEmails },
+      }),
+      recipientEmails
+    );
+  }
+
   /**
    * Send a push notification to all of a user's devices
    *
@@ -1347,18 +1367,7 @@ export class PushNotificationService {
     }
     // In-app attention is independent of OS push subscription/preferences. Keep
     // those policies in the unchanged relay path below, not on the chat stream.
-    const attention = await publishChatAttention(
-      payload,
-      sensitivePayload,
-      data =>
-        this.appendNotificationAuditRecord({
-          timestamp: data.createdAt,
-          mode: 'in_app',
-          chatAttention: data,
-          attentionAudience: { recipientEmails },
-        }),
-      recipientEmails
-    );
+    const attention = await this.publishInAppAttention(payload, recipientEmails, sensitivePayload);
     if (attention) {
       payload = {
         ...payload,

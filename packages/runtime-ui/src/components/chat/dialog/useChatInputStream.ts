@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect } from 'react';
 
 import type { Provider, SessionConversation, SessionMessage } from '@aglit-ai/types';
 
@@ -96,6 +96,14 @@ export const useChatInputStream = (
     deviceId,
     conversationScope,
   } = runtime;
+
+  // Load this while the user composes, rather than beginning the account request
+  // only after Send. Concurrent composers share the same in-flight lookup.
+  useEffect(() => {
+    if (sessionApiConfig?.buildInitSessionPath && !isPrivateNativeRuntimeView()) {
+      void getUserNotificationPreferences();
+    }
+  }, [sessionApiConfig?.buildInitSessionPath]);
 
   const handleStream = useCallback(
     async (payload: {

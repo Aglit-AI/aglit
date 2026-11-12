@@ -379,7 +379,8 @@ export function shouldOpenCollapsedPreviewHistory(stream: LiveStream): boolean {
   // Exact target activation still enforces the original session's ownership.
   return (
     (stream.status === 'ended' || stream.status === 'error') &&
-    resolveCollapsedPreviewClickAction(stream) !== 'focus-target'
+    resolveCollapsedPreviewClickAction(stream) !== 'focus-target' &&
+    resolveCollapsedPreviewClickAction(stream) !== 'open-desktop-fullscreen'
   );
 }
 

@@ -762,7 +762,22 @@ async function hydrateNativeConversation(storage: FileStorageManager, conversati
     const offset = options.messageOffset ?? 0;
     if (read.hasMore && offset && !options.messageCursor) throw Error('Native history requires its original item cursor');
     const end = options.messageCursor ? all.length : Math.max(0, all.length - offset);
-    const messages = all.slice(Math.max(0, end - options.messageLimit), end);
+    // Native items own the transcript; the original delivery receipt owns its
+    // durable uploaded-media references. Join only an exact client message ID,
+    // never text/timestamps or another source alias's attachments.
+    const savedMedia = new Map<string, any>();
+    if (!readOnly) {
+      for (const saved of conversation.messages ?? []) {
+        if (saved.role === 'user' && saved.clientMessageId && saved.attachments?.length) {
+          savedMedia.set(saved.clientMessageId, saved.attachments);
+        }
+      }
+    }
+    const messages = all.slice(Math.max(0, end - options.messageLimit), end).map(message => {
+      const attachments = message.role === 'user' && message.clientMessageId
+        ? savedMedia.get(message.clientMessageId) : undefined;
+      return attachments?.length ? { ...message, attachments } : message;
+    });
     const creation = await readNativeTaskCreationMessage(scope.sessionPath, scope.employeeId,
       conversation.id, readOnly, bindings.resolveTaskCreationActor);
     return { ...conversation, ...read.conversation, id: conversation.id,

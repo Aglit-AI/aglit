@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import type { SessionConversation } from "@aglit-ai/types";
 
 import { ActiveChatIndicator } from "../multi-chat/ActiveChatIndicator";
+import { CompactChatHeader } from "../multi-chat/CompactChatHeader";
 import { ChatInputPanel } from "../shared/ChatInputPanel";
 import { MessageItem } from "../text/TextMessageItem";
 import { isPrivateNativeRuntimeView, privateNativeRuntimeBridge, subscribePrivateNativeRuntimeInvalidation } from '../../../api/private-native-runtime';
@@ -77,8 +78,10 @@ export function useNewChatSubmissionPreview() {
 
 export function NewChatSubmissionPreview({
   submission,
+  additionalStreamPreview,
 }: {
   submission: SubmissionPreview;
+  additionalStreamPreview?: ReactNode;
 }) {
   const localId = useId();
   // Presentation only: this local turn never enters the session/history stores.
@@ -96,6 +99,23 @@ export function NewChatSubmissionPreview({
   const message = session.messages[0];
   return (
     <div className="aglit-remote-chat-light-theme chat-dialog-text-content flex h-full min-h-0 flex-col overflow-hidden">
+      <CompactChatHeader
+        chat={{
+          sessionId: '',
+          employeeId: '',
+          title: submission.message.trim(),
+          participants: [{ id: '', name: submission.agentName || 'Assistant' }],
+        }}
+      />
+      {additionalStreamPreview ? (
+        <div className="relative flex shrink-0 items-center justify-start px-3 pt-2 pb-1">
+          <div className="flex min-w-0 max-w-full items-center justify-start gap-2">
+            <div className="flex max-w-full flex-nowrap items-center gap-1.5 overflow-x-auto scrollbar-thin scrollbar-thumb-slate-600 scrollbar-track-transparent">
+              {additionalStreamPreview}
+            </div>
+          </div>
+        </div>
+      ) : null}
       <div className="session-timeline-virtuoso min-h-0 flex-1 overflow-y-auto" role="log" aria-label="Chat messages">
         <div className={compact ? "flex min-h-full flex-col pt-4 pb-1" : "flex min-h-full flex-col pt-4 pb-1 sm:pb-3"}>
           {message ? (
@@ -122,7 +142,7 @@ export function NewChatSubmissionPreview({
           sessionId={localId}
           showUnsafeWarning={false}
           followUpMessage=""
-          placeholder={submission.agentName ? `Message ${submission.agentName}` : "Message"}
+          placeholder="Aa"
           onMessageChange={() => {}}
           onSendClick={() => {}}
           followUpDisabled

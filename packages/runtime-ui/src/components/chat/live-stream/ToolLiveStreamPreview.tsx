@@ -11,7 +11,9 @@ import {
   isTerminalStream,
   useLiveStreamStore,
 } from '../../../stores/liveStreamStore';
-import { ExpandableSecureImage } from '../../shared/ExpandableSecureMedia';
+import { ExpandableSecureImage, openExpandableMediaDialog } from '../../shared/ExpandableSecureMedia';
+import { openStreamAuditTarget } from '../multi-chat/streamAuditNavigation';
+import { getVisualStreamType } from './useVisualStreamInteraction';
 import { fetchTextWithSignedHeaders } from '../../shared/SecureMedia';
 import { StreamFooter } from '../../shared/StreamFooter';
 import { ToolPillIcon } from '../shared/ToolPillIcon';
@@ -640,6 +642,27 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
     return resolveAssetUrl ? resolveAssetUrl(proofImagePath) : proofImagePath;
   }, [proofImagePath, resolveAssetUrl, failedFrameSrc]);
 
+  const visualStreamType = liveStreamEntry
+    ? getVisualStreamType(liveStreamEntry.appId ?? '', liveStreamEntry.type)
+    : null;
+  const activateSavedTarget = liveStreamEntry &&
+    (visualStreamType === 'browser' || visualStreamType === 'app')
+    ? () => {
+        void openStreamAuditTarget({
+          stream: liveStreamEntry,
+          employeeId: liveStreamEntry.employeeId,
+          sessionId: liveStreamEntry.sessionId ?? preferredSessionId,
+          deviceId: liveStreamEntry.registeredDeviceId,
+          onFocused: () => undefined,
+          onOpenAudit: () => openExpandableMediaDialog({
+            src: loadedFrameSrc ?? proofImageSrc ?? undefined,
+            kind: 'image',
+            title,
+          }),
+        });
+      }
+    : undefined;
+
   if (isFilePreviewStream && liveStreamEntry?.frames?.some(frame => frame?.type === 'file')) {
     return (
       <Suspense fallback={null}>
@@ -724,6 +747,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
               assetId={displayFrameAssetId ?? undefined}
               alt={t('liveStream.preview.imageAlt')}
               dialogTitle={title}
+              onActivate={activateSavedTarget}
               className="h-full w-full select-none object-contain"
               style={maxHeight ? { maxHeight } : undefined}
               draggable={false}
@@ -771,6 +795,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
             src={proofImageSrc}
             alt={t('liveStream.preview.imageAlt')}
             dialogTitle={title}
+            onActivate={activateSavedTarget}
             className="h-full w-full select-none object-contain"
             style={maxHeight ? { maxHeight } : undefined}
             draggable={false}

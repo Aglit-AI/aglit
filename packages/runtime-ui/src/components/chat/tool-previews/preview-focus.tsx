@@ -84,7 +84,12 @@ export const focusLiveStreamPreviewTarget = async ({
     deviceId,
   });
 
-  if (stream.captureTransport === 'native-screenshot-frames' && stream.streamId) {
+  // Older publications replaced native receipt IDs with their Chrome tab ID.
+  // Re-observe that exact tab through the canonical adapter to recover its binding.
+  const hasLegacyNativeTabAlias = streamType === 'browser' && browserTabId != null &&
+    stream.streamId === String(browserTabId);
+  if (stream.captureTransport === 'native-screenshot-frames' && stream.streamId &&
+      !hasLegacyNativeTabAlias) {
     const focus = streamType === 'browser'
       ? p1_browser_useTools.browser
       : p1_computer_useTools.computer;

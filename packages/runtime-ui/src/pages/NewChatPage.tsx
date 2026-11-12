@@ -2583,7 +2583,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   // The new-chat desktop stage keeps its connection/loading surface at every width.
   // Compact employee previews belong to an existing conversation, not the empty stage.
   const shouldUseCompactStreamStage =
-    Boolean(concreteRouteSessionId) &&
+    Boolean(concreteRouteSessionId || (pendingSubmission && !pendingSubmission.windowed)) &&
     shouldUseCompactStreamThumbnails({
       isCompactWindow: isCompactStreamViewport,
       hasExpandedLiveStream: Boolean(expandedLiveStream),
@@ -4517,7 +4517,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       })
     : null;
   const desktopMetadataSessionId =
-    activeChatSessionId ?? (shouldUseCompactStreamStage ? compactDesktopStream?.sessionId : null);
+    activeChatSessionId ?? compactDesktopStream?.sessionId;
   const chatDesktopParticipants = useAssignedStreamDevices({
     enabled: Boolean(desktopMetadataSessionId && activeChatEmployeeId),
     sessionId: desktopMetadataSessionId,
@@ -5419,7 +5419,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
               <aside
                 ref={chatDrawerElementRef}
                 className={`aglit-new-chat-drawer absolute inset-0 z-30 h-full w-full rounded-[12px] border-0 bg-white shadow-none sm:rounded-[20px] ${
-                  rightChatPanelOpen && !isMobileEmbeddedNewChat ? 'transition-all duration-300 ease-out' : ''
+                  rightChatPanelOpen && !isMobileEmbeddedNewChat && !pendingSubmission && !localSubmittedTurn
+                    ? 'transition-all duration-300 ease-out'
+                    : ''
                 } ${
                   rightChatPanelOpen
                     ? 'translate-x-0 opacity-100'
@@ -5438,10 +5440,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
                   </button>
                 ) : null}
                 {activeChatSessionId ? (
-                  <React.Suspense fallback={localSubmittedTurn ? <NewChatSubmissionPreview submission={localSubmittedTurn} /> : pendingSubmission ? <NewChatSubmissionPreview submission={pendingSubmission} /> : null}><RemoteChatPage
+                  <React.Suspense fallback={localSubmittedTurn ? <NewChatSubmissionPreview submission={localSubmittedTurn} additionalStreamPreview={compactDesktopPreview} /> : pendingSubmission ? <NewChatSubmissionPreview submission={pendingSubmission} additionalStreamPreview={compactDesktopPreview} /> : null}><RemoteChatPage
                     key={activeChatIdentityKey}
                     localSubmissionPreview={localSubmittedTurn ? (
-                      <NewChatSubmissionPreview submission={localSubmittedTurn} />
+                      <NewChatSubmissionPreview submission={localSubmittedTurn} additionalStreamPreview={compactDesktopPreview} />
                     ) : undefined}
                     onLocalSubmissionResolved={localSubmittedTurn
                       ? () => {
@@ -5467,7 +5469,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                     onEmbeddedClose={closeActiveChatPanel}
                   /></React.Suspense>
                 ) : pendingSubmission && !pendingSubmission.windowed ? (
-                  <NewChatSubmissionPreview submission={pendingSubmission} />
+                  <NewChatSubmissionPreview submission={pendingSubmission} additionalStreamPreview={compactDesktopPreview} />
                 ) : null}
               </aside>
             </section>

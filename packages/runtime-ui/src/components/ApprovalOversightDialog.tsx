@@ -2,6 +2,7 @@ import { createToolPresentation } from '@aglit-ai/types';
 import { useEffect, useRef, useState } from 'react';
 
 import { Dialog } from './Dialog';
+import { OversightClarification } from './OversightClarification';
 import {
   type OversightApproval,
   type OversightItem,
@@ -39,7 +40,7 @@ export function ApprovalOversightDialog({
   onDecision,
   onRefresh,
 }: ApprovalOversightDialogProps) {
-  const [tab, setTab] = useState<'approvals' | 'clarifications'>('clarifications');
+  const [tab, setTab] = useState<'all' | 'approvals' | 'clarifications'>('all');
   const [page, setPage] = useState(0);
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
@@ -73,7 +74,7 @@ export function ApprovalOversightDialog({
       setBusy(false);
     }
   };
-  const button = 'rounded border border-neutral-300 px-2 py-1 text-xs disabled:opacity-50';
+  const button = 'min-h-10 rounded-lg border border-neutral-300 px-3 py-2 text-xs font-medium transition-colors hover:enabled:bg-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 disabled:opacity-50';
   return (
     <Dialog
       isOpen={isOpen}
@@ -85,7 +86,7 @@ export function ApprovalOversightDialog({
       fullScreenOnCompact
     >
       <div className="space-y-3 text-neutral-900">
-        {notice && <p role="status">{notice}</p>}
+        {notice && <p role="status" className="rounded-lg bg-neutral-50 p-3 text-xs leading-5 text-neutral-600">{notice}</p>}
         {hasMoreChats && onLoadMoreChats && (
           <button
             type="button"
@@ -96,7 +97,14 @@ export function ApprovalOversightDialog({
             Inspect next chats
           </button>
         )}
-        <div role="tablist" aria-label="Requests" className="flex gap-2">
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-sm text-neutral-600">Review requests and reply without leaving this dialog.</p>
+          <button type="button" className={button} disabled={busy || loadingChats} onClick={onRefresh}>Refresh</button>
+        </div>
+        <div role="tablist" aria-label="Requests" className="grid grid-cols-3 gap-1 rounded-xl bg-neutral-100 p-1">
+          <button type="button" className={`${button} aria-selected:border-neutral-950 aria-selected:bg-neutral-950 aria-selected:text-white`}
+            role="tab" id="oversight-all-tab" aria-selected={tab === 'all'} aria-controls="oversight-all"
+            onClick={() => setTab('all')}>All ({items.length})</button>
           <button
             type="button"
             className={`${button} aria-selected:border-neutral-950 aria-selected:bg-neutral-950 aria-selected:text-white`}
@@ -106,7 +114,7 @@ export function ApprovalOversightDialog({
             aria-controls="oversight-clarifications"
             onClick={() => setTab('clarifications')}
           >
-            Clarifications
+            Needs input ({questions.length})
           </button>
           <button
             type="button"
@@ -117,28 +125,18 @@ export function ApprovalOversightDialog({
             aria-controls="oversight-approvals"
             onClick={() => setTab('approvals')}
           >
-            Tool approvals
+            Approvals ({items.filter(item => item.kind === 'approval').length})
           </button>
         </div>
-        {tab === 'approvals' ? (
+        <div id="oversight-all" role={tab === 'all' ? 'tabpanel' : undefined} aria-labelledby={tab === 'all' ? 'oversight-all-tab' : undefined} className="space-y-4">
+        {tab !== 'clarifications' && (
           <div
             role="tabpanel"
             id="oversight-approvals"
             aria-labelledby="oversight-approvals-tab"
             className="space-y-3"
           >
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr>
-                    {['Task ID', 'Task name', 'Tool reason', 'Action'].map(title => (
-                      <th key={title} className="p-2">
-                        {title}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
+            <div className="space-y-3">
                   {rows.map(row => {
                     const key = oversightKey(row);
                     const result = results[key];
@@ -146,14 +144,14 @@ export function ApprovalOversightDialog({
                       result &&
                       ['approved', 'rejected', 'already_resolved'].includes(result.status);
                     return (
-                      <tr key={key} className="border-t border-neutral-200">
-                        <td className="p-2 align-top">
-                          <a className="underline" href={row.chatPath}>
+                      <article key={key} className="min-w-0 space-y-3 rounded-xl border border-neutral-200 bg-white p-4">
+                        <div className="flex flex-wrap items-baseline justify-between gap-2">
+                          <h3 className="text-sm font-semibold">{row.taskName || 'Chat'}</h3>
+                          <a className="text-xs text-neutral-600 underline" href={row.chatPath}>
                             {row.ticketId || 'Open chat'}
                           </a>
-                        </td>
-                        <td className="p-2 align-top">{row.taskName || 'Chat'}</td>
-                        <td className="p-2 align-top">
+                        </div>
+                        <div className="text-sm">
                           <p className="whitespace-pre-wrap break-words">{row.reason}</p>
                           {details === key && (
                             <div className="mt-2 space-y-1">
@@ -170,13 +168,13 @@ export function ApprovalOversightDialog({
                               {result.message ? `: ${result.message}` : ''}
                             </p>
                           )}
-                        </td>
-                        <td className="p-2 align-top">
+                        </div>
+                        <div>
                           <div className="flex flex-wrap gap-1">
                             <button
                               className={button}
                               disabled={
-                                busy || loadingChats || row.canApprove !== true || Boolean(resolved)
+                                busy || row.canApprove !== true || Boolean(resolved)
                               }
                               title={row.denialReason}
                               onClick={() => void decide([row], 'approve')}
@@ -186,7 +184,7 @@ export function ApprovalOversightDialog({
                             <button
                               className={button}
                               disabled={
-                                busy || loadingChats || row.canApprove !== true || Boolean(resolved)
+                                busy || row.canApprove !== true || Boolean(resolved)
                               }
                               title={row.denialReason}
                               onClick={() => void decide([row], 'reject')}
@@ -201,14 +199,13 @@ export function ApprovalOversightDialog({
                               Details
                             </button>
                           </div>
-                        </td>
-                      </tr>
+                        </div>
+                      </article>
                     );
                   })}
-                </tbody>
-              </table>
+
             </div>
-            {rows.length === 0 && <p>No pending approvals in inspected chats.</p>}
+            {rows.length === 0 && <p>No approvals loaded. Refresh or inspect more chats.</p>}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <button
                 className={button}
@@ -238,7 +235,7 @@ export function ApprovalOversightDialog({
                   )
                 }
               >
-                {busy ? 'Processing…' : 'Approve all'}
+                {busy ? 'Processing…' : 'Approve all on this page'}
               </button>
               <span className="text-xs">
                 Page {currentPage + 1} of {totalPages}
@@ -265,21 +262,23 @@ export function ApprovalOversightDialog({
               approval checks.
             </p>
           </div>
-        ) : (
+        )}
+        {tab !== 'approvals' && (
           <div
             role="tabpanel"
             id="oversight-clarifications"
             aria-labelledby="oversight-clarifications-tab"
             className="space-y-3"
           >
-            {questions.length === 0 && <p>No clarification needed in inspected chats.</p>}
+            {questions.length === 0 && <p>No questions loaded. Refresh or inspect more chats.</p>}
             {questions.map(row => (
               <article
                 key={oversightKey(row)}
                 className="space-y-2 border-b border-neutral-200 pb-3"
               >
-                <p>{row.taskName || 'Chat'}</p>
-                <p className="whitespace-pre-wrap break-words">{row.question}</p>
+                <p className="text-sm font-semibold">{row.taskName || 'Chat'}</p>
+                <p className="whitespace-pre-wrap break-words text-sm">{row.question}</p>
+                <OversightClarification row={row} onAnswered={onRefresh} />
                 <a className="underline" href={row.chatPath}>
                   {row.ticketId ? `${row.ticketId} · Open original chat` : 'Open original chat'}
                 </a>
@@ -287,6 +286,7 @@ export function ApprovalOversightDialog({
             ))}
           </div>
         )}
+        </div>
       </div>
     </Dialog>
   );

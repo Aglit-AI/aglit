@@ -1,10 +1,24 @@
 import { fireEvent, render, waitFor } from '@testing-library/react';
 import type { NativeUserInputRequest, SessionPausedAction } from '@aglit-ai/types';
 import { NativeUserInputCard } from './NativeUserInputCard';
-import { getPendingNativeInput, replyToNativeInput } from './nativeUserInputReply';
+import { clearAnsweredNativeInput, getPendingNativeInput, replyToNativeInput } from './nativeUserInputReply';
+import { useSessionConversationStore } from '../../stores/sessionConversationStore';
+import { useSessionStreamingStore } from '../../stores/sessionStreamingStore';
 import { getRuntimeAPI } from '../../api/runtime-api';
 
 jest.mock('../../api/runtime-api', () => ({ getRuntimeAPI: jest.fn() }));
+jest.mock('../../stores/sessionConversationStore', () => ({ useSessionConversationStore: { getState: jest.fn() } }));
+jest.mock('../../stores/sessionStreamingStore', () => ({ useSessionStreamingStore: { getState: jest.fn() } }));
+
+const getConversation = jest.fn();
+const updateConversation = jest.fn();
+const clearPausedAction = jest.fn();
+beforeEach(() => {
+  jest.clearAllMocks();
+  getConversation.mockReturnValue(null);
+  jest.mocked(useSessionConversationStore.getState).mockReturnValue({ getConversation, updateConversation } as any);
+  jest.mocked(useSessionStreamingStore.getState).mockReturnValue({ clearPausedAction } as any);
+});
 
 const request: NativeUserInputRequest = {
   threadId: 'thread', turnId: 'turn', itemId: 'question', isBlocking: true,
@@ -32,6 +46,8 @@ it('sends a custom reply to the original scoped request', async () => {
     id: 'pending', type: 'manual', status: 'pending', createdAt: new Date(),
     employeeId: 'employee', sessionId: 'chat', userInputRequest: request,
   };
+  const conversation = { id: 'chat', employeeId: 'employee', pausedAction: action, messages: [], sessionContext: { awaitingUserMessage: true } };
+  getConversation.mockReturnValue(conversation);
   expect(getPendingNativeInput(action, 'another-chat', 'employee')).toBeUndefined();
   await replyToNativeInput(getPendingNativeInput(action, 'chat', 'employee'), 'Tuesday afternoon', 'device');
   expect(approvePendingTool).toHaveBeenCalledTimes(1);
@@ -39,6 +55,16 @@ it('sends a custom reply to the original scoped request', async () => {
     employeeId: 'employee', sessionId: 'chat', ownerScope: { deviceId: 'device', employeeId: 'employee' },
     userInputAnswers: { day: { answers: ['Tuesday afternoon'] } },
   });
+  expect(getConversation).toHaveBeenCalledWith('chat', { deviceId: 'device', employeeId: 'employee' });
+  expect(updateConversation).toHaveBeenCalledWith('chat', {
+    ...conversation, pausedAction: null, sessionContext: { awaitingUserMessage: false, hasPendingApproval: false },
+  });
+  expect(clearPausedAction).toHaveBeenCalledWith('chat', 'pending');
+  // An answer must never clear a newer question that arrived while it was sending.
+  updateConversation.mockClear();
+  getConversation.mockReturnValue({ ...conversation, pausedAction: { ...action, id: 'new-question' } });
+  clearAnsweredNativeInput(action, 'device');
+  expect(updateConversation).not.toHaveBeenCalled();
   const secretRequest = { ...request, questions: [{ ...request.questions[0], isSecret: true }] };
   expect(replyToNativeInput({ ...action, userInputRequest: secretRequest }, 'private', 'device')).toBeUndefined();
   expect(approvePendingTool).toHaveBeenCalledTimes(1);

@@ -92,8 +92,8 @@ const routerHotSwap = new RouterHotSwapRegistry();
 async function disposeNativeControl(reason: string): Promise<void> {
   // Finish native turn hooks before replacing their module/container graph.
   try {
-    const { disposeAllCodexComputerProviders } = require('./src/services/tool/first-party-providers/codex-computer/codex-computer-provider');
-    await disposeAllCodexComputerProviders();
+    const { disposeAllOpenAutomationProviders } = require('./src/services/tool/first-party-providers/open-automation/open-automation-provider');
+    await disposeAllOpenAutomationProviders();
   } catch (error) {
     console.warn(`[HMR] Native control cleanup failed during ${reason}:`, error instanceof Error ? error.message : error);
   }

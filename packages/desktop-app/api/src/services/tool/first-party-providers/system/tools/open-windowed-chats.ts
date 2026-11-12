@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { container } from 'tsyringe';
 
 import { FileStorageManager } from '../../../../core/file-storage-manager';
-import { resolveNotificationRemoteDeviceId } from '../../../../remote/push-notification-service';
+import { PushNotificationService, resolveNotificationRemoteDeviceId } from '../../../../remote/push-notification-service';
 import {
   resolveLocalAttentionOwner,
   resolveNotificationSessionScope,
@@ -60,8 +60,7 @@ export async function openWindowedChats(
     event_id?: string;
   }> = [];
   const sessions = new Set<string>();
-  const { broadcastSessionEventGlobally } =
-    await import('../../../../chat/chat-orchestrator-service');
+  const notifications = container.resolve(PushNotificationService);
   for (const taskId of new Set(ids.map(id => id.trim()))) {
     const resolved = await taskTool.execute({ action: 'get', taskId }, context);
     const task = (resolved._meta?.result as { task?: Task } | undefined)?.task;
@@ -89,7 +88,6 @@ export async function openWindowedChats(
       results.push({ task_id: taskId, status: 'duplicate', session_id: sessionId });
       continue;
     }
-    sessions.add(key);
     const data: ChatAttentionData = {
       eventId: randomUUID(),
       createdAt: new Date().toISOString(),
@@ -104,15 +102,19 @@ export async function openWindowedChats(
       body: 'Open existing task chat',
       ...(task.ticketId ? { ticketId: task.ticketId } : {}),
     };
-    // Transient navigation request, deliberately not a push, reply, or launch event.
-    // The live stream strips the audience after enforcing current session authorization.
-    broadcastSessionEventGlobally(sessionId, employeeId, {
-      type: 'chat_attention',
-      sessionId,
-      data,
-      timestamp: data.createdAt,
-      __attentionAudience: { recipientEmails },
-    });
+    // Hidden/disconnected viewers reconnect through the existing attention journal.
+    // Await persistence before reporting requested; this never sends an OS push or starts a run.
+    const attention = await notifications.publishInAppAttention({
+      type: 'task_updated',
+      title: task.name,
+      body: 'Open existing task chat',
+      data: { ...data },
+    }, recipientEmails);
+    if (!attention) {
+      results.push({ task_id: taskId, status: 'unavailable', session_id: sessionId });
+      continue;
+    }
+    sessions.add(key);
     results.push({
       task_id: taskId,
       status: 'requested',
