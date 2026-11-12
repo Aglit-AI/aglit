@@ -98,3 +98,25 @@ test('reads for the same connection share one in-flight request and unmount inva
   await assert.rejects(duplicate, /catalog unavailable/);
   assert.equal(f.catalog.hasCustomerModelCatalog(), false);
 });
+
+test('Codex launch sanitizes model arguments against the invocation account', async () => {
+  const f = fixture();
+  try {
+    const account = await f.start('account-a');
+    account.request.resolve(f.response('account-specific-model'));
+    const admitted = await account.promise;
+    const { createCodexSystemAdapter } = require(path.join(root, 'packages/runtime-api/provider/codex-node-adapter.cjs'));
+    const Adapter = createCodexSystemAdapter(f.compat);
+    const adapter = new Adapter();
+    const options = {
+      normalizeCodexModel: model => f.compat.normalizeCodexCompatibleModel('codex', model, admitted),
+    };
+
+    assert.ok(adapter.sanitizeArgs(['--model', 'account-specific-model'], 'test', options)
+      .cliArgs.includes('account-specific-model'));
+    assert.ok(adapter.sanitizeArgs(['--model=default'], 'test', options)
+      .cliArgs.includes('--model=account-specific-model'));
+    assert.throws(() => adapter.sanitizeArgs(['--model=gpt-6.1-sol'], 'test', options),
+      /Selected model is unavailable/);
+  } finally { f.close(); }
+});

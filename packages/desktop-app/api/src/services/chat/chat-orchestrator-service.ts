@@ -1,3 +1,5 @@
+import { readCustomerModelCatalog } from '../provider/customer-model-catalog';
+import { normalizeCodexCompatibleModel } from '../provider/codex-model-compat';
 import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { prepareNativeHistoryExecutionHome, prepareNativeSessionHistory, persistNativeSessionHistory } from '../provider/codex-session-history';
 import { SessionEventStream } from '@aglit-ai/runtime-api/provider/session-store';
@@ -4843,8 +4845,11 @@ export class ChatOrchestratorService {
       typeof request.model === 'string' && request.model.trim().length > 0
         ? request.model.trim()
         : null;
+    const customerCatalog = provider === 'codex'
+      ? await readCustomerModelCatalog(baseEnv.AGLIT_MODEL_CONNECTION_ID)
+      : null;
     const preferredRequestedModel = normalizeRequestedProviderModel(provider, rawRequestedModel);
-    const requestedModel = preferredRequestedModel
+    const requestedModel = customerCatalog ? rawRequestedModel : preferredRequestedModel
       ? normalizeRequestedProviderModel(
           provider,
           resolveProviderModelSelection(provider, preferredRequestedModel) ??
@@ -5057,6 +5062,7 @@ export class ChatOrchestratorService {
     let sanitized = adapter.sanitizeArgs(finalProviderArgs, prompt, {
       codexNativeIoEnabled,
       codexComputerUseEnabled,
+      normalizeCodexModel: model => normalizeCodexCompatibleModel(provider, model, customerCatalog),
       reasoningEffort: request.additionalEnv?.AGLIT_REASONING_EFFORT,
       useStdinForPrompt,
       codexResumeSessionId: request.codexResumeSessionId,

@@ -24,6 +24,8 @@ export interface SanitizeArgsOptions {
   /** Code-owned eligibility; never selected by provider CLI arguments. */
   codexNativeIoEnabled?: boolean;
   codexComputerUseEnabled?: boolean;
+  /** Model normalization bound to the current invocation's account. */
+  normalizeCodexModel?: (model: string | undefined) => string | null;
   /** Effective request/session/agent setting resolved for this invocation. */
   reasoningEffort?: string;
   useStdinForPrompt?: boolean;

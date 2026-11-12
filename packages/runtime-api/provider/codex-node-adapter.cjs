@@ -301,6 +301,7 @@ function createCodexSystemAdapter(bindings) {
             return `aglit-${employeeId.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
         }
         sanitizeArgs(providerArgs, prompt, options) {
+            const normalizeModel = options?.normalizeCodexModel ?? (model => normalizeCodexCompatibleModel('codex', model));
             const sanitizedProviderArgs = [];
             const normalizedPrompt = prompt;
             let disableAllTools = false;
@@ -401,7 +402,7 @@ function createCodexSystemAdapter(bindings) {
                     const next = typeof rawNext === 'string' && rawNext.includes('\u0000')
                         ? stripNullBytes(rawNext)
                         : rawNext;
-                    const normalizedModel = normalizeCodexCompatibleModel('codex', next);
+                    const normalizedModel = normalizeModel(next);
                     if (normalizedModel) {
                         sanitizedProviderArgs.push('--model', normalizedModel);
                     }
@@ -410,7 +411,7 @@ function createCodexSystemAdapter(bindings) {
                 }
                 if (current.startsWith('--model=')) {
                     const model = current.slice('--model='.length);
-                    const normalizedModel = normalizeCodexCompatibleModel('codex', model);
+                    const normalizedModel = normalizeModel(model);
                     if (normalizedModel) {
                         sanitizedProviderArgs.push(`--model=${normalizedModel}`);
                     }
