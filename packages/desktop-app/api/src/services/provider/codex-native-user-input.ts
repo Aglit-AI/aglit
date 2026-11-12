@@ -25,7 +25,17 @@ export async function requestCodexUserInput(options: {
     const history = codexUserInputHistory(options.request, answers);
     const previous = readRecentSessionTimelineEntries(sessionPath, { limit: 100 });
     if (previous.some(message => message.metadata?.messageId === history.metadata.messageId)) return;
-    appendSessionTimelineEntry(sessionPath, { ...history, timestamp: new Date().toISOString() });
+    const entry = appendSessionTimelineEntry(sessionPath, { ...history, timestamp: new Date().toISOString() });
+    // Deliver the persisted question/answer to mounted timelines immediately. A
+    // history refresh alone can leave the resolved input card without its reply.
+    emitEventToSession(options.sessionId, {
+      type: 'message_added',
+      message: {
+        id: history.metadata.messageId, role: history.role, content: history.content,
+        timestamp: entry.timestamp, messageType: 'message',
+        metadata: { ...history.metadata, timelineSequence: entry.sequence },
+      },
+    });
     emitEventToSession(options.sessionId, {
       type: 'history_refresh', sessionId: options.sessionId, employeeId: options.employeeId,
     });
