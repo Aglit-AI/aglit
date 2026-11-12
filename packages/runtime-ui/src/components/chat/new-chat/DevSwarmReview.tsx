@@ -74,7 +74,7 @@ export function DevSwarmReview(props: Props) {
       <div className="space-y-4 text-neutral-900">
         <p className="break-all text-xs text-neutral-600">{path}</p>
         {unavailable && <p role="status" className="text-sm text-neutral-600">
-          No Git comparison is available for this folder. Select the original Git checkout with a GitHub remote and a dev-swarm branch to compare its changes against the repository’s default branch. Synced folders do not include Git metadata.
+          No Git comparison is available yet. This project needs a GitHub remote and a dev-swarm branch. Changes will appear automatically after the Git metadata has synchronized.
         </p>}
         {review && <div className="max-w-md">
           <label className="grid min-w-0 flex-1 basis-60 gap-1 text-xs font-semibold">

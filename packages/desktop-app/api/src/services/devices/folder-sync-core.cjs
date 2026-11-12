@@ -6,8 +6,8 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
-const { promisify, isDeepStrictEqual } = require('node:util');
-const execFile = promisify(require('node:child_process').execFile);
+const { isDeepStrictEqual } = require('node:util');
+const { projectSyncExcludes, ignored } = require('./folder-sync-policy.cjs');
 const {folderSyncRoot}=require('./folder-sync-storage.cjs');
 const {AglitDriveReplicaSourceConflict}=require('./aglit-project-drive.cjs');
 const BLOCK = 64 * 1024;
@@ -37,19 +37,10 @@ const {deflateRawSync,inflateRawSync}=require('node:zlib');
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const id = value => typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(value) && value !== '.' && value !== '..';
 const projectTeamId = value => id(value) || typeof value === 'string' && /^personal:[a-f0-9]{64}$/.test(value);
-const excludedNames = new Set(['.git','.agents','.aglit-ai','.ssh','.gnupg','.aws','.azure','.kube','.codex','.claude','.npmrc','.pypirc','.DS_Store','.dev','.dev.vars','secrets','certs','id_rsa','id_ed25519','python-standalone','node_modules','.pnpm-store','Pods','DerivedData','.build','.cache','.next','.nx','.wrangler','dist','dist-electron','dist-dev-electron','coverage','artifacts','credentials.json','oauth-tokens.json','windows-system-prompt-native-identity.ts']);
 function relative(value) {
   if (typeof value !== 'string' || value.length > 1024 || value.includes('\\') || value.includes('\0') ||
       value.split('/').some(part => !part || part === '.' || part === '..' || /[:\x00-\x1f<>"|?*]/.test(part) || /[. ]$/.test(part) || /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part))) throw Error('Unsafe synchronized path');
   return value;
-}
-function ignored(value, excludes = []) {
-  const parts = value.split('/');
-  if (parts.some(part => excludedNames.has(part) || /^\.sync-[a-f0-9-]+$/i.test(part) || /^\.env(?:\.|$)/i.test(part) || /^\.dev\.vars(?:\.|$)/i.test(part) || /\.(?:pem|key|p12|p8|keystore|jks|mobileprovision|sqlite(?:-.*)?|log|tsbuildinfo|tvm)$/i.test(part))) return true;
-  return excludes.some(pattern => {
-    const expression = pattern.split('**').map(piece => piece.split('*').map(s => s.replace(/[|\\{}()[\]^$+?.]/g,'\\$&')).join('[^/]*')).join('.*');
-    return new RegExp('^(?:'+expression+')(?:/.*)?$').test(value) || (!pattern.includes('/') && parts.some(part => new RegExp('^'+expression+'$').test(part)));
-  });
 }
 async function directory(target) {
   const parent = path.dirname(target);
@@ -105,6 +96,17 @@ async function sourceFile(root,name,excludes) {
 async function json(file, fallback) {
   try { const {bytes} = await readRegular(file); return JSON.parse(bytes.toString('utf8')); }
   catch (error) { if(error.code === 'ENOENT') return fallback; throw error; }
+}
+async function syncExcludes(root, excludes = []) {
+  let config;
+  try {
+    const file = await safeFile(root,'.aglit-config');
+    if ((await fs.lstat(file)).size > 65536) throw Error('.aglit-config exceeds 64 KB');
+    const {bytes} = await readRegular(file);
+    if (bytes.length > 65536) throw Error('.aglit-config exceeds 64 KB');
+    config = JSON.parse(bytes.toString('utf8'));
+  } catch (error) { if (error.code === 'ENOENT') return excludes; throw error; }
+  return [...excludes, ...projectSyncExcludes(config,process.platform)];
 }
 async function atomic(file, bytes) {
   await directory(path.dirname(file));
@@ -243,25 +245,16 @@ class FolderSyncCore {
   }
   async scan(record,knownPaths=[]) {
     const folder=record.folder, root=path.resolve(folder.path); let names=[];
+    const excludes=await syncExcludes(root,folder.excludes);
     if(syncEngineTimingEnabled){try{process[Symbol.for('aglit.native-source-loader-performance.v1')]?.profileScan?.();}catch{}}
     const inventoryStarted=syncEngineTimingEnabled?performance.now():0;
     let pathAdmissionMs=0,contentReadMs=0,contentHashMs=0;
-    try {
-      // Local compiler metadata must not change a projection's sync inventory.
-      if(await fs.stat(path.join(root,'.dev/folder-sync-git-projection.json')).then(()=>true,error=>{if(error.code==='ENOENT')return false;throw error;}))throw Error('Filesystem projection inventory');
-      if(!await fs.stat(path.join(root,'.git')).then(()=>true,error=>{if(error.code==='ENOENT')return false;throw error;}))throw Error('Filesystem folder inventory');
-      const result=await execFile('git',['-C',root,'rev-parse','--show-toplevel'],{timeout:5000,maxBuffer:4096,windowsHide:true});
-      if(path.resolve(result.stdout.trim())!==root) throw Error('Not a repository root');
-      const listed=await execFile('git',['-C',root,'ls-files','-z','--cached','--others','--exclude-standard'],{timeout:10000,maxBuffer:8*1024*1024,windowsHide:true});
-      names=[...new Set(listed.stdout.split('\0').filter(Boolean))];
-    } catch(error) {
-      if(error.killed || error.code==='ERR_CHILD_PROCESS_STDIO_MAXBUFFER') throw error;
-      const walk=async (dir,prefix='')=>{for(const entry of await fs.readdir(dir,{withFileTypes:true})) {
-        const name=prefix+entry.name; if(ignored(name,folder.excludes))continue;
+    // Git ignores describe version control, not the contents of a synced folder.
+    const walk=async (dir,prefix='')=>{for(const entry of await fs.readdir(dir,{withFileTypes:true})) {
+        const name=prefix+entry.name; if(ignored(name,excludes))continue;
         relative(name); if(entry.isDirectory())await walk(path.join(dir,entry.name),name+'/'); else if(entry.isFile()||entry.isSymbolicLink())names.push(name);else throw Error('Unsupported source filesystem entry');
-      }};
-      await walk(root);
-    }
+    }};
+    await walk(root);
     reportSyncEnginePhase('scan-inventory',inventoryStarted);
     names=[...new Set([...names,...knownPaths])];
     const files=[], seen=new Set();
@@ -270,13 +263,13 @@ class FolderSyncCore {
     for(let offset=0;offset<sorted.length;offset+=4) {
       const batchStarted=syncEngineTimingEnabled?performance.now():0;
       const admissions=await Promise.allSettled(sorted.slice(offset,offset+4).map(async name=>{
-        if(ignored(name,folder.excludes))return null; relative(name);
+        if(ignored(name,excludes))return null; relative(name);
         const folded=name.normalize('NFC').toLowerCase(); if(seen.has(folded))throw Error('Folder contains filenames that conflict across operating systems'); seen.add(folded);
         const key=root+'\0'+name,cached=this.cache.get(key);
         // An empty cache still uses the original single, fresh serial guard.
         if(!cached)return {name,key,item:null};
         try {
-          const file=await sourceFile(root,name,folder.excludes),stat=await fs.lstat(file);
+          const file=await sourceFile(root,name,excludes),stat=await fs.lstat(file);
           if(!stat.isFile()||stat.isSymbolicLink())throw Error('Only regular source files can synchronize');
           const signature=[stat.size,stat.mtimeMs,stat.ctimeMs,stat.ino].join(':');
           // Decide a hit immediately under this path's fresh checks, never from
@@ -294,7 +287,7 @@ class FolderSyncCore {
           // A miss may have waited behind another file. Recheck the complete
           // unchanged path authority immediately before its sequential read.
           let file,stat;const pathStarted=syncEngineTimingEnabled?performance.now():0;
-          try {file=await sourceFile(root,name,folder.excludes);stat=await fs.lstat(file);}
+          try {file=await sourceFile(root,name,excludes);stat=await fs.lstat(file);}
           catch(error){if(error.code==='ENOENT')continue;throw error;}
           finally{if(syncEngineTimingEnabled)pathAdmissionMs+=performance.now()-pathStarted;}
           if(!stat.isFile()||stat.isSymbolicLink())throw Error('Only regular source files can synchronize');
@@ -318,7 +311,7 @@ class FolderSyncCore {
       reportSyncEnginePhase('scan-content-read',performance.now()-contentReadMs,counts);
       reportSyncEnginePhase('scan-content-hash',performance.now()-contentHashMs,counts);
     }
-    return {files,revision:hash(JSON.stringify(files))};
+    return {files,revision:hash(JSON.stringify(files)),excludes};
   }
   async locked(record,action) {
     const key=record.employeeId+'/'+record.folder.id,previous=this.locks.get(key)||Promise.resolve();
@@ -339,6 +332,7 @@ class FolderSyncCore {
       }
       const receipt=await json(location.receipt,{files:{}});receipt.files=Object.assign(Object.create(null),receipt.files||{});
       const context={document,receipt,location,record,root:record.folder.path||location.source};
+      context.excludes=await syncExcludes(context.root,record.folder.excludes);
       if(!syncEngineTimingEnabled)return action(context);
       const workStarted=performance.now();
       try{return await action(context);}finally{reportSyncEnginePhase('locked-work',workStarted);}
@@ -369,6 +363,7 @@ class FolderSyncCore {
     reportSyncEnginePhase('capture-document-entries',phaseStarted);
     phaseStarted=syncEngineTimingEnabled?performance.now():0;
     const scan=await this.scan({...record,folder:{...record.folder,path:root}},[...known.keys(),...Object.keys(receipt.files)]),present=new Set();
+    context.excludes=scan.excludes;
     reportSyncEnginePhase('capture-scan',phaseStarted);
     phaseStarted=syncEngineTimingEnabled?performance.now():0;
     const resolution=new Set(resolvePaths);for(const name of resolution){relative(name);if(!known.has(name)||(!known.get(name).versions.length&&!receipt.conflict_paths?.includes(name)))throw Error('Path has no unresolved conflict: '+name);}
@@ -389,14 +384,14 @@ class FolderSyncCore {
         }
         if(!resolution.has(item.path)&&!Object.hasOwn(receipt.files,item.path)&&prior&&!prior.versions.length&&prior.entry.hash===item.hash){receipt.files[item.path]=item.hash;continue;}
       }
-      const {bytes}=await readRegular(await sourceFile(root,item.path,record.folder.excludes));if(hash(bytes)!==item.hash)throw Error('Local file changed while capturing: '+item.path);
+      const {bytes}=await readRegular(await sourceFile(root,item.path,context.excludes??record.folder.excludes));if(hash(bytes)!==item.hash)throw Error('Local file changed while capturing: '+item.path);
       for(let offset=0;offset<bytes.length;offset+=BLOCK)await this.storeBlock(context,bytes.subarray(offset,offset+BLOCK));
       // A copied existing folder joins as a writer; its first local files are
       // genuine CRDT changes, rather than disposable initial replica contents.
       if(!receipt.initializing||receipt.import_local_files)changes.push({entry:{...item,deleted:false},bytes:null});receipt.files[item.path]=item.hash;receipt.executables[item.path]=item.executable;
     }
     if(!receipt.initializing)for(const name of new Set([...Object.keys(receipt.files),...resolution])){
-      if(present.has(name)||ignored(name,record.folder.excludes))continue;const prior=known.get(name);
+      if(present.has(name)||ignored(name,context.excludes??record.folder.excludes))continue;const prior=known.get(name);
       if(prior?.versions.length&&!resolution.has(name))continue;
       changes.push({entry:{path:name,size:0,hash:'',blocks:[],executable:false,deleted:true},bytes:null});delete receipt.files[name];delete receipt.executables[name];
     }
@@ -440,8 +435,8 @@ class FolderSyncCore {
     for(const {entry,index}of sources.entries.get(digest)||[]){
       try{
         const record=context.record;
-        if(ignored(entry.path,record.folder.excludes))continue;
-        const file=await sourceFile(context.root,entry.path,record.folder.excludes),bytes=(await readRegular(file)).bytes;
+        if(ignored(entry.path,context.excludes??record.folder.excludes))continue;
+        const file=await sourceFile(context.root,entry.path,context.excludes??record.folder.excludes),bytes=(await readRegular(file)).bytes;
         if(bytes.length!==entry.size||hash(bytes)!==entry.hash)continue;
         const block=bytes.subarray(index*BLOCK,Math.min(bytes.length,(index+1)*BLOCK));
         if(hash(block)!==digest)continue;
@@ -468,14 +463,29 @@ class FolderSyncCore {
     // arriving after this snapshot can simply be requested again next round.
     return new Set(await fs.readdir(context.location.blocks));
   }
+  async configPolicy(record,context) {
+    const item=context.document.entries().find(({entry})=>entry.path==='.aglit-config');
+    if(!item)return [];
+    if(item.versions.length)throw Error('Resolve the .aglit-config conflict before synchronizing project content');
+    if(item.entry.deleted){context.excludes=record.folder.excludes;return [];}
+    if(item.entry.size>65536)throw Error('.aglit-config exceeds 64 KB');
+    const missing=[];
+    for(const digest of item.entry.blocks)if(!await this.readBlock(context,digest))missing.push(digest);
+    if(missing.length)return missing;
+    const bytes=await this.fileBytes(context,item.entry);
+    context.excludes=[...record.folder.excludes,...projectSyncExcludes(JSON.parse(bytes.toString('utf8')),process.platform)];
+    return [];
+  }
   async missingBlock(record,context,index) {
+    const configBlocks=await this.configPolicy(record,context);
+    if(configBlocks.length)return configBlocks[0];
     if(index===undefined)index=await this.emptySeedBlockIndex(context);
-    const signature=context.document.heads()+'\0'+JSON.stringify(record.folder.excludes);
+    const signature=context.document.heads()+'\0'+JSON.stringify(context.excludes??record.folder.excludes);
     let needed=this.neededBlocks.get(context.location.blocks);
     if(needed?.signature!==signature){
       const hashes=new Set();
       for(const {entry,versions}of context.document.entries()){
-        if(ignored(entry.path,record.folder.excludes))continue;
+        if(ignored(entry.path,context.excludes??record.folder.excludes))continue;
         for(const version of [entry,...versions])if(!version.deleted)for(const digest of version.blocks)hashes.add(digest);
       }
       needed={signature,hashes:[...hashes],cursor:0};this.neededBlocks.set(context.location.blocks,needed);
@@ -488,6 +498,9 @@ class FolderSyncCore {
     return null;
   }
   async missingBlocks(record,context) {
+    // Learn the shared policy before requesting any platform-specific payload.
+    const configBlocks=await this.configPolicy(record,context);
+    if(configBlocks.length)return configBlocks;
     const index=await this.emptySeedBlockIndex(context);
     if(!await this.missingBlock(record,context,index))return [];
     const needed=this.neededBlocks.get(context.location.blocks),result=[];
@@ -565,10 +578,10 @@ class FolderSyncCore {
       for(const name of Object.keys(receipt.files))if(!known.has(name))entries.push({entry:{path:name,size:0,hash:'',blocks:[],executable:false,deleted:true},versions:[]});
     }
     const priorNames=new Map(Object.entries(receipt.files).map(([name,value])=>[name.normalize('NFC').toLowerCase(),{name,hash:value}]));
-    for(const {entry}of entries){relative(entry.path);if(ignored(entry.path,record.folder.excludes)||entry.deleted)continue;
+    for(const {entry}of entries){relative(entry.path);if(ignored(entry.path,context.excludes??record.folder.excludes)||entry.deleted)continue;
       const normalized=entry.path.normalize('NFC').toLowerCase();if(folded.has(normalized)&&folded.get(normalized)!==entry.path)throw Error('Names conflict across operating systems');folded.set(normalized,entry.path);
     }
-    for(const {entry,versions}of entries){const name=entry.path;relative(name);if(ignored(name,record.folder.excludes))continue;
+    for(const {entry,versions}of entries){const name=entry.path;relative(name);if(ignored(name,context.excludes??record.folder.excludes))continue;
       if(versions.length){for(const version of versions)await this.recover(context,name,await this.fileBytes(context,version));conflicts.push(name);continue;}
       const alias=folded.get(name.normalize('NFC').toLowerCase());
       if(entry.deleted&&alias&&alias!==name){delete receipt.files[name];delete receipt.executables[name];continue;}
@@ -576,7 +589,7 @@ class FolderSyncCore {
       // contents, but remote edits must never replace a link or write its target.
       if(record.folder.role==='share'){
         let linked;
-        try{linked=await sourceFile(root,name,record.folder.excludes);}catch(error){if(error.code!=='ENOENT')throw error;}
+        try{linked=await sourceFile(root,name,context.excludes??record.folder.excludes);}catch(error){if(error.code!=='ENOENT')throw error;}
         if(linked&&linked!==path.join(root,...name.split('/'))){
           const actual=hash((await readRegular(linked)).bytes);
           if(!entry.deleted&&actual===entry.hash)receipt.files[name]=entry.hash;

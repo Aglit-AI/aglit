@@ -117,10 +117,38 @@ use their stable local agent ID. Profile, owner, employee and original-device
 bindings are checked before filesystem work and each request. Account changes
 preserve other accounts' configurations without exposing or running them.
 
-Git metadata, dependencies, build products and sensitive files stay local.
-Built-in exclusions include environment/key/credential files and private app
-state; users can add patterns. Git roots inventory tracked/unignored files;
-other paths use a bounded walk. Unsafe paths, cross-platform name collisions,
+Project contents synchronize by default, including `.git`, dotfiles,
+Git-ignored files, dependencies and build products. Git metadata cannot be
+excluded: participants share the branch state. The engine inventories the
+filesystem rather than using Git's ignore rules. Its own in-flight atomic-write
+temporary files are never published.
+
+An optional JSON `.aglit-config` at the project root declares exclusions. Common
+patterns apply on every OS; platform patterns apply only on that OS during local
+capture, block requests and materialization. Excluding a local build does not
+publish a deletion to other participants. For example:
+
+```json
+{
+  "sync": {
+    "exclude": ["coverage"],
+    "platforms": {
+      "darwin": { "exclude": ["build/windows/**"] },
+      "win32": { "exclude": ["build/macos/**", "Pods", "DerivedData"] },
+      "linux": { "exclude": ["build/macos/**", "build/windows/**"] }
+    }
+  }
+}
+```
+
+Patterns use project-relative forward slashes, `*` and `**`. A bare name matches
+at any depth. The supported OS keys are Node's `darwin`, `win32` and `linux`.
+Existing explicit folder exclusion settings are also honored. Neither those
+settings nor a wildcard can exclude root `.git` or `.aglit-config`. The config
+is synchronized first so a new participant applies its own platform policy
+before requesting build payloads. Invalid config or conflicting config versions
+stop that project's content synchronization until corrected; no policy is
+silently discarded. Config is limited to 64 KiB, with 64 patterns per list. Unsafe paths, cross-platform name collisions,
 external links and non-regular destination files are refused. Source file links
 may be read only inside the selected root; destination links are never followed.
 Source links remain intact when their contents match. A remote edit or deletion
