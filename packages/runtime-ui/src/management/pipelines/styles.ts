@@ -11,6 +11,23 @@ export const appStyle = `
 `;
 
 export const stageActivityStyle = `
+.release-workflow{align-items:center;width:100%;min-width:0}
+.release-stage{width:320px;max-width:100%;flex:none;grid-template-columns:minmax(0,1fr) auto;box-sizing:border-box}
+.release-stage>small,.release-stage>.step-employee{grid-column:1/-1}
+.platform-flow{display:flex;flex-direction:column;align-items:center;width:100%;max-width:none}
+.platform-flow>.release-stage{width:320px;max-width:100%}
+.platform-branches{display:flex;justify-content:center;align-items:flex-start;flex-wrap:wrap;gap:32px;width:100%;padding-top:0}
+.platform-branches:before,.platform-flow>.release-stage:after,.platform-lane:before{display:none}
+.platform-branches>.platform-lane,.platform-branches>.release-workflow{width:320px;max-width:100%;flex:none}
+.platform-lane{align-items:center;width:100%}
+.workflows.production{width:320px;max-width:100%;box-sizing:border-box;margin:0;padding:12px;border-style:dashed;background:#fafafa}
+.workflows.production>h3{text-align:center;font-size:11px;color:var(--muted);margin-bottom:10px}
+.workflows.production .release-stage{width:100%;background:#fff}
+.workflows.production .workflow-row{margin-top:0}
+.pipeline-controls,.pipeline-history{width:100%;max-width:672px;margin-left:auto;margin-right:auto}
+.pipeline-controls{margin-top:24px}.pipeline-controls>details{margin-top:12px}
+.release-stage .step-employee{margin:0;overflow-wrap:anywhere;font-size:11px}
+@media(max-width:700px){.platform-branches{gap:24px}.release-stage{width:320px}.pipeline-controls .workflow-row{grid-template-columns:minmax(0,1fr) auto}}
 .step-connector{display:grid;align-self:center;place-items:center;width:26px;height:24px;font-size:19px;font-weight:700;line-height:1;color:#737373}
 .step-connector.completed{color:#166534;background:#dcfce7;border-radius:6px}
 .step-connector.stopped{color:#991b1b;background:#fee2e2;border-radius:6px}

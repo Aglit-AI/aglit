@@ -20,11 +20,6 @@ inputs:
   - ../store-screenshots/images
   - ../store-screenshots/scripts/prepare.cjs
 stages:
-  - id: dependencies
-    name: Dependencies
-    command: dependencies
-    runner:
-      platform: darwin
   - id: build
     name: Build integrated candidate
     command: build

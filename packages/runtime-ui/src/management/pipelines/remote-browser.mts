@@ -578,10 +578,13 @@ function setupRegistration() {
     }
   };
 }
-const remote = { api, pageRoutes };
+const remote = { api, pageRoutes,
+  employeeName: (employeeId: string) => catalog?.devices.find(device => device.employeeId === employeeId)?.name,
+  deviceName: (deviceId: string) => catalog?.devices.find(device => device.deviceId === deviceId)?.name,
+};
 host.aglitPipelineRemote = remote;
 setupRegistration();
-return { remote: { api, pageRoutes }, dispose: () => {
+return { remote, dispose: () => {
   epoch++; account = null; catalog = null;
   views.clear(); owners.clear(); runs.clear(); attempts.clear();
   for (const dialog of root.querySelectorAll('dialog')) (dialog as HTMLDialogElement).close();
