@@ -21,9 +21,15 @@ describe('generic result cards', () => {
     }));
     expect(markup).toBe('');
   });
+  it('does not present a bare completion status as an artifact', () => {
+    const markup = renderToStaticMarkup(createElement(StandardToolPreview, {
+      fallbackTitle: 'Your input', summary: 'Completed',
+    }));
+    expect(markup).toBe('');
+  });
   it('does not reserve an empty header inside an existing timeline shell', () => {
     const markup = renderToStaticMarkup(createElement(ToolPreviewBodyProvider, { value: true },
-      createElement(StandardToolPreview, { fallbackTitle: 'Inspect pinned chats', summary: 'Completed' })));
+      createElement(StandardToolPreview, { fallbackTitle: 'Inspect pinned chats', summary: '3 pinned chats' })));
     expect(markup).toContain('data-standard-tool-preview');
     expect(markup).not.toContain('border-b');
     expect(markup).not.toContain('data-tool-preview-header');

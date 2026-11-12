@@ -164,7 +164,9 @@ export const resolveToolPresentationModel = ({
     persistedActionLabel && persistedActionLabel !== reason
       ? createToolPresentation({ toolName: persistedActionLabel }).displayName : null
   );
-  const actionTitle = reason ?? 'Tool reason unavailable';
+  // Native provider tools do not accept the MCP reason argument. Preserve the
+  // audited action/name as their caption without inventing a missing reason.
+  const actionTitle = reason ?? operationLabel ?? displayName;
 
   return {
     execution: normalizedExecution,

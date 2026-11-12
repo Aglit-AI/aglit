@@ -56,7 +56,7 @@ export const ToolPreviewHeader = memo(
     ) : (
       icon
     );
-    const resolvedTitle = presentation ? (presentation.reason || 'Tool reason unavailable') : title;
+    const resolvedTitle = presentation ? presentation.actionTitle : title;
     const displayName = presentation ? [presentation.displayName, presentation.operationLabel].filter(Boolean).join(' · ') : null;
     const resolvedStatus = status;
     const resolvedSubtitle = displayName && normalizedText(displayName) !== normalizedText(resolvedTitle)
