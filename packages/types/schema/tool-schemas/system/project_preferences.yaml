@@ -9,7 +9,7 @@ $defs:
       team_id: {type: string, maxLength: 200}
       project_id: {type: string, format: uuid, description: 'Stable registered project ID for explicit removal. Files and recovery copies are retained.'}
       path: {type: string, minLength: 1, maxLength: 4096, description: 'Absolute project directory on this employee computer. Initialization creates missing directories and enables account sync.'}
-      commit_sha: {type: string, pattern: '^[a-f0-9]{40}$', description: 'Optional commit from the current open dev swarm PR. Omit for all changes.'}
+      commit_sha: {type: string, pattern: '^[a-f0-9]{40}$', description: 'Optional commit from the current dev swarm review. Omit for all changes.'}
       name: {type: string, minLength: 1, maxLength: 100, description: 'Shared project display name. Initialization with only name creates the folder in this computer''s aglit-ai drive. Renaming preserves the project ID and local directory on every device.'}
     allOf:
       - if:
@@ -59,7 +59,7 @@ $defs:
       sync_unavailable: {type: boolean}
       swarm_review:
         type: object
-        required: [number, url, head, commits, files]
+        required: [url, head, commits, files]
         properties:
           number: {type: integer}
           url: {type: string}

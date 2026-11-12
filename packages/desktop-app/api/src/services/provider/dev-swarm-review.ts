@@ -21,20 +21,25 @@ async function github<T>(endpoint: string): Promise<T> {
   return JSON.parse(stdout) as T;
 }
 
+function createPatchLimiter() {
+  let patchBudget = 512_000;
+  return (file: File) => {
+    const length = file.patch?.length ?? 0;
+    if (length > 24_000 || length > patchBudget) file.patch = undefined;
+    else patchBudget -= length;
+    return file;
+  };
+}
+
 async function readFiles(endpoint: string, singleCommit: boolean) {
   const files: File[] = [];
-  let patchBudget = 512_000;
+  const limitPatch = createPatchLimiter();
   for (let page = 1; page <= 30; page++) {
     const route = `${endpoint}?per_page=${pageSize}&page=${page}`;
     const batch = singleCommit
       ? (await github<{ files: File[] }>(route)).files
       : await github<File[]>(route);
-    for (const file of batch) {
-      const length = file.patch?.length ?? 0;
-      if (length > 24_000 || length > patchBudget) file.patch = undefined;
-      else patchBudget -= length;
-      files.push(file);
-    }
+    files.push(...batch.map(limitPatch));
     if (batch.length < pageSize) break;
   }
   return files;
@@ -84,7 +89,7 @@ export async function readDevSwarmReview(projectPath: string, commitSha?: string
   const root = `repos/${repository}`;
   const repo = await github<{ default_branch: string }>(root);
   const pulls = await github<Pull[]>(`${root}/pulls?state=open&head=${encodeURIComponent(repository.split('/')[0] + ':dev-swarm')}&base=${encodeURIComponent(repo.default_branch)}`);
-  if (!pulls.length) return;
+  if (!pulls.length) return readBranchReview(root, repository, repo.default_branch, commitSha);
   if (pulls.length !== 1) throw Error('More than one open dev swarm pull request.');
   const pr = pulls[0];
   const prPath = `${root}/pulls/${pr.number}`;
@@ -108,17 +113,49 @@ export async function readDevSwarmReview(projectPath: string, commitSha?: string
   const evidence = readEvidence(comments, url);
   return {
     number: pr.number, url, head: pr.head.sha,
+    ...formatReview(commits, files, evidence),
+    files_limited: commitSha ? files.length >= 3000 : (latest.changed_files ?? files.length) > files.length,
+  };
+}
+
+async function readBranchReview(root: string, repository: string, defaultBranch: string, commitSha?: string) {
+  const head = await github<{ commit: { sha: string } }>(`${root}/branches/dev-swarm`).catch(error => {
+    if (typeof error?.stderr === 'string' && error.stderr.includes('(HTTP 404)')) return;
+    throw error;
+  });
+  if (!head) return;
+  const base = await github<{ commit: { sha: string } }>(`${root}/branches/${encodeURIComponent(defaultBranch)}`);
+  const range = `${base.commit.sha}...${head.commit.sha}`;
+  const endpoint = `${root}/compare/${range}?per_page=${pageSize}`;
+  const comparison = await github<{ commits: Commit[]; files: File[]; total_commits: number }>(endpoint);
+  const commits = comparison.commits;
+  for (let page = 2; commits.length < comparison.total_commits && page <= 3; page++) {
+    const batch = await github<{ commits: Commit[] }>(`${endpoint}&page=${page}`);
+    commits.push(...batch.commits);
+  }
+  if (commits.length !== comparison.total_commits) throw Error('The dev swarm comparison has too many commits.');
+  if (commitSha && !commits.some(commit => commit.sha === commitSha)) throw Error('This commit is no longer in the dev swarm comparison.');
+  const files = commitSha ? await readFiles(`${root}/commits/${commitSha}`, true) : comparison.files.map(createPatchLimiter());
+  return {
+    url: `https://github.com/${repository}/compare/${range}`,
+    head: head.commit.sha,
+    ...formatReview(commits, files),
+    files_limited: files.length >= (commitSha ? 3000 : 300),
+  };
+}
+
+function formatReview(commits: Commit[], files: File[], evidence?: Map<string, Evidence>) {
+  return {
     commits: commits.reverse().sort((a, b) => b.commit.committer.date.localeCompare(a.commit.committer.date)).map(commit => ({
       sha: commit.sha,
       title: commit.commit.message.split('\n')[0].slice(0, 300),
       date: commit.commit.committer.date,
       proofs: [],
-      ...evidence.get(commit.sha),
+      ...evidence?.get(commit.sha),
     })),
     files: files.map(file => ({
       path: file.filename, additions: file.additions, deletions: file.deletions,
       patch: file.patch,
     })),
-    files_limited: commitSha ? files.length >= 3000 : (latest.changed_files ?? files.length) > files.length,
   };
 }

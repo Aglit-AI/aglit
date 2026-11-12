@@ -46,3 +46,21 @@ it('reviews the full PR, opens a commit’s inline proof, and switches to its ow
   expect(screen.queryByText('all.ts')).toBeNull();
   expect(p1_systemTools.system).toHaveBeenLastCalledWith(expect.objectContaining({ commit_sha: first }), expect.any(String), expect.any(Object));
 });
+
+it('keeps the review open when the branch comparison has no pending changes', async () => {
+  const url = 'https://github.com/org/repo/compare/master...dev-swarm';
+  const onUnavailable = jest.fn();
+  jest.mocked(p1_systemTools.system).mockResolvedValue({
+    success: true,
+    data: {
+      action: 'review_dev_swarm', success: true, projects: [],
+      swarm_review: { url, head: first, commits: [], files: [] },
+    },
+  });
+
+  render(<DevSwarmReview employeeId="employee" path="/repo" onClose={jest.fn()} onUnavailable={onUnavailable} />);
+
+  expect((await screen.findByRole('link', { name: 'Compare on GitHub' })).getAttribute('href')).toBe(url);
+  expect(screen.getByText('No changes on dev-swarm since the default branch.')).toBeTruthy();
+  expect(onUnavailable).not.toHaveBeenCalled();
+});
