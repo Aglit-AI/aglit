@@ -477,10 +477,11 @@ const loadRecentConversationSummaries = async (
         defaultSummaries?: RemoteSummaryLike[];
         totalCount?: number;
         hasMore?: boolean;
+        partial?: boolean;
       };
       const desired = normalizedOffset + limit;
       const data = { historySource: 'codex', summaries: [] as RemoteSummaryLike[],
-        defaultSummaries: [] as RemoteSummaryLike[], totalCount: 0, hasMore: true };
+        defaultSummaries: [] as RemoteSummaryLike[], totalCount: 0, hasMore: true, partial: false };
       while (data.summaries.length < desired && data.hasMore) {
         signal.throwIfAborted();
         request.offset = data.summaries.length;
@@ -500,6 +501,7 @@ const loadRecentConversationSummaries = async (
         if (data.summaries.length > 2000) throw new Error('Native recent chat prefix exceeds its read budget');
         data.totalCount = Math.max(data.totalCount, page.totalCount ?? data.summaries.length);
         data.hasMore = page.hasMore;
+        data.partial ||= page.partial === true;
       }
       return {
         ...data,
@@ -569,7 +571,7 @@ const loadRecentConversationSummaries = async (
     return {
       summaries: consumedPage.filter(summary => !isInternalHiddenConversationId(summary.id)),
       unavailableTargets,
-      partialHistory: results.some(result => result.status === 'rejected'),
+      partialHistory: results.some(result => result.status === 'rejected') || pages.some(page => page.partial),
       nextOffset: normalizedOffset + consumedPage.length,
       defaultSummaries: pages.flatMap(page => page.defaultSummaries),
       totalCount: pages.reduce(

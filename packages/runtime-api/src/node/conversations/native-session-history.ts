@@ -13,6 +13,7 @@ import type { HistoryStorage as FileStorageManager } from './history-runtime-bin
 import { assertCanonicalChatScope } from './canonical-chat-scope';
 import { resolveSessionPath } from './session-path-resolver';
 import { withColdCodexHistoryHome, registerColdCodexHistoryCloser } from '../../../provider/codex-history-custody.cjs';
+import { createCodexHistoryIndexReader } from '../../../provider/codex-history-index.cjs';
 
 
 export class NativeHistoryAccessError extends Error { readonly status = 403; }
@@ -629,9 +630,26 @@ async function listNativeEmployeeConversations(storage: FileStorageManager, empl
       (fs.existsSync(path.join(deviceHome, 'sessions')) || fs.existsSync(path.join(deviceHome, 'state_5.sqlite'))))
     sourceNames.push(DEVICE_NATIVE_SOURCE);
   const output: any[][] = new Array(sourceNames.length);
+  const pageBindings = new Map<string, { scope: NativeSessionHistoryScope; binding: CodexHistoryBinding; select: boolean }>();
   const failures: unknown[] = [];
   let next = 0, consumed = 0, nativeHasMore = false;
   const desired = options.offset + options.limit;
+  const indexReader = createCodexHistoryIndexReader(options.signal);
+  const readCatalogue = async <T>(scope: NativeSessionHistoryScope,
+    operation: (history: CodexHistory, owner: CodexHistoryOwner) => Promise<T>): Promise<T> => {
+    await scope.assertCurrent();
+    // Legacy homes without a native index still use the qualified import reader.
+    // Indexed homes need no app-server startup, resume or writer lease to list.
+    if (bindings.hasLiveHistoryOwner(scope.sourceSessionId, scope.employeeId, scope.originalCodexHome) ||
+        !fs.existsSync(path.join(scope.originalCodexHome, 'state_5.sqlite')))
+      return withNativeSessionHistory(scope, operation);
+    const owner: CodexHistoryOwner = { ...scope, request: async (method, input) => {
+      await scope.assertCurrent();
+      const result = await indexReader.request(scope.originalCodexHome, method, input);
+      await scope.assertCurrent(); return result;
+    } };
+    return operation(new CodexHistory(owner), owner);
+  };
   const workers = await Promise.allSettled(Array.from({ length: Math.min(2, sourceNames.length) }, async () => {
     while (next < sourceNames.length) {
       options.signal?.throwIfAborted();
@@ -642,7 +660,8 @@ async function listNativeEmployeeConversations(storage: FileStorageManager, empl
           options.signal?.throwIfAborted(); await admitted.assertCurrent(); options.signal?.throwIfAborted();
         } };
         const metadata = readConfig(path.join(scope.sessionPath, 'session-config.json')) ?? {};
-        output[index] = await withNativeSessionHistory(scope, async (history, owner) => {
+        output[index] = await readCatalogue(scope, async (history, owner) => {
+          let selectedBinding: CodexHistoryBinding | undefined;
           const { summaries, exhausted } = await history.listAdmitted({
             count: desired, searchTerm: options.searchTerm,
             onPage: count => {
@@ -665,11 +684,13 @@ async function listNativeEmployeeConversations(storage: FileStorageManager, empl
             const result = await owner.request('thread/read', { threadId: summaries[0].id, includeTurns: false });
             if (result?.thread?.id !== summaries[0].id) throw Error('Native chat identity changed');
             const binding = nativeThreadBinding(scope, summaries[0].id, result.thread.path);
-            await persistNativeSessionHistory(storage, scope, binding);
+            selectedBinding = binding;
             metadata.nativeCodexHistory = binding;
           }
           for (const summary of summaries) {
-            await persistNativeSessionHistory(storage, scope, nativeThreadBinding(scope, summary.id), false);
+            pageBindings.set(summary.id, { scope,
+              binding: selectedBinding?.threadId === summary.id ? selectedBinding : nativeThreadBinding(scope, summary.id),
+              select: selectedBinding?.threadId === summary.id });
             summary.sessionContext = { ...summary.sessionContext, nativeHistory: true,
               nativeSourceSessionId: scope.sourceSessionId,
               nativeSelected: metadata.nativeCodexHistory?.threadId === summary.id,
@@ -685,15 +706,22 @@ async function listNativeEmployeeConversations(storage: FileStorageManager, empl
         failures.push(error);
       }
     }
-  }));
+  })).finally(() => indexReader.close());
   const failed = workers.find(result => result.status === 'rejected');
   if (failed?.status === 'rejected') throw failed.reason;
   options.signal?.throwIfAborted();
   if (failures.length && !output.some(Boolean)) throw failures[0];
   const unique = new Map<string, any>();
   for (const summary of output.flat()) unique.set(summary.id, summary);
-  const sorted = [...unique.values()].sort((a, b) => new Date(b.lastActivity).getTime() - new Date(a.lastActivity).getTime() || a.id.localeCompare(b.id));
-  return { conversations: sorted.slice(options.offset, desired), totalCount: sorted.length,
+  const sorted = [...unique.values()].sort((a, b) => new Date(b.lastActivity).getTime() - new Date(a.lastActivity).getTime() || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
+  const conversations = sorted.slice(options.offset, desired);
+  // Only returned rows need delivery pointers. Do not rewrite every source's
+  // metadata while serving a small recent-chat page.
+  for (const summary of conversations) {
+    const entry = pageBindings.get(summary.id)!;
+    await persistNativeSessionHistory(storage, entry.scope, entry.binding, entry.select);
+  }
+  return { conversations, totalCount: sorted.length,
     totalCountExact: !nativeHasMore && failures.length === 0, partial: failures.length > 0,
     hasMore: nativeHasMore || sorted.length > desired, lastScanTime: new Date() };
 }
