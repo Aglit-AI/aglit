@@ -100,7 +100,7 @@ describe('background Recent Chats preload', () => {
     scope.authReady = true;
     render({ device: 'mike' });
     expect(container.querySelector('[role="dialog"]')).toBeNull();
-    expect(load).toHaveBeenCalledWith(10, undefined, 0, { employeeScope: { deviceId: 'mike' } });
+    expect(load).toHaveBeenCalledWith(50, undefined, 0, { employeeScope: { deviceId: 'mike' } });
     render({ device: 'mike', open: true });
     expect(load).toHaveBeenCalledTimes(1);
   });
@@ -111,7 +111,7 @@ describe('background Recent Chats preload', () => {
     expect(load).not.toHaveBeenCalled();
     route.deviceId = 'miki';
     render();
-    expect(load).toHaveBeenCalledWith(10, undefined, 0, { employeeScope: { deviceId: 'miki' } });
+    expect(load).toHaveBeenCalledWith(50, undefined, 0, { employeeScope: { deviceId: 'miki' } });
   });
 
   it('does not prefetch authenticated inventory before account authentication resolves', () => {
@@ -150,10 +150,10 @@ describe('background Recent Chats preload', () => {
     render({ enabled: false });
     expect(load).not.toHaveBeenCalled();
     render();
-    expect(load).toHaveBeenCalledWith(10, undefined, 0, {});
+    expect(load).toHaveBeenCalledWith(50, undefined, 0, {});
     employee = 'selected';
     render({ device: 'mike' });
-    expect(load).toHaveBeenLastCalledWith(10, undefined, 0, {
+    expect(load).toHaveBeenLastCalledWith(50, undefined, 0, {
       employeeScope: { deviceId: 'mike' },
     });
   });

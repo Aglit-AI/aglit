@@ -38,6 +38,7 @@ import {
 } from '../hooks/useChatStars';
 import { useActiveSessionsConnectionState } from '../hooks/useConnectionState';
 import { useRecentChatFilters } from '../hooks/useRecentChatFilters';
+import { RECENT_CONVERSATIONS_PAGE_SIZE, useRecentConversationsScroll } from '../hooks/useRecentConversationsScroll';
 import { executeTool } from '../hooks/useToolsAPI';
 import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
@@ -500,9 +501,7 @@ const renderChannelIcon = (channel: ConversationChannel, className: string): Rea
   }
 };
 
-const RECENT_CONVERSATIONS_PAGE_SIZE = 10;
 const TOOL_EXECUTION_PREVIEW_SCAN_LIMIT = 40;
-const HISTORY_SCROLL_DEBOUNCE_MS = 80;
 // const APPROVAL_PAGE_SIZE = 8;
 const PREVIEW_IMAGE_EXTENSION_REGEX = /\.(png|jpe?g|webp|gif|bmp|avif|svg)$/i;
 const PREVIEW_NON_IMAGE_HINTS = [
@@ -1071,7 +1070,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   ]);
   const lastIdentityFetchKeyRef = React.useRef<string | null>(null);
   const [requestedLimit, setRequestedLimit] = React.useState(RECENT_CONVERSATIONS_PAGE_SIZE);
-  const conversationListRef = React.useRef<HTMLDivElement>(null);
   const historyFetchInFlightRef = React.useRef(false);
   const lastHistoryPageAttemptRef = React.useRef<string | null>(null);
   const lastResumeRefreshAtRef = React.useRef(0);
@@ -1342,7 +1340,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   const [isSearching, setIsSearching] = React.useState(false);
   const [showSearchResults, setShowSearchResults] = React.useState(false);
   const searchDebounceRef = React.useRef<NodeJS.Timeout | null>(null);
-  const historyScrollDebounceRef = React.useRef<NodeJS.Timeout | null>(null);
 
   // Load conversations on mount and when the recents identity changes.
   React.useEffect(() => {
@@ -1959,12 +1956,12 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       return;
     }
 
-    if (historyFetchInFlightRef.current || isLoadingMoreHistory) {
+    if (loading || !remoteWorkspaceAuthReady || historyFetchInFlightRef.current || isLoadingMoreHistory) {
       return;
     }
 
     const nextOffset = nextHistoryOffset;
-    if (!Number.isFinite(nextOffset) || nextOffset < 0) {
+    if (!Number.isFinite(nextOffset) || nextOffset <= 0) {
       return;
     }
     const pageKey = JSON.stringify([
@@ -1988,71 +1985,19 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     hasMore,
     includeRecentHistory,
     isLoadingMoreHistory,
+    loading,
+    remoteWorkspaceAuthReady,
     nextHistoryOffset,
     recentConversationsIdentityKey,
     remoteAccountLabel,
   ]);
 
-  const runHistoryScrollChecks = React.useCallback((userScrolled = false) => {
-    const element = conversationListRef.current;
-    if (!element || showSearchResults) {
-      return;
-    }
-
-    const { scrollTop, scrollHeight, clientHeight } = element;
-    const remaining = scrollHeight - scrollTop - clientHeight;
-    const canScroll = scrollHeight > clientHeight + 16;
-    const notScrollableYet = !canScroll;
-    if (notScrollableYet || remaining <= 160) {
-      void handleLoadMoreHistory(userScrolled);
-    }
-  }, [handleLoadMoreHistory, showSearchResults]);
-
-  React.useEffect(() => {
-    const element = conversationListRef.current;
-    if (!element) {
-      return;
-    }
-
-    const onScroll = () => {
-      if (historyScrollDebounceRef.current) {
-        window.clearTimeout(historyScrollDebounceRef.current);
-      }
-      historyScrollDebounceRef.current = setTimeout(() => {
-        historyScrollDebounceRef.current = null;
-        runHistoryScrollChecks(true);
-      }, HISTORY_SCROLL_DEBOUNCE_MS);
-    };
-
-    element.addEventListener('scroll', onScroll, { passive: true });
-    return () => {
-      if (historyScrollDebounceRef.current) {
-        window.clearTimeout(historyScrollDebounceRef.current);
-        historyScrollDebounceRef.current = null;
-      }
-      element.removeEventListener('scroll', onScroll);
-    };
-  }, [runHistoryScrollChecks]);
-
-  React.useEffect(() => {
-    if (showSearchResults || !hasMore || isLoadingMoreHistory) {
-      return;
-    }
-
-    const rafId = window.requestAnimationFrame(() => {
-      runHistoryScrollChecks();
-    });
-
-    return () => {
-      window.cancelAnimationFrame(rafId);
-    };
-  }, [
-    displaySummaries.length,
-    hasMore,
-    isLoadingMoreHistory,
-    runHistoryScrollChecks,
-    showSearchResults,
-  ]);
+  const conversationListRef = useRecentConversationsScroll(
+    includeRecentHistory && !showSearchResults && hasMore && !loading &&
+      !isLoadingMoreHistory && remoteWorkspaceAuthReady,
+    handleLoadMoreHistory,
+    nextHistoryOffset
+  );
   /*
   const pendingApprovals = React.useMemo<PendingApprovalRow[]>(() => {
     const rows: PendingApprovalRow[] = [];
