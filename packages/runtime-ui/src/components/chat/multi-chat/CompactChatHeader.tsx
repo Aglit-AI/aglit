@@ -3,6 +3,7 @@ import { type KeyboardEvent } from 'react';
 import { CircleAlert, Maximize2, Minimize2, Settings, X } from 'lucide-react';
 
 import { usePersistedTaskMetadata } from '../../../hooks/usePersistedTaskTitle';
+import { formatTaskConversationTitle } from '../../../utils/conversationDisplayTitle';
 import { useTaskProjectChat } from '../../../hooks/useTaskProjectChat';
 import {
   type MiniChatDescriptor,
@@ -96,8 +97,10 @@ export function CompactChatHeader({
     deviceId: chat.deviceId,
     employeeId: chat.employeeId,
   });
-  const title =
-    persistedTaskMetadata?.title?.trim() || chat.title.trim() || employeeName || 'Assistant';
+  const title = formatTaskConversationTitle(
+    persistedTaskMetadata?.ticketLabel || chat.ticketLabel || '',
+    persistedTaskMetadata?.title?.trim() || chat.title.trim()
+  ) || employeeName || 'Assistant';
   const ticketLabel =
     persistedTaskMetadata?.ticketLabel || chat.ticketLabel?.trim() || chat.taskId?.trim() || '';
   const requesterEmail =
