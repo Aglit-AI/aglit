@@ -1,0 +1,33 @@
+'use strict';
+const {performance} = require('node:perf_hooks');
+
+// Readiness is not liveness during a cold compile or an HMR replacement.
+// Keep the original watcher while it can recover; bound genuinely stuck startup.
+function createPrivateDevApiHealthPolicy({
+  now = () => performance.now(),
+  startupGraceMs = 10 * 60_000,
+  recoveryGraceMs = 90_000,
+  failureThreshold = 3,
+} = {}) {
+  const startedAt = now();
+  let ready = false, failures = 0, failedAt, stopped = false;
+  return {
+    observe(healthy) {
+      const time = now();
+      if (stopped) return {state: 'stopped', restart: false};
+      if (healthy) {
+        const recovered = failures > 0;
+        ready = true; failures = 0; failedAt = undefined;
+        return {state: 'ready', recovered, restart: false};
+      }
+      failures++;
+      failedAt ??= time;
+      const elapsedMs = ready ? time - failedAt : time - startedAt;
+      const graceMs = ready ? recoveryGraceMs : startupGraceMs;
+      const restart = failures >= failureThreshold && elapsedMs >= graceMs;
+      if (restart) stopped = true;
+      return {state: ready ? 'recovering' : 'starting', failures, elapsedMs, graceMs, restart};
+    },
+  };
+}
+module.exports = {createPrivateDevApiHealthPolicy};
