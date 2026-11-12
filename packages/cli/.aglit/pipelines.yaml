@@ -38,9 +38,9 @@ stages:
       platform: darwin
   - parallel:
       staging-mac:
-        - id: dependencies
-          name: Prepare the Mac staging publisher
-          command: prepare:release
+        - id: build
+          name: Build Mac staging CLI
+          command: build
           runner:
             platform: darwin
         - id: ready
@@ -54,9 +54,9 @@ stages:
           runner:
             platform: darwin
       staging-windows:
-        - id: dependencies
-          name: Prepare the Windows staging publisher
-          command: prepare:release
+        - id: build
+          name: Build Windows staging CLI
+          command: build
           runner:
             platform: darwin
         - id: ready
@@ -69,9 +69,9 @@ stages:
           command: deploy:staging
           runner:
             platform: darwin
-  - id: release-dependencies
-    name: Install pinned CLI release tools
-    command: prepare:release
+  - id: build
+    name: Build CLI
+    command: build
     runner:
       platform: darwin
   - id: staging-ready
