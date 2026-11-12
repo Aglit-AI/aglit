@@ -194,9 +194,15 @@ export class OpenBrowserUseService {
       await this.options.onNativeCall?.({backend:'open-browser-use', employeeId:invocation.employeeId,
         sessionId:invocation.sessionId, invocationId:invocation.id,toolReason:invocation.toolReason, callId, tool:method, arguments:params,
         result:{isError:true,content:[{type:'text',text:error instanceof Error ? error.message : String(error)}]}});
-      // A timed-out or disconnected request has unknown native completion.
+      // The extension can return a completed RPC with a CDP command timeout.
+      // That is not a broken transport: report the error without replaying the
+      // command, and retain the worker so a later cell can inspect the same tab.
+      const message = error instanceof Error ? error.message : text(record(error).message) ?? String(error);
+      const commandTimedOut = method === 'executeCdp' &&
+        /^Timed out after \d+ms waiting for CDP command\.$/i.test(message);
+      // A transport timeout/disconnect still has unknown native completion.
       // Retire this owned transport; never retry it inside the same invocation.
-      if (/timed out|socket closed|socket is not connected|ECONN|EPIPE/i.test(error instanceof Error ? error.message : String(error)))
+      if (!commandTimedOut && /timed out|socket closed|socket is not connected|ECONN|EPIPE/i.test(message))
         await this.retire(this.key(invocation.employeeId,invocation.sessionId),session,
           new Error(`Browser ${method}${method === 'executeCdp' ? ` (${params.method})` : ''} failed: ${error instanceof Error ? error.message : String(error)}`));
       throw error;
