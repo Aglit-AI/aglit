@@ -22,6 +22,9 @@ interface Env {
   APPLE_BUNDLE_ID: string; // Consolidated - same as Sign In with Apple bundle ID
   APNS_USE_SANDBOX?: string;
   ENVIRONMENT?: string;
+  AGLIT_DEV_APNS_URL?: string;
+  AGLIT_DEV_APNS_TOKEN?: string;
+  AGLIT_APNS_TRANSPORT?: Fetcher;
 }
 
 // Helper to get bundle ID from env
@@ -146,9 +149,21 @@ async function sendAPNsNotification(
   try {
     const jwt = await getCachedAPNsProviderToken(env, () => generateAPNsJWT(env));
 
-    const response = await fetch(url, {
+    let transportUrl = url;
+    const transportHeaders: Record<string, string> = {};
+    if (env.ENVIRONMENT === 'development' && env.AGLIT_DEV_APNS_URL) {
+      const bridge = new URL(env.AGLIT_DEV_APNS_URL);
+      if (bridge.protocol !== 'http:' || bridge.hostname !== '127.0.0.1' ||
+          bridge.pathname !== '/' || bridge.search || bridge.hash || bridge.username ||
+          bridge.password || !env.AGLIT_DEV_APNS_TOKEN) throw new Error('Invalid local APNs transport');
+      transportUrl = `${bridge.origin}/3/device/${deviceToken}`;
+      transportHeaders['x-aglit-apns-transport'] = env.AGLIT_DEV_APNS_TOKEN;
+    }
+    const send = env.AGLIT_APNS_TRANSPORT?.fetch.bind(env.AGLIT_APNS_TRANSPORT) ?? fetch;
+    const response = await send(transportUrl, {
       method: 'POST',
       headers: {
+        ...transportHeaders,
         Authorization: `bearer ${jwt}`,
         'apns-topic': getBundleId(env),
         'apns-push-type': 'alert',
