@@ -1,4 +1,4 @@
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { useRestoredDockChatState } from './useRestoredDockChats';
 import { useWebChatDockStore } from '../stores/webChatDockStore';
 
@@ -53,4 +53,58 @@ it('does not merge restored cards using metadata from a mismatched owner', async
   expect(useWebChatDockStore.getState().chats).toHaveLength(2);
   expect(result.current.authorizedChatKeys).toEqual([]);
   unmount();
+});
+
+it('restores a healthy chat without waiting for a slow chat on the same device', async () => {
+  let releaseSlow!: (value: unknown) => void;
+  mockGetChat.mockImplementation((sessionId: string) => {
+    const result = { success: true, conversation: {
+      id: sessionId, employeeId: 'employee', sessionContext: { deviceId: 'device' },
+    } };
+    return sessionId === 'coordination'
+      ? new Promise(resolve => { releaseSlow = resolve; })
+      : Promise.resolve(result);
+  });
+  const { result, unmount } = renderHook(() => {
+    const chats = useWebChatDockStore(state => state.chats);
+    return useRestoredDockChatState(chats, 'email:allen@aglit.ai', []);
+  });
+  try {
+    await waitFor(() => expect(result.current.authorizedChatKeys).toEqual([
+      JSON.stringify(['device', 'employee', 'execution']),
+    ]));
+    expect(result.current.restoring).toBe(true);
+  } finally {
+    await act(async () => releaseSlow({ success: true, conversation: {
+      id: 'coordination', employeeId: 'employee', sessionContext: { deviceId: 'device' },
+    } }));
+    unmount();
+  }
+});
+
+it('bounds reads per device and drops queued reads when the restore is unmounted', async () => {
+  useWebChatDockStore.getState().replaceSavedChats([
+    ...Array.from({ length: 5 }, (_, index) => ({
+      sessionId: `slow-${index}`, employeeId: 'employee', deviceId: 'device',
+      title: 'Saved chat', participants: [], openReason: 'restored' as const,
+    })),
+    { sessionId: 'other', employeeId: 'employee', deviceId: 'other-device',
+      title: 'Other device', participants: [], openReason: 'restored' as const },
+  ]);
+  const releases: Array<() => void> = [];
+  mockGetChat.mockImplementation((sessionId: string, employeeId: string, _options: unknown, deviceId: string) =>
+    new Promise(resolve => releases.push(() => resolve({ success: true, conversation: {
+      id: sessionId, employeeId, sessionContext: { deviceId },
+    } })))
+  );
+  const { unmount } = renderHook(() => {
+    const chats = useWebChatDockStore(state => state.chats);
+    return useRestoredDockChatState(chats, 'email:allen@aglit.ai', []);
+  });
+  await waitFor(() => expect(mockGetChat).toHaveBeenCalledTimes(3));
+  expect(mockGetChat.mock.calls.filter(call => call[3] === 'device')).toHaveLength(2);
+  expect(mockGetChat.mock.calls.filter(call => call[3] === 'other-device')).toHaveLength(1);
+  unmount();
+  await act(async () => { releases.forEach(release => release()); });
+  expect(mockGetChat).toHaveBeenCalledTimes(3);
 });

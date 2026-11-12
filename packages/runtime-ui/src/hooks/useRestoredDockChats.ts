@@ -33,7 +33,6 @@ export function useRestoredDockChatState(
   const [restoredAccount, setRestoredAccount] = useState<string | null>(null);
   const [refreshEpoch, setRefreshEpoch] = useState(0);
   const [deviceQueues] = useState(() => new Map<string, IdentityBoundedQueue>());
-  const deviceRequests = useRef(new Map<string, Promise<void>>());
   const generation = useRef(0);
   const nativeOwnerGeneration = useRef(0);
   const restorationInFlight = useRef(false);
@@ -161,18 +160,16 @@ export function useRestoredDockChatState(
     };
     void (async () => {
       await Promise.all(missing.map(chat => {
-        // Each employee has an independent lane. Keep tails across effects while
-        // cancelled reads finish; an offline employee cannot delay another one's restore.
+        // Keep a small bounded lane per device across effects. A slow saved chat
+        // must not prevent another chat on that device from becoming visible.
         const deviceKey = chat.deviceId!;
         let queue = deviceQueues.get(deviceKey);
         if (!queue) {
-          queue = new IdentityBoundedQueue(1);
+          queue = new IdentityBoundedQueue(2);
           deviceQueues.set(deviceKey, queue);
         }
         const deviceQueue = queue;
-        const previous = deviceRequests.current.get(deviceKey) ?? Promise.resolve();
-        // A cancelled prior scope must release this device's verification lane.
-        const request = previous.catch(() => {}).then(async () => {
+        return (async () => {
           if (!currentRequest()) return;
           const key = miniChatIdentityKey(chat);
           try {
@@ -233,14 +230,7 @@ export function useRestoredDockChatState(
             // Saved descriptors are layout only. Failed reads never grant or retain visibility.
             revoke(key);
           }
-        }).finally(() => {
-          if (deviceRequests.current.get(deviceKey) === request) {
-            deviceRequests.current.delete(deviceKey);
-            deviceQueues.delete(deviceKey);
-          }
-        });
-        deviceRequests.current.set(deviceKey, request);
-        return request;
+        })();
       }));
       if (currentRequest()) {
         // These grants remain in memory and are reset on credential changes.
