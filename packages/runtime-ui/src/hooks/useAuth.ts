@@ -479,6 +479,10 @@ export function useAuth(): UseAuthResult {
         console.error(failureMessage, error);
         setIsSigningIn(false);
         throw error;
+      } finally {
+        // This flag guards launching OAuth, not the external browser lifetime.
+        // A closed or abandoned provider page must leave sign-in retryable.
+        setIsSigningIn(false);
       }
     },
     [callAuthApi, openExternalUrl, pollForAuthCompletion, setIsSigningIn]
