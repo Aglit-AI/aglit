@@ -3,8 +3,9 @@ import { createHash } from 'node:crypto';
 import { parseManagedDeviceEnvelope } from '@aglit-ai/crypto/managed-device-request';
 import { verifyThirdPartyDeviceRequest } from '../third-party-api/device-signature-auth';
 import { enrolledComputerIdentity } from '../computer-identity';
-import { accountFolderDeviceIds, accountFolderKey } from '../account-folder-sync-registry';
+import { accountFolderKey } from '../account-folder-sync-registry';
 import { fetchDeviceRequest, permitsPrivateSshTransport } from './private-device-transport';
+import { currentSharedDeviceTeam } from './team-device-access';
 
 export async function proxyAccountFolderExchange(c: Context): Promise<Response|null> {
   const path=new URL(c.req.url).pathname;
@@ -35,12 +36,9 @@ export async function proxyAccountFolderExchange(c: Context): Promise<Response|n
     stage='group';
     const group=await c.env.USER_TUNNELS.get(accountFolderKey(source.ownerUserId,match[1]),'json');
     if(!group||group.id!==match[1]||!group.enabled||group.deleted)return deny();
-    // Recheck this owner's personal and owned-team enrollment, never generic viewer access.
     stage='membership';
-    const registration=await c.env.USER_TUNNELS.get(source.ownerUserId,'json');
-    const devices=Array.isArray(registration?.devices)?registration.devices:[];
-    const ids=await accountFolderDeviceIds(c.env,source.ownerUserId,source.ownerEmail,devices.filter((d:{enabled?:boolean})=>d.enabled!==false).map((d:{deviceId:string})=>d.deviceId));
-    if(![source.deviceId,target.deviceId].every(id=>ids.includes(id)))return deny();
+    const teamId=await currentSharedDeviceTeam(c.env,source,target);
+    if(!teamId || group.team_id!==undefined && group.team_id!==teamId)return deny();
     stage='private-transport';
     const request=new Request('https://private-device.invalid'+path,{method:'POST',headers:c.req.raw.headers,body:raw,redirect:'manual'});
     return await fetchDeviceRequest(c.env,envelope.targetDeviceId,request);

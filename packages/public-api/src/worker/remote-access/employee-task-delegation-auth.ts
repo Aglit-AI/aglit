@@ -4,7 +4,7 @@ import { parseManagedDeviceEnvelope } from '@aglit-ai/crypto/sealed-managed-devi
 import { enrolledTeamForDevice, type EnrolledTeamEnv } from '../enrolled-team';
 import { verifyThirdPartyDeviceRequest } from '../third-party-api/device-signature-auth';
 import { enrolledComputerIdentity } from '../computer-identity';
-import { teamForDevice } from '../team-access-catalog';
+import { currentSharedDeviceTeam } from './team-device-access';
 
 const TASK_ROUTE = /^\/remote-access\/api\/agents\/([^/]+)\/tools\/execute$/;
 const PIPELINE_ROUTE = /^\/remote-access\/api\/pipelines\/native\/(?:admissions|receipts|logs|cli-acceptance)$/;
@@ -32,13 +32,7 @@ async function authenticateOwnerPipelineRequest(request: Request, env: EnrolledT
   });
   if (!signed.ok) return deny(signed.status, signed.code);
   if (signed.deviceId !== source.deviceId) return deny(403, 'Pipeline signing source mismatch');
-  const [sourceTeam, targetTeam] = await Promise.all([
-    teamForDevice(env, source.deviceId),
-    teamForDevice(env, target.deviceId),
-  ]);
-  if (!sourceTeam || !targetTeam || sourceTeam.teamId !== targetTeam.teamId ||
-      sourceTeam.ownerUserId !== source.ownerUserId || targetTeam.ownerUserId !== target.ownerUserId ||
-      !sourceTeam.deviceIds.includes(target.deviceId) || !targetTeam.deviceIds.includes(source.deviceId))
+  if (!await currentSharedDeviceTeam(env, source, target))
     return deny(403, 'Pipeline endpoints are not in the same team');
   if (!env.AGLIT_ARTIFACTS) return deny(503, 'Employee replay protection unavailable');
   const nonceKey = createHash('sha256').update(JSON.stringify([signed.deviceId, request.headers.get('x-aglit-request-nonce')])).digest('hex');

@@ -3,6 +3,22 @@ import { teamsForDevice, teamsForEmail, type TeamDefinition } from '../team-acce
 import { requestTeamPolicy, type TeamAccessEnv } from '../team-access-state';
 
 type Env = TeamAccessEnv & ComputerIdentityEnv;
+type OwnedEndpoint = { deviceId: string; ownerUserId: string };
+
+export async function currentSharedDeviceTeam(env: TeamAccessEnv, source: OwnedEndpoint, target: OwnedEndpoint): Promise<string | undefined> {
+  if (source.ownerUserId !== target.ownerUserId) return;
+  const [sourceTeams, targetTeams] = await Promise.all([
+    teamsForDevice(env, source.deviceId),
+    teamsForDevice(env, target.deviceId),
+  ]);
+  if (sourceTeams.length !== 1 || targetTeams.length !== 1) return;
+  const [sourceTeam] = sourceTeams, [targetTeam] = targetTeams;
+  if (sourceTeam.teamId === targetTeam.teamId &&
+      sourceTeam.ownerUserId === source.ownerUserId && targetTeam.ownerUserId === target.ownerUserId &&
+      [source.deviceId, target.deviceId].every(id => sourceTeam.deviceIds.includes(id) && targetTeam.deviceIds.includes(id)))
+    return sourceTeam.teamId;
+}
+
 /** Both current membership and the computer's current account owner must match. */
 export async function authorizedDevicesInTeam(env: Env, team: TeamDefinition, deviceIds: string[], email: string): Promise<Set<string>> {
   const allowed = new Set<string>();

@@ -11,6 +11,46 @@ const identities={[device]:{ownerUserId:owner,deviceId:device,publicKey:'public'
 const registry=load(path.join(__dirname,'account-folder-sync-registry.ts'),{'./computer-identity':{enrolledComputerIdentity:async(_env,id)=>identities[id]},'./team-access-catalog':{accountTeams:async()=>teams}});
 const source=()=>({device_id:device,employee_id:employee,folder_id:'original-folder',identity_fingerprint:fingerprint});
 const input=()=>({name:'Original project',employee_id:employee,enabled:false,deleted:false,source:source(),excludes:[],team_id:'team-a'});
+test('Folder Sync relay denies a moved device in both directions before private transport',async()=>{
+ const peer='peer-device', sameTeam={teamId:'team-a',ownerUserId:owner,deviceIds:[device,peer]};
+ const assignments=new Map([[device,sameTeam],[peer,sameTeam]]);
+ const catalog={'./team-access-catalog':{teamsForDevice:async(_env,id)=>[assignments.get(id)].filter(Boolean)}};
+ const access=load(path.join(__dirname,'remote-access/team-device-access.ts'),{'../team-access-catalog':catalog['./team-access-catalog']});
+ let forwarded=0,groupTeam='team-a';
+ const {proxyAccountFolderExchange}=load(path.join(__dirname,'remote-access/account-folder-sync-proxy.ts'),{
+  'node:crypto':require('node:crypto'),
+  '@aglit-ai/crypto/managed-device-request':{parseManagedDeviceEnvelope:value=>value},
+  '../third-party-api/device-signature-auth':{verifyThirdPartyDeviceRequest:async({request})=>({ok:true,deviceId:request.headers.get('x-fixture-source')})},
+  '../computer-identity':{enrolledComputerIdentity:async(_env,id)=>({deviceId:id,ownerUserId:owner})},
+  '../account-folder-sync-registry':{...registry,accountFolderDeviceIds:async()=>[device,peer]},
+  './team-device-access':access,
+  './private-device-transport':{permitsPrivateSshTransport:()=>true,fetchDeviceRequest:async()=>{forwarded++;return {status:204};}},
+ },{console:{warn(){}}});
+ const request=(sourceDeviceId,targetDeviceId)=>{
+  const route='/remote-access/api/folder-sync/groups/'+groupId+'/exchange';
+  const raw=new Request('https://fixture.invalid'+route,{method:'POST',headers:{'x-fixture-source':sourceDeviceId},
+   body:JSON.stringify({path:route,method:'POST',employeeId:'folder-sync:'+groupId,sourceDeviceId,targetDeviceId})});
+  return proxyAccountFolderExchange({req:{url:raw.url,method:raw.method,raw},json:(_data,status)=>({status}),
+   env:{USER_TUNNELS:{get:async key=>key===owner?{devices:[{deviceId:device},{deviceId:peer}]}:
+    {id:groupId,enabled:true,team_id:groupTeam,source:{device_id:device}}}}});
+ };
+ assert.equal((await request(device,peer)).status,204);
+ assert.equal((await request(peer,device)).status,204);
+ assignments.set(device,{...sameTeam,deviceIds:[device]});
+ assignments.set(peer,{...sameTeam,teamId:'demo',deviceIds:[peer]});
+ for(const scope of ['team-a',undefined]){
+  groupTeam=scope;
+  assert.equal((await request(device,peer)).status,403);
+  assert.equal((await request(peer,device)).status,403);
+ }
+ const demo={...sameTeam,teamId:'demo'};
+ assignments.set(device,demo);assignments.set(peer,demo);
+ groupTeam='team-a';
+ assert.equal((await request(device,peer)).status,403);
+ groupTeam='demo';
+ assert.equal((await request(device,peer)).status,204);
+ assert.equal(forwarded,3);
+});
 function context(body,previous){
  let writes=0,stored=previous;
  return {get writes(){return writes;},get stored(){return stored;},req:{param:()=>groupId,query:()=>({}),raw:new Request('https://fixture.invalid',{method:'PUT',body:JSON.stringify(body)})},
