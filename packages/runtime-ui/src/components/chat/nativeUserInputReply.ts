@@ -1,5 +1,22 @@
 import type { NativeUserInputRequest, SessionPausedAction } from '@aglit-ai/types';
 import { getRuntimeAPI } from '../../api/runtime-api';
+import { useSessionConversationStore } from '../../stores/sessionConversationStore';
+import { useSessionStreamingStore } from '../../stores/sessionStreamingStore';
+
+/** Clear both live activity and the timeline snapshot after the runtime accepts an answer. */
+export function clearAnsweredNativeInput(action: SessionPausedAction, deviceId: string | null) {
+  const { employeeId, sessionId, id } = action;
+  const store = useSessionConversationStore.getState();
+  const conversation = store.getConversation(sessionId, deviceId ? { deviceId, employeeId } : undefined);
+  if (conversation?.employeeId === employeeId && conversation.pausedAction?.id === id) {
+    store.updateConversation(sessionId, {
+      ...conversation,
+      pausedAction: null,
+      sessionContext: { ...conversation.sessionContext, awaitingUserMessage: false, hasPendingApproval: false },
+    });
+  }
+  useSessionStreamingStore.getState().clearPausedAction(sessionId, id);
+}
 
 export function getChatReplyQuestion(request: NativeUserInputRequest | undefined) {
   const [question] = request?.questions ?? [];
@@ -30,5 +47,6 @@ export function replyToNativeInput(
     userInputAnswers: { [question.id]: { answers: [text] } },
   }).then(result => {
     if (!result.success) throw new Error('The question is no longer waiting for an answer.');
+    clearAnsweredNativeInput(action, deviceId);
   });
 }

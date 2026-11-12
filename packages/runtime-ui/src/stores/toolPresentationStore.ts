@@ -166,7 +166,14 @@ export const resolveToolPresentationModel = ({
   );
   // Native provider tools do not accept the MCP reason argument. Preserve the
   // audited action/name as their caption without inventing a missing reason.
-  const actionTitle = reason ?? operationLabel ?? displayName;
+  const nativeQuestions = /(?:^|[._])request_user_input(?:_async)?$/.test(rawToolName)
+    ? normalizedExecution.arguments?.questions
+    : null;
+  const requestedInput = Array.isArray(nativeQuestions)
+    ? nativeQuestions.map(question => normalizeOptionalString(question?.question ?? question?.title))
+        .filter((question): question is string => Boolean(question)).join(' ')
+    : '';
+  const actionTitle = requestedInput || reason || operationLabel || displayName;
 
   return {
     execution: normalizedExecution,

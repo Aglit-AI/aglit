@@ -45,7 +45,7 @@ import AssistantReasoningDialog from '../AssistantReasoningDialog';
 import { ToolDetailDialog } from '../ToolDetailDialog';
 import { UserActionChatDialogArea } from '../UserActionChatDialogCard';
 import { NativeUserInputCard } from '../NativeUserInputCard';
-import { getPendingNativeInput } from '../nativeUserInputReply';
+import { clearAnsweredNativeInput, getPendingNativeInput } from '../nativeUserInputReply';
 import { useChatSettingsStore } from '../dialog/chatSettingsStore';
 import { isApprovalDialogDismissed } from '../dialog/useToolApprovalUI';
 import { ChatParticipantAvatar } from '../shared/ChatParticipantAvatar';
@@ -4276,7 +4276,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
                 ...(deviceId ? { ownerScope: { deviceId, employeeId } } : {}),
               });
               if (!result.success) throw new Error('The question is no longer waiting for an answer.');
-              useSessionStreamingStore.getState().clearPausedAction(sessionId, pendingNativeInput.id);
+              clearAnsweredNativeInput(pendingNativeInput, deviceId ?? null);
             }} />
         </div>
       ) : null}
