@@ -68,11 +68,24 @@ export class ChatAideAdmissionService {
     Object.assign(admission, saved);
   }
 
-  /** Existing ownership, never message wording, selects controlled continuation.
-   * Fresh conversation reaches the configured agent, which decides whether a
-   * direct answer suffices or substantial work needs normal task admission.
-   */
+  /** Every authenticated chat turn uses durable admission. Execution leaves and
+   * internal continuations retain their existing owner instead of nesting controllers. */
   async willControl(employeeId: string, sessionId?: string): Promise<boolean> {
+    if (!sessionId) return false;
+    const runtime = container.resolve(DurableTaskRuntimeStore);
+    const occurrence = await runtime.getActiveBySessionId(sessionId) ??
+      await runtime.getResumableBySessionId(sessionId);
+    if (occurrence) {
+      const task = await container.resolve(TaskService).getTaskForLifecycle(occurrence.taskId);
+      if (task && await new AideControllerService(this.storage).isLeaf(task)) return false;
+    }
+    // Validate any retained binding before admitting a new goal in this chat.
+    await this.ownsControl(employeeId, sessionId);
+    return true;
+  }
+
+  /** Ownership check for internal dispatch, which cannot admit a new human request. */
+  async ownsControl(employeeId: string, sessionId?: string): Promise<boolean> {
     if (!sessionId) return false;
     const admission = await this.storage.taskRuntime<Admission | null>('chat-aide.get', {
       key: this.key(employeeId, sessionId),
@@ -111,11 +124,8 @@ export class ChatAideAdmissionService {
       const task = taskId ? await container.resolve(TaskService).getTaskForLifecycle(taskId) : null;
       if (task && await controller.isLeaf(task)) return null;
       const priorController = task ? await controller.active(task.id) : null;
-      // Ownership may settle between disposition and admission. Do not invent a
-      // new experiment controller for a fresh or already completed conversation.
-      if (!existing?.requests.some(request => request.state !== 'accepted') &&
-          (!priorController || priorController.terminal === 'accepted' &&
-            (await runtime.get(priorController.root.runId))?.state === 'succeeded')) return null;
+      // Fresh and completed chats also persist their accepted turn before dispatch.
+      // A backend-bound execution leaf above is the only provider-level exemption.
       if (isChatControlTurn(input.message, input.attachments.length > 0) && (existing?.taskId || priorController && !priorController.terminal)) {
         const original = await container.resolve(TaskService).getTaskForLifecycle(existing?.taskId ?? task!.id);
         const request = existing?.requests.find(entry => entry.state !== 'accepted') ?? existing?.requests.at(-1) ??

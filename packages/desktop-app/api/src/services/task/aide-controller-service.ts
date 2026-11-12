@@ -30,10 +30,13 @@ export interface AideControllerJournal extends AideTaskJournal {
   hold?: string;
   stoppedChild?: { taskId: string; runId: string; pausedUpdatedAt: string };
   failedChild?: { taskId: string; runId: string; observedUpdatedAt: string };
+  rework?: { recordId: string; review: AideExperimentReview };
+  reviewHistory?: Array<{ recordId: string; review: AideExperimentReview }>;
   continuedBlockedNodes?: Array<{ nodeId: string; authorizedAt: string }>;
   goalRevisions?: Array<{ goal: string; goalSha256: string; definitionSha256: string;
     criteria: AideTaskJournal['criteria']; records: AideExperimentRecord[]; intent?: Intent; reviewer?: Occurrence;
-    stoppedChild?: AideControllerJournal['stoppedChild']; failedChild?: AideControllerJournal['failedChild']; amendedAt: string }>;
+    stoppedChild?: AideControllerJournal['stoppedChild']; failedChild?: AideControllerJournal['failedChild'];
+    rework?: AideControllerJournal['rework']; reviewHistory?: AideControllerJournal['reviewHistory']; amendedAt: string }>;
 }
 
 /** All callbacks belong to the existing authenticated scheduler owner. No model can
@@ -44,6 +47,7 @@ export interface AideControllerHost {
   occurrence(runId: string): Promise<{ taskId: string; sessionId: string | null; state: string } | null>;
   create(payload: CreateTaskRequest, taskId: string): Promise<Task>;
   dispatch(occurrence: Occurrence): Promise<{ runId: string; sessionId: string }>;
+  continueWorker(occurrence: Occurrence, feedback: string, idempotencyKey: string): Promise<boolean>;
   inspect(input: {
     journal: AideControllerJournal; record: AideExperimentRecord;
     producerTask: Task; producerRun: TaskRunDetail; reviewerTask: Task; reviewerRun: TaskRunDetail;
@@ -207,6 +211,25 @@ export class AideControllerService {
         delete journal.intent;
         return save();
       }
+      // Persist the negative review before handing its findings back to the exact
+      // producer. Reconciliation never creates a replacement worker/chat.
+      const lastReviewed = journal.records.at(-1);
+      if (!journal.rework && lastReviewed?.review?.outcome === 'rework')
+        journal.rework = { recordId: lastReviewed.id, review: lastReviewed.review };
+      if (journal.rework) {
+        const { recordId, review } = journal.rework;
+        const record = journal.records.find(item => item.id === recordId);
+        if (!record?.taskId || !record.runId || !record.sessionId)
+          throw new Error('Rework lost its original producer binding');
+        const resumed = await host.continueWorker({ taskId: record.taskId, runId: record.runId,
+          sessionId: record.sessionId, employeeId: journal.root.employeeId },
+          review.feedback, digest([runId, recordId, review.inspectionReceipt]));
+        if (!resumed) { journal.hold = 'Waiting to continue the original worker; native holds are preserved'; return save(); }
+        journal.reviewHistory = [...journal.reviewHistory ?? [], { recordId, review }];
+        delete record.review;
+        delete journal.rework;
+        return save();
+      }
       const pending = journal.records.find(record => !record.review && !record.generationError);
       if (pending) {
         if (!pending.taskId || !pending.runId) throw new Error('AIDE pending record has no durable admission intent');
@@ -257,6 +280,7 @@ export class AideControllerService {
         if (!currentRoot || currentRoot.status !== 'active' || definitionHash(currentRoot) !== journal.definitionSha256) {
           journal.hold = 'Original goal stopped or changed during review; preserve the inspected result'; return save();
         }
+        if (pending.review.outcome === 'rework') journal.rework = { recordId: pending.id, review: pending.review };
         if (pending.review.outcome === 'accepted') journal.terminal = 'accepted';
         if (pending.review.outcome === 'blocked') journal.hold = pending.review.feedback;
         return save();
@@ -324,7 +348,8 @@ export class AideControllerService {
       journal.goalRevisions = [...journal.goalRevisions ?? [], {
         goal: journal.goal, goalSha256: journal.goalSha256, definitionSha256: journal.definitionSha256,
         criteria: journal.criteria, records: journal.records, intent: journal.intent, reviewer: journal.reviewer,
-        stoppedChild: journal.stoppedChild, failedChild: journal.failedChild, amendedAt: new Date().toISOString(),
+        stoppedChild: journal.stoppedChild, failedChild: journal.failedChild,
+        rework: journal.rework, reviewHistory: journal.reviewHistory, amendedAt: new Date().toISOString(),
       }];
       journal.goal = acceptedManagedGoal ?? aideTaskGoal(task);
       journal.goalSha256 = digest({ goal: journal.goal, description: task.description });
@@ -336,6 +361,8 @@ export class AideControllerService {
       delete journal.terminal;
       delete journal.stoppedChild;
       delete journal.failedChild;
+      delete journal.rework;
+      delete journal.reviewHistory;
       delete journal.continuedBlockedNodes;
       delete journal.decision;
       delete journal.hold;
