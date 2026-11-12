@@ -13,6 +13,8 @@ import {
   buildExecuteToolsBatchIconItems,
 } from '../../../shared/ExecuteToolsBatchIcons';
 import { buildExecuteToolsChildren } from '../../../shared/executeToolsModel';
+import { TaskActivityCard } from '../../../shared/TaskActivityCard';
+import { resolveToolPreviewNavigation } from '../../../shared/ToolPreviewDestination';
 import { ScreenshotPreview } from '../../../tool-previews/screenshot-preview';
 import {
   BaseResponsePreview,
@@ -793,6 +795,23 @@ export const CreateOrUpdateTaskResponse = memo(
             ? 'updated'
             : undefined);
     const hasError = output?.success === false || isError;
+    if (requestedAction === 'create' && output?.success === true && !hasError && task) {
+      const ticket = resolveTaskDisplayId(task);
+      const title = readStringField(task, 'name') ?? readStringField(task, 'title');
+      const navigation = resolveToolPreviewNavigation(_meta?.navigation);
+      const label = [ticket, title].filter(Boolean).join(': ');
+      return (
+        <TaskActivityCard icon={Plus} navigation={navigation}>
+          <span>{t('toolResponse.taskCreated')}</span>
+          {label && (
+            <span>
+              {' · '}
+              {navigation ? label : <TaskChatLink task={task}>{label}</TaskChatLink>}
+            </span>
+          )}
+        </TaskActivityCard>
+      );
+    }
     const isContinue = requestedAction === 'continue';
     const isPending = isContinue && !output && !hasError;
     const headline = isContinue
