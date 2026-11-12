@@ -213,13 +213,13 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
  async function adopt(candidate){
   return serialize(async()=>{
    if(stopped)throw error();
-   if(!active&&selection.exists()){const selected=nativeMetadata?await readSelection():readSelection();if(selected.phase==='prepared')return reconcilePrepared(selected,candidate);}
+   if(!active&&selection.exists()){const selected=await readSelection();if(selected.phase==='prepared')return reconcilePrepared(selected,candidate);}
    if(resident&&!active&&!resident.hasExited())throw error();
    const candidateManifest=require('./pipeline-controller-manifest.cjs').validateManifest(candidate.manifest);
    const candidateSha=require('node:crypto').createHash('sha256').update(JSON.stringify(candidateManifest)).digest('hex');
    if(active?.verified.manifestSha256===candidateSha)return active.revision;
    let receipt,previous;
-   if(!active&&fs.existsSync(selectionFile)){const selected=nativeMetadata?await readSelection():readSelection();if(selected.phase==='prepared')return reconcilePrepared(selected,candidate);if(['closed','installing'].includes(selected.phase)){receipt=selected.handoff;previous=selected.previous||selected.candidate;}}
+   if(!active&&fs.existsSync(selectionFile)){const selected=await readSelection();if(selected.phase==='prepared')return reconcilePrepared(selected,candidate);if(['closed','installing'].includes(selected.phase)){receipt=selected.handoff;previous=selected.previous||selected.candidate;}}
    if(active){
     if(inFlight)throw Error('Waiting for bounded API operations to settle');
     phase='draining';
@@ -262,7 +262,7 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
   });
  }
 
- const readSelection=()=>selection.read();
+ const readSelection=()=>nativeMetadata?selection.read():selection.readAsync();
 
  async function restore(candidate){
   return serialize(async()=>{
@@ -272,7 +272,7 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
    // custody and reattaches every durable owner through the canonical parent.
    // Preserve unknown drains and in-flight requests rather than replaying them.
    if(active&&(phase!=='active'||inFlight))throw error();
-   const selected=nativeMetadata?await readSelection():readSelection();if(selected.phase==='prepared')return reconcilePrepared(selected,candidate);
+   const selected=await readSelection();if(selected.phase==='prepared')return reconcilePrepared(selected,candidate);
    if(active){
     if(selected.phase!=='ready'||selected.candidate?.root!==active.verified.root||JSON.stringify(selected.candidate?.manifest)!==JSON.stringify(active.verified.manifest))throw error();
     const old=active;old.peer.close();await old.custody?.close();

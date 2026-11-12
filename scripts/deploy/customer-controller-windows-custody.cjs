@@ -1,6 +1,6 @@
 'use strict';
 // Build-only native custody. This module is never a controller/guest resource.
-const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto'),{execFileSync}=require('node:child_process');
+const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto'),{execFile,execFileSync}=require('node:child_process');
 const repo=path.resolve(__dirname,'../..');
 const schema=require('./customer-controller-windows-custody.schema.json');
 const hash=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
@@ -278,13 +278,19 @@ const sourcePreparationMethods=String.raw`
  }
 `;
 function nativeEnvironment(){const system='C:\\Windows';const env={SystemRoot:system,WINDIR:system,PATH:path.win32.join(system,'System32'),PSModulePath:path.win32.join(system,'System32/WindowsPowerShell/v1.0/Modules')};for(const name of ['TEMP','TMP'])if(process.env[name])env[name]=absolute(process.env[name]);return env;}
-function native(operation,file,maximum,privacy,bytes,previousSha256){need(process.platform==='win32');const system='C:\\Windows';need(process.arch==='x64'&&(process.env.SystemRoot===undefined||process.env.SystemRoot.toLowerCase()===system.toLowerCase()));const program=path.win32.join(system,'System32/WindowsPowerShell/v1.0/powershell.exe');
+function nativeInvocation(operation,file,maximum,privacy,bytes,previousSha256){need(process.platform==='win32');const system='C:\\Windows';need(process.arch==='x64'&&(process.env.SystemRoot===undefined||process.env.SystemRoot.toLowerCase()===system.toLowerCase()));const program=path.win32.join(system,'System32/WindowsPowerShell/v1.0/powershell.exe');
  const env=nativeEnvironment(),sourceOperation=['detach-source','source-lease-file'].includes(operation);
  const programScript=sourceOperation?script.replace(' public static string[] Arguments',sourcePreparationMethods+' public static string[] Arguments'):script;
  const command=sourceOperation?"$code=[Console]::In.ReadLine();&([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($code))))":programScript;
  const request={operation,file,maximum,private:privacy,pid:process.pid};if(['write-private-file','replace-private-receipt'].includes(operation)){need(privacy&&Buffer.isBuffer(bytes)&&bytes.length===maximum&&maximum<=4194304);request.bytes=bytes.toString('base64');}else need(bytes===undefined);
  if(operation==='replace-private-receipt'){need(typeof previousSha256==='string'&&/^[a-f0-9]{64}$/.test(previousSha256)&&maximum<=65536);request.previousSha256=previousSha256;}else need(previousSha256===undefined);
- let raw;try{raw=execFileSync(program,['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-Command',command],{input:(sourceOperation?Buffer.from(programScript,'utf8').toString('base64')+'\n':'')+JSON.stringify(request),env,encoding:'utf8',stdio:['pipe','pipe','pipe'],windowsHide:true,timeout:operation==='artifact-files'?900000:['queues','private-child-files','files','empty-files','detach-source','create-directories'].includes(operation)?120000:30000,maxBuffer:['private-child-files','files','artifact-files','empty-files','detach-source'].includes(operation)?262144:65536});}catch(error){
+ const input=(sourceOperation?Buffer.from(programScript,'utf8').toString('base64')+'\n':'')+JSON.stringify(request);
+ const args=['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-Command',command];
+ const options={env,encoding:'utf8',windowsHide:true,timeout:operation==='artifact-files'?900000:['queues','private-child-files','files','empty-files','detach-source','create-directories'].includes(operation)?120000:30000,maxBuffer:['private-child-files','files','artifact-files','empty-files','detach-source'].includes(operation)?262144:65536};
+ return {program,args,options,input};
+}
+function nativeResult(error,raw){
+ if(error){
   const code=['ETIMEDOUT','ENOENT','EACCES','EPERM','ENOBUFS'].includes(error.code)?error.code:'native-exit';
   const diagnostic=Buffer.isBuffer(error.stderr)?error.stderr.toString('utf8'):String(error.stderr||'');
   const stage=/^Windows build custody denied: (request|parent-identity|native-compiler|native-file|native-public-git-directories|native-private-child-file|native-private-child-files|native-files|native-artifact-files|native-empty-files|native-create-directory|native-create-directories|native-write-private-file|native-detach-source|native-source-lease-file|native-queues|queue-interpreter|queue-ancestor|queue-wrapper|queue-completeness)$/.exec(diagnostic)?.[1];
@@ -292,6 +298,24 @@ function native(operation,file,maximum,privacy,bytes,previousSha256){need(proces
   throw Error(`Native Windows build custody unavailable (${code}${sourceFailure?': '+sourceFailure[1]+': '+sourceFailure[2]:stage?': '+stage:''})`);
  }
  let result;try{result=JSON.parse(raw);}catch{throw Error('Closed native Windows custody proof required');}return result;
+}
+function native(...request){
+ const {program,args,options,input}=nativeInvocation(...request);
+ let raw;
+ try{raw=execFileSync(program,args,{...options,input,stdio:['pipe','pipe','pipe']});}
+ catch(error){return nativeResult(error);}
+ return nativeResult(null,raw);
+}
+function nativeAsync(...request){
+ const {program,args,options,input}=nativeInvocation(...request);
+ return new Promise((resolve,reject)=>{
+  const child=execFile(program,args,options,(error,raw,stderr)=>{
+   try{if(error)error.stderr=stderr;resolve(nativeResult(error,raw));}
+   catch(failure){reject(failure);}
+  });
+  child.stdin.on('error',()=>{}); // The child exit provides the native diagnostic.
+  child.stdin.end(input);
+ });
 }
 function fileProof(result,privacy){closed(result,schema.$defs.fileProof.required);need(result.kind===schema.$defs.fileProof.properties.kind.const&&typeof result.sid==='string'&&/^S-1-5-21-(\d+-){3}\d+$/.test(result.sid)&&typeof result.identity==='string'&&/^[a-f0-9]{8}:[a-f0-9]{16}$/.test(result.identity)&&Number.isSafeInteger(result.bytes)&&result.bytes>=0&&result.bytes<=134217728&&result.private===privacy&&(result.sha256===null||typeof result.sha256==='string'&&/^[a-f0-9]{64}$/.test(result.sha256)));return result;}
 function admitWindowsCompilerSnapshot(file,bytes){need(arguments.length===2&&Buffer.isBuffer(bytes)&&bytes.length>=1&&bytes.length<=33554432);absolute(file);const relative=path.win32.relative(repo,file);need(relative&&!relative.startsWith('..')&&!path.win32.isAbsolute(relative));const proof=fileProof(native('file',file,33554432,false),false);need(proof.bytes===bytes.length&&proof.sha256===hash(bytes));return Object.freeze(proof);}
@@ -372,7 +396,8 @@ function admitPublicWindowsGitDirectories(directory,common){
  const proofs=result.files.map(row=>fileProof(row,false));need(proofs[0].sid===proofs[1].sid&&proofs[0].identity!==proofs[1].identity&&proofs.every(row=>row.bytes===0&&row.sha256===null));return Object.freeze(proofs.map(row=>Object.freeze(row)));
 }
 function windowsPrivateOutputTypeSource(){const start=script.indexOf('using System;'),end=script.indexOf("\n'@\n$stage='native-'");need(start>=0&&end>start&&script.indexOf('using System;',start+1)<0);return script.slice(start,end);}
-function writePrivateWindowsFile(file,bytes){need(arguments.length===2&&Buffer.isBuffer(bytes)&&bytes.length>=1&&bytes.length<=4194304);absolute(file);need(!fs.existsSync(file));const proof=fileProof(native('write-private-file',file,bytes.length,true,bytes),true);need(proof.bytes===bytes.length&&proof.sha256===hash(bytes)&&heldPrivateWindowsBytes(file,bytes.length).equals(bytes));return Object.freeze(proof);}
+function validatePrivateWindowsWrite(file,bytes){need(Buffer.isBuffer(bytes)&&bytes.length>=1&&bytes.length<=4194304);absolute(file);need(!fs.existsSync(file));}
+function writePrivateWindowsFile(file,bytes){need(arguments.length===2);validatePrivateWindowsWrite(file,bytes);const proof=fileProof(native('write-private-file',file,bytes.length,true,bytes),true);need(proof.bytes===bytes.length&&proof.sha256===hash(bytes)&&heldPrivateWindowsBytes(file,bytes.length).equals(bytes));return Object.freeze(proof);}
 function replacePrivateWindowsReceipt(file,previousSha256,bytes){
  need(arguments.length===3&&Buffer.isBuffer(bytes)&&bytes.length>=1&&bytes.length<=65536);
  absolute(file);need(path.win32.basename(file)==='publication.json');
@@ -380,7 +405,8 @@ function replacePrivateWindowsReceipt(file,previousSha256,bytes){
  need(proof.bytes===bytes.length&&proof.sha256===hash(bytes));return Object.freeze(proof);
 }
 function createPrivateWindowsDirectory(file){need(arguments.length===1);absolute(file);need(!fs.existsSync(file));const relative=path.win32.relative(repo,file);need(relative&&!relative.startsWith('..')&&!path.win32.isAbsolute(relative));const proof=fileProof(native('create-directory',file,1,true),true);need(proof.bytes===0&&proof.sha256===null);return Object.freeze(proof);}
-function createPrivateWindowsChild(parent,file){need(arguments.length===2&&typeof parent==='string');absolute(file);if(parent.toLowerCase()!==path.win32.parse(file).root.toLowerCase())absolute(parent);need(path.win32.dirname(file).toLowerCase()===parent.toLowerCase()&&!fs.existsSync(file));// NewDirectory holds every original ancestor without delete sharing and rechecks its native metadata/ACL before returning.
+function validatePrivateWindowsChild(parent,file){need(typeof parent==='string');absolute(file);if(parent.toLowerCase()!==path.win32.parse(file).root.toLowerCase())absolute(parent);need(path.win32.dirname(file).toLowerCase()===parent.toLowerCase()&&!fs.existsSync(file));}
+function createPrivateWindowsChild(parent,file){need(arguments.length===2);validatePrivateWindowsChild(parent,file);// NewDirectory holds every original ancestor without delete sharing and rechecks its native metadata/ACL before returning.
  const proof=fileProof(native('create-directory',file,1,true),true);need(proof.bytes===0&&proof.sha256===null);return Object.freeze(proof);}
 // Each directory still goes through NewDirectory's ancestor, ACL and handle checks.
 function createPrivateWindowsDirectories(paths) {
@@ -398,7 +424,53 @@ function createPrivateWindowsDirectories(paths) {
  const proofs=result.files.map(value=>fileProof(value,true));
  need(proofs.every(row=>row.bytes===0&&row.sha256===null&&row.sid===proofs[0].sid)&&new Set(proofs.map(row=>row.identity)).size===paths.length);
 }
-function readHeldBytes(file,maximum,privacy,privateChild=true){absolute(file);need(Number.isSafeInteger(maximum)&&maximum>=1&&maximum<=134217728);const before=fs.lstatSync(file);need(before.isFile()&&!before.isSymbolicLink()&&before.nlink===1&&before.size>=1&&before.size<=maximum&&fs.realpathSync(file).toLowerCase()===file.toLowerCase());const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);const stamp=st=>[st.dev,st.ino,st.size,st.mtimeMs,st.ctimeMs,st.mode,st.nlink].join(':');try{need(stamp(fs.fstatSync(fd))===stamp(before));const bounded=Buffer.alloc(before.size+1);let size=0;while(size<bounded.length){const count=fs.readSync(fd,bounded,size,bounded.length-size,size);if(!count)break;size+=count;}need(size===before.size&&size<=maximum);const bytes=bounded.subarray(0,size),proof=fileProof(native(privacy&&privateChild?'private-child-file':'file',file,maximum,privacy),privacy);need(proof.bytes===bytes.length&&proof.sha256===hash(bytes)&&stamp(fs.fstatSync(fd))===stamp(before)&&stamp(fs.lstatSync(file))===stamp(before));return bytes;}finally{fs.closeSync(fd);}}
+function holdBytesForNativeProof(file,maximum){
+ absolute(file);need(Number.isSafeInteger(maximum)&&maximum>=1&&maximum<=134217728);
+ const before=fs.lstatSync(file);
+ need(before.isFile()&&!before.isSymbolicLink()&&before.nlink===1&&before.size>=1&&before.size<=maximum&&fs.realpathSync(file).toLowerCase()===file.toLowerCase());
+ const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
+ const stamp=st=>[st.dev,st.ino,st.size,st.mtimeMs,st.ctimeMs,st.mode,st.nlink].join(':');
+ try{
+  need(stamp(fs.fstatSync(fd))===stamp(before));
+  const bounded=Buffer.alloc(before.size+1);let size=0;
+  while(size<bounded.length){const count=fs.readSync(fd,bounded,size,bounded.length-size,size);if(!count)break;size+=count;}
+  need(size===before.size&&size<=maximum);
+  const bytes=bounded.subarray(0,size);
+  return {verify(result,privacy){
+   const proof=fileProof(result,privacy);
+   need(proof.bytes===bytes.length&&proof.sha256===hash(bytes)&&stamp(fs.fstatSync(fd))===stamp(before)&&stamp(fs.lstatSync(file))===stamp(before));
+   return bytes;
+  },close:()=>fs.closeSync(fd)};
+ }catch(error){fs.closeSync(fd);throw error;}
+}
+function readHeldBytes(file,maximum,privacy,privateChild=true){
+ const held=holdBytesForNativeProof(file,maximum);
+ try{return held.verify(native(privacy&&privateChild?'private-child-file':'file',file,maximum,privacy),privacy);}
+ finally{held.close();}
+}
+async function heldPrivateWindowsBytesAsync(file,maximum){
+ const held=holdBytesForNativeProof(file,maximum);
+ try{return held.verify(await nativeAsync('private-child-file',file,maximum,true),true);}
+ finally{held.close();}
+}
+async function admitPrivateWindowsDirectoryAsync(file){
+ absolute(file);
+ const proof=fileProof(await nativeAsync('file',file,1,true),true);
+ need(proof.bytes===0&&proof.sha256===null);
+ return Object.freeze(proof);
+}
+async function createPrivateWindowsChildAsync(parent,file){
+ validatePrivateWindowsChild(parent,file);
+ const proof=fileProof(await nativeAsync('create-directory',file,1,true),true);
+ need(proof.bytes===0&&proof.sha256===null);
+ return Object.freeze(proof);
+}
+async function writePrivateWindowsFileAsync(file,bytes){
+ validatePrivateWindowsWrite(file,bytes);
+ const proof=fileProof(await nativeAsync('write-private-file',file,bytes.length,true,bytes),true);
+ need(proof.bytes===bytes.length&&proof.sha256===hash(bytes)&&(await heldPrivateWindowsBytesAsync(file,bytes.length)).equals(bytes));
+ return Object.freeze(proof);
+}
 function heldBytes(file,maximum=65536){absolute(file);const before=fs.lstatSync(file);need(before.isFile()&&!before.isSymbolicLink()&&before.nlink===1&&before.size>=1&&before.size<=maximum&&fs.realpathSync(file).toLowerCase()===file.toLowerCase());const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);const stamp=st=>[st.dev,st.ino,st.size,st.mtimeMs,st.ctimeMs,st.mode,st.nlink].join(':');try{need(stamp(fs.fstatSync(fd))===stamp(before));const bytes=fs.readFileSync(fd);const proof=fileProof(native('file',file,maximum,false),false);need(proof.bytes===bytes.length&&proof.sha256===hash(bytes)&&stamp(fs.fstatSync(fd))===stamp(before)&&stamp(fs.lstatSync(file))===stamp(before));return bytes;}finally{fs.closeSync(fd);}}
 function heldProtectedWindowsFileBytes(file,maximum=65536){return readHeldBytes(file,maximum,true,false);}
 function heldPrivateWindowsBytes(file,maximum=65536){return readHeldBytes(file,maximum,true);}
@@ -479,4 +551,4 @@ function privatizeWindowsSourceFiles(files){
  return Object.freeze(proofs.map((row,index)=>{const proof=fileProof(row,false),after=fs.lstatSync(files[index]);need(after.nlink===1&&proof.bytes===after.size);return Object.freeze(proof)}));
 }
 function admitWindowsSourceLeaseFile(file){need(arguments.length===1&&file.toLowerCase()===path.join(repo,'packages/desktop-app/.dev/source-preparation/owner.sqlite').toLowerCase());return fileProof(native('source-lease-file',file,65536,true),true);}
-module.exports={createPrivateWindowsDirectories,privatizeWindowsSourceFiles,admitWindowsSourceLeaseFile,admitWindowsEmptyFiles,windowsPrivateOutputTypeSource,writePrivateWindowsFile,replacePrivateWindowsReceipt,admitWindowsArtifactFiles,heldPublicWindowsBatch,admitWindowsDirectoryBatch,heldProtectedWindowsFileBytes,createWindowsCompilerSnapshotSession,admitWindowsCompilerSnapshot,admitWindowsDirectory,admitPublicWindowsGitDirectories,createPrivateWindowsDirectory,admitCanonicalWindowsQueues,heldBytes,createPrivateWindowsChild,heldPrivateWindowsBytes,heldPrivateWindowsBatch};
+module.exports={admitPrivateWindowsDirectoryAsync,createPrivateWindowsChildAsync,heldPrivateWindowsBytesAsync,writePrivateWindowsFileAsync,createPrivateWindowsDirectories,privatizeWindowsSourceFiles,admitWindowsSourceLeaseFile,admitWindowsEmptyFiles,windowsPrivateOutputTypeSource,writePrivateWindowsFile,replacePrivateWindowsReceipt,admitWindowsArtifactFiles,heldPublicWindowsBatch,admitWindowsDirectoryBatch,heldProtectedWindowsFileBytes,createWindowsCompilerSnapshotSession,admitWindowsCompilerSnapshot,admitWindowsDirectory,admitPublicWindowsGitDirectories,createPrivateWindowsDirectory,admitCanonicalWindowsQueues,heldBytes,createPrivateWindowsChild,heldPrivateWindowsBytes,heldPrivateWindowsBatch};
