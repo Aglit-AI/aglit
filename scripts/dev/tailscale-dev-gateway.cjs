@@ -63,10 +63,11 @@ function start(filename) {
   const coversStaging = host => Boolean(stagingLeaf?.checkHost(host) || isConsoleTlsHost(host) && consoleLeaf?.checkHost(host));
   const isStagingHost = host => /^(?:[a-z0-9-]+\.)?staging\.aglit\.ai$/.test(host);
   const isDevHost = host => /^(?:[a-z0-9-]+\.)?dev\.aglit\.ai$/.test(host);
-  const isConsoleHost = host => ['console.aglit.app', 'dev.aglit.ai', 'console.dev.aglit.ai'].includes(host);
+  const isConsoleHost = host => ['dev.aglit.ai', 'console.dev.aglit.ai'].includes(host);
   const isMetroHost = host => ['metro.aglit.app', 'metro.dev.aglit.ai'].includes(host);
   function target(request) {
     const host = request.headers.host || request.headers[':authority'];
+    if (typeof host === 'string' && host.replace(/:443$/, '') === 'console.aglit.app') return null;
     if (typeof host !== 'string' || !/^(?:(?:[a-z0-9-]+\.)?aglit\.app|(?:[a-z0-9-]+\.)?(?:dev|staging)\.aglit\.ai)(?::443)?$/.test(host) || isDevHost(host.replace(/:443$/, '')) && (!devContext || !coversDev(host.replace(/:443$/, '')))) return null;
     let url;
     try {url = new URL(request.url, 'https://aglit.app');} catch {return null;}

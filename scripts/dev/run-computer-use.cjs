@@ -35,7 +35,7 @@ const env={...process.env,AGLIT_REMOTE_ACCESS_ENABLED:process.env.AGLIT_REMOTE_A
 // Trust the same private Dev Worker as the web launcher. Import only its public
 // identity; the Worker's private signing key never enters the Desktop process.
 const publicApi=(env.AGLIT_PUBLIC_API_URL||env.PUBLIC_API_URL||'').replace(/\/$/,'');
-if(['https://dev.aglit.ai','https://dev.aglit.ai/api','https://console.aglit.app','https://console.aglit.app/api','http://127.0.0.1:58887','http://127.0.0.1:58887/api'].includes(publicApi)){
+if(['https://dev.aglit.ai','https://dev.aglit.ai/api','http://127.0.0.1:58887','http://127.0.0.1:58887/api'].includes(publicApi)){
   const vars=path.join(os.homedir(),'.aglit-ai/development/private-dev-api/.dev.vars');
   const entries=[...fs.readFileSync(vars,'utf8').matchAll(/^AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY\s*=\s*(.+)$/gm)];
   if(entries.length!==1)throw Error('Existing private Dev Worker public identity required');
@@ -43,8 +43,8 @@ if(['https://dev.aglit.ai','https://dev.aglit.ai/api','https://console.aglit.app
   if(typeof key!=='string'||!key||crypto.createPublicKey({key:Buffer.from(key,'base64'),format:'der',type:'spki'}).asymmetricKeyType!=='rsa')
     throw Error('Private Dev Worker identity must be an RSA public SPKI key');
   env.AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY=key;
-  env.AGLIT_REMOTE_DOMAIN??='aglit.app';
-  env.AGLIT_REMOTE_APP_HOST??='console.aglit.app';
+  env.AGLIT_REMOTE_DOMAIN??='dev.aglit.ai';
+  env.AGLIT_REMOTE_APP_HOST??='dev.aglit.ai';
 }
 const developmentConfiguration = require('../../packages/desktop-app/shared/computer-use-development.cjs');
 developmentConfiguration.readComputerUseDevelopment(env);
@@ -95,6 +95,7 @@ if(!values['prepare-only']) void (async()=>{
   'AGLIT_PUBLIC_API_BASE_URL','AGLIT_LOCAL_PUBLIC_API_ORIGIN','AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN',
   'AGLIT_DEV_TAILSCALE_ORIGIN','AGLIT_REMOTE_ACCESS_ENABLED','AGLIT_REMOTE_TUNNELS_ENABLED','AGLIT_TUNNEL_PROVIDER','AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY','AGLIT_REMOTE_DOMAIN',
   'AGLIT_REMOTE_APP_HOST','VITE_DEV_SERVER_URL','VITE_DESKTOP_APP_PORT','AGLIT_VENV_DEST_PATH',
+  'GOOGLE_LOGIN_CLIENT_ID','GOOGLE_LOGIN_IOS_CLIENT_ID','GOOGLE_CLIENT_ID','GOOGLE_IOS_CLIENT_ID','AGLIT_GOOGLE_OAUTH_REDIRECT_URI',
   'AGLIT_LOG_FILE_LEVEL','AGLIT_LOG_CONSOLE_LEVEL','AGLIT_ACCOUNT_ALLOW_LOOPBACK_HTTP','MODEL_PROXY_PORT','AGLIT_MANAGED_CREATE_LOCAL_WINDOW'];
  const guiArgs=['-n','-W','-a',path.resolve(executable,'../../..')];
  if(env.AGLIT_DEV_CAPTURE_STARTUP==='1')guiArgs.push('--stdout',path.join(profile,'logs','source-stdout.log'),'--stderr',path.join(profile,'logs','source-stderr.log'));
