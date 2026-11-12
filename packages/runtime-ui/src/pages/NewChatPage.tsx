@@ -94,7 +94,6 @@ import { NewChatProjectCard } from '../components/chat/new-chat/NewChatProjectCa
 import { useNewChatProjectDirectory } from '../components/chat/new-chat/useNewChatProjectDirectory';
 import {
   NewChatSubmissionPreview,
-  NewChatSubmissionWindow,
   useNewChatSubmissionPreview,
   useNewChatSubmissionHandoff,
 } from '../components/chat/new-chat/NewChatSubmissionPreview';
@@ -5356,7 +5355,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
               </div>}
 
               {!activeChatSessionId &&
-              !pendingSubmission &&
+              (!pendingSubmission || pendingSubmission.windowed) &&
               !isRemoteLaunchedDesktopView &&
               !fullscreenLiveStreamId ? (
                 <div className="aglit-new-chat-composer-dock pointer-events-none z-20 flex w-full flex-col items-center gap-2 px-4">
@@ -5470,9 +5469,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
                   <NewChatSubmissionPreview submission={pendingSubmission} />
                 ) : null}
               </aside>
-              {pendingSubmission?.windowed ? (
-                <NewChatSubmissionWindow submission={pendingSubmission} />
-              ) : null}
             </section>
         </main>
       </div>
