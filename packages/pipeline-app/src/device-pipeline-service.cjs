@@ -388,17 +388,19 @@ function createDevicePipelineService(options = {}) {
     return exclusive(async()=>{
       const record=await prepareRepository(input),existing=state.repositories[record.id];
       let selectedCommit;
-      if(input.configPath){
+      if(input.configPath||input.sourceCommit||existing?.selectedConfigPaths){
         const tracked=record.directory?'refs/remotes/origin/'+record.branch:'refs/heads/'+record.branch;
         await git(record,['fetch','--no-tags','--prune','origin','+refs/heads/'+record.branch+':'+tracked]);
         const commit=(await git(record,['rev-parse',tracked])).trim();
         if(input.sourceCommit&&input.sourceCommit!==commit)throw Object.assign(Error('Repository changed. Discover Pipeline files again before registering.'),{code:'PIPELINE_CONFLICT'});
         const definitions=await discover(record,commit,true);
-        if(!definitions.some(value=>value.configPath===input.configPath))throw Error('Invalid selected package Pipeline file');
+        if(input.configPath&&!definitions.some(value=>value.configPath===input.configPath))throw Error('Invalid selected package Pipeline file');
         selectedCommit=commit;
         // Older registrations intentionally track every package. Never narrow
         // them or alter their existing gates when adding an explicit selection.
-        if(!existing||record.selectedConfigPaths)record.selectedConfigPaths=[...new Set([...(record.selectedConfigPaths||[]),input.configPath])];
+        if(input.configPath){
+          if(!existing||record.selectedConfigPaths)record.selectedConfigPaths=[...new Set([...(record.selectedConfigPaths||[]),input.configPath])];
+        }else delete record.selectedConfigPaths;
       }else if(existing)return clone(existing);
       state.repositories[record.id]=record;save();
       try {await refresh(record,true,selectedCommit);}catch(error){record.lastError=String(error.message||error).slice(0,1000);save();throw error;}
@@ -650,6 +652,7 @@ function createDevicePipelineService(options = {}) {
     if(node.acceptance?.target==='cli'){
       try{
         if(!remote||run.packagePath!=='packages/cli')throw Error('CLI acceptance requires an explicitly authorized device');
+        await options.executionAdapter?.prepare?.({pipelineId:run.pipelineId,runId:run.id,sourceCommit:run.sourceCommit,configRevision:run.configRevision,node:clone(node)});
         const target=require('./pipeline-cli-target.cjs');
         target.assertBinding(external().getNativeBinding(run.pipelineId,node.platform||'win32',node.key));
       }catch{command.waitReason='Set up and authorize a CLI acceptance device for this Pipeline node';command.admissionNotStarted=true;saveRun(run);return;}
@@ -995,7 +998,7 @@ function createDevicePipelineService(options = {}) {
     setNativeBinding:input=>readOnly(()=>external().setNativeBinding(input)),
     getNativeBinding:(pipelineId,platform,nodeKey)=>readOnly(()=>external().getNativeBinding(pipelineId,platform,nodeKey)),
     revokeNativeAuthorization:id=>readOnly(()=>external().revokeNativeAuthorization(id)),
-    createNativeAuthorization:input=>readOnly(()=>external().createNativeAuthorization(input)),
+    createNativeAuthorization:(input,settings)=>readOnly(()=>external().createNativeAuthorization(input,settings)),
     getNativeAuthorization:id=>readOnly(()=>external().getNativeAuthorization(id)),
     admitExternalNode:(input,verified)=>readOnly(()=>external().admitExternalNode(input,verified)),
     getExternalNodeReceipt:(id,verified)=>readOnly(()=>external().getExternalNodeReceipt(id,verified)),

@@ -159,14 +159,18 @@ function createExternalNodeService(deps,options){
       saveRow(row);
     }
   }
-  async function createNativeAuthorization(input){
+  async function createNativeAuthorization(input,options={}){
     closed(input,['sourceDeviceId','sourcePipelineId','repositoryUrl','branch','configPath','scopeKind','ownerId','targetKeyFingerprint','actorEmail','sourceKeyFingerprint','targetDeviceId']);init();
     if(!device.test(input.sourceDeviceId||'')||!device.test(input.targetDeviceId||'')||input.sourceDeviceId===input.targetDeviceId||!hex.test(input.sourceKeyFingerprint||'')||
       !/^[a-z0-9][a-z0-9-]{0,127}$/.test(input.sourcePipelineId||'')||!validScope(input)||
       typeof input.actorEmail!=='string'||input.actorEmail!==input.actorEmail.toLowerCase()||input.actorEmail.length>254||!/^[^\s@]+@[^\s@]+$/.test(input.actorEmail))throw Error('Native authorization requires its canonical installed owner');
     deps.validateRepositoryUrl(input.repositoryUrl);if(!deps.validateBranch(input.branch))throw Error('Explicit native repository branch required');
     if(typeof input.configPath!=='string'||input.configPath.length>1024||!/(^|\/)\.aglit\/pipelines\.yaml$/.test(input.configPath)||input.configPath.startsWith('/')||input.configPath.split('/').some(part=>!part||part==='.'||part==='..')||!/^[A-Za-z0-9._/-]+$/.test(input.configPath))throw Error('Native authorization config path is invalid');
-    const same=Object.values(index.authorizations).find(value=>!value.revokedAt&&Object.keys(input).every(key=>key==='repositoryUrl'?deps.repositoryIdentity(value[key])===deps.repositoryIdentity(input[key]):value[key]===input[key]));if(same)return copy(same);
+    const matching=Object.values(index.authorizations).filter(value=>Object.keys(input).every(key=>key==='repositoryUrl'?deps.repositoryIdentity(value[key])===deps.repositoryIdentity(input[key]):value[key]===input[key]));
+    if(options.automatic===true&&Object.values(index.authorizations).some(value=>value.revokedAt&&
+      ['sourceDeviceId','targetDeviceId','sourcePipelineId','branch','configPath','scopeKind','ownerId','actorEmail'].every(key=>value[key]===input[key])&&
+      deps.repositoryIdentity(value.repositoryUrl)===deps.repositoryIdentity(input.repositoryUrl)))throw Error('Native pipeline authorization revoked; automatic setup denied');
+    const same=matching.find(value=>!value.revokedAt);if(same)return copy(same);
     if(Object.keys(index.authorizations).length>=64)throw Error('Native authorization limit reached');
     const result={...copy(input),id:crypto.randomUUID(),createdAt:instant()};index.authorizations[result.id]=result;save();return copy(result);
   }
