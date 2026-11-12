@@ -63,10 +63,12 @@ export async function setupAccountTeam(env: Env, actor: TeamDirectoryActor, inpu
     deviceEmployeeIds: { ...existing?.deviceEmployeeIds, [manager.deviceId]: employeeId },
     initialAdmins: existing?.initialAdmins ?? existingPolicy?.members.filter(member => member.status === 'accepted' && member.role === 'team_admin').map(member => member.email) ?? [actor.email],
   };
-  try { await accountTeamDirectory(env, { action: 'save', actor, requestId: body.requestId, team }); }
+  try { await accountTeamDirectory(env, { action: 'save', actor, requestId: body.requestId, team, requirePersonal: body.teamId === undefined }); }
   catch (error) {
     if (error instanceof Error && error.message.includes('Team name already exists for this owner'))
       throw new TeamPolicyError('A team with this name already exists for this owner', 409);
+    if (error instanceof Error && error.message.includes('Computer is no longer assigned to Personal Team'))
+      throw new TeamPolicyError('Computer is no longer assigned to Personal Team', 409);
     throw error;
   }
   const policy = await requestTeamPolicy<TeamPolicy>(env, team, { action: 'view', email: actor.email });

@@ -3,7 +3,7 @@ import type { createTeamAccessClient } from '@aglit-ai/runtime-api/provider/team
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 import type { managementComponents } from '../../../../shared-ui/src/management/index';
 
-export async function teamManagementBrowser(management: typeof managementComponents, scope: Document | ShadowRoot = document, authHeaders: () => Record<string, string> = () => ({}), accessRoute?: string, isCurrent: () => boolean = () => true, signal?: AbortSignal, navigation?: { selected: string | null; select: (id: string | null) => void; connect?: (id: string) => void; securityStatus?: (team: components['schemas']['TeamManagementTeam']) => Promise<TeamSecuritySnapshot>; changeSecurity?: (snapshot:TeamSecuritySnapshot,required:boolean)=>Promise<TeamSecuritySnapshot>; createTeam?: (input: { name: string; requestId: string }) => Promise<string> }, createAccessClient?: typeof createTeamAccessClient) {
+export async function teamManagementBrowser(management: typeof managementComponents, scope: Document | ShadowRoot = document, authHeaders: () => Record<string, string> = () => ({}), accessRoute?: string, isCurrent: () => boolean = () => true, signal?: AbortSignal, navigation?: { selected: string | null; select: (id: string | null) => void; connect?: (id: string) => void; securityStatus?: (team: components['schemas']['TeamManagementTeam']) => Promise<TeamSecuritySnapshot>; changeSecurity?: (snapshot:TeamSecuritySnapshot,required:boolean)=>Promise<TeamSecuritySnapshot>; createTeam?: (input: { name: string; requestId: string; deviceId: string }) => Promise<string> }, createAccessClient?: typeof createTeamAccessClient) {
   type Team = components['schemas']['TeamManagementTeam'];
   const root = scope.querySelector('#teams')!, message = scope.querySelector('#message')!;
   const current = () => isCurrent() && (scope instanceof Document || scope.host.isConnected);
@@ -33,39 +33,49 @@ export async function teamManagementBrowser(management: typeof managementCompone
   });
   const personalOpen = new Set<string>();
   const counts = (team: Team) => team.members.filter(member => member.status === 'accepted').length + ' collaborators · ' + team.agents.length + ' employees';
-  const create = action('Create a team', async () => {
+  const create = (computers: Team['agents']) => action('Create a team', async () => {
     if (!navigation?.createTeam) throw Error('Open Teams in Console settings to create a team.');
+    if (!computers.length) throw Error('Register a computer in Personal Team to create a team.');
     if (!current()) return;
     const { dialog, content } = dialogFrame('Create a team');
     const form = el('form'), name = el('input');
     name.required = true; name.maxLength = 100; name.placeholder = 'Team name'; name.setAttribute('aria-label', 'Team name');
     const nameLabel = el('label', 'Team name'); append(nameLabel, name);
+    const manager = el('select');
+    manager.required = true; manager.setAttribute('aria-label', 'Managing computer');
+    const placeholder = el('option', 'Choose a computer'); placeholder.value = '';
+    append(manager, placeholder);
+    for (const computer of computers) {
+      const option = el('option', computer.name); option.value = computer.deviceId;
+      append(manager, option);
+    }
+    const managerLabel = el('label', 'Managing computer'); append(managerLabel, manager);
     const error = el('p'); error.setAttribute('role', 'alert');
     const cancel = el('button', 'Cancel'); cancel.type = 'button'; cancel.onclick = () => dialog.close();
     const save = el('button', 'Create team'); save.type = 'submit'; save.className = 'primary team-create';
     const requestId = crypto.randomUUID();
-    append(form, el('p', 'This computer will manage your team. Its employees will move from Personal Team to the new team.'), nameLabel, error, dialogActions(cancel, save));
+    append(form, el('p', 'The managing computer and its employees will move from Personal Team to the new team.'), nameLabel, managerLabel, error, dialogActions(cancel, save));
     append(content, form); append(scope instanceof Document ? scope.body : scope, dialog);
     let saving = false;
     dialog.addEventListener('cancel', event => { if (saving) event.preventDefault(); });
     form.onsubmit = async event => {
-      event.preventDefault(); if (saving || !name.value.trim()) return;
-      saving = true; save.disabled = true; cancel.disabled = true; name.disabled = true;
+      event.preventDefault();
+      if (saving || !name.value.trim() || !computers.some(computer => computer.deviceId === manager.value)) return;
+      saving = true; save.disabled = true; cancel.disabled = true; name.disabled = true; manager.disabled = true;
       save.textContent = 'Creating…'; error.textContent = '';
       try {
-        const id = await navigation.createTeam!({ name: name.value.trim(), requestId });
+        const id = await navigation.createTeam!({ name: name.value.trim(), requestId, deviceId: manager.value });
         if (!current()) return;
         dialog.close(); navigation.select(id);
       } catch (failure) {
         error.textContent = failure instanceof Error ? failure.message : 'Team creation could not be confirmed. Refresh your teams before retrying.';
       } finally {
-        saving = false; save.disabled = false; cancel.disabled = false; name.disabled = false; save.textContent = 'Create team';
+        saving = false; save.disabled = false; cancel.disabled = false; name.disabled = false; manager.disabled = false; save.textContent = 'Create team';
       }
     };
     dialog.addEventListener('close', () => dialog.remove(), { once: true });
     dialog.showModal(); name.focus();
   });
-  create.className = 'primary team-create';
   async function load() {
     const snapshot = await access.list() as components['schemas']['TeamManagementSnapshot'];
     if (!current()) return;
@@ -81,7 +91,10 @@ export async function teamManagementBrowser(management: typeof managementCompone
     const search = el('input'); search.type = 'search'; search.placeholder = 'Find a person, team or agent'; search.setAttribute('aria-label', 'Find access'); search.value = query;
 
     if (selectedId === null) {
-      append(root, create, search);
+      const managers = snapshot.partial ? [] : snapshot.teams
+        .filter(team => team.teamId.startsWith('personal:') && team.canManageDevices).flatMap(team => team.agents);
+      const createButton = create(managers); createButton.className = 'primary team-create';
+      append(root, createButton, search);
       if (snapshot.partial) { const warning = el('p', 'Some team policies could not be read. Refresh before making changes; missing teams do not mean nobody has access.'); warning.setAttribute('role', 'alert'); append(root, warning); }
       if (!snapshot.teams.length) append(root, el('p', 'No teams yet. Create your first team.'));
       const list = el('nav'); list.className = 'team-list'; list.setAttribute('aria-label', 'Teams');

@@ -47,7 +47,11 @@ test('registration and team moves keep one current roster and reject stale or fo
     teamId: 'demo', teamName: 'Demo Team', managerDeviceId: 'manager',
     managerName: 'Manager', managerEmail: actor.email, deviceIds: ['manager'], initialAdmins: [actor.email],
   };
-  await directory.run({ action: 'save', actor, requestId: 'setup', team: demo });
+  const setup = { action: 'save' as const, actor, requestId: 'setup', team: demo, requirePersonal: true };
+  await directory.run(setup);
+  await directory.run(setup);
+  await assert.rejects(directory.run({ ...setup, requestId: 'stale-setup', team: { ...demo, teamId: 'another-team', teamName: 'Another team' } }),
+    /no longer assigned to Personal Team/);
   const move = { action: 'move_device' as const, actor, sourceTeamId: personal,
     teamId: demo.teamId, deviceId: 'computer', employeeId: 'computer-employee' };
   assert.deepEqual(await directory.run({ ...move, actor: { ...actor, userId: 'foreign' } }), []);
