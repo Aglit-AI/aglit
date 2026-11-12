@@ -94,13 +94,15 @@ export async function localDevEmailSignIn(storage: FileStorageManager, input: un
 const controllers=new Map<string,ReturnType<typeof createAccountServerController>>();
 export function accountServerController(storage:FileStorageManager){
  let controller=controllers.get(storage.userDataPath);if(controller)return controller;
- const current=async()=>{const data=await storage.get<UnifiedOAuthStorage>(OAuthStorageHelper.STORAGE_KEY,'sessions');return data?OAuthStorageHelper.getExplicitCurrentSession(data):null;};
  controller=createAccountServerController({
   openAuthorization:async url=>{const command=process.platform==='darwin'?'open':process.platform==='win32'?'rundll32':'xdg-open';const args=process.platform==='win32'?['url.dll,FileProtocolHandler',url]:[url];await new Promise<void>((resolve,reject)=>{const child=spawn(command,args,{stdio:'ignore',windowsHide:true});child.once('error',reject);child.once('exit',code=>code===0?resolve():reject(Error('Unable to open company sign-in')));});},
   defaultOrigin:new URL(getDefaultPublicApiBaseUrl()).origin,allowLoopback:process.env.AGLIT_ACCOUNT_ALLOW_LOOPBACK_HTTP==='1',
   read:async()=>readAccountServerSelection(),
-  hasAccount:async()=>{const s=await current();return Boolean(s?.session.isActive&&Date.parse(s.session.expiresAt)>Date.now());},
-  user:async()=>{const s=await current();const origin=readAccountServerSelection().origin;if(!s?.session.isActive||Date.parse(s.session.expiresAt)<=Date.now()||origin&&s.publicApiSession?.origin!==origin)return null;return {email:s.user.email};},
+  hasAccount:async()=>Boolean(await currentApplicationAuthorization(storage)),
+  user:async()=>{
+   const authorization=await currentApplicationAuthorization(storage);
+   return authorization ? {email:authorization.session.user.email} : null;
+  },
   save:async state=>{const {container}=await import('tsyringe');const {RemoteAccessService}=await import('../remote/remote-access-service');await container.resolve(RemoteAccessService).prepareAccountServerChange();const data=await storage.get<UnifiedOAuthStorage>(OAuthStorageHelper.STORAGE_KEY,'sessions');if(data){for(const session of Object.values(data.userSessions))session.session.isActive=false;await storage.put(OAuthStorageHelper.STORAGE_KEY,'sessions',data);}writeAccountServerSelection(state);},
   random:()=>randomBytes(32).toString('base64url'),challenge:async value=>createHash('sha256').update(value).digest('base64url'),
   saveSession:async(origin:string,value:NativeAccountSession)=>{
