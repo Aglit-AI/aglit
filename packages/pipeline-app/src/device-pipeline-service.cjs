@@ -566,6 +566,15 @@ function createDevicePipelineService(options = {}) {
           if (['succeeded','failed','cancelled','interrupted'].includes(receipt.status)) {attempt.closureConfirmed=receipt.closureConfirmed===true;command.status=attempt.status=attempt.closureConfirmed?(receipt.status==='cancelled'?'failed':receipt.status):'interrupted';attempt.completedAt=receipt.completedAt||now();if(receipt.error)attempt.error=receipt.error;}
         } catch(error) {attempt.observationError=String(error.message||error).slice(0,1000);}
       } else if (attempt.kind==='remote') {
+        if(!attempt.execution&&options.executionAdapter?.recoverAdmission)try{
+          const node=run.nodes.find(value=>value.key===command.key);
+          if(!node)throw Error('Original native node unavailable');
+          attempt.execution=await options.executionAdapter.recoverAdmission({admissionKey:attempt.id,pipelineId:run.pipelineId,
+            runId:run.id,commandId:command.key,sourceCommit:run.sourceCommit,configRevision:run.configRevision,
+            node:clone(node),scriptSha256:node.command?digest(run.scriptDefinitions[node.command]):undefined,
+            instructionSha256:node.agent?digest(node.agent):undefined})||undefined;
+          if(attempt.execution)saveRun(run);
+        }catch(error){attempt.observationError=String(error.message||error).slice(0,1000);}
         if(!attempt.execution){command.status=attempt.status='interrupted';attempt.completedAt??=now();attempt.error??='Remote admission outcome is uncertain; no command was replayed';continue;}
         if (!options.executionAdapter) continue;
         try {
