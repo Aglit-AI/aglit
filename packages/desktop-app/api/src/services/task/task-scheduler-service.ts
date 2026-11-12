@@ -80,7 +80,7 @@ import {
 } from './task-email-relay-service';
 import { TaskSlackRelayService } from './task-slack-relay-service';
 import { TaskService } from './task-service';
-import { AideControllerService, isAideTaskCandidate, aideTaskDefinitionSha256 } from './aide-controller-service';
+import { AIDE_ADMISSION_ENABLED, AideControllerService, isAideTaskCandidate, aideTaskDefinitionSha256 } from './aide-controller-service';
 import { inspectAideReview } from './aide-review-evidence';
 import { ChatHistoryService } from '../chat/chat-history-service';
 import { isDeviceMaintenanceTask } from './default-device-tasks';
@@ -6644,7 +6644,7 @@ export class TaskSchedulerService {
     if (!configuredEmployeeId || configuredEmployeeId === 'root-agent')
       throw new TaskAgentUnavailableError(task.id, configuredEmployeeId || 'unassigned');
     const persistentReport = persistedTask.reportHandoffPolicy === 'hourly_persistent_chat';
-    const aideRootCandidate = isAideTaskCandidate(persistedTask) && !(await this.aideController.isLeaf(persistedTask));
+    const aideRootCandidate = AIDE_ADMISSION_ENABLED && isAideTaskCandidate(persistedTask) && !(await this.aideController.isLeaf(persistedTask));
     const persistentMaintenance = isDeviceMaintenanceTask(persistedTask);
     if (persistentMaintenance) {
       const deviceId =

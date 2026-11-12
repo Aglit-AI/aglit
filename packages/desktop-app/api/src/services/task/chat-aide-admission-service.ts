@@ -5,7 +5,7 @@ import { container, inject, singleton } from 'tsyringe';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { TaskService } from './task-service';
 import { DurableTaskRuntimeStore } from '../../runtime/desktop-task-runtime';
-import { AideControllerService } from './aide-controller-service';
+import { AIDE_ADMISSION_ENABLED, AideControllerService } from './aide-controller-service';
 import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import { ChatHistoryService, readSessionConfig } from '../chat/chat-history-service';
 import { writeSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
@@ -71,7 +71,7 @@ export class ChatAideAdmissionService {
   /** Every authenticated chat turn uses durable admission. Execution leaves and
    * internal continuations retain their existing owner instead of nesting controllers. */
   async willControl(employeeId: string, sessionId?: string): Promise<boolean> {
-    if (!sessionId) return false;
+    if (!AIDE_ADMISSION_ENABLED || !sessionId) return false;
     const runtime = container.resolve(DurableTaskRuntimeStore);
     const occurrence = await runtime.getActiveBySessionId(sessionId) ??
       await runtime.getResumableBySessionId(sessionId);
@@ -92,7 +92,7 @@ export class ChatAideAdmissionService {
     });
     if (admission && (admission.employeeId !== employeeId || admission.sessionId !== sessionId))
       throw new Error('Original chat admission binding changed');
-    if (admission?.requests.some(request => request.state !== 'accepted')) return true;
+    if (AIDE_ADMISSION_ENABLED && admission?.requests.some(request => request.state !== 'accepted')) return true;
     const runtime = container.resolve(DurableTaskRuntimeStore);
     const occurrence = await runtime.getActiveBySessionId(sessionId) ??
       await runtime.getResumableBySessionId(sessionId);
@@ -105,6 +105,7 @@ export class ChatAideAdmissionService {
     return journal.terminal !== 'accepted' || occurrence.state !== 'succeeded';
   }
   async accept(input: AcceptedChatRequest): Promise<ChatAideReceipt | null> {
+    if (!AIDE_ADMISSION_ENABLED) return null;
     const sender = input.sender;
     if (!sender?.id || !(sender.kind === 'user' && input.requestedByEmail === sender.id ||
         sender.kind === 'agent' && sender.id === 'local-sdk-operator' && sender.role === 'operator'))
@@ -274,7 +275,7 @@ export class ChatAideAdmissionService {
     for (const pointer of await this.storage.taskRuntime<Array<{ key: string }>>('chat-aide.pending')) {
       await this.locked(pointer.key, async () => {
         const admission = await this.storage.taskRuntime<Admission | null>('chat-aide.get', { key: pointer.key });
-        if (admission) await this.advance(pointer.key, admission);
+        if (AIDE_ADMISSION_ENABLED && admission) await this.advance(pointer.key, admission);
       });
       const admission = await this.storage.taskRuntime<Admission | null>('chat-aide.get', { key: pointer.key });
       for (const runId of admission?.pendingResultRunIds ?? []) {
