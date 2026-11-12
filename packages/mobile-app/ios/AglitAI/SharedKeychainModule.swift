@@ -39,18 +39,17 @@ class SharedKeychainModule: NSObject {
         return NativeNotificationVerifier().verifiedPayload(encrypted, recordReplay: recordReplay)
     }
 
-    // This authority never returns decrypted notification content to JavaScript.
-    // It runs on the same queue as trust/key mutation and the actual native view.
-    static func foregroundPayload(_ request: UNNotificationRequest) ->
-        (payload: [String: Any], account: String, generation: String, expiresAt: Int64)? {
+    // The OS can present content only after the native extension has decrypted it.
+    // Verify the receipt and displayed text on the same queue as trust mutations.
+    static func canPresentForegroundNotification(_ request: UNNotificationRequest) -> Bool {
         guard Thread.isMainThread, request.trigger is UNPushNotificationTrigger,
               request.content.userInfo["_aglitForegroundPresentationToken"] == nil,
               let trust = foregroundTrust(),
               let encrypted = encryptedNotificationPayload(request.content.userInfo),
               let auth = encrypted["authentication"] as? [String: Any],
-              auth["recipientAccountHash"] as? String == trust.account else { return nil }
+              auth["recipientAccountHash"] as? String == trust.account else { return false }
         guard let digest = notificationEnvelopeDigest(encrypted),
-              let signedExpires = auth["expiresAt"] as? NSNumber else { return nil }
+              let signedExpires = auth["expiresAt"] as? NSNumber else { return false }
         let binding = ["aglit-foreground-v1", trust.account, trust.generation, request.identifier, digest].joined(separator: "\n")
         let receiptId = SHA256.hash(data: Data(binding.utf8)).map { String(format: "%02x", $0) }.joined()
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
@@ -62,38 +61,31 @@ class SharedKeychainModule: NSObject {
         read[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: AnyObject?
         let status = SecItemCopyMatching(read as CFDictionary, &result)
-        var receiptQuery: [String: Any]?
-        if status == errSecSuccess {
-            guard let data = result as? Data, data.count <= 4096,
-                  let receipt = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  Set(receipt.keys) == Set(["account", "generation", "requestId", "envelopeHash", "expiresAt"]),
-                  receipt["account"] as? String == trust.account,
-                  receipt["generation"] as? String == trust.generation,
-                  receipt["requestId"] as? String == request.identifier,
-                  receipt["envelopeHash"] as? String == digest,
-                  let expires = receipt["expiresAt"] as? NSNumber,
-                  expires.int64Value > Int64(Date().timeIntervalSince1970 * 1000),
-                  expires.int64Value <= signedExpires.int64Value else { return nil }
-            receiptQuery = query
-        } else if status != errSecItemNotFound { return nil }
-        // A native extension receipt proves its earlier atomic replay admission.
-        // Raw APNs must pass that admission here. Both paths reverify the signed
-        // sender, recipient key, account, expiry and decrypted envelope now.
-        guard let payload = NativeNotificationVerifier().verifiedPayload(
-            encrypted, recordReplay: receiptQuery == nil),
-              foregroundTrustMatches(trust.account, generation: trust.generation) else { return nil }
-        if let query = receiptQuery, SecItemDelete(query as CFDictionary) != errSecSuccess { return nil }
-        return (payload, trust.account, trust.generation, signedExpires.int64Value)
-    }
-
-    static func foregroundActionPayload(_ request: UNNotificationRequest, account: String,
-                                        generation: String) -> [String: Any]? {
-        guard foregroundTrustMatches(account, generation: generation),
-              let encrypted = encryptedNotificationPayload(request.content.userInfo),
-              (encrypted["authentication"] as? [String: Any])?["recipientAccountHash"] as? String == account,
-              let payload = NativeNotificationVerifier().verifiedPayload(encrypted, recordReplay: false),
-              foregroundTrustMatches(account, generation: generation) else { return nil }
-        return payload
+        guard status == errSecSuccess,
+              let data = result as? Data, data.count <= 4096,
+              let receipt = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              Set(receipt.keys) == Set(["account", "generation", "requestId", "envelopeHash", "expiresAt"]),
+              receipt["account"] as? String == trust.account,
+              receipt["generation"] as? String == trust.generation,
+              receipt["requestId"] as? String == request.identifier,
+              receipt["envelopeHash"] as? String == digest,
+              let expires = receipt["expiresAt"] as? NSNumber,
+              expires.int64Value > Int64(Date().timeIntervalSince1970 * 1000),
+              expires.int64Value <= signedExpires.int64Value,
+              let payload = NativeNotificationVerifier().verifiedPayload(encrypted, recordReplay: false) else {
+            return false
+        }
+        let body = ["message", "body", "toolReason", "actionLabel"].lazy.compactMap { key -> String? in
+            guard let text = payload[key] as? String else { return nil }
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }.first
+        guard let body, request.content.body == body,
+              request.content.title == (payload["title"] as? String ?? ""),
+              request.content.subtitle == (payload["subtitle"] as? String ?? ""),
+              request.content.categoryIdentifier.isEmpty,
+              foregroundTrustMatches(trust.account, generation: trust.generation) else { return false }
+        return SecItemDelete(query as CFDictionary) == errSecSuccess
     }
 
     static func foregroundTrustMatches(_ account: String, generation: String) -> Bool {
