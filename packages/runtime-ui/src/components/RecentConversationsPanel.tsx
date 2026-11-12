@@ -1950,7 +1950,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     [previewFrameSrcBySessionId]
   );
 
-  const handleLoadMoreHistory = React.useCallback(async () => {
+  const handleLoadMoreHistory = React.useCallback(async (userScrolled = false) => {
     if (!includeRecentHistory) {
       return;
     }
@@ -1972,9 +1972,9 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       recentConversationsIdentityKey,
       nextOffset,
     ]);
-    // A failed, skipped or non-advancing page must not create an animation-frame loop.
-    // A forced refresh can retry; a new consumed offset or scope proceeds normally.
-    if (lastHistoryPageAttemptRef.current === pageKey) return;
+    // Automatic fill must not loop on a failed or non-advancing page. A later
+    // user scroll may retry that page without discarding already loaded chats.
+    if (!userScrolled && lastHistoryPageAttemptRef.current === pageKey) return;
     lastHistoryPageAttemptRef.current = pageKey;
 
     setIsLoadingMoreHistory(true);
@@ -1993,7 +1993,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     remoteAccountLabel,
   ]);
 
-  const runHistoryScrollChecks = React.useCallback(() => {
+  const runHistoryScrollChecks = React.useCallback((userScrolled = false) => {
     const element = conversationListRef.current;
     if (!element || showSearchResults) {
       return;
@@ -2004,7 +2004,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     const canScroll = scrollHeight > clientHeight + 16;
     const notScrollableYet = !canScroll;
     if (notScrollableYet || remaining <= 160) {
-      void handleLoadMoreHistory();
+      void handleLoadMoreHistory(userScrolled);
     }
   }, [handleLoadMoreHistory, showSearchResults]);
 
@@ -2020,7 +2020,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       }
       historyScrollDebounceRef.current = setTimeout(() => {
         historyScrollDebounceRef.current = null;
-        runHistoryScrollChecks();
+        runHistoryScrollChecks(true);
       }, HISTORY_SCROLL_DEBOUNCE_MS);
     };
 
