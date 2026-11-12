@@ -9,12 +9,14 @@ export async function customModelConnections(deps: {
   assertOwner(): Promise<unknown>;
   ownerEmail?: string;
   ownerId?: string;
+  connectionIds?: readonly string[];
   readEndpoints(): Promise<RegisteredEndpoint[]>;
 }): Promise<LocalModelConnection[]> {
   await deps.assertOwner();
   const endpoints = await deps.readEndpoints();
   if (!Array.isArray(endpoints)) throw Error('Custom endpoint registry unavailable');
-  return Promise.all(endpoints.filter(endpoint => endpoint.id !== 'aglit-model-proxy' && endpoint.capabilities.includes('chat')).map(async (endpoint): Promise<LocalModelConnection> => {
+  return Promise.all(endpoints.filter(endpoint => endpoint.id !== 'aglit-model-proxy' && endpoint.capabilities.includes('chat') &&
+    (!deps.connectionIds || deps.connectionIds.includes('local:custom:'+endpoint.id))).map(async (endpoint): Promise<LocalModelConnection> => {
     if (!/^[A-Za-z0-9._-]{1,140}$/.test(endpoint.id)) throw Error('Invalid saved endpoint');
     const url = new URL(endpoint.endpointUrl);
     if (!['http:','https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw Error('Invalid saved endpoint URL');

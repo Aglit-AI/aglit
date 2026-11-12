@@ -8,9 +8,9 @@ export function mountLocalModelConnection(ownerId: string, id: string, read: () 
   const close = () => { if (bindings.get(id) === entry) bindings.delete(id); signal.removeEventListener('abort', close); };
   signal.addEventListener('abort', close, { once: true }); if (signal.aborted) close(); return close;
 }
-export async function readLocalModelConnections(ownerId: string) {
+export async function readLocalModelConnections(ownerId: string, connectionIds?: readonly string[]) {
   const result: LocalModelConnection[] = [];
-  for (const [id, entry] of bindings) if (entry.ownerId === ownerId) {
+  for (const [id, entry] of bindings) if (entry.ownerId === ownerId && (!connectionIds || connectionIds.includes(id))) {
     const value = await entry.read();
     if (bindings.get(id) !== entry || value.id !== id || value.kind !== 'local') throw Error('Model account changed');
     result.push(value);
