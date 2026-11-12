@@ -35,7 +35,7 @@ export type ModelConnectionDependencies = {
   scopeId: string;
   assertOwner(): Promise<unknown>;
   state(action: string, payload: Record<string, unknown>): Promise<ModelConnectionState>;
-  local(): Promise<LocalModelConnection[]>;
+  local(connectionIds?: readonly string[]): Promise<LocalModelConnection[]>;
   endpoints?(): Promise<RegisteredModelEndpoint[]>;
   remote(endpoint: RegisteredModelEndpoint, path: 'catalog' | 'credentials' | 'responses', body: unknown, signal?: AbortSignal, authentication?: { challenge_id?: string; code?: string }): Promise<Response>;
 };
@@ -133,13 +133,17 @@ export class ModelConnectionService {
     };
   }
   private async state() { await this.deps.assertOwner(); return this.deps.state('read', { ownerId: this.deps.ownerId }); }
-  private async local() {
-    await this.deps.assertOwner(); const values = await this.deps.local(); await this.deps.assertOwner();
+  private async local(connectionId?: string) {
+    const state = await this.state();
+    const pools = connectionId ? (state.pools ?? []).filter(pool => pool.id === connectionId) : state.pools ?? [];
+    // A routed read must not refresh unrelated accounts. Pools still read every
+    // configured member and retain their normal owner and membership checks.
+    const connectionIds = connectionId ? pools[0]?.connection_ids ?? [connectionId] : undefined;
+    await this.deps.assertOwner(); const values = await this.deps.local(connectionIds); await this.deps.assertOwner();
     if (new Set(values.map(value => value.id)).size !== values.length ||
         values.some(value => value.kind !== 'local' || !value.id.startsWith('local:'))) throw unavailable();
-    const state = await this.state();
-    return [...values, ...localModelPools({ ownerId: this.deps.ownerId, scopeId: this.deps.scopeId, pools: state.pools ?? [], accounts: values,
-      assertOwner: this.deps.assertOwner, readAccounts: this.deps.local,
+    return [...values, ...localModelPools({ ownerId: this.deps.ownerId, scopeId: this.deps.scopeId, pools, accounts: values,
+      assertOwner: this.deps.assertOwner, readAccounts: () => this.deps.local(connectionIds),
       readPool: async id => (await this.state()).pools?.find(value => value.id === id),
     })];
   }
@@ -164,9 +168,10 @@ export class ModelConnectionService {
       models:connection.models.map(model=>({id:model.id,name:model.name,provider:model.provider,transport:'private-endpoint' as const}))};
   }
   async snapshot(model?: string, routing?: { connectionId?: string; provider?: string }): Promise<ModelConnectionSnapshot> {
-    const state = await this.state(), local = await this.local();
-    const localViews = local.map(connection => this.accountView(connection));
+    const state = await this.state();
     const chosen = routing?.connectionId || state.preferred_connection_id;
+    const local = await this.local(routing && chosen?.startsWith('local:') ? chosen : undefined);
+    const localViews = local.map(connection => this.accountView(connection));
     const localOnly = routing && (chosen ? chosen.startsWith('local:') : localViews.some(connection =>
       connection.available && connection.models.some(entry =>
         (!model || entry.id === model) && (!routing.provider || entry.provider === routing.provider))));
@@ -282,7 +287,7 @@ export class ModelConnectionService {
   }
   async assertPublished(modelId?: string, connectionId?: string) {
     const state = await this.state();
-    const published_models = this.publications(await this.local());
+    const published_models = this.publications(await this.local(connectionId));
     if (modelId && !published_models.some(value => value.model_id === modelId && (!connectionId || value.connection_id === connectionId))) throw unavailable();
     return { ...state, proxying_enabled: true, serving_enabled: published_models.length > 0, published_models };
   }
@@ -298,8 +303,8 @@ export class ModelConnectionService {
   }
   async dispatch(body: ModelResponseRequest, signal: AbortSignal, serving = false): Promise<ModelDispatch> {
     const state = await this.state();
-    const local = await this.local();
     const chosen = body.connection_id ?? (serving && !state.preferred_connection_id?.startsWith('local:') ? null : state.preferred_connection_id);
+    const local = await this.local(chosen?.startsWith('local:') ? chosen : undefined);
     if (serving && body.connection_id) await this.assertPublished(body.model, body.connection_id);
     const localCandidates = local.filter(value => (value.expiresAt ?? Infinity) > Date.now());
     const localSelection = selectModelConnection(localCandidates, chosen, body.model);
