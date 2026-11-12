@@ -1,3 +1,5 @@
+import { ImageOff } from 'lucide-react';
+
 import { KeyValueGrid } from './tools/browserPreviewUtils';
 import { ToolPreviewHeader } from './tools/components/ToolPreviewHeader';
 
@@ -84,9 +86,11 @@ export const hasApprovalRequestFallback = (
 export function ApprovalRequestFallback({
   args,
   reason,
+  previewUnavailable = false,
 }: {
   args: Record<string, unknown>;
   reason?: string | null;
+  previewUnavailable?: boolean;
 }): React.ReactElement {
   const argumentRows = buildSafeApprovalRequestRows(args).slice(0, 10);
   const rows =
@@ -98,8 +102,16 @@ export function ApprovalRequestFallback({
 
   return (
     <div className="space-y-1">
+      {previewUnavailable ? (
+        <div className="flex items-center gap-1.5 rounded-md bg-neutral-100 px-2 py-1.5 text-[10px] leading-[14px] text-neutral-600" role="status">
+          <ImageOff size={12} aria-hidden="true" />
+          Screenshot unavailable. Review the request details below.
+        </div>
+      ) : null}
       <ToolPreviewHeader title="Request details" />
-      <KeyValueGrid rows={rows} />
+      {rows.length > 0 ? <KeyValueGrid rows={rows} /> : (
+        <p className="text-[10px] leading-[14px] text-neutral-600">No additional request details were provided.</p>
+      )}
     </div>
   );
 }

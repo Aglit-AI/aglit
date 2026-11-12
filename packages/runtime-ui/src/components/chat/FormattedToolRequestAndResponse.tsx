@@ -1,6 +1,5 @@
 import { useSessionConversationStore } from '../../stores/sessionConversationStore';
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
-import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
 
 import { memo, useEffect, useMemo, useState } from 'react';
 
@@ -434,7 +433,6 @@ function FormattedToolRequestAndResponseComponent({
   showApprovalFallback = false,
 }: FormattedToolRequestAndResponseProps): React.ReactElement | null {
   const presentation = useToolPreviewPresentation();
-  const developerModeEnabled = useProviderSettingsStore(state => state.developerModeEnabled);
   const timelinePreview = useTimelineToolPreview();
   const resolvedToolId = resolveExecutionToolId(execution);
   const toolId = (
@@ -747,9 +745,10 @@ function FormattedToolRequestAndResponseComponent({
     toTrimmedString(previewMeta?.reason) ??
     toTrimmedString(presentation?.reason);
   const fallbackRequest =
-    showApprovalFallback && !developerModeEnabled ? (
+    showApprovalFallback ? (
       <ApprovalRequestFallback
         args={argsRecord}
+        reason={fallbackReason}
       />
     ) : (
       renderFallbackSummary(fallbackTitle, execution.isError, 'Waiting to run')
@@ -984,7 +983,9 @@ function FormattedToolRequestAndResponseComponent({
         : null;
     return (
       <StandardVisualActionPreview
-        fallback={showResponse ? fallbackResponse : fallbackRequest}
+        fallback={showResponse ? fallbackResponse : showApprovalFallback ? (
+          <ApprovalRequestFallback args={argsRecord} reason={fallbackReason} previewUnavailable />
+        ) : fallbackRequest}
         toolId={typedToolId}
         action={standardVisualAction}
         args={argsRecord}
