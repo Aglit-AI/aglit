@@ -23,11 +23,18 @@ function providerSettings(source){
  if(providers.length)vars.AGLIT_AUTH_BUILTIN_PROVIDERS=providers.join(',');
  if(source.push!==undefined){
   const p=source.push;
-  if(!exact(p,['apns'])||!exact(p.apns,['keyId','teamId','bundleId','keyEnv','sandbox']))throw Error('invalid_server_config');
+  if(!p||typeof p!=='object'||Array.isArray(p)||!Object.keys(p).length||Object.keys(p).some(k=>!['apns','fcm'].includes(k)))throw Error('invalid_server_config');
+  if(p.apns!==undefined){
+  if(!exact(p.apns,['keyId','teamId','bundleId','keyEnv','sandbox']))throw Error('invalid_server_config');
   const a=p.apns;
   if(![a.keyId,a.teamId].every(v=>typeof v==='string'&&/^[A-Z0-9]{10}$/.test(v))||typeof a.bundleId!=='string'||!/^[A-Za-z0-9][A-Za-z0-9.-]{2,199}$/.test(a.bundleId)||!secretName(a.keyEnv)||typeof a.sandbox!=='boolean'||vars.APPLE_BUNDLE_ID&&vars.APPLE_BUNDLE_ID!==a.bundleId)throw Error('invalid_server_config');
   Object.assign(vars,{APNS_KEY_ID:a.keyId,APNS_TEAM_ID:a.teamId,APPLE_BUNDLE_ID:a.bundleId,APNS_USE_SANDBOX:String(a.sandbox)});
   aliases.APNS_KEY=a.keyEnv;
+  }
+  if(p.fcm!==undefined){
+   if(!exact(p.fcm,['serviceAccountEnv'])||!secretName(p.fcm.serviceAccountEnv))throw Error('invalid_server_config');
+   aliases.FCM_SERVICE_ACCOUNT_JSON=p.fcm.serviceAccountEnv;
+  }
  }
  if(source.billing!==undefined){
   const b=source.billing;
