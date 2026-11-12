@@ -83,9 +83,24 @@ class SharedKeychainModule: NSObject {
         guard let body, request.content.body == body,
               request.content.title == (payload["title"] as? String ?? ""),
               request.content.subtitle == (payload["subtitle"] as? String ?? ""),
-              request.content.categoryIdentifier.isEmpty,
+              isVerifiedActionCategory(request.content.categoryIdentifier, payload: payload),
               foregroundTrustMatches(trust.account, generation: trust.generation) else { return false }
         return SecItemDelete(query as CFDictionary) == errSecSuccess
+    }
+
+    private static func isVerifiedActionCategory(_ category: String, payload: [String: Any]) -> Bool {
+        if category.isEmpty { return true }
+        func has(_ key: String) -> Bool {
+            guard let value = payload[key] as? String else { return false }
+            return !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        guard has("employeeId") else { return false }
+        switch (category, payload["type"] as? String) {
+        case ("tool_approval", "tool_approval_required"): return has("id")
+        case ("session_reply", "task_clarification_required"), ("session_reply", "session_completed"):
+            return has("sessionId")
+        default: return false
+        }
     }
 
     static func foregroundTrustMatches(_ account: String, generation: String) -> Bool {

@@ -131,7 +131,6 @@ import {
   buildMobileNotificationResponseDeepLink,
   buildMobileNotificationResponseKey,
   buildMobileNotificationSessionSnapshot,
-  isNativeHandledNotificationAction,
   resolveMobileNotificationReplyText,
 } from './notifications/mobileNotificationTarget';
 import {
@@ -2297,16 +2296,6 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       }
 
       const actionIdentifier = response.actionIdentifier;
-      if (isNativeHandledNotificationAction(Platform.OS, actionIdentifier)) {
-        if (responseKey) {
-          await SecureStore.setItemAsync(
-            'aglit_last_handled_notification_response',
-            JSON.stringify({ key: responseKey, handledAt: Date.now() })
-          );
-        }
-        return false;
-      }
-
       const trigger = response.notification.request.trigger as
         | { payload?: Record<string, unknown> }
         | undefined;

@@ -54,7 +54,7 @@ export function configureMobileNotificationSetup(): void {
       identifier: 'approve',
       buttonTitle: 'Approve',
       options: {
-        opensAppToForeground: false,
+        opensAppToForeground: Platform.OS === 'ios',
       },
     },
     {
@@ -62,7 +62,7 @@ export function configureMobileNotificationSetup(): void {
       buttonTitle: 'Reject',
       options: {
         isDestructive: true,
-        opensAppToForeground: false,
+        opensAppToForeground: Platform.OS === 'ios',
       },
     },
   ]);
@@ -72,7 +72,7 @@ export function configureMobileNotificationSetup(): void {
       identifier: 'reply',
       buttonTitle: 'Reply',
       options: {
-        opensAppToForeground: false,
+        opensAppToForeground: Platform.OS === 'ios',
       },
       textInput: {
         submitButtonTitle: 'Send',
