@@ -3,6 +3,7 @@ import type {CustomerLocalProviderConnection} from '../../host-setup-shared/src/
 import type { CustomerOAuthAccountRequest, CustomerOAuthAccountView } from '../../host-setup-shared/src/contracts/customer-oauth-account';
 import type { CustomerHostConnectAction, CustomerHostRequest, CustomerHostStreamEvent, CustomerHostVoiceQuery, CustomerHostVoiceFrame, CustomerHostVoiceEvent } from '../../host-setup-shared/src/contracts/customer-host-sdk';
 import { contextBridge, ipcRenderer } from 'electron';
+import releasePolicy from '../../host-setup-shared/src/billing/release-policy.json';
 // Only the host binary with overlaid native controls opts into their safe areas.
 window.addEventListener('DOMContentLoaded', () => {
   document.documentElement.classList.add('aglit-native-host-window', `aglit-native-host-${process.platform}`);
@@ -14,10 +15,10 @@ contextBridge.exposeInMainWorld('electronAPI', Object.freeze({
   platform: process.platform,
   hostWindow: Object.freeze({showProduct:()=>ipcRenderer.invoke('customer-host-window-v1',{action:'show-product'})}),
   subscriptionLinks: Object.freeze({ open: (link: 'apple' | 'google' | 'microsoft' | 'terms' | 'privacy' | 'eula' | 'microsoftTerms') => ipcRenderer.invoke('customer-subscription-link-v1', { link }) }),
-  windowsStoreBilling: process.platform === 'win32' ? Object.freeze({
+  windowsStoreBilling: releasePolicy.purchasesEnabled && process.platform === 'win32' ? Object.freeze({
     request: (input: import('../../host-setup-shared/src/contracts/windows-store-billing').WindowsStoreBillingRequest) => ipcRenderer.invoke('customer-windows-store-billing-v1', input),
   }) : undefined,
-  macStoreBilling: process.platform === 'darwin' && process.mas === true ? Object.freeze({
+  macStoreBilling: releasePolicy.purchasesEnabled && process.platform === 'darwin' && process.mas === true ? Object.freeze({
     request: (input: import('../../host-setup-shared/src/contracts/mac-store-billing').MacStoreBillingRequest) => ipcRenderer.invoke('customer-mac-store-billing-v1', input),
   }) : undefined,
   hostComputers: Object.freeze({

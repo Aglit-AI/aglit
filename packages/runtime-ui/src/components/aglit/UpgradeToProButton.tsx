@@ -7,12 +7,14 @@ import { useAuth } from '@/hooks/useAuth';
 import { createDesktopPublicApiClient } from '@/lib/publicApiClient';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { UpgradePlanButton } from '../settings/ProPlanOverview';
+import { supportsBillingPresentation } from '../../utils/billingPresentation';
 
 const client = createDesktopPublicApiClient();
 type Status = PublicApiSchema.components['schemas']['SubscriptionAccessStatus'];
 
 export function UpgradeToProButton() {
-  const billingEnabled=useUserContext(state=>state.billingEnabled);
+  const accountBillingEnabled=useUserContext(state=>state.billingEnabled);
+  const billingEnabled = accountBillingEnabled && supportsBillingPresentation();
   const [companyBilling, setCompanyBilling] = useState<boolean | null>(null);
   const companyOrigin = browserAccountServerOrigin();
   useEffect(() => {

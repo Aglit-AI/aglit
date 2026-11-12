@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
-import { useIAP, getAvailablePurchases, isEligibleForIntroOfferIOS, type Purchase } from 'expo-iap';
+import type { Purchase } from 'expo-iap';
 import type { PublicApiSchema } from '@aglit-ai/types';
 import { PublicApiClientError } from '@aglit-ai/public-api-client';
 import { MobileSubscriptionPage } from './MobileSubscriptionPage';
@@ -46,6 +46,9 @@ export function MobileSubscriptionGate(props: Props) {
 }
 
 function PaidMobileSubscriptionGate({ active = true, client, accountEmail, onSignOut, startWithPlans = false, onDismissPlans, children }: Props) {
+  // Free native builds do not register ExpoIap. Do not load its native module
+  // unless a reviewed release explicitly re-enables store purchases.
+  const { useIAP, getAvailablePurchases, isEligibleForIntroOfferIOS } = require('expo-iap') as typeof import('expo-iap');
   const mounted = useRef(true);
   const [status, setStatus] = useState<Status | null>(null);
   const [checking, setChecking] = useState(true);

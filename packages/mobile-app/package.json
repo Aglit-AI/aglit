@@ -3,6 +3,9 @@
   "version": "1.4.16331",
   "private": true,
   "main": "./index.js",
+  "expo": {
+    "autolinking": { "exclude": ["expo-iap"] }
+  },
   "aglitPipeline": { "retryScripts": ["build:ios", "build:android", "deploy:verify-production"], "retryScriptsByBuild": { "build:android": ["deploy:production"] } },
   "scripts": {
     "native-ui:assets": "node ../../scripts/mobile/build-local-ui-assets.cjs",

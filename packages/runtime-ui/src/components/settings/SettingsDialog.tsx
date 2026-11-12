@@ -56,6 +56,7 @@ import {
 
 import { typedApi } from '../../api/desktop-api';
 import { isCustomerHostGuestView } from '../../api/customer-host-transport';
+import { supportsBillingPresentation } from '../../utils/billingPresentation';
 import {
   DEFAULT_USER_NOTIFICATION_PREFERENCES,
   type UserNotificationPreferences,
@@ -652,8 +653,9 @@ export const SettingsDialog = memo(function SettingsDialog({
   const [spoofInputEmail, setSpoofInputEmail] = useState('');
   const [spoofBusy, setSpoofBusy] = useState(false);
   const [spoofError, setSpoofError] = useState<string | null>(null);
+  const billingPresentationEnabled = supportsBillingPresentation();
   const resolveSettingsTab = useCallback((tab: string | null | undefined): SettingsSidebarTab => {
-    if (tab === 'account') {
+    if (tab === 'account' || (tab === 'billing' && !billingPresentationEnabled)) {
       return 'account-management';
     }
     if (
@@ -670,7 +672,7 @@ export const SettingsDialog = memo(function SettingsDialog({
       return tab;
     }
     return 'account-management';
-  }, []);
+  }, [billingPresentationEnabled]);
   const [settingsTab, setSettingsTab] = useState<SettingsSidebarTab>(() =>
     resolveSettingsTab(defaultTab)
   );
@@ -740,8 +742,8 @@ export const SettingsDialog = memo(function SettingsDialog({
       Icon: FlaskConical,
     });
 
-    return tabs;
-  }, [t]);
+    return tabs.filter(tab => tab.id !== 'billing' || billingPresentationEnabled);
+  }, [t, billingPresentationEnabled]);
   const [_canonicalProvider, setProvider] = useState<Provider>('claude');
   const [builderAccessEnabled, setBuilderAccessEnabled] = useState(false);
   const [builderAccessDeviceId, setBuilderAccessDeviceId] = useState('');
@@ -1226,7 +1228,7 @@ export const SettingsDialog = memo(function SettingsDialog({
             description: 'Task, todo, approval, and chat notification preferences.',
             Icon: Bell,
           },
-          ...(!companyServerCustom||companyBillingEnabled?[{
+          ...(billingPresentationEnabled && (!companyServerCustom || companyBillingEnabled) ? [{
             id: 'billing-overview',label:'Billing',description:'Your plan and subscription.',Icon:CreditCard,status:undefined,
           }]:[]),
         ];
@@ -2233,7 +2235,7 @@ export const SettingsDialog = memo(function SettingsDialog({
           </div>
         );
       case 'billing-overview':
-        return <SubscriptionIntroduction nativeCheckout={typeof window.electronAPI?.invoke === 'function' ? () => typedApi.post('/subscriptions/checkout', { plan: 'Pro' }) : undefined} userId={user?.id} client={settingsPublicApiClient} nativeStatus={isCustomerHostGuestView() || typeof window.electronAPI?.invoke === 'function' ? readNativeSubscription : undefined} openExternal={isCustomerHostGuestView() || typeof window.electronAPI?.invoke === 'function' ? handleOpenExternalUrl : undefined} />;
+        return billingPresentationEnabled ? <SubscriptionIntroduction nativeCheckout={typeof window.electronAPI?.invoke === 'function' ? () => typedApi.post('/subscriptions/checkout', { plan: 'Pro' }) : undefined} userId={user?.id} client={settingsPublicApiClient} nativeStatus={isCustomerHostGuestView() || typeof window.electronAPI?.invoke === 'function' ? readNativeSubscription : undefined} openExternal={isCustomerHostGuestView() || typeof window.electronAPI?.invoke === 'function' ? handleOpenExternalUrl : undefined} /> : null;
       case 'account-spoof':
         return (
           <div className={settingsWarningCardClassName}>

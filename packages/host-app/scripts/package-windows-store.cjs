@@ -78,7 +78,6 @@ async function build(mode){
  custody.writePrivateWindowsFile(icon,iconBytes);
  const ps=path.win32.join(process.env.SystemRoot,'System32/WindowsPowerShell/v1.0/powershell.exe');
  need(execFileSync(ps,['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-Command',ICON_SCRIPT],{input:JSON.stringify({source:icon,destination:path.join(resources,'appx')}),encoding:'utf8',windowsHide:true,timeout:30000}).trim()==='icons-ready','Native Aglit Store icons required');
- const billing=require('./build-windows-store-billing.cjs').buildWindowsStoreBilling({root,output:path.join(work,'native-billing'),sourceCommit:source});
  const manifestSource='packages/host-app/resources/windows-store-manifest.xml',manifestBytes=execFileSync('git',['show',source+':'+manifestSource],{cwd:root,windowsHide:true,maxBuffer:65536});
  need(fs.readFileSync(path.join(root,manifestSource)).equals(manifestBytes),'Frozen Store billing manifest required');
  custody.writePrivateWindowsFile(path.join(resources,'AppxManifest.xml'),manifestBytes);
@@ -104,7 +103,7 @@ async function build(mode){
  }
  need(custody.heldPrivateWindowsBytes(receiptPath,65536).equals(receiptBytes)&&receipts.sourceHead(root)===source,'Original Host source or build selector changed');
  await admission.verify();
- const record={kind:'aglit-windows-store-upload-build-v1',mode,sourceCommit:source,version:built.version,productId:identity.productId,identity:expected,file:artifact,bytes:proof.bytes,sha256:proof.sha256,billing:{sha256:billing.sha256,bytes:billing.bytes,inputs:billing.inputs,msvc:billing.msvc,sdk:billing.sdk},originalHostReceiptSha256:crypto.createHash('sha256').update(receiptBytes).digest('hex'),inspection,...(upload?{upload}:{}),storeSigned:false,published:false,installationVerified:false};
+ const record={kind:'aglit-windows-store-upload-build-v1',mode,sourceCommit:source,version:built.version,productId:identity.productId,identity:expected,file:artifact,bytes:proof.bytes,sha256:proof.sha256,originalHostReceiptSha256:crypto.createHash('sha256').update(receiptBytes).digest('hex'),inspection,...(upload?{upload}:{}),storeSigned:false,published:false,installationVerified:false};
  const recordFile=path.join(work,'store-package.json'),recordBytes=Buffer.from(JSON.stringify(record,null,2)+'\n');
  custody.writePrivateWindowsFile(recordFile,recordBytes);
  completed={recordFile,recordBytes,result:{output,artifact,...(upload?{uploadArtifact:upload.file}:{}),record:recordFile,storeSigned:false,published:false,installationVerified:false}};

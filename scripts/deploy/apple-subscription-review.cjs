@@ -25,7 +25,7 @@ async function subscriptionReviewPlan(request, appId) {
   if (!config) throw Error('Configured Aglit app required');
   // The bundled free release exposes no purchase path or paid feature. Keep the
   // first-subscription website admission unchanged for a future paid release.
-  if (!releasePolicy.paidAccessEnabled) return [];
+  if (!releasePolicy.purchasesEnabled) return [];
   const groups = await list(request, `/apps/${appId}/subscriptionGroups?limit=200`);
   if (!groups.some(row => row.id === config.group)) throw Error('Subscription group belongs to another app');
   const subscriptions = await list(request, `/subscriptionGroups/${config.group}/subscriptions?limit=200`);

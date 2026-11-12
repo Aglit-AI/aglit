@@ -2,6 +2,17 @@
 
 ## Current release: free access
 
+Store in-app purchases are disabled by the bundled `purchasesEnabled: false`
+policy. iOS/Android exclude ExpoIap, Android strips the billing permission,
+and Mac/Microsoft Store packages omit their native billing components and
+registration metadata. Apple review plans attach no subscription products.
+The dormant implementations and historical product IDs remain for verified
+existing purchases; this source change does not cancel store subscriptions.
+Web checkout remains enabled on web and the regular desktop app. Mobile and
+Host containers hide Upgrade and the Account Billing section, including direct
+billing navigation. Re-enabling store purchases requires restoring native
+registration and completing a new reviewed release, not changing a remote flag.
+
 The current Mini Computer release is free, including Anywhere Access. It requires no checkout or active trial. Existing enterprise licensing and explicit account/device/workspace authorization remain unchanged.
 
 `packages/host-setup-shared/src/billing/release-policy.json` is the source-controlled release policy shared by clients and Public API. With `paidAccessEnabled: false`, authenticated account access reports `entitled: true` and `expiresAt: null`; store ownership and existing account-trial fields remain factual and unchanged. This policy does not grant access to another account, device or workspace: the consolidated authorization checks still run before the Anywhere Access billing check.
