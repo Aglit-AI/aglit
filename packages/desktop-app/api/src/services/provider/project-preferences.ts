@@ -47,7 +47,7 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
     if (!folder) throw Error('Choose a registered project in this team.');
     await assertOwner();
     const swarm_review = await readDevSwarmReview(folder.local_path, args.commit_sha).catch(() => {
-      throw Error('Could not load the dev swarm PR. Check GitHub access on the project computer and try again.');
+      throw Error('Could not load dev swarm changes. Check GitHub access on the project computer and try again.');
     });
     await assertOwner();
     return { action, success: true, projects: [], swarm_review };

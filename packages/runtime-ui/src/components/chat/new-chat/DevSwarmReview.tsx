@@ -23,7 +23,7 @@ async function loadReview({ employeeId, teamId, path }: Pick<Props, 'employeeId'
   }, 'UI: Read dev swarm changes', {
     employeeId, userInitiated: true, source: 'user', userHidden: true, persistExecution: false,
   });
-  if (!result.success) throw Error('Could not load the dev swarm PR.');
+  if (!result.success) throw Error('Could not load dev swarm changes.');
   return result.data && 'swarm_review' in result.data ? result.data.swarm_review : undefined;
 }
 
@@ -58,7 +58,7 @@ export function DevSwarmReview(props: Props) {
         <h2 className="break-words text-base font-semibold text-neutral-950">Status</h2>
         {review && <a href={review.url} target="_blank" rel="noreferrer"
             className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 px-3 py-2 text-xs font-semibold">
-            <GitPullRequest size={14} /> GitHub PR #{review.number} <ArrowUpRight size={12} />
+            <GitPullRequest size={14} /> {review.number ? `GitHub PR #${review.number}` : 'Compare on GitHub'} <ArrowUpRight size={12} />
           </a>}
       </div>}>
       <div className="space-y-4 text-neutral-900">
@@ -78,11 +78,12 @@ export function DevSwarmReview(props: Props) {
         </div>}
         {pending && <p role="status" className="text-xs text-neutral-600">Loading changes…</p>}
         {error && <div role="alert" className="flex flex-wrap items-center gap-3 text-xs">
-          <p>Couldn’t load the dev swarm PR.</p>
+          <p>Couldn’t load dev swarm changes.</p>
           <button className="underline" onClick={() => setRetry(value => value + 1)}>Retry</button>
           <button className="underline" onClick={onUnavailable}>Sync status</button>
         </div>}
         {review && !pending && !error && <>
+          {!review.commits.length && <p className="text-sm text-neutral-600">No changes on dev-swarm since the default branch.</p>}
           <section aria-label="Commits" className="space-y-2">
             <h3 className="text-sm font-semibold">Commits <span className="font-normal text-neutral-500">{commits.length}</span></h3>
             {commits.map(commit => <article key={commit.sha} className="space-y-2 rounded-lg border border-neutral-200 p-3 text-xs">
@@ -109,7 +110,7 @@ export function DevSwarmReview(props: Props) {
           </section>
           <section aria-label="Files changed" className="space-y-2">
             <h3 className="text-sm font-semibold">Files changed <span className="font-normal text-neutral-500">{review.files.length}</span></h3>
-            {review.files_limited && <p className="text-xs text-neutral-600">Showing the first {review.files.length} files. Open the PR to review the rest.</p>}
+            {review.files_limited && <p className="text-xs text-neutral-600">Showing the first {review.files.length} files. Open GitHub to review the rest.</p>}
             <div key={revision} className="divide-y divide-neutral-200 rounded-lg border border-neutral-200">
               {review.files.map(file => <details key={file.path}>
                 <summary className="cursor-pointer break-all px-3 py-2 text-xs">
@@ -118,7 +119,7 @@ export function DevSwarmReview(props: Props) {
                   <span className="font-mono text-rose-700">−{file.deletions}</span>
                 </summary>
                 <div className="px-3 pb-3">
-                  {file.patch ? <SplitDiffPreview diffText={file.patch} /> : <p className="text-xs text-neutral-600">Open the PR to see this file.</p>}
+                  {file.patch ? <SplitDiffPreview diffText={file.patch} /> : <p className="text-xs text-neutral-600">Open GitHub to see this file.</p>}
                 </div>
               </details>)}
             </div>
