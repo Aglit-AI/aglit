@@ -418,6 +418,11 @@ async function main() {
     }
     if (staging && !stagingPlatform) need(JSON.stringify(manifest.os) === '["darwin","win32"]' && JSON.stringify(manifest.cpu) === '["arm64","x64"]', 'RELEASE_SHARED_STAGING_PLATFORMS');
     if (!check || staging) {try{assertPreviousStaging=await pairRuntime(manifest, revision, path.join(stage, 'package.json'), staging||promotionCandidate?.tag==='staging' ? 'staging' : candidate ? 'canary' : 'stable', advancePlatform, promotionCandidate?.tag === 'staging');}catch(error){stagingSourceSelection?.assertUnchanged();if(supervised&&check&&stagingRuntimePending(error,revision))return;throw error;}}
+    if (staging && check) {
+      stagingSourceSelection?.assertUnchanged();
+      console.log(JSON.stringify({sourceCommit: revision, runtimePins: manifest.aglitDesktopRuntimeEnvironments?.staging, ready: true}));
+      return;
+    }
     fs.writeFileSync(config, 'registry=' + registry + '\n', {flag: 'wx', mode: 0o600});
     const options = {cwd: stage, env: {...env, NPM_CONFIG_USERCONFIG: config}};
     const members = sourceFiles(preparation.revision);
@@ -524,4 +529,4 @@ async function main() {
   } finally { fs.writeFileSync(config, 'registry=' + registry + '\n', {mode: 0o600}); }
 }
 module.exports = {stagingVersion, prepare, registryMetadata, pairRuntime, candidateResult, promoteCandidate, stagingRuntimePending};
-if (require.main === module) main().catch(error => { console.error('npm release stopped: ' + (/^RELEASE_[A-Z_]+$/.test(error.code || '') ? error.code : 'RELEASE_INSPECTION_INCOMPLETE')); if (Array.isArray(error.runtimeFailures) && error.runtimeFailures.length <= 2 && error.runtimeFailures.every(value => ['mac','win'].includes(value.platform) && /^NPM_RUNTIME_[A-Z_]+$/.test(value.reason))) console.error(JSON.stringify({runtimeFailures:error.runtimeFailures})); process.exitCode = 1; });
+if (require.main === module) main().catch(error => { console.error('npm release stopped: ' + (/^RELEASE_[A-Z_]+$/.test(error.code || '') ? error.code : 'RELEASE_UNEXPECTED_ERROR')); if (Array.isArray(error.runtimeFailures) && error.runtimeFailures.length <= 2 && error.runtimeFailures.every(value => ['mac','win'].includes(value.platform) && /^NPM_RUNTIME_[A-Z_]+$/.test(value.reason))) console.error(JSON.stringify({runtimeFailures:error.runtimeFailures})); process.exitCode = 1; });
