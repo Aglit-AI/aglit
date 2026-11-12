@@ -1,0 +1,104 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const vm = require('node:vm');
+const esbuild = require('esbuild');
+
+let Service;
+test.before(async () => {
+  const bundle = await esbuild.build({
+    entryPoints: [path.resolve(__dirname, '../../api/src/services/core/open-browser-use-service.ts')],
+    bundle: true, platform: 'node', format: 'cjs', target: 'node22', write: false,
+    external: ['open-browser-use-sdk'],
+    plugins: [{ name: 'preview-fixtures', setup(build) {
+      build.onResolve({ filter: /^(\.\.\/\.\.\/utils\/(path-manager|browser-extension-runtime)|\.\/open-browser-use-worker)$/ }, args => ({ path: args.path, namespace: 'fixture' }));
+      build.onLoad({ filter: /.*/, namespace: 'fixture' }, args => ({ contents:
+        args.path.endsWith('path-manager') ? 'exports.PathManager={getUserDataPath:()=>"fixture"};' :
+        args.path.endsWith('browser-extension-runtime') ? 'exports.browserExtensionRuntime=()=>({});' :
+        'exports.OPEN_BROWSER_WORKER_SOURCE="";', loader: 'js' }));
+    } }],
+  });
+  const module = { exports: {} };
+  vm.runInNewContext(bundle.outputFiles[0].text, { module, exports: module.exports, Buffer, process, console,
+    setTimeout, clearTimeout, require: name => name === 'open-browser-use-sdk' ? {} : require(name) });
+  Service = module.exports.OpenBrowserUseService;
+});
+
+function fixture({ screenshotError, run } = {}) {
+  const requests = [], audits = [];
+  const png = Buffer.from([137,80,78,71,13,10,26,10,0,1]).toString('base64');
+  const service = new Service({ onNativeCall: async call => { audits.push(call); } });
+  const invocation = { id: 'invocation', employeeId: 'employee', sessionId: 'session', toolReason: 'Inspect tab',
+    captureOnly: false, assertAdmitted: async () => {}, captures: new Map(), previewTabs: new Set(), previews: new Map() };
+  const session = { closed: false, active: invocation, tabs: new Map([[7, { id:7, title:'Original tab' }]]),
+    connection: { browser: { appId:'browser', appName:'Browser' } },
+    queued:0, queue:Promise.resolve(), nativeQueue:Promise.resolve(),
+    client: { request: async (method, params) => {
+      requests.push({method, ...params});
+      if (params?.method === 'Page.captureScreenshot') {
+        if (screenshotError) throw new Error(screenshotError);
+        return {data:png};
+      }
+      return {};
+    } },
+  };
+  session.worker = { postMessage: () => {
+    Promise.resolve().then(() => run?.(service,session,session.active)).then(() => session.active.resolve({content:[]}));
+  } };
+  service.sessions.set(JSON.stringify(['employee','session']),session);
+  return { service, session, invocation, requests, audits };
+}
+
+test('tab.close captures and audits the exact last frame before destroying the target', async () => {
+  const f = fixture();
+  await f.service.dispatch(f.session,f.invocation,'closeTab',{tabId:7});
+  assert.deepEqual(f.requests.map(r => r.method), ['attach','attach','Page.captureScreenshot','Page.close']);
+  const capture = f.audits.find(a => a.result._meta?.['aglit/openAutomationCapture']);
+  assert.equal(capture.target.tabId,'7');
+  assert.equal(capture.result.content[0].type,'image');
+  assert.equal(f.invocation.captures.size,1);
+  assert.equal(f.invocation.previewTabs.size,0);
+});
+
+test('direct tab-scoped CDP close also retains its last frame', async () => {
+  const f = fixture();
+  await f.service.native(f.session,f.invocation,'executeCdp',{target:{tabId:7},method:'Page.close',commandParams:{}});
+  assert.deepEqual(f.requests.map(r => r.method), ['attach','Page.captureScreenshot','Page.close']);
+});
+
+test('unsupported screenshots do not block an admitted close', async () => {
+  const f = fixture({screenshotError:'Screenshot unsupported'});
+  await f.service.dispatch(f.session,f.invocation,'closeTab',{tabId:7});
+  assert.equal(f.requests.at(-1).method,'Page.close');
+  assert.equal(f.invocation.captures.size,0);
+});
+
+test('revoked capture admission prevents close rather than bypassing cancellation', async () => {
+  const f = fixture();
+  f.invocation.assertAdmitted = async () => { throw Error('Revoked'); };
+  await assert.rejects(f.service.dispatch(f.session,f.invocation,'closeTab',{tabId:7}),/Revoked/);
+  assert.equal(f.requests.length,0);
+});
+
+test('a browser inspection cell automatically persists a frame without explicit capture code', async () => {
+  const f = fixture({run: (service,session,invocation) => service.native(session,invocation,'executeCdp',{
+    target:{tabId:7},method:'Runtime.evaluate',commandParams:{expression:'document.title'},
+  })});
+  try {
+    const output = await f.service.execute('employee','session','inspect tab','Inspect tab',undefined,false,async()=>{});
+    assert.equal(output.preview._meta['aglit/openAutomationCapture'].target.tabId,'7');
+    assert.equal(output.result.content.length,0);
+    assert.deepEqual(f.requests.map(r => r.method), ['Runtime.evaluate','attach','Page.captureScreenshot']);
+    assert.equal(f.audits.filter(a => a.result.content[0].type === 'image').length,1);
+  } finally { clearTimeout(f.session.idle); }
+});
+
+test('an explicit final screenshot is not duplicated by automatic readback', async () => {
+  const f = fixture({run: (service,session,invocation) => service.native(session,invocation,'executeCdp',{
+    target:{tabId:7},method:'Page.captureScreenshot',commandParams:{format:'png'},
+  })});
+  try {
+    await f.service.execute('employee','session','capture tab','Capture tab',undefined,false,async()=>{});
+    assert.equal(f.requests.length,1);
+  } finally { clearTimeout(f.session.idle); }
+});
