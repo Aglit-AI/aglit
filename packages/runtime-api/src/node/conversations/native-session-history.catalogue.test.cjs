@@ -39,6 +39,7 @@ test('employee pages merge original SQL homes, apply authorization before offset
     './canonical-chat-scope': { assertCanonicalChatScope(input) { assert.equal(input.authorizedEmployeeId, 'employee'); } },
     './session-path-resolver': { resolveSessionPath: (_storage, input) => sourcePath(input.sessionId) },
     '../../../provider/history-import/import-provider-codex.cjs': { createNativeImportReader() { throw Error('Indexed listing must not spawn Codex'); } },
+    './native-task-lifecycle': { readNativeTaskCreationMessage() { throw Error('Indexed listing must not read transcript lifecycle'); } },
   };
   const module = { exports: {} };
   vm.runInNewContext(transformSync(fs.readFileSync(file, 'utf8'), { loader: 'ts', format: 'cjs' }).code,
