@@ -854,6 +854,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     forkSessionId: props.forkSessionId ?? null,
     sessionContext: props.sessionContext ?? null,
     employeeId,
+    deviceId: effectiveRemoteDeviceId,
     autoApproveToolsOverride: autoApproveTools,
     areEquivalentTextChatFillerPhrases: compareTextChatFillerPhrases,
   });

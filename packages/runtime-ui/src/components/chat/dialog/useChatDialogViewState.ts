@@ -35,6 +35,7 @@ type UseChatDialogViewStateParams = {
   forkSessionId?: string | null;
   sessionContext?: string | null;
   employeeId: string;
+  deviceId?: string | null;
   autoApproveToolsOverride?: boolean;
   areEquivalentTextChatFillerPhrases: (
     current: string | null | undefined,
@@ -44,6 +45,16 @@ type UseChatDialogViewStateParams = {
 
 const approvalNotificationCacheGlobalKey = '__aglit_tool_approval_notification_cache__';
 const CHAT_DRAFT_STORAGE_PREFIX = 'aglit:chat-draft:';
+
+// The dock unmounts offscreen dialogs. Keep confirmed resolutions outside the
+// dialog so stale opening snapshots cannot restore their approval controls.
+const resolvedApprovalKeys = new Set<string>();
+const resolvedApprovalKey = (
+  deviceId: string | null | undefined,
+  employeeId: string,
+  sessionId: string | null,
+  approvalId: string
+) => JSON.stringify([deviceId ?? null, employeeId, sessionId, approvalId]);
 
 const normalizeDraftSessionId = (value?: string | null): string | null =>
   typeof value === 'string' && value.trim() ? value.trim() : null;
@@ -125,6 +136,7 @@ export const useChatDialogViewState = ({
   forkSessionId,
   sessionContext,
   employeeId,
+  deviceId,
   autoApproveToolsOverride,
   areEquivalentTextChatFillerPhrases,
 }: UseChatDialogViewStateParams) => {
@@ -318,29 +330,28 @@ export const useChatDialogViewState = ({
   );
 
   const [pendingToolApproval, setPendingToolApproval] = useState<SessionPausedAction | null>(null);
-  const resolvedApprovalIdsRef = useRef<string[]>([]);
-  const resolvedApprovalIdSetRef = useRef<Set<string>>(new Set());
   const [resolvedApprovalVersion, setResolvedApprovalVersion] = useState(0);
   const rememberResolvedApproval = useCallback((id: string) => {
     if (!id) {
       return;
     }
-    if (resolvedApprovalIdSetRef.current.has(id)) {
+    const key = resolvedApprovalKey(deviceId, employeeId, sessionIdRef.current, id);
+    if (resolvedApprovalKeys.has(key)) {
       return;
     }
-    resolvedApprovalIdSetRef.current.add(id);
-    resolvedApprovalIdsRef.current.push(id);
-    if (resolvedApprovalIdsRef.current.length > 50) {
-      const removed = resolvedApprovalIdsRef.current.shift();
-      if (removed) {
-        resolvedApprovalIdSetRef.current.delete(removed);
-      }
+    resolvedApprovalKeys.add(key);
+    if (resolvedApprovalKeys.size > 500) {
+      const oldest = resolvedApprovalKeys.values().next().value;
+      if (oldest) resolvedApprovalKeys.delete(oldest);
     }
     setResolvedApprovalVersion(version => version + 1);
-  }, []);
+  }, [deviceId, employeeId]);
   const wasResolvedApproval = useCallback(
-    (id: string) => resolvedApprovalIdSetRef.current.has(id),
-    []
+    (id: string) =>
+      resolvedApprovalKeys.has(
+        resolvedApprovalKey(deviceId, employeeId, sessionIdRef.current, id)
+      ),
+    [deviceId, employeeId]
   );
 
   const [locallyAborted, setLocallyAborted] = useState(false);
