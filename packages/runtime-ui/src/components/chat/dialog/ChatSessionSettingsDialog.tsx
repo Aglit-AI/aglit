@@ -3,11 +3,11 @@ import { useTypedTranslation } from '@/i18n';
 import { memo, useCallback, useEffect, useRef } from 'react';
 
 import type { LiveStream, ProviderModelSettings } from '@aglit-ai/types';
-import { ArrowLeft, ShieldCheck, Users } from 'lucide-react';
+import { ShieldCheck, Users } from 'lucide-react';
 
 import analyticsService from '../../../analytics';
 import { useChatSettingsIdentity } from '../../../hooks/useChatSettingsIdentity';
-import { Dialog, useDialogLayout } from '../../Dialog';
+import { Dialog } from '../../Dialog';
 import { ChatApprovalSettings } from '../ChatApprovalSettings';
 import { SecureImage } from '../../shared/SecureMedia';
 import { ProjectSettingsTasksTab } from '../ProjectSettingsTasksTab';
@@ -127,24 +127,6 @@ export type ChatSettingsParticipant = {
   isActive?: boolean;
 };
 
-function ChatSettingsHeader({ title, onBack }: { title: string; onBack: () => void }) {
-  const { isMobilePage } = useDialogLayout();
-  if (isMobilePage) return null;
-  return (
-    <div className="flex items-center gap-3 border-b border-neutral-200 bg-white px-4 py-3">
-      <button
-        type="button"
-        onClick={onBack}
-        aria-label="Back"
-        className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-neutral-800 hover:bg-neutral-100"
-      >
-        <ArrowLeft className="h-5 w-5" />
-      </button>
-      <h2 className="min-w-0 flex-1 truncate text-base font-semibold text-neutral-950">{title}</h2>
-    </div>
-  );
-}
-
 export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog({
   isOpen,
   onClose,
@@ -258,25 +240,14 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
 
   const displaySessionId = sessionId ?? t('common.sessionSettings.unavailable');
 
-  const customHeader = (
-    <ChatSettingsHeader
-      title={identity.settingsLabel}
-      onBack={() => handleDialogClose('header_close')}
-    />
-  );
-
   return (
     <Dialog
       isOpen={isOpen}
       onClose={() => handleDialogClose('dialog_dismiss')}
       title={identity.settingsLabel}
-      headerContent={customHeader}
       maxWidth="3xl"
       zIndex={100015}
-      showCloseButton={false}
-      variant="default"
-      overlayClassName="pointer-events-none"
-      contentClassName="pointer-events-auto px-3 sm:px-4 py-3 sm:py-4"
+      contentClassName="px-3 sm:px-4 py-3 sm:py-4"
     >
       <div className="grid gap-4 text-xs sm:text-sm sm:min-h-[320px] sm:grid-cols-[155px_minmax(0,1fr)]">
         <nav
