@@ -29,10 +29,15 @@ function ConnectedProjectSyncDialog({ employeeId, teamId, path, onClose, onSaved
   const [confirmRemoval,setConfirmRemoval]=useState(false);
   const lifetime = useRef(new AbortController());
   const load = useCallback(async (signal: AbortSignal) => {
-    const result = await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.GET_AGENT_FOLDER_SYNC, { input: { employeeId }, ...(teamId ? { query: { teamId } } : {}), signal });
+    let result = await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.GET_AGENT_FOLDER_SYNC, { input: { employeeId }, ...(teamId ? { query: { teamId } } : {}), signal });
+    // Project selection also includes this owner's personal projects. Resolve
+    // their actual scope rather than leaving a selected project without status.
+    if (teamId && !signal.aborted && !result.account_error && !result.folders.some(value => value.local_path === path)) {
+      result = await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.GET_AGENT_FOLDER_SYNC, { input: { employeeId }, signal });
+    }
     if (!signal.aborted) setSettings(result);
     return result;
-  }, [employeeId, teamId]);
+  }, [employeeId, teamId, path]);
   useEffect(() => {
     const controller = new AbortController(); lifetime.current = controller;
     setBusy(true);
@@ -45,7 +50,7 @@ function ConnectedProjectSyncDialog({ employeeId, teamId, path, onClose, onSaved
     if(busy||!folder?.account_group_id)return;
     const signal=lifetime.current.signal;setBusy(true);setError('');
     try{
-      const result=await p1_systemTools.system({action:'remove_project',employee_id:employeeId,project_id:folder.account_group_id,...(teamId?{team_id:teamId}:{})},'UI: Remove project',
+      const result=await p1_systemTools.system({action:'remove_project',employee_id:employeeId,project_id:folder.account_group_id,...(folder.team_id?{team_id:folder.team_id}:{})},'UI: Remove project',
         {employeeId,userInitiated:true,source:'user',userHidden:true,persistExecution:false});
       if(signal.aborted)return;if(!result.success)throw Error('Could not remove project.');
       window.dispatchEvent(new Event('aglit-projects-changed'));onSaved(false);onClose();
@@ -66,7 +71,7 @@ function ConnectedProjectSyncDialog({ employeeId, teamId, path, onClose, onSaved
       if (resolve && !resolvePaths?.length) return;
       await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.RUN_AGENT_FOLDER_SYNC, {
         input: { employeeId, folder_id: current.id, ...(resolvePaths ? { resolve_paths: resolvePaths } : {}) },
-        ...(teamId ? { query: { teamId } } : {}), signal,
+        ...(current.team_id ? { query: { teamId: current.team_id } } : {}), signal,
       });
       await load(signal);
     } catch (failure) { if (!signal.aborted) setError(failure instanceof Error ? failure.message : 'Couldn’t synchronize this project.'); }
@@ -78,7 +83,7 @@ function ConnectedProjectSyncDialog({ employeeId, teamId, path, onClose, onSaved
     </Dialog>;
   }
   if (showReview && folder?.enabled && folder.account_group_id) {
-    return <DevSwarmReview employeeId={employeeId} teamId={teamId} path={path}
+    return <DevSwarmReview employeeId={employeeId} teamId={folder.team_id} path={path}
       onClose={onClose} onUnavailable={showSyncStatus} />;
   }
   return <Dialog isOpen onClose={() => { if (!busy) onClose(); }} title="Status" maxWidth="lg"
