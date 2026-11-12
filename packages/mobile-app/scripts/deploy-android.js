@@ -1243,7 +1243,7 @@ Requirements:
 - JDK matching .java-version (currently JDK 17)
 - Release keystore at android/app/release.keystore (auto-generated if missing)
 - For Google Play submission: GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH in .env.local
-- For Play Console review automation: Aglit/Codex browser tools logged into developers@aglit.ai
+- For Play Console review automation: Aglit Browser Use logged into developers@aglit.ai
 `);
 }
 

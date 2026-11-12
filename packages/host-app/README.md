@@ -377,7 +377,7 @@ Independent tool failures remain failures even when the transport check passes.
 The audit view and captures are diagnostic evidence, not substitutes for reading
 the actual tool results and inspecting the rendered images.
 
-Windows Chrome tab focus uses the original Codex extension observations and
+Windows Chrome tab focus uses the original Aglit Browser Use extension observations and
 requires current desktop-control permission in addition to browser permission.
 After verifying the browser/extension instance, tab layout and window geometry,
 the fixed native adapter selects the unique matching tab through Windows UI

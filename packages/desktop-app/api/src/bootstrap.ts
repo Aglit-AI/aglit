@@ -400,7 +400,7 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
     });
   }
 
-  // Browser control uses the preinstalled Codex extension; do not reinstall the retired Aglit host.
+  // Browser control uses Aglit Browser Use and its Open Browser Use native bridge.
 
   // All native Desktop/Computer Use entries resume their supervisors after
   // trusted storage, original employee custody and DI are ready. A cloud API

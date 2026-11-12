@@ -21,14 +21,14 @@ import { nativeTabId, nativeRecord } from '../../../core/browser/codex-browser-e
 import type { CustomerGuestConsolePrincipal } from '../../../sdk/customer-guest-console-principal';
 import { SystemPromptService } from '../../../core/system-prompt/system-prompt-service';
 
-const activeProviders = new Set<CodexComputerProvider>();
-export async function disposeAllCodexComputerProviders(): Promise<void> {
+const activeProviders = new Set<OpenAutomationProvider>();
+export async function disposeAllOpenAutomationProviders(): Promise<void> {
   await Promise.all([...activeProviders].map(provider => provider.dispose()));
 }
 
 @singleton()
-export class CodexComputerProvider implements FirstPartyToolProvider {
-  name = 'codex-computer'; requiresAuth = false;
+export class OpenAutomationProvider implements FirstPartyToolProvider {
+  name = 'open-automation'; requiresAuth = false;
   private service = new OpenComputerUseService({ onNativeCall: recordOpenAutomationNativeCall,
     focusWindow: async (target, assertCurrent) => {
       const desktop = this.desktop ??= container.resolve(DesktopService);
