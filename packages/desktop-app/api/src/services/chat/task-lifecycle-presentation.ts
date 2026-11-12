@@ -11,7 +11,8 @@ type Event = NonNullable<ToolResultMeta['taskLifecycle']>;
 export function buildTaskLifecycleEvent(
   task: Task,
   previousStatus: Task['status'] | undefined,
-  actor?: TaskLifecycleActor
+  actor?: TaskLifecycleActor,
+  completingEmployeeName?: string
 ): Event | undefined {
   const action =
     previousStatus === undefined
@@ -30,7 +31,7 @@ export function buildTaskLifecycleEvent(
     action,
     actorLabel: actor?.kind === 'user' ? 'User' : actor?.label
       ? `${actor.label}${source?.ticketId ? ` (${source.ticketId})` : ''}`
-      : 'System',
+      : action === 'completed' && completingEmployeeName?.trim() ? completingEmployeeName.trim() : 'System',
     taskId: task.id,
     ...(task.ticketId ? { ticketId: task.ticketId } : {}),
     ...(source
@@ -54,9 +55,10 @@ export function buildTaskLifecycleEvent(
 export function persistTaskLifecycleEvent(
   task: Task,
   previousStatus: Task['status'] | undefined,
-  resolvePath: (employeeId: string, sessionId: string) => string
+  resolvePath: (employeeId: string, sessionId: string) => string,
+  completingEmployeeName?: string
 ) {
-  const event = buildTaskLifecycleEvent(task, previousStatus, getTaskLifecycleActor());
+  const event = buildTaskLifecycleEvent(task, previousStatus, getTaskLifecycleActor(), completingEmployeeName);
   const employeeId = task.sequence?.tool?.config?.employeeId;
   if (!event || !employeeId || !task.chatSessionId) return;
   return appendSessionTimelineEntry(resolvePath(employeeId, task.chatSessionId), {

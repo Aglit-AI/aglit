@@ -1,7 +1,7 @@
 import { CheckCircle2, GitBranch, PauseCircle } from 'lucide-react';
 import { TaskActivityCard } from './TaskActivityCard';
 
-export function TaskLifecycleCard({ metadata }: { metadata: unknown }) {
+export function TaskLifecycleCard({ metadata, employeeName }: { metadata: unknown; employeeName?: string | null }) {
   const meta = metadata && typeof metadata === 'object' ? metadata as Record<string, unknown> : {};
   const event = meta.taskLifecycle && typeof meta.taskLifecycle === 'object'
     ? meta.taskLifecycle as Record<string, unknown> : {};
@@ -10,7 +10,9 @@ export function TaskLifecycleCard({ metadata }: { metadata: unknown }) {
       typeof event.actorLabel !== 'string' || !event.actorLabel ||
       typeof event.eventId !== 'string') return null;
   const Icon = event.action === 'created' ? GitBranch : event.action === 'paused' ? PauseCircle : CheckCircle2;
+  const actorLabel = event.action === 'completed' && event.actorLabel === 'System' && meta.reportedTaskCompletion !== true
+    ? employeeName?.trim() || event.actorLabel : event.actorLabel;
   return <TaskActivityCard icon={Icon} navigation={event.navigation}>
-    <span>{event.actorLabel} {String(event.action)} {meta.reportedTaskCompletion === true ? event.ticketId ? `task (${String(event.ticketId)})` : 'a task' : 'this task'}</span>
+    <span>{actorLabel} {String(event.action)} {meta.reportedTaskCompletion === true ? event.ticketId ? `task (${String(event.ticketId)})` : 'a task' : 'this task'}</span>
   </TaskActivityCard>;
 }

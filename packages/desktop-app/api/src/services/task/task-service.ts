@@ -1948,7 +1948,7 @@ export class TaskService {
     } as Task;
     await this.storageManager.put(TASK_DATABASE, this.getTaskKey(task.id), nextTask);
     this.clearTaskListCache();
-    this.recordTaskLifecycle(nextTask, task.status);
+    await this.recordTaskLifecycle(nextTask, task.status);
     return nextTask;
   }
 
@@ -3197,16 +3197,26 @@ export class TaskService {
       await this.ensureTaskChatSession(provisionedTask);
     }
     this.clearTaskListCache();
-    this.recordTaskLifecycle(provisionedTask);
+    await this.recordTaskLifecycle(provisionedTask);
     return provisionedTask;
   }
 
-  private recordTaskLifecycle(task: Task, previousStatus?: TaskStatus): void {
+  private async recordTaskLifecycle(task: Task, previousStatus?: TaskStatus): Promise<void> {
     try {
-      const entry = persistTaskLifecycleEvent(task, previousStatus, (employeeId, sessionId) =>
-        getAgentSessionPath(this.storageManager, employeeId, sessionId, { ensureDirectory: true })
-      );
       const employeeId = task.sequence?.tool?.config?.employeeId;
+      let completingEmployeeName: string | undefined;
+      if (employeeId && previousStatus !== undefined && previousStatus !== 'completed' && task.status === 'completed') {
+        try {
+          const { EmployeeManagementService } = await import('../agent/employee-management-service');
+          completingEmployeeName = (await container.resolve(EmployeeManagementService).getAgent(employeeId))?.name;
+        } catch (error) {
+          console.warn('[TaskService] Failed to resolve completing employee:', error);
+        }
+      }
+      const entry = persistTaskLifecycleEvent(task, previousStatus, (employeeId, sessionId) =>
+        getAgentSessionPath(this.storageManager, employeeId, sessionId, { ensureDirectory: true }),
+        completingEmployeeName
+      );
       if (!entry || !employeeId || !task.chatSessionId) return;
       emitEventToSession(task.chatSessionId, {
         type: 'message_added',
@@ -3701,7 +3711,7 @@ export class TaskService {
     });
     if (accepted) {
       this.clearTaskListCache();
-      this.recordTaskLifecycle({ ...current, ...updated }, current.status);
+      await this.recordTaskLifecycle({ ...current, ...updated }, current.status);
     }
     return accepted;
   }
@@ -3922,7 +3932,7 @@ export class TaskService {
       await this.ensureTaskChatSession(ready);
     }
     this.clearTaskListCache();
-    this.recordTaskLifecycle(ready, existing.status);
+    await this.recordTaskLifecycle(ready, existing.status);
     return ready;
   }
 

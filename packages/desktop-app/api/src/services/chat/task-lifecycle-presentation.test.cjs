@@ -80,3 +80,16 @@ test('controller creates normal worker and review titles while preserving occurr
     assert.ok(intent.prompt.includes(intent.taskId));
   }
 });
+
+test('automatic completion names the employee and preserves explicit actor attribution', () => {
+  const presentation = load(path.join(__dirname, 'task-lifecycle-presentation.ts'), {
+    '@aglit-ai/types': {},
+    '@aglit-ai/runtime-api/node/conversations/session-timeline-log': {},
+  });
+  const task = { id: 'task', status: 'completed', updatedAt: 'now' };
+  assert.equal(presentation.buildTaskLifecycleEvent(task, 'active', undefined, 'Agle (Staging)').actorLabel, 'Agle (Staging)');
+  assert.equal(presentation.buildTaskLifecycleEvent(task, 'active', { kind: 'user', label: 'Allen' }, 'Agle').actorLabel, 'User');
+  assert.equal(presentation.buildTaskLifecycleEvent(task, 'active', { kind: 'agent', label: 'Miki' }, 'Agle').actorLabel, 'Miki');
+  assert.equal(presentation.buildTaskLifecycleEvent({ ...task, status: 'paused' }, 'active', undefined, 'Agle').actorLabel, 'System');
+  assert.equal(presentation.buildTaskLifecycleEvent(task, 'completed', undefined, 'Agle'), undefined);
+});
