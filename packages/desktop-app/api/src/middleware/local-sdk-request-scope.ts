@@ -165,7 +165,7 @@ export async function admitLocalSdkRequestScope(req:Request,res:Response,operati
   if(nativeConnect){
     const fields=RUNTIME_API_ROUTE_DEFS.connectRemoteDesktopWebRtcHost.requestBodySchema?.properties as Record<string,{type?:string;enum?:unknown[]}>|undefined;
     if(!fields || !req.body || Object.entries(req.body).some(([key,value])=>{
-      if(!Object.hasOwn(fields,key))return true;
+      if(!Object.prototype.hasOwnProperty.call(fields,key))return true;
       const rule=fields[key];
       if(rule.enum&&!rule.enum.includes(value))return true;
       return rule.type==='integer'?!Number.isSafeInteger(value):rule.type!==undefined&&typeof value!==rule.type;
