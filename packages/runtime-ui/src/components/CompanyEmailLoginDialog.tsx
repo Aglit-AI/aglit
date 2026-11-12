@@ -1,5 +1,5 @@
 import { privateDevAccountValue } from '../../../types/src/private-dev-account';
-import { type ReactNode, memo, useCallback, useMemo } from 'react';
+import { type ReactNode, memo, useCallback, useMemo, useRef } from 'react';
 
 import { createPublicApiClient } from '@aglit-ai/public-api-client';
 import {
@@ -185,6 +185,9 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
     }
     return getRemoteDeviceId();
   }, [userGlobal]);
+  // Pin the account-bootstrap transport when requesting a code. A browser
+  // cookie does not establish the original native profile's account owner.
+  const nativeEmailSignIn = useRef<NonNullable<typeof window.electronAPI>['devEmailSignIn']>(undefined);
   const resolvedCompanyName = DEFAULT_REMOTE_COMPANY_NAME;
   const emailPromptText = 'Use your email to continue. We will send a one-time verification code.';
   const emailPlaceholder = 'name@example.com';
@@ -199,6 +202,12 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
 
 
       try {
+        const native = window.electronAPI?.devEmailSignIn;
+        if (native && (await native(null)).available) {
+          nativeEmailSignIn.current = native;
+          return await native({ email: normalizedEmail });
+        }
+        nativeEmailSignIn.current = undefined;
         await publicApiClient.invoke('/auth/email/request-code', {
           email: normalizedEmail,
         });
@@ -226,6 +235,14 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
 
 
       try {
+        const native = nativeEmailSignIn.current;
+        if (native) {
+          const result = await native({ email: normalizedEmail, code });
+          if (!result.available || !result.ok) return { ok: false, message: result.message || 'Native account sign-in failed.' };
+          // This establishes the local account only. Normal bootstrap must still
+          // verify device access; never manufacture pairing or browser cookies.
+          return { ok: true, payload: { authenticated: false, authenticatedEmail: normalizedEmail } };
+        }
         const verifyPayload = await publicApiClient.invoke('/auth/email/verify-code', {
           email: normalizedEmail,
           code,
