@@ -226,7 +226,10 @@ const startWorker = (): Promise<void> => {
     pid: process.pid,
     helperPath,
   });
-  worker = spawn(helperPath, [], {
+  const helperArgs = PathManager.isDevMode() || process.env.AGLIT_LOCAL_GUEST === '1'
+    ? []
+    : ['--capture-connect', 'input'];
+  worker = spawn(helperPath, helperArgs, {
     stdio: ['pipe', 'pipe', 'pipe'],
     env: {
       ...process.env,

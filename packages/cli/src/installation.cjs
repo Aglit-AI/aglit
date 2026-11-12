@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
-const { spawn, execFileSync } = require('node:child_process');
+const { spawn, execFileSync, spawnSync } = require('node:child_process');
 const { pipeline, finished } = require('node:stream/promises');
 const { once } = require('node:events');
 const { createRequire } = require('node:module');
@@ -487,6 +487,19 @@ function purge() {
   // it does not recursively follow them into Mini Computer or browser profiles.
   if (path.resolve(root) !== root || path.basename(root) !== environment.rootName) throw Error('Purge target differs');
   canonical(root);
+  if (process.platform === 'darwin' && !miniComputer && !development &&
+      fs.existsSync(path.join(root, 'screen-capture-service'))) {
+    const job = `gui/${process.getuid()}/ai.aglit.desktop.screen-capture-service.${environment.name}`;
+    const inspect = () => {
+      const result = spawnSync('/bin/launchctl', ['print', job], { stdio: 'ignore', timeout: 5000 });
+      if (result.error) throw result.error;
+      return result.status === 0;
+    };
+    if (inspect()) {
+      spawnSync('/bin/launchctl', ['bootout', job], { stdio: 'ignore', timeout: 10000 });
+      if (inspect()) throw Error('Screen capture service is still loaded. Retry uninstall.');
+    }
+  }
   // Preserve recovery receipts until all potentially locked native payloads have
   // been removed. A failed Windows deletion can then resume the same uninstall.
   for (const name of fs.readdirSync(root)) {

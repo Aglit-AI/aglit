@@ -86,6 +86,7 @@ export interface SCKListWindowsResult {
 type HelperResponse =
   | {
       type: 'ready';
+      servicePid?: number;
     }
   | {
       type: 'result';
@@ -148,6 +149,7 @@ export class ScreenCaptureKitWorker {
   private helperStartMs: number | null = null;
   private helperReadyLogged = false;
   private helperReady = false;
+  private helperServicePid: number | null = null;
   private isDisposing = false;
   private captureQueue: Promise<void> = Promise.resolve();
   private restartPromise: Promise<void> | null = null;
@@ -503,6 +505,10 @@ export class ScreenCaptureKitWorker {
     this.isDisposing = false;
   }
 
+  get servicePid(): number | null {
+    return this.helperReady ? this.helperServicePid : null;
+  }
+
   async restart(): Promise<void> {
     await this.killOrphanHelpers();
     await this.dispose();
@@ -539,7 +545,10 @@ export class ScreenCaptureKitWorker {
           const helperVerbose = process.env.AGLIT_SCK_HELPER_VERBOSE ?? (isDev ? '1' : '');
           const spawnStartMs = Date.now();
           debugLog('Spawning helper', helperPath);
-          const child = spawn(helperPath, [], {
+          const helperArgs = isDev || process.env.AGLIT_LOCAL_GUEST === '1'
+            ? []
+            : ['--capture-connect', 'capture'];
+          const child = spawn(helperPath, helperArgs, {
             stdio: ['pipe', 'pipe', 'pipe'],
             env: {
               ...process.env,
@@ -553,6 +562,7 @@ export class ScreenCaptureKitWorker {
           this.helperStartMs = spawnStartMs;
           this.helperReadyLogged = false;
           this.helperReady = false;
+          this.helperServicePid = null;
           debugLog('Helper spawned', { pid: child.pid });
           if (child.stdin?.setDefaultEncoding) {
             child.stdin.setDefaultEncoding('utf8');
@@ -664,6 +674,10 @@ export class ScreenCaptureKitWorker {
     }
 
     if (parsed.type === 'ready') {
+      this.helperServicePid = parsed.servicePid ?? null;
+      if (parsed.servicePid) {
+        debugLog('Connected to Swift screen capture service', { pid: parsed.servicePid });
+      }
       this.markHelperReady('ready');
       return;
     }
@@ -887,7 +901,10 @@ export class ScreenCaptureKitWorker {
           continue;
         }
 
-        if (command.includes(helperPath) || command.includes('screen-capture-helper')) {
+        if (
+          !command.includes(' --capture-service ') &&
+          (command.includes(helperPath) || command.includes('screen-capture-helper'))
+        ) {
           try {
             process.kill(pid, 'SIGTERM');
             killedCount += 1;
