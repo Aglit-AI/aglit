@@ -641,7 +641,7 @@ export const AssistantReasoningTimeline = memo(
             presentation.displayName || tool.presentation?.displayName || tool.toolName || 'Tool';
           const baseToolDisplayName = fallbackToolDisplayName;
           const toolDisplayName = baseToolDisplayName;
-          const rowText = toolReason || 'Tool reason unavailable';
+          const rowText = toolReason || presentation.actionTitle;
           const reasonKey = resolveToolExecutionKey(tool, `${baseKey}-tool-${toolIndex}`);
           const resolvedStreamId =
             candidateStream?.streamId ??

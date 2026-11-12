@@ -23,7 +23,8 @@ export const StandardToolPreview = memo(
       (presentation?.reason || fallbackTitle).trim().toLocaleLowerCase();
     // A repeated activity label is not an artifact. Status already belongs to
     // the shared tool shell; do not present an empty success card as evidence.
-    if (repeatedReason && !isError) return null;
+    const statusOnly = /^(completed|done|success)$/i.test(summary.trim());
+    if ((repeatedReason || statusOnly) && !isError) return null;
     return (
       <div className="min-w-0 overflow-hidden rounded-lg border border-neutral-200 bg-white text-neutral-950" data-standard-tool-preview>
         {!isArtifactBody && (
