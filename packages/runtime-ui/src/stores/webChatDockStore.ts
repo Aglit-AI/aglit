@@ -250,10 +250,20 @@ const mergeOpenedDockChat = (
   _authenticatedOwner = false
 ): MiniChatDescriptor[] => {
   const unique = uniqueDockChats(chats);
+  const existing = unique.find(chat => sameDockEntry(chat, next));
+  // Bulk opens can carry only session metadata. Retain the known task binding so
+  // a later coordination/run-session open still reuses this task's window.
+  const merged = existing
+    ? {
+        ...next,
+        taskId: next.taskId || existing.taskId || null,
+        ticketLabel: next.ticketLabel || existing.ticketLabel || null,
+      }
+    : next;
   return uniqueDockChats(
-    unique.some(chat => sameDockEntry(chat, next))
-      ? unique.map(chat => (sameDockEntry(chat, next) ? next : chat))
-      : [...unique, next]
+    existing
+      ? unique.map(chat => (sameDockEntry(chat, next) ? merged : chat))
+      : [...unique, merged]
   );
 };
 
@@ -431,6 +441,14 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
     set(state => {
       const chats = uniqueDockChats(
         candidates.map(normalizeChat).filter((chat): chat is MiniChatDescriptor => Boolean(chat))
+          .map(chat => {
+            const existing = state.chats.find(current => sameChat(current, chat));
+            return {
+              ...chat,
+              taskId: chat.taskId || existing?.taskId || null,
+              ticketLabel: chat.ticketLabel || existing?.ticketLabel || null,
+            };
+          })
       );
       persistChats(chats, state.accountScopeKey);
       return { chats };
