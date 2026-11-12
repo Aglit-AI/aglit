@@ -72,7 +72,9 @@ export const hasDevOrigins = (allowedOrigins: string[]): boolean =>
       o.includes('localhost') ||
       o.includes('127.0.0.1') ||
       o.includes('aglit.test') ||
-      o.includes('aglit.app')
+      o.includes('aglit.app') ||
+      o === 'https://dev.aglit.ai' ||
+      o === 'https://metro.dev.aglit.ai'
   );
 
 export const isLocalDevHostname = (hostname: string): boolean => isSharedLocalDevHostname(hostname);

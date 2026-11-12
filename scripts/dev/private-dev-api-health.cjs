@@ -6,7 +6,9 @@ const {performance} = require('node:perf_hooks');
 function createPrivateDevApiHealthPolicy({
   now = () => performance.now(),
   startupGraceMs = 10 * 60_000,
-  recoveryGraceMs = 90_000,
+  // HMR replaces the same full Worker graph as startup. A shorter grace period
+  // can repeatedly kill its compiler before the replacement becomes ready.
+  recoveryGraceMs = startupGraceMs,
   failureThreshold = 3,
 } = {}) {
   const startedAt = now();
