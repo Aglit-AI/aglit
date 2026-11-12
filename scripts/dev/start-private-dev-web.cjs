@@ -99,7 +99,14 @@ async function start() {
         // Both private hostnames share this listener; HMR follows the requesting document.
         if (loaded.config.server?.hmr && typeof loaded.config.server.hmr === 'object') delete loaded.config.server.hmr.host;
         if (surface === 'desktop') delete loaded.config.server?.proxy?.['/remote-access/assets'];
-        if (surface === 'desktop') loaded.config.plugins.push(desktopContractPrebundle(root, () => listener.reload()));
+        if (surface === 'desktop') {
+          // The standalone config also watches contracts and calls Vite.restart().
+          // With configFile:false that loses this inline graph and races our
+          // stable-listener replacement, stranding HTML and module requests.
+          loaded.config.plugins = loaded.config.plugins.filter(plugin =>
+            plugin?.name !== 'aglit-runtime-types-dependency-refresh');
+          loaded.config.plugins.push(desktopContractPrebundle(root, () => listener.reload()));
+        }
         for (const proxy of Object.values(loaded.config.server?.proxy || {})) {
           const target = typeof proxy === 'string' ? proxy : proxy.target;
           if (target && !['127.0.0.1', 'localhost', origins.appHost].includes(new URL(String(target)).hostname)) throw Error('Private web development cannot proxy to production');
