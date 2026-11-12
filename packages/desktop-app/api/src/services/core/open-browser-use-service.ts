@@ -19,7 +19,7 @@ type Invocation = {
   resolve: (result: RecordValue) => void; reject: (error: Error) => void;
 };
 type Session = {
-  id: string; worker: Worker; client?: Client; connecting?: Promise<Client>; connection?: Connection; closed: boolean;
+  id: string; worker?: Worker; client?: Client; connecting?: Promise<Client>; connection?: Connection; closed: boolean;
   queue: Promise<unknown>; nativeQueue: Promise<unknown>; queued: number;
   active?: Invocation; tabs: Map<number, RecordValue>; idle?: NodeJS.Timeout;
 };
@@ -53,10 +53,21 @@ export class OpenBrowserUseService {
   }
 
   private create(key: string): Session {
-    if (this.sessions.size >= 8) throw new Error('Browser runtime capacity reached; close an idle session.');
-    const worker = new Worker(OPEN_BROWSER_WORKER_SOURCE, { eval: true });
-    const session: Session = { id: randomUUID(), worker, closed: false, queue: Promise.resolve(),
+    // Focus needs only a scoped native connection, not a JavaScript runtime.
+    // Keep those short-lived connections bounded alongside the eight workers.
+    if (this.sessions.size >= 16) throw new Error('Browser connection capacity reached.');
+    const session: Session = { id: randomUUID(), closed: false, queue: Promise.resolve(),
       nativeQueue: Promise.resolve(), queued: 0, tabs: new Map() };
+    this.sessions.set(key, session);
+    return session;
+  }
+
+  private worker(key: string, session: Session): Worker {
+    if (session.worker) return session.worker;
+    if ([...this.sessions.values()].filter(value => value.worker).length >= 8)
+      throw new Error('Browser runtime capacity reached; close an idle session.');
+    const worker = new Worker(OPEN_BROWSER_WORKER_SOURCE, { eval: true });
+    session.worker = worker;
     worker.on('message', message => {
       const active = session.active;
       if (message?.type === 'result' && active && active.id === message.invocationId) {
@@ -86,8 +97,7 @@ export class OpenBrowserUseService {
         void this.retire(key, session);
       }
     });
-    this.sessions.set(key, session);
-    return session;
+    return worker;
   }
 
   private async admitted(session: Session, invocation: Invocation): Promise<void> {
@@ -281,6 +291,7 @@ export class OpenBrowserUseService {
     if (signal?.aborted) throw new Error('Browser execution cancelled.');
     const key = this.key(employeeId,sessionId), session = this.sessions.get(key) ?? this.create(key);
     if (session.queued >= 8) throw new Error('Browser execution queue is full.');
+    if (session.idle) clearTimeout(session.idle);
     session.queued++;
     const execution = session.queue.catch(() => {}).then(async () => {
       if (session.closed || signal?.aborted) throw new Error('Browser execution cancelled.');
@@ -301,7 +312,7 @@ export class OpenBrowserUseService {
       signal?.addEventListener('abort',cancel,{once:true});
       try {
         await this.admitted(session,invocation);
-        session.worker.postMessage({type:'run',invocationId,code});
+        this.worker(key,session).postMessage({type:'run',invocationId,code});
         const raw = await output;
         await session.nativeQueue;
         await this.admitted(session,invocation);
@@ -335,7 +346,10 @@ export class OpenBrowserUseService {
       }
     });
     session.queue = execution;
-    return execution.finally(() => {session.queued--;});
+    return execution.finally(async () => {
+      session.queued--;
+      if (!session.worker && session.queued === 0) await this.retire(key,session);
+    });
   }
 
   async focusTab(employeeId: string, sessionId: string, exactTabId: string, signal?: AbortSignal,
@@ -346,6 +360,7 @@ export class OpenBrowserUseService {
       if (signal?.aborted) throw new Error('Browser focus cancelled.');
       const session=this.sessions.get(key) ?? this.create(key);
       if (session.queued>=8) throw new Error('Browser execution queue is full.');
+      if (session.idle) clearTimeout(session.idle);
       session.queued++;
       const focus=session.queue.catch(()=>{}).then(async()=>{
         if(session.closed || signal?.aborted)throw new Error('Browser focus cancelled.');
@@ -370,7 +385,12 @@ export class OpenBrowserUseService {
         }
       });
       session.queue=focus;
-      return await focus.finally(()=>{session.queued--;});
+      return await focus.finally(async()=>{
+        session.queued--;
+        // Do not retain a worker slot or socket for a thumbnail-only operation.
+        // A queued execute shares this session and promotes it to a worker.
+        if (!session.worker && session.queued===0) await this.retire(key,session);
+      });
     }catch(error){return {success:false,error:error instanceof Error ? error.message : String(error)};}
   }
 
@@ -386,7 +406,7 @@ export class OpenBrowserUseService {
     session.active?.reject(failure);
     session.client?.close();
     if (this.sessions.get(key) === session) this.sessions.delete(key);
-    await session.worker.terminate();
+    await session.worker?.terminate();
     // Deliberately no finalizeTabs, turnEnded, browser kill or account mutation.
   }
 }
