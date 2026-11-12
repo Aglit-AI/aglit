@@ -14,9 +14,26 @@ if(!stat.isFile()||stat.uid!==process.getuid()||stat.mode&0o077||stat.nlink!==1)
  throw Error('Private Dev runtime environment file required');
 const environment=JSON.parse(fs.readFileSync(environmentFile,'utf8'));
 environment.AGLIT_SKIP_LOCAL_WINDOW='1';
-if(process.env.AGLIT_PRIVATE_DEV_DOMAIN_ROOT){
- const origins=require('./private-dev-origins.cjs').privateDevOrigins();
- Object.assign(environment,{PUBLIC_API_URL:origins.appOrigin,AGLIT_REMOTE_DOMAIN:origins.domainRoot,AGLIT_REMOTE_APP_HOST:origins.appHost});
+const { privateDevOrigins } = require('./private-dev-origins.cjs');
+const { loadPrivateDevAccountConfig } = require('./private-dev-account-config.cjs');
+const originEnvironment = { ...environment, ...process.env };
+const account = loadPrivateDevAccountConfig({ publicOnly: true });
+// Keep the desktop OAuth client and callback on the same origin as the Worker.
+const origins = privateDevOrigins({
+  ...originEnvironment,
+  AGLIT_PRIVATE_DEV_DOMAIN_ROOT:
+    originEnvironment.AGLIT_PRIVATE_DEV_DOMAIN_ROOT || 'dev.aglit.ai',
+});
+Object.assign(environment, {
+  PUBLIC_API_URL: origins.appOrigin,
+  AGLIT_DEV_PUBLIC_API_BASE_URL: origins.appOrigin,
+  AGLIT_REMOTE_DOMAIN: origins.domainRoot,
+  AGLIT_REMOTE_APP_HOST: origins.appHost,
+});
+if (origins.domainRoot === 'dev.aglit.ai' && account) {
+  Object.assign(environment, account, {
+    AGLIT_GOOGLE_OAUTH_REDIRECT_URI: origins.appOrigin + '/oauth/callback',
+  });
 }
 // launchd has a minimal PATH. Retain the selected Node shim's directory too:
 // its package manager can live beside the shim rather than the resolved binary.
