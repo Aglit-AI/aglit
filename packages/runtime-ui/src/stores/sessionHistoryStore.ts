@@ -91,6 +91,12 @@ type LoadRecentConversationsOptions = {
   force?: boolean;
 };
 
+let recentConversationsActiveQuery: {
+  limit: number;
+  employeeId?: string;
+  options?: LoadRecentConversationsOptions;
+} | null = null;
+
 interface SessionHistoryState {
   summaries: P1ChatConversationSummary[];
   defaultSummaries: P1ChatConversationSummary[];
@@ -707,7 +713,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
   nextOffset: 0,
 
   loadRecentConversations: async (
-    limit = 10,
+    limit?: number,
     employeeId?: string,
     offset?: number,
     options?: LoadRecentConversationsOptions
@@ -719,6 +725,21 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
       recentConversationsLastRequestKey = null;
       return { success: false, skipped: true };
     }
+
+    // Lifecycle refreshes omit query arguments. Refresh the displayed range and
+    // scope rather than replacing a paginated/selected list with ten global rows.
+    const refreshActiveQuery = limit === undefined && employeeId === undefined &&
+      offset === undefined && !options?.employeeScope && !options?.remoteAuthUserEmail;
+    // Do not let a live refresh supersede a page that is already being appended.
+    if (refreshActiveQuery && recentConversationsLoadPromise) return recentConversationsLoadPromise;
+    const activeQuery = recentConversationsActiveQuery;
+    if (refreshActiveQuery && activeQuery && buildRecentConversationScopeKey(activeQuery.employeeId, activeQuery.options) ===
+          recentConversationsActiveScopeKey) {
+      limit = Math.max(activeQuery.limit, get().nextOffset);
+      employeeId = activeQuery.employeeId;
+      options = { ...activeQuery.options, ...options };
+    }
+    limit ??= 10;
 
     const normalizedOffset = Math.max(0, Math.trunc(offset ?? 0));
 
@@ -803,6 +824,14 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
         });
         recentConversationsActiveScopeKey = scopeKey;
         recentConversationsActiveFilterKey = filterKey;
+        recentConversationsActiveQuery = {
+          limit,
+          employeeId,
+          options: {
+            employeeScope: options?.employeeScope,
+            remoteAuthUserEmail: options?.remoteAuthUserEmail,
+          },
+        };
         return { success: true, skipped: true };
       }
       set({
@@ -951,6 +980,14 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
         });
         recentConversationsActiveScopeKey = scopeKey;
         recentConversationsActiveFilterKey = filterKey;
+        recentConversationsActiveQuery = {
+          limit,
+          employeeId,
+          options: {
+            employeeScope: options?.employeeScope,
+            remoteAuthUserEmail: options?.remoteAuthUserEmail,
+          },
+        };
         if (normalizedOffset === 0) {
           const snapshot = get();
           cacheEntry.page = {
