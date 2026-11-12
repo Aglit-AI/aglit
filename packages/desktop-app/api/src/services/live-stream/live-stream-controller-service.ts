@@ -292,6 +292,7 @@ export class LiveStreamControllerService implements LiveStreamController {
       type?: string | null;
       tabId?: string | number | null;
       targetTabId?: string | number | null;
+      captureTransport?: LiveStream['captureTransport'];
     }
   ): string | null {
     const normalizedStreamId = this.normalizeStreamIdentifierCandidate(streamId);
@@ -308,6 +309,11 @@ export class LiveStreamControllerService implements LiveStreamController {
         : null;
     const isBrowserStream = inferredType === 'browser' || normalizedType === 'browser';
 
+    // Native focus resolves the saved stream receipt, whose ID differs from
+    // the Chrome tab ID. Preserve that binding through persistence and hydration.
+    if (payload.captureTransport === 'native-screenshot-frames' && normalizedStreamId) {
+      return normalizedStreamId;
+    }
     if (isBrowserStream && normalizedTabId) {
       return normalizedTabId;
     }
