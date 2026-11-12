@@ -78,19 +78,6 @@ if(!managed){
  try{fs.writeFileSync(descriptorPath,descriptorBytes,{flag:'wx',mode:0o600});}catch(error){if(error.code!=='EEXIST'||!read(descriptorPath,16384).equals(descriptorBytes))throw error;}
  managedResources.push(['managed-windows-assets.json',descriptorPath,descriptorBytes],[descriptor.signer.path,signerPath,signerBytes]);
 }
-const billingResources=[];
-if(storeMode){
- const storeResources=process.env.AGLIT_CUSTOMER_WINDOWS_STORE_RESOURCES;
- if(typeof storeResources!=='string'||!/^release\/windows-store-[a-f0-9-]{36}\/resources$/.test(path.relative(repo,storeResources).split(path.sep).join('/')))throw Error('Original Store billing build required');
- const directory=path.join(path.dirname(storeResources),'native-billing'),file=path.join(directory,'AglitStoreBilling.exe');
- const proof=JSON.parse(read(path.join(directory,'billing-build.json'),16384)),bytes=read(file,2*1024**2);
- if(proof.kind!=='aglit-windows-store-billing-build-v1'||proof.sourceCommit!==entry.sourceCommit||proof.executable!==file||proof.sha256!==hash(bytes)||proof.bytes!==bytes.length||proof.storeSigned!==false)throw Error('Original native billing bytes required');
- for(const name of ['packages/host-app/native/windows-store-billing.cpp','packages/host-app/native/windows-store-billing.manifest',...require('./scripts/run-windows-native-compiler.cjs').sourceNames]){
-  const source=read(path.join(repo,name),1048576),frozen=require('node:child_process').execFileSync('git',['-C',repo,'show',entry.sourceCommit+':'+name],{windowsHide:true,maxBuffer:1048576});
-  if(!source.equals(frozen)||!proof.inputs.some(input=>input.path===name&&input.sha256===hash(source)))throw Error('Original native billing source required');
- }
- billingResources.push(['store-billing/AglitStoreBilling.exe',file,bytes]);
-}
 const openVmmResources=[],pinnedVendorResourceBytes=new Map();
 if(!managed){
  for(const name of ['packages/host-app/scripts/build-windows-openvmm-assets.cjs','packages/host-app/scripts/windows-openvmm-pins.cjs','packages/host-app/schema/windows-openvmm-assets.schema.json']){
@@ -136,7 +123,7 @@ if(oauthResources)process.once('exit',oauthResources.close);
 const oauthPublicResources=(oauthResources?.extraResources??[]).map(({to,from})=>{const bytes=read(from,128*1024**2);pinnedVendorResourceBytes.set(to,bytes);return[to,from,bytes];});
 const cliBootstrap=managed?null:require('../../scripts/deploy/prepare-mini-computer-cli.cjs').prepareHostCliBootstrap(repo);
 const cliResources=(cliBootstrap?.resources??[]).map(({from,to})=>[to,from,read(from,64*1024**2)]);
-const publicResources=[...cliResources,...oauthPublicResources,...transportResources,[controller.manifest.windowsProfileAcl.path,controller.profileAclFile,controller.profileAclBytes],...openVmmResources,...billingResources,...updateResources,...managedResources,['customer-host-entry.json',entryPath,entryBytes],...(!managed?[['customer-windows-guest-baseline.json',baselinePath,baselineBytes]]:[]),...templates.map(v=>[v.name,v.from,v.bytes]),...(trustPath?[['customer-guest-release-trust.json',trustPath,trustBytes]]:[])];
+const publicResources=[...cliResources,...oauthPublicResources,...transportResources,[controller.manifest.windowsProfileAcl.path,controller.profileAclFile,controller.profileAclBytes],...openVmmResources,...updateResources,...managedResources,['customer-host-entry.json',entryPath,entryBytes],...(!managed?[['customer-windows-guest-baseline.json',baselinePath,baselineBytes]]:[]),...templates.map(v=>[v.name,v.from,v.bytes]),...(trustPath?[['customer-guest-release-trust.json',trustPath,trustBytes]]:[])];
 const resourceLimit=name=>name==='customer-cli-bootstrap.zip'?64*1024**2:(name.startsWith('windows-openvmm/')||name.startsWith('windows-host-transport/')||name.startsWith('cli-proxy-api/'))?128*1024**2:4*1024**2;
 const verifyInputs=()=>{oauthResources?.verifyInputs();controller.verify();codexResource?.verify();for(const [name,file,bytes] of publicResources)if(!read(file,resourceLimit(name)).equals(bytes))throw Error('Windows controller public input changed: '+name);};
 const preparedElevateHelpers=new Map();
@@ -164,7 +151,7 @@ const verifyCopied=root=>{oauthResources?.verifyCopied(root);if(codexResource)co
   if(actual.join(',')!==expected.join(','))throw Error('Closed native OpenVMM resources required');
  }
  if(!managed&&fs.readdirSync(path.join(root,'windows-host-transport')).join(',')!=='node.exe')throw Error('Closed Host transport resources required');
- if(storeMode&&fs.readdirSync(path.join(root,'store-billing')).join(',')!=='AglitStoreBilling.exe')throw Error('Closed native Store billing resources required');
+ if(fs.existsSync(path.join(root,'store-billing')))throw Error('Store billing is not included in this release');
  const nativeRoot=path.join(root,'host-update');if(fs.readdirSync(nativeRoot).sort().join(',')!==updateNames.slice().sort().join(','))throw Error('Closed native update installer resources required');
  if(!managed&&fs.readdirSync(path.join(root,'managed-windows')).join(',')!=='aglit-codex-signed-proxy.js')throw Error('Closed managed public signer resources required');
  const elevation=preparedElevateHelpers.get(root);if(elevation){if(elevation.helper.copied.get(elevation.appOutDir)!==elevation.preparation)throw Error('Original elevation helper preparation changed');verifyElevateHelper(root,elevation.bytes);}

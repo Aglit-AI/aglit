@@ -7,6 +7,7 @@ import type { MacStoreBillingRequest, MacStoreBillingResult } from '../../../../
 import { WINDOWS_STORE_PRODUCTS, type WindowsStorePlan, type WindowsStoreBillingRequest, type WindowsStoreBillingResult } from '../../../../host-setup-shared/src/contracts/windows-store-billing';
 import subscriptionCopy from '../../../../host-setup-shared/src/ui/subscription-copy.json';
 import releasePolicy from '../../../../host-setup-shared/src/billing/release-policy.json';
+import { supportsBillingPresentation } from '../../utils/billingPresentation';
 
 type Status = PublicApiSchema.components['schemas']['SubscriptionAccessStatus'];
 type StoreBridge = { request(input: WindowsStoreBillingRequest): Promise<WindowsStoreBillingResult> };
@@ -29,6 +30,7 @@ export function SharedSubscriptionSettings(props: Props) {
       void props.openExternal(url).catch(() => setLinkError('Unable to open this link. Try again.'));
     }
   };
+  if (!supportsBillingPresentation()) return null;
   return <div className="grid max-w-3xl gap-4 sm:grid-cols-2">
     {releasePolicy.webCheckoutEnabled || releasePolicy.purchasesEnabled ? <PaidSubscriptionSettings {...props} /> : <FreeReleaseSettings openExternal={props.openExternal} />}
     <section className={planCard + ' border-neutral-200 bg-white'} aria-label="Enterprise">
@@ -82,7 +84,8 @@ function FreeReleaseSettings({ openExternal }: Pick<Props, 'openExternal'>) {
 
 function PaidSubscriptionSettings({ userId, client, nativeStatus, openExternal, checkoutIntent, nativeCheckout }: Props) {
   const native = (window as unknown as { electronAPI?: { platform?: string; windowsStoreBilling?: StoreBridge; macStoreBilling?: { request(input: MacStoreBillingRequest): Promise<MacStoreBillingResult> } } }).electronAPI;
-  const mac = native?.macStoreBilling, bridge = mac ?? native?.windowsStoreBilling;
+  const mac = releasePolicy.purchasesEnabled ? native?.macStoreBilling : undefined;
+  const bridge = mac ?? (releasePolicy.purchasesEnabled ? native?.windowsStoreBilling : undefined);
   const mobilePlans = (window as unknown as { ReactNativeWebView?: { postMessage(message: string): void } }).ReactNativeWebView;
   const [status, setStatus] = useState<Status | null>(null);
   const [plan, setPlan] = useState<WindowsStorePlan>('monthly');

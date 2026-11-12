@@ -4,6 +4,7 @@ import {getMacDevelopmentSourceCapability,resumeMacDevelopmentSourceAfterQuitVet
 import {startCustomerDesktopSourceReceiver} from './customer-desktop-source-receiver';
 import {ensureCustomerDesktopDevelopmentRuntime} from './customer-desktop-development-runtime';
 import { mountCustomerMacStoreBilling } from './customer-mac-store-billing';
+import releasePolicy from '../../host-setup-shared/src/billing/release-policy.json';
 import { createCustomerHostBeforeRequest } from './customer-host-before-request';
 import { customerWindowsConsommeMedia } from './customer-windows-consomme-media';
 import { customerWindowsOriginalSourceSelector, createCustomerWindowsOriginalSourceReceiver } from './customer-windows-original-source-receiver';
@@ -434,8 +435,8 @@ async function startController() {
       finally{admission?.close();callback(granted);}
     })();
   });
-  const storeBilling = mountCustomerWindowsStoreBilling({ window: () => window.isDestroyed() ? null : window, assertOwner: assertHostOwner });
-  const macStoreBilling = isCustomerMacStoreRuntime() ? mountCustomerMacStoreBilling({window:()=>window.isDestroyed()?null:window,assertOwner:assertHostOwner}) : undefined;
+  const storeBilling = releasePolicy.purchasesEnabled ? mountCustomerWindowsStoreBilling({ window: () => window.isDestroyed() ? null : window, assertOwner: assertHostOwner }) : undefined;
+  const macStoreBilling = releasePolicy.purchasesEnabled && isCustomerMacStoreRuntime() ? mountCustomerMacStoreBilling({window:()=>window.isDestroyed()?null:window,assertOwner:assertHostOwner}) : undefined;
   window.webContents.session.webRequest.onBeforeSendHeaders((details,callback)=>{
     let allowed=false;try{allowed=Boolean(selectedProduct()&&new URL(details.url).origin===productOrigin());}catch{}
     const headers={...details.requestHeaders};delete headers['x-aglit-local-guest-token'];
@@ -695,7 +696,7 @@ async function startController() {
     cleanupPhase('source-transports');await macSourceReceiver?.close();macSourceCancellation.abort();
     await Promise.all([...macSourceTransports].map(transport=>transport.close()));macSourceTransports.clear();
     await sourceReceiver?.dispose();
-    cleanupPhase('cleanup-billing');storeBilling.dispose();
+    cleanupPhase('cleanup-billing');storeBilling?.dispose();
     macStoreBilling?.dispose();
     cleanupPhase('cleanup-pipelines');await managedPipelineCustody?.close();managedPipelineCustody=undefined;
     cleanupPhase('cleanup-vm-control');await vmControl.dispose();

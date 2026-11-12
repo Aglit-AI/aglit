@@ -131,7 +131,8 @@
     },
     "autolinking": {
       "exclude": [
-        "@react-native-firebase/analytics"
+        "@react-native-firebase/analytics",
+        "expo-iap"
       ]
     },
     "web": {
@@ -188,8 +189,7 @@
           "sounds": [],
           "enableBackgroundRemoteNotifications": true
         }
-      ],
-      "expo-iap"
+      ]
     ]
   }
 }

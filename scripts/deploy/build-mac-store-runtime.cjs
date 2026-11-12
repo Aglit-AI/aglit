@@ -1,5 +1,6 @@
 'use strict';
-// Compile the source-owned MAS engine and StoreKit bridge. This never installs,
+// Compile the source-owned MAS engine. StoreKit is excluded in this release.
+// This never installs,
 // launches, signs, submits or publishes an app, and never downloads a VM engine.
 const fs=require('node:fs'),path=require('node:path');
 const {execFileSync}=require('node:child_process'),{createRequire,Module}=require('node:module');
@@ -22,8 +23,7 @@ const sourcePaths=[
   'scripts/deploy/customer-installer-manifest.schema.json','scripts/deploy/customer-controller-entry.schema.json',
   'packages/host-app/electron-builder.mac-store.config.cjs',
   ...['','-inherit','-engine'].map(s=>'packages/host-app/resources/entitlements.mac-store'+s+'.plist'),
-  'packages/host-app/native/mac-store-vm-engine.swift','packages/host-app/native/mac-store-billing.swift',
-  'packages/host-app/native/mac-store-billing.cc','packages/host-app/scripts/build-mac-store-billing.cjs',contractPath,
+  'packages/host-app/native/mac-store-vm-engine.swift',contractPath,
   'packages/host-setup-shared/src/contracts/customer-mac-store-engine.schema.json',baselineContractPath,catalogPath,
   'packages/host-setup-shared/src/contracts/customer-mac-store-baseline-catalog.cjs',
   'packages/host-setup-shared/src/contracts/customer-mac-store-baseline-catalog.d.cts',
@@ -35,7 +35,7 @@ const sourcePaths=[
 ];
 const imageCatalogPaths=['json','cjs','d.cts'].map(ext=>'packages/host-setup-shared/src/contracts/customer-mac-vendor-image-catalog.'+ext);
 sourcePaths.push(...imageCatalogPaths);
-const nativeNames=['store-vm-engine','store-billing-mac/aglit-storekit.node','store-billing-mac/libAglitStoreKit.dylib'];
+const nativeNames=['store-vm-engine'];
 const dataNames=['store-vm-engine.json',guest.archiveName,guest.descriptorName,entryName];
 function entryBytes(sourceCommit,version){
   const schema=JSON.parse(read(path.join(repo,entrySchemaPath),16384)),entry=Object.fromEntries(Object.entries(schema.properties).filter(([,rule])=>Object.hasOwn(rule,'const')).map(([key,rule])=>[key,rule.const]));
@@ -116,7 +116,6 @@ async function build(options){
     write(swiftCatalog,Buffer.from('let compiledVendorImages: [VendorImage] = ['+swiftEntries.join(',')+']\n'));
     execFileSync('/usr/bin/xcrun',['swiftc','-parse-as-library','-swift-version','5','-target','arm64-apple-macos14.0','-O',
       '-framework','AppKit','-framework','Virtualization','-framework','Security',path.join(host,'native/mac-store-vm-engine.swift'),swiftCatalog,'-o',path.join(output,'store-vm-engine')],{stdio:'inherit'});
-    require(path.join(host,'scripts/build-mac-store-billing.cjs')).build({output:path.join(output,'store-billing-mac'),nodeHeaders,arch:'arm64'});
     const engine=parser.macStoreEngineCodePrefix(read(path.join(output,'store-vm-engine'),8*1024**2));
     const descriptor=parser.parseMacStoreEnginePackage({kind:'aglit-mac-store-engine-package-v1',sourceCommit,version,bundleIdentifier:'ai.aglit.mobile',teamIdentifier:'JXF6MR68Q8',codePrefixBytes:engine.bytes,codePrefixSha256:engine.sha256});
     write(path.join(output,'store-vm-engine.json'),Buffer.from(JSON.stringify(descriptor)+'\n'));
@@ -135,7 +134,7 @@ function admit(manifestPath,sourceCommit){
   if(typeof manifestPath!=='string'||!path.isAbsolute(manifestPath)||path.resolve(manifestPath)!==manifestPath)failure();
   const bytes=read(manifestPath,65536),value=JSON.parse(bytes),root=path.dirname(manifestPath);privateDirectory(root);
   if(!value||Object.keys(value).sort().join(',')!=='dataFiles,guestManifestPath,kind,nativeFiles,sourceCommit,sourceInputs,version'||value.kind!=='aglit-mac-store-runtime-build-v1'||value.sourceCommit!==sourceCommit||
-    !Array.isArray(value.nativeFiles)||value.nativeFiles.length!==3||!Array.isArray(value.dataFiles)||value.dataFiles.length!==4||JSON.stringify(value.sourceInputs)!==JSON.stringify(pins(sourceCommit)))failure();
+    !Array.isArray(value.nativeFiles)||value.nativeFiles.length!==nativeNames.length||!Array.isArray(value.dataFiles)||value.dataFiles.length!==4||JSON.stringify(value.sourceInputs)!==JSON.stringify(pins(sourceCommit)))failure();
   const parser=contract();assertCatalogHistory(sourceCommit,parser.parseCustomerGuestBaseline);assertImageCatalogHistory(sourceCommit);
   const source=admitCustomerMacVendorBootstrap(value.guestManifestPath);
   const verifyCopied=directory=>{

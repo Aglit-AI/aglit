@@ -62,14 +62,10 @@ def main():
         properties = document.find("p:Properties", ns)
         need(properties.find("p:DisplayName", ns).text == expected["displayName"] and properties.find("p:PublisherDisplayName", ns).text == expected["publisherDisplayName"], "Aglit Store branding required")
         applications = document.findall("p:Applications/p:Application", ns)
-        need(len(applications) == 2 and applications[0].attrib == {"Id": expected["applicationId"], "Executable": r"app\Aglit AI.exe", "EntryPoint": "Windows.FullTrustApplication"}, "Exact full-trust Host entry required")
+        need(len(applications) == 1 and applications[0].attrib == {"Id": expected["applicationId"], "Executable": r"app\Aglit AI.exe", "EntryPoint": "Windows.FullTrustApplication"}, "Exact full-trust Host entry without billing registration required")
         host_visual = applications[0].find("uap:VisualElements", ns)
         need(host_visual is not None and host_visual.get("BackgroundColor") == "transparent", "Transparent Host icon background required")
-        billing = applications[1]
-        need(billing.attrib == {"Id": "StoreBilling", "Executable": r"app\resources\store-billing\AglitStoreBilling.exe", "EntryPoint": "Windows.FullTrustApplication"}, "Exact normal-user Store billing application required")
-        visual = billing.find("uap:VisualElements", ns)
-        need(visual is not None and visual.get("AppListEntry") is None and visual.get("BackgroundColor") == "transparent", "Listed native billing application required")
-        need("resources/store-billing/AglitStoreBilling.exe" in original, "Actual native Store billing executable required")
+        need(not any(name.startswith("resources/store-billing/") for name in original), "Store billing payload must be absent")
         import ctypes
         kernel = ctypes.WinDLL("kernel32", use_last_error=True)
         kernel.LoadLibraryExW.argtypes = [ctypes.c_wchar_p, ctypes.c_void_p, ctypes.c_uint32]
@@ -82,7 +78,7 @@ def main():
         kernel.LockResource.argtypes = [ctypes.c_void_p]
         kernel.LockResource.restype = ctypes.c_void_p
         kernel.FreeLibrary.argtypes = [ctypes.c_void_p]
-        for executable in ("Aglit AI.exe", "resources/store-billing/AglitStoreBilling.exe"):
+        for executable in ("Aglit AI.exe",):
             module = kernel.LoadLibraryExW(str(native / executable), None, 2)
             need(module, "Actual native PE resource required")
             try:
