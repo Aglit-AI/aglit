@@ -598,7 +598,7 @@ paths:
         '503': { description: Team access storage unavailable }
     post:
       operationId: update_team_management_access
-      summary: Add and email team invitations, resend invitations, or revoke team members
+      summary: Manage team invitations, members, and computer assignments
       description: Requires current accepted team_admin membership, a same-origin request and session CSRF validation. Adding a person sends their invitation. Explicit resend preserves the pending invitation and acceptance link; an active delivery cannot be restarted. Platform directory monitoring alone never permits writes.
       requestBody:
         required: true
@@ -614,6 +614,14 @@ paths:
                     teamId: { type: string, minLength: 1, maxLength: 128 }
                     expectedRevision: { type: integer, minimum: 0 }
                     email: { type: string, format: email, maxLength: 254 }
+                - type: object
+                  additionalProperties: false
+                  required: [action, teamId, sourceTeamId, deviceId]
+                  properties:
+                    action: { type: string, const: move_device }
+                    teamId: { type: string, minLength: 1, maxLength: 128 }
+                    sourceTeamId: { type: string, minLength: 1, maxLength: 128 }
+                    deviceId: { type: string, minLength: 1, maxLength: 128 }
                 - type: object
                   additionalProperties: false
                   required: [action, teamId, expectedRevision, email]
@@ -6084,6 +6092,8 @@ components:
       properties:
         companyId: { type: string }
         canManage: { type: boolean, description: Fresh accepted team_admin membership. }
+        canManageDevices: { type: boolean, description: Current team owner with accepted admin membership. }
+        managerDeviceId: { type: string }
         teamId: { type: string }
         teamName: { type: string }
         revision: { type: integer, minimum: 0 }

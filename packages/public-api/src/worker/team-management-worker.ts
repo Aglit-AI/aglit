@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
-import { accountTeams, teamDefinition, type TeamDefinition } from './team-access-catalog';
+import { accountTeamDirectory, accountTeams, teamDefinition, type TeamDefinition } from './team-access-catalog';
 import { requestTeamPolicy, TeamPolicyError, isIndividualEmail, type TeamAccessEnv, type TeamPolicyView } from './team-access-state';
 import type { TeamNotificationMembershipEnv } from './team-notification-recipient-policy';
 import { authorizeTeamManagementActor, getTeamManagementActor } from './team-management-access';
@@ -11,11 +11,13 @@ import { enrolledComputerIdentity } from './computer-identity';
 import { createPublicKey } from 'node:crypto';
 
 type AccessTeam = components['schemas']['TeamManagementTeam'];
-async function inspect(env: TeamAccessEnv, team: TeamDefinition, email: string): Promise<AccessTeam> {
+async function inspect(env: TeamAccessEnv, team: TeamDefinition, email: string, userId: string): Promise<AccessTeam> {
   // The canonical view filters member details and derives current administration.
   const policy = await requestTeamPolicy<TeamPolicyView>(env, team, { action: 'view', email });
   return {
     companyId: team.companyId, canManage: policy.canManage,
+    canManageDevices: policy.canManage && team.ownerUserId === userId,
+    ...(team.managerDeviceId ? { managerDeviceId: team.managerDeviceId } : {}),
     teamId: team.teamId, teamName: team.teamName, revision: policy.accessRevision ?? 0,
     agents: team.deviceIds.map(deviceId => ({ deviceId,
       name: team.deviceNames?.[deviceId] ?? deviceId })),
@@ -46,7 +48,7 @@ teamManagementApp.post('/api/team/setup', async c => {
   try { body = JSON.parse(text); } catch { return c.json({ error: 'Invalid team setup' }, 400); }
   const actor = getTeamManagementActor(c)!;
   const team = await setupAccountTeam(c.env, actor, body);
-  return c.json(await inspect(c.env, team, actor.email));
+  return c.json(await inspect(c.env, team, actor.email, actor.userId));
 });
 teamManagementApp.get('/api/team/access', async c => {
   const actor = getTeamManagementActor(c)!;
@@ -56,7 +58,7 @@ teamManagementApp.get('/api/team/access', async c => {
   // Three bounded team reads at a time, independently authorized; no permission cache.
   for (let start = 0; start < catalog.length; start += 3) {
     const batch = catalog.slice(start, start + 3);
-    const results = await Promise.allSettled(batch.map(team => inspect(c.env, team, actor.email)));
+    const results = await Promise.allSettled(batch.map(team => inspect(c.env, team, actor.email, actor.userId)));
     results.forEach(result => {
       if (result.status === 'fulfilled') teams.push(result.value);
       else if (!(result.reason instanceof TeamPolicyError && result.reason.status === 403)) partial = true;
@@ -96,6 +98,32 @@ teamManagementApp.post('/api/team/access', async c => {
   if (text.length > 4096) return c.json({ error: 'Access update too large' }, 400);
   let body: Record<string, unknown>;
   try { body = JSON.parse(text); } catch { return c.json({ error: 'Invalid access update' }, 400); }
+  const actor = getTeamManagementActor(c)!;
+  if (body?.action === 'move_device') {
+    const fields = ['action', 'sourceTeamId', 'teamId', 'deviceId'];
+    const { sourceTeamId, teamId, deviceId } = body;
+    const validId = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9._:-]{1,128}$/.test(value);
+    if (Object.keys(body).length !== fields.length || fields.some(field => !Object.hasOwn(body, field)) ||
+        !validId(sourceTeamId) || !validId(teamId) || !validId(deviceId) || sourceTeamId === teamId)
+      return c.json({ error: 'Invalid or unknown computer move inputs' }, 400);
+    const [source, target, identity, registration] = await Promise.all([
+      teamDefinition(c.env, sourceTeamId), teamDefinition(c.env, teamId),
+      enrolledComputerIdentity(c.env, deviceId, { requireEnabled: true }),
+      c.env.USER_TUNNELS?.get<{ devices?: Array<{ deviceId: string; agentEmailBoxes?: Array<{ employeeId?: string }> }> }>(actor.userId, 'json'),
+    ]);
+    if (source?.ownerUserId !== actor.userId || target?.ownerUserId !== actor.userId || identity?.ownerUserId !== actor.userId)
+      return c.json({ error: 'Account-owned teams and enrolled computer required' }, 403);
+    const policies = await Promise.all([source, target].map(team =>
+      requestTeamPolicy<TeamPolicyView>(c.env, team, { action: 'view', email: actor.email })));
+    if (policies.some(policy => !policy.canManage))
+      return c.json({ error: 'Current administration of both teams required' }, 403);
+    const employees = new Set(registration?.devices?.find(device => device.deviceId === deviceId)?.agentEmailBoxes
+      ?.map(box => box.employeeId).filter(validId));
+    const employeeId = employees.size === 1 ? employees.values().next().value : undefined;
+    const [moved] = await accountTeamDirectory(c.env, { action: 'move_device', actor, sourceTeamId, teamId, deviceId, employeeId });
+    if (!moved) return c.json({ error: 'Computer assignment changed or this computer cannot move. Refresh both teams.' }, 409);
+    return c.json(await inspect(c.env, moved, actor.email, actor.userId));
+  }
   const allowed = ['invite', 'resend_invitation', 'retry_invitation', 'revoke'].includes(String(body?.action))
     ? ['action', 'teamId', 'expectedRevision', 'email'] : [];
   if (!body || Array.isArray(body) || typeof body !== 'object' || !allowed.length ||
@@ -106,17 +134,16 @@ teamManagementApp.post('/api/team/access', async c => {
     return c.json({ error: 'Invalid or unknown inputs' }, 400);
   const team = await teamDefinition(c.env, body.teamId);
   if (!team) return c.json({ error: 'Team scope unavailable' }, 403);
-  const actor = getTeamManagementActor(c)!.email;
   // Read permission never authorizes writes; the durable policy rechecks admin membership.
   await requestTeamPolicy(c.env, team, { action: body.action as 'invite' | 'resend_invitation' | 'retry_invitation' | 'revoke',
-    email: actor, expectedRevision: body.expectedRevision as number,
+    email: actor.email, expectedRevision: body.expectedRevision as number,
     value: (body.email as string).trim().toLowerCase(),
   });
   let invitationWarning: string | undefined;
   if (body.action === 'invite' || body.action === 'resend_invitation' || body.action === 'retry_invitation') {
     try {
       const { deliverTeamInvitation } = await import('./team-access-worker');
-      const delivery = await deliverTeamInvitation(c.env, team, actor, (body.email as string).trim().toLowerCase());
+      const delivery = await deliverTeamInvitation(c.env, team, actor.email, (body.email as string).trim().toLowerCase());
       if (delivery === 'failed') invitationWarning = 'The invitation email was not sent. Check the sender configuration, then use Resend.';
       if (delivery === 'uncertain') invitationWarning = 'Email delivery is uncertain. Refresh before using Resend to avoid duplicate emails.';
     } catch {
@@ -127,5 +154,5 @@ teamManagementApp.post('/api/team/access', async c => {
     const { syncTeamNotificationMembership } = await import('./team-notification-recipient-policy');
     await syncTeamNotificationMembership(c.env, team, (body.email as string).trim().toLowerCase());
   }
-  return c.json({ ...await inspect(c.env, team, actor), ...(invitationWarning ? { invitationWarning } : {}) });
+  return c.json({ ...await inspect(c.env, team, actor.email, actor.userId), ...(invitationWarning ? { invitationWarning } : {}) });
 });

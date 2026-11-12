@@ -153,6 +153,34 @@ export async function teamManagementBrowser(management: typeof managementCompone
       append(heading, el('h2', team.teamName), countLabel, statusBadge(team.canManage ? 'Administrator' : 'Member', 'access-status'));
       const agents = el('p', 'Team employees: ' + team.agents.map(agent => agent.name).join(', ')); agents.className = 'muted';
       append(card, heading, agents);
+      const movable = snapshot.teams.filter(source => source.teamId !== team.teamId && source.canManageDevices)
+        .flatMap(source => source.agents.filter(agent => agent.deviceId !== source.managerDeviceId)
+          .map(agent => ({ source, agent })));
+      if (team.canManageDevices && !snapshot.partial && team.agents.length < 50 && movable.length) {
+        const picker = el('select');
+        picker.setAttribute('aria-label', 'Computer to move');
+        const placeholder = el('option', 'Choose a computer'); placeholder.value = '';
+        append(picker, placeholder);
+        movable.forEach(({ source, agent }, index) => {
+          const option = el('option', agent.name + ' · ' + source.teamName);
+          option.value = String(index);
+          append(picker, option);
+        });
+        const move = action('Move computer here', async () => {
+          const selected = movable[Number(picker.value)];
+          if (!picker.value || !selected) return;
+          const { source, agent } = selected;
+          if (!await confirm('Move computer?', el('p', agent.name + ' will leave ' + source.teamName +
+            ' and join ' + team.teamName + '. Existing team access to this computer will end.'), 'Move computer')) return;
+          if (!current()) return;
+          await access.update({ action: 'move_device', sourceTeamId: source.teamId, teamId: team.teamId, deviceId: agent.deviceId });
+          await load();
+          if (current()) message.textContent = agent.name + ' moved to ' + team.teamName + '.';
+        });
+        move.disabled = true;
+        picker.onchange = () => { move.disabled = !picker.value; };
+        append(card, picker, move);
+      }
       if ((team.canManage || team.members.some(member => member.status === 'accepted')) && navigation?.connect) append(card, action('Connect computers', async () => { navigation.connect!(team.teamId); }));
       const write = async (body: Record<string, unknown>, revision = team.revision) => access.update({ ...body, teamId: team.teamId, expectedRevision: revision } as Parameters<typeof access.update>[0]) as Promise<Team>;
       const finish = async (result: Team) => { await load(); if (current()) message.textContent = result.invitationWarning ?? ''; };
