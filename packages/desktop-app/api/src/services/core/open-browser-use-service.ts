@@ -187,7 +187,8 @@ export class OpenBrowserUseService {
       // A timed-out or disconnected request has unknown native completion.
       // Retire this owned transport; never retry it inside the same invocation.
       if (/timed out|socket closed|socket is not connected|ECONN|EPIPE/i.test(error instanceof Error ? error.message : String(error)))
-        await this.retire(this.key(invocation.employeeId,invocation.sessionId),session);
+        await this.retire(this.key(invocation.employeeId,invocation.sessionId),session,
+          new Error(`Browser ${method}${method === 'executeCdp' ? ` (${params.method})` : ''} failed: ${error instanceof Error ? error.message : String(error)}`));
       throw error;
     }
     this.inventory(session, method, result);
@@ -230,7 +231,8 @@ export class OpenBrowserUseService {
       result:auditResult,...(target ? {target} : {})});
     } catch (error) {
       // A failed audit cannot authorize the evaluated script to continue acting.
-      await this.retire(this.key(invocation.employeeId,invocation.sessionId),session);
+      await this.retire(this.key(invocation.employeeId,invocation.sessionId),session,
+        new Error(`Browser ${method} audit failed: ${error instanceof Error ? error.message : String(error)}`));
       throw error;
     }
     await this.admitted(session, invocation);
@@ -377,11 +379,11 @@ export class OpenBrowserUseService {
     if (session) await this.retire(key,session);
   }
   async revoke(employeeId: string, sessionId: string): Promise<void> {await this.close(employeeId,sessionId);}
-  private async retire(key: string, session: Session): Promise<void> {
+  private async retire(key: string, session: Session, failure = new Error('Browser session closed.')): Promise<void> {
     if (session.closed) return;
     session.closed=true;
     if (session.idle) clearTimeout(session.idle);
-    session.active?.reject(new Error('Browser session closed.'));
+    session.active?.reject(failure);
     session.client?.close();
     if (this.sessions.get(key) === session) this.sessions.delete(key);
     await session.worker.terminate();
