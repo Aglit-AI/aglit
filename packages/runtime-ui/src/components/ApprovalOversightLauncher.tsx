@@ -67,11 +67,7 @@ export function ApprovalOversightLauncher({
         throw new Error('Authorized chat page unavailable');
       const targets = [
         ...new Map(
-          page.summaries
-            // Native catalogue rows without pending work need no full-history read.
-            // Older summaries without attention flags still get inspected.
-            .filter(row => row.hasPendingApproval !== false || row.awaitingUserMessage !== false)
-            .map(row => [
+          page.summaries.map(row => [
             JSON.stringify([row.employeeId, row.id]),
             { sessionId: row.id, employeeId: row.employeeId },
           ])
