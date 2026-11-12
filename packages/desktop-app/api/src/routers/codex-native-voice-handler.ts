@@ -1,6 +1,6 @@
 import type { Request, Response } from 'express';
 import { isSourceDevelopmentSdkOperator } from '../../source-development-sdk-operator';
-import { customerGuestConsoleReceipt } from '../middleware/customer-guest-console-authorization';
+import { customerGuestConsoleReceipt } from '../services/sdk/customer-guest-console-principal';
 import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
 import { assertCanonicalChatScope } from '@aglit-ai/runtime-api/node/conversations/canonical-chat-scope';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';

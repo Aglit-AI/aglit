@@ -5,7 +5,7 @@ import { subscribeSessionEvents, sessionEventReplayState } from '../services/cha
 import { customerPhoneScope } from '../services/devices/customer-phone-scope';
 import { isSourceDevelopmentSdkOperator, isSourceDevelopmentSdkRuntime } from '../../source-development-sdk-operator';
 import { isAuthenticatedLocalSdkRequest } from '../services/sdk/local-sdk-authorization';
-import { customerGuestConsoleReceipt } from '../middleware/customer-guest-console-authorization';
+import { customerGuestConsoleReceipt } from '../services/sdk/customer-guest-console-principal';
 import { resolveInitSessionEmployeeId } from '../services/chat/session-init-agent-resolver';
 import { createChatViewedUpdateHandler } from './chat-viewed-update-handler';
 import { createApprovalOversightHandlers } from './approval-oversight-handler';

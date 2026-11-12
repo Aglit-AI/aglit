@@ -11,7 +11,7 @@ import { Router, type Request, type RequestHandler } from 'express';
 import type { RuntimeApi } from '@aglit-ai/types';
 import { RUNTIME_API_ROUTE_DEFS, RUNTIME_API_COMPONENT_SCHEMAS } from '@aglit-ai/types/generated/runtime-api-types';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
-import { customerGuestConsoleReceipt } from '../middleware/customer-guest-console-authorization';
+import { customerGuestConsoleReceipt } from '../services/sdk/customer-guest-console-principal';
 import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
 import type { FileStorageManager } from '../services/core/file-storage-manager';
 import { folderSync } from '../services/devices/folder-sync-service';
