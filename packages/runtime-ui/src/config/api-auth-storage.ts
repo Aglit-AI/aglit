@@ -1,5 +1,6 @@
 import {browserAccountServerOrigin,browserAccountServerHeaders} from './browserAccountServer';
 import { isNativeRemoteSessionContext } from '@aglit-ai/public-api-client/browser-native-bootstrap';
+import { readRemoteEnrollmentClientId } from '@aglit-ai/public-api-client/browser-device-identity';
 import { getRemoteDeviceId } from './api';
 export const PUBLIC_CHAT_AUTH_CHANGED_EVENT = 'aglit:public-chat-auth-changed';
 let publicChatAuthGeneration = 0;
@@ -1271,7 +1272,8 @@ export const getRemoteSessionClientId = (): string => {
     return generateClientInstanceId();
   }
 
-  // Native CLI browser approval belongs to this tab, never other open tabs.
+  // Keep an already approved tab on its exact identity. Other tabs recover that
+  // account's persisted browser enrollment below, rather than pairing again.
   if (!isNativeRemoteSessionContext()) {
     try {
       const record = JSON.parse(window.sessionStorage.getItem('aglit.desktopWeb.client.v1') || 'null');
@@ -1292,7 +1294,8 @@ export const getRemoteSessionClientId = (): string => {
   // Shared WebView storage can still contain an earlier browser client ID.
   const normalized = isNativeRemoteSessionContext()
     ? cached ?? sanitizeToken(stored) ?? generateClientInstanceId()
-    : sanitizeToken(stored) ?? cached ?? generateClientInstanceId();
+    : readRemoteEnrollmentClientId(getRemoteUserEmail(), sanitizeToken(stored) ?? cached)
+      ?? sanitizeToken(stored) ?? cached ?? generateClientInstanceId();
 
   (window as any).__AGLIT_REMOTE_CLIENT_ID__ = normalized;
   if (cached && cached !== normalized) {
