@@ -20,22 +20,48 @@ function fixture() {
     [targetId, { deviceId: targetId, enabled: true, ownerUserId: 'fixture-owner', publicKey: target.publicKey, publicKeyFingerprint: target.fingerprint }],
   ]);
   const consumed = new Set<string>();
+  const personal = { teamId: 'personal', ownerUserId: 'fixture-owner', deviceIds: [sourceId, targetId] };
+  const assignments = new Map([[sourceId, personal], [targetId, personal]]);
   const env: any = { SCOPED_REMOTE_DEVICES: { get: async (key: string) => records.get(decodeURIComponent(key.slice('workspace-device:global:device:'.length))) },
+    TEAM_ACCESS_STATE: { idFromName: (name: string) => name, get: () => ({
+      directory: async ({ deviceId }: { deviceId: string }) => assignments.has(deviceId) ? [assignments.get(deviceId)] : [],
+    }) },
     AGLIT_ARTIFACTS: { put: async (key: string, _value: string, options: any) => {
       assert.deepEqual(options, { onlyIf: { etagDoesNotMatch: '*' } });
       if (consumed.has(key)) return null;
       consumed.add(key); return { etag: 'fixture' };
     } } };
-  function request(path = '/remote-access/api/pipelines/native/admissions', employeeId = `pipeline-device:${targetId}`) {
-    const sealed = sealManagedDeviceEnvelope({ untrustedRole: 'administrator', command: 'opaque fixture only' }, target.publicKey,
-      { sourceDeviceId: sourceId, targetDeviceId: targetId, employeeId, method: 'POST', path });
+  function request(path = '/remote-access/api/pipelines/native/admissions', employeeId?: string, reverse = false) {
+    const sender = reverse ? targetId : sourceId, recipient = reverse ? sourceId : targetId;
+    const sealed = sealManagedDeviceEnvelope({ untrustedRole: 'administrator', command: 'opaque fixture only' }, (reverse ? source : target).publicKey,
+      { sourceDeviceId: sender, targetDeviceId: recipient, employeeId: employeeId ?? `pipeline-device:${recipient}`, method: 'POST', path });
     const rawBody = JSON.stringify(sealed.envelope);
-    const headers = createManagedDeviceRequestHeaders({ method: 'POST', signedPath: path, deviceId: sourceId,
-      privateKey: source.privateKey, bodySha256: createHash('sha256').update(rawBody).digest('hex') });
+    const headers = createManagedDeviceRequestHeaders({ method: 'POST', signedPath: path, deviceId: sender,
+      privateKey: (reverse ? target : source).privateKey, bodySha256: createHash('sha256').update(rawBody).digest('hex') });
     return new Request('https://console.aglit.ai' + path, { method: 'POST', body: rawBody, headers });
   }
-  return { records, consumed, env, request };
+  return { records, consumed, assignments, personal, env, request };
 }
+
+test('a team move blocks previously signed owner Pipeline requests in both directions', async () => {
+  const f = fixture();
+  const requests = [f.request(), f.request(undefined, undefined, true)];
+  const demo = { ...f.personal, teamId: 'demo', deviceIds: [targetId] };
+  f.assignments.set(sourceId, { ...f.personal, deviceIds: [sourceId] });
+  f.assignments.set(targetId, demo);
+  for (const request of requests) {
+    const result = await authenticateEmployeeRequest(request, f.env);
+    assert.ok(result instanceof Response);
+    assert.equal(result.status, 403);
+  }
+  assert.equal(f.consumed.size, 0);
+  const reunited = { ...demo, deviceIds: [sourceId, targetId] };
+  f.assignments.set(sourceId, reunited);
+  f.assignments.set(targetId, reunited);
+  const accepted = await authenticateEmployeeRequest(f.request(), f.env);
+  assert.ok(accepted && !(accepted instanceof Response));
+  assert.equal(accepted.kind, 'pipeline');
+});
 
 test('same-owner enabled endpoints relay only a signed opaque Pipeline envelope', async () => {
   const f = fixture(), request = f.request();
