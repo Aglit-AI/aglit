@@ -7,6 +7,9 @@ import {
   type AideSearchDecision,
 } from './aide-search-policy';
 
+// Retain original controllers while ordinary chats and tasks use Codex directly.
+export const AIDE_ADMISSION_ENABLED = false;
+
 const DATABASE = 'task-aide-controller';
 const digest = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const key = (runId: string) => `run:${runId}`;

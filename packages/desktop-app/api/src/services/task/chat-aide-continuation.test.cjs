@@ -17,7 +17,7 @@ function load(name, mocks = {}) {
     } }, { filename });
   return module.exports;
 }
-function admission() {
+function admission(enabled = true) {
   class Runtime {}
   class Tasks {}
   let occurrence = null, task = null, journal = null, leaf = false;
@@ -47,7 +47,7 @@ function admission() {
     '../core/file-storage-manager': { FileStorageManager: class {} },
     './task-service': { TaskService: Tasks },
     '../../runtime/desktop-task-runtime': { DurableTaskRuntimeStore: Runtime },
-    './aide-controller-service': { AideControllerService: Controller },
+    './aide-controller-service': { AIDE_ADMISSION_ENABLED: enabled, AideControllerService: Controller },
     '@aglit-ai/runtime-api/node/conversations/session-path-resolver': {},
     '../chat/chat-history-service': {},
     '@aglit-ai/runtime-api/node/conversations/session-config-utils': {},
@@ -63,7 +63,7 @@ function admission() {
 const request = { employeeId: 'employee', sessionId: 'original-chat', messageId: 'turn-1',
   message: 'Answer this question', attachments: [], requestedByEmail: 'allen@aglit.ai',
   sender: { kind: 'user', id: 'allen@aglit.ai' } };
-test('fresh chats use durable admission without configuration; internal dispatch checks actual ownership', async () => {
+test('when AIDE admission is enabled, internal dispatch checks actual ownership', async () => {
   const { service } = admission();
   assert.equal(await service.willControl('employee', 'original-chat'), true);
   assert.equal(await service.ownsControl('employee', 'original-chat'), false);
@@ -72,6 +72,14 @@ test('fresh chats use durable admission without configuration; internal dispatch
   assert.equal(accepted.taskId, 'canonical-task');
   assert.equal(await service.ownsControl('employee', 'original-chat'), true);
   assert.equal((await service.accept(request)).runId, accepted.runId);
+});
+test('disabled AIDE admission leaves new chat turns on the normal Codex path', async () => {
+  const { AIDE_ADMISSION_ENABLED } = load('aide-controller-service');
+  assert.equal(AIDE_ADMISSION_ENABLED, false);
+  const { service, rows } = admission(AIDE_ADMISSION_ENABLED);
+  assert.equal(await service.willControl('employee', 'original-chat'), false);
+  assert.equal(await service.accept(request), null);
+  assert.equal(rows.size, 0);
 });
 test('finished chats admit new requests, leaves never nest, and sender spoofing still rejects', async () => {
   const f = admission();
