@@ -49,6 +49,54 @@ function fixture({ screenshotError, run } = {}) {
   return { service, session, invocation, requests, audits };
 }
 
+for (const method of ['attach', 'executeCdp']) {
+  test(`${method} timeout reaches the caller without replay or generic cleanup masking`, async () => {
+    const f = fixture();
+    let closed = 0, terminated = 0;
+    f.session.client.close = () => { closed++; };
+    f.session.client.request = async (nativeMethod) => {
+      f.requests.push({method:nativeMethod});
+      throw new Error('Request timed out');
+    };
+    f.session.worker.terminate = async () => { terminated++; };
+    f.session.worker.postMessage = () => {
+      void f.service.native(f.session, f.session.active, method,
+        method === 'executeCdp' ? {target:{tabId:7},method:'Runtime.evaluate'} : {tabId:7}).catch(() => {});
+    };
+    await assert.rejects(
+      f.service.execute('employee','session','read page','Read page',undefined,false,async()=>{}),
+      error => error.message.includes(`Browser ${method}`) && error.message.includes('Request timed out') &&
+        (method !== 'executeCdp' || error.message.includes('Runtime.evaluate')),
+    );
+    assert.deepEqual(f.requests.map(request => request.method), [method]);
+    assert.equal(closed,1);
+    assert.equal(terminated,1);
+    assert.equal(f.session.closed,true);
+    assert.equal(f.service.sessions.size,0);
+    assert.equal(f.audits.length,1);
+    assert.equal(f.audits[0].result.isError,true);
+  });
+}
+
+test('audit failure reaches the caller and prevents the next native action', async () => {
+  const f = fixture();
+  f.service.options.onNativeCall = async () => { throw Error('Audit storage unavailable'); };
+  f.session.client.close = () => {};
+  f.session.worker.terminate = async () => {};
+  f.session.worker.postMessage = () => {
+    void f.service.native(f.session, f.session.active, 'attach', {tabId:7}).then(() => {
+      throw Error('Native script continued after audit failure');
+    }).catch(() => {});
+  };
+  await assert.rejects(
+    f.service.execute('employee','session','read page','Read page',undefined,false,async()=>{}),
+    /Browser attach audit failed: (?:Error: )?Audit storage unavailable/,
+  );
+  assert.deepEqual(f.requests.map(request => request.method), ['attach']);
+  assert.equal(f.session.closed,true);
+  assert.equal(f.service.sessions.size,0);
+});
+
 test('tab.close captures and audits the exact last frame before destroying the target', async () => {
   const f = fixture();
   await f.service.dispatch(f.session,f.invocation,'closeTab',{tabId:7});
