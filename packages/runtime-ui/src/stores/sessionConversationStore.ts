@@ -638,6 +638,7 @@ export const areConversationsEquivalent = (
         conversationMessageKey(message) !== conversationMessageKey(other) ||
         message.content !== other?.content ||
         message.status !== other?.status ||
+        JSON.stringify(message.attachments ?? []) !== JSON.stringify(other?.attachments ?? []) ||
         messageSpeakerSignature(message) !== messageSpeakerSignature(other)
       );
     })
@@ -814,8 +815,13 @@ const preferMessageForDuplicate = (
   // existing row for optimistic/status reconciliation must not discard its verified
   // incoming author; sparse later events must also retain already hydrated identity.
   const hydratedAuthor = candidate.metadata?.author ?? existing.metadata?.author;
+  // Receipts and stream replays may omit media already attached to this message.
+  // Hydrated durable URLs must also replace optimistic blob previews even when
+  // text/status preference keeps the existing row.
+  const attachments = candidate.attachments?.length ? candidate.attachments : existing.attachments;
   return {
     ...preferred,
+    ...(attachments?.length ? { attachments } : {}),
     ...(hydratedAuthor ? { metadata: { ...preferred.metadata, author: hydratedAuthor } } : {}),
     ...(explicitId ? { id: explicitId } : {}),
     ...(clientMessageId ? { clientMessageId } : {}),
@@ -984,12 +990,6 @@ const mergeConversationPreservingLocalStateUnsafe = (
       .__aglitPlaceholderSnapshot;
   }
   const incomingKeys = new Set(nextMessages.flatMap(getMessageIdentityKeys));
-  const incomingClientIds = new Set<string>();
-  nextMessages.forEach(message => {
-    if (message.clientMessageId) {
-      incomingClientIds.add(message.clientMessageId);
-    }
-  });
 
   const incomingTimestamps = nextMessages
     .map(message => normalizeDialogTimestamp(message.timestamp))
@@ -1001,9 +1001,6 @@ const mergeConversationPreservingLocalStateUnsafe = (
   const shouldPreserveExistingMessages =
     !incomingIsCompleteAuthoritativeWindow || incomingIsPartialNewestPage;
   const preservedMessages = existingMessages.filter(message => {
-    if (message.clientMessageId && incomingClientIds.has(message.clientMessageId)) {
-      return false;
-    }
     const messageIdentities = getMessageIdentityKeys(message);
     if (messageIdentities.some(identity => incomingKeys.has(identity))) {
       const matchingIndex = nextMessages.findIndex(candidate => {
