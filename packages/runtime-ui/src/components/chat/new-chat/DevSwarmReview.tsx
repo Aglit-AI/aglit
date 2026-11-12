@@ -10,7 +10,6 @@ type Props = {
   teamId?: string;
   path: string;
   onClose(): void;
-  onUnavailable(): void;
 };
 
 async function loadReview({ employeeId, teamId, path }: Pick<Props, 'employeeId' | 'teamId' | 'path'>, commit?: string) {
@@ -30,27 +29,38 @@ async function loadReview({ employeeId, teamId, path }: Pick<Props, 'employeeId'
 type Review = NonNullable<Awaited<ReturnType<typeof loadReview>>>;
 
 export function DevSwarmReview(props: Props) {
-  const { employeeId, teamId, path, onClose, onUnavailable } = props;
+  const { employeeId, teamId, path, onClose } = props;
   const [revision, setRevision] = useState('');
-  const [retry, setRetry] = useState(0);
   const [loaded, setLoaded] = useState<{ revision: string; review: Review }>();
   const [error, setError] = useState(false);
+  const [unavailable, setUnavailable] = useState(false);
 
   useEffect(() => {
     let current = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    setLoaded(undefined);
     setError(false);
-    void loadReview({ employeeId, teamId, path }, revision || undefined)
-      .then(review => {
+    setUnavailable(false);
+    const refresh = async () => {
+      try {
+        const review = await loadReview({ employeeId, teamId, path }, revision || undefined);
         if (!current) return;
-        if (!review) onUnavailable();
-        else setLoaded({ revision, review });
-      })
-      .catch(() => { if (current) setError(true); });
-    return () => { current = false; };
-  }, [employeeId, teamId, path, onUnavailable, revision, retry]);
+        setError(false);
+        setUnavailable(!review);
+        setLoaded(review ? { revision, review } : undefined);
+      } catch {
+        if (current) setError(true);
+      } finally {
+        // Schedule after completion so slow GitHub requests never overlap.
+        if (current) timer = setTimeout(() => void refresh(), 30_000);
+      }
+    };
+    void refresh();
+    return () => { current = false; if (timer) clearTimeout(timer); };
+  }, [employeeId, teamId, path, revision]);
 
   const review = loaded?.review;
-  const pending = loaded?.revision !== revision && !error;
+  const pending = loaded?.revision !== revision && !error && !unavailable;
   const commits = review?.commits.filter(commit => !revision || commit.sha === revision) ?? [];
   return (
     <Dialog isOpen onClose={onClose} title="Status" showHeaderIcon={false} maxWidth="3xl"
@@ -62,6 +72,10 @@ export function DevSwarmReview(props: Props) {
           </a>}
       </div>}>
       <div className="space-y-4 text-neutral-900">
+        <p className="break-all text-xs text-neutral-600">{path}</p>
+        {unavailable && <p role="status" className="text-sm text-neutral-600">
+          No Git comparison is available for this folder. Select the original Git checkout with a GitHub remote and a dev-swarm branch to compare its changes against the repository’s default branch. Synced folders do not include Git metadata.
+        </p>}
         {review && <div className="max-w-md">
           <label className="grid min-w-0 flex-1 basis-60 gap-1 text-xs font-semibold">
             Review scope
@@ -78,9 +92,7 @@ export function DevSwarmReview(props: Props) {
         </div>}
         {pending && <p role="status" className="text-xs text-neutral-600">Loading changes…</p>}
         {error && <div role="alert" className="flex flex-wrap items-center gap-3 text-xs">
-          <p>Couldn’t load dev swarm changes.</p>
-          <button className="underline" onClick={() => setRetry(value => value + 1)}>Retry</button>
-          <button className="underline" onClick={onUnavailable}>Sync status</button>
+          <p>Couldn’t load dev swarm changes. Retrying automatically.</p>
         </div>}
         {review && !pending && !error && <>
           {!review.commits.length && <p className="text-sm text-neutral-600">No changes on dev-swarm since the default branch.</p>}

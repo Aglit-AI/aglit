@@ -42,8 +42,9 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
   const teamProjects = folders.filter(folder => folder.account_group_id).map(folder => ({id:folder.account_group_id!,name:folder.name,path:folder.local_path,enabled:folder.enabled}));
   if (action === 'review_dev_swarm') {
     if (principal.ownerId !== owner.ownerId) throw Error('Only the computer owner can review this project.');
-    const folder = folders.find(candidate => candidate.enabled && candidate.account_group_id &&
-      candidate.local_path === args.path && candidate.team_id === (teamId || undefined));
+    const matches = folders.filter(candidate => candidate.account_group_id && candidate.local_path === args.path);
+    const folder = matches.find(candidate => candidate.team_id === (teamId || undefined)) ??
+      (teamId ? matches.find(candidate => !candidate.team_id) : undefined);
     if (!folder) throw Error('Choose a registered project in this team.');
     await assertOwner();
     const swarm_review = await readDevSwarmReview(folder.local_path, args.commit_sha).catch(() => {
