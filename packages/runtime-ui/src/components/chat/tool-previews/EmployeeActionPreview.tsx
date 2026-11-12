@@ -1,3 +1,5 @@
+import { Users } from 'lucide-react';
+import { TaskActivityCard } from '../shared/TaskActivityCard';
 import { readableToolMessage, readableToolSummary } from './readable-tool-summary';
 
 type RecordValue = Record<string, unknown>;
@@ -143,7 +145,15 @@ export function EmployeeActionPreview({
   const people = [...records([data?.self]), ...records(data?.employees), ...records(data?.teammates), ...records(data?.agents)];
   for (const person of people.filter(person => !record(person.capacity)).slice(0, 8)) {
     const name = text(person.name) ?? text(person.employee_name) ?? text(person.displayName);
-    if (name) rows.push({ title: name });
+    if (name) {
+      const devices = records(person.devices ?? person.registered_devices);
+      rows.push({
+        title: name,
+        detail: devices.map(device =>
+          [text(device.displayName), text(device.availability)].filter(Boolean).join(' · ')
+        ).filter(Boolean).join(' / ') || shortText(person.description),
+      });
+    }
   }
   const task = record(data?.task);
   if (task) rows.push({ title: taskTitle(task), detail: taskSummary(task) });
@@ -200,10 +210,10 @@ export function EmployeeActionPreview({
   return (
     <section aria-label="Employee result" className="min-w-0 space-y-1 text-[10px] leading-[14px]">
       {rows.map((row, index) => (
-        <div key={index} className="min-w-0 break-words">
-          <p className="font-medium text-foreground">{row.title}</p>
-          {row.detail ? <p className="text-muted-foreground">{row.detail}</p> : null}
-        </div>
+        <TaskActivityCard key={index} icon={Users} navigation={null}>
+          <p className="break-words text-[11px] font-semibold text-foreground">{row.title}</p>
+          {row.detail ? <p className="mt-1 break-words text-muted-foreground">{row.detail}</p> : null}
+        </TaskActivityCard>
       ))}
       {summary ? <p className="break-words text-muted-foreground">{summary}</p> : null}
       {!rows.length && !summary ? (
@@ -214,6 +224,14 @@ export function EmployeeActionPreview({
               : 'Employee result details unavailable.')}
         </p>
       ) : null}
+      {records(data?.unavailable_devices).map((device, index) => (
+        <TaskActivityCard key={`unavailable-${index}`} icon={Users} navigation={null}>
+          <p className="break-words text-[11px] font-semibold">
+            {text(device.device_name) ?? 'Computer unavailable'}
+          </p>
+          <p className="mt-1 text-muted-foreground">Connection unavailable. Some results could not be retrieved.</p>
+        </TaskActivityCard>
+      ))}
       {partial && !chatResultsIncomplete ? (
         <p className="text-muted-foreground">Partial results; some employees are unavailable.</p>
       ) : null}

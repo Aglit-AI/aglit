@@ -159,13 +159,13 @@ function EmployeeCard({
     relationship === 'Direct report' ? 'IC' : relationship,
     workload.active !== null
       ? `${workload.active} running ${workload.active === 1 ? 'task' : 'tasks'}`
-      : 'workload unknown',
-    `${workload.queued ?? 'unknown'} queued`,
-    `${workload.paused ?? 'unknown'} paused`,
-    deviceList ? `has ${deviceList}` : 'devices unknown',
-    `CPU ${percent(device?.cpu_percent)}`,
-    `memory ${percent(device?.memory_percent)}`,
-  ].join(', ');
+      : null,
+    workload.queued !== null ? `${workload.queued} queued` : null,
+    workload.paused !== null ? `${workload.paused} paused` : null,
+    deviceList,
+    measured ? `CPU ${percent(device?.cpu_percent)}` : null,
+    measured ? `memory ${percent(device?.memory_percent)}` : null,
+  ].filter(Boolean).join(' · ');
   const resourceSummary = [
     `disk ${percent(device?.disk_percent)} (${freeBytes})`,
     `providers ${formatPair(device?.active_provider_count, device?.max_concurrent_providers)}`,
@@ -174,19 +174,19 @@ function EmployeeCard({
     `proxy sockets ${formatPair(device?.proxy_sockets_open, device?.proxy_sockets_max)}`,
   ].join(' · ');
   const observedAt = text(capacity?.observed_at);
-  const measuredAt = text(device?.metrics_captured_at);
   return (
-    <article className="min-w-0 py-1.5 text-[10px] leading-[14px]">
+    <article className="min-w-0 rounded border border-border/70 bg-muted/25 px-2 py-1.5 text-[10px] leading-[14px]">
       <div className="flex min-w-0 items-center gap-1.5">
         <ChatParticipantAvatar name={name} compact />
         <h4 className="min-w-0 break-words text-[11px] font-semibold text-foreground">{name}</h4>
       </div>
       <p className="mt-1 break-words text-muted-foreground">{summary}.</p>
-      <p className="break-words text-muted-foreground">{resourceSummary}.</p>
-      <p className="break-words text-muted-foreground">
-        {available ? 'Snapshot' : 'Snapshot unavailable or stale'}: {observedAt ?? 'unknown'}.{' '}
-        Measured: {measuredAt ?? 'unknown'}.
-      </p>
+      {measured ? <p className="mt-1 break-words text-muted-foreground">{resourceSummary}.</p> : null}
+      {observedAt ? (
+        <p className="mt-1 break-words text-muted-foreground">
+          {available ? 'Current snapshot' : 'Snapshot out of date'}
+        </p>
+      ) : null}
     </article>
   );
 }
@@ -222,7 +222,7 @@ export function EmployeeRosterPreview({
       )}
       {records(roster.unavailable_devices).map((device, index) => (
         <p key={index} className="text-[10px] text-muted-foreground">
-          {text(device.device_name) ?? 'Another computer'}: {text(device.advisory) ?? 'Unavailable'}.
+          {text(device.device_name) ?? 'Another computer'}: connection unavailable.
         </p>
       ))}
       <p className="text-[10px] text-muted-foreground">
