@@ -123,15 +123,28 @@ excluded: participants share the branch state. The engine inventories the
 filesystem rather than using Git's ignore rules. Its own in-flight atomic-write
 temporary files are never published.
 
-An optional JSON `.aglit-config` at the project root declares exclusions. Common
-patterns apply on every OS; platform patterns apply only on that OS during local
-capture, block requests and materialization. Excluding a local build does not
-publish a deletion to other participants. For example:
+An optional `.aglitignore` at the project root declares common exclusions using
+Git ignore syntax, including comments, `!` negation, root-anchored paths,
+directory-only patterns, character classes, escaped characters, `*` and `**`.
+For example:
+
+```gitignore
+# Shared exclusions; keep the portable report
+/coverage/
+build/*
+!build/report.txt
+```
+
+As with Git, an excluded directory must be re-included before a child can be
+re-included. `.gitignore` remains independent and does not control project sync.
+
+Keep OS overrides in optional JSON `.aglit-config`. They apply only on that OS
+during local capture, block requests and materialization. Excluding a local build
+does not publish a deletion to other participants. For example:
 
 ```json
 {
   "sync": {
-    "exclude": ["coverage"],
     "platforms": {
       "darwin": { "exclude": ["build/windows/**"] },
       "win32": { "exclude": ["build/macos/**", "Pods", "DerivedData"] },
@@ -141,14 +154,19 @@ publish a deletion to other participants. For example:
 }
 ```
 
-Patterns use project-relative forward slashes, `*` and `**`. A bare name matches
-at any depth. The supported OS keys are Node's `darwin`, `win32` and `linux`.
-Existing explicit folder exclusion settings are also honored. Neither those
-settings nor a wildcard can exclude root `.git` or `.aglit-config`. The config
-is synchronized first so a new participant applies its own platform policy
-before requesting build payloads. Invalid config or conflicting config versions
-stop that project's content synchronization until corrected; no policy is
-silently discarded. Config is limited to 64 KiB, with 64 patterns per list. Unsafe paths, cross-platform name collisions,
+Patterns use project-relative forward slashes and match case-sensitively. OS
+patterns use the same Git ignore syntax and follow common rules, so later rules
+can override earlier ones. The supported OS keys are Node's `darwin`, `win32`
+and `linux`. Existing explicit folder exclusion settings are also honored before
+the project rules. Move common JSON `sync.exclude` lists into `.aglitignore`.
+Neither exclusion files nor a wildcard can exclude root `.git`, `.aglitignore`
+or `.aglit-config`. Both policy files synchronize first so a new participant
+applies its OS policy before requesting build payloads. Invalid config or
+conflicting policy versions stop that project's content synchronization until
+corrected; no policy is silently discarded. Each policy file is limited to
+64 KiB, with 64 patterns per OS list.
+
+Unsafe paths, cross-platform name collisions,
 external links and non-regular destination files are refused. Source file links
 may be read only inside the selected root; destination links are never followed.
 Source links remain intact when their contents match. A remote edit or deletion
