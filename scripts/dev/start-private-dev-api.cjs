@@ -97,7 +97,7 @@ async function start() {
   const hasSender = settings.GOOGLE_GMAIL_SEND_DELEGATED_USER_EMAIL &&
     (settings.GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_JSON ||
       settings.GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_CLIENT_EMAIL && settings.GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_PRIVATE_KEY);
-  let email, workerEnvFile = envFile;
+  let email, apns, workerEnvFile = envFile;
   const runtimeEnvFiles = new Set();
   if (!hasSender && !(settings.AGLIT_DEV_GMAIL_SEND_URL && settings.AGLIT_DEV_GMAIL_SEND_TOKEN)) {
     try { email = await require('./private-dev-email.cjs').startPrivateDevEmail(); }
@@ -138,8 +138,28 @@ async function start() {
     runtimeEnvFiles.add(workerEnvFile);
   } catch (error) {
     await email?.stop();
+    await apns?.stop();
     for (const file of runtimeEnvFiles) fs.rmSync(file, {force: true});
     throw error;
+  }
+  if (settings.APNS_KEY && settings.APNS_USE_SANDBOX === 'true') {
+    apns = await require('../../packages/public-api/src/server/apns-http2.cjs').startApnsBridge({
+      sandbox: true, bundleId: config.vars.APPLE_BUNDLE_ID,
+    });
+    const directory = path.join(state, 'runtime-push');
+    fs.mkdirSync(directory, {recursive: true, mode: 0o700});
+    const pushDirectory = fs.lstatSync(directory);
+    if (fs.realpathSync(directory) !== directory || !pushDirectory.isDirectory() ||
+        pushDirectory.uid !== process.getuid() || pushDirectory.mode & 0o077) {
+      await apns.stop();
+      throw Error('Private runtime push settings required');
+    }
+    const base = fs.readFileSync(workerEnvFile, 'utf8');
+    workerEnvFile = path.join(directory, '.dev.vars');
+    require('./private-dev-email.cjs').writePrivateFile(workerEnvFile, base + '\n' +
+      Object.entries({AGLIT_DEV_APNS_URL: apns.url, AGLIT_DEV_APNS_TOKEN: apns.token})
+        .map(([key, value]) => `${key}=${JSON.stringify(value)}`).join('\n') + '\n');
+    runtimeEnvFiles.add(workerEnvFile);
   }
   const worker = spawn(process.execPath, [cli, 'dev', '--local', '--config', configFile,
     '--ip', '127.0.0.1', '--port', '58887', '--inspector-port', '58886',
