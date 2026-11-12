@@ -28,7 +28,10 @@ function start(){
   if(mode==='hmr'){
   try{
    const upstream=await fetch('http://127.0.0.1:58884/remote-access/index.html',{
-    headers:{accept:'text/html'},signal:AbortSignal.timeout(2500),
+    // Cold source graphs take longer than the readiness probe. Leave margin
+    // inside the Worker's 60-second template deadline instead of rejecting a
+    // healthy cold start after 2.5 seconds.
+    headers:{accept:'text/html'},signal:AbortSignal.timeout(45000),
    });
    if(!upstream.ok)throw Error('Vite document unavailable');
    const html=await upstream.text();

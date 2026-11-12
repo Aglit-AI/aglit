@@ -13,9 +13,12 @@ async function check(){
  const results=await Promise.all(probes.map(async([service,url,expected])=>{
   const start=Date.now();try{const response=await fetch(url,{signal:AbortSignal.timeout(8000)});const body=await response.text();
    let ok=response.status===expected;
-   if(service==='privateUI')ok=ok&&body.includes('/remote-access/assets/')&&!body.includes('/src/main.tsx')&&!body.includes('aglit-development-update');
+   if(service==='privateUI')ok=ok&&body.includes('id="root"')&&
+    (body.includes('/remote-access/assets/')||body.includes('/remote-access/src/main.tsx'))&&!body.includes('aglit-development-update');
    if(service==='metro')ok=ok&&body.trim()==='packager-status:running';
-   if(service==='renderer')ok=ok&&JSON.parse(body).lastGoodAvailable===true;
+   if(service==='renderer'){const health=JSON.parse(body);ok=ok&&
+    (health.rendererMode==='hmr'?health.sourceReady===true:health.lastGoodAvailable===true);}
+   if(service==='worker'){const health=JSON.parse(body);ok=ok&&health.status==='healthy'&&health.environment==='development';}
    return {service,ok,status:response.status,ms:Date.now()-start};
   }catch(error){return {service,ok:false,error:error.name,ms:Date.now()-start};}
  }));
