@@ -30,6 +30,7 @@ export type NativeSessionHistoryScope = {
 
 export interface NativeHistoryRuntimeBindings {
   resolveTaskCreationActor?: ChatHistoryRuntimeBindings['resolveTaskCreationActor'];
+  getTaskTitle?(taskId: string): Promise<string | undefined>;
   getUserDataPath(): string;
   getBundledPythonHomePath(): string | null | undefined;
   getHistoryConverterRoot(): string;
@@ -609,6 +610,15 @@ async function prepareNativeSessionHistory(storage: FileStorageManager, employee
 /** Native Codex is the catalogue. Session metadata only admits the original
  * homes and enriches labels; absence from Aglit's transcript cache never filters
  * a native thread. Each employee endpoint is already independently authorized. */
+async function withLinkedTaskTitle(conversation: any): Promise<any> {
+  const taskId = conversation.taskId || conversation.sessionContext?.taskId;
+  if (typeof taskId !== 'string' || !taskId.trim() || !bindings.getTaskTitle) return conversation;
+  const title = (await bindings.getTaskTitle(taskId).catch(() => undefined))?.trim();
+  if (!title) return conversation;
+  return { ...conversation, title, sessionContext: { ...conversation.sessionContext,
+    taskTitle: title, titleSource: 'explicit' } };
+}
+
 async function listNativeEmployeeConversations(storage: FileStorageManager, employeeId: string,
   options: { limit: number; offset: number; signal?: AbortSignal; searchTerm?: string; allowPartial?: boolean; canReadSession?: (sessionId: string, employeeId: string) => boolean }): Promise<{ conversations: any[]; totalCount: number; totalCountExact: boolean; hasMore: boolean; partial: boolean; lastScanTime: Date }> {
   if (!safeId(employeeId) || !Number.isInteger(options.offset) || options.offset < 0 ||
@@ -723,6 +733,7 @@ async function listNativeEmployeeConversations(storage: FileStorageManager, empl
   for (const summary of conversations) {
     const entry = pageBindings.get(summary.id)!;
     await persistNativeSessionHistory(storage, entry.scope, entry.binding, entry.select);
+    Object.assign(summary, await withLinkedTaskTitle(summary));
   }
   return { conversations, totalCount: sorted.length,
     totalCountExact: !nativeHasMore && failures.length === 0, partial: failures.length > 0,
@@ -739,7 +750,7 @@ async function hydrateNativeConversation(storage: FileStorageManager, conversati
   if (readOnly) conversation = { id: conversation.id, employeeId: conversation.employeeId,
     agentName: conversation.agentName, title: conversation.title, messages: [], toolExecutions: [],
     sessionContext: { deviceId: scope.originalDeviceId } };
-  return withNativeSessionHistory(scope, async (history, owner) => {
+  const hydrated = await withNativeSessionHistory(scope, async (history, owner) => {
     if (!options.includeMessages) {
       const result = await owner.request('thread/read', { threadId: binding.threadId, includeTurns: false });
       if (result?.thread?.id !== binding.threadId) throw Error('Native chat identity changed');
@@ -791,6 +802,7 @@ async function hydrateNativeConversation(storage: FileStorageManager, conversati
       nextMessageCursor: read.nextCursor,
     } };
   });
+  return withLinkedTaskTitle(hydrated);
 }
 
 return { prepareNativeHistoryExecutionHome, admitNativeSessionHistory, closeColdNativeHistoryReaders, nativeHistoryExecutable, withNativeSessionHistory, persistNativeSessionHistory, isNativeHistoryDeliveryTarget, resolveNativeSessionHistory, resolveNativeChatPresentationScope, prepareNativeSessionHistory, listNativeEmployeeConversations, hydrateNativeConversation };
