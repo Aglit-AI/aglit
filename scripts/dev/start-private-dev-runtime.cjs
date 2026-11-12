@@ -26,6 +26,8 @@ const origins = privateDevOrigins({
 });
 Object.assign(environment, {
   PUBLIC_API_URL: origins.appOrigin,
+  AGLIT_PUBLIC_API_URL: origins.appOrigin,
+  AGLIT_PUBLIC_API_BASE_URL: origins.appOrigin,
   AGLIT_DEV_PUBLIC_API_BASE_URL: origins.appOrigin,
   AGLIT_REMOTE_DOMAIN: origins.domainRoot,
   AGLIT_REMOTE_APP_HOST: origins.appHost,
