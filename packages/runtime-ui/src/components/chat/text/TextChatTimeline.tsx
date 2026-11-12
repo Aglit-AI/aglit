@@ -3941,6 +3941,16 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     trackTimelineEvent,
     pauseTimelineFollowing,
   ]);
+  const requestOlderHistoryAtStart = useCallback(() => {
+    if (
+      !effectiveHasOlderHistory || !canRequestOlderHistory ||
+      effectiveLoadingOlderHistory || olderHistoryLoadPendingRef.current
+    ) return;
+    olderHistoryLoadPendingRef.current = true;
+    void handleLoadOlderHistory();
+  }, [effectiveHasOlderHistory, canRequestOlderHistory, effectiveLoadingOlderHistory,
+    handleLoadOlderHistory]);
+
   const handleStreamPreviewOpen = useCallback(
     (streamId: string, frameTimestamp?: number | null) => {
       if (!streamId) {
@@ -4482,7 +4492,8 @@ export const TextChatTimeline = memo(function TextChatTimeline({
               event.currentTarget.clientHeight
             ),
             cancelSmoothTimelineScroll,
-            pauseTimelineFollowing
+            pauseTimelineFollowing,
+            requestOlderHistoryAtStart
           );
         }}
         onTouchStartCapture={event => {
@@ -4500,7 +4511,8 @@ export const TextChatTimeline = memo(function TextChatTimeline({
               scrollContainerRef.current,
               timelineTouchYRef.current - y,
               cancelSmoothTimelineScroll,
-              pauseTimelineFollowing
+              pauseTimelineFollowing,
+              requestOlderHistoryAtStart
             );
           }
           timelineTouchYRef.current = y ?? null;
@@ -4526,7 +4538,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
                   void handleLoadOlderHistory();
                 }}
                 disabled={effectiveLoadingOlderHistory}
-                className="rounded-full border border-slate-700/80 bg-slate-900/70 px-3 py-1 text-xs font-medium text-slate-300 transition hover:border-slate-500 hover:text-white disabled:cursor-wait disabled:opacity-70"
+                className="px-2 py-1 text-xs text-slate-400 transition hover:text-slate-200 hover:underline focus-visible:underline disabled:cursor-wait disabled:opacity-70"
               >
                 {effectiveLoadingOlderHistory
                   ? t('chat.timeline.loadingOlderHistory')
