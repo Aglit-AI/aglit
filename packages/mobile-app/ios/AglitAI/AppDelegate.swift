@@ -28,7 +28,6 @@ public class AppDelegate: ExpoAppDelegate {
 #endif
 
     FirebaseApp.configure()
-    NotificationCenterManager.shared.addDelegate(AglitNotificationActionExecutor.shared)
     let notificationDelegate = AglitForegroundNotificationDelegate(downstream: NotificationCenterManager.shared)
     foregroundNotificationDelegate = notificationDelegate
     AglitForegroundNotificationPresenter.shared.revoke()
@@ -97,22 +96,6 @@ public class AppDelegate: ExpoAppDelegate {
     supportedInterfaceOrientationsFor window: UIWindow?
   ) -> UIInterfaceOrientationMask {
     AppDelegate.orientationLock
-  }
-}
-
-private final class AglitNotificationActionExecutor: NotificationDelegate {
-  static let shared = AglitNotificationActionExecutor()
-
-  private let retiredActions: Set<String> = [
-    "reply", "approve", "reject", "add_todo", "reopen_todo", "send_clarification"
-  ]
-
-  func didReceive(_ response: UNNotificationResponse, completionHandler completion: @escaping () -> Void) -> Bool {
-    guard retiredActions.contains(response.actionIdentifier) else { return false }
-    // Old delivered notifications may still carry native action buttons. The
-    // direct capability endpoint is retired; consume the tap without sending.
-    completion()
-    return true
   }
 }
 

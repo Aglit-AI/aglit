@@ -288,24 +288,3 @@ export function buildMobileNotificationResponseKey(
       : 'default';
   return `${identifier.trim()}:${actionIdentifier}`;
 }
-
-const IOS_NATIVE_NOTIFICATION_ACTIONS = new Set([
-  'reply',
-  'approve',
-  'reject',
-  'add_todo',
-  'reopen_todo',
-  'send_clarification',
-]);
-
-/**
- * iOS executes background notification actions in AppDelegate so they can finish even when the
- * React Native runtime is suspended. Expo also emits those responses to JavaScript; treating that
- * duplicate delivery as navigation can incorrectly replace the current route with a new chat.
- */
-export function isNativeHandledNotificationAction(
-  platform: string,
-  actionIdentifier?: string | null
-): boolean {
-  return platform === 'ios' && IOS_NATIVE_NOTIFICATION_ACTIONS.has(actionIdentifier?.trim() ?? '');
-}
