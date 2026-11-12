@@ -52,8 +52,8 @@ beforeEach(() => {
   });
 });
 
-it("restores only the newest ten cross-device windows and keeps their exact owners", () => {
-  const saved = Array.from({ length: 14 }, (_, index) => descriptor(index));
+it("restores only the newest fifty cross-device windows and keeps their exact owners", () => {
+  const saved = Array.from({ length: 54 }, (_, index) => descriptor(index));
   window.localStorage.setItem(dockKey(ACCOUNT), JSON.stringify(saved));
 
   useWebChatDockStore.getState().setAccountScope(ACCOUNT);
@@ -63,13 +63,13 @@ it("restores only the newest ten cross-device windows and keeps their exact owne
     saved.slice(-MAX_OPEN_DOCK_CHATS).map((chat) => chat.sessionId),
   );
   expect(restored.at(-1)).toMatchObject({
-    sessionId: "session-13",
+    sessionId: "session-53",
     employeeId: "aglit-miki-agent",
     deviceId: "miki-device",
   });
   expect(
     JSON.parse(window.localStorage.getItem(dockKey(ACCOUNT)) || "[]"),
-  ).toHaveLength(10);
+  ).toHaveLength(50);
 });
 
 it("bounds new windows without carrying them into another account", () => {
@@ -81,7 +81,8 @@ it("bounds new windows without carrying them into another account", () => {
         descriptor(index),
       ),
     );
-  useWebChatDockStore.getState().openChat(descriptor(10));
+  expect(useWebChatDockStore.getState().chats).toHaveLength(50);
+  useWebChatDockStore.getState().openChat(descriptor(50));
   expect(
     useWebChatDockStore.getState().chats.map((chat) => chat.sessionId),
   ).toEqual(
@@ -91,14 +92,14 @@ it("bounds new windows without carrying them into another account", () => {
     ),
   );
   expect(useWebChatDockStore.getState().chatRevealRequest?.identityKey).toBe(
-    miniChatIdentityKey(descriptor(10)),
+    miniChatIdentityKey(descriptor(50)),
   );
 
   useWebChatDockStore.getState().setAccountScope(OTHER_ACCOUNT);
   expect(useWebChatDockStore.getState().chats).toEqual([]);
   useWebChatDockStore.getState().setAccountScope(ACCOUNT);
   expect(useWebChatDockStore.getState().chats.at(-1)).toMatchObject(
-    descriptor(10),
+    descriptor(50),
   );
 });
 

@@ -17,7 +17,7 @@ import {
 const STORAGE_KEY_PREFIX = 'aglit:web-chat-dock:v2:';
 const ATTENTION_STATE_STORAGE_KEY_PREFIX = 'aglit:web-chat-dock-attention:v2:';
 const MAX_ATTENTION_RECEIPTS = 128;
-export const MAX_OPEN_DOCK_CHATS = 10;
+export const MAX_OPEN_DOCK_CHATS = 50;
 
 export type MiniChatParticipant = {
   id: string;
