@@ -205,7 +205,7 @@ export function ApprovalOversightDialog({
                   })}
 
             </div>
-            {rows.length === 0 && <p>No pending approvals in inspected chats.</p>}
+            {rows.length === 0 && <p>No approvals loaded. Refresh or inspect more chats.</p>}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <button
                 className={button}
@@ -270,7 +270,7 @@ export function ApprovalOversightDialog({
             aria-labelledby="oversight-clarifications-tab"
             className="space-y-3"
           >
-            {questions.length === 0 && <p>No clarification needed in inspected chats.</p>}
+            {questions.length === 0 && <p>No questions loaded. Refresh or inspect more chats.</p>}
             {questions.map(row => (
               <article
                 key={oversightKey(row)}
