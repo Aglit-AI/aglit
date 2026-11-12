@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash, createPublicKey } from 'node:crypto';
 import { container } from 'tsyringe';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { EmployeeManagementService } from '../agent/employee-management-service';
@@ -43,7 +43,7 @@ async function request(storage: FileStorageManager, device: Device, employeeId: 
   return value as Record<string, any>;
 }
 /** Device inventory supplies routing; the existing paired, signed private channel supplies authority. */
-export async function privateEmployeeRoster(storage: FileStorageManager, context: ToolExecutionContext) {
+export async function privateEmployeeRoster(storage: FileStorageManager, context: ToolExecutionContext, enrolledTeam?: EnrollmentTeam) {
   if (!context.employeeId) throw Error('Original employee session required');
   const ownDevice = getLocalSessionDeviceId();
   const local = await container.resolve(EmployeeManagementService).getAgent(context.employeeId, { skipProviderHydration: true });
@@ -53,8 +53,11 @@ export async function privateEmployeeRoster(storage: FileStorageManager, context
   let devices: Device[];
   let team: EnrollmentTeam | null;
   try {
-    const enrolled = await privateEmployeeDevices(storage);
-    team = await personalDeviceEnrollmentTeam(storage, ownDevice, enrolled);
+    const enrolled = enrolledTeam ? enrolledTeam.computers.map(peer => ({
+      deviceId: peer.deviceId, publicKeyFingerprint: createHash('sha256')
+        .update(createPublicKey(peer.publicKey).export({type:'spki',format:'der'})).digest('hex'),
+    })) : await privateEmployeeDevices(storage);
+    team = enrolledTeam ?? await personalDeviceEnrollmentTeam(storage, ownDevice, enrolled);
     devices = enrolled.filter(d => d.deviceId !== ownDevice);
   }
   catch (error) {
@@ -79,12 +82,12 @@ export async function privateEmployeeRoster(storage: FileStorageManager, context
   return { employees, unavailable };
 }
 export async function executePrivateEmployeeTool(storage: FileStorageManager, employee: PrivateEmployee,
-  name: string, args: Record<string, unknown>, context: ToolExecutionContext) {
+  name: string, args: Record<string, unknown>, context: ToolExecutionContext, team?: EnrollmentTeam) {
   if (employee.local || !employee.fingerprint) throw Error('A remote private employee is required');
   const reply = await request(storage, { deviceId: employee.deviceId, publicKeyFingerprint: employee.fingerprint },
     employee.employeeId, 'executeAgentTool', { jsonrpc: '2.0', id: randomUUID(), method: 'tools/call',
       params: { name, arguments: { ...args, x_aglit_ai_tool_reason: args.x_aglit_ai_tool_reason ??
-        `Run ${name} for the requested cross-employee operation` } } }, context.abortSignal);
+        `Run ${name} for the requested cross-employee operation` } } }, context.abortSignal, team);
   if (reply.error) throw Error(typeof reply.error.message === 'string' ? reply.error.message : 'Private employee tool failed');
   const result = reply.result ?? reply;
   if (!Array.isArray(result.content)) throw Error('Invalid private employee tool response');

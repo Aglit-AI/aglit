@@ -3,6 +3,9 @@ import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversation
 import { container } from 'tsyringe';
 import { normalizeRegisteredDeviceCatalog } from '@aglit-ai/types/device-registration';
 import { FileStorageManager } from '../../../../core/file-storage-manager';
+import { isDeviceCredentialService, readLocalSharedDeviceCredential, readTeamDeviceCredential,
+  shareKeychainDeviceCredential, type DeviceCredentialService } from '../../../../devices/team-device-credentials';
+import { currentEnrollmentTeam } from '../../../../remote/team-enrollment-trust';
 import {
   resolveEmployeeDeviceInventory,
   selectEmployeeInventoryAssignments,
@@ -197,7 +200,9 @@ const readManagedIosPasscode = async (
     await local.scope.assertCurrent();
     return { username: device.displayName, password: envPasscode, source: 'environment' };
   }
-  return null;
+  const shared = await readTeamDeviceCredential(storage, context, 'phone-passcode');
+  await local.scope.assertCurrent();
+  return shared ? { username: device.displayName, ...shared } : null;
 };
 
 const readManagedCredential = (
@@ -276,7 +281,7 @@ const readManagedCredential = (
 };
 
 /** System credentials belong only to the executing employee's local VM. */
-export const readManagedSystemCredential = async (
+const readLocalManagedSystemCredential = async (
   requestedUsername: string | null,
   context?: ToolExecutionContext
 ): Promise<{ username: string; password: string; source: string } | null> => {
@@ -306,6 +311,37 @@ export const readManagedSystemCredential = async (
   await local.scope.assertCurrent();
   return { ...matches[0], source: `managed-device-system:${deviceId}` };
 };
+
+/** Explicit team defaults still resolve only the executing OS account. Native
+ * prompt callers use this same path; sharing never selects another computer. */
+export const readManagedSystemCredential = async (
+  requestedUsername: string | null, context?: ToolExecutionContext
+): Promise<{ username: string; password: string; source: string } | null> => {
+  const localCredential = await readLocalManagedSystemCredential(requestedUsername, context);
+  if (localCredential) return localCredential;
+  if (!context?.employeeId || !context.sessionId) return null;
+  const username = os.userInfo().username;
+  if (requestedUsername && requestedUsername !== username) return null;
+  const storage = container.resolve(FileStorageManager);
+  const local = await customerPhoneScope(storage, context.employeeId);
+  if (!local) return null;
+  const shared = await readTeamDeviceCredential(storage, context, 'system');
+  await local.scope.assertCurrent();
+  return shared ? { username, ...shared } : null;
+};
+
+async function readAssignedPhoneDefault(username: string | null, context: ToolExecutionContext) {
+  const storage = container.resolve(FileStorageManager);
+  const local = await customerPhoneScope(storage, context.employeeId!);
+  if (!local) return null;
+  const inventory = resolveEmployeeDeviceInventory(local.registry, local.assignments, local.scope);
+  const phones = inventory.devices.filter(device => ['ios', 'android'].includes(device.platform) &&
+    (!username || device.deviceId === username || device.displayName === username));
+  if (phones.length !== 1) return null;
+  const shared = await readTeamDeviceCredential(storage, context, 'phone-passcode');
+  await local.scope.assertCurrent();
+  return shared ? { username: phones[0].deviceId, ...shared } : null;
+}
 
 const readEnvCredential = (
   website: string,
@@ -342,24 +378,78 @@ export class PasswordsTool extends BaseTool {
   }
 
   get isReadOnly(): string[] {
-    return ['get'];
+    return ['get', 'get_shared'];
   }
 
   async execute(
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    const permittedKeys = new Set(['action', 'website', 'username',
+    const permittedKeys = new Set(['action', 'website', 'username', 'keychain_item', 'keychain_account', 'team_id',
       'x_aglit_ai_tool_reason', 'x_aglit_ai_risk_score', 'x_aglit_ai_approval_request',
       'x_aglit_ai_final_response', 'x_aglit_ai_tool_approval_image']);
     if (!args || typeof args !== 'object' || Array.isArray(args) ||
         Object.keys(args).some(key => !permittedKeys.has(key)) ||
-        (args.action !== undefined && args.action !== 'get') ||
+        (args.action !== undefined && !['get', 'share_keychain', 'get_shared'].includes(args.action)) ||
         (args.website !== undefined && typeof args.website !== 'string') ||
         (args.username !== undefined && typeof args.username !== 'string')) {
       return this.createErrorResult('Invalid password tool input');
     }
     const website = normalizeWebsite(args.website);
+    const action = args.action ?? 'get';
+    const item = toNonEmptyString(args.keychain_item), account = toNonEmptyString(args.keychain_account);
+    const teamId = toNonEmptyString(args.team_id);
+    if ((action === 'share_keychain' && (!isDeviceCredentialService(website) || !item || !account ||
+          item.length > 300 || account.length > 300 || args.username !== undefined || args.team_id !== undefined)) ||
+        (action === 'get_shared' && (!isDeviceCredentialService(website) || !teamId || teamId.length > 255 || args.username !== undefined)) ||
+        (action !== 'share_keychain' && (args.keychain_item !== undefined || args.keychain_account !== undefined)) ||
+        (action !== 'get_shared' && args.team_id !== undefined)) return this.createErrorResult('Invalid password tool input');
+    if (action !== 'get') {
+      if (!context?.employeeId || !context.sessionId) return this.createErrorResult('Original employee session required');
+      const storage = container.resolve(FileStorageManager);
+      try {
+        if (action === 'share_keychain') {
+          const sharing = await shareKeychainDeviceCredential(storage, context, website as DeviceCredentialService, item!, account!);
+          const result = { success: true, website, username: '', ...sharing };
+          return { content: [{type:'text', text:JSON.stringify(result)}], isError:false,
+            _meta:{toolName:this.name,result} };
+        }
+        const credential = await readLocalSharedDeviceCredential(storage, context, website as DeviceCredentialService, teamId!);
+        const result = credential ? { success:true, website, username:'', ...credential,
+          team_id:teamId, source_device_id:getLocalSessionDeviceId() } :
+          {success:false, website, username:'', reason:'credential_not_configured'};
+        return {content:[{type:'text',text:passwordResultText(result)}],isError:false,
+          _meta:{toolName:this.name,...(credential?{sensitive:true}:{}),result}};
+      } catch {
+        return this.createErrorResult('Shared credential unavailable. Check the original Keychain prompt, team enrollment and source connection.');
+      }
+    }
+    if (website === 'phone-passcode' || website === 'windows-pin' || website === 'chrome-remote-desktop') {
+      if (!context?.employeeId || !context.sessionId) return this.createErrorResult('Original employee session required');
+      const storage = container.resolve(FileStorageManager);
+      const username = toNonEmptyString(args.username);
+      let credential: {username:string;password:string;source:string} | null = null;
+      try {
+        if (website === 'phone-passcode') credential = await readAssignedPhoneDefault(username, context);
+        else if (website === 'windows-pin') {
+          const currentUsername = os.userInfo().username;
+          if (process.platform === 'win32' && (!username || username === currentUsername)) {
+            const shared = await readTeamDeviceCredential(storage, context, website);
+            if (shared) credential = {username:currentUsername,...shared};
+          }
+        } else if (username) {
+          const team = await currentEnrollmentTeam(storage, getLocalSessionDeviceId(), true);
+          if (team?.computers.some(peer => peer.deviceId === username)) {
+            const shared = await readTeamDeviceCredential(storage, context, website);
+            if (shared) credential = {username,...shared};
+          }
+        }
+      } catch { return this.createErrorResult('Shared credential source unavailable. Check its existing team pairing and connection.'); }
+      const result = credential ? {success:true,website,...credential} :
+        {success:false,website,username:username??'',reason:'credential_not_configured'};
+      return {content:[{type:'text',text:passwordResultText(result)}],isError:false,
+        _meta:{toolName:this.name,...(credential?{sensitive:true}:{}),result}};
+    }
     if (website === 'system') {
       const credential = await readManagedSystemCredential(toNonEmptyString(args.username), context);
       const result = credential
