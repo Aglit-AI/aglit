@@ -141,6 +141,19 @@ test('superseded Pipeline export retires only after TestFlight closes and keeps 
  assert.deepEqual(record.publicationJournal,{bytes:original,sha256:crypto.createHash('sha256').update(original).digest('hex')});
  assert.ok(fs.existsSync(rollback.output));
  assert.ok(fs.existsSync(current.output));
+
+ const firstFailure=exportCandidate();
+ writeJournal(firstFailure,{...firstFailure.outcome,phase:'upload-failed-or-uncertain'});
+ const secondFailure=exportCandidate();
+ writeJournal(secondFailure,{...secondFailure.outcome,phase:'upload-command-succeeded'});
+ assert.deepEqual(f.life.retire('staging-ios'),[firstFailure.output]);
+ assert.equal(fs.existsSync(firstFailure.output),false);
+ const failureId=crypto.createHash('sha256').update(firstFailure.output).digest('hex');
+ const failed=JSON.parse(fs.readFileSync(path.join(f.pipeline,'cache/mobile-preparations/staging-ios',failureId+'.json')));
+ assert.equal(JSON.parse(failed.publicationJournal.bytes).phase,'upload-failed-or-uncertain');
+ assert.ok(fs.existsSync(secondFailure.output));
+ assert.ok(fs.existsSync(rollback.output));
+ assert.ok(fs.existsSync(current.output));
 });
 
 test('concurrent registered preparations count before their directories appear',t=>{const f=fixture(t);for(let i=0;i<3;i++)f.life.begin(path.join(f.pipeline,'registered'+i),'staging-ios');assert.throws(()=>f.life.begin(path.join(f.pipeline,'fourth'),'staging-ios'),/pool is full/);});
