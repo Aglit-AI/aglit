@@ -22,8 +22,11 @@ An edit to an exclusive router dependency replaces that registered router and it
 aliases. A dependency shared by several registered routers affects those paths;
 it does not replace unrelated routers. Changes with an unregistered/global
 consumer are deferred for an explicit restart rather than updating some consumers
-and leaving others stale. Service instances, the native container, gateways,
-listeners and unrelated routes are never rebuilt as an automatic fallback.
+and leaving others stale. AIDE has explicit service-method boundaries: its original
+DI tokens, scheduler instance, static locks and stores survive replacement. Async
+calls retain one service-method generation, including calls to another AIDE service.
+Constructor/state-layout changes are rejected. Service instances, the native
+container, gateways, listeners and unrelated routes are never rebuilt as an automatic fallback.
 
 Replacements are serialized. Every affected candidate is built before it is
 published. IPC route registration is transactional with HTTP replacement, and
@@ -53,10 +56,12 @@ native update controls for normal shutdown and verifies the replacement listener
 and original process identity. It preserves the profile, enrollment and accounts.
 Renderer changes continue through Vite without rebuilding the native generation.
 
-Running `scripts/dev/watch-computer-use.cjs` directly without `--reload-native`
-remains observation-only. The normal Dev launcher supplies that option by default (`AGLIT_DEV_RELOAD_NATIVE=0`
-explicitly selects observation-only mode); it is not
-an instruction to enable automatic replacement for installed production apps.
+The managed private Dev launcher leaves native generation replacement off by
+default. Registered routers and AIDE service methods own their affected-module HMR;
+unrelated chat processes and pending approvals do not delay those replacements.
+`AGLIT_DEV_RELOAD_NATIVE=1` or an explicit `--reload-native` invocation selects the
+existing guarded native update path for bootstrap/native changes. It is not an
+instruction to enable automatic replacement for installed production apps.
 
 A long-running `--reload-native` watcher remains armed after each successful
 replacement. Compiled runtime-api Node inputs are mapped to their authored

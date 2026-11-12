@@ -41,5 +41,8 @@ const invokedNodeDirectory=path.isAbsolute(process.argv0)?path.dirname(process.a
 environment.PATH=[invokedNodeDirectory,path.dirname(fs.realpathSync(process.execPath)),path.join(root,'node_modules','.bin'),environment.PATH||process.env.PATH||'/usr/bin:/bin:/usr/sbin:/sbin'].filter(Boolean).join(path.delimiter);
 Object.assign(process.env,environment);
 process.argv=[process.execPath,path.join(__dirname,'watch-computer-use.cjs'),'--root',profileRoot];
-if(process.env.AGLIT_DEV_RELOAD_NATIVE !== '0') process.argv.push('--reload-native');
+// API handlers and registered service methods own HMR. An unrelated chat must
+// never trigger a native rebuild/retirement loop merely because source changed.
+// Native/bootstrap changes use the explicit guarded --reload-native invocation.
+if(process.env.AGLIT_DEV_RELOAD_NATIVE === '1') process.argv.push('--reload-native');
 require('./watch-computer-use.cjs');
