@@ -6,7 +6,7 @@ import type { RemoteAccessRequest } from '../middleware/remote-api-access-securi
 import { isSourceDevelopmentSdkOperator } from '../../source-development-sdk-operator';
 import { isAuthenticatedLocalSdkRequest } from '../services/sdk/local-sdk-authorization';
 import { validateModelOperation } from './model-connections-router';
-import { customerGuestConsoleReceipt } from '../middleware/customer-guest-console-authorization';
+import { customerGuestConsoleReceipt } from '../services/sdk/customer-guest-console-principal';
 import { createAgentDeviceSettingsHandlers } from './agent-device-settings-handlers';
 import { createAgentFolderSyncHandlers } from './agent-folder-sync-handlers';
 import { container } from 'tsyringe';

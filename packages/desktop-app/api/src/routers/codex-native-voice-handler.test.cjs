@@ -2,8 +2,9 @@ const {test}=require('node:test');const assert=require('node:assert/strict');con
 const source=ts.transpileModule(fs.readFileSync(path.join(__dirname,'codex-native-voice-handler.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
 function fixture(authorized=true){const invocations=[],module={exports:{}};const principal={assertCurrent:async()=>{},canReadSession:()=>authorized};
  const imports={
+ '../services/provider/codex-resident-policy':{usesResidentCodexOwner:()=>true},
  '../../source-development-sdk-operator':{isSourceDevelopmentSdkOperator:()=>false},
- '../middleware/customer-guest-console-authorization':{customerGuestConsoleReceipt:()=>principal},
+ '../services/sdk/customer-guest-console-principal':{customerGuestConsoleReceipt:()=>principal},
  '@aglit-ai/runtime-api/node/conversations/canonical-chat-scope':{assertCanonicalChatScope:()=>{}},
  '@aglit-ai/runtime-api/node/conversations/session-config-utils':{getLocalSessionDeviceId:()=> 'original-device'},
  '../services/sdk/local-sdk-authorization':{isAuthenticatedLocalSdkRequest:()=>false},

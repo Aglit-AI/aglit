@@ -4,7 +4,7 @@ import type { RemoteAccessRequest } from '../middleware/remote-api-access-securi
 import type { ToolExecutionContext } from '../services/tool/tool-provider-types';
 import type { CallToolResult } from '@aglit-ai/types';
 import type { ChatMessageAcceptanceReceipt } from '@aglit-ai/types/generated/runtime-api-types';
-import { customerGuestConsoleReceipt } from '../middleware/customer-guest-console-authorization';
+import { customerGuestConsoleReceipt } from '../services/sdk/customer-guest-console-principal';
 import { isAuthenticatedLocalSdkRequest } from '../services/sdk/local-sdk-authorization';
 
 /** The composer uses the canonical chat controller, without granting its AI tool. */

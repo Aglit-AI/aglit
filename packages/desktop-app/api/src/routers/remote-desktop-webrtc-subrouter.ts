@@ -9,7 +9,7 @@ import { captureRegisteredDeviceScreen } from '../services/devices/registered-de
 import { admitRegisteredDevice } from '../services/devices/registered-device-admission';
 import { container } from 'tsyringe';
 import { registeredDeviceScopeMiddleware, type RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
-import { customerGuestConsoleReceipt } from '../middleware/customer-guest-console-authorization';
+import { customerGuestConsoleReceipt } from '../services/sdk/customer-guest-console-principal';
 import { emitEventToSession } from '../services/chat/chat-orchestrator-service';
 import {
   RemoteDesktopWebRtcService,

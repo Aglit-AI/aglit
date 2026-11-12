@@ -16,7 +16,7 @@ function fixture(){
   '../services/provider/installed-desktop-owner':{},'tsyringe':{},'../services/system-settings-service':{},
   '../services/provider/computer-use-history-owner':{},express:{},
   '@aglit-ai/runtime-api/node/conversations/session-config-utils':{getLocalSessionDeviceId:()=> 'local'},
-  '../middleware/customer-guest-console-authorization':{customerGuestConsoleReceipt:()=>null},
+  '../services/sdk/customer-guest-console-principal':{customerGuestConsoleReceipt:()=>null},
   '../services/devices/folder-sync-service':{folderSync:()=>service},
  };
  const code=transformSync(fs.readFileSync(path.join(__dirname,'agent-folder-sync-handlers.ts'),'utf8'),{loader:'ts',format:'cjs'}).code;

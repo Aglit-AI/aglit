@@ -1,6 +1,6 @@
 import { customerGuestConsoleReceipt } from '../services/sdk/customer-guest-console-principal';
 import { admitCustomerHostPipelineExchange } from './customer-host-pipeline-admission';
-import { admitCustomerGuestConsole, customerGuestConsoleDenialReason, CustomerGuestToolInputError } from './customer-guest-console-authorization';
+import { admitLocalSdkRequestScope } from './local-sdk-request-scope';
 import { admitLocalTerminalOperation, getTerminalOperation } from './terminal-operation-admission';
 import type { NextFunction, Request, Response } from 'express';
 import { container } from 'tsyringe';
@@ -52,7 +52,7 @@ export const runtimeApiAuthorization = (req: Request, res: Response, next: NextF
     if (context === 'remote') { res.status(403).json({ error: 'desktop_agent_settings_required' }); return; }
     requireLocalSdkHttpAuthorization(req, res, error => {
       if (error) { next(error); return; }
-      void admitCustomerGuestConsole(req, res, matched.operationId, matched.params).then(async () => {
+      void admitLocalSdkRequestScope(req, res, matched.operationId, matched.params).then(async () => {
         const owner = customerGuestConsoleReceipt(req);
         if (!owner) throw new Error('Original desktop owner required');
         await owner.assertCurrent();
@@ -112,21 +112,15 @@ export const runtimeApiAuthorization = (req: Request, res: Response, next: NextF
       });
       return;
     }
-    void admitCustomerGuestConsole(req, res, matched.operationId, matched.params).then(() => {
+    void admitLocalSdkRequestScope(req, res, matched.operationId, matched.params).then(() => {
       if (!req.aborted && !res.destroyed && !res.writableEnded) next();
-    }).catch(error => {
-      if (error instanceof CustomerGuestToolInputError) {
-        if (!res.headersSent) res.status(400).json({ error: 'invalid_native_tool_input',
-          details: 'Read p1_system view_action_input_schema for this action, then correct its arguments.' });
-        else res.destroy();
-        return;
-      }
+    }).catch(() => {
       try {
-        console.error('[LocalSDK] Native console scope denied', {
-          operationId: matched.operationId, reason: customerGuestConsoleDenialReason(error),
+        console.error('[LocalSDK] Request identity or record scope denied', {
+          operationId: matched.operationId,
         });
       } catch { /* Diagnostic delivery cannot change the denial. */ }
-      if (!res.headersSent) res.status(403).json({ error: 'customer_guest_console_scope_denied' }); else res.destroy();
+      if (!res.headersSent) res.status(403).json({ error: 'local_sdk_request_scope_denied' }); else res.destroy();
     });
   });
 };
