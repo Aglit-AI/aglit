@@ -32,6 +32,7 @@ export const DEFAULT_USER_NOTIFICATION_PREFERENCES: UserNotificationPreferences 
 
 const client = createDesktopPublicApiClient();
 let cachedPreferences: UserNotificationPreferences | null = null;
+let preferencesRequest: Promise<UserNotificationPreferences> | null = null;
 
 export const cacheUserNotificationPreferences = (
   value: Partial<UserNotificationPreferences> | null | undefined
@@ -47,10 +48,17 @@ export const cacheUserNotificationPreferences = (
 
 export const getUserNotificationPreferences = async (): Promise<UserNotificationPreferences> => {
   if (cachedPreferences) return cachedPreferences;
-  try {
-    const response = await client.invoke('/users/me/push/preferences', {});
-    return cacheUserNotificationPreferences(response?.preferences);
-  } catch {
-    return cacheUserNotificationPreferences(null);
+  if (!preferencesRequest) {
+    preferencesRequest = (async () => {
+      try {
+        const response = await client.invoke('/users/me/push/preferences', {});
+        return cachedPreferences ?? cacheUserNotificationPreferences(response?.preferences);
+      } catch {
+        return cachedPreferences ?? cacheUserNotificationPreferences(null);
+      } finally {
+        preferencesRequest = null;
+      }
+    })();
   }
+  return preferencesRequest;
 };

@@ -113,6 +113,8 @@ interface UseLiveStreamUIResult {
   handleOpenComputer: (options?: {
     auto?: boolean;
     targetSessionId?: string | null;
+    ensureOpen?: boolean;
+    onUnavailable?: () => void;
   }) => Promise<void>;
   handleOpenTerminal: () => Promise<void>;
 }
@@ -1773,13 +1775,19 @@ export function useLiveStreamUI({
   ]);
 
   const handleOpenComputer = useCallback(
-    async (options?: { auto?: boolean; targetSessionId?: string | null }) => {
+    async (options?: {
+      auto?: boolean;
+      targetSessionId?: string | null;
+      ensureOpen?: boolean;
+      onUnavailable?: () => void;
+    }) => {
       const isAutomaticOpen = options?.auto === true;
       const targetSessionId =
         (isResolvedSessionId(options?.targetSessionId) ? options.targetSessionId : null) ??
         resolveResolvedStreamSessionId() ??
         (await ensureSessionForVoice());
       if (!targetSessionId) {
+        options?.onUnavailable?.();
         return;
       }
       const desktopStreamMatchesTarget = desktopStream?.sessionId === targetSessionId;
@@ -1794,7 +1802,7 @@ export function useLiveStreamUI({
           (!activeStreamId && publicSelectedVisualStream?.streamId === desktopStreamId))
       );
 
-      if (desktopStreamIsShowing) {
+      if (desktopStreamIsShowing && !options?.ensureOpen) {
         if (!desktopStreamIsReady) {
           // A placeholder desktop pane is already selected, but the real desktop
           // capture has not started yet. Continue through the startup path.
@@ -1879,6 +1887,7 @@ export function useLiveStreamUI({
           forceHydrateLiveStreams?.(targetSessionId, employeeId ?? null);
         }
         if (!started) {
+          options?.onUnavailable?.();
           pendingDesktopOpenRef.current = false;
           setDesktopStreamPinned(false);
           setPendingPublicPaneStream(null);
@@ -1896,6 +1905,7 @@ export function useLiveStreamUI({
       }
       if (!allowSessionActions) {
         showInfo(streamMessages.desktopAccessUnavailable);
+        options?.onUnavailable?.();
         return;
       }
 
@@ -1917,6 +1927,7 @@ export function useLiveStreamUI({
         openStreamOrQueue(streamId);
       }
       if (!started) {
+        options?.onUnavailable?.();
         pendingDesktopOpenRef.current = false;
         if (pendingDesktopTimeoutRef.current) {
           clearTimeout(pendingDesktopTimeoutRef.current);

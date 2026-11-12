@@ -6903,9 +6903,21 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         );
         if (isDesktopSplitLayout) setIsSplitStreamPaneCollapsed(false);
       };
+      const reconnectDesktop = () => {
+        if (openNativeMobileDesktop(stream)) return;
+        setActivityDialogStream(null);
+        setHasExplicitPublicStreamExpansion(true);
+        onRequestStreamSelect?.();
+        if (isDesktopSplitLayout) setIsSplitStreamPaneCollapsed(false);
+        void handleOpenComputer({
+          targetSessionId,
+          ensureOpen: true,
+          onUnavailable: openAudit,
+        }).catch(openAudit);
+      };
       if (clickAction === 'open-desktop-fullscreen') {
         if (isStreamRunning(stream)) openDesktop(stream);
-        else openAudit();
+        else reconnectDesktop();
         return;
       }
       if (clickAction === 'focus-target') {
@@ -6921,10 +6933,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               desktopStream,
               isCompactViewport: true,
             });
-            if (desktop && (!isPublicLayout || isFreshPublicVisualStream(desktop))) {
+            if (desktop) {
               openDesktop(desktop);
             } else {
-              openAudit();
+              reconnectDesktop();
             }
           },
           onOpenAudit: openAudit,
@@ -6935,9 +6947,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       desktopStream,
       effectiveRemoteDeviceId,
       employeeId,
+      handleOpenComputer,
       handleOpenTerminal,
       isDesktopSplitLayout,
-      isPublicLayout,
+      onRequestStreamSelect,
       openLiveStreamWithTracking,
     ]
   );
