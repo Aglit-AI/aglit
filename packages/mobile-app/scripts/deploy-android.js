@@ -495,19 +495,6 @@ function getCurrentVersion() {
   const packageJson = JSON.parse(fs.readFileSync(PACKAGE_JSON_PATH, 'utf8'));
   return packageJson.version;
 }
-function preserveCdExpoIdentity(version,build){
-  if((process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===undefined&&process.env.AGLIT_MOBILE_PACKAGE_SOURCE_COMMIT===undefined))return {restore(){}};
-  const source=process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT??process.env.AGLIT_MOBILE_PACKAGE_SOURCE_COMMIT,stat=fs.lstatSync(APP_JSON_PATH),original=fs.readFileSync(APP_JSON_PATH);
-  if(!stat.isFile()||stat.isSymbolicLink()||stat.uid!==process.getuid()||!original.equals(execFileSync('git',['show',source+':packages/mobile-app/app.json'],{cwd:repoRoot,timeout:5000,maxBuffer:1048576})))throw new Error('Committed Expo build identity required');
-  const value=JSON.parse(original);value.expo.version=version;value.expo.android.versionCode=build;
-  const expected=Buffer.from(JSON.stringify(value,null,2)+'\n');fs.writeFileSync(APP_JSON_PATH,expected);
-  return {restore(){
-    const current=fs.lstatSync(APP_JSON_PATH),bytes=fs.readFileSync(APP_JSON_PATH);
-    if(!current.isFile()||current.isSymbolicLink()||current.ino!==stat.ino||current.dev!==stat.dev||current.uid!==stat.uid||current.mode!==stat.mode||!bytes.equals(expected)||execFileSync('git',['rev-parse','HEAD'],{cwd:repoRoot,encoding:'utf8',timeout:5000,maxBuffer:65536}).trim()!==source)throw new Error('Expo identity changed outside this build; preserve native evidence');
-    fs.writeFileSync(APP_JSON_PATH,original);
-  }};
-}
-
 function bumpVersion(type = 'patch') {
   log(`Bumping ${type} version...`);
 
@@ -1503,9 +1490,7 @@ async function main() {
       if (!skipClean) {
         cleanBuild();
       }
-      const expoIdentity=preserveCdExpoIdentity(newVersion,newVersionCode);
-      try{artifactPath = buildAPKFlag ? buildAPK({ qaDebugSigning }) : buildAAB();}
-      finally{expoIdentity.restore();}
+      artifactPath = buildAPKFlag ? buildAPK({ qaDebugSigning }) : buildAAB();
       if(freshVersionCode||buildOnly&&!buildAPKFlag){
         const identity=require('./android-package-identity.cjs').readAndroidIdentity(artifactPath);
         if(identity.version!==newVersion||Number(identity.build)!==newVersionCode)throw new Error('Built AAB differs from its admitted native version');
