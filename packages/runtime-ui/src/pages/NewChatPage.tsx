@@ -90,6 +90,7 @@ import { RecentConversationsPanel } from '../components/RecentConversationsPanel
 import { deriveQueuedTodoPendingCount } from '../components/chat/dialog/todoPendingCount';
 import { chatPresentationTransitionName } from '../components/chat/multi-chat/chatPresentationTransition';
 import { NewChatComposer } from '../components/chat/new-chat/NewChatComposer';
+import { MovableNewChatGroup } from '../components/chat/new-chat/MovableNewChatGroup';
 import { NewChatProjectCard } from '../components/chat/new-chat/NewChatProjectCard';
 import { useNewChatProjectDirectory } from '../components/chat/new-chat/useNewChatProjectDirectory';
 import {
@@ -5371,7 +5372,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                       while using the shortcut.
                     </p>
                   ) : null}
-                  <div className="aglit-new-chat-composer-surface pointer-events-auto mx-auto w-full max-w-[960px]">
+                  <MovableNewChatGroup>
                     <NewChatProjectCard
                       deviceSelectorHostRef={setDeviceSelectorHost}
                       key={projectScopeKey}
@@ -5411,7 +5412,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                       voiceAvailable={composerVoiceAvailable}
                       autoFocus={isChatPageActive && !chatsDrawerOpen && !rightChatPanelOpen && !projectPickerOpen}
                     />
-                  </div>
+                  </MovableNewChatGroup>
                 </div>
               ) : null}
 
