@@ -12,10 +12,10 @@ async function start() {
   fs.mkdirSync(output, {recursive:true, mode:0o700});
   if (fs.realpathSync(output) !== output) throw Error('Canonical private renderer output required');
   Object.assign(process.env, {NODE_ENV:'production', AGLIT_VITE_MAIN_ENTRY_ONLY:'1',
-    AGLIT_VITE_BUILD_OUT_DIR:path.join(output,'dist'), PUBLIC_API_URL:'https://console.aglit.app/api',
+    AGLIT_VITE_BUILD_OUT_DIR:path.join(output,'dist'), PUBLIC_API_URL:'https://dev.aglit.ai/api',
     AGLIT_LOCAL_PUBLIC_API_ORIGIN:'http://127.0.0.1:58887', AGLIT_PUBLIC_API_PROXY_TARGET:'local',
     AGLIT_LOCAL_DEV_BUILD:'1', SERVER_PORT:'58817', AGLIT_DEV_SERVER_PORT:'58817', REMOTE_ACCESS_SERVER_PORT:'58818',
-    VITE_PUBLIC_API_BASE_URL:'https://console.aglit.app/api', VITE_PUBLIC_CHAT_BASE_URL:'https://console.aglit.app'});
+    VITE_PUBLIC_API_BASE_URL:'https://dev.aglit.ai/api', VITE_PUBLIC_CHAT_BASE_URL:'https://dev.aglit.ai'});
   const {build, loadConfigFromFile, mergeConfig} = await import('vite');
   const packageRoot=path.join(root,'packages/desktop-app');
   const loaded=await loadConfigFromFile({command:'build',mode:'production'},path.join(packageRoot,'vite.config.ts'),undefined,'warn');
@@ -45,8 +45,8 @@ async function start() {
   const config=mergeConfig(loaded.config,{configFile:false,envDir:false,root:packageRoot,base:'/remote-access/',
     plugins:[reloadPlugin],build:{outDir:path.join(output,'dist'),assetsDir:'assets/runtime-v2',rollupOptions:{output:{entryFileNames:'assets/runtime-v2/[hash].js',chunkFileNames:'assets/runtime-v2/[hash].js',assetFileNames:'assets/runtime-v2/[hash][extname]'}},emptyOutDir:false,watch:{}},
     define:{__AGLIT_HOSTED_LOCAL_APP__:'true',
-      'import.meta.env.VITE_PUBLIC_API_BASE_URL':JSON.stringify('https://console.aglit.app/api'),
-      'import.meta.env.VITE_PUBLIC_CHAT_BASE_URL':JSON.stringify('https://console.aglit.app')},
+      'import.meta.env.VITE_PUBLIC_API_BASE_URL':JSON.stringify('https://dev.aglit.ai/api'),
+      'import.meta.env.VITE_PUBLIC_CHAT_BASE_URL':JSON.stringify('https://dev.aglit.ai')},
     preview:{host:'127.0.0.1',port:58885}});
   status('building');
   const watcher=await build(config);
