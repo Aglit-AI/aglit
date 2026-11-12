@@ -25,7 +25,7 @@ export function parsePipelineNativeAdmission(value: unknown): PipelineNativeAdmi
   return value as unknown as PipelineNativeAdmission;
 }
 export function parsePipelineNativeReceiptRead(value: unknown): PipelineNativeReceiptRead {
-  const lookup = value && typeof value === 'object' && Object.hasOwn(value, 'sourceAttemptId');
+  const lookup = value && typeof value === 'object' && Object.prototype.hasOwnProperty.call(value, 'sourceAttemptId');
   exact(value, lookup ? ['authorizationId', 'runId', 'nodeKey', 'sourceAttemptId'] : ['authorizationId', 'receiptId']);
   if (!uuid.test(String(value.authorizationId)) || (lookup
     ? !uuid.test(String(value.runId)) || !uuid.test(String(value.sourceAttemptId)) || !/^[a-z0-9][a-z0-9-]{0,63}(?:\/[a-z0-9][a-z0-9-]{0,63}){0,8}$/.test(String(value.nodeKey))
