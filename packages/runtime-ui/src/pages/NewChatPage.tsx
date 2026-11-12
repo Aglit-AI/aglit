@@ -5438,10 +5438,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
                   </button>
                 ) : null}
                 {activeChatSessionId ? (
-                  <React.Suspense fallback={localSubmittedTurn ? <NewChatSubmissionPreview submission={localSubmittedTurn} /> : pendingSubmission ? <NewChatSubmissionPreview submission={pendingSubmission} /> : null}><RemoteChatPage
+                  <React.Suspense fallback={localSubmittedTurn ? <NewChatSubmissionPreview submission={localSubmittedTurn} additionalStreamPreview={compactDesktopPreview} /> : pendingSubmission ? <NewChatSubmissionPreview submission={pendingSubmission} additionalStreamPreview={compactDesktopPreview} /> : null}><RemoteChatPage
                     key={activeChatIdentityKey}
                     localSubmissionPreview={localSubmittedTurn ? (
-                      <NewChatSubmissionPreview submission={localSubmittedTurn} />
+                      <NewChatSubmissionPreview submission={localSubmittedTurn} additionalStreamPreview={compactDesktopPreview} />
                     ) : undefined}
                     onLocalSubmissionResolved={localSubmittedTurn
                       ? () => {
@@ -5467,7 +5467,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                     onEmbeddedClose={closeActiveChatPanel}
                   /></React.Suspense>
                 ) : pendingSubmission && !pendingSubmission.windowed ? (
-                  <NewChatSubmissionPreview submission={pendingSubmission} />
+                  <NewChatSubmissionPreview submission={pendingSubmission} additionalStreamPreview={compactDesktopPreview} />
                 ) : null}
               </aside>
             </section>
