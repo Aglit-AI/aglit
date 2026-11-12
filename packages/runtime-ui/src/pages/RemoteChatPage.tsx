@@ -1577,10 +1577,17 @@ function ResolvedRemoteChatPage({
           : undefined
         : initialSessionSnapshot
       : undefined;
-    const conversationRecord = sessionConversation ?? snapshotConversation;
+    const conversationRecord = sessionConversation ?? snapshotConversation ??
+      (authorizedRouteEmployeeId ? authorizedRouteConversation : undefined);
     const taskId = resolveSessionTaskId(conversationRecord) || null;
     const ticketLabel = ticketLabelFromSession(conversationRecord?.sessionContext);
     const requestedByEmail = requesterEmailFromSession(conversationRecord?.sessionContext);
+    const firstUserMessage = conversationRecord?.messages?.find(message => message.role === 'user');
+    const title = resolveMiniChatTitle(
+      conversationRecord?.title,
+      conversationRecord?.sessionContext,
+      { taskId, fallback: typeof firstUserMessage?.content === 'string' ? firstUserMessage.content.trim() : '' }
+    );
     const existing = dockChats.find(
       chat =>
         chat.sessionId === sessionId &&
@@ -1590,6 +1597,7 @@ function ResolvedRemoteChatPage({
     if (existing) {
       return {
         ...existing,
+        title: existing.title.trim() || title.title,
         deviceId: existing.deviceId ?? mobileNativeRuntimeDeviceId(),
         taskId: existing.taskId?.trim() || taskId,
         ticketLabel: existing.ticketLabel?.trim() || ticketLabel,
@@ -1603,11 +1611,7 @@ function ResolvedRemoteChatPage({
     const employeeId = ownerEmployeeId;
     const participantName =
       conversationRecord?.agentName?.trim() || agent?.name?.trim() || 'Assistant';
-    const title = resolveMiniChatTitle(
-      conversationRecord?.title,
-      conversationRecord?.sessionContext,
-      { taskId }
-    );
+
     return {
       sessionId,
       employeeId,
@@ -1632,6 +1636,8 @@ function ResolvedRemoteChatPage({
     remoteRouteDeviceId,
     sessionConversation,
     initialSessionSnapshot,
+    authorizedRouteConversation,
+    authorizedRouteEmployeeId,
     sessionIdParam,
     floatingChatViewport,
   ]);
