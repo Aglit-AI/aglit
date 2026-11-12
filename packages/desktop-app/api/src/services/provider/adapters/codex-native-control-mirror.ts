@@ -1,6 +1,7 @@
 import { buildPresentationToolReason } from '../../tool/tool-reason';
 import { createHash } from 'crypto';
 import type { OpenAutomationNativeCall } from '../../core/open-automation-evidence';
+import { openAutomationInventoryPreview } from '../../core/open-automation-inventory-preview';
 import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import {resolveNativeWindowsApp} from '../../core/window/windows-native-app';
 import { container } from 'tsyringe';
@@ -134,7 +135,7 @@ export async function recordOpenAutomationNativeCall(call: OpenAutomationNativeC
     toolName: call.backend === 'open-browser-use' ? 'p1_browser_use' : 'p1_computer_use',
     arguments: { action: 'native_action', native_tool: call.tool, x_aglit_ai_tool_reason: title,
       arguments_sha256: createHash('sha256').update(JSON.stringify(call.arguments)).digest('hex') },
-    result: { content: [{ type: 'text', text: isError ? `${title} failed.` : title }],
+    result: { content: [{ type: 'text', text: isError ? `${title} failed.` : openAutomationInventoryPreview(call) ?? title }],
       isError, _meta: { toolReason: title }, structuredContent: { success: !isError, ...evidence } } as any,
     metadata: { provider: call.backend, source: 'open_automation', actionLabel: title, toolReason: title,
       nativeTool: call.tool, nativeCallId: call.callId, ...evidence },

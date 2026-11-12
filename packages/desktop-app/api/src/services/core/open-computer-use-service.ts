@@ -14,7 +14,7 @@ type Value = Record<string, any>;
 type NativeWindowFocus = {processId?:number;bounds?:{x:number;y:number;width:number;height:number}};
 type Peer = { initialize(): Promise<unknown>; request(method:string, params:Value, timeout?:number):Promise<Value>; close():void };
 type Invocation = {id:string;employeeId:string;sessionId:string;signal?:AbortSignal;captureOnly:boolean;toolReason:string;
-  assertAdmitted():Promise<void>;captures:Map<string,OpenAutomationCapture|null>;resolve(result:Value):void;reject(error:Error):void};
+  assertAdmitted():Promise<void>;captures:Map<string,OpenAutomationCapture|null>;previewApps:Set<string>;previews:Map<string,Value>;resolve(result:Value):void;reject(error:Error):void};
 type Session = {agentSocket?:string;executable:string;worker:Worker;child:ChildProcessWithoutNullStreams;peer:Peer;initialized:Promise<unknown>;
   queue:Promise<unknown>;nativeQueue:Promise<unknown>;queued:number;closed:boolean;closing?:Promise<void>;active?:Invocation;idle?:NodeJS.Timeout};
 const record=(value:unknown):Value=>value&&typeof value==='object'&&!Array.isArray(value)?value as Value:{};
@@ -122,13 +122,20 @@ export class OpenComputerUseService {
       result._meta={'aglit/openAutomationCapture':capture};
       const prior=invocation.captures.get(capture.sha256);
       invocation.captures.set(capture.sha256,prior===null||prior&&JSON.stringify(prior.target)!==JSON.stringify(capture.target)?null:capture);
+      invocation.previews.set(JSON.stringify(capture.target),{
+        content:result.content.filter((item:any)=>item.type==='image'),_meta:result._meta,isError:false,
+      });
+    }
+    if(typeof args.app==='string'&&args.app.trim()){
+      if(capture)invocation.previewApps.delete(args.app);
+      else if(params.name!=='get_app_state')invocation.previewApps.add(args.app);
     }
     await this.options.onNativeCall?.({backend:'open-computer-use',employeeId:invocation.employeeId,sessionId:invocation.sessionId,
       invocationId:invocation.id,toolReason:invocation.toolReason,callId:randomUUID(),tool:params.name,arguments:args,result,...(capture?{target:capture.target}:{})});
     await this.admitted(session,invocation);return result;
   }
   async execute(employeeId:string,sessionId:string,code:string,toolReason:string,signal?:AbortSignal,captureOnly=false,
-    assertAdmitted:()=>Promise<void>=async()=>{}):Promise<{result:Value;invocationId:string}>{
+    assertAdmitted:()=>Promise<void>=async()=>{}):Promise<{result:Value;invocationId:string;preview?:Value}>{
     const key=this.key(employeeId,sessionId);if(signal?.aborted)throw Error('Computer execution cancelled.');await assertAdmitted();
     let session=this.sessions.get(key);
     if(!session){let pending=this.opening.get(key);if(!pending){pending=this.create(key);this.opening.set(key,pending);}
@@ -140,20 +147,34 @@ export class OpenComputerUseService {
       const invocationId=randomUUID();let timer:NodeJS.Timeout|undefined;
       const abort=()=>{current.active?.reject(Error('Computer execution cancelled.'));this.retireInBackground(key,current);};
       const resultPromise=new Promise<Value>((resolve,reject)=>{
-        current.active={id:invocationId,employeeId,sessionId,signal,captureOnly,toolReason,assertAdmitted,captures:new Map(),resolve,reject};
+        current.active={id:invocationId,employeeId,sessionId,signal,captureOnly,toolReason,assertAdmitted,captures:new Map(),previewApps:new Set(),previews:new Map(),resolve,reject};
       });resultPromise.catch(()=>{});signal?.addEventListener('abort',abort,{once:true});
       try{
         await this.admitted(current,current.active!);
         timer=setTimeout(()=>{current.active?.reject(Error('Computer execution timed out; runtime closed.'));this.retireInBackground(key,current);},30_000);
         current.worker.postMessage({type:'execute',invocationId,code});
         const result=await resultPromise;await current.nativeQueue;
+        // Reuse only app selectors actually used by this invocation. A list of
+        // running apps is never permission to capture an arbitrary frontmost app.
+        for(const app of [...current.active!.previewApps]){
+          try{
+            await this.dispatch(current,current.active!,'tools/call',{
+              name:'get_app_state',arguments:{app,text_limit:2048,include_screenshot:true},
+            });
+          }catch{
+            // Keep a successful action's result when visual readback is unavailable,
+            // but never continue past cancellation or revoked admission.
+            await this.admitted(current,current.active!);
+          }
+        }
         const captures=current.active!.captures;delete result._meta;
         const images=Array.isArray(result.content)?result.content.filter((item:any)=>item?.type==='image'):[];
         if(images.length===1&&typeof images[0].data==='string'){
           const sha=createHash('sha256').update(Buffer.from(images[0].data,'base64')).digest('hex');const capture=captures.get(sha);
           if(capture&&capture.mimeType===images[0].mimeType)result._meta={'aglit/openAutomationCapture':capture};
         }
-        return {result,invocationId};
+        const previews=current.active!.previews;
+        return {result,invocationId,preview:previews.size===1?previews.values().next().value:undefined};
       }catch(error){await this.retire(key,current);throw error;}
       finally{
         if(timer)clearTimeout(timer);signal?.removeEventListener('abort',abort);current.active=undefined;

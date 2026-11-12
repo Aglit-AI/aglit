@@ -15,12 +15,11 @@ describe('generic result cards', () => {
     expect(markup).toContain(summary);
     expect(markup).not.toContain('data-tool-preview-header-detail');
   });
-  it('shows a status instead of repeating the same reason', () => {
+  it('does not disguise a repeated reason as a visual result', () => {
     const markup = renderToStaticMarkup(createElement(StandardToolPreview, {
       fallbackTitle: 'Inspect pinned chats', summary: 'Inspect pinned chats',
     }));
-    expect(markup.match(/Inspect pinned chats/g)).toHaveLength(2); // heading and its title
-    expect(markup).toContain('Completed');
+    expect(markup).toBe('');
   });
   it('does not reserve an empty header inside an existing timeline shell', () => {
     const markup = renderToStaticMarkup(createElement(ToolPreviewBodyProvider, { value: true },

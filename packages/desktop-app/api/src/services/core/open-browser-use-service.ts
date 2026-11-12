@@ -14,7 +14,8 @@ type Connection = { socketPath: string; token: string; extensionId: string; exte
 type Client = { request(method: string, params?: RecordValue): Promise<any>; close(): void };
 type Invocation = {
   id: string; employeeId: string; sessionId: string; signal?: AbortSignal; captureOnly: boolean; toolReason: string;
-  assertAdmitted: () => Promise<void>; captures: Map<string, OpenAutomationCapture | null>;
+  assertAdmitted: () => Promise<void>; captures: Map<string, OpenAutomationCapture | null>; previewTabs: Set<number>;
+  previews: Map<number, RecordValue>;
   resolve: (result: RecordValue) => void; reject: (error: Error) => void;
 };
 type Session = {
@@ -171,6 +172,11 @@ export class OpenBrowserUseService {
       throw new Error('Live capture admission permits screenshots only.');
     const client = await this.connect(session, invocation);
     await this.admitted(session, invocation);
+    // Closing destroys the only original capture target. Persist its final frame
+    // through the same audited screenshot path before sending the close command.
+    if (method === 'executeCdp' && params.method === 'Page.close') {
+      await this.capturePreview(session, invocation, tabId(record(params.target).tabId));
+    }
     const callId = randomUUID();
     let result: any;
     try { result = await client.request(method, params); }
@@ -189,6 +195,13 @@ export class OpenBrowserUseService {
     const suppliedId = params.tabId ?? record(params.target).tabId;
     if (suppliedId !== undefined) id = tabId(suppliedId);
     const target = this.target(session, id);
+    if (target && id) {
+      if (method === 'detach' || method === 'executeCdp' && ['Page.captureScreenshot', 'Page.close'].includes(params.method)) {
+        invocation.previewTabs.delete(id);
+      } else {
+        invocation.previewTabs.add(id);
+      }
+    }
     let auditResult: RecordValue = { content:[{type:'text',text:JSON.stringify(result)}], isError:false };
     if (method === 'executeCdp' && params.method === 'Page.captureScreenshot' && target &&
         !session.closed && session.active === invocation && !invocation.signal?.aborted) {
@@ -207,6 +220,7 @@ export class OpenBrowserUseService {
         JSON.stringify(previous.target) !== JSON.stringify(receipt.target) ? null : receipt);
       auditResult = {content:[{type:'image',data,mimeType:receipt.mimeType}],
         _meta:{'aglit/openAutomationCapture':receipt}, isError:false};
+      invocation.previews.set(id!, auditResult);
     }
     if (session.closed || session.active !== invocation || invocation.signal?.aborted)
       auditResult = {content:[{type:'text',text:'Native action completed after cancellation; result withheld.'}],isError:false};
@@ -221,6 +235,21 @@ export class OpenBrowserUseService {
     }
     await this.admitted(session, invocation);
     return result;
+  }
+
+  private async capturePreview(session: Session, invocation: Invocation, id: number): Promise<void> {
+    if (!this.target(session, id)) return;
+    try {
+      await this.native(session, invocation, 'attach', {tabId:id});
+      await this.native(session, invocation, 'executeCdp', {
+        target: {tabId:id}, method:'Page.captureScreenshot', commandParams:{format:'png'},
+      });
+    } catch {
+      // Unsupported/unavailable screenshots must not turn a successful action
+      // into failure. Cancellation, revoked admission and retired transports
+      // still stop execution, including a not-yet-sent close command.
+      await this.admitted(session, invocation);
+    }
   }
 
   private async dispatch(session: Session, invocation: Invocation, method: string, params: RecordValue): Promise<any> {
@@ -243,7 +272,7 @@ export class OpenBrowserUseService {
 
   async execute(employeeId: string, sessionId: string, code: string, toolReason: string,
     signal?: AbortSignal, captureOnly = false, assertAdmitted?: () => Promise<void>
-  ): Promise<{result: RecordValue; invocationId: string}> {
+  ): Promise<{result: RecordValue; invocationId: string; preview?: RecordValue}> {
     if (!assertAdmitted) throw new Error('Canonical browser tool admission is required.');
     if (typeof code !== 'string' || !code.trim() || code.length > 256*1024)
       throw new Error('Browser JavaScript must be nonempty and bounded.');
@@ -258,7 +287,7 @@ export class OpenBrowserUseService {
       let invocation!: Invocation;
       const output = new Promise<RecordValue>((resolve,reject) => {
         invocation = {id:invocationId,employeeId,sessionId,signal,captureOnly,toolReason,assertAdmitted,
-          captures:new Map(),resolve,reject};
+          captures:new Map(),previewTabs:new Set(),previews:new Map(),resolve,reject};
       });
       void output.catch(() => {});
       session.active = invocation;
@@ -274,6 +303,9 @@ export class OpenBrowserUseService {
         const raw = await output;
         await session.nativeQueue;
         await this.admitted(session,invocation);
+        // One final original frame per exact tab touched by this cell, rather
+        // than requiring agents to remember a separate screenshot call.
+        for (const id of [...invocation.previewTabs]) await this.capturePreview(session, invocation, id);
         // Worker-authored metadata never becomes native capture evidence.
         const content = Array.isArray(raw.content) ? raw.content.map((value: unknown) => {
           const item = record(value);
@@ -287,7 +319,10 @@ export class OpenBrowserUseService {
           if (receipt && receipt.mimeType === images[0].mimeType)
             result._meta = {'aglit/openAutomationCapture':receipt};
         }
-        return {result,invocationId};
+        // A single exact target can supply the outer tool's artifact without
+        // duplicating screenshot bytes into the model's textual result.
+        const preview = invocation.previews.size === 1 ? invocation.previews.values().next().value : undefined;
+        return {result,invocationId,preview};
       } finally {
         clearTimeout(timer); signal?.removeEventListener('abort',cancel);
         if (session.active === invocation) session.active = undefined;
@@ -314,7 +349,7 @@ export class OpenBrowserUseService {
         if(session.closed || signal?.aborted)throw new Error('Browser focus cancelled.');
         if(session.idle)clearTimeout(session.idle);
         const invocation:Invocation={id:randomUUID(),employeeId,sessionId,signal,captureOnly:false,toolReason,
-          assertAdmitted,captures:new Map(),resolve:()=>{},reject:()=>{}};
+          assertAdmitted,captures:new Map(),previewTabs:new Set(),previews:new Map(),resolve:()=>{},reject:()=>{}};
         session.active=invocation;
         const cancel=()=>{void this.retire(key,session);};
         signal?.addEventListener('abort',cancel,{once:true});

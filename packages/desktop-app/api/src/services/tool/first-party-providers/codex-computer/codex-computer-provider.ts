@@ -246,7 +246,7 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
       const capture = async (code: string, title: string, signal?: AbortSignal, nativeFrameStream = false, receiptPrefix?: string) => {
         await this.authorize(name, context); // Revalidate background capture after profile changes.
         const started = performance.now();
-        const { result, invocationId } = await service.execute(context.employeeId!, context.sessionId!, code, buildPresentationToolReason(args.x_aglit_ai_tool_reason, args.action, { toolId: name, title }), signal, Boolean(receiptPrefix), () => this.authorize(name, context));
+        const { result, invocationId, preview } = await service.execute(context.employeeId!, context.sessionId!, code, buildPresentationToolReason(args.x_aglit_ai_tool_reason, args.action, { toolId: name, title }), signal, Boolean(receiptPrefix), () => this.authorize(name, context));
         if (signal?.aborted) throw new Error('Native capture cancelled.');
         let capturedTabId: string | undefined;
         let capturedWindowName: string | undefined;
@@ -267,7 +267,7 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
         }
         const evidence = await getCodexNativeControlService().projectRegistryResult({ ...scoped, invocationId, nativeFrameStream, capturedTabId, capturedWindowName },
           { type: 'mcp_tool_call', server: 'cua_repl', tool: 'js', id: context.id,
-            status: result.isError ? 'failed' : 'completed', arguments: { code, title }, result });
+            status: result.isError ? 'failed' : 'completed', arguments: { code, title }, result: preview ?? result });
         if (typeof evidence.streamId === 'string') {
           const streams = this.knownStreams.get(key) ?? new Set<string>();
           streams.add(evidence.streamId); this.knownStreams.set(key, streams);

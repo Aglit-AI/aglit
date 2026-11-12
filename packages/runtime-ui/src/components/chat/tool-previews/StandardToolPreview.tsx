@@ -21,6 +21,9 @@ export const StandardToolPreview = memo(
     const isArtifactBody = useIsToolPreviewBody();
     const repeatedReason = summary.trim().toLocaleLowerCase() ===
       (presentation?.reason || fallbackTitle).trim().toLocaleLowerCase();
+    // A repeated activity label is not an artifact. Status already belongs to
+    // the shared tool shell; do not present an empty success card as evidence.
+    if (repeatedReason && !isError) return null;
     return (
       <div className="min-w-0 overflow-hidden rounded-lg border border-neutral-200 bg-white text-neutral-950" data-standard-tool-preview>
         {!isArtifactBody && (
@@ -33,7 +36,7 @@ export const StandardToolPreview = memo(
           </div>
         )}
         <div className={`max-h-36 overflow-y-auto whitespace-pre-wrap break-words px-2.5 py-2 text-[10px] leading-[14px] ${isError ? 'text-rose-700' : 'text-neutral-600'}`}>
-          {repeatedReason ? (isError ? 'Failed' : 'Completed') : summary}
+          {repeatedReason ? 'Failed' : summary}
         </div>
       </div>
     );
