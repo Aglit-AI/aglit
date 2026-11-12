@@ -405,6 +405,11 @@ export const isCurrentManagedGenerationProcess = async (): Promise<boolean> => {
   if (process.env.AGLIT_SUPERVISED_GENERATION === '1') {
     return isProcessCurrentDeployGeneration();
   }
+  // A migrated standalone profile can retain the previous managed deployment's
+  // record. Use the same verified native ownership check as the task scheduler.
+  if (require('../task/computer-use-scheduler-owner.cjs').qualifies(PathManager.getUserDataPath())) {
+    return true;
+  }
   const currentAppPaths = await getCurrentManagedGenerationAppPaths();
   if (currentAppPaths.size === 0) {
     return true;
