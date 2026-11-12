@@ -1,9 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { SessionConversation } from "@aglit-ai/types";
-import { createPortal } from "react-dom";
 
 import { ActiveChatIndicator } from "../multi-chat/ActiveChatIndicator";
-import { CompactChatHeader } from "../multi-chat/CompactChatHeader";
 import { ChatInputPanel } from "../shared/ChatInputPanel";
 import { MessageItem } from "../text/TextMessageItem";
 import { isPrivateNativeRuntimeView, privateNativeRuntimeBridge, subscribePrivateNativeRuntimeInvalidation } from '../../../api/private-native-runtime';
@@ -138,31 +136,5 @@ export function NewChatSubmissionPreview({
         />
       </footer>
     </div>
-  );
-}
-
-/** Match the dock's first frame without routing or fetching a session that does not exist yet. */
-export function NewChatSubmissionWindow({
-  submission,
-}: {
-  submission: SubmissionPreview;
-}) {
-  return createPortal(
-    <article
-      className="aglit-web-mini-chat aglit-remote-chat-light-theme fixed bottom-4 right-4 z-50 flex h-[min(480px,calc(100dvh-96px))] w-[360px] flex-col overflow-hidden rounded-[4px] border border-neutral-200 bg-white shadow-[0_12px_40px_rgba(15,23,42,0.18)]"
-      aria-label="Starting chat"
-    >
-      <CompactChatHeader
-        density="mini"
-        chat={{
-          sessionId: "",
-          employeeId: "",
-          title: submission.agentName || "Assistant",
-          participants: [{ id: "", name: submission.agentName || "Assistant" }],
-        }}
-      />
-      <NewChatSubmissionPreview submission={submission} />
-    </article>,
-    document.body,
   );
 }
