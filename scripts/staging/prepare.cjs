@@ -26,15 +26,7 @@ async function prepare(){
   fs.writeFileSync(path.join(artifact,'public-registration.json'),JSON.stringify(registration));
   const server=path.join(root,'packages/server'),serverDist=path.join(server,'dist');
   require('../deploy/package-build-dependencies.cjs').ensurePackageDependencies(server);
-  // This generated source projection owns its package output; never use an authored checkout.
-  if(!root.startsWith(path.join(os.homedir(),'.aglit-ai/pipelines')+path.sep)||fs.realpathSync(root)!==root)throw Error('Generated local/Pipeline build projection required');
-  if(fs.existsSync(serverDist)){
-   if(fs.realpathSync(serverDist)!==serverDist)throw Error('Original generated server output required');
-   const prior=privateJson(path.join(output,'server-build-owner.json'));
-   if(prior.sourceDirectory!==root)throw Error('Server output belongs to another source owner');
-   fs.rmSync(serverDist,{recursive:true});
-  }
-  fs.writeFileSync(path.join(output,'server-build-owner.json'),JSON.stringify({version:1,sourceDirectory:root,sourceSha}),{mode:0o600});
+  require('./server-output.cjs').resetGeneratedServerOutput(root);
   function run(file,args){const result=spawnSync(process.execPath,[file,...args],{cwd:root,stdio:'inherit',env:process.env});if(result.status!==0)throw Error('Canonical server build/pack failed; retained output requires inspection');}
   run(path.join(server,'scripts/build.cjs'),['--qualification-only','--license-public-key',serverBuild.publisherPublicKeyFile]);
   const classification=JSON.parse(fs.readFileSync(path.join(serverDist,'build-classification.json'),'utf8'));
