@@ -188,7 +188,7 @@ export function CompactChatHeader({
                 <HoverScrollTitle>{title}</HoverScrollTitle>
               </span>
             ) : (
-              <button type="button" onClick={() => openSettings(chat.sessionId)}
+              <button type="button" disabled={!chat.sessionId} onClick={() => openSettings(chat.sessionId)}
                 className={`flex max-w-full min-w-0 items-center gap-1.5 rounded-sm text-left font-semibold text-neutral-950 hover:underline ${isMini ? 'text-sm leading-tight' : 'text-sm'}`}>
                 {project?.isSelf ? (
                   <ProjectHeaderIcon project={project} />
@@ -235,6 +235,7 @@ export function CompactChatHeader({
           type="button"
           onClick={() => openSettings(chat.sessionId)}
           className={buttonClassName}
+          disabled={!chat.sessionId}
           aria-label="Open settings"
           title="Settings"
           aria-haspopup="dialog"
@@ -242,7 +243,7 @@ export function CompactChatHeader({
           <Settings className={iconClassName} aria-hidden="true" />
         </button>
       ) : null}
-      {!isMinimizedBar ? (
+      {!isMinimizedBar && chat.sessionId ? (
         <ChatHeaderStar
           title={title}
           deviceId={chat.deviceId}

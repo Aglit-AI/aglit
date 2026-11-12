@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import type { SessionConversation } from "@aglit-ai/types";
 import { createPortal } from "react-dom";
 
 import { ActiveChatIndicator } from "../multi-chat/ActiveChatIndicator";
-import { detectMobileEmbed } from "../../../utils/mobileEmbed";
-import { useMobileChatViewport } from "../shared/useMobileChatViewport";
-import { UserCard, getChatCardBubbleClass } from "../text/ChatCard";
+import { CompactChatHeader } from "../multi-chat/CompactChatHeader";
+import { ChatInputPanel } from "../shared/ChatInputPanel";
+import { MessageItem } from "../text/TextMessageItem";
 import { isPrivateNativeRuntimeView, privateNativeRuntimeBridge, subscribePrivateNativeRuntimeInvalidation } from '../../../api/private-native-runtime';
 
 export type SubmissionPreview = {
@@ -81,30 +82,61 @@ export function NewChatSubmissionPreview({
 }: {
   submission: SubmissionPreview;
 }) {
-  useMobileChatViewport();
-  const content = [submission.message, ...submission.attachmentNames].filter(Boolean).join("\n");
+  const localId = useId();
+  // Presentation only: this local turn never enters the session/history stores.
+  const session = useMemo<SessionConversation>(() => {
+    const timestamp = new Date();
+    const content = [submission.message, ...submission.attachmentNames].filter(Boolean).join("\n");
+    return {
+      id: localId, employeeId: "", agentName: submission.agentName || "Assistant",
+      sessionPath: "", title: "", startTime: timestamp, lastActivity: timestamp,
+      sessionContext: {}, toolExecutions: [],
+      messages: content ? [{ role: "user", content, timestamp }] : [],
+    };
+  }, [localId, submission]);
+  const compact = Boolean(submission.windowed);
+  const message = session.messages[0];
   return (
     <div className="aglit-remote-chat-light-theme chat-dialog-text-content flex h-full min-h-0 flex-col overflow-hidden">
-      <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3" role="log" aria-label="Chat messages">
-        {content ? (
-          <div className="flex justify-end">
-            <UserCard className={getChatCardBubbleClass("user")}>
-              <div className="whitespace-pre-wrap break-words">{content}</div>
-            </UserCard>
-          </div>
-        ) : null}
-        <ActiveChatIndicator className="mt-3" label="Starting chat" />
+      <div className="session-timeline-virtuoso min-h-0 flex-1 overflow-y-auto" role="log" aria-label="Chat messages">
+        <div className={compact ? "flex min-h-full flex-col pt-4 pb-1" : "flex min-h-full flex-col pt-4 pb-1 sm:pb-3"}>
+          {message ? (
+            <MessageItem
+              item={{ data: message, timestamp: message.timestamp }}
+              index={0}
+              session={session}
+              latestAssistantMessage={null}
+              collapsedMessages={{}}
+              onToggleMessageCollapsed={() => {}}
+              formatTimestamp={date => date.toLocaleString()}
+              isSessionActive
+              wasSessionManuallyStopped={false}
+              compactSpacing={compact}
+            />
+          ) : null}
+          <ActiveChatIndicator className="mt-3 px-3" label="Starting chat" />
+        </div>
       </div>
-      {detectMobileEmbed() && !submission.windowed ? (
-        <footer className="flex-none border-t border-neutral-200 bg-white px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3">
-          <input
-            aria-label="Message composer"
-            className="h-12 w-full rounded-xl border border-neutral-200 bg-white px-3 text-sm"
-            placeholder={submission.agentName ? `Message ${submission.agentName}` : "Message"}
-            disabled
-          />
-        </footer>
-      ) : null}
+      <footer inert aria-busy="true" className={`flex-none border-t border-neutral-200 bg-white ${compact
+        ? "px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+        : "px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 sm:px-5 sm:pb-[max(1rem,env(safe-area-inset-bottom))] sm:pt-4"}`}>
+        <ChatInputPanel
+          sessionId={localId}
+          showUnsafeWarning={false}
+          followUpMessage=""
+          placeholder={submission.agentName ? `Message ${submission.agentName}` : "Message"}
+          onMessageChange={() => {}}
+          onSendClick={() => {}}
+          followUpDisabled
+          isLoadingOverride
+          layout="inline"
+          allowAppCapture={false}
+          allowCameraCapture={false}
+          allowAudioCapture={false}
+          allowVideoCapture={false}
+          allowSketchCapture={false}
+        />
+      </footer>
     </div>
   );
 }
@@ -120,10 +152,15 @@ export function NewChatSubmissionWindow({
       className="aglit-web-mini-chat aglit-remote-chat-light-theme fixed bottom-4 right-4 z-50 flex h-[min(480px,calc(100dvh-96px))] w-[360px] flex-col overflow-hidden rounded-[4px] border border-neutral-200 bg-white shadow-[0_12px_40px_rgba(15,23,42,0.18)]"
       aria-label="Starting chat"
     >
-      <header className="flex h-11 shrink-0 items-center gap-2 border-b border-neutral-200 px-3 text-sm font-medium text-neutral-950">
-        <span>{submission.agentName || "Assistant"}</span>
-        <ActiveChatIndicator compact />
-      </header>
+      <CompactChatHeader
+        density="mini"
+        chat={{
+          sessionId: "",
+          employeeId: "",
+          title: submission.agentName || "Assistant",
+          participants: [{ id: "", name: submission.agentName || "Assistant" }],
+        }}
+      />
       <NewChatSubmissionPreview submission={submission} />
     </article>,
     document.body,
