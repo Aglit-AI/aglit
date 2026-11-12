@@ -4,7 +4,6 @@ type Model = Readonly<{ id: string; name: string; provider: string }>;
 export type CustomerModelCatalog = Readonly<{ models: readonly Model[]; defaultModel: string | null }>;
 type Binding = {
   read(connectionId?: string): Promise<CustomerModelCatalog>;
-  snapshot: CustomerModelCatalog | null;
 };
 const globals = globalThis as typeof globalThis & { __aglitCustomerModelCatalogV1?: { binding?: Binding } };
 const shared = globals.__aglitCustomerModelCatalogV1 ??= {};
@@ -20,7 +19,7 @@ export function mountCustomerModelCatalog(deps: {
 }) {
   if (shared.binding || deps.signal.aborted) throw unavailable();
   // Only native composition can supply a live private connection reader. Pin one
-  // admitted connection per request; a replacement while reading never publishes a snapshot.
+  // admitted connection per request; a replacement while reading invalidates its result.
   const connection = () => {
     const environment = typeof deps.environment === 'function' ? deps.environment() : deps.environment;
     const base = new URL(environment.AGLIT_LOCAL_MODEL_PROXY_BASE_URL);
@@ -34,8 +33,7 @@ export function mountCustomerModelCatalog(deps: {
   connection();
   const lifetime = new AbortController();
   const pending = new Map<string,Promise<CustomerModelCatalog>>();
-  const current: Binding = { snapshot: null, read: (connectionId) => { const key = connectionId ?? ''; const existing = pending.get(key); if (existing) return existing; const request = (async () => {
-    current.snapshot = null;
+  const current: Binding = { read: (connectionId) => { const key = connectionId ?? ''; const existing = pending.get(key); if (existing) return existing; const request = (async () => {
     const requestLifetime = new AbortController(), stop = () => requestLifetime.abort();
     const timer = setTimeout(stop, 15000);
     lifetime.signal.addEventListener('abort', stop, { once: true });
@@ -69,14 +67,14 @@ export function mountCustomerModelCatalog(deps: {
           if (shared.binding !== current || lifetime.signal.aborted) throw unavailable();
           const latest = connection();
           if (latest.url.href !== admitted.url.href || latest.token !== admitted.token) throw unavailable();
-          return current.snapshot = Object.freeze({ models: Object.freeze(models), defaultModel: data.default_model as string | null });
+          return Object.freeze({ models: Object.freeze(models), defaultModel: data.default_model as string | null });
         } finally { await reader.cancel().catch(() => undefined); }
       } finally { await response.body?.cancel().catch(() => undefined); }
-    } catch { current.snapshot = null; throw unavailable(); }
+    } catch { throw unavailable(); }
     finally { clearTimeout(timer); lifetime.signal.removeEventListener('abort', stop); stop(); }
   })().finally(() => { pending.delete(key); }); pending.set(key,request); return request; } };
   const close = () => {
-    lifetime.abort(); current.snapshot = null;
+    lifetime.abort();
     if (shared.binding === current) shared.binding = undefined;
     deps.signal.removeEventListener('abort', close);
   };
@@ -87,7 +85,6 @@ export function mountCustomerModelCatalog(deps: {
 
 export const hasCustomerModelCatalog = () => shared.binding !== undefined;
 export const readCustomerModelCatalog = (connectionId?: string): Promise<CustomerModelCatalog | null> => shared.binding ? shared.binding.read(connectionId) : Promise.resolve(null);
-export const customerModelCatalogSnapshot = (): CustomerModelCatalog | null => shared.binding?.snapshot ?? null;
 
 export async function assertCustomerModelSelection(provider: unknown, model: unknown, useModelProxy?: boolean, connectionId?: string): Promise<void> {
   if (!shared.binding) return;
