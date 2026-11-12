@@ -166,7 +166,7 @@ export class SshTunnelService {
     try {
       const identityFile = await createSshKey(directory, 'identity');
       const response = await request('openSshTunnel', { public_key: await readSshPublicKey(identityFile) });
-      if (!response.ok) throw Error('Target denied SSH access');
+      if (!response.ok) throw Error(`SSH tunnel request failed (HTTP ${response.status})`);
       const result = await response.json() as { tunnel_id: string; username: string; host_key: string };
       if (!/^[a-f0-9-]{36}$/.test(result.tunnel_id) || !/^[A-Za-z0-9._-]{1,64}$/.test(result.username) || !/^ssh-ed25519 [A-Za-z0-9+/]{68}$/.test(result.host_key))
         throw Error('Invalid SSH endpoint identity');
