@@ -116,6 +116,7 @@ export const StandardVisualActionPreview = memo(function StandardVisualActionPre
         title={title}
         frameSrc={frameSrc}
         fallbackFrame={fallbackFrame}
+        emptyFallback={fallback}
         overlay={definition.kind === 'click' ? overlay : null}
         streamLabel={streamLabel ?? displayName}
         streamIcon={appIcon}

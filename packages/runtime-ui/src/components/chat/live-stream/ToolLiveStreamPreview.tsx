@@ -44,6 +44,8 @@ interface ToolLiveStreamPreviewProps {
   actionLabel?: string | null;
   reason?: string | null;
   emptyLabel?: string | null;
+  /** Result card shown when a closed or unloaded stream has no retained content. */
+  emptyFallback?: ReactNode;
   className?: string;
   footer?: ReactNode;
   hideHeader?: boolean;
@@ -84,6 +86,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
   streamIcon,
   actionLabel,
   emptyLabel: rawEmptyLabel,
+  emptyFallback,
   className = '',
   footer,
   hideHeader = false,
@@ -647,7 +650,9 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
   }
 
   // Keep stream subscriptions and receipt hydration mounted while empty.
-  if (!loadedFrameSrc && !proofImageSrc && !terminalPreviewState.hasRenderableContent) return null;
+  if (!loadedFrameSrc && !proofImageSrc && !terminalPreviewState.hasRenderableContent) {
+    return emptyFallback ?? null;
+  }
 
   return (
     <div className={`space-y-2 text-black ${className}`}>
