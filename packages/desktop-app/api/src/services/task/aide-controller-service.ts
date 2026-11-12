@@ -362,7 +362,7 @@ export class AideControllerService {
       employeeId: journal.root.employeeId,
       prompt: `Your current execution task/run/session: ${taskId}/${runId}/${sessionId}.\n\n` +
         'Rename or finish only your current execution task. The original controller and producer identities below are references, not your task.\n\n' + prompt,
-      name: `[AIDE ${kind === 'review' ? 'QA' : record.mode} ${journal.records.indexOf(record) + 1}] ${task.name}`.slice(0, 200) };
+      name: `${kind === 'review' ? 'Review: ' : ''}${task.name.replace(/^(?:\[AIDE\s+(?:draft|debug|improve|QA)\s*\d+\]\s*)+/i, '')}`.slice(0, 200) };
   }
   private async bindIntent(journal: AideControllerJournal): Promise<void> {
     const intent = journal.intent!;
