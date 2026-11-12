@@ -153,9 +153,9 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
       if (current.sessionId !== account.sessionId || current.ownerId !== account.ownerId || current.email !== account.email)
         throw Error('Original Pipeline notification session changed');
       const push = dependencies.resolve(PushNotificationService);
-      const kind = input.kind === 'agent' ? 'workflow' : 'command';
-      const title = 'Pipeline ' + kind + ' ' + input.event;
-      const body = input.nodeKey;
+      const step = input.stepName?.trim() || input.nodeKey;
+      const title = `${step} for ${input.packageName?.trim() || 'Pipeline'} has ${input.event}`;
+      const body = input.detail?.trim() || 'Open Pipelines for the execution log.';
       const query = new URLSearchParams({ deviceId: owner.deviceId });
       return { delivered: await push.sendPipelineExecutionNotification(input.ownerId + ':' + input.deviceId + ':' + input.eventId,
         owner.ownerEmail, {type:'task_updated',title,body,actionable:false,data:{

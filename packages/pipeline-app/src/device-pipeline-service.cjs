@@ -494,7 +494,7 @@ function createDevicePipelineService(options = {}) {
     for(const node of value.nodes)if(node.manualApproval===true)value.gates[node.key]=false;
     if(value.nodes.some(node=>node.manualApproval===true))value.gateRevision=(value.gateRevision??0)+1;
     const run={id,pipelineId:value.id,repositoryId:value.repositoryId,sourceCommit:value.sourceCommit,configRevision:value.configRevision,
-      config:clone(value.config),nodes:clone(value.nodes),sourcePaths:clone(value.sourcePaths),packagePath:value.packagePath,cacheDirectory,buildDirectory,
+      config:clone(value.config),nodes:clone(value.nodes),sourcePaths:clone(value.sourcePaths),packagePath:value.packagePath,packageName:value.packageName,cacheDirectory,buildDirectory,
       scriptDefinitions,previousRunId:previous?.id,cacheReuse:{source:sourceReuse,branches:{}},status:'running',createdAt:now(),startedAt:now(),commands:value.nodes.map(node=>({id:node.key,key:node.key,status:'pending',attempts:[]}))};
     saveRun(run);
     value.runIds=[id,...value.runIds].slice(0,MAX_HISTORY);value.activeRunId=id;delete value.pendingSourceCommit;delete value.waitReason;value.status='running';save();
@@ -559,7 +559,8 @@ function createDevicePipelineService(options = {}) {
           if (!receipt) continue;
           const scope=attempt.notificationScope;
           if(scope&&attempt.task.deviceId===scope.deviceId&&attempt.task.ownerEmail===scope.ownerEmail)
-            external().observeLocalExecutionNotification(attempt.id,scope,command.key,attempt.kind,receipt);
+            external().observeLocalExecutionNotification(attempt.id,scope,command.key,attempt.kind,receipt,
+              run.packageName||run.config.name,run.nodes.find(node=>node.key===command.key)?.name);
           retainResult(run,attempt,receipt);
           if(receipt.task)attempt.task=receipt.task;
           if(receipt.log){const file=path.join(attemptDirectory(run,attempt),'log.json'),snapshot=read(file,{chunks:[],complete:false,truncated:false}),text=String(receipt.log).slice(0,4095);
@@ -595,7 +596,8 @@ function createDevicePipelineService(options = {}) {
         const receipt=read(path.join(attemptDirectory(run,attempt),'receipt.json'),null);
         if (receipt && receipt.token!==attempt.token) {command.status=attempt.status='interrupted';attempt.error='Command receipt ownership mismatch';continue;}
         if(receipt&&attempt.notificationScope)
-          external().observeLocalExecutionNotification(attempt.id,attempt.notificationScope,command.key,attempt.kind,receipt);
+          external().observeLocalExecutionNotification(attempt.id,attempt.notificationScope,command.key,attempt.kind,receipt,
+            run.packageName||run.config.name,run.nodes.find(node=>node.key===command.key)?.name);
         if(receipt?.status==='running')retainResult(run,attempt,receipt);
         if(receipt?.status==='waiting'&&receipt.closureConfirmed!==true){command.status=attempt.status='interrupted';attempt.error='Native admission closure is unconfirmed';}
         else if(receipt?.status==='waiting'&&receipt.executionStarted===true&&receipt.exitCode===0&&receipt.result){retainResult(run,attempt,receipt);command.status=attempt.status='pending';attempt.closureConfirmed=true;attempt.exitCode=0;attempt.completedAt=receipt.completedAt;command.waitReason=attempt.resultPreview||'Waiting for external progress';command.capacityRetryAt=Date.now()+pendingCommandDelay(run,command);}

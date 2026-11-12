@@ -58,7 +58,14 @@ async function supervise(file) {
     }});
     function finish(status,extra={}){
       clearInterval(progress);logger.finish(status!=='interrupted');clearTimeout(flush);
-      atomic(plan.logPath,logger.snapshot());
+      const log=logger.snapshot();
+      atomic(plan.logPath,log);
+      if(status==='failed'&&extra.error){
+        const hint=log.chunks.slice(-40).flatMap(chunk=>chunk.text.split(/\r?\n/)).reverse()
+          .map(line=>line.trim())
+          .find(line=>/\b(?:fatal:|error(?:\[[^\]]+\])?:|failed to)\s/i.test(line)&&!/\bredacted\b/i.test(line));
+        if(hint)extra.error=`${extra.error} ${hint.slice(0,240)}`;
+      }
       if(status==='succeeded'||status==='failed'){try{const state=readCommandState(resultFile,environment);if(state){extra.result=state.result;if(status==='succeeded'&&extra.exitCode===0&&state.pending){status='waiting';extra.executionStarted=true;extra.error='Waiting for external progress';}}}catch{extra.resultUnavailable=true;if(status==='succeeded'){status='failed';extra.error='Command result could not be validated';}}}
       atomic(plan.receiptPath,{...receipt,...extra,status,closureConfirmed:status!=='interrupted',completedAt:new Date().toISOString()});
     }
@@ -76,11 +83,12 @@ async function supervise(file) {
       finish('succeeded',{exitCode:outcome.exitCode});
     } catch(error) {
       const status=error.capacityReason&&error.packageCommandStarted===false?'waiting':!commandAdmissionStarted||error.packageCommandStarted===false||error.packageCommandClosed===true?'failed':'interrupted';
-      finish(status,{...(status==='waiting'?{executionStarted:false}:{}),...(Number.isInteger(error.packageCommandExitCode)?{exitCode:error.packageCommandExitCode}:{}),
+      const exitCode=Number.isInteger(error.packageCommandExitCode)?error.packageCommandExitCode:undefined;
+      finish(status,{...(status==='waiting'?{executionStarted:false}:{}),...(exitCode===undefined?{}:{exitCode}),
         ...(error.capacityReason?{capacityReason:error.capacityReason}:{}),
-        // Error output is deliberately generic; stdout/stderr go through the
-        // established redaction boundary before they become visible logs.
-        error:status==='waiting'?'Native disk admission is waiting':status==='interrupted'?'Native command closure is unconfirmed; inspect before retry':'Package command failed'});
+        error:status==='waiting'?'Native disk admission is waiting':status==='interrupted'
+          ?'Native command closure is unconfirmed; inspect before retry'
+          :`Package script "${plan.script}" failed${exitCode===undefined?'':` with exit code ${exitCode}`}. Open the execution log for details.`});
     }
   } catch {
     // Configuration and cache checks happen before any child admission. Persist

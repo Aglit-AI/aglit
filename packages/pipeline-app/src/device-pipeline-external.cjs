@@ -22,7 +22,7 @@ function createExternalNodeService(deps,options){
   const notificationRetries=new Map();
   let notifications,notificationDelivery,notificationsClosed=false;
   const readNotifications=()=>notifications??=deps.read(notificationFile,{});
-  function observeLocalExecutionNotification(id,scope,nodeKey,kind,receipt){
+  function observeLocalExecutionNotification(id,scope,nodeKey,kind,receipt,packageName,stepName){
     if(!options.agentAdapter?.notifyExecution||notificationsClosed||!scope||!uuid.test(id)||
       !device.test(scope.deviceId)||typeof scope.ownerId!=='string'||!scope.ownerId||
       typeof scope.ownerEmail!=='string'||!scope.ownerEmail||!['command','agent'].includes(kind))return;
@@ -31,7 +31,9 @@ function createExternalNodeService(deps,options){
       const retained=readNotifications(), key=id+':closed';
       if(Object.hasOwn(retained,key))return;
       const next={...retained,[key]:{deviceId:scope.deviceId,ownerId:scope.ownerId,ownerEmail:scope.ownerEmail,
-        nodeKey,kind,event:receipt.status,createdAt:instant()}};
+      const detail=typeof receipt.error==='string'
+        ? redactPipelineResult({message:receipt.error.slice(0,1000),truncated:false}).message : undefined;
+        nodeKey,kind,packageName,stepName,detail,event:receipt.status,createdAt:instant()}};
       deps.atomic(notificationFile,next);notifications=next;
     }catch(error){options.onError?.(error);}
   }
@@ -40,7 +42,7 @@ function createExternalNodeService(deps,options){
     try{
       const grant=authorization(row.authorizationId,true);
       observeLocalExecutionNotification(row.id,{deviceId:grant.targetDeviceId,ownerId:grant.ownerId,ownerEmail:grant.actorEmail},
-        row.nodeKey,row.kind,receipt);
+        row.nodeKey,row.kind,receipt,row.packageName,row.repairContext?.node?.name);
     }catch(error){options.onError?.(error);}
   }
   function deliverExecutionNotifications(){
@@ -270,6 +272,7 @@ function createExternalNodeService(deps,options){
       if(input.kind==='agent'){row.executionStarted=true;saveRow(row);}
       if(input.kind==='agent'){
         let instruction=node.agent;
+      row.packageName=definition.packageName;
         if(node.acceptance&&node.acceptance.target!=='cli'){
           try{
             const descriptor=await readOriginForRow(row,grant,'feature');

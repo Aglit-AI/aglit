@@ -8,12 +8,8 @@ cache:
   directory: ~/.aglit-ai/pipelines/desktop-app
 inputs:
   - ../../PRD.md
-  - ../pipeline-app/src/pipeline-qa-workflow.cjs
-  - ../pipeline-app/src/pipeline-qa-workflow.schema.json
-  - ../pipeline-app/src/pipeline-agent-candidate.cjs
-  - ../pipeline-app/src/pipeline-agent-candidate.schema.json
-  - ../pipeline-app/src/pipeline-agent-acceptance.cjs
-  - ../pipeline-app/src/pipeline-agent-acceptance.schema.json
+  - ../pipeline-app/src
+  - ../runtime-api/provider
   - ../../skills/aglit-remote-qa
   - ../../docs/development/native-voice-chat-acceptance.md
   - ../runtime-ui
