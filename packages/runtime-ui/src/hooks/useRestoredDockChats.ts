@@ -5,6 +5,7 @@ import { getRuntimeAPI } from '../api/runtime-api';
 import { customerHostChatDeviceMatches, subscribeCustomerHostTransport } from '../api/customer-host-transport';
 import { privateNativeRuntimeBridge, subscribePrivateNativeRuntimeInvalidation } from '../api/private-native-runtime';
 import { isConfirmedMissingChatError } from '../utils/restoredChatRead';
+import { resolveSessionTaskId } from '../utils/persistedTaskTitle';
 import { IdentityBoundedQueue } from '../components/chat/multi-chat/identityBoundedQueue';
 import {
   REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT,
@@ -210,6 +211,13 @@ export function useRestoredDockChatState(
               checkedKeys.add(key);
               revoke(key);
               return;
+            }
+            // Account layouts omit task metadata. Recover the binding from this
+            // authorized read before showing the card, including minimized/offscreen
+            // cards that will not hydrate a transcript to deduplicate themselves.
+            const taskId = resolveSessionTaskId(conversation);
+            if (taskId && taskId !== chat.taskId) {
+              useWebChatDockStore.getState().updateChat(chat, { taskId });
             }
             keys.add(key);
             checkedKeys.add(key);
