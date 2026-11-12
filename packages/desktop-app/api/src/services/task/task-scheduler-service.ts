@@ -1,6 +1,7 @@
 import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { deliverEmployeeCompletions } from '../devices/employee-completion-delivery';
 import { ChatAideAdmissionService } from './chat-aide-admission-service';
+import { resolveTaskLifecycleActor, withTaskLifecycleActor } from '../chat/task-lifecycle-context';
 const computerUseSchedulerOwner = require('./computer-use-scheduler-owner.cjs');
 import type { TaskContinuationSender } from '../chat/task-continuation-sender';
 import { adaptNativeControl, unwrapNativeControlResult } from '@aglit-ai/sdk';
@@ -1725,7 +1726,15 @@ export class TaskSchedulerService {
         const occurrence = await this.durableRuntime.get(id);
         return occurrence ? { taskId: occurrence.taskId, sessionId: occurrence.sessionId ?? null, state: occurrence.state } : null;
       },
-      create: (payload, taskId) => this.taskService.createTask(payload, { taskId }),
+      create: async (payload, taskId) => {
+        // This occurrence owns the creation; the child payload cannot select its actor.
+        const { EmployeeManagementService } = await import('../agent/employee-management-service');
+        const actor = await resolveTaskLifecycleActor(
+          { id: run.id, employeeId: journal.root.employeeId, sessionId: journal.root.sessionId },
+          async employeeId => (await container.resolve(EmployeeManagementService).getAgent(employeeId))?.name
+        );
+        return withTaskLifecycleActor(actor, () => this.taskService.createTask(payload, { taskId }));
+      },
       dispatch: occurrence => this.runTaskNow(occurrence.taskId, {
         triggerSource: 'scenario', runtime: { runId: occurrence.runId, sessionId: occurrence.sessionId },
       }),
