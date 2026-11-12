@@ -47,7 +47,9 @@ function projectSourceWorkspaces(host,hostImporter,sharedRows,lock,workspaces){
    if(!row||row.specifier!==pin||typeof row.version!=='string'||/^(?:workspace:|link:|file:)/.test(row.version))throw Error('Exact frozen source workspace registry row required');
    const existing=sections.filter(key=>host[key]?.[name]!==undefined);
    if(existing.length){
-    if(existing.some(key=>host[key][name]!==pin||JSON.stringify(importer[key]?.[name])!==JSON.stringify(row)))throw Error('Conflicting Host source workspace dependency');
+    // Each original range is validated against its own frozen importer. The
+    // projected install can share the dependency if its full resolution agrees.
+    if(existing.some(key=>importer[key]?.[name]?.specifier!==host[key][name]||importer[key][name].version!==row.version))throw Error('Conflicting Host source workspace dependency');
    }else{
     const target=section==='optionalDependencies'?'optionalDependencies':'devDependencies';
     (host[target]??={})[name]=pin;(importer[target]??={})[name]=row;
