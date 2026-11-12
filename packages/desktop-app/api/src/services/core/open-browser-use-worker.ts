@@ -10,7 +10,24 @@ const { PassThrough } = require('node:stream');
 const { AsyncLocalStorage } = require('node:async_hooks');
 const owner = new AsyncLocalStorage();
 const pending = new Map();
-let sequence = 0, active;
+let sequence = 0, active, documentationShown = false;
+const documentation = [
+  'Open Browser Use JavaScript API (connected Chrome only):',
+  'const browser = await cua.getBrowser(); await browser.nameSession("TICKET · task title");',
+  'await cua.getState(); // lists existing tabs; do not claim another session’s tabs',
+  'const tab = await cua.getTab(actualTabId, {browser:"chrome"});',
+  'const tab = await cua.createBrowserTab("chrome", "https://example.com", {sessionName:"TICKET · task title"});',
+  'await tab.goto(url); await tab.reload(); await tab.getState();',
+  'console.log(await tab.playwright.domSnapshot()); console.log(await tab.playwright.evaluate(() => document.title));',
+  'await tab.playwright.getByRole("button", {name:"Continue"}).click();',
+  'await tab.playwright.locator("input").fill(text);',
+  'await tab.getScreenshot(); await tab.cua.click({x,y}); await tab.cua.type({text});',
+  'await tab.cua.keypress({key:"Enter"}); await tab.cua.scroll({x,y,deltaX,deltaY});',
+  'await tab.cdp.send(method, params); // exact tab, existing admission remains enforced',
+  'await browser.tabs.list(); await tab.markHandoff(); await tab.close();',
+  'Only close temporary tabs this session created. Runtime close preserves user tabs.',
+  'await cua.rewriteDocumentation(); // repeat this documentation'
+].join('\n');
 const rpc = (method, params = {}) => {
   const invocationId = owner.getStore();
   if (!invocationId || active?.id !== invocationId) return Promise.reject(Error('Browser invocation is no longer active'));
@@ -143,6 +160,7 @@ function tab(value) {
 }
 const browser = Object.freeze({
   id:'chrome',
+  nameSession:name=>rpc('nameSession',{name}),
   getTabs:()=>rpc('getTabs'),
   tabs:{list:()=>rpc('getTabs'), new:async options=>createTab(options?.url), get:id=>tab(id)},
   getUserTabs:()=>rpc('getUserTabs'),
@@ -162,8 +180,8 @@ const cua = Object.freeze({
   listTabs:async (options={})=>{const result=await rpc('getUserTabs');const tabs=(Array.isArray(result)?result:result?.tabs??[]).map(value=>({...value,id:String(value.id)}));if(options.emit!==false)output(tabs);return tabs;},
   getBrowser:async options=>{if(options?.id && !['chrome','Google Chrome'].includes(options.id))throw Error('Only the connected native browser is available');return browser;},
   getTab:async (id,options={})=>{if(options.browser && options.browser!=='chrome')throw Error('Original native browser required');await rpc('claimUserTab',{tabId:idOf(id)});return tab(id);},
-  createBrowserTab:async (name,url)=>{if(name!=='chrome')throw Error('Only the connected native browser is available');return createTab(url);},
-  rewriteDocumentation:async ()=>output('Use cua.getState(), cua.getBrowser(), cua.getTab(actualTabId, {browser:"chrome"}); tab.getScreenshot(), tab.playwright.domSnapshot(), tab.goto(), tab.cua and tab.cdp. Browser handles persist in this chat. Existing tabs are preserved on close.')
+  createBrowserTab:async (name,url,options={})=>{if(name!=='chrome')throw Error('Use cua.createBrowserTab("chrome", url, {sessionName}) for the connected native browser');if(options.sessionName)await browser.nameSession(options.sessionName);return createTab(url);},
+  rewriteDocumentation:async ()=>output(documentation)
 });
 const input = new PassThrough(), stream = new PassThrough();
 stream.resume();
@@ -183,7 +201,7 @@ parentPort.on('message', async message => {
     try{
       await new Promise((resolve,reject)=>{
         active={id:message.invocationId,content,reject};
-        owner.run(message.invocationId,()=>session.eval(message.code+'\n',session.context,'aglit-open-browser',(error,result)=>error?reject(error):resolve(result)));
+        owner.run(message.invocationId,()=>{if(!documentationShown){output(documentation);documentationShown=true;}session.eval(message.code+'\n',session.context,'aglit-open-browser',(error,result)=>error?reject(error):resolve(result));});
       });
       parentPort.postMessage({type:'result',invocationId:message.invocationId,result:{content:content.length?content:[{type:'text',text:'(no output)'}],isError:false}});
     }catch(error){
