@@ -83,3 +83,28 @@ test('actual scheduler claim methods use real SQLite lease/resource/paused guard
   assert.equal(await current.tryOwnSchedulerLease('Revoked',{runRecovery:false}),false);assert(await b.send('lease.acquire',{resourceKey:'scheduler',ownerId:'other',now:Date.now(),expiresAt:Date.now()+60000}));
  }finally{await a.close();await b.close();f.close();}
 });
+
+test('chat dispatch accepts the verified standalone owner despite a stale deployment', async () => {
+ const source=fs.readFileSync(path.join(__dirname,'../chat/chat-orchestrator-service.ts'),'utf8');
+ const parsed=ts.createSourceFile('chat.ts',source,ts.ScriptTarget.Latest,true);
+ const declaration=parsed.statements.filter(ts.isVariableStatement)
+   .flatMap(statement=>Array.from(statement.declarationList.declarations))
+   .find(item=>item.name.getText(parsed)==='isCurrentManagedGenerationProcess');
+ const code=ts.transpileModule(declaration.getText(parsed),{
+   compilerOptions:{target:ts.ScriptTarget.ES2022},
+ }).outputText;
+ const context={
+   process:{env:{}},PathManager:{getUserDataPath:()=>'/installed/profile'},
+   require:()=>({qualifies:profile=>profile==='/installed/profile'}),
+   getCurrentManagedGenerationAppPaths:async()=>new Set(['/retired.app']),
+   getCurrentProcessAppPath:()=>'/installed.app',
+   isProcessCurrentDeployGeneration:async()=>false,
+ };
+ vm.runInNewContext('this.canDispatch = '+code,context);
+ assert.equal(await context.canDispatch(),true);
+ context.require=()=>({qualifies:()=>false});
+ assert.equal(await context.canDispatch(),false);
+ context.require=()=>({qualifies:()=>true});
+ context.process.env.AGLIT_SUPERVISED_GENERATION='1';
+ assert.equal(await context.canDispatch(),false);
+});

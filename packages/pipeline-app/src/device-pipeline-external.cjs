@@ -26,15 +26,13 @@ function createExternalNodeService(deps,options){
     if(!options.agentAdapter?.notifyExecution||notificationsClosed||!scope||!uuid.test(id)||
       !device.test(scope.deviceId)||typeof scope.ownerId!=='string'||!scope.ownerId||
       typeof scope.ownerEmail!=='string'||!scope.ownerEmail||!['command','agent'].includes(kind))return;
-    const closed=receipt?.closureConfirmed===true&&['succeeded','failed','cancelled','interrupted'].includes(receipt.status);
-    const started=receipt?.executionStarted===true||receipt?.task?.nativeStatus==='running'||closed&&receipt.status==='succeeded';
-    if(!started&&!closed)return;
+    if(receipt?.closureConfirmed!==true||!['failed','cancelled','interrupted'].includes(receipt.status))return;
     try{
-      const retained=readNotifications(), next={...retained};
-      const base={deviceId:scope.deviceId,ownerId:scope.ownerId,ownerEmail:scope.ownerEmail,nodeKey,kind};
-      if(started&&!Object.hasOwn(retained,id+':started'))next[id+':started']={...base,event:'started',createdAt:instant()};
-      if(closed&&!Object.hasOwn(retained,id+':closed'))next[id+':closed']={...base,event:receipt.status,createdAt:instant()};
-      if(Object.keys(next).length!==Object.keys(retained).length){deps.atomic(notificationFile,next);notifications=next;}
+      const retained=readNotifications(), key=id+':closed';
+      if(Object.hasOwn(retained,key))return;
+      const next={...retained,[key]:{deviceId:scope.deviceId,ownerId:scope.ownerId,ownerEmail:scope.ownerEmail,
+        nodeKey,kind,event:receipt.status,createdAt:instant()}};
+      deps.atomic(notificationFile,next);notifications=next;
     }catch(error){options.onError?.(error);}
   }
   function observeExecutionNotification(row,receipt){
