@@ -9,12 +9,13 @@ import { browserExtensionRuntime } from '../../utils/browser-extension-runtime';
 
 type RecordValue = Record<string, any>;
 type Connection = { socketPath: string; token: string; extensionId: string; extensionVersion: string; profile: string;
-  browser: { appId: string; appName: string } };
+  browser: { pid?: number; appId: string; appName: string } };
 type Client = { request(method: string, params?: RecordValue): Promise<any>; close(): void };
 type Invocation = {
   id: string; employeeId: string; sessionId: string; signal?: AbortSignal; captureOnly: boolean; toolReason: string;
   assertAdmitted: () => Promise<void>; captures: Map<string, OpenAutomationCapture | null>; previewTabs: Set<number>;
   previews: Map<number, RecordValue>;
+  transportFailure?: Error;
   resolve: (result: RecordValue) => void; reject: (error: Error) => void;
 };
 type Session = {
@@ -120,6 +121,14 @@ export class OpenBrowserUseService {
     await this.admitted(session, invocation);
     const connection: Connection = await browserExtensionRuntime().host.resolveConnection(PathManager.getUserDataPath());
     await this.admitted(session, invocation);
+    const original = session.connection;
+    if (original && (original.profile !== connection.profile || original.extensionId !== connection.extensionId ||
+        original.extensionVersion !== connection.extensionVersion || original.browser.appId !== connection.browser.appId ||
+        !Number.isSafeInteger(original.browser.pid) || original.browser.pid !== connection.browser.pid)) {
+      const failure = new Error('Original browser process or profile changed; initialize a new browser session and select its current tabs.');
+      await this.retire(this.key(invocation.employeeId, invocation.sessionId), session, failure);
+      throw failure;
+    }
     // Keep the import native in the source host: this SDK has no require export.
     // Desktop's bundled entry still inlines it, including from app.asar.unpacked.
     const { OpenBrowserUseClient } = await import('open-browser-use-sdk');
@@ -168,6 +177,7 @@ export class OpenBrowserUseService {
   }
 
   private async native(session: Session, invocation: Invocation, method: string, params: RecordValue = {}): Promise<any> {
+    if (invocation.transportFailure) throw invocation.transportFailure;
     if (!rpcMethods.has(method)) throw new Error('Unsupported Open Browser Use native method.');
     if (Object.keys(params).some(key => ['session_id','turn_id','token','socketPath'].includes(key)))
       throw new Error('Native browser transport and session identity are host-owned.');
@@ -202,10 +212,13 @@ export class OpenBrowserUseService {
       const commandTimedOut = method === 'executeCdp' &&
         /^Timed out after \d+ms waiting for CDP command\.$/i.test(message);
       // A transport timeout/disconnect still has unknown native completion.
-      // Retire this owned transport; never retry it inside the same invocation.
-      if (!commandTimedOut && /timed out|socket closed|socket is not connected|ECONN|EPIPE/i.test(message))
-        await this.retire(this.key(invocation.employeeId,invocation.sessionId),session,
-          new Error(`Browser ${method}${method === 'executeCdp' ? ` (${params.method})` : ''} failed: ${error instanceof Error ? error.message : String(error)}`));
+      // End this invocation without replay. A later invocation can reconnect
+      // while retaining its handles, only to the same verified browser process.
+      if (!commandTimedOut && /timed out|socket closed|socket is not connected|ECONN|EPIPE/i.test(message)) {
+        invocation.transportFailure = new Error(`Browser ${method}${method === 'executeCdp' ? ` (${params.method})` : ''} failed: ${message}. No action was replayed; the next invocation can reconnect.`);
+        if (session.client === client) session.client = undefined;
+        client.close();
+      }
       throw error;
     }
     this.inventory(session, method, result);
@@ -322,6 +335,7 @@ export class OpenBrowserUseService {
         this.worker(key,session).postMessage({type:'run',invocationId,code});
         const raw = await output;
         await session.nativeQueue;
+        if (invocation.transportFailure) throw invocation.transportFailure;
         await this.admitted(session,invocation);
         // One final original frame per exact tab touched by this cell, rather
         // than requiring agents to remember a separate screenshot call.
