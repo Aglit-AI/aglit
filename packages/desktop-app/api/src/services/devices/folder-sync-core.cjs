@@ -98,15 +98,16 @@ async function json(file, fallback) {
   catch (error) { if(error.code === 'ENOENT') return fallback; throw error; }
 }
 async function syncExcludes(root, excludes = []) {
-  let config;
-  try {
-    const file = await safeFile(root,'.aglit-config');
-    if ((await fs.lstat(file)).size > 65536) throw Error('.aglit-config exceeds 64 KB');
+  const result=[...excludes];
+  for(const name of ['.aglitignore','.aglit-config'])try {
+    const file = await safeFile(root,name);
+    if ((await fs.lstat(file)).size > 65536) throw Error(name+' exceeds 64 KB');
     const {bytes} = await readRegular(file);
-    if (bytes.length > 65536) throw Error('.aglit-config exceeds 64 KB');
-    config = JSON.parse(bytes.toString('utf8'));
-  } catch (error) { if (error.code === 'ENOENT') return excludes; throw error; }
-  return [...excludes, ...projectSyncExcludes(config,process.platform)];
+    if (bytes.length > 65536) throw Error(name+' exceeds 64 KB');
+    const text=bytes.toString('utf8');
+    result.push(...(name==='.aglitignore'?text.split(/\r?\n/):projectSyncExcludes(JSON.parse(text),process.platform)));
+  } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  return result;
 }
 async function atomic(file, bytes) {
   await directory(path.dirname(file));
@@ -251,7 +252,7 @@ class FolderSyncCore {
     let pathAdmissionMs=0,contentReadMs=0,contentHashMs=0;
     // Git ignores describe version control, not the contents of a synced folder.
     const walk=async (dir,prefix='')=>{for(const entry of await fs.readdir(dir,{withFileTypes:true})) {
-        const name=prefix+entry.name; if(ignored(name,excludes))continue;
+        const name=prefix+entry.name; if(ignored(name+(entry.isDirectory()?'/':''),excludes))continue;
         relative(name); if(entry.isDirectory())await walk(path.join(dir,entry.name),name+'/'); else if(entry.isFile()||entry.isSymbolicLink())names.push(name);else throw Error('Unsupported source filesystem entry');
     }};
     await walk(root);
@@ -464,16 +465,22 @@ class FolderSyncCore {
     return new Set(await fs.readdir(context.location.blocks));
   }
   async configPolicy(record,context) {
-    const item=context.document.entries().find(({entry})=>entry.path==='.aglit-config');
-    if(!item)return [];
-    if(item.versions.length)throw Error('Resolve the .aglit-config conflict before synchronizing project content');
-    if(item.entry.deleted){context.excludes=record.folder.excludes;return [];}
-    if(item.entry.size>65536)throw Error('.aglit-config exceeds 64 KB');
-    const missing=[];
-    for(const digest of item.entry.blocks)if(!await this.readBlock(context,digest))missing.push(digest);
-    if(missing.length)return missing;
-    const bytes=await this.fileBytes(context,item.entry);
-    context.excludes=[...record.folder.excludes,...projectSyncExcludes(JSON.parse(bytes.toString('utf8')),process.platform)];
+    const entries=context.document.entries(),missing=[],items=[];
+    for(const name of ['.aglitignore','.aglit-config']) {
+      const item=entries.find(({entry})=>entry.path===name);
+      if(!item)continue;
+      if(item.versions.length)throw Error('Resolve the '+name+' conflict before synchronizing project content');
+      if(item.entry.deleted)continue;
+      if(item.entry.size>65536)throw Error(name+' exceeds 64 KB');
+      items.push(item.entry);
+      for(const digest of item.entry.blocks)if(!await this.readBlock(context,digest))missing.push(digest);
+    }
+    if(missing.length)return [...new Set(missing)];
+    context.excludes=[...record.folder.excludes];
+    for(const entry of items){
+      const text=(await this.fileBytes(context,entry)).toString('utf8');
+      context.excludes.push(...(entry.path==='.aglitignore'?text.split(/\r?\n/):projectSyncExcludes(JSON.parse(text),process.platform)));
+    }
     return [];
   }
   async missingBlock(record,context,index) {
