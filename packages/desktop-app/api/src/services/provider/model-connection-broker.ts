@@ -8,7 +8,7 @@ import { validateNativeModelResponse } from '../../routers/model-connections-rou
 import { createModelConnectionRealtimeBroker } from './model-connection-realtime-broker';
 import { hasSourceDevelopmentModelCatalog } from '../../../source-development-model-catalog';
 
-const state = globalThis as typeof globalThis & { __aglitPrepareUserModelConnections?: () => Promise<void>; __aglitUserModelBrokerV1?: { ownerId: string; sessionId: string; close(): Promise<void> } };
+const state = globalThis as typeof globalThis & { __aglitPrepareUserModelConnections?: () => Promise<void>; __aglitUserModelBrokerPreparationV1?: Promise<void>; __aglitUserModelBrokerV1?: { ownerId: string; sessionId: string; close(): Promise<void> } };
 export const hasUserModelConnectionBroker = () => Boolean(state.__aglitUserModelBrokerV1);
 /** Installed by native composition; request headers and environment claims cannot create it. */
 export function registerUserModelConnectionPreparation(prepare: () => Promise<void>) {
@@ -43,6 +43,16 @@ export async function resolveUserModelConnectionId(storage: FileStorageManager, 
 /** Native-only composition. The private token is never returned by control/HTTP.
  * Codex sees the existing Aglit Responses provider; remote hops remain E2E. */
 export async function prepareUserModelConnectionBroker(storage: FileStorageManager) {
+  // Native control and chat admission can arrive together. Serialize replacement
+  // of the one process-wide binding, then resolve each caller's current owner.
+  const previous = state.__aglitUserModelBrokerPreparationV1;
+  const preparation = (previous ?? Promise.resolve()).catch(() => undefined)
+    .then(() => prepareUserModelConnectionBrokerNow(storage));
+  state.__aglitUserModelBrokerPreparationV1 = preparation;
+  try { await preparation; }
+  finally { if (state.__aglitUserModelBrokerPreparationV1 === preparation) delete state.__aglitUserModelBrokerPreparationV1; }
+}
+async function prepareUserModelConnectionBrokerNow(storage: FileStorageManager) {
   const owner = await currentModelOwner(storage);
   if (state.__aglitUserModelBrokerV1?.ownerId === owner.ownerId && state.__aglitUserModelBrokerV1.sessionId === owner.sessionId) return;
   await state.__aglitUserModelBrokerV1?.close();
@@ -138,6 +148,7 @@ export async function prepareUserModelConnectionBroker(storage: FileStorageManag
     server.closeAllConnections();if(server.listening)await new Promise<void>(resolve=>server.close(()=>resolve()));
   }};
   try {
+    await assertOwner();
     unmount=mountCustomerModelCatalog({environment:()=>({AGLIT_LOCAL_MODEL_PROXY_BASE_URL:baseUrl,AGLIT_PROXY_DUMMY_TOKEN:token}),signal:lifetime.signal,assertOwner});
     process.env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL=baseUrl;process.env.AGLIT_PROXY_DUMMY_TOKEN=token;state.__aglitUserModelBrokerV1=broker;
   } catch(error){await broker.close();throw error}
