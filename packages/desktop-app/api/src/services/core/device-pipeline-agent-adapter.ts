@@ -145,6 +145,9 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
       if (owner.deviceId !== input.deviceId || account.ownerId !== input.ownerId || owner.ownerEmail !== input.ownerEmail ||
           account.email?.trim().toLowerCase() !== input.ownerEmail)
         throw Error('Original Pipeline notification owner differs');
+      // Routine execution progress is already visible in Pipelines. Acknowledge
+      // queued progress events so an existing outbox stops retrying mobile push.
+      if (input.event === 'started' || input.event === 'succeeded') return { delivered: true };
       const {PushNotificationService}=await import('../remote/push-notification-service');
       const current = await currentModelOwner(storage);
       if (current.sessionId !== account.sessionId || current.ownerId !== account.ownerId || current.email !== account.email)
