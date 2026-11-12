@@ -16,9 +16,13 @@ Archive destinations and signing/publication checks remain unchanged.
 The two producers acquire the same exclusive shared compiler lock before
 their compiler work. New toolchains cannot create a third pool beside two
 retained toolchains across all source roots; unknown entries are protected, never deleted or adopted. Every cache parent is checked for original ownership and symlink substitution.
-This is a count admission bound, not a filesystem byte quota. Existing Pipeline
-lane custody, cache capacity policy and guest/original-host disk guards still
-apply. It does not authorize building or signing from an active foreign source.
+The retained toolchains share a 12 GiB allocated disk-space budget. Before and
+after compiler work, the original lock owner measures the full toolchain trees.
+When they exceed the budget, it removes only known regenerable Xcode directories
+after checking ownership and proving the toolchain is idle. The selected Xcode
+compilation cache is the last candidate. If open files or unclassified data
+prevent trimming, the build logs the deferred cleanup. Existing Pipeline disk
+guards still cover space needed during compilation.
 
 Successful completion closes only the original lock and owner inode/bytes. After
 a compiler failure, the lock owner waits up to 30 seconds for processes and open
@@ -26,8 +30,8 @@ files to clear. The compiler and its build services run as the build account, so
 the check runs as that account and requires an owner-only cache without ACLs.
 It verifies that the open-file inventory can see a directory descriptor opened
 by the lock owner. Missing inventory, a changed owner, or a remaining process or
-open file preserves the lock and cache. A new invocation does not clear a lock
-left by an earlier invocation. Inspect that original occurrence before recovery.
+open file preserves the lock and cache. A retry archives a closed owner's lock
+only after rechecking its original bytes and proving the cache is idle.
 
 Existing source-local `ios/build/local-compiler` pools are not automatically moved or deleted. Frozen build snapshots keep their original helper until their normal source update; updating the operator alone does not rewrite those inputs. A retained legacy source-local compiler lock blocks new shared-cache admission; the migration never evades or clears that owner. Retire old pools only after native closure and current release-input checks.
 

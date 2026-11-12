@@ -13,7 +13,8 @@ function fixture(nativeInventory){
   if(args.join(' ')==='simctl list runtimes --json')return JSON.stringify({runtimes:[{isAvailable:true,identifier:'com.apple.CoreSimulator.SimRuntime.iOS-27-1',version:'27.1',buildversion:'24B1',bundlePath:runtime,runtimeRoot:runtime}]});
   if(args.join(' ')==='simctl runtime list --json')return '{}';
   throw Error('Unexpected fixture command');
- },spawnSync: nativeInventory || (() => ({status:1,stdout:'',stderr:''}))}:normal(n);
+ },spawnSync: nativeInventory || ((command,args,options) => command==='/usr/bin/du'
+  ? require('node:child_process').spawnSync(command,args,options) : {status:1,stdout:'',stderr:''})}:normal(n);
  m._compile(fs.readFileSync(entry,'utf8'),entry);return {home,a,b,api:m.exports,version:v=>version=v,root:path.join(home,'.aglit-ai/pipelines/cache/ios-native-compiler'),clean:()=>fs.rmSync(home,{recursive:true,force:true})};
 }
 macTest('different source snapshots reuse one cache and one exclusive lock',()=>{const f=fixture();try{
@@ -79,3 +80,33 @@ macTest('older Xcode keeps the ccache path',()=>{const f=fixture();try{
  assert.deepEqual(cache.nativeCacheArguments(),[]);
  cache.close();
 }finally{f.clean();}});
+
+macTest('shared budget counts DerivedData and preserves open data and the warm CAS',()=>{
+ const {spawnSync}=require('node:child_process');
+ const f=fixture((command,args,options)=>{
+  if(command!=='/usr/bin/du')return spawnSync(command,args,options);
+  const stdout=args.slice(1).map(directory=>{
+   const gib=fs.existsSync(path.join(directory,'Build/Intermediates.noindex'))?13:4;
+   return `${gib*1024**2}\t${directory}\n`;
+  }).join('');
+  return {status:0,stdout,stderr:''};
+ });
+ try{
+  const first=f.api.acquireCompilerCache(f.a);
+  const args=first.nativeCacheArguments();
+  const cas=args.find(arg=>arg.startsWith('COMPILATION_CACHE_CAS_PATH=')).split('=')[1];
+  const intermediates=path.join(first.directory,'Build/Intermediates.noindex');
+  fs.mkdirSync(intermediates,{recursive:true});
+  const held=path.join(intermediates,'held-object');fs.writeFileSync(held,'in use');
+  const fd=fs.openSync(held,'r');
+  try{
+   first.close();
+   assert.ok(fs.existsSync(held));
+  }finally{fs.closeSync(fd);}
+  const second=f.api.acquireCompilerCache(f.b);
+  assert.equal(second.directory,first.directory);
+  assert.equal(fs.existsSync(intermediates),false);
+  assert.ok(fs.existsSync(cas));
+  second.close();
+ }finally{f.clean();}
+});
