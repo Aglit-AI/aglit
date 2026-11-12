@@ -21,6 +21,16 @@ jest.mock('./screenshot-preview', () => ({
 jest.mock('../shared/ToolPillIcon', () => ({ ToolPillIcon: () => null }));
 
 describe('backend-selected live previews', () => {
+  it('keeps a result card when a visual action has no screenshot or stream', () => {
+    const markup = renderToStaticMarkup(createElement(StandardVisualActionPreview, {
+      toolId: 'custom_demo', action: 'perform', args: {},
+      presentation: { previewKind: 'live_stream' },
+      fallback: createElement('div', { 'data-result-card': true }, 'Completed'),
+    }));
+    expect(markup).toContain('data-result-card');
+    expect(markup).toContain('Completed');
+    expect(markup).not.toContain('data-live-stream');
+  });
   it('selects a browser sequence from the generated schema before a response exists', () => {
     expect(isStandardVisualAction('p1_browser', 'run_sequence')).toBe(true);
     const markup = renderToStaticMarkup(

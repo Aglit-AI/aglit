@@ -1,5 +1,5 @@
 import { createToolPresentation } from '@aglit-ai/types';
-import { memo } from 'react';
+import { memo, type ReactNode } from 'react';
 
 import { getToolActionInputSchema, getToolSchema, type LiveStream, type VisualFrame } from '@aglit-ai/types';
 
@@ -69,6 +69,7 @@ const toString = (value: unknown): string | undefined =>
   typeof value === 'string' && value.trim() ? value : undefined;
 
 interface StandardVisualActionPreviewProps {
+  fallback?: ReactNode;
   toolId: string;
   action: string;
   args: Record<string, unknown>;
@@ -86,6 +87,7 @@ interface StandardVisualActionPreviewProps {
 }
 
 export const StandardVisualActionPreview = memo(function StandardVisualActionPreview({
+  fallback,
   toolId,
   action,
   presentation,
@@ -132,5 +134,5 @@ export const StandardVisualActionPreview = memo(function StandardVisualActionPre
     );
   }
 
-  return null;
+  return fallback ?? null;
 });

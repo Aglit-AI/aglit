@@ -46,6 +46,7 @@ import { extractPatchFilePath } from './live-stream/SplitDiffPreview';
 import { EmployeeActionPreview } from './tool-previews/EmployeeActionPreview';
 import { EmployeeRosterPreview } from './tool-previews/EmployeeRosterPreview';
 import { StandardToolPreview } from './tool-previews/StandardToolPreview';
+import { toolResultImage } from './tool-previews/toolResultImage';
 import {
   StandardVisualActionPreview,
   isStandardVisualAction,
@@ -283,7 +284,7 @@ const extractScreenshotUrl = (
     }
   }
 
-  return undefined;
+  return toolResultImage(result);
 };
 
 const renderFallbackSummary = (
@@ -753,7 +754,9 @@ function FormattedToolRequestAndResponseComponent({
     ) : (
       renderFallbackSummary(fallbackTitle, execution.isError, 'Waiting to run')
     );
-  const fallbackImage = extractScreenshotUrl(result, previewMeta);
+  const fallbackImage = previewFrame && typeof previewFrame.path === 'string'
+    ? (resolveSessionAssetSrc([previewFrame.path]) ?? extractScreenshotUrl(result, previewMeta))
+    : extractScreenshotUrl(result, previewMeta);
   const fallbackResponse = fallbackImage ? (
     <ExpandableSecureImage src={fallbackImage} alt={fallbackTitle} dialogTitle={fallbackTitle}
       className="h-36 w-full bg-neutral-100 object-contain" />
@@ -981,6 +984,7 @@ function FormattedToolRequestAndResponseComponent({
         : null;
     return (
       <StandardVisualActionPreview
+        fallback={showResponse ? fallbackResponse : fallbackRequest}
         toolId={typedToolId}
         action={standardVisualAction}
         args={argsRecord}
