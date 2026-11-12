@@ -42,9 +42,37 @@ if (origins.domainRoot === 'dev.aglit.ai' && account) {
 const invokedNodeDirectory=path.isAbsolute(process.argv0)?path.dirname(process.argv0):'';
 environment.PATH=[invokedNodeDirectory,path.dirname(fs.realpathSync(process.execPath)),path.join(root,'node_modules','.bin'),environment.PATH||process.env.PATH||'/usr/bin:/bin:/usr/sbin:/sbin'].filter(Boolean).join(path.delimiter);
 Object.assign(process.env,environment);
+if(process.env.AGLIT_DEV_LAUNCH_PREPARED_ONCE === '1') {
+ const {execFileSync,spawn}=require('node:child_process');
+ const receipt=JSON.parse(fs.readFileSync(path.join(profileRoot,'installation.json'),'utf8'));
+ const entry=JSON.parse(fs.readFileSync(path.join(profileRoot,'source-app/package.json'),'utf8')).main;
+ const relative=typeof entry==='string'?path.relative(path.join(profileRoot,'watched-generations'),entry).split(path.sep):[];
+ if(receipt.sourceRoot!==root || relative.length!==4 || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(relative[0]) || relative.slice(1).join('/')!=='desktop-app/electron/main.js' || fs.realpathSync(entry)!==entry) throw Error('Original prepared source required');
+ if(process.env.AGLIT_DEV_RELOAD_NATIVE_ONCE==='1')throw Error('Conflicting native recovery requests');
+ try {
+  const owner=JSON.parse(fs.readFileSync(path.join(profileRoot,'source-watch.json'),'utf8'));
+  if(!Number.isSafeInteger(owner.pid)||owner.pid<=1)throw Error('Uncertain source observer preserved');
+  try{process.kill(owner.pid,0);throw Error('Existing source observer preserved');}catch(error){if(error.code!=='ESRCH')throw error;}
+ }catch(error){if(error.code!=='ENOENT')throw error;}
+ for(const port of receipt.ports){
+  try { if(execFileSync('/usr/sbin/lsof',['-nP','-a','-iTCP:'+port,'-sTCP:LISTEN','-t'],{encoding:'utf8'}).trim()) throw Error('Existing native listener preserved'); }
+  catch(error){if(error.status!==1)throw error;}
+ }
+ const expected=[receipt.executable,path.join(profileRoot,'source-app'),'--computer-use'].join(' ');
+ if(execFileSync('/bin/ps',['-ww','-axo','args='],{encoding:'utf8'}).split('\n').some(row=>row.trim()===expected))throw Error('Existing native process preserved');
+ const output=fs.openSync(path.join(profileRoot,'source-native.log'),'a',0o600);
+ try {
+  const child=spawn(process.execPath,[path.join(__dirname,'run-computer-use.cjs'),'--root',profileRoot,'--entry',entry,'--executable',receipt.executable,'--port',String(receipt.ports[0])],{cwd:root,env:{...process.env,AGLIT_DEV_AUTO_WATCH:'0'},stdio:['ignore',output,output],detached:true});
+  child.once('error',error=>{console.error(error.message);process.exitCode=1;});child.unref();
+ } finally {fs.closeSync(output);}
+ console.log('[dev] Prepared original profile launch requested');
+} else {
 process.argv=[process.execPath,path.join(__dirname,'watch-computer-use.cjs'),'--root',profileRoot];
 // API handlers and registered service methods own HMR. An unrelated chat must
 // never trigger a native rebuild/retirement loop merely because source changed.
 // Native/bootstrap changes use the explicit guarded --reload-native invocation.
-if(process.env.AGLIT_DEV_RELOAD_NATIVE === '1') process.argv.push('--reload-native');
+const reloadOnce = process.env.AGLIT_DEV_RELOAD_NATIVE_ONCE === '1';
+if(reloadOnce || process.env.AGLIT_DEV_RELOAD_NATIVE === '1') process.argv.push('--reload-native');
+if(reloadOnce) process.argv.push('--once');
 require('./watch-computer-use.cjs');
+}
