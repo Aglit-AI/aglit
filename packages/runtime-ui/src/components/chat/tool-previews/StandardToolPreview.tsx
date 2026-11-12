@@ -1,6 +1,7 @@
 import { memo } from 'react';
 
-import { ToolPreviewHeader } from '../tools/components/ToolPreviewHeader';
+import { ToolPreviewHeader, useIsToolPreviewBody } from '../tools/components/ToolPreviewHeader';
+import { useToolPreviewPresentation } from '../shared/ToolPreviewPresentation';
 
 interface StandardToolPreviewProps {
   fallbackTitle: string;
@@ -15,17 +16,27 @@ interface StandardToolPreviewProps {
  * component never branches on tool ids or reconstructs labels from arguments.
  */
 export const StandardToolPreview = memo(
-  ({ fallbackTitle, summary, isError = false }: StandardToolPreviewProps) => (
-    <div className="py-1" data-standard-tool-preview>
-      <ToolPreviewHeader
-        title={fallbackTitle}
-        tone={isError ? 'error' : 'default'}
-        detail={
-          <span className={isError ? 'text-rose-600' : 'text-muted-foreground'}>{summary}</span>
-        }
-        hideReason
-      />
-    </div>
-  )
+  ({ fallbackTitle, summary, isError = false }: StandardToolPreviewProps) => {
+    const presentation = useToolPreviewPresentation();
+    const isArtifactBody = useIsToolPreviewBody();
+    const repeatedReason = summary.trim().toLocaleLowerCase() ===
+      (presentation?.reason || fallbackTitle).trim().toLocaleLowerCase();
+    return (
+      <div className="min-w-0 overflow-hidden rounded-lg border border-neutral-200 bg-white text-neutral-950" data-standard-tool-preview>
+        {!isArtifactBody && (
+          <div className="min-w-0 border-b border-neutral-100 px-2.5 py-1.5">
+            <ToolPreviewHeader
+              title={fallbackTitle}
+              tone={isError ? 'error' : 'default'}
+              hideReason
+            />
+          </div>
+        )}
+        <div className={`max-h-36 overflow-y-auto whitespace-pre-wrap break-words px-2.5 py-2 text-[10px] leading-[14px] ${isError ? 'text-rose-700' : 'text-neutral-600'}`}>
+          {repeatedReason ? (isError ? 'Failed' : 'Completed') : summary}
+        </div>
+      </div>
+    );
+  }
 );
 StandardToolPreview.displayName = 'StandardToolPreview';
