@@ -14,6 +14,8 @@ import { assertCanonicalChatScope } from './canonical-chat-scope';
 import { resolveSessionPath } from './session-path-resolver';
 import { withColdCodexHistoryHome, registerColdCodexHistoryCloser } from '../../../provider/codex-history-custody.cjs';
 import { createCodexHistoryIndexReader } from '../../../provider/codex-history-index.cjs';
+import { readNativeTaskCreationMessage } from './native-task-lifecycle';
+import type { ChatHistoryRuntimeBindings } from './history-runtime-bindings';
 
 
 export class NativeHistoryAccessError extends Error { readonly status = 403; }
@@ -27,6 +29,7 @@ export type NativeSessionHistoryScope = {
 };
 
 export interface NativeHistoryRuntimeBindings {
+  resolveTaskCreationActor?: ChatHistoryRuntimeBindings['resolveTaskCreationActor'];
   getUserDataPath(): string;
   getBundledPythonHomePath(): string | null | undefined;
   getHistoryConverterRoot(): string;
@@ -760,8 +763,11 @@ async function hydrateNativeConversation(storage: FileStorageManager, conversati
     if (read.hasMore && offset && !options.messageCursor) throw Error('Native history requires its original item cursor');
     const end = options.messageCursor ? all.length : Math.max(0, all.length - offset);
     const messages = all.slice(Math.max(0, end - options.messageLimit), end);
+    const creation = await readNativeTaskCreationMessage(scope.sessionPath, scope.employeeId,
+      conversation.id, readOnly, bindings.resolveTaskCreationActor);
     return { ...conversation, ...read.conversation, id: conversation.id,
-      agentName: conversation.agentName || read.conversation.agentName, messages,
+      agentName: conversation.agentName || read.conversation.agentName,
+      messages: creation ? [creation, ...messages] : messages,
       sessionContext: { ...conversation.sessionContext, ...read.conversation.sessionContext as Record<string, unknown>,
       nativeHistory: true, nativeHistoryReadOnly: readOnly, nativeThreadId: binding.threadId,
       totalMessages: read.hasMore ? undefined : options.messageCursor ? offset + messages.length : all.length,
