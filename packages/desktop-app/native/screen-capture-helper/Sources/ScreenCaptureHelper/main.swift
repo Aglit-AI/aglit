@@ -7,6 +7,7 @@ import Foundation
 import ScreenCaptureKit
 import Security
 import LocalAuthentication
+import os
 
 @_silgen_name("_AXUIElementGetWindow")
 private func _AXUIElementGetWindow(
@@ -202,6 +203,7 @@ struct ReadyResponse: Encodable {
     let type: String = "ready"
     let heldAppKeysVersion: Int = 1
     let credentialInputVersion: Int = 1
+    let servicePid: Int32?
 }
 
 struct ErrorResponse: Encodable {
@@ -1905,6 +1907,19 @@ private func finishOwnedAppKeys() {
     }
 }
 
+private func resetInputAfterDisconnect() {
+    finishOwnedAppKeys()
+    try? releasePointerButtonLatchIfNeeded()
+    rememberInputAuthorization(for: nil, windowNumber: nil)
+    processInputElementLock.lock()
+    processInputElements.removeAll()
+    processInputElementLock.unlock()
+    withHeldAppKeyLock {
+        retiredAppKeyHolds.removeAll()
+        heldAppKeyClosing = false
+    }
+}
+
 private func startHeldAppKeyExpiry() -> DispatchSourceTimer {
     let timer = DispatchSource.makeTimerSource(queue: .global(qos: .userInitiated))
     timer.schedule(deadline: .now() + .milliseconds(100), repeating: .milliseconds(100), leeway: .milliseconds(20))
@@ -2642,6 +2657,14 @@ struct CapturePayload {
 final class ScreenCaptureHelper {
     private let decoder = JSONDecoder()
     private let encoder = JSONEncoder()
+    private let output: FileHandle
+    private let serviceRole: CaptureService.Role?
+
+    init(output: FileHandle = .standardOutput, serviceRole: CaptureService.Role? = nil) {
+        self.output = output
+        self.serviceRole = serviceRole
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+    }
     private var streamSessions: [String: StreamSession] = [:]
     private let streamSessionsQueue = DispatchQueue(label: "ai.aglit.screen-capture-helper.stream-sessions", attributes: .concurrent)
     private var cachedContent: SCShareableContent?
@@ -2744,18 +2767,30 @@ final class ScreenCaptureHelper {
         return session
     }
 
-    func run() async {
-        encoder.outputFormatting = [.withoutEscapingSlashes]
-
-        while let line = readLine() {
+    func run(nextLine: () async -> String?) async {
+        let ownsInput = serviceRole != .capture
+        let expiry = ownsInput ? startHeldAppKeyExpiry() : nil
+        while let line = await nextLine() {
             await handle(line: line)
         }
-        finishOwnedAppKeys()
+
+        if ownsInput {
+            expiry?.cancel()
+            resetInputAfterDisconnect()
+        }
+        let sessions = streamSessionsQueue.sync(flags: .barrier) {
+            let sessions = Array(streamSessions.values)
+            streamSessions.removeAll()
+            return sessions
+        }
+        for session in sessions {
+            await session.stop()
+        }
     }
 
     func writeReady() {
         do {
-            try write(ReadyResponse())
+            try write(ReadyResponse(servicePid: serviceRole == nil ? nil : getpid()))
         } catch {
             let stderrMessage = "[ScreenCaptureHelper] Failed to emit ready signal: \(error.localizedDescription)\n"
             FileHandle.standardError.write(Data(stderrMessage.utf8))
@@ -2772,6 +2807,15 @@ final class ScreenCaptureHelper {
             let raw = try decoder.decode(RawCommand.self, from: data)
             guard let requestId = raw.requestId else {
                 throw HelperError.invalidCommand("Missing requestId")
+            }
+
+            if let role = serviceRole {
+                let allowed = role == .capture
+                    ? ["capture", "release", "list_windows"]
+                    : ["input", "cursor"]
+                guard allowed.contains(raw.type) else {
+                    throw HelperError.invalidCommand("Command is unavailable on this connection")
+                }
             }
 
             switch raw.type {
@@ -2923,9 +2967,39 @@ final class ScreenCaptureHelper {
         }
     }
 
-    /// `startCapture` can sit forever while another stream is open. Exit this
-    /// helper so the parent runtime stays up and can start a new helper.
     private func startStreamCapture(_ stream: SCStream, timeoutMs: Int) async throws {
+        if serviceRole != nil {
+            // A capture timeout must not interrupt another connection's input.
+            // ScreenCaptureKit may complete after our deadline, so stop late streams.
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                let completed = OSAllocatedUnfairLock(initialState: false)
+                let finish: @Sendable (Error?) -> Bool = { error in
+                    let first = completed.withLock { finished in
+                        guard !finished else { return false }
+                        finished = true
+                        return true
+                    }
+                    if first {
+                        if let error { continuation.resume(throwing: error) }
+                        else { continuation.resume() }
+                    }
+                    return first
+                }
+                DispatchQueue.main.async {
+                    stream.startCapture { error in
+                        if !finish(error), error == nil {
+                            stream.stopCapture { _ in }
+                        }
+                    }
+                }
+                DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(timeoutMs)) {
+                    _ = finish(HelperError.captureFailed("SCStream.startCapture timed out"))
+                }
+            }
+            return
+        }
+
+        // The standalone stdio helper can exit if ScreenCaptureKit hangs.
         try await withThrowingTaskGroup(of: Void.self) { group in
             group.addTask { @MainActor in
                 try await stream.startCapture()
@@ -3155,10 +3229,7 @@ final class ScreenCaptureHelper {
     }
 
     private func write<T: Encodable>(_ value: T) throws {
-        let data = try encoder.encode(value)
-        if let json = String(data: data, encoding: .utf8) {
-            FileHandle.standardOutput.write((json + "\n").data(using: .utf8)!)
-        }
+        try output.write(contentsOf: encoder.encode(value) + Data([10]))
     }
 
     private func writeAck(requestId: String) throws {
@@ -3170,10 +3241,7 @@ final class ScreenCaptureHelper {
             requestId: requestId,
             error: .init(message: message)
         )
-        if let data = try? encoder.encode(errorResponse),
-           let json = String(data: data, encoding: .utf8) {
-            FileHandle.standardOutput.write((json + "\n").data(using: .utf8)!)
-        }
+        try? write(errorResponse)
         let stderrMessage = "[ScreenCaptureHelper] \(message)\n"
         FileHandle.standardError.write(Data(stderrMessage.utf8))
     }
@@ -3242,21 +3310,32 @@ struct ScreenCaptureHelperMain {
                 exit(trusted ? 0 : 2)
             }
 
+            signal(SIGPIPE, SIG_IGN)
+            let arguments = Array(CommandLine.arguments.dropFirst())
+            if arguments.count == 2, arguments[0] == "--capture-connect" {
+                let role: CaptureService.Role = arguments[1] == "input" ? .input : .capture
+                do {
+                    if try CaptureService.bridge(role) { return }
+                } catch {
+                    sckLog(error.localizedDescription, force: true)
+                    exit(1)
+                }
+            }
+
             // ScreenCaptureKit work is queued onto this thread. The stdin loop must not
             // run here, or a capture can never start while another stream is open.
             _ = NSApplication.shared
             NSApp?.setActivationPolicy(.prohibited)
-            let helper = ScreenCaptureHelper()
+            let serviceLane = arguments.count == 2 && arguments[0] == "--capture-service" ? arguments[1] : nil
             let parentPid = getppid()
             sckLog("Helper starting (pid=\(ProcessInfo.processInfo.processIdentifier), parent=\(parentPid))", force: true)
 
-            let heldKeyExpiry = startHeldAppKeyExpiry()
-            defer { heldKeyExpiry.cancel(); finishOwnedAppKeys() }
             let exitSignals: [DispatchSourceSignal] = [SIGTERM, SIGINT].map { number in
                 signal(number, SIG_IGN)
                 let source = DispatchSource.makeSignalSource(signal: number, queue: .global(qos: .userInitiated))
                 source.setEventHandler {
                     finishOwnedAppKeys()
+                    try? releasePointerButtonLatchIfNeeded()
                     exit(0)
                 }
                 source.resume()
@@ -3264,10 +3343,28 @@ struct ScreenCaptureHelperMain {
             }
             defer { exitSignals.forEach { $0.cancel() } }
 
+            if let lane = serviceLane {
+                do {
+                    try CaptureService.listen(lane: lane)
+                    CFRunLoopRun()
+                } catch {
+                    sckLog(error.localizedDescription, force: true)
+                    exit(1)
+                }
+                return
+            }
+
+            guard CaptureService.allowsLegacyStdio else {
+                sckLog("Signed screen capture helper requires an Aglit Desktop parent", force: true)
+                exit(1)
+            }
+
+            let helper = ScreenCaptureHelper()
             let parentSource = DispatchSource.makeProcessSource(identifier: parentPid, eventMask: .exit, queue: .global())
             parentSource.setEventHandler {
                 sckLog("Parent process \(parentPid) exited — shutting down", force: true)
                 finishOwnedAppKeys()
+                try? releasePointerButtonLatchIfNeeded()
                 exit(0)
             }
             parentSource.resume()
@@ -3275,7 +3372,7 @@ struct ScreenCaptureHelperMain {
             helper.writeReady()
             DispatchQueue.global(qos: .userInitiated).async {
                 Task {
-                    await helper.run()
+                    await helper.run { readLine() }
                     DispatchQueue.main.async {
                         CFRunLoopStop(CFRunLoopGetMain())
                     }

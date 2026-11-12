@@ -97,7 +97,7 @@ import { createElectronPersistentDesktopPublisherLifecycle } from './persistent-
 import type { PersistentDesktopPublisherOrchestration } from './persistent-desktop-publisher-lifecycle';
 import { setupScreenOverlayHandlers } from './screen-overlay';
 import {
-  ORPHAN_PROCESS_PATTERNS,
+  isRestartResourceProcessCommand,
   isBridgeResourceProcessCommand,
   isProviderProcessCommand,
   isPreservedRestartResourceProcessCommand,
@@ -844,7 +844,7 @@ const killOrphanChildProcesses = async (
           !includePreservedProviders && isPreservedRestartResourceProcessCommand(command);
         const isPatternMatch =
           !isPreservedRestartResource &&
-          ORPHAN_PROCESS_PATTERNS.some(pattern => normalizedCommand.includes(pattern));
+          isRestartResourceProcessCommand(normalizedCommand);
         const isRendererLike =
           normalizedCommand.includes('aglit ai.exe" --type=') ||
           normalizedCommand.includes('aglit ai (dev).exe" --type=');
@@ -929,7 +929,7 @@ const killOrphanChildProcesses = async (
         isParentOrphaned: Number.isFinite(ppid) && ppid === 1,
         isPatternMatch:
           (includePreservedProviders || !isPreservedRestartResourceProcessCommand(command)) &&
-          ORPHAN_PROCESS_PATTERNS.some(pattern => normalizedCommand.includes(pattern)),
+          isRestartResourceProcessCommand(normalizedCommand),
         isAglitProcess:
           isLikelyAglitProcessCommand(command) || isLikelyAglitCloudflaredCommand(command),
       });

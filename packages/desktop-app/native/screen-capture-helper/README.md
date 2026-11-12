@@ -42,3 +42,25 @@ The helper writes protocol messages to stdout and logs to stderr (and to a log f
 Full-desktop WebRTC input keeps the most recently clicked PID/window binding as its authorization boundary. For 30 seconds after that global click, a still-focused editable control in the same PID/window may receive HID-system keyboard events with physical keycodes. This covers both native `AXSecureTextField` controls and web/native editors whose accessibility value mutation cannot drive the application input stack. A different click clears the authorization, and isolated/background app input never receives this global fallback.
 
 This is an MVP; future iterations will add persistent streaming, multi-frame support, and richer telemetry.
+
+## Packaged macOS lifecycle
+
+Signed Desktop installations use a per-user LaunchAgent for the Swift capture
+and input protocol. The helper bundle lives at
+`~/Library/Application Support/<Desktop installation>/screen-capture-service/screen-capture-helper.app`.
+Desktop reconnects after an update. A changed signed helper payload replaces the
+bundle and restarts the agent. The service discards each client's streams and
+releases held input when that client disconnects.
+
+macOS evaluates Screen Recording and Accessibility for the service separately.
+If the service lacks a grant, Desktop uses its existing app-owned helper for
+that operation. To enable the persistent path on such a Mac, use System Settings
+to grant the installed helper the relevant permission, then reconnect Desktop.
+The app never transfers or changes a grant. Chromium display capture continues
+to use Electron's permissions and capture path.
+
+For signed staging verification, call the existing authenticated loopback
+`/__aglit/runtime/desktop-capture-ready?backend=swift` probe and check that the
+LaunchAgent serves the capture. A passing probe alone can also mean the
+app-owned Swift fallback worked. Check the connection's service PID and signed
+helper hash before and after the ordinary staging update.

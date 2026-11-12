@@ -1682,10 +1682,12 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       if (req.query?.fresh === '1' || req.query?.fresh === 'true') {
         await recordingService.restartScreenCaptureHelper();
       }
-      await recordingService.verifyScreenCaptureHelperReady(timeoutMs);
+      const useSwiftOnMac = process.platform === 'darwin' && req.query?.backend === 'swift';
+      const servicePid = await recordingService.verifyScreenCaptureHelperReady(timeoutMs, useSwiftOnMac);
       res.json({
         success: true,
         status: 'ready',
+        ...(useSwiftOnMac ? { backend: 'swift', servicePid } : {}),
         generationId: process.env.AGLIT_DEPLOY_GENERATION_ID || null,
       });
     } catch (error) {

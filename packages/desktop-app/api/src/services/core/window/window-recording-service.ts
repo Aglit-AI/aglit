@@ -343,7 +343,10 @@ export class WindowRecordingService {
     await this.screenCaptureKitWorker.restart();
   }
 
-  async verifyScreenCaptureHelperReady(timeoutMs = 30000): Promise<void> {
+  async verifyScreenCaptureHelperReady(
+    timeoutMs = 30000,
+    useSwiftOnMac = false
+  ): Promise<number | null> {
     if (process.platform === 'win32') {
       this.assertScreenRecordingPermission('display readiness probe');
       // Run in the serving interactive runtime. Windows has no ScreenCaptureKit helper;
@@ -367,12 +370,12 @@ export class WindowRecordingService {
       } finally {
         if (timer) clearTimeout(timer);
       }
-      return;
+      return null;
     }
     if (process.platform !== 'darwin') {
-      return;
+      return null;
     }
-    if (this.isElectronContext) {
+    if (this.isElectronContext && !useSwiftOnMac) {
       let timer: NodeJS.Timeout | undefined;
       try {
         await Promise.race([
@@ -385,7 +388,7 @@ export class WindowRecordingService {
       } finally {
         if (timer) clearTimeout(timer);
       }
-      return;
+      return null;
     }
     const worker = this.getScreenCaptureKitWorker();
     const sessionKey = `readiness:${process.pid}`;
@@ -453,6 +456,7 @@ export class WindowRecordingService {
     } finally {
       await worker.release(sessionKey).catch(() => undefined);
     }
+    return worker.servicePid;
   }
 
   private getScreenCaptureKitWorker(): ScreenCaptureKitWorker {

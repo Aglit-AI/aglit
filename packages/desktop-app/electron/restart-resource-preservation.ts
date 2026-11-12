@@ -18,7 +18,8 @@ const RESTART_RESOURCE_PROCESS_PATTERNS = ['screen-capture-helper', 'chrome-nati
 
 const BRIDGE_RESOURCE_PROCESS_PATTERNS = ['screen-capture-helper', 'chrome-native-host.js'];
 
-export const ORPHAN_PROCESS_PATTERNS = RESTART_RESOURCE_PROCESS_PATTERNS;
+export const isPersistentScreenCaptureProcess = (command: string): boolean =>
+  /screen-capture-helper(?:["']?) --capture-service (?:production|staging|dev)(?:\s|$)/.test(command);
 
 export type RestartResourceProcessEntry = {
   pid: number;
@@ -81,12 +82,12 @@ export const isProviderProcessCommand = (command: string): boolean => {
 
 export const isRestartResourceProcessCommand = (command: string): boolean => {
   const normalized = normalizeProcessCommand(command);
-  return RESTART_RESOURCE_PROCESS_PATTERNS.some(pattern => normalized.includes(pattern));
+  return !isPersistentScreenCaptureProcess(normalized) && RESTART_RESOURCE_PROCESS_PATTERNS.some(pattern => normalized.includes(pattern));
 };
 
 export const isBridgeResourceProcessCommand = (command: string): boolean => {
   const normalized = normalizeProcessCommand(command);
-  return BRIDGE_RESOURCE_PROCESS_PATTERNS.some(pattern => normalized.includes(pattern));
+  return !isPersistentScreenCaptureProcess(normalized) && BRIDGE_RESOURCE_PROCESS_PATTERNS.some(pattern => normalized.includes(pattern));
 };
 
 export const isPreservedProviderProcessCommand = (command: string): boolean =>
