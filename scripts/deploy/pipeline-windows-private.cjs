@@ -8,16 +8,14 @@ function nativeDirectory(file){
 }
 async function ensurePrivateDirectory(file,authorize=async()=>{}){
  nativeDirectory(file);if(typeof authorize!=='function')throw Error('Pipeline directory authorization required');
- if(fs.existsSync(file)){await authorize();custody.admitWindowsDirectory(file,true);await new Promise(resolve=>setImmediate(resolve));return;}
+ if(fs.existsSync(file)){await authorize();await custody.admitPrivateWindowsDirectoryAsync(file);return;}
  const missing=[];let parent=file;
  while(!fs.existsSync(parent)){missing.push(parent);const next=path.dirname(parent);if(next===parent)throw Error('Existing native Pipeline parent required');parent=next;}
  for(const child of missing.reverse()){
   await authorize();
-  if(fs.existsSync(child))custody.admitWindowsDirectory(child,true);
-  else custody.createPrivateWindowsChild(parent,child);
+  if(fs.existsSync(child))await custody.admitPrivateWindowsDirectoryAsync(child);
+  else await custody.createPrivateWindowsChildAsync(parent,child);
   parent=child;
-  // Let lease renewals run between bounded native directory operations.
-  await new Promise(resolve=>setImmediate(resolve));
  }
 }
 function createExclusiveDirectory(file){

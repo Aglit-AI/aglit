@@ -21,10 +21,10 @@ function createControllerParentRetention(){
   const stat=fs.lstatSync(root());if(!stat.isDirectory()||stat.isSymbolicLink()||fs.realpathSync(root())!==root()||
    typeof process.getuid==='function'&&(stat.uid!==process.getuid()||(stat.mode&0o077)))throw Error('Private controller retention directory required');
   const temporary=file+'.'+crypto.randomUUID()+'.tmp',bytes=Buffer.from(JSON.stringify({version:1,parent:identity,...value}));
-  if(process.platform==='win32')windowsCustody.writePrivateWindowsFile(temporary,bytes);
+  if(process.platform==='win32')await windowsCustody.writePrivateWindowsFileAsync(temporary,bytes);
   else {const fd=fs.openSync(temporary,'wx',0o600);try{fs.writeFileSync(fd,bytes);fs.fsyncSync(fd);}finally{fs.closeSync(fd);}}
   fs.renameSync(temporary,file);
-  if(process.platform==='win32'&&!windows.heldPrivateBytes(file,32768).equals(bytes))throw Error('Native retention record differs');
+  if(process.platform==='win32'&&!(await windowsCustody.heldPrivateWindowsBytesAsync(file,32768)).equals(bytes))throw Error('Native retention record differs');
  }
  return {
   retain(worker){return record({phase:'held',worker:worker||null});},
