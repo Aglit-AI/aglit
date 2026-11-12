@@ -517,7 +517,7 @@ paths:
     post:
       operationId: setup_account_team
       summary: Set up an account-owned team from registered computers
-      description: Requires the consolidated verified human account, without impersonation. The CLI uses this route after registering the user's computer. Every supplied computer must belong to the authenticated account. The CLI derives the workspace and assistant binding from the local app; no hosted workspace record is required. Existing teams additionally require fresh accepted team-admin membership. Unknown inputs are rejected before writes. The request ID makes creation idempotent; identifiers and claimed roles never grant access. Team invitations remain explicit and accounts remain invite-only.
+      description: Requires the consolidated verified human account, without impersonation. Every supplied computer must belong to the authenticated account. The native app supplies the installed employee binding and no workspace is required. New teams move their selected computers from Personal Team. Existing teams additionally require fresh accepted team-admin membership. Unknown inputs are rejected before writes. The request ID makes creation idempotent; identifiers and claimed roles never grant access. Team invitations remain explicit and accounts remain invite-only.
       requestBody:
         required: true
         content:

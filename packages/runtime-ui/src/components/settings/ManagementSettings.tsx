@@ -50,9 +50,9 @@ export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
         securityStatus: team => readTeamSecurity(team.teamId,team.agents.map(agent=>agent.deviceId)),
         changeSecurity: (snapshot,required) => new Promise((resolve,reject)=>setSecurityChange({snapshot,required,resolve,reject})),
         createTeam: async input => {
-          const result = await executeTool({ toolName: 'p1_employee', args: { action: 'create_team', name: input.name,
+          const result = await executeTool({ toolName: 'p1_employee', deviceId: input.deviceId, args: { action: 'create_team', name: input.name,
             request_id: input.requestId }, persistExecution: true,
-            x_aglit_ai_tool_reason: 'Create the requested team on this computer' });
+            x_aglit_ai_tool_reason: 'Create the requested team on the selected computer' });
           if (!result.success || result.isError || result.deferred) throw Error(result.error || 'Team setup needs approval or could not be confirmed. Check the original action before retrying.');
           return (result.data as { team_id: string }).team_id;
         } }, createTeamAccessClient).catch(error => {

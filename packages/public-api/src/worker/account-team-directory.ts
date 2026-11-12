@@ -13,7 +13,7 @@ export type TeamDirectoryOperation =
   | { action: 'device'; deviceId: string }
   | { action: 'list'; actor: TeamDirectoryActor }
   | { action: 'email'; email: string }
-  | { action: 'save'; actor: TeamDirectoryActor; requestId: string; team: TeamDefinition }
+  | { action: 'save'; actor: TeamDirectoryActor; requestId: string; team: TeamDefinition; requirePersonal?: boolean }
   | { action: 'move_device'; actor: TeamDirectoryActor; sourceTeamId: string; teamId: string; deviceId: string; employeeId?: string }
   | { action: 'index_members'; teamId: string; emails: string[] };
 
@@ -35,7 +35,7 @@ export class AccountTeamDirectory {
   async run(operation: TeamDirectoryOperation): Promise<TeamDefinition[]> {
     const fields: Record<TeamDirectoryOperation['action'], string[]> = {
       migrate_personal: ['actor', 'devices'], register_personal: ['actor', 'device'], get: ['teamId'], device: ['deviceId'], email: ['email'], list: ['actor'],
-      save: ['actor', 'requestId', 'team'], move_device: ['actor', 'sourceTeamId', 'teamId', 'deviceId', 'employeeId'],
+      save: ['actor', 'requestId', 'team', 'requirePersonal'], move_device: ['actor', 'sourceTeamId', 'teamId', 'deviceId', 'employeeId'],
       index_members: ['teamId', 'emails'],
     };
     if (!operation || typeof operation !== 'object' || !Object.hasOwn(fields, operation.action) ||
@@ -153,6 +153,8 @@ export class AccountTeamDirectory {
           for (const deviceId of moving) {
             const assigned = read('SELECT t.definition FROM account_teams t JOIN account_team_devices d ON d.team_id = t.team_id WHERE d.device_id = ?', deviceId);
             if (assigned.some(previous => previous.ownerUserId !== actor.userId)) throw Error('Computer team owner differs');
+            if (operation.requirePersonal && (assigned.length !== 1 || assigned[0].teamId !== personalTeamId(actor.userId)))
+              throw Error('Computer is no longer assigned to Personal Team');
           }
           for (const sibling of siblings) {
             const previous = JSON.parse(sibling.definition) as TeamDefinition;
