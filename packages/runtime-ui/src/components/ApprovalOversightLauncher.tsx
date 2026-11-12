@@ -50,6 +50,7 @@ export function ApprovalOversightLauncher({
       setHasMore(true);
     }
     setError('');
+    if (!append) setItems([]);
     setLoading(true);
     try {
       // One authorized page per interaction, independent of recent-chat filters/loading.
@@ -66,14 +67,20 @@ export function ApprovalOversightLauncher({
         throw new Error('Authorized chat page unavailable');
       const targets = [
         ...new Map(
-          page.summaries.map(row => [
+          page.summaries
+            // Native catalogue rows without pending work need no full-history read.
+            // Older summaries without attention flags still get inspected.
+            .filter(row => row.hasPendingApproval !== false || row.awaitingUserMessage !== false)
+            .map(row => [
             JSON.stringify([row.employeeId, row.id]),
             { sessionId: row.id, employeeId: row.employeeId },
           ])
         ).values(),
       ];
-      for (const target of targets) {
-        if (generation.current !== current) return;
+      const remaining = [...targets];
+      const inspectNext = async () => {
+      while (remaining.length && generation.current === current) {
+        const target = remaining.shift()!;
         try {
           const response = await runtimeAPI.listApprovalOversight(
             target.sessionId,
@@ -92,11 +99,18 @@ export function ApprovalOversightLauncher({
             )
           )
             throw new Error('Scope changed');
+          if (generation.current !== current) return;
           result.push(...response.items);
+          // Publish authorized rows as they arrive, rather than waiting for every chat.
+          setItems(previous => [...new Map(
+            [...(append ? previous : []), ...result].map(row => [oversightKey(row), row])
+          ).values()]);
         } catch {
           failures++;
         }
       }
+      };
+      await Promise.all(Array.from({ length: Math.min(3, targets.length) }, inspectNext));
       if (generation.current !== current) return;
       nextOffset.current = offset + page.summaries.length;
       failedReads.current = failures;
