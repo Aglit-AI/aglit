@@ -32,6 +32,21 @@ export function hasRemoteClientEnrollment(deviceId: string, account: string | nu
     .some(certificate => certificate.computers.some(computer => computer.deviceId === deviceId));
 }
 
+/** Recover the browser identity approved in another tab. This is only a key
+ * selection hint: enrollment signatures, key possession and current server
+ * authorization are still verified by the ordinary bootstrap. */
+export function readRemoteEnrollmentClientId(account: string | null | undefined, preferred?: string | null): string | null {
+  if (!account) return null;
+  const normalizedAccount = account.trim().toLowerCase();
+  const candidates = cachedEnrollments(normalizedAccount).filter(certificate =>
+    certificate.expiresAt > Date.now() &&
+    readVerifiedDeviceFingerprint(certificate.issuerDeviceId,
+      JSON.stringify([normalizedAccount, certificate.issuerDeviceId])));
+  // Keep a browser's selected identity stable when another approved tab refreshes
+  // its certificate. A direct visit can recover the first existing approval.
+  return (candidates.find(certificate => certificate.clientInstanceId === preferred) ?? candidates[0])?.clientInstanceId ?? null;
+}
+
 async function enrollmentFingerprint(certificate: RemoteClientEnrollment, expected: {
   account: string; signingPublicKey: string; encryptionPublicKey: string; targetDeviceId: string;
 }) {

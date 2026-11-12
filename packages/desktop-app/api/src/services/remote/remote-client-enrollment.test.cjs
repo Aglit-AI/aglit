@@ -15,6 +15,35 @@ const clientContext = f => ({ userEmail: f.binding.authenticatedEmail,
   signingPublicKey: f.binding.clientSigningPublicKey, signingKeyAlgorithm: 'Ed25519',
   encryptionPublicKey: f.binding.clientEncryptionPublicKey, encryptionKeyAlgorithm: 'ECDH-P256' });
 
+test('a fresh browser tab recovers approved team identity without changing an established selection', async context => {
+  const { installBrowserStorage, browser } = require('./remote-device-pairing.fixture.cjs');
+  const values = installBrowserStorage(context), a = fixture(context), b = fixture(context);
+  a.binding.deviceId = 'browser-issuer'; b.binding.deviceId = 'browser-peer';
+  const team = { teamId: 'browser-team', computers: [a, b].map(f => ({ deviceId: f.binding.deviceId,
+    publicKey: publicKey(f.storage.userDataPath) })) };
+  const certificate = await enrollment.issueClientEnrollment({ profile: a.storage.userDataPath,
+    deviceId: a.binding.deviceId, account: a.binding.authenticatedEmail, team,
+    clientInstanceId: a.binding.clientInstanceId, signingPublicKey: a.binding.clientSigningPublicKey,
+    signingKeyAlgorithm: 'Ed25519', encryptionPublicKey: a.binding.clientEncryptionPublicKey });
+  const cacheKey = 'aglit.client-enrollment.v1:' + encodeURIComponent(a.binding.authenticatedEmail);
+  const pin = browser.pinKey(a.binding.deviceId, JSON.stringify([a.binding.authenticatedEmail, a.binding.deviceId]));
+  const fingerprint = crypto.createHash('sha256').update(Buffer.from(certificate.issuerPublicKey, 'base64')).digest('hex');
+  values.set(cacheKey, JSON.stringify([certificate]));
+  assert.equal(browser.readRemoteEnrollmentClientId(a.binding.authenticatedEmail, 'unapproved-browser'), null,
+    'an unpaired issuer cannot select browser identity');
+  values.set(pin, fingerprint);
+  assert.equal(browser.readRemoteEnrollmentClientId(a.binding.authenticatedEmail, 'unapproved-browser'), certificate.clientInstanceId);
+  assert.equal(browser.readRemoteEnrollmentClientId('other@example.test'), null, 'account isolation');
+  const newer = { ...certificate, clientInstanceId: 'another-approved-tab' };
+  values.set(cacheKey, JSON.stringify([newer, certificate]));
+  assert.equal(browser.readRemoteEnrollmentClientId(a.binding.authenticatedEmail, certificate.clientInstanceId), certificate.clientInstanceId,
+    'refreshes in other tabs cannot replace a selected identity');
+  values.set(cacheKey, JSON.stringify([{ ...certificate, issuedAt: Date.now() - 2592000001, expiresAt: Date.now() - 1 }]));
+  assert.equal(browser.readRemoteEnrollmentClientId(a.binding.authenticatedEmail), null, 'expired approval cannot be recovered');
+  values.delete(cacheKey);
+  assert.equal(browser.readRemoteEnrollmentClientId(a.binding.authenticatedEmail), null, 'cleared enrollment is not recreated');
+});
+
 test('two local HTTP peers: one code, offline issuer, encrypted receiver, restart and revocation', async context => {
   const a = fixture(context), b = fixture(context);
   a.binding.deviceId = 'local-peer-a'; b.binding.deviceId = 'local-peer-b';
