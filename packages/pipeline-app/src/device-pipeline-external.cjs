@@ -209,7 +209,7 @@ function createExternalNodeService(deps,options){
   async function prepare(row){
     const input=row.request,verified=row.verified;let grant;try{grant=authorization(row.authorizationId);verify(grant,verified);}catch(error){row.status='failed';row.closureConfirmed=true;row.reason='Native authorization unavailable before admission';row.completedAt=instant();saveRow(row);index.active=index.active.filter(id=>id!==row.id);save();return publicReceipt(row);}
     if(deps.isDraining())return publicReceipt(row);
-    let admissionStarted=false,handle;
+    let handle;
     try{
       const retainedTarget=()=>index.active.some(id=>{
         if(id===row.id)return false;
@@ -252,7 +252,7 @@ function createExternalNodeService(deps,options){
       const cacheDirectory=node.branch?path.join(cache,'branches',node.branch):cache;
       const buildDirectory=require('./pipeline-build-source.cjs').buildSourceDirectory(cacheDirectory);
       row.repairContext={pipelineId:row.pipelineId,runId:row.runId,commandId:node.key,sourceCommit:row.sourceCommit,configRevision:row.configRevision,node:copy(node),policy:copy(definition.config.repair??{enabled:true,notify:true}),cwd:path.resolve(buildDirectory,definition.packagePath),cacheDirectory,buildDirectory};saveRow(row);
-      row.status='preparing';saveRow(row);save();admissionStarted=true;
+      row.status='preparing';saveRow(row);save();
       await deps.prepareBuildSource(repository,buildDirectory,input.sourceCommit,definition.sourcePaths,'external-'+row.id,async()=>{
         verify(authorization(row.authorizationId),verified);
         if(retainedTarget()||handle.revalidate&&await handle.revalidate()!==true)
@@ -302,7 +302,7 @@ function createExternalNodeService(deps,options){
       return publicReceipt(row);
     }catch(error){
       if(error.pipelineControllerDraining===true){row.status='waiting';row.executionStarted=false;row.closureConfirmed=true;row.reason='Pipeline controller is updating before native execution';row.notBefore=Date.now()+5000;saveRow(row);await releaseParentCustody(row);return publicReceipt(row);}
-      const closed=error.pipelineNativeExecutionNotStarted===true||!admissionStarted&&!error.nativeClosureUnconfirmed;
+      const closed=error.pipelineNativeExecutionNotStarted===true||row.executionStarted!==true&&!error.nativeClosureUnconfirmed;
       if(closed)row.executionStarted=false;row.status=closed?'failed':'interrupted';row.reason=String(error.message||error).slice(0,1000);row.closureConfirmed=closed;row.completedAt=instant();saveRow(row);
       if(handle&&!held.has(row.id))held.set(row.id,handle);if(await observeRetainedRepair(row))return publicReceipt(row);
       if(closed){if(await releaseParentCustody(row)){index.active=index.active.filter(id=>id!==row.id);save();}}
