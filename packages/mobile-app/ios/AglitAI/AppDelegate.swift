@@ -215,12 +215,9 @@ private final class AglitForegroundNotificationDelegate: NSObject, UNUserNotific
     let info = notification.request.content.userInfo
     if info["encryptedPayload"] != nil || info["_aglitForegroundPresentationToken"] != nil ||
         info["_aglitNativePresentationReceipt"] != nil {
-      // Delivery listeners may run, but their outer fields/tokens/options never
-      // authorize display. No decrypted content is queued with the OS.
       downstream.userNotificationCenter?(center, willPresent: notification, withCompletionHandler: { _ in })
       DispatchQueue.main.async {
-        AglitForegroundNotificationPresenter.shared.present(notification.request)
-        completionHandler([])
+        completionHandler(AglitForegroundNotificationPresenter.shared.presentationOptions(for: notification.request))
       }
       return
     }
@@ -241,42 +238,29 @@ private final class AglitForegroundNotificationDelegate: NSObject, UNUserNotific
   }
 }
 
-// An in-app banner has no pending/delivered OS copy that can outlive revocation.
-// Presentation and every native trust/key mutation run on the main queue; the
-// last account/generation check and insertion therefore form one ordered step.
-final class AglitForegroundNotificationPresenter: NSObject {
+// Only the current account's verified APNs requests can show a foreground banner.
+final class AglitForegroundNotificationPresenter {
   static let shared = AglitForegroundNotificationPresenter()
-  private var banner: UIView?
-  private var dismissal: DispatchWorkItem?
-  private struct Context {
-    let request: UNNotificationRequest
-    let account: String
-    let generation: String
-    let expiresAt: Int64
-    let owner: UUID
-  }
-  private var context: Context?
+  private var presentedRequests = Set<String>()
 
-  private override init() {
-    super.init()
-    NotificationCenter.default.addObserver(self, selector: #selector(invalidate),
-      name: UIApplication.willResignActiveNotification, object: nil)
-  }
+  private init() {}
 
-  @objc func invalidate() {
+  func presentationOptions(for request: UNNotificationRequest) -> UNNotificationPresentationOptions {
     precondition(Thread.isMainThread)
-    dismissal?.cancel()
-    dismissal = nil
-    banner?.removeFromSuperview()
-    banner = nil
-    context = nil
+    guard UIApplication.shared.applicationState == .active,
+          SharedKeychainModule.canPresentForegroundNotification(request) else { return [] }
+    presentedRequests.insert(request.identifier)
+    return [.banner]
   }
 
   func revoke() {
-    invalidate()
-    // Retire only the obsolete JS foreground path from earlier binaries. Keep
-    // real remote/background notifications and unrelated local notifications.
+    precondition(Thread.isMainThread)
     let center = UNUserNotificationCenter.current()
+    if !presentedRequests.isEmpty {
+      center.removeDeliveredNotifications(withIdentifiers: Array(presentedRequests))
+      presentedRequests.removeAll()
+    }
+    // Remove obsolete local foreground requests left by older app versions.
     center.getPendingNotificationRequests { requests in
       let ids = requests.filter {
         !($0.trigger is UNPushNotificationTrigger) &&
@@ -292,187 +276,7 @@ final class AglitForegroundNotificationPresenter: NSObject {
       if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) }
     }
   }
-
-  func present(_ request: UNNotificationRequest) {
-    precondition(Thread.isMainThread)
-    guard UIApplication.shared.applicationState == .active,
-          let verified = SharedKeychainModule.foregroundPayload(request),
-          let window = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
-            .filter({ $0.activationState == .foregroundActive }).flatMap({ $0.windows }).first(where: { $0.isKeyWindow }),
-          let body = notificationText(verified.payload["message"]) ?? notificationText(verified.payload["body"]) ??
-            notificationText(verified.payload["toolReason"]) ?? notificationText(verified.payload["actionLabel"]) else { return }
-
-    let owner = UUID()
-    let view = UIControl()
-    view.addAction(UIAction { [weak self] _ in self?.openChat(owner: owner) }, for: .touchUpInside)
-    view.translatesAutoresizingMaskIntoConstraints = false
-    view.backgroundColor = .secondarySystemBackground
-    view.layer.cornerRadius = 14
-    view.layer.shadowOpacity = 0.2
-    view.layer.shadowRadius = 8
-    let title = UILabel()
-    title.font = .preferredFont(forTextStyle: .headline)
-    title.adjustsFontForContentSizeCategory = true
-    title.numberOfLines = 2
-    title.text = notificationText(verified.payload["title"]) ?? "Aglit AI"
-    title.isUserInteractionEnabled = true
-    let titleTap = UITapGestureRecognizer(target: self, action: #selector(openBanner(_:)))
-    titleTap.name = owner.uuidString
-    title.addGestureRecognizer(titleTap)
-    let message = UILabel()
-    message.font = .preferredFont(forTextStyle: .subheadline)
-    message.adjustsFontForContentSizeCategory = true
-    message.numberOfLines = 4
-    message.text = body
-    message.isUserInteractionEnabled = true
-    let messageTap = UITapGestureRecognizer(target: self, action: #selector(openBanner(_:)))
-    messageTap.name = owner.uuidString
-    message.addGestureRecognizer(messageTap)
-    let close = UIButton(type: .system)
-    close.setTitle("Dismiss", for: .normal)
-    close.accessibilityLabel = "Dismiss notification"
-    close.addTarget(self, action: #selector(invalidate), for: .touchUpInside)
-    let header = UIStackView(arrangedSubviews: [title, close])
-    header.axis = .horizontal
-    header.spacing = 12
-    close.setContentHuggingPriority(.required, for: .horizontal)
-    let stack = UIStackView(arrangedSubviews: [header, message])
-    if let subtitle = notificationText(verified.payload["subtitle"]) {
-      let label = UILabel()
-      label.font = .preferredFont(forTextStyle: .caption1)
-      label.numberOfLines = 2
-      label.text = subtitle
-      stack.insertArrangedSubview(label, at: 1)
-    }
-    if navigationURL(verified.payload) != nil {
-      let row = UIStackView()
-      row.axis = .horizontal
-      row.distribution = .fillEqually
-      row.spacing = 12
-      let button = UIButton(type: .system)
-      button.setTitle("Open Chat", for: .normal)
-      button.addAction(UIAction { [weak self] _ in self?.openChat(owner: owner) }, for: .touchUpInside)
-      row.addArrangedSubview(button)
-      stack.addArrangedSubview(row)
-    }
-    stack.axis = .vertical
-    stack.spacing = 6
-    stack.translatesAutoresizingMaskIntoConstraints = false
-    view.addSubview(stack)
-    NSLayoutConstraint.activate([
-      stack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
-      stack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
-      stack.topAnchor.constraint(equalTo: view.topAnchor, constant: 12),
-      stack.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -12)
-    ])
-    // Recheck after all preparation and immediately before inserting private UI.
-    guard UIApplication.shared.applicationState == .active,
-          SharedKeychainModule.foregroundTrustMatches(verified.account, generation: verified.generation),
-          verified.expiresAt > Int64(Date().timeIntervalSince1970 * 1000) else { return }
-    invalidate()
-    banner = view
-    context = Context(request: request, account: verified.account, generation: verified.generation,
-                      expiresAt: verified.expiresAt, owner: owner)
-    window.addSubview(view)
-    NSLayoutConstraint.activate([
-      view.leadingAnchor.constraint(equalTo: window.safeAreaLayoutGuide.leadingAnchor, constant: 12),
-      view.trailingAnchor.constraint(equalTo: window.safeAreaLayoutGuide.trailingAnchor, constant: -12),
-      view.topAnchor.constraint(equalTo: window.safeAreaLayoutGuide.topAnchor, constant: 8)
-    ])
-    scheduleDismissal(owner: owner, maximumSeconds: 8)
-  }
-
-  private func scheduleDismissal(owner: UUID, maximumSeconds: Double) {
-    dismissal?.cancel()
-    guard let context, context.owner == owner else { return }
-    let work = DispatchWorkItem { [weak self] in
-      guard let self, self.context?.owner == owner else { return }
-      self.invalidate()
-    }
-    dismissal = work
-    let remaining = Double(context.expiresAt) / 1000 - Date().timeIntervalSince1970
-    DispatchQueue.main.asyncAfter(deadline: .now() + max(0, min(maximumSeconds, remaining)), execute: work)
-  }
-
-  @objc private func openBanner(_ gesture: UITapGestureRecognizer) {
-    guard let name = gesture.name, let owner = UUID(uuidString: name) else { return }
-    openChat(owner: owner)
-  }
-
-  private func openChat(owner: UUID) {
-    guard let context, context.owner == owner,
-          UIApplication.shared.applicationState == .active,
-          context.expiresAt > Int64(Date().timeIntervalSince1970 * 1000),
-          let payload = SharedKeychainModule.foregroundActionPayload(context.request,
-            account: context.account, generation: context.generation),
-          let url = navigationURL(payload) else { return }
-    // Only the routing URL enters the existing linking boundary. Account and
-    // resource access remain governed by the normal authenticated app route.
-    _ = RCTLinkingManager.application(UIApplication.shared, open: url, options: [:])
-    invalidate()
-  }
-
-  private func navigationURL(_ payload: [String: Any]) -> URL? {
-    let device = notificationText(payload["deviceId"])
-    let hasProof = notificationText(payload["proofImageUrl"]) != nil || notificationText(payload["imageUrl"]) != nil
-    let audit = hasProof && notificationText(payload["type"]) != "tool_approval_required"
-    let allowed = Set(["employeeId", "deviceId", "taskId", "sessionId", "mode", "audit", "loginToken", "followup"])
-    var components: URLComponents
-    var isExplicit = false
-    if let explicit = notificationText(payload["deepLink"]),
-       let parsed = URLComponents(string: explicit), parsed.scheme == "aglit-ai",
-       parsed.host != nil, parsed.user == nil, parsed.password == nil, parsed.port == nil {
-      components = parsed
-      isExplicit = true
-      components.queryItems = (parsed.queryItems ?? []).filter { allowed.contains($0.name) }
-    } else {
-      guard let session = notificationText(payload["sessionId"]) else { return nil }
-      components = URLComponents()
-      components.scheme = "aglit-ai"
-      if let device {
-        components.host = "devices"
-        components.percentEncodedPath = "/\(routeComponent(device))/chats/\(routeComponent(session))"
-      } else {
-        var agent = notificationText(payload["employeeId"])
-        if agent == nil, let image = notificationText(payload["proofImageUrl"]) ?? notificationText(payload["imageUrl"]),
-           image.hasPrefix("/session-assets/") {
-          let parts = image.split(separator: "/")
-          if parts.count >= 3, String(parts[2]).removingPercentEncoding == session {
-            agent = String(parts[1]).removingPercentEncoding
-          }
-        }
-        components.host = "session"
-        components.percentEncodedPath = "/\(routeComponent(agent ?? "root-agent"))/\(routeComponent(session))"
-      }
-    }
-    if let device, components.host == "session" {
-      let parts = components.path.split(separator: "/")
-      if let session = notificationText(payload["sessionId"]) ?? (parts.count >= 2 ? String(parts[1]) : nil) {
-        components.host = "devices"
-        components.percentEncodedPath = "/\(routeComponent(device))/chats/\(routeComponent(session))"
-        components.queryItems = (components.queryItems ?? []).filter { $0.name != "deviceId" }
-      }
-    } else if let device, isExplicit, components.host != "devices",
-              !(components.queryItems ?? []).contains(where: { $0.name == "deviceId" }) {
-      components.queryItems = (components.queryItems ?? []) + [URLQueryItem(name: "deviceId", value: device)]
-    }
-    if audit && !(components.queryItems ?? []).contains(where: { $0.name == "audit" }) {
-      components.queryItems = (components.queryItems ?? []) + [URLQueryItem(name: "audit", value: "1")]
-    }
-    return components.url
-  }
-
-  private func routeComponent(_ value: String) -> String {
-    value.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/?#"))) ?? ""
-  }
-
-  private func notificationText(_ value: Any?) -> String? {
-    guard let text = value as? String else { return nil }
-    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    return trimmed.isEmpty ? nil : String(trimmed.prefix(4096))
-  }
 }
-
 
 // Expo SDK 54 prepares its root and dev-launcher subscribers during app launch.
 // Attach that same window to UIKit's scene instead of starting a second React host.
