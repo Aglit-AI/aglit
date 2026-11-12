@@ -35,6 +35,18 @@ native cohorts and their process evidence. No simulator component is required.
 
 Manually starting builds, packaging, signing or deployments requires Allen’s explicit request in the current conversation. He generally uses his MacBook Air for those operations; that location hint does not authorize agents to start them. See the explicit-request section in the guidance.
 
+## Recover the existing local Dev runtime
+
+Treat a blocked Dev route as a recovery task, not a reason to stop after unit checks. Follow [development environment identity](../../docs/agent-guidance/development-environment.md) and distinguish the public Worker, renderer, original desktop listener and authenticated account/device flow. Healthy public /health does not establish that settings or chat work.
+
+Discover the live profile and original listener PID. Inspect that profile's private source-watch.json, the recorded owner PID/command and a bounded tail of source-watch-events.log. The watcher may be embedded in start-private-dev-runtime.cjs under launchd; absence of a watch-computer-use-named process does not prove it is missing. Read the original supervisor's loaded log paths instead of assuming the on-disk plist matches them.
+
+Use the existing authenticated native SDK control for status/update-status and verify sourceEntry, sourceApi and active work. A Dev CLI refusal to adopt a staging environment does not establish that this original Dev channel is unavailable: preserve both environments and use only the documented, verified profile channel. Never clear environment guards or copy credentials.
+
+If an existing watcher owns the profile, preserve it and inspect its compilation/admission result rather than launching competing builds. With no owner, use the documented original-profile launcher or bounded --reload-native --once path. Native reload still requires its own fresh admission; busy=false alone cannot override a rejected update-prepare, pending approval or active work. Keep the guard intact and diagnose the actual hold.
+
+Verify the serving PID and accepted source hashes after adoption, then repeat the failing action through dev.aglit.ai with its original account and device. Keep source adoption, public health, real provider response and UI acceptance distinct. Update the local skill from verified recovery findings rather than adding a generic blocked checklist.
+
 ## Load only the relevant boundary
 
 - [Local SDK execution](references/local-sdk.md): desktop tool execution, seeding, smoke checks, and missing Dev tray/unanswered WebRTC host startup diagnosis.
