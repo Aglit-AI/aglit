@@ -8,7 +8,7 @@ async function refresh(){
  const config=JSON.parse(fs.readFileSync(path.join(os.homedir(),'.aglit-ai/development/private-dev-api/wrangler.json'),'utf8'));
  if(config.name!=='aglit-private-development-api'||config.main!==path.join(root,'packages/public-api/src/worker/public-api-worker.ts')||config.no_bundle!==false)
   throw Error('Reload the original private Dev API launcher once to enable source watching');
- if(!['https://console.aglit.app','https://dev.aglit.ai'].includes(config.vars?.AGLIT_APP_ORIGIN))throw Error('Private Dev API origin required');
+ if(config.vars?.AGLIT_APP_ORIGIN!=='https://dev.aglit.ai')throw Error('Private Dev API origin must be https://dev.aglit.ai');
  const account=require('./private-dev-account-config.cjs').loadPrivateDevAccountConfig({optional:true});
  const {privateDevHealthHeaders}=require('./private-dev-origins.cjs');
  const response=await fetch('http://127.0.0.1:58887/health',{headers:privateDevHealthHeaders(new URL(config.vars.AGLIT_APP_ORIGIN).hostname,Boolean(account)),signal:AbortSignal.timeout(5000)});

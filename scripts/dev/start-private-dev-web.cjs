@@ -102,7 +102,7 @@ async function start() {
         if (surface === 'desktop') loaded.config.plugins.push(desktopContractPrebundle(root, () => listener.reload()));
         for (const proxy of Object.values(loaded.config.server?.proxy || {})) {
           const target = typeof proxy === 'string' ? proxy : proxy.target;
-          if (target && !['127.0.0.1', 'localhost', 'console.aglit.app', origins.appHost].includes(new URL(String(target)).hostname)) throw Error('Private web development cannot proxy to production');
+          if (target && !['127.0.0.1', 'localhost', origins.appHost].includes(new URL(String(target)).hostname)) throw Error('Private web development cannot proxy to production');
         }
         const packageRoot = path.dirname(path.join(root, 'packages/web-app', filename));
         const configDependencies = new Set([path.resolve(packageRoot, filename), ...loaded.dependencies].map(file => path.resolve(file)));

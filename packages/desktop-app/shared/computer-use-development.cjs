@@ -62,6 +62,8 @@ function resolveComputerUseDevelopmentNativeEnvironment(env = process.env) {
 function resolveComputerUseDevelopmentPublicOrigin(env = process.env) {
   const config = readDevelopmentConfiguration(env);
   const url = new URL(env.AGLIT_DEV_PUBLIC_API_BASE_URL || config.publicApiOrigin || 'https://dev.aglit.ai');
+  if (url.hostname === 'aglit.app' || url.hostname.endsWith('.aglit.app'))
+    throw Error('The .app Dev endpoint is retired; use https://dev.aglit.ai');
   if ((url.protocol !== 'https:' && !(url.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname))) ||
       url.username || url.password || url.search || url.hash || !['/', '/api', '/api/'].includes(url.pathname))
     throw Error('Development Public API must be an HTTPS origin or loopback HTTP origin');

@@ -6,9 +6,9 @@ async function check(){
   ['renderer','http://127.0.0.1:58885/remote-access/__aglit_renderer_health',200],
   ['desktop','http://127.0.0.1:58817/health',200],
   ['worker','http://127.0.0.1:58887/health',200],
-  ['privateUI','https://console.aglit.app/setup/local-employee',200],
-  ['metro','https://metro.aglit.app/status',200],
-  ['anonymousAccessDenied','https://console.aglit.app/remote-access/api/workspaces?includeInternal=1',401],
+  ['privateUI','https://dev.aglit.ai/setup/local-employee',200],
+  ['metro','https://metro.dev.aglit.ai/status',200],
+  ['anonymousAccessDenied','https://dev.aglit.ai/remote-access/api/workspaces?includeInternal=1',401],
  ];
  const results=await Promise.all(probes.map(async([service,url,expected])=>{
   const start=Date.now();try{const response=await fetch(url,{signal:AbortSignal.timeout(8000)});const body=await response.text();
