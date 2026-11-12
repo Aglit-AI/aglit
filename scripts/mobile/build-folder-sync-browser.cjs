@@ -15,7 +15,6 @@ const output = path.join(root, 'packages/runtime-ui/src/generated/mobile-folder-
 const lines = [
   ["const fs = require('node:fs/promises');", ''], ["const path = require('node:path');", ''],
   ["const os = require('node:os');", ''], ["const crypto = require('node:crypto');", ''],
-  ["const { promisify } = require('node:util');", ''], ["const execFile = promisify(require('node:child_process').execFile);", ''],
   ["const {deflateRawSync,inflateRawSync}=require('node:zlib');", 'const {deflateRawSync,inflateRawSync}=zlib;'],
   ["const flags = require('node:fs').constants;", 'const flags = {O_RDONLY:0,O_NOFOLLOW:0};'],
   ["require('node:fs').watch(root,", 'unavailableWatch(root,'],
@@ -43,7 +42,13 @@ async function main({ quiet = false } = {}) {
   let source = revision ? execFileSync('git', ['show', revision + ':packages/desktop-app/api/src/services/devices/folder-sync-core.cjs'], { cwd: root, encoding: 'utf8' }) : fs.readFileSync(core, 'utf8');
   // Preserve the current shared equality and conflict semantics when adapting
   // the native engine. The error class is compiled from its canonical source.
-  source = source.replace("const { promisify, isDeepStrictEqual } = require('node:util');", "const { promisify } = require('node:util');");
+  const utilityImport = [
+    "const { isDeepStrictEqual } = require('node:util');",
+    "const { promisify, isDeepStrictEqual } = require('node:util');",
+    "const { promisify } = require('node:util');",
+  ].find(declaration => source.includes(declaration));
+  if (!utilityImport) throw Error('Shared sync utility adapter boundary changed');
+  source = source.replace(utilityImport, '').replace("const execFile = promisify(require('node:child_process').execFile);", '');
   const conflictImport = "const {AglitDriveReplicaSourceConflict}=require('./aglit-project-drive.cjs');";
   let conflictSource = '';
   if (source.includes(conflictImport)) {
