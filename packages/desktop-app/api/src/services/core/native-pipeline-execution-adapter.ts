@@ -85,8 +85,27 @@ export function createNativePipelineExecutionAdapter(options: {
       throw Error('Native pipeline receipt scope could not be confirmed.');
     return value as unknown as PipelineNativeReceipt;
   }
+  async function recoverAdmission(input: Pick<Context, 'pipelineId' | 'runId' | 'sourceCommit' | 'configRevision' | 'admissionKey' | 'node'> & {scriptSha256?:string;instructionSha256?:string}): Promise<Reference> {
+    if (!input.node.platform || !['win32','darwin','linux'].includes(input.node.platform)) throw Error('Original native platform required.');
+    const platform = input.node.platform as Platform;
+    const binding = await resolveBinding({ pipelineId: input.pipelineId, platform, nodeKey: input.node.key });
+    if (!binding || binding.sourcePipelineId !== input.pipelineId || binding.nodeKey !== undefined && binding.nodeKey !== input.node.key)
+      throw Error('Original native admission binding unavailable.');
+    const employee = await selectedEmployee(input.node);
+    if (employee && binding.targetDeviceId !== employee.primaryLaptopDeviceId) throw Error('Original native admission target changed.');
+    const selector = { authorizationId: binding.authorizationId, runId: input.runId, nodeKey: input.node.key, sourceAttemptId: input.admissionKey };
+    // These hashes come from the origin's durable frozen run, never from
+    // destination metadata or whichever source happens to be checked out now.
+    const execution = input.node.agent
+      ? { kind:'agent', instructionSha256:input.instructionSha256 }
+      : { kind:'command', command:input.node.command, scriptSha256:input.scriptSha256 };
+    const admission = parsePipelineNativeAdmission({ ...selector, pipelineId:input.pipelineId, sourceCommit:input.sourceCommit, configRevision:input.configRevision, ...execution });
+    const receipt = validateReceipt(await request(binding, 'receipts', selector), admission, binding);
+    return { ...admission, receiptId:receipt.id, platform, binding };
+  }
   return {
     tracksSubmission: true,
+    recoverAdmission,
     async readOriginCliAcceptance(input:{authorization:import('@aglit-ai/pipeline-app/device-service').NativePipelineAuthorization;selector:unknown}) {
       const grant=input.authorization,selector=parsePipelineNativeCliAcceptanceRead(input.selector);
       if(grant.scopeKind!=='owner-account')throw Error('Account-owned native pipeline grant required');

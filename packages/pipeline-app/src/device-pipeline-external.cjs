@@ -325,8 +325,23 @@ function createExternalNodeService(deps,options){
     await current();const projection=await readOriginForRow(row,grant,publication?'publication':false);await current();
     return {sourceRoot:row.repairContext.buildDirectory,projection,...(publication?{launchPath:path.join(row.attemptDirectory,'launch.json')}:{})};
   }
-  async function getExternalNodeReceipt(id,verified){const row=readRow(id),grant=authorization(row.authorizationId,true);if(!verified?.authorizationId)throw Error('Exact native authorization selector required');verify(grant,verified,verified.authorizationId);await observe(row);return publicReceipt(row);}
-  async function getExternalNodeLog(id,verified){const receipt=await getExternalNodeReceipt(id,verified),row=readRow(id),snapshot=row.hostLog||(row.attemptDirectory?deps.read(path.join(row.attemptDirectory,'log.json'),null):null);
+  async function getExternalNodeReceipt(selector,verified){
+    if(!verified?.authorizationId)throw Error('Exact native authorization selector required');
+    let id=selector;
+    if(selector&&typeof selector==='object'){
+      closed(selector,['authorizationId','runId','nodeKey','sourceAttemptId']);
+      if(Object.keys(selector).length!==4||selector.authorizationId!==verified.authorizationId||!uuid.test(selector.runId||'')||!uuid.test(selector.sourceAttemptId||'')||!/^([a-z0-9][a-z0-9-]{0,63}\/)*[a-z0-9][a-z0-9-]{0,63}$/.test(selector.nodeKey||''))throw Error('Invalid native pipeline receipt selector');
+      const grant=authorization(selector.authorizationId,true);verify(grant,verified,selector.authorizationId);
+      // Read only the original deduplicated request. Missing evidence cannot
+      // create a receipt or authorize replay of an uncertain command.
+      id=index.requests[sha(JSON.stringify([grant.id,selector.runId,selector.nodeKey,selector.sourceAttemptId]))];
+      if(!id)throw Error('Original native admission receipt unavailable');
+    }
+    const row=readRow(id),grant=authorization(row.authorizationId,true);verify(grant,verified,verified.authorizationId);
+    if(typeof selector==='object'&&['authorizationId','runId','nodeKey','sourceAttemptId'].some(key=>row[key]!==selector[key]))throw Error('Original native admission receipt binding changed');
+    await observe(row);return publicReceipt(row);
+  }
+  async function getExternalNodeLog(id,verified){const receipt=await getExternalNodeReceipt(id,verified),row=readRow(receipt.id),snapshot=row.hostLog||(row.attemptDirectory?deps.read(path.join(row.attemptDirectory,'log.json'),null):null);
     return snapshot?{...snapshot,available:true}:{available:false,chunks:[],complete:false,truncated:false};}
   async function tick(){init();deliverExecutionNotifications();for(const id of [...index.active]){const row=readRow(id);await observe(row);
     if(!deps.isDraining()&&(row.status==='preparing'&&!row.preparationStartedAt||row.status==='waiting'&&row.closureConfirmed===true&&(!row.notBefore||Date.now()>=row.notBefore))){

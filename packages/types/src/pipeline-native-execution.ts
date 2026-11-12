@@ -25,8 +25,11 @@ export function parsePipelineNativeAdmission(value: unknown): PipelineNativeAdmi
   return value as unknown as PipelineNativeAdmission;
 }
 export function parsePipelineNativeReceiptRead(value: unknown): PipelineNativeReceiptRead {
-  exact(value, ['authorizationId', 'receiptId']);
-  if (!uuid.test(String(value.authorizationId)) || !uuid.test(String(value.receiptId)))
+  const lookup = value && typeof value === 'object' && Object.hasOwn(value, 'sourceAttemptId');
+  exact(value, lookup ? ['authorizationId', 'runId', 'nodeKey', 'sourceAttemptId'] : ['authorizationId', 'receiptId']);
+  if (!uuid.test(String(value.authorizationId)) || (lookup
+    ? !uuid.test(String(value.runId)) || !uuid.test(String(value.sourceAttemptId)) || !/^[a-z0-9][a-z0-9-]{0,63}(?:\/[a-z0-9][a-z0-9-]{0,63}){0,8}$/.test(String(value.nodeKey))
+    : !uuid.test(String(value.receiptId))))
     throw Error('Invalid native pipeline receipt selector');
   return value as unknown as PipelineNativeReceiptRead;
 }

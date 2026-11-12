@@ -103,8 +103,8 @@ export function createNativePipelinesRouter(): Router {
     if (request.kind === 'admission') return res.json(await service.admitExternalNode(request.input, verified));
     const selector = request.input;
     return res.json(operation === 'receipts'
-      ? await service.getExternalNodeReceipt(selector.receiptId, { ...verified, authorizationId: selector.authorizationId })
-      : await service.getExternalNodeLog(selector.receiptId, { ...verified, authorizationId: selector.authorizationId }));
+      ? await service.getExternalNodeReceipt('receiptId' in selector ? selector.receiptId : selector, { ...verified, authorizationId: selector.authorizationId })
+      : await service.getExternalNodeLog('receiptId' in selector ? selector.receiptId : selector, { ...verified, authorizationId: selector.authorizationId }));
   }));
   return router;
 }
