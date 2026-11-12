@@ -14,6 +14,10 @@ export type { NativeSessionHistoryScope } from '@aglit-ai/runtime-api/node/conve
 
 /** Protected native enrollment and process composition; runtime owns history policy/state. */
 const history = createNativeSessionHistoryRuntime({
+  getTaskTitle: async taskId => {
+    const { TaskService } = await import('../task/task-service');
+    return (await container.resolve(TaskService).getTask(taskId))?.name;
+  },
   getUserDataPath: () => PathManager.getUserDataPath(),
   getBundledPythonHomePath: () => PathManager.getBundledPythonHomePath(),
   getHistoryConverterRoot: () => PathManager.getRuntimePath('dist-electron', 'desktop-app', 'scripts', 'history-import'),
