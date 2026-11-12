@@ -97,6 +97,42 @@ test('audit failure reaches the caller and prevents the next native action', asy
   assert.equal(f.service.sessions.size,0);
 });
 
+test('a returned CDP deadline preserves the worker for a later read without replay', async () => {
+  const f = fixture();
+  const worker = f.session.worker;
+  let closed = 0, terminated = 0, calls = 0;
+  f.session.client.close = () => { closed++; };
+  worker.terminate = async () => { terminated++; };
+  f.session.client.request = async method => {
+    f.requests.push({method});
+    if (++calls === 1) throw Error('Timed out after 10000ms waiting for CDP command.');
+    return [];
+  };
+  worker.postMessage = () => {
+    const invocation = f.session.active;
+    const method = calls === 0 ? 'executeCdp' : 'getUserTabs';
+    void f.service.native(f.session, invocation, method,
+      method === 'executeCdp' ? {target:{tabId:7},method:'Runtime.evaluate'} : {}).then(() => {
+        invocation.resolve({content:[{type:'text',text:'next read completed'}]});
+      }).catch(error => invocation.resolve({isError:true,content:[{type:'text',text:error.message}]}));
+  };
+  try {
+    const first = await f.service.execute('employee','session','slow read','Read page',undefined,false,async()=>{});
+    assert.equal(first.result.isError,true);
+    assert.match(first.result.content[0].text,/Timed out after 10000ms waiting for CDP command/);
+    assert.equal(f.session.closed,false);
+    assert.equal(f.service.sessions.size,1);
+    assert.equal(f.session.worker,worker);
+    const next = await f.service.execute('employee','session','inspect after timeout','Inspect page',undefined,false,async()=>{});
+    assert.equal(next.result.isError,false);
+    assert.equal(next.result.content[0].text,'next read completed');
+    assert.deepEqual(f.requests.map(request=>request.method),['executeCdp','getUserTabs']);
+    assert.equal(closed,0);
+    assert.equal(terminated,0);
+    assert.equal(f.audits[0].result.isError,true);
+  } finally { clearTimeout(f.session.idle); }
+});
+
 test('tab.close captures and audits the exact last frame before destroying the target', async () => {
   const f = fixture();
   await f.service.dispatch(f.session,f.invocation,'closeTab',{tabId:7});
