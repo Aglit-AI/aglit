@@ -11,3 +11,23 @@ for (const nativeConversation of [false,true]) test(`voice negotiation is bounde
  assert.equal(stopped,1);assert.equal(events.filter(e=>e.type==='error').length,1);
  session.stop();assert.equal(stopped,1);
 });
+
+test('native speaking follows received audio through transcript completion and silence',async()=>{
+ const events=[],intervals=[];let now=1000,level=0;
+ const module={exports:{}};
+ vm.runInNewContext(source,{module,exports:module.exports,AbortController,console,Date:{now:()=>now},setTimeout:()=>0,clearTimeout:()=>{},setInterval:fn=>{intervals.push(fn);return 1;},clearInterval:()=>{}});
+ const channel={readyState:'open',close(){},send(){}};
+ const peer={addTrack(){},createDataChannel:()=>channel,createOffer:async()=>({type:'offer',sdp:'offer'}),setLocalDescription:async()=>{},setRemoteDescription:async()=>{},close(){},getReceivers:()=>[],getStats:async()=>({forEach:fn=>fn({type:'inbound-rtp',kind:'audio',audioLevel:level})})};
+ const session=new module.exports.RealtimeVoiceSession(event=>events.push(event),{nativeConversation:true,capture:async()=>({getTracks:()=>[{stop(){}}]}),createPeer:()=>peer,createOutput:()=>({pause(){},remove(){},setStream(){},play:async()=>{}}),answerOffer:async()=>({sdp:'answer'})});
+ await session.start();
+ const sample=async()=>{intervals[0]();await new Promise(resolve=>setImmediate(resolve));};
+ const speaking=()=>events.filter(event=>event.type==='speaking').map(event=>event.active);
+ await sample();assert.deepEqual(speaking(),[]);
+ level=.1;await sample();assert.deepEqual(speaking(),[true]);
+ channel.onmessage({data:JSON.stringify({type:'turn.done',turn:{role:'assistant'}})});
+ assert.deepEqual(speaking(),[true]);
+ level=0;now+=200;await sample();assert.deepEqual(speaking(),[true]);
+ now+=300;await sample();assert.deepEqual(speaking(),[true,false]);
+ level=.2;await sample();session.stop();assert.deepEqual(speaking(),[true,false,true,false]);
+});
+
