@@ -2378,11 +2378,10 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       );
     } catch (authError) {
       if (!isCurrentAuthCheck()) return;
-      // Switching the selected device/account invalidates in-flight encrypted
-      // requests. Cancellation must not mark the new destination unavailable
-      // or replace its authentication state with the previous request's error.
-      if (authError instanceof Error && (authError.name === 'AbortError' ||
-          authError.message === 'Remote request scope changed')) return;
+      // Stale-route cancellations were discarded above. A cancellation that
+      // still owns this route must finish through recovery below; silently
+      // returning would clear initialization without a ready runtime, error,
+      // or sign-in action and strand the employee switch on an empty shell.
       console.error('[RemoteSurface] Auth check failed:', authError);
       if (isAuthenticationRequiredError(authError)) {
         setHasAuthorizedDeviceShell(false);
