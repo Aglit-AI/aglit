@@ -36,6 +36,7 @@ import { setComputerUseStartup } from './computer-use-startup';
 import { configureBundledComputerUseHelper } from './computer-use-bundled-helper';
 import { setupComputerUseBrowser, getComputerUseBrowserStatus } from './computer-use-browser-setup';
 import { createComputerUseUpdateControl } from './computer-use-update';
+import { getComputerUsePermissionStatus } from './computer-use-permissions';
 import { getRuntimeDrainStatus } from '../api/src/services/deploy/deployment-continuity';
 import { runtimeReleasePublicKey } from '../api/src/services/deploy/runtime-release-key';
 import { getDesktopBuildInfo } from '../api/src/build-info';
@@ -334,8 +335,10 @@ export function initializeComputerUse(setup: NativeSetup): void {
       case 'capture-display': {
         if (process.platform !== 'darwin') throw Error('Native display capture requires macOS');
         await account();
-        if (systemPreferences.getMediaAccessStatus('screen') !== 'granted')
-          throw Error('Grant Screen Recording to the running desktop app in System Settings');
+        const permissions = await getComputerUsePermissionStatus();
+        const capturePermission = permissions.persistentScreenRecording ?? permissions.desktopScreenRecording;
+        if (capturePermission !== 'granted')
+          throw Error('Grant Screen Recording to the active screen capture service in System Settings');
         const { WindowRecordingService } = await import('../api/src/services/core/window/window-recording-service');
         const frame = await container.resolve(WindowRecordingService)
           .captureDisplayScreenshotBuffer(1, { format: 'jpeg', quality: 85, width: 1280, height: 720 });
