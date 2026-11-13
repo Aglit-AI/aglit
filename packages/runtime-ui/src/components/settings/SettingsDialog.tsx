@@ -750,6 +750,7 @@ export const SettingsDialog = memo(function SettingsDialog({
   const [isDeletingAccount, setIsDeletingAccount] = useState(false);
   const [isLoginDialogOpen, setIsLoginDialogOpen] = useState(false);
   const [companyServerCustom,setCompanyServerCustom]=useState(false);
+  const [accountSignInRequest, setAccountSignInRequest] = useState(0);
   const [companyBillingEnabled,setCompanyBillingEnabled]=useState(true);
   // Keep server selection accessible before sign-in; hosted login is an explicit action.
 
@@ -2061,10 +2062,13 @@ export const SettingsDialog = memo(function SettingsDialog({
                 >
                   Sign out
                 </button>
-              ) : companyServerCustom ? null : (
+              ) : (
                 <button
                   type="button"
-                  onClick={() => setIsLoginDialogOpen(true)}
+                  onClick={() => {
+                    if (companyServerCustom) setAccountSignInRequest(value => value + 1);
+                    else setIsLoginDialogOpen(true);
+                  }}
                   className="shrink-0 rounded-lg bg-neutral-950 px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-neutral-800 disabled:opacity-60"
                 >
                   Sign in or sign up
@@ -2100,7 +2104,7 @@ export const SettingsDialog = memo(function SettingsDialog({
                 {isDeletingAccount ? t('common.status.deleting') : t('settings.deleteAccount')}
               </button>
             </div>
-            <AccountServerSettings onCustomChange={setCompanyServerCustom} onBillingChange={setCompanyBillingEnabled} signedIn={hasEffectiveAccount} onSignOut={async()=>{if(normalizedRemoteAccountLabel&&onRemoteAccountLogout)await onRemoteAccountLogout();else await signOut();}}/>
+            <AccountServerSettings signInRequest={accountSignInRequest} onCustomChange={setCompanyServerCustom} onBillingChange={setCompanyBillingEnabled} signedIn={hasEffectiveAccount} onSignOut={async()=>{if(normalizedRemoteAccountLabel&&onRemoteAccountLogout)await onRemoteAccountLogout();else await signOut();}}/>
           </div>
         );
       case 'account-notifications':
