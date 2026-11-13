@@ -32,6 +32,25 @@ published independently; a rejected candidate retains its prior methods and does
 not block another boundary. Native update-status reports errors by source file.
 Tool dependencies and other tools are not implicitly admitted. Constructorless,
 fieldless classes are valid boundaries; adding state still requires an update.
+
+After installing the source service hook, add another already-loaded service with
+one explicit registration (use an absolute resolved path):
+
+```ts
+registerServiceHmr(require.resolve('./src/services/example-service'), 'ExampleService');
+```
+
+Import `registerServiceHmr` from `api/source-aide-service-hmr`. Registration is
+idempotent for the same file/export and inert outside a verified Dev profile. It
+does not instantiate services or recursively opt their dependencies into HMR.
+Register from the source bootstrap, not from a candidate module being evaluated.
+
+While saving incomplete edits, syntax/import/evaluation errors, removed methods
+and constructor/state changes retain the last accepted methods. Correcting the
+file retries automatically. A 150 ms debounce coalesces editor writes; it is not
+a correctness check. Valid code with an incorrect method body can still be
+accepted, and errors thrown later during a request are not automatically rolled
+back. Keep multi-file contract changes coordinated or use an explicit update.
 Constructor/state-layout changes are rejected. Service instances, the native
 container, gateways, listeners and unrelated routes are never rebuilt as an automatic fallback.
 
