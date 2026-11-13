@@ -327,7 +327,6 @@ export class CodexNativeConversation {
   private readonly nativeVoiceListeners = new Set<(message: RpcMessage) => void>();
   private voice: ReturnType<typeof createCodexVoiceGateway> | undefined;
   private voiceLease = false;
-  private accountAuthorityTimer: ReturnType<typeof setInterval> | undefined;
   private voiceCallId: string | undefined;
   private voiceTranscript: ReturnType<typeof createCodexVoiceTranscript> | undefined;
   private voiceTurn = false;
@@ -421,16 +420,9 @@ export class CodexNativeConversation {
           });
           if (login?.type !== 'chatgptAuthTokens') throw new Error('Unexpected login mode');
           this.developmentAccountId = tokens.chatgptAccountId;
-          if (this.options.nativeAccount) {
-            let checking = false;
-            this.accountAuthorityTimer = setInterval(() => {
-              if (checking || this.stopped) return;
-              checking = true;
-              void this.options.nativeAccount!.tokens().catch(() => this.fail(new Error('Original model account is no longer authorized')))
-                .finally(() => { checking = false; });
-            }, 1000);
-            this.accountAuthorityTimer.unref();
-          }
+          // Revalidate the original account before each turn and when the CLI
+          // requests refreshed tokens. A background device connection failure
+          // must not abort inference already authenticated by the provider.
         } catch {
           // Authentication payloads and server errors must never reach session diagnostics.
           throw new Error('Original development Codex account login failed');
@@ -1409,7 +1401,6 @@ export class CodexNativeConversation {
       this.emit({ type: 'native.hook_evidence_failed' });
     }
     this.stopped = true;
-    clearInterval(this.accountAuthorityTimer); this.accountAuthorityTimer = undefined;
     if (this.options.startupDiagnostics?.().childClosed === false)
       holdClosingCodexHistoryHome(this.options.codexHome);
     if (activeNativeConversations.get(this.options.sessionId) === this)
