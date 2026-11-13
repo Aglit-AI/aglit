@@ -38,8 +38,8 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
     'ssh-discover': [], 'ssh-status': [], 'ssh-configure': ['enabled'], 'ssh-connect': ['device_id', 'identity_fingerprint', 'challenge_id', 'code'],
     'ssh-exchange': ['tunnel_id', 'sequence', 'data', 'eof'], 'ssh-close': ['tunnel_id'],
     'application-status': [], 'application-prepare': ['archive_sha256'], 'application-activate': ['archive_sha256'], 'application-accept': ['source'],
-    'update-status': [], 'update-prepare': [], 'update-accept': [], status: [], 'open-web': ['environment'], login: ['provider_id'], 'account-server':['operation','server_url','provider_id'], 'account-sign-out': [], 'pipelines-list': [], 'pipelines-cli-acceptance': ['run_id','source'], 'pipelines-init': ['repository_url','branch'], permissions: [], providers: [], 'browser-setup': [], 'browser-status': [], configure: ['name', 'teamId', 'provider', 'model_connection_id'], window: ['mode'],
-    'models-list': [], 'models-setup': ['connection_id'], 'models-import': ['provider_id','home','name'], 'models-proxying': ['enabled'], 'models-login': ['provider_id','reauth'], 'models-login-status': ['provider_id','attempt_id'], 'models-register': ['device_id','name','identity_fingerprint','challenge_id','code'],
+    'update-status': [], 'update-prepare': [], 'update-accept': [], status: [], 'open-web': ['environment'], login: ['provider_id'], 'account-server':['operation','server_url','provider_id'], 'account-sign-out': [], 'pipelines-list': [], 'pipelines-cli-acceptance': ['run_id','source'], 'pipelines-init': ['repository_url','branch'], permissions: [], providers: [], 'browser-setup': [], 'browser-status': [], configure: ['name', 'teamId', 'provider', 'model_connection_id', 'model_id'], window: ['mode'],
+    'models-list': [], 'models-setup': ['connection_id', 'provider', 'model_id'], 'models-import': ['provider_id','home','name'], 'models-proxying': ['enabled'], 'models-login': ['provider_id','reauth'], 'models-login-status': ['provider_id','attempt_id'], 'models-register': ['device_id','name','identity_fingerprint','challenge_id','code'],
     'models-prefer': ['connection_id'], 'models-remove': ['connection_id'], 'models-publish': ['connection_id','model_id','published'], 'models-unpublish-all': [],
     'models-pool-save': ['pool_id', 'name', 'connection_ids'],
     'models-test': ['connection_id', 'model_id', 'harness'],
@@ -81,7 +81,10 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
   if(input.action==='models-login'&&input.reauth!==undefined&&input.reauth!=='true')throw Error('Invalid model reauthentication request');
   if (['configure', 'setup-team'].includes(input.action) && (typeof input.name !== 'string' || !input.name.trim() || input.name.length > 100 || /[\x00-\x1f\x7f]/.test(input.name)))
     throw new Error('Computer name must contain 1–100 printable characters');
-  if (Object.hasOwn(input, 'provider') && !['aglit', 'codex', 'claude'].includes(input.provider)) throw new Error('Unsupported provider');
+  if (Object.hasOwn(input, 'model_id') && !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$/.test(input.model_id)) throw new Error('Invalid model');
+  if (input.action === 'configure' && input.model_id && !input.model_connection_id) throw new Error('Choose a model connection');
+  if (Object.hasOwn(input, 'provider') && !(input.model_id && (input.action === 'models-setup' || input.model_connection_id)
+      ? /^[a-z0-9._-]{1,64}$/.test(input.provider) : ['aglit', 'codex', 'claude'].includes(input.provider))) throw new Error('Unsupported provider');
   if (input.action === 'window' && !['headless', 'headed'].includes(input.mode)) throw new Error('Window mode must be headless or headed');
   if (Object.keys(input).includes('workspaceId') && (typeof input.workspaceId !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(input.workspaceId))) throw new Error('Invalid workspace ID');
   if (Object.hasOwn(input, 'teamId') && (typeof input.teamId !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(input.teamId)))
