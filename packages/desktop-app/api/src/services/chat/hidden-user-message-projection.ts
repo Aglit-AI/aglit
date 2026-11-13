@@ -7,6 +7,11 @@ export const isInternalQueuedMessageSource = (source: unknown): boolean =>
     'native_user_input_pending',
   ].includes(source);
 
+/** Agent coordination is attributed conversation input, even when its mailbox projection is hidden.
+ * Only runtime control notices belong in tool results instead of the native input protocol. */
+export const isToolResultOnlyQueuedMessageSource = (source: unknown): boolean =>
+  isInternalQueuedMessageSource(source) && source !== 'agent_coordination';
+
 export function isOriginalBackgroundTaskRequest(entry: {
   role?: string;
   sequence?: number;

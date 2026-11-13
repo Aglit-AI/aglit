@@ -7,7 +7,7 @@ export { DurablePendingUserMessageStore } from './durable-pending-user-message-s
 import crypto from 'crypto';
 
 import { singleton } from 'tsyringe';
-import { isInternalQueuedMessageSource } from './hidden-user-message-projection';
+import { isToolResultOnlyQueuedMessageSource } from './hidden-user-message-projection';
 import type { NativeUserFileIdentity } from './native-user-file-identity';
 
 // ============================================================================
@@ -160,7 +160,7 @@ export class PendingUserMessageService {
   peekNativeUserEntries(sessionId: string): PendingUserMessageEntry[] {
     if (this.durableStore.enabled) return this.durableStore.peekNativeUserEntries(sessionId);
     return (this.pendingMessages.get(sessionId) ?? [])
-      .filter(entry => !isInternalQueuedMessageSource(entry.source))
+      .filter(entry => !isToolResultOnlyQueuedMessageSource(entry.source))
       .map(entry => {
         // Entries may predate native-provider startup or survive from an older HMR module.
         // Keep the identity on the shared queue entry so retries and acknowledgements agree.
@@ -385,7 +385,7 @@ export class PendingUserMessageService {
     const queued = this.pendingMessages.get(sessionId);
     if (queued && queued.length > 0) {
       const index = queued.findIndex(
-        entry => !this.usesNativeUserInput(sessionId) || isInternalQueuedMessageSource(entry.source)
+        entry => !this.usesNativeUserInput(sessionId) || isToolResultOnlyQueuedMessageSource(entry.source)
       );
       if (index < 0) return null;
       const entry = queued.splice(index, 1)[0] ?? null;
@@ -431,7 +431,7 @@ export class PendingUserMessageService {
       return [];
     }
     const deliverable = this.usesNativeUserInput(sessionId)
-      ? queued.filter(entry => isInternalQueuedMessageSource(entry.source))
+      ? queued.filter(entry => isToolResultOnlyQueuedMessageSource(entry.source))
       : queued;
     const retained = queued.filter(entry => !deliverable.includes(entry));
     if (retained.length) this.pendingMessages.set(sessionId, retained);
