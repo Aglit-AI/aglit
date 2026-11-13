@@ -108,6 +108,15 @@ export class RealtimeVoiceSession {
   private speechInFlight = false;
   private speechTailTimer: ReturnType<typeof setTimeout> | null = null;
   private readyTimeout: ReturnType<typeof setTimeout> | null = null;
+  private outputLevelSeen = false;
+  private outputSpeaking = false;
+  private lastOutputAudioAt = 0;
+
+  private setOutputSpeaking(active: boolean): void {
+    if (this.outputSpeaking === active) return;
+    this.outputSpeaking = active;
+    this.emit({ type: 'speaking', active });
+  }
 
   constructor(
     private emit: (event: RealtimeVoiceEvent) => void,
@@ -209,7 +218,17 @@ export class RealtimeVoiceSession {
           .then(stats => {
             if (this.stopped) return;
             stats.forEach(report => {
-              if (report.type === 'inbound-rtp' && report.kind === 'audio' && typeof report.audioLevel === 'number' && Number.isFinite(report.audioLevel)) this.emit({ type: 'output-level', value: Math.min(1, Math.max(0, Number(report.audioLevel ?? 0))) });
+              if (report.type === 'inbound-rtp' && report.kind === 'audio' && typeof report.audioLevel === 'number' && Number.isFinite(report.audioLevel)) {
+                const level = Math.min(1, Math.max(0, report.audioLevel));
+                this.emit({ type: 'output-level', value: level });
+                if (this.environment.nativeConversation) {
+                  // Transcript completion can precede playback, and native voice
+                  // need not send a transcript event before its first audio packet.
+                  this.outputLevelSeen = true;
+                  if (level > 0.005) this.lastOutputAudioAt = Date.now();
+                  this.setOutputSpeaking(this.lastOutputAudioAt > 0 && Date.now() - this.lastOutputAudioAt < 450);
+                }
+              }
               if (report.type === 'media-source' && report.kind === 'audio') {
                 this.emit({
                   type: 'level',
@@ -272,7 +291,9 @@ export class RealtimeVoiceSession {
         break;
       }
       case 'output_transcript.added':
-        if (this.environment.nativeConversation || this.speechInFlight) this.emit({ type: 'speaking', active: true });
+        if (this.environment.nativeConversation) {
+          if (!this.outputLevelSeen) this.setOutputSpeaking(true);
+        } else if (this.speechInFlight) this.emit({ type: 'speaking', active: true });
         break;
       case 'turn.done':
         if (event.turn?.role === 'user' && typeof event.turn.transcript === 'string') {
@@ -283,9 +304,9 @@ export class RealtimeVoiceSession {
             this.emit({ type: 'partial', text: event.turn.transcript });
           else this.turns.accept('turn', event.turn.transcript, event.turn.id);
         }
-        if (event.turn?.role === 'assistant' && this.environment.nativeConversation)
-          this.emit({ type: 'speaking', active: false });
-        else if (event.turn?.role === 'assistant' && this.speechInFlight) {
+        if (event.turn?.role === 'assistant' && this.environment.nativeConversation) {
+          if (!this.outputLevelSeen) this.setOutputSpeaking(false);
+        } else if (event.turn?.role === 'assistant' && this.speechInFlight) {
           // The final data event can precede the last Opus packets at the speaker.
           if (this.speechTailTimer) clearTimeout(this.speechTailTimer);
           this.speechTailTimer = setTimeout(() => {
@@ -375,5 +396,6 @@ export class RealtimeVoiceSession {
     this.output = null;
     this.pendingSpeech = [];
     this.speechInFlight = false;
+    this.setOutputSpeaking(false);
   }
 }
