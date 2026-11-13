@@ -5,8 +5,9 @@ import {browserAccountServerController} from '../../config/browserAccountServer'
 import {p1_systemTools} from '../../generated/tool-client';
 import type {AccountServerAction,AccountServerProvider} from '../../../../host-setup-shared/src/account-server/controller';
 type State={origin?:string;custom?:boolean;user?:{email:string}|null;pending?:boolean;error?:string|null;providers?:AccountServerProvider[];authorizationUrl?:string;restartRequired?:boolean;billingEnabled?:boolean};
-export function AccountServerSettings({onCustomChange,onBillingChange,signedIn,onSignOut}:{onCustomChange?:(custom:boolean)=>void;onBillingChange?:(enabled:boolean)=>void;signedIn?:boolean;onSignOut?:()=>Promise<void>}={}){
+export function AccountServerSettings({onCustomChange,onBillingChange,signedIn,onSignOut,signInRequest=0}:{onCustomChange?:(custom:boolean)=>void;onBillingChange?:(enabled:boolean)=>void;signedIn?:boolean;onSignOut?:()=>Promise<void>;signInRequest?:number}={}){
  const inputId=useId();const [editing,setEditing]=useState(false);
+ useEffect(()=>{if(signInRequest>0)setEditing(true);},[signInRequest]);
  const {isAuthenticated,signOut,checkAuth}=useAuth();const authenticated=useRef(signedIn??isAuthenticated);authenticated.current=signedIn??isAuthenticated;
  const native=typeof window!=='undefined'&&Boolean((window as any).electronAPI?.invoke||(window as any).__AGLIT_BROWSER_NATIVE_SCOPE__||(window as any).__AGLIT_MOBILE_CLIENT__);
  const [state,setState]=useState<State|null>(null),[draft,setDraft]=useState(''),[candidate,setCandidate]=useState<State|null>(null),[busy,setBusy]=useState<string|null>(null),[error,setError]=useState<string|null>(null),[notice,setNotice]=useState<string|null>(null);
