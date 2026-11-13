@@ -2,14 +2,15 @@
 const requestId = value => typeof value === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value);
 const conflict = message => Object.assign(Error(message), {code:'PIPELINE_CONFLICT'});
 
-function isClosedWindowsStagingReadiness(run, node, command) {
-  if (run.packagePath !== 'packages/cli' || node.key !== 'staging-windows/ready' ||
+function isClosedStagingReadiness(run, node, command) {
+  const platform = node.key === 'staging-mac/ready' ? 'mac' : node.key === 'staging-windows/ready' ? 'win' : null;
+  if (run.packagePath !== 'packages/cli' || !platform ||
       node.command !== 'deploy:staging-check' || command.attempts.at(-1)?.status !== 'pending') return false;
   let barrier;
   try { barrier = JSON.parse(command.waitReason); } catch { return false; }
   const failures = barrier?.runtimeFailures;
   return barrier?.kind === 'aglit-staging-runtime-barrier-v1' && barrier.sourceCommit === run.sourceCommit &&
-    Array.isArray(failures) && failures.length === 1 && failures[0]?.platform === 'win' &&
+    Array.isArray(failures) && failures.length === 1 && failures[0]?.platform === platform &&
     failures[0].environment === 'staging' &&
     ['NPM_RUNTIME_CHANNEL_UNAVAILABLE', 'NPM_RUNTIME_QUALIFICATION_UNAVAILABLE'].includes(failures[0].reason);
 }
@@ -23,7 +24,7 @@ function isIdleUnavailableRun(run, gates = {}, currentNodes = []) {
   const commands = new Map(run.commands.map(command => [command.id,command]));
   const closedReadiness = new Set(run.nodes.filter(node => {
     const command = commands.get(node.key);
-    return command?.status === 'pending' && isClosedWindowsStagingReadiness(run, node, command);
+    return command?.status === 'pending' && isClosedStagingReadiness(run, node, command);
   }).map(node => node.key));
   if (run.commands.some(command =>
     !['pending','skipped','failed','interrupted','succeeded'].includes(command.status) ||
