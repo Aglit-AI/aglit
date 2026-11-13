@@ -817,7 +817,7 @@ class FolderSyncCore {
       if(sourceFailure){await this.locked(record,async context=>{context.receipt.source_unavailable=true;await this.persist(context);});if(!connected)throw sourceFailure;}
       if(failures.length&&!connected)throw failures[0];
       await this.locked(record,async context=>{await this.apply(record,context);context.receipt.failures=0;context.receipt.retry_at=0;
-        if(initialRevision===context.document.heads()&&!failures.length&&!pending){context.receipt.idle_passes=Math.min(4,(context.receipt.idle_passes||0)+1);context.receipt.retry_at=this.now()+Math.min(300000,30000*2**context.receipt.idle_passes);}else context.receipt.idle_passes=0;
+        if(initialRevision===context.document.heads()&&!pending){context.receipt.idle_passes=Math.min(4,(context.receipt.idle_passes||0)+1);context.receipt.retry_at=this.now()+Math.min(300000,30000*2**context.receipt.idle_passes);}else context.receipt.idle_passes=0;
         if((failures.length||pending)&&context.receipt.status!=='conflict'){context.receipt.status='pending';context.receipt.message=pending?'Transfer resumes automatically on the next pass.':failures.length+' peer connection(s) unavailable; connected peers synchronized.';}
         delete context.receipt.auth_challenge_id;delete context.receipt.console_url;await this.persist(context);});
       if(pending&&this.timer)this.wake();
