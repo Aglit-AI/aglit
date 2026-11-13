@@ -18,3 +18,17 @@ test('terminal SSE errors appear as assistant messages and stop waiting',async()
  }
  const html=renderToStaticMarkup(React.createElement(Harness));assert.match(html,/Model gateway rejected the request/);assert.equal(session.messages.filter(m=>m.role==='assistant').length,1);assert.equal(loading,false);assert.equal(streaming,false);
 });
+
+for (const event of [
+ {type:'provider_error',message:'HTTP 503: Model connection unavailable'},
+ {type:'provider_quota_exceeded',message:'HTTP 429: too many requests'},
+]) test(`${event.type}: errors remain visible and stop streaming`,async()=>{
+ const hook=await loadHook();let session={id:'chat',messages:[{id:'u',role:'user',content:'Continue',timestamp:new Date(0)}]},streaming=true,loading=true;
+ const refs={sessionEndedRef:{current:false},lastProviderErrorSignatureRef:{current:{}},streamingBufferRef:{current:'partial'},syntheticFillerTextRef:{current:null}};
+ function Harness(){const {handleProviderErrorEvent}=hook({currentSession:session,resolvedAgent:null,setCurrentSession:update=>session=update(session),setSlowTextFillerPending:()=>{},setSlowTextFillerText:()=>{},setStreamingOutput:()=>{},setLoading:v=>loading=v,markSessionActive:(_,s)=>streaming=s.isStreaming,info:()=>{},...refs});
+  const error={...event,timestamp:new Date().toISOString()};handleProviderErrorEvent(error,'chat');handleProviderErrorEvent(error,'chat');return null;}
+ renderToStaticMarkup(React.createElement(Harness));
+ const errors=session.messages.filter(m=>m.metadata?.providerEventType);
+ assert.equal(errors.length,1);assert.match(errors[0].content,/503|429/);assert.notEqual(errors[0].metadata.hiddenFromMainChat,true);
+ assert.equal(streaming,false);assert.equal(loading,false);assert.equal(refs.sessionEndedRef.current,true);
+});
